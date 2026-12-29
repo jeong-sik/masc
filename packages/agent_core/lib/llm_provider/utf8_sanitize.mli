@@ -21,6 +21,10 @@
     @since 0.138.0 — control character sanitization
     @since 0.139.0 — UTF-8 validation delegated to the Stdlib decoder *)
 
+val codepoint_count : string -> int option
+(** Count Unicode scalar values in the original bytes. Malformed UTF-8 has
+    no count. No normalization, grapheme grouping or repair is performed. *)
+
 val sanitize : string -> string
 
 val repair_invalid_utf8 : string -> string

@@ -126,7 +126,7 @@ let describe_response (response : Types.api_response) =
          | None -> "unknown")
   in
   Printf.sprintf
-    "stop=%s thinking=%d signed=%d tool_use=%d text_chars=%d %s"
+    "stop=%s thinking=%d signed=%d tool_use=%d text_bytes=%d %s"
     (Types.stop_reason_to_string response.stop_reason)
     seen.thinking_blocks
     seen.signed_thinking_blocks

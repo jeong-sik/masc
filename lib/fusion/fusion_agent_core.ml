@@ -9,14 +9,11 @@ let answer_text (resp : Agent_core.Types.api_response) : string =
 
 let stop_reason_label = Keeper_hooks_agent_core_types.stop_reason_to_label
 
-(* 콘텐츠 블록 카운팅은 AGENT_CORE canonical projection
-   [Agent_core.Response_shape.summarize_blocks]에 위임한다. 로컬 fold를 재구현하지 않는다
-   (keeper_hooks_agent_core_types.ml의 F2 canonical projection 원칙과 동일 — 미이행 사이트였다).
-   thinking_kind 분류만 MASC가 소유한다: AGENT_CORE는 model-family thinking 의미를 의도적으로
-   노출하지 않으므로 [summarize_thinking_blocks]로 별도 산출한다. *)
+(* 길이와 블록 수를 한 번 집계하고 그 결과로 MASC의 thinking_kind를 분류한다. *)
 let empty_response_detail (resp : Agent_core.Types.api_response) : string =
   let shape = Agent_core.Response_shape.summarize_blocks resp.content in
-  let thinking = Keeper_hooks_agent_core_types.summarize_thinking_blocks resp.content in
+  let thinking = Keeper_hooks_agent_core_types.thinking_of_shape shape in
+  let count = function Some n -> string_of_int n | None -> "unknown" in
   let input_tokens, output_tokens =
     match resp.usage with
     | Some u -> string_of_int u.input_tokens, string_of_int u.output_tokens
@@ -24,17 +21,20 @@ let empty_response_detail (resp : Agent_core.Types.api_response) : string =
   in
   Printf.sprintf
     "empty response (stop_reason=%s content_blocks=%d text_blocks=%d \
-     text_chars=%d thinking_kind=%s thinking_blocks=%d thinking_chars=%d \
+     text_bytes=%d text_codepoints=%s thinking_kind=%s thinking_blocks=%d \
+     thinking_bytes=%d thinking_codepoints=%s \
      redacted_thinking_blocks=%d tool_use_count=%d tool_result_count=%d \
      image_count=%d document_count=%d audio_count=%d input_tokens=%s \
      output_tokens=%s)"
     (stop_reason_label resp.stop_reason)
     (List.length resp.content)
     shape.Agent_core.Response_shape.text_blocks
-    shape.Agent_core.Response_shape.text_chars
+    shape.Agent_core.Response_shape.text_bytes
+    (count shape.text_codepoints)
     thinking.Keeper_hooks_agent_core_types.thinking_kind
     thinking.Keeper_hooks_agent_core_types.thinking_blocks
-    thinking.Keeper_hooks_agent_core_types.thinking_chars
+    thinking.Keeper_hooks_agent_core_types.thinking_bytes
+    (count thinking.thinking_codepoints)
     thinking.Keeper_hooks_agent_core_types.redacted_thinking_blocks
     shape.Agent_core.Response_shape.tool_use_count
     shape.Agent_core.Response_shape.tool_result_count

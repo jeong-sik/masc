@@ -13,8 +13,8 @@ let mk_image () =
 (* summarize_blocks folds a bare content_block list into the redacted shape. *)
 let test_summarize_blocks_counts () =
   let blocks =
-    [ Types.Text "hello"
-    ; Types.Thinking { signature = None; content = "abcde" }
+    [ Types.Text "  e\u{0301}한😀  "
+    ; Types.Thinking { signature = None; content = "A한😀" }
     ; Types.RedactedThinking "opaque"
     ; Types.Text "   " (* whitespace-only: trimmed to 0 chars *)
     ; mk_image ()
@@ -22,12 +22,19 @@ let test_summarize_blocks_counts () =
   in
   let t = Response_shape.summarize_blocks blocks in
   check int "text_blocks" 2 t.Response_shape.text_blocks;
-  check int "text_chars (whitespace trimmed)" 5 t.Response_shape.text_chars;
+  check int "trimmed bytes" 10 t.Response_shape.text_bytes;
+  check (option int) "combining marks are scalar values" (Some 4) t.text_codepoints;
   check int "thinking_blocks" 1 t.Response_shape.thinking_blocks;
-  check int "thinking_chars" 5 t.Response_shape.thinking_chars;
+  check int "thinking bytes" 8 t.Response_shape.thinking_bytes;
+  check (option int) "thinking code points" (Some 3) t.thinking_codepoints;
   check int "redacted_thinking_blocks" 1 t.Response_shape.redacted_thinking_blocks;
   check int "image_count" 1 t.Response_shape.image_count;
-  check int "distinct content_kinds" 4 (List.length t.Response_shape.content_kinds)
+  check int "distinct content_kinds" 4 (List.length t.Response_shape.content_kinds);
+  let damaged = Response_shape.summarize_blocks
+    (Types.Thinking { signature = None; content = "\255" } :: blocks) in
+  check int "count all observed bytes" 9 damaged.thinking_bytes;
+  check (option int) "no repaired scalar count" None damaged.thinking_codepoints;
+  check (option int) "visible text stays independently measured" (Some 4) damaged.text_codepoints
 ;;
 
 (* The empty list yields all-zero counts. *)

@@ -420,7 +420,8 @@ let test_dedupe_thinking_lines_uses_structural_key () =
       ; turn = 1
       ; block_index
       ; reasoning_kind
-      ; char_count = 12
+      ; byte_count = 12
+      ; codepoint_count = Some 12
       }
   in
   let first = thinking () in
@@ -431,6 +432,36 @@ let test_dedupe_thinking_lines_uses_structural_key () =
     (Server_dashboard_http_keeper_api_trace.dedupe_thinking_lines
        [ first; tool_call; thinking (); next_block; other_kind ]
      = [ first; tool_call; next_block; other_kind ])
+
+let test_withheld_size_units () =
+  let row fields =
+    Trajectory.trajectory_line_of_json
+      (`Assoc
+         ([ "type", `String "thinking"; "ts", `Float 1000.; "ts_iso", `String "now"
+          ; "turn", `Int 1
+          ; "identity", `Assoc [ "source", `String "trajectory_block"; "block_index", `Int 1 ]
+          ; "observation", `String "withheld"; "reasoning_kind", `String "thinking"
+          ; "present", `Bool true; "content", `Null; "redacted", `Bool false
+          ] @ fields))
+  in
+  let sizes fields =
+    match row fields with
+    | Trajectory.Parsed_line (Withheld_thinking entry) ->
+        Some (entry.byte_count, entry.codepoint_count)
+    | Parsed_line (Tool_call _) | Skipped_line -> Alcotest.fail "unexpected line classification"
+    | Malformed_line -> None
+  in
+  let check = Alcotest.(check (option (pair int (option int)))) in
+  let legacy = ["char_count", `Int 8] in
+  let measured = ["byte_count", `Int 8; "codepoint_count", `Int 3] in
+  check "historical byte count gives no scalar count" (Some (8, None)) (sizes legacy);
+  check "new measurement" (Some (8, Some 3)) (sizes measured);
+  check "malformed UTF-8 has only bytes" (Some (1, None))
+    (sizes ["byte_count", `Int 1; "codepoint_count", `Null]);
+  check "reject ambiguous units" None (sizes (legacy @ measured));
+  check "reject duplicate values" None (sizes (measured @ measured));
+  check "a code point cannot span five bytes" None
+    (sizes ["byte_count", `Int 5; "codepoint_count", `Int 1])
 
 (* Every row carries the hook's turn, not the record's, and none its content. *)
 let test_reasoning_blocks_are_withheld () =
@@ -445,7 +476,7 @@ let test_reasoning_blocks_are_withheld () =
       [ 11, 5000; 11, 12 ]
       (List.map
          (function
-          | Trajectory.Withheld_thinking entry -> entry.turn, entry.char_count
+          | Trajectory.Withheld_thinking entry -> entry.turn, entry.byte_count
           | Trajectory.Tool_call _ -> Alcotest.fail "expected reasoning alone")
          (recent ~masc_root "reasoning"));
     Alcotest.(check bool) "no content in the file" false
@@ -515,6 +546,7 @@ let () =
         ] )
     ; ( "reasoning"
       , [ case "a repeated block is dropped" test_dedupe_thinking_lines_uses_structural_key
+        ; case "historical and measured sizes" test_withheld_size_units
         ; case "blocks are withheld" test_reasoning_blocks_are_withheld
         ] )
     ]

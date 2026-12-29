@@ -5,10 +5,12 @@
     thinking semantics and it never exposes hidden thinking content. *)
 
 type t =
-  { text_chars : int
+  { text_bytes : int
+  ; text_codepoints : int option
   ; text_blocks : int
   ; thinking_blocks : int
-  ; thinking_chars : int
+  ; thinking_bytes : int
+  ; thinking_codepoints : int option
   ; redacted_thinking_blocks : int
   ; tool_use_count : int
   ; tool_result_count : int
@@ -30,7 +32,11 @@ type content_shape =
 (** [summarize_blocks blocks] computes the redacted shape counts over a bare
     content-block list, independent of any response envelope. This is the core
     of {!summarize}: [summarize r = summarize_blocks r.content]. Counts only
-    (lengths/counts; never the underlying text/thinking/tool payloads). *)
+    (lengths and counts, never the underlying payloads). [text_bytes] and
+    [text_codepoints] cover trimmed text blocks. [thinking_bytes] and
+    [thinking_codepoints] cover the non-redacted thinking and detail text.
+    Code points count Unicode scalar values and are unknown if any counted
+    block is malformed UTF-8. *)
 val summarize_blocks : Types.content_block list -> t
 
 val summarize : Types.api_response -> t

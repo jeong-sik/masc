@@ -17,6 +17,19 @@
     @since 0.138.0 — control character sanitization added
     @since 0.139.0 — UTF-8 validation delegated to the Stdlib decoder *)
 
+let codepoint_count text =
+  let length = String.length text in
+  let rec count offset points =
+    if offset = length then Some points
+    else
+      let decoded = String.get_utf_8_uchar text offset in
+      if Uchar.utf_decode_is_valid decoded then
+        count (offset + Uchar.utf_decode_length decoded) (points + 1)
+      else None
+  in
+  count 0 0
+;;
+
 (** True for ASCII control characters that break prompt formatting.
     LF (0x0A), CR (0x0D), TAB (0x09) are kept — prompts rely on them.
     All disallowed control characters are single-byte ASCII (< 0x80). *)

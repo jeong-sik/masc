@@ -1079,10 +1079,8 @@ let test_response_shape_thinking_only_is_not_deliverable () =
     "shape label"
     "thinking_only"
     (Response_shape.content_shape_to_string (Response_shape.content_shape response shape));
-  Alcotest.(check bool)
-    "counts thinking chars without exposing content"
-    true
-    (summary_contains ~needle:"thinking_chars=6" response);
+  Alcotest.(check int) "observed bytes" 6 shape.thinking_bytes;
+  Alcotest.(check (option int)) "observed code points" (Some 6) shape.thinking_codepoints;
   Alcotest.(check bool)
     "does not expose hidden thinking text"
     false

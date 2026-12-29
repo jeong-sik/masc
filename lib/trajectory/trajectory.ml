@@ -56,7 +56,8 @@ type withheld_thinking_entry = {
   turn : int;
   block_index : int;
   reasoning_kind : withheld_reasoning_kind;
-  char_count : int;
+  byte_count : int;
+  codepoint_count : int option;
 }
 
 type trajectory_line =
@@ -138,7 +139,8 @@ let withheld_thinking_entry_to_json (e : withheld_thinking_entry) : Yojson.Safe.
     ; "observation", `String "withheld"
     ; "reasoning_kind", `String (withheld_reasoning_kind_to_string e.reasoning_kind)
     ; "present", `Bool true
-    ; "char_count", `Int e.char_count
+    ; "byte_count", `Int e.byte_count
+    ; "codepoint_count", Option.fold ~none:`Null ~some:(fun n -> `Int n) e.codepoint_count
     ; "redacted", `Bool (e.reasoning_kind = Redacted_thinking)
     ; "content_withheld", `Bool true
     ; "content", `Null
@@ -432,6 +434,22 @@ type trajectory_line_decode_result =
   | Skipped_line
   | Malformed_line
 
+(* The old writer applied String.length. There is no text from which to
+   recover its scalar count. Mixing old and new units is ambiguous. *)
+let withheld_counts = function
+  | `Assoc fields ->
+    let values name =
+      List.filter_map (fun (k, v) -> if String.equal name k then Some v else None) fields
+    in
+    (match values "char_count", values "byte_count", values "codepoint_count" with
+     | [`Int bytes], [], [] | [], [`Int bytes], [`Null] when bytes >= 0 -> Some (bytes, None)
+     | [], [`Int bytes], [`Int points]
+       when bytes >= 0 && points <= bytes && points >= bytes / 4 + Bool.to_int (bytes mod 4 <> 0) ->
+       Some (bytes, Some points)
+     | _ -> None)
+  | _ -> None
+;;
+
 let withheld_thinking_entry_of_json json =
   let ts =
     match Json_util.assoc_member_opt "ts" json with
@@ -446,7 +464,7 @@ let withheld_thinking_entry_of_json json =
     , Json_util.assoc_member_opt "identity" json
     , Json_util.assoc_member_opt "reasoning_kind" json
     , Json_util.assoc_member_opt "present" json
-    , Json_util.assoc_member_opt "char_count" json
+    , withheld_counts json
     , Json_util.assoc_member_opt "redacted" json
     , Json_util.assoc_member_opt "content_withheld" json
     , Json_util.assoc_member_opt "content" json )
@@ -457,10 +475,10 @@ let withheld_thinking_entry_of_json json =
     , Some (`Assoc identity)
     , Some (`String reasoning_kind)
     , Some (`Bool true)
-    , Some (`Int char_count)
+    , Some (byte_count, codepoint_count)
     , Some (`Bool redacted)
     , (None | Some (`Bool true))
-    , Some `Null ) when turn >= 0 && char_count >= 0 ->
+    , Some `Null ) when turn >= 0 ->
     let block_index =
       match List.assoc_opt "source" identity, List.assoc_opt "block_index" identity with
       | Some (`String "trajectory_block"), Some (`Int block_index)
@@ -472,13 +490,13 @@ let withheld_thinking_entry_of_json json =
       match reasoning_kind with
       | "thinking" when not redacted -> Some Thinking_block
       | "reasoning_details" when not redacted -> Some Reasoning_details
-      | "redacted_thinking" when redacted && char_count = 0 ->
+      | "redacted_thinking" when redacted && byte_count = 0 && codepoint_count = None ->
         Some Redacted_thinking
       | _ -> None
     in
     (match block_index, reasoning_kind with
      | Some block_index, Some reasoning_kind ->
-       Some { ts; ts_iso; turn; block_index; reasoning_kind; char_count }
+       Some { ts; ts_iso; turn; block_index; reasoning_kind; byte_count; codepoint_count }
      | _ -> None)
   | _ -> None
 ;;

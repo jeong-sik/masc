@@ -673,49 +673,40 @@ type assistant_block_observation =
       }
   | Withheld_reasoning of
       { block_kind : string
-      ; char_count : int
+      ; byte_count : int
+      ; codepoint_count : int option
       ; redacted : bool
       }
 
 let assistant_block_observation_to_pair = function
   | Observable_block { block_kind; json } -> block_kind, json
-  | Withheld_reasoning { block_kind; char_count; redacted } ->
+  | Withheld_reasoning { block_kind; byte_count; codepoint_count; redacted } ->
     ( block_kind
     , `Assoc
         [ "type", `String "reasoning_observation"
         ; "observation", `String "withheld"
         ; "reasoning_kind", `String block_kind
         ; "present", `Bool true
-        ; "char_count", `Int char_count
+        ; "byte_count", `Int byte_count
+        ; "codepoint_count", Option.fold ~none:`Null ~some:(fun n -> `Int n) codepoint_count
         ; "redacted", `Bool redacted
         ; "content", `Null
         ] )
 ;;
 
-let withheld_reasoning_json ~block_kind ~char_count ~redacted =
-  Withheld_reasoning { block_kind; char_count; redacted }
-  |> assistant_block_observation_to_pair
-  |> snd
+let withheld block_kind text =
+  Withheld_reasoning
+    { block_kind
+    ; byte_count = Option.fold ~none:0 ~some:String.length text
+    ; codepoint_count = Option.bind text Llm_provider.Utf8_sanitize.codepoint_count
+    ; redacted = Option.is_none text
+    }
 ;;
 
 let rec raw_trace_content_block_to_json (block : Llm_provider.Types.content_block) =
   match block with
-  | Thinking { content; _ } ->
-    withheld_reasoning_json
-      ~block_kind:"thinking"
-      ~char_count:(String.length content)
-      ~redacted:false
-  | ReasoningDetails { reasoning_content; details } ->
-    let projected = Types.reasoning_details_text ~reasoning_content ~details in
-    withheld_reasoning_json
-      ~block_kind:"reasoning_details"
-      ~char_count:(String.length projected)
-      ~redacted:false
-  | RedactedThinking _ ->
-    withheld_reasoning_json
-      ~block_kind:"redacted_thinking"
-      ~char_count:0
-      ~redacted:true
+  | Thinking _ | ReasoningDetails _ | RedactedThinking _ ->
+    observe_assistant_block block |> assistant_block_observation_to_pair |> snd
   | ToolResult { content_blocks = Some blocks; _ } ->
     (match Llm_provider.Api_common.content_block_to_json block with
      | `Assoc fields ->
@@ -729,23 +720,13 @@ let rec raw_trace_content_block_to_json (block : Llm_provider.Types.content_bloc
      | json -> json)
   | Text _ | ToolUse _ | ToolResult _ | ToolReference _ | Image _ | Document _ | Audio _ ->
     Llm_provider.Api_common.content_block_to_json block
-;;
 
-let observe_assistant_block (block : Llm_provider.Types.content_block) =
+and observe_assistant_block (block : Llm_provider.Types.content_block) =
   match block with
-  | Thinking { content; _ } ->
-    Withheld_reasoning
-      { block_kind = "thinking"; char_count = String.length content; redacted = false }
+  | Thinking { content; _ } -> withheld "thinking" (Some content)
   | ReasoningDetails { reasoning_content; details } ->
-    let projected = Types.reasoning_details_text ~reasoning_content ~details in
-    Withheld_reasoning
-      { block_kind = "reasoning_details"
-      ; char_count = String.length projected
-      ; redacted = false
-      }
-  | RedactedThinking _ ->
-    Withheld_reasoning
-      { block_kind = "redacted_thinking"; char_count = 0; redacted = true }
+    withheld "reasoning_details" (Some (Types.reasoning_details_text ~reasoning_content ~details))
+  | RedactedThinking _ -> withheld "redacted_thinking" None
   | Text _ -> Observable_block { block_kind = "text"; json = raw_trace_content_block_to_json block }
   | ToolUse _ ->
     Observable_block { block_kind = "tool_use"; json = raw_trace_content_block_to_json block }

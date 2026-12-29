@@ -155,6 +155,15 @@ val read_calls :
     entries. Callers must authorize the Keeper and apply the appropriate
     projection before returning them. *)
 
+val read_calls_for_tool :
+  config:Workspace.config ->
+  keeper_name:string ->
+  turn_ref:Ids.Turn_ref.t ->
+  limit:int ->
+  tool:string ->
+  (call_page option, string) result
+(** Like {!read_calls}, filtering by tool before limiting the exact turn. *)
+
 val turns_looked_at : int
 (** The most finished turns whose calls a page looks up. Each Keeper's log
     contributes at most that many candidates after the cursor and one for

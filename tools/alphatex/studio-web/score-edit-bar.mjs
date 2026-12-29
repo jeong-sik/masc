@@ -5,6 +5,7 @@ import { updateControl, writeLabel } from './studio-labels.mjs'
 const units = [1, 2, 4, 8, 16, 32, 64]
 const meters = ['2/4', '3/4', '4/4', '6/8']
 const written = tonic => tonic.replace('b', '♭').replace('#', '♯')
+const ideas = ['리듬을 더 잘게', '멜로디를 꾸며서', '더 단순하게', '마지막 박에 필인을 넣어서', '분위기를 어둡게']
 const semitones = by => by === 0 ? '같은 조' : Math.abs(by) + '반음 ' + (by < 0 ? '아래' : '위')
 
 // What can be done to the notes or the bars that are picked. The row stays there
@@ -61,12 +62,25 @@ export function scoreEditBar(host, actions) {
         <p>드럼을 뺀 모든 트랙의 고른 마디를<br>함께 옮깁니다. 이 트랙만 옮기려면<br>「음표 변환」의 이조를 쓰세요.</p>
       </div>
     </details>
+    <details class="ms-popover" data-edit="varyMenu">
+      <summary>Keeper 변주</summary>
+      <div>
+        <div class="ms-group" data-edit="ideas" role="group" aria-label="자주 쓰는 변주"></div>
+        <form data-edit="varyForm">
+          <textarea data-edit="wish" rows="2" required aria-label="어떻게 바꿀지" placeholder="예: 마지막 박에 셋잇단을 넣어 줘"></textarea>
+          <label>Keeper<select data-edit="keeper" required></select></label>
+          <button type="submit" class="ms-primary" data-edit="varySend">맡기기</button>
+        </form>
+        <p data-edit="varyHint" role="status"></p>
+      </div>
+    </details>
     <button data-edit="toBars" title="음 대신 이 음이 있는 마디를 고릅니다">마디 고치기</button>
     <button data-edit="delete" title="고른 음 지우기 (Delete)">음 삭제</button>`
   const ui = Object.fromEntries([...host.querySelectorAll('[data-edit]')].map(el => [el.dataset.edit, el]))
   ui.duplicate = host.querySelector('[data-tool=duplicate]')
-  const menus = [ui.meterMenu, ui.keyMenu]
-  const close = () => { for (const menu of menus) menu.open = false }
+  const menus = [ui.meterMenu, ui.keyMenu, ui.varyMenu]
+  const only = kept => { for (const menu of menus) if (menu !== kept) menu.open = false }
+  const close = () => only(null)
   let state
   function run(fn, byPointer) {
     if (state?.busy) return
@@ -127,7 +141,7 @@ export function scoreEditBar(host, actions) {
   on('keyForm', () => actions.moveKey(distance()))
   ui.meterMenu.ontoggle = () => {
     if (!ui.meterMenu.open || !state?.range) return
-    ui.keyMenu.open = false
+    only(ui.meterMenu)
     const { song, range } = state, meter = song.meters.findLast(row => row.tick <= range.startTick)
     ui.beats.value = meter.numerator
     ui.unit.value = String(meter.denominator)
@@ -135,9 +149,54 @@ export function scoreEditBar(host, actions) {
   }
   ui.keyMenu.ontoggle = () => {
     if (!ui.keyMenu.open || !state?.range) return
-    ui.meterMenu.open = false
+    only(ui.keyMenu)
     const key = keyAt(state.range.startTick)
     showKeys(key?.tonic ?? 'C', key?.scale ?? 'major')
+  }
+  ui.ideas.append(...ideas.map(text => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = text
+    button.onclick = () => { ui.wish.value = [ui.wish.value.trim(), text].filter(Boolean).join(', ') }
+    return button
+  }))
+  // The Keepers that this song is shared with, read each time the menu opens.
+  let roster
+  function showKeepers(names) {
+    const chosen = ui.keeper.value
+    ui.keeper.replaceChildren(...names.map(name => new Option(name, name)))
+    if (names.includes(chosen)) ui.keeper.value = chosen
+    updateControl(ui.varySend, { disabled: !names.length })
+  }
+  ui.varyMenu.ontoggle = async () => {
+    roster?.abort()
+    if (!ui.varyMenu.open || !state?.range) return
+    only(ui.varyMenu)
+    const read = roster = new AbortController()
+    showKeepers([])
+    writeLabel(ui.varyHint, '이 곡에 초대한 Keeper를 읽는 중입니다.')
+    try {
+      const names = await actions.keepers(read.signal)
+      if (read.signal.aborted) return
+      showKeepers(names)
+      writeLabel(ui.varyHint, names.length ? '저장하고 맡깁니다. 답이 오면 원곡과 비교해 듣고 고른 마디에 바꿔 넣습니다.'
+        : '이 곡에 초대한 Keeper가 없습니다. 「Keeper와 작업」에서 먼저 초대하세요.')
+    } catch (error) { if (!read.signal.aborted) writeLabel(ui.varyHint, error.message) }
+  }
+  // Saving comes first and takes a while. The words stay until the request is kept,
+  // so that one that fails can be sent again.
+  let sending = false
+  ui.varyForm.onsubmit = async event => {
+    event.preventDefault()
+    const keeper = ui.keeper.value, wish = ui.wish.value.trim()
+    if (sending || state?.busy || !keeper || !wish) return
+    sending = true
+    writeLabel(ui.varyHint, '저장하고 맡기는 중입니다.')
+    try {
+      await actions.vary({ keeper, wish })
+      if (ui.wish.value.trim() === wish) ui.wish.value = ''
+      close()
+    } catch (error) { writeLabel(ui.varyHint, error.message) } finally { sending = false }
   }
   host.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || !menus.some(menu => menu.open)) return
@@ -169,6 +228,7 @@ export function scoreEditBar(host, actions) {
     updateControl(ui.bars, { hidden: !bars || !canStructure })
     updateControl(ui.meterMenu, { hidden: !bars || !canStructure })
     updateControl(ui.keyMenu, { hidden: !bars || !canStructure })
+    updateControl(ui.varyMenu, { hidden: !bars || !writable || !next.canVary })
     if (bars) {
       const meter = next.song.meters.findLast(row => row.tick <= range.startTick)
       writeLabel(ui.meterNow, meter.numerator + '/' + meter.denominator)

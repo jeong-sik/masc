@@ -51,7 +51,8 @@ export function proposalAudition(bridge, failed) {
     player.stop()
     settle()?.resolve(false)
   }
-  async function play({ song, proposal, proposed, audibleTracks: mix }) {
+  // With the `sound` of its source, a proposal is heard in the place of the source.
+  async function play({ song, proposal, proposed, sound, audibleTracks: mix }) {
     stop()
     if (bridge.signal.aborted) return false
     if (song.id !== proposal.project_id || song.revision !== proposal.expected_revision)
@@ -66,7 +67,8 @@ export function proposalAudition(bridge, failed) {
     if (proposed) {
       const { new_part, channel, notes } = proposal
       const id = crypto.randomUUID()
-      parts = [...parts, { id, name: new_part.name, program: new_part.program, channel, notes }]
+      if (sound) audibleTracks.delete(proposal.part_id)
+      parts = [...parts, { id, name: new_part.name, program: new_part.program, ...sound, channel, notes }]
       audibleTracks.add(id)
     }
     validatePartRoutes(parts, song.tracks)

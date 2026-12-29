@@ -60,6 +60,10 @@ test('auditions a saved range with the entering guitar, exact tempo changes and 
     assert(heard[1].midi.notes.some(n => n.channel === 1 && n.pitch === 40 && n.start === 1 && n.duration === 69))
     assert(heard[1].midi.events.some(event => event.bytes?.[0] === 0xc1 && event.bytes[1] === 34))
     assert.deepEqual([heard[1].wish.repeat, heard[1].tick], [{ startTick: 0, endTick: 70 }, 0])
+    // In the place of its source it has the sound of the source, which is silent.
+    assert.equal(await audition.play({ song, proposal, proposed: true, sound: { program: 29 } }), true)
+    assert.deepEqual(heard.at(-1).midi.notes.map(n => [n.channel, n.pitch]), [[1, 40]])
+    assert(heard.at(-1).midi.events.some(event => event.bytes?.[0] === 0xc1 && event.bytes[1] === 29))
     // A request whose source is a Cubase audio track names no MIDI track;
     // the song and a drum proposal still play.
     const { part_id: _source, ...fromAudio } = proposal

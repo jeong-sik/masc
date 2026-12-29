@@ -1,6 +1,7 @@
 import { bindArrangementPort } from './arrangement-port.mjs'
 import { arrangementPanel } from './arrangement-panel.mjs'
 import { barsSelection, selectionBar, selectionSpan, proposalAudition } from './proposal-audition.mjs'
+import { projectKeepers } from './score-chat.mjs'
 import { chordMidi, noteMidi, plainly, scaleMidi } from './note-midi.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
 import { fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
@@ -86,6 +87,9 @@ function beatAt(song, tick) {
   const { barStart, beatTicks: ticks } = meterAt(song, tick)
   return { start: barStart + Math.floor((tick - barStart) / ticks) * ticks, ticks }
 }
+
+// What a Keeper needs to know beyond the wish: the answer takes the place of these bars.
+const variationBrief = '이 트랙의 고른 마디를 대신할 변주입니다. 그대로 두는 음까지 넣어 고른 마디 전체를 같은 악기로 써 주세요.'
 
 export function mountStudio(host, bridge) {
   host.innerHTML = `
@@ -291,12 +295,25 @@ export function mountStudio(host, bridge) {
     audioTracks: async target => (await bridge.command({ op: 'arrangement', id: target.id }))
       .tracks.filter(t => t.kind === 'Audio' && t.events.length).map(({ index, name }) => ({ index, name: name || '오디오 ' + (index + 1) })),
     barsRange: (first, last) => song ? barsSelection(song, first, last, maxTick) : null,
-    audition: async (row, proposed) => {
+    audition: async (row, key) => {
       if (busy || dirty() || pendingValues() || row.expected_revision !== song.revision || row.project_id !== song.id)
         throw new Error('제안의 저장본을 열어 미리 들어주세요.')
       stop(false)
       notePlayer.stop()
-      return takePlayer.play({ song, proposal: row, proposed, audibleTracks: audibleTrackIds() })
+      const source = key === 'swap' && all().find(t => t.id === row.part_id)
+      return takePlayer.play({ song, proposal: row, proposed: key !== 'original', audibleTracks: audibleTrackIds(),
+        sound: source ? soundAt(source, {}, row.start_tick) : undefined })
+    },
+    // Drums share one channel, so a proposal for them comes as a part of its own.
+    canReplace(row) {
+      const t = all().find(t => t.id === row.part_id)
+      return !!t && row.channel !== 9 && t.channel !== 9 && writableTrack(t)
+    },
+    replace(row) {
+      const t = all().find(t => t.id === row.part_id), { start_tick: startTick, end_tick: endTick } = row
+      if (selectedTrack !== t.id) chooseTrack(t.id)
+      const notes = row.notes.map(({ tick, duration, pitch, velocity }) => newNote(t, { tick, duration, pitch, velocity }))
+      replaceBars(inPlace({ startTick, endTick }, [{ t, notes }]), { startTick, endTick })
     },
     apply: async row => {
       if (busy || dirty() || pendingValues() || row.project_id !== song.id) throw new Error('현재 편집을 먼저 저장하세요.')
@@ -800,6 +817,15 @@ export function mountStudio(host, bridge) {
       if (busy || !range || !semitones) return
       replaceBars(inAnotherKey(draft, range, semitones, writableTrack), range)
     },
+    keepers: signal => projectKeepers(bridge.keeperAccess, song.id, signal).then(names => [...names]),
+    async vary({ keeper, wish }) {
+      if (busy || !range || !track()) throw new Error('마디를 고른 뒤에 맡기세요.')
+      if (dirty()) await save()
+      if (dirty()) throw new Error('저장을 마치지 못해 맡기지 않았습니다. 곡을 확인하고 다시 맡기세요.')
+      const from = document.activeElement
+      await proposals.ask({ keeper, instruction: wish + '\n\n' + variationBrief })
+      if (document.activeElement === from) ui.arrangePanel.querySelector('summary').focus()
+    },
     focus() { if (view === 'score') ui.paper.focus({ preventScroll: true }) },
     openRange: proposals && (at => openRangeMenu(selectedTrack, at)),
     extend: direction => rangeKey(selectedTrack, direction, true),
@@ -951,6 +977,7 @@ export function mountStudio(host, bridge) {
     if (!song || song.kind === 'audio' || inspecting || !track()) return
     const state = { song: timing, draft, track: track(), tracks: all(), view, range, rangeAnchor, loop, dirty: dirty(), horizon: horizon(),
       copied: clipboard?.kind,
+      canVary: !!(proposals && bridge.keeperAccess) && track()?.channel !== 9 && !song.id.startsWith('native-'),
       writable: writable(), busy, picked: new Set(picked), entry, step: step(), tick, playing: mode === 'playing',
       profile: ui.profile.value, scale: Number(ui.paperZoom.value),
       isPart: draft.parts.includes(track()), lastPart: song.kind === 'phrase' && draft.parts.length === 1 }

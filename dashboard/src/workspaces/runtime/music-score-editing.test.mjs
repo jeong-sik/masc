@@ -68,7 +68,7 @@ it('picks the notes that a drag passes within one bar, and whole bars once it le
 })
 
 /** The whole Studio with two guitar parts of two bars. */
-async function studio(parts) {
+async function studio(parts, bridge = {}) {
   const midi = midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
   const sheet = { clock: null, endTick: 3840, sections: [], staves: [] }
   const song = { id: 'duo', title: 'Duo', revision: 'r1', kind: 'phrase', midi, ...describePerformance({ kind: 'phrase', sheet }, midi),
@@ -78,7 +78,7 @@ async function studio(parts) {
   const host = document.createElement('main')
   document.body.append(host)
   onTestFinished(mountStudio(host, { command, recordDiagnostic: async () => {}, signal: new AbortController().signal, project: song.id,
-    remember() {}, recall() {}, createPlayer: () => ({ play() {}, change() {}, move() {}, stop() {}, close() {} }) }))
+    remember() {}, recall() {}, createPlayer: () => ({ play() {}, change() {}, move() {}, stop() {}, close() {} }), ...bridge }))
   const field = id => host.querySelector('[data-el=' + id + ']')
   await vi.waitFor(() => expect(field('trackName').textContent).toBe(parts[0].name))
   Object.defineProperty(field('paper'), 'setPointerCapture', { value() {} })
@@ -98,7 +98,7 @@ async function studio(parts) {
     return { sheet, notes: Object.fromEntries(parts.map(part => [part.name,
       part.notes.toSorted((a, b) => a.tick - b.tick).map(n => [n.tick, n.pitch, n.duration])])) }
   }
-  return { host, field, edit, bar, choose, saved }
+  return { host, field, edit, bar, choose, saved, command }
 }
 const lead = notes => ({ id: 'lead', name: 'Lead', channel: 0, program: 27, notes })
 const second = notes => ({ id: 'second', name: 'Second', channel: 1, program: 27, notes })
@@ -165,4 +165,84 @@ it('makes the picked note longer from the row of buttons, pushing the next note 
   expect(field('message').textContent).toContain('1개를 함께 밀었습니다')
   edit('hold').click()
   expect((await saved()).notes).toEqual({ Lead: [[0, 64, 1440], [1920, 60, 480]] })
+})
+
+it('saves, asks a Keeper for a variation of the selected bars, and puts the answer in their place as one edit', async () => {
+  let record
+  const action = vi.fn(async (kind, fields) => {
+    if (kind === 'list_arrangements') return { items: record ? [record] : [], next_offset: null }
+    if (kind === 'request_arrangement') record = { ...fields, state: 'requested' }
+    return record
+  })
+  const notify = vi.fn(async () => {})
+  const { host, field, edit, bar, saved } = await studio([lead([note('a', 0, 64), note('b', 960, 67), note('c', 1920, 60), note('d', 2880, 62)])], {
+    arrangements: { action, notify }, keeperAccess: { list: async () => ({ items: ['music-sensei'], next_offset: null }) },
+  })
+  bar(2)
+  edit('cut').click()
+  bar(1)
+  edit('varyMenu').open = true
+  await vi.waitFor(() => expect(edit('keeper').value).toBe('music-sensei'))
+  edit('wish').value = '셋잇단을 넣어 줘'
+  edit('varyForm').requestSubmit()
+  await vi.waitFor(() => expect(notify).toHaveBeenCalledOnce())
+  const request = notify.mock.calls[0][0]
+  expect(request).toMatchObject({ project_id: 'duo', expected_revision: 'r2', part_id: 'lead', start_tick: 0, end_tick: 1920, keeper: 'music-sensei' })
+  expect(request.instruction).toContain('셋잇단을 넣어 줘')
+  expect(edit('varyMenu').open).toBe(false)
+
+  record = { ...record, state: 'proposed', channel: 3, new_part: { name: 'Variation', program: 0 },
+    notes: [{ tick: 0, duration: 960, pitch: 72, velocity: 80 }, { tick: 960, duration: 960, pitch: 71, velocity: 80 }] }
+  const panel = name => host.querySelector('[data-el=arrangePanel] [data-k=' + name + ']')
+  panel('refresh').click()
+  await vi.waitFor(() => expect(panel('put').closest('[hidden]')).toBeNull())
+  panel('put').click()
+  field('undo').click()
+  expect(field('save').disabled).toBe(true)
+  field('redo').click()
+  expect((await saved()).notes).toEqual({ Lead: [[0, 72, 960], [960, 71, 960]] })
+  expect(action.mock.calls.some(([kind]) => kind === 'apply_arrangement')).toBe(false)
+})
+
+it('does not send the bars when the song could not be saved first', async () => {
+  const action = vi.fn(async () => ({ items: [], next_offset: null }))
+  const { field, edit, bar, command } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)])], {
+    arrangements: { action, notify: vi.fn() }, keeperAccess: { list: async () => ({ items: ['music-sensei'], next_offset: null }) },
+  })
+  bar(2)
+  edit('cut').click()
+  bar(1)
+  edit('varyMenu').open = true
+  await vi.waitFor(() => expect(edit('keeper').value).toBe('music-sensei'))
+  command.mockRejectedValueOnce(new Error('디스크가 가득 찼습니다.'))
+  edit('wish').value = '더 단순하게'
+  edit('varyForm').requestSubmit()
+  await vi.waitFor(() => expect(edit('varyHint').textContent).toContain('저장을 마치지 못해'))
+  expect(action.mock.calls.some(([kind]) => kind === 'request_arrangement')).toBe(false)
+  expect(edit('wish').value).toBe('더 단순하게')
+  expect(field('save').disabled).toBe(false)
+})
+
+it('keeps the wish and the menu until the request is there, and sends the same one again', async () => {
+  const asked = []
+  const action = vi.fn(async (kind, fields) => {
+    if (kind === 'list_arrangements') return { items: [], next_offset: null }
+    if (kind === 'request_arrangement') asked.push(fields)
+    if (asked.length === 1) throw new Error('서버에 닿지 못했습니다.')
+    return { ...fields, state: 'requested' }
+  })
+  const { edit, bar } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)])], {
+    arrangements: { action, notify: vi.fn(async () => {}) }, keeperAccess: { list: async () => ({ items: ['music-sensei'], next_offset: null }) },
+  })
+  bar(1)
+  edit('varyMenu').open = true
+  await vi.waitFor(() => expect(edit('keeper').value).toBe('music-sensei'))
+  edit('wish').value = '더 단순하게'
+  edit('varyForm').requestSubmit()
+  await vi.waitFor(() => expect(edit('varyHint').textContent).toBe('서버에 닿지 못했습니다.'))
+  expect([edit('wish').value, edit('varyMenu').open]).toEqual(['더 단순하게', true])
+  edit('varyForm').requestSubmit()
+  await vi.waitFor(() => expect(edit('varyMenu').open).toBe(false))
+  expect(edit('wish').value).toBe('')
+  expect(asked[1]).toEqual(asked[0])
 })

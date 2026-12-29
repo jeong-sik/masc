@@ -87,13 +87,17 @@ function ResumeDelivery({ delivery }: { readonly delivery: CodexResume }) {
   `
 }
 
-export function TurnCachePanel({ record, reading }: {
-  readonly record: TurnRecordEntry
-  readonly reading?: PromptCacheReading
-}) {
-  const { main, aggregate, first, last, note, start, resume } = promptCacheReading(record, reading)
+type TurnCacheSource =
+  | { readonly record: TurnRecordEntry; readonly reading?: PromptCacheReading }
+  | { readonly turnRef: string; readonly cache: ReturnType<typeof promptCacheReading> }
+
+export function TurnCachePanel(source: TurnCacheSource) {
+  const { record, main, aggregate, first, last, note, start, resume } = 'cache' in source
+    ? source.cache : promptCacheReading(source.record, source.reading)
+  if (!record && !main && !note) return null
+  const turnRef = 'turnRef' in source ? source.turnRef : source.record.turn_ref
   return html`
-    <div className="kpt-ctx-box" data-testid="keeper-cache-panel" data-turn-ref=${record.turn_ref}>
+    <div className="kpt-ctx-box" data-testid="keeper-cache-panel" data-turn-ref=${turnRef}>
       <div className="kpt-ctx-head">
         <span>Prompt Cache</span>
         <span className="kpt-badge" data-tone=${main ? turnCacheHitPromptBadgeTone(main.hitPct) : 'unchanged'}
@@ -120,14 +124,14 @@ export function TurnCachePanel({ record, reading }: {
             ${last && html`<${RequestReading} point=${last} edge="last" />`}
           </div>
         `}
-      ` : html`<span className="kpt-note-muted">${unknownReason(record)}</span>`}
+      ` : record && !note && html`<span className="kpt-note-muted">${unknownReason(record)}</span>`}
       ${start && html`
         <div className="kpt-ctx-sub" data-codex-start=${start}>
           <strong>Codex 새 세션 사유</strong>
           <span>${startExplanation[start]}</span>
         </div>
       `}
-      ${resume && html`<${ResumeDelivery} key=${record.turn_ref} delivery=${resume} />`}
+      ${resume && html`<${ResumeDelivery} key=${turnRef} delivery=${resume} />`}
       ${note && html`<span role="note" className="kpt-note-muted">${note}</span>`}
     </div>
   `

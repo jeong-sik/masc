@@ -45,7 +45,7 @@ describe('readNotice', () => {
     ['the runtime document topic, which also moves the Models screen and names the models on the account list', topic('runtime_resolved'), ['runtime_resolved', 'model_settings', 'provider_accounts']],
     ['the account list topic', topic('provider_accounts'), ['provider_accounts']],
     ['the provider standing dataset, which no Keeper row reads', dataset('provider_standing'), []],
-    ['the Keeper turns topic', topic('keeper_turns'), ['connector_turns', 'ask_followup']],
+    ['the Keeper turns topic', topic('keeper_turns'), ['connector_turns', 'ask_followup', 'keeper_prompts']],
     ['a change no read here answers to', topic('keeper_sandbox'), []],
     ['a change to personal Keepers and their readers', topic('personal_keepers'), ['personal_keepers', 'world_memory', 'memory_sources']],
     ['a saved runtime.toml and its Keeper readers', { type: 'runtime_config_changed' }, ['settings', 'world_memory', 'memory_sources']],

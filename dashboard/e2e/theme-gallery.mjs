@@ -200,7 +200,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
         console.info('Interrupted request', label, name, request.timing().startTime, request.failure()?.errorText)
       })
     }
-    if (journey === 'keeper-prompt') return await checkKeeperPrompt({ page, origin, size, capture })
+    if (journey === 'keeper-prompt') return await checkKeeperPrompt({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })

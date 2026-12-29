@@ -2,6 +2,8 @@
 
 import { emptyTurnRecords, measuredTurns } from '../../test-support/keeper-prompt-turns'
 import { html } from '../../lib/html'
+import * as observer from '../../core/observer'
+import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
@@ -251,12 +253,61 @@ const DIFF_6_7 = '/api/v1/keepers/albini/prompt-diff?from=trace-one%236&to=trace
 const PROVIDER_7 = '/api/v1/keepers/albini/provider-input?turn_ref=trace-one%237&reply_evidence=1'
 const PART_ZERO = '/api/v1/keepers/albini/provider-input/part?turn_ref=trace-one%237&index=0'
 
+// Drive the same observer callbacks as a notice burst. Advance the shared
+// coalescing delay, leaving HTTP promises under each scenario's control.
+function turnNotices() {
+  const listeners = new Set<observer.ObserverListener>()
+  vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation(listener => {
+    listeners.add(listener)
+    return () => { listeners.delete(listener) }
+  })
+  return async (...keepers: string[]) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => {
+        const frames = keepers.map(name => observer.observerFrame('message', JSON.stringify({
+          type: 'workspace_dataset_changed', dataset: 'dashboard_observation',
+          topic: 'keeper_turns', scope: ['keeper', name],
+        })))
+        resourceCache.invalidateTopics(new Set(frames.flatMap(frame => observer.extractObserverTopics(frame))))
+        for (const frame of frames) for (const listen of listeners) listen(frame)
+        await vi.advanceTimersByTimeAsync(WORK_READ_COALESCE_MS)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+}
+
+const INDEX = '/api/v1/keepers/albini/prompt-captures?limit=60'
+const RECORDS = '/api/v1/keepers/albini/turn-records?limit=60'
+const resolvedTurn = {
+  state: 'measured', scope: 'conversation_delta', position: 'fresh', runtime_id: 'runtime-a',
+  input_tokens: 668_816, cache_read_input_tokens: 547_559, cache_creation_input_tokens: 0,
+  first_request: { input_tokens: 128_277, cache_read_input_tokens: 18_176, cache_creation_input_tokens: 0 },
+}
+
+function settledIndex() {
+  const index = indexTwoTurns()
+  return { ...index, entries: index.entries.map(entry => entry.absolute_turn === 7
+    ? { ...entry, client_cache: resolvedTurn }
+    : entry) }
+}
+
+function settledRecords() {
+  const page = measuredTurns()
+  const record = page.entries[0]!.record
+  record.input_tokens = 139_421
+  record.cache_read_input_tokens = 136_353
+  return page
+}
+
 interface Answers {
   readonly index?: (url: string) => Response | Promise<Response>
   readonly capture7?: () => Response | Promise<Response>
   readonly capture6?: () => Response
   readonly diff?: () => Response
-  readonly providerInput?: (url: string) => Response
+  readonly providerInput?: (url: string) => Response | Promise<Response>
   readonly partZero?: (url: string) => Response
   readonly turnRecords?: (url: string) => Response | Promise<Response>
 }
@@ -369,6 +420,218 @@ describe('Keeper → Prompt Time-Machine', () => {
     click('[data-turn-ref="trace-one#7"]')
     await waitFor(() => expect(Number(client()?.value)).toBeCloseTo(99.078758, 5))
     expect(server.count(CAPTURE_7)).toBe(1)
+  })
+
+  it('follows the selected Keeper from a capture through separate settlement and record writes', async () => {
+    const changed = turnNotices()
+    let settled = false
+    let recorded = false
+    const server = serve({
+      index: () => jsonResponse(settled ? settledIndex() : indexTwoTurns()),
+      turnRecords: () => jsonResponse(recorded ? settledRecords() : emptyTurnRecords()),
+    })
+    mount()
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-block"]')).not.toBeNull())
+    const chip = () => container.querySelector<HTMLDataElement>(
+      '[data-turn-ref="trace-one#7"] [data-testid="keeper-prompt-turn-cache-hit"]')
+    const meter = () => container.querySelector('[role="meter"]')
+    expect(chip()).toBeNull()
+    settled = true
+    await changed('another-keeper')
+    expect(server.count(INDEX)).toBe(1)
+    expect(server.count(RECORDS)).toBe(1)
+    await changed('albini', 'another-keeper', 'albini')
+    await waitFor(() => expect(meter()?.getAttribute('aria-valuenow')).toBe('547559'))
+    expect(server.count(INDEX)).toBe(2)
+    expect(server.count(RECORDS)).toBe(2)
+    expect(Number(chip()?.value)).toBeCloseTo(547_559 / 668_816 * 100)
+    expect(meter()?.getAttribute('aria-valuemax')).toBe('668816')
+    expect(Number(container.querySelector<HTMLDataElement>('[data-request="first"] data')?.value))
+      .toBeCloseTo(18_176 / 128_277 * 100)
+    expect(container.querySelector('[data-request="last"]')).toBeNull()
+    expect(container.querySelector('[role="progressbar"]')).toBeNull()
+    recorded = true
+    await changed('albini')
+    await waitFor(() => expect(Number(container.querySelector<HTMLDataElement>('[data-request="last"] data')?.value))
+      .toBeCloseTo(136_353 / 139_421 * 100))
+    expect(container.querySelector('[role="progressbar"]')).not.toBeNull()
+    expect(meter()?.getAttribute('aria-valuenow')).toBe('547559')
+    expect(server.count(CAPTURE_7)).toBe(1)
+    expect(server.count(CAPTURE_6)).toBe(0)
+    expect(server.count(PROVIDER_7)).toBe(2)
+  })
+
+  it('refreshes after a notice during the first read, retaining the chosen comparison through a transient failure', async () => {
+    const changed = turnNotices()
+    let release!: (response: Response) => void
+    const pending = new Promise<Response>(resolve => { release = resolve })
+    let initial = true
+    let unavailable = false
+    const server = serve({
+      index: () => {
+        if (initial) { initial = false; return pending }
+        if (unavailable) return jsonResponse({ error: 'busy' }, 503)
+        return jsonResponse(settledIndex())
+      },
+      turnRecords: () => jsonResponse(settledRecords()),
+    })
+    mount()
+    await waitFor(() => expect(server.count(INDEX)).toBe(1))
+    await changed('albini', 'albini')
+    expect(server.count(INDEX)).toBe(1)
+    release(jsonResponse(indexTwoTurns()))
+    await waitFor(() => expect(container.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('547559'))
+    expect(server.count(INDEX)).toBe(2)
+    click('[data-view="diff"]')
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-diff-view"]')).not.toBeNull())
+    unavailable = true
+    await changed('albini')
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-refresh-error"]')).not.toBeNull())
+    expect(container.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('547559')
+    expect(container.querySelector('[data-testid="keeper-prompt-diff-view"]')).not.toBeNull()
+    unavailable = false
+    await changed('albini')
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-refresh-error"]')).toBeNull())
+    expect(server.count(DIFF_6_7)).toBe(1)
+    expect(server.count(CAPTURE_7)).toBe(1)
+  })
+
+  it('drops the previous attempt and its provider request when a retry reuses the turn reference', async () => {
+    const changed = turnNotices()
+    const initial = settledRecords()
+    const retryAt = initial.entries[0]!.record.ts + 1
+    let retried = false
+    const server = serve({
+      index: () => {
+        const page = settledIndex()
+        if (!retried) return jsonResponse(page)
+        return jsonResponse({ ...page, entries: page.entries.map(entry => entry.absolute_turn === 7
+          ? { ...entry, captured_at: retryAt, client_cache: { state: 'unreported' } } : entry) })
+      },
+      capture7: () => jsonResponse(retried ? capture7({ captured_at: retryAt }) : capture7()),
+      turnRecords: () => jsonResponse(initial),
+    })
+    mount()
+    await waitFor(() => expect(container.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('547559'))
+    click('[data-view="provider"]')
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-part"]')).not.toBeNull())
+    const previousReads = server.count(PROVIDER_7)
+    retried = true
+    await changed('albini')
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-provider-absent"]')).not.toBeNull())
+    expect(container.querySelector('[data-testid="keeper-prompt-part"]')).toBeNull()
+    expect(container.querySelector('[role="meter"]')).toBeNull()
+    expect(server.count(CAPTURE_7)).toBe(2)
+    expect(server.count(PROVIDER_7)).toBe(previousReads + 1)
+  })
+
+  it('loads a retried preparation while the previous body and provider request are still in flight', async () => {
+    const changed = turnNotices()
+    const original = capture7()
+    const at = original.captured_at + 10
+    let oldBody!: (response: Response) => void
+    let oldProvider!: (response: Response) => void
+    const pendingBody = new Promise<Response>(resolve => { oldBody = resolve })
+    const pendingProvider = new Promise<Response>(resolve => { oldProvider = resolve })
+    let replaced = false
+    const server = serve({
+      index: () => {
+        const page = indexTwoTurns()
+        if (replaced) page.entries[0]!.captured_at = at
+        return jsonResponse(page)
+      },
+      capture7: () => replaced
+        ? jsonResponse(capture7({ captured_at: at, client_cache: resolvedTurn }))
+        : pendingBody,
+      providerInput: () => replaced
+        ? jsonResponse({ ...manifest7, captured_at: at, wire: { ...manifest7.wire, model: 'new-request' } })
+        : pendingProvider,
+    })
+    mount()
+    await waitFor(() => {
+      expect(server.count(CAPTURE_7)).toBe(1)
+      expect(server.count(PROVIDER_7)).toBe(1)
+    })
+    replaced = true
+    await changed('albini')
+    const meter = () => container.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')
+    await waitFor(() => {
+      expect(meter()).toBe('547559')
+      expect(textOf('keeper-prompt-flow-provider')).toContain('new-request')
+    })
+    await act(async () => {
+      oldProvider(jsonResponse(manifest7))
+      oldBody(jsonResponse(original))
+    })
+    expect(meter()).toBe('547559')
+    expect(textOf('keeper-prompt-flow-provider')).toContain('new-request')
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it.each(['index', 'records'] as const)('withdraws both histories until the denied %s read succeeds again', async side => {
+    const changed = turnNotices()
+    let release!: (response: Response) => void
+    const pending = new Promise<Response>(resolve => { release = resolve })
+    let interrupted: Response | Promise<Response> | undefined
+    const server = serve({
+      index: () => side === 'index' && interrupted ? interrupted : jsonResponse(settledIndex()),
+      turnRecords: () => side === 'records' && interrupted ? interrupted : jsonResponse(settledRecords()),
+    })
+    mount()
+    const meter = () => container.querySelector('[role="meter"]')
+    const blocks = () => container.querySelector('[data-testid="keeper-prompt-block"]')
+    const hidden = () => {
+      expect(blocks()).toBeNull()
+      expect(meter()).toBeNull()
+      expect(container.querySelector('[data-testid="keeper-prompt-turn-chip"]')).toBeNull()
+      expect(container.querySelector('[data-testid="keeper-prompt-refresh-error"]')).toBeNull()
+    }
+    await waitFor(() => {
+      expect(meter()).not.toBeNull()
+      expect(blocks()).not.toBeNull()
+    })
+    interrupted = jsonResponse({ error: 'denied' }, 403)
+    await changed('albini')
+    await waitFor(hidden)
+
+    // One half of the timeline still answers. Neither a pending retry nor
+    // a temporary error from the other half restores a private reading.
+    interrupted = pending
+    await changed('albini')
+    expect(server.count(INDEX)).toBe(3)
+    expect(server.count(RECORDS)).toBe(3)
+    hidden()
+    await act(async () => { release(jsonResponse({ error: 'busy' }, 503)) })
+    await waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
+    hidden()
+    interrupted = undefined
+    await changed('albini')
+    await waitFor(() => {
+      expect(meter()?.getAttribute('aria-valuenow')).toBe('547559')
+      expect(blocks()).not.toBeNull()
+    })
+  })
+
+  it('does not present an echoed last request as this turn’s cache read', async () => {
+    const page = indexTwoTurns()
+    serve({
+      turnRecords: () => jsonResponse(measuredTurns()),
+      index: () => jsonResponse({ ...page, entries: page.entries.map(entry => ({
+        ...entry, client_cache: {
+          state: 'measured', scope: 'conversation_delta', runtime_id: 'runtime-a', position: 'resumed',
+          input_tokens: entry.absolute_turn === 7 ? 0 : 100,
+          cache_read_input_tokens: entry.absolute_turn === 7 ? 0 : 20,
+        },
+      })) }),
+    })
+    mount()
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-cache-panel"] [role="note"]')).not.toBeNull())
+    expect(container.querySelector('[role="meter"]')).toBeNull()
+    expect(container.querySelector('[role="progressbar"]')).toBeNull()
+    expect(container.querySelector('[data-turn-ref="trace-one#7"] [data-testid="keeper-prompt-turn-cache-hit"]')).toBeNull()
+    click('[data-turn-ref="trace-one#6"]')
+    await waitFor(() => expect(container.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('20'))
+    expect(container.querySelector('[data-request="last"]')).toBeNull()
   })
 
   it('refreshes a late client total without replacing the selected request or counting writes as hits', async () => {
@@ -484,6 +747,62 @@ describe('Keeper → Prompt Time-Machine', () => {
     complete(jsonResponse(capture7({ request_cache: series })))
     await waitFor(() => expect(server.count(CAPTURE_6)).toBe(1))
     expect(meter()?.getAttribute('aria-valuemax')).toBe('344110')
+  })
+
+  it('keeps the settled sum when a separately loaded last request cannot follow the first one', async () => {
+    const changed = turnNotices()
+    const page = indexTwoTurns()
+    const usage = (input: number, read: number, write: number) => ({
+      input_tokens: input, cache_read_input_tokens: read, cache_creation_input_tokens: write,
+    })
+    const series = {
+      state: 'measured', scope: 'request_series', runtime_id: 'runtime-a', request_count: 2,
+      ...usage(300, 240, 20), first_request: usage(100, 60, 10),
+    }
+    const turns = measuredTurns()
+    const record = turns.entries[0]!.record
+    const single = { input_tokens: 187_087, cache_read_input_tokens: 0 }
+    // Each of these readings fits 300 / 240 / 20 by itself.
+    // After the first request exactly 200 / 180 / 10 remains.
+    Object.assign(record, usage(200, 190, 10))
+    serve({
+      index: () => jsonResponse({ ...page, entries: [
+        { ...page.entries[0], request_cache: series },
+        { ...page.entries[1], request_cache: { ...series, ...single, cache_creation_input_tokens: null,
+          request_count: 1, first_request: single } },
+      ] }),
+      turnRecords: () => jsonResponse(turns),
+    })
+    mount()
+    const last = () => container.querySelector<HTMLDataElement>('[data-request="last"] data')
+    const first = () => container.querySelector<HTMLDataElement>('[data-request="first"] data')
+    const verifyTotal = () => {
+      expect(container.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('240')
+      expect(container.querySelector('[role="meter"]')?.getAttribute('aria-valuemax')).toBe('300')
+      expect(Number(container.querySelector<HTMLDataElement>('[data-testid="keeper-prompt-turn-cache-hit"]')?.value)).toBe(80)
+    }
+    await waitFor(() => expect(Number(first()?.value)).toBe(60))
+    verifyTotal()
+    expect(last()).toBeNull()
+    expect(container.querySelector('[role="progressbar"]')).toBeNull()
+    expect(container.querySelector('[data-testid="keeper-cache-panel"] [role="note"]')).not.toBeNull()
+    Object.assign(record, usage(200, 180, 10))
+    await changed('albini')
+    await waitFor(() => expect(Number(last()?.value)).toBe(90))
+    verifyTotal()
+    expect(container.querySelector('[role="progressbar"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="keeper-cache-panel"] [role="note"]')).toBeNull()
+    Object.assign(record, usage(200, 180, 11))
+    await changed('albini')
+    await waitFor(() => expect(last()).toBeNull())
+    expect(container.querySelector('[role="progressbar"]')).toBeNull()
+    verifyTotal()
+    click('[data-turn-ref="trace-one#6"]')
+    await waitFor(() => expect(container.querySelector<HTMLDataElement>('[data-testid="keeper-cache-panel"] data')?.value).toBe('0'))
+    expect(container.querySelector('[role="progressbar"]')).not.toBeNull()
+    expect(first()).toBeNull()
+    expect(last()).toBeNull()
+    expect(container.querySelector('[data-testid="keeper-cache-panel"] [role="note"]')).toBeNull()
   })
 
   it('does not attach a completed record to a newer preparation of the same turn', async () => {

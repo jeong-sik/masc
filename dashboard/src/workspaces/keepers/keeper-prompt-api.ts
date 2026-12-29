@@ -7,6 +7,7 @@
  */
 
 import { apiGet, type ApiError } from '../../core'
+import { apiReadOnce } from '../../core/transport'
 import type { Result } from '../../lib/result'
 import {
   fetchKeeperProviderInputApi,
@@ -48,8 +49,11 @@ export function fetchKeeperPromptCaptureApi(
   turnRef: string,
   signal?: AbortSignal,
 ): Promise<Result<PromptCapture, ApiError>> {
-  return apiGet<PromptCapture>(
-    `/api/v1/keepers/${encodeURIComponent(keeper)}/prompt-capture?turn_ref=${encodeURIComponent(turnRef)}`,
+  // Distinct preparations have separate resource keys but the same URL.
+  // A replacement must not join a request sent before the retry.
+  const path = `/api/v1/keepers/${encodeURIComponent(keeper)}/prompt-capture?turn_ref=${encodeURIComponent(turnRef)}`
+  return apiReadOnce<PromptCapture>(
+    { method: 'GET', path, cache: 'no-store' },
     { signal, decode: raw => {
       const capture = decodePromptCapture(raw)
       if (capture.keeper !== keeper || capture.turn_ref !== turnRef) throw new Error('요청한 턴과 입력 기록이 다릅니다.')
@@ -65,8 +69,8 @@ export function fetchKeeperPromptDiffApi(
   signal?: AbortSignal,
 ): Promise<Result<PromptDiff, ApiError>> {
   const qs = `from=${encodeURIComponent(fromTurnRef)}&to=${encodeURIComponent(toTurnRef)}`
-  return apiGet<PromptDiff>(
-    `/api/v1/keepers/${encodeURIComponent(keeper)}/prompt-diff?${qs}`,
+  return apiReadOnce<PromptDiff>(
+    { method: 'GET', path: `/api/v1/keepers/${encodeURIComponent(keeper)}/prompt-diff?${qs}`, cache: 'no-store' },
     { signal, decode: raw => {
       const diff = decodePromptDiff(raw)
       if (diff.keeper !== keeper || diff.from_turn_ref !== fromTurnRef || diff.to_turn_ref !== toTurnRef) {

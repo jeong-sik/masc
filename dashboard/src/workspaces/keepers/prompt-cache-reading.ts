@@ -44,50 +44,88 @@ function fits(sum: Counts, part: Counts) {
         && sum.uncachedInput !== null && part.uncachedInput <= sum.uncachedInput))
 }
 
+// A direct call has a known request count. The server checked its own
+// closing request (Keeper_prompt_cache_window.valid_series). The record
+// loaded separately must fit alongside the first one, not just on its own.
+function fitsLast(sum: Counts, first: Counts | null, last: Counts, count: number | null) {
+  if (count === null) return fits(sum, last)
+  if (count === 1) return last.inputTokens === sum.inputTokens && fits(sum, last)
+  if (!first) return false
+  const rest = cacheInputCounts({
+    input_tokens: sum.inputTokens - first.inputTokens,
+    cache_read_input_tokens: sum.cacheRead - first.cacheRead,
+    cache_creation_input_tokens: sum.cacheCreate !== null && first.cacheCreate !== null
+      ? sum.cacheCreate - first.cacheCreate : null,
+  })
+  if (!rest || !fits(rest, last)) return false
+  const middle = rest.inputTokens - last.inputTokens
+  return count === 2 ? middle === 0 : middle >= count - 2
+}
+
 export function describeCachePoint(p: CachePoint): string {
   return `${p.label} · ${formatSharePercent(p.hitPct)} · 읽기 ${p.cacheRead.toLocaleString('ko-KR')} / 입력 ${p.inputTokens.toLocaleString('ko-KR')} tok`
 }
 
-/** Both the card and the open panel use this choice. A missing or invalid
- * total can only fall back to a separately labelled, measured request. */
-export function promptCacheReading(record: TurnRecordEntry, reading: PromptCacheReading) {
+/** Both the card and the open panel use this choice. A settled capture
+ * supplies its own denominator. Its turn record may be on a different
+ * page, or the request that reads records may have finished earlier. */
+export function promptCacheReading(record: TurnRecordEntry | null, reading: PromptCacheReading) {
   const measured = computeTurnCacheHit(record)
   const fallback = measured && {
     ...measured, label: measured.scope === 'per_request' ? '마지막 요청' : '클라이언트 턴 합계',
   }
   const requestOnly = (note?: string) => ({
+    record, unreported: reading?.state === 'unreported',
     main: fallback, aggregate: false, first: null, last: null, note, start: undefined, resume: undefined,
   })
   if (reading?.state === 'unresolved') return requestOnly(unresolvedReasons[reading.reason])
   if (reading?.state === 'unreadable') return requestOnly('집계 기록을 확인할 수 없습니다.')
   if (reading?.state !== 'measured') return requestOnly()
-  if (reading.runtime_id !== record.runtime_profile) return requestOnly('집계와 턴 기록의 런타임이 다릅니다.')
+  if (!reading.runtime_id.trim() || (record && reading.runtime_id !== record.runtime_profile)) {
+    return requestOnly('집계와 턴 기록의 런타임을 확인할 수 없습니다.')
+  }
+  // A resumed client can echo its previous request without adding any
+  // input. Its non-empty "last" cannot be a cache hit for the current turn.
+  if (reading.scope === 'conversation_delta' && reading.position === 'resumed'
+    && cacheInputCounts(reading)?.inputTokens === 0) {
+    return { ...requestOnly('재개한 세션에서 입력이 늘지 않아 읽기 비율을 계산할 수 없습니다.'), main: null, record: null }
+  }
   const main = point(scope(reading), reading)
   const first = reading.first_request ? point('첫 실측 요청', reading.first_request) : null
   const last = fallback?.scope === 'per_request' ? fallback : null
+  const count = reading.scope === 'request_series' ? reading.request_count : null
   const attempts = reading.excluded_attempts ?? 0
   const previous = reading.excluded_readings ?? 0
   if (!main || !isCount(attempts) || !isCount(previous)
     || (reading.first_request && (!first || !fits(main, first)))
-    || (reading.scope === 'request_series'
-      && (!isCount(reading.request_count) || reading.request_count === 0
-        || reading.request_count > main.inputTokens || !first || (last && !fits(main, last))))) {
+    || (count !== null && (!isCount(count) || count === 0 || !first
+      || (count === 1 ? first.inputTokens !== main.inputTokens || first.cacheCreate !== main.cacheCreate
+        : main.inputTokens - first.inputTokens < count - 1)))) {
     return requestOnly('집계 범위와 입력 수치를 확인할 수 없습니다.')
   }
   const exclusions = [
     attempts > 0 && `이전 시도 ${attempts}건`,
     previous > 0 && `앞선 사용량 기록 ${previous}건`,
   ].filter(Boolean)
-  const oneRequest = reading.scope === 'request_series' && reading.request_count === 1
+  const notes = []
+  if (!record) notes.push('현재 목록에는 이 집계에 대응하는 턴 기록이 없습니다.')
+  if (exclusions.length) notes.push(`이번 집계에서 ${exclusions.join(', ')} 제외`)
+  // With separate reads the last request can still belong to an earlier
+  // preparation. It cannot explain more reads or new input than the total.
+  const incompatible = last && !fitsLast(main, first, last, count)
+  if (incompatible) notes.push('마지막 요청과 집계가 맞지 않아 해당 요청의 수치를 제외했습니다.')
+  const oneRequest = count === 1
   return {
+    // A stale request cannot supply this turn's context fill or latency either.
+    record: incompatible ? null : record, unreported: false,
     main, aggregate: true,
     start: reading.scope === 'conversation_delta' && reading.position === 'fresh'
       ? reading.codex_start : undefined,
     resume: reading.scope === 'conversation_delta' && reading.position === 'resumed'
       ? reading.codex_resume : undefined,
     first: oneRequest ? null : first,
-    last: oneRequest ? null : last,
-    note: exclusions.length ? `이번 집계에서 ${exclusions.join(', ')} 제외` : undefined,
+    last: oneRequest || incompatible ? null : last,
+    note: notes.length ? notes.join(' ') : undefined,
   }
 }
 

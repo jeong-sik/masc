@@ -339,8 +339,10 @@ type resume_delivery =
   ; block_actions : (Prompt_block_id.t * Runtime_prompt_delivery.action) list
     (** Decisions about individual blocks when building the User prompt.
         Includes System observations routed here and blocks omitted after
-        earlier delivery. Excludes observations handled by a separate
-        Developer packet, opaque carriers and private connector memory. *)
+        earlier delivery. A separate Developer snapshot can remove an
+        observation from the User plan. A full System refresh can still
+        carry an observation also sent through User. Opaque carriers and
+        private connector memory have no individual action here. *)
   ; held_context : Keeper_official_client_session_store.held_context list
   ; unchanged_sections : Keeper_context_layers.source list
     (** World State sections the prompt left out because the session holds

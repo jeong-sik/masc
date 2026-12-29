@@ -327,6 +327,12 @@ export class ResourceCache {
     return this.entries.get(key)?.inFlight != null
   }
 
+  /** For views that combine multiple observed entries. A retry may be
+   * loading or fail transiently while the original denial still applies. */
+  accessDenied(key: string): boolean {
+    return this.entries.get(key)?.denied != null
+  }
+
   peek<T>(key: string): Observed<T> | undefined {
     const entry = this.entries.get(key) as CacheEntry<T> | undefined
     return entry?.state.peek()

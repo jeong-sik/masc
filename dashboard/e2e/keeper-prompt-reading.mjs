@@ -105,17 +105,48 @@ function promptDiff() {
   }
 }
 
-export async function checkKeeperPrompt({ page, origin, size, capture }) {
+// A new turn can cross the two reads. Use independent snapshots per
+// viewport so completing the desktop turn cannot settle the phone's turn.
+function nextTurn() {
+  const record = { ...template, ...counts(139_421, 136_353, 0),
+    turn_ref: 'trace-one#8', absolute_turn: 8, ts: template.ts + 2 }
+  const prepared = {
+    turn_ref: record.turn_ref, absolute_turn: record.absolute_turn, captured_at: record.ts - 1,
+    client_cache: { state: 'unreported' },
+  }
+  const index = { ...captures[0].index, ...prepared }
+  return {
+    index,
+    body: { ...captures[0].body, ...prepared },
+    settled: { ...index, client_cache: {
+      ...measured, scope: 'conversation_delta', position: 'fresh',
+      ...counts(668_816, 547_559, 0), first_request: counts(128_277, 18_176, 0),
+    } },
+    records: {
+      ...turns, entries: [{ diff_vs_prev: null, record }, ...turns.entries], count: turns.count + 1,
+      latest_ts_unix: record.ts, latest_ts_iso: new Date(record.ts * 1000).toISOString().replace('.000Z', 'Z'),
+    },
+  }
+}
+
+export async function checkKeeperPrompt({ page, origin, size, capture, notify }) {
   const base = '/api/v1/keepers/' + keeper + '/'
+  const next = nextTurn()
+  const entries = captures.map(item => item.index)
+  let records = turns
+  let nextBodyReads = 0
   await page.route(url => url.origin === origin && url.pathname.startsWith(base), route => {
     const url = new URL(route.request().url())
     switch (url.pathname.slice(base.length)) {
-      case 'turn-records': return route.fulfill({ json: turns })
+      case 'turn-records': return route.fulfill({ json: records })
       case 'prompt-captures': return route.fulfill({ json: {
-        schema: 'masc.prompt-capture-index.v1', keeper, count: captures.length, skipped_rows: 0,
-        entries: captures.map(item => item.index),
+        schema: 'masc.prompt-capture-index.v1', keeper, count: entries.length, skipped_rows: 0, entries,
       } })
       case 'prompt-capture': {
+        if (url.searchParams.get('turn_ref') === next.body.turn_ref) {
+          nextBodyReads++
+          return route.fulfill({ json: next.body })
+        }
         const hit = captures.find(item => item.body.turn_ref === url.searchParams.get('turn_ref'))
         return hit ? route.fulfill({ json: hit.body }) : route.fulfill({ status: 404, json: {} })
       }
@@ -230,4 +261,42 @@ export async function checkKeeperPrompt({ page, origin, size, capture }) {
   assert.equal(await details.evaluate(el => el.scrollWidth > el.clientWidth), false)
   assert.equal(await meter.getAttribute('aria-valuenow'), '3049233')
   await capture(page, size + '-keeper-prompt-prefix')
+
+  // Follow actual server notices, without pressing refresh or navigating
+  // back to the tab. Reading a diff pins the chosen turn across additions.
+  const announce = () => notify({ dataset: 'dashboard_observation', topic: 'keeper_turns', scope: ['keeper', keeper] })
+  entries.unshift(next.index)
+  announce()
+  const newTurn = page.locator('button[data-turn-ref="trace-one#8"]')
+  await newTurn.waitFor()
+  assert.equal(await panel.getAttribute('data-turn-ref'), 'trace-one#7')
+  assert(await diff.isVisible())
+  assert.equal(nextBodyReads, 0)
+  await page.locator('button[data-view="blocks"]').click()
+  if (size === 'phone') await newTurn.tap()
+  else await newTurn.click()
+  await page.getByTestId('keeper-prompt-no-usage').waitFor()
+  await page.getByTestId('keeper-prompt-block').waitFor()
+  assert.equal(await newTurn.locator('data').count(), 0)
+  entries[0] = next.settled
+  announce()
+  await panel.locator('[role="meter"][aria-valuenow="547559"][aria-valuemax="668816"]').waitFor()
+  assert.equal(await panel.getAttribute('data-turn-ref'), 'trace-one#8')
+  assert.equal(await edge('first', 128_277), 18_176)
+  assert.equal(await panel.locator('[data-request="last"]').count(), 0)
+  assert.equal(await page.getByTestId('keeper-prompt-context-strip').getByRole('progressbar').count(), 0)
+  assert.equal(await newTurn.locator('data').getAttribute('value'), await delta.getAttribute('value'))
+  await panel.scrollIntoViewIfNeeded()
+  await capture(page, size + '-keeper-prompt-settlement')
+  records = next.records
+  announce()
+  await panel.locator('[data-request="last"] data').waitFor()
+  assert.equal(await edge('last', 139_421), 136_353)
+  assert.equal(await edge('first', 128_277), 18_176)
+  assert.equal(await meter.getAttribute('aria-valuenow'), '547559')
+  assert.equal(await meter.getAttribute('aria-valuemax'), '668816')
+  assert.equal(nextBodyReads, 1)
+  assert(await selectionFits())
+  await panel.scrollIntoViewIfNeeded()
+  await capture(page, size + '-keeper-prompt-settled')
 }

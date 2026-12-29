@@ -267,6 +267,17 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
       const most = fields.at(-1), nearly = fields[Math.floor(fields.length * 0.95)]
       console.info(label, `${Math.round((await middle()).scale * 100)}%, ${Math.round(share * 100)}% down: the colours of ${fields.length} fields are at most ${most} apart, and 95% of them ${nearly}`)
       const aligned = nearly < 8 && most < 48
+      if(share===0.36&&size==='desktop'&&deviceScaleFactor===2){
+        const info=await page.evaluate(()=>[...document.querySelectorAll('.db-near-window > iframe')].map(node=>({
+          pos:node.parentElement.style.top, y:node.contentWindow.scrollY,
+          nav:node.contentDocument.querySelector('nav')?.getBoundingClientRect().top,
+          h:node.contentWindow.innerHeight,away:node.contentDocument.querySelector('footer')?.hasAttribute('data-db-away')
+        })))
+        const scale=(await middle()).scale
+        console.info("PREVIEW_OFFSET "+JSON.stringify({scale,info,most,nearly,aligned,count}))
+        if(count===2)assert.equal(info.filter(f=>f.y===900&&f.nav===-900&&f.away).length,2)
+        if(scale>4)assert(info.some(frame=>frame.y===900&&frame.nav===-900&&frame.away))
+      }
       // Pair the failure screenshot with its picture at the same scroll offset.
       if (!aligned) await pictureOnly(() => capture(page, label + '-picture'))
       assert(aligned, 'The page must lie on its picture')
@@ -302,6 +313,7 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
       return { width: node.offsetWidth, overflow: node.scrollHeight - node.clientHeight, positions }
     })
     assert.equal(observed.width, width + 4)
+    console.info('SEAM '+JSON.stringify(observed))
     assert.equal(observed.overflow, 0)
     assert.equal(observed.positions[0].length, 2)
     for (const pair of observed.positions) {

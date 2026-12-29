@@ -123,3 +123,26 @@ it('withholds a previous session response and offers no read to a player', async
   expect(screen.queryByText(entry.text)).toBeNull()
   expect(calls).toHaveLength(1)
 })
+
+it('keeps comparison choices across a reread and hides the old sources until access is confirmed', async () => {
+  render(html`<${CuratorConflicts} />`)
+  fireEvent.click(screen.getByRole('button'))
+  const filter = await screen.findByRole('combobox', { name: '확인 가능한 원문' })
+  fireEvent.change(filter, { target: { value: 'compare' } })
+  const summary = screen.getByText('확인된 원문 2건 보기')
+  fireEvent.click(summary)
+  fireEvent(summary.closest('details')!, new Event('toggle'))
+  let finish!: (value: Response) => void
+  answer = () => new Promise(resolve => { finish = resolve })
+  fireEvent.click(screen.getByRole('button', { name: '분류 다시 읽기' }))
+  await screen.findByText('분류를 읽고 있습니다.')
+  expect(screen.queryByText('Open at dawn')).toBeNull()
+  await act(async () => finish(respond('AVAILABLE', [
+    { ...entry, members: [present('Open at noon'), present('Open at dusk')] },
+    { id: 'c-2', text: 'Another entry', members: [present('Open at noon')] },
+  ])))
+  expect((await screen.findByRole<HTMLSelectElement>('combobox')).value).toBe('compare')
+  expect(screen.getAllByRole('article')).toHaveLength(1)
+  expect(screen.getByText('Open at noon').closest('details')?.open).toBe(true)
+  expect(screen.queryByText('Open at dawn')).toBeNull()
+})

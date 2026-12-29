@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from 'react'
+import { useState, type ChangeEvent, type SyntheticEvent } from 'react'
 import { graphql } from 'relay-runtime'
 import type { CuratorConflictsQuery } from '../../__generated__/CuratorConflictsQuery.graphql'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../../core/auth'
@@ -77,8 +77,21 @@ function readLedger(value: CuratorConflictsQuery['response']['workspaceMemoryLed
   }
 }
 
-function Classifications({ entries }: { entries: readonly Conflict[] }) {
+function Classifications({ entries, loading }: { entries: readonly Conflict[]; loading: boolean }) {
   const [filter, setFilter] = useState('all')
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
+  // Keep only view choices in the mounted component. Never leave the
+  // previous sources on screen while reading their visibility again.
+  if (loading) return null
+  function remember(id: string, open: boolean) {
+    setExpanded(previous => {
+      if (previous.has(id) === open) return previous
+      const next = new Set(previous)
+      if (open) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
   const canCompare = (entry: Conflict) => entry.present.length >= 2
   const comparable = entries.filter(canCompare).length
   const shown = filter === 'all' ? entries : entries.filter(entry => canCompare(entry) === (filter === 'compare'))
@@ -104,7 +117,8 @@ function Classifications({ entries }: { entries: readonly Conflict[] }) {
           ${entry.unavailable > 0 && html`<span>저장소를 읽지 못한 원문 ${entry.unavailable}건</span>`}
         </div>
         ${entry.present.length > 0 && html`
-          <details>
+          <details open=${expanded.has(entry.id)}
+            onToggle=${(event: SyntheticEvent<HTMLDetailsElement>) => remember(entry.id, event.currentTarget.open)}>
             <summary>확인된 원문 ${entry.present.length}건 보기</summary>
             <ol>${entry.present.map((claim, i) => html`<li key=${i} className="whitespace-pre-wrap [overflow-wrap:anywhere]">${claim}</li>`)}</ol>
           </details>
@@ -139,12 +153,13 @@ export function CuratorConflicts() {
           onClick=${load}>${reading ? '분류 다시 읽기' : '분류 읽기'}</button>
       </div>
       <p className="kn-row-meta">Keeper들의 기억을 정리한 분류와 지금 읽을 수 있는 원문입니다.
-        같은 분류 안의 모든 주장이 서로 모순된다는 뜻은 아닙니다. 이 자료는 세계 해설에 보내지 않습니다.</p>
+        볼 권한이 없는 기억을 포함한 분류는 목록에서 제외합니다.
+        같은 분류에 속하는 주장도 서로 일치할 수 있습니다. 이 자료는 세계 해설에 보내지 않습니다.</p>
       ${read.loading ? html`<p role="status">분류를 읽고 있습니다.</p>` : html`
         ${reading?.kind === 'failed' && html`<p className="kn-notice kn-notice--err" role="alert">${reading.detail}</p>`}
         ${reading?.kind === 'missing' && html`<p role="status">저장된 분류 기록이 없습니다.</p>`}
-        ${reading?.kind === 'available' && html`<${Classifications} entries=${reading.conflicts} />`}
       `}
+      ${reading?.kind === 'available' && html`<${Classifications} key=${epoch} entries=${reading.conflicts} loading=${read.loading} />`}
     </section>
   `
 }

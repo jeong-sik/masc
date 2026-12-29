@@ -171,6 +171,13 @@ let single_binding_reading_reads_one_file () = with_store (fun root store ->
   check int "the single reading never opens the sibling" 0 (List.length single.unreadable);
   let absent = unwrap (Store.read_binding store ~instance_id:"absent") in
   check bool "an absent binding is an empty reading" true (absent.readable = [] && absent.unreadable = []);
+  write (path "sibling") (Yojson.Safe.to_string (binding "another" 3));
+  let misplaced = unwrap (Store.read_binding store ~instance_id:"sibling") in
+  check bool "a file naming a different instance is unreadable" true
+    (misplaced.readable = [] && List.length misplaced.unreadable = 1);
+  let whole = unwrap (Store.read_bindings store) in
+  check bool "the whole reading preserves only the correctly named sibling" true
+    (whole.readable = [binding instance_id 2] && List.length whole.unreadable = 1);
   write (path instance_id) "{damaged own binding";
   let damaged = unwrap (Store.read_binding store ~instance_id) in
   check int "a damaged binding is unreadable, not absent" 1 (List.length damaged.unreadable))

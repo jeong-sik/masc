@@ -69,9 +69,11 @@ val unread_wake_candidates : config:Workspace.config -> (wake_candidate list, st
     Each subscription is evaluated under its Keeper's own read authority.
     Unauthorized, stopped, or unreadable producers are skipped individually
     without masking healthy ones. A failed cursor sync leaves the affected
-    subscription unavailable. [Error] if a binding cannot be attributed to
-    one installation, the store is unreadable, or nobody's access can be
-    judged ({!Authorization_unread}). *)
+    subscription unavailable. A manual worker (absent or null configuration)
+    has no declaration to publish for. [Error] if a declared binding has an
+    ambiguous or incomplete address, a file does not identify its instance,
+    the store is unreadable, or nobody's access can be judged
+    ({!Authorization_unread}). *)
 val active_wake_subscription_keys : config:Workspace.config -> (string list, string) result
 (** Deterministic 4-tuple {!key} values for currently configured subscriptions
     with [wake = true] whose subscribing Keeper resolves to a readable turn

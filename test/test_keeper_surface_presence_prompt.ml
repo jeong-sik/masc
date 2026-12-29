@@ -423,6 +423,7 @@ let test_delegate_receipts_survive_success_grouping () =
     row ~disposition:"deferred" "awaiting-approval" false;
     row ~peer:"gamma" "mismatch" false;
     row ~extra:["truncated_to", `Int 10] "truncated" false;
+    row ~extra:["truncated_to", `Null] "unknown-cut" false;
     row "invalid/id" false;
   ] in
   let turns = Actions.turns_of_rows ~keeper_name:"me" ~max_turns:5 rows in
@@ -430,7 +431,8 @@ let test_delegate_receipts_survive_success_grouping () =
          |> List.map (fun (call : Actions.call) -> call.outcome) with
    | [Actions.Delegate_call (Receipt { admission = `New; _ });
       Delegate_call (Receipt { admission = `Existing; _ }); Ok_call; Deferred_call;
-      Delegate_call No_receipt; Delegate_call No_receipt; Delegate_call No_receipt] -> ()
+      Delegate_call No_receipt; Delegate_call No_receipt;
+      Delegate_call No_receipt; Delegate_call No_receipt] -> ()
    | _ -> fail "unexpected admission or lost receipt");
   let rendered = user_message { base_observation with own_recent_actions = Ok turns } in
   let read line =

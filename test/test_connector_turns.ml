@@ -1122,6 +1122,7 @@ let test_legacy_delegate_receipts () =
   add "legacy" [];
   add "null-kind" ["record_kind", `Null];
   add "not-a-call" ["record_kind", `String "lifecycle_event"];
+  add "unknown-cut" ["truncated_to", `Null];
   close_turn ws "alpha" ~opened ~closes:1 ();
   let observed =
     query ws {|{ keeperTurnCollaboration(keeperName: "alpha", turnRef: "trace-alpha#1") {

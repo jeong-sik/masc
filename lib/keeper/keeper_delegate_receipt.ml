@@ -58,7 +58,7 @@ let of_ledger row =
   if kind <> Keeper_tool_call_row.Tool_call
      || not (String.equal tool (Keeper_tool_name.to_string Keeper_delegate))
      || Tool_result.recorded_call_outcome row <> Tool_result.Recorded_succeeded
-     || Option.is_some (Safe_ops.json_member_opt "truncated_to" row)
+     || List.mem_assoc "truncated_to" fields
   then None
   else
     let* output = Safe_ops.json_string_opt "output" row in

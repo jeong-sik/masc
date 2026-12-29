@@ -111,12 +111,43 @@ let parse_lookup req =
   Ok (reply_id, lookup)
 ;;
 
+(* A stage is safe for diagnostics. Never attach tool arguments, claims,
+   reply coordinates or owner identities to an evidence refusal. *)
+type stage =
+  | Capture_binding
+  | Tool_owner
+  | Inline_result
+  | Wire_omission
+  | Search_page
+  | Search_row
+  | Missing_receipt
+  | Receipt_kind
+  | Context_carrier
+  | World_result
+  | World_member
+  | World_source
+
+let stage_name = function
+  | Capture_binding -> "capture_binding"
+  | Tool_owner -> "tool_owner"
+  | Inline_result -> "inline_result"
+  | Wire_omission -> "wire_omission"
+  | Search_page -> "search_page"
+  | Search_row -> "search_row"
+  | Missing_receipt -> "missing_receipt"
+  | Receipt_kind -> "receipt_kind"
+  | Context_carrier -> "context_carrier"
+  | World_result -> "world_result"
+  | World_member -> "world_member"
+  | World_source -> "world_source"
+;;
+
 type read_error =
-  | Not_found
+  | Not_found of stage
   | Unavailable
 
 let snapshot_error = function
-  | Snapshot.Snapshot_not_found _ | Snapshot.Part_not_found _ -> Not_found
+  | Snapshot.Snapshot_not_found _ | Snapshot.Part_not_found _ -> Not_found Capture_binding
   | Snapshot.Unknown_keeper _ | Snapshot.Store_read_failed _ | Snapshot.Malformed_snapshot _
   | Snapshot.Artifact_unreadable _ -> Unavailable
 ;;
@@ -214,27 +245,27 @@ let result_payload (message : Message.message) =
         | RedactedThinking _ | ToolUse _ | ToolReference _ | Image _ | Document _ | Audio _) ] -> None
 ;;
 
-let require_evidence value = Option.to_result ~none:Not_found value
+let require_evidence stage value = Option.to_result ~none:(Not_found stage) value
 
 let captured_exchange ~config ~descriptor_id (manifest : Snapshot.manifest) ~index ~read_result =
   let snapshot = manifest.mf_snapshot in
-  let* _ = require_evidence snapshot.reply_request_node_id in
-  let* assistant_index = require_evidence (assistant_index_for_result index manifest) in
+  let* _ = require_evidence Capture_binding snapshot.reply_request_node_id in
+  let* assistant_index = require_evidence Tool_owner (assistant_index_for_result index manifest) in
   let* result = read_result () in
-  let* tool_use_id, payload = require_evidence (result_payload result) in
+  let* tool_use_id, payload = require_evidence Inline_result (result_payload result) in
   let* assistant =
     read_captured_message ~config ~keeper:snapshot.keeper ~turn_ref:snapshot.turn_ref
       ~index:assistant_index manifest in
-  let* input = require_evidence (captured_tool_input ~descriptor_id tool_use_id assistant) in
+  let* input = require_evidence Tool_owner (captured_tool_input ~descriptor_id tool_use_id assistant) in
   if Snapshot.reply_omits_messages ~config manifest ~parts:[assistant_index; index]
-  then Error Not_found
+  then Error (Not_found Wire_omission)
   else Ok (tool_use_id, input, payload)
 ;;
 
 let captured_search ~config manifest ~index ~read_result =
   let* id, input, payload =
     captured_exchange ~config ~descriptor_id:"keeper.memory.search" manifest ~index ~read_result in
-  let+ search = require_evidence (Search.captured ~input ~payload) in
+  let+ search = require_evidence Search_page (Search.captured ~input ~payload) in
   id, search
 ;;
 
@@ -248,7 +279,7 @@ let verify_capture ~config ~keeper ~manifest lookup =
   let read_result () =
     read_captured_message ~config ~keeper ~turn_ref:lookup.turn_ref ~index:lookup.index manifest in
   let* _, search = captured_search ~config manifest ~index:lookup.index ~read_result in
-  require_evidence (Search.ordinary_event search ~retrieval_id:lookup.retrieval_id
+  require_evidence Search_row (Search.ordinary_event search ~retrieval_id:lookup.retrieval_id
     ~memory_id:lookup.memory_id ~fact_version:lookup.fact_version)
 ;;
 
@@ -256,7 +287,7 @@ let read_world_tool ~config ~keeper ~turn_ref ~index ~manifest =
   let read_result () = read_captured_message ~config ~keeper ~turn_ref ~index manifest in
   let* _, input, payload =
     captured_exchange ~config ~descriptor_id:"keeper.workspace.memory.read" manifest ~index ~read_result in
-  require_evidence (World_reader.captured ~input ~payload)
+  require_evidence World_result (World_reader.captured ~input ~payload)
 ;;
 
 module Proof = Keeper_memory_formation_proof
@@ -284,8 +315,8 @@ let read_retrieval ~(config : Workspace.config) ~keeper ~manifest lookup =
     |> Result.map_error (fun _ -> Unavailable)
   in
   match event with
-  | None -> Error Not_found
-  | Some event when event.kind <> expected -> Error Not_found
+  | None -> Error (Not_found Missing_receipt)
+  | Some event when event.kind <> expected -> Error (Not_found Receipt_kind)
   | Some { observed_version = None; _ } -> Error Unavailable
   | Some { observed_version = Some observed; _ }
     when not (String.equal lookup.fact_version observed.fact_version) -> Error Unavailable
@@ -305,9 +336,9 @@ let read_retrieval ~(config : Workspace.config) ~keeper ~manifest lookup =
 ;;
 
 let read_carrier ~config ~keeper ~turn_ref ~index manifest ordinal =
-  if index <> Snapshot.message_part_index manifest ordinal
-     || Snapshot.reply_omits_messages ~config manifest ~parts:[index]
-  then Error Not_found
+  if index <> Snapshot.message_part_index manifest ordinal then Error (Not_found Context_carrier)
+  else if Snapshot.reply_omits_messages ~config manifest ~parts:[index]
+  then Error (Not_found Wire_omission)
   else read_captured_message ~config ~keeper ~turn_ref ~index manifest
 ;;
 
@@ -316,8 +347,8 @@ let verify_automatic_capture ~config ~keeper ~turn_ref ~index ~(manifest : Snaps
   match snapshot.reply_request_node_id, snapshot.automatic_memory_digest with
   | Some _, Some digest ->
     let* message = read_carrier ~config ~keeper ~turn_ref ~index manifest digest.captured_message_index in
-    if Keeper_fleet_context.is_outside_carrier message then Ok digest else Error Not_found
-  | None, _ | Some _, None -> Error Not_found
+    if Keeper_fleet_context.is_outside_carrier message then Ok digest else Error (Not_found Context_carrier)
+  | None, _ | Some _, None -> Error (Not_found Capture_binding)
 ;;
 
 let source_fact_json ?source_turn_refs (memory_id, fact_version) ~claim ~status ~events =
@@ -373,14 +404,14 @@ let read_world_recall ~config ~keeper ~turn_ref ~index ~(manifest : Snapshot.man
     let* message = read_carrier ~config ~keeper ~turn_ref ~index manifest recall.world_message_index in
     if message.role <> Message.User || message.origin <> Message.System_context
        || message.name <> None || message.tool_call_id <> None || message.metadata <> []
-    then Error Not_found
+    then Error (Not_found Context_carrier)
     else
       (match message.content with
        | [ Text _ ] -> Ok recall.world_facts
        | [] | _ :: _ :: _
        | [ (Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _ | ToolResult _
-           | ToolReference _ | Image _ | Document _ | Audio _) ] -> Error Not_found)
-  | None, _ | Some _, None -> Error Not_found
+           | ToolReference _ | Image _ | Document _ | Audio _) ] -> Error (Not_found Context_carrier))
+  | None, _ | Some _, None -> Error (Not_found Capture_binding)
 ;;
 
 let world_capture_json ~schema ~turn_ref ~index payload =
@@ -460,7 +491,7 @@ let read_world_source ~(config : Workspace.config) ~turn_ref ~index ~can_read_so
       ~event_seq ~can_read_source
     |> Result.map_error (fun _ -> Unavailable) in
   match source with
-  | None -> Error Not_found
+  | None -> Error (Not_found World_source)
   | Some (keeper, receipt) ->
     let facts = List.filter_map
         (fun (source : Librarian_lifecycle.world_promotion_source) ->
@@ -513,7 +544,7 @@ let read_captured_world ~config ~keeper ~turn_ref ~index ~manifest ~can_read_sou
   let respond facts capture = match view with
     | Capture -> Ok (capture ())
     | Evidence { fact_id; evidence } ->
-      let* fact = require_evidence (List.find_opt (fun (fact : World_history.captured) ->
+      let* fact = require_evidence World_member (List.find_opt (fun (fact : World_history.captured) ->
           String.equal fact_id fact.fact_id) facts) in
       read_evidence fact evidence
   in
@@ -525,7 +556,7 @@ let read_captured_world ~config ~keeper ~turn_ref ~index ~manifest ~can_read_sou
        respond [fact] (fun () ->
          world_capture_json ~schema:"masc.reply-world-fact.v1" ~turn_ref ~index
            [ "fact", `Assoc (captured_fields fact) ])
-     | World_search, Search_page {query; all_terms_count; facts} ->
+     | World_search, World_reader.Search_page {query; all_terms_count; facts} ->
        respond (List.map snd facts) (fun () ->
          let hit (position, fact) =
            `Assoc (("position", `Int position) :: captured_fields fact) in
@@ -533,7 +564,7 @@ let read_captured_world ~config ~keeper ~turn_ref ~index ~manifest ~can_read_sou
            [ "query", `String query
            ; "all_terms_count", Json_encode.option (fun n -> `Int n) all_terms_count
            ; "facts", `List (List.map hit facts) ])
-     | World_fact, Search_page _ | World_search, By_id _ -> Error Not_found)
+     | World_fact, World_reader.Search_page _ | World_search, By_id _ -> Error (Not_found World_result))
   | World_recall ->
     let* facts = read_world_recall ~config ~keeper ~turn_ref ~index ~manifest in
     let historical ({fact_id; claim; revision; updated_seq; selection_use = _} : Snapshot.captured_world_fact) =
@@ -549,7 +580,7 @@ let read_manifest ~config ~keeper ~turn_ref = function
     (match Reply_capture.resolve ~config ~keeper ~reply_id ~expected_turn:(Some turn_ref) with
      | Ok (Reply_capture.Captured { manifest; _ }) -> Ok manifest
      | Ok (Legacy _ | Unobserved _ | Storage_failed _ | Capture_unavailable _)
-     | Error Reply_capture.Not_found -> Error Not_found
+     | Error Reply_capture.Not_found -> Error (Not_found Capture_binding)
      | Error Reply_capture.Unavailable -> Error Unavailable)
 ;;
 
@@ -599,6 +630,8 @@ let handle_get state req reqd keeper =
           read ~config ~keeper ~can_read_source ~reply_id lookup)
       with
       | Ok json -> respond ~status:`OK json
-      | Error Not_found -> error ~status:`Not_found "reply memory receipt not found"
+      | Error (Not_found stage) ->
+        Log.Dashboard.debug "keeper_reply_memory_evidence stage=%s" (stage_name stage);
+        error ~status:`Not_found "reply memory receipt not found"
       | Error Unavailable -> error ~status:`Service_unavailable "reply memory evidence unavailable"
 ;;

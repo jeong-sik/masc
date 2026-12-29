@@ -1698,7 +1698,7 @@ let test_reply_memory_formation () =
             (path 1 ^ "&expected_base_path=%2Felsewhere&expected_masc_root=%2Felsewhere") 409 : string);
   ignore (expect "duplicate input" admin (path 1 ^ "&index=2") 400 : string);
   ignore (expect "invalid part" admin (path ~index:"-1" 1) 400 : string);
-  ignore (expect "captured result without receipt" admin (path 1) 404 : string);
+  let missing = expect "captured result without receipt" admin (path 1) 404 |> json_body in
   let receipt : Events.event =
     { recorded_at = snapshot.updated_at
     ; memory_id
@@ -1719,7 +1719,9 @@ let test_reply_memory_formation () =
   ignore (expect "structured mirror diverges from the wire content" admin (path 5) 404 : string);
   ignore (expect "assistant is not the captured tool result" admin (path ~index:"1" 1) 404 : string);
   ignore (expect "another version" admin (path ~version:("sha256:" ^ String.make 64 'b') 1) 404 : string);
-  List.iter (fun (turn, label) -> ignore (expect label admin (path turn) 404 : string))
+  List.iter (fun (turn, label) ->
+    let refused = expect label admin (path turn) 404 |> json_body in
+    check bool "diagnostic details stay private" true (Yojson.Safe.equal missing refused))
     [ 6, "structured blocks"; 7, "wrong owner"; 8, "extra block"; 9, "contradictory claim"
     ; 10, "duplicate field"; 11, "correct IDs on another claim"; 12, "wrong query"; 13, "wrong scope"
     ; 14, "omitted result"; 15, "omitted call"; 17, "receipt records another query"

@@ -818,8 +818,8 @@ the browser supports it.
 The listener paints a 1920 × 1080 picture from the current programme,
 speaker and item already received by the radio player. For a viewport of
 at most 960 physical pixels across it draws at 960 × 540 until the listener
-enters full screen. The picture follows the
-player's handover, including a deferred change after speech. It clears
+enters full screen. The picture follows the player's handover, including
+a deferred change after speech. It clears
 expired credits and suspends painting while hidden or replaying an earlier
 show. The receiver needs neither a live console nor a connection to the
 studio. It never sends a video request to the private station. This is an
@@ -827,9 +827,17 @@ automatic visualisation, independent of a producer's manual cuts.
 
 When a station picture or video is already playing on the stage, the
 receiver gives that player priority. **View stage** jumps to the original
-media and **Full screen** includes its credits. When the stage closes,
+media and **Full screen** includes its credits. If a video finishes
+early, its last frame can stay on the stage until the station changes
+or closes that cue. When the stage closes,
 the automatic picture resumes if it was on. Switching the picture never
 creates another player or starts a second audio source.
+
+If the public receiver takes over during a station restart, **Backup**
+identifies its transmission. The picture follows the item the relay can
+still play or its approved station break. It clears expired credits even
+while reconnecting. A new or returning listener can keep the picture on.
+The relay cannot attach to a local studio.
 
 Upgrade the public receiver and station from the same package. The receiver
 needs the shared picture modules in its list of page files. See
@@ -922,7 +930,8 @@ and how late the audio and video inputs reached the encoder relative to
 the end of each frame interval. This does not measure listener latency.
 On a cut the HLS writer gives the new picture up to one segment (two
 seconds) from observation before falling back to colour bars and silence.
-The overall six-second write deadline still applies. This wait leaves
+This wait may use at most half of the time left before the six-second
+write deadline, leaving time to send the fallback. The wait leaves
 the studio screens and station clock running. The console counts
 repeats, colour bars and silent blocks separately.
 The meter measures the current block's input peak before AAC encoding. It

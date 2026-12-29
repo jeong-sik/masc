@@ -18,7 +18,14 @@ from station_breaks import Rotation, StationBreaks, StationClip
 from studio_hls import CUT_WAIT, Simulcast
 from studio_output import Output, Permit
 from studio_sound import Cue, Recording, Sound, Speech, _approved, master
-from studio_stream import IN_USE, NOT_LIVE, PICTURE_TIMEOUT, Frame, Programme, Transmission
+from studio_stream import (
+    IN_USE,
+    NOT_LIVE,
+    PICTURE_TIMEOUT,
+    Frame,
+    Programme,
+    Transmission,
+)
 
 SEND = "/studio/publish?ch="
 WATCH = "/studio/watch?ch="
@@ -333,40 +340,64 @@ class LocalStudio(receiver.StationCase):
         output, permit = self.grant(b"local")
         first = Cue("first", Speech("first.mp3"), self.at, self.at + 10)
         second = Cue("second", Speech("second.mp3"), self.at, self.at + 10)
+
+        async def exercise(following: Cue, delay: float) -> None:
+            initial = Programme({}, first.end, first)
+            room = Transmission(lambda: initial, self.air.clock)
+            room.programme = initial
+            room.picture = Frame(initial, FIRST, 1, 0)
+            waiting = asyncio.Event()
+            reads = []
+
+            async def decode(cue: Cue | None, at: float) -> bytes:
+                reads.append(cue)
+                if len(reads) == 1:
+                    room.invalidate()
+                return b"one" if cue == first else b"two"
+
+            async def next_frame(previous: int | None) -> None:
+                waiting.set()
+                await room.next_frame(previous)
+
+            stream = Simulcast(output, permit, "main", room.identity, room.latest, next_frame,
+                               room.clock, PICTURE_TIMEOUT)
+            with patch.object(stream.sound, "block", new=decode):
+                async with asyncio.timeout(2), asyncio.TaskGroup() as group:
+                    due = asyncio.get_running_loop().time() - delay
+                    sample = group.create_task(stream._sample(due, None, False))
+                    await waiting.wait()
+                    self.assertFalse(sample.done())
+                    room.programme = Programme({}, following.end, following)
+                    room.picture = Frame(room.programme, SECOND, 2, 0)
+                    room.advanced.set()
+            frame, audio = sample.result()
+            self.assertIs(frame, room.picture)
+            self.assertEqual(audio, b"one" if following == first else b"two")
+            self.assertEqual(reads, [first] if following == first else [first, second])
+
         for following, delay in ((second, 0), (first, 0), (second, CUT_WAIT + 0.25)):
             with self.subTest(following=following.segment, delay=delay):
-                initial = Programme({}, first.end, first)
-                room = Transmission(lambda: initial, self.air.clock)
-                room.programme = initial
-                room.picture = Frame(initial, FIRST, 1, 0)
-                waiting = asyncio.Event()
-                reads = []
+                await exercise(following, delay)
 
-                async def decode(cue: Cue | None, at: float) -> bytes:
-                    reads.append(cue)
-                    if len(reads) == 1:
-                        room.invalidate()
-                    return b"one" if cue == first else b"two"
-
-                async def next_frame(previous: int | None) -> None:
-                    waiting.set()
-                    await room.next_frame(previous)
-
-                stream = Simulcast(output, permit, "main", room.identity, room.latest, next_frame,
-                                   room.clock, PICTURE_TIMEOUT)
-                with patch.object(stream.sound, "block", new=decode):
-                    async with asyncio.timeout(2), asyncio.TaskGroup() as group:
-                        due = asyncio.get_running_loop().time() - delay
-                        sample = group.create_task(stream._sample(due, None, False))
-                        await waiting.wait()
-                        self.assertFalse(sample.done())
-                        room.programme = Programme({}, following.end, following)
-                        room.picture = Frame(room.programme, SECOND, 2, 0)
-                        room.advanced.set()
-                frame, audio = sample.result()
-                self.assertIs(frame, room.picture)
-                self.assertEqual(audio, b"one" if following == first else b"two")
-                self.assertEqual(reads, [first] if following == first else [first, second])
+    async def test_overdue_cut_without_a_picture_can_still_send_silence_and_resume(self) -> None:
+        output, permit = self.grant(b"local")
+        next_show = Programme({}, None)
+        room = Transmission(lambda: next_show, self.air.clock)
+        stream = Simulcast(output, permit, "main", room.identity, room.latest, room.next_frame,
+                           room.clock, PICTURE_TIMEOUT)
+        # Five seconds of upstream delay leave one second to wait, check
+        # the grant and deliver a slate before the encoder would be lost.
+        clock = asyncio.get_running_loop().time
+        due = clock() - 5
+        async with asyncio.timeout_at(due + PICTURE_TIMEOUT):
+            frame, audio = await stream._sample(due, 1, False)
+        self.assertIsNone(frame)
+        self.assertEqual(audio, stream.sound.silence)
+        self.assertGreater(stream.max_cut_wait, 0)
+        room.programme = next_show
+        room.picture = Frame(next_show, SECOND, 2, clock())
+        following, _ = await stream._sample(clock(), None, True)
+        self.assertIs(following, room.picture)
 
     async def test_unapproved_local_copy_can_only_fall_back_to_a_declared_approved_master(self) -> None:
         approved = b"ID3 approved"

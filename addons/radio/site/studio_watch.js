@@ -118,9 +118,11 @@
     // fullscreen surface during a cut. Wait for the first playable frame
     // before taking over from a listener's automatic picture.
     const live = channel && !broadcast.hidden && !window.RadioReplay?.session?.active;
-    const hasVideo = !video.hidden && video.hasAttribute("src") && !video.error && !video.ended;
+    // An early media end leaves the last frame on an active stage. The
+    // playout cue, not the clip duration, determines when to leave it.
+    const hasVideo = !video.hidden && video.hasAttribute("src") && !video.error;
     const hasImage = !image.hidden && image.hasAttribute("src") && (!image.complete || image.naturalWidth > 0);
-    const ready = (hasVideo && video.readyState >= 2) || (hasImage && image.complete);
+    const ready = (hasVideo && !video.ended && video.readyState >= 2) || (hasImage && image.complete);
     nativeStage = Boolean(live && (ready || (nativeStage && (hasVideo || hasImage))));
     if (!nativeStage && document.fullscreenElement === broadcast) document.exitFullscreen().catch(() => {});
     label();

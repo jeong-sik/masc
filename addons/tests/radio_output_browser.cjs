@@ -17,16 +17,18 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
   const publicOrigin = await command("aircheck");
   const report = { errors: [], writes: [], privateRequests: [], devices: [] };
   const contexts = [];
+  let holdStage;
   async function open(base, width = 1440) {
     const ctx = await browser.newContext({ locale: "ko-KR", viewport: { width, height: 960 }, serviceWorkers: "block" });
     contexts.push(ctx);
     ctx.setDefaultTimeout(15000);
-    await ctx.route("**/*", route => {
+    await ctx.route("**/*", async route => {
       const request = route.request();
       const url = new URL(request.url());
       if (!["GET", "HEAD"].includes(request.method())) report.writes.push(url.pathname);
       if (base === publicOrigin && url.pathname.startsWith("/studio/")) report.privateRequests.push(url.pathname);
       if (url.origin !== base || !["GET", "HEAD"].includes(request.method())) return route.abort();
+      if (holdStage && base === publicOrigin && url.pathname.startsWith("/media/")) await holdStage;
       return route.continue();
     });
     await ctx.exposeBinding("deviceUsed", (_, name) => report.devices.push(name));
@@ -319,11 +321,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     // Hold the next response until the page has observed the src change
     // and painted with the new image still in flight.
     let release;
-    const pending = new Promise(resolve => { release = resolve; });
-    await publicPage.route("**/media/*", async route => {
-      await pending;
-      await route.fallback();
-    }, { times: 1 });
+    holdStage = new Promise(resolve => { release = resolve; });
     const duringCut = () => publicPage.evaluate(() => ({
       auto: !document.getElementById("studio-screen").hidden,
       stage: !document.getElementById("stage-jump").hidden,
@@ -338,6 +336,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
       report.stage.pending = await duringCut();
       assert.deepEqual(report.stage.pending, { auto: false, stage: true, fullscreen: !!report.fullscreen });
     } finally {
+      holdStage = null;
       release();
     }
     await publicPage.waitForFunction(() => document.getElementById("stage-image").naturalWidth === 640);

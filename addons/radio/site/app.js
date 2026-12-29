@@ -1081,9 +1081,13 @@
     const stage = playing ? null : data.stage;
     // Project only current credits at the boundary. Do not give a painter
     // the script, requests, provider URLs, playlist or a playback handle.
-    window.RadioStudioWatch?.observe(data.continuity ? null : {
+    // The public relay has its own approved breaks and clock. A listener
+    // can keep watching those without reconnecting a studio or replaying
+    // a stale title from the unavailable origin.
+    window.RadioStudioWatch?.observe({
       channel: data.channel.id, name: data.channel.name, now: data.now,
-      programme: data.show?.title, host: data.show?.credit, until: data.show?.end ?? null,
+      continuity: data.continuity === true, programme: data.continuity ? "" : data.show?.title,
+      host: data.show?.credit, until: data.show?.end ?? null,
       state: stage ? "live" : data.state, kind: stage ? "stage" : playing?.kind,
       start: playing?.started_at ?? stage?.started ?? null,
       end: playing?.ends_at ?? stage?.until ?? null,
@@ -1100,7 +1104,7 @@
     pill.classList.toggle("is-waiting", data.state === "waiting");
     pill.classList.toggle("is-off-schedule", data.state === "off_schedule");
     stateEl.textContent = data.state === "live"
-      ? requestText("ON AIR", "방송 중")
+      ? (data.continuity ? requestText("BACKUP", "예비 방송") : requestText("ON AIR", "방송 중"))
       : (data.state === "off_schedule"
         ? requestText("OFF SCHEDULE", "쉬는 시간")
         : (data.state === "waiting" ? requestText("STANDBY", "준비 중") : requestText("OFF AIR", "방송 멈춤")));
@@ -1325,8 +1329,8 @@
       const selectedObj = (data.channels || []).find((c) => c.id === data.selected_channel);
       liveRoom?.configure(data.continuity ? null : data.capabilities?.live_voice,
         selectedObj?.id === activeChannel ? selectedObj : null);
-      window.RadioStudioWatch?.configure(!isMiniPopup && !data.continuity && selectedObj?.id === activeChannel
-        ? activeChannel : null, data.station?.name, data.capabilities?.studio === "/studio");
+      window.RadioStudioWatch?.configure(!isMiniPopup && selectedObj?.id === activeChannel
+        ? activeChannel : null, data.station?.name, !data.continuity && data.capabilities?.studio === "/studio");
       const schedHead = $("schedule-heading");
       if (schedHead) {
         schedHead.textContent = selectedObj ? `${requestText("Schedule", "편성표")} · ${selectedObj.name}` : requestText("Channel Schedule", "편성표");

@@ -213,10 +213,12 @@ class Simulcast:
         loop = asyncio.get_running_loop()
         now = loop.time()
         at = self.clock() - (now - due)
-        # A backed-up encoder can first observe a cut after the nominal
-        # picture time has passed. Allow the publisher a real chance to
-        # respond. The outer encoder deadline still bounds total lateness.
-        cut_deadline = now + CUT_WAIT
+        # Let a late publisher catch the cut, but reserve at least half
+        # of the remaining write budget for the sound, permission check
+        # and both pipes. Otherwise the outer timeout can kill the encoder
+        # before it gets to send even one emergency frame.
+        remaining = max(0.0, due + self.timeout - now)
+        cut_deadline = now + min(CUT_WAIT, remaining / 2)
         frame = self.latest()
         if frame and frame.number == previous and loop.time() < due + 1 / self.picture.fps:
             # A slightly late JPEG still fits in the current interval.

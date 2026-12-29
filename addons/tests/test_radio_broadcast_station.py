@@ -163,9 +163,115 @@ class FakeSpotify(SpotifySync):
         self.synced.append((key, uri))
         return {"synced": True, "uri": uri, "key": key, "force": force}
 
-    def stop(self, *, again: bool = False) -> dict:
+    def stop(self, *, again: bool = False, only_unconfirmed: bool = False) -> dict:
         self.stopped += 1
         return {"stopped": True}
+
+
+class SoloistReceiptTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.home = Path(self.temp.name)
+        (self.home / "bin").mkdir(mode=0o700)
+        cli = self.home / "bin" / "soloist"
+        cli.write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$1" >> calls\n'
+            'cat "$1.reply"\nexit "$(cat "$1.exit")"\n',
+            encoding="utf-8",
+        )
+        cli.chmod(0o700)
+        self.uri = "spotify:track:" + "a" * 22
+        self.reply("play")
+        self.reply("pause")
+        self.sync = SpotifySync(Soloist(self.home))
+
+    def reply(self, action, body=b'{"ok":true}', exit_code=0):
+        (self.home / (action + ".reply")).write_bytes(body)
+        (self.home / (action + ".exit")).write_text(str(exit_code), encoding="ascii")
+
+    def calls(self):
+        return (self.home / "calls").read_text(encoding="ascii").splitlines()
+
+    def test_no_failed_command_can_satisfy_an_identical_request(self):
+        from inputs import Refusal
+        for index, (reply, code) in enumerate([
+            (b'{"ok":false,"error":"private text"}', 0), (b'{"ok":true}', 7),
+            (b'{"ok":1}', 0), (b'{"ok":"true"}', 0), (b'{"ok":null}', 0),
+            (b'{}', 0), (b'{"ok":false,"ok":true}', 0), (b'{"ok":true,"error":"private text"}', 0),
+            (b'{"ok":true,"command":"pause"}', 0), (b'{"ok":true,"uri":"another"}', 0),
+            (b'[]', 0), (b'', 0), (b'not JSON', 0), (b'\xff', 0), (b'{"ok":true,"rate":NaN}', 0),
+        ]):
+            with self.subTest(reply=reply, code=code):
+                self.reply("play", reply, code)
+                key = f"test-{index}"
+                with self.assertRaises(Refusal) as caught:
+                    self.sync.sync(key, self.uri)
+                self.assertNotIn("private text", str(caught.exception))
+                self.reply("play", json.dumps({"ok": True, "command": "play", "uri": self.uri,
+                                               "detail": "private text"}).encode())
+                accepted = self.sync.sync(key, self.uri)
+                self.assertFalse(accepted.get("unchanged", False))
+                self.assertEqual(accepted["receipt"], "wrapper_acknowledged")
+                self.assertNotIn("private text", repr(accepted))
+                self.assertTrue(self.sync.sync(key, self.uri)["unchanged"])
+                self.assertEqual(self.calls(), ["play"] * (2 * (index + 1)))
+
+    def test_refused_force_and_pause_preserve_the_right_to_try_again(self):
+        from inputs import Refusal
+        self.sync.sync("one", self.uri)
+        self.reply("play", b'{"ok":false}')
+        with self.assertRaises(Refusal):
+            self.sync.sync("one", self.uri, force=True)
+        self.reply("play")
+        self.assertFalse(self.sync.sync("one", self.uri).get("unchanged"))
+        self.assertFalse(self.sync.stop(only_unconfirmed=True)["stopped"])
+        self.reply("pause", b'{"ok":false}')
+        with self.assertRaises(Refusal):
+            self.sync.stop()
+        self.assertFalse(self.sync.stop()["stopped"])
+        self.assertEqual(self.calls(), ["play", "play", "play", "pause"])
+        self.reply("pause")
+        self.assertTrue(self.sync.stop(again=True)["stopped"])
+        self.assertTrue(self.sync.stop(again=True)["unchanged"])
+        self.assertEqual(self.calls(), ["play", "play", "play", "pause", "pause"])
+        self.assertFalse(self.sync.sync("one", self.uri).get("unchanged"))
+
+    async def test_monitor_keeps_no_channel_for_a_declined_or_unanswered_start(self):
+        local = LocalPlayback(spotify_sync=self.sync)
+        segment = {"id": 7, "channel": "main", "track": {"source": TrackSource.SPOTIFY, "id": self.uri}}
+        self.reply("play", b'{"ok":false}')
+        with self.assertLogs("radio.air", "WARNING"):
+            await local.play_segment_async(segment, self.home)
+        self.assertIsNone(local.playing_channel)
+        self.assertEqual(self.calls(), ["play"])
+        self.reply("play", b'')
+        with self.assertLogs("radio.air", "WARNING"):
+            await local.play_segment_async(segment, self.home)
+        self.assertIsNone(local.playing_channel)
+        self.assertEqual(self.calls(), ["play", "play", "pause"])
+        self.reply("play")
+        await local.play_segment_async(segment, self.home)
+        self.assertEqual(local.playing_channel, "main")
+        await local.stop_async()
+        self.assertEqual(self.calls(), ["play", "play", "pause", "play", "pause"])
+
+    def test_unconfirmed_child_exit_prevents_replacement_or_successful_stop(self):
+        from inputs import Refusal
+        native = Mock(pid=7)
+        native.poll.return_value = None
+        native.wait.side_effect = subprocess.TimeoutExpired("local player", 1)
+        driver = self.sync.soloist
+        with patch.object(driver, "mode", "native"), patch.object(driver, "start_native_track", return_value=native) as start:
+            self.sync.sync("one", self.uri)
+            with self.assertRaises(Refusal):
+                self.sync.sync("two", self.uri)
+            start.assert_called_once()
+            with self.assertRaises(Refusal):
+                self.sync.stop()
+            native.poll.return_value = 0
+            self.assertTrue(self.sync.stop()["stopped"])
+            self.assertIsNone(self.sync.ended_native_attempt())
 
 
 class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
@@ -2056,7 +2162,7 @@ vm.runInNewContext(APP_JS, sandbox);
         solo_dir.mkdir(mode=0o700)
         (solo_dir / "bin").mkdir(mode=0o700)
         cli = solo_dir / "bin" / "soloist"
-        cli.write_text("#!/usr/bin/env python3\nimport json, sys\nprint(json.dumps({'args': sys.argv[1:]}))\n", encoding="utf-8")
+        cli.write_text("#!/usr/bin/env python3\nimport json, sys\nprint(json.dumps({'ok': True, 'args': sys.argv[1:]}))\n", encoding="utf-8")
         os.chmod(cli, 0o700)
         sync = SpotifySync(Soloist(solo_dir))
         u1 = "spotify:track:4cOdK2wGLETKBW3PvgPWqT"
@@ -3764,6 +3870,31 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         self.store.set_mode(PlaybackMode.OFF)
         self.assertEqual((await self.pub_client.get(f"/media/{aid}", headers=hdrs)).status, 404)
         self.assertIsNone((await (await self.pub_client.get("/on-air?ch=main", headers=hdrs)).json())["stage"])
+
+    async def test_wrapper_acknowledgement_is_required_on_loopback(self):
+        hdrs = {"Host": "127.0.0.1:18999", "Origin": self.local_origin}
+        play = {"uri": "spotify:track:" + "a" * 22, "key": "seg:1"}
+        cli = self.spotify.soloist.cli
+
+        def reply(ok):
+            data = json.dumps({"ok": ok, "detail": "private field"})
+            cli.write_text(f"#!/bin/sh\necho '{data}'\n", encoding="utf-8")
+
+        # Route these two requests through the actual controller.
+        with patch.object(self.spotify, "sync", SpotifySync.sync.__get__(self.spotify)), \
+                patch.object(self.spotify, "stop", SpotifySync.stop.__get__(self.spotify)):
+            for action, body, flag in [("sync", play, "synced"), ("stop", {}, "stopped")]:
+                reply(False)
+                refused = await self.loc_client.post("/spotify/" + action, headers=hdrs, json=body)
+                self.assertEqual(refused.status, 400)
+                self.assertNotIn("private field", await refused.text())
+                reply(True)
+                accepted = await self.loc_client.post("/spotify/" + action, headers=hdrs, json=body)
+                self.assertEqual(accepted.status, 200)
+                result = await accepted.json()
+                self.assertTrue(result[flag])
+                self.assertFalse(result.get("unchanged", False))
+                self.assertNotIn("private field", repr(result))
 
     async def test_soloist_exit_is_scoped_to_the_local_listener_and_the_native_attempt(self):
         uri = "spotify:track:4cOdK2wGLETKBW3PvgPWqT"

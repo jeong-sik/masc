@@ -81,8 +81,10 @@ async function studioSession(parent, { prefix, url, serveScore, directory, initi
       return route.continue()
     })
     await page.route(prefix + '**', serveScore)
-    let served = false
+    let served = false, styled = false
     if (mode === 'observe') {
+      const style = await readFile(new URL('./observed-studio.css', import.meta.url))
+      await page.route(url + 'studio-web/studio.css', route => { styled = true; return route.fulfill({ body: style, contentType: 'text/css' }) })
       const replacement = await readFile(new URL('./observed-tracks.mjs', import.meta.url))
       await page.route(url + 'studio-web/track-panel.mjs', route => { served = true; return route.fulfill({ body: replacement, contentType: 'text/javascript' }) })
     }
@@ -130,6 +132,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory, initi
     if (exercise) {
       await page.locator('.rt-music-studio .music-studio').waitFor()
       assert.equal(served, mode === 'observe')
+      assert.equal(styled, mode === 'observe')
       await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts)
       assert.equal(fonts.length,0,'Toggling tracks does not play notes')
       assert.deepEqual(errors, [])

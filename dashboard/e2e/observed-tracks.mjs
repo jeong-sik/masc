@@ -60,6 +60,7 @@ export function trackPanel(ui, repaint) {
   }
   function expand(open) {
     if (!open) {
+      // A second collapse can precede the resize that restores the first.
       if (!restoring) offset = tracks.scrollTop
       gripWasVisible = !grip.hidden
       observer.unobserve(tracks)
@@ -69,16 +70,23 @@ export function trackPanel(ui, repaint) {
     grip.hidden = !open || !gripWasVisible
     toggle.setAttribute('aria-expanded', String(open))
     toggle.title = open ? '트랙 목록 접기' : '트랙 목록 펼치기'
+    // A close and reopen in one frame can end at the original dimensions.
+    // A new observation still delivers the size for that open.
     if (open) observer.observe(tracks)
   }
   toggle.onclick = () => expand(tracks.hidden)
-  // The track list and grip share a grid with the score. Let the browser
-  // lay them out together before restoring scroll and drawing any canvases.
+  function showAddedTrack() {
+    // In score view the list itself can also be below the visible editor.
+    tracks.querySelector('.ms-track-row.is-selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+  // The track list and grip both change the space left for the score.
+  // Wait for layout before restoring scroll and drawing the canvases.
   const observer = new ResizeObserver(() => {
     layout()
     if (!restoring || !tracks.clientHeight) return
     restoring = false
-    tracks.scrollTop = offset
+    if (offset === null) showAddedTrack()
+    else tracks.scrollTop = offset
     repaint()
   })
   observer.observe(area)
@@ -91,8 +99,10 @@ export function trackPanel(ui, repaint) {
     },
     revealLast() {
       if (tracks.hidden) expand(true)
-      tracks.scrollTop = tracks.scrollHeight
-      if (restoring) offset = tracks.scrollTop
+      // A new part takes precedence over the saved offset. The list may
+      // get shorter before the observer restores its scroll position.
+      if (restoring) offset = null
+      else showAddedTrack()
     },
     close() { observer.disconnect() },
   }

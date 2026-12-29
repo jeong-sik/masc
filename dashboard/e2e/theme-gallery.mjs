@@ -145,9 +145,9 @@ function recordFailure(journey, stage, error) {
   errors.push(failure)
 }
 
-async function scenario(origin, mobile, journey, { route, sheets } = {}) {
+async function scenario(origin, mobile, journey, { route, sheets, cycle } = {}) {
   const size = mobile ? 'phone' : 'desktop'
-  const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
+  const viewport = mobile ? { width: 390, height: 844 } : { width: 1512, height: 982 }
   const deviceScaleFactor = journey === 'design-near-twice' ? 2 : 1
   // Firefox takes the touch viewport directly, without mobile meta-viewport emulation.
   const context = await browser.newContext({ viewport, screen: viewport, hasTouch: mobile, isMobile: mobile && engine !== firefox,
@@ -193,7 +193,7 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
     }
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
-    if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
+    if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture, cycle })
     if (journey === 'design-flow') return await checkDesignFlow({ page, origin, size, capture })
     if (journey === 'design-example') return await checkFlowExample({ page, directory, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture, sheets })
@@ -422,7 +422,7 @@ try {
     'editor',
     'routes',
   ]) {
-    if (journey !== 'studio') continue
+    if (journey !== 'studio' && journey !== 'design') continue
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     if (journey === 'design-question') {
@@ -441,7 +441,7 @@ try {
           await checkRoutes({ withView, size, directory, capture, errors })
           await withView('connector-issues', page => checkIssueTargets({ page, origin, mobile, capture }))
         } else {
-          await scenario(origin, mobile, journey, { sheets })
+          for(let cycle=0;cycle<(journey==='design'?8:1);cycle++)await scenario(origin, mobile, journey, { sheets, cycle })
         }
       } catch (error) {
         recordFailure(journey, mobile ? 'phone' : 'desktop', error)

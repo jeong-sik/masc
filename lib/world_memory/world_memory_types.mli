@@ -171,6 +171,10 @@ val validate_claim : string -> (string, string) result
     [(scope, claim)] via JSON array encoding (immune to delimiter collisions). *)
 val fact_id_of_claim : scope:scope -> claim:string -> string
 
+val fact_id_of_reproposal : scope:scope -> claim:string -> proposal -> string
+(** A new, as yet unclassified proposal after the original statement
+    folded into a shared claim. Replaying the same proposal is idempotent. *)
+
 (** The fact ID of a shared ledger claim within [scope] (RFC
     world-promotion-joins-the-ledger-claim §3.1). *)
 val fact_id_of_shared_claim : scope:scope -> claim_id:string -> string

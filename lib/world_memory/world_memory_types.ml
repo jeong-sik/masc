@@ -368,12 +368,19 @@ let validate_claim raw =
     else Ok trimmed)
 ;;
 
-let fact_id_of_claim ~scope ~claim =
-  let payload =
-    Yojson.Safe.to_string (`List [ `String (scope_to_string scope); `String (String.trim claim) ])
-  in
-  let hex = Agent_core_sha256.hex payload in
+let fact_id fields =
+  let hex = Agent_core_sha256.hex (Yojson.Safe.to_string (`List fields)) in
   "wf-" ^ String.sub hex 0 24
+;;
+
+let fact_id_of_claim ~scope ~claim =
+  fact_id [ `String (scope_to_string scope); `String (String.trim claim) ]
+;;
+
+let fact_id_of_reproposal ~scope ~claim (proposal : proposal) =
+  let sources = List.sort_uniq String.compare proposal.source_fact_ids in
+  fact_id [ `String "reproposal"; `String (scope_to_string scope); `String (String.trim claim)
+          ; `String proposal.keeper_id; `List (List.map (fun id -> `String id) sources) ]
 ;;
 
 (* The fact a shared ledger claim names (RFC
@@ -381,11 +388,7 @@ let fact_id_of_claim ~scope ~claim =
    the curator classified into one ledger claim are one world fact, whatever
    their texts say. *)
 let fact_id_of_shared_claim ~scope ~claim_id =
-  let payload =
-    Yojson.Safe.to_string (`List [ `String "shared_claim"; `String (scope_to_string scope); `String claim_id ])
-  in
-  let hex = Agent_core_sha256.hex payload in
-  "wf-" ^ String.sub hex 0 24
+  fact_id [ `String "shared_claim"; `String (scope_to_string scope); `String claim_id ]
 ;;
 
 type shared_claim =

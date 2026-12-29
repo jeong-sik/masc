@@ -3,9 +3,8 @@
 
 open World_memory_types
 
-(** Names the claim of the shared ledger that these memories of a Keeper were
-    classified into, when they name exactly one. *)
-type shared_claims = keeper_id:string -> source_fact_ids:string list -> shared_claim option
+(** Names a claim only when all of a Keeper's cited sources belong to it. *)
+type shared_claims = World_memory_sources.shared_claims
 
 val apply
   :  base_path:string
@@ -22,10 +21,13 @@ val apply
     (§3.1): the fact shows the latest text, names every proposer, and
     supersedes the active facts proposed earlier whose sources name the same
     claim. It is [Canonical] once two Keepers proposed it and [Consolidated]
-    while the claim is [corroborated]; it never steps down. Another promotion
-    joins the fact that shows its text, or becomes a fact of its own. A terminal
-    ([Superseded] or [Molted]) fact takes no promotion. Facts that share a facet
-    stay separate facts (§3.3).
+    while the claim is [corroborated]; it never steps down. Without an
+    explicit common claim the promotion keeps the World identity of its
+    scope and exact text. It cannot add support to a ledger claim by matching
+    the wording that claim currently displays. A terminal ([Superseded] or
+    [Molted]) fact takes no promotion. A new proposal of an already folded
+    statement has its own identity until classified. Facts that share a
+    facet stay separate facts (§3.3).
 
     Returns the facts written, the edges added, the digest, and whether the
     digest changed. *)
@@ -33,7 +35,7 @@ val apply
 val fold
   :  base_path:string
   -> now:float
-  -> shared_claim:shared_claims
+  -> sources:World_memory_sources.t
   -> (world_edge list * bool, World_memory_db.error) result
 (** Folds the facts that the shared ledger classifies now into their claims'
     facts, in one transaction (§3.1): each takes the latest of those facts'

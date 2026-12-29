@@ -33,7 +33,7 @@ export function named({ frame, nodes }: Remembered, mark: string): Answers['name
     : refuse('no_place', `there is no ${mark} in the drawing at ${frame}`)
 }
 
-function measured({ worn, built }: Remembered, node: Placed): MeasuredElement {
+function measured({ worn, built }: Remembered, node: Placed, around: number | undefined): MeasuredElement {
   const { mark, tag, x, y, w, h, family, size, weight, ink } = node
   const part = built.places[mark]?.part
   const look = worn.looks[mark]
@@ -41,26 +41,31 @@ function measured({ worn, built }: Remembered, node: Placed): MeasuredElement {
   const fill = node.behind ?? node.fill
   return {
     mark, tag, label: label(node), x, y, width: w, height: h,
-    ...(part && { part }), ...(fill && { fill }),
+    ...(part && { part }), ...(around !== undefined && { around }), ...(fill && { fill }),
     ...(node.words && { font: { family, size, weight, ...(style && { style }), ...(ink && { ink }) } }),
   }
 }
 
-export function inspectAt(facts: Remembered, x: number, y: number): Answers['inspect'] {
-  const on = smallest(facts, x, y)
-  if (!on) return { path: [] }
+export function measuredIn(facts: Remembered): Answers['measured'] {
+  const { nodes, worn } = facts
+  const places = new Map(nodes.map(({ mark }, place) => [mark, place]))
   // Geometric overlap alone says nothing about containment. Follow the marked
   // parents, passing through boxes such as display:contents that have no size.
-  const nodes = new Map(facts.nodes.map(node => [node.mark, node]))
-  const seen = new Set<string>()
-  const path: MeasuredElement[] = []
-  let mark: string | undefined = on.mark
-  while (mark !== undefined) {
-    if (seen.has(mark)) return refuse('unreadable', 'a measured element contains itself')
-    seen.add(mark)
-    const node = nodes.get(mark)
-    if (node) path.push(measured(facts, node))
-    mark = node ? node.within : facts.worn.looks[mark]?.bare?.within
+  const around = ({ within }: Placed): number | undefined => {
+    const met = new Set<string>()
+    for (let mark = within; mark !== undefined; mark = worn.looks[mark]?.bare?.within) {
+      const place = places.get(mark)
+      if (place !== undefined) return place
+      if (met.has(mark)) return refuse('unreadable', 'an element without a size contains itself')
+      met.add(mark)
+    }
+    return undefined
   }
-  return { path: path.reverse() }
+  return {
+    elements: nodes.map((node, place) => {
+      const outer = around(node)
+      if (outer !== undefined && outer >= place) return refuse('unreadable', 'a measured element comes before what it lies in')
+      return measured(facts, node, outer)
+    }),
+  }
 }

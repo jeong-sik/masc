@@ -16,7 +16,9 @@ import { RoutedScreen } from '../../test-support/routed-screen'
 import { DesignBoard } from './design-board'
 
 const shots = [{ frame: '390', width: 390, height: 900, picture: '4'.repeat(64), glance: '4'.repeat(64) }]
-const [around, heading] = answers.inspect.path
+// The cushion puts its pin at y=450, and the sample heading is higher up.
+const elements = answers.elements.elements.map(box => ({ ...box, y: box.y + 410 }))
+const [around, heading] = elements
 
 let board: string
 let count = 0
@@ -47,7 +49,7 @@ beforeEach(() => {
   })
   chats = keeperChats()
   way = (url, init) => chats.fetch(url, init)
-  instead = body => (body.includes('"kind":"inspect"') ? { status: 'confirmed', result: answers.inspect } : undefined)
+  instead = body => (body.includes('"kind":"elements"') ? { status: 'confirmed', result: { elements } } : undefined)
   loses = () => false
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -104,7 +106,7 @@ it('goes at once to the Keeper that drew the draft, about the element that was p
   // The same words at the same place, about the heading there, are other words.
   await leave('더 크게')
   await waitFor(() => expect(sent()).toHaveLength(2))
-  expect(bread.pins?.map(({ picked }) => picked)).toEqual([around!.mark, undefined])
+  expect(bread.pins?.map(({ picked }) => picked)).toEqual([around!.mark, heading!.mark])
 })
 
 it.each([404, 403])('goes along with the answer when the conversation lookup returns %i', async (status) => {

@@ -26,6 +26,6 @@ val linked_marks : Design_studio_store.db -> design:string -> draft:int -> (stri
 val replace_sources :
   Design_studio_store.t -> design:string -> draft:int -> mark:string -> revision:int -> sources ->
   now:float -> (snapshot result_of_change, string) result
-(** The caller checks the mark against the measured path of this drawing.
+(** The caller checks the mark against what was measured in this drawing.
     Both roles change together or neither does. Revision zero means the
     element has never had a link, even an explicit unlink has a revision. *)

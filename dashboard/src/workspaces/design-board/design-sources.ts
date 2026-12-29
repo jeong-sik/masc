@@ -9,7 +9,7 @@ import './design-sources.css'
 
 type Props = {
   line: Line
-  fields: Readings['inspect']
+  fields: Readings['elements']
   mark: string
   name: string
 }

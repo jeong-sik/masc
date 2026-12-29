@@ -1,6 +1,6 @@
 /** The drafts as they stand before the person. One box scrolls them all, so each is at the same place of its page. */
 
-import { useEffect, useState, type ChangeEvent, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useState, type ChangeEvent, type ReactNode } from 'react'
 import './design-stage.css'
 import { html } from '../../lib/html'
 import type { Shot } from './design-answers'
@@ -14,6 +14,7 @@ import { DesignPins, EarlierWords, holding, type Pinning } from './design-pinnin
 import type { Left } from './design-pins'
 import { ReferencePicture, type ReferenceImage } from './design-reference'
 import type { Stand } from './design-stand'
+import { Outlines, useTouch } from './design-touch'
 
 /** Under the end of a page there is room for the clip, so that nothing of the page stays behind it. */
 const UNDER_THE_END = 88
@@ -26,6 +27,7 @@ const SHORTCUTS: readonly (readonly [string, string])[] = [
   ['H', '핀 숨기기 · 보이기'],
   ['+ / - / 0', '확대 · 축소 · 맞춤'],
   ['⌘ · Ctrl + 휠', '가리킨 곳에서 확대 · 축소'],
+  ['요소 끌기', '옮길 자리 제안 (Esc 취소)'],
   ['?', '단축키 안내 열기 · 닫기'],
 ]
 
@@ -53,16 +55,16 @@ export type Sheet = DraftSheet | {
   readonly before: undefined
 }
 
-function Page({ shelf, shot, page, scale, name, onTouch }: {
+function Page({ shelf, shot, page, scale, name, touch }: {
   shelf: Shelf; shot: Shot; page: DraftPage | undefined; scale: number; name: string
-  onTouch: (event: MouseEvent<HTMLElement>) => void
+  touch: ReturnType<typeof useTouch>['page']
 }) {
   const picture = shelf.picture(shot.picture).value
   switch (picture.kind) {
     case 'here':
       return html`
         <img
-          className="db-page" src=${picture.url} alt=${`${name} 시안`} decoding="sync" draggable=${false} onClick=${onTouch}
+          className="db-page" src=${picture.url} alt=${`${name} 시안`} decoding="sync" draggable=${false} ...${touch}
         />
         ${page && html`<${Near} key=${shot.picture} shelf=${shelf} page=${page} shot=${shot} scale=${scale} />`}`
     case 'coming':
@@ -173,13 +175,29 @@ function ShortcutHelp({ onClose }: { onClose: () => void }) {
     </aside>`
 }
 
+/** The page of a draft, and what lies on it. */
+function Drawing({ shelf, sheet, shot, scale, stand, pinning, overlay }: {
+  shelf: Shelf; sheet: DraftSheet; shot: Shot; scale: number; stand: Stand; pinning: Pinning; overlay: Sheet | undefined
+}) {
+  const { draft, name, page, before } = sheet
+  const [held, hold] = useState<string | null>(null)
+  const touch = useTouch(pinning, draft, shot)
+  return html`
+    <${Page} shelf=${shelf} shot=${shot} page=${page} scale=${scale} name=${name} touch=${touch.page} />
+    ${overlay !== undefined && html`<${OverlayLayer} shelf=${shelf} sheet=${overlay} scale=${scale} stand=${stand} />`}
+    ${before !== undefined && html`
+      ${before.words.some(({ key }) => key === held) && html`<${Earlier} shelf=${shelf} shot=${before.shot} scale=${scale} />`}
+      <${EarlierWords} words=${before.words} shot=${shot} scale=${scale} onHold=${hold} />`}
+    <${Outlines} hand=${touch.hand} pinning=${pinning} draft=${draft} shot=${shot} scale=${scale} />
+    <${DesignPins} pinning=${pinning} draft=${draft} shot=${shot} scale=${scale} />`
+}
+
 /** One draft in its place. A page that is shorter than the others stays at its end while they scroll on. */
 function Pane({ shelf, sheet, paneWidth, left, inert, stand, pinning, overlay, children }: {
   shelf: Shelf; sheet: Sheet; paneWidth: number; left: number; inert: boolean
   stand: Stand; pinning: Pinning; overlay?: Sheet | undefined; children: ReactNode
 }) {
-  const { draft, name, shot, page, before } = sheet
-  const [held, hold] = useState<string | null>(null)
+  const { draft, name, shot } = sheet
   const { pane, zoom, height } = stand
   const scale = shot === undefined ? 1 : scaleFor(pane, shot.width, zoom)
   const drawn = shot === undefined ? null : { width: shot.width * scale, height: shot.height * scale }
@@ -192,22 +210,12 @@ function Pane({ shelf, sheet, paneWidth, left, inert, stand, pinning, overlay, c
         ? html`<p className="db-sheet db-none">이 폭으로 그린 그림이 없습니다.</p>`
         : html`
           <div className="db-sheet" style=${{ ...drawn, top: Math.min(0, height - UNDER_THE_END - drawn.height) }}>
-            ${draft === null ? html`<${ReferencePicture} image=${shot} />` : html`
-            <${Page}
-              shelf=${shelf} shot=${shot} page=${page} scale=${scale} name=${name}
-              onTouch=${({ currentTarget, clientX, clientY }: MouseEvent<HTMLElement>) => {
-                const at = placeOn(shot, currentTarget.getBoundingClientRect(), clientX, clientY)
-                if (at !== null) pinning.point({ kind: 'place', place: { draft, ...at } })
-              }}
-            />
-            ${overlay !== undefined && html`
-              <${OverlayLayer} shelf=${shelf} sheet=${overlay} scale=${scale} stand=${stand} />`}
-            ${before !== undefined && html`
-              ${before.words.some(({ key }) => key === held) && html`<${Earlier} shelf=${shelf} shot=${before.shot} scale=${scale} />`}
-              <${EarlierWords} words=${before.words} shot=${shot} scale=${scale} onHold=${hold} />`}
-            <${DesignPins} pinning=${pinning} draft=${draft} shot=${shot} scale=${scale} />`}
-            ${draft === null && overlay !== undefined && html`
-              <${OverlayLayer} shelf=${shelf} sheet=${overlay} scale=${scale} stand=${stand} />`}
+            ${sheet.draft === null
+              ? html`
+                <${ReferencePicture} image=${sheet.shot} />
+                ${overlay !== undefined && html`<${OverlayLayer} shelf=${shelf} sheet=${overlay} scale=${scale} stand=${stand} />`}`
+              : html`
+                <${Drawing} shelf=${shelf} sheet=${sheet} shot=${shot} scale=${scale} stand=${stand} pinning=${pinning} overlay=${overlay} />`}
           </div>`}
       <div className="db-foot">${children}</div>
     </figure>`
@@ -235,7 +243,7 @@ function Cushion({ stand, sheet, pinning }: { stand: Stand; sheet: DraftSheet; p
     if (view === undefined || box === undefined) return
     const top = (Math.max(view.top, box.top) + Math.min(view.bottom, box.bottom)) / 2
     const at = placeOn(shot, box, (box.left + box.right) / 2, top)
-    if (at !== null) pinning.point({ kind: 'place', place: { draft, ...at } })
+    if (at !== null) pinning.put({ draft, ...at })
   }
   return html`
     <button type="button" className="db-cushion" aria-label="그림에 말 남기기" title="그림에 말 남기기" onClick=${put}>

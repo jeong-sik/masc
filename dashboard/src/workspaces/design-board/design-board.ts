@@ -18,6 +18,7 @@ import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
 import { DESIGN_STUDIO } from './design-ask'
 import { DesignChoose } from './design-choose'
 import { DesignDraft } from './design-draft'
+import { openElements, type Elements } from './design-elements'
 import { openCounter, type Counter } from './design-hand-in'
 import { openLine, type Line } from './design-line'
 import { openMail, type Mail } from './design-mail'
@@ -37,6 +38,7 @@ export interface Board {
   readonly line: Line
   readonly store: DesignStore
   readonly shelf: Shelf
+  readonly elements: Elements
   readonly counter: Counter
   readonly mail: Mail
   readonly pins: Pins
@@ -97,7 +99,7 @@ function boardOf(epoch: number, installationId: string): OpenBoard {
   })
   const mail: Mail = openMail(store, counter, available)
   const board: OpenBoard = {
-    epoch, installationId, marksScope, met, use: 'new', line, store, shelf, counter, mail,
+    epoch, installationId, marksScope, met, use: 'new', line, store, shelf, elements: openElements(line), counter, mail,
     pins: openPins(marksScope, line, store, mail.tell),
     refresh() { store.refresh(); shelf.retry() },
   }

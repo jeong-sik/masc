@@ -110,9 +110,10 @@ type named = { say : string; x : float; y : float; width : float; height : float
 val named : facts:string -> string -> named question
 (** Refused with [No_place] where the drawing has none. *)
 
-val inspection : (string list * Yojson.Safe.t) Argument_shape.t
-val inspect : facts:string -> x:int -> y:int -> (string list * Yojson.Safe.t) question
-(** The measured boxes from the outside to the element a pin would name. *)
+val measurements : (string list * Yojson.Safe.t) Argument_shape.t
+val measured : facts:string -> (string list * Yojson.Safe.t) question
+(** The marks of all that was measured in a drawing, in the order of the page, and the answer as it was sent, for
+    whoever points at it. *)
 
 type picture = {
   bytes : string;

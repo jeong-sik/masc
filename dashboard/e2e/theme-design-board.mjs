@@ -4,7 +4,7 @@ import { designBoardPath, designDraftLink, designStoryLink, keeperPath } from '.
 import { aDraft, designStudio, sha256 } from '../src/test-support/design-worker.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { keeperChats } from '../src/test-support/keeper-chats.ts'
-import { inspectAt, placeAt } from '../../tools/design/src/serve/place.ts'
+import { measuredIn, placeAt } from '../../tools/design/src/serve/place.ts'
 import { tar } from '../../tools/design/src/carry/tar.ts'
 import { readDesignArea } from './theme-design-near.mjs'
 import { focusTransfers, observeGesture } from './studio-gesture.mjs'
@@ -32,7 +32,7 @@ async function card(page, colour, title) {
   const { width, height } = await box.boundingBox()
   const picture = await sha256(bytes)
   // Measure the same heading that is in the PNG. Only this fixture knows the
-  // sample markup. The application receives the public projection of a point.
+  // sample markup. The application receives the public projection of its boxes.
   const heading = await box.locator('h1').evaluate(element => {
     const style = getComputedStyle(element)
     const { x, y, width, height } = element.getBoundingClientRect()
@@ -47,6 +47,18 @@ async function card(page, colour, title) {
     built: { places: {} }, worn: { looks: {} },
   }
   return { bytes, shot: { width, height, picture, glance: picture, frame: String(width) }, facts, heading }
+}
+
+/** Waits until a piece lies this far from the hole it left. It is a little larger while it is held, so its middle counts. */
+async function waitForPiece(page, shift) {
+  const seen = await page.waitForFunction(({ x, y }) => {
+    const [hole, piece] = ['.db-move-hole', '.db-move-box'].map(part => {
+      const box = document.querySelector(part)?.getBoundingClientRect()
+      return box && { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    })
+    return hole && piece && Math.abs(piece.x - hole.x - x) < 1 && Math.abs(piece.y - hole.y - y) < 1
+  }, shift, { timeout: 5000 })
+  await seen.dispose()
 }
 
 async function dragProposal(page, size, grip, shift) {
@@ -69,14 +81,7 @@ async function dragProposal(page, size, grip, shift) {
     try {
       await page.mouse.down()
       await page.mouse.move(x + shift.x, y + shift.y, { steps: finish ? 24 : 4 })
-      if (finish) {
-        const preview = await page.waitForFunction(({ x, y }) => {
-          const box = document.querySelector('.db-move-box')?.getBoundingClientRect()
-          const at = document.querySelector('.db-selection-box')?.getBoundingClientRect()
-          return box && at && Math.abs(box.x - at.x - x) < 1 && Math.abs(box.y - at.y - y) < 1
-        }, shift, { timeout: 5000 })
-        await preview.dispose()
-      }
+      if (finish) await waitForPiece(page, shift)
     } finally {
       await page.mouse.up()
       if (finish) console.info('DESIGN_ARRANGE', JSON.stringify(await finish()))
@@ -223,37 +228,44 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
   }
 }
 
+/** The tip of a pin, from the corner of its box. */
+const TIP = { x: 10, y: 40 }
+/** Where the tip of a pin is on the drawing, from what the person sees. */
+const tipOf = (pin, shot) => pin.evaluate((button, { shot, tip }) => {
+  const handle = button.getBoundingClientRect()
+  const sheet = button.parentElement.getBoundingClientRect()
+  return {
+    x: (handle.left + tip.x - sheet.left) * shot.width / sheet.width,
+    y: (handle.top + tip.y - sheet.top) * shot.height / sheet.height,
+  }
+}, { shot, tip: TIP })
+
 // Hold the pointer still as the enlarged picture scrolls underneath.
-// Calculate the pin's location from its visible box, including the offset
-// of its handle, independently of the coordinates sent to the worker.
-async function dragToEdge({ page, pin, shot, inspections }) {
+async function dragToEdge({ page, pin, shot, properties }) {
   await pin.hover()
-  const start = await pin.evaluate((button, { y, height }) => {
+  const start = await pin.evaluate((button, { height, tip }) => {
     const handle = button.getBoundingClientRect()
     const sheet = button.parentElement.getBoundingClientRect()
     const stage = button.closest('.db-stage')
-    const size = sheet.height / height
     return {
       x: handle.left + handle.width / 2, bottom: stage.getBoundingClientRect().top + stage.clientHeight - 8,
-      offset: handle.top - sheet.top - y * size, size, top: stage.scrollTop, height, started: performance.now(),
+      tip, size: sheet.height / height, top: stage.scrollTop, height, started: performance.now(),
     }
-  }, { y: inspections.at(-1).y, height: shot.height })
+  }, { height: shot.height, tip: TIP.y })
   assert(Math.abs(start.size - 2) < 0.01)
-  const count = inspections.length
   let shown
   await page.mouse.down()
   try {
     await page.mouse.move(start.x, start.bottom)
-    const end = await page.waitForFunction(({ top, offset, size, height, started }) => {
+    const end = await page.waitForFunction(({ top, tip, size, height, started }) => {
       const button = document.querySelector('.db-stage button[data-in-hand]')
       const sheet = button.parentElement.getBoundingClientRect()
       const scrolled = button.closest('.db-stage').scrollTop - top
-      const y = Math.round((button.getBoundingClientRect().top - sheet.top - offset) / size)
+      const y = Math.round((button.getBoundingClientRect().top + tip - sheet.top) / size)
       return scrolled > 0 && y === height - 1 && { y, scrolled, elapsed: performance.now() - started }
     }, start, { timeout: 10_000 })
     shown = await end.jsonValue()
     await end.dispose()
-    assert.equal(inspections.length, count)
   } catch (error) {
     console.error('DESIGN_EDGE', start, await pin.evaluateAll(([button]) => button && ({
       top: button.closest('.db-stage').scrollTop,
@@ -263,14 +275,12 @@ async function dragToEdge({ page, pin, shot, inspections }) {
     await page.mouse.up()
     throw error
   }
-  await Promise.all([
-    page.waitForResponse(response => response.url().endsWith('/api/v1/lane-addons/operator')
-      && response.request().postDataJSON().arguments.action.kind === 'inspect'),
-    page.mouse.up(),
-  ])
-  assert.equal(inspections.length, count + 1)
-  assert.equal(inspections.at(-1).y, shown.y)
-  console.info('DESIGN_EDGE', JSON.stringify({ ...shown, drop: inspections.at(-1).y }))
+  await page.mouse.up()
+  // Under the heading there is only the page itself.
+  await properties.getByRole('button', { name: '본문', pressed: true }).waitFor()
+  const drop = Math.round((await tipOf(pin, shot)).y)
+  assert.equal(drop, shown.y)
+  console.info('DESIGN_EDGE', JSON.stringify({ ...shown, drop }))
 }
 
 export async function checkDesignBoard({ page, origin, size, capture }) {
@@ -289,7 +299,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   }
   const designs = [kept]
   const studio = designStudio({ installation, files, pinTarget, designs })
-  const messages = [], inspections = []
+  const messages = [], readings = []
   const chats = keeperChats()
   // A word on a picture is a message of its own, and has the number of the word. The other messages are requests.
   const isWord = id => id.startsWith('design-word.')
@@ -316,14 +326,12 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/lane-addons/operator', async route => {
     const request = route.request()
     const { action } = request.postDataJSON().arguments
-    if (action.kind === 'inspect') {
-      inspections.push(action)
+    if (action.kind === 'elements') {
+      readings.push(action.picture)
       const card = cards[action.draft - 1]
       assert.equal(action.picture, card.shot.picture)
       assert.equal(action.frame, card.shot.frame)
-      const result = inspectAt(card.facts, action.x, action.y)
-      assert.equal(result.path.at(-1)?.mark, placeAt(card.facts, action.x, action.y).mark)
-      return route.fulfill({ json: { status: 'confirmed', result } })
+      return route.fulfill({ json: { status: 'confirmed', result: measuredIn(card.facts) } })
     }
     const result = await studio.fetch(request.url(), { body: request.postData() })
     await route.fulfill({ status: result.status, json: await result.json() })
@@ -502,9 +510,8 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     }
     const pin = primary.locator('button[data-in-hand]')
     await pin.hover()
-    const before = await pin.boundingBox()
+    const before = await pin.boundingBox(), from = await tipOf(pin, shot)
     const x = before.x + before.width / 2, y = before.y + before.height / 2
-    const start = inspections.length
     const distance = Math.round(32 * scale)
     const finish = await observeGesture(board)
     try {
@@ -517,33 +524,58 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
       console.info('DESIGN_GESTURE', JSON.stringify(await finish()))
     }
     await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
-    const drop = inspections.at(-1)
-    assert.equal(inspections.length - start, 1, 'Only the drop should issue an inspection')
-    assert(Math.abs(drop.x - inspections[start - 1].x - distance / scale) < 2)
-    console.info('DESIGN_PIN', JSON.stringify({ reads: inspections.length - start, x: drop.x, y: drop.y }))
+    const drop = await tipOf(pin, shot)
+    assert(Math.abs(drop.x - from.x - distance / scale) < 2)
+    console.info('DESIGN_PIN', JSON.stringify(drop))
     await press('확대 200%')
-    await dragToEdge({ page, pin, shot, inspections })
+    await dragToEdge({ page, pin, shot, properties })
     await press('그만두기')
     await properties.waitFor({ state: 'detached' })
     await press('확대 맞춤')
     await board.locator('.db-stage').evaluate(stage => { stage.scrollTop = 0 })
+  }
+  const zoom = (await picture.boundingBox()).width / shot.width
+  const shift = { x: Math.round(12 * zoom), y: Math.round(16 * zoom) }
+  const proposal = board.getByRole('group', { name: '배치와 부품 제안' })
+  if (size === 'desktop') {
+    // Chosen with a click, the heading goes along with the next press at the same place. No button opens the proposal,
+    // and the pin that the click left there does not stand in the way.
+    const drawn = await picture.boundingBox()
+    const x = drawn.x + point.x, y = drawn.y + point.y
+    await page.mouse.move(x, y)
+    await primary.locator('.db-selection-box[data-over]').waitFor()
+    await capture(page, size + '-design-over')
+    await page.mouse.down()
+    await primary.locator('.db-selection-box:not([data-over])').waitFor()
+    await page.mouse.up()
+    await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+    try {
+      await page.mouse.down()
+      await page.mouse.move(x + shift.x, y + shift.y, { steps: 24 })
+      await waitForPiece(page, shift)
+      assert.equal(await proposal.count(), 0)
+      await capture(page, size + '-design-carried')
+    } finally {
+      await page.mouse.up()
+    }
+    await proposal.getByRole('status').getByText(heading.reads).waitFor()
+    await waitForPiece(page, shift)
+    await press('그만두기')
+    await properties.waitFor({ state: 'detached' })
   }
   await picture.click({ position: point })
   await press('배치·부품 제안')
   const grip = primary.getByRole('button', { name: '선택한 요소 이동' })
   const proposed = board.getByRole('button', { name: '제안 남기기' })
   assert(await proposed.isDisabled())
-  const zoom = (await picture.boundingBox()).width / shot.width
-  const shift = { x: Math.round(12 * zoom), y: Math.round(16 * zoom) }
   await dragProposal(page, size, grip, shift)
-  const where = await outline.boundingBox()
-  const preview = await primary.locator('.db-move-box').boundingBox()
-  assert(Math.abs(preview.x - where.x - shift.x) < 1 && Math.abs(preview.y - where.y - shift.y) < 1,
-    'the proposed position follows the pointer without moving the original outline')
+  await waitForPiece(page, shift)
+  assert.equal(readings.filter(picture => picture === shot.picture).length, 1,
+    'One answer of the studio serves every press, pin and move on a picture')
   await board.getByRole('combobox', { name: '그룹과 겹치는 순서' }).selectOption('front')
   await board.getByRole('checkbox', { name: '부품으로 만들기' }).check()
   await board.getByLabel('직접 쓰기').fill('더 크게')
-  const suggestion = await board.getByRole('group', { name: '배치와 부품 제안' }).getByRole('status').innerText()
+  const suggestion = await proposal.getByRole('status').innerText()
   assert(suggestion.includes(heading.reads) && suggestion.includes('한 단계 앞으로') && suggestion.includes('부품'))
   assert.equal(studio.calls.filter(action => action.kind === 'pin').length, 1)
   assert.equal(messages.length, 0)

@@ -7,10 +7,11 @@ import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import type { Shot, Word } from './design-answers'
-import { arrange, ArrangeOptions, ArrangeToggle, MoveHandle, type Arrangement } from './design-arrange'
+import { arrange, ArrangeOptions, ArrangeToggle, carriedBy, MoveHandle, type Arrangement, type Carried } from './design-arrange'
 import type { Board } from './design-board'
+import type { Point } from './design-elements'
 import { shotOf, type Lot } from './design-frames'
-import { ElementProperties, SelectionBox, useInspection, type Inspection } from './design-inspect'
+import { ElementProperties, useInspection, type Inspection } from './design-inspect'
 import { hearerOf, useStanding } from './design-mail'
 import { PinInHand } from './design-pin-handle'
 import { saidBy, type Left } from './design-pins'
@@ -29,7 +30,15 @@ export const glassOf = (say: string) => READY.find(ready => ready.say === say)?.
 type Place = Omit<Word, 'say'> & Pick<Shot, 'picture'>
 
 /** What the person points at. */
-export type Pointed = { readonly kind: 'place'; readonly place: Place } | { readonly kind: 'word'; readonly word: Left }
+export type Pointed =
+  | {
+      readonly kind: 'place'
+      readonly place: Place
+      /** Another number for each pin that goes in, and the same one while that is moved. */
+      readonly pin: number
+      readonly carried?: Carried
+    }
+  | { readonly kind: 'word'; readonly word: Left }
 
 export interface Pinning {
   readonly board: Board
@@ -37,7 +46,11 @@ export interface Pinning {
   readonly words: readonly Left[]
   readonly pointed: Pointed | null
   readonly details: ReadonlySignal<{ inspection: Inspection; arrangement: Arrangement | null }>
+  /** Whether what the person points at is on this picture of a draft. */
+  isOn(draft: number, shot: Shot): boolean
   point(at: Pointed | null): void
+  /** Sticks a new pin in. `by` says how far the element that was picked there was carried. */
+  put(place: Place, by?: Point): void
   /** Leaves this word where the person points, about the element that they chose there. */
   leave(say: string): void
   takeBack(word: Left): Promise<string | null>
@@ -46,9 +59,10 @@ export interface Pinning {
 }
 
 export function usePinning(board: Board, lot: Lot, frame: string): Pinning {
-  const { pins, line, mail } = board
+  const { pins, mail } = board
   const { design } = lot
   const [at, point] = useState<Pointed | null>(null)
+  const pin = useRef(0)
   useEffect(() => { void pins.send(design) }, [pins, design])
   const left = pins.of(design)
   const words = lot.unanswered ? left.filter(({ by }) => by === undefined) : left
@@ -57,15 +71,16 @@ export function usePinning(board: Board, lot: Lot, frame: string): Pinning {
   const pointed = at?.kind !== 'word' ? at : word === undefined ? null : { kind: 'word' as const, word }
   const position = pointed?.kind === 'place' ? pointed.place : pointed?.word
   const shown = position?.frame === frame ? shotOf(lot, position.draft, frame)?.picture : undefined
-  const reading = useInspection(line, design, position, shown)
+  const reading = useInspection(board, design, position, shown)
   // A worker reply or a change of ancestor concerns only the selected
   // sheet and the editor. They share one proposal for this element.
   const editable = pointed?.kind === 'place'
+  const carried = pointed?.kind === 'place' ? pointed.carried : undefined
   const details = useMemo(() => computed(() => {
     const inspection = reading.value
-    const arrangement = editable && inspection?.kind === 'found' ? arrange(inspection) : null
+    const arrangement = editable && inspection?.kind === 'found' ? arrange(inspection, carried) : null
     return { inspection, arrangement }
-  }), [reading, editable])
+  }), [reading, editable, carried])
 
   const pointing = pointed !== null
   useEffect(() => {
@@ -81,11 +96,17 @@ export function usePinning(board: Board, lot: Lot, frame: string): Pinning {
 
   return {
     board, design, words, pointed, point, details,
+    isOn: (draft, { frame, picture }) => position?.draft === draft && position.frame === frame && position.picture === picture,
+    put(place, by) {
+      const { picked } = place
+      const went = picked !== undefined && by !== undefined && (by.x !== 0 || by.y !== 0)
+      point({ kind: 'place', place, pin: pin.current += 1, carried: went ? carriedBy(picked, by) : undefined })
+    },
     leave(say) {
       const inspection = reading.peek()
       if (at?.kind !== 'place' || inspection?.kind === 'changed') return
-      // The place itself points at the innermost one.
-      const picked = inspection?.kind === 'found' && inspection.item !== inspection.path.at(-1) ? inspection.item.mark : undefined
+      // The one that stands out on the page. At the place itself something smaller can lie.
+      const picked = inspection?.kind === 'found' ? inspection.item.mark : undefined
       pins.leave(design, { ...at.place, picked, say })
       point(null)
     },
@@ -139,16 +160,13 @@ export function EarlierWords({ words, shot, scale, onHold }: {
 
 /** The pins in the page of one draft. */
 export function DesignPins({ pinning, draft, shot, scale }: { pinning: Pinning; draft: number; shot: Shot; scale: number }) {
-  const { words, pointed, point } = pinning
+  const { board, words, pointed, point } = pinning
   const open = pointed?.kind === 'word' ? pointed.word.key : undefined
-  const at = pointed?.kind === 'place' ? pointed.place : pointed?.word
-  const here = at?.draft === draft && at.frame === shot.frame && at.picture === shot.picture
+  const here = pinning.isOn(draft, shot)
   const details = here ? pinning.details.value : null
   const inspection = details?.inspection
   const arrangement = details?.arrangement
   return html`
-    ${inspection?.kind === 'found' && html`
-      <span className="db-selection-layer"><${SelectionBox} item=${inspection.item} shot=${shot} /></span>`}
     ${wordsOn(words, draft, shot.frame).map(word => html`
       <button
         key=${word.key} type="button" className="db-pin" data-glass=${glassOf(word.say)} data-way=${word.way.kind}
@@ -158,11 +176,14 @@ export function DesignPins({ pinning, draft, shot, scale }: { pinning: Pinning; 
         onClick=${() => point(word.key === open ? null : { kind: 'word', word })}
       ><span>${word.say}</span><i aria-hidden="true" /></button>`)}
     ${pointed?.kind === 'place' && here && (arrangement?.open.value
-      ? html`<${MoveHandle} arrangement=${arrangement} shot=${shot} at=${pointed.place} scale=${scale} />`
+      ? html`
+      <${MoveHandle}
+        key=${pointed.pin} shelf=${board.shelf} arrangement=${arrangement} shot=${shot} at=${pointed.place} scale=${scale}
+      />`
       : html`
       <${PinInHand}
-        shot=${shot} scale=${scale} at=${pointed.place} measured=${inspection?.kind === 'found'}
-        onMove=${({ x, y }: { x: number; y: number }) => point({ kind: 'place', place: { ...pointed.place, x, y } })}
+        key=${pointed.pin} shot=${shot} scale=${scale} at=${pointed.place} measured=${inspection?.kind === 'found'}
+        onMove=${({ x, y }: Point) => point({ kind: 'place', place: { ...pointed.place, x, y, picked: undefined }, pin: pointed.pin })}
       />`)}`
 }
 

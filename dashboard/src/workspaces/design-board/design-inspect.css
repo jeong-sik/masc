@@ -5,10 +5,40 @@
   pointer-events: none;
 }
 
+/* It snaps shut around the element. */
 .db-selection-box {
   position: absolute;
   outline: 2px solid #fff;
   box-shadow: inset 0 0 0 2px #096cdb, 0 0 0 3px #003375;
+  animation: db-snap 170ms cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+
+.db-selection-box::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #096cdb;
+  opacity: 0;
+  animation: db-flash 290ms ease-out;
+}
+
+@keyframes db-snap {
+  from { outline-color: transparent; outline-offset: 14px; }
+}
+
+@keyframes db-flash {
+  from { opacity: 0.22; }
+}
+
+/* A press would take this one. */
+.db-selection-box[data-over] {
+  outline-color: rgb(255 255 255 / 0.9);
+  box-shadow: inset 0 0 0 1.5px #096cdb, 0 0 0 2.5px rgb(0 51 117 / 0.5);
+  animation: none;
+}
+
+.db-selection-box[data-over]::before {
+  content: none;
 }
 
 .db-inspect {

@@ -1,10 +1,12 @@
 /** What lies at a place: the innermost box, and those around it. A new word is
  *  about the one that is chosen. Looking around changes nothing about a word that was left. */
-import { signal, type ReadonlySignal } from '@preact/signals-react'
+import { computed, signal, type ReadonlySignal } from '@preact/signals-react'
 import { useEffect, useMemo, type ReactNode } from 'react'
 import { html } from '../../lib/html'
 import { contrastRatio, type Rgb } from '../../lib/srgb-contrast'
 import type { MeasuredElement, Shot, Word } from './design-answers'
+import type { Board } from './design-board'
+import { pathTo, smallestAt } from './design-elements'
 import type { Line, Readings } from './design-line'
 import { SourceButton } from './design-sources'
 import './design-inspect.css'
@@ -18,7 +20,7 @@ type Properties =
       readonly path: readonly MeasuredElement[]
       readonly item: MeasuredElement
       readonly line: Line
-      readonly fields: Readings['inspect']
+      readonly fields: Readings['elements']
       choose(item: MeasuredElement): void
     }
 
@@ -28,50 +30,59 @@ export type Inspection = Properties | { readonly kind: 'changed' } | null
 const aboutIn = (path: readonly MeasuredElement[], { picked }: Pick<Word, 'picked'>) =>
   path.find(({ mark }) => mark === picked) ?? path.at(-1)
 
+/** From the outermost box to the smallest one at a place, or to another one that a word there is about. */
+function pathAt(elements: readonly MeasuredElement[], { x, y, picked }: Pick<Word, 'x' | 'y' | 'picked'>) {
+  const smallest = smallestAt(elements, { x, y })
+  const path = smallest === undefined ? [] : pathTo(elements, smallest)
+  const about = elements.find(({ mark }) => mark === picked)
+  return about === undefined || path.includes(about) ? path : pathTo(elements, about)
+}
+
 const none = signal<Inspection>(null)
 const obsolete = signal<Inspection>({ kind: 'changed' })
+const reading: Properties = { kind: 'reading' }
 
 export function useInspection(
-  line: Line, design: string, position: Omit<Word, 'say'> | undefined, shown: string | undefined,
+  { line, elements }: Pick<Board, 'line' | 'elements'>, design: string,
+  position: Omit<Word, 'say'> | undefined, shown: string | undefined,
 ): ReadonlySignal<Inspection> {
   const { draft, frame, x, y, picture, picked } = position ?? {}
-  const changed = picture !== undefined && picture !== shown
-  // A late result can only write the signal for its own picture and point.
   // The same drawing may have been made again since the vote opened.
+  const changed = picture !== undefined && picture !== shown
   const selection = useMemo(() => {
     if (changed || !picture || draft === undefined || frame === undefined || x === undefined || y === undefined) return null
-    const fields = { design, draft, frame, picture, x, y }
-    const view = signal<Properties>({ kind: 'reading' })
-    return { fields, picked, view }
-  }, [design, draft, frame, picture, x, y, picked, changed])
-
-  useEffect(() => {
-    if (!selection) return
-    const { fields, picked, view } = selection
-    let active = true
-    void line.inspect(fields, () => active).then(reply => {
-      if (!active || reply === null) return
-      if (!reply.ok) {
-        view.value = { kind: 'failed', reason: reply.error }
-        return
+    const fields = { design, draft, frame, picture }
+    const measured = elements.of(fields)
+    const chosen = signal(picked)
+    const choose = ({ mark }: MeasuredElement) => { chosen.value = mark }
+    const view = computed<Properties>(() => {
+      const now = measured.value
+      switch (now.kind) {
+        case 'unread':
+        case 'reading': return reading
+        case 'failed': return { kind: 'failed', reason: now.say }
+        case 'here': {
+          const path = pathAt(now.elements, { x, y, picked })
+          const item = aboutIn(path, { picked: chosen.value })
+          return item === undefined ? { kind: 'empty' } : { kind: 'found', path, item, line, fields, choose }
+        }
       }
-      const { path } = reply.value
-      const choose = (item: MeasuredElement) => { view.value = { kind: 'found', path, item, choose, fields, line } }
-      const hit = aboutIn(path, { picked })
-      if (hit) choose(hit)
-      else view.value = { kind: 'empty' }
     })
-    return () => { active = false }
-  }, [line, selection])
+    return { fields, view }
+  }, [line, elements, design, draft, frame, picture, x, y, picked, changed])
+  useEffect(() => { if (selection !== null) elements.read(selection.fields) }, [elements, selection])
   return changed ? obsolete : selection?.view ?? none
 }
 
-export function SelectionBox({ item, shot }: { item: MeasuredElement; shot: Shot }) {
-  const { x, y, width, height } = item
-  return html`<span className="db-selection-box" aria-hidden="true" style=${{
-    left: `${x / shot.width * 100}%`, top: `${y / shot.height * 100}%`,
-    width: `${width / shot.width * 100}%`, height: `${height / shot.height * 100}%`,
-  }}></span>`
+/** Where a box lies on the sheet that its page is drawn on. */
+export const boxOn = (shot: Shot, { x, y, width, height }: MeasuredElement) => ({
+  left: `${x / shot.width * 100}%`, top: `${y / shot.height * 100}%`,
+  width: `${width / shot.width * 100}%`, height: `${height / shot.height * 100}%`,
+})
+
+/** `over` is the one that a press would take. */
+export function SelectionBox({ item, shot, over }: { item: MeasuredElement; shot: Shot; over?: boolean }) {
+  return html`<span className="db-selection-box" data-over=${over} aria-hidden="true" style=${boxOn(shot, item)}></span>`
 }
 
 export function nameOf(item: MeasuredElement) {

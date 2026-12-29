@@ -6,19 +6,20 @@ import answers from '../../api/fixtures/design-studio-answers.json'
 import { readers } from './design-answers'
 
 it('reads everything that the worker can say', () => {
-  const { board, design, pictures, pin, reader, inspect, flow } = answers
+  const { board, design, pictures, pin, reader, elements, flow } = answers
   // The reader leaves out a field that it does not know, so that one would be missing here.
   expect({
     board: readers.board(board), design: readers.design(design), pictures: readers.pictures(pictures),
-    pin: readers.pin(pin), reader: readers.reader(reader), inspect: readers.inspect(inspect),
+    pin: readers.pin(pin), reader: readers.reader(reader), elements: readers.elements(elements),
     flow: readers.flow(flow),
   }).toEqual(answers)
 })
 
-it('rejects invalid dimensions and arbitrary styles in the inspection response', () => {
-  const element = answers.inspect.path[0]
+it('rejects invalid dimensions, arbitrary styles and a box that comes before the one around it', () => {
+  const [page, title] = answers.elements.elements
   for (const extra of [{ width: -1 }, { y: NaN }, { fill: 'url(https://example.org)' }]) {
-    expect(() => readers.inspect({ path: [{ ...element, ...extra }] })).toThrow()
+    expect(() => readers.elements({ elements: [{ ...page, ...extra }] })).toThrow()
   }
-  expect(readers.inspect({ path: [] }).path).toEqual([])
+  expect(() => readers.elements({ elements: [title, page] })).toThrow()
+  expect(readers.elements({ elements: [] }).elements).toEqual([])
 })

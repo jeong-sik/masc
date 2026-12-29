@@ -17,7 +17,7 @@ export async function withFlowReadings(page, origin) {
     const fromJack = outJack(moduleAddrKey({ kind: 'addon', runId: 'desk', installationId: 'atlas' }), 'filed')
     const cable = (name, ago, deliveredCount, rowCount = 0, { failed = false, taken = false } = {}) => ({
       id: name, fromJack, fromJackProduced: true, toJack: inJack(moduleAddrKey({ kind: 'keeper', name }), 'inbox'),
-      gate: null, judge: null, review: null, excludeActor: false, whenFilter: '', wake: 'NOW',
+      gate: null, judge: null, review: null, excludeActor: false, whenFilter: name === 'moon' ? 'goal:album-review' : '', wake: 'NOW',
       lastFiredAt: now - ago, lastSubjectKey: null,
       passage: {
         recentDeliveries: [{ startsAt: Math.floor((now - ago) / HALF_HOUR_SEC) * HALF_HOUR_SEC, deliveredCount }],
@@ -138,4 +138,58 @@ export async function checkFlowOrders(page, capture) {
     await page.getByTestId('lanes-view-flows').click()
     await frame.waitFor({ state: 'detached' })
   }
+  await open.click()
+  await picker.getByTestId('lanes-look-glass').click()
+  await checkPictureFilters(page, capture)
+}
+
+async function checkPictureFilters(page, capture) {
+  const frame = page.getByTestId('lanes-look')
+  const canvas = frame.locator('.lk-stage canvas').first()
+  const trigger = page.getByTestId('lanes-look-filter')
+  const card = frame.getByRole('dialog', { name: 'album' })
+  const list = frame.getByRole('listbox')
+  const album = list.getByRole('group', { name: '흐름' }).getByRole('option')
+  await canvas.waitFor()
+  await album.waitFor({ state: 'attached' })
+  const first = await canvas.elementHandle()
+  await trigger.click()
+  const menu = page.locator('.lk-filter-menu')
+  await menu.getByRole('button', { name: 'Goal' }).click()
+  await menu.getByRole('checkbox', { name: 'album-review' }).check()
+  await album.filter({ hasText: '7건' }).waitFor({ state: 'attached' })
+  assert(await menu.evaluate(el => {
+    const box = el.getBoundingClientRect()
+    return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight && el.scrollWidth <= el.clientWidth
+  }), 'Filter menu is within reach')
+  await capture(page, 'desktop-glass-goal-filter')
+  await page.keyboard.press('Escape')
+  assert(await trigger.evaluate(button => button === document.activeElement))
+  assert(await canvas.evaluate((node, original) => node === original, first), 'Changing filters preserves the drawing')
+
+  await page.reload()
+  await canvas.waitFor()
+  await album.filter({ hasText: '7건' }).waitFor({ state: 'attached' })
+  await list.focus()
+  await page.keyboard.type('album')
+  const ring = frame.getByTestId('lanes-look-ring')
+  await ring.waitFor()
+  const pane = await ring.boundingBox()
+  assert(pane)
+  await page.mouse.click(pane.x + pane.width / 2, pane.y + pane.height / 2)
+  await card.waitFor()
+  const receivers = await card.locator('.lk-line-words > strong').allTextContents()
+  assert.deepEqual(new Set(receivers), new Set(['rain', 'mist', 'tide']))
+  await capture(page, 'desktop-glass-filtered-flow')
+  await card.getByRole('button', { name: '숨기기' }).click()
+  await album.waitFor({ state: 'detached' })
+  await frame.getByRole('button', { name: '전체 보기' }).click()
+  await album.filter({ hasText: '9건' }).waitFor({ state: 'attached' })
+  await list.focus()
+  await page.keyboard.press('Home')
+  if (await list.getAttribute('aria-activedescendant') !== await album.getAttribute('id')) await page.keyboard.press('PageDown')
+  await page.keyboard.press('Enter')
+  await card.waitFor()
+  assert((await card.locator('.lk-line-words > strong').allTextContents()).includes('moon'))
+  console.info('Glass filters restored all four receivers after hiding a Goal, reloading, hiding the flow and resetting')
 }

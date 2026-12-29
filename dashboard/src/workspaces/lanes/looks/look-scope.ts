@@ -1,0 +1,84 @@
+/** The parts of a drawing a reader asked for. A cable is the smallest unit with its own delivery counts. */
+import { keeperGroupName } from '../../../lib/keeper-group'
+import type { ParsedModuleAddr } from '../../../lib/patchbay-address'
+import { gateLeaves } from '../../../patchbay/patchbay-gate'
+import { parseFilterExpr, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot } from '../../../patchbay/patchbay-model'
+import type { SceneFlow, SceneKeeper } from '../../../flow-views/scene'
+import type { TaskItem } from '../../work/types'
+import { receiverOf, senderOf } from './jack-ends'
+import type { LookFilters } from './look-filters'
+
+type Person = { readonly name: string; readonly group?: string | null }
+
+/** A specific source or when-filter identifies the traffic. Otherwise a line can serve several Goals,
+ * through a condition or either end. A shared Keeper does not extend a Goal to every line in the patch. */
+export function cableGoals(snapshot: PatchbaySnapshot, people: readonly Person[]) {
+  const byGroup = new Map(snapshot.groups.map(g => [g.id, g.goals]))
+  const byName = new Map(people.map(k => [k.name, keeperGroupName(k.group)]))
+  const fromGroup = (end: ParsedModuleAddr | null) => {
+    const group = end?.kind === 'keeper' ? byName.get(end.name) : end?.kind === 'group' ? end.id : null
+    return group == null ? [] : byGroup.get(group) ?? []
+  }
+  const atGate = (gate: string | null) => gateLeaves(gate).flatMap(g => g.kind === 'goal_phase' ? [g.goalId] : [])
+  const links = new Map<PatchbayCable, readonly string[]>()
+  for (const patch of snapshot.patches) {
+    const gates = new Map(patch.utilities.map(u => [u.id, atGate(u.gate)]))
+    const related = (end: ParsedModuleAddr | null) => end?.kind === 'utility' ? gates.get(end.id) ?? [] : fromGroup(end)
+    for (const cable of patch.cables) {
+      const from = senderOf(cable.fromJack), filter = parseFilterExpr(cable.whenFilter)
+      const ids = from?.kind === 'goal' ? [from.id] : []
+      if (filter.kind === 'goal') ids.push(filter.value)
+      links.set(cable, ids.length > 0 ? ids : [...related(from), ...related(receiverOf(cable.toJack)), ...atGate(cable.gate)])
+    }
+  }
+  return links
+}
+
+export function selectionOf({ ids, mode }: LookFilters['goals']) {
+  const selected = new Set(ids)
+  return (related: readonly string[]) => selected.size === 0 || (mode === 'only'
+    ? related.some(id => selected.has(id))
+    : related.length === 0 || related.some(id => !selected.has(id)))
+}
+
+export function pictureScope(
+  filters: LookFilters, snapshot: PatchbaySnapshot | null, people: readonly SceneKeeper[], tasks: readonly TaskItem[],
+) {
+  const { flows, goals, working } = filters
+  const selected = new Set(filters.keepers)
+  const groups = new Set(filters.groups)
+  const narrow = working || selected.size > 0 || groups.size > 0
+  const keepers = people.filter(k => (!working || k.activity === 'turning')
+    && (selected.size + groups.size === 0 || selected.has(k.name) || (k.group !== null && groups.has(k.group))))
+  const names = new Set(keepers.map(k => k.name))
+  const groupIds = new Set(keepers.flatMap(k => k.group ?? []))
+  const touches = (end: ParsedModuleAddr | null) => end?.kind === 'keeper' ? names.has(end.name)
+    : end?.kind === 'group' && groupIds.has(end.id)
+  const hasGoal = selectionOf(goals)
+  const hasFlow = selectionOf(flows)
+  const links = goals.ids.length > 0 && snapshot !== null ? cableGoals(snapshot, people) : null
+
+  function cablesFor(patch: PatchbayPatch) {
+    if (!hasFlow([patch.id])) return null
+    const cables = patch.cables.filter(c => hasGoal(links?.get(c) ?? [])
+      && (!narrow || touches(senderOf(c.fromJack)) || touches(receiverOf(c.toJack))))
+    if (cables.length === 0 && (patch.cables.length > 0 || narrow || !hasGoal([]))) return null
+    return cables
+  }
+
+  // Only a positive focus narrows the roster to a flow's participants. Hiding a flow leaves independent work visible.
+  function participants(visible: readonly SceneFlow[] | null) {
+    const focusFlow = flows.mode === 'only' && flows.ids.length > 0
+    const focusGoal = goals.mode === 'only' && goals.ids.length > 0
+    if (!focusFlow && !focusGoal) return keepers
+    const reached = new Set(visible?.flatMap(flow => flow.lines.flatMap(line => [...line.from.keepers, ...line.to.keepers])))
+    if (focusGoal && !focusFlow) {
+      for (const task of tasks) {
+        if (task.assignee !== null && task.goalId !== null && hasGoal([task.goalId])
+          && task.status !== 'Done' && task.status !== 'Cancelled') reached.add(task.assignee.trim())
+      }
+    }
+    return keepers.filter(k => reached.has(k.name))
+  }
+  return { keepers, cablesFor, participants }
+}

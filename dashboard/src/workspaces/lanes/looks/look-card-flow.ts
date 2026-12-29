@@ -7,6 +7,7 @@ import { isDismissEscape } from '../../../lib/keyboard'
 import { patchbayPath } from '../../../routes/paths'
 import { formatRelativeTimeKo } from '../../../patchbay/patchbay-model'
 import type { LaneMoves } from './lane-moves'
+import type { FlowChoice } from './look-filters'
 import { KeeperChooser } from './look-keeper-chooser'
 import { GONE, lostText, ownerText, silentText } from './look-card-words'
 import { amount as digits } from '../../../flow-views/kit/words'
@@ -160,7 +161,9 @@ function MoveReceiver({ flow, scene, faces, moves, close }: {
   `
 }
 
-export function FlowCard({ flow, scene, clock, until, faces, moves, canWrite, said, order: initial }: {
+export function FlowCard({ flow, scene, clock, until, faces, moves, canWrite, said, order: initial, onFilter, filtered }: {
+  readonly onFilter?: (mode: FlowChoice) => void
+  readonly filtered?: boolean
   readonly order: LineOrder
   readonly flow: SceneFlow
   readonly scene: FlowScene
@@ -213,6 +216,13 @@ export function FlowCard({ flow, scene, clock, until, faces, moves, canWrite, sa
         ? html`<${FlowSwitch} flow=${flow} moves=${moves} />`
         : !flow.on && hasLines && html`<p className="lk-off">꺼짐</p>`}
     </header>
+    ${onFilter && choosing === null && html`
+      <div className="lk-filter-actions" role="group" aria-label="내 그림에서">
+        <button type="button" className="lk-quiet" onClick=${() => onFilter('only')}>이것만 보기</button>
+        <button type="button" className="lk-quiet" onClick=${() => onFilter('hide')}>숨기기</button>
+        ${filtered && html`<small className="lk-soft">필터 적용 중 · 배선은 패치베이에서 편집하세요.</small>`}
+      </div>
+    `}
     ${choosing === 'move' && mayMove
       ? html`<${MoveReceiver} flow=${flow} scene=${scene} faces=${faces} moves=${moves} close=${() => setChoosing(null)} />`
       : choosing === 'connect' && mayChange

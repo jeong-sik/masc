@@ -31,7 +31,10 @@ export function arrivals(before: FlowScene | null, after: FlowScene): readonly A
   return (after.flows ?? []).flatMap((flow) => {
     const old = new Map(flows.get(flow.id)?.receivers.map((r) => [r.end.key, r]))
     return flow.receivers.flatMap((r) => {
-      const was = old.get(r.end.key), count = was === undefined ? 0 : added(was, r, later)
+      const was = old.get(r.end.key)
+      if (was === undefined || was.cableIds?.length !== r.cableIds?.length
+        || was.cableIds?.some((id, i) => id !== r.cableIds?.[i])) return []
+      const count = added(was, r, later)
       return count === 0 ? [] : [{ flow: flow.id, end: r.end.key, count }]
     })
   })

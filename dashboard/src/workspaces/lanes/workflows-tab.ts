@@ -77,6 +77,8 @@ import { KEEPER_CARDS_COLLAPSED_LIMIT, KeeperSection, type CountRead } from './l
 import { buildLanesList, turnViewOf, type LanesGoal, type SpotlightActor } from './lanes-model'
 import { LOOKS, type LookId } from '../../flow-views/catalogue'
 import { LookPicker } from './looks/look-picker'
+import { LookFilterChoices, LookFilterMenu } from './looks/look-filter-menu'
+import { pictureFilters, type PictureFilters } from './looks/look-filters'
 import { LookRoom } from './looks/look-room'
 import type { LookFailure } from './looks/look-stage'
 import { useTooSmall } from './looks/look-size'
@@ -497,9 +499,26 @@ function WorkflowsTabPatchbayHost(props: {
   `
 }
 
+/** Read the menu's titles from the same sources as the drawing, only while the menu is open. */
+function WorkflowsTabLookChoices(props: {
+  readonly control: PictureFilters
+  readonly isAnswered: boolean
+  readonly relayStoreRev: number
+  readonly flowRead: FlowRead
+}) {
+  const { goals } = useWorkflowsGraphqlBesideBoard(props.isAnswered, props.relayStoreRev)
+  const { roster } = readKeeperRosterSources()
+  const tasks = resourceCache.observeKeepingLastValue<ExecutionTasks>(executionKey).value
+  return html`<${LookFilterChoices} control=${props.control} goals=${goals}
+    keepers=${roster.kind === 'value' ? roster.data.rows : []}
+    tasks=${tasks.kind === 'value' ? tasks.data.tasks : EMPTY_TASKS}
+    snapshot=${props.flowRead.kind === 'value' ? props.flowRead.snapshot : null} />`
+}
+
 /** A look, beside the board for the same reason as the rack: what draws here would start again with each answer. */
 function WorkflowsTabLookHost(props: {
   readonly look: LookId
+  readonly filters: PictureFilters
   readonly isAdmin: boolean
   readonly canWrite: boolean
   readonly transport: PatchbayTransport
@@ -515,6 +534,7 @@ function WorkflowsTabLookHost(props: {
   return html`
     <${LookRoom}
       look=${props.look}
+      filters=${props.filters}
       keepers=${listingObs.kind === 'value' ? mergedKeepers : null}
       turns=${turnView}
       tasks=${tasks}
@@ -635,6 +655,9 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const lookAway = wantedLook === null ? null : tooSmall ? 'small' : lookFailure?.look === wantedLook ? lookFailure.why : null
   const look = lookAway === null ? wantedLook : null
   const viewMode: LanesViewMode = addressedView === 'flows' && look !== null ? 'look' : addressedView
+  const user = session.kind === 'signed_in' && wantedLook !== null ? session : null
+  const filters = useMemo(() => user === null ? null : pictureFilters(user.workspaceId, user.accountId),
+    [user?.workspaceId, user?.accountId])
   const practice = viewMode === 'patchbay' ? patchbayPracticeOf(routeQuery) : null
   const requestedPatchId = viewMode === 'patchbay' && practice === null
     ? nonEmptyQueryValue(routeQuery, LANES_PATCH_QUERY) : null
@@ -957,6 +980,12 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
                 />
               `}
             </div>
+            ${viewMode === 'look' && filters !== null && html`
+              <${LookFilterMenu} key=${epoch} control=${filters}>
+                <${WorkflowsTabLookChoices} control=${filters} flowRead=${flowRead}
+                  isAnswered=${isAnswered} relayStoreRev=${relayStoreRev} />
+              <//>
+            `}
           </div>
           <div className="ln-hero-actions">
             ${isMember && viewMode === 'look' && html`<a className="ln-view-btn" href=${`#${WORLD_LIVE_PATH}`}>세계 보기</a>`}
@@ -1016,10 +1045,11 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             refreshes=${flowRefreshes}
           />
         `}
-        ${viewMode === 'look' && look !== null && html`
+        ${viewMode === 'look' && look !== null && filters !== null && html`
           <${WorkflowsTabLookHost}
             key=${`look ${epoch}`}
             look=${look}
+            filters=${filters}
             isAdmin=${isAdmin}
             canWrite=${canWrite}
             transport=${patchbayTransport}
@@ -1048,7 +1078,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
                   keptObs=${graphqlKeptObs}
                   epoch=${epoch}
                   missingRecovery=${missingRecovery}
-                  trackStoreRevision=${viewMode === 'patchbay'}
+                  trackStoreRevision=${viewMode !== 'flows'}
                   onStoreRevision=${handleStoreRevision}
                   onMissingDetected=${handleMissingDetected}
                   onMissingCleared=${handleMissingCleared}

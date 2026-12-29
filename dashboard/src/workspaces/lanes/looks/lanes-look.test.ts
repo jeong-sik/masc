@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /** Choosing a look on the Lanes screen, and what it shows when that look cannot be drawn. */
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../../core/auth'
 import { markStreamGap, resetObserverStateForTests } from '../../../core/observer'
@@ -22,6 +22,7 @@ import { WorkflowsTab } from '../workflows-tab'
 import { resetWorkflowsTabReadsForTest } from '../workflows-tab-reads'
 import { NoGpu, type LookModule, type LookStage } from '../../../flow-views/look'
 import { HALF_HOUR_SEC, turnSeconds } from '../../../flow-views/scene'
+import { desk, DRAFT, FILED, flow, inbox, line } from './lane-desk.test-fixture'
 import './look-card-ask'
 
 const made = vi.hoisted(() => ({ load: null as null | (() => Promise<unknown>) }))
@@ -39,6 +40,7 @@ const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200
 
 let rosterStatus = 200
 let turns: readonly Record<string, unknown>[] = []
+let goals: readonly Record<string, unknown>[] = []
 const picker = () => screen.findByTestId('lanes-look-glass')
 
 describe('a look on the Lanes screen', () => {
@@ -46,6 +48,7 @@ describe('a look on the Lanes screen', () => {
     drawn.length = 0
     rosterStatus = 200
     turns = []
+    goals = []
     made.load = draws
     localStorage.clear()
     resetUserPrefs()
@@ -67,7 +70,7 @@ describe('a look on the Lanes screen', () => {
         return json(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'ada', keepalive_running: true, status: 'idle', phase: 'idle' }] }))
       }
       if (isKeepersTurnsGqlUrl(url, init)) return json(makeKeepersTurnsGqlEnvelope({ keepers: turns }))
-      if (graphqlOperation(url, init) === 'WorkflowsTabQuery') return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+      if (graphqlOperation(url, init) === 'WorkflowsTabQuery') return json({ data: { planning: { __typename: 'PlanningSnapshot', goals } } })
       return new Response('down', { status: 502 })
     })
   })
@@ -87,6 +90,110 @@ describe('a look on the Lanes screen', () => {
     render(routed(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => navigate(path), onInspect: vi.fn() }))
   })
   const chooseIt = async () => { const button = await picker(); await act(async () => { fireEvent.click(button) }) }
+
+  const pictureDesk = () => desk([
+    flow('press', [line('press-a', DRAFT, inbox('ada'), { whenFilter: 'goal:g-1' })]),
+    flow('news', [line('news-a', FILED, inbox('ada'))]),
+  ])
+  const openPicture = async (room: ReturnType<typeof pictureDesk>) => {
+    updateUserPrefs({ lanesLook: 'glass' })
+    const first = drawn.length
+    render(routed(WorkflowsTab, { subroute: 'workflows', onNavigate: navigate, onInspect: vi.fn(), patchbayTransport: room.transport }))
+    await waitFor(() => expect(drawn[first]?.scene.value.flows).toBeInstanceOf(Array))
+    const stage = drawn[first]!
+    const ids = () => stage.scene.value.flows?.map(f => f.id)
+    const card = (id: string) => act(() => stage.hand.open({ kind: 'flow', id }))
+    return { stage, ids, card }
+  }
+
+  it('filters from a card without changing a patch, restores by reader and workspace, and resets an empty picture', async () => {
+    const room = pictureDesk()
+    try {
+      const first = await openPicture(room)
+      const reads = room.loadSnapshot.mock.calls.length
+      first.card('press')
+      fireEvent.click(await screen.findByRole('button', { name: '이것만 보기' }))
+      await waitFor(() => expect(first.ids()).toEqual(['press']))
+      expect(first.stage.hand.edits).toBeUndefined()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      first.card('press')
+      fireEvent.click(await screen.findByRole('button', { name: '숨기기' }))
+      await waitFor(() => expect(first.ids()).toEqual(['news']))
+      expect(room.loadSnapshot.mock.calls.length).toBe(reads)
+      cleanup()
+      for (const other of [{ accountId: 'other' }, { workspaceId: 'other' }]) {
+        authSession.value = makeSignedInSession(other)
+        const next = await openPicture(room)
+        expect(new Set(next.ids())).toEqual(new Set(['news', 'press']))
+        cleanup()
+      }
+      authSession.value = makeSignedInSession({ role: 'admin' })
+      const back = await openPicture(room)
+      expect(back.ids()).toEqual(['news'])
+      back.card('news')
+      fireEvent.click(await screen.findByRole('button', { name: '숨기기' }))
+      await waitFor(() => expect(back.ids()).toEqual([]))
+      fireEvent.click(screen.getByRole('button', { name: '전체 보기' }))
+      await waitFor(() => expect(new Set(back.ids())).toEqual(new Set(['press', 'news'])))
+      expect(back.stage.hand.edits).toBeDefined()
+      expect(room.savePatch).not.toHaveBeenCalled()
+      expect(room.deletePatch).not.toHaveBeenCalled()
+    } finally { room.leave() }
+  })
+
+  it('searches Goal titles, inverts the selection, and composes it with Keeper activity in the same mounted picture', async () => {
+    const room = pictureDesk()
+    goals = [{ id: 'gid', goalId: 'g-1', title: '원고 검토', phase: { kind: 'EXECUTING', resumePhase: null } }]
+    try {
+      const { ids, stage } = await openPicture(room)
+      const trigger = screen.getByTestId('lanes-look-filter')
+      fireEvent.click(trigger)
+      const menu = within(await screen.findByRole('dialog'))
+      fireEvent.click(menu.getByRole('button', { name: 'Goal' }))
+      fireEvent.input(menu.getByRole('searchbox'), { target: { value: '원고' } })
+      fireEvent.click(await menu.findByRole('checkbox', { name: /원고 검토/ }))
+      await waitFor(() => expect(ids()).toEqual(['news']))
+      fireEvent.click(menu.getByRole('button', { name: '선택만 보기' }))
+      await waitFor(() => expect(ids()).toEqual(['press']))
+      fireEvent.click(menu.getByRole('button', { name: 'Keeper' }))
+      fireEvent.click(menu.getByRole('checkbox', { name: 'ada' }))
+      fireEvent.click(menu.getByRole('checkbox', { name: '작업 중인 Keeper만' }))
+      await waitFor(() => expect(stage.scene.value.keepers).toEqual([]))
+      expect(ids()).toEqual([])
+      turns = [{ keeper_name: 'ada', status: 'ok', turn: { lane: 'chat_operation', owner_key: 'owner-ada', started_at_unix: Date.now() / 1000 } }]
+      await act(async () => { await loadKeeperRosterSource('turns', 'manual') })
+      await waitFor(() => expect(ids()).toEqual(['press']))
+      fireEvent.keyDown(menu.getByRole('searchbox'), { key: 'Escape' })
+      expect(document.activeElement).toBe(trigger)
+      fireEvent.click(screen.getByRole('button', { name: '그림 필터 초기화' }))
+      await waitFor(() => expect(new Set(ids())).toEqual(new Set(['press', 'news'])))
+      expect(drawn.at(-1)).toBe(stage)
+      expect(room.savePatch).not.toHaveBeenCalled()
+    } finally { room.leave() }
+  })
+
+  it('keeps a read-only picture usable when the saved filter is corrupt and storage refuses another write', async () => {
+    authSession.value = makeSignedInSession({ contentAccess: 'shared_read_only' })
+    const room = pictureDesk()
+    const storage = window.localStorage
+    const read = storage.getItem.bind(storage)
+    const save = storage.setItem.bind(storage)
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(key => key.startsWith('dashboard:lanes-filters:') ? '{"working":true}' : read(key))
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key, value) => {
+      if (key.startsWith('dashboard:lanes-filters:')) throw new Error('no storage')
+      save(key, value)
+    })
+    try {
+      const { card, ids, stage } = await openPicture(room)
+      expect(new Set(ids())).toEqual(new Set(['press', 'news']))
+      expect(stage.hand.edits).toBeUndefined()
+      card('press')
+      fireEvent.click(await screen.findByRole('button', { name: '숨기기' }))
+      await waitFor(() => expect(ids()).toEqual(['news']))
+      expect(screen.getByTestId('lanes-look-filter').closest('.lk-filter-bar')?.querySelector('[role="status"]')).toBeTruthy()
+      expect(room.savePatch).not.toHaveBeenCalled()
+    } finally { room.leave() }
+  })
 
   it('starts on the list and draws the first picture only when the reader asks for it', async () => {
     await mount()

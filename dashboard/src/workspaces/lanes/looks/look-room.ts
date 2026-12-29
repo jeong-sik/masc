@@ -19,6 +19,7 @@ import type { LaneMoves } from './lane-moves'
 import { useKeeperNames } from './keeper-names'
 import { useCandles } from './look-candles'
 import { LookFrame } from './look-frame'
+import { filterCount, type PictureFilters } from './look-filters'
 import { answerTroubles, flowTrouble, lineOf, sourceTrouble } from './look-line'
 import type { ReadUntil } from './look-parts'
 import { dressOf } from './look-picker'
@@ -32,6 +33,7 @@ const SCENE_EVERY_MS = 250
 
 export interface LookRoomProps extends Pick<SceneInput, 'turns' | 'tasks'> {
   readonly look: LookId
+  readonly filters: PictureFilters
   /** Null until they were read once. */
   readonly keepers: SceneInput['keepers'] | null
   /** How the reads behind `keepers`, `turns` and `tasks` went. */
@@ -84,13 +86,13 @@ function useScene(facts: ReadFacts, moves: LaneMoves, nowSec: number): ReadonlyS
   const laying = moves.laying.value
 
   // The flows come seldom, and a hand that changed one looks for it: they are drawn before their move ends.
-  const drawn = useRef(facts.patches)
+  const drawn = useRef({ patches: facts.patches, filters: facts.filters })
   useLayoutEffect(() => {
-    if (drawn.current === facts.patches) return
-    drawn.current = facts.patches
+    if (drawn.current.patches === facts.patches && drawn.current.filters === facts.filters) return
+    drawn.current = { patches: facts.patches, filters: facts.filters }
     pace.current.builtAt = performance.now()
     scene.value = read(scene.peek())
-  }, [facts.patches])
+  }, [facts.patches, facts.filters])
   useEffect(() => {
     const { current: at } = pace
     if (at.timer !== null) return
@@ -102,7 +104,9 @@ function useScene(facts: ReadFacts, moves: LaneMoves, nowSec: number): ReadonlyS
   }, [facts.keepers, facts.turns, facts.tasks, facts.patches, facts.asks, facts.diskPct, facts.reader, facts.keepersUntil, facts.turnsUntil, facts.flowsUntil, facts.flowAgesHold, facts.askAgesHold, halfHour])
   useEffect(() => () => { if (pace.current.timer !== null) clearTimeout(pace.current.timer) }, [])
   // A line that was let go stays where the hand left it, so this one does not wait for its turn.
-  useLayoutEffect(() => { if (scene.peek().laying !== laying) scene.value = { ...scene.peek(), laying } }, [scene, laying])
+  useLayoutEffect(() => {
+    if (facts.filters === undefined && scene.peek().laying !== laying) scene.value = { ...scene.peek(), laying }
+  }, [scene, laying, facts.filters])
   return scene
 }
 
@@ -195,9 +199,14 @@ function OpenRoom(props: LookRoomProps & Pick<SceneInput, 'keepers' | 'asks' | '
   const candles = useCandles(keepers)
   const { keepersUntil, flowsUntil } = props.known
   const until = useMemo<ReadUntil>(() => ({ keepers: keepersUntil, flows: flowsUntil }), [keepersUntil, flowsUntil])
-  const scene = useScene({ keepers, turns, tasks, patches, asks, diskPct, reader, ...props.known }, moves, props.nowSec)
+  const { filters } = props.filters.state.value
+  const filtered = filterCount(filters) > 0
+  const scene = useScene({ keepers, turns, tasks, patches, asks, diskPct, reader,
+    filters: filtered ? filters : undefined, ...props.known }, moves, props.nowSec)
 
+  // A drag or an unplug on a partial line could edit cables the reader cannot see.
   return html`
-    <${LookFrame} look=${look} scene=${scene} clock=${clock} candles=${candles} moves=${moves} canWrite=${canWrite} until=${until} onFail=${props.onFail} />
+    <${LookFrame} look=${look} scene=${scene} clock=${clock} candles=${candles} moves=${moves}
+      filters=${props.filters} canWrite=${canWrite && !filtered} until=${until} onFail=${props.onFail} />
   `
 }

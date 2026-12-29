@@ -22,6 +22,7 @@
   masc_types
   unix
   yojson
+  zarith
   masc.json_encode
   masc.json_field
   masc.result_list))

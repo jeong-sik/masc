@@ -730,6 +730,57 @@ let counted_once_tests =
           Dated_jsonl.append (tool_store root) (tool_row ());
           check int "the renamed file's row and the new one" 2
             (calls_of root ~keeper:"polisher")) )
+  ; ( "late observations and reloading a saved month agree on sums, overflow and rates"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun parent ->
+        let root = Filename.concat parent "original" in
+        let month = "2026-05" in
+        let dir = Filename.concat (Filename.concat root "costs") month in
+        Fs_compat.mkdir_p dir;
+        let path day = Filename.concat dir (day ^ ".jsonl") in
+        let append day values =
+          Out_channel.with_open_gen [Open_wronly;Open_creat;Open_append;Open_binary] 0o600
+            (path day) (fun out -> List.iter (fun (agent, turn, cost_usd) ->
+              let row = cost_row ~agent ~turn ~input_tokens:1 ~output_tokens:1 ~cost_usd Resolved in
+              output_string out (Yojson.Safe.to_string (CL.to_json row) ^ "\n")) values)
+        in
+        let observe root keeper =
+          let view = KE.read_month_for_reader ~reads_keeper:(String.equal keeper)
+            ~masc_root:root ~month |> Result.get_ok in
+          let owner = Option.get (keeper_row view keeper) in
+          KE.cost_subtotal_usd owner, owner.cost_complete, view.fleet.cost_usd_per_turn
+        in
+        let prices = triple (option (float 0.)) bool (option (float 0.)) in
+        (* A binary64 sum in arrival order loses both small charges. A
+           second group of charges moves max_float beyond its range. *)
+        let tiny = Float.ldexp 1. 969 in
+        append "02" ["rounding", 3, 1e16; "large", 3, Float.max_float];
+        let _ = observe root "rounding" in
+        append "01" ["rounding", 1, 1.; "rounding", 2, 1.;
+                     "large", 1, tiny; "large", 2, tiny; "large", 4, tiny];
+        let before = observe root "rounding" in
+        let large = observe root "large" in
+        let exact = 1e16 +. 2. in
+        check prices "small prices are included" (Some exact, true, Some (exact /. 3.)) before;
+        check prices "overflow is incomplete" (None, false, None) large;
+        (* Trigger a recount on a key that belongs to a different owner. *)
+        append "02" ["collision", 1, 1.; "collision", 1, 2.];
+        check prices "recount retains the price and rate" before (observe root "rounding");
+        check prices "recount retains the rejection" large (observe root "large");
+        let tools = Filename.concat (Filename.concat root "tool_calls") month in
+        Fs_compat.mkdir_p tools;
+        Fs_compat.save_file (Filename.concat tools "02.jsonl")
+          (Yojson.Safe.to_string (long_row ()) ^ "\n");
+        let _ = observe root "rounding" in
+        let checkpoint = Filename.concat (Filename.concat root KE.cache_dirname) (month ^ ".json") in
+        check bool "a snapshot is available" true (Sys.file_exists checkpoint);
+        blot_out (path "01");
+        blot_out (path "02");
+        let restarted = Filename.concat parent "restarted" in
+        Unix.rename root restarted;
+        check prices "restored charge and rate" before (observe restarted "rounding");
+        check prices "restored overflow" large (observe restarted "large")) )
   ; ( "the next process goes on from the saved month"
     , `Quick
     , fun () ->

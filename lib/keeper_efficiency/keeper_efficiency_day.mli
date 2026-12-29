@@ -103,7 +103,9 @@ val tool_ms : keeper_totals -> float option
 type month
 
 val collect : previous:month option -> (string * t) list -> month
-(** Incremental view of the observations across every day of a month. *)
+(** Incremental view of the observations across every day of a month.
+    Automatic charges accumulate as exact sums of the reported floats.
+    Their subtotal rounds once regardless of arrival or lookup order. *)
 
 val monthly_keepers :
   reads_keeper:(string -> bool) -> month -> keeper_totals list * int * int

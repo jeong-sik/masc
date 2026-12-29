@@ -165,13 +165,12 @@ let cache_hit_pct ~paired_read_tokens ~paired_input_tokens =
          (100.0 *. float_of_int paired_read_tokens /. float_of_int paired_input_tokens))
 ;;
 
-let add (a : keeper_totals) (b : keeper_totals) : keeper_totals =
+let combine ~amount (a : keeper_totals) (b : keeper_totals) : keeper_totals =
   let cost_observation =
     match a.cost_observation, b.cost_observation with
     | Amount_overflow, _ | _, Amount_overflow -> Amount_overflow
     | No_amount, other | other, No_amount -> other
-    | Priced, Priced ->
-      if Float.is_finite (a.cost_usd +. b.cost_usd) then Priced else Amount_overflow
+    | Priced, Priced -> if Float.is_finite amount then Priced else Amount_overflow
   in
   let paired_read_tokens = add_int a.cache_paired_read_tokens b.cache_paired_read_tokens in
   let paired_input_tokens =
@@ -186,7 +185,7 @@ let add (a : keeper_totals) (b : keeper_totals) : keeper_totals =
   ; cache_paired_read_tokens = paired_read_tokens
   ; cache_paired_input_tokens = paired_input_tokens
   ; cache_hit_pct = cache_hit_pct ~paired_read_tokens ~paired_input_tokens
-  ; cost_usd = add_float a.cost_usd b.cost_usd
+  ; cost_usd = Float.min Float.max_float amount
   ; cost_observation
   ; cost_complete = a.cost_complete && b.cost_complete && cost_observation <> Amount_overflow
   ; usage_coverage =
@@ -204,6 +203,10 @@ let add (a : keeper_totals) (b : keeper_totals) : keeper_totals =
   ; tool_timing = add_timing a.tool_timing b.tool_timing
   ; tool_rows_complete = a.tool_rows_complete && b.tool_rows_complete
   }
+;;
+
+let add (a : keeper_totals) (b : keeper_totals) =
+  combine ~amount:(a.cost_usd +. b.cost_usd) a b
 ;;
 
 let total rows = List.fold_left add (zero "") rows
@@ -347,12 +350,28 @@ let contribution ~manual_rows keeper (measured : Cost_ledger.observed_usage)
 
 type month = {
   days : t list;
-  settlements : keeper_totals Keeper_map.t Claims.index;
+  settlements : (Q.t * keeper_totals) Keeper_map.t Claims.index;
 }
 
+(* Keep one exact price accumulator per owner, only in memory. A late
+   append, the recount that follows a conflicting key, and a restored
+   cache may visit the same automatic charges in different orders. *)
 let credit totals (row : Claims.reading) =
-  accumulate totals
-    (contribution ~manual_rows:0 row.keeper row.measured row.cache_read row.cache_creation)
+  let item =
+    contribution ~manual_rows:0 row.keeper row.measured row.cache_read row.cache_creation
+  in
+  let update prior =
+    let sum, previous = match prior with
+      | None -> Q.zero, zero row.keeper
+      | Some pair -> pair
+    in
+    let sum = match row.measured.price with
+      | Some price -> Q.add sum (Q.of_float price)
+      | None -> sum
+    in
+    Some (sum, combine ~amount:(Q.to_float sum) previous item)
+  in
+  Keeper_map.update row.keeper update totals
 ;;
 
 let collect ~previous days =
@@ -366,11 +385,16 @@ let collect ~previous days =
 
 let monthly_keepers ~reads_keeper { days; settlements } =
   let reject totals keeper =
-    accumulate totals
+    let gap =
       { (zero keeper) with cost_complete = false
       ; usage_coverage = { intact with input_complete = false; output_complete = false } }
+    in
+    Keeper_map.update keeper (function
+      | None -> Some (Q.zero, gap)
+      | Some (sum, previous) -> Some (sum, add previous gap)) totals
   in
-  let totals, conflicts = Claims.visible ~reads_keeper ~credit ~reject settlements in
+  let credits, conflicts = Claims.visible ~reads_keeper ~credit ~reject settlements in
+  let totals = Keeper_map.map snd credits in
   let totals, days_covered =
     List.fold_left (fun (totals, count) day ->
       let sums, observed =

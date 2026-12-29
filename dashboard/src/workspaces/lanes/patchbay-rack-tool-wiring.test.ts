@@ -6,7 +6,7 @@ import { bumpSessionEpoch } from '../../core/auth'
 import { newCable, type PatchbayPatch, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import {
   blankRackSnapshot, choosePatch, container, leavePage, leaveRack, makeMockTransport, mountListening, mountRack,
-  patchbayChanged, patchSelect, powerButton, q, saveButton, setUpRack,
+  patchbayChanged, patchSelect, powerButton, q, saveButton, setUpRack, startEditing,
 } from './patchbay-rack.test-fixture'
 
 const keeper = 'b-1'
@@ -279,13 +279,15 @@ describe('connecting a Keeper to a patch judge', () => {
   })
 
   it.each(['effect:runs_code', 'effect:runs_code,unlisted', 'effect:'])('leaves %s to the cable editor', async whenFilter => {
-    await mountRack(snapshot({ cables: [{ ...bundled, whenFilter }], judges: [team] }))
+    const posts = { ...bundled, id: 'posts-only', whenFilter: 'effect:posts_elsewhere' }
+    await mountRack(snapshot({ cables: [{ ...bundled, whenFilter }, posts], judges: [team] }))
     const panel = await open()
     await select(panel.getByRole('combobox', { name: '검토할 작업' }), 'runs_code')
     expect(panel.queryByRole('button', { name: '이 작업만 분리' })).toBeNull()
     await click(panel.getByRole('button', { name: /케이블 열기/ }))
     expect(document.activeElement).toBe(within(container).getByRole('complementary', { name: '선택한 연결' }))
     expect(within(container).queryByRole('button', { name: '분리 미리보기' })).toBeNull()
+    expect(within(container).queryByRole('group', { name: '함께 확인할 케이블' })).toBeNull()
     expect(leavePage()).toBe(false)
   })
 
@@ -410,6 +412,52 @@ describe('connecting a Keeper to a patch judge', () => {
     expect(saveButton().disabled).toBe(true)
   })
 
+  it('follows a partial overlap to a fully covered cable and back, then clears the conflict without saving', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    const posts = { ...bundled, whenFilter: 'effect:posts_elsewhere,answers_here' }
+    const code = { ...bundled, id: 'only-code', judge: 'code', whenFilter: 'effect:runs_code', gate: 'false' }
+    await mountRack(snapshot({ cables: [posts, code], judges: [team, { ...team, id: 'code' }] }), { savedCalls })
+    await startEditing(container)
+    await click(within(q('pb-local-judges')!).getByRole('button', { name: /다른 대화에 게시/ }))
+    const inspector = within(container).getByRole('complementary', { name: '선택한 연결' })
+    const view = within(inspector)
+    const conflicts = () => view.queryByRole('group', { name: '함께 확인할 케이블' })
+    const picks = () => view.getByRole('combobox', { name: '분리할 작업' })
+    const includeCode = () => view.getByRole('checkbox', { name: '코드 실행' })
+    const notice = () => view.getByRole('status', { name: '작업 겹침 알림' })
+    const before = notice()
+    const clear = before.textContent
+    expect(conflicts()).toBeNull()
+    await click(includeCode())
+    expect(notice()).toBe(before)
+    expect(before.textContent).toContain(code.id)
+    expect(within(picks()).queryByRole('option', { name: '코드 실행' })).toBeNull()
+    await select(picks(), 'posts_elsewhere')
+    expect(view.getByRole('button', { name: '분리 미리보기' })).toHaveProperty('disabled', false)
+    await click(within(conflicts()!).getByRole('button', { name: /only-code/ }))
+    expect(document.activeElement).toBe(inspector)
+    expect(q('pb-cable-judge')).toHaveProperty('value', 'code')
+    expect(view.queryByRole('combobox', { name: '분리할 작업' })).toBeNull()
+    const current = notice()
+    const closed = current.textContent
+    const gate = view.getByTestId('pb-cable-gate-kind')
+    expect(gate).toHaveProperty('value', 'always_closed')
+    await select(gate, 'always_open')
+    expect(notice()).toBe(current)
+    expect(current.textContent).not.toBe(closed)
+    expect(current.textContent).toContain(posts.id)
+    await click(within(conflicts()!).getByRole('button', { name: /all-work/ }))
+    expect(q('pb-cable-judge')).toHaveProperty('value', 'team')
+    expect(includeCode()).toHaveProperty('checked', true)
+    const back = notice()
+    await click(includeCode())
+    expect(conflicts()).toBeNull()
+    expect(notice()).toBe(back)
+    expect(back.textContent).toBe(clear)
+    expect(picks()).toHaveProperty('value', '')
+    expect(savedCalls).toEqual([])
+  })
+
   it('names all competing wires, separates unknown scopes and opens the chosen local wire', async () => {
     const wire = newCable([], from, to)
     const data = snapshot({
@@ -431,6 +479,12 @@ describe('connecting a Keeper to a patch judge', () => {
     await click(panel.getByRole('button', { name: /post.*케이블 열기/ }))
     expect(q('pb-cable-judge')).toHaveProperty('value', 'post')
     expect(within(container).queryByRole('combobox', { name: '분리할 작업' })).toBeNull()
+    const overlap = within(within(container).getByRole('group', { name: '함께 확인할 케이블' }))
+    // The peer patch is informative only. Opening the sole action stays
+    // in our patch and still works after the local change of selection.
+    await click(overlap.getByRole('button'))
+    expect(q('pb-cable-judge')).toHaveProperty('value', 'code')
+    expect(patchSelect().value).toBe(first.id)
     expect(leavePage()).toBe(false)
   })
 

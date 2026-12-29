@@ -45,6 +45,8 @@ export const scenes: readonly { name: string; shots: readonly { id: string; labe
     { id: 'approval-tool-pick', label: '선에서 작업 선택' },
     { id: 'approval-tool-split', label: '분리 미리보기' },
     { id: 'approval-tool-separated', label: '작업을 나눈 초안' },
+    { id: 'approval-tool-overlap', label: '작업이 겹친 선' },
+    { id: 'approval-tool-clear', label: '겹침을 푼 선' },
     { id: 'approval-decision-trace', label: '최근 결정' },
   ] },
   { name: '색상 설정', shots: [

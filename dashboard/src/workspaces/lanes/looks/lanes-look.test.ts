@@ -13,11 +13,13 @@ import { navigate, resetRouterForTests } from '../../../routes/router'
 import { resetShellStateForTests, screenShortSide, viewportHeight, viewportWidth } from '../../../shell/shell-state'
 import { makeSignedInSession } from '../../../test-support/auth-session'
 import { graphqlOperation } from '../../../test-support/graphql-request'
+import { assignedGoalTasks } from '../../../test-support/lanes-task-goals'
 import {
   isKeepersRosterGqlUrl, isKeepersTurnsGqlUrl, makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope,
 } from '../../../test-support/keepers-graphql'
 import { routed } from '../../../test-support/routed-screen'
 import { loadKeeperRosterSource, readKeeperRosterSources } from '../../keepers/keeper-roster-read'
+import { loadTaskSources } from '../../work/task-sources'
 import { WorkflowsTab } from '../workflows-tab'
 import { resetWorkflowsTabReadsForTest } from '../workflows-tab-reads'
 import { NoGpu, type LookModule, type LookStage } from '../../../flow-views/look'
@@ -41,6 +43,7 @@ const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200
 let rosterStatus = 200
 let turns: readonly Record<string, unknown>[] = []
 let goals: readonly Record<string, unknown>[] = []
+let assignments: Readonly<Record<string, string>> | null = null
 const picker = () => screen.findByTestId('lanes-look-glass')
 
 describe('a look on the Lanes screen', () => {
@@ -49,6 +52,7 @@ describe('a look on the Lanes screen', () => {
     rosterStatus = 200
     turns = []
     goals = []
+    assignments = null
     made.load = draws
     localStorage.clear()
     resetUserPrefs()
@@ -70,7 +74,9 @@ describe('a look on the Lanes screen', () => {
         return json(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'ada', keepalive_running: true, status: 'idle', phase: 'idle' }] }))
       }
       if (isKeepersTurnsGqlUrl(url, init)) return json(makeKeepersTurnsGqlEnvelope({ keepers: turns }))
-      if (graphqlOperation(url, init) === 'WorkflowsTabQuery') return json({ data: { planning: { __typename: 'PlanningSnapshot', goals } } })
+      const operation = graphqlOperation(url, init)
+      if (operation === 'TaskSourcesExecutionQuery' && assignments !== null) return json(assignedGoalTasks(assignments))
+      if (operation === 'WorkflowsTabQuery') return json({ data: { planning: { __typename: 'PlanningSnapshot', goals } } })
       return new Response('down', { status: 502 })
     })
   })
@@ -173,6 +179,32 @@ describe('a look on the Lanes screen', () => {
       await waitFor(() => expect(new Set(ids())).toEqual(new Set(['press', 'news'])))
       expect(document.activeElement).toBe(trigger)
       expect(drawn.at(-1)).toBe(stage)
+      expect(room.savePatch).not.toHaveBeenCalled()
+    } finally { room.leave() }
+  })
+
+  it('offers task-only Goals for listed Keepers and lets the reader clear a selection after reassignment', async () => {
+    const room = pictureDesk()
+    assignments = { draft: 'ada', archived: 'former', 'g-1': 'former' }
+    try {
+      const { stage, ids } = await openPicture(room)
+      fireEvent.click(screen.getByTestId('lanes-look-filter'))
+      const menu = within(await screen.findByRole('dialog'))
+      fireEvent.click(menu.getByRole('button', { name: 'Goal' }))
+      const draft = await menu.findByRole('checkbox', { name: 'draft' })
+      expect(menu.queryByRole('checkbox', { name: 'archived' })).toBeNull()
+      // A cable still carries g-1, independent of the task holder.
+      expect(menu.getByRole('checkbox', { name: 'g-1' })).toBeTruthy()
+      fireEvent.click(menu.getByRole('button', { name: '선택만 보기' }))
+      fireEvent.click(draft)
+      await waitFor(() => expect(ids()).toEqual([]))
+      expect(stage.scene.value.keepers.map(k => k.name)).toEqual(['ada'])
+      assignments = { ...assignments, draft: 'former' }
+      await act(async () => { await loadTaskSources('manual') })
+      await waitFor(() => expect(stage.scene.value.keepers).toEqual([]))
+      fireEvent.click(menu.getByRole('checkbox', { name: /draft/, checked: true }))
+      await waitFor(() => expect(new Set(ids())).toEqual(new Set(['press', 'news'])))
+      expect(menu.queryByRole('checkbox', { name: /draft/ })).toBeNull()
       expect(room.savePatch).not.toHaveBeenCalled()
     } finally { room.leave() }
   })

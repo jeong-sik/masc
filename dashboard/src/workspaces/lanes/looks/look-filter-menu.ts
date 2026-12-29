@@ -69,6 +69,7 @@ interface Sources {
 
 /** Offer Goals with something to show even if the planning read did not supply their titles. */
 function options({ snapshot, keepers, tasks, goals }: Sources) {
+  const roster = new Map(keepers.map(k => [k.name, k.name]))
   const groups = new Map(snapshot?.groups.map(g => [g.id, g.name]))
   for (const k of keepers) {
     const group = keeperGroupName(k.group)
@@ -80,13 +81,14 @@ function options({ snapshot, keepers, tasks, goals }: Sources) {
   }
   for (const task of tasks) {
     const held = heldGoal(task)
-    if (held !== null) linked.add(held.id)
+    // A task alone can put a Goal in the picture only through a Keeper the reader can see.
+    if (held !== null && roster.has(held.name)) linked.add(held.id)
   }
   const titles = new Map(goals.map(g => [g.id, g.title]))
   return {
     flows: new Map(snapshot?.patches.map(p => [p.id, p.name.trim() || p.id])),
     goals: new Map([...linked].map(id => [id, titles.get(id) ?? id])),
-    keepers: new Map(keepers.map(k => [k.name, k.name])),
+    keepers: roster,
     groups,
   }
 }
@@ -128,7 +130,7 @@ export function LookFilterChoices(props: Sources & { readonly control: PictureFi
       </div>
     `}
     ${facet === 'goals' && html`
-      <p>연결이나 담당자가 있는 작업에서 선택합니다. 여러 Goal이 쓰는 연결은 모두 숨길 때 사라집니다. Goal 없는 신호도 받으면 남습니다.</p>
+      <p>연결이나 현재 Keeper의 작업에 쓰이는 Goal을 고르세요. 여러 Goal이 쓰는 연결은 모두 숨길 때 사라집니다. Goal 없는 신호도 받으면 남습니다.</p>
       ${props.goalNotice !== null && html`<p role="status">${props.goalNotice}</p>`}
     `}
     <input ref=${search} className="ap-input" type="search" placeholder=${labels[facet] + ' 이름 또는 ID 검색'}

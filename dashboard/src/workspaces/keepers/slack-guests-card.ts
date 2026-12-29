@@ -2,7 +2,7 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { registerSlackOwner, takeSlackOwnerCode, type SlackLinkCode } from '../account/slack-links-wire'
 import { html } from '../../lib/html'
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
-import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { followReads } from '../../core/observer-notice'
 import type { ApiError } from '../../core/transport'
 import { formatDuration } from '../../lib/format-time'
@@ -12,6 +12,8 @@ import { patchbayPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { keeperTabAddress, navigate, type ResolvedRoute } from '../../routes/router'
 import { hitlSourceStatus, pendingApprovals, pendingGateApprovals, pushShellToast } from '../../shell/shell-state'
 import { chatApprovalsOf } from './keeper-chat-approvals'
+import { canAdminOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
+import type { KeeperOwnership } from './types'
 import {
   listSlackGuests,
   revokeSlackGuest,
@@ -32,6 +34,7 @@ import { isMoot } from '../../core/transport'
 export interface SlackGuestsCardProps {
   readonly keeperName: string
   readonly route: ResolvedRoute
+  readonly ownership?: KeeperOwnership
   /** The Keeper is known to have no Slack bot, so nobody can be registered yet. */
   readonly noBot?: boolean
 }
@@ -105,11 +108,12 @@ function stillPending(guests: SlackGuests, code: SlackGuestCode | null): boolean
       && invitation.issuedAtMs === ref.issuedAtMs && invitation.expiresAtMs === ref.expiresAtMs)
 }
 
-export function SlackGuestsCard({ keeperName, noBot, route }: SlackGuestsCardProps): ReactElement {
-  return html`<${OwnerPanel} key=${JSON.stringify([sessionEpoch.value, keeperName])} keeperName=${keeperName} noBot=${noBot} route=${route} />`
+export function SlackGuestsCard(props: SlackGuestsCardProps): ReactElement {
+  const key = JSON.stringify([sessionEpoch.value, props.keeperName, keeperOwnershipKey(props.ownership)])
+  return html`<${OwnerPanel} key=${key} ...${props} />`
 }
 
-function OwnerPanel({ keeperName, noBot = false, route }: SlackGuestsCardProps): ReactElement | null {
+function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuestsCardProps): ReactElement | null {
   const [read, setRead] = useState<Read>({ kind: 'loading' })
   const [busy, setBusy] = useState<Busy | null>(null)
   const [confirming, setConfirming] = useState<Removal | null>(null)
@@ -344,7 +348,7 @@ function OwnerPanel({ keeperName, noBot = false, route }: SlackGuestsCardProps):
       ? html`
           <div className="ap-inline-panel ap-inline-panel--err" data-testid=${`slack-guest-${kind}-confirm`}>
             ${withdrawing && invitationReference(id)}
-            <span role="alert">${withdrawing ? words.withdrawWarning : words.revokeWarning}</span>
+            <span role="alert">${withdrawing ? words.withdrawWarning : words.revokeWarning(isPersonKeeper(ownership))}</span>
             <div className="ap-acct-actions">
               <button type="button" className="btn-primary ap-danger-solid" data-action=${`confirm-${kind}`}
                 disabled=${busy !== null} onClick=${() => { void remove({ kind, id }) }}>
@@ -425,9 +429,9 @@ function OwnerPanel({ keeperName, noBot = false, route }: SlackGuestsCardProps):
   const approvalsUnread = checkingApprovals && (approvals.kind === 'unread' || gate.kind === 'unread')
   const tone = approvalsFailed ? 'warn' : approvalsUnread ? 'neutral' : status?.tone
   const pathShut = path !== undefined && path !== 'open' && path !== 'not_wired'
-  const admin = canAccessAdmin(authSession.value)
+  const canEditMentions = canAdminOperatorKeeper(ownership, authSession.value)
   const requestPatch = guestPath && 'patchId' in guestPath ? guestPath.patchId : undefined
-  const showMentions = guestPath?.state === 'open' && guestPath.patchId && admin
+  const showMentions = guestPath?.state === 'open' && guestPath.patchId && canEditMentions
   const patchbayLink = html`
     <a className="btn-ghost btn-sm" href=${`#${patchbayPath(requestPatch)}`} target="_blank" rel="noopener noreferrer">${words.reviewTools}</a>
   `
@@ -448,7 +452,7 @@ function OwnerPanel({ keeperName, noBot = false, route }: SlackGuestsCardProps):
             <div>
               <a href=${`#${ROUTE.accountProfile}`} target="_blank" rel="noopener noreferrer">${words.reviewAccount}</a>
             </div>
-            ${admin && html`
+            ${canEditMentions && html`
               <p className="kp-wrap-text">운영 Keeper의 멘션 허용 목록은 관리자도 설정할 수 있습니다. Patchbay에서 ${keeperName}의 채널 메시지 케이블을 선택하세요.</p>
               ${patchbayLink}
             `}
@@ -468,7 +472,7 @@ function OwnerPanel({ keeperName, noBot = false, route }: SlackGuestsCardProps):
       ${showMentions && html`
         <div className="ap-inline-panel ap-inline-panel--col kp-wrap-text" data-testid="slack-guest-mentions">
           <strong>Slack 멘션 허용 목록 · ${guestPath.mentionList ? '사용 중' : '꺼짐'}</strong>
-          <p className="kp-roster-sub kp-wrap-text">운영 Keeper의 패치에서 편집 → 채널 메시지 → 채널과 멤버 지정을 선택하세요. 초대 코드와 별도로 관리하며, 허용 목록으로 들어온 요청에는 도구 없이 답합니다.</p>
+          <p className="kp-roster-sub kp-wrap-text">패치에서 「편집 시작」을 누르고 「채널 메시지 → 채널 턴」 케이블의 「채널과 멤버 지정」을 선택하세요. 초대 코드와 별도로 관리하며, 허용 목록으로 들어온 요청에는 도구 없이 답합니다.</p>
           <p className="kp-roster-sub kp-wrap-text">${words.sharedMemory}</p>
           ${patchbayLink}
         </div>

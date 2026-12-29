@@ -271,18 +271,6 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     expect(sent.filter(r => r.method === 'POST').map(r => r.url)).toEqual([SLACK_GUEST_CODES_PATH])
   })
 
-  it('takes an operator to the actual mention list without opening a new invitation', async () => {
-    authSession.value = makeSignedInSession({ role: 'admin' })
-    const { sent } = guestServer({ list: () => jsonResp({
-      owner: OWNER, grants: [], invitations: [],
-      guest_path: { state: 'open', patch_id: 'partner-requests', mention_list: true, asks: [], reviewed: false },
-    }) })
-    const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
-    await waitFor(() => expect(view.getByTestId('slack-guest-mentions')).toBeTruthy())
-    expect(view.getByRole('link').getAttribute('href')).toBe(`#${patchbayPath('partner-requests')}`)
-    expect(sent.map(r => r.method)).toEqual(['GET'])
-  })
-
   it('ends a code invitation and leaves the separate mention list visible and editable', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: CSRF })
     let invited = true
@@ -296,7 +284,7 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
         return new Response(null, { status: 204 })
       },
     })
-    const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
+    const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" ownership=${{ kind: 'operator' }} />`)
     await view.findByText(PERSON.slack_user_id)
     fireEvent.click(button(view.container, 'revoke')!)
     expect(view.getByTestId('slack-guest-revoke-confirm').textContent).toContain('멘션 허용 목록')
@@ -488,7 +476,7 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
         : jsonResp({ owner: { state: 'another' }, grants: [], invitations: [],
             former_guests: [PERSON], former_guest_count: 1 })
     } })
-    const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
+    const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" ownership=${{ kind: 'operator' }} />`)
     await view.findByText(PERSON.slack_user_id)
     expect(view.getByTestId('slack-invitation')).toBeTruthy()
     await switchAccount('acct-second-admin')
@@ -990,14 +978,22 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
 })
 
 describe('who sees the card of who a Keeper answers in Slack', () => {
-  it('shows it to the owner of a Person Keeper', async () => {
+  it.each(['worker', 'admin'] as const)('lets the %s owning a personal Keeper manage codes without offering an operator list', async role => {
     resetAuthStateForTests()
-    authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-owner', csrfToken: CSRF })
-    guestServer()
+    authSession.value = makeSignedInSession({ role, accountId: 'acct-owner', csrfToken: CSRF })
+    const { sent } = guestServer({ list: () => jsonResp({
+      owner: OWNER, grants: [PERSON], invitations: [],
+      guest_path: { state: 'open', patch_id: 'my-guests', mention_list: false, asks: [], reviewed: false },
+    }) })
     const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu"
       ownership=${{ kind: 'person', ownerAccountId: 'acct-owner' }} onMutated=${vi.fn()} />`)
     openKeeperSettings('sangsu', 'connections')
-    await waitFor(() => expect(view.getByTestId('keeper-slack-guests-card')).toBeTruthy())
+    await view.findByText(PERSON.slack_user_id)
+    expect(button(view.container, 'take-code')).toBeTruthy()
+    expect(view.queryByTestId('slack-guest-mentions')).toBeNull()
+    fireEvent.click(button(view.container, 'revoke')!)
+    expect(view.getByTestId('slack-guest-revoke-confirm').textContent).not.toContain('멘션 허용 목록')
+    expect(sent.some(request => request.method === 'DELETE')).toBe(false)
   })
 
   it('hides it from an Admin on the Person Keeper of another person', () => {

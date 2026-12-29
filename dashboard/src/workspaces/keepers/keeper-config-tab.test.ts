@@ -13,8 +13,10 @@ import {
 import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-screen'
 import { keeperFieldCopy } from './keeper-config-copy'
 import { settingsPagePath } from '../settings/settings-catalog'
+import { patchbayPath } from '../../routes/paths'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { KeeperWebhooksCard } from './keeper-webhooks-card'
+import { SLACK_GUESTS_PATH, SLACK_GUEST_CODES_PATH } from './slack-guests-wire'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { navigate, resetRouterForTests } from '../../routes/router'
@@ -308,6 +310,26 @@ describe('Keeper connections', () => {
     })
     return renderAlpha().view
   }
+
+  it('links to the Slack request patch of an operator Keeper without issuing an invitation', async () => {
+    const requests: string[] = []
+    const view = setup((url, init) => {
+      if (url.startsWith(SLACK_GUESTS_PATH) || url.startsWith(SLACK_GUEST_CODES_PATH)) {
+        requests.push(init?.method ?? 'GET')
+        return json({
+          owner: { state: 'active', team_id: 'T0TEAM', slack_user_id: 'U0OWNER' },
+          grants: [], invitations: [],
+          guest_path: { state: 'open', patch_id: 'partner-requests', mention_list: true, asks: [], reviewed: true },
+        })
+      }
+      if (url.endsWith('/composite')) return json({ secret_projection: { error: null, saved_env: [] } })
+      return json({ providers: [slack] })
+    })
+    const panel = within(await view.findByTestId('slack-guest-mentions'))
+    const link = panel.getByRole('link', { name: /Patchbay 열기/ })
+    expect(link.getAttribute('href')).toBe(`#${patchbayPath('partner-requests')}`)
+    expect(requests).toEqual(['GET'])
+  })
 
   it('retries each stalled Config read independently without replacing a draft or moving focus outside the card', async () => {
     resetRouterForTests('/keepers/alpha/config')

@@ -6,6 +6,15 @@ open Keeper_meta_contract
 val names_slack : string option -> bool
 (** Whether a call's [surface] word means Slack. *)
 
+val slack_read_error : what:string -> Slack_rest_client.error -> Keeper_tool_execution.t
+
+val file_writers :
+  base_dir:string -> token:string -> authorize:(unit -> bool) ->
+  Slack_rest_client.history_message ->
+  Outside_text_writer.identity * (Slack_file_object.t -> Outside_text_writer.identity)
+(** Resolve the sender and the file creator separately under one shared
+    lookup deadline. Both use the same per-user profile cache. *)
+
 val with_slack_read :
   keeper:string ->
   continuation_channel:Keeper_continuation_channel.t option ->

@@ -151,6 +151,8 @@ let resolve ~retention ~token ~describe ~download ~store ~created_by (files : Pa
       match describe ~token ~file_id with
       | Ok (answer : Slack_file_object.t) when not (String.equal answer.if_id file_id) ->
         Error (Details_unavailable "files.info returned a different file")
+      | Ok answer when not (Slack_file_object.access_permits_read answer) ->
+        Error (Details_unavailable "files.info did not confirm visibility")
       | (Ok _ | Error _) as answer -> answer
     in
     let collect_file budget ~url ~preview_url (file : Payload.slack_file) =
@@ -252,6 +254,116 @@ let log_failure ~keeper_name ((file : Payload.slack_file), failure) =
     (reason failure ^ detail)
 ;;
 
+type inspection_error =
+  | Lookup_failed of Slack_rest_client.error
+  | Invalid_details of failure
+
+let requests ~clock =
+  (* One deadline for every file of the message, as Discord's loader
+     keeps, so a slow file cannot hold the turn once per file. It starts
+     with the first request: waiting for the app's token spends none. *)
+  let deadline =
+    lazy (Eio.Time.now clock +. Env_config_slack.download_deadline_sec ())
+  in
+  let within_deadline ~expired request =
+    let remaining = Lazy.force deadline -. Eio.Time.now clock in
+    if remaining <= 0. then Error expired else request ~timeout_sec:remaining
+  in
+  let describe ~authorize ~token ~file_id =
+    within_deadline ~expired:(Invalid_details Deadline_exceeded) (fun ~timeout_sec ->
+      Slack_rest_client.files_info ~authorize ~clock ~timeout_sec ~token ~file_id ()
+      |> Result.map_error (fun error -> Lookup_failed error))
+  in
+  let download ~authorize ~token ~url ~max_bytes =
+    within_deadline ~expired:Deadline_exceeded (fun ~timeout_sec ->
+      match Slack_rest_client.download_private_file ~authorize
+              ~clock ~timeout_sec ~token ~url ~max_bytes () with
+      | Ok file when authorize () -> Ok file
+      | Ok _ -> Error (Token_unavailable (request_error Slack_rest_client.Delivery_withdrawn))
+      | Error error -> Error (Download_failed (request_error error)))
+  in
+  describe, download
+;;
+
+let download_files ~base_path ~clock ~token ~authorize ~created_by ~retention files =
+  let describe, download = requests ~clock in
+  resolve ~retention ~token
+    ~describe:(fun ~token ~file_id ->
+      describe ~authorize:(authorize token) ~token ~file_id
+      |> Result.map_error (function
+        | Lookup_failed error -> Details_unavailable (request_error error)
+        | Invalid_details failure -> failure))
+    ~download:(fun ~token -> download ~authorize:(authorize token) ~token)
+    ~store:(Attachment_store.create ~base_path) ~created_by files
+;;
+
+type inspection =
+  { uploader : Outside_text_writer.identity
+  ; metadata : Yojson.Safe.t
+  ; read : authorize_writer:(unit -> bool) -> (Keeper_chat_store.attachment, failure) result
+  }
+
+(* A stub from a block or Slack Connect can gain a creator. An
+   already named creator cannot become somebody else on refresh. *)
+let consistent_creator (listed : Slack_file_object.t) (current : Slack_file_object.t)
+      (uploader : Outside_text_writer.identity) =
+  let verified_team = match uploader with
+    | Slack_account (workspace, _) -> workspace
+    | Discord_account _ | Masc_person _ | Operator_console | Bot_app _
+    | Web_domain _ | Addon_output _ | Workspace | Unknown_writer -> None
+  in
+  match listed.if_creator, current.if_creator with
+  | None, (Some _ | None) | Some _, None -> true
+  | Some (Bot a), Some (Bot b) -> String.equal a b
+  | Some (User a), Some (User b) ->
+    String.equal a.user_id b.user_id
+    && (match a.team_id, (match b.team_id with Some _ as team -> team | None -> verified_team) with
+        | Some a, Some b -> String.equal a b
+        | None, (Some _ | None) | Some _, None -> true)
+  | Some (User _), Some (Bot _) | Some (Bot _), Some (User _) -> false
+;;
+
+let inspect ~base_path ~keeper_name ~token ~file_writer ~describe ~download (listed : Slack_file_object.t) =
+  let open Result.Syntax in
+  let* (details : Slack_file_object.t) = describe ~token ~file_id:listed.if_id in
+  if not (String.equal listed.if_id details.if_id)
+  then Error (Invalid_details (Details_unavailable "files.info returned a different file"))
+  else
+    let uploader = file_writer details in
+    let* () =
+      if consistent_creator listed details uploader then Ok ()
+      else Error (Invalid_details (Details_unavailable "files.info returned a different creator"))
+    in
+    let read ~authorize_writer =
+      match uploader with
+      | Outside_text_laws.Slack_account (Some _, created_by) when authorize_writer () ->
+        let result =
+          resolve ~retention:(Ephemeral { keeper = keeper_name }) ~token:(fun () -> Ok token)
+            ~describe:(fun ~token:_ ~file_id:_ -> Ok details)
+            ~download:(download ~authorize:authorize_writer)
+            ~store:(Attachment_store.create ~base_path) ~created_by [slack_file_of_object listed] in
+        (match result.files, result.failures with
+         | [file], [] -> Ok file
+         | _, (_, failure) :: _ -> Error failure
+         | ([] | _ :: _ :: _), [] -> Error (Not_stored "unexpected Slack upload count"))
+      | Slack_account _ | Discord_account _ | Masc_person _ | Operator_console | Bot_app _
+      | Web_domain _ | Addon_output _ | Workspace | Unknown_writer ->
+        Error (Token_unavailable "unverified Slack upload")
+    in
+    let metadata =
+      if Slack_file_object.access_permits_read details
+      then Slack_file_object.display_json ~fallback:listed details
+      else Slack_file_object.display_json listed in
+    Ok { uploader; metadata; read }
+;;
+
+let inspect_file ~base_path ~clock ~keeper_name ~token ~authorize ~file_writer listed =
+  let describe, download = requests ~clock in
+  inspect ~base_path ~keeper_name ~token ~file_writer ~describe:(describe ~authorize)
+    ~download:(fun ~authorize:writer -> download ~authorize:(fun () -> authorize () && writer ()))
+    listed
+;;
+
 let load_files ~base_path ~clock ~keeper_name (source : Payload.decoded_source) =
   match slack_files source with
   | [] -> { files = []; failures = [] }
@@ -262,34 +374,10 @@ let load_files ~base_path ~clock ~keeper_name (source : Payload.decoded_source) 
          Slack_apps.await_delivery_token ~clock ~keeper_name
          |> Result.map_error Slack_app.token_error_to_string
        in
-       (* One deadline for every file of the message, as Discord's loader
-          keeps, so a slow file cannot hold the turn once per file. It starts
-          with the first request: waiting for the app's token spends none. *)
-       let deadline =
-         lazy (Eio.Time.now clock +. Env_config_slack.download_deadline_sec ())
-       in
-       let within_deadline request =
-         let remaining = Lazy.force deadline -. Eio.Time.now clock in
-         if remaining <= 0. then Error Deadline_exceeded else request ~timeout_sec:remaining
-       in
        let authorize token =
          Slack_sender_access.authorize_read ~keeper:keeper_name ~token source.continuation_channel
        in
-       let describe ~token ~file_id =
-         within_deadline (fun ~timeout_sec ->
-           Slack_rest_client.files_info ~authorize:(authorize token) ~clock ~timeout_sec ~token ~file_id ()
-           |> Result.map_error (fun error -> Details_unavailable (request_error error)))
-       in
-       let download ~token ~url ~max_bytes =
-         within_deadline (fun ~timeout_sec ->
-           match Slack_rest_client.download_private_file ~authorize:(authorize token)
-                   ~clock ~timeout_sec ~token ~url ~max_bytes () with
-           | Ok file when authorize token () -> Ok file
-           | Ok _ -> Error (Token_unavailable (request_error Slack_rest_client.Delivery_withdrawn))
-           | Error error -> Error (Download_failed (request_error error)))
-       in
-       resolve ~retention:Durable ~token ~describe ~download ~store:(Attachment_store.create ~base_path) ~created_by:user_id
-         files
+       download_files ~base_path ~clock ~token ~authorize ~retention:Durable ~created_by:user_id files
      | Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
      | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
      | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
@@ -304,5 +392,6 @@ let load ~base_path ~clock ~keeper_name source =
 ;;
 
 module For_testing = struct
+  let inspect = inspect
   let resolve = resolve ~retention:Durable
 end

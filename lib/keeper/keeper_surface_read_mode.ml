@@ -1,5 +1,6 @@
 type surface_read_mode =
   | Local_lane
+  | Message_file
   | Discord_channel
   | Messages  (* a Discord channel's or a Slack channel's, by [surface] *)
   | Discord_members
@@ -9,42 +10,11 @@ type surface_read_mode =
   | Discord_channels
   | Slack_thread
   | Slack_templates
-
-let surface_read_mode_of_args args =
-  let raw_mode =
-    match args with
-    | `Assoc fields ->
-      (match List.assoc_opt "mode" fields with
-       | None -> Ok None
-       | Some (`String value) -> Ok (Some value)
-       | Some _ -> Error "mode must be a string")
-    | _ -> Error "tool arguments must be a JSON object"
-  in
-  match raw_mode with
-  | Error message -> Error message
-  | Ok None -> Ok Local_lane
-  | Ok (Some raw) ->
-    (match raw with
-     | "local" -> Ok Local_lane
-     | "channel" -> Ok Discord_channel
-     | "messages" -> Ok Messages
-     | "members" -> Ok Discord_members
-     | "member" -> Ok Discord_member
-     | "emojis" -> Ok Emojis
-     | "roles" -> Ok Discord_roles
-     | "channels" -> Ok Discord_channels
-     | "thread" -> Ok Slack_thread
-     | "templates" -> Ok Slack_templates
-     | other ->
-       Error
-         (Printf.sprintf
-            "mode %S is invalid; expected local, channel, messages, members, member, \
-             emojis, roles, channels, thread, or templates"
-            other))
-;;
+[@@deriving enumerate]
 
 let surface_read_mode_label = function
   | Local_lane -> "local"
+  | Message_file -> "file"
   | Discord_channel -> "channel"
   | Messages -> "messages"
   | Discord_members -> "members"
@@ -54,4 +24,17 @@ let surface_read_mode_label = function
   | Discord_channels -> "channels"
   | Slack_thread -> "thread"
   | Slack_templates -> "templates"
+;;
+
+let surface_read_mode_of_args args =
+  let open Result.Syntax in
+  let* requested = Keeper_surface_call.strict_string_opt "mode" args in
+  match requested with
+  | None -> Ok Local_lane
+  | Some name ->
+    match List.find_opt (fun mode -> surface_read_mode_label mode = name) all_of_surface_read_mode with
+    | Some mode -> Ok mode
+    | None ->
+      Error (Printf.sprintf "mode %S is invalid. Expected one of %s" name
+               (String.concat ", " (List.map surface_read_mode_label all_of_surface_read_mode)))
 ;;

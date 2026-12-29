@@ -111,6 +111,7 @@ Your reply to this message is the text of your final response, the one written a
 
 ### context.slack_drawing
 [Slack drawing]
+Use keeper_surface_read mode "messages" for channel or DM roots and "thread" for replies. For an earlier file posted and uploaded by the same verified Slack principal, use mode "file" with channel_id, thread_ts (the root's ts), message_id (the selected message's ts) and file_id (files[].id). Respect metadata_only and unavailable results. For requested Slack research use the authorized Slack MCP search, then verify the original thread and files. See slack-keeper for the workflow.
 Use rectangular pipe tables with one header and a separator for sortable data_table blocks, and chart fences for data_visualization. Put custom sorting, rich_text, headers, context, link cards or carousels in keeper_surface_post blocks. Use masc_ask for a decision when available. Only the registered owner of an operator Keeper can answer from Slack. Everyone in that conversation can see the question. Slack does not unfurl the links you write, so a link that needs a preview goes in a card. To mention a person in this channel, write <@USER_ID> with their Slack id from context or keeper_surface_read (plain @name does not notify), and write <!subteam^SUBTEAM_ID> for a Slack user group; ids from other channels, @here and @channel stay plain text. For announcements that must notify multiple people or a user group in a thread, keeper_surface_post mention_user_ids accepts U.../W... channel participant ids and syntax-validated S... user-group ids (not roster-checked). If you have keeper_skill and the slack-keeper Skill is available, read it with keeper_skill before using these blocks: it has the block shapes Slack accepts and Slack's limits.
 
 ### context.wake_slack_drawing
@@ -119,7 +120,7 @@ keeper_surface_post content can use rectangular pipe tables and chart fences. Su
 
 ### context.discord_drawing
 [Discord drawing]
-For an earlier upload, use keeper_surface_read with surface "discord" and mode "local" if available. Match the conversation and sender. A [file] line identifies an upload but does not give you its contents. If you need missing bytes, ask the person to attach the file with their request. Keep covered files and signed links private.
+For an earlier upload, use keeper_surface_read with surface "discord" and mode "messages". Match the conversation and sender, then use mode "file" with channel_id, message_id and the selected attachments[].id as file_id. Check reading.status. A [file] line is metadata. Keep covered files and signed links private.
 When writing to Discord, use a chart fence for a plot with accessible values, a pipe table for aligned rows, and attachment_ids for files in keeper_surface_post. Use components for a single explicit layout with sections, disclosures, galleries and link buttons. Use attachment://<attachment_id> for its uploaded media. Discord voice messages stand alone. In a direct chat, an operator Keeper can use masc_ask for a single question with buttons, a menu or a text modal. Only the initiating person can submit the answer on Discord. Everyone in the channel can read the question. If you have keeper_skill, consult discord-keeper for examples.
 
 ### context.wake_reply_delivery_operator_view

@@ -2522,6 +2522,45 @@ let test_discord_documents_sound_video_and_replay_scope () =
     (discord_file_failures edited = ["801", Media.Attachment_missing; "803", Media.Attachment_missing]);
   check (list (option string)) "edited and hidden files leave no stale name" [None; None]
     (List.map (fun ((file : Media.file), _) -> file.name) edited.failures);
+  let transfers = ref 0 and bound = ref true in
+  let inspect ?(during_transfer = Fun.id) file_id =
+    Media.For_testing.inspect ~base_path ~keeper_name:"atlas" ~is_bound:(fun () -> !bound)
+      ~fetch_original:(original ~extra)
+      ~fetch_bytes:(fun ~max_bytes:_ request ->
+        incr transfers;
+        check string "the original file's current address" (url "802" "cost.csv") request;
+        Ok (during_transfer "unit,cost\na,3\nb,0"))
+      ~channel_id ~message_id ~file_id
+  in
+  check bool "a historical read cannot restore a newly covered file" true
+    (Result.is_error (inspect "803"));
+  let upload = Result.get_ok (inspect "802") in
+  check bool "inspection identifies the human author" true
+    (upload.identity = Outside_text_laws.Discord_account author_id);
+  check bool "inspection never hands a caller the signed address" true
+    (Yojson.Safe.Util.member "url" upload.metadata = `Null);
+  check bool "a revoked read transfers no bytes" true
+    (upload.read ~authorize:(fun () -> false) = Error Media.Binding_changed);
+  bound := false;
+  check bool "a valid author cannot override a binding lost after inspection" true
+    (upload.read ~authorize:(fun () -> true) = Error Media.Binding_changed);
+  bound := true;
+  check int "inspection and refusal only read metadata" 0 !transfers;
+  let csv = Result.get_ok (upload.read ~authorize:(fun () -> true)) in
+  check string "selected file matches new-turn data" (List.hd edited.files).id csv.id;
+  check int "one transfer" 1 !transfers;
+  let blobs () =
+    match Attachment_store.list_all_blobs (Attachment_store.create ~base_path) with
+    | Error detail -> fail detail
+    | Ok ids -> List.map Attachment_store.id_of_sha256 ids |> List.sort String.compare
+  in
+  let before = blobs () in
+  let during_transfer _ = bound := false; "unit,cost\na,4\nb,1" in
+  let interrupted = Result.get_ok (inspect ~during_transfer "802") in
+  check bool "a binding withdrawn during the historical read stops that read" true
+    (interrupted.read ~authorize:(fun () -> true) = Error Media.Binding_changed);
+  check int "the channel changed during the transfer" 2 !transfers;
+  check (list string) "the withdrawn bytes never entered the store" before (blobs ());
   let active = ref true in
   let held = read ~bound:(fun () -> !active) ~after_download:(fun () -> active := false)
       [ "803" ] in

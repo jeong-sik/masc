@@ -2102,10 +2102,9 @@ let internal_descriptors : t list =
        ~name:"keeper_surface_read"
        ~description:surface_read_schema.description
        ~input_schema:surface_read_schema.input_schema
-       (* Concurrent: the local lane pages the chat store through plain
-          file reads; the Discord lane issues one HTTP request per
-          call through Discord_rest_client, whose only shared state is an
-          Atomic request-sequence counter. *)
+       (* Each read owns its HTTP budget and reader projection. File reads
+          can observe retained declarations but never start a second
+          invocation or mutate the lane's shared reader state. *)
        ~ordinary_execution_mode:Concurrent
        ~policy:(read_only_in_process_policy ())
        ~handler:Tool_surface_read

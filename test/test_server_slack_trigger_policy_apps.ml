@@ -1233,7 +1233,7 @@ let test_a_recovered_direct_message_stays_a_direct_message () =
     { Gw.if_id = "F0123ABCD"; if_name = Some "guide.pdf"; if_mimetype = Some "application/pdf"
     ; if_size = Some 40; if_permalink = None; if_access = Some Gw.Visible
     ; if_url_private = Some "https://files.slack.com/files-pri/T123-F0123ABCD/guide.pdf"
-    ; if_url_private_download = None; if_preview_url = None }
+    ; if_url_private_download = None; if_creator = None; if_preview_url = None }
   in
   let message ?(user_id = "U123") ?(sender_team_id = writer) ?(team_id = Some "T123")
       ?conversation ?(files = []) ?(text = "") ?(context_entities = []) () =

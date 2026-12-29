@@ -304,6 +304,21 @@ let test_runtime_tool_owners_match () =
   check int "max_bytes default" Masc.Keeper_artifact_read.default_max_bytes (field "default")
 ;;
 
+let test_surface_read_modes () =
+  let module Mode = Masc.Keeper_surface_read_mode in
+  let read = Tool_definition_embedded.schema "keeper_surface_read" in
+  let advertised = advertised_values_for_schemas [read] ~property:"mode" in
+  let decode mode = Mode.surface_read_mode_of_args (`Assoc ["mode", `String mode]) in
+  check_every_advertised_value_decodes ~label:"keeper_surface_read.mode" ~advertised
+    ~decodes:(fun name ->
+      match decode name with
+      | Ok mode -> String.equal name (Mode.surface_read_mode_label mode)
+      | Error _ -> false);
+  let file = Mode.surface_read_mode_label Mode.Message_file in
+  check bool "the offered file mode reaches the file reader" true
+    (List.mem file advertised && decode file = Ok Mode.Message_file)
+;;
+
 (* keeper_surface_post caps two arrays, and [Keeper_surface_post] owns both
    numbers. The descriptor used to build the mentions cap from the constant;
    that copy is gone, so the file states it and this compares the two. The
@@ -751,6 +766,7 @@ let () =
             "keeper status bounds"
             `Quick
             test_keeper_status_bounds_match_their_owner
+        ; test_case "surface read modes" `Quick test_surface_read_modes
         ; test_case
             "surface post caps"
             `Quick

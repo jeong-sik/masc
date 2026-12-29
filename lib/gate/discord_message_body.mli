@@ -30,5 +30,8 @@ val history : Yojson.Safe.t -> Yojson.Safe.t
     reaction coordinates, and file metadata. Apply the same visibility
     rules to referenced messages. No raw controls, proxies or downloads. *)
 
+val file_metadata : Discord_attachment.t -> Yojson.Safe.t
+(** The same public attachment fields used by {!history}. *)
+
 (** Aliases of {!Discord_components} used when decoding messages. *)
 val components_v2 : int

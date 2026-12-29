@@ -2,6 +2,7 @@
 
 type surface_read_mode =
   | Local_lane
+  | Message_file
   | Discord_channel
   | Messages  (** A Discord channel's or a Slack channel's, by [surface]. *)
   | Discord_members

@@ -21,6 +21,18 @@ val error_code_of_rest_error : Slack_rest_client.error -> Tool_args.error_code
     [Internal_error]. Slack's error string is never inspected; it is shown to
     the Keeper as it came. *)
 
+val file_json : Slack_file_object.t -> Yojson.Safe.t
+(** Share the history view of an upload without any Slack download URL. *)
+
+type file_absence = Message_not_in_thread | File_not_on_message
+
+val file_on_message :
+  thread_ts:Slack_ts.t -> message_ts:Slack_ts.t -> file_id:string ->
+  Slack_rest_client.conversations_replies_ok ->
+  (Slack_rest_client.history_message * Slack_file_object.t, file_absence) result
+(** Select a single message, including a root with no replies. A root returned
+    next to a reply never supplies that reply's author or files. *)
+
 val with_writer_teams :
   kind_of:(user_id:string -> Slack_user_kind.t) ->
   Slack_rest_client.conversations_replies_ok ->
@@ -33,11 +45,17 @@ val with_writer_teams :
     workspace of its own. A message that names one keeps it, and a writer
     that is a bot or unknown leaves the message without one. *)
 
+val file_writer :
+  kind_of:(user_id:string -> Slack_user_kind.t) ->
+  Slack_file_object.t -> Outside_text_writer.identity
+(** The uploader on the Slack file, using [users.info] only when the
+    uploader's own workspace is absent. Never substitute the sharer. *)
+
 val message_writer :
   kind_of:(user_id:string -> Slack_user_kind.t) ->
   Slack_rest_client.history_message ->
   Outside_text_writer.identity
-(** The writer of one message's text and files
+(** The writer of one message's text
     ({!Outside_text_writer.slack_writer}). A message with neither a [bot_id]
     nor a workspace is the user [kind_of] says: a bot's is [Bot_app] of its
     user id. *)

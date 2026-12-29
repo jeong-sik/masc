@@ -20,18 +20,7 @@ let list_field name to_json = function
   | items -> [ name, `List (List.map to_json items) ]
 ;;
 
-(* What the file is, not where it is: its private URL needs the app's token,
-   which a Keeper does not hold. *)
-let file_json (file : Slack_file_object.t) : Yojson.Safe.t =
-  `Assoc
-    ([ "id", `String file.if_id ]
-     @ optional "name" file.if_name
-     @ optional "mimetype" file.if_mimetype
-     @
-     match file.if_size with
-     | Some bytes -> [ "size", `Int bytes ]
-     | None -> [])
-;;
+let file_json file = Slack_file_object.display_json file
 
 let reaction_json (reaction : Rest.message_reaction) : Yojson.Safe.t =
   `Assoc
@@ -48,6 +37,20 @@ let conversation_messages (page : Rest.conversations_replies_ok) =
     (fun ({ message; _ } : Rest.thread_message) ->
       not (Slack_control_code.is_control message.text))
     page.Rest.messages
+;;
+
+type file_absence = Message_not_in_thread | File_not_on_message
+
+let file_on_message ~thread_ts ~message_ts ~file_id page =
+  let ts = Slack_ts.to_string message_ts in
+  match List.filter (fun (item : Rest.thread_message) -> item.message.ts = ts)
+          (conversation_messages page) with
+  | [ ({ message; files; _ } : Rest.thread_message) ]
+    when Option.value message.thread_ts ~default:ts = Slack_ts.to_string thread_ts ->
+    (match List.find_opt (fun (f : Slack_file_object.t) -> f.if_id = file_id) files with
+     | Some file -> Ok (message, file)
+     | None -> Error File_not_on_message)
+  | [] | [_] | _ :: _ :: _ -> Error Message_not_in_thread
 ;;
 
 (* Slack is asked at most once for each user in [kinds]. *)
@@ -87,6 +90,18 @@ let user_writer ~user_id kind =
     | Slack_user_kind.Unknown -> None, None
   in
   Outside_text_writer.slack_writer ~team_id ~user_id:(Some user_id) ~bot_id
+;;
+
+let file_writer ~kind_of (file : Slack_file_object.t) =
+  if not (Slack_file_object.access_permits_read file) then Outside_text_laws.Unknown_writer
+  else match file.if_creator with
+  | Some (Bot id) -> Outside_text_laws.Bot_app id
+  | Some (User { user_id; team_id })
+    when Keeper_surface_post.valid_slack_user_id user_id ->
+    (match team_id with
+     | Some team -> Outside_text_laws.Slack_account (Some team, user_id)
+     | None -> user_writer ~user_id (kind_of ~user_id))
+  | Some (User _) | None -> Outside_text_laws.Unknown_writer
 ;;
 
 let message_writer ~kind_of (message : Rest.history_message) =

@@ -81,6 +81,7 @@ let described ?name ?mimetype ?size ?url ?preview if_id : Slack_file_object.t =
   ; if_access = Some Slack_file_object.Visible
   ; if_url_private = url
   ; if_url_private_download = None
+  ; if_creator = None
   ; if_preview_url = preview
   }
 
@@ -97,7 +98,7 @@ let test_inline_files_are_resolved_from_the_visible_message () =
   let envelope = Yojson.Safe.from_string
     {|{"type":"events_api","envelope_id":"E1","payload":{"type":"event_callback",
        "team_id":"T1","event":{"type":"app_mention","channel":"C1","user":"U1","ts":"1.000100",
-        "files":[{"id":"F1","name":"meeting.md","mimetype":"text/x-markdown"}],
+        "files":[{"id":"F1","name":"meeting.md","mimetype":"text/x-markdown","file_access":false}],
         "blocks":[
           {"type":"container","title":{"type":"plain_text","text":"Decisions"},
            "icon":{"type":"image","slack_file":{"id":"F2","url_private":"not-authority"}},
@@ -394,10 +395,14 @@ let test_files_info_must_name_the_requested_file () =
   with_store @@ fun store ->
   let requests, download = downloads [ url "OTHER", (tiny_png, Some "image/png") ] in
   let wrong = described ~mimetype:"image/png" ~url:(url "OTHER") ~preview:(url "OTHER") "OTHER" in
-  let _, describe = details [ "F1", wrong; "F2", wrong ] in
-  let loaded = resolve ~describe ~download store [ file "F1"; file ~mimetype:"image/heic" "F2" ] in
-  check (list pair) "refuse both mismatches on their original IDs"
-    [ "F1", "Details_unavailable"; "F2", "Details_unavailable" ] (failures loaded);
+  let _, describe = details
+      [ "F1", wrong; "F2", wrong
+      ; "F3", { wrong with if_id = "F3"; if_access = Some Malformed_access }
+      ; "F4", { wrong with if_id = "F4"; if_access = Some Check_file_info } ] in
+  let loaded = resolve ~describe ~download store
+      [ file "F1"; file ~mimetype:"image/heic" "F2"; file "F3"; file ~mimetype:"image/heic" "F4" ] in
+  check (list pair) "both ID and access must be confirmed before using a URL"
+    (List.map (fun id -> id, "Details_unavailable") ["F1"; "F2"; "F3"; "F4"]) (failures loaded);
   check int "no original or preview request" 0 (List.length !requests);
   check int "no other file enters the turn" 0 (List.length loaded.files)
 
@@ -548,9 +553,196 @@ let test_a_message's_images_share_one_budget () =
     (failures loaded);
   check int "and is not downloaded" 1 (List.length !requests)
 
+let test_inspected_slack_upload_uses_one_current_file () =
+  with_store @@ fun store ->
+  let module L = Outside_text_laws in
+  let base_path = Attachment_store.base_path store in
+  let token = "test-token" and keeper_name = "atlas" in
+  let listed = described "F1" in
+  let metadata fields =
+    Slack_file_object.decode (`Assoc (["id", `String "F1"; "mimetype", `String "text/csv";
+         "url_private_download", `String (url "F1")] @ fields)) |> Option.get in
+  let lookups = ref [] in
+  let kind_of ~user_id =
+    lookups := user_id :: !lookups;
+    Slack_user_kind.Person {team_id = "T1"} in
+  let file_writer = Keeper_slack_thread_read.file_writer ~kind_of in
+  let transfers, fetch = downloads [url "F1", ("a,b\n1,2", Some "text/csv")] in
+  let download ~authorize ~token ~url ~max_bytes =
+    if not (authorize ()) then fail "a withdrawn upload started a transfer";
+    fetch ~token ~url ~max_bytes in
+  let inspect ?(listed = listed) file =
+    let calls, describe = details ["F1", file] in
+    let describe ~token ~file_id =
+      describe ~token ~file_id |> Result.map_error (fun error -> Files.Invalid_details error) in
+    let result = Files.For_testing.inspect ~base_path ~keeper_name ~token
+        ~file_writer ~describe ~download listed in
+    calls, result in
+  let current = metadata ["user", `String "U17"; "user_team", `String "T1"] in
+  let calls, selected = inspect current in
+  let selected = Result.get_ok selected in
+  let owner = L.Slack_account (Some "T1", "U17") in
+  check bool "the file names its own creator" true (selected.uploader = owner);
+  check (list string) "no profile needed with creator workspace" [] !lookups;
+  check bool "revocation after metadata suppresses transfer" true
+    (Result.is_error (selected.read ~authorize_writer:(fun () -> false)));
+  check int "the private address was not used" 0 (List.length !transfers);
+  let held = Result.get_ok (selected.read ~authorize_writer:(fun () -> true)) in
+  check (list pair) "creator and download use the same files.info"
+    [token, "F1"] !calls;
+  check int "one transfer" 1 (List.length !transfers);
+  let sha256 = Result.get_ok (Attachment_store.parse_id held.id) in
+  let meta = Result.get_ok (Attachment_store.get_meta_by_sha256 store ~sha256) |> Option.get in
+  check string "the store records the validated uploader" "U17" meta.created_by;
+  let user = "user", `String "U17" in
+  let no_team = metadata [user; "source_team", `String "T2"] in
+  check bool "source_team cannot replace the uploader's own workspace" true
+    ((Result.get_ok (snd (inspect no_team))).uploader = owner);
+  check (list string) "missing team uses the verified profile" ["U17"] !lookups;
+  let other = metadata [user; "user_team", `String "T2"] in
+  check bool "changed creator workspace invalidates the selection" true
+    (Result.is_error (snd (inspect ~listed:other current)));
+  check bool "a resolved profile cannot override a conflicting listed workspace" true
+    (Result.is_error (snd (inspect ~listed:other no_team)));
+  check bool "changed upload invalidates the selection" true
+    (Result.is_error (snd (inspect {current with if_id = "F2"})));
+  List.iter (fun (fields, expected) ->
+    let captured = Result.get_ok (snd (inspect (metadata fields))) in
+    check bool "a bot or unknown writer is never a human uploader" true (captured.uploader = expected);
+    check bool "unverified contents stay unavailable" true
+      (Result.is_error (captured.read ~authorize_writer:(fun () -> true))))
+    [ [user; "bot_id", `String "B1"], L.Bot_app "B1"
+    ; [user; "bot_user_id", `String "U1"], L.Bot_app "U1"
+    ; [user; user], L.Unknown_writer
+    ; [user; "user_team", `String "T1"; "user_team", `String "T2"], L.Unknown_writer
+    ; [user; "file_access", `String "check_file_info"], L.Unknown_writer
+    ; [user; "file_access", `String "visible"; "file_access", `String "visible"], L.Unknown_writer
+    ; [user; "file_access", `Bool false], L.Unknown_writer
+    ; [], L.Unknown_writer ];
+  check int "no unverified bytes reached the store" 1 (List.length !transfers)
+;;
+
+let test_historical_upload_reads_the_actual_file () =
+  with_store @@ fun store ->
+  let module W = Outside_text_writer in
+  let module M = Keeper_media_reading in
+  let module Client = Runtime_official_client_tool in
+  let base_path = Attachment_store.base_path store and keeper_name = "atlas" in
+  let identity = Outside_text_laws.Slack_account (Some "T1", "U17") in
+  let writer = ref W.Principal and live = ref true in
+  let transfers = ref 0 and standing_reads = ref 0 in
+  let read ?(source = Keeper_surface_file_content.Slack {sender=identity}) ?(identity = identity)
+        ?(after = Fun.id) ?(observe = fun _ ~kind:_ ~media_type:_ _ -> M.Use_builtin)
+        mime bytes =
+    let download ~authorize_writer =
+      incr transfers;
+      if not (!live && authorize_writer ()) then fail "no transfer after withdrawal";
+      match Keeper_connector_file.store ~store ~budget:(Keeper_connector_file.full_budget ())
+              ~source:(Original (Option.get (Keeper_connector_file.expected (Some mime))))
+              ~retention:(Ephemeral {keeper = keeper_name}) ~created_by:"17"
+              ~declared_mime:mime bytes with
+      | Error error -> fail (Attachment_store.put_error_to_string error)
+      | Ok meta ->
+        after ();
+        Ok (Keeper_chat_attachment.of_meta ~name:(Some "source") meta)
+    in
+    Keeper_surface_file_content.respond ~source ~base_path ~keeper_name ~observe
+      ~resolve:(M.production_readers ~base_path ~account_request:Runtime_account_access.Operator_call)
+      ~standing:(fun () -> incr standing_reads; !writer) ~bound:(fun () -> !live) ~identity
+      ~coordinates:["mode", `String "file"; "message_id", `String "42"]
+      ~metadata:(`Assoc ["id", `String "91"; "filename", `String "source"]) ~download
+  in
+  let json (r : Keeper_tool_execution.t) = Yojson.Safe.from_string r.raw_output in
+  let reading r = Yojson.Safe.Util.member "reading" (json r) in
+  let status r = Yojson.Safe.Util.(reading r |> member "status" |> to_string) in
+  let csv = "name,amount\n서울,25\n" in
+  List.iter (fun other ->
+    writer := other;
+    let result = read "text/csv" csv in
+    check string "metadata only for another writer" "metadata_only" (status result);
+    check bool "no store handle" true (Yojson.Safe.Util.member "attachment" (json result) = `Null);
+    check bool "the actual message author remains recorded" true (result.read_writers = Some [identity]))
+    [W.Manager; W.Standing Outside_text_laws.Stranger];
+  check int "no download for others" 0 !transfers;
+  writer := Principal;
+  List.iter (fun uploader ->
+    let result = read ~identity:uploader "text/csv" csv in
+    check string "the sharer cannot grant another account's upload" "metadata_only" (status result);
+    check bool "the session keeps both writers" true (result.read_writers = Some [identity; uploader]))
+    [Outside_text_laws.Slack_account (Some "T2", "U17");
+     Slack_account (Some "T1", "U18"); Slack_account (None, "U17");
+     Bot_app "B1"; Unknown_writer];
+  check int "no download on an ambiguous share" 0 !transfers;
+  writer := W.Standing Outside_text_laws.Stranger;
+  let route = Result.get_ok (Keeper_continuation_channel.discord ~guild_id:None
+      ~channel_id:"11" ~parent_channel_id:None ~thread_id:None ~reply_to_message_id:"42"
+      ~user_id:"17" ()) in
+  let discord ?(channel_id = "11") ?(route = Some route) identity =
+    read ~source:(Discord {channel_id; route}) ~identity "text/csv" csv in
+  let account = Outside_text_laws.Discord_account "17" in
+  List.iter (fun blocked ->
+    check string "metadata only outside the admitted Discord message" "metadata_only" (status blocked))
+    [ discord (Outside_text_laws.Discord_account "18")
+    ; discord (Outside_text_laws.Bot_app "17")
+    ; discord ~route:None account
+    ; discord ~channel_id:"12" account ];
+  check int "no Discord transfer outside the conversation" 0 !transfers;
+  standing_reads := 0;
+  let own = discord account in
+  check int "Discord reads account facts only to label the writer" 1 !standing_reads;
+  check string "own file is readable in that channel" csv
+    (Yojson.Safe.Util.(reading own |> member "text" |> to_string));
+  check bool "the author's standing is unchanged" true
+    (own.read_writers = Some [account] && Yojson.Safe.Util.member "writer" (json own) = `String "stranger");
+  writer := Principal;
+  let result = read "text/csv" ("\xEF\xBB\xBF" ^ csv) in
+  check string "same text reader as a new turn" csv
+    (Yojson.Safe.Util.(reading result |> member "text" |> to_string));
+  check bool "no implicit attachment on a reply" true (result.made_attachments = []);
+  let id = Yojson.Safe.Util.(json result |> member "attachment" |> member "attachment_id" |> to_string) in
+  let sha256 = Result.get_ok (Attachment_store.parse_id id) in
+  check bool "the lookup pins the upload only for the requester" true
+    (Attachment_store.can_keeper_read store ~keeper:keeper_name ~sha256 = Ok true
+     && Attachment_store.can_keeper_read store ~keeper:"other" ~sha256 = Ok false);
+  let image = read "image/png" tiny_png in
+  check string "image delivered" "image" (status image);
+  (match Client.project_content Mcp ~content:image.raw_output ~content_blocks:image.content_blocks with
+   | Ok [_; item] ->
+     let data = Yojson.Safe.Util.(member "data" item |> to_string) in
+     check string "image holds verified bytes" tiny_png (Base64.decode_exn data)
+   | Ok _ | Error _ -> fail "no image in the tool response");
+  List.iter (fun transport ->
+    List.iter (fun (r : Keeper_tool_execution.t) ->
+      match Client.project_content transport ~content:r.raw_output ~content_blocks:r.content_blocks with
+      | Ok (_ :: _) -> ()
+      | Ok [] -> fail "empty delivery"
+      | Error error -> fail error) [image; result])
+    [Client.Codex; Client.Mcp];
+  check string "video explicitly remains a reference" "reference_only" (status (read "video/mp4" tiny_mp4));
+  let observe _ ~kind:_ ~media_type:_ _ = M.Owned (M.Unavailable M.Invalid_source_reference) in
+  let blocked = read ~observe "text/csv" csv in
+  check string "a declared reader refusal cannot fall through to text" "unavailable" (status blocked);
+  check bool "no partial result for oversized text" true
+    (let large = read "text/plain" (String.make (M.max_inline_text_bytes + 1) 'x') in
+     status large = "unavailable" && Yojson.Safe.Util.member "text" (reading large) = `Null);
+  let withdrawn = read ~after:(fun () -> writer := Manager) "text/plain" "private" in
+  check bool "loss of author standing after download withholds the result" true
+    (withdrawn.content_blocks = None && Yojson.Safe.Util.member "attachment" (json withdrawn) = `Null
+     && Yojson.Safe.Util.member "error_code" (json withdrawn) = `String "permission_denied");
+  writer := Principal;
+  let observe _ ~kind:_ ~media_type:_ _ = live := false; M.Use_builtin in
+  let revoked = read ~observe "text/csv" csv in
+  check bool "revocation during projection withholds the reading" true
+    (reading revoked = `Null && revoked.content_blocks = None)
+;;
+
 let () =
   run "slack_inbound_files"
-    [ ( "resolve"
+    [ ("history", [test_case "a single Slack file lookup verifies its uploader" `Quick
+          test_inspected_slack_upload_uses_one_current_file;
+        test_case "authorized uploads reach both client transports" `Quick
+          test_historical_upload_reads_the_actual_file])
+    ; ( "resolve"
       , [ test_case "visible Slack images share the file loader" `Quick
             test_inline_files_are_resolved_from_the_visible_message
         ; test_case "verified text types and preview storage" `Quick

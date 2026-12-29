@@ -500,7 +500,7 @@ let test_both_lanes_record_the_files_of_a_message () =
         [ { Gw.if_id = "F_PDF"; if_name = Some "guide.pdf"
           ; if_mimetype = Some "application/pdf"; if_size = Some 40
           ; if_permalink = None; if_access = Some Gw.Visible
-          ; if_url_private = None; if_url_private_download = None; if_preview_url = None } ]
+          ; if_url_private = None; if_url_private_download = None; if_creator = None; if_preview_url = None } ]
       ()
   in
   let dispatch, _ = recording_dispatch () in
@@ -547,7 +547,7 @@ let test_only_authored_mentions_survive_enrichment_and_retry () =
     { Gw.if_id = "F_PDF"; if_name = Some "@filename"
     ; if_mimetype = Some "application/pdf"; if_size = Some 40
     ; if_permalink = None; if_access = Some Gw.Visible
-    ; if_url_private = None; if_url_private_download = None; if_preview_url = None }
+    ; if_url_private = None; if_url_private_download = None; if_creator = None; if_preview_url = None }
   in
   let blocks =
     Slack_block_text.of_message
@@ -738,7 +738,7 @@ let test_inbound_slack_files_ride_the_operation () =
             ; if_permalink = Some "https://team.slack.com/files/F0123ABCD"
             ; if_access = Some Gw.Visible
             ; if_url_private = Some "https://files.slack.com/files-pri/T123-F0123ABCD/shot.png"
-            ; if_url_private_download = Some download_url; if_preview_url = None
+            ; if_url_private_download = Some download_url; if_creator = None; if_preview_url = None
             }
           ; { Gw.if_id = "F0123ABCE"
             ; if_name = None
@@ -747,7 +747,7 @@ let test_inbound_slack_files_ride_the_operation () =
             ; if_permalink = None
             ; if_access = None
             ; if_url_private = None
-            ; if_url_private_download = None; if_preview_url = None
+            ; if_url_private_download = None; if_creator = None; if_preview_url = None
             }
           ]
       ; conversation = Some Gw.Public_channel
@@ -790,7 +790,7 @@ let test_inbound_slack_files_ride_the_operation () =
   let replacement =
     { Gw.if_id = "F_REPLACEMENT"; if_name = Some "new.wav"; if_mimetype = Some "audio/wav"
     ; if_size = Some 123; if_permalink = None; if_access = Some Gw.Visible
-    ; if_url_private = None; if_url_private_download = None; if_preview_url = None } in
+    ; if_url_private = None; if_url_private_download = None; if_creator = None; if_preview_url = None } in
   let repeated = { replacement with Gw.if_id = "F0123ABCD" } in
   let replay ~ts files =
     observed := None;

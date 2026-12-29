@@ -130,6 +130,12 @@ let slack_writer_lookup ~base_dir ~token ~authorize =
   kind_of, user_name_of, fun () -> List.rev !missed
 ;;
 
+let file_writers ~base_dir ~token ~authorize message =
+  let kind_of, _, _ = slack_writer_lookup ~base_dir ~token ~authorize in
+  (Keeper_slack_thread_read.message_writer ~kind_of message,
+   Keeper_slack_thread_read.file_writer ~kind_of)
+;;
+
 (* One page of Slack messages for a Keeper: the channel chosen as for a
    reaction, the bot token of the Keeper's own app, the writers' workspaces
    filled in,

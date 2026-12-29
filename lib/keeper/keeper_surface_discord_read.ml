@@ -106,7 +106,7 @@ let discord_require_shape mode json =
     discord_require_items ~kind:"channel"
       (fun item -> discord_required_snowflake_field ~field:"id" "id" item)
       json
-  | Local_lane | Slack_thread | Slack_templates -> Ok ()
+  | Local_lane | Message_file | Slack_thread | Slack_templates -> Ok ()
 ;;
 
 (* The server lists carry far more than a name for an id (a channel's
@@ -131,7 +131,7 @@ let discord_catalog_view mode (json : Yojson.Safe.t) =
     (match json with
      | `List messages -> `List (List.map Discord_message_body.history messages)
      | _ -> json)
-  | Local_lane | Discord_channel | Discord_members | Discord_member
+  | Local_lane | Message_file | Discord_channel | Discord_members | Discord_member
   | Slack_thread | Slack_templates ->
     json
 ;;
@@ -151,7 +151,7 @@ let discord_read_writers mode (data : Yojson.Safe.t) =
   | Discord_members -> Keeper_discord_read_writers.members data
   | Discord_member -> [ Keeper_discord_read_writers.member data ]
   | Discord_channel | Emojis | Discord_roles | Discord_channels
-  | Local_lane | Slack_thread | Slack_templates ->
+  | Local_lane | Message_file | Slack_thread | Slack_templates ->
     [ Outside_text_laws.Unknown_writer ]
 ;;
 
@@ -232,7 +232,7 @@ let handle_discord_surface_read ~base_path ~continuation_channel ~(meta : Keeper
                    (discord_catalog_view mode data))
           in
           match mode with
-          | Local_lane | Slack_thread | Slack_templates ->
+          | Local_lane | Message_file | Slack_thread | Slack_templates ->
             Keeper_surface_call.discord_tool_error ~code:Tool_args.Internal_error
               "invalid Discord read mode"
           | Discord_channel ->
@@ -389,7 +389,7 @@ let handle_discord_surface_read ~base_path ~continuation_channel ~(meta : Keeper
                               ?clock ~token ~guild_id ())
                          ~guild_id
                          "channels"
-                     | Local_lane | Discord_channel | Messages | Slack_thread
+                     | Local_lane | Message_file | Discord_channel | Messages | Slack_thread
                      | Slack_templates ->
                        Keeper_surface_call.discord_tool_error ~code:Tool_args.Internal_error
                          "invalid Discord read mode")))))
@@ -399,7 +399,7 @@ let handle_discord_surface_read ~base_path ~continuation_channel ~(meta : Keeper
       (match mode with
        | Emojis -> "mode='emojis' requires surface='slack' or surface='discord'"
        | Messages -> "mode='messages' requires surface='slack' or surface='discord'"
-       | Local_lane | Discord_channel | Discord_members | Discord_member
+       | Local_lane | Message_file | Discord_channel | Discord_members | Discord_member
        | Discord_roles | Discord_channels | Slack_thread | Slack_templates ->
          "Discord live read modes require surface='discord'")
 ;;

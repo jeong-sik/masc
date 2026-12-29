@@ -519,6 +519,104 @@ let thread_result_json ~body =
   | Error error, _ -> failf "page: %a" Rest.pp_error error
   | _, Error message -> failf "thread_ts: %s" message
 
+let test_upload_belongs_to_the_exact_live_message () =
+  let body = Printf.sprintf {|{"ok":true,"has_more":false,"messages":[
+    {"ts":"1.000001","user":"U1","files":[{"id":"F1","user":"U2","user_team":"T2"}]},
+    {"ts":"1.000002","user":"U2","thread_ts":"1.000001",
+     "blocks":[{"type":"image","slack_file":{"id":"F2"},"alt_text":"draft"}]},
+    {"ts":"1.000003","user":"U1","thread_ts":"1.000001",
+     "text":"masc-link-%s","files":[{"id":"F3"}]}]}|} (String.make 32 'b') in
+  let page = Result.get_ok (Rest.parse_conversations_replies_response ~status:200 ~body) in
+  let ts value = Result.get_ok (Slack_ts.of_string value) in
+  let find ?(root = "1.000001") ?(page = page) id file_id =
+    TR.file_on_message ~thread_ts:(ts root) ~message_ts:(ts id) ~file_id page in
+  (match find "1.000002" "F2" with
+   | Ok (message, file) ->
+     check (option string) "the reply has a sender" (Some "U2") message.user_id;
+     check string "the reply's file" "F2" file.if_id;
+     check bool "an inline reference alone has no file creator" true
+       (TR.file_writer ~kind_of:(fun ~user_id:_ -> Slack_user_kind.Unknown) file
+        = Outside_text_laws.Unknown_writer)
+   | Error _ -> fail "expected an inline upload");
+  (match find "1.000001" "F1" with
+   | Ok (message, file) ->
+     check (option string) "the message sharer" (Some "U1") message.user_id;
+     check bool "the file writer is its creator in the creator's workspace" true
+       (TR.file_writer ~kind_of:(fun ~user_id:_ -> Slack_user_kind.Unknown) file
+        = Outside_text_laws.Slack_account (Some "T2", "U2"))
+   | Error _ -> fail "expected an unthreaded root upload");
+  check bool "the parent cannot lend its upload to a reply" true
+    (find "1.000002" "F1" = Error TR.File_not_on_message);
+  check bool "the wrong thread cannot authorize a file" true
+    (find ~root:"1.000000" "1.000002" "F2" = Error TR.Message_not_in_thread);
+  check bool "control messages stay private" true
+    (find "1.000003" "F3" = Error TR.Message_not_in_thread);
+  check bool "deleted messages stay missing" true
+    (find "1.000004" "F2" = Error TR.Message_not_in_thread);
+  let ambiguous = { page with messages = page.messages @ page.messages } in
+  check bool "two matching messages cannot prove one identity" true
+    (find ~page:ambiguous "1.000002" "F2" = Error TR.Message_not_in_thread)
+;;
+
+let test_slack_file_details_distinguish_failure_from_unknown_creator () =
+  let module L = Outside_text_laws in
+  let listed_file = Option.get (Slack_file_object.decode (`Assoc ["id", `String "F1"])) in
+  let module Files = Masc.Keeper_slack_inbound_files in
+  let sender = L.Slack_account (Some "T1", "U1") in
+  let run detail =
+    let inspect () =
+      let describe ~token:_ ~file_id:_ =
+        Result.map_error (fun error -> Files.Lookup_failed error) detail in
+      Files.For_testing.inspect ~base_path:"." ~token:"fixture" ~keeper_name:"fixture"
+        ~file_writer:(TR.file_writer ~kind_of:(fun ~user_id:_ -> Slack_user_kind.Unknown))
+        ~describe ~download:(fun ~authorize:_ ~token:_ ~url:_ ~max_bytes:_ ->
+          fail "metadata should not download") listed_file
+    in
+    Masc.Keeper_surface_file_read.with_slack_file_details ~inspect
+      ~respond:(fun ~metadata identity download ->
+        let standing () =
+          match identity with
+          | L.Unknown_writer -> Masc.Outside_text_writer.Standing L.Unknown
+          | _ -> Masc.Outside_text_writer.Standing L.Guest
+        in
+        Masc.Keeper_surface_file_content.respond ~source:(Slack {sender}) ~base_path:"." ~keeper_name:"fixture"
+          ~observe:(fun _ -> fail "metadata should not start a reader")
+          ~resolve:(fun ~kind:_ ~media_type:_ -> fail "metadata should not resolve a reader")
+          ~standing ~bound:(fun () -> true) ~identity ~coordinates:[]
+          ~metadata ~download)
+  in
+  let output (result : Masc.Keeper_tool_execution.t) =
+    Yojson.Safe.from_string result.raw_output
+  in
+  let failed = run (Error (Rest.Http_status { code = 503; body = "unavailable" })) in
+  check string "a failed Slack lookup returns a tool error" "error"
+    (to_string_j (member "status" (output failed)));
+  check bool "a failed lookup names no writer" true (Option.is_none failed.read_writers);
+  let limited = run (Error (Rest.Http_status { code = 429; body = "retry" })) in
+  check string "rate limiting stays actionable" "rate_limited"
+    (to_string_j (member "error_code" (output limited)));
+  let check_metadata label detail expected =
+    let current = { detail with Slack_file_object.if_name = Some "report.csv";
+        if_mimetype = Some "text/csv"; if_size = Some 521;
+        if_url_private = Some "hidden-original"; if_preview_url = Some "hidden-preview" } in
+    let result = run (Ok current) in
+    let file = member "file" (output result) in
+    check string "name from the current file" "report.csv" (to_string_j (member "name" file));
+    check string "MIME from the current file" "text/csv" (to_string_j (member "mimetype" file));
+    check int "size comes from details" 521 (to_int (member "size" file));
+    check bool "the private URL stays with the downloader" false
+      (contains result.raw_output "hidden-");
+    check string label "metadata_only"
+      (to_string_j (member "status" (member "reading" (output result))));
+    check bool "successful lookup records the resolved writer" true
+      (result.read_writers = Some [ sender; expected ])
+  in
+  check_metadata "known creator" { listed_file with
+      if_creator = Some (Slack_file_object.User {user_id = "U2"; team_id = Some "T2"}) }
+    (L.Slack_account (Some "T2", "U2"));
+  check_metadata "missing creator" listed_file L.Unknown_writer
+;;
+
 let test_thread_control_messages_stay_private () =
   let body =
     Printf.sprintf
@@ -636,7 +734,9 @@ let test_thread_result_lists_files_and_reactions () =
 let test_thread_sees_the_same_visible_uploads_as_an_event () =
   let page = thread_result_json ~body:
     {|{"ok":true,"has_more":false,"messages":[{"ts":"1700000000.000100","text":"",
-       "user":"U1","files":[{"id":"F1","name":"original.png","url_private":"private"}],
+       "user":"U1","files":[
+          {"id":"F1","name":"original.png","file_access":"","url_private":"private"},
+          {"id":"F5","name":"notes.md","file_access":false}],
        "blocks":[{"type":"image","alt_text":"diagram","slack_file":{"id":"F1"}},
           {"type":"section","accessory":{"type":"image","slack_file":{"id":"F2"}}},
           {"type":"carousel","elements":[{"type":"card",
@@ -645,7 +745,7 @@ let test_thread_sees_the_same_visible_uploads_as_an_event () =
        "attachments":[{"blocks":[{"type":"image","alt_text":"sample","slack_file":{"url":"private"}}]}]}]}|} in
   let line = List.hd (to_list (member "data" page)) in
   let files = to_list (member "files" line) in
-  check (list string) "one reference per visible file" ["F1"; "F2"; "F3"; "F4"]
+  check (list string) "keep IDs even when optional access is malformed" ["F1"; "F5"; "F2"; "F3"; "F4"]
     (List.map (fun f -> to_string_j (member "id" f)) files);
   check string "native metadata has priority" "original.png" (to_string_j (member "name" (List.hd files)));
   check bool "private image locations are absent" false (contains (Yojson.Safe.to_string line) "private")
@@ -1020,6 +1120,10 @@ let () =
             test_lane_file_descriptors_respect_the_writer;
           test_case "thread upload identity and inline images" `Quick
             test_thread_sees_the_same_visible_uploads_as_an_event;
+          test_case "a selected upload belongs to the exact live message" `Quick
+            test_upload_belongs_to_the_exact_live_message;
+          test_case "Slack detail failure differs from an unknown creator" `Quick
+            test_slack_file_details_distinguish_failure_from_unknown_creator;
           test_case "a replay failure keeps committed rows" `Quick test_replay_failure_keeps_committed_rows;
           test_case "lines carry the writer they are given" `Quick
             test_lines_carry_the_writer_they_are_given;

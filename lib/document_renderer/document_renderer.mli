@@ -125,6 +125,7 @@ type operation =
   | Page of int
   | Pdf of Document_format.t
   | Export of Export_format.t
+  | Export_page of Page_export_format.t
 
 val worker_command : operation -> string list
 
@@ -175,6 +176,13 @@ val validate_export_tar :
     [manifest.json] and [Export_format.output_filename format]. Verifies the
     exported bytes via {!Media_format.detect} against
     {!Export_format.to_document_format} before returning [(bytes, sha256)]. *)
+
+val validate_page_export_tar :
+  format:Page_export_format.t ->
+  string ->
+  (string * Agent_core_sha256.t, unavailable) result
+(** {!validate_export_tar} for a worker [export-page <fmt>] archive. HTML and
+    Markdown are checked to be UTF-8. *)
 
 val parse_structured_refusal : string -> refusal option
 (** Parse a worker stderr [MASC_DOC_REFUSAL:<kind>:<detail>] line into a closed
@@ -306,3 +314,26 @@ val export_document :
 (** Run an isolated container [export <format>] conversion under the FIFO serial
     queue, verifying the output tar and {!Media_format.detect} identity before
     returning [(exported_bytes, exported_sha256, renderer)]. *)
+
+val page_input_max_bytes : int
+(** The most that a page and its pictures may weigh together: as much as one
+    conversion may answer. *)
+
+type 'input page_export_error =
+  | Page_input of 'input  (** [input_tar] gave no archive. *)
+  | Page_export of export_error
+
+val export_page :
+  ?runner:runner ->
+  base_path:string ->
+  format:Page_export_format.t ->
+  input_tar:(unit -> (string, 'input) result) ->
+  unit ->
+  (string * Agent_core_sha256.t * renderer, 'input page_export_error) result
+(** {!export_document} for a whole HTML page: the archive holds [page.html] and
+    each picture it names as [media/<sha256><extension>]. The page opens in a
+    browser inside the container, without a network and without running its
+    scripts.
+
+    [input_tar] is called once, when the turn in the queue has come, so a
+    request that waits holds no archive. *)

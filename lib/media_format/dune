@@ -15,6 +15,7 @@
   mime_alias
   text_format
   export_format
+  page_export_format
   package_xml
   zip_package_identity
   compound_file

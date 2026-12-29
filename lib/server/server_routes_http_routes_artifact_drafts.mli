@@ -9,7 +9,7 @@
       command with typed Keeper [@mention] fanout
     - [POST /api/v1/artifact-drafts/<id>/publications] — publish draft revision
     - [POST /api/v1/artifact-drafts/<id>/exports] — export draft snapshot to
-      DOCX/PPTX/PDF/XLSX/HWPX and record durable attachment in draft ledger *)
+      DOCX/PPTX/PDF/XLSX/HWPX/HWP and record durable attachment in draft ledger *)
 
 type response =
   { status : Httpun.Status.t

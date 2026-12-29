@@ -4,6 +4,7 @@ import contextlib
 import io
 from pathlib import Path
 import runpy
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -13,9 +14,30 @@ import zipfile
 PROGRAM = Path(__file__).resolve().parents[1] / "assets/document-renderer/worker.py"
 WORKER = runpy.run_path(str(PROGRAM))
 INLINE = runpy.run_path(str(PROGRAM.with_name("hwpx_inline.py")))
+# -I leaves the worker's own folder out of the path that its modules share.
+sys.path.append(str(PROGRAM.parent))
+
+import page_blocks  # noqa: E402
+import page_export  # noqa: E402
 
 TABLE = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
 HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
+
+
+def words(text: str) -> list[dict[str, object]]:
+    return [{"t": "Str", "c": text}]
+
+
+def para(text: str) -> dict[str, object]:
+    return {"t": "Para", "c": words(text)}
+
+
+def table(*rows: list[tuple[int, int, str]], caption: str = "") -> dict[str, object]:
+    """A pandoc table whose cells are (rows spanned, columns spanned, text)."""
+    empty = ["", [], []]
+    body = [[empty, [[empty, {"t": "AlignDefault"}, r, c, [para(text)]] for r, c, text in row]] for row in rows]
+    said = [None, [para(caption)] if caption else []]
+    return {"t": "Table", "c": [empty, said, [], [empty, []], [[empty, 0, [], body]], [empty, []]]}
 
 
 def tar_of(entries: list[tarfile.TarInfo]) -> bytes:
@@ -120,7 +142,8 @@ class WorkerTests(unittest.TestCase):
 
     def test_picture_control_must_match_the_requested_paragraph(self) -> None:
         control = WORKER["hwpx_picture_control"]
-        self.assertEqual(control(b'{"section":0,"paragraph":6,"ctrl":3}', 6), 3)
+        placed = b'{"section":0,"paragraph":6,"ctrl":3,"width":7500,"height":1500}'
+        self.assertEqual(control(placed, 6), (3, 7500, 1500))
         for result in (
             b'{"section":0,"paragraph":6}', b'{"section":0,"paragraph":6,"ctrl":null}',
             b'{"section":1,"paragraph":6,"ctrl":0}', b'{"section":0,"paragraph":5,"ctrl":1}',
@@ -250,6 +273,115 @@ class WorkerTests(unittest.TestCase):
             text = {"runs": [run], "links": ["https://example.org"]}
             with self.subTest(link=link), self.assertRaises(ValueError):
                 INLINE["prepare"]({"blocks": [{"type": "paragraph", "text": text}]})
+
+    def test_an_unnumbered_document_keeps_its_heading_levels(self) -> None:
+        header = """<hh:head xmlns:hh="urn:test"><hh:refList>
+          <hh:paraProperties itemCnt="1"><hh:paraPr id="3"><hh:heading type="OUTLINE" level="1"/></hh:paraPr>
+          </hh:paraProperties></hh:refList></hh:head>"""
+        section = f"""<section xmlns:hp="{HP[1:-1]}"><hp:p paraPrIDRef="3"><hp:run>
+          <hp:secPr outlineShapeIDRef="0"/><hp:t>제목</hp:t></hp:run></hp:p></section>"""
+        source, unnumbered, twice = (self.root / name for name in ("a.hwpx", "b.hwpx", "c.hwpx"))
+        with zipfile.ZipFile(source, "w") as original:
+            original.writestr("Contents/header.xml", header)
+            original.writestr("Contents/section0.xml", section)
+        INLINE["write_unnumbered"](str(source), str(unnumbered))
+        with zipfile.ZipFile(unnumbered) as document:
+            shapes = ET.fromstring(document.read("Contents/header.xml"))
+            body = ET.fromstring(document.read("Contents/section0.xml"))
+        hh = "{urn:test}"
+        numbering, = shapes.iter(hh + "numbering")
+        self.assertEqual(next(body.iter(HP + "secPr")).get("outlineShapeIDRef"), numbering.get("id"))
+        # What a level prints is the text of its paraHead, such as "^1.".
+        self.assertEqual("".join(numbering.itertext()).strip(), "")
+        levels = {head.get("level") for head in numbering.iter(hh + "paraHead")}
+        self.assertIn(next(shapes.iter(hh + "heading")).get("level"), levels)
+        with self.assertRaises(ValueError):
+            INLINE["write_unnumbered"](str(unnumbered), str(twice))
+
+
+class PageTests(unittest.TestCase):
+    """What a published page becomes once pandoc has read it."""
+
+    def layout(self, *blocks: dict[str, object], **meta: object) -> dict[str, object]:
+        document = {"meta": meta, "blocks": list(blocks)}
+        return page_blocks.hwpx_spec(document, lambda url: url.startswith("https://"))
+
+    def lines(self, *blocks: dict[str, object]) -> list[object]:
+        return [block["text"] for block in self.layout(*blocks)["scaffold"]["blocks"]]
+
+    def test_a_merged_cell_keeps_the_columns_beside_it(self) -> None:
+        merged = table([(2, 1, "서울"), (1, 2, "합계")], [(1, 1, "1"), (1, 1, "2")])
+        block, = self.layout(merged)["scaffold"]["blocks"]
+        self.assertEqual(block["rows"], [["서울", "합계", ""], ["", "1", "2"]])
+        # A span cannot reach past the rows that exist.
+        past, = self.layout(table([(9, 1, "끝"), (1, 1, "값")]))["scaffold"]["blocks"]
+        self.assertEqual(past["rows"], [["끝", "값"]])
+
+    def test_a_nested_list_shows_its_depth_and_marks_each_item_once(self) -> None:
+        inner = {"t": "OrderedList", "c": [[3, {}, {}], [[para("안쪽")], [para("다음")]]]}
+        outer = {"t": "BulletList", "c": [[para("바깥"), inner, para("이어서")], [para("둘째")]]}
+        self.assertEqual(
+            self.lines(outer), ["- 바깥", "  3. 안쪽", "  4. 다음", "  이어서", "- 둘째"]
+        )
+
+    def test_a_picture_follows_the_text_or_table_that_holds_it(self) -> None:
+        shown = {"t": "Image", "c": [["", [], [["width", "320"]]], [], ["media/a.png", ""]]}
+        unsized = {"t": "Image", "c": [["", [], []], [], ["media/b.png", ""]]}
+        inside = table([(1, 1, "칸")])
+        inside["c"][4][0][3][0][1][0][4].append({"t": "Plain", "c": [unsized]})
+        spec = self.layout({"t": "Para", "c": [*words("앞"), shown, *words("뒤")]}, inside, para("끝"))
+        self.assertEqual(
+            [block.get("text", "표") for block in spec["scaffold"]["blocks"]], ["앞뒤", "", "표", "", "끝"]
+        )
+        self.assertEqual(spec["pictures"], [
+            {"block_index": 1, "path": "media/a.png", "width": 320},
+            {"block_index": 3, "path": "media/b.png", "width": None},
+        ])
+
+    def test_only_an_address_that_opens_becomes_a_link(self) -> None:
+        def anchor(url: str) -> dict[str, object]:
+            return {"t": "Link", "c": [["", [], []], words("자료"), [url, ""]]}
+
+        followed, plain = self.lines(
+            {"t": "Para", "c": [anchor("https://example.org")]}, {"t": "Para", "c": [anchor("#part")]}
+        )
+        self.assertEqual(followed["links"], ["https://example.org"])
+        self.assertEqual(plain, "자료")
+
+    def test_a_page_that_says_nothing_has_no_document(self) -> None:
+        self.assertIsNone(self.layout({"t": "Para", "c": []}, {"t": "Div", "c": [["", [], []], []]}))
+
+    def test_an_element_nobody_reads_stops_the_export(self) -> None:
+        for block in ({"t": "RawBlock", "c": ["html", "<x>"]},
+                      {"t": "Para", "c": [{"t": "RawInline", "c": ["html", "<x>"]}]}):
+            with self.subTest(block=block), self.assertRaises(ValueError):
+                self.layout(block)
+
+    def test_each_sheet_is_named_by_its_caption_or_the_heading_above(self) -> None:
+        heading = {"t": "Header", "c": [2, ["", [], []], words("지점별")]}
+        row = [(1, 1, "a")]
+        document = {"meta": {}, "blocks": [
+            table(row), heading, {"t": "Div", "c": [["", [], []], [table(row)]]}, table(row, caption="요약"),
+        ]}
+        self.assertEqual([sheet["name"] for sheet in page_blocks.tables(document)], ["Sheet 1", "지점별", "요약"])
+
+    def test_an_html_file_holds_its_stored_pictures_and_no_others(self) -> None:
+        known, unknown = "a" * 64, "b" * 64
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "page.html").write_bytes(
+                f"""<img src="/api/v1/attachments/att_{known}?max_px=640">\r
+<img src=/api/v1/media/att_{known}><i style="background:url(/api/v1/media/{known})"></i>
+<img src="/api/v1/media/{unknown}"><img src="https://example.org/api/v1/media/{known}">""".encode()
+            )
+            (root / "a.png").write_bytes(b"\x89PNG")
+            page = page_export.page_with_pictures(
+                {"page.html": str(root / "page.html"), f"media/{known}.png": str(root / "a.png")}
+            )
+        inside = "data:image/png;base64,iVBORw=="
+        self.assertEqual(page, f"""<img src="{inside}">\r
+<img src={inside}><i style="background:url({inside})"></i>
+<img src="/api/v1/media/{unknown}"><img src="https://example.org/api/v1/media/{known}">""")
 
 
 if __name__ == "__main__":

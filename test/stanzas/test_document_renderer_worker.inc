@@ -1,6 +1,8 @@
 (rule
  (alias runtest-test_document_renderer_worker)
- (deps ../assets/document-renderer/worker.py ../assets/document-renderer/hwpx_inline.py)
+ (deps ../assets/document-renderer/worker.py ../assets/document-renderer/hwpx_inline.py
+  ../assets/document-renderer/page_blocks.py ../assets/document-renderer/page_browser.py
+  ../assets/document-renderer/page_export.py)
  (action (run python3 -I -B %{dep:test_document_renderer_worker.py})))
 
 (alias

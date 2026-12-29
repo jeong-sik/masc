@@ -23,12 +23,12 @@ let cmd =
   Cmd.v
     (Cmd.info
        "document-renderer-setup"
-       ~doc:"Build the isolated Docker image used for 9-format document rendering."
+       ~doc:"Build the isolated Docker image that renders and exports documents."
        ~man:
          [ `S Manpage.s_description
          ; `P
              "Builds masc-document-renderer:latest with LibreOffice, Poppler, pandoc, \
-              CJK fonts, and rhwp from this binary's carried image inputs and stamps \
+              Chromium, CJK fonts, and rhwp from this binary's carried image inputs and stamps \
               their SHA-256 digest label. Skips rebuilding when the local image already \
               holds the matching label."
          ])

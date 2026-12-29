@@ -7,12 +7,14 @@ type t =
   | Pdf
   | Xlsx
   | Hwpx
+  | Hwp
 
 val all : t list
 (** Every export format in canonical display order. *)
 
 val to_string : t -> string
-(** Canonical wire token: ["docx"], ["pptx"], ["pdf"], ["xlsx"], or ["hwpx"]. *)
+(** Canonical wire token: ["docx"], ["pptx"], ["pdf"], ["xlsx"], ["hwpx"],
+    or ["hwp"]. *)
 
 val of_string : string -> t option
 (** Strict inverse of {!to_string}. Only exact lowercase tokens parse; anything
@@ -24,9 +26,9 @@ val to_document_format : t -> Document_format.t
 
 val extension : t -> string
 (** File extension with leading dot ([".docx"], [".pptx"], [".pdf"], [".xlsx"],
-    [".hwpx"]). *)
+    [".hwpx"], [".hwp"]). *)
 
 val output_filename : t -> string
 (** Closed tar entry filename emitted by the document renderer worker
     (["export.docx"], ["export.pptx"], ["export.pdf"], ["export.xlsx"],
-    ["export.hwpx"]). *)
+    ["export.hwpx"], ["export.hwp"]). *)

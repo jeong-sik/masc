@@ -339,7 +339,7 @@ let make_stub_runner
            DR.Reply_tar { stdout = make_page_tar ~page:n ~png; stderr = "" }
          | DR.Pdf _ ->
            DR.Reply_tar { stdout = make_pdf_tar ~pdf_bytes:(!pdf_bytes); stderr = "" }
-         | DR.Export _ ->
+         | DR.Export _ | DR.Export_page _ ->
            DR.Reply_unavailable (DR.Output_invalid "unexpected export op"))
   ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
   }

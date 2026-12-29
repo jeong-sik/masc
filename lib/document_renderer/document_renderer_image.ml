@@ -14,6 +14,9 @@ let image_inputs =
     by_path
     [ { path = "Dockerfile"; contents = Document_renderer_image_source.dockerfile }
     ; { path = "hwpx_inline.py"; contents = Document_renderer_image_source.hwpx_inline_py }
+    ; { path = "page_blocks.py"; contents = Document_renderer_image_source.page_blocks_py }
+    ; { path = "page_browser.py"; contents = Document_renderer_image_source.page_browser_py }
+    ; { path = "page_export.py"; contents = Document_renderer_image_source.page_export_py }
     ; { path = "worker.py"; contents = Document_renderer_image_source.worker_py }
     ]
 ;;

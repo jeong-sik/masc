@@ -281,6 +281,52 @@ HEADER = "Contents/header.xml"
 SECTION = "Contents/section0.xml"
 
 
+OUTLINE_LEVELS = 10
+NO_CHARACTER_STYLE = str(0xFFFFFFFF)
+
+
+def replace_parts(source: str, destination: str, changed: dict[str, bytes]) -> None:
+    with zipfile.ZipFile(source) as archive, zipfile.ZipFile(destination, "w") as output:
+        for entry in archive.infolist():
+            data = changed.get(entry.filename)
+            output.writestr(entry, archive.read(entry) if data is None else data)
+
+
+def write_unnumbered(source: str, destination: str) -> None:
+    """Keep the outline level of each heading, without a number in front of it.
+
+    The scaffold names no numbering, and an editor then counts the headings by
+    its own default. Give the section a numbering whose levels print nothing.
+    """
+    with zipfile.ZipFile(source) as archive, xml.parseString(archive.read(HEADER)) as header, \
+            xml.parseString(archive.read(SECTION)) as section:
+        if header.getElementsByTagName("hh:numberings"):
+            raise ValueError("the scaffold already numbers its headings")
+        numbering = header.createElement("hh:numbering")
+        numbering.setAttribute("id", "1")
+        numbering.setAttribute("start", "0")
+        for level in range(1, OUTLINE_LEVELS + 1):
+            head = header.createElement("hh:paraHead")
+            for name, value in (
+                ("start", "1"), ("level", str(level)), ("align", "LEFT"), ("useInstWidth", "1"),
+                ("autoIndent", "1"), ("widthAdjust", "0"), ("textOffsetType", "PERCENT"),
+                ("textOffset", "50"), ("numFormat", "DIGIT"), ("charPrIDRef", NO_CHARACTER_STYLE),
+                ("checkable", "0"),
+            ):
+                head.setAttribute(name, value)
+            numbering.appendChild(head)
+        numberings = header.createElement("hh:numberings")
+        numberings.setAttribute("itemCnt", "1")
+        numberings.appendChild(numbering)
+        paragraphs = only(list(header.getElementsByTagName("hh:paraProperties")), "paragraph table")
+        if paragraphs.parentNode is None:
+            raise ValueError("the scaffold's paragraph table has no place")
+        paragraphs.parentNode.insertBefore(numberings, paragraphs)
+        only(list(section.getElementsByTagName("hp:secPr")), "section").setAttribute("outlineShapeIDRef", "1")
+        changed = {HEADER: header.toxml(encoding="utf-8"), SECTION: section.toxml(encoding="utf-8")}
+    replace_parts(source, destination, changed)
+
+
 def write(source: str, destination: str, positions: tuple[int, ...], targets: tuple[Target, ...]) -> None:
     with zipfile.ZipFile(source) as archive, xml.parseString(archive.read(HEADER)) as header, \
             xml.parseString(archive.read(SECTION)) as section:
@@ -302,7 +348,4 @@ def write(source: str, destination: str, positions: tuple[int, ...], targets: tu
                 paragraph = tables[position][target.cell]
             apply_runs(section, paragraph, target.runs, faces, ids)
         changed = {HEADER: header.toxml(encoding="utf-8"), SECTION: section.toxml(encoding="utf-8")}
-        with zipfile.ZipFile(destination, "w") as output:
-            for entry in archive.infolist():
-                data = changed.get(entry.filename)
-                output.writestr(entry, archive.read(entry) if data is None else data)
+    replace_parts(source, destination, changed)

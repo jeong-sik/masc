@@ -186,6 +186,8 @@ let test_permission_set_narrowing_denies_reads () =
       , "{ keeperTurnRecords(keeper: \"alpha\") { skippedRows } }" )
     ; ( "keeperFailedTurns"
       , "{ keeperFailedTurns(keepers: [\"alpha\"]) { hiddenKeepers } }" )
+    ; ( "keeperTurnCollaboration"
+      , {|{ keeperTurnCollaboration(keeperName: "alpha", turnRef: "trace-alpha#1") { partial } }|} )
     ; ( "connectorTurns"
       , "{ connectorTurns(first: 1, keepers: [\"alpha\"]) { hiddenKeepers } }" )
     ; ( "keeperCheckpoints"

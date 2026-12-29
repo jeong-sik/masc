@@ -1,3 +1,4 @@
+import { readRunContext, type ReadRunContext } from './run-context'
 import { readTurnApprovals } from '../api/patchbay-turn-approvals'
 import type { RecordedToolOutcome } from '../lib/recorded-tool-outcome'
 import type { PostObservation } from '../workspaces/keepers/types'
@@ -37,5 +38,10 @@ async function readTurnCalls(keeper: string, turn: PassageAttempt, signal: Abort
   }
 }
 
-export const passageEvidence = { approvals: readTurnApprovals, calls: readTurnCalls }
-export type PassageEvidence = typeof passageEvidence
+export interface PassageEvidence {
+  readonly approvals: typeof readTurnApprovals
+  readonly calls: typeof readTurnCalls
+  readonly context?: ReadRunContext
+}
+
+export const passageEvidence = { approvals: readTurnApprovals, calls: readTurnCalls, context: readRunContext }

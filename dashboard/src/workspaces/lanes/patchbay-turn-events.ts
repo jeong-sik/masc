@@ -8,6 +8,7 @@ import type { PassageAttempt } from '../../patchbay/cable-passages'
 import type { PassageEvidence, TurnCalls } from '../../patchbay/passage-evidence'
 import { connectorTimelinePath, inboxItemPath } from '../../routes/paths'
 import { DeliveryTrail, elapsed, receiptLabel, stepLabel } from './patchbay-delivery'
+import { RunInputDetails } from './patchbay-run-input'
 import { turnOutcomeLabel } from '../keepers/turn-outcome'
 
 const outcomes: Record<RecordedToolOutcome, string> = {
@@ -179,6 +180,10 @@ export function TurnEvents({ gate, calls, turn, read, keeper, selected, onSelect
     ${incomplete && html`<p role="note">최근에 읽은 턴만 확인해 일부 후속 턴이 빠질 수 있습니다.</p>`}
     ${selected === null && byRef.size === 0 && gate?.rows.some(row => row.kind === 'decided') && html`
       <p role="note">확인된 후속 턴이 없습니다. 판정을 받은 턴이 끝난 뒤 다시 불러오면 결과를 볼 수 있습니다.</p>
+    `}
+    ${turn.closed && read.context && html`
+      <${RunInputDetails} key=${JSON.stringify([keeper, turn.ref, attempt?.ref])} read=${read.context}
+        origin=${{ keeper, ref: turn.ref }} next=${attempt ? { keeper, ref: attempt.ref } : undefined} />
     `}
     ${callNotes(calls, '수신 턴')}
     ${callNotes(nextCalls, '후속 턴')}

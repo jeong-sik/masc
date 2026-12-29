@@ -4041,6 +4041,43 @@ type KeeperTurnClosingUnavailable {
   detail: String!
 }
 
+type KeeperTurnCollaboration {
+  branches: [KeeperTurnCollaborationBranch!]!
+  partial: Boolean!
+}
+
+type KeeperTurnCollaborationBranch {
+  relation: KeeperTurnCollaborationRelation!
+  peer: String!
+  operationRef: String!
+  state: KeeperTurnCollaborationState!
+  createdAt: Float
+  startedAt: Float
+  settledAt: Float
+  execution: KeeperTurnCollaborationExecution
+  returns: [KeeperTurnCollaborationExecution!]!
+}
+
+type KeeperTurnCollaborationExecution {
+  turnRef: String!
+  openedAt: Float!
+  closedAt: Float!
+}
+
+enum KeeperTurnCollaborationRelation {
+  DISPATCHED
+  RECEIVED
+}
+
+enum KeeperTurnCollaborationState {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  UNKNOWN
+}
+
 union KeeperTurnEntry = KeeperTurnReady | KeeperTurnRefused | KeeperTurnUnavailable
 
 enum KeeperTurnFailureCause {
@@ -6829,6 +6866,7 @@ type Query {
   mergedActivityConnection(after: String, first: Int, keeper: String, search: String, sources: [MergedActivitySource!]): MergedActivityConnection!
   keeperForksFleet(keeper: String, limitPerKeeper: Int, view: KeeperForkView): KeeperForksFleetSnapshot!
   connectorTurns(after: String, before: String, first: Int, keepers: [String!], last: Int): ConnectorTurnsConnection!
+  keeperTurnCollaboration(keeperName: String!, turnRef: String!): KeeperTurnCollaboration
   webPushKey: String!
   webPushSubscriptions: [WebPushSubscription!]!
 }

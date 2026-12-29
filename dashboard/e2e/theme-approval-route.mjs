@@ -1,6 +1,7 @@
 // The manual gallery exercises the built rack, local cable editing and the prompt editor.
 // The example channel, passages and model IDs are local to this page.
 import assert from 'node:assert/strict'
+import { contextFixture } from './theme-turn-context.mjs'
 import { inJack, moduleAddrKey, outJack } from '../src/lib/patchbay-address.ts'
 import { createEmptyPatch, renderPatchToml } from '../src/patchbay/patchbay-model.ts'
 import { patchbayPath } from '../src/routes/paths.ts'
@@ -38,6 +39,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   const follow = { turnRef: 'sample#9', openedAt: 1782522115, closedAt: 1782522119,
     callsUntil: 1782522120, outcome: 'COMPLETED' }
   const callReads = []
+  const context = await contextFixture(page, origin, keeper, turnRef)
   const rule = { keeper, writers: ['stranger', 'linked_person'], ask: ['answers_here', 'posts_elsewhere'] }
   const passage = { waiting: null, undelivered: [], recentDeliveries: [] }
   const patch = {
@@ -99,6 +101,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
     const req = route.request()
     const { op, vars } = parseGraphqlRequest(req.url(), { body: req.postData() }) ?? {}
     const answer = data => route.fulfill({ json: { data } })
+    if (op === 'KeeperTurnCollaborationQuery') return answer(context.collaboration(vars))
     if (op === 'PatchbayRelayQuery') {
       const response = await route.fetch()
       const json = await response.json()
@@ -326,6 +329,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   await capture(page, size + '-run-delivery')
   await reveal(events)
   await capture(page, size + '-run-continuation')
+  await context.verify({ trace, capture, size, reveal })
   const originLink = page.getByRole('list', { name: '신호를 받은 턴' }).getByRole('link')
   assert.ok(decodeURIComponent(await originLink.getAttribute('href')).includes(turnRef))
   const fromJack = patch.cables[0].fromJack

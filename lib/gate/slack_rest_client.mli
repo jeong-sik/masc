@@ -467,8 +467,6 @@ val users_info :
 (** What [bots.info] said about one bot. *)
 type bots_info_ok = {
   app_id : string;  (** The Slack app the bot belongs to. *)
-  name : string option;
-      (** [bot.name], for people to read; [None] when absent or blank. *)
 }
 
 val bots_info :
@@ -480,8 +478,9 @@ val bots_info :
   unit ->
   (bots_info_ok, error) result
 (** [bots.info] for one bot id: the [app_id] of the Slack app the bot
-    belongs to (RFC a-keeper-has-its-own-slack-app §3.3 step 2), and the
-    bot's name. Needs [users:read]. *)
+    belongs to (RFC a-keeper-has-its-own-slack-app §3.3 step 2). Needs
+    [users:read]. The bot's name is read from {!users_info}: Slack's reference
+    does not say that [bot.name] is the name people see. *)
 
 val parse_bots_info_response :
   status:int -> body:string -> (bots_info_ok, error) result

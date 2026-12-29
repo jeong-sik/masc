@@ -16,7 +16,7 @@ import { decodeSlackGuestCode, decodeSlackGuests, listSlackGuests, SLACK_GUEST_C
 const CSRF = 'csrf-slack-guest-1'
 const future = Date.now() + 60 * 60 * 1000
 const pending = { invitation_id: 'guest-a', issued_at_ms: Date.now(), expires_at_ms: future }
-const issued = { ...pending, code: 'shown-once' }
+const issued = { ...pending, code: 'shown-once', app_name: '상수 (Acme)' }
 const LIST = `${SLACK_GUESTS_PATH}?keeper=sangsu`
 
 function jsonResp(body: unknown, status = 200): Response {
@@ -165,7 +165,21 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     await waitFor(() => expect(copy).toHaveBeenCalledTimes(1))
     const text = copy.mock.calls[0]![0]
     expect(text.split('\n')).toContain('shown-once')
-    expect(text).toContain('sangsu')
+    expect(text.split('\n').filter(line => line.includes('상수 (Acme)'))).toHaveLength(2)
+    expect(text).not.toContain('sangsu')
+    expect(view.queryByTestId('slack-app-name-unread')).toBeNull()
+  })
+
+  it('says so when the invitation can only name the Keeper', async () => {
+    const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(true)
+    guestServer({ code: () => jsonResp({ ...issued, app_name: null }) })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(button(view.container, 'take-code')).toBeTruthy())
+    fireEvent.click(button(view.container, 'take-code')!)
+    await waitFor(() => expect(view.getByTestId('slack-app-name-unread')).toBeTruthy())
+    fireEvent.click(button(view.container, 'copy-invitation')!)
+    await waitFor(() => expect(copy).toHaveBeenCalledTimes(1))
+    expect(copy.mock.calls[0]![0]).toContain('sangsu')
   })
 
   it('opens the Rack separately without issuing a code or exposing one in the link', async () => {

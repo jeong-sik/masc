@@ -233,7 +233,7 @@ function OwnerPanel({ keeperName, noBot = false }: SlackGuestsCardProps): ReactE
   }
 
   const copyInvitation = (shown: SlackGuestCode) => copyCode(shown, () => setCode(null),
-    words.invitationText(keeperName, shown.code, new Date(shown.expiresAtMs).toLocaleString()), words.invitationCopied)
+    words.invitationText(shown.appName ?? keeperName, shown.code, new Date(shown.expiresAtMs).toLocaleString()), words.invitationCopied)
 
   const oneTimeCode = (
     shown: SlackLinkCode, hide: () => void, label: string, below: unknown, first: unknown = null,
@@ -460,6 +460,9 @@ function OwnerPanel({ keeperName, noBot = false }: SlackGuestsCardProps): ReactE
               ${invitationReference(code.invitation.invitationId)}
               <p className="kp-roster-sub kp-wrap-text">${words.codeUntil(new Date(code.expiresAtMs).toLocaleString())}</p>
               <p className="kp-roster-sub kp-wrap-text">${words.codeWarning}</p>
+              ${code.appName === null && html`
+                <p className="kp-roster-sub kp-wrap-text" data-testid="slack-app-name-unread">${words.invitationAppUnread}</p>
+              `}
             `, html`
               <button type="button" className="btn-primary" data-action="copy-invitation" disabled=${busy !== null}
                 onClick=${() => { void copyInvitation(code) }}>${words.copyInvitation}</button>

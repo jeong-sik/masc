@@ -738,8 +738,8 @@ Slack-specific setup, once for each Keeper's app (`features.agent_view`):
    stays as Slack wrote it. A user group mention alone does not count as a
    direct mention of the bot.
    `users:read` lets the gateway call `bots.info` (app ID verification) and
-   `users.info` (`Slack_user_directory`), which names a
-   writer and says whether whoever reacted is a person and from which
+   `users.info` (`Slack_user_directory`), which gives the name people see
+   for the app when it opens, names a writer and says whether whoever reacted is a person and from which
    workspace. The `files:read` scope
    authorizes reading files on admitted messages, and `files:write`
    authorizes uploading outbound media and files via Slack's external upload API.

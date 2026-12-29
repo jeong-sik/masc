@@ -165,7 +165,7 @@ and bot_identity = {
   bot_user_id : string;
   team_id : string;
   bot_app_id : string;
-  bot_name : string option;  (** bots.info 의 bot.name. 화면에 보일 이름 *)
+  bot_name : string option;  (** 봇 사용자의 users.info 에서 읽은 표시 이름. 못 읽으면 None *)
   team_name : string option;  (** auth.test 의 team. 화면에 보일 이름 *)
 }
 ```
@@ -195,7 +195,7 @@ and bot_identity = {
 Keeper 앱을 여는 순서
 
 1. 네트워크를 부르기 전에 토큰 값을 견준다. 같은 앱 수준 토큰이나 같은 봇 토큰이 두 앱 파일에 있으면 둘 다 `Not_started (Same_token_as _)` 다.
-2. `auth.test` 로 봇 user id, team id, bot id 를 읽는다. `bots.info` 로 봇 토큰의 앱 id 를 읽는다.
+2. `auth.test` 로 봇 user id, team id, bot id 를 읽는다. `bots.info` 로 봇 토큰의 앱 id 를 읽는다. `users.info` 로 봇의 표시 이름을 한 번 읽는다. 이름을 못 읽어도 앱은 연다.
 3. `apps.connections.open` 을 부르고 `hello` 를 받는다. 상태 기계의 `hello` 봉투에 `connection_info.app_id` 를 싣는다.
 4. I/O 층이 `hello` 의 앱 id 를 앱 표와 견준다. 상태 기계는 다른 앱을 모르므로 견주지 않는다. 견주는 것은 셋이고, 순서대로 한다. 앞에서 걸리면 뒤는 하지 않는다.
    - 첫째: `hello` 에 앱 id 가 없으면 `Hello_without_app_id` 로 닫는다. 확인하지 못한 앱으로 받지 않는다. 층 0 에서는 늘 있었다.

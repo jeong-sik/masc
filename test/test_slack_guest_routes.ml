@@ -484,6 +484,34 @@ let names_follow_only_the_current_invitation () =
     none "a new invitation has no old name")
 ;;
 
+let a_code_comes_with_the_name_of_the_open_app () =
+  with_routes (fun t routes ->
+    ignore (registered t);
+    let app_name () =
+      let answer = G.code routes (request (Some t.admin_session)) ~body:operator_body in
+      Alcotest.(check int) "issued" 200 (code answer);
+      let open Yojson.Safe.Util in
+      Yojson.Safe.from_string answer.R.body |> member "app_name" |> to_string_option
+    in
+    let previous = Env_config_slack.connector_state () in
+    Fun.protect ~finally:(fun () ->
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      Env_config_slack.configure_connector previous) @@ fun () ->
+    Env_config_slack.configure_connector Env_config_slack.Enabled;
+    let install bot_name =
+      Slack_apps.set_keeper_apps ~folder_problems:[]
+        [ operator_keeper, Slack_apps.Starting { bot_token = "fixture" } ];
+      Slack_apps.claim_keeper_hello ~keeper_name:operator_keeper ~app_id:(Some "A1")
+        ~bot:{ Slack_app.bot_user_id = "UBOT"; team_id = "T0TEAM1"; bot_app_id = "A1"; bot_name
+             ; team_name = None }
+      |> Result.get_ok
+    in
+    install (Some "상수 (Acme)");
+    Alcotest.(check (option string)) "the app, not the Keeper" (Some "상수 (Acme)") (app_name ());
+    install None;
+    Alcotest.(check (option string)) "an unread name is not made up" None (app_name ()))
+;;
+
 let pending_withdrawal () =
   with_routes (fun t routes ->
     let open Yojson.Safe.Util in
@@ -661,6 +689,7 @@ let () =
       ; Alcotest.test_case "a half-done removal says so" `Quick a_half_done_removal_says_so
       ; Alcotest.test_case "only the number before registration" `Quick before_registration_only_the_number_is_told
       ; Alcotest.test_case "name belongs to a single invitation" `Quick names_follow_only_the_current_invitation
+      ; Alcotest.test_case "a code names the open app" `Quick a_code_comes_with_the_name_of_the_open_app
       ; Alcotest.test_case "list and withdraw unused codes" `Quick pending_withdrawal
       ; Alcotest.test_case "unreadable codes leave the guests in reach" `Quick
           unreadable_codes_leave_the_guests_in_reach

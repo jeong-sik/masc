@@ -56,6 +56,8 @@ export interface SlackGuestCode {
   readonly code: string
   readonly invitation: SlackInvitation
   readonly expiresAtMs: number
+  /** The name Slack shows for the Keeper's app. Null when the server has not read it. */
+  readonly appName: string | null
 }
 
 export const SLACK_GUESTS_PATH = '/api/v1/auth/keepers/slack-guests'
@@ -194,7 +196,7 @@ export function decodeSlackGuestCode(raw: unknown): SlackGuestCode {
   const code = nonEmptyString(raw.code)
   if (!code || code === raw.invitation_id) throw new Error('Expected a one-time code')
   const invitation = decodeInvitation(raw)
-  return { code, invitation, expiresAtMs: invitation.expiresAtMs }
+  return { code, invitation, expiresAtMs: invitation.expiresAtMs, appName: nonEmptyString(raw.app_name) }
 }
 
 // Both removal routes confirm a completed change with 204. In particular,

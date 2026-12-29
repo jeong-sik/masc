@@ -20,7 +20,21 @@ type checked_bot = {
   granted_scopes : string list option;
 }
 
-let identify ~auth_test ~bots_info ~on_scopes =
+let shown_name ~users_info ~user_id =
+  match Slack_user_directory.checked_profile ~user_id (users_info ~user_id) with
+  | Ok info -> Slack_user_directory.label_of_user_info info
+  | Error error ->
+    let reason =
+      match (error : Slack_user_directory.lookup_error) with
+      | Different_user -> "users.info answered for a different user"
+      | Lookup_failed error ->
+        "users.info: " ^ Slack_app.call_error_to_string (Slack_app.call_error_of_rest error)
+    in
+    Log.Server.warn "The name of the Slack bot %s was not read: %s" user_id reason;
+    None
+;;
+
+let identify ~auth_test ~bots_info ~users_info ~on_scopes =
   let open Result.Syntax in
   let* (auth : Slack_rest_client.auth_test_ok) = auth_test () in
   on_scopes auth.granted_scopes;
@@ -37,7 +51,7 @@ let identify ~auth_test ~bots_info ~on_scopes =
     { bot_user_id
     ; team_id
     ; bot_app_id
-    ; bot_name = bot.name
+    ; bot_name = shown_name ~users_info ~user_id:bot_user_id
     ; team_name = auth.team_name
     }
   in

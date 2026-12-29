@@ -32,7 +32,9 @@ let slack_api ~clock =
         Server_slack_open_call.identify ~on_scopes:ignore
           ~auth_test:(fun () -> once (Slack_rest_client.auth_test ~wait:Return_at_once ~clock ~token:bot_token ()))
           ~bots_info:(fun ~bot_id ->
-            once (Slack_rest_client.bots_info ~wait:Return_at_once ~clock ~token:bot_token ~bot_id ())))
+            once (Slack_rest_client.bots_info ~wait:Return_at_once ~clock ~token:bot_token ~bot_id ()))
+          ~users_info:(fun ~user_id ->
+            Slack_rest_client.users_info ~clock ~token:bot_token ~user_id ()))
   ; ask_app = (fun ~app_token -> Slack_socket_client.fetch_wss_url ~clock ~app_token ())
   }
 ;;

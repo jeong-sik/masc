@@ -50,6 +50,9 @@ type t =
       -> (unit, path_refusal) result
   ; path_state : Authz_types.Engine_name.t -> path_state
   ; guest_name : guest -> string option
+  ; app_name : Authz_types.Engine_name.t -> string option
+      (** The name Slack shows for the Keeper's app, which need not be the
+          Keeper's. [None] when it was not read. *)
   }
 
 (** ["/api/v1/auth/keepers/slack-guests"]. *)
@@ -113,7 +116,9 @@ val revoke
 (** [body] is [{"keeper": ...}], a string. Gives the person of the session a
     one-time guest code of that Keeper ({!Slack_guest_codes.issue}), to hand
     to a Slack person who then sends it to the Keeper's app by direct
-    message: a 200 [{"code": ..., "invitation_id": ..., "issued_at_ms": ..., "expires_at_ms": ...}] that no cache keeps.
+    message: a 200 [{"code": ..., "invitation_id": ..., "issued_at_ms": ..., "expires_at_ms": ..., "app_name": ...}] that no cache keeps.
+    [app_name] is {!type:t}[.app_name], or [null], for the text that tells the
+    Slack person which app to look for.
     A 400 for a body that does not parse, and a 403 for a Keeper the person
     may not change, whether the Keeper is there or not. Only an authenticated
     owner with a matching installation may open the guest path. A refusal

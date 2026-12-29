@@ -63,11 +63,12 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   formerRemove: '목록에서 지우기',
   copyInvitation: '초대 문구 복사',
   invitationCopied: '초대 문구를 복사했습니다. 초대할 사람에게 붙여 넣어 보내세요.',
-  invitationLead: '초대 문구에는 코드와 쓰는 방법이 들어 있습니다. 앱 이름이 Keeper 이름과 다르면 붙여 넣은 뒤 고쳐 주세요.',
-  invitationText: (keeper: string, code: string, time: string) => [
-    `Slack에서 ${keeper} 앱과 대화할 수 있게 초대합니다.`,
+  invitationLead: '초대 문구에는 코드와 쓰는 방법이 들어 있습니다.',
+  invitationAppUnread: 'Slack에 보이는 앱 이름을 읽지 못해 초대 문구에 Keeper 이름을 넣습니다. 앱 이름이 다르면 붙여 넣은 뒤 고쳐 주세요.',
+  invitationText: (app: string, code: string, time: string) => [
+    `Slack에서 ${app} 앱과 대화할 수 있게 초대합니다.`,
     '',
-    `1. Slack 검색창에서 ${keeper} 앱을 찾아 DM을 열어 주세요.`,
+    `1. Slack 검색창에서 ${app} 앱을 찾아 DM을 열어 주세요.`,
     '2. 아래 코드만 복사해서 그대로 보내 주세요.',
     '',
     code,

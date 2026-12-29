@@ -169,19 +169,30 @@ let test_shared_memory_across_direct_and_autonomous_turns () =
     Keeper_request_tool_access.create ~offered:(List.map tool names) ~deferred_names
       ~loader_alive:true
   in
-  let offered = access [reader] [] in
-  let deferred = access ["keeper_tool_search"] [reader] in
+  let wiki_reader = "keeper_wiki_read" in
+  let offered = access [reader; wiki_reader] [] in
+  let deferred = access ["keeper_tool_search"] [reader; wiki_reader] in
   let ledger id = Ledger.Available
     { ledger_sha256 = id; claim_count = 2; conflict_count = 0
     ; source = World_database; briefing = None } in
   let original = String.make 64 'a' in
   let current = ledger original in
-  let direct observation access =
+  let wiki_contents = Keeper_wiki_contents.Listed
+    [ Wiki_journal.Page { file = "private-heading.md"; title = "PRIVATE-TITLE"; summary = "PRIVATE-BODY" } ] in
+  let direct ?(output = "first-output") ?(conversation = "PRIVATE-CONVERSATION") observation access =
+    let notice =
+      `Assoc
+        [ "subscription", `Assoc [ "keeper_name", `String "pilot"; "run_id", `String "demo"
+                                 ; "installation_id", `String "demo"; "output_id", `String output ]
+        ; "instance_id", `String "01a09f1b-1e11-7000-9e2e-3bf8e3ec79f0"
+        ; "after_sequence", `Int 1; "latest_sequence", `Int 3
+        ; "new_observations", `Bool true; "replaced", `Bool false ]
+    in
     let prepared = Direct.prepare ~direct_input_source:None ~active_goal_summaries:(Ok [])
         ~current_task:Keeper_world_observation_inputs.No_current_task
-        ~workspace_memory:observation ~wiki_contents:Keeper_wiki_contents.Off
-        ~lane_updates:(Ok (`List [])) ~approval_authority_text:"CURRENT-APPROVAL"
-        ~recent_direct_conversation_text:"PRIVATE-CONVERSATION"
+        ~workspace_memory:observation ~wiki_contents
+        ~lane_updates:(Ok (`List [notice])) ~approval_authority_text:"CURRENT-APPROVAL"
+        ~recent_direct_conversation_text:conversation
         ~telemetry_feedback_text:"" ~turn_instructions_text:"" () in
     Direct.project_partition prepared ~workspace_memory_access:(Some access)
   in
@@ -202,16 +213,24 @@ let test_shared_memory_across_direct_and_autonomous_turns () =
   check bool "the conversation stays outside the host observation" true
     (contains (Option.get outside) "PRIVATE-CONVERSATION"
      && not (contains (Option.get host) "PRIVATE-CONVERSATION"));
-  let same ~held turn must_send =
+  let same ~held turn ~present ~absent =
     let next = resume ~held turn in
     check bool "the client names the exact section it kept" true
       (List.mem (Layers.Layer Workspace_memory) next.unchanged_sections);
-    check bool "deliver the new material without copying the ledger again" true
-      (not (contains next.prompt original) && contains next.prompt must_send);
+    List.iter (fun text -> check bool ("resume carries " ^ text) true (contains next.prompt text))
+      present;
+    List.iter (fun text -> check bool ("resume excludes " ^ text) false (contains next.prompt text))
+      (original :: "PRIVATE-TITLE" :: "PRIVATE-BODY" :: absent);
     next.held_context
   in
-  let held = same ~held:(start_holding autonomous) request "CURRENT-APPROVAL" in
-  let held = same ~held autonomous "NEW-BOARD-EVENT" in
+  let held = same ~held:(start_holding autonomous) request
+      ~present:["CURRENT-APPROVAL"; wiki_reader; "first-output"; "PRIVATE-CONVERSATION"] ~absent:[] in
+  let held = same ~held autonomous ~present:["NEW-BOARD-EVENT"]
+      ~absent:["first-output"; "PRIVATE-CONVERSATION"] in
+  let later = direct ~output:"second-output" ~conversation:"CURRENT-CONVERSATION" current offered in
+  let held = same ~held (world_state_turn later)
+      ~present:[wiki_reader; "second-output"; "CURRENT-CONVERSATION"]
+      ~absent:["first-output"; "PRIVATE-CONVERSATION"] in
   let changed = resume ~held (world_state_turn (direct current deferred)) in
   check bool "the same ledger reached through a loader needs new instructions" true
     (contains changed.prompt original

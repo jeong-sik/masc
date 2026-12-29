@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { worldMemoryEventHref } from '../src/routes/world-memory-link.ts'
 import { claimChange } from '../src/test-support/world-log-graphql.ts'
+import { resizeDashboard } from './theme-inspection.mjs'
 
 const sentence = '야간 입항을 승인하기 전에 서쪽 부두의 실제 수심과 마지막 관측 시각을 확인한다. 등대가 점검 중이면 임시 등표의 위치와 안내선의 대기 장소를 선장에게 알리고, 예정보다 조수가 빨리 빠지면 북쪽 선석으로 안내한다.'
 function event(now, seq) {
@@ -23,6 +24,43 @@ function event(now, seq) {
     claim: seq === 4644 ? sentence : text[seq % text.length],
     summary: '항만 운영 · 야간 당직 일지',
   })
+}
+
+export async function checkReadingTools({ page, desk, size, capture, search }) {
+  const tools = desk.getByRole('navigation', { name: '기억 도구' })
+  const toggle = desk.getByRole('button', { name: '안내·도구' })
+  const primary = desk.getByRole('navigation', { name: '기억 보기' })
+  if (size === 'desktop') {
+    assert(await toggle.isHidden() && await tools.isVisible())
+    return
+  }
+  const screen = page.viewportSize()
+  const before = await search.boundingBox()
+  const query = await search.inputValue()
+  const help = desk.getByText(/지금 공유하는 문장입니다/)
+  assert(await tools.isHidden() && await help.isHidden() && await primary.isVisible())
+  await toggle.press('Enter')
+  await tools.waitFor()
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+  assert(await help.isVisible())
+  assert.equal(await tools.getByRole('link').count(), 4)
+  await capture(page, size + '-memory-tools')
+  await resizeDashboard(page, { width: 320, height: 568 })
+  await capture(page, 'phone-memory-tools-narrow')
+  assert(await desk.evaluate(el => el.scrollWidth <= el.clientWidth))
+  for (const control of [toggle, ...await tools.getByRole('link').all(), ...await primary.getByRole('link').all()]) {
+    assert(await control.evaluate(el => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      return el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+    }), 'A compact navigation control is covered')
+  }
+  await resizeDashboard(page, screen)
+  await toggle.press('Enter')
+  await tools.waitFor({ state: 'hidden' })
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+  assert.equal(await search.inputValue(), query)
+  assert(Math.abs((await search.boundingBox()).y - before.y) <= 1)
+  console.info(size, 'Reading tools reached at 320px and closed without moving or clearing the search')
 }
 
 async function watchPaper(button, heading, link) {
@@ -112,6 +150,17 @@ export async function checkLongRead({ page, origin, size, capture, desk, log, re
     await draft.fill(question)
   }
   const initial = await listPosition(queue)
+  if (size === 'phone') {
+    const complete = await queue.evaluate(rows => {
+      const list = rows.closest('.wl-results').getBoundingClientRect()
+      return Array.from(rows.children).filter(item => {
+        const box = item.getBoundingClientRect()
+        return box.top >= list.top && box.bottom <= list.bottom
+      }).length
+    })
+    console.info(size, 'Complete history rows at entry', complete)
+    assert(complete >= 4, 'Leave room for four complete records before scrolling')
+  }
   const sameWindow = async stage => {
     const next = await listPosition(queue)
     console.info(size, 'Archive viewport', stage, JSON.stringify(next))
@@ -188,7 +237,17 @@ export async function checkLongRead({ page, origin, size, capture, desk, log, re
   await capture(page, size + '-memory-298-list')
   await show.click()
   await desk.getByText('전체 399건', { exact: true }).waitFor()
-  await desk.getByRole('searchbox', { name: '변경 목록 검색' }).fill('r4644')
+  const search = desk.getByRole('searchbox', { name: '변경 목록 검색' })
+  // While an authorized list remains on screen, an earlier request for
+  // more rows must never take focus back from someone starting a search.
+  await refresh({ additions: true, marks: true }, async () => {
+    await desk.getByText(/마지막 조회 .*갱신 중/).waitFor()
+    await more.press('Enter')
+    await search.fill('r4644')
+  })
+  await desk.getByText('조회 완료', { exact: true }).waitFor()
+  assert(await search.evaluate(node => node === document.activeElement))
+  console.info(size, 'Search kept focus after requesting another page during the delayed read')
   await row.waitFor()
   assert.equal(await queue.getByRole('button').count(), 1)
   await sameWindow('one match')

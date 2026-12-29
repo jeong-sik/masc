@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import { copyToClipboard } from '../../../components/common/copyable-code'
 import { PeriodSwitch } from '../../../components/common/period-switch'
 import { authSession, canManageWorkspaceContent } from '../../../core/auth'
@@ -65,6 +65,9 @@ type Reader = LiveWorldProps & { section: ReaderSection }
 
 export function SharedMemory(props: Reader) {
   const { section, sequence, lastRead, onRefresh } = props
+  const [toolsOpen, showTools] = useState(false)
+  const toolsId = useId()
+  const hintId = useId()
   const memory = useMemoryDistrict(props)
   const scene = useMemo(() => forReading(memory), [memory])
   const [draft, compose] = useState<Draft | null>(null)
@@ -88,13 +91,18 @@ export function SharedMemory(props: Reader) {
     compose(draftAfterSelection(scene, next, draft))
     remember(all => ({ ...all, [section]: next }))
   }
-  return html`<section className="wl-world wr-root" aria-label="공유 기억">
+  return html`<section className="wl-world wr-root" aria-label="공유 기억" data-tools=${toolsOpen}>
     <header className="wr-head wl-flex">
       <div className="wl-actions">
         <h1>${resolveCopy(NAV_SUBTAB_COPY.memory)}</h1>
         <${Status} lastRead=${lastRead} state=${memory.state} />
       </div>
-      <nav className="wl-actions" aria-label="기억 도구">
+      <button type="button" className="wr-tools-toggle btn-ghost btn-sm"
+        aria-expanded=${toolsOpen} aria-controls=${sequence === undefined ? `${toolsId} ${hintId}` : toolsId}
+        onClick=${() => showTools(open => !open)}>
+        ${sequence === undefined ? '안내·도구' : '기억 도구'} <span aria-hidden="true">${toolsOpen ? '▴' : '▾'}</span>
+      </button>
+      <nav id=${toolsId} className="wl-actions" aria-label="기억 도구">
         <a href=${'#' + WORLD_LIVE_PATH}>세계 보기</a>
         <a href=${'#' + MEMORY_RELATIONS_PATH}>관계 지도</a>
         <a href=${'#' + MEMORY_ANALYSIS_PATH}>변화·참여 순위</a>
@@ -111,7 +119,7 @@ export function SharedMemory(props: Reader) {
         <button type="button" className="btn-ghost btn-sm" onClick=${onRefresh}>다시 읽기</button>
       </div>
     </div>
-    <p className="wl-hint">${sequence === undefined ? notes[section]
+    <p id=${hintId} className=${sequence === undefined ? 'wl-hint wr-help' : 'wl-hint'}>${sequence === undefined ? notes[section]
       : `r${sequence} · 조회 기간과 관계없이 이 변경 한 건만 확인합니다.`}</p>
     <${Pages} key=${sequence ?? section} ...${props} district=${district} scene=${scene} pick=${pick} change=${change}
       draft=${draft} compose=${compose} positions=${positions} singleOpen=${singleOpen} origin=${origin} />

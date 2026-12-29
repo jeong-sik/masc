@@ -11,6 +11,7 @@
 .wr-root > .wr-head { padding-block: var(--sp-2) var(--sp-3); }
 .wr-head h1 { font-size: 1.5rem; line-height: 1.3; font-weight: 700; }
 .wr-head nav { gap: var(--sp-4); }
+.wr-head .wr-tools-toggle { display: none; }
 .wr-head a, .wr-bar a { font-size: var(--fs-14); color: var(--fg-2); text-decoration: none; }
 .wr-head a:hover { color: var(--fg-1); text-decoration: underline; }
 .wr-bar { border-bottom: var(--wl-rule); margin-block-end: var(--sp-3); }
@@ -103,9 +104,20 @@
 .wr-pages .wr-back, .wr-pages .wr-recovery { display: none; }
 
 @container (max-width: 47rem) {
-  .wr-root > .wr-head { padding-block: 0; }
-  .wr-head h1 { font-size: 1.25rem; }
-  .wr-head nav { column-gap: var(--sp-3); }
+  .wr-root > .wr-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-block: 0;
+    margin-block-end: var(--sp-1);
+  }
+  .wr-head > div { flex-wrap: nowrap; }
+  .wr-head h1 { font-size: 1.25rem; flex: none; }
+  /* Reserve two lines even when the refresh clock is absent. */
+  .wr-head .wl-live { flex: 1; min-width: 0; min-height: 3em; align-content: center; }
+  .wr-head .wr-tools-toggle { display: inline-flex; min-height: 2.75rem; }
+  .wr-root[data-tools="false"] .wr-head nav,
+  .wr-root[data-tools="false"] > .wr-help { display: none; }
+  .wr-head nav { grid-column: 1 / -1; column-gap: var(--sp-3); }
   .wr-head nav a { font-size: var(--fs-13); }
   .wr-bar { row-gap: var(--sp-1); padding-block-end: var(--sp-2); }
   .wr-bar nav { column-gap: var(--sp-3); }

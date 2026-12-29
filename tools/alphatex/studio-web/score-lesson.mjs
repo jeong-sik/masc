@@ -58,6 +58,8 @@ export function scoreLesson(bar, root, { closed }) {
     if (next === marked) return
     marked?.classList.remove('is-lesson-target')
     next?.classList.add('is-lesson-target')
+    // On a phone a bar slides sideways and may hide the button.
+    if (next?.matches('button, summary, select')) next.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
     marked = next
   }
   // Opening a panel or a menu does not change the score.

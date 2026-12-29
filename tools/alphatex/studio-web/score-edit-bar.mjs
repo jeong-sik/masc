@@ -18,7 +18,7 @@ export function scoreEditBar(host, actions) {
     <span data-edit="hint">음을 누르면 길이와 높이를, 빈 곳이나 마디 번호를 누르면 마디를 여기서 바꿉니다.</span>
     <span data-edit="original">원본 연주는 그대로 두고 사본에서 고칩니다.</span>
     <button data-tool="convert" title="모든 트랙의 MIDI 연주를 새 곡으로 열고 원본을 남깁니다">편집용 MIDI 사본 만들기</button>
-    <div class="ms-group" data-edit="notes" role="group" aria-label="고른 음">
+    <div class="ms-group ms-joined" data-edit="notes" role="group" aria-label="고른 음">
       <button data-edit="shorter" title="길이를 절반으로 ( [ )">짧게</button>
       <button data-edit="longer" title="길이를 두 배로 ( ] ) · 음 끝을 끌어도 됩니다">길게</button>
       <button data-edit="dot" title="점을 붙이거나 뗍니다 ( . )">점</button>
@@ -28,7 +28,7 @@ export function scoreEditBar(host, actions) {
       <button data-edit="up" title="반음 올리기 (↑)">반음 ↑</button>
       <button data-edit="repeat" title="고른 음을 바로 뒤 박부터 한 번 더 넣습니다 (⌘D·Ctrl+D)">음 복제</button>
     </div>
-    <div class="ms-group" data-edit="bars" role="group" aria-label="고른 마디">
+    <div class="ms-group ms-joined" data-edit="bars" role="group" aria-label="고른 마디">
       <button data-edit="before" title="고른 마디 수만큼 빈 마디를 앞에 넣습니다">＋ 앞에</button>
       <button data-edit="after" title="고른 마디 수만큼 빈 마디를 뒤에 넣습니다">＋ 뒤에</button>
       <button data-edit="pasteBetween" title="복사한 만큼 새 마디를 앞에 넣고 붙입니다">사이에 붙여넣기</button>

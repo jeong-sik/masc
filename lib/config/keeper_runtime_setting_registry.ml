@@ -738,9 +738,9 @@ let all =
       "Workspace announcements shown to a Keeper each turn; 0 shows none"
   ; file_setting File_setting.own_turns_max (Integer Number_unit.Count) display_int
       ~range:(int_range ~min:0 ~max:200 ())
-      ~consumers:[ "Keeper_world_observation" ]
+      ~consumers:[ "Keeper_world_observation"; "Keeper_unified_turn" ]
       ~category:Turn
-      "A Keeper's own past turns replayed to it as actions; 0 replays none"
+      "Recent turns for the Keeper's own actions and earlier work event deliveries. Zero disables both reads."
   ; file_setting File_setting.checkpoint_save_min_interval_sec (Float Number_unit.Seconds)
       display_file_float
       ~range:(float_range ~min:0.0 ~max:600.0 ())

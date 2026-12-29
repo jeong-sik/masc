@@ -28,9 +28,9 @@ val fleet_messages_max : int t
     mentions. *)
 
 val own_turns_max : int t
-(** How many of the Keeper's own past turns are replayed as actions; [0]
-    replays none. The shipped ten is the depth the product says a Keeper must
-    not lose. A turn renders at a median 1.6 KB. *)
+(** How many recent turns supply this Keeper's own actions and how many
+    earlier admissions are searched for a repeated work event. [0] disables
+    both. The shipped depth is ten. An action turn renders at a median 1.6 KB. *)
 
 val checkpoint_save_min_interval_sec : float t
 (** Minimum seconds between mid-turn [After_tool_results_appended] and

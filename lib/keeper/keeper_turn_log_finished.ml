@@ -44,7 +44,7 @@ let log_unread ~keeper_name : Store.read_error -> string = function
    [Closed] line and the [Opened] line it names have no other turn between
    them. A line that does not decode ends the read: a skipped [Closed] would
    leave its turn out without a word. The turns after that line are kept. *)
-let fold ~path ~keeper_name ~init ~f =
+let scan ~stop_at_restart ~path ~keeper_name ~init ~f ~unclosed =
   let line (closed, acc) (scanned : Store.scanned) =
     match scanned.line with
     | Error (Store.Not_json | Store.Malformed _) ->
@@ -52,18 +52,20 @@ let fold ~path ~keeper_name ~init ~f =
         (acc, Some (Printf.sprintf "%s line at byte %d does not decode" turn_log scanned.at))
     | Ok (Turn_log.Closed { turn; at; outcome; _ }) ->
       Scan.Continue (Some { opened_line = turn; ended_at = at; how = outcome }, acc)
+    | Ok (Turn_log.Reset { cause; _ }) when stop_at_restart && Turn_log.counts_as_restart cause ->
+      Scan.Stop (acc, None)
     | Ok (Turn_log.Log_started _ | Turn_log.Reset _) -> Scan.Continue (closed, acc)
     | Ok (Turn_log.Opened { at; turn_ref; task; stimuli; _ }) ->
-      (match closed with
-       | Some { opened_line; ended_at; how } when Int.equal opened_line scanned.at ->
-         let finished =
-           { keeper_name; opened = scanned.at; opened_at = at; closed_at = ended_at;
-             turn_ref; task; stimuli; outcome = how }
-         in
-         (match f acc finished with
-          | Scan.Continue acc -> Scan.Continue (None, acc)
-          | Scan.Stop acc -> Scan.Stop (acc, None))
-       | Some _ | None -> Scan.Continue (None, acc))
+      let next =
+        match closed with
+        | Some { opened_line; ended_at; how } when Int.equal opened_line scanned.at ->
+          f acc { keeper_name; opened = scanned.at; opened_at = at; closed_at = ended_at;
+                  turn_ref; task; stimuli; outcome = how }
+        | Some _ | None -> unclosed acc ~turn_ref ~stimuli
+      in
+      (match next with
+       | Scan.Continue acc -> Scan.Continue (None, acc)
+       | Scan.Stop acc -> Scan.Stop (acc, None))
   in
   match Store.read_for_scan path with
   | Error error -> init, Some (log_unread ~keeper_name error)
@@ -75,6 +77,17 @@ let fold ~path ~keeper_name ~init ~f =
      | Error (Scan.Read_failed { path = _; detail }) ->
        init, Some (unreadable ~keeper_name turn_log detail)
      | Error Scan.Moved -> init, Some (turn_log ^ ": " ^ Scan.error_to_string Scan.Moved))
+;;
+
+let fold ~path ~keeper_name ~init ~f =
+  scan ~stop_at_restart:false ~path ~keeper_name ~init ~f
+    ~unclosed:(fun acc ~turn_ref:_ ~stimuli:_ -> Scan.Continue acc)
+;;
+
+let fold_recent_admissions ~path ~keeper_name ~init ~f =
+  scan ~stop_at_restart:true ~path ~keeper_name ~init
+    ~f:(fun acc turn -> f acc ~turn_ref:turn.turn_ref ~stimuli:turn.stimuli ~outcome:(Some turn.outcome))
+    ~unclosed:(fun acc ~turn_ref ~stimuli -> f acc ~turn_ref ~stimuli ~outcome:None)
 ;;
 
 let path ~config ~keeper_name =

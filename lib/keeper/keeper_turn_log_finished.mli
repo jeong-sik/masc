@@ -26,3 +26,13 @@ val fold :
   path:string -> keeper_name:string -> init:'a ->
   f:('a -> t -> ('a, 'a) Private_jsonl_scan.step) ->
   'a * string option
+
+(** Read turn admissions back to the newest reset that drops history
+    ({!Keeper_turn_log.counts_as_restart}). [outcome] is [None] for an
+    opening without a matching close. Prompt preparation can see this
+    before the next admission repairs the log. *)
+val fold_recent_admissions :
+  path:string -> keeper_name:string -> init:'a ->
+  f:('a -> turn_ref:Ids.Turn_ref.t -> stimuli:Keeper_turn_log.stimulus list ->
+     outcome:Keeper_turn_log.outcome option -> ('a, 'a) Private_jsonl_scan.step) ->
+  'a * string option

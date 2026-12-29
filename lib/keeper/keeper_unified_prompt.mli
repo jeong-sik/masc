@@ -258,6 +258,7 @@ val prepare_prompt :
   ?shared_storage:((string * Keeper_storage.access) list, Keeper_storage.error) result ->
   ?lane_updates:(Yojson.Safe.t, string) result ->
   ?scheduled_wake_prior_attempts:(string * Keeper_reaction_ledger.turn_attempt list) list ->
+  ?work_event_retries:Keeper_work_event_retries.t ->
   ?continuation:Keeper_turn_log_store.continuation ->
   observation:Keeper_world_observation.world_observation ->
   unit -> prepared_prompt
@@ -300,6 +301,7 @@ val build_prompt :
   ?shared_storage:((string * Keeper_storage.access) list, Keeper_storage.error) result ->
   ?lane_updates:(Yojson.Safe.t, string) result ->
   ?scheduled_wake_prior_attempts:(string * Keeper_reaction_ledger.turn_attempt list) list ->
+  ?work_event_retries:Keeper_work_event_retries.t ->
   ?recent_work:Keeper_recent_work.transmission ->
   observation:Keeper_world_observation.world_observation ->
   unit ->

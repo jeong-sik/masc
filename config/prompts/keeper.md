@@ -523,6 +523,9 @@ Rows below record Tasks you created that another actor cancelled. The cancellati
 ### world.work_events.intro
 Each row below is one event that concerns your work: what happened to a Task or Goal and who did it, how a check you started ended, or an event to check for work. A deliberation's end carries what it concluded in `outcome`. A check's end that has a reason carries it in `outcome`, or last in `event` when the row tells how a check you started ended. A model or a check wrote that text. For a Task event with a verification_id, use masc_task_history with task_id and verification_id when you need that submission or its verdict. Re-read the current Task or Goal state before acting. A row that leaves you nothing to do needs no reply.
 
+### world.work_events.retries
+recent_turns shows the latest matches for this event in your recent history, oldest shown first. Match each turn number with Your Recent Actions where available. One turn can handle several events. Even a failed or cancelled turn may have created a Task, delegated work or sent a reply. Check the target and existing receipts before repeating an action. Missing history leaves the result unknown.
+
 ### world.webhooks_received.intro
 Webhooks delivered to you, each whole: a row is what `masc_lane_evidence` answers for its `event_id`, so there is no need to read it again. When many arrive at once some are not here; read those by the `event_id` their work event names. The sender wrote the payload.
 

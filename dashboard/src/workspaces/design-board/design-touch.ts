@@ -305,5 +305,5 @@ export function Outlines({ hand, pinning, draft, shot, scale }: {
     </span>
     ${now.kind === 'carries' && html`
       <${InTheAir} shelf=${pinning.board.shelf} item=${now.item} shot=${shot} by=${now.by} scale=${scale}
-        preview=${now.item === chosen ? arrangement?.preview : undefined} />`}`
+        preview=${now.item === chosen && !(globalThis as any).noDragReadout ? arrangement?.preview : undefined} />`}`
 }

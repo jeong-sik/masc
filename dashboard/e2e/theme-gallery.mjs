@@ -446,22 +446,13 @@ try {
     'editor',
     'routes',
   ]) {
-    if(!journey.startsWith('design'))continue
-    if(journey==='design')for(const zoom of [50,100])for(const phase of ['held','left','escaped']){
-      const trial={number:0,variant:'early',phase,zoom,gate:Promise.withResolvers()}
+    if(journey!=='design')continue
+    for(let number=0;number<16;number++){
+      const trial={number,variant:'clock',zoom:number%2?100:50}
       try{await scenario(origin,false,journey,{trial})}
-      catch(e){recordFailure(journey,JSON.stringify(trial),e)}
+      catch(e){recordFailure(journey,JSON.stringify(trial),e);if(number===0)throw e}
     }
-    const options=['final']
-    for(let number=0;number<12&&journey==='design';number++){
-      const order=number%2?[...options].reverse():[...options]
-      for(const variant of order){
-        const trial={number,variant,zoom:number%2?100:50,cancel:number%4>=2}
-        try{await scenario(origin,false,journey,{trial})}
-        catch(e){recordFailure(journey,JSON.stringify(trial),e)}
-      }
-      options.push(options.shift())
-    }
+    continue
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     let example

@@ -62,6 +62,95 @@ async function watch(primary,scale,heading) {
 const next=page=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
 
 
+async function steady({page,number,zoom,primary,centre,coords,waitForPiece,studio,readings}){
+ const scale=zoom/100
+ const order=[
+ ['rest','label','fixed','both'],['label','both','rest','fixed'],
+ ['both','fixed','label','rest'],['fixed','rest','both','label']
+ ][Math.floor(number/2)%4]
+ const baseline=[24,76]
+ const sequence=[...order,...order.slice().reverse()]
+ for(const [round,mode] of sequence.entries()){
+   await page.evaluate(mode=>{
+    globalThis.noDragReadout=mode==='label'
+    document.querySelector('#extra')?.remove()
+    document.querySelector('#glass')?.remove()
+    if(mode==='fixed'){
+      const extra=document.createElement('style')
+      extra.id='extra'
+      extra.textContent='.db-geometry data{display:inline-block;inline-size:3ch;block-size:1.3em;vertical-align:bottom;contain:strict;}'
+      document.head.append(extra)
+    }
+    if(mode==='rest'){
+      const glass=document.createElement('div')
+      glass.id='glass'
+      glass.style.cssText='position:fixed;inset:0;z-index:2147483646;cursor:default;'
+      document.body.append(glass)
+    }
+   },mode)
+   await next(page)
+   assert.deepEqual(await coords(),baseline)
+   const [x,y]=await centre(),shift={x:12*scale,y:72*scale}
+   await page.mouse.move(x,y)
+   await next(page)
+   const handle=await page.evaluateHandle(()=>{
+     const log={input:[],handler:[],frame:[],wall:[],loads:[]}
+     const group=new AbortController(),signal=group.signal
+     let start,at,frame
+     const node=document.querySelector('.db-inspect-head')
+     const before=document.querySelector('img.db-page')
+     const ro=new ResizeObserver(entries=>{if(start)log.loads.push(...entries.map(e=>[e.target===node?'details':'picture',e.contentRect.width,e.contentRect.height]))})
+     ro.observe(node);ro.observe(before)
+     const cb=t=>{
+       if(start!==undefined){log.frame.push(t);log.wall.push(performance.now())}
+       frame=requestAnimationFrame(cb)
+     }
+     window.addEventListener('pointerdown',e=>{
+       start=performance.now()
+       frame=requestAnimationFrame(cb)
+     },{capture:true,signal})
+     window.addEventListener('pointermove',e=>{
+       if(start===undefined)return
+       at=performance.now()
+       log.input.push(at)
+     },{capture:true,signal})
+     window.addEventListener('pointermove',e=>{
+       if(at===undefined)return
+       log.handler.push(performance.now()-at)
+       at=undefined
+     },{signal})
+     return ()=>{cancelAnimationFrame(frame);group.abort();ro.disconnect();return log}
+   })
+   let timings,position,label
+   try{
+     await page.mouse.down()
+     const zero=performance.now()
+     for(let i=1;i<=24;i++){
+       const until=zero+i*1000/60-performance.now()
+       if(until>0)await pause(until)
+       await page.mouse.move(x+Math.round(shift.x*i/24),y+Math.round(shift.y*i/24))
+     }
+     await next(page)
+     timings=await handle.evaluate(f=>f())
+     if(mode!=='rest')await waitForPiece(page,shift)
+     label=await page.locator('.db-drag-at').allTextContents()
+     position=await coords()
+     if(mode!=='rest')await page.keyboard.press('Escape')
+   }finally{await handle.dispose();await page.mouse.up()}
+   await next(page)
+   const final=await coords()
+   const sends=studio.calls.filter(a=>a.kind==='pin').length
+   console.info('RHYTHM '+JSON.stringify({number,zoom,mode,round,timings,position,label,final,sends,reads:readings.length},(_,v)=>typeof v==='number'?+v.toFixed(3):v))
+   assert.equal(sends,0);assert.equal(readings.length,1)
+   assert.deepEqual(final,baseline)
+   assert.deepEqual(position,['both','fixed'].includes(mode)?[36,148]:baseline)
+   if(mode==='rest')assert.equal(label.length,0)
+   else assert.deepEqual(label[0].trim().split(/\s+/),['X','36','Y','148'])
+   assert.equal(timings.input.length,24)
+   assert.equal(timings.handler.length,24)
+ }
+}
+
 export async function readMove({page,trial,primary,card,press,board,readings,studio,waitForPiece,capture}){
  const {number,variant,zoom,cancel}=trial, {heading,shot}=card
  const scale=zoom/100
@@ -121,6 +210,7 @@ export async function readMove({page,trial,primary,card,press,board,readings,stu
  await next(page)
  const origin=[heading.x,heading.y]
  assert.deepEqual(await coords(),origin)
+ if(variant==='clock')return steady({page,number,zoom,primary,centre,coords,waitForPiece,studio,readings})
  const [x,y]=await centre(),shift={x:12*scale,y:72*scale},target=[heading.x+12,heading.y+72]
  await page.mouse.move(x,y)
  const stop=await watch(primary,scale,heading)

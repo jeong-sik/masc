@@ -299,7 +299,7 @@
   padding-inline: var(--sp-1);
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .dl-pictures.kp-chat-samples {
+:where(:root[data-mobile="true"]) .dl-pictures.kp-chat-samples {
   row-gap: var(--sp-1);
 }
 

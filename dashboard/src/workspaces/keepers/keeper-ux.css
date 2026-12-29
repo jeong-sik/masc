@@ -96,6 +96,6 @@
   outline-offset: 0;
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .kp-config-defaults-toggle {
+:where(:root[data-mobile="true"]) .kp-config-defaults-toggle {
   min-height: var(--mobile-touch-target-min);
 }

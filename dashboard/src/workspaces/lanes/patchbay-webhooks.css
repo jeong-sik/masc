@@ -286,9 +286,9 @@
   .pb-wh-mode-tabs svg, .pb-wh-drawer-sub { display: none; }
   .pb-wh-drawer-head-actions .pb-btn { height: 32px; }
 }
-:where(:root:has(.ap-shell[data-mobile="true"])) .pb-wh-tab,
-:where(:root:has(.ap-shell[data-mobile="true"])) .pb-wh-mode-tabs .pb-wh-tab,
-:where(:root:has(.ap-shell[data-mobile="true"])) .pb-wh-drawer-head-actions .pb-btn {
+:where(:root[data-mobile="true"]) .pb-wh-tab,
+:where(:root[data-mobile="true"]) .pb-wh-mode-tabs .pb-wh-tab,
+:where(:root[data-mobile="true"]) .pb-wh-drawer-head-actions .pb-btn {
   height: auto;
   min-height: var(--mobile-touch-target-min);
 }

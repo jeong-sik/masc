@@ -295,7 +295,7 @@ div.cf-notice { display: flex; flex-wrap: wrap; gap: 0 var(--sp-4); }
 
 /* On a phone every control is a 44px target, which already keeps the lines of a post apart.
    What the list opened goes back to the list by the pane's own button. */
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .cf-tabs a,
   .cf-view :is(button, .cf-foot a, .cf-subjects a, .cf-head a) { min-height: var(--mobile-touch-target-min); }
   .cf-tabs a, .cf-view .cf-foot a { display: inline-flex; align-items: center; }

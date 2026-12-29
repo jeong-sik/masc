@@ -112,7 +112,7 @@
   min-width: 0;
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   /* `.pulse-pill-button` already gets a 44px `::after` hit target, 11px
      vertical margins, and `touch-action: manipulation` in
      `dashboard/src/styles/shell.css:1338-1358`; setting `min-height` here

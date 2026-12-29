@@ -329,7 +329,7 @@
   border-top: 1px dashed var(--line-1);
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .kp-chat-toolbar .btn-ghost,
   .kp-chat-toolbar .btn-ghost.kp-toggle-btn,
   .kp-toggle-btn,

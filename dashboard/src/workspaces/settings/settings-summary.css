@@ -79,7 +79,7 @@
   outline-offset: -2px;
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .set-home-open {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 0 var(--sp-3);

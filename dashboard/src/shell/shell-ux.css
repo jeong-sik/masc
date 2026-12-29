@@ -218,7 +218,7 @@
   color: var(--fg-3);
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .ap-l2-bar {
     padding: var(--sp-2) var(--sp-3);
   }

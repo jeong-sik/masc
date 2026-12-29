@@ -611,7 +611,7 @@
   touch-action: manipulation;
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .kpt-turn-option,
   .kpt-compare-select,
   .kpt-companion-turn-btn {
@@ -1032,7 +1032,7 @@
   overflow-wrap: anywhere;
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .kpt-automatic-formation .kpt-formation-trigger,
   .kpt-automatic-formation .kpt-formation-source,
   .kpt-world-promotion-source .kpt-formation-source,

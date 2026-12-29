@@ -139,7 +139,7 @@
   cursor: pointer;
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .db-ancestors button {
+:where(:root[data-mobile="true"]) .db-ancestors button {
   min-height: var(--mobile-touch-target-min);
 }
 

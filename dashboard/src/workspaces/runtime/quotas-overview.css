@@ -478,7 +478,7 @@ rect.qo-part-unsplit-fill { fill: url(#qo-hatch); stroke: var(--qo-unsplit); str
   .qo-acct-meta { justify-content: flex-start; flex-wrap: wrap; }
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .qo-rank { grid-template-columns: minmax(0, 1fr); }
   .qo-rank-text { text-align: start; }
   .qo-acct-meta { justify-content: flex-start; flex-wrap: wrap; }

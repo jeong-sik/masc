@@ -468,7 +468,7 @@
 
 /* The phone layout shows one pane at a time at any width: a phone on its side is
    926px wide and still dives into the detail. The rules are the narrow pane's above. */
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .md-split,
   .md-split[data-resizable="true"] {
     grid-template-columns: minmax(0, 1fr);

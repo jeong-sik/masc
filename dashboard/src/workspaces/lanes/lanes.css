@@ -34,16 +34,16 @@
   white-space: nowrap;
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .ln-filter-bar {
+:where(:root[data-mobile="true"]) .ln-filter-bar {
   flex-wrap: wrap;
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .ln-filter-q {
+:where(:root[data-mobile="true"]) .ln-filter-q {
   flex: 1 1 100%;
   min-height: var(--mobile-touch-target-min);
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .ln-filter-clear {
+:where(:root[data-mobile="true"]) .ln-filter-clear {
   min-height: var(--mobile-touch-target-min);
 }
 

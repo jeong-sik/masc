@@ -18,4 +18,4 @@
 .kp-order-name { color: var(--fg-1); font-weight: 600; overflow-wrap: anywhere; }
 .kp-order-models { display: flex; flex-wrap: wrap; gap: 0 var(--sp-3); min-width: 0; }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) :is(.kp-order, .kp-orders > .mdl-fold) { min-block-size: var(--mobile-touch-target-min); }
+:where(:root[data-mobile="true"]) :is(.kp-order, .kp-orders > .mdl-fold) { min-block-size: var(--mobile-touch-target-min); }

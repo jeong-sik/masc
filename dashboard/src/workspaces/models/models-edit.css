@@ -221,8 +221,8 @@ form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
   .mdl-undo > div { flex: 1 0 100%; }
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) :is(.mdl-option, .mdl-toggle, .mdl-picked-name, .mdl-value-drop) { min-block-size: var(--mobile-touch-target-min); }
-:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-editor-acts button { min-inline-size: var(--mobile-touch-target-min); padding-inline: var(--sp-2); }
-:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-value-drop { min-inline-size: var(--mobile-touch-target-min); align-items: center; justify-content: center; }
-:where(:root:has(.ap-shell[data-mobile="true"])) :is(.mdl-choices, .mdl-inline) > button { min-inline-size: var(--mobile-touch-target-min); }
-:where(:root:has(.ap-shell[data-mobile="true"])) :is(.mdl-undo, .mdl-head-acts) .ap-kbd { display: none; }
+:where(:root[data-mobile="true"]) :is(.mdl-option, .mdl-toggle, .mdl-picked-name, .mdl-value-drop) { min-block-size: var(--mobile-touch-target-min); }
+:where(:root[data-mobile="true"]) .mdl-editor-acts button { min-inline-size: var(--mobile-touch-target-min); padding-inline: var(--sp-2); }
+:where(:root[data-mobile="true"]) .mdl-value-drop { min-inline-size: var(--mobile-touch-target-min); align-items: center; justify-content: center; }
+:where(:root[data-mobile="true"]) :is(.mdl-choices, .mdl-inline) > button { min-inline-size: var(--mobile-touch-target-min); }
+:where(:root[data-mobile="true"]) :is(.mdl-undo, .mdl-head-acts) .ap-kbd { display: none; }

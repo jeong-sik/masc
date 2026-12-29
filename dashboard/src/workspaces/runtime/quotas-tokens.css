@@ -29,12 +29,12 @@
   color: var(--err-fg);
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .qo-tokens-search {
+:where(:root[data-mobile="true"]) .qo-tokens-search {
   flex: 1 1 100%;
   max-width: none;
   min-height: var(--mobile-touch-target-min);
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .qo-tokens-err-btn {
+:where(:root[data-mobile="true"]) .qo-tokens-err-btn {
   min-height: var(--mobile-touch-target-min);
 }

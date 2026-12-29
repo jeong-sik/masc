@@ -144,25 +144,25 @@ details[open] > .qo-now-acct-line::before { content: '▾'; }
   }
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .qo-now-search {
+:where(:root[data-mobile="true"]) .qo-now-search {
   flex: 1 1 100%;
   max-width: none;
   min-height: var(--mobile-touch-target-min);
 }
-:where(:root:has(.ap-shell[data-mobile="true"])) .qo-now-expand-btn,
-:where(:root:has(.ap-shell[data-mobile="true"])) .qo-now-acct-line,
-:where(:root:has(.ap-shell[data-mobile="true"])) summary.qo-now-group-head,
-:where(:root:has(.ap-shell[data-mobile="true"])) .qo-now-acct-fix {
+:where(:root[data-mobile="true"]) .qo-now-expand-btn,
+:where(:root[data-mobile="true"]) .qo-now-acct-line,
+:where(:root[data-mobile="true"]) summary.qo-now-group-head,
+:where(:root[data-mobile="true"]) .qo-now-acct-fix {
   min-height: var(--mobile-touch-target-min);
 }
-:where(:root:has(.ap-shell[data-mobile="true"])) .qo-now-expand-btn {
+:where(:root[data-mobile="true"]) .qo-now-expand-btn {
   margin-inline-start: 0;
 }
-:where(:root:has(.ap-shell[data-mobile="true"])) summary.qo-now-group-head {
+:where(:root[data-mobile="true"]) summary.qo-now-group-head {
   display: flex;
   align-items: center;
 }
-:where(:root:has(.ap-shell[data-mobile="true"])) .qo-now-acct .qo-now-acct-runtimes > li.rt-info-row {
+:where(:root[data-mobile="true"]) .qo-now-acct .qo-now-acct-runtimes > li.rt-info-row {
   flex-direction: column;
   align-items: stretch;
 }

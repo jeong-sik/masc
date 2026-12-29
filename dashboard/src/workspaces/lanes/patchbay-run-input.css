@@ -98,8 +98,8 @@
   .pb-run-input section { padding: var(--sp-1); }
   .pb-run-input .pb-btn { white-space: normal; height: auto; }
 }
-:where(:root:has(.ap-shell[data-mobile="true"])) .pb-run-input :is(summary, .pb-btn),
-:where(:root:has(.ap-shell[data-mobile="true"])) .pb-swarm article button {
+:where(:root[data-mobile="true"]) .pb-run-input :is(summary, .pb-btn),
+:where(:root[data-mobile="true"]) .pb-swarm article button {
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;
 }

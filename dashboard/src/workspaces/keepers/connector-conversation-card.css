@@ -385,7 +385,7 @@
   }
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .ct-conv-head { gap: var(--sp-1) var(--sp-2); }
   .ct-burst { grid-template-columns: 24px minmax(0, 1fr); gap: var(--sp-0) var(--sp-2); padding: var(--sp-2) var(--sp-3); }
   .ct-chat-avatar { width: 24px; height: 24px; }

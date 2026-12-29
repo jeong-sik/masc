@@ -221,7 +221,7 @@
   .catalog-panel { display: block; overflow-y: auto; }
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .catalog-close {
     width: var(--mobile-touch-target-min);
     height: var(--mobile-touch-target-min);

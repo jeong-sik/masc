@@ -202,7 +202,7 @@
 @keyframes wl-glow { 50% { box-shadow: 0 0 .8rem .5rem oklch(86% .17 84 / .67); } }
 @keyframes wl-arrive { from { opacity: 0; transform: translateY(.4rem); } }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .wl-world :is(button, select, input, summary) {
     min-height: var(--mobile-touch-target-min);
     touch-action: manipulation;

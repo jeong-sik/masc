@@ -101,9 +101,9 @@
 .mdl-waiting .mdl-result { padding: 0; }
 .mdl-way-body > h4 { margin: 0; padding-block-start: var(--sp-3); border-block-start: 1px solid var(--line-1); font-size: var(--fs-13); font-weight: 600; }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-connect-window { block-size: 100%; }
-:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-plan { --mdl-touch: var(--mobile-touch-target-min); }
-:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-way-head { min-block-size: var(--mobile-touch-target-min); }
+:where(:root[data-mobile="true"]) .mdl-connect-window { block-size: 100%; }
+:where(:root[data-mobile="true"]) .mdl-plan { --mdl-touch: var(--mobile-touch-target-min); }
+:where(:root[data-mobile="true"]) .mdl-way-head { min-block-size: var(--mobile-touch-target-min); }
 /* Beside the name, what removes a login would leave the sentences no room. */
-:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-way-line:has(> .mdl-quiet) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-way-line > .mdl-quiet { grid-area: 2 / 1; justify-self: start; margin-inline-start: calc(-1 * var(--sp-2)); }
+:where(:root[data-mobile="true"]) .mdl-way-line:has(> .mdl-quiet) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+:where(:root[data-mobile="true"]) .mdl-way-line > .mdl-quiet { grid-area: 2 / 1; justify-self: start; margin-inline-start: calc(-1 * var(--sp-2)); }

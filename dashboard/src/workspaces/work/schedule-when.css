@@ -312,6 +312,6 @@
 }
 
 /* Seven days, each as wide as a thumb, need the whole line of a phone. The dialog is drawn outside the shell. */
-body:has(.ap-shell[data-mobile="true"]) .wk-when-week { flex-basis: 100%; }
-body:has(.ap-shell[data-mobile="true"]) .wk-when-interval { height: var(--mobile-touch-target-min); }
-body:has(.ap-shell[data-mobile="true"]) .wk-when :is(.wk-when-clock, .wk-when-amount) { min-height: var(--mobile-touch-target-min); }
+:root[data-mobile="true"] body .wk-when-week { flex-basis: 100%; }
+:root[data-mobile="true"] body .wk-when-interval { height: var(--mobile-touch-target-min); }
+:root[data-mobile="true"] body .wk-when :is(.wk-when-clock, .wk-when-amount) { min-height: var(--mobile-touch-target-min); }

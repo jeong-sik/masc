@@ -187,7 +187,7 @@
 /* In landscape the header and the deletion history can exceed the visible
    height. Let the page move past them while the virtual list keeps its own
    viewport for measuring rows. */
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .kp-workspace-shell[data-keeper-pane="list"] {
     overflow-y: auto;
   }
@@ -454,7 +454,7 @@
   max-width: 104px;
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) {
+:where(:root[data-mobile="true"]) {
   .kp-mode-btn {
     min-height: var(--mobile-touch-target-min);
   }

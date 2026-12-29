@@ -19,8 +19,11 @@ func audioDevices() throws -> [AudioDevice] {
         outputs: min(2, (try? channels(OutputDevice.systemDefault, SND_PCM_STREAM_PLAYBACK)) ?? 0))]
     let cards = try SoundCard.connected()
     for card in cards {
-        do { _ = try SoundCard.find(card.uid(device: 0), in: { cards }) } catch { report(String(describing: error)); continue }
-        let label = card.usb.label.isEmpty || cards.filter({ $0.name == card.name }).count == 1 ? card.name : "\(card.name) (\(card.usb.label))"
+        guard cards.filter({ $0.uid(device: 0) == card.uid(device: 0) }).count == 1 else {
+            report("several sound cards are named \(card.name) and nothing tells them apart; connect one of them at a time to use it")
+            continue
+        }
+        let label = card.usb.title(card.name, shared: cards.filter { $0.name == card.name }.count > 1)
         var control: OpaquePointer?, info: OpaquePointer?
         try audioChecked(snd_ctl_open(&control, "hw:\(card.index)", 0), "open sound card \(card.index)")
         defer { snd_ctl_close(control) }

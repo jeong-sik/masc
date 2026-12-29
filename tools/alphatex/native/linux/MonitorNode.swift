@@ -23,6 +23,7 @@ final class MonitorNode: AVAudioNode {
     // Seconds: how long the devices are measured before the first sound, how
     // fast the lateness is followed, and what is kept beyond the measured time.
     private static let listening = 0.5, settling = 0.17, reserve = 0.001
+    private static let longest = 1.0 // seconds kept for an output that stands still
     private let lock = NSLock()
     private let channels: Int, sourceRate: Double
     private let table: [Float], ratio: Double
@@ -45,7 +46,8 @@ final class MonitorNode: AVAudioNode {
         }
         lock.withLock { self.output = output }
     }
-    private var queued: Double { Double(queue[0].count) - position }
+    // Frames that wait to be played.
+    var queued: Double { Double(queue[0].count) - position }
     private static func seconds(from start: UInt64, to end: UInt64) -> Double { Double(Int64(bitPattern: end &- start)) / 1e9 }
     // `host` is when the first of the frames was recorded.
     func append(_ samples: UnsafePointer<UnsafeMutablePointer<Float>>, frames: Int, host: UInt64) {
@@ -54,6 +56,7 @@ final class MonitorNode: AVAudioNode {
             if let recorded { wait.add(Self.seconds(from: recorded, to: HostClock.now()), after: length) }
             recorded = host + UInt64(length * 1e9)
             for channel in 0..<channels { queue[channel].append(contentsOf: UnsafeBufferPointer(start: samples[channel], count: frames)) }
+            discard(max(0, Int(queued - Self.longest * sourceRate)))
         }
     }
     private func discard(_ frames: Int) {

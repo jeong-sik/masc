@@ -20,40 +20,48 @@ struct HostClock {
 let rate = 48000.0, hertz = 441.0, length = 15.0
 let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
 
+struct Case {
+    let shift: Double, tick: Double
+    var stall = 0.0, pause = 0.0
+}
 // An output that runs \`shift\` faster than the input. Both hand over a block at
-// the next multiple of \`tick\` seconds. One wakeup of the input is \`stall\`
-// seconds late.
+// the next multiple of \`tick\` seconds. After 8 seconds one wakeup of the
+// input is \`stall\` seconds late, or the output runs dry for \`pause\` seconds.
 final class AlsaPlayback: @unchecked Sendable {
     enum Room { case ready, waiting, broken }
     let rate = 48000.0, channels = 2, period = 256, done = DispatchSemaphore(value: 0)
-    let shift: Double, tick: Double, stall: Double
+    let test: Case
     private(set) var heard: [Float] = []
     private let input: AVAudioPCMBuffer
-    private var blocks = 0
+    private var blocks = 0, paused = 0.0
+    private(set) var longestQueue = 0.0
     var monitor: MonitorNode?
-    init(shift: Double, tick: Double, stall: Double) {
-        self.shift = shift; self.tick = tick; self.stall = stall
+    init(_ test: Case) {
+        self.test = test
         input = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 256)!
         input.frameLength = 256
     }
-    private func handedOver(_ seconds: Double) -> Double { tick > 0 ? (seconds / tick - 1e-6).rounded(.up) * tick : seconds }
-    private func played(_ frames: Int) -> Double { 0.0021 + Double(frames) / (rate * (1 + shift)) }
+    private func handedOver(_ seconds: Double) -> Double { test.tick > 0 ? (seconds / test.tick - 1e-6).rounded(.up) * test.tick : seconds }
+    private func played(_ frames: Int) -> Double { 0.0021 + paused + Double(frames) / (rate * (1 + test.shift)) }
     func prepare() throws {}
+    func start() throws {}
     func waitForPeriod() throws -> Room {
+        let dry = paused < test.pause && played(heard.count) > 8
+        if dry { paused = test.pause }
         let now = handedOver(played(heard.count))
         guard now < length else { done.signal(); Thread.sleep(forTimeInterval: 0.001); return .waiting }
         while true {
             let end = Double((blocks + 1) * 256) / rate
             var arrival = handedOver(end)
-            if arrival > 8, arrival < 8 + stall { arrival = 8 + stall }
+            if arrival > 8, arrival < 8 + test.stall { arrival = 8 + test.stall }
             guard arrival <= now else { break }
             HostClock.seconds = arrival
             for frame in 0..<256 { input.floatChannelData![0][frame] = Float(sin(2 * .pi * hertz * Double(blocks * 256 + frame) / rate) / 2) }
             monitor!.append(input.floatChannelData!, frames: 256, host: HostClock.ticks(end - 256 / rate))
-            blocks += 1
+            blocks += 1; longestQueue = max(longestQueue, monitor!.queued)
         }
         HostClock.seconds = now
-        return .ready
+        return dry ? .broken : .ready
     }
     // Two blocks are always queued.
     func nextHostTime() -> UInt64 { HostClock.ticks(played(heard.count + 512)) }
@@ -64,10 +72,11 @@ final class AlsaPlayback: @unchecked Sendable {
     func drop() {}
 }
 
-let cases: [(Double, Double, Double)] = [(0.0001, 0, 0), (0.002, 0, 0), (-0.002, 0.004, 0), (0.002, 0.004, 0), (0.0001, 0.001, 0.05)]
-for (shift, tick, stall) in cases {
-    let playback = AlsaPlayback(shift: shift, tick: tick, stall: stall), engine = AVAudioEngine()
-    let monitor = MonitorNode(format, outputRate: rate), name = "shift \\(shift), tick \\(tick), stall \\(stall)"
+let cases = [Case(shift: 0.0001, tick: 0), Case(shift: 0.002, tick: 0), Case(shift: -0.002, tick: 0.004), Case(shift: 0.002, tick: 0.004),
+    Case(shift: 0.0001, tick: 0.001, stall: 0.05), Case(shift: 0.0001, tick: 0.001, pause: 2)]
+for test in cases {
+    let playback = AlsaPlayback(test), engine = AVAudioEngine()
+    let monitor = MonitorNode(format, outputRate: rate), name = "\\(test)"
     playback.monitor = monitor
     engine.outputNode.playback = playback
     engine.attach(monitor)
@@ -85,18 +94,19 @@ for (shift, tick, stall) in cases {
         if silent == 8 { gaps += 1 }
         if abs(heard[frame] - heard[frame - 1]) > greatest { jumps += 1 }
     }
-    if stall > 0 {
-        precondition(gaps == 1 && jumps <= 2, "\\(name): \\(gaps) gaps, \\(jumps) jumps")
+    if test.stall > 0 || test.pause > 0 {
+        precondition(gaps <= 1 && jumps <= 2, "\\(name): \\(gaps) gaps, \\(jumps) jumps")
     } else {
         precondition(gaps == 0 && jumps == 0, "\\(name): \\(gaps) gaps, \\(jumps) jumps")
     }
+    precondition(playback.longestQueue < rate + 1, "\\(name): \\(playback.longestQueue) frames were kept")
     // In frames of the output the tone is lower by what the output is faster.
     var rises: [Double] = []
     for frame in (heard.count - Int(4 * rate))..<heard.count where heard[frame - 1] < 0 && heard[frame] >= 0 {
         rises.append(Double(frame) - Double(heard[frame] / (heard[frame] - heard[frame - 1])))
     }
     let pitch = Double(rises.count - 1) / (rises.last! - rises.first!) * rate / hertz
-    if stall == 0 { precondition(abs(pitch * (1 + shift) - 1) < 0.0002, "\\(name): the tone is at \\(pitch) of its pitch") }
+    if test.stall == 0 { precondition(abs(pitch * (1 + test.shift) - 1) < 0.0002, "\\(name): the tone is at \\(pitch) of its pitch") }
     print("MONITOR \\(name): \\(pitch)")
 }
 print("LINUX_MONITOR_PASS")

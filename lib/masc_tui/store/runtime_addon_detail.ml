@@ -164,8 +164,13 @@ let worker_lines ~width (m : Model.t) (inst : Wire_lane_addons.addon_instance) =
        (say "다음 관측 대기 중" "Observation pending") else [])
   @ (match inst.host_issue_kind with Some issue -> line ~width ~tone:Line_error issue | None -> [])
   @ (match inst.action_selector with
-     | None -> []
-     | Some selector -> row (say "실행 명령" "Actions") (String.concat ", " selector.choices))
+     | Nav.No_action_schema -> []
+     | Unrecognized_action_schema ->
+         line ~width ~tone:Line_warn (say "실행 명령 형식을 읽지 못했습니다." "Cannot read the action schema.")
+     | Json_action -> row (say "실행 명령" "Actions") (say "JSON 직접 입력" "Enter JSON")
+     | Action_choices _ ->
+         row (say "실행 명령" "Actions")
+           (String.concat ", " (List.map fst (Nav.addon_action_options inst.action_selector))))
   @ (match Observed.to_option m.runtime.addon_last_action_receipt with
      | Some receipt when String.equal receipt.instance_id inst.instance_id ->
          row (say "최근 요청" "Last request")

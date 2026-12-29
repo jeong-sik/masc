@@ -389,7 +389,7 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
         result = Result.map (fun _ -> ()) answer })
   | Post_lane_addon_action { instance_id; _ } ->
       from_modal
-        (Nav.Addon_invoke_action { instance_id; action_selector = None })
+        (Nav.Addon_invoke_action { instance_id; action_selector = Nav.No_action_schema })
         (Say.make
            ~ko:("Add-on 액션 호출됨: " ^ instance_id)
            ~en:("Lane addon action queued: " ^ instance_id))

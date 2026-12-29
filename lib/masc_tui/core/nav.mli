@@ -97,7 +97,16 @@ type addon_file = {
 
 type addon_removal = Detach_worker of string | Remove_inactive of addon_file
 
-type addon_action_selector = { action_field : string; choices : string list }
+type addon_action_choice = { action_field : string; action_value : string }
+
+type addon_action_selector =
+  | No_action_schema
+  | Unrecognized_action_schema
+  | Json_action
+  | Action_choices of addon_action_choice list
+
+(** The picker and the submitted form use the same labels and fields. *)
+val addon_action_options : addon_action_selector -> (string * addon_action_choice) list
 
 val addon_removal_id : addon_removal -> string
 
@@ -151,7 +160,7 @@ type inline_action_kind =
     }
   | Addon_invoke_action of {
       instance_id : string;
-      action_selector : addon_action_selector option;
+      action_selector : addon_action_selector;
     }
   | Setup_login_input_form of { login_id : string }
   | Keeper_control_confirm of {

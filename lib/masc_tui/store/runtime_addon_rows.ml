@@ -60,7 +60,7 @@ let matches needle row =
          has inst.title || has inst.addon_id || has inst.instance_id
          || Option.exists has inst.config_declaration_id
          || Option.exists has inst.execution_kind
-         || Option.exists (fun (s : Nav.addon_action_selector) -> List.exists has s.choices) inst.action_selector)
+         || List.exists (fun (label, _) -> has label) (Nav.addon_action_options inst.action_selector))
        (worker row)
 
 let rows (t : Runtime_state.t) =

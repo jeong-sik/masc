@@ -1265,7 +1265,9 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
       host_cycles = Some 1;
       host_waiting_count = 0;
       host_issue_kind = None;
-      action_selector = Some {action_field="action_id"; choices=["request_preview"; "disconnect"]};
+      action_selector = Masc_tui_core.Nav.Action_choices
+        [ {action_field="action_id"; action_value="request_preview"};
+          {action_field="action_id"; action_value="disconnect"} ];
       config_declaration_id = Some "decl-browser";
     }
   in

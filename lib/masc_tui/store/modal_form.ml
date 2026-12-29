@@ -629,13 +629,13 @@ let inline_modal_for kind =
           };
         ]
     | Nav.Addon_invoke_action { action_selector; _ } ->
-        let selector = match action_selector with
-          | Some {action_field; choices = first :: _} ->
+        let selector = match Nav.addon_action_options action_selector with
+          | (first, _) :: _ ->
               [{ Model.key = "addon_action_name";
-                 label = Say.make ~ko:(action_field ^ " (비우면 입력한 JSON 사용)")
-                   ~en:(action_field ^ " (blank sends raw JSON)");
+                 label = Say.make ~ko:"실행 명령 (비우면 입력한 JSON 사용)"
+                   ~en:"Action (blank sends raw JSON)";
                  value = first; required = false; secret = false }]
-          | None | Some {choices=[]; _} -> [] in
+          | [] -> [] in
         selector @ [
           {
             Model.key = "addon_action_payload";

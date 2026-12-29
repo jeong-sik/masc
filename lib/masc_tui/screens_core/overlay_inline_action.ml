@@ -1089,11 +1089,18 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             | Nav.Addon_invoke_action { action_selector; _ } ->
                 let hint =
                   match action_selector with
-                  | None ->
+                  | Nav.No_action_schema ->
+                      Say.resolve lang (Say.make ~ko:"워커가 실행 명령을 제공하지 않았습니다."
+                        ~en:"The worker advertised no action schema.")
+                  | Unrecognized_action_schema ->
+                      Say.resolve lang (Say.make ~ko:"실행 명령 형식을 읽지 못했습니다."
+                        ~en:"Cannot read the action schema.")
+                  | Json_action ->
                       Say.resolve lang
                         (Say.make ~ko:"액션에 보낼 JSON 객체를 입력하세요"
                            ~en:"Enter the JSON object for the action")
-                  | Some {action_field; choices} -> "[←→] " ^ action_field ^ " · " ^ String.concat ", " choices
+                  | Action_choices _ ->
+                      "[←→] " ^ String.concat ", " (List.map fst (Nav.addon_action_options action_selector))
                 in
                 ignore
                   (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y

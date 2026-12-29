@@ -1088,9 +1088,11 @@ let test_feature_wave1_wire_decoders () =
   Alcotest.(check bool) "inst1 phase = Addon_failed" true
     (inst1.phase = Wire_lane_addons.Addon_failed);
   Alcotest.(check bool) "the inner selector survives the envelope and repeated branches" true
-    (inst0.action_selector = Some {action_field="action_id"; choices=["request_preview";"disconnect"]});
-  Alcotest.(check bool) "a worker without a selector receives plain JSON" true
-    (inst1.action_selector = None);
+    (inst0.action_selector = Masc_tui_core.Nav.Action_choices
+       [ {action_field="action_id"; action_value="request_preview"};
+         {action_field="action_id"; action_value="disconnect"} ]);
+  Alcotest.(check bool) "a worker without a schema offers no commands" true
+    (inst1.action_selector = Masc_tui_core.Nav.No_action_schema);
   (match
      Wire_observer.event_of_json
        (parse_json {|{"type":"lane_addon_changed","addon_id":"browser-ego"}|})

@@ -91,7 +91,25 @@ type addon_file = {
 
 type addon_removal = Detach_worker of string | Remove_inactive of addon_file
 
-type addon_action_selector = { action_field : string; choices : string list }
+type addon_action_choice = { action_field : string; action_value : string }
+
+type addon_action_selector =
+  | No_action_schema
+  | Unrecognized_action_schema
+  | Json_action
+  | Action_choices of addon_action_choice list
+
+(* Keep labels short for a single selector. A table's kind=resolve and
+   action_id=resolve must lead to different payloads. Never parse a label. *)
+let addon_action_options = function
+  | No_action_schema | Unrecognized_action_schema | Json_action | Action_choices [] -> []
+  | Action_choices (first :: _ as choices) ->
+      let single = List.for_all (fun choice ->
+        String.equal first.action_field choice.action_field) choices in
+      List.map (fun choice ->
+        let label = if single then choice.action_value
+          else choice.action_field ^ "=" ^ choice.action_value in
+        label, choice) choices
 
 let addon_removal_id = function
   | Detach_worker id -> id
@@ -147,7 +165,7 @@ type inline_action_kind =
     }
   | Addon_invoke_action of {
       instance_id : string;
-      action_selector : addon_action_selector option;
+      action_selector : addon_action_selector;
     }
   | Setup_login_input_form of { login_id : string }
   | Keeper_control_confirm of {

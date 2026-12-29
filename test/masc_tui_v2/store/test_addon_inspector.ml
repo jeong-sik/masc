@@ -39,7 +39,7 @@ let worker instance_id config_declaration_id runtime_presence : Wire_lane_addons
     phase = (match runtime_presence with Addon_live -> Addon_attached | Addon_retained -> Addon_detached);
     execution_kind = None; resolved_image = None; observation_seq = 1; rows_count = 0;
     observation_pending = false; visibility_kind = None; visibility_keeper = None;
-    host_cycles = None; host_waiting_count = 0; host_issue_kind = None; action_selector = None }
+    host_cycles = None; host_waiting_count = 0; host_issue_kind = None; action_selector = Masc_tui_core.Nav.No_action_schema }
 
 let current = worker "current" (Some active.id) Addon_live
 let previous = worker "older" (Some active.id) Addon_retained

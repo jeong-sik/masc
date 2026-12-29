@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { Worker } from 'node:worker_threads'
 import * as alphaTab from '@coderline/alphatab'
 import { readScore } from '../score-reader.mjs'
+import { importMidiSource, midiSourceFromTracks, midiSourcePattern } from '../midi-source.mjs'
+import { playbackBytes } from '../studio-web/playback.mjs'
 import { powerTabFixture } from './powertab-fixture.mjs'
 
 const bundler = fileURLToPath(new URL('../bundle-studio-package.mjs', import.meta.url))
@@ -99,11 +103,39 @@ test('the packaged programs name the version when Node.js is too old', async t =
   assert.deepEqual(await readdir(projects), [])
 })
 
-test('the packaged page loads with no file beside it', async t => {
+test('the packaged page and its MIDI worker run without neighbouring modules', async t => {
   const { studio } = await packaged(t)
   // A data URL has no neighbours to import from.
   const page = await import('data:text/javascript;base64,' + (await readFile(join(studio, 'studio.mjs'))).toString('base64'))
   assert.equal(typeof page.mountStudio, 'function')
+  const adapter = `
+    import { parentPort, workerData } from 'node:worker_threads'
+    globalThis.self = { postMessage: (answer, transfer) => parentPort.postMessage(answer, transfer) }
+    await import(workerData)
+    parentPort.on('message', data => self.onmessage({ data }))
+  `
+  const worker = new Worker(new URL('data:text/javascript,' + encodeURIComponent(adapter)), {
+    workerData: pathToFileURL(join(studio, 'playback-worker.mjs')).href,
+  })
+  t.after(() => worker.terminate())
+  const source = midiSourceFromTracks([[
+    { kind: 'channel', tick: 0, bytes: [0x90, 60, 90] },
+    { kind: 'channel', tick: 480, bytes: [0x80, 60, 9] },
+    { kind: 'meta', tick: 1920, type: 0x2f, data: [] },
+  ]], { ppq: 480 })
+  const edit = { kind: 'change', id: midiSourcePattern(source).notes[0].id, tick: 240, pitch: 62 }
+  const request = { doc: { kind: 'midi' }, source, edits: [edit], parts: [], lasts: 3840 }
+  worker.postMessage({ id: 1, request: { ...request, edits: [{ ...edit, pitch: 128 }] } })
+  const [bad] = await once(worker, 'message')
+  assert.equal(bad.id, 1)
+  assert.ok(bad.error && !bad.bytes)
+  worker.postMessage({ id: 2, request })
+  const [good] = await once(worker, 'message')
+  assert.equal(good.id, 2)
+  assert.deepEqual(good.bytes, await playbackBytes(request))
+  const pattern = midiSourcePattern(importMidiSource(good.bytes))
+  assert.equal(pattern.ticks, 3840)
+  assert.deepEqual(pattern.notes.map(n => [n.pitch, n.start, n.duration]), [[62, 240, 480]])
 })
 
 test('the package brings the notices of the code in it', async t => {

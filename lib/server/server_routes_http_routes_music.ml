@@ -58,6 +58,8 @@ let page = [
   "studio.mjs", "text/javascript";
   "studio.css", "text/css";
 ]
+(* The page can also prepare a song on its own when workers are unavailable. *)
+let browser_files = ("playback-worker.mjs", "text/javascript") :: page
 let program = "studio/studio-command.mjs"
 
 let carried files path =
@@ -65,7 +67,7 @@ let carried files path =
     if String.equal file.path path then Some file.contents else None) files
 
 let page_file files name =
-  Option.bind (List.assoc_opt name page) (fun content_type ->
+  Option.bind (List.assoc_opt name browser_files) (fun content_type ->
     carried files ("studio/" ^ name) |> Option.map (fun bytes -> content_type, bytes))
 
 type missing = Studio | Node

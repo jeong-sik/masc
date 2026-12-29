@@ -28,7 +28,9 @@ module For_testing : sig
       program. *)
 
   val asked_page_file : files:Lane_addon_carried.file list -> string -> (string * string) option
-  (** The content type and bytes for ["<revision>/<name>"]. *)
+  (** The content type and bytes for ["<revision>/<name>"] on the page's
+      allowlist, including the optional MIDI preparation worker. None for
+      other builds, missing assets and the package's Node programs. *)
 
   val revision : string
   (** The revision that the page is asked for by, and that the terminal expects

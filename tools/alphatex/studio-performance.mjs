@@ -89,7 +89,7 @@ export function normalizeParts(parts) {
   })
 }
 
-function trackId(kind, index, channel) {
+export function trackId(kind, index, channel) {
   return kind === 'gp' ? 'track-' + index : 'track-' + index + '-' + channel
 }
 
@@ -159,6 +159,7 @@ export const partLane = part => hasSound(part) ? part.id : sourceLane({ port: 0,
 
 // Preserve all imported overlaps; reject only those of a new part.
 export function validatePartRoutes(parts, backingTracks) {
+  if (!parts.some(part => part.notes.length)) return
   const lanes = new Map()
   const insert = (lane, source, note) => {
     if (!lanes.has(lane)) lanes.set(lane, new Map())

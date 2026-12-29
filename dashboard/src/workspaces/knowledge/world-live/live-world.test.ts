@@ -513,6 +513,87 @@ it.each([
   }
 })
 
+it('keeps the same document and draft through a confirmed addition and blocks questions until the read completes', async () => {
+  const { notify, close } = liveUpdates()
+  let finish!: () => void
+  try {
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    const { host, view, log, click } = openWorld()
+    fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+    const heading = view.getByRole('heading', { name: '부두 개방' })
+    const input = view.getByRole('textbox')
+    input.focus()
+    fireEvent.change(input, { target: { value: '지금도 열려 있어?' } })
+    host.holdHistory = new Promise<void>(resolve => { finish = resolve })
+    log.changes = [...log.changes, claimChange({ seq: 3, at: '2026-12-02T09:04:00Z',
+      kind: 'ADDED', claimId: 'another', claim: '다른 항구 공사' })]
+    log.observedRev = 3
+    notify(1, { dataset: 'world_memory', impact: 'added_only' })
+    await view.findByText(/마지막 조회 .*갱신 중/)
+    await waitFor(() => expect(log.operations).toHaveLength(2))
+    expect(view.getByRole('heading', { name: '부두 개방' })).toBe(heading)
+    expect(document.activeElement).toBe(input)
+    expect(view.getByRole('button', { name: '물어보기' })).toHaveProperty('disabled', true)
+    fireEvent.submit(input.closest('form')!)
+    expect(host.requests).toEqual([])
+    finish()
+    await view.findByRole('button', { name: /· 월드 메모리 · 3건/ })
+    expect(view.getByRole('heading', { name: '부두 개방' })).toBe(heading)
+    expect(document.activeElement).toBe(input)
+    expect(input).toHaveProperty('value', '지금도 열려 있어?')
+    click('물어보기')
+    await view.findByText('사관의 답변')
+    expect(host.requests[0]?.evidence).toEqual([{ kind: 'memory', seq: 2 }])
+    // Retention can remove a visible change without an edit to the shared fact.
+    log.changes = log.changes.filter(change => change.seq !== 2)
+    notify(2, { dataset: 'world_memory', impact: 'added_only' })
+    await waitFor(() => expect(heading.isConnected).toBe(false))
+    expect(view.queryByText('사관의 답변')).toBeNull()
+    expect(view.getByRole('button', { name: '물어보기' })).toHaveProperty('disabled', true)
+  } finally {
+    finish?.()
+    await close()
+  }
+})
+
+it.each([
+  ['ordinary update', { dataset: 'world_memory' }],
+  ['unknown impact', { dataset: 'world_memory', impact: 'other' }],
+  ['unknown dataset', { dataset: 'unrecognized-source' }],
+  ['changed permission', { dataset: 'dashboard_observation', topic: 'personal_keepers', scope: 'workspace' }],
+] as const)('does not let an addition conceal a %s, even while the earlier read is in flight', async (_, change) => {
+  const { notify, close } = liveUpdates()
+  let finish!: () => void
+  try {
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    const { host, view, log } = openWorld()
+    fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+    const heading = view.getByRole('heading', { name: '부두 개방' })
+    const search = view.getByRole('searchbox')
+    search.focus()
+    host.holdHistory = new Promise<void>(resolve => { finish = resolve })
+    const addition = { dataset: 'world_memory', impact: 'added_only' }
+    notify(1, addition)
+    await waitFor(() => expect(log.operations).toHaveLength(2))
+    expect(heading.isConnected).toBe(true)
+    log.changes = []
+    notify(2, change)
+    notify(3, addition)
+    await waitFor(() => expect(observerLastEventId.value).toBe('3'))
+    await waitFor(() => expect(heading.isConnected).toBe(false))
+    expect(view.queryByText('부두 개방')).toBeNull()
+    expect(document.activeElement).toBe(search)
+    finish()
+    await view.findByRole('button', { name: /· 월드 메모리 · 0건/ })
+    expect(view.queryByText('부두 개방')).toBeNull()
+    expect(document.activeElement).toBe(search)
+    expect(host.requests).toEqual([])
+  } finally {
+    finish?.()
+    await close()
+  }
+})
+
 it('keeps the draft, pending request and answer when the reader selects the same record again', async () => {
   const { view, host, click } = openWorld()
   await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })

@@ -235,7 +235,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await evidence.locator('summary').click()
   const openReport = await evidence.elementHandle()
   nextShift = true
-  notify({ dataset: 'keeper_turns' })
+  notify({ dataset: 'dashboard_observation', topic: 'keeper_turns' })
   await world.getByRole('button', { name: '근거 2 지도에서 보기' }).waitFor({ state: 'detached' })
   await keeperPin.waitFor()
   assert(await openReport.evaluate(node => node.isConnected && node.open), 'A roster refresh reset the open report')
@@ -425,8 +425,32 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   })
   log.changes = [...log.changes, ...arrivals]
   log.observedRev = arrivals.at(-1).seq
-  notify({ dataset: 'world_memory' })
+  const sentence = world.getByRole('heading', { name: '동쪽 등불 7호 점검 완료', exact: true })
+  const paper = await sentence.elementHandle()
+  const retained = await paper.evaluateHandle(node => {
+    const watch = { lost: false, observer: new MutationObserver(records => {
+      for (const change of records) for (const removed of change.removedNodes) {
+        if (removed === node || removed.contains(node)) watch.lost = true
+      }
+    }) }
+    watch.observer.observe(document.body, { childList: true, subtree: true })
+    return watch
+  })
+  heldLog = Promise.withResolvers()
+  try {
+    await notifyAndRead({ dataset: 'world_memory', impact: 'added_only' }, 'WorldReaderQuery')
+    await world.getByText(/마지막 조회 .*갱신 중/).first().waitFor()
+    assert(await paper.evaluate(el => el.isConnected && el.getClientRects().length > 0))
+    assert(await lamp.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), cursor))
+    assert.equal(await words.inputValue(), '이 등불은 점검을 마쳤어?')
+    assert.equal(await world.getByRole('button', { name: '물어보기' }).isEnabled(), false)
+  } finally {
+    heldLog.resolve()
+    heldLog = undefined
+  }
   await world.getByRole('button', { name: /· 월드 메모리 · 21건/ }).waitFor()
+  assert.equal(await retained.evaluate(watch => { watch.observer.disconnect(); return watch.lost }), false)
+  assert(await paper.evaluate(el => el.isConnected && el.getClientRects().length > 0))
   assert(await lamp.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), cursor),
     'A newer memory displaced the record under the pointer')
   console.info(size, 'World kept r54 under the pointer across ten new changes')

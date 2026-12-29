@@ -22,7 +22,7 @@ send({'type':'control_response','response':{'subtype':'success','request_id':ini
 user=json.loads(sys.stdin.readline());assert user['message']['role']=='user'
 with (root/'observed-turns.jsonl').open('a')as capture:capture.write(json.dumps({'model':model,'cwd':str(Path.cwd()),'user':user})+'\n')
 if model=='claude-opus-5-5':text='~private-syntax-output~';usage={'input_tokens':11,'output_tokens':7}
-elif model=='claude-sonnet-5':text='```json\n{"~private-schema-key~":true}\n```';usage={'input_tokens':13,'output_tokens':9}
+elif model=='claude-sonnet-5':text='```json\n{"consensus":[{"text":"yes","supporting_models":["~private-missing-model~"]}],"resolved_answer":"unsupported","decision":{"kind":"answer","answer":"yes"}}\n```';usage={'input_tokens':13,'output_tokens':9}
 elif model=='claude-haiku-4-5':text='{"resolved_answer":"retained final answer","decision":{"kind":"answer","answer":"yes"}}';usage={'input_tokens':17,'output_tokens':5}
 else:raise AssertionError(model)
 send({'type':'assistant','parent_tool_use_id':None,'session_id':sid,'uuid':'assistant-'+model,'message':{'role':'assistant','model':model,'content':[{'type':'text','text':text}]}})
@@ -85,7 +85,7 @@ let scenario () = with_workspace (fun work ->
      ~seat_route:(Fusion_types.Single,(fun route->seen:=Some route)) ()))) in
  (match result with
  |Ok(answer,usage)->
-  check string "third candidate answers" "retained final answer" answer.resolved_answer;
+  check string "third candidate answers" "retained final answer" answer.synthesis.resolved_answer;
   check int "failed and successful input usage summed" 41 usage.input_tokens;
   check int "failed and successful output usage summed" 21 usage.output_tokens
  |Error _->fail "actual judge did not complete the controlled three-candidate walk");
@@ -108,7 +108,7 @@ let scenario () = with_workspace (fun work ->
  check(list int)"exact actual ordinals"[0;1](List.map(fun row->field "attempt_index"row|>Yojson.Safe.Util.to_int)records);
  check(list string)"actual failed runtime identities"["claude_code.claude-opus-5-5";"claude_code.claude-sonnet-5"](strings "runtime_id" records);
  check(list string)"exact original received response before fence removal"
-  ["~private-syntax-output~";"```json\n{\"~private-schema-key~\":true}\n```"](strings "raw_preview"records);
+  ["~private-syntax-output~";"```json\n{\"consensus\":[{\"text\":\"yes\",\"supporting_models\":[\"~private-missing-model~\"]}],\"resolved_answer\":\"unsupported\",\"decision\":{\"kind\":\"answer\",\"answer\":\"yes\"}}\n```"](strings "raw_preview"records);
  check(list string)"one original judge invocation"
   [List.hd(strings "invocation_id"records)](List.sort_uniq String.compare(strings "invocation_id"records));
  List.iter2(fun (failed:Fusion_types.seat_attempt) row ->

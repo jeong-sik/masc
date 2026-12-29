@@ -35,7 +35,7 @@ module type Judge_effect = sig
          (Fusion_types.tool_trace_actor * (Fusion_types.tool_trace -> unit))
     -> ?seat_route:(Fusion_types.judge_role * (Fusion_types.seat_route -> unit))
     -> unit
-    -> ( Fusion_types.judge_synthesis * Fusion_types.usage
+    -> ( Fusion_attribution.checked * Fusion_types.usage
        , Fusion_types.judge_failure * Fusion_types.usage )
        result
 
@@ -49,13 +49,13 @@ module type Judge_effect = sig
     -> judge_model:string
     -> question:string
     -> panel:Fusion_types.panel_outcome list
-    -> priors:(string * Fusion_types.judge_synthesis) list
+    -> priors:(string * Fusion_attribution.checked) list
     -> web_tools:bool
     -> ?tool_trace:
          (Fusion_types.tool_trace_actor * (Fusion_types.tool_trace -> unit))
     -> ?seat_route:(Fusion_types.judge_role * (Fusion_types.seat_route -> unit))
     -> unit
-    -> ( Fusion_types.judge_synthesis * Fusion_types.usage
+    -> ( Fusion_attribution.checked * Fusion_types.usage
        , Fusion_types.judge_failure * Fusion_types.usage )
        result
 end

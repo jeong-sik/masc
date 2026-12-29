@@ -13,71 +13,77 @@ let render_instruction key vars =
   | Ok prompt -> prompt
   | Error detail -> invalid_arg (Printf.sprintf "missing or invalid prompt %s: %s" key detail)
 
-let output_contract () =
+let model_list ids =
+  `List (List.map (fun model -> `String model) ids)
+
+let sources scope =
+  [ "original_models", model_list (Fusion_attribution.originals scope)
+  ; "prior_attributions", model_list (Fusion_attribution.inherited scope) ]
+
+let source_block fields =
+  String_util.escape_xml (Yojson.Safe.to_string (`Assoc fields))
+
+let output_contract scope =
   let guidance = render_instruction Prompt_names.fusion_judge_output [] in
-  guidance ^ "\n\nJSON schema for this answer:\n"
+  "<source_scope>" ^ source_block (sources scope) ^ "</source_scope>\n"
+  ^ guidance ^ "\n\nJSON schema for this answer:\n"
   ^ Yojson.Safe.to_string Fusion_judge_parse.output_schema
 
+let panel_blocks panel =
+  Fusion_types.answered_of panel
+  |> List.map (fun (a : Fusion_types.panel_answer) ->
+         Printf.sprintf "<panel model=\"%s\">%s</panel>"
+           (String_util.escape_xml a.model)
+           (String_util.escape_xml a.answer))
+  |> String.concat "\n"
+
 let compose_prompt ~question ~panel =
-  let answers =
-    Fusion_types.answered_of panel
-    |> List.map (fun (a : Fusion_types.panel_answer) ->
-           Printf.sprintf "<panel model=\"%s\">%s</panel>"
-             (String_util.escape_xml a.model)
-             (String_util.escape_xml a.answer))
-    |> String.concat "\n"
-  in
+  let scope = Fusion_attribution.scope ~panel ~priors:[] in
   render_instruction Prompt_names.fusion_judge
     [ "question", String_util.escape_xml question
-    ; "panel_answers", answers
-    ; "output_contract", output_contract () ]
+    ; "panel_answers", panel_blocks panel
+    ; "output_contract", output_contract scope ]
 
-(* JOJ(judge-of-judges) meta 심판 프롬프트. [compose_prompt]의 질문+패널 블록에 더해,
-   앞 심판들의 종합을 [<judge id="...">] 블록으로 각각 lossless 렌더한다([priors]는
-   (정체성, synthesis) 쌍 — id로 어느 심판인지 attribute). [render_prior_synthesis]가
-   7필드 + 닫힌 합 decision 을 모두 보존한다. meta 심판은 그 종합들을 패널 증거에 비추어
-   reconcile해 하나의 개선본을 *같은* JSON으로 낸다. id/종합 모두 모델 생성물이라
-   escape 대상. 순수 — 테스트 가능. *)
 let compose_meta_prompt ~question ~panel ~priors =
-  let answers =
-    Fusion_types.answered_of panel
-    |> List.map (fun (a : Fusion_types.panel_answer) ->
-           Printf.sprintf "<panel model=\"%s\">%s</panel>"
-             (String_util.escape_xml a.model)
-             (String_util.escape_xml a.answer))
-    |> String.concat "\n"
-  in
+  let scope = Fusion_attribution.scope ~panel ~priors in
   let judge_blocks =
     priors
-    |> List.map (fun (judge_id, synthesis) ->
-           Printf.sprintf "<judge id=\"%s\">\n%s\n</judge>"
+    |> List.map (fun (judge_id, (checked : Fusion_attribution.checked)) ->
+           let fields = ("cited_models", model_list checked.cited) :: sources checked.inputs in
+           Printf.sprintf "<judge id=\"%s\">\n<source_scope>%s</source_scope>\n%s\n</judge>"
              (String_util.escape_xml judge_id)
-             (String_util.escape_xml (Fusion_types.render_prior_synthesis synthesis)))
+             (source_block fields)
+             (String_util.escape_xml (Fusion_types.render_prior_synthesis checked.synthesis)))
     |> String.concat "\n"
   in
   render_instruction Prompt_names.fusion_judge_meta
     [ "question", String_util.escape_xml question
-    ; "panel_answers", answers
+    ; "panel_answers", panel_blocks panel
     ; "judge_syntheses", judge_blocks
-    ; "output_contract", output_contract () ]
+    ; "output_contract", output_contract scope ]
 
 (* 심판이 응답을 생성한 뒤의 파싱 결과(성공/실패)에 그 호출이 소비한 [usage]를
    양 분기 모두에 묶는다. 파싱 실패 시 usage를 버리면 그 심판이 쓴 토큰이 실행
    합계에서 빠진다(적대 리뷰 #22087 §1: 응답은 생성됐으나 JSON 파싱 실패 → 토큰은
    이미 태움). 순수 — 테스트 가능. *)
 let attach_usage
-    (parsed : (Fusion_types.judge_synthesis, string) result)
+    (parsed : ('a, string) result)
     (usage : Fusion_types.usage) :
-    ( Fusion_types.judge_synthesis * Fusion_types.usage
+    ( 'a * Fusion_types.usage
     , Fusion_types.judge_failure * Fusion_types.usage )
     result =
   match parsed with
   | Ok synthesis -> Ok (synthesis, usage)
   | Error msg -> Error (Fusion_types.Parse_error msg, usage)
 
-let parse_response ~record_invalid text usage =
+let parse_response ~scope ~record_invalid text usage =
+  let decode =
+    Result.bind (Fusion_judge_parse.of_string_detailed text) (fun synthesis ->
+      Fusion_attribution.check scope synthesis
+      |> Result.map_error (fun detail -> Fusion_judge_parse.Invalid_synthesis detail))
+  in
   let parsed =
-    Fusion_judge_parse.of_string_detailed text
+    decode
     |> Result.map_error (fun failure ->
       let reason, detail = match failure with
         | Fusion_judge_parse.Invalid_json detail -> Agent_core.Error.Invalid_json, detail
@@ -169,9 +175,9 @@ let judge_failure_of_route_failure
    HTTP 쪽이 wire response format 을 싣지 않는 것과 같은 한 가지 계약을 유지한다.
 
    공식 클라이언트가 보고한 사용량은 빈 응답과 파싱 실패에서도 유지한다. [max_tokens] 와 masc web 도구는 이 경로에 실을 곳이 없다. *)
-let attempt_official ~base_dir ?timeout_s ~judge_system_prompt ~runtime_id ~prompt
+let attempt_official ~scope ~base_dir ?timeout_s ~judge_system_prompt ~runtime_id ~prompt
     ~record_invalid () :
-    ( Fusion_types.judge_synthesis * Fusion_types.usage
+    ( Fusion_attribution.checked * Fusion_types.usage
     , Fusion_types.judge_failure * Fusion_types.usage )
     result =
   match
@@ -185,14 +191,14 @@ let attempt_official ~base_dir ?timeout_s ~judge_system_prompt ~runtime_id ~prom
       ( Fusion_types.Empty_response
           (Printf.sprintf "judge: %s: official client returned no text" runtime_id)
       , usage )
-  | Ok (text, usage) -> parse_response ~record_invalid text usage
+  | Ok (text, usage) -> parse_response ~scope ~record_invalid text usage
 
 (* Agent_core 후보 한 번. 에러도 usage를 동반한다: 토큰을 태운 뒤 실패(빈 응답/파싱
    실패)는 소비분을, 토큰 소비 전 실패(빌드/실행/빈 결과/provider 에러)는
    [zero_usage]를 싣는다. *)
-let attempt_agent_core ~sw ~net ?max_tokens ?timeout_s ?event_bus ~judge_system_prompt
+let attempt_agent_core ~scope ~sw ~net ?max_tokens ?timeout_s ?event_bus ~judge_system_prompt
     ~runtime_id ~web_tools ~prompt ~record_invalid () :
-    ( Fusion_types.judge_synthesis * Fusion_types.usage
+    ( Fusion_attribution.checked * Fusion_types.usage
     , Fusion_types.judge_failure * Fusion_types.usage )
     result =
   let tools = if web_tools then Fusion_agent_core.web_tool_bundle () else Ok [] in
@@ -237,7 +243,7 @@ let attempt_agent_core ~sw ~net ?max_tokens ?timeout_s ?event_bus ~judge_system_
            , usage )
        else
          (* 성공 종합·파싱 실패 모두에 심판이 소비한 토큰을 묶는다(panel_answer.usage와 대칭). *)
-         parse_response ~record_invalid text usage
+         parse_response ~scope ~record_invalid text usage
      | Ok ((_name, Error e) :: _) ->
        Error
          ( failure_of_core_error ~runtime_id ~prefix:"judge provider error: " e
@@ -253,9 +259,9 @@ let attempt_agent_core ~sw ~net ?max_tokens ?timeout_s ?event_bus ~judge_system_
    도구 기록은 시도마다 한 조각이다. Agent_core 시도는 private EventBus 관측을,
    공식 클라이언트 시도는 [Official_client_uninstrumented] gap 을 남긴다 — 빈 ledger 는
    도구를 안 불렀다는 증명으로 읽히므로 관측할 수 없는 시도를 빈칸으로 두지 않는다. *)
-let run_composed ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt
+let run_composed ~scope ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt
     ~judge_model ~web_tools ~prompt ?tool_trace ?seat_route () :
-    ( Fusion_types.judge_synthesis * Fusion_types.usage
+    ( Fusion_attribution.checked * Fusion_types.usage
     , Fusion_types.judge_failure * Fusion_types.usage )
     result =
   let route = judge_model in
@@ -295,7 +301,7 @@ let run_composed ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt
                }
                :: !traces)
           actor;
-        attempt_official ~base_dir ?timeout_s ~judge_system_prompt ~runtime_id ~prompt
+        attempt_official ~scope ~base_dir ?timeout_s ~judge_system_prompt ~runtime_id ~prompt
           ~record_invalid ())
       else (
         let observer =
@@ -303,7 +309,7 @@ let run_composed ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt
         in
         let event_bus = Option.map Fusion_agent_core.tool_observer_event_bus observer in
         let result =
-          attempt_agent_core ~sw ~net ?max_tokens ?timeout_s ?event_bus
+          attempt_agent_core ~scope ~sw ~net ?max_tokens ?timeout_s ?event_bus
             ~judge_system_prompt ~runtime_id ~web_tools ~prompt ~record_invalid ()
         in
         Option.iter
@@ -334,20 +340,20 @@ let run_composed ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt
 
 let run ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt ~judge_model
     ~question ~panel ~web_tools ?tool_trace ?seat_route () :
-    ( Fusion_types.judge_synthesis * Fusion_types.usage
+    ( Fusion_attribution.checked * Fusion_types.usage
     , Fusion_types.judge_failure * Fusion_types.usage )
     result =
   run_composed ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt ~judge_model
-    ~web_tools ~prompt:(compose_prompt ~question ~panel) ?tool_trace
+    ~scope:(Fusion_attribution.scope ~panel ~priors:[]) ~web_tools ~prompt:(compose_prompt ~question ~panel) ?tool_trace
     ?seat_route ()
 
 let run_meta ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt ~judge_model
     ~question ~panel ~priors ~web_tools ?tool_trace ?seat_route () :
-    ( Fusion_types.judge_synthesis * Fusion_types.usage
+    ( Fusion_attribution.checked * Fusion_types.usage
     , Fusion_types.judge_failure * Fusion_types.usage )
     result =
   run_composed ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt ~judge_model
-    ~web_tools ~prompt:(compose_meta_prompt ~question ~panel ~priors) ?tool_trace
+    ~scope:(Fusion_attribution.scope ~panel ~priors) ~web_tools ~prompt:(compose_meta_prompt ~question ~panel ~priors) ?tool_trace
     ?seat_route ()
 
 module For_testing = struct

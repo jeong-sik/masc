@@ -82,10 +82,25 @@ let with_provider ?(meet=ignore) run =
       check (option (float 0.)) "real judge deadline" (Some (if first then 3. else 4.)) timeout_s;
       check bool "real judge tools" first web_tools;
       let panels = List.map panel_text panel in
-      let priors = List.map (fun (k,(s:T.judge_synthesis)) -> k,s.resolved_answer) priors in
+      let scope = Fusion_attribution.scope ~panel ~priors in
+      let priors = List.map (fun (k,(s:Fusion_attribution.checked)) -> k,s.synthesis.resolved_answer) priors in
       calls := {question;route=model;panels;priors} :: !calls;
       if question="judge-fails" && first then Error (T.Timeout,usage)
-      else Ok (answered (question ^ "/" ^ model ^ "[" ^ String.concat "," (panels @ List.map snd priors) ^ "]"),usage)
+      else
+        let synthesis = answered (question ^ "/" ^ model ^ "[" ^ String.concat "," (panels @ List.map snd priors) ^ "]") in
+        let synthesis =
+          match question, first with
+          | "unwired", true ->
+              { synthesis with consensus = [{text="unsupported";supporting_models=["B"]}] }
+          | "inherited", _ ->
+              { synthesis with consensus = [{text="supported";supporting_models=["A"]}] }
+          | "unmentioned", false ->
+              { synthesis with consensus = [{text="unsupported";supporting_models=["A"]}] }
+          | _ -> synthesis
+        in
+        match Fusion_attribution.check scope synthesis with
+        | Ok checked -> Ok (checked,usage)
+        | Error reason -> Error (T.Parse_error reason,usage)
     let run ~base_dir:_ ~sw:_ ~net:_ ?max_tokens ?timeout_s ~judge_system_prompt ~judge_model
         ~question ~panel ~web_tools ?tool_trace:_ ?seat_route:_ () =
       record ~model:judge_model ~prompt:judge_system_prompt ~web_tools ~max_tokens ~timeout_s ~question ~panel ~priors:[]
@@ -165,8 +180,23 @@ let panel_and_judge_failures () = with_provider (fun ~graph ~calls ->
   check string "a healthy wired raw panel remains usable after one judge fails"
     "judge-fails/final[judge-fails/A]" (Result.get_ok raw.judge).resolved_answer)
 
+let attributed_sources_follow_the_wires () = with_provider (fun ~graph ~calls ->
+  let preset = seat_profile () in
+  let refused result = match result with
+    | Error (T.Parse_error _) -> true
+    | Error _ | Ok _ -> false in
+  let absent = graph preset (only "A" all_connected) "unwired" in
+  check bool "a disconnected answer cannot be credited" true (refused absent.judge);
+  check bool "an unsupported synthesis never reaches the final judge" false
+    (List.exists (fun call -> call.question="unwired" && call.route="final") !calls);
+  let inherited = graph preset all_connected "inherited" in
+  check bool "cited attribution reaches a judge without raw panels" true (Result.is_ok inherited.judge);
+  let unused = graph preset all_connected "unmentioned" in
+  check bool "an unseen and uncited original cannot be added downstream" true (refused unused.judge))
+
 let () = run "Fusion seat graph" ["wiring", [
   test_case "only valid wiring can run" `Quick strict_graph;
   test_case "rewired panels and judge syntheses stay with concurrent inputs" `Quick run_rewired;
   test_case "two active judges receive their own raw and synthesized inputs" `Quick distinct_judge_inputs;
+  test_case "only credited, connected sources reach the final judge" `Quick attributed_sources_follow_the_wires;
   test_case "panel and judge failures and usage" `Quick panel_and_judge_failures]]

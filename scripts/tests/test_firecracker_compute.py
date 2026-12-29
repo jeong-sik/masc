@@ -28,7 +28,11 @@ sys.path.insert(0, str(ROOT / "addons/compute"))
 sys.path.insert(0, str(ROOT / "addons"))
 
 from boot_plan import Refusal  # noqa: E402
-from compute_guest import Cancellation, Cancelled, GuestTransportError, Profile, run_on_guest  # noqa: E402
+from compute_guest import (  # noqa: E402
+    Cancellation, Cancelled, GuestHandshakeTimeout, GuestTransportError, Profile, WorkspaceSyncFailed,
+    run_on_guest,
+)
+from compute_workspaces import Writeback  # noqa: E402
 from compute_jobs import Jobs  # noqa: E402
 from compute_rpc import Server, dispatch, frame, operator_dispatch, packet, serving  # noqa: E402
 import workspace_ssh  # noqa: E402
@@ -661,7 +665,9 @@ class WorkspaceFixture(Fixture):
         self.flush_gate.set()
         self.flush_error = False
 
-    def flush_work_disk(self, name, guest):
+    def sync_guest(self, guest, *, starting):
+        if starting:
+            return
         self.flush_started.set()
         if not self.flush_gate.wait(timeout=8) or self.flush_error:
             raise GuestTransportError("workspace fixture flush failed")
@@ -681,7 +687,8 @@ class WorkspaceTest(unittest.TestCase):
     def setUp(self):
         self.state = Path(self.enterContext(TemporaryDirectory()))
         self.backend = WorkspaceFixture(str(self.state / "vm"))
-        self.jobs = Jobs(self.state, self.backend, {"small": PROFILE}, 2, 1024, 16)
+        profiles = {"small": PROFILE, "large": Profile("sample:1", 2, 1024, "64m", 30)}
+        self.jobs = Jobs(self.state, self.backend, profiles, 2, 1024, 16)
         self.addCleanup(self.jobs.close)
         specs = workspace_ssh.declarations({
             name: {"profile": "small", "work_size": "2g", "idle_sec": 30}
@@ -712,7 +719,7 @@ class WorkspaceTest(unittest.TestCase):
     def guest(self):
         # Keep the real socket handoff and admission. Only guest launch
         # and its already-tested vsock handshake are outside this fixture.
-        def grant(_path, _identity, _cancellation, callback):
+        def grant(_path, _identity, _cancellation, callback, *, starting):
             with socket.socket() as conn:
                 callback(conn, None)
 
@@ -746,6 +753,10 @@ class WorkspaceTest(unittest.TestCase):
         self.assertTrue(self.backend.flush_started.wait(3))
         self.assertNotIn("alpha", self.backend.attempts)
         self.assertEqual(self.capacity(), (0, 0))
+        # This slot is being released for the queued job. A later cold
+        # start must not race the scheduler for it when the sync finishes.
+        with self.assertLogs(level="WARNING"):
+            self.assertEqual(self.request("gamma").recv(1), b"")
         self.backend.flush_gate.set()
         until(lambda: "alpha" in self.backend.attempts)
         self.assertEqual(self.capacity(), (0, 0))
@@ -783,13 +794,67 @@ class WorkspaceTest(unittest.TestCase):
         self.borrow(first)
         self.borrow(self.request("beta"))
         self.backend.flush_error = True
-        with self.assertLogs(level="WARNING") as warnings:
+        with self.assertLogs(level="WARNING"):
             first.close()
             until(lambda: self.jobs.workspaces.allocations["alpha"].idle is not None)
             self.borrow(self.request("gamma"))
         self.assertTrue(self.backend.released["alpha"])
         self.assertNotIn("alpha", self.jobs.workspaces.allocations)
-        self.assertTrue(any("work disk flush unconfirmed" in line for line in warnings.output))
+
+    def test_image_without_syncfs_never_accepts_a_write(self):
+        self.guest()
+        self.backend.can_start.set()
+        with self.assertLogs(level="WARNING"), mock.patch.object(
+                self.backend, "sync_guest", side_effect=Refusal("sync unavailable")):
+            self.assertEqual(self.request("alpha").recv(1), b"")
+        until(lambda: self.capacity() == (2, 1024))
+        self.assertEqual(self.backend.released, {"alpha": True})
+
+    def test_sync_error_stays_unconfirmed_even_if_the_vm_stop_is_retried(self):
+        self.guest()
+        self.backend.can_start.set()
+        first = self.request("alpha")
+        self.borrow(first)
+        self.borrow(self.request("beta"))
+        self.backend.refuse_release_once.add("alpha")
+        with self.assertLogs(level="WARNING") as messages, mock.patch.object(
+                self.backend, "sync_guest", side_effect=[WorkspaceSyncFailed("writeback I/O error"), None]) as sync:
+            first.close()
+            until(lambda: self.jobs.workspaces.allocations["alpha"].idle is not None)
+            self.assertEqual(self.request("gamma").recv(1), b"")
+            self.assertEqual(self.capacity(), (0, 0))
+            until(lambda: self.capacity() == (1, 512))
+            until(lambda: any(getattr(log, "writeback", None) == Writeback.UNCONFIRMED for log in messages.records))
+        self.assertEqual(self.backend.attempts["alpha"], 2)
+        self.assertTrue(self.backend.released["alpha"])
+        sync.assert_called_once()
+
+    def test_stalled_agent_detaches_ssh_before_bounded_flush_and_returns_its_slot(self):
+        self.guest()
+        self.backend.can_start.set()
+        first = self.request("alpha")
+        self.borrow(first)
+        first.close()
+        until(lambda: self.jobs.workspaces.allocations["alpha"].idle is not None)
+        gate = Event()
+        self.addCleanup(gate.set)
+
+        def stalled(*_args, **_kwargs):
+            self.backend.flush_started.set()
+            gate.wait(8)
+            raise GuestHandshakeTimeout("agent never answered")
+
+        with (self.assertLogs(level="WARNING"),
+              mock.patch.object(workspace_ssh, "with_guest", side_effect=GuestHandshakeTimeout("no hello")),
+              mock.patch.object(self.backend, "sync_guest", side_effect=stalled) as sync):
+            client = self.request("alpha")
+            self.assertTrue(self.backend.flush_started.wait(3))
+            self.assertEqual(client.recv(1), b"")
+            self.assertEqual(self.capacity(), (1, 512))
+            gate.set()
+            until(lambda: self.capacity() == (2, 1024))
+        sync.assert_called_once()
+        self.assertTrue(self.backend.released["alpha"])
 
     def test_an_unconfirmed_workspace_release_holds_capacity_and_prevents_a_second_boot(self):
         self.guest()
@@ -808,6 +873,26 @@ class WorkspaceTest(unittest.TestCase):
         self.borrow(self.request("alpha"))
         self.assertEqual(self.backend.attempts["alpha"], 2)
 
+    def test_failed_replacement_refuses_ssh_and_leaves_room_when_a_large_job_cannot_fit(self):
+        self.backend.can_start.set()
+        self.backend.refuse_release_once.add("alpha")
+        # A missing Unix socket is definitive. It must not block the client
+        # behind the retry loop or start another guest on the same disk.
+        with self.assertLogs(level="ERROR"):
+            self.assertEqual(self.request("alpha").recv(1), b"")
+        self.assertEqual(self.backend.attempts, {"alpha": 1})
+        self.assertEqual(self.backend.generations, [("alpha", "2g")])
+        job = self.jobs.submit("alpha", {"request_id": "large", "profile": "large", "argv": ["run"]})
+        self.guest()
+        beta = self.request("beta")
+        self.borrow(beta)
+        self.assertEqual(self.jobs.status("alpha", job["job_id"])["phase"], "queued")
+        self.assertEqual(self.capacity(), (0, 0))
+        until(lambda: self.capacity() == (1, 512))
+        beta.close()
+        until(lambda: job["job_id"] in self.backend.entered)
+        self.backend.completed[job["job_id"]] = True
+
     def test_a_broken_agent_releases_the_failed_generation_without_retrying_a_request(self):
         self.backend.can_start.set()
         with self.assertLogs(level="WARNING"), mock.patch.object(
@@ -816,6 +901,60 @@ class WorkspaceTest(unittest.TestCase):
             until(lambda: self.capacity() == (2, 1024))
         self.assertEqual(self.backend.generations, [("alpha", "2g")])
         self.assertTrue(self.backend.released["alpha"])
+
+    def test_disconnected_client_does_not_retire_a_healthy_guest(self):
+        self.guest()
+        self.backend.can_start.set()
+        first = self.request("alpha")
+        self.borrow(first)
+        with mock.patch.object(socket, "send_fds", side_effect=BrokenPipeError()):
+            self.assertEqual(self.request("alpha").recv(1), b"")
+        first.close()
+        self.borrow(self.request("alpha"))
+        self.assertEqual(self.backend.generations, [("alpha", "2g")])
+        self.assertFalse(self.backend.released)
+
+    def test_missing_warm_socket_is_replaced_before_handing_off_once(self):
+        self.guest()
+        self.backend.can_start.set()
+        first = self.request("alpha")
+        self.borrow(first)
+        first.close()
+        until(lambda: self.jobs.workspaces.allocations["alpha"].idle is not None)
+        grant = workspace_ssh.with_guest
+        attempts = []
+
+        def connect(*args, **kwargs):
+            attempts.append(args[0])
+            if len(attempts) == 1:
+                raise workspace_ssh.GuestUnavailable("old VM gone")
+            return grant(*args, **kwargs)
+
+        with self.assertLogs(level="WARNING"), mock.patch.object(workspace_ssh, "with_guest", connect):
+            self.borrow(self.request("alpha"))
+        self.assertEqual(self.backend.attempts, {"alpha": 1})
+        self.assertEqual(len(self.backend.generations), 2)
+        self.assertEqual(len(attempts), 2)
+
+    def test_shutdown_stops_new_dispatch_before_open_channels_drain(self):
+        self.guest()
+        self.backend.can_start.set()
+        channel = self.request("alpha")
+        self.borrow(channel)
+        current, queued = [
+            self.jobs.submit("beta", {"request_id": key, "profile": "small", "argv": ["run"]})["job_id"]
+            for key in ("current", "queued")
+        ]
+        until(lambda: current in self.backend.entered)
+        self.jobs.stop_admission()
+        until(lambda: current in self.backend.released)
+        with self.assertRaises(Refusal):
+            self.jobs.submit("beta", {"request_id": "late", "profile": "small", "argv": ["run"]})
+        self.assertNotIn("alpha", self.backend.released)
+        channel.close()
+        until(lambda: "alpha" in self.backend.released)
+        self.assertNotIn(queued, self.backend.entered)
+        self.assertEqual(self.jobs.status("beta", queued)["phase"], "queued")
 
     def test_undeclared_workspace_and_wrong_ssh_command_never_start_a_machine(self):
         with self.assertLogs(level="WARNING"):
@@ -826,19 +965,86 @@ class WorkspaceTest(unittest.TestCase):
         self.assertFalse(self.backend.starting.is_set())
 
 
+class WorkspaceRecoveryTest(unittest.TestCase):
+    def test_preserve_busy_owner_and_reserve_only_actual_previous_guests_until_flushed(self):
+        state = Path(self.enterContext(TemporaryDirectory()))
+        backend = WorkspaceFixture(str(state / "vm"))
+        old = mock.Mock(wraps=backend, store=state, workspace="previous")
+        running = {"owner_alive": True, "id": "removed", "generation": "a", "status": {"state": "running"},
+                   "configuration": {"resources": {"cpus": 1, "memoryInBytes": 384 * 1024 * 1024}}}
+        stopped = {**running, "id": "stopped", "owner_alive": False, "generation": "b",
+                   "status": {"state": "stopped"}}
+        with mock.patch.object(workspace_ssh, "inspect_guests", return_value=[stopped, running]):
+            with self.assertRaises(Refusal):
+                workspace_ssh.prior_guests(old)
+            self.assertFalse(backend.released)
+            running["owner_alive"] = False
+            prior = workspace_ssh.prior_guests(old)
+        backend.flush_gate.clear()
+        jobs = Jobs(state, backend, {"small": PROFILE}, 2, 1024, 16, prior=prior)
+        self.addCleanup(jobs.close)
+        self.addCleanup(backend.flush_gate.set)
+        self.assertTrue(backend.flush_started.wait(3))
+        until(lambda: jobs.free_resources() == (1, 640))
+        self.assertTrue(backend.released["stopped"])
+        old.sync_guest.assert_called_once_with(running, starting=False)
+        job = jobs.submit("alpha", {"request_id": "independent", "profile": "small", "argv": ["run"]})
+        until(lambda: job["job_id"] in backend.entered)
+        self.assertNotIn("removed", backend.released)
+        self.assertEqual(jobs.free_resources(), (0, 128))
+        backend.flush_gate.set()
+        until(lambda: jobs.free_resources() == (1, 512))
+        old.release_guest.assert_any_call("removed", running)
+        self.assertTrue(backend.released["removed"])
+        backend.completed[job["job_id"]] = True
+
+
 class GuestRelayTest(unittest.TestCase):
     identity = "a" * 40 + "/clean"
 
-    def receive_request(self, connection, incoming):
+    def hello(self, connection, incoming):
         self.assertEqual(frame(incoming), b"CONNECT 1023\n")
         hello = json.dumps({
             "relay_version": 2, "source_identity": self.identity, "root_read_only": True,
             "no_new_privs": True, "uid": os.getuid(), "gid": os.getgid(),
         }).encode()
         connection.sendall(b"OK 1073741824\n" + struct.pack(">BI", 1, len(hello)) + hello)
+
+    def receive_request(self, connection, incoming):
+        self.hello(connection, incoming)
         self.assertEqual(incoming.read(1), b"R")
         length = struct.unpack(">Q", incoming.read(8))[0]
         return incoming.read(length)
+
+    def test_warm_agent_retries_a_slow_hello_and_early_close_before_one_handoff(self):
+        state = Path(self.enterContext(TemporaryDirectory()))
+        address = str(state / "relay")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, ThreadPoolExecutor() as pool:
+            listener.bind(address)
+            listener.listen()
+            listener.settimeout(4)
+
+            def relay():
+                stalled, _ = listener.accept()
+                with stalled, stalled.makefile("rb") as incoming:
+                    stalled.settimeout(4)
+                    self.assertEqual(frame(incoming), b"CONNECT 1023\n")
+                    # Wait for the first hello deadline. No command arrived.
+                    self.assertEqual(incoming.read(1), b"")
+                early, _ = listener.accept()
+                with early, early.makefile("rb") as incoming:
+                    self.assertEqual(frame(incoming), b"CONNECT 1023\n")
+                    early.sendall(b"OK 1073741824\n")
+                live, _ = listener.accept()
+                with live, live.makefile("rb") as incoming:
+                    live.settimeout(4)
+                    self.hello(live, incoming)
+                    return incoming.read()
+
+            future = pool.submit(relay)
+            workspace_ssh.with_guest(address, self.identity, Cancellation(),
+                                     lambda conn, _: conn.sendall(b"P"), starting=False)
+            self.assertEqual(future.result(timeout=4), b"P")
 
     def test_command_frame_includes_stdin_and_a_partial_result_is_not_replayed(self):
         state = Path(self.enterContext(TemporaryDirectory()))

@@ -8,12 +8,12 @@ from dataclasses import dataclass, replace
 from enum import Enum, auto
 from http.client import HTTPException
 import logging
-from threading import Condition
+from threading import Condition, Thread, current_thread
 import time
 from typing import Protocol
 
 from boot_plan import Refusal
-from compute_guest import GuestTransportError, Profile
+from compute_guest import GuestTransportError, Profile, WorkspaceSyncFailed
 
 
 @dataclass(frozen=True)
@@ -27,14 +27,24 @@ class Backend(Protocol):
     identity: str
 
     def start_guest(self, name: str, profile: Profile, /) -> dict: ...
-    def flush_work_disk(self, name: str, guest: dict, /) -> None: ...
+    def sync_guest(self, guest: dict, *, starting: bool) -> None: ...
     def release_guest(self, name: str, guest: dict | None, /) -> None: ...
 
 
 class Budget(Protocol):
     profiles: dict[str, Profile]
 
-    def free_resources(self) -> tuple[int, int]: ...
+    def workspace_headroom(self) -> tuple[int, int]: ...
+
+
+@dataclass(frozen=True)
+class PriorGuest:
+    backend: Backend
+    name: str
+    guest: dict
+    cpus: int
+    memory_mib: int
+    running: bool
 
 
 class Phase(Enum):
@@ -49,9 +59,28 @@ class Idle:
     since: float
 
 
+class Writeback(Enum):
+    NOT_REQUIRED = auto()
+    CONFIRMED = auto()
+    UNCONFIRMED = auto()
+
+
+def flush_workspace(backend: Backend, name: str, guest: dict) -> Writeback:
+    try:
+        backend.sync_guest(guest, starting=False)
+    except (GuestTransportError, WorkspaceSyncFailed, OSError) as error:
+        # Another syncfs on a new descriptor can succeed after an I/O
+        # error without recovering the lost data. Never clear this result.
+        logging.warning("Workspace %s generation %s writeback unconfirmed: %s",
+                        name, guest["generation"], error)
+        return Writeback.UNCONFIRMED
+    return Writeback.CONFIRMED
+
+
 @dataclass
 class Allocation:
-    profile: Profile
+    cpus: int
+    memory_mib: int
     phase: Phase = Phase.STARTING
     guest: dict | None = None
     users: int = 1
@@ -72,18 +101,52 @@ class Workspaces:
         self.changed = changed
         self.allocations: dict[str, Allocation] = {}
         self.stopping = False
+        self.recoveries: set[Thread] = set()
+
+    def _recover_async(self, name: str, entry: Allocation, backend: Backend, *, flush: bool):
+        # Called under the condition. The reservation stays visible while a
+        # recovery runs, without tying an SSH request to its retry loop.
+        def recover():
+            try:
+                self._release(name, entry, backend, flush=flush)
+            finally:
+                with self.changed:
+                    self.recoveries.discard(current_thread())
+                    self.changed.notify_all()
+
+        thread = Thread(target=recover, name="recover-" + name)
+        thread.start()
+        self.recoveries.add(thread)
+
+    def wait_for_recovery(self):
+        with self.changed:
+            self.changed.wait_for(lambda: not self.recoveries)
+
+    def recover(self, prior: list[PriorGuest]):
+        # Install every reservation before the job scheduler starts. A slow
+        # release must not block unrelated guests or allow a second boot.
+        with self.changed:
+            for row in prior:
+                entry = Allocation(row.cpus, row.memory_mib, Phase.RELEASING, row.guest, users=0)
+                self.allocations[row.name] = entry
+                self._recover_async(row.name, entry, row.backend, flush=row.running)
 
     def reserved(self) -> tuple[int, int]:
-        return (sum(a.profile.cpus for a in self.allocations.values()),
-                sum(a.profile.memory_mib for a in self.allocations.values()))
+        return (sum(a.cpus for a in self.allocations.values()),
+                sum(a.memory_mib for a in self.allocations.values()))
+
+    def reclaimable(self) -> tuple[int, int]:
+        entries = [a for a in self.allocations.values()
+                   if a.phase == Phase.RELEASING or (a.phase == Phase.READY and a.idle is not None)]
+        return sum(a.cpus for a in entries), sum(a.memory_mib for a in entries)
 
     def make_room(self, cpus: int, memory: int) -> bool:
         """Under the scheduler lock, ask only sufficiently many idle guests to yield."""
         idle = []
         for entry in self.allocations.values():
             if entry.phase == Phase.RELEASING:
-                cpus -= entry.profile.cpus
-                memory -= entry.profile.memory_mib
+                cpus -= entry.cpus
+                memory -= entry.memory_mib
             elif entry.phase == Phase.READY and entry.idle is not None:
                 idle.append((entry.idle.since, entry))
         victims = []
@@ -91,8 +154,8 @@ class Workspaces:
             if cpus <= 0 and memory <= 0:
                 break
             victims.append(entry)
-            cpus -= entry.profile.cpus
-            memory -= entry.profile.memory_mib
+            cpus -= entry.cpus
+            memory -= entry.memory_mib
         if cpus > 0 or memory > 0:
             return False
         for entry in victims:
@@ -101,7 +164,7 @@ class Workspaces:
             self.changed.notify_all()
         return True
 
-    def _take(self, owner: str, spec: Workspace, budget: Budget) -> Allocation:
+    def _take(self, owner: str, spec: Workspace, budget: Budget) -> tuple[Allocation, Profile | None]:
         with self.changed:
             while not self.stopping:
                 entry = self.allocations.get(owner)
@@ -112,26 +175,24 @@ class Workspaces:
                         entry.users += 1
                         entry.idle = None
                         self.changed.notify_all()
-                        return entry
+                        return entry, None
                 else:
                     profile = replace(budget.profiles[spec.profile], work_size=spec.work_size)
-                    cpus, memory = budget.free_resources()
+                    cpus, memory = budget.workspace_headroom()
                     if profile.cpus <= cpus and profile.memory_mib <= memory:
-                        entry = Allocation(profile)
+                        entry = Allocation(profile.cpus, profile.memory_mib)
                         self.allocations[owner] = entry
-                        return entry
+                        return entry, profile
                     if not self.make_room(profile.cpus - cpus, profile.memory_mib - memory):
                         raise Refusal("no capacity for a workspace while other work is active")
                 self.changed.wait()
             raise Refusal("workspace service is stopping")
 
-    def _release(self, name: str, entry: Allocation, backend: Backend):
-        if entry.guest is not None:
-            try:
-                backend.flush_work_disk(name, entry.guest)
-            except (GuestTransportError, OSError, ValueError):
-                logging.warning("Workspace %s work disk flush unconfirmed before release", name,
-                                exc_info=True)
+    def _release(self, name: str, entry: Allocation, backend: Backend, *, flush: bool):
+        # Readiness and sync already have their own deadlines. Only repeat
+        # the generation-pinned teardown if its result was unconfirmed.
+        writeback = (flush_workspace(backend, name, entry.guest)
+                     if flush and entry.guest is not None else Writeback.NOT_REQUIRED)
         while True:
             try:
                 backend.release_guest(name, entry.guest)
@@ -146,7 +207,11 @@ class Workspaces:
                 with self.changed:
                     del self.allocations[name]
                     self.changed.notify_all()
-                logging.info("Workspace %s released, work disk retained", name)
+                if writeback == Writeback.UNCONFIRMED:
+                    logging.warning("Workspace %s released with writeback unconfirmed, inspect the work disk", name,
+                                    extra={"writeback": writeback})
+                else:
+                    logging.info("Workspace %s released, work disk retained", name)
                 return
 
     def _return(self, name: str, spec: Workspace, entry: Allocation, backend: Backend):
@@ -154,26 +219,32 @@ class Workspaces:
             entry.users -= 1
             if entry.users:
                 return
-            if entry.phase == Phase.READY:
-                stamp = entry.idle = Idle(time.monotonic())
-                self.changed.notify_all()
-                self.changed.wait_for(
-                    lambda: entry.idle is not stamp or entry.phase == Phase.RELEASING or self.stopping,
-                    timeout=spec.idle_sec,
-                )
-                if entry.idle is not stamp:
-                    return
+            if entry.phase != Phase.READY:
+                flush = entry.phase != Phase.STARTING
+                entry.phase = Phase.RELEASING
+                self._recover_async(name, entry, backend, flush=flush)
+                return
+            stamp = entry.idle = Idle(time.monotonic())
+            self.changed.notify_all()
+            self.changed.wait_for(
+                lambda: entry.idle is not stamp or entry.phase == Phase.RELEASING or self.stopping,
+                timeout=spec.idle_sec,
+            )
+            if entry.idle is not stamp:
+                return
             entry.phase = Phase.RELEASING
-        self._release(name, entry, backend)
+        self._release(name, entry, backend, flush=True)
 
     @contextmanager
     def lease(self, name: str, spec: Workspace, budget: Budget, backend: Backend) -> Iterator[dict]:
-        entry = self._take(name, spec, budget)
+        entry, boot = self._take(name, spec, budget)
         try:
-            if entry.phase == Phase.STARTING:
-                guest = backend.start_guest(name, entry.profile)
+            if boot is not None:
+                guest = backend.start_guest(name, boot)
+                entry.guest = guest
+                # Refuse an image without syncfs before the first write.
+                backend.sync_guest(guest, starting=True)
                 with self.changed:
-                    entry.guest = guest
                     entry.phase = Phase.READY
                     self.changed.notify_all()
                 logging.info("Workspace %s started generation %s", name, guest["generation"])
@@ -184,7 +255,8 @@ class Workspaces:
             # Retire a broken generation only after any other borrowers leave.
             # A later SSH channel can boot again. Never replay this request.
             with self.changed:
-                entry.phase = Phase.RELEASING
+                if entry.phase == Phase.READY:
+                    entry.phase = Phase.RELEASING
             raise
         finally:
             self._return(name, spec, entry, backend)

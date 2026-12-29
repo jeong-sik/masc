@@ -23,7 +23,7 @@ from compute_guest import (
     Cancellation, Cancelled, GuestTransportError, MAX_FILES, MAX_FILE_BYTES,
     Profile, encode, guest_path,
 )
-from compute_workspaces import Workspaces
+from compute_workspaces import PriorGuest, Workspaces
 
 
 class Phase(StrEnum):
@@ -152,7 +152,8 @@ def group_outcome(members: list[sqlite3.Row]) -> Result | None:
 
 class Jobs:
     def __init__(self, state: Path, backend: Backend, profiles: dict[str, Profile],
-                 max_cpus: int, max_memory_mib: int, max_queued: int):
+                 max_cpus: int, max_memory_mib: int, max_queued: int,
+                 *, prior: list[PriorGuest] | None = None):
         self.backend = backend
         self.profiles = profiles
         self.max_cpus = max_cpus
@@ -241,18 +242,25 @@ class Jobs:
             """, (Phase.RELEASING, Result.UNKNOWN,
                   canonical({"detail": "Linux worker restarted before recording the result"}),
                   Phase.RUNNING))
+        if prior:
+            self.workspaces.recover(prior)
         self.scheduler = Thread(target=self.schedule, name="compute-scheduler")
         self.scheduler.start()
 
-    def close(self):
+    def stop_admission(self):
         with self.changed:
             self.stopping = True
             self.workspaces.close()
             for cancellation in self.active.values():
                 cancellation.cancel()
             self.changed.notify_all()
+
+    def close(self):
+        self.stop_admission()
+        with self.changed:
             self.changed.wait_for(lambda: not self.active)
         self.scheduler.join()
+        self.workspaces.wait_for_recovery()
         self.db.close()
 
     @contextmanager
@@ -308,6 +316,21 @@ class Jobs:
             """, (Phase.RUNNING, Phase.RELEASING)).fetchone()
             cpus, memory = self.workspaces.reserved()
             return self.max_cpus - reserved[0] - cpus, self.max_memory_mib - reserved[1] - memory
+
+    def workspace_headroom(self) -> tuple[int, int]:
+        # A cold boot cannot win the wakeup race for capacity that a queued
+        # job asked us to free. Keep spare CPU and RAM available to others.
+        with self.changed:
+            cpus, memory = self.free_resources()
+            yielding_cpus, yielding_memory = self.workspaces.reclaimable()
+            # A queued job larger than the available and reclaimable slots
+            # cannot use them yet. Leave those slots open for smaller work.
+            for row in self.db.execute("SELECT cpus, memory_mib FROM jobs WHERE phase=? ORDER BY rowid",
+                                       (Phase.QUEUED,)):
+                if row[0] <= cpus + yielding_cpus and row[1] <= memory + yielding_memory:
+                    cpus -= row[0]
+                    memory -= row[1]
+            return cpus, memory
 
     def available_profiles(self) -> dict:
         with self.changed:

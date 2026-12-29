@@ -104,13 +104,13 @@ clean disks and take only their declared inputs.
 
 Add one declaration to the worker TOML per workspace. The table name must
 equal the Keeper's directory name below `/masc-work`. The profile supplies the
-image, CPU and RAM at boot. Choose the disk size once, allowing enough free
+image, CPU and RAM at boot. Include GNU coreutils `/usr/bin/sync` with
+`-f` support in that image. The worker checks it before the first channel
+and flushes the work filesystem again after the last channel, before stopping
+the VM. Choose the disk size once, allowing enough free
 space for the MASC SSH preflight. Changing a disk size does not resize an
 existing disk. Use the synchronous work mount from the
-[Firecracker guest init](../../scripts/firecracker/masc-init). The workspace
-image must provide GNU `sync` at `/usr/bin/sync`. Before stopping a leased
-guest, the worker waits for `sync -f` on the work filesystem. If the flush
-cannot be confirmed, the worker logs a warning and continues cleanup.
+[Firecracker guest init](../../scripts/firecracker/masc-init).
 
 ```toml
 [workspaces.builder]
@@ -156,18 +156,48 @@ interactive login shell. The first access, including a real shim probe, boots
 the guest. The SSH master can stay connected across VM stops. Every active
 command holds a lease until its channel closes. Background processes outside
 that channel cannot hold the VM. Keep important files in the work directory.
-Memory, temporary files and running processes disappear on stop.
+Memory, temporary files and running processes disappear on stop. If the
+agent is unreachable, reports an I/O error or times out during a flush,
+the worker retains the disk and logs unconfirmed
+writeback even after it releases the VM. Check recent output against its
+source or rebuild it. A later successful sync cannot restore lost bytes.
 
 The command holds its normal Keeper timeout. The worker reserves the same
 CPU and memory for a workspace as for a job of that profile, once per VM.
 Other work can reclaim an idle workspace before its idle interval ends.
+Cold starts leave room for queued jobs that fit after idle VMs return.
+On a worker restart each leftover guest holds its actual CPU and memory
+while the worker reclaims it, even if
+its profile has changed. Other work can use the remaining capacity.
 When all capacity is active, a new workspace request can be refused before
 the shim receives input. The job queue remains available. An interrupted
-command with no result must be inspected before repeating it.
+command with no result must be inspected before repeating it. If a warm VM
+disappeared before SSH received a guest channel, the worker can replace it
+once before any command input is sent.
 
 Watch the service log and the capacity in `compute_profiles`. On Linux, the
 workspace inventory is keyed by the absolute worker state directory with
 `/workspaces` appended. The job inventory uses the state directory itself.
+
+```sh
+# Use the absolute state_dir from the worker TOML without a trailing slash.
+state_dir=/home/compute/.local/state/masc-compute
+workspace=$(printf '%s' "$state_dir/workspaces" | md5sum | cut -d' ' -f1)
+masc-firecracker list --workspace "$workspace"
+```
+
+If a release remains unconfirmed, inspect the worker logs, free space and
+the current generation. The worker keeps retrying while it holds that
+slot. For a stuck VM, stop new requests, verify no channels are in use
+and check the generation again. As a last resort the operator can remove
+only that generation. This can lose unwritten data. The work volume stays
+on disk and the next release attempt can return the slot.
+
+```sh
+masc-firecracker delete --force --workspace "$workspace" --keeper builder \
+  --generation "$generation" builder
+```
+
 To verify a rollout, write a file in the new Keeper, wait for the workspace
 to be returned, then edit that same file and read it on a new generation.
 For a rollback, drain requests, restore the old endpoint declaration and

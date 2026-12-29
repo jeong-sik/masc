@@ -151,18 +151,24 @@ let tools ~visit ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keep
         ~args:(`Assoc file) |> answer "Read" in
     expect "Read did not see the written guest bytes"
       (member "via" read = `String via && member "content" read = `String content);
-    let executed = Keeper_tool_execute_runtime.handle_tool_execute_with_outcome
+    let execute argv = Keeper_tool_execute_runtime.handle_tool_execute_with_outcome
         ~config ~meta ~turn_sandbox_factory ~result_projection
         ~shell_ir_rewrite:Keeper_shell_tool_command.refuse_reserved_command
-        ~args:(`Assoc ["argv", `List [`String "cat"; `String path]]) ()
+        ~args:(`Assoc ["argv", `List (List.map (fun arg -> `String arg) argv)]) ()
         |> answer "Execute" in
+    let executed = execute ["cat"; path] in
     (match visit with
      | Local_guest ->
        expect "Execute selected another VM" (member "microvm_backend" executed = `String "firecracker")
      | First_ssh | Resumed_ssh ->
        let location = member "execution_location" executed in
        expect "Execute did not run in the workspace guest root"
-         (member "playground_root" location = `String ("/masc-work/" ^ meta.name)));
+         (member "playground_root" location = `String ("/masc-work/" ^ meta.name));
+       let action = if visit = First_ssh then "write" else "verify" in
+       let mapped = execute ["workspace-map"; action] in
+       expect "workspace mapping or temporary directory did not match the boot"
+         (member "output" mapped = `String "1048576");
+       report ("workspace shared mapping " ^ action ^ " and scratch lifecycle"));
     expect "Execute did not read the written file over Firecracker"
       (member "output" executed = `String content);
     report (Printf.sprintf "Keeper %s, Read and Execute through %s" operation via)

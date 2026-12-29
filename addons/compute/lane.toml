@@ -1,5 +1,5 @@
 id = "compute"
-revision = "0.2.0"
+revision = "0.2.1"
 title = "Compute jobs"
 ui_category = "execution_environment"
 contributions = ["observe"]

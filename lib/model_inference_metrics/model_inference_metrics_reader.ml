@@ -244,19 +244,6 @@ let read_cost_entries ~base_path ~since_unix =
   read_cost_entries_dated ~base_path ~since_unix
 ;;
 
-module Inference_key_map = Map.Make (struct
-    type t = Cost_ledger.inference_key
-
-    let compare = Cost_ledger.compare_inference_key
-  end)
-
-type identity_bucket =
-  { decisions : raw_entry list
-  ; costs : raw_entry list
-  }
-
-let empty_identity_bucket = { decisions = []; costs = [] }
-
 let value_or ~preferred ~fallback =
   match preferred with
   | Some _ -> preferred
@@ -318,51 +305,46 @@ let merge_exact_inference decision cost =
   }
 ;;
 
-let add_identity_entry ~is_decision (buckets, unkeyed) entry =
-  match entry.inference_key with
-  | None -> buckets, entry :: unkeyed
-  | Some identity ->
-    let bucket =
-      match Inference_key_map.find_opt identity buckets with
-      | Some bucket -> bucket
-      | None -> empty_identity_bucket
-    in
-    let bucket =
-      if is_decision
-      then { bucket with decisions = entry :: bucket.decisions }
-      else { bucket with costs = entry :: bucket.costs }
-    in
-    Inference_key_map.add identity bucket buckets, unkeyed
-;;
-
+(* Every new row merges the whole window again, so the rows of one inference
+   are brought together by sorting one array. A decision is the left side of
+   its row and a cost the right. *)
 let merge_decision_and_cost_entries decisions costs =
-  let buckets, unkeyed =
-    List.fold_left
-      (add_identity_entry ~is_decision:true)
-      (Inference_key_map.empty, [])
-      decisions
+  let take side (keyed, unkeyed) entry =
+    match entry.inference_key with
+    | None -> keyed, entry :: unkeyed
+    | Some key -> (key, side entry) :: keyed, unkeyed
   in
-  let buckets, unkeyed =
-    List.fold_left
-      (add_identity_entry ~is_decision:false)
-      (buckets, unkeyed)
-      costs
+  let keyed, unkeyed =
+    let taken = List.fold_left (take Either.left) ([], []) decisions in
+    List.fold_left (take Either.right) taken costs
   in
-  Inference_key_map.fold
-    (fun _identity bucket (entries, identity_conflict_rows) ->
-       let decisions = List.rev bucket.decisions in
-       let costs = List.rev bucket.costs in
-       match decisions, costs with
-       | [ decision ], [ cost ] ->
-         merge_exact_inference decision cost :: entries, identity_conflict_rows
-       | [ decision ], [] -> decision :: entries, identity_conflict_rows
-       | [], [ cost ] -> cost :: entries, identity_conflict_rows
-       | [], [] -> entries, identity_conflict_rows
-       | _ ->
-         ( entries
-         , identity_conflict_rows + List.length decisions + List.length costs ))
-    buckets
-    (unkeyed, 0)
+  let rows = Array.of_list keyed in
+  Array.stable_sort
+    (fun (left, _) (right, _) -> Cost_ledger.compare_inference_key left right)
+    rows;
+  let count = Array.length rows in
+  let key_at index = fst rows.(index) in
+  let rec past_inference key index =
+    if index < count && Cost_ledger.compare_inference_key key (key_at index) = 0
+    then past_inference key (index + 1)
+    else index
+  in
+  let rec merge first (entries, identity_conflict_rows) =
+    if first = count
+    then entries, identity_conflict_rows
+    else (
+      let past = past_inference (key_at first) (first + 1) in
+      let inference = List.init (past - first) (fun offset -> snd rows.(first + offset)) in
+      merge
+        past
+        (match List.partition_map Fun.id inference with
+         | [ only ], [] | [], [ only ] -> only :: entries, identity_conflict_rows
+         | [ decision ], [ cost ] ->
+           merge_exact_inference decision cost :: entries, identity_conflict_rows
+         | [], [] | _ :: _ :: _, _ | _, _ :: _ :: _ ->
+           entries, identity_conflict_rows + List.length inference))
+  in
+  merge 0 (unkeyed, 0)
 ;;
 
 let read_all_entries ~base_path ~since_unix =

@@ -109,7 +109,7 @@ async function saveFirstOrder(service: typeof own) {
   }))
   await act(async () => { fireEvent.click(form.getByRole('button', { name: /^만들기/ })) })
   expect(server.sent).toMatchObject([{ changes: [
-    { change: 'describe_model', service: 'desk', model: 'nova', max_context: 128_000 },
+    { change: 'describe_model', service: 'desk', model: 'nova', max_context: 128_000, tools_support: true },
     { change: 'set_order', order: 'main', steps: [{ service: 'desk', model: 'nova' }] },
     { change: 'set_default', order: 'main' },
   ] }])
@@ -142,6 +142,14 @@ it('saves a typed name and context without asking a server that has no catalogue
   expect(server.sent).toHaveLength(0)
   fireEvent.change(input, { target: { value: 'nova 128k' } })
   fireEvent.click(form.getByRole('option', { name: /desk/ }))
+  const tools = within(form.getByRole('radiogroup', { name: '도구를 사용하는 모델입니까?' }))
+  const attempt = () => fireEvent.click(form.getByRole('button', { name: /^만들기/ }))
+  attempt()
+  expect(server.sent).toHaveLength(0)
+  fireEvent.click(tools.getByRole('radio', { name: '아니요' }))
+  attempt()
+  expect(server.sent).toHaveLength(0)
+  fireEvent.click(tools.getByRole('radio', { name: '네' }))
   await saveFirstOrder(manual)
   expect(list).not.toHaveBeenCalled()
 })

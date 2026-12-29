@@ -552,9 +552,7 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
    32 hex digits. *)
 let delegate_length_id head = head ^ String.make (37 - String.length head) '0'
 
-(* The operations are submitted to the Owner with chosen ids and submitters, so
-   which of them begin alike is part of the fixture. *)
-let test_delegate_refusal_names_only_the_callers_own_operation () =
+let with_delegate_lookup run =
   init_runtime_default_for_tests ();
   Eio_main.run @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -577,9 +575,92 @@ let test_delegate_refusal_names_only_the_callers_own_operation () =
        let meta = make_meta "delegate-lookup-target" in
        Keeper_meta_store.replace_snapshot config meta |> Result.get_ok;
        ignore (Keeper_registry.For_testing.register ~base_path meta.name meta);
-       Owner_registry.install_from_store ~sw ~operation_runner:None config
-       |> Result.get_ok
-       |> ignore;
+       let install () =
+         Owner_registry.install_from_store ~sw ~operation_runner:None config
+         |> Result.get_ok |> ignore
+       in
+       run ~base_path ~config ~meta ~install)
+;;
+
+let delegate_source actor =
+  let thread_id = "keeper:delegate-lookup-target" in
+  let continuation_channel =
+    match Keeper_continuation_channel.dashboard ~thread_id with
+    | Ok channel -> channel
+    | Error detail -> fail detail
+  in
+  match
+    Keeper_chat_operation_payload.source_to_json ~submitted_by:actor ~thread_id
+      ~continuation_channel ~surface:Surface_ref.Agent ~channel:""
+      ~channel_user_id:"" ~channel_user_name:"" ~channel_workspace_id:""
+      ~conversation_id:None ~external_message_id:None ~workspace_id:None
+      ~extra_mentions:[] ~sender_keeper:None
+      ~user_row_origin:Keeper_chat_store.Needs_append
+  with
+  | Ok source -> source
+  | Error detail -> fail detail
+;;
+
+let test_failed_delegate_effect_notices () =
+  with_delegate_lookup (fun ~base_path:_ ~config ~meta ~install ->
+    let module Store = Keeper_chat_operation_store in
+    let path = Store.path_for_keeper ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config)
+        ~keeper_name:meta.name in
+    mkdir_p (Filename.dirname path);
+    let caller = "caller-a" in
+    let cases =
+      [ "kmsg-effect-unknown", Some Connector_laws.Check_effect
+      ; "kmsg-effect-done", Some Connector_laws.Already_done
+      ; "kmsg-effect-none", Some (Connector_laws.Explain Timeout)
+      ; "kmsg-effect-legacy", None ]
+    in
+    let store_ok = function Ok v -> v | Error e -> fail (Store.error_to_string e) in
+    let seed = store_ok (Store.open_or_create ~path) in
+    let source = delegate_source caller in
+    Fun.protect ~finally:(fun () -> ignore (Store.close seed)) (fun () ->
+      List.iter (fun (id, issue) ->
+        let operation_id = operation_id id in
+        ignore (store_ok (Keeper_chat_operation_queue.submit seed ~now:1. ~operation_id ~source
+          ~input:(operation_input "make a change")));
+        ignore (store_ok (Keeper_chat_operation_queue.claim_next seed ~now:2.));
+        ignore (store_ok (Keeper_chat_operation_settlement.fail_running ?issue seed ~now:3.
+          ~operation_id ~kind:Turn_exception ~detail:"check_effect in a diagnostic is not evidence"
+          ~outcome_ref:None))) cases);
+    install ();
+    let reference id = `Assoc [ "target", `String meta.name; "operation_id", `String id ] in
+    let read ~caller id =
+      Keeper_tool_surface_ops.keeper_delegate_status_body ~config ~caller (reference id)
+    in
+    let many = Keeper_tool_surface_ops.keeper_delegate_status_many_body
+        ~keeper_caller:Keeper_access.Operator_keeper_turn ~config ~caller
+        (`Assoc ["operations", `List (List.map (fun (id, _) -> reference id) cases)]) in
+    let open Yojson.Safe.Util in
+    let results = member "results" (Tool_result.data many) |> to_list in
+    List.iter2 (fun (id, issue) entry ->
+      let single = Tool_result.data (read ~caller id) in
+      check string "a completed lookup preserves the failure" "Failed"
+        (member "state" single |> to_string);
+      check json "same receipt in both reads" single (member "data" entry);
+      let expected = match issue with
+        | Some ((Connector_laws.Check_effect | Already_done) as effect) ->
+          Some (Connector_notice.message effect)
+        | None | Some (Explain _) -> None
+      in
+      check (option string) "only the recorded effect carries a notice" expected
+        (member "effect_notice" single |> to_string_option);
+      let foreign = read ~caller:"caller-b" id in
+      check bool "another caller has no access" false (Tool_result.is_success foreign);
+      check bool "the denial contains no effect information" true
+        (member "effect_notice" (Tool_result.data foreign) = `Null))
+      cases results)
+;;
+
+(* The operations are submitted to the Owner with chosen ids and submitters, so
+   which of them begin alike is part of the fixture. *)
+let test_delegate_refusal_names_only_the_callers_own_operation () =
+  with_delegate_lookup (fun ~base_path ~config ~meta ~install ->
+       install ();
+       let submitted_by = delegate_source in
        let submit id source =
          match
            Owner_registry.submit_operation
@@ -594,24 +675,6 @@ let test_delegate_refusal_names_only_the_callers_own_operation () =
          with
          | Ok _ -> ()
          | Error error -> fail (Owner_registry.command_error_to_string error)
-       in
-       let submitted_by actor =
-         let thread_id = "keeper:delegate-lookup-target" in
-         let continuation_channel =
-           match Keeper_continuation_channel.dashboard ~thread_id with
-           | Ok channel -> channel
-           | Error detail -> fail detail
-         in
-         match
-           Keeper_chat_operation_payload.source_to_json ~submitted_by:actor ~thread_id
-             ~continuation_channel ~surface:Surface_ref.Agent ~channel:""
-             ~channel_user_id:"" ~channel_user_name:"" ~channel_workspace_id:""
-             ~conversation_id:None ~external_message_id:None ~workspace_id:None
-             ~extra_mentions:[] ~sender_keeper:None
-             ~user_row_origin:Keeper_chat_store.Needs_append
-         with
-         | Ok source -> source
-         | Error detail -> fail detail
        in
        let a_one = delegate_length_id "kmsg-0a1b2c3d" in
        let a_long = delegate_length_id "kmsg-77" in
@@ -1143,6 +1206,8 @@ let suites =
               test_agent_delegate_submits_owner_operation_without_waiting ~completed_reply:true ~media_only:true ~with_reply_pool:true ())
       ; test_case "peer artifacts reach the recipient Owner queue" `Quick
             (test_agent_delegate_submits_owner_operation_without_waiting ~with_artifact:true)
+      ; test_case "failed delegate effects survive a restart in both owned status reads" `Quick
+            test_failed_delegate_effect_notices
       ; test_case "delegate refusal names only the caller's own operation" `Quick
             test_delegate_refusal_names_only_the_callers_own_operation
       ; test_case

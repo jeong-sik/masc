@@ -1286,11 +1286,18 @@ let delegate_status_read ~(config : Workspace.config) ~caller (keeper_name, oper
               @ completion_wake_fields operation)
          | Keeper_owner.Chat_operation.Running _, `Assoc fields ->
            `Assoc (fields @ completion_wake_fields operation)
+         | Keeper_owner.Chat_operation.Failed { failure; _ }, `Assoc fields ->
+           (* A failed reply and a failed effect are different facts. The
+              notice comes only from the recorded issue. In particular, a
+              provider diagnostic cannot create or suppress this warning. *)
+           (match failure.issue with
+            | Some ((Connector_laws.Check_effect | Already_done) as issue) ->
+              `Assoc (("effect_notice", `String (Connector_notice.message issue)) :: fields)
+            | Some (Explain _) | None -> operation_json)
          | ( Keeper_owner.Chat_operation.Queued
            | Keeper_owner.Chat_operation.Running _
-           | Keeper_owner.Chat_operation.Failed _
            | Keeper_owner.Chat_operation.Cancelled _ ), _ -> operation_json
-         | ( Keeper_owner.Chat_operation.Succeeded _ ),
+         | ( Keeper_owner.Chat_operation.Succeeded _ | Keeper_owner.Chat_operation.Failed _ ),
            ( `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _
            | `List _ ) -> operation_json
        in

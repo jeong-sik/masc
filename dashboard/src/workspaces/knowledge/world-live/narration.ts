@@ -149,6 +149,7 @@ export interface Story {
   readonly selectors: readonly string[]
   readonly selected: readonly RecordView[]
   readonly sources: readonly RecordView[]
+  readonly reviewedMemory: readonly RecordView[]
 }
 
 function positions(raw: unknown, rows: readonly RecordView[]) {
@@ -181,7 +182,20 @@ function readStory(raw: unknown, rows: readonly RecordView[], pick: Selection | 
   }
   if (pick?.compareTo && sources.every(row => row !== rows[1])) throw new Error('비교할 두 변경을 모두 인용한 해설을 받지 못했습니다.')
   if (pick && selected.length !== rows.length) throw new Error('선택한 기록 일부가 해설에서 빠졌습니다.')
-  return { text, model, reviewer, selectors, selected, sources }
+  // An older server does not say which uncited memories reached the
+  // reviewer. Only show a set explicitly confirmed by the server.
+  const checked = value?.reviewed_memory
+  const reviewedMemory = checked === undefined || (Array.isArray(checked) && !checked.length)
+    ? [] : positions(checked, rows)
+  if (checked !== undefined) {
+    const cited = new Set(sources)
+    const remaining = selected.filter(row => row.place === 'memory' && !cited.has(row))
+    const expected = new Set(remaining)
+    if (reviewedMemory.length !== expected.size || reviewedMemory.some(row => !expected.delete(row))) {
+      throw new Error('인용 외에 검토한 기억을 확인할 수 없습니다.')
+    }
+  }
+  return { text, model, reviewer, selectors, selected, sources, reviewedMemory }
 }
 
 // Task_status_tag on the server. Goal phases already use the same spelling

@@ -39,6 +39,9 @@ val narrate : t -> int list -> draft step
     reader. For a catalog question only the selected positions are citable. *)
 
 val review : t -> draft -> verdict step
+(** Only citations support the answer. The reviewer also checks recorded
+    objections and the other selected memories for omitted qualifications.
+    No new relationship is inferred or written to the ledger. *)
 
 val publish
   :  selectors:string list

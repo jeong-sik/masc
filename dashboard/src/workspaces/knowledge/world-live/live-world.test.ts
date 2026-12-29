@@ -465,6 +465,31 @@ it('offers the selected memory range alone, keeps search local and confirms a ch
   expect(host.requests).toHaveLength(3)
 })
 
+it('separates a reviewed memory from the citation and rejects review outside the selected set', async () => {
+  const { host, click, view } = openWorld()
+  fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+  click('기억 전체 선택')
+  const answer = (selected: number[]) => Response.json({
+    text: '처음에는 공사 중이었습니다.', selected, sources: [2], reviewed_memory: [1],
+    runtime_id: 'host-model', selector_runtime_ids: ['selector'], reviewer_runtime_id: 'reviewer',
+  })
+  host.answer = async () => answer([1, 2])
+  click('지금 해설')
+  fireEvent.click(await view.findByText('AI 해설 및 근거 검토'))
+  const cited = within(view.getByRole('list', { name: '해설의 근거' }))
+  const checked = within(await view.findByRole('list', { name: '인용 외에 검토한 기억' }))
+  expect(cited.getByRole('link').getAttribute('href'))
+    .toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 1, updatedSeq: 1 }))
+  expect(checked.getByRole('link').getAttribute('href'))
+    .toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 2, updatedSeq: 2 }))
+  expect(view.queryByRole('button', { name: '근거 2 지도에서 보기' })).toBeNull()
+  host.answer = async () => answer([2])
+  click('지금 해설')
+  await view.findByRole('alert')
+  expect(view.queryByRole('list', { name: '해설의 근거' })).toBeNull()
+  expect(view.queryByText('처음에는 공사 중이었습니다.')).toBeNull()
+})
+
 it('anchors an in-progress question to its post and requires an explicit change after an edit or withdrawal', async () => {
   const { board, view, host, click } = openWorld()
   fireEvent.click(await view.findByRole('button', { name: /· Board · 1건/ }))

@@ -287,6 +287,28 @@ let run scenario ~base_path ~serve ~configure ~ask =
         (List.map (fun row -> Json.(member "revision" row |> to_int)) rows)) sent;
     let active = versions.(7) in
     let just_active = scene ~focus:(`Int 1) [ current active ] in
+    let whole = scene [ current active; current other; board ] in
+    (* The records have no stored relation. The reviewer must see a possible
+       qualification without treating it as either proof or a known dispute. *)
+    let _, sent = request 409 whole
+        [ select [ 1; 2; 3 ]; narrate "기억은 모두 항구 8을 가리킵니다." [ 1 ]; review "insufficient" ] in
+    (match sent with
+     | [ _; _; judge ] ->
+       check (list int) "the reported source stays separate" [ 1 ] (numbers "evidence" judge);
+       check (list int) "review includes the other selected memory but no uncited Board post"
+         [ 2 ] (numbers "other_memory" judge);
+       check bool "no invented contradiction between unlinked memories" true
+         (Json.member "counterevidence" judge = `Null)
+     | _ -> fail "the omitted observation should reach review");
+    let report, _ = request 200 whole
+        [ select [ 1; 2 ]; narrate "한 기록에는 항구 8이 있습니다." [ 1 ]; supported ] in
+    check (list int) "the reader can inspect an uncited memory" [ 2 ] (ids "reviewed_memory" report);
+    check (list int) "review context is not a citation" [ 1 ] (ids "sources" report);
+    let report, sent = request 200 whole
+        [ select [ 1 ]; narrate "항구 8이 기록됐습니다." [ 1 ]; supported ] in
+    check (list int) "nothing outside the selection is shown as reviewed" [] (ids "reviewed_memory" report);
+    check bool "the reviewer cannot see the unselected text" true
+      (List.for_all (fun input -> Json.member "other_memory" input = `Null) sent);
     (* Both revisions stay the same. A new direct objection must nevertheless
        stop review of a draft that never saw the second memory. *)
     let conflict = ref None in
@@ -321,7 +343,6 @@ let run scenario ~base_path ~serve ~configure ~ask =
       else
         check bool "the free-form reason is marked as an excerpt" true
           (Json.member "text_truncated" row = `Bool true)) sent;
-    let whole = scene [ current active; current other; board ] in
     let _, sent = request 200 whole [ select [ 1 ]; narrate "충돌하는 기록" [ 1; 2 ]; supported ] in
     (match sent with
      | [ choose; draft; judge ] ->
@@ -340,7 +361,8 @@ let run scenario ~base_path ~serve ~configure ~ask =
      | [ _; _; judge ] ->
        check (list int) "the draft cited only the first claim" [ 1 ] (numbers "evidence" judge);
        check (list int) "the reviewer still sees the opposing claim" [ 2 ]
-         (numbers "counterevidence" judge)
+         (numbers "counterevidence" judge);
+       check bool "the objection was sent once" true (Json.member "other_memory" judge = `Null)
      | _ -> fail "expected a review of the one-sided claim");
     (* Withdrawal between two calls must prevent the next dispatch, even when
        a draft would have received a valid citation and verdict. *)

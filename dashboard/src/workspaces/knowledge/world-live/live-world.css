@@ -156,6 +156,9 @@
 .wl-selected button { white-space: normal; height: auto; overflow-wrap: anywhere; }
 
 .wl-guide form { margin-top: .8rem; }
+.wl-guide .wl-imagine { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.5rem; white-space: nowrap; cursor: pointer; }
+.wl-guide .wl-imagine input { margin: 0; }
+.wl-report details ul { max-height: 14rem; overflow: auto; padding-inline-start: 1.35rem; }
 .wl-guide .wl-retarget { white-space: normal; height: auto; overflow-wrap: anywhere; text-align: start; }
 .wl-guide form > small, .wl-report > small, .wl-report details small { display: block; margin-block: .35rem; }
 .wl-guide details .wl-actions { margin-block-start: .4rem; }

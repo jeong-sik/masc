@@ -136,6 +136,15 @@ function Report({ edition, point, ended, scene }: Pointer & { edition: Edition; 
       ${story.selectors.length > 0 && html`<small>자료 선택 ${story.selectors.length}회 · ${Array.from(new Set(story.selectors)).join(', ')}</small>`}
       <small>해설 · ${story.model}</small>
       <small>근거 대조 · ${story.reviewer}</small>
+      ${story.reviewedMemory.length > 0 && html`<div>
+        <b>인용 외에 검토한 기억 ${story.reviewedMemory.length}건</b>
+        <small>빠진 조건이나 반대 관측이 있는지 함께 읽은 자료입니다. 답변의 인용 수에는 포함되지 않습니다.</small>
+        <ul aria-label="인용 외에 검토한 기억">
+          ${story.reviewedMemory.map(row => html`<li key=${row.key}>
+            <a href=${row.href}>${row.title}</a> <small>${row.line}</small>
+          </li>`)}
+        </ul>
+      </div>`}
       <small>모델의 판단에는 오류가 있을 수 있습니다. 위 링크에서 원본을 확인하세요.</small>
     </details>
   </article>`
@@ -270,7 +279,7 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
     }}>
       <div className="wl-flex">
         <label htmlFor="wl-question">${pick?.collection ? collectionName : pick ? PLACES[pick.place] : '세계 전체'}에 관해</label>
-        <label><input type="checkbox" checked=${mode === 'imagine'} disabled=${loading}
+        <label className="wl-imagine"><input type="checkbox" checked=${mode === 'imagine'} disabled=${loading}
           onChange=${(event: ChangeEvent<HTMLInputElement>) => {
             setAutomatic(false)
             setMode(event.currentTarget.checked ? 'imagine' : 'observe')
@@ -314,7 +323,8 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
       ${(!pick || pick.collection) && '기본 모델이 조회한 전체 목록의 제목, 상태, 작성자·담당자, 시각과 연결을 보고 자료를 고릅니다. '}
       ${(!pick || pick.place === 'memory') && '기억 문장은 비밀값을 가린 뒤 끝까지 읽습니다. 저장된 변경 요약과 관계 사유는 각각 최대 720자까지 발췌합니다. '}
       ${(!pick || pick.place !== 'memory') && '다른 장소의 제목과 발췌는 각각 720자 이내입니다. '}
-      ${pick && !pick.collection ? '선택한 기록과 연결 자료' : '선별한 기록'}로 해설과 근거 검토를 따로 요청합니다.
-      ${!pick && ' 실시간 해설은 변경 시 분당 최대 한 번 요청합니다. '}외부 모델에 자료가 전송될 수 있고 여러 번의 호출로 비용이 발생할 수 있습니다.</small>
+      ${pick && !pick.collection ? '선택한 기록과 연결 자료' : '선별한 기록'}로 해설과 근거 검토를 따로 요청합니다.${' '}
+      ${(!pick || pick.place === 'memory') && '선별한 기억은 인용에서 빠져도 검토에 보냅니다. '}
+      ${!pick && '실시간 해설은 변경 시 분당 최대 한 번 요청합니다. '}외부 모델에 자료가 전송될 수 있고 여러 번의 호출로 비용이 발생할 수 있습니다.</small>
   </section>`
 }

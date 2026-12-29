@@ -207,11 +207,15 @@ function inSocket(port: BayPort, shelf: JackShelf, module: string, jacks: RackJa
       aria-label=${`받음 ${name}${reasonText}`}
       title=${`받음 · ${name}${reasonText}`}
       onPointerEnter=${() => jacks.onEnterIn(port.jack)}
-      onPointerLeave=${() => jacks.onLeaveIn(port.jack)}
+      onPointerLeave=${(e: ReactPointerEvent<HTMLButtonElement>) => {
+        const button = e.currentTarget
+        if (button.ownerDocument.activeElement !== button) jacks.onLeaveIn(port.jack)
+      }}
       onFocus=${() => jacks.onEnterIn(port.jack)}
       onBlur=${() => jacks.onLeaveIn(port.jack)}
       onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
         e.stopPropagation()
+        if (compat?.ok === false) e.currentTarget.focus({ preventScroll: true })
         jacks.onClickIn(port.jack)
       }}
     >

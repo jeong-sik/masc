@@ -176,21 +176,16 @@ let boundary = function
   | Turn_left_open | Operation_unread _ -> Agent_core.Checkpoint_objects.Turn_continues
 ;;
 
-let install ?keeper_name ~session_dir ~expected_source_ref ~turn candidate =
-  Store.save_agent_core_if_source ?keeper_name ~session_dir ~expected_source_ref
-    ~boundary:(boundary turn) candidate
-;;
-
 let close_tail_of_whole_history ~operation_was_cut_off ~base_path ~keeper_name ~session_dir
       ~session_id
   =
   match
     history_or_outcome
-      (Store.saved_history_of_ref (Store.load_agent_core_with_ref ~session_dir ~session_id))
+      (Store.saved_history_of_ref (Store.load_agent_core_exact_snapshot ~session_dir ~session_id))
   with
   | Error outcome -> outcome
-  | Ok (checkpoint, expected_source_ref) ->
-    (match close_request ~base_path ~keeper_name checkpoint with
+  | Ok source ->
+    (match close_request ~base_path ~keeper_name (Store.exact_snapshot_checkpoint source) with
      | Error structural -> Unparseable structural
      | Ok None -> Nothing_to_close
      | Ok (Some { candidate; tool_use_ids; result_errors }) ->
@@ -200,7 +195,9 @@ let close_tail_of_whole_history ~operation_was_cut_off ~base_path ~keeper_name ~
          | Ok true -> Turn_left_open
          | Error detail -> Operation_unread detail
        in
-       (match install ~session_dir ~expected_source_ref ~turn candidate with
+       (match
+          Store.save_agent_core_over_snapshot ~session_dir ~source ~boundary:(boundary turn) candidate
+        with
         | Store.Installed _ -> Closed { tool_use_ids; result_errors; turn }
         | Store.Not_installed { cause; _ } -> Commit_rejected cause))
 ;;
@@ -328,8 +325,8 @@ let recover_before_turn ~base_path ~keeper_name ~session_dir ~trace_id history =
          restart-resumes-running-chat-operations 4.5). *)
       let turn = Turn_ended in
       let installed =
-        install ~keeper_name ~session_dir
-          ~expected_source_ref:(Turn.snapshot_reference snapshot) ~turn candidate
+        Store.save_agent_core_if_source ~keeper_name ~session_dir
+          ~expected_source_ref:(Turn.snapshot_reference snapshot) ~boundary:(boundary turn) candidate
       in
       match Store.require_confirmed_installation installed with
       | Ok _ ->

@@ -150,3 +150,12 @@ let with_canonical_at_version ~session_dir ~session_id ~version =
   in
   Fs_compat.save_file canonical_path (Yojson.Safe.to_string rewritten);
   canonical_path
+
+(* The canonical's checkpoint beside the reference that names it, from one
+   read. *)
+let load_with_ref ~session_dir ~session_id =
+  Keeper_checkpoint_store.load_agent_core_exact_snapshot ~session_dir ~session_id
+  |> Result.map (fun snapshot ->
+    ( Keeper_checkpoint_store.exact_snapshot_checkpoint snapshot
+    , Keeper_checkpoint_store.exact_snapshot_reference snapshot ))
+;;

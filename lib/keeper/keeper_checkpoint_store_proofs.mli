@@ -15,6 +15,14 @@
 
 val find_turn_proof : canonical_path:string -> Agent_core.Checkpoint_objects.proof option
 
+(** A read's proof of the canonical at [canonical_path], confirmed as this
+    build's encoding when the kept proof already was for the same content
+    ({!Agent_core.Checkpoint_objects.with_encoding_of}). Nothing is kept. *)
+val with_kept_encoding :
+  canonical_path:string ->
+  Agent_core.Checkpoint_objects.proof ->
+  Agent_core.Checkpoint_objects.proof
+
 (** Every kept proof, the ones whose head holds the most messages first. A value's
     content digest depends on its messages, not on a file, so a value that
     begins with all of any proof's messages can be digested from it

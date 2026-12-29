@@ -35,6 +35,12 @@ let find_turn_proof ~canonical_path =
   | Some key -> Option.map (fun kept -> kept.proof) (String_map.find_opt key (Atomic.get proofs))
 ;;
 
+let with_kept_encoding ~canonical_path proof =
+  match find_turn_proof ~canonical_path with
+  | Some kept -> Agent_core.Checkpoint_objects.with_encoding_of ~confirmed:kept proof
+  | None -> proof
+;;
+
 let kept_proofs () =
   String_map.fold (fun (_ : string) kept held -> kept.proof :: held) (Atomic.get proofs) []
   |> List.stable_sort (fun left right ->

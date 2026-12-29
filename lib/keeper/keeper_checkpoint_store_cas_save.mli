@@ -2,8 +2,9 @@
     the candidate advances.
 
     [save_agent_core_if_source] installs a candidate over an expected source
-    reference, and [save_agent_core_if_absent] installs one only when no
-    canonical exists; both return a [checkpoint_installation]. With
+    reference, [save_agent_core_over_snapshot] over the snapshot it goes on
+    from, and [save_agent_core_if_absent] installs one only when no canonical
+    exists; each returns a [checkpoint_installation]. With
     [keeper_name] an installed candidate's proof is kept for that Keeper's
     turn, which goes on from it.
     [save_agent_core_if_source_with] is the first with the lock and the head
@@ -51,7 +52,6 @@ val plan_tail_for_session :
   (Agent_core.Checkpoint_objects.plan, tail_plan_error) result
 
 val save_agent_core_if_source_with :
-  ?require_absent:bool ->
   ?keeper_name:string ->
   with_checkpoint_cas_lock:(session_dir:string ->
                             (string ->
@@ -82,6 +82,19 @@ val save_agent_core_if_source :
   ?keeper_name:string ->
   session_dir:string ->
   expected_source_ref:Keeper_checkpoint_ref.t ->
+  boundary:Agent_core.Checkpoint_objects.boundary ->
+  Agent_core.Checkpoint.t ->
+  checkpoint_installation
+
+(** {!save_agent_core_if_source} over the canonical [source] was read from,
+    for a candidate that goes on from [source]'s checkpoint. The messages it
+    still holds from that read are not encoded again
+    ({!Agent_core.Checkpoint_objects.plan_onto}); one that changes them is
+    planned in full. *)
+val save_agent_core_over_snapshot :
+  ?keeper_name:string ->
+  session_dir:string ->
+  source:Keeper_checkpoint_store_exact_snapshot.exact_checkpoint_snapshot ->
   boundary:Agent_core.Checkpoint_objects.boundary ->
   Agent_core.Checkpoint.t ->
   checkpoint_installation

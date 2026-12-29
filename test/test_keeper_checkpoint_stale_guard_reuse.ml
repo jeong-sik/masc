@@ -285,6 +285,129 @@ let test_an_exact_snapshot_of_a_turn_encodes_only_the_new_messages () =
     (snapshot_sha256 ~session_id:sid uncovered "the uncovered checkpoint")
 ;;
 
+(* A continuation loads the canonical, adds to it and saves over it. The read
+   proved the messages it gave, so the save encodes the new one only, also in a
+   process that keeps no proof of that file yet, as after a restart. *)
+let snapshot_or_fail ~session_dir ~session_id label =
+  match Keeper_checkpoint_store.load_agent_core_exact_snapshot ~session_dir ~session_id with
+  | Ok snapshot -> snapshot
+  | Error error ->
+    failf "%s: %s" label (Keeper_checkpoint_store.checkpoint_ref_load_error_to_string error)
+;;
+
+let files_hold ~session_dir (expected : Agent_core.Checkpoint.t) label =
+  let path =
+    Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir ~session_id:expected.session_id
+  in
+  check string label
+    (Agent_core.Checkpoint.to_string expected)
+    (Agent_core.Checkpoint.to_string (decode_head_files ~session_dir path))
+;;
+
+let save_over ~session_dir ~source candidate =
+  Keeper_checkpoint_store.save_agent_core_over_snapshot ~keeper_name:kept_keeper ~session_dir ~source
+    ~boundary:Agent_core.Checkpoint_objects.Turn_closes candidate
+  |> Keeper_checkpoint_store.require_confirmed_installation
+;;
+
+let installed_or_fail label = function
+  | Ok (reference : Keeper_checkpoint_ref.t) -> reference
+  | Error (Keeper_checkpoint_store.Not_installed { cause; _ }) ->
+    failf "%s: %s" label (Keeper_checkpoint_store.checkpoint_cas_error_to_string cause)
+  | Error (Keeper_checkpoint_store.Installed _) -> failf "%s: not durably confirmed" label
+;;
+
+let test_a_save_over_the_snapshot_it_goes_on_from_encodes_only_the_new_messages () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun _sw ->
+  let session_dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
+  let sid = "save-over-snapshot" in
+  save_kept_ok ~keeper_name:kept_keeper ~session_dir
+    (fixture_checkpoint ~session_id:sid ~turn_count:1 (fixture_history ())) "save turn 1";
+  Keeper_checkpoint_store.forget_turn_proofs
+    ~session_root:(Filename.dirname session_dir) ~keeper_name:kept_keeper;
+  let source = snapshot_or_fail ~session_dir ~session_id:sid "the read after the restart" in
+  let candidate =
+    append (Keeper_checkpoint_store.exact_snapshot_checkpoint source) ~turn_count:2 "the approval settled"
+  in
+  let document_bytes = float_of_int (String.length (Agent_core.Checkpoint.to_string candidate)) in
+  let before = Gc.allocated_bytes () in
+  let installed = save_over ~session_dir ~source candidate in
+  let allocated = Gc.allocated_bytes () -. before in
+  let reference = installed_or_fail "the save over the snapshot" installed in
+  files_hold ~session_dir candidate "the files hold the candidate";
+  check content_digest "the reference names the full digest" (full_content_digest candidate) reference.sha256;
+  check bool
+    (Printf.sprintf "the save allocated %.3f bytes per document byte" (allocated /. document_bytes))
+    true
+    (allocated /. document_bytes < most_bytes_a_save_onto_the_head_may_allocate_per_document_byte);
+  check save_route "the turn that goes on saves onto the installed head" Onto_head
+    (save_route_of ~keeper_name:kept_keeper ~session_dir (append candidate ~turn_count:3 "turn three")
+       "the turn's own save")
+;;
+
+let test_a_save_over_a_snapshot_keeps_what_the_candidate_changed () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun _sw ->
+  let session_dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
+  let sid = "save-over-changed" in
+  let first =
+    fixture_checkpoint ~session_id:sid ~turn_count:1 [ fixture_text Agent_core.Types.User "turn one" ]
+  in
+  let second = append first ~turn_count:2 "turn two" in
+  let third = append second ~turn_count:3 "turn three" in
+  List.iter
+    (fun checkpoint -> save_kept_ok ~keeper_name:kept_keeper ~session_dir checkpoint "a closed turn")
+    [ first; second; third ];
+  let source = snapshot_or_fail ~session_dir ~session_id:sid "the read of three turns" in
+  let stored = Keeper_checkpoint_store.exact_snapshot_checkpoint source in
+  let changed =
+    { stored with
+      Agent_core.Checkpoint.turn_count = 4
+    ; messages = fixture_text Agent_core.Types.User "another turn one" :: List.tl stored.messages
+    }
+  in
+  let reference =
+    save_over ~session_dir ~source changed |> installed_or_fail "the save of a changed first turn"
+  in
+  files_hold ~session_dir changed "the files hold the changed history";
+  check content_digest "the reference names it" (full_content_digest changed) reference.sha256
+;;
+
+let test_a_save_over_a_snapshot_another_save_replaced_is_refused () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun _sw ->
+  let session_dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
+  let sid = "save-over-stale" in
+  save_kept_ok ~keeper_name:kept_keeper ~session_dir
+    (fixture_checkpoint ~session_id:sid ~turn_count:1 [ fixture_text Agent_core.Types.User "turn one" ])
+    "save turn 1";
+  let turn = load_for_save_or_fail ~keeper_name:kept_keeper ~session_dir ~session_id:sid "the turn's load" in
+  let source = snapshot_or_fail ~session_dir ~session_id:sid "the read beside the turn" in
+  let taken = append turn ~turn_count:2 "the turn's message" in
+  check save_route "the read leaves the turn's proof in place" Onto_head
+    (save_route_of ~keeper_name:kept_keeper ~session_dir taken "the turn's save");
+  (match
+     save_over ~session_dir ~source
+       (append (Keeper_checkpoint_store.exact_snapshot_checkpoint source) ~turn_count:3 "too late")
+   with
+   | Error
+       (Keeper_checkpoint_store.Not_installed
+          { cause = Keeper_checkpoint_store.Source_changed (_ : Keeper_checkpoint_ref.t); _ }) -> ()
+   | Error (Keeper_checkpoint_store.Not_installed { cause; _ }) ->
+     failf "refused for another reason: %s"
+       (Keeper_checkpoint_store.checkpoint_cas_error_to_string cause)
+   | Error (Keeper_checkpoint_store.Installed _) | Ok (_ : Keeper_checkpoint_ref.t) ->
+     fail "a save over a replaced source was installed");
+  files_hold ~session_dir taken "the files still hold the turn's save"
+;;
+
 let test_exact_snapshot_after_reload_uses_decoded_message_encoding () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
@@ -591,7 +714,7 @@ let test_an_in_place_rewrite_is_not_the_source () =
   let mtime = Float.round (Unix.stat path).st_mtime in
   Unix.utimes path mtime mtime;
   let source_ref =
-    match Keeper_checkpoint_store.load_agent_core_with_ref ~session_dir ~session_id with
+    match load_with_ref ~session_dir ~session_id with
     | Ok (_, reference) -> reference
     | Error _ -> fail "source load failed"
   in
@@ -841,6 +964,12 @@ let suites =
             test_the_save_log_line_names_the_plan_route
       ; test_case "an exact snapshot of a turn encodes only the new messages" `Quick
             test_an_exact_snapshot_of_a_turn_encodes_only_the_new_messages
+      ; test_case "a save over the snapshot it goes on from encodes only the new messages" `Quick
+            test_a_save_over_the_snapshot_it_goes_on_from_encodes_only_the_new_messages
+      ; test_case "a save over a snapshot keeps what the candidate changed" `Quick
+            test_a_save_over_a_snapshot_keeps_what_the_candidate_changed
+      ; test_case "a save over a snapshot another save replaced is refused" `Quick
+            test_a_save_over_a_snapshot_another_save_replaced_is_refused
       ; test_case "an exact snapshot after reload names the decoded messages" `Quick
             test_exact_snapshot_after_reload_uses_decoded_message_encoding
       ; test_case "a save after a load for save encodes only the new messages" `Quick

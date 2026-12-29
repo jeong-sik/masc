@@ -18,7 +18,7 @@ let with_exact_source_fixture ~session_id f =
       "exact source seed save";
     let source_ref =
       match
-        Keeper_checkpoint_store.load_agent_core_with_ref ~session_dir ~session_id
+        load_with_ref ~session_dir ~session_id
       with
       | Ok (_, reference) -> reference
       | Error _ -> fail "exact source load failed"
@@ -71,7 +71,7 @@ let test_a_source_check_reads_the_head_not_the_messages () =
       "hash-only seed save";
     let source_value, source_ref =
       match
-        Keeper_checkpoint_store.load_agent_core_with_ref ~session_dir ~session_id
+        load_with_ref ~session_dir ~session_id
       with
       | Ok (checkpoint, reference) -> checkpoint, reference
       | Error _ -> fail "hash-only source load failed"
@@ -123,7 +123,7 @@ let test_exact_source_cas_allows_one_equal_turn_writer () =
       "CAS seed save";
     let source_ref =
       match
-        Keeper_checkpoint_store.load_agent_core_with_ref ~session_dir ~session_id
+        load_with_ref ~session_dir ~session_id
       with
       | Ok (_, reference) -> reference
       | Error _ -> fail "CAS source load failed"
@@ -168,7 +168,7 @@ let test_exact_source_cas_allows_one_equal_turn_writer () =
       1
       (Atomic.get left_observed + Atomic.get right_observed);
     match committed,
-      Keeper_checkpoint_store.load_agent_core_with_ref ~session_dir ~session_id
+      load_with_ref ~session_dir ~session_id
     with
     | [ (winner, committed_ref) ], Ok (checkpoint, disk_ref) ->
       let winner_observed, loser_observed, winner_ref =
@@ -203,7 +203,7 @@ let test_exact_source_cas_updates_canonical_watermark () =
       "CAS watermark seed save";
     let source_ref =
       match
-        Keeper_checkpoint_store.load_agent_core_with_ref ~session_dir ~session_id
+        load_with_ref ~session_dir ~session_id
       with
       | Ok (_, reference) -> reference
       | Error _ -> fail "CAS watermark source load failed"
@@ -242,7 +242,7 @@ let test_exact_source_cas_updates_canonical_watermark () =
        ;
        let disk_ref =
          match
-           Keeper_checkpoint_store.load_agent_core_with_ref ~session_dir ~session_id
+           load_with_ref ~session_dir ~session_id
          with
          | Ok (_, reference) -> reference
          | Error _ -> fail "release-failure installed checkpoint was not readable"
@@ -314,7 +314,7 @@ let test_post_rename_durability_unknown_is_installed () =
        | _ -> fail "post-rename durability auxiliary was not preserved");
       let disk_ref =
         match
-          Keeper_checkpoint_store.load_agent_core_with_ref ~session_dir ~session_id
+          load_with_ref ~session_dir ~session_id
         with
         | Ok (_, reference) -> reference
         | Error _ -> fail "post-rename candidate was not externally installed"
@@ -374,7 +374,7 @@ let test_pre_rename_write_failure_is_not_installed_and_retryable () =
         (error = write_error);
       check int "pre-rename failure emits no commit observer" 0 !observer_count;
       (match
-         Keeper_checkpoint_store.load_agent_core_with_ref ~session_dir ~session_id
+         load_with_ref ~session_dir ~session_id
        with
        | Ok (_, disk_ref) ->
          check bool

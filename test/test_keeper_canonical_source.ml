@@ -189,16 +189,17 @@ let test_what_comes_after_the_stored_history () =
    after it loads that checkpoint, and must not read it as another source. *)
 let test_an_installed_checkpoint_is_the_history_the_next_turn_loads () =
   with_session four_turns (fun session_dir ->
-    let stored, expected_source_ref =
-      match Store.load_agent_core_with_ref ~session_dir ~session_id with
+    let source =
+      match Store.load_agent_core_exact_snapshot ~session_dir ~session_id with
       | Ok loaded -> loaded
       | Error error -> failf "the stored checkpoint: %s" (Store.checkpoint_ref_load_error_to_string error)
     in
+    let stored = Store.exact_snapshot_checkpoint source in
     let admitted =
       { stored with Agent_core.Checkpoint.messages = stored.messages @ [ user "the approval settled" ] }
     in
     (match
-       Store.save_agent_core_if_source ~keeper_name ~session_dir ~expected_source_ref
+       Store.save_agent_core_over_snapshot ~keeper_name ~session_dir ~source
          ~boundary:Objects.Turn_continues admitted
        |> Store.require_confirmed_installation
      with

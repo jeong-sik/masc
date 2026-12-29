@@ -153,13 +153,48 @@ export function Schedule() {
   console.info(size, 'release files, full archive and draft comparison were all reachable')
 }
 
+// Expand an offscreen draft after a return. Its neighbours must follow
+// the text when the grid wraps to one column behind the open picture.
+async function checkLongNote(page, board, card, draft) {
+  const viewport = page.viewportSize()
+  const fold = card.getByRole('button', { name: '접기', exact: true })
+  const expand = card.getByRole('button', { name: '더 보기', exact: true })
+  await card.scrollIntoViewIfNeeded()
+  const height = () => card.evaluate(node => node.getBoundingClientRect().height)
+  const compact = await height()
+  await expand.click()
+  await fold.waitFor()
+  assert(await height() > compact, 'An expanded note must grow beyond its previous height')
+  await card.locator(':scope > a').click()
+  await board.locator('figure[data-draft="' + draft + '"] img.db-page[src]').first().waitFor()
+  try {
+    await page.setViewportSize({ width: 760, height: viewport.height })
+    await page.goBack()
+    await card.scrollIntoViewIfNeeded()
+    await fold.waitFor()
+    assert(await card.evaluate(node => {
+      const bounds = node.getBoundingClientRect()
+      const next = node.nextElementSibling.getBoundingClientRect()
+      const content = node.querySelector(':scope > div').getBoundingClientRect()
+      return content.bottom <= bounds.bottom + 1 && next.top >= bounds.bottom
+    }), 'Returning to a narrower history must keep the note inside its own row')
+    const tall = await height()
+    await fold.click()
+    await expand.waitFor()
+    assert(await height() < tall, 'Folding the note must give the space back to the list')
+    console.info('DESIGN_NOTE Open, return in one column and fold')
+  } finally {
+    await page.setViewportSize(viewport)
+  }
+}
+
 async function scrollHistory({ page, board, installation, designs, cards, capture }) {
   // Keep the assets identical across revisions to isolate the cost of
   // scrolling the board from the cost of downloading and decoding images.
   const design = 'season', count = 160
   const drafts = Array.from({ length: count }, (_, i) => {
     const n = count - i
-    return aDraft(n, [cards[i % cards.length].shot], { from: n === 1 ? null : 1 })
+    return aDraft(n, [cards[i % cards.length].shot], { from: n === 1 ? null : 1, note: i === count / 2 ? NOTE : '' })
   })
   const pins = drafts.map(({ n, shots: [shot] }) => ({
     id: n, draft: n, frame: shot.frame, picture: shot.picture, x: 12, y: 40, say: String(n), at: 1798000000,
@@ -221,6 +256,19 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
       const { top, bottom } = image.getBoundingClientRect()
       return image.src === original && top < innerHeight && bottom > 0
     }, url), 'Back should restore the same picture in view without fetching another copy')
+    // The browser chooses the rendering margin. Report how many distant
+    // pictures it skipped without requiring a specific margin or timing.
+    const pending = await table.evaluate(root => {
+      const images = [...root.querySelectorAll('.db-drawn > a img')]
+      if (!images[0]?.checkVisibility) return null
+      return images.filter(img => !img.checkVisibility({ contentVisibilityAuto: true })).length
+    })
+    console.info('DESIGN_RETURN', JSON.stringify({ count, pending }))
+    if (page.context().browser().browserType().name() === 'chromium') {
+      assert(pending > 0, 'Returning to the last draft should skip rendering distant pictures')
+      assert(await thumbnail.evaluate(img => img.checkVisibility({ contentVisibilityAuto: true })),
+        'The restored picture must render immediately')
+    }
     const step = 36
     const short = await table.evaluate(scroll, step)
     assert(Math.abs(await table.evaluate(root => root.scrollTop) - step * short.length) < 1)
@@ -245,6 +293,7 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
       assert(focused, 'Leave the keyboard focus ring unobstructed by the thumbnail hover outline')
     }
     await capture(page, 'desktop-design-history')
+    await checkLongNote(page, board, table.locator('.db-drawn').nth(count / 2), count / 2)
     // This time the design goes away while the reader is in the draft.
     await oldest.locator(':scope > a').click()
     await board.locator('figure[data-draft="1"] img.db-page[src]').first().waitFor()

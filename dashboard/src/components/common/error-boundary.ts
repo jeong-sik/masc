@@ -91,7 +91,7 @@ export class ErrorBoundary extends Component<Props, State> {
               </div>
               <button
                 type="button"
-                className="mt-3 inline-flex min-h-[var(--ctrl-h-sm,26px)] cursor-pointer items-center justify-center gap-2 rounded-[var(--radius-sm)] border border-[var(--color-status-warn)]/40 bg-transparent px-3 py-1.5 text-xs text-[var(--color-status-warn)] transition-colors hover:bg-[var(--color-status-warn)]/20 motion-safe:active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+                className="mt-3 inline-flex min-h-[var(--ctrl-h-sm,26px)] cursor-pointer items-center justify-center gap-2 rounded-[var(--radius-sm)] border border-[var(--color-status-warn)]/40 bg-transparent px-3 py-1.5 text-xs text-[var(--color-status-warn)] transition-colors hover:bg-[var(--color-status-warn)]/20 active:bg-[var(--bg-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
                 onClick=${this.reset}
               >
                 <${RefreshCcw} size=${12} />
@@ -118,7 +118,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <div className="mt-3 flex flex-wrap gap-2">
               <button
                 type="button"
-                className="inline-flex min-h-[var(--ctrl-h-sm,26px)] cursor-pointer items-center justify-center gap-2 rounded-[var(--radius-sm)] border border-[var(--color-border-default)] bg-[var(--color-bg-elevated)] px-3 py-1.5 text-xs text-[var(--color-fg-secondary)] transition-colors hover:bg-[var(--color-bg-hover)] motion-safe:active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+                className="inline-flex min-h-[var(--ctrl-h-sm,26px)] cursor-pointer items-center justify-center gap-2 rounded-[var(--radius-sm)] border border-[var(--color-border-default)] bg-[var(--color-bg-elevated)] px-3 py-1.5 text-xs text-[var(--color-fg-secondary)] transition-colors hover:bg-[var(--color-bg-hover)] active:bg-[var(--bg-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
                 onClick=${this.reset}
               >
                 <${RefreshCcw} size=${12} />
@@ -126,7 +126,7 @@ export class ErrorBoundary extends Component<Props, State> {
               </button>
               <button
                 type="button"
-                className="inline-flex min-h-[var(--ctrl-h-sm,26px)] cursor-pointer items-center justify-center gap-2 rounded-[var(--radius-sm)] border border-[var(--color-status-err)] bg-[var(--color-status-err)] px-3 py-1.5 text-xs font-semibold text-[var(--color-bg-page)] transition-colors hover:opacity-90 motion-safe:active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+                className="inline-flex min-h-[var(--ctrl-h-sm,26px)] cursor-pointer items-center justify-center gap-2 rounded-[var(--radius-sm)] border border-[var(--color-status-err)] bg-[var(--color-status-err)] px-3 py-1.5 text-xs font-semibold text-[var(--color-bg-page)] transition-colors hover:opacity-90 active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
                 onClick=${this.reload}
               >
                 <${RotateCw} size=${12} />

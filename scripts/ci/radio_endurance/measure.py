@@ -116,10 +116,14 @@ async def serve(station,client,children):
             result={"at":round(started-epoch,3),"status_ms":round(latency,3),"tv":tv[:2],"radio":radio[:2],
               "latest_bytes":[tv[3],radio[3]],"files":len(sizes),"bytes":sum(sizes),
               "rss_kib":peak(Path("/proc",str(child.pid))),"confirmed":row["viewers"],"painted":row["painted"],
+              "last_interval":row["output"].get("last_interval"),
               "encoder_late_ms":row["output"].get("encoder_late_ms"),"worst_encoder_late_ms":row["output"].get("max_encoder_late_ms"),
               "largest_jpeg_bytes":row.get("largest_jpeg_bytes"),"jpeg_limit_bytes":row.get("jpeg_limit_bytes"),
               "ack_ms":row["paint_delay_ms"],"accepted":row["accepted"],"held":row["output"]["held_frames"],
               "slate":row["output"]["slate_frames"],"silent":row["output"]["silent_blocks"],"sent":row["output"]["frames"]}
+            if (recent:=result["last_interval"]):
+                assert sum(recent[k] for k in ("fresh","held","slate"))==recent["seconds"]*row["output"]["fps"]
+                assert recent["end_frame"]<=result["sent"]
             if rows: assert rows[-1]["painted"]<result["painted"]
             rows.append(result)
             if len(rows)%15==0: print('sample',result,flush=True)

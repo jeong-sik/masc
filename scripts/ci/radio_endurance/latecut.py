@@ -38,6 +38,8 @@ async def trial(home):
     tx.picture=Frame(a,red,1,time.monotonic())
     class SlowCut(Simulcast):
         async def _sample(self,due,previous,slate):
+            if self.frames==48:
+                details["observed_interval"]=self.report().get("last_interval")
             if self.frames!=36:
                 return await super()._sample(due,previous,slate)
             tx.invalidate()
@@ -87,5 +89,7 @@ async def trial(home):
     assert len(rgb)>=120 and rgb[35][0]>230 and min(rgb[36])>40 and rgb[37][2]>230
     assert abs(cycles(1)-600)<=2 and abs(cycles(8)-1000)<=2
     assert details["middle_peak"]<8 and enc.slate_frames==1
+    if row:=details["observed_interval"]:
+        assert row=={"seconds":2,"end_frame":48,"fresh":1,"slate":1,"held":22,"silent":1},row
 with tempfile.TemporaryDirectory() as tmp:
     asyncio.run(trial(Path(tmp)))

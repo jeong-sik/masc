@@ -127,6 +127,48 @@ test('what goes wrong only with other content is told, and what was changed', PA
     assert.deepEqual(scoped.lists.map(l => idOf(l.at)), ['two'])
   })
 
+  await t.test('calendar padding and event lists keep their own scope', async () => {
+    const days = Array.from({ length: 42 }, (_, i) => String((i + 28) % 30 + 1))
+    const table = (id: string, cells: string[]) => {
+      const rows = Array.from({ length: cells.length / 7 }, (_, i) =>
+        '<tr>' + cells.slice(i * 7, i * 7 + 7).map(day => `<td>${day}</td>`).join('') + '</tr>')
+      return `<table><tbody id="${id}">${rows.join('')}</tbody></table>`
+    }
+    const padded = days.slice(0, 35).map((day, i) => i < 2 || i >= 32 ? '' : day)
+    const html = table('blank', padded)
+      + table('spans', padded).replace('<td></td><td></td>', '<td colspan="2"></td>')
+      + table('six', days)
+      + table('events', days.map((day, i) => i === 13 ? day + '<ul id="appointments"><li>Rye</li></ul>' : day))
+      + '<ul id="grid" style="display:grid;grid-template-columns:repeat(7,1fr)">'
+      + days.map(day => `<li>${day}</li>`).join('') + '</ul>'
+      + '<ul id="vertical">' + days.map(day => `<li>${day}</li>`).join('') + '</ul>'
+    const { idOf } = idsIn(html)
+    for (const stress of ['many', 'empty'] as const) {
+      const { done } = await changed(eyes, html, stress)
+      assert.ok(done.stress === 'empty' || done.stress === 'many')
+      assert.deepEqual(done.lists.map(list => [idOf(list.at), list.was]), [['appointments', 1], ['vertical', 42]])
+    }
+  })
+
+  await t.test('a wrapper or an implicit tbody does not hide the list message', async () => {
+    const html = `<style>p { display:none } body:not(:has(li, td)) p { display:block }</style>
+      <section><table id="orders"><tr><td>Rye</td></tr></table><p id="noOrders">No orders</p></section>
+      <article><div class="scroll"><ul id="loaves"><li>Oats</li></ul></div><p id="noLoaves">No loaves</p></article>
+      <table id="delivery" aria-describedby="noDeliveries"><tr><td>Spelt</td></tr></table>
+      <aside><p id="noDeliveries">No deliveries</p></aside>`
+    const { idOf } = idsIn(html)
+    const { done } = await changed(eyes, html, 'empty')
+    assert.ok(done.stress === 'empty')
+    assert.deepEqual(done.lists.map(l => [idOf(l.at), l.says && idOf(l.says.at)]), [
+      ['orders', 'noOrders'], ['loaves', 'noLoaves'], ['delivery', 'noDeliveries'],
+    ])
+    const bare = `<style>p { display:none } body:not(:has(li)) p { display:block }</style>
+      <p id="far">Page updated</p><hr><ul><li>Oats</li></ul><p id="next">Nothing baked today</p>`
+    const alone = (await changed(eyes, bare, 'empty')).done
+    assert.ok(alone.stress === 'empty')
+    assert.deepEqual(alone.lists.map(l => l.says && idsIn(bare).idOf(l.says.at)), ['next'])
+  })
+
   await t.test('only an associated message accounts for an emptied list', async () => {
     const html = `<style>
       #global, #specific, #common { display: none }

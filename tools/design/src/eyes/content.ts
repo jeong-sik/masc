@@ -60,14 +60,44 @@ function filled({ kids, style, shown, isDrawn }: Inside, of: string): Element[][
  */
 function tellDays(calendar: readonly (readonly string[])[], { kids, shown }: Inside): (all: readonly Element[]) => boolean {
   const WEEK = 7, MONTH_LENGTHS = [28, 29, 30, 31], UTC_DAY_MS = 24 * 60 * 60 * 1000
+  const MAX_WEEKS = Math.ceil((WEEK - 1 + Math.max(...MONTH_LENGTHS)) / WEEK)
   const MIN_NAMED_DAYS = 3 // Require a sequence, even in a partial week.
-  const isMonth = (rows: readonly Element[]) => {
-    if (!rows.every(row => row.matches('tr, [role="row"]'))) return false
-    const weeks = rows.map(row => [...kids(row)].filter(cell => shown(cell)))
-    if (!weeks.every(week => week.length === WEEK && week.every(cell => cell.matches('td, [role="gridcell"], [role="cell"]')))) return false
-    const cells = weeks.flat()
+  // Rows include blank padding, which `filled` intentionally omits from
+  // list items. Keep the search within this group, including for flat lists.
+  const weekCells = (all: readonly Element[]): Element[] => {
+    if (all.every(row => row.matches('tr, [role="row"]'))) {
+      if (all.length > MAX_WEEKS) return []
+      const cells: Element[] = []
+      for (const row of all) {
+        let columns = 0
+        for (const cell of kids(row)) {
+          if (!shown(cell)) continue
+          if (!cell.matches('td, [role="gridcell"], [role="cell"]')) return []
+          const span = cell instanceof HTMLTableCellElement ? cell.colSpan : Number(cell.getAttribute('aria-colspan') ?? 1)
+          if (!Number.isInteger(span) || span < 1 || columns + span > WEEK || (span > 1 && cell.textContent?.trim())) return []
+          columns += span
+          for (let i = 0; i < span; i++) cells.push(cell)
+        }
+        if (columns !== WEEK) return []
+      }
+      return cells
+    }
+    if (!all.every(e => e.matches('li, [role="listitem"]'))) return []
+    const cells = [...kids(all[0]!.parentElement!)].filter(shown)
+    if (cells.length < MONTH_LENGTHS[0]! || cells.length > MAX_WEEKS * WEEK || cells.length % WEEK || !cells.every(e => e.matches('li, [role="listitem"]'))) return []
+    // A vertical numbered list is ambiguous. Require a laid-out week.
+    const boxes = cells.map(e => e.getBoundingClientRect())
+    return boxes.every(({ left, top }, i) => left === boxes[i % WEEK]!.left
+      && top === boxes[i - i % WEEK]!.top && (i < WEEK || top > boxes[i - WEEK]!.top))
+      && new Set(boxes.slice(0, WEEK).map(b => b.left)).size === WEEK ? cells : []
+  }
+  const isMonth = (all: readonly Element[]) => {
+    const slots = weekCells(all)
+    const firstDay = slots.findIndex(e => e.textContent?.trim())
+    if (firstDay < 0) return false
+    const cells = slots.slice(firstDay, slots.findLastIndex(e => e.textContent?.trim()) + 1)
     const dates = cells.map(cell => {
-      const time = cell.querySelector('time[datetime]')
+      const time = cell.querySelector(':scope > time[datetime]')
       return time && shown(time) ? time.getAttribute('datetime') : null
     })
     if (dates.every(date => date && /^\d{4}-\d\d-\d\d$/.test(date))) {
@@ -75,14 +105,20 @@ function tellDays(calendar: readonly (readonly string[])[], { kids, shown }: Ins
       return stamps.every((stamp, i) => Number.isFinite(stamp) && new Date(stamp).toISOString().startsWith(dates[i]!)
         && (i === 0 || stamp - stamps[i - 1]! === UTC_DAY_MS))
     }
-    const days = cells.map(cell => cell.textContent?.trim() ?? '')
+    // Read the day label, never the list of events under it.
+    const days = cells.map(cell => {
+      const label = [...cell.childNodes].find(node => node.textContent?.trim() && (!(node instanceof Element) || shown(node)))
+      return label instanceof Element && label.matches('ul, ol, table, [role="list"]') ? '' : label?.textContent?.trim() ?? ''
+    })
     if (!days.every(day => /^\d{1,2}$/.test(day))) return false
     const numbers = days.map(Number), first = numbers.indexOf(1)
-    if (first < 0 || first >= WEEK) return false
-    // A bare 1..28, even wrapped every seven numbers, is still ambiguous.
+    if (first < 0 || firstDay + first >= WEEK) return false
+    // A bare 1..28 (even in seven columns) could equally be seat numbers.
+    // A six-week calendar may show more than a week of the next month.
     const next = numbers.indexOf(1, first + 1)
     const end = next < 0 ? numbers.length : next
-    if ((first === 0 && next < 0) || !MONTH_LENGTHS.includes(end - first) || numbers.length - end >= WEEK) return false
+    if ((firstDay + first === 0 && end === slots.length)
+      || !MONTH_LENGTHS.includes(end - first)) return false
     return numbers.every((n, i) => n >= 1 && n <= 31 && (i === 0 || n === numbers[i - 1]! + 1
       || (n === 1 && MONTH_LENGTHS.includes(numbers[i - 1]!))))
   }
@@ -139,8 +175,8 @@ texts.uses = [inside, filled, isIn]
 export async function grow(mark: string, of: string, at: string | null, calendar: readonly (readonly string[])[]): Promise<Grown[]> {
   const TIMES = 4, MOST_NEW = 1000   // Elements in all: a page takes the longer to be read the more it holds.
   const tools = inside(mark), areDays = tellDays(calendar, tools)
-  const groups = filled(tools, of).filter(all => isIn(all[0]!.parentElement, mark, at))
-  const chosen = groups.filter(all => !areDays(all) && groups.every(g => g === all || !g.some(e => e.contains(all[0]!)) || g[0]!.contains(all[0]!)))
+  const groups = filled(tools, of).filter(all => isIn(all[0]!.parentElement, mark, at) && !areDays(all))
+  const chosen = groups.filter(all => groups.every(g => g === all || !g.some(e => e.contains(all[0]!)) || g[0]!.contains(all[0]!)))
   const grown: Grown[] = [], pictures: HTMLImageElement[] = []
   // The innermost come first, and what is put after the outer ones is made of those whose own lists stayed.
   for (const all of chosen.toReversed()) {
@@ -184,18 +220,32 @@ export async function empty(mark: string, of: string, at: string | null, calenda
         if (name) marks.add(name)
       }
     }
-    include(holder)
-    // A message may be elsewhere, including one explicitly shared by two lists.
-    for (const attribute of ['aria-describedby', 'aria-details']) {
-      for (const id of holder.getAttribute(attribute)?.split(/\s+/) ?? []) {
-        const target = document.getElementById(id)
-        if (target) include(target)
+    if (holder !== document.body) include(holder)
+    // Authors link a table, even when the browser inserts a tbody.
+    const table = holder.matches('tbody, [role="rowgroup"]') ? holder.closest('table, [role="table"], [role="grid"]') : null
+    for (const source of table ? [holder, table] : [holder]) {
+      for (const attribute of ['aria-describedby', 'aria-details']) {
+        for (const id of source.getAttribute(attribute)?.split(/\s+/) ?? []) {
+          const target = document.getElementById(id)
+          if (target) include(target)
+        }
       }
     }
-    // A sibling may explain this list only in its own container. A scoped
-    // stress still has to account for other lists that were left in place.
-    const parent = holder.parentElement
-    if (parent && parent !== document.body && !holders.some(other => other !== holder && parent.contains(other))) include(parent)
+    // Ascend through wrappers around a single list, stopping at its region
+    // or a shared parent. A scoped stress also counts untouched lists.
+    let own = holder
+    while (own !== document.body && own.parentElement && !own.matches('section, article, aside, main, form, dialog, [role="region"]')) {
+      const parent: Element = own.parentElement
+      if (holders.some(other => other !== holder && parent.contains(other))) break
+      if (parent === document.body) {
+        for (const sibling of [own.previousElementSibling, own.nextElementSibling]) {
+          if (sibling && !sibling.matches('section, article, header, footer, nav, aside, main')) include(sibling)
+        }
+        break
+      }
+      include(parent)
+      own = parent
+    }
     return [...marks]
   }
 

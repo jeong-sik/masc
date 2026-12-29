@@ -95,6 +95,12 @@ val render :
     arrived and that they stay queued; it gives each row's urgency, age and
     description.
 
+    For a routed Board comment with readable identities, the preview gives
+    the post and comment arguments for [masc_board_post_get]. These name
+    the queued comment, even when another comment has the same author and
+    title. The caller filters rows by readership before projection. The
+    preview does not copy the comment body, grant access or consume the row.
+
     A [Tool_result_ready] row points at its receipt by SHA-256, a number the
     model never held. [receipt] resolves that identity: when it answers, the
     row's line goes on with the receipt's [call_id], [tool] and [outcome], each

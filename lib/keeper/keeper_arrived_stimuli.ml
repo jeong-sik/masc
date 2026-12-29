@@ -149,10 +149,50 @@ let preview_arrival (selection : Keeper_event_queue_state.pending_selection) =
   | Some _ | None -> selection.source.arrived_at
 ;;
 
+(* Two comments on one post can have the same author and title. A running
+   turn can check which one arrived without guessing from those words. Use
+   the same queued identities as turn intake and leave access to the reader. *)
+let with_comment_reference (stimulus : Keeper_event_queue.stimulus) line =
+  let module Signal = Keeper_world_observation_board_signal in
+  match stimulus.payload with
+  | Board_signal ({kind = Comment_added _; _} as signal)
+  | Board_attention {signal = ({kind = Comment_added _; _} as signal); _} ->
+    let post_id = stimulus.post_id in
+    (match Board.Post_id.of_string post_id,
+           Signal.board_observation_of_board_stimulus ~post_id signal with
+     | Ok post, Ok {kind = Observed_comment_added {comment_id; _}; _} ->
+       let args =
+         `Assoc [ "post_id", `String (Board.Post_id.to_string post)
+                ; "comment_id", `String (Board.Comment_id.to_string comment_id) ]
+       in
+       Printf.sprintf "masc_board_post_get %s — %s" (Yojson.Safe.to_string args) line
+     | (Error _, _ | _, Error _
+       | Ok _, Ok {kind = (Observed_post_created | Observed_post_updated _
+                          | Observed_reaction_changed _ | Observed_vote_cast _); _}) ->
+       line)
+  | Board_signal {kind = (Post_created | Post_updated _ | Reaction_changed _ | Vote_cast _); _}
+  | Board_attention
+      {signal = {kind = (Post_created | Post_updated _ | Reaction_changed _ | Vote_cast _); _}; _}
+  | Tool_result_ready _
+  | Board_routing_pending _
+  | Bootstrap
+  | Schedule_due _
+  | Connector_attention _
+  | Hitl_resolved _
+  | Ask_answered _
+  | Completion_authority_rejected _
+  | Task_cancelled _
+  | Workspace_message _
+  | Delegate_completed _
+  | Check_run_finished _ | Fork_completed _
+  | Task_outcome _
+  | Patchbay_event _ -> line
+;;
+
 let preview (stimulus : Keeper_event_queue.stimulus) =
   let line = Keeper_reaction_ledger.stimulus_payload_preview stimulus.payload in
   match cue_for_preview stimulus with
-  | None -> line
+  | None -> with_comment_reference stimulus line
   | Some ((cue : Keeper_event_queue.patchbay_cue), event_id) ->
       let evidence = if Patchbay_signal.is_webhook_event_id event_id
         then " webhook_event_id=" ^ event_id else "" in

@@ -105,6 +105,71 @@ let written (result : Host.dynamic_tool_result) =
   | Some notify -> notify ()
   | None -> fail "the result has no physical-write token"
 
+let test_read_the_comment_that_arrived () =
+  with_workspace @@ fun ~base_path ~config ->
+  let meta = register_keeper ~base_path in
+  get (Keeper_meta_store.replace_snapshot config meta);
+  declare_reader_aliases ~base_path [];
+  Eio.Switch.run @@ fun result_scope ->
+  let tool = project ~arrived_stimuli:Host.Arrived_stimuli_from_workspace ~result_scope ~base_path in
+  let public = post Board.Public "Assignment" "Handoff" in
+  let direct = post Board.Direct "Private assignment" ("@" ^ addressed_reader ^ " Handoff") in
+  let arrive_at = Time_compat.now () +. 60. in
+  let comment (post : Board.post) content wrap =
+    let post_id = Board.Post_id.to_string post.id in
+    let saved =
+      match Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator
+              ~post_id ~author ~content () with
+      | Ok c -> c
+      | Error error -> fail (Board.show_board_error error)
+    in
+    let comment_id = Board.Comment_id.to_string saved.id in
+    let signal : Keeper_event_queue.board_stimulus =
+      { kind = Comment_added {comment_id; parent_id = None}
+      ; author; title = post.title; content; hearth = None; updated_at = Some saved.created_at
+      ; audience = Audience_thread_participants }
+    in
+    let row : Keeper_event_queue.stimulus =
+      { post_id; payload = wrap signal; urgency = Normal; arrived_at = arrive_at }
+    in
+    row, comment_id
+  in
+  let routed signal = Keeper_event_queue.Board_signal signal in
+  let first, first_id = comment public "Earlier assignment" routed in
+  let next, next_id = comment public "Revised assignment" (fun signal ->
+    Keeper_event_queue.Board_attention
+      { candidate_id = "correction"; signal; admission = Judged_relevant }) in
+  let hidden, hidden_id = comment direct "Private assignment" routed in
+  let queued = [first; next; hidden] in
+  Keeper_event_queue_persistence.persist ~base_path ~keeper_name
+    (List.fold_left Keeper_event_queue.enqueue Keeper_event_queue.empty queued);
+  let result = tool.call ~call_id:"check-arrivals" (`Assoc []) in
+  (* Pass the projected arguments back through the Board tool as this
+     Keeper. Both readable comments have the same author and post title. *)
+  let reader = Keeper_board_audience.reader_for_keeper meta in
+  let read line =
+    match String.index_opt line '{', String.index_opt line '}' with
+    | Some start, Some stop when stop > start ->
+      let args = Yojson.Safe.from_string (String.sub line start (stop - start + 1)) in
+      let page = Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client
+          "masc_board_post_get" args in
+      check bool "preview identifies a readable comment" true (Tool_result.is_success page);
+      let id = Yojson.Safe.Util.(args |> member "comment_id" |> to_string) in
+      let body = Tool_result.message page in
+      Some (id, has body "Earlier assignment", has body "Revised assignment")
+    | _ -> None
+  in
+  let reads = String.split_on_char '\n' result.content |> List.filter_map read in
+  check (list (triple string bool bool)) "each address opens just its comment"
+    (List.sort compare [first_id, true, false; next_id, false, true]) (List.sort compare reads);
+  check bool "an unreadable Direct comment supplies no address" false
+    (has result.content hidden_id || has result.content (Board.Post_id.to_string direct.id));
+  check bool "checking a preview leaves the content on the Board" false
+    (has result.content "Revised assignment" || has result.content "Earlier assignment");
+  written result;
+  check int "the preview and both Board reads leave the arrivals queued" (List.length queued)
+    (List.length (get (Keeper_registry_event_queue.pending_selections_result ~base_path keeper_name)))
+
 let test_a_tool_result_lists_only_the_rows_the_keeper_can_read () =
   with_workspace @@ fun ~base_path ~config ->
   get (Keeper_meta_store.replace_snapshot config (register_keeper ~base_path));
@@ -213,6 +278,8 @@ let () =
     ["official-client tool result",
      [ test_case "lists only the rows the Keeper can read" `Quick
          test_a_tool_result_lists_only_the_rows_the_keeper_can_read
+     ; test_case "open two new comments from one author on one post" `Quick
+         test_read_the_comment_that_arrived
      ; test_case "lists nothing without readership metadata" `Quick
          test_without_readership_metadata_a_tool_result_lists_nothing
      ; test_case "Completion_review disables arrived-stimuli reads" `Quick

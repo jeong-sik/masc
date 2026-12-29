@@ -19,6 +19,7 @@ import {
 } from '../../test-support/auth-session'
 import { routed } from '../../test-support/routed-screen'
 import { answer, answering } from './credentials.test-fixture'
+import { AllowlistTab } from './allowlist-tab'
 import { AccountWorkspace } from './index'
 import { PersonalKeyForm } from './personal-key-form'
 import { wireMember, wireMembers, wirePermissionSet, wirePermissionSets } from './members.test-fixture'
@@ -1258,7 +1259,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     await act(async () => {
-      render(routed(AccountWorkspace, { subroute: 'allowlist', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+      render(routed(AllowlistTab, {}), { container })
     })
     const form = await waitFor(() => {
       const el = container.querySelector<HTMLFormElement>('form')
@@ -1276,9 +1277,12 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(postCount).toBe(1)
     expect(submitBtn.disabled).toBe(true)
 
-    // Advancing sessionEpoch immediately resets submitting so the new epoch is not wedged
+    // Advancing sessionEpoch immediately resets submitting in-place without remounting
     act(() => { bumpSessionEpoch() })
-    await waitFor(() => expect(submitBtn.disabled).toBe(false))
+    await waitFor(() => {
+      expect(submitBtn.isConnected).toBe(true)
+      expect(submitBtn.disabled).toBe(false)
+    })
     await act(async () => {
       resolvePost!(jsonResp({ registration_id: 'reg-stale', previously_deleted: false }))
     })

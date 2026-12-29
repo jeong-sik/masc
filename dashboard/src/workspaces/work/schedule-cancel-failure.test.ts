@@ -115,7 +115,9 @@ describe('SchedulesTab sessionEpoch busy reset', () => {
     // Advancing sessionEpoch while the old write is still unresolved immediately clears busyAction.
     act(() => { bumpSessionEpoch() })
     await waitFor(() => expect(view.queryByRole('dialog')).toBeNull())
-    await waitFor(() => expect(editButton.disabled).toBe(false))
+    await waitFor(() => {
+      expect((view.getByRole('button', { name: '수정' }) as HTMLButtonElement).disabled).toBe(false)
+    })
     expect((view.getByRole('button', { name: '예약 취소' }) as HTMLButtonElement).disabled).toBe(false)
 
     // Settling the superseded write afterwards does not re-disable buttons or disturb the new epoch.
@@ -123,6 +125,6 @@ describe('SchedulesTab sessionEpoch busy reset', () => {
       resolveWrite(Response.json({ ok: true, data: { schedule_id: linked.schedule_id, schedule_instance_id: 'stale' } }))
       await Promise.resolve()
     })
-    expect(editButton.disabled).toBe(false)
+    expect((view.getByRole('button', { name: '수정' }) as HTMLButtonElement).disabled).toBe(false)
   })
 })

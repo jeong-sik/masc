@@ -597,7 +597,7 @@ describe('Dashboard Discord reply', () => {
 
   it('keeps aria-describedby on transport and attachment errors without marking the textarea aria-invalid', async () => {
     vi.stubGlobal('fetch', vi.fn(async (path: string) => {
-      if (path.endsWith('/api/v1/attachments')) return json({ error: 'upload rejected' }, 413)
+      if (path.endsWith('/api/v1/attachments')) return json({ code: 'payload_too_large', error: 'upload rejected' }, 413)
       return json({ error: 'rate limited by gateway' }, 429)
     }))
     await mount()
@@ -605,7 +605,7 @@ describe('Dashboard Discord reply', () => {
 
     // Attachment upload error links via aria-describedby without aria-invalid
     await pick('large.pdf')
-    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('upload rejected'))
     const attAlert = container.querySelector<HTMLElement>('[role="alert"]')!
     expect(textarea.getAttribute('aria-invalid')).toBeNull()
     expect(textarea.getAttribute('aria-describedby')?.split(/\s+/)).toContain(attAlert.id)

@@ -1000,8 +1000,8 @@ describe('Keeper connections', () => {
     fireEvent.click(approve)
     const input = card.getByLabelText('inbound 서명 키') as HTMLInputElement
 
-    // Local key format validation sets aria-invalid="true"
-    fireEvent.input(input, { target: { value: 'too-short' } })
+    // Local key format validation (leading/trailing space on masc_v1) sets aria-invalid="true"
+    fireEvent.input(input, { target: { value: ' leading-space ' } })
     expect(input.getAttribute('aria-invalid')).toBe('true')
     expect(input.getAttribute('aria-describedby')).toBeTruthy()
 

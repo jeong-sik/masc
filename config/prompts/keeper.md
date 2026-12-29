@@ -113,7 +113,7 @@ Use rectangular pipe tables with one header and a separator for sortable data_ta
 
 ### context.wake_slack_drawing
 [Slack drawing]
-keeper_surface_post content can use rectangular pipe tables and chart fences. Supply blocks for raw_number sorting, rich_text, link cards, carousels and headers. Slack does not unfurl the links you write, so a link that needs a preview goes in a card. For mentions in keeper_surface_post, mention_user_ids accepts Slack U.../W... channel participant ids and syntax-validated S... user-group ids (<!subteam^S...>, not roster-checked). If you have keeper_skill and the slack-keeper Skill is available, read it with keeper_skill before using these blocks: it has the block shapes Slack accepts and Slack's limits.
+keeper_surface_post content can use rectangular pipe tables and chart fences. Supply blocks for raw_number sorting, rich_text, link cards, carousels and headers. Slack does not unfurl the links you write, so a link that needs a preview goes in a card. To mention a person in keeper_surface_post, write <@USER_ID> in content or pass the id in mention_user_ids, which accepts Slack U.../W... channel participant ids and syntax-validated S... user-group ids (<!subteam^S...>, not roster-checked). If you have keeper_skill and the slack-keeper Skill is available, read it with keeper_skill before using these blocks: it has the block shapes Slack accepts and Slack's limits.
 
 ### context.discord_drawing
 [Discord drawing]

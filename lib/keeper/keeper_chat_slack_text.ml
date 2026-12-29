@@ -81,6 +81,30 @@ let subteam_mention_len_at text pos =
           scan_label (id_end + 1)
         | _ -> None
 
+(* The person a bare [<@ID>] at [pos] calls. What a post asks to mention and
+   what the escape below keeps are both read here, so they cannot differ. *)
+let user_mention_at text pos =
+  let opening = "<@" in
+  let length = String.length text in
+  let id_start = pos + String.length opening in
+  if id_start > length
+     || not (String.equal (String.sub text pos (String.length opening)) opening)
+  then None
+  else
+    let rec id_end i =
+      if i >= length then None
+      else
+        match text.[i] with
+        | 'A' .. 'Z' | '0' .. '9' -> id_end (i + 1)
+        | '>' -> Some i
+        | _ -> None
+    in
+    match id_end id_start with
+    | None -> None
+    | Some stop ->
+      let id = String.sub text id_start (stop - id_start) in
+      if Keeper_surface_post.valid_slack_user_id id then Some id else None
+
 (* [text] with [escape] applied to all of it but the people (and, when
    [allow_subteam] is true, Slack user-group tokens [<!subteam^S...>]) it may
    mention. [mentionable] holds allowed Slack user ids; non-user ids such as
@@ -88,20 +112,8 @@ let subteam_mention_len_at text pos =
    whitespace-free [<!subteam^S...>] tokens are kept, so a live flush never
    carries half of one. *)
 let escape_keeping_mentions ?(allow_subteam = false) ~mentionable ~escape text =
-  let mentions =
-    List.filter_map
-      (fun id ->
-         if Keeper_surface_post.valid_slack_user_id id
-         then Some (mention_of_user_id id)
-         else None)
-      mentionable
-  in
   let length = String.length text in
   let buffer = Buffer.create length in
-  let mention_at pos mention =
-    let width = String.length mention in
-    pos + width <= length && String.equal (String.sub text pos width) mention
-  in
   let add_escaped first stop =
     Buffer.add_string buffer (escape (String.sub text first (stop - first)))
   in
@@ -110,9 +122,10 @@ let escape_keeping_mentions ?(allow_subteam = false) ~mentionable ~escape text =
     else
       let kept_len =
         if text.[pos] = '<' then
-          match List.find_opt (mention_at pos) mentions with
-          | Some mention -> Some (String.length mention)
-          | None ->
+          match user_mention_at text pos with
+          | Some id when List.mem id mentionable ->
+            Some (String.length (mention_of_user_id id))
+          | Some _ | None ->
             if allow_subteam then subteam_mention_len_at text pos else None
         else None
       in
@@ -140,6 +153,29 @@ let draw_reply ?mask ?block_budget ~open_fence text =
     <= Slack_limits.markdown_text_chars
   in
   Keeper_chat_slack_chart.split ?block_budget ~fits ~open_fence text
+
+(* A chart's labels leave the prose, so an id among them calls nobody. *)
+let called_user_ids content =
+  let prose = (draw_reply ~open_fence:Keep content).Keeper_chat_slack_chart.text in
+  let rec scan called pos =
+    match String.index_from_opt prose pos '<' with
+    | None -> List.sort_uniq String.compare called
+    | Some start ->
+      let called =
+        match user_mention_at prose start with
+        | Some id -> id :: called
+        | None -> called
+      in
+      scan called (start + 1)
+  in
+  scan [] 0
+
+let uncalled ~mention_user_ids content =
+  match mention_user_ids with
+  | [] -> []
+  | _ :: _ ->
+    let called = called_user_ids content in
+    List.filter (fun id -> not (List.mem id called)) mention_user_ids
 
 let accessible_reply =
   Keeper_chat_slack_chart.fallback_text ~fits:(fun text -> fallback_chars text <= slack_post_text_limit)

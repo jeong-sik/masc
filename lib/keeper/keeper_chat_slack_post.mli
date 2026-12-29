@@ -69,7 +69,8 @@ val send_message_with_blocks :
 (** [send_message_with_blocks ~token ~channel ~content ~blocks] posts to
     [chat.postMessage] with the given Block Kit [blocks]. Stable Slack ids in
     [mention_user_ids] are emitted both in the accessible fallback and the
-    visible blocks assembled by the caller. The escaped fallback can use up
+    visible blocks assembled by the caller, on a first line for those that
+    [content] does not call itself. The escaped fallback can use up
     to 40,000 characters, including the mentions. A [<@ID>] written in [content]
     stays a mention in the fallback when [ID] is in [mentionable] (nobody by
     default). Strict [<!subteam^S...>] tokens stay intact in [content] only

@@ -511,7 +511,11 @@ let validate_user_mentions_against_roster
           | Ok members ->
             (match List.filter (fun id -> not (List.mem id members)) missing with
              | [] -> Ok ()
-             | _ :: _ as outside -> reject ~reason:" (nor members of the channel)" outside)
+             | _ :: _ as outside -> reject
+                 ~reason:
+                   " (nor members of the channel). <@ID> in content counts as one: write their \
+                    name there instead"
+                 outside)
           | Error reason -> Error (Member_lookup_failed reason))
        | To_slack _, None
        | (To_native _ | To_dashboard | To_discord _), (Some _ | None) -> reject missing)

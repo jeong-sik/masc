@@ -21,6 +21,20 @@ let slack_files_promoted ~base_path ~keeper = function
     Keeper_discord_post_files.promoted ~base_path ~keeper
       (Keeper_surface_post.Files (first, rest))
 
+let mentions_of_post ~mention_user_ids content =
+  let ids =
+    List.sort_uniq String.compare
+      (mention_user_ids @ Keeper_chat_slack_text.called_user_ids content)
+  in
+  if List.length ids > Keeper_surface_post.max_user_mentions
+  then
+    Error
+      (Printf.sprintf
+         "one Slack post mentions at most %d people and groups, counting mention_user_ids \
+          and every <@ID> in content"
+         Keeper_surface_post.max_user_mentions)
+  else Ok ids
+
 (* Approval, replay and the chat receipt must see the same generated blocks
    as chat.postMessage, including any omission notice. *)
 let generated_blocks ~mention_user_ids content =

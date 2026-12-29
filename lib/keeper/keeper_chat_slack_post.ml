@@ -107,18 +107,20 @@ let merge_mentionable base extra =
 let build_message_body
     ?thread_ts ?(allow_subteam = false) ?(mention_user_ids = []) ?(mentionable = [])
     ~channel ~content ~blocks () =
-  let fallback_content =
+  let fallback_content, first_line =
     (* A chart label can be a literal Slack id. The fallback combines
-       data with prose. Only the authored block can address a reader. *)
+       data with prose. Only the authored block can address a reader, so
+       the first line names everyone. *)
     if List.exists (fun block ->
         Json_util.assoc_string_opt "type" block = Some "data_visualization") blocks
-    then Keeper_chat_slack_text.escape_mrkdwn_text content
+    then (Keeper_chat_slack_text.escape_mrkdwn_text content, mention_user_ids)
     else
       let mentionable = merge_mentionable mentionable mention_user_ids in
-      Keeper_chat_slack_text.escape_keeping_mentions ~allow_subteam ~mentionable ~escape:Keeper_chat_slack_text.escape_mrkdwn_text content
+      ( Keeper_chat_slack_text.escape_keeping_mentions ~allow_subteam ~mentionable ~escape:Keeper_chat_slack_text.escape_mrkdwn_text content
+      , Keeper_chat_slack_text.uncalled ~mention_user_ids content )
   in
   let content =
-    match mention_user_ids with
+    match first_line with
     | [] -> fallback_content
     | user_ids ->
       let mentions =

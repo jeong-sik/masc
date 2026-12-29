@@ -4,7 +4,8 @@ val message_blocks_of_text :
   mention_user_ids:string list -> string -> Yojson.Safe.t list
 (** Prepend one visible mrkdwn mention section ([<@U...>] / [<!subteam^S...>])
     to {!content_blocks_of_text} (keeping those validated ids and strict
-    subteam mentions intact). Ids must already have passed the surface-post
+    subteam mentions intact). A person the text calls itself is mentioned there
+    and not in the section. Ids must already have passed the surface-post
     validator. *)
 
 val limit_blocks_for_slack : Yojson.Safe.t list -> Yojson.Safe.t list
@@ -24,8 +25,8 @@ val posted_document : Yojson.Safe.t list -> string
 
 val file_comment_text : mention_user_ids:string list -> string -> string
 (** The comment of a message that shares files without blocks: the
-    [mention_user_ids] mentions on the first line ([<@U...>] /
-    [<!subteam^S...>]), then [content] with every unallowed [<@...>]
+    [mention_user_ids] mentions that [content] does not make itself on the
+    first line ([<@U...>] / [<!subteam^S...>]), then [content] with every unallowed [<@...>]
     and [<!...>] escaped so only validated mentions and strict subteam tokens
     reach Slack. The content of a post is redacted before its approval, and the
     comment shows it as approved. *)

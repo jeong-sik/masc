@@ -117,7 +117,7 @@ const GROUPS: readonly PromptGroupSpec[] = [
 ]
 
 /** The keys this list names. */
-export const NAMED_PROMPT_KEYS: readonly string[] = GROUPS.flatMap((group) => group.prompts.map(([key]) => key))
+const NAMED_PROMPT_KEYS: readonly string[] = GROUPS.flatMap((group) => group.prompts.map(([key]) => key))
 
 const PLACES: ReadonlyMap<string, { readonly group: PromptGroupSpec; readonly name: string; readonly about: string }> = new Map(
   GROUPS.flatMap((group) => group.prompts.map(([key, name, about]) => [key, { group, name, about }] as const)),

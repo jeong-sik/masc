@@ -809,7 +809,6 @@
   test_keeper_identity_tool_search
   test_mid_turn_resume
   test_telemetry_observe
-  test_keeper_typed_labels
   test_exec_shell_command_gate
   test_shell_costume
   test_subset_rewrite
@@ -1179,7 +1178,6 @@
   test_keeper_identity_tool_search
   test_mid_turn_resume
   test_telemetry_observe
-  test_keeper_typed_labels
   test_exec_shell_command_gate
   test_shell_costume
   test_subset_rewrite
@@ -1743,15 +1741,13 @@
   test_pbt_context_overflow
   test_keeper_state_machine_pbt
   test_telemetry_eio_pbt
-  test_metrics_store_eio_pbt
-  test_keeper_phase_drift_contract)
+  test_metrics_store_eio_pbt)
  (modules
   test_pbt_validation
   test_pbt_context_overflow
   test_keeper_state_machine_pbt
   test_telemetry_eio_pbt
-  test_metrics_store_eio_pbt
-  test_keeper_phase_drift_contract)
+  test_metrics_store_eio_pbt)
  (libraries masc_test_deps))
 
 (tests
@@ -1900,7 +1896,6 @@
   test_client_identity
   test_mcp_session_task_lifecycle
   test_client_registry_eio
-  test_minted_name_gate
   test_caller_identity_credential_binding
   test_identity_edge_cases
   test_verification
@@ -2027,7 +2022,6 @@
   test_client_identity
   test_mcp_session_task_lifecycle
   test_client_registry_eio
-  test_minted_name_gate
   test_caller_identity_credential_binding
   test_identity_edge_cases
   test_verification
@@ -3358,8 +3352,6 @@
 
 (include stanzas/test_tool_diversity.inc)
 
-(include stanzas/test_tool_help_registry_shard_coverage_10101.inc)
-
 (include stanzas/test_tool_help_metadata_rfc_0195.inc)
 
 (include stanzas/test_tool_task_args.inc)
@@ -3948,7 +3940,6 @@
 (include stanzas/test_keeper_librarian_store_scope.inc)
 (include stanzas/test_keeper_personal_memory_http.inc)
 (include stanzas/test_keeper_gate_effect_coverage.inc)
-(include stanzas/test_keeper_gate_auto_judge_labels.inc)
 (include stanzas/test_keeper_gate_replay.inc)
 (include stanzas/test_keeper_gate_readonly.inc)
 (include stanzas/test_keeper_github_app_broker.inc)

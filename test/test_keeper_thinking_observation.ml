@@ -3,7 +3,7 @@
    The typed reasoning-observation pipe
    ([Keeper_agent_run_thinking_trajectory.persist_response_content]) must
    record one metadata-only entry per reasoning block — kind, turn,
-   block_index, char_count — and never the reasoning text itself. The
+   block_index, bytes and code points — and never the reasoning text itself. The
    privacy half is the CoT-privacy contract: the persisted trajectory
    bytes must not contain any hidden content, and a redacted block must
    not even leak its length. *)
@@ -40,8 +40,8 @@ let make_acc root =
     ()
 ;;
 
-let hidden_thinking = "secret chain of thought"
-let hidden_details = "hidden reasoning detail text"
+let hidden_thinking = "A한😀"
+let hidden_details = "한글"
 let hidden_redacted = "opaque-provider-signature-blob"
 
 let sample_content =
@@ -105,21 +105,12 @@ let test_char_counts_are_metadata_only () =
       sample_content;
     match thinking_lines root with
     | [ thinking; details; redacted ] ->
-      check
-        int
-        "thinking char_count matches the hidden text length"
-        (String.length hidden_thinking)
-        thinking.char_count;
-      check
-        int
-        "details char_count matches the joined detail text"
-        (String.length hidden_details)
-        details.char_count;
-      check
-        int
-        "redacted block does not leak its length"
-        0
-        redacted.char_count
+      check int "thinking UTF-8 bytes" 8 thinking.byte_count;
+      check (option int) "thinking scalar count" (Some 3) thinking.codepoint_count;
+      check int "details UTF-8 bytes" 6 details.byte_count;
+      check (option int) "details scalar count" (Some 2) details.codepoint_count;
+      check int "redacted has no observed bytes" 0 redacted.byte_count;
+      check (option int) "redacted size remains unknown" None redacted.codepoint_count
     | entries -> fail (Printf.sprintf "expected 3 entries, got %d" (List.length entries)))
 ;;
 

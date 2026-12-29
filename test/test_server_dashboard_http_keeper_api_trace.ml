@@ -20,7 +20,7 @@ let mk_thinking_with_turn ~turn ~block_index ~reasoning_kind =
     ; turn
     ; block_index
     ; reasoning_kind
-    ; char_count = 10
+    ; byte_count = 10; codepoint_count = None
     }
 ;;
 
@@ -84,7 +84,7 @@ let test_chat_trace_block_by_turn_ref_reads_allowed_trace_ids () =
       ; turn = 1
       ; block_index = 0
       ; reasoning_kind = T.Thinking_block
-      ; char_count = 12
+      ; byte_count = 12; codepoint_count = None
       };
     T.append_withheld_thinking
       ~masc_root
@@ -95,7 +95,7 @@ let test_chat_trace_block_by_turn_ref_reads_allowed_trace_ids () =
       ; turn = 42
       ; block_index = 0
       ; reasoning_kind = T.Thinking_block
-      ; char_count = 8
+      ; byte_count = 8; codepoint_count = None
       };
     let trace_block_by_turn_ref =
       Trace.chat_trace_block_by_turn_ref
@@ -161,7 +161,7 @@ let test_chat_trace_window_preserves_payload_and_snapshot () =
     let absent = Ids.Turn_ref.make ~trace_id ~absolute_turn:2 in
     check bool "absent turn" true (Option.is_none (read absent));
     T.append_withheld_thinking ~masc_root ~keeper_name ~trace_id
-      {ts=300.; ts_iso="later"; turn=2; block_index=0; reasoning_kind=T.Thinking_block; char_count=1};
+      {ts=300.; ts_iso="later"; turn=2; block_index=0; reasoning_kind=T.Thinking_block; byte_count=1; codepoint_count=Some 1};
     check bool "one render keeps its original trace observation" true (Option.is_none (read absent));
     check bool "the next render observes the appended turn" true (Option.is_some (resolve () absent)))
 ;;

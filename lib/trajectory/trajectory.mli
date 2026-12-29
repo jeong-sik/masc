@@ -51,10 +51,14 @@ type withheld_thinking_entry = {
   turn : int;
   block_index : int;
   reasoning_kind : withheld_reasoning_kind;
-  char_count : int;
+  byte_count : int;
+  codepoint_count : int option;
 }
 (** Metadata for one newly observed reasoning block. The type cannot carry
-    hidden content or provider replay signatures. *)
+    hidden content or provider replay signatures. Earlier [char_count] rows
+    counted bytes. Their code point count remains unknown, as does that
+    of malformed UTF-8. Redacted payloads expose no size (0 bytes of
+    observed text, no code point count). *)
 
 (** Tagged union for reading tool calls and metadata-only reasoning evidence.
     Content-bearing historical thinking rows are rejected by the decoder. *)

@@ -984,9 +984,9 @@ let test_reject_reason_describes_thinking_only_response () =
     true
     (contains ~needle:"thinking_blocks=1" reason);
   Alcotest.(check bool)
-    "reason reports thinking char count without content"
-    true
-    (contains ~needle:"thinking_chars=5" reason);
+    "diagnostic never reveals the rejected content"
+    false
+    (contains ~needle:"abcde" reason);
   Alcotest.(check bool)
     "no-progress accept rejection is not warn-handled"
     false

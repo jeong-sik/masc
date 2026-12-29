@@ -175,8 +175,10 @@ val record_assistant_block
   -> (unit, Error.t) result
 (** Persist observable assistant blocks verbatim. Thinking,
     ReasoningDetails, and RedactedThinking persist typed metadata with
-    [content = null]; hidden reasoning bytes and signatures never cross the
-    raw-trace writer boundary. *)
+    [content = null]. [byte_count] covers observed text, [codepoint_count]
+    its Unicode scalar values when decodable. A redacted block has no
+    observed bytes and no scalar count. Hidden content and signatures never
+    cross the raw-trace writer boundary. *)
 
 val record_tool_execution_started
   :  active_run

@@ -1,10 +1,12 @@
 (** Redacted response-shape diagnostics for completed provider responses. *)
 
 type t =
-  { text_chars : int
+  { text_bytes : int
+  ; text_codepoints : int option
   ; text_blocks : int
   ; thinking_blocks : int
-  ; thinking_chars : int
+  ; thinking_bytes : int
+  ; thinking_codepoints : int option
   ; redacted_thinking_blocks : int
   ; tool_use_count : int
   ; tool_result_count : int
@@ -24,10 +26,12 @@ type content_shape =
   | Has_deliverable_content
 
 let empty =
-  { text_chars = 0
+  { text_bytes = 0
+  ; text_codepoints = Some 0
   ; text_blocks = 0
   ; thinking_blocks = 0
-  ; thinking_chars = 0
+  ; thinking_bytes = 0
+  ; thinking_codepoints = Some 0
   ; redacted_thinking_blocks = 0
   ; tool_use_count = 0
   ; tool_result_count = 0
@@ -51,27 +55,34 @@ let dedupe_keep_order values =
   loop [] [] values
 ;;
 
+let add_codepoints total text =
+  Option.bind total (fun n ->
+    Option.map (fun count -> n + count) (Utf8_sanitize.codepoint_count text))
+;;
+
+let add_thinking shape kind text =
+  { (add_kind kind shape) with
+    thinking_blocks = shape.thinking_blocks + 1
+  ; thinking_bytes = shape.thinking_bytes + String.length text
+  ; thinking_codepoints = add_codepoints shape.thinking_codepoints text
+  }
+;;
+
 let summarize_blocks (content : Types.content_block list) =
   let shape =
     List.fold_left
       (fun shape -> function
          | Types.Text text ->
+           let trimmed = String.trim text in
            { (add_kind "text" shape) with
              text_blocks = shape.text_blocks + 1
-           ; text_chars = shape.text_chars + String.length (String.trim text)
+           ; text_bytes = shape.text_bytes + String.length trimmed
+           ; text_codepoints = add_codepoints shape.text_codepoints trimmed
            }
-         | Types.Thinking { content; _ } ->
-           { (add_kind "thinking" shape) with
-             thinking_blocks = shape.thinking_blocks + 1
-           ; thinking_chars = shape.thinking_chars + String.length content
-           }
+         | Types.Thinking { content; _ } -> add_thinking shape "thinking" content
          | Types.ReasoningDetails { reasoning_content; details } ->
-           { (add_kind "reasoning_details" shape) with
-             thinking_blocks = shape.thinking_blocks + 1
-           ; thinking_chars =
-               shape.thinking_chars
-               + String.length (Types.reasoning_details_text ~reasoning_content ~details)
-           }
+           add_thinking shape "reasoning_details"
+             (Types.reasoning_details_text ~reasoning_content ~details)
          | Types.RedactedThinking _ ->
            { (add_kind "redacted_thinking" shape) with
              redacted_thinking_blocks = shape.redacted_thinking_blocks + 1
@@ -101,7 +112,7 @@ let summarize_blocks (content : Types.content_block list) =
 let summarize (response : Types.api_response) = summarize_blocks response.content
 
 let has_deliverable_content shape =
-  shape.text_chars > 0
+  shape.text_bytes > 0
   || shape.tool_use_count > 0
   || shape.image_count > 0
   || shape.document_count > 0
@@ -113,7 +124,7 @@ let content_shape (response : Types.api_response) shape =
   | [] -> Empty
   | _
     when shape.image_count + shape.document_count + shape.audio_count > 0
-         && shape.text_chars = 0
+         && shape.text_bytes = 0
          && shape.tool_use_count = 0
          && shape.tool_result_count = 0
          && shape.thinking_blocks = 0
@@ -121,7 +132,7 @@ let content_shape (response : Types.api_response) shape =
   | _ when has_deliverable_content shape -> Has_deliverable_content
   | _
     when shape.thinking_blocks + shape.redacted_thinking_blocks > 0
-         && shape.text_chars = 0
+         && shape.text_bytes = 0
          && shape.tool_use_count = 0
          && shape.tool_result_count = 0
          && shape.image_count = 0
@@ -129,7 +140,7 @@ let content_shape (response : Types.api_response) shape =
          && shape.audio_count = 0 -> Thinking_only
   | _
     when shape.text_blocks > 0
-         && shape.text_chars = 0
+         && shape.text_bytes = 0
          && shape.thinking_blocks = 0
          && shape.redacted_thinking_blocks = 0
          && shape.tool_use_count = 0
@@ -139,7 +150,7 @@ let content_shape (response : Types.api_response) shape =
          && shape.audio_count = 0 -> Blank_text_only
   | _
     when shape.tool_result_count > 0
-         && shape.text_chars = 0
+         && shape.text_bytes = 0
          && shape.tool_use_count = 0
          && shape.thinking_blocks = 0
          && shape.redacted_thinking_blocks = 0
@@ -165,6 +176,7 @@ let stop_reason_diagnostic_string = function
 ;;
 
 let diagnostic_summary response =
+  let count = function Some n -> string_of_int n | None -> "unknown" in
   let shape = summarize response in
   let content_kinds =
     match shape.content_kinds with
@@ -172,18 +184,20 @@ let diagnostic_summary response =
     | kinds -> String.concat "," kinds
   in
   Printf.sprintf
-    "shape=%s stop_reason=%s text_chars=%d content_blocks=%d content_kinds=[%s] \
-     tool_use_count=%d tool_result_count=%d thinking_blocks=%d thinking_chars=%d \
+    "shape=%s stop_reason=%s text_bytes=%d text_codepoints=%s content_blocks=%d content_kinds=[%s] \
+     tool_use_count=%d tool_result_count=%d thinking_blocks=%d thinking_bytes=%d thinking_codepoints=%s \
      redacted_thinking_blocks=%d image_count=%d document_count=%d audio_count=%d"
     (content_shape_to_string (content_shape response shape))
     (stop_reason_diagnostic_string response.stop_reason)
-    shape.text_chars
+    shape.text_bytes
+    (count shape.text_codepoints)
     (List.length response.content)
     content_kinds
     shape.tool_use_count
     shape.tool_result_count
     shape.thinking_blocks
-    shape.thinking_chars
+    shape.thinking_bytes
+    (count shape.thinking_codepoints)
     shape.redacted_thinking_blocks
     shape.image_count
     shape.document_count

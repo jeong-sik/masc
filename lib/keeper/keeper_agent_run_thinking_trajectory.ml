@@ -27,45 +27,31 @@ let persist_response_content ~keeper_name ~trajectory_acc ~turn content =
   | Some acc ->
     let now = Time_compat.now () in
     let now_iso = Masc_domain.now_iso () in
+    let persist block_index reasoning_kind failure_label text =
+      let entry : Trajectory.withheld_thinking_entry =
+        { ts = now
+        ; ts_iso = now_iso
+        ; turn
+        ; block_index
+        ; reasoning_kind
+        ; byte_count = Option.fold ~none:0 ~some:String.length text
+        ; codepoint_count = Option.bind text Llm_provider.Utf8_sanitize.codepoint_count
+        }
+      in
+      append_entry ~keeper_name ~failure_label acc entry
+    in
     List.iteri
       (fun block_index -> function
         | Llm_provider.Types.Thinking { content; _ } ->
-          let entry : Trajectory.withheld_thinking_entry =
-            { ts = now
-            ; ts_iso = now_iso
-            ; turn
-            ; block_index
-            ; reasoning_kind = Trajectory.Thinking_block
-            ; char_count = String.length content
-            }
-          in
-          append_entry ~keeper_name ~failure_label:"thinking" acc entry
+          persist block_index Thinking_block "thinking" (Some content)
         | Llm_provider.Types.ReasoningDetails { reasoning_content; details } ->
           let content =
             Agent_core.Types.reasoning_details_text ~reasoning_content ~details
           in
           if not (String.equal (String.trim content) "") then
-            let entry : Trajectory.withheld_thinking_entry =
-              { ts = now
-              ; ts_iso = now_iso
-              ; turn
-              ; block_index
-              ; reasoning_kind = Trajectory.Reasoning_details
-              ; char_count = String.length content
-              }
-            in
-            append_entry ~keeper_name ~failure_label:"reasoning details" acc entry
+            persist block_index Reasoning_details "reasoning details" (Some content)
         | Llm_provider.Types.RedactedThinking _ ->
-          let entry : Trajectory.withheld_thinking_entry =
-            { ts = now
-            ; ts_iso = now_iso
-            ; turn
-            ; block_index
-            ; reasoning_kind = Trajectory.Redacted_thinking
-            ; char_count = 0
-            }
-          in
-          append_entry ~keeper_name ~failure_label:"redacted thinking" acc entry
+          persist block_index Redacted_thinking "redacted thinking" None
         | Llm_provider.Types.Text _
         | Llm_provider.Types.ToolUse _
         | Llm_provider.Types.ToolReference _

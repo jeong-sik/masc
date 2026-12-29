@@ -92,10 +92,11 @@ let test_task_scope_uses_typed_input_or_meta () =
 let thinking ?signature content =
   Llm_provider.Types.Thinking { signature; content }
 
-let check_thinking_summary ~msg ~present ~blocks ~chars ~redacted ~kind content =
+let check_thinking_summary ?points ~msg ~present ~blocks ~bytes ~redacted ~kind content =
   let { Keeper_hooks_agent_core_types.thinking_present
       ; thinking_blocks
-      ; thinking_chars
+      ; thinking_bytes
+      ; thinking_codepoints
       ; redacted_thinking_blocks
       ; thinking_kind
       } =
@@ -103,30 +104,31 @@ let check_thinking_summary ~msg ~present ~blocks ~chars ~redacted ~kind content 
   in
   check bool (msg ^ ": present") present thinking_present;
   check int (msg ^ ": blocks") blocks thinking_blocks;
-  check int (msg ^ ": chars") chars thinking_chars;
+  check int (msg ^ ": bytes") bytes thinking_bytes;
+  check (option int) (msg ^ ": scalar count") (Some (Option.value ~default:bytes points)) thinking_codepoints;
   check int (msg ^ ": redacted") redacted redacted_thinking_blocks;
   check string (msg ^ ": kind") kind thinking_kind
 
 let test_thinking_summary_none_empty () =
-  check_thinking_summary ~msg:"empty" ~present:false ~blocks:0 ~chars:0
+  check_thinking_summary ~msg:"empty" ~present:false ~blocks:0 ~bytes:0
     ~redacted:0 ~kind:"none" []
 
 let test_thinking_summary_none_text_only () =
-  check_thinking_summary ~msg:"text-only" ~present:false ~blocks:0 ~chars:0
+  check_thinking_summary ~msg:"text-only" ~present:false ~blocks:0 ~bytes:0
     ~redacted:0 ~kind:"none" [ Llm_provider.Types.Text "hello" ]
 
-let test_thinking_summary_thinking_counts_chars () =
-  check_thinking_summary ~msg:"thinking" ~present:true ~blocks:1 ~chars:5
+let test_thinking_summary_thinking_size () =
+  check_thinking_summary ~msg:"thinking" ~present:true ~blocks:1 ~bytes:5
     ~redacted:0 ~kind:"thinking" [ thinking "abcde" ]
 
 let test_thinking_summary_redacted_only () =
-  check_thinking_summary ~msg:"redacted" ~present:true ~blocks:0 ~chars:0
+  check_thinking_summary ~msg:"redacted" ~present:true ~blocks:0 ~bytes:0
     ~redacted:1 ~kind:"redacted" [ Llm_provider.Types.RedactedThinking "opaque" ]
 
 let test_thinking_summary_mixed_sums () =
-  check_thinking_summary ~msg:"mixed" ~present:true ~blocks:2 ~chars:7
+  check_thinking_summary ~msg:"mixed" ~present:true ~blocks:2 ~bytes:11 ~points:6
     ~redacted:1 ~kind:"mixed"
-    [ thinking "abcd"
+    [ thinking "A한😀"
     ; Llm_provider.Types.RedactedThinking "x"
     ; thinking "efg"
     ; Llm_provider.Types.Text "ignored"
@@ -156,11 +158,11 @@ let () =
       , [ test_case "empty -> none" `Quick test_thinking_summary_none_empty
         ; test_case "text-only -> none" `Quick
             test_thinking_summary_none_text_only
-        ; test_case "thinking -> thinking, chars counted" `Quick
-            test_thinking_summary_thinking_counts_chars
+        ; test_case "thinking -> thinking, bytes and scalar values" `Quick
+            test_thinking_summary_thinking_size
         ; test_case "redacted -> redacted" `Quick
             test_thinking_summary_redacted_only
-        ; test_case "mixed -> mixed, chars sum, text ignored" `Quick
+        ; test_case "mixed -> mixed, non-redacted totals only" `Quick
             test_thinking_summary_mixed_sums
         ] )
     ]

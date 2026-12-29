@@ -94,13 +94,16 @@ val context_max_of_telemetry :
 type thinking_log_summary =
   { thinking_present : bool
   ; thinking_blocks : int
-  ; thinking_chars : int
+  ; thinking_bytes : int
+  ; thinking_codepoints : int option
   ; redacted_thinking_blocks : int
   ; thinking_kind : string
   }
-(** Redacted metadata for provider thinking blocks.  [thinking_chars] counts
-    only non-redacted [Thinking.content] bytes; raw content is never included
-    in this summary. *)
+(** Counts cover the non-redacted content and detail text. Code points are
+    unavailable for malformed UTF-8. No payloads are included. *)
+
+val thinking_of_shape : Agent_core.Response_shape.t -> thinking_log_summary
+(** Reuse an existing measurement when reporting the rest of the shape. *)
 
 val summarize_thinking_blocks :
   Agent_core.Llm_provider.Types.content_block list -> thinking_log_summary

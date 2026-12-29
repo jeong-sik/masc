@@ -969,7 +969,7 @@ let test_hidden_reasoning_is_metadata_only () =
     unwrap
       (Raw_trace.start_run sink ~agent_name:"raw-worker" ~prompt:"metadata only" ())
   in
-  let secret_thinking = "PRIVATE_THINKING_BYTES" in
+  let secret_thinking = "A한😀" in
   let secret_details = "PRIVATE_REASONING_DETAILS" in
   unwrap
     (Raw_trace.record_assistant_block active ~block_index:0
@@ -1058,12 +1058,21 @@ let test_hidden_reasoning_is_metadata_only () =
        Alcotest.(check bool) "reasoning present" true (json |> member "present" |> to_bool);
        Alcotest.(check bool) "content is null" true (json |> member "content" = `Null))
     reasoning_observations;
+  let length_pair json =
+    let open Yojson.Safe.Util in
+    (member "byte_count" json |> to_int, member "codepoint_count" json |> to_int_option)
+  in
+  Alcotest.(check (list (pair int (option int)))) "measured blocks and an opaque payload"
+    [ 8, Some 3; String.length secret_details, Some (String.length secret_details); 0, None ]
+    (List.map length_pair reasoning_observations);
   let nested =
     match tool_results with
     | [ json ] -> Yojson.Safe.Util.(json |> member "content" |> to_list)
     | _ -> Alcotest.fail "expected one structured ToolResult observation"
   in
   Alcotest.(check int) "three nested reasoning observations" 3 (List.length nested);
+  Alcotest.(check (list (pair int (option int)))) "nested tool output shares the units"
+    [ 23, Some 23; 24, Some 24; 0, None ] (List.map length_pair nested);
   List.iter
     (fun json ->
       let open Yojson.Safe.Util in

@@ -147,26 +147,19 @@ let context_max_of_telemetry
 type thinking_log_summary =
   { thinking_present : bool
   ; thinking_blocks : int
-  ; thinking_chars : int
+  ; thinking_bytes : int
+  ; thinking_codepoints : int option
   ; redacted_thinking_blocks : int
   ; thinking_kind : string
   }
 
-let summarize_thinking_blocks content =
-  (* F2 canonical projection consumption: delegate block counting to the AGENT_CORE
-     [Response_shape.summarize_blocks] (exhaustive per-variant fold) instead of
-     re-iterating with a [_ -> ()] catch-all that silently drops a new
-     thinking-bearing content_block variant. MASC keeps only the policy shaping
-     (thinking_present + thinking_kind classifier). The leading qualified field
-     anchors the pattern to [Response_shape.t] to disambiguate the shared
-     thinking_* field names. *)
+let thinking_of_shape (shape : Agent_core.Response_shape.t) =
   let { Agent_core.Response_shape.thinking_blocks
-      ; thinking_chars
+      ; thinking_bytes
+      ; thinking_codepoints
       ; redacted_thinking_blocks
       ; _
-      } =
-    Agent_core.Response_shape.summarize_blocks content
-  in
+      } = shape in
   let thinking_kind =
     match thinking_blocks > 0, redacted_thinking_blocks > 0 with
     | false, false -> "none"
@@ -176,10 +169,14 @@ let summarize_thinking_blocks content =
   in
   { thinking_present = thinking_blocks > 0 || redacted_thinking_blocks > 0
   ; thinking_blocks
-  ; thinking_chars
+  ; thinking_bytes
+  ; thinking_codepoints
   ; redacted_thinking_blocks
   ; thinking_kind
   }
+
+let summarize_thinking_blocks content =
+  Agent_core.Response_shape.summarize_blocks content |> thinking_of_shape
 
 (* The two highest-volume keeper lines are rendered here, away from the hook
    closure, so a test can assert the assembled text: which fields a lane
@@ -209,7 +206,8 @@ let turn_log_line (f : turn_log_fields) =
   let thinking_fields =
     if f.thinking.thinking_present then
       [ Log.Kv.int "thinking_blocks" f.thinking.thinking_blocks
-      ; Log.Kv.int "thinking_chars" f.thinking.thinking_chars
+      ; Log.Kv.int "thinking_bytes" f.thinking.thinking_bytes
+      ; Log.Kv.opt_map "thinking_codepoints" string_of_int f.thinking.thinking_codepoints
       ; Log.Kv.opt_map "redacted_thinking_blocks" string_of_int
           (if f.thinking.redacted_thinking_blocks > 0
            then Some f.thinking.redacted_thinking_blocks

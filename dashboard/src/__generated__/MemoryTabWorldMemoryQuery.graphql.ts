@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<8868ae7c797d25b122a5d69c0a14004b>>
- * @relayHash 0a984b0f0e49000fef9f7e78035057cf
+ * @generated SignedSource<<1c3a54815cdaaa623392a69ff6930549>>
+ * @relayHash 441e0bac8acc8a5c17e850387fb04544
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID e9ae940554525c22114b9411c7c647428ac14bfb0e225ed72d5343d903309c81
+// @relayRequestID 6e7d66aab8e7ef7b058562d62ced35c49e2cbc3b6f814e76e421353f7b367d54
 
 import { ConcreteRequest } from 'relay-runtime';
 export type WorldMemoryAct = "ADOPT" | "RESTART_READING" | "RESUME" | "SKIP_ITEM" | "SKIP_LINE" | "%future added value";
@@ -54,6 +54,10 @@ export type MemoryTabWorldMemoryQuery$data = {
       // value in case none of the concrete values match.
       readonly __typename: "%other";
     } | null | undefined;
+    readonly observerLimits: {
+      readonly excerptChars: number;
+      readonly questionChars: number;
+    };
     readonly state: WorldMemoryState;
     readonly writers: {
       readonly errorCount: number;
@@ -102,6 +106,31 @@ v2 = [
     "plural": false,
     "selections": [
       (v0/*:: as any*/),
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "WorldObserverLimits",
+        "kind": "LinkedField",
+        "name": "observerLimits",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "questionChars",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "excerptChars",
+            "storageKey": null
+          }
+        ],
+        "storageKey": null
+      },
       {
         "alias": null,
         "args": null,
@@ -400,16 +429,16 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "0a984b0f0e49000fef9f7e78035057cf",
-    "id": "e9ae940554525c22114b9411c7c647428ac14bfb0e225ed72d5343d903309c81",
+    "cacheID": "441e0bac8acc8a5c17e850387fb04544",
+    "id": "6e7d66aab8e7ef7b058562d62ced35c49e2cbc3b6f814e76e421353f7b367d54",
     "metadata": {},
     "name": "MemoryTabWorldMemoryQuery",
     "operationKind": "query",
-    "text": "query MemoryTabWorldMemoryQuery {\n  worldMemory {\n    state\n    digest {\n      text\n      factCount\n      digestRevision\n    }\n    claims {\n      claimId\n      claim\n      stage\n      supportingKeepers\n      supportCount\n      category\n      scope\n      facets\n      revision\n    }\n    edges {\n      fromFactId\n      toFactId\n      kind\n      reason\n      createdSeq\n    }\n    writers {\n      errorCount\n      warnCount\n      keepers {\n        keeper\n        state\n        stopReason\n        availableActs\n        snapshotFile {\n          kind\n          sha\n          bytes\n        }\n      }\n    }\n    log {\n      __typename\n      ... on WorldMemoryLogAvailable {\n        lastCommittedSeq\n      }\n      ... on WorldMemoryLogUnavailable {\n        error\n      }\n    }\n  }\n}\n"
+    "text": "query MemoryTabWorldMemoryQuery {\n  worldMemory {\n    state\n    observerLimits {\n      questionChars\n      excerptChars\n    }\n    digest {\n      text\n      factCount\n      digestRevision\n    }\n    claims {\n      claimId\n      claim\n      stage\n      supportingKeepers\n      supportCount\n      category\n      scope\n      facets\n      revision\n    }\n    edges {\n      fromFactId\n      toFactId\n      kind\n      reason\n      createdSeq\n    }\n    writers {\n      errorCount\n      warnCount\n      keepers {\n        keeper\n        state\n        stopReason\n        availableActs\n        snapshotFile {\n          kind\n          sha\n          bytes\n        }\n      }\n    }\n    log {\n      __typename\n      ... on WorldMemoryLogAvailable {\n        lastCommittedSeq\n      }\n      ... on WorldMemoryLogUnavailable {\n        error\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "44509d2c20c3c97c94a485978c7c57cd";
+(node as any).hash = "b0e1e63bfa206e3b26eb3f95585f6142";
 
 export default node;

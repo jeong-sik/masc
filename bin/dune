@@ -151,6 +151,11 @@
   yojson
   masc.json_encode))
 
+(executable
+ (name gen_tool_defaults)
+ (modules gen_tool_defaults)
+ (libraries masc.masc_tool_surface masc.tool_input_contract masc_types yojson))
+
 ;; Generate the Board identity-field mirror from the production TOML loader.
 ;; Tool_name.Board_name, the closed board vocabulary this generator
 ;; enumerates, is an unwrapped module of the dispatch library.

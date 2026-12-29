@@ -14,9 +14,6 @@ type context = Mcp_tool_runtime_types.context
 let arg_get_string ctx key default =
   Safe_ops.json_string ~default key ctx.arguments
 
-let arg_get_int ctx key default =
-  Safe_ops.json_int ~default key ctx.arguments
-
 (** masc_broadcast — broadcast a message to the workspace *)
 let handle_broadcast ~tool_name ~start_time ~sender_origin (ctx : context) : tool_result option =
   let config = ctx.config in
@@ -145,7 +142,8 @@ let handle_broadcast ~tool_name ~start_time ~sender_origin (ctx : context) : too
 let handle_messages ~tool_name ~start_time (ctx : context) : tool_result option =
   let config = ctx.config in
   let since_seq = Safe_ops.json_int_opt "since_seq" ctx.arguments in
-  let limit = arg_get_int ctx "limit" 10 in
-  let posted_only = Safe_ops.json_bool "posted_only" ctx.arguments in
+  let module D = Tool_defaults.Masc_messages in
+  let limit = Tool_defaults.read Tool_args.get_int ctx.arguments D.limit in
+  let posted_only = Tool_defaults.read Tool_args.get_bool ctx.arguments D.posted_only in
   Some (Tool_result.ok ~tool_name ~start_time
           (Workspace.get_messages ~posted_only config ~since_seq ~limit))

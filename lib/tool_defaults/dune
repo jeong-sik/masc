@@ -1,0 +1,11 @@
+(include_subdirs no)
+
+;; The generator links the embedded config tree and the production loader.
+(rule
+ (targets tool_defaults.mli tool_defaults.ml)
+ (action (run %{exe:../../bin/gen_tool_defaults.exe} tool_defaults.mli tool_defaults.ml)))
+
+(library
+ (name tool_defaults)
+ (public_name masc.tool_defaults)
+ (libraries yojson))

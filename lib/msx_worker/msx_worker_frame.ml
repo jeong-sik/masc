@@ -62,7 +62,7 @@ let tick_frame_json (frame : Msx_lane.frame) entries (mark : Msx_lane.change_mar
    count outside 1..max_frames_per_call. *)
 let step ~arguments =
   let tool_name = Msx_tool.name Msx_tool.Step and start_time = Tool_timing.start () in
-  let frames = Tool_args.get_int arguments "frames" Msx_machine_tools.default_step_frames in
+  let frames = Tool_defaults.read Tool_args.get_int arguments Tool_defaults.Masc_msx_step.frames in
   match Msx_lane.step_frame ~frames with
   | Ok (frame, entries, mark) ->
       (* The frames were run, so declare the progress the sibling step path

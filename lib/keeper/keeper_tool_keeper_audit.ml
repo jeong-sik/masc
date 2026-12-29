@@ -21,6 +21,7 @@ type selection = Named of string list | Discover of { after : string option; lim
 let ( let* ) = Result.bind
 
 let selection (args : Yojson.Safe.t) =
+  let module D = Tool_defaults.Masc_keeper_audit in
   let surface = "masc_keeper_audit" in
   match args with
   | `Assoc fields ->
@@ -40,8 +41,8 @@ let selection (args : Yojson.Safe.t) =
       else Ok names
     in
     let* include_ok =
-      match List.assoc_opt "include_ok" fields with
-      | None -> Ok true
+      match List.assoc_opt D.include_ok.key fields with
+      | None -> Ok D.include_ok.default
       | Some (`Bool include_ok) -> Ok include_ok
       | Some _ -> Error "include_ok must be a boolean"
     in
@@ -61,8 +62,8 @@ let selection (args : Yojson.Safe.t) =
           | Some _ -> Error "after must be a keeper name"
         in
         let* limit =
-          match List.assoc_opt "limit" fields with
-          | None -> Ok 100
+          match List.assoc_opt D.limit.key fields with
+          | None -> Ok D.limit.default
           | Some (`Int n) -> Ok (min 500 (max 0 n))
           | Some _ -> Error "limit must be an integer"
         in

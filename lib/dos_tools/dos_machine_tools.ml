@@ -847,10 +847,17 @@ let after_announcing result =
 
 (* The wire carries a boolean; the lane takes a variant, so every call site
    of [Dos_lane.load] and [Dos_lane.restore] states which of the two it means. *)
-let previous_autosave_consent args =
-  if get_bool args Machine_controller_contract.discard_previous_autosave_field false
-  then Dos_lane.Discard_previous_autosave
-  else Dos_lane.Keep_previous_autosave
+let previous_autosave_consent (field : bool Tool_defaults.field) args =
+  let invalid = Error (field.key ^ " must be one boolean") in
+  match args with
+  | `Assoc fields ->
+    (match List.filter (fun (name, _) -> String.equal name field.key) fields with
+     | [] when not field.default -> Ok Dos_lane.Keep_previous_autosave
+     | [] -> Error "discarding an autosave requires explicit consent"
+     | [_, `Bool false] -> Ok Dos_lane.Keep_previous_autosave
+     | [_, `Bool true] -> Ok Dos_lane.Discard_previous_autosave
+     | _ -> invalid)
+  | _ -> invalid
 ;;
 
 let handle_load ~tool_name ~start_time ~base_path ~agent_name args =
@@ -882,18 +889,21 @@ let handle_load ~tool_name ~start_time ~base_path ~agent_name args =
       | Some b when String.trim b = "" -> None
       | Some b -> Some (String.trim b)
     in
-    (match resolve_program ?boot ~base_path name with
+    (match previous_autosave_consent Tool_defaults.Masc_dos_load.discard_previous_autosave args with
      | Error message -> reject ~tool_name ~start_time message
-     | Ok (program_name, program_bytes, files) ->
-       let loaded =
-         off_domain (fun () ->
-           Dos_lane.load ~who:agent_name ~ledger_dir:(dos_dir ~base_path)
-             ~saves_dir:(saves_dir ~base_path (String.trim name))
-             ~checkpoint_dir:(checkpoints_dir ~base_path) ~previous_autosave:(previous_autosave_consent args)
-             ~program_name ~program_bytes ~files ~announce:ignore)
-       in
-       after_announcing
-         (of_lane_load ~base_path ~extra:[ core_field ] ~tool_name ~start_time loaded))
+     | Ok previous_autosave ->
+       match resolve_program ?boot ~base_path name with
+       | Error message -> reject ~tool_name ~start_time message
+       | Ok (program_name, program_bytes, files) ->
+         let loaded =
+           off_domain (fun () ->
+             Dos_lane.load ~who:agent_name ~ledger_dir:(dos_dir ~base_path)
+               ~saves_dir:(saves_dir ~base_path (String.trim name))
+               ~checkpoint_dir:(checkpoints_dir ~base_path) ~previous_autosave
+               ~program_name ~program_bytes ~files ~announce:ignore)
+         in
+         after_announcing
+           (of_lane_load ~base_path ~extra:[ core_field ] ~tool_name ~start_time loaded))
 ;;
 
 (* masc_dos_meta — the linked core identity is a read-only lane fact. It does
@@ -1158,10 +1168,10 @@ let int_trail_field () = ("ints", off_domain Dos_lane.int_trail_json)
 
 let handle_screen ~tool_name ~start_time ~base_path args =
   let extra () =
-    if get_bool args "include_ints" false then int_trail_field () :: [ core_field ]
+    if Tool_defaults.read get_bool args Tool_defaults.Masc_dos_screen.include_ints then int_trail_field () :: [ core_field ]
     else [ core_field ]
   in
-  if not (get_bool args "include_frame" true)
+  if not (Tool_defaults.read get_bool args Tool_defaults.Masc_dos_screen.include_frame)
   then
     match off_domain Dos_lane.screen with
     | Ok observation ->
@@ -1178,17 +1188,12 @@ let handle_screen ~tool_name ~start_time ~base_path args =
         (Ok observation)
 ;;
 
-(* The existing per-call resource ceiling. Settling observations may stop
-   earlier; an explicit [until_ready=false] call runs this allowance without
-   treating an empty keyboard poll as a finished game transition. *)
-let default_steps = Dos_lane.max_steps_per_call
-
 let handle_step ~tool_name ~start_time ~base_path ~who args =
   after_announcing @@
   of_lane_run ~base_path ~tool_name ~start_time
     (off_domain @@ fun () -> Dos_lane.step ~who
-       ~steps:(get_int args "steps" default_steps)
-       ~until_ready:(get_bool args "until_ready" true))
+       ~steps:(Tool_defaults.read get_int args Tool_defaults.Masc_dos_step.steps)
+       ~until_ready:(Tool_defaults.read get_bool args Tool_defaults.Masc_dos_step.until_ready))
 ;;
 
 let handle_press ~tool_name ~start_time ~base_path ~who args =
@@ -1196,8 +1201,8 @@ let handle_press ~tool_name ~start_time ~base_path ~who args =
   of_lane_run ~base_path ~tool_name ~start_time
     (off_domain @@ fun () ->
       let keys = get_string_list args "keys" in
-      let steps = get_int args "steps" default_steps in
-      let until_ready = get_bool args "until_ready" true in
+      let steps = Tool_defaults.read get_int args Tool_defaults.Masc_dos_press.steps in
+      let until_ready = Tool_defaults.read get_bool args Tool_defaults.Masc_dos_press.until_ready in
       match get_string_opt args "expected_program" with
       | None -> Dos_lane.press ~who ~keys ~steps ~until_ready
       | Some saves_name -> Dos_lane.press_into ~saves_name ~who ~keys ~steps ~until_ready)
@@ -1210,7 +1215,8 @@ let handle_press ~tool_name ~start_time ~base_path ~who args =
 let press_into ~tool_name ~start_time ~base_path ~who ~saves_name ~keys =
   after_announcing @@
   of_lane_run ~base_path ~tool_name ~start_time
-    (off_domain @@ fun () -> Dos_lane.press_into ~saves_name ~who ~keys ~steps:default_steps ~until_ready:true)
+    (off_domain @@ fun () -> Dos_lane.press_into ~saves_name ~who ~keys ~steps:Tool_defaults.Masc_dos_press.steps.default
+         ~until_ready:Tool_defaults.Masc_dos_press.until_ready.default)
 ;;
 
 let handle_click ~tool_name ~start_time ~base_path ~who args =
@@ -1219,16 +1225,16 @@ let handle_click ~tool_name ~start_time ~base_path ~who args =
     (off_domain @@ fun () -> Dos_lane.click ~who
        ~x:(get_int args "x" 0)
        ~y:(get_int args "y" 0)
-       ~buttons:(get_int args "buttons" 1)
-       ~steps:(get_int args "steps" default_steps))
+       ~buttons:(Tool_defaults.read get_int args Tool_defaults.Masc_dos_click.buttons)
+       ~steps:(Tool_defaults.read get_int args Tool_defaults.Masc_dos_click.steps))
 ;;
 
 let handle_type ~tool_name ~start_time ~base_path ~who args =
   after_announcing @@
   of_lane_run ~base_path ~tool_name ~start_time
     (off_domain @@ fun () -> Dos_lane.type_text ~who ~text:(get_string args "text" "")
-       ~steps:(get_int args "steps" default_steps)
-       ~until_ready:(get_bool args "until_ready" true))
+       ~steps:(Tool_defaults.read get_int args Tool_defaults.Masc_dos_type.steps)
+       ~until_ready:(Tool_defaults.read get_bool args Tool_defaults.Masc_dos_type.until_ready))
 ;;
 
 (* Addresses arrive as hex strings ("b8000", "0xB8000"), as the schema says
@@ -1261,7 +1267,7 @@ let handle_peek ~tool_name ~start_time ~base_path args =
   match parse_address (get_string args "address" "") with
   | Error message -> reject ~tool_name ~start_time message
   | Ok address ->
-    (match off_domain (fun () -> Dos_lane.peek ~address ~length:(get_int args "length" 16)) with
+    (match off_domain (fun () -> Dos_lane.peek ~address ~length:(Tool_defaults.read get_int args Tool_defaults.Masc_dos_peek.length)) with
      | Ok hex ->
        Tool_result.make_ok ~tool_name ~start_time
          ~data:
@@ -1289,8 +1295,6 @@ let handle_peek ~tool_name ~start_time ~base_path args =
 
 (* ---------- checkpoints ---------- *)
 
-let default_slot = "quick"
-
 let slot_field slot = ("slot", `String (Machine_checkpoint.slot_to_string slot))
 
 (* What the save replaced, when it replaced something: the caller finds out
@@ -1303,7 +1307,7 @@ let replaced_fields = function
 ;;
 
 let handle_save ~tool_name ~start_time ~base_path ~slot_cap ~who args =
-  match Machine_checkpoint.slot_of_arguments ~default:default_slot args with
+  match Machine_checkpoint.slot_of_arguments ~default:Tool_defaults.Masc_dos_save.slot.default args with
   | Error message -> reject ~tool_name ~start_time message
   | Ok slot ->
     (match Dos_lane.callers_own slot with
@@ -1411,14 +1415,17 @@ let handle_restore ~tool_name ~start_time ~base_path ~agent_name args =
          ()
      | Error e -> of_lane ~base_path ~tool_name ~start_time (Error e))
   | Ok (Machine_checkpoint.Restore slot) ->
-    let restored =
-      off_domain (fun () ->
-        Dos_lane.restore ~who:agent_name ~dir ~slot
-          ~previous_autosave:(previous_autosave_consent args) ~ledger_dir:(dos_dir ~base_path)
-          ~saves_dir_of:(saves_dir ~base_path) ~announce:ignore)
-    in
-    after_announcing
-      (of_lane ~base_path ~extra:[ slot_field slot; core_field ] ~tool_name ~start_time restored)
+    match previous_autosave_consent Tool_defaults.Masc_dos_restore.discard_previous_autosave args with
+    | Error message -> reject ~tool_name ~start_time message
+    | Ok previous_autosave ->
+      let restored =
+        off_domain (fun () ->
+          Dos_lane.restore ~who:agent_name ~dir ~slot
+            ~previous_autosave ~ledger_dir:(dos_dir ~base_path)
+            ~saves_dir_of:(saves_dir ~base_path) ~announce:ignore)
+      in
+      after_announcing
+        (of_lane ~base_path ~extra:[ slot_field slot; core_field ] ~tool_name ~start_time restored)
 ;;
 
 (* A worker's first act: the machine the autosave holds, back where the last

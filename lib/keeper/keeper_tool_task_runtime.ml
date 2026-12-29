@@ -244,14 +244,13 @@ type task_projection =
   | Full
 
 let task_projection_of_args args : (task_projection, string) result =
-  match Safe_ops.json_string_opt "projection" args with
-  | None | Some "compact" -> Ok Compact
-  | Some "full" -> Ok Full
-  | Some other ->
-    Error
-      (Printf.sprintf
-         "projection must be \"compact\" or \"full\", got %S"
-         other)
+  let field = Tool_defaults.Keeper_tasks_list.projection in
+  match Option.value (Json_util.assoc_member_opt field.key args) ~default:(`String field.default) with
+  | `String "compact" -> Ok Compact
+  | `String "full" -> Ok Full
+  | `String other ->
+    Error (Printf.sprintf "projection must be \"compact\" or \"full\", got %S" other)
+  | _ -> Error "projection must be a string"
 ;;
 
 let task_projection_to_string = function
@@ -383,7 +382,7 @@ let handle_keeper_task_tool_with_outcome
   | Some op ->
     match op with
     | Keeper_tooling.Name.Tasks_list ->
-    let limit = Safe_ops.json_int ~default:50 "limit" args |> max 1 |> min 100 in
+    let limit = Tool_defaults.read Tool_args.get_int args Tool_defaults.Keeper_tasks_list.limit |> max 1 |> min 100 in
     let projection_and_revision =
       match task_projection_of_args args,
             Snapshot_protocol.if_revision args, Keeper_tasks_list_query.of_args args with
@@ -667,7 +666,7 @@ let handle_keeper_task_tool_with_outcome
     | Keeper_tooling.Name.Task_create ->
     let title = Safe_ops.json_string ~default:"" "title" args |> String.trim in
     let description = Safe_ops.json_string ~default:"" "description" args |> String.trim in
-    let priority = Safe_ops.json_int ~default:3 "priority" args |> max 1 |> min 5 in
+    let priority = Tool_defaults.read Tool_args.get_int args Tool_defaults.Keeper_task_create.priority |> max 1 |> min 5 in
     if title = ""
     then
       Keeper_tool_execution.failure

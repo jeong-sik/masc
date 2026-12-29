@@ -4,13 +4,10 @@
    unreadable answer to a request for unreadable content — the loop #32748
    closed.
 
-   Both bounds are therefore the narrower of the two lane ceilings, not the
-   lane's own. The advertised schema is built once for every Keeper, before a
-   turn resolves which runtime executes it, so a page bound that varied by
-   lane could not be declared. [config/tools/keeper_artifact_read.toml]
-   carries these same numbers as the wire contract and
-   [test_keeper_runtime_schemas_toml_parity] pins it against them. *)
-let default_max_bytes = Common.max_tool_result_wire_bytes
+   The ceiling is the narrower of the two lane ceilings. The schema supplies
+   the default independently of that ceiling. *)
+module Defaults = Tool_defaults.Keeper_artifact_read
+let default_max_bytes = Defaults.max_bytes.default
 let maximum_max_bytes = Common.max_tool_result_wire_bytes
 let minimum_max_bytes = 1
 
@@ -110,7 +107,7 @@ let invalid_request_to_string = function
       (Agent_core_sha256.hex_error_to_string invalid)
   | Offset_invalid detail -> invalid_integer_field_to_string ~field:"offset" detail
   | Max_bytes_invalid detail ->
-    invalid_integer_field_to_string ~field:"max_bytes" detail
+    invalid_integer_field_to_string ~field:Defaults.max_bytes.key detail
   | Contains_not_a_string { kind } ->
     Printf.sprintf "contains must be a string, got %s" kind
   | Contains_empty -> "contains must not be empty"
@@ -153,7 +150,7 @@ let bounded_integer_of_fields fields ~field ~default ~minimum ~maximum =
     else Ok value
   in
   match List.assoc_opt field fields with
-  | None -> Ok default
+  | None -> bounded default
   | Some (`Int value) -> bounded value
   | Some (`Intlit literal) ->
     (match int_of_string_opt literal with
@@ -179,8 +176,8 @@ let request_of_json = function
     let* offset =
       bounded_integer_of_fields
         fields
-        ~field:"offset"
-        ~default:minimum_offset
+        ~field:Defaults.offset.key
+        ~default:Defaults.offset.default
         ~minimum:minimum_offset
         ~maximum:max_int
       |> Result.map_error (fun detail -> Offset_invalid detail)
@@ -359,8 +356,8 @@ let needle_of_json = function
 ;;
 
 let ignore_case_of_fields fields =
-  match List.assoc_opt "ignore_case" fields with
-  | None -> Ok false
+  match List.assoc_opt Defaults.ignore_case.key fields with
+  | None -> Ok Defaults.ignore_case.default
   | Some (`Bool value) -> Ok value
   | Some other -> Error (Ignore_case_not_a_boolean { kind = Json_util.kind_name other })
 ;;
@@ -371,8 +368,8 @@ let search_of_fields fields ~contains =
   let* offset =
     bounded_integer_of_fields
       fields
-      ~field:"offset"
-      ~default:minimum_offset
+      ~field:Defaults.offset.key
+      ~default:Defaults.offset.default
       ~minimum:minimum_offset
       ~maximum:max_int
     |> Result.map_error (fun detail -> Offset_invalid detail)
@@ -382,7 +379,7 @@ let search_of_fields fields ~contains =
   let* max_matches =
     bounded_integer_of_fields
       fields
-      ~field:"max_matches"
+      ~field:Defaults.max_matches.key
       ~default:Keeper_artifact_search.default_max_matches
       ~minimum:Keeper_artifact_search.minimum_max_matches
       ~maximum:Keeper_artifact_search.maximum_max_matches

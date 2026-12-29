@@ -175,19 +175,20 @@ let comment_line ~shown ({ post; comment; offset } : Board_dispatch.comment_hit)
 ;;
 
 let search_scope args =
-  match Json_util.assoc_member_opt "scope" args with
-  | None | Some (`String "auto") -> Ok Board_dispatch.Posts_then_comments
-  | Some (`String "posts") -> Ok Board_dispatch.Posts_only
-  | Some (`String "comments") -> Ok Board_dispatch.Comments_only
-  | Some _ -> Error "scope must be auto, posts or comments"
+  let field = Tool_defaults.Masc_board_search.scope in
+  match Option.value (Json_util.assoc_member_opt field.key args) ~default:(`String field.default) with
+  | `String "auto" -> Ok Board_dispatch.Posts_then_comments
+  | `String "posts" -> Ok Board_dispatch.Posts_only
+  | `String "comments" -> Ok Board_dispatch.Comments_only
+  | _ -> Error "scope must be auto, posts or comments"
 ;;
 
 (** Share the caller's byte budget between results, retaining a way back to
     each post and comment even if the one-line previews are too large. *)
 let handle_search ~reader ~result_boundary ~tool_name ~start_time args : Tool_result.result =
   let query = get_string args "query" "" |> String.trim in
-  let limit = get_int args "limit" 20 |> max 1 |> min 100 in
-  let compact = get_bool args "compact" true in
+  let limit = Tool_defaults.read get_int args Tool_defaults.Masc_board_search.limit |> max 1 |> min 100 in
+  let compact = Tool_defaults.read get_bool args Tool_defaults.Masc_board_search.compact in
   match search_scope args with
   | Error message ->
     Tool_result.make_err ~tool_name ~class_:Tool_result.Workflow_rejection ~start_time message

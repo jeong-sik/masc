@@ -213,10 +213,10 @@ let with_optional_sha256 name arguments f =
            ]))
 ;;
 
-(* The flag [name], false when the arguments leave it out. *)
-let with_flag name arguments f =
+let with_flag (field : bool Tool_defaults.field) arguments f =
+  let name = field.key in
   match List.assoc_opt name (fields_of arguments) with
-  | None -> f false
+  | None -> f field.default
   | Some (`Bool value) -> f value
   | Some (`Null | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) ->
     R.json R.Bad_request_400 [ "error", `String (Printf.sprintf "The argument %s must be a boolean." name) ]
@@ -344,7 +344,7 @@ let run installation caller tool ~arguments =
     judged Auth_preview.patch_writer caller (fun who ->
       with_string "patch_id" arguments (fun patch_id ->
         with_string "toml" arguments (fun toml ->
-          with_flag "create_only" arguments (fun create_only ->
+          with_flag Tool_defaults.Masc_my_patch_save.create_only arguments (fun create_only ->
             with_optional_sha256 "expected_revision" arguments (fun expected_revision ->
               Server_person_patches.save
                 ~base_path:installation.base_path

@@ -1,4 +1,4 @@
-let default_max_matches = 20
+let default_max_matches = Tool_defaults.Keeper_artifact_read.max_matches.default
 let minimum_max_matches = 1
 let maximum_max_matches = 100
 let maximum_needle_bytes = 512

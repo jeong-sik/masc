@@ -38,7 +38,8 @@ val sync_owner_current_task_binding : context -> unit
 
 val creation_priority : ?default:int -> Yojson.Safe.t -> (int, string) result
 (** The [priority] of a Task to be created: an integer from 1 to 5. Arguments
-    that name none get [default], which is 3 unless the caller has another. *)
+    that name none get [default], from the single Task declaration unless
+    the caller supplies its own (as the batch item decoder does). *)
 
 val handle_add_task :
   ?created_by:string ->

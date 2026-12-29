@@ -95,12 +95,12 @@ let handle_run_get ~tool_name ~start_time ctx args : Tool_result.result =
 
 (* The tool schema sets the allowed range and default. The listing test
    checks both boundaries and does not request the body of each revision. *)
-let default_list_limit = 50
+let list_limit = Tool_defaults.Masc_run_list.limit
 let max_list_limit = 100
 
 let handle_run_list ~tool_name ~start_time ctx args : Tool_result.result =
   match
-    validate_int_range args "limit" ~min_v:1 ~max_v:max_list_limit ~default:default_list_limit
+    validate_int_range args list_limit.key ~min_v:1 ~max_v:max_list_limit ~default:list_limit.default
   with
   | Error error -> validation_error_result ~tool_name ~start_time [ error ]
   | Ok limit ->

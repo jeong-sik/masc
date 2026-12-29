@@ -19,12 +19,14 @@ type request =
   ; limit : int
   }
 
-let default_limit = 20
+module Defaults = Tool_defaults.Keeper_pull_requests_list
+
+let default_limit = Defaults.limit.default
 let max_limit = 100
 let title_max_bytes = 120
 let needs_name = "needs"
 let every_name = "all"
-let placement_field = "placement"
+let placement_field = Defaults.placement.key
 let mine_field = "mine"
 let number_field = "number"
 let min_number = 1
@@ -38,7 +40,7 @@ let selections =
 let selection_names = List.map fst selections
 
 let selection_of_args args : (selection, Tool_args.field_error) result =
-  let received = Tool_args.get_string args placement_field needs_name in
+  let received = Tool_defaults.read Tool_args.get_string args Defaults.placement in
   match List.assoc_opt received selections with
   | Some selection -> Ok selection
   | None ->
@@ -126,7 +128,7 @@ let request_of_args args =
   let scope = Result.bind (number_of_args args) (fun number -> scope_of_args args ~number) in
   match
     ( scope
-    , Tool_args.validate_int_range args "limit" ~min_v:1 ~max_v:max_limit ~default:default_limit )
+    , Tool_args.validate_int_range args Defaults.limit.key ~min_v:1 ~max_v:max_limit ~default:default_limit )
   with
   | Ok scope, Ok limit ->
     Ok { repository = Tool_args.get_string_opt args "repository"; scope; limit }

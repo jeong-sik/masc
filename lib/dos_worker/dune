@@ -2,7 +2,7 @@
 (library
  (name dos_addon_worker)
  (public_name masc.dos_worker)
- (libraries
+ (libraries masc.tool_defaults
   masc.machine_worker_observation
   masc.machine_input_history masc.machine_observation_packet
   masc.lane_addon_tool_result masc.lane_addon_call_context masc.machine_controller_contract masc.machine_pad_laws masc.dos_tools

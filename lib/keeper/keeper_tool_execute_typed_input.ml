@@ -203,7 +203,7 @@ let process_of_argv argv =
 
 (* POSIX, because a command that says nothing should get the shell every image
    has. A caller that needs bash says so. *)
-let default_command_shell = "sh"
+module Defaults = Tool_defaults.Tool_execute
 
 (* A closed list of bare names, the same one [Masc_exec.Shell_invocation] reads
    an argv's program by. The Gate classifies [command] as a script that a shell
@@ -211,10 +211,10 @@ let default_command_shell = "sh"
    text, and a name written with a directory an arbitrary file. *)
 let shell_of_fields ~path fields =
   let open Result.Syntax in
-  let* name = optional_string ~path fields "shell" in
+  let* name = optional_string ~path fields Defaults.shell.key in
   (* DET-OK: an omitted shell is the schema's declared default ([shell] in
      config/tools/tool_execute.toml), not a guess. *)
-  let name = Option.value name ~default:default_command_shell in
+  let name = Option.value name ~default:Defaults.shell.default in
   match Masc_exec.Exec_program.of_string name with
   | Ok shell when Masc_exec.Shell_invocation.is_shell_name name -> Ok shell
   | Ok _ | Error (`Unknown _) ->
@@ -328,16 +328,17 @@ let of_json (json : Yojson.Safe.t) =
         ]
       fields
   in
-  let* intent = match member fields "intent" with
-    | None | Some (`String "auto") -> Ok Auto
-    | Some (`String "request_effect") -> Ok Request_effect
+  let* intent =
+    match Option.value (member fields Defaults.intent.key) ~default:(`String Defaults.intent.default) with
+    | `String "auto" -> Ok Auto
+    | `String "request_effect" -> Ok Request_effect
     | _ -> Error "$.intent must be auto or request_effect"
   in
   let* timeout_sec = optional_positive_float ~path:"$" fields "timeout_sec" in
-  let* background = optional_bool ~path:"$" fields "run_in_background" in
+  let* background = optional_bool ~path:"$" fields Defaults.run_in_background.key in
   (* DET-OK: an omitted run_in_background is the schema's declared default
      ([run_in_background] in config/tools/tool_execute.toml), not a guess. *)
-  let background = Option.value background ~default:false in
+  let background = Option.value background ~default:Defaults.run_in_background.default in
   let* endpoint = endpoint_of_fields ~path:"$" fields in
   let* stdin_result = stdin_result_of_fields ~path:"$" fields in
   let* source = source_of_fields ~path:"$" fields in

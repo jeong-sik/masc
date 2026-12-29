@@ -1,6 +1,6 @@
 open Tool_args
 
-let web_search_content_default_max_chars = 4_000
+module Defaults = Tool_defaults.Masc_web_search
 let web_search_content_max_chars_cap = 20_000
 
 let clamp_int ~min ~max value = Stdlib.max min (Stdlib.min max value)
@@ -306,11 +306,11 @@ let prepare ?base_path ~fits_ceiling ~host ~tool_name ~start_time args =
     Tool_misc_web_search.prepare ~host ~tool_name ~start_time args
   else
     let content_max_chars =
-      get_int args "contentMaxChars" web_search_content_default_max_chars
+      Tool_defaults.read get_int args Defaults.contentMaxChars
       |> clamp_int ~min:100 ~max:web_search_content_max_chars_cap
     in
     let content_timeout =
-      get_int args "contentTimeout" Tool_misc_web_fetch.default_timeout_sec
+      Tool_defaults.read get_int args Defaults.contentTimeout
       |> clamp_int ~min:1 ~max:60
     in
     let on_rows =

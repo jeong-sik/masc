@@ -241,7 +241,17 @@ let test_defaults () =
        check_string "selection" "needs" (selection_label selection);
        check_bool "mine" false mine
      | T.By_number _ -> Alcotest.fail "expected By_placement");
-    check_int "limit" T.default_limit request.limit
+    check_int "limit" T.default_limit request.limit;
+    let open Yojson.Safe.Util in
+    let schema = Tool_definition_embedded.schema "keeper_pull_requests_list" in
+    let declared key =
+      schema.Masc_domain.input_schema |> member "properties" |> member key |> member "default"
+    in
+    let explicit =
+      T.request_of_args (`Assoc ["limit", declared "limit"; "placement", declared "placement"])
+    in
+    check_bool "omission selects the same scope and limit as the advertised arguments"
+      true (explicit = Ok request)
 ;;
 
 let test_explicit_arguments () =

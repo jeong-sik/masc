@@ -76,7 +76,7 @@ let screen ~tool_name ~start_time ~arguments =
       | Ok png -> response
           ~extra_content:[S.ImageContent {type_="image"; data=Base64.encode_string png;
             mime_type="image/png";annotations=None}]
-          (Machine.of_lane ~tool_name ~start_time ~sprites:(Tool_args.get_bool arguments "sprites" false) ~extra:[
+          (Machine.of_lane ~tool_name ~start_time ~sprites:(Tool_defaults.read Tool_args.get_bool arguments Tool_defaults.Masc_msx_screen.sprites) ~extra:[
             "width", `Int frame.width; "height", `Int frame.height;
             "media_type", `String "image/png"] (Ok observation))
 
@@ -88,7 +88,7 @@ let invoke_unguarded ~base_path ~slot_cap ~principal ~(tool : Msx_tool.t) ~argum
   let start_time = Tool_timing.start () in
   match tool with
   | Msx_tool.Screen -> screen ~tool_name:name ~start_time ~arguments
-  | Msx_tool.Step when Tool_args.get_bool arguments "include_frame" false ->
+  | Msx_tool.Step when Tool_defaults.read Tool_args.get_bool arguments Tool_defaults.Masc_msx_step.include_frame ->
     response (Msx_worker_frame.step ~arguments)
   | Msx_tool.(Load | Eject | Save | Delete | Restore | Export_disk | Change_disk | Meta | Checkpoint_info
              | Press | Step | Step_until_change | Peek | Ram_diff) ->

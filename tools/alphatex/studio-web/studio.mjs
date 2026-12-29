@@ -1269,20 +1269,21 @@ export function mountStudio(host, bridge) {
     updateControl(ui.rest, { disabled: locked })
     drawNotation()
   }
-  let scoreWidth
   function drawScore() {
     if (inspecting || view !== 'source' || !score || !song) return
     const i = song.tracks.findIndex((t) => t.id === selectedTrack)
     const index = song.tracks[i]?.index
+    // Showing a hidden original invalidates layout. Let the width observer
+    // decide whether it needs new line breaks after the controls settle.
     if (written?.score === score && written.index === index && written.profile === ui.profile.value &&
-        written.colors === colors && scoreWidth === ui.score.clientWidth && scoreCursor?.parentNode === ui.score) return
+        written.colors === colors && scoreCursor?.parentNode === ui.score) return
     if (score.tracks[index]) {
-      scoreWidth = ui.score.clientWidth
+      const width = ui.score.clientWidth
       barBoxes = drawOriginalPart(ui.score, bridge, score, index, ui.profile.value)
       scoreCursor = document.createElement('span')
       scoreCursor.className = 'ms-bar-highlight'
       ui.score.append(scoreCursor)
-      written = { score, index, profile: ui.profile.value, colors }
+      written = { score, index, profile: ui.profile.value, colors, width }
       lastBar = null
       updateTime(tick)
     }
@@ -2416,7 +2417,10 @@ export function mountStudio(host, bridge) {
     }
   }
   document.addEventListener('keydown', keys)
-  const stopWatchingWidth = watchScoreWidth(ui.score, () => scoreWidth, drawScore)
+  const stopWatchingWidth = watchScoreWidth(ui.score, () => written?.width, () => {
+    written = undefined
+    drawScore()
+  })
   function repaintTheme() {
     if (!active()) return
     // One preference update can set the palette ID and all its inline

@@ -89,6 +89,86 @@ for (const flow of ['page', 'row']) {
   })
 }
 
+function animationFrames() {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  onTestFinished(() => vi.useRealTimers())
+  const frames = new Map()
+  let id = 0
+  vi.stubGlobal('requestAnimationFrame', callback => {
+    frames.set(id, callback)
+    return id++
+  })
+  vi.stubGlobal('cancelAnimationFrame', key => frames.delete(key))
+  return () => {
+    const ready = [...frames.keys()]
+    for (const key of ready) {
+      const run = frames.get(key)
+      frames.delete(key)
+      run?.(performance.now())
+    }
+    return ready.length
+  }
+}
+
+it('prepares the nearest system between frames and follows a jump instead of the old edge', () => {
+  const { host, draw, score, abort } = setup()
+  const advance = animationFrames()
+  const bars = drawWrittenScore(host, draw, score, 0, 'tab', undefined, {
+    tracks: [0], configure(settings) { settings.display.barsPerRow = 4 },
+  })
+  const systems = [...host.children]
+  const y = node => parseFloat(node.style.top)
+  const above = systems.filter(node => y(node) <= height)
+  const nearby = systems.filter(node => height < y(node) && y(node) <= 2 * height)
+  expect(above.some(node => node.querySelector('path'))).toBe(true)
+  expect(nearby.length).toBeGreaterThan(1)
+  expect(nearby.some(node => node.hasChildNodes())).toBe(false)
+  const render = vi.spyOn(engine.rendering.ScoreRenderer.prototype, 'renderResult')
+  advance()
+  expect(render).not.toHaveBeenCalled()
+  vi.runOnlyPendingTimers()
+  expect(render).toHaveBeenCalledTimes(1)
+  expect(nearby[0].hasChildNodes()).toBe(false)
+  advance()
+  expect(nearby[0].hasChildNodes()).toBe(true)
+  expect(nearby[1].hasChildNodes()).toBe(false)
+
+  render.mockClear()
+  jump(host, { x: 0, y: y(nearby[0]) + 1 - height })
+  expect(render).not.toHaveBeenCalled()
+  advance()
+  vi.runOnlyPendingTimers()
+  expect(nearby[1].hasChildNodes()).toBe(false)
+  render.mockClear()
+  jump(host, bars.get(measures - 1))
+  expect(render).toHaveBeenCalled()
+  advance()
+  expect(nearby[1].hasChildNodes()).toBe(false)
+  jump(host, { x: 0, y: 0 })
+  abort.abort()
+  expect(advance()).toBe(0)
+  expect(nearby[1].hasChildNodes()).toBe(false)
+})
+
+it('retires queued engraving on redraw and reports an error in the new page only once', () => {
+  const { host, draw, score } = setup()
+  const advance = animationFrames()
+  drawWrittenScore(host, draw, score, 0, 'tab')
+  const old = [...host.children].find(node => !node.hasChildNodes())
+  advance()
+  drawWrittenScore(host, draw, score, 0, 'score-tab')
+  const render = vi.spyOn(engine.rendering.ScoreRenderer.prototype, 'renderResult')
+    .mockImplementation(() => { throw new Error('bad neighbour') })
+  vi.runOnlyPendingTimers()
+  expect(render).not.toHaveBeenCalled()
+  expect(advance()).toBe(1)
+  vi.runOnlyPendingTimers()
+  expect(old.hasChildNodes()).toBe(false)
+  expect(host.querySelector('[role=alert]')?.textContent).toBe('bad neighbour')
+  expect(advance()).toBe(0)
+  expect(render).toHaveBeenCalledTimes(1)
+})
+
 it('shows more bars on resize and releases previous pages on a redraw, close or studio exit', () => {
   const { host, draw, score, resize, abort } = setup()
   const first = drawWrittenScore(host, draw, score, 0, 'score-tab')

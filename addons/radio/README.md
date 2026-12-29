@@ -897,8 +897,12 @@ For a smaller stream, omit the profile or set it to `"studio"` (960 × 540
 at 12 fps). The `"hd"` profile asks the browser for native 1280 × 720 at
 24 fps. Each playlist holds six roughly two-second fragmented MP4 segments.
 The video uses H.264. Both outputs use 48 kHz mono AAC. A late frame holds
-the last current picture. A cut without a replacement shows colour bars.
+the last current picture. On a cut the HLS writer waits up to one second
+for the new plate before falling back to colour bars and silence. This
+wait does not block the studio screens or the station clock.
 The console counts both and displays the actual rate of accepted pictures.
+The meter measures the current block's input peak before AAC encoding. It
+shows elapsed digital silence when all samples in the block are zero.
 
 Approved voice, station spots and MP3 tracks start at the current offset.
 A track needs a local or vault master, either the track itself or the same
@@ -923,8 +927,15 @@ The command copies both live streams to `tv.mp4` and `radio.m4a` without
 re-encoding. It writes sizes, digests, decoded frame counts, measured
 integrated loudness and true peak to `measurement.json`. Null loudness
 denotes a non-finite meter reading. Start and end differences are
-container timestamps. To measure the actual picture and sound transition,
-run the disposable station with a cleared test speech MP3 of at least
+container timestamps. Open `index.html` in the same directory for an
+offline review with seek buttons. The report flags digital quiet below
+−60 dB for 0.5 s, at least 98% black for 1 s and a frame difference below
+−60 dB for 2 s. An intentional still or pause can also meet these criteria.
+The checks use FFmpeg [silencedetect](https://ffmpeg.org/ffmpeg-filters.html#silencedetect),
+[blackdetect](https://ffmpeg.org/ffmpeg-filters.html#blackdetect) and
+[freezedetect](https://ffmpeg.org/ffmpeg-filters.html#freezedetect).
+
+To measure the actual picture and sound transition, run the disposable station with a cleared test speech MP3 of at least
 15 seconds. Two calibration tones exercise approval, mute, recovery and
 replacement of a local track. Set `--profile studio` for the smaller format.
 
@@ -935,6 +946,32 @@ python3 -B addons/tests/radio_studio_browser.py --screens artifacts/studio --air
 The rehearsal also produces `recording/decoded.json` with the measured
 audio cut and picture transition times, and `delivery.json` with browser
 and screen receipts. Keep all output private. It can include approved speech.
+
+### Send the programme to another local production tool
+
+Start an SRT listener or RTMP ingest server on the station computer first.
+Run either command in its own terminal after the console offers both HLS
+links. Use the actual radio port and a separate ingest port for each tool.
+
+```sh
+python3 -B scripts/radio-aircheck.py --port 19425 --channel main --srt-port 9000
+python3 -B scripts/radio-aircheck.py --port 19425 --channel main --rtmp-port 1935
+```
+
+SRT uses caller mode and sends MPEG-TS. RTMP publishes FLV to
+`rtmp://127.0.0.1:1935/live/main` in this example. Both copy the H.264
+and AAC tracks at playback speed from the newest complete HLS segment.
+Allow for segmentation and player buffering. Only loopback is supported.
+No platform accounts, external destinations or stream keys are needed.
+Choose an ingest server whose onward distribution you control.
+
+Add `--seconds 60` for a bounded run. An open-ended relay stops on
+Ctrl+C, publisher loss, revoked output, stalled transmission or downstream
+failure. Start a new relay explicitly to follow a new sender. One failed
+downstream leaves the other receivers independent. Sender statistics
+cannot confirm reception. Pass `--links` to the disposable browser rehearsal
+to receive and decode both protocols and deliberately drop a third link.
+That rehearsal needs an FFmpeg build with the SRT and RTMP protocols.
 
 ### Compose a picture
 

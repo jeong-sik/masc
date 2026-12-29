@@ -272,5 +272,8 @@ body[data-engaged] #toggle::before { border-radius: 1px; background: currentColo
 #hls-sound[data-sound=air] { color: var(--mint); }
 #hls-sound, #hls-choice p { margin-top: 4px; }
 #hls-help summary { cursor: pointer; color: var(--gold); padding: 8px 0; }
+#signal-meter { display: flex; gap: 10px; align-items: center; margin-block: 6px; }
+#hls-peak { flex: 1; height: 15px; }
+#hls-level { min-width: 10ch; text-align: right; font: 600 .83rem var(--digits); }
 #hls-links { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 #hls-links a { padding: 10px 14px; background: var(--panel); border-radius: 8px; font-weight: 650; }

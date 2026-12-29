@@ -19,7 +19,7 @@ from models import SegmentKind
 from test_radio_web import MultiChannelWebReceiverTests
 
 
-async def exercise(screens: Path | None, browser: str, speech: Path | None, profile: str) -> None:
+async def exercise(screens: Path | None, browser: str, speech: Path | None, profile: str, links: bool) -> None:
     station = MultiChannelWebReceiverTests()
     await station.asyncSetUp()
     try:
@@ -39,7 +39,7 @@ async def exercise(screens: Path | None, browser: str, speech: Path | None, prof
         if speech:
             from radio_output_browser import OutputExercise
             assert screens
-            output = OutputExercise(station, screens, speech, profile)
+            output = OutputExercise(station, screens, speech, profile, links=links)
         player = await asyncio.create_subprocess_exec(
             "node", Path(__file__).with_suffix(".cjs"), station.origin, browser, *([screens] if screens else []),
             *(["aircheck"] if output else []),
@@ -84,8 +84,20 @@ async def exercise(screens: Path | None, browser: str, speech: Path | None, prof
                         await player.stdin.drain()
                         continue
                     case b"record" if output:
-                        print(await output.capture(), flush=True)
-                        check_station(output.current, [])
+                        try:
+                            print(await output.capture(), flush=True)
+                            check_station(output.current, [])
+                        except Exception:
+                            # Let the browser record its observations and
+                            # close its contexts before the fixture exits.
+                            if player.returncode is None:
+                                player.stdin.write(b"failed\n")
+                                await player.stdin.drain()
+                                try:
+                                    await asyncio.wait_for(player.wait(), 12)
+                                except TimeoutError:
+                                    pass
+                            raise
                         player.stdin.write(b"recorded\n")
                         await player.stdin.drain()
                         continue
@@ -108,7 +120,11 @@ async def exercise(screens: Path | None, browser: str, speech: Path | None, prof
             player.stdin.close()
             if player.returncode is None:
                 player.terminate()
-                await player.wait()
+                try:
+                    await asyncio.wait_for(player.wait(), 8)
+                except TimeoutError:
+                    player.kill()
+                    await player.wait()
         check_station(output.current if output else upcoming["id"], [])
         print("Only fixture cuts changed SQLite playout. No submissions.")
     finally:
@@ -121,7 +137,10 @@ if __name__ == "__main__":
     cli.add_argument("--browser", choices=("chromium", "firefox", "webkit"), default="chromium")
     cli.add_argument("--aircheck", type=Path, help="Approved test announcement (MP3)")
     cli.add_argument("--profile", choices=("studio", "hd"), default="hd", help="HLS rehearsal format")
+    cli.add_argument("--links", action="store_true", help="Also receive SRT and RTMP in the same rehearsal")
     args = cli.parse_args()
+    if args.links and not args.aircheck:
+        cli.error("--links needs --aircheck")
     if args.aircheck and not args.screens:
         cli.error("--aircheck needs --screens for the received files")
-    asyncio.run(exercise(args.screens, args.browser, args.aircheck, args.profile))
+    asyncio.run(exercise(args.screens, args.browser, args.aircheck, args.profile, args.links))

@@ -531,7 +531,9 @@ def build_app(
     studios: studio.Studios | None = None
 
     def _on_air_change(ch_id: str | None, reason: str, category: str = "playback", data: dict | None = None) -> None:
-        if studios is not None:
+        # Listener reactions update counters only. Invalidating the scene
+        # here could starve a slow publisher of every frame during a show.
+        if studios is not None and category != "reaction":
             studios.changed(ch_id)
         broadcaster.publish(ch_id, reason, category=category, data=data, now=float(air.clock()))
 

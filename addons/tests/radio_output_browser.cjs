@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const readline = require("node:readline");
+const { pathToFileURL } = require("node:url");
 
 module.exports = async function aircheck({ browser, origin, capture, screens }) {
   const commands = readline.createInterface({ input: process.stdin });
@@ -95,6 +96,27 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     report.canvas = await publicPage.locator("#studio-screen").evaluate(el => [el.width, el.height]);
     assert.deepEqual(report.canvas, [1920, 1080]);
     await capture(publicPage, "visual-receiver");
+    report.motion = await publicPage.evaluate(async () => {
+      const screen = document.getElementById("studio-screen");
+      const probe = document.createElement("canvas");
+      probe.width = 160;
+      probe.height = 90;
+      const pen = probe.getContext("2d", { willReadFrequently: true });
+      const start = performance.now();
+      let prior, changed = 0, callbacks = 0, minimumRms = Infinity;
+      do {
+        await new Promise(requestAnimationFrame);
+        pen.drawImage(screen, 0, 0, probe.width, probe.height);
+        const now = pen.getImageData(0, 0, probe.width, probe.height).data;
+        if (prior && now.some((value, i) => value !== prior[i])) changed++;
+        prior = now;
+        callbacks++;
+        minimumRms = Math.min(minimumRms, window.signal().rms);
+      } while (performance.now() - start < 1500);
+      return { elapsedMs: Math.round(performance.now() - start), changed, callbacks, minimumRms };
+    });
+    assert(report.motion.changed > 1 && report.motion.minimumRms > 0);
+
     await publicPage.click("#air-screen");
     await publicPage.waitForSelector("#studio-screen", { state: "hidden" });
     await publicPage.click("#air-screen");
@@ -103,10 +125,20 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     report.after = await signal(publicPage);
     assert.equal(report.after.starts, report.before.starts);
     assert(report.after.contextTime > report.before.contextTime);
+    // Firefox retains the last layout of a closed details subtree after
+    // a resize. Open the panels and check the geometry of actual controls.
+    await publicPage.evaluate(() => {
+      for (const panel of ["listener-mix", "request-inbox"]) document.getElementById(panel).open = true;
+    });
+    await publicPage.waitForSelector("#mix-panel-mute:visible");
+    await publicPage.waitForSelector("#inbox-refresh:visible");
     await publicPage.setViewportSize({ width: 390, height: 844 });
     await capture(publicPage, "visual-mobile-receiver");
     await publicPage.setViewportSize({ width: 320, height: 640 });
     await capture(publicPage, "visual-narrow-receiver");
+    await publicPage.evaluate(() => {
+      for (const panel of ["listener-mix", "request-inbox"]) document.getElementById(panel).open = false;
+    });
 
     await desk.goto(origin + "/studio?ch=main");
     await desk.click("#auto-toggle");
@@ -132,6 +164,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await monitor.goto(origin + "/?ch=main&video=1");
     await monitor.waitForSelector("#studio-screen:visible");
     report.firstLocalFrameMs = Math.round(performance.now() - started);
+    report.receivedCanvas = await monitor.locator("#studio-screen").evaluate(el => [el.width, el.height]);
     const previous = (await readStatus()).transmission;
     const rejoinAt = performance.now();
     await drop();
@@ -145,7 +178,10 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     const ready = (await readStatus()).transmission;
     report.publishedCanvas = await desk.locator("#output").evaluate(el => [el.width, el.height]);
     assert.deepEqual(report.publishedCanvas, [ready.output.width, ready.output.height]);
+    assert.deepEqual(report.receivedCanvas, report.publishedCanvas);
     assert(ready.painted > previous.painted);
+    report.tonePeakDbfs = ready.output.pcm_peak_dbfs;
+    assert(report.tonePeakDbfs < -18 && report.tonePeakDbfs > -23, "Missing input peak");
     const links = ready.output.playlists;
     report.media = {};
     for (const [name, link] of Object.entries(links)) {
@@ -174,6 +210,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await expectTone(publicPage, 2000);
     report.independent = await signal(publicPage);
     await desk.waitForSelector("#hls-sound[data-sound=unapproved]");
+    await desk.waitForFunction(() => document.getElementById("hls-peak").value === -60);
     await capture(desk, "simulcast-muted");
     await expectTone(publicPage, 1000);
     await desk.waitForSelector("#hls-sound[data-sound=air]");
@@ -188,6 +225,8 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     const steady = (await readStatus()).transmission;
     report.delivery = { ...steady, output: { ...steady.output, playlists: undefined } };
     assert(steady.output.silent_blocks > 0);
+    assert.equal(steady.output.slate_frames, 0, "Unexpected colour bars in the programme");
+    assert(steady.output.max_silent_ms > 3500, "Console did not detect the interruption");
     assert.equal(steady.viewers, 1);
     const rolled = await desk.request.get(origin + links.tv);
     const sequence = (await rolled.text()).match(/#EXT-X-MEDIA-SEQUENCE:(\d+)/);
@@ -204,6 +243,43 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     assert.equal(await monitor.getAttribute("#studio-watch", "aria-pressed"), "false");
     report.joins = joins.length;
     assert.equal(joins.length, 2);
+    await publicPage.click("#channels button[aria-pressed=false]");
+    await publicPage.waitForURL(url => url.searchParams.get("ch") === "cinema");
+    await publicPage.waitForSelector("#studio-screen", { state: "hidden" });
+    await publicPage.waitForSelector("#air-screen[aria-pressed=false]:visible");
+    assert.equal(await publicPage.getAttribute("#studio-screen", "aria-label"), null);
+    await publicPage.click("#air-screen");
+    await publicPage.waitForSelector("#studio-screen[aria-label]:visible");
+    report.newChannel = await publicPage.getAttribute("#studio-screen", "aria-label");
+    assert(report.newChannel.includes("Cinema Wave") && !report.newChannel.includes("지금은 보이는 라디오"));
+    await capture(publicPage, "visual-standby-receiver");
+    const offline = await browser.newContext({ locale: "ko-KR", viewport: { width: 1240, height: 1100 } });
+    contexts.push(offline);
+    offline.setDefaultTimeout(8000);
+    await offline.setOffline(true);
+    const review = await offline.newPage();
+    review.on("pageerror", error => report.errors.push(error.message));
+    await review.goto(pathToFileURL(path.resolve(screens, "recording/index.html")).href);
+    const marks = review.locator(".events").first().getByRole("button", { name: /무음/ });
+    await marks.nth(1).waitFor();
+    report.offline = await review.locator("#tv").evaluate(video => ({ canPlay: video.readyState > 0 }));
+    await marks.first().click();
+    const saved = JSON.parse(await fs.readFile(path.join(screens, "recording/measurement.json"), "utf8"));
+    const start = saved.tv.intervals_s.silence[0][0];
+    const position = await review.locator("#tv").evaluate(el => el.currentTime);
+    assert(Math.abs(position - Math.max(0, start - .5)) < .1);
+    if (report.offline.canPlay) {
+      await review.locator("#tv").evaluate(video => video.play());
+      await review.waitForFunction(at => document.getElementById("tv").currentTime > at, start);
+      report.offline.played = await review.locator("#tv").evaluate(video => {
+        video.pause();
+        return video.currentTime;
+      });
+      await marks.nth(1).click();
+    }
+    await capture(review, "offline");
+    await review.setViewportSize({ width: 320, height: 640 });
+    await capture(review, "offline-mobile");
     assert.deepEqual(report.errors, []);
     assert.deepEqual(report.devices, []);
     assert.deepEqual(report.writes, []);

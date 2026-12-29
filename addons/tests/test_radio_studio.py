@@ -350,6 +350,7 @@ class LocalStudio(receiver.StationCase):
             self.assertEqual(after["programme"]["title"], "Window seat")
             self.assertNotIn("audio_url", after["programme"])
             self.assertNotIn("text", after["programme"])
+            self.air.notify_change("main", "reaction", category="reaction", data={"reactions": {}})
             await producer.send_bytes(SECOND)
             self.assertEqual(await viewer.receive_bytes(), SECOND)
             await viewer.send_str("shown")

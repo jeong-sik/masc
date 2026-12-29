@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>MASC Radio · 수신 녹화</title>
+<style>
+  :root { color-scheme:dark; --paper:#f2efe8; --quiet:#b5b7c2; --line:#353843; --on:#82eed2; --cue:#ffcd83;
+    font:16px/1.55 system-ui,"Apple SD Gothic Neo","Noto Sans CJK KR",sans-serif; background:#101117; color:var(--paper) }
+  * { box-sizing:border-box; min-width:0 }
+  body { max-width:1120px; margin:auto; padding:clamp(14px,4vw,48px); word-break:keep-all; overflow-wrap:anywhere }
+  header,.links,.headline,.transport { display:flex; align-items:center; gap:10px 18px; justify-content:space-between; flex-wrap:wrap }
+  header { padding-bottom:18px; border-bottom:1px solid var(--line) }
+  .brand { letter-spacing:.12em; font-weight:800; font-size:.8rem }
+  .brand::before { content:""; display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:10px; background:var(--on) }
+  h1,h2,p { margin:0 }
+  h1 { font-size:clamp(1.6rem,3.2vw,2.3rem); letter-spacing:-.04em }
+  .headline { margin:24px 0 16px }
+  h2 { font-size:1.05rem; font-weight:650 }
+  time,p,small,dt,.empty { color:var(--quiet); font-size:.875rem }
+  a { color:var(--on); text-underline-offset:4px; font-size:.9rem; padding:.55em 0 }
+  main { display:grid; grid-template-columns:1.6fr 1fr; gap:24px; align-items:start }
+  video { display:block; background:#060709; width:100%; aspect-ratio:16/9; border-radius:10px }
+  audio { width:100%; margin-top:9px }
+  .links { justify-content:flex-start }
+  section { border-top:1px solid var(--line); padding:14px 0 }
+  .mono,dd,time { font: .84rem/1.65 ui-monospace,monospace; font-variant-numeric:tabular-nums }
+  dl { display:grid; grid-template-columns:1fr 1fr; gap:6px 12px; margin:10px 0 }
+  dd { margin:0; font-weight:600; font-size:1.04rem; color:var(--on) }
+  #timelines { margin-top:6px }
+  .track { position:relative; border-radius:4px; background:#345e59; overflow:hidden; margin:.55rem 0; height:14px }
+  .track span { position:absolute; top:0; bottom:0; background:var(--cue) }
+  .track i { position:absolute; top:0; bottom:0; width:2px; background:#fff; box-shadow:0 0 4px #000 }
+  .events { display:flex; gap:8px; flex-wrap:wrap; margin-block:8px 20px }
+  button { font:inherit; font-size:.84rem; font-variant-numeric:tabular-nums; min-height:42px; color:var(--cue);
+    background:#201d1b; border:1px solid #735e41; border-radius:6px; padding:6px 12px; cursor:pointer }
+  button:hover,button:focus-visible { color:#101117; background:var(--cue) }
+  footer { border-top:1px solid var(--line); padding-top:16px }
+  #player-note { color:var(--cue) }
+  @media (max-width:750px) { main { grid-template-columns:1fr; gap:6px } }
+  @media print { :root { color-scheme:light; filter:invert(1) } }
+</style>
+<header>
+  <span class="brand">MASC RADIO &nbsp; / &nbsp; AIRCHECK</span>
+  <time id="stamp"></time>
+</header>
+<div class="headline"><h1 id="title">수신 녹화</h1><a href="measurement.json">측정 원본 JSON ↗</a></div>
+<main>
+  <div>
+    <video id="tv" src="tv.mp4" controls muted playsinline preload="metadata" aria-label="영상과 소리"></video>
+    <div class="links"><a href="tv.mp4">영상과 소리 MP4 ↗</a><span class="mono" id="format"></span></div>
+    <audio id="radio" src="radio.m4a" controls preload="metadata" aria-label="소리 전용"></audio>
+    <div class="links"><a href="radio.m4a">소리 전용 M4A ↗</a><span class="mono" id="sound"></span></div>
+    <p id="player-note" role="status"></p>
+  </div>
+  <aside id="meters"></aside>
+</main>
+<section id="timelines">
+  <h2>다시 확인할 구간</h2>
+  <p>표시한 구간을 누르면 시작점 0.5초 전으로 이동합니다. 재생은 직접 시작하세요.</p>
+</section>
+<footer>
+  <p>디코딩한 파일에서 −60 dB 이하의 무음 0.5초, 98% 이상 검은 화면 1초, 프레임 차이가 −60 dB 이하인 화면 2초부터 표시합니다. 의도한 정적이나 고정 화면도 포함됩니다.</p>
+  <p>음량과 피크는 수신 음원에서 측정했습니다. 시작과 끝의 시간차는 영상 타임스탬프에서 음성 타임스탬프를 뺀 값입니다. 양수이면 영상이 늦습니다.</p>
+</footer>
+<script id="metrics" type="application/json">/*MEASUREMENT*/</script>
+<script>
+  const data = JSON.parse(document.getElementById("metrics").textContent);
+  const id = name => document.getElementById(name);
+  const add = (parent, tag, text="") => {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    parent.append(node);
+    return node;
+  };
+  id("stamp").dateTime = data.started;
+  id("stamp").textContent = new Date(data.started).toISOString().replace("T"," ").slice(0,19) + " UTC";
+  id("title").textContent = data.channel + " · 수신 녹화 " + data.seconds_requested + "초";
+  const picture = data.tv.streams.find(s => s.codec_type === "video");
+  const sound = data.radio.streams[0];
+  id("format").textContent = picture.width + " × " + picture.height + " · " + picture.nb_read_frames + " frames";
+  id("sound").textContent = sound.codec_name.toUpperCase() + " · " + Number(sound.sample_rate)/1000 + " kHz";
+  const names = { silence: "무음", freeze: "정지 화면", black: "검은 화면" };
+  for (const [key, name] of [["tv", "영상과 소리"], ["radio", "소리 전용"]]) {
+    const info = data[key], player = id(key), panel = add(id("meters"), "section");
+    add(panel, "h2", name);
+    const levels = add(panel, "dl");
+    function field(label, value, unit) {
+      const pair = add(levels, "div");
+      add(pair, "dt", label);
+      add(pair, "dd", value === null ? "−∞" : value + " " + unit);
+    }
+    field("통합 음량", info.integrated_lufs, "LUFS");
+    field("트루 피크", info.true_peak_dbtp, "dBTP");
+    if (info.video_minus_audio_ms) {
+      field("시작 시간차", info.video_minus_audio_ms.start, "ms");
+      field("끝 시간차", info.video_minus_audio_ms.end, "ms");
+    }
+    add(panel, "p", info.bytes.toLocaleString() + " bytes · " + data.capture_seconds[key] + "초 동안 수신");
+    player.onplay = () => id(key === "tv" ? "radio" : "tv").pause();
+    player.onerror = () => { id("player-note").textContent = "이 브라우저에서 열 수 없는 파일은 위 링크에서 내려받아 재생하세요."; };
+    const timeline = id("timelines"), row = add(timeline, "div");
+    row.className = "transport";
+    add(row, "strong", name);
+    const duration = Math.max(...info.streams.map(s => Number(s.start_time) + Number(s.duration)));
+    const clock = add(row, "span", "0 / " + duration.toFixed(2) + " s");
+    clock.className = "mono";
+    const strip = add(timeline, "div"), list = add(timeline, "div");
+    strip.className = "track";
+    strip.setAttribute("aria-hidden", "true");
+    list.className = "events";
+    const position = t => (t / duration * 100) + "%";
+    const events = Object.entries(info.intervals_s)
+      .flatMap(([kind, entries]) => entries.map(([start,end]) => ({kind, start, end}))).sort((a,b) => a.start-b.start);
+    for (const {kind, start, end} of events) {
+      const block = add(strip, "span");
+      block.style.left = position(start);
+      block.style.width = position(end - start);
+      const button = add(list, "button", names[kind] + " " + start.toFixed(2) + "–" + end.toFixed(2) + "초");
+      button.onclick = () => {
+        id("tv").pause();
+        id("radio").pause();
+        player.currentTime = Math.max(start - .5, 0);
+        player.scrollIntoView({block:"center"});
+        player.focus({preventScroll:true});
+      };
+    }
+    if (!events.length) add(list, "small", "설정한 기준에 해당하는 구간이 없습니다.");
+    const cursor = add(strip, "i");
+    player.ontimeupdate = () => {
+      cursor.style.left = position(player.currentTime);
+      clock.textContent = player.currentTime.toFixed(2) + " / " + duration.toFixed(2) + " s";
+    };
+  }
+</script>
+</html>

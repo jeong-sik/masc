@@ -2321,6 +2321,7 @@
     window.RadioPlayer.setOnTrackEnded((event) => {
       if (!latestSnapshot && onAirFailures >= ON_AIR_FAIL_STOP_THRESHOLD) clearNowPlaying();
       if (event?.discardSnapshot) {
+        window.RadioStudioWatch?.observe(null);
         latestSnapshot = null;
         lastOnAir = null;
         cancelHandover();

@@ -69,6 +69,14 @@ export function outputMonitor(t) {
     }
     if (state.textContent !== status) state.textContent = status;
     state.dataset.state = output.state;
+    $("signal-meter").hidden = !links;
+    if (links) {
+      const peak = output.pcm_peak_dbfs;
+      $("hls-peak").value = peak ?? -60;
+      $("hls-level").textContent = peak === null
+        ? t("Silent ", "무음 ") + (output.silent_ms / 1000).toFixed(1) + " s"
+        : peak.toFixed(1) + " dBFS";
+    }
     const audio = $("hls-sound");
     audio.textContent = links ? sound(output.sound) : "";
     if (links) audio.dataset.sound = output.sound;

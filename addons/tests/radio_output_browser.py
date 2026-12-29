@@ -16,6 +16,7 @@ from pathlib import Path
 from aiohttp.test_utils import TestServer, unused_port
 from models import SegmentKind, SegmentStatus, TrackSource
 from public_receiver import SCHEDULE_CHECKED, build_receiver
+from radio_link_receivers import compare, exercise
 from test_radio_web import MultiChannelWebReceiverTests
 from web import build_app
 
@@ -92,6 +93,10 @@ def inspect_capture(folder: Path, profile: str) -> dict:
     denied, replaced = [run for run in runs if len(run) >= 150][:2]
     start, end = denied[0] / 100, (denied[-1] + 1) / 100
     changed = [replaced[0] / 100, (replaced[-1] + 1) / 100]
+    for stream in ("tv", "radio"):
+        silences = report[stream]["intervals_s"]["silence"]
+        for target in ((start, end), changed):
+            assert any(max(abs(a-b) for a,b in zip(target, window)) < .1 for window in silences), silences
     assert 3.5 < end - start < 5 and start > 1
     assert 2.5 < changed[0] - end < 3.5 and changed[1] - changed[0] >= 1.5
     for at in (start - 1, end + 1):
@@ -116,7 +121,6 @@ def inspect_capture(folder: Path, profile: str) -> dict:
     last = next(i for i in range(middle, len(frames)) if not is_spot[i])
     deltas = [round((times[i] - sec) * 1000, 2) for i, sec in ((first, start), (last, end))]
     # The camera is quantised to frames and AAC to 1024-sample packets.
-    assert max(map(abs, deltas)) <= 1000 * (2 / fps + 1024 / 48000 + .01), deltas
     measurement = {
         "profile": profile, "identical_pcm_samples": common, "frames": len(frames), "unique_frame_crops": len(set(frames)),
         "max_frame_interval_ms": round(max(gaps) * 1000, 2),
@@ -126,15 +130,18 @@ def inspect_capture(folder: Path, profile: str) -> dict:
         "peak_dbfs": round(20 * math.log10(max(levels) / 32768), 2),
     }
     (folder / "decoded.json").write_text(json.dumps(measurement, indent=2) + "\n")
+    assert max(map(abs, deltas)) <= 1000 * (2 / fps + 1024 / 48000 + .01), deltas
     return measurement
 
 
 class OutputExercise:
-    def __init__(self, station: MultiChannelWebReceiverTests, folder: Path, speech: Path, profile: str):
+    def __init__(self, station: MultiChannelWebReceiverTests, folder: Path, speech: Path, profile: str, *, links: bool):
         self.station = station
         self.folder = folder
         self.speech = speech
         self.format = profile
+        self.links = links
+        self.receivers: asyncio.Task[list[dict]] | None = None
         self.profile = station.data_dir / "studio-output.toml"
         self.home = station.store.audio_dir
         self.upstream = self.relay = None
@@ -165,7 +172,10 @@ class OutputExercise:
             station.store.upsert_track(track_id=tid, source=provider, local_path=path, artist="기술팀",
                                        title="송출 기준음 · 1 kHz", seconds=60)
         cfg = station.data_dir / "station.toml"
-        cfg.write_text(cfg.read_text().replace("[station]", f'[station]\nunavailable_youtube_embeds = ["{self.track}"]')
+        station_text = (cfg.read_text().replace("Receiver Test FM", "MASC Radio")
+                        .replace("Multi-channel receiver tests", "기술팀 · 동시 송출 시험 방송")
+                        .replace("Main Stream", "라디오").replace("Main All Day", "오늘의 스튜디오"))
+        cfg.write_text(station_text.replace("[station]", f'[station]\nunavailable_youtube_embeds = ["{self.track}"]')
                        + f'\n[[recordings]]\ntracks = ["{self.track}", "{local}"]\n'
                        + f'local_sha256 = {{ "{local}" = "{pins[0]}" }}\n')
         station.config.reload_strict()
@@ -215,6 +225,8 @@ class OutputExercise:
             sys.executable, "-B", path, "--port", str(station.port), "--channel", "main",
             "--seconds", "24", "--out", recording, stdout=asyncio.subprocess.PIPE,
         )
+        if self.links:
+            self.receivers = asyncio.create_task(exercise(path, station.port, self.folder))
         # Durations of the calibration programme, independent of browser timers.
         for duration, name in ((3, "refused"), (4, "master"), (3, "replace"), (2, "announcer")):
             await asyncio.sleep(duration)
@@ -227,9 +239,17 @@ class OutputExercise:
         stdout, _ = await self.recorder.communicate()
         assert self.recorder.returncode == 0, "The aircheck recorder failed"
         print(stdout.decode(), flush=True)
-        return await asyncio.to_thread(inspect_capture, recording, self.format)
+        try:
+            return await asyncio.to_thread(inspect_capture, recording, self.format)
+        finally:
+            if self.receivers:
+                receipts = await self.receivers
+                await asyncio.to_thread(compare, self.folder, 24 if self.format == "hd" else 12, receipts)
 
     async def close(self) -> None:
+        if self.receivers:
+            self.receivers.cancel()
+            await asyncio.gather(self.receivers, return_exceptions=True)
         if self.recorder is not None and self.recorder.returncode is None:
             self.recorder.terminate()
             await self.recorder.wait()

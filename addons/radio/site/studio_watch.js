@@ -168,6 +168,11 @@
           const picture = await createImageBitmap(event.data);
           try {
             if (!current() || stream.readyState !== WebSocket.OPEN) return;
+            if (screen.width !== picture.width && picture.width * 9 === picture.height * 16
+                && picture.width <= 1920) {
+              screen.width = picture.width;
+              screen.height = picture.height;
+            }
             screen.getContext("2d").drawImage(picture, 0, 0, screen.width, screen.height);
             if (!active.received) {
               visible(true);

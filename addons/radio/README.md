@@ -808,6 +808,25 @@ for wording or `reselect` with feedback to return a presenter's song. To replace
 `radio_script_revise` with a different `replacement_track_id`, new spoken copy, a fresh `break_note`
 and consent. A new receipt and independent review are required. Listener requests stay bound to their song.
 
+## Visual radio for listeners
+
+Choose **Visual radio** (보이는 라디오) on the listening page, or open
+`/?ch=main&video=auto` with your channel ID. **Tune In** still controls the
+sound. **Audio only** removes the picture. **Full screen** appears where
+the browser supports it.
+
+The listener paints a 1920 × 1080 picture from the current programme,
+speaker and item already received by the radio player. It follows the
+player's handover, including a deferred change after speech. It clears
+expired credits and suspends painting while hidden or replaying an earlier
+show. The receiver needs neither a live console nor a connection to the
+studio. It never sends a video request to the private station. This is an
+automatic visualisation, independent of a producer's manual cuts.
+
+Upgrade the public receiver and station from the same package. The receiver
+needs the shared picture modules in its list of page files. See
+[public receiver handover](#keep-the-public-address-available-during-a-restart).
+
 ## Live video on the station computer
 
 Open **Lanes → Add-on → Radio → 방송국 콘솔 열기** in MASC on the
@@ -825,7 +844,7 @@ while its HTTP server is listening. The public receiver does not relay it.
    Selecting another scene changes only the preview. **Switch to preview**
    puts the selection on the output.
 3. **Open receiving window** opens a separate receiver. Another browser
-   on this computer can use **Watch video** on the same channel. The console
+   on this computer can use **Studio feed** on the same channel. The console
    counts a screen after it draws a picture. Audio stays under **Tune In**
    and **Stop** in each receiver. **Audio only** closes that screen's video.
 4. **Stop video**, choosing another channel in the console or closing the
@@ -839,6 +858,74 @@ asks for one picture at a time, up to 12 per second, and retains only the
 current frame in memory. Slow screens skip old frames. A playout change
 invalidates a pending picture. This path does not capture the microphone,
 camera, player media or screen. It uses no external generation service.
+
+The console counts accepted JPEGs, paints acknowledged by all local
+screens and frames individual screens skipped between acknowledgements.
+The displayed delay runs from acceptance at the station to the last
+screen acknowledgement. It includes transport and browser decoding.
+An interrupted viewer reconnects only to the same live sender. An ended
+sender, a channel switch or **Audio only** ends that subscription.
+
+### Send local video and radio together
+
+To rehearse with a standalone HLS player, use FFmpeg with libx264, AAC,
+libmp3lame for the calibration test and the HLS muxer. The extra encoder
+runs only during an explicitly selected transmission.
+
+1. Choose station-owned MP3 recordings cleared for this use. Run
+   `shasum -a 256 recording.mp3` against each exact file the station airs.
+   In the radio data directory save `studio-output.toml` with mode 0600.
+   Replace the example channel and placeholder with the actual values.
+
+   ```toml
+   [channels.main]
+   approved_sha256 = ["<64 lowercase hexadecimal digits>"]
+   ```
+
+2. In **Station studio**, check **Add local HLS outputs** for this
+   channel before **Start local video**. Choose an automatic or manual
+   scene. After both media playlists are ready, copy the **Video + audio**
+   or **Audio only** link into a local HLS player. These URLs are private
+   to the running transmission. Neither one is a public relay route.
+3. **Stop video** ends both playlists and the JPEG feed. Changing the
+   channel's permission or removing the file withdraws both playlists.
+   The JPEG feed and ordinary radio player remain independent of encoder
+   failures and permission changes. Restart video explicitly to re-enable HLS.
+
+Each active channel has one rolling output, with six two-second segments
+per playlist, H.264 at 960 × 540 and 12 frames per second, and mono 48 kHz
+AAC. Late frames are replaced by the current picture. A cut without a
+replacement shows colour bars. The soundtrack follows the current offset
+in an approved voice or station spot. The encoder never captures provider
+players, guest microphones, requests, the screen or camera. Panel segments,
+tracks, stage media and unapproved or missing recordings are silent. A
+muted block lasts one video frame. Prepared media may still be in a
+player's buffer when a permission changes. Already downloaded files remain
+with their recipient.
+
+To record a sample from the start of the available live window, choose a
+new output directory. The following example uses the private listener
+port on the station computer. Keep the sender running until capture ends.
+
+```sh
+python3 -B scripts/radio-aircheck.py --port 19425 --channel main --seconds 30 --out artifacts/aircheck
+```
+
+The command copies both live streams to `tv.mp4` and `radio.m4a` without
+re-encoding. It writes sizes, digests, decoded frame counts, measured
+integrated loudness and true peak to `measurement.json`. Null loudness
+denotes a non-finite meter reading. Start and end differences are
+container timestamps. To measure the actual picture and sound transition,
+run the disposable station with a cleared test speech MP3 of at least
+15 seconds. Its two calibration tones exercise approval, mute and recovery.
+
+```sh
+python3 -B addons/tests/radio_studio_browser.py --screens artifacts/studio --aircheck announcement.mp3
+```
+
+The rehearsal also produces `recording/decoded.json` with the measured
+audio cut and picture transition times, and `delivery.json` with browser
+and screen receipts. Keep all output private. It can include approved speech.
 
 ### Compose a picture
 
@@ -895,7 +982,7 @@ Hiding the screen suspends its reads and drawing. Close it to disconnect.
 The station's local HTTP service must remain running. If the channel is
 removed or the station no longer provides the module, the screen disconnects.
 
-The optional bundle lives in [site/auto_scenes](site/auto_scenes). The
+The optional program window lives in [site/auto_scenes](site/auto_scenes). The
 private studio registers its routes together at startup. A package without
 the complete bundle offers only manual scenes. The director receives the
 current broadcast state and segment kind and selects a background. The

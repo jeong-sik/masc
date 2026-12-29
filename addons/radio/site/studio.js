@@ -1,6 +1,7 @@
 import { airLabel, clearPicture, connectionMs, follow, programmeClock } from "./frame.mjs";
 import { paintChoice } from "./layers.mjs";
 import { scenePicker } from "./sources.mjs";
+import { outputMonitor } from "./monitor.mjs";
 
 (() => {
   const $ = id => document.getElementById(id);
@@ -17,6 +18,7 @@ import { scenePicker } from "./sources.mjs";
   // Selection and transmission have different lifetimes. Opening another
   // channel never moves a live sender or a partially recorded clip to it.
   let picker;
+  const monitor = outputMonitor(t);
   let signal = null;
   let clock = null;
   let busy = false;
@@ -111,6 +113,7 @@ import { scenePicker } from "./sources.mjs";
 
   function controls() {
     const live = signal?.live === true;
+    monitor.lock(!!signal || busy);
     document.body.toggleAttribute("data-sending", live);
     document.body.toggleAttribute("data-engaged", !!signal);
     $("state").textContent = live ? t("Sending", "송출 중")
@@ -143,6 +146,8 @@ import { scenePicker } from "./sources.mjs";
       receive(data.programme, requestedAt);
       void picker.offer(data.auto_scenes === true);
       busy = data.occupied;
+      monitor.offer(data.simulcast);
+      monitor.show(data.transmission);
       $("viewers").textContent = busy ? String(data.viewers) : "–";
       if (recovered) inform("");
       controls();
@@ -157,6 +162,7 @@ import { scenePicker } from "./sources.mjs";
   function clearProgramme() {
     clock = null;
     busy = false;
+    monitor.reset();
     $("air-state").removeAttribute("data-live");
     $("air-state").textContent = airLabel(null, t);
     for (const id of ["programme", "host", "now", "up-next", "viewers"]) $(id).textContent = "";
@@ -171,6 +177,7 @@ import { scenePicker } from "./sources.mjs";
       prior.socket.close();
       clearPicture(output);
     }
+    monitor.reset();
     $("elapsed").textContent = "00:00";
     $("viewers").textContent = "–";
     controls();
@@ -191,6 +198,7 @@ import { scenePicker } from "./sources.mjs";
     const url = new URL("/studio/publish", location.origin);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("ch", channel.value);
+    if (monitor.selected()) url.searchParams.set("output", "hls");
     let requestedAt = performance.now();
     let socket;
     try {
@@ -220,6 +228,7 @@ import { scenePicker } from "./sources.mjs";
           controls();
         }
         if (session.live) {
+          monitor.show(frame);
           $("viewers").textContent = String(frame.viewers);
           $("elapsed").textContent = seconds(now - session.started);
         }

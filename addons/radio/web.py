@@ -57,6 +57,7 @@ import replay
 import request_inbox
 import song_notes
 import studio
+from studio_sound import Output
 from search import Gaps, TrackSearcher
 from site_routes import STATIC_FILES
 from song_rotation import expand
@@ -620,6 +621,7 @@ def build_app(
             app, origin=origin_norm, direct=studio_receiver, read=studio_programme,
             file=_read_static_safe, resolve=lambda raw: resolve_channel_id(raw, require_enabled=True),
             clock=lambda: float(air.clock()),
+            output=Output(config.data_dir, store.audio_dir, air.voice.ffmpeg),
         )
 
     async def handle_live_session(request: web.Request) -> web.Response:

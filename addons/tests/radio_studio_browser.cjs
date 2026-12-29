@@ -6,7 +6,7 @@ const autoScenes = require("./radio_auto_scenes.cjs");
 const { examinePicture } = require("./radio_compositor.cjs");
 const dashboard = require("node:module").createRequire(path.resolve(__dirname, "../../dashboard/package.json"));
 const { chromium, firefox, webkit } = dashboard("playwright");
-const [origin, engine, screens] = process.argv.slice(2);
+const [origin, engine, screens, output] = process.argv.slice(2);
 
 async function capture(page, name, { compact = false } = {}) {
   const widths = await page.evaluate(() => {
@@ -300,6 +300,7 @@ async function run() {
       if (failures.length) throw new AggregateError(failures, "Studio scenarios failed");
     }
     await autoScenes({ browser, origin, capture });
+    if (output === "aircheck") await require("./radio_output_browser.cjs")({ browser, origin, capture, screens });
   } finally {
     await browser.close();
   }

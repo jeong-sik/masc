@@ -3,6 +3,8 @@
 Run python3 -B addons/tests/radio_studio_browser.py --screens <directory>
 with the radio web dependencies and dashboard Playwright. Add --browser
 firefox or --browser webkit for the automatic screen journey only.
+--aircheck ANNOUNCEMENT.mp3 also exercises both HLS outputs with FFmpeg,
+an approved test announcement and two different calibration signals.
 """
 from __future__ import annotations
 
@@ -17,7 +19,7 @@ from models import SegmentKind
 from test_radio_web import MultiChannelWebReceiverTests
 
 
-async def exercise(screens: Path | None, browser: str) -> None:
+async def exercise(screens: Path | None, browser: str, speech: Path | None) -> None:
     station = MultiChannelWebReceiverTests()
     await station.asyncSetUp()
     try:
@@ -33,8 +35,14 @@ async def exercise(screens: Path | None, browser: str) -> None:
         )
         if screens is not None:
             screens.mkdir(parents=True, exist_ok=True)
+        output = None
+        if speech:
+            from radio_output_browser import OutputExercise
+            assert screens
+            output = OutputExercise(station, screens, speech)
         player = await asyncio.create_subprocess_exec(
             "node", Path(__file__).with_suffix(".cjs"), station.origin, browser, *([screens] if screens else []),
+            *(["aircheck"] if output else []),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         )
         assert player.stdin is not None and player.stdout is not None
@@ -69,6 +77,23 @@ async def exercise(screens: Path | None, browser: str) -> None:
                         station.now += 90
                         station.store.finish_segment(voice_id, now=station.now)
                         station.store.start_segment(upcoming["id"], station.now)
+                    case b"aircheck" if output:
+                        check_station(upcoming["id"], [])
+                        public = await output.start()
+                        player.stdin.write((public + "\n").encode())
+                        await player.stdin.drain()
+                        continue
+                    case b"record" if output:
+                        print(await output.capture(), flush=True)
+                        check_station(output.current, [])
+                        player.stdin.write(b"recorded\n")
+                        await player.stdin.drain()
+                        continue
+                    case b"revoke" if output:
+                        output.profile.unlink()
+                        player.stdin.write(b"revoked\n")
+                        await player.stdin.drain()
+                        continue
                     case _:
                         print(message.decode().strip(), flush=True)
                         continue
@@ -78,12 +103,14 @@ async def exercise(screens: Path | None, browser: str) -> None:
             if code := await player.wait():
                 raise SystemExit(code)
         finally:
+            if output:
+                await output.close()
             player.stdin.close()
             if player.returncode is None:
                 player.terminate()
                 await player.wait()
-        check_station(upcoming["id"], [])
-        print("Only the two fixture cuts changed SQLite playout. No submissions.")
+        check_station(output.current if output else upcoming["id"], [])
+        print("Only fixture cuts changed SQLite playout. No submissions.")
     finally:
         await station.asyncTearDown()
 
@@ -92,5 +119,8 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--screens", type=Path)
     cli.add_argument("--browser", choices=("chromium", "firefox", "webkit"), default="chromium")
+    cli.add_argument("--aircheck", type=Path, help="Approved test announcement (MP3)")
     args = cli.parse_args()
-    asyncio.run(exercise(args.screens, args.browser))
+    if args.aircheck and not args.screens:
+        cli.error("--aircheck needs --screens for the received files")
+    asyncio.run(exercise(args.screens, args.browser, args.aircheck))

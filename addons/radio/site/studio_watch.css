@@ -30,3 +30,16 @@
   text-underline-offset: 4px;
 }
 #studio-message { margin: 8px 0 0; color: var(--muted); word-break: keep-all; overflow-wrap: anywhere; }
+#studio-tools [hidden] { display: none; }
+#studio-screen:fullscreen { width: 100%; height: 100%; object-fit: contain; border-radius: 0; background: #070812; margin: 0; }
+#air-screen, #picture-fullscreen { min-height: 44px; }
+#air-screen { display: inline-flex; align-items: center; gap: 8px; color: var(--accent); }
+#air-screen::before {
+  content: "";
+  width: 1.05em;
+  height: .74em;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+  box-shadow: 0 5px 0 -3px currentColor;
+}
+#air-screen[aria-pressed="true"] { border-color: currentColor; }

@@ -8,11 +8,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from aiohttp import WSMsgType, web
+
+from studio_hls import Simulcast
+from studio_sound import Cue, Output, Permit
 
 LOG = logging.getLogger("radio.studio")
 # One 960 x 540 JPEG. No file upload, soundtrack or queue of pictures.
@@ -34,12 +38,15 @@ CHANNEL_CLOSED = 4103
 class Programme:
     fields: dict[str, object]
     until: float | None
+    cue: Cue | None = None  # Server-only. Never part of the picture protocol.
 
 
 @dataclass(frozen=True, slots=True)
 class Frame:
     programme: Programme
     jpeg: bytes
+    number: int
+    accepted_at: float
 
 
 class Transmission:
@@ -52,8 +59,43 @@ class Transmission:
         self.picture: Frame | None = None
         self.advanced = asyncio.Event()
         self.ended = False
+        self.identity = secrets.token_hex(16)
+        self.output: Simulcast | None = None
+        self.started = time.monotonic()
+        self.accepted = 0
+        self.octets = 0
+        self.painted = 0
+        self.skipped = 0
+        self.last_ack: float | None = None
+        self.last_delay: float | None = None
         self.confirmed = 0
         self.screens: set[asyncio.Event] = set()
+
+    def latest(self) -> Frame | None:
+        # A periodic metadata refresh may be in flight for the very same
+        # item. A playout notification always clears the picture immediately.
+        frame = self.picture
+        if self.ended or frame is None or self.programme is None:
+            return None
+        if frame.programme.until is not None and self.clock() >= frame.programme.until:
+            return None
+        if self.programme is not frame.programme and any(
+            self.programme.fields.get(key) != frame.programme.fields.get(key)
+            for key in ("segment", "state", "kind", "start", "until", "programme", "title", "byline")
+        ):
+            return None
+        return frame
+
+    def readings(self) -> dict[str, object]:
+        now = time.monotonic()
+        return {
+            "accepted": self.accepted, "viewers": self.confirmed, "bytes": self.octets,
+            "elapsed_ms": round((now - self.started) * 1000),
+            "painted": self.painted, "skipped": self.skipped,
+            "last_paint_ms": round((now - self.last_ack) * 1000) if self.last_ack is not None else None,
+            "paint_delay_ms": self.last_delay,
+            "output": self.output.report() if self.output else None,
+        }
 
     def invalidate(self) -> None:
         self.programme = None
@@ -72,11 +114,10 @@ class Transmission:
 
     async def publish(self, socket: web.WebSocketResponse) -> None:
         next_read = 0.0
-        sent = 0
         while not self.ended and not socket.closed:
             started = time.monotonic()
             programme = self.programme
-            request: dict[str, object] = {"accepted": sent, "viewers": self.confirmed}
+            request = self.readings()
             if programme is None or not self.current(programme) or started >= next_read:
                 try:
                     self.programme = programme = self.read()
@@ -98,10 +139,13 @@ class Transmission:
                 return
             # The moment may have passed while the console was drawing it.
             if self.current(programme):
-                self.picture = Frame(programme, body)
+                self.accepted += 1
+                self.octets += len(body)
+                self.picture = Frame(programme, body, self.accepted, time.monotonic())
+                if self.output:
+                    self.output.start()
                 ready, self.advanced = self.advanced, asyncio.Event()
                 ready.set()
-                sent += 1
             await asyncio.sleep(max(0, started + FRAME_PERIOD - time.monotonic()))
 
     async def watch(self, socket: web.WebSocketResponse) -> None:
@@ -131,6 +175,11 @@ class Transmission:
                     if not socket.closed:
                         await socket.close(code=1008)
                     return
+                self.last_ack = time.monotonic()
+                self.last_delay = round((self.last_ack - frame.accepted_at) * 1000, 1)
+                self.painted += 1
+                if previous:
+                    self.skipped += frame.number - previous.number - 1
                 previous = frame
                 if not confirmed:
                     self.confirmed += 1
@@ -162,7 +211,10 @@ class Studios:
             room.end()
         await asyncio.gather(*(socket.close(code=1001) for socket in tuple(self.sockets)))
 
-    async def connect(self, request: web.Request, channel: str, *, publish: bool) -> web.WebSocketResponse:
+    async def connect(
+        self, request: web.Request, channel: str, *, publish: bool,
+        output: tuple[Output, Permit] | None = None, follow: str | None = None,
+    ) -> web.WebSocketResponse:
         socket = web.WebSocketResponse(
             timeout=CLOSE_TIMEOUT, compress=False, max_msg_size=MAX_PICTURE_BYTES if publish else len("shown") + 1,
         )
@@ -176,13 +228,21 @@ class Studios:
                     await socket.close(code=IN_USE)
                 else:
                     room = Transmission(lambda: self.read(channel), self.clock)
+                    if output:
+                        room.output = Simulcast(*output, channel, room.identity, room.latest, self.clock,
+                                                FRAMES_PER_SECOND, PICTURE_TIMEOUT)
                     self.active[channel] = room
                     try:
                         await room.publish(socket)
                     finally:
                         room.end()
                         del self.active[channel]
-            elif (room := self.active.get(channel)) is not None:
+                        if room.output:
+                            await room.output.close()
+            elif ((room := self.active.get(channel)) is not None
+                  and follow in (None, "current", room.identity)):
+                if follow is not None:
+                    await socket.send_json({"transmission": room.identity})
                 await room.watch(socket)
             else:
                 await socket.close(code=NOT_LIVE)

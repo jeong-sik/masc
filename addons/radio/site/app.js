@@ -37,6 +37,9 @@
   let discoverSeq = 0;
   let activeAbort = null;
   const onAirReads = new Set();
+  // The player can defer a handover. Keep the original request time with
+  // each snapshot so a late reply or a deferred paint cannot extend a cue.
+  const pictureReads = new WeakMap();
   let stationAbort = null;
   let onAirFailures = 0;
   let currentSlotStart = null;
@@ -351,6 +354,7 @@
   }
 
   function forgetPlayback() {
+    window.RadioStudioWatch?.observe(null);
     reportRequest += 1;
     report?.close({ rejoin: false });
     if (report) {
@@ -1073,6 +1077,19 @@
       if (lastOnAir?.report_excerpt?.segment_id !== cue?.segment_id) $("report-message").textContent = "";
     }
     lastOnAir = data;
+    const playing = data.playing;
+    const stage = playing ? null : data.stage;
+    // Project only current credits at the boundary. Do not give a painter
+    // the script, requests, provider URLs, playlist or a playback handle.
+    window.RadioStudioWatch?.observe(data.continuity ? null : {
+      channel: data.channel.id, name: data.channel.name, now: data.now,
+      programme: data.show?.title, host: data.show?.credit, until: data.show?.end ?? null,
+      state: stage ? "live" : data.state, kind: stage ? "stage" : playing?.kind,
+      start: playing?.started_at ?? stage?.started ?? null,
+      end: playing?.ends_at ?? stage?.until ?? null,
+      title: playing?.track?.title || playing?.title || stage?.title,
+      byline: playing?.track?.artist || playing?.speaker || stage?.subtitle,
+    }, pictureReads.get(data));
     // Keep the selected dial on the same snapshot as the audible segment.
     if (activeDial?.id === data.channel.id) activeDial.showState(data.state);
     lastOnAirReceivedAt = Date.now() - (handoffDrift || 0) * 1000;
@@ -1308,8 +1325,8 @@
       const selectedObj = (data.channels || []).find((c) => c.id === data.selected_channel);
       liveRoom?.configure(data.continuity ? null : data.capabilities?.live_voice,
         selectedObj?.id === activeChannel ? selectedObj : null);
-      window.RadioStudioWatch?.configure(!isMiniPopup && !data.continuity && data.capabilities?.studio === "/studio"
-        && selectedObj?.id === activeChannel ? activeChannel : null);
+      window.RadioStudioWatch?.configure(!isMiniPopup && !data.continuity && selectedObj?.id === activeChannel
+        ? activeChannel : null, data.station?.name, data.capabilities?.studio === "/studio");
       const schedHead = $("schedule-heading");
       if (schedHead) {
         schedHead.textContent = selectedObj ? `${requestText("Schedule", "편성표")} · ${selectedObj.name}` : requestText("Channel Schedule", "편성표");
@@ -1402,6 +1419,7 @@
     onAirReads.add(read);
     let fetching = true;
     try {
+      const requestedAt = window.performance?.now?.();
       const data = await readAir(read);
       fetching = false;
       if (mySeq !== channelSeq || !onAirReads.has(read)) return;
@@ -1422,6 +1440,7 @@
       if (pushSeqAtRequest === reactionPushSeq) renderReactions(data.reactions || {});
       if (window.RadioPlayer?.isTuned?.()) window.RadioWeather?.tune(data);
       const previousReport = latestSnapshot?.data.report_excerpt;
+      pictureReads.set(data, requestedAt);
       latestSnapshot = { data, receivedAt: Date.now() };
       report?.update(data.report_excerpt, data);
       if (report && previousReport?.segment_id !== data.report_excerpt?.segment_id && scriptItems.length) {

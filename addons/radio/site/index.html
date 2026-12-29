@@ -36,10 +36,12 @@
           <nav id="channels" class="channel-bar" aria-label="Broadcast channels"></nav>
 
           <div id="studio-tools" hidden>
-            <canvas id="studio-screen" width="960" height="540" hidden></canvas>
+            <canvas id="studio-screen" width="960" height="540" role="img" hidden></canvas>
             <div>
-              <button id="studio-watch" type="button" class="btn-secondary" aria-controls="studio-screen" aria-pressed="false">Watch video</button>
-              <a id="studio-link" target="_blank" rel="noopener noreferrer">Station studio ↗</a>
+              <button id="air-screen" type="button" class="btn-secondary" aria-controls="studio-screen" aria-pressed="false">Visual radio</button>
+              <button id="picture-fullscreen" type="button" class="btn-secondary" aria-controls="studio-screen" hidden>Full screen</button>
+              <button id="studio-watch" hidden type="button" class="btn-secondary" aria-controls="studio-screen" aria-pressed="false">Watch video</button>
+              <a id="studio-link" hidden target="_blank" rel="noopener noreferrer">Station studio ↗</a>
             </div>
             <p id="studio-message" role="status" hidden></p>
           </div>

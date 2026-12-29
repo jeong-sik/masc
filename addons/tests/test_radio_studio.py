@@ -229,7 +229,13 @@ class LocalStudio(receiver.StationCase):
             self.assertEqual(await viewer.receive_bytes(), SECOND)
             await viewer.send_str("shown")
             await main.send_bytes(FIRST)
-            self.assertEqual((await main.receive_json())["viewers"], 1)
+            receipt = await main.receive_json()
+            self.assertEqual(receipt["viewers"], 1)
+            self.assertEqual(receipt["painted"], 2)
+            self.assertEqual(receipt["skipped"], 1)
+            self.assertEqual(receipt["bytes"], 3 * len(FIRST) + len(SECOND))
+            self.assertIsNotNone(receipt["last_paint_ms"])
+            self.assertIsNotNone(receipt["paint_delay_ms"])
             self.assertEqual(await viewer.receive_bytes(), FIRST)
             await viewer.send_str("shown")
             await main.close()
@@ -240,6 +246,66 @@ class LocalStudio(receiver.StationCase):
             new = await self.connect(SEND + "main")
             self.assertEqual((await new.receive_json())["accepted"], 0)
             self.assertEqual((await other.receive_json())["accepted"], 1)
+
+    async def test_rejoining_a_picture_cannot_follow_the_next_owner(self) -> None:
+        async with asyncio.timeout(8):
+            sender = await self.connect(SEND + "main")
+            self.assertIsNone((await sender.receive_json())["last_paint_ms"])
+            screen = await self.connect(WATCH + "main&follow=current")
+            session = (await screen.receive_json())["transmission"]
+            await sender.send_bytes(FIRST)
+            self.assertEqual(await screen.receive_bytes(), FIRST)
+            await screen.close()
+            await sender.receive_json()
+            await sender.send_bytes(SECOND)
+            await sender.receive_json()
+            returned = await self.connect(WATCH + "main&follow=" + session)
+            self.assertEqual((await returned.receive_json())["transmission"], session)
+            self.assertEqual(await returned.receive_bytes(), SECOND)
+            await returned.send_str("shown")
+            await sender.close()
+            self.assertEqual((await returned.receive()).type, WSMsgType.CLOSE)
+            replacement = await self.connect(SEND + "main")
+            self.assertEqual((await replacement.receive_json())["painted"], 0)
+            old = await self.connect(WATCH + "main&follow=" + session)
+            self.assertEqual((await old.receive()).data, NOT_LIVE)
+            other = await self.connect(WATCH + "main&follow=current")
+            self.assertNotEqual((await other.receive_json())["transmission"], session)
+
+    async def test_output_permission_is_private_channel_specific_and_separate_from_video(self) -> None:
+        directory = self.config.data_dir
+        assert directory is not None
+        profile = directory / "studio-output.toml"
+        allowed = '[channels.cinema]\napproved_sha256 = ["' + hashlib.sha256(b"local").hexdigest() + '"]\n'
+
+        async def refused(path: str, status: int) -> None:
+            with self.assertRaises(WSServerHandshakeError) as result:
+                await self.local.ws_connect(path, origin=self.origin)
+            self.assertEqual(result.exception.status, status)
+            self.assertFalse((await (await self.local.get(STATUS)).json())["occupied"])
+
+        await refused(SEND + "main&output=hls", 403)
+        profile.write_text(allowed)
+        profile.chmod(0o600)
+        await refused(SEND + "main&output=hls", 403)
+        await refused(SEND + "main&ch=cinema&output=hls", 400)
+        await refused(SEND + "main&output=hls&output=hls", 400)
+        await refused(SEND + "main&output=other", 400)
+        await refused(WATCH + "cinema&output=hls", 400)
+        profile.write_text(allowed.replace("cinema", "main"))
+        profile.chmod(0o644)
+        await refused(SEND + "main&output=hls", 403)
+        profile.chmod(0o600)
+        profile.write_text('[channels.main]\napproved_sha256 = ["*"]\n')
+        await refused(SEND + "main&output=hls", 403)
+        profile.write_text(allowed.replace("cinema", "main"))
+        # A normal studio session never starts an encoder by virtue of a
+        # permission being present. This remains true without installed FFmpeg.
+        sender = await self.connect(SEND + "main")
+        await sender.receive_json()
+        await sender.send_bytes(FIRST)
+        self.assertIsNone((await sender.receive_json())["output"])
+        self.assertEqual((await self.local.get("/studio/output/main/unknown/tv.m3u8")).status, 404)
 
     async def test_stopping_does_not_wait_for_the_last_screen_to_acknowledge(self) -> None:
         async with asyncio.timeout(PICTURE_TIMEOUT / 2):

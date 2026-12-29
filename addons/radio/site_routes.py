@@ -22,6 +22,9 @@ _SCRIPTS = (
     "youtube_player.js",
     "mini.js",
     "studio_watch.js",
+    "air_screen.mjs",
+    "director.mjs",
+    "booth.mjs",
     "nacre.js",
     "replay.js",
     "notes.js",
@@ -47,6 +50,11 @@ STATIC_FILES: Mapping[str, tuple[str, str]] = MappingProxyType({
     "/request_inbox.css": ("request_inbox.css", "text/css; charset=utf-8"),
     "/live.css": ("live.css", "text/css; charset=utf-8"),
     "/studio_watch.css": ("studio_watch.css", "text/css; charset=utf-8"),
+    # The receiver paints its own picture from the existing on-air read.
+    # No console, private feed, optional effects or output routes are relayed.
+    "/art.js": ("studio_art.js", "application/javascript; charset=utf-8"),
+    "/frame.mjs": ("studio_frame.mjs", "application/javascript; charset=utf-8"),
+    "/layers.mjs": ("studio_layers.mjs", "application/javascript; charset=utf-8"),
     **{f"/{name}": (name, "application/javascript; charset=utf-8") for name in _SCRIPTS},
     "/mark.svg": ("mark.svg", "image/svg+xml"),
 })

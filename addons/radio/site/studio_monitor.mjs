@@ -1,0 +1,84 @@
+// Paint acknowledgements are cumulative across screens. Publishing a playlist
+// never counts as a viewer, playback, or proof of audible sound.
+export function outputMonitor(t) {
+  const $ = id => document.getElementById(id);
+  const enable = $("hls-enable");
+
+  function offer(mode) {
+    const available = mode === "available";
+    $("hls-choice").hidden = !available;
+    $("hls-help").hidden = available;
+    if (available) return;
+    enable.checked = false;
+    switch (mode) {
+      case "off":
+        $("hls-disabled").textContent = t(
+          "Approve this channel and station MP3 hashes in studio-output.toml in the radio data directory.",
+          "방송국 데이터 폴더의 studio-output.toml에 이 채널과 송출할 MP3의 SHA-256을 등록하세요.");
+        break;
+      case "no_encoder":
+        $("hls-disabled").textContent = t("Configure FFmpeg with libx264 and AAC.", "libx264와 AAC를 지원하는 FFmpeg를 설정하세요.");
+        break;
+      default:
+        $("hls-disabled").textContent = t("Check studio-output.toml and file permissions (0600).",
+          "studio-output.toml 형식과 파일 권한(0600)을 확인하세요.");
+    }
+  }
+
+  function sound(state) {
+    switch (state) {
+      case "none": return t("Silent · no eligible station voice", "무음 · 대상 녹음 없음");
+      case "air": return t("Approved recording in encoder", "승인 녹음 인코딩 중");
+      case "ended": return t("Silent · recording ended", "무음 · 녹음 끝");
+      case "unapproved": return t("Silent · recording not approved", "무음 · 미승인 녹음");
+      case "unreadable": return t("Silent · cannot read recording", "무음 · 녹음 읽기 실패");
+      default: return t("Unknown audio state", "음성 상태 확인 불가");
+    }
+  }
+
+  function show(data) {
+    $("delivery").hidden = !data;
+    const output = data?.output;
+    $("hls").hidden = !output;
+    const links = output?.playlists;
+    $("hls-links").hidden = !links;
+    for (const name of ["tv", "radio"]) {
+      const a = $("hls-" + name);
+      if (!links) a.removeAttribute("href");
+      else if (a.getAttribute("href") !== links[name]) a.setAttribute("href", links[name]);
+    }
+    if (!data) return;
+    for (const field of ["accepted", "painted", "skipped"]) $(field).textContent = data[field].toLocaleString();
+    $("rate").textContent = data.elapsed_ms ? (data.accepted * 1000 / data.elapsed_ms).toFixed(1) + " fps" : "–";
+    $("paint-age").textContent = data.last_paint_ms === null
+      ? t("Waiting for a screen to draw a frame.", "아직 수신기가 표시한 화면이 없습니다.")
+      : t("Last confirmation ", "마지막 표시 확인 ") + (data.last_paint_ms / 1000).toFixed(1)
+        + t(" s ago · frame to ACK ", "초 전 · 접수부터 확인까지 ") + data.paint_delay_ms + " ms";
+    if (!output) return;
+    const state = $("hls-state");
+    let status;
+    switch (output.state) {
+      case "starting": status = t("Encoding", "인코딩 준비 중"); break;
+      case "live": status = t("Playlists ready", "재생목록 준비됨"); break;
+      case "revoked": status = t("Approval changed", "승인 변경으로 중단"); break;
+      case "failed": status = t("Encoder failed", "인코더 오류로 중단"); break;
+      default: status = t("Unavailable", "사용 불가");
+    }
+    if (state.textContent !== status) state.textContent = status;
+    state.dataset.state = output.state;
+    $("hls-sound").textContent = links ? sound(output.sound) : "";
+    $("hls-stats").textContent = output.frames + t(" frames · colour bars ", "프레임 · 컬러바 ") + output.slate_frames
+      + t(" · silent blocks ", " · 무음 블록 ") + output.silent_blocks;
+  }
+
+  return {
+    offer, show,
+    selected: () => !enable.disabled && enable.checked && !$("hls-choice").hidden,
+    lock(locked) { enable.disabled = locked; },
+    reset() {
+      enable.checked = false;
+      $("hls-choice").hidden = $("hls-help").hidden = true;
+      show(null);
+    },
+  };
+}

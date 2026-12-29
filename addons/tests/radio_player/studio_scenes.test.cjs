@@ -4,7 +4,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 
 const studio = import("../../radio/site/studio_frame.mjs");
-const scenes = import("../../radio/site/auto_scenes/director.mjs");
+const scenes = import("../../radio/site/director.mjs");
 const t = en => en;
 const track = {
   channel: "main", station: "Station", name: "A", programme: "Early", host: "Guest",

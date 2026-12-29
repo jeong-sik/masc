@@ -255,3 +255,19 @@ body[data-engaged] #toggle::before { border-radius: 1px; background: currentColo
   .readouts b { display: block; padding: 0; }
   #toggle { margin-top: 12px; }
 }
+#delivery, #hls { border-top: 1px solid var(--edge); margin-top: 14px; }
+.metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin: 0; }
+.metrics > div { display: grid; align-content: space-between; gap: 4px; padding: 9px; background: var(--panel); }
+.metrics > div:first-child { border-radius: 8px 0 0 8px; }
+.metrics > div:last-child { border-radius: 0 8px 8px 0; }
+.metrics dt { color: var(--quiet); font-size: .79rem; }
+.metrics dd { font: 600 1.05rem var(--digits); margin: 0; }
+#rate, #hls-state { color: var(--mint); font: 600 .84rem var(--digits); }
+#hls-state:not([data-state=live]) { color: var(--gold); }
+#hls-choice { margin-bottom: 12px; border: 1px solid var(--edge); padding: 10px 12px; border-radius: 9px; }
+#hls-choice label { display: flex; gap: 10px; align-items: center; font-weight: 600; cursor: pointer; }
+#hls-enable { accent-color: var(--mint); margin: 0; width: 18px; height: 18px; flex: none; }
+#hls-sound, #hls-choice p { margin-top: 4px; }
+#hls-help summary { cursor: pointer; color: var(--gold); padding: 8px 0; }
+#hls-links { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+#hls-links a { padding: 10px 14px; background: var(--panel); border-radius: 8px; font-weight: 650; }

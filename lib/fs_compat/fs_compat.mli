@@ -2285,12 +2285,16 @@ val append_private_jsonl_durable_locked_at_snapshot_with_io_for_testing :
 
 (** Append only if the file is still [expected], under the same stable sibling
     lock. No earlier byte is read, so the cost does not grow with the file. The
-    result is the version the append left. Settlement, fsync and rollback
-    evidence are those of the at-snapshot append, with [Version_succeeded]. *)
+    result is the version the append left: rows that another program adds
+    meanwhile are not in it, and the next write at that version is refused.
+    Settlement, fsync and rollback evidence are those of the at-snapshot append,
+    with [Version_succeeded]. An append that was rolled back moves the file's
+    modification time, so the file has to be read again before the next one. *)
 val append_private_jsonl_durable_locked_at_version_result :
   string -> expected:Private_jsonl_version.t -> string ->
   (Private_jsonl_version.t, private_jsonl_transaction_error) result
 
+(** [sync_append] runs in place of the append's fsync, and of its rollback's. *)
 val append_private_jsonl_durable_locked_at_version_with_io_for_testing :
   ?sync_append:(Unix.file_descr -> unit) ->
   io:private_jsonl_transaction_io_for_testing ->

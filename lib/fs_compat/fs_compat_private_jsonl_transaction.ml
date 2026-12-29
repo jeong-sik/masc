@@ -113,6 +113,11 @@ module Private_jsonl_version = struct
     | Absent -> 0
     | File { size; _ } -> size
   ;;
+
+  let with_size ~size = function
+    | Absent -> Absent
+    | File file -> File { file with size }
+  ;;
 end
 
 type private_jsonl_read =

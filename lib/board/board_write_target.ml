@@ -4,7 +4,7 @@ open Result.Syntax
 type t = Post of string | Comment of string | Reply of string * string option
 
 (* Invalid input belongs to the operation's own validation. A model hit
-   already goes through its usual locked, byte-exact write admission. *)
+   already goes through its usual locked write admission. *)
 let absent store target =
   let missing_post id = not (Hashtbl.mem store.posts (Post_id.to_string id)) in
   let missing_comment id = not (Hashtbl.mem store.comments (Comment_id.to_string id)) in

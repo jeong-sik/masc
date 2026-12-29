@@ -180,8 +180,11 @@ let refusal_for cause ~seen =
 
 (* A prewrite nonregular obstruction cannot authorize a write. Retain the old
    expectation so an applied deletion can retry after the original file is
-   restored: Fs must still compare its exact identity and bytes. A real read
-   failure of the source remains a refusal. *)
+   restored: Fs still compares the file with that expectation. A real read
+   failure of the source remains a refusal.
+
+   An append that was rolled back left the same bytes with another modification
+   time, so a version taken before it no longer names the file. *)
 let rec contradicts_observation = function
   | Fs_compat.Cursor_mismatch _ | Transaction_content_changed _
   | Transaction_path_binding_changed _ | Incomplete_transaction_tail _

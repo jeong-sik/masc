@@ -31,6 +31,7 @@ module Private_jsonl_version :
     val equal : t -> t -> bool
     val is_absent : t -> bool
     val size : t -> int
+    val with_size : size:int -> t -> t
   end
 
 type private_jsonl_read =

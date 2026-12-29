@@ -767,13 +767,7 @@ let private_jsonl_replace_locked
                          before_sync_rewrite_parent;
                        fsync_parent_directory dir)
                      with
-                     | Ok () when stats.Unix.st_size = String.length content -> Ok version
-                     | Ok () ->
-                       Error (Private_jsonl_operation_failed
-                         (private_jsonl_failure Inspect_rewritten_data
-                            (Failure (Printf.sprintf
-                              "post-rewrite size was %d bytes; expected %d"
-                              stats.Unix.st_size (String.length content)))))
+                     | Ok () -> Ok version
                      | Error failure ->
                        Error
                          (Rewrite_published_durability_unknown
@@ -887,16 +881,6 @@ let append_private_jsonl_locked_with_io
              |> Result.map_error (fun error -> Transaction_append_failed error)
            in
            let* committed_stats = capture Inspect_transaction_data (fun () -> Unix.fstat fd) in
-           let expected_size = append_from + String.length suffix in
-           let* () =
-             if committed_stats.Unix.st_size = expected_size then Ok ()
-             else
-               Error (Private_jsonl_operation_failed
-                 (private_jsonl_failure Inspect_transaction_data
-                    (Failure (Printf.sprintf
-                      "post-append size was %d bytes; expected %d"
-                      committed_stats.Unix.st_size expected_size))))
-           in
            let* version = private_jsonl_version_of_stats committed_stats in
            observe {before=stats;after=committed_stats;suffix};
            Ok version)
@@ -927,10 +911,24 @@ let append_private_jsonl_snapshot_locked ~io ~dir path ~(expected : private_json
   |> Result.map snapshot
 ;;
 
-let append_private_jsonl_version_locked ?sync_append ~io ~dir path ~expected suffix =
+(* A program that ignores the lock can add rows before the file is inspected
+   after a write. A version carries the size the write itself made, so those
+   rows are not taken for its own: the next write finds another size and
+   refuses, and the file is read again. A snapshot needs no such care, because
+   its content already has the length the write made. *)
+let append_version_locked ?sync_append ~io ~dir path ~expected suffix =
+  let as_written =
+    Private_jsonl_version.with_size
+      ~size:(Private_jsonl_version.size expected + String.length suffix)
+  in
   append_private_jsonl_locked_with_io ?sync_append ~io ~dir path
     ~precondition:(Append_to (Same_version expected))
-    ~success:(fun version -> Version_succeeded version) suffix
+    ~success:(fun version -> Version_succeeded (as_written version)) suffix
+  |> Result.map as_written
+;;
+
+let append_private_jsonl_version_locked ~io ~dir path ~expected suffix =
+  append_version_locked ~io ~dir path ~expected suffix
 ;;
 
 let append_private_jsonl_durable_at_snapshot_with_io ~io path ~expected suffix =
@@ -950,7 +948,7 @@ let append_private_jsonl_durable_at_version_with_io ?sync_append ~io path ~expec
   else
     with_private_jsonl_stable_lock ~io ~success:(fun version -> Version_succeeded version)
       path (fun ~dir ~path ->
-        append_private_jsonl_version_locked ?sync_append ~io ~dir path ~expected suffix)
+        append_version_locked ?sync_append ~io ~dir path ~expected suffix)
 ;;
 
 let append_private_jsonl_durable_stable_result path suffix =
@@ -1090,6 +1088,11 @@ let rewrite_private_jsonl_durable_locked_expecting_with_io
         ~dir
         path
         content
+      |> Result.map (fun version ->
+        match expected with
+        | Same_content _ -> version
+        | Same_version _ ->
+          Private_jsonl_version.with_size ~size:(String.length content) version)
   in
   let* opened = private_jsonl_open_existing ~close_fd:io.close_fd path [ Unix.O_RDONLY ] in
   match opened with

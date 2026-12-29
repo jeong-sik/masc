@@ -596,12 +596,24 @@ let test_version_does_not_adopt_external_append root =
       (fun out -> output_string out row_b);
     Unix.fsync fd
   in
-  (match Fs.append_private_jsonl_durable_locked_at_version_with_io_for_testing
-           ~sync_append ~io:append_test_io target ~expected row_a with
-   | Error (Fs.Private_jsonl_operation_failed { operation = Fs.Inspect_transaction_data; _ }) -> ()
-   | Error error -> fail (Fs.private_jsonl_transaction_error_to_string error)
-   | Ok _ -> fail "the returned version included bytes outside the append");
-  check string "the append leaves the other writer's row intact" (before ^ row_a ^ row_b) (read target)
+  let appended = require_version_write
+      (Fs.append_private_jsonl_durable_locked_at_version_with_io_for_testing
+         ~sync_append ~io:append_test_io target ~expected row_a) in
+  let both = before ^ row_a ^ row_b in
+  check string "both rows are in the file" both (read target);
+  let require_refused = function
+    | Error error -> require_cursor_mismatch error
+    | Ok _ -> fail "a write took the other program's row for its own" in
+  require_refused
+    (Fs.rewrite_private_jsonl_durable_locked_at_version_result target ~expected:appended
+       (fun _ -> row_a));
+  require_refused
+    (Fs.append_private_jsonl_durable_locked_at_version_result target ~expected:appended row_a);
+  check string "the refused writes leave both rows" both (read target);
+  ignore (require_version_write
+    (Fs.append_private_jsonl_durable_locked_at_version_result target
+       ~expected:(version target) row_a));
+  check string "a write after reading the file again succeeds" (both ^ row_a) (read target)
 
 let test_version_after_append_rollback root =
   let target, _, _ = seed root in

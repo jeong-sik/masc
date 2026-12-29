@@ -153,8 +153,9 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
         if operation = `Post && Option.is_some pending && (refused || Result.is_ok result)
            && String.equal worker instance_id && String.equal request request_id
         then Some notice else None
-    | Some (number, intent) when Int.equal number owner -> Some intent
-    | Some _ | None -> None in
+    | Some (number, ((Submit_action | Check_action | Repeat_action _) as intent)) ->
+        if Int.equal number owner then Some intent else None
+    | None -> None in
   (* Editing or closing a draft releases the form, but the operator still
      needs to know that another submission would start a new action. *)
   let reporting = match intent with

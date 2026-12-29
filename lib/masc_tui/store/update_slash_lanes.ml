@@ -197,9 +197,11 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
           (Say.make ~ko:"추적 중인 요청을 찾지 못했습니다." ~en:"No such tracked request.") m, []
       else
         let addon_action_visit = match m.runtime.addon_action_visit with
-          | Some (_, Runtime_state.Report_checked_action {worker; request})
-            when String.equal worker instance_id && String.equal request request_id -> None
-          | Some _ | None -> m.runtime.addon_action_visit in
+          | Some (_, Runtime_state.Report_checked_action { worker; request }) ->
+              if String.equal worker instance_id && String.equal request request_id then None
+              else m.runtime.addon_action_visit
+          | Some (_, (Submit_action | Check_action | Repeat_action _)) | None ->
+              m.runtime.addon_action_visit in
         let runtime = { m.runtime with addon_pending_actions = List.filter keep pending; addon_action_visit } in
         Model.with_toast ~now ~level:Model.Toast_warning
           (Say.make ~ko:"추적을 종료했습니다. 기존 작업은 취소되지 않으며 다시 실행하면 중복될 수 있습니다."

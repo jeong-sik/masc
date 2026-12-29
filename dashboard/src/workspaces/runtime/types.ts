@@ -2,7 +2,7 @@ import type { UsageKeepersCostsQuery$data } from '../../__generated__/UsageKeepe
 import { classifyHttpError } from '../../core/transport'
 import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
-import { isWindowCurrentlySpent } from '../../lib/quota-window'
+import { canonicalizeCurrency, isWindowCurrentlySpent } from '../../lib/quota-window'
 import { decodeCachedInput, type CachedInputMetric } from '../../lib/cached-input'
 import { transientReadStatus } from '../../lib/http-read'
 import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
@@ -702,18 +702,12 @@ export interface BrowserTabRow {
 
 // ── Quota Billing Honesty Classifier & Currency Formatters ──
 
-export function canonicalizeCurrency(currency: string): string {
-  const raw = currency.trim()
-  const norm = raw.toUpperCase()
-  if (norm === '' || norm === 'USD' || norm === '$') return 'USD'
-  if (norm === 'CNY' || norm === 'RMB') return 'CNY'
-  if (norm === 'CREDITS' || norm === 'CREDIT') return 'CREDITS'
-  return raw
-}
+export { canonicalizeCurrency }
 
 export function formatCreditAmount(amount: number, currency: string): string {
   if (!Number.isFinite(amount)) return '없음'
   const canonical = canonicalizeCurrency(currency)
+  if (canonical === null) return '?'
   const isSmallPositive = amount > 0 && amount < 0.01
   const formatted = amount.toLocaleString('en-US', {
     minimumFractionDigits: 2,
@@ -736,6 +730,7 @@ export function formatCreditBalance(
   total: number | null,
   currency: string,
 ): string {
+  if (canonicalizeCurrency(currency) === null) return '?'
   const rem = formatCreditAmount(remaining, currency)
   if (total !== null && Number.isFinite(total) && total > 0) {
     return `${rem} / ${formatCreditAmount(total, currency)}`
@@ -881,14 +876,16 @@ export function classifyQuotaScope(
         hasOverage = true
         if (u.in_use && !resetElapsed) overageInUse = true
         break
-      case 'credit_balance':
+      case 'credit_balance': {
+        const currency = canonicalizeCurrency(u.currency)
+        if (currency === null) break
         if (resetElapsed) {
           hasResetCreditAllowance = true
         } else if (!currentlySpent && u.remaining > 0) {
           positiveCredits.push({
             remaining: u.remaining,
             total: u.total,
-            currency: canonicalizeCurrency(u.currency || 'USD'),
+            currency,
             displayOnlyBooster: w.role === 'display_only_credit',
           })
         } else if (currentlySpent) {
@@ -896,6 +893,7 @@ export function classifyQuotaScope(
           if (gatesCalls) spentGatingCreditBalanceCount += 1
         }
         break
+      }
       case 'usd':
         if (currentlySpent && gatesCalls) {
           hasSpentGatingUsdCap = true
@@ -1023,7 +1021,7 @@ export function maxUtilizationPct(
     if (u.unit === 'fraction') pct = Math.min(100, Math.max(0, u.value * 100))
     else if (u.unit === 'percent') pct = Math.min(100, Math.max(0, u.value))
     else if (u.unit === 'usd' && u.limit && u.limit > 0) pct = Math.min(100, Math.max(0, (u.value / u.limit) * 100))
-    else if (u.unit === 'credit_balance' && u.total && u.total > 0) {
+    else if (u.unit === 'credit_balance' && canonicalizeCurrency(u.currency) !== null && u.total && u.total > 0) {
       pct = Math.min(100, Math.max(0, ((u.total - u.remaining) / u.total) * 100))
     }
     if (pct !== null && (maxPct === null || pct > maxPct)) maxPct = pct

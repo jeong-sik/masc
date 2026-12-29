@@ -17,6 +17,7 @@ import {
 import { NO_RUNTIME_LABEL, standingShortLabel } from './standing-view'
 import { OWN_LIMIT_WORDS } from './own-limit-words'
 import {
+  canonicalizeCurrency,
   formatCreditBalance,
   formatUsd,
   isWindowResetElapsed,
@@ -510,6 +511,9 @@ function noteChip(
         observedAt,
       }
     case 'credit_balance':
+      if (canonicalizeCurrency(u.currency) === null) {
+        return { kind: 'credit_or_note', label, displayLabel, text: '잔액 ?', isCredit: false, exhausted: false, observedAt }
+      }
       return {
         kind: 'credit_or_note',
         label,

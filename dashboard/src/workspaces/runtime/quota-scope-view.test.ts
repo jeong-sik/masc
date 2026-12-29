@@ -7,6 +7,7 @@ import {
   formatDurationKo,
   summarizeScopeHistory,
 } from './quota-scope-view'
+import { formatCreditAmount, formatCreditBalance, maxUtilizationPct } from './types'
 import type {
   ProviderUsageHistoryResponse,
   ProviderUsageScope,
@@ -243,6 +244,34 @@ describe('quota-scope-view', () => {
       laneIds: ['pool-a'],
       keepers: ['wkbl-data'],
     })
+  })
+
+  it.each(['', '  '])('ignores balances without a currency (%j), including a spent one', (currency) => {
+    const balance = (unit: string, remaining: number) => makeWindow({
+      window: { kind: 'provider_label', label: 'credit balance' },
+      utilization: { unit: 'credit_balance', currency: unit, total: 10, remaining },
+      resets_at: null,
+    })
+    const enrich = (windows: ProviderUsageWindow[]) => enrichQuotaScopes({
+      scopes: [makeScope({ windows })],
+      accountEmails: new Map(),
+      runtimes: [],
+      lanes: [],
+      assignments: [],
+      nowUnix: NOW,
+    })[0]!
+    for (const amount of [0, 5]) {
+      const unknown = balance(currency, amount)
+      expect(formatCreditAmount(amount, currency)).toBe('?')
+      expect(formatCreditBalance(amount, 10, currency)).toBe('?')
+      expect(enrich([unknown]).classification.kind).toBe('unreported')
+      expect(analyzeWindowBurn(unknown, NOW)).toMatchObject({ spent: false, utilizationPct: null })
+      expect(maxUtilizationPct(makeScope({ windows: [unknown] }), NOW)).toBeNull()
+      expect(enrich([unknown, makeWindow()]).classification.kind).toBe('subscription_zero')
+      const mixed = enrich([unknown, balance('usd', 3)])
+      expect(mixed.classification).toMatchObject({ kind: 'amount', badge: '$3.00' })
+      expect(mixed.creditHighlights).toEqual(['$3.00 / $10.00'])
+    }
   })
 
   it('keeps hybrid credits, overage, multi-currency balances, and configured API keys usable while hiding unusable scopes', () => {

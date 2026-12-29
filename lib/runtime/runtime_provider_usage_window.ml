@@ -741,6 +741,12 @@ let nonnegative_number ~path value =
 ;;
 
 let credit_balance ~path ~currency ~total ~remaining =
+  let currency = String.trim currency in
+  let* () =
+    if String.equal currency ""
+    then Error (Unexpected_value { path; expected = "a balance with a currency" })
+    else Ok ()
+  in
   let* remaining = nonnegative_number ~path remaining in
   match total with
   | None -> Ok (Credit_balance { currency; total = None; remaining })
@@ -997,15 +1003,14 @@ let kimi_wallet_currency ~path fields =
       let money_path = member_path path name in
       let* money_fields = fields_at ~path:money_path json in
       let* field = unique_wallet_field ~path:money_path "currency" money_fields in
-      let* code =
+      let* raw =
         match field with
         | None | Some `Null -> Ok ""
-        | Some json ->
-          let* raw = string_at ~path:(member_path money_path "currency") json in
-          Ok (String.uppercase_ascii (String.trim raw))
+        | Some json -> string_at ~path:(member_path money_path "currency") json
       in
+      let code = String.uppercase_ascii (String.trim raw) in
       let is_letter = function 'A' .. 'Z' -> true | _ -> false in
-      if String.equal code "" then Ok None
+      if String.equal raw "" then Ok None
       else if String.length code = 3 && String.for_all is_letter code then Ok (Some code)
       else
         Error (Unexpected_value
@@ -1028,11 +1033,19 @@ let kimi_wallet_currency ~path fields =
 ;;
 
 let kimi_booster_window ~path fields =
-  match List.assoc_opt "balance" fields with
+  let* balance = unique_wallet_field ~path "balance" fields in
+  match balance with
   | None | Some `Null | Some (`String "0") -> Ok None
   | Some balance ->
     let balance_path = member_path path "balance" in
     let* balance_fields = fields_at ~path:balance_path balance in
+    let rec check_fields = function
+      | [] -> Ok ()
+      | key :: rest ->
+        let* _ = unique_wallet_field ~path:balance_path key balance_fields in
+        check_fields rest
+    in
+    let* () = check_fields [ "type"; "unit"; "amount"; "amountLeft" ] in
     let* balance_type = required_as string_at ~path:balance_path "type" balance_fields in
     if not (String.equal balance_type "BOOSTER")
     then Ok None

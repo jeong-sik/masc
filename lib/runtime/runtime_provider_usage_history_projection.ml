@@ -136,6 +136,11 @@ let utilization_of_json json =
       else Error "provider usage history: invalid USD usage"
   | Some (`String "credit_balance"), _ ->
       let* currency = string "currency" json in
+      let currency = String.trim currency in
+      let* () =
+        if String.equal currency "" then Error "provider usage history: blank Credit currency"
+        else Ok ()
+      in
       let* total =
         match member "total" json with
         | Some `Null -> Ok None

@@ -36,11 +36,11 @@ interface Pointer {
 
 function Report({ edition, point, scene }: Pointer & { edition: Edition; scene: Scene }) {
   const { story, mode, question, started } = edition
-  const first = story.sources[0]
   useLayoutEffect(() => {
+    const first = edition.story.sources[0]
     if (first) point({ source: first, number: 1 })
     return () => point(null)
-  }, [first, point])
+  }, [edition, point])
   return html`<article className="wl-report" data-imagined=${mode === 'imagine'}>
     <small>${mode === 'imagine' ? '가상 장면 · 기록에는 반영되지 않음' : 'AI 해설'} · ${formatTimeHmMs(started)} 장면 · ${story.model}</small>
     ${question && html`<b>${question}</b>`}
@@ -102,7 +102,9 @@ export function Guide({ scene, pick, theme, speaker, connected, lost, point }: P
         setEdition({ story: result.value, rows, mode, started, question })
       } else {
         setAutomatic(false)
-        if (result.error.status === 413) setProblem('자료가 너무 큽니다. 장소나 기록을 하나 골라 질문해 주세요.')
+        if (result.error.status === 413) setProblem(rows.length === 1
+          ? '이 기록과 질문이 전송 한도를 넘습니다. 질문을 줄이거나 더 짧은 기록을 골라 주세요.'
+          : '자료가 너무 큽니다. 기록을 하나 고르거나 더 짧은 질문을 보내 주세요.')
         else if (result.error.kind === 'decode') setProblem(result.error.message)
         else setProblem('해설을 받지 못했습니다. 기록과 원문은 계속 볼 수 있습니다.')
       }

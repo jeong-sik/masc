@@ -164,7 +164,7 @@ let http_failure = function
      | Exact.Flow_before_advance_callback_failed _ -> "dispatch")
 ;;
 
-let on_failed ~failed =
+let log_failure failed =
   let slot, why =
     match failed with
     | Slots.Http_failed { slot_id; error } -> slot_id, http_failure error
@@ -174,8 +174,19 @@ let on_failed ~failed =
     | Slots.Cli_unfit { runtime_id } -> runtime_id, "input"
     | Slots.Cli_seats_unpublished { runtime_id; _ } -> runtime_id, "no seats"
   in
-  Log.Server.warn "world observer model=%s failure=%s" slot why;
-  proceed ()
+  Log.Server.warn "world observer model=%s failure=%s" slot why
+;;
+
+(* The advance callback never sees a failure at the end of the order.
+   Read the completed walk once, including a failed last or only model. *)
+let log_ruled_out = function
+  | Walk.Failed { failure; _ } -> log_failure failure
+  | Walk.Held _ -> ()
+;;
+
+let log_passed = function
+  | Walk.Ruled_out visit -> log_ruled_out visit
+  | Walk.Seats_full _ -> ()
 ;;
 
 let answer ~base_path body =
@@ -216,19 +227,25 @@ let answer ~base_path body =
          ~validate_http
          ~validate_cli:validate
          ~before_cli_visit:(fun ~runtime_id:_ -> proceed ())
-         ~on_failed
+         ~on_failed:(fun ~failed:_ -> proceed ())
          ~on_advance:(fun ~failed:_ ~next:_ -> proceed ())
          slots
      with
-     | Walk.Answered { value = Slots.Http_answered { slot_id; success }; _ } ->
+     | Walk.Answered { value = Slots.Http_answered { slot_id; success }; passed; _ } ->
+       List.iter log_passed passed;
        Ok (result slot_id success.accepted)
-     | Walk.Answered { value = Slots.Cli_answered { runtime_id; accepted }; _ } ->
+     | Walk.Answered { value = Slots.Cli_answered { runtime_id; accepted }; passed; _ } ->
+       List.iter log_passed passed;
        Ok (result runtime_id accepted)
-     | Walk.Exhausted { standing = Walk.Every_slot_resting; _ } ->
-       Error (unavailable "현재 해설을 맡을 모델이 모두 쉬고 있습니다.")
-     | Walk.Stopped { slot; _ } ->
+     | Walk.Stopped { slot; passed; _ } ->
+       List.iter log_passed passed;
        Log.Server.warn "world observer model=%s dispatch stopped" (Slots.id slot);
        Error (unavailable "해설 요청이 중단되었습니다.")
-     | Walk.Exhausted { standing = Walk.Not_every_slot_resting; _ } ->
-       Error (unavailable "이 장면의 근거를 인용한 해설을 받지 못했습니다."))
+     | Walk.Exhausted { standing; passed } ->
+       List.iter log_ruled_out passed;
+       (match standing with
+        | Walk.Every_slot_resting ->
+          Error (unavailable "현재 해설을 맡을 모델이 모두 쉬고 있습니다.")
+        | Walk.Not_every_slot_resting ->
+          Error (unavailable "이 장면의 근거를 인용한 해설을 받지 못했습니다.")))
 ;;

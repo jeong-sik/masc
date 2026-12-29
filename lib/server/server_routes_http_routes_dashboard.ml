@@ -221,7 +221,8 @@ let add_routes ~sw ~clock router =
              | Http.Request.Too_large limit ->
                refuse (Server_refusal.make ~status:`Payload_too_large Server_refusal.Code.Invalid_request
                  (Http.Request.too_large_body limit))
-             | Http.Request.Internal _ ->
+             | Http.Request.Internal exn ->
+               Log.Server.error "world observer request failed exception=%s" (Printexc.exn_slot_name exn);
                refuse (Server_refusal.make Server_refusal.Code.Internal_error "해설 요청을 읽지 못했습니다.")))
   |> Server_route.post (Server_route.Permission Masc_domain.CanReadState) "/api/v1/dashboard/link-previews" (fun state req reqd ->
            let max_bytes = 65_536 in

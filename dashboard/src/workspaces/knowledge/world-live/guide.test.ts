@@ -4,8 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../../core/auth'
 import { html } from '../../../lib/html'
 import { makeSignedInSession } from '../../../test-support/auth-session'
-import { Guide } from './guide'
-import type { District, Scene } from './scene'
+import { Guide, type Citation } from './guide'
+import type { District, RecordView, Scene } from './scene'
 
 function page(seq: number, connected = true, preview = '기다리는 중') {
   const empty: District = { state: 'ready', note: null, records: [] }
@@ -24,6 +24,33 @@ afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   resetAuthStateForTests()
+})
+
+it('moves the map back to the first citation of a new edition even when it is the same person', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  authSession.value = makeSignedInSession()
+  const point = vi.fn<(citation: Citation | null) => void>()
+  const empty: District = { state: 'ready', note: null, records: [] }
+  const keeper: RecordView = { place: 'turn', key: 'dawn', title: 'dawn', line: '준비', at: 12, href: '#dawn' }
+  function show(id: string) {
+    const scene: Scene = {
+      board: empty, candle: empty, goal: empty, memory: empty,
+      turn: { ...empty, records: [keeper] },
+      task: { ...empty, records: [{ place: 'task', key: id, title: id, line: '진행', at: 15, href: '#task' }] },
+    }
+    return html`<${Guide} scene=${scene} pick=${null} theme="항구" speaker="안내자" connected=${true} lost=${false} point=${point} />`
+  }
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({
+    text: '이곳의 일', sources: [1, 2], runtime_id: 'one',
+  })))
+  const view = render(show('task-a'))
+  fireEvent.click(view.getByRole('button', { name: '실시간 해설 켜기' }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+  fireEvent.click(view.getByRole('button', { name: '근거 2 지도에서 보기' }))
+  expect(point.mock.calls.at(-1)?.[0]?.source.key).toBe('task-a')
+  view.rerender(show('task-b'))
+  await act(async () => { await vi.advanceTimersByTimeAsync(65_000) })
+  expect(point.mock.calls.at(-1)?.[0]).toEqual({ source: keeper, number: 1 })
 })
 
 it('coalesces changes while busy, ignores token previews and pauses on lost streams and invalid answers', async () => {

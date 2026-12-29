@@ -194,15 +194,6 @@ let speaker_of_endpoint endpoint =
   (adapter_for_endpoint endpoint).transport |> speaker_of_transport
 ;;
 
-(* The default per-agent voice mapping was a closed roster
-   of MCP-client names ("claude"/"codex"/"gemini"/"llama"). The
-   server holds no such roster; operators supply per-agent voices
-   through [voice_bridge_core] config (TOML/JSON). When the
-   operator has not configured anything, callers fall back to this
-   empty list and the voice runtime picks its provider default. *)
-let default_agent_voices () = []
-;;
-
 (* The address with another path. [path_of] is given the path it has, without
    the slashes at the end. *)
 let url_at address path_of =

@@ -237,8 +237,7 @@ let run_audio_http_request_to_file ~timeout_sec ~url ~headers ~body_json ~output
          Error (Provider Request_failed, Printf.sprintf "TTS curl stopped by signal %d" sig_num))
 ;;
 
-let speak_via_http_tts_to_file endpoint ~api_key ~agent_id ~message ~voice ~model ~output_file =
-  let tuning = Voice_bridge_core.tuning_for_agent agent_id in
+let speak_via_http_tts_to_file endpoint ~api_key ~tuning ~message ~voice ~model ~output_file =
   let* request =
     Voice_runtime_overlay.http_request_for_tts
       endpoint

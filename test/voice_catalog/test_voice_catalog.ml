@@ -308,7 +308,8 @@ let test_a_speech_request_takes_the_configured_limit () =
         Alcotest.(check (float 0.)) "transcription" expected (limit_of_last_request ());
         (match
            Voice_bridge_transport.speak_via_http_tts_to_file endpoint ~api_key:""
-             ~agent_id:"reader" ~message:"hello" ~voice:"fixture" ~model:"fixture"
+             ~tuning:{ Voice_config.stability = 0.5; similarity_boost = 0.75; style = 0. }
+             ~message:"hello" ~voice:"fixture" ~model:"fixture"
              ~output_file:"never-written.mp3"
          with
          | Error (_ : Voice_bridge_transport.synthesis_failure * string) -> ()

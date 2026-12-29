@@ -83,10 +83,10 @@ let speak_call_summary ~message = String_util.first_nonblank_line message
    keeper with no config used to reach the bridge and get the same runtime
    fault, one site of the two. *)
 type speak_route =
-  | Exempt_from_gate
-  | Reviewed_by_gate
+  | Exempt_from_gate of Voice_bridge.prepared_speech
+  | Reviewed_by_gate of Voice_bridge.prepared_speech
   | Refused_by_voice_config of string
-  | Refused_voice_not_configured
+  | Refused_voice_unavailable of string
 
 let voice_not_configured_message =
   "voice is not configured in this workspace: no [voice] section in \
@@ -152,15 +152,13 @@ let handle_speak_with_outcome
   | Ok message -> (
     match Eio_context.get_clock_opt () with
     | Some clock ->
-      let run_speak () =
+      let run_speak prepared () =
         match
-          Voice_bridge.agent_speak
+          Voice_bridge.speak_prepared prepared
             ~clock
             ~account_request:
               (Runtime_account_access.keeper_tool_request ~keeper_name:meta.name)
-            ~agent_id:meta.name
             ~message
-            ?provider
             ~priority
             ?audio_device
             ()
@@ -218,21 +216,20 @@ let handle_speak_with_outcome
       in
       let route =
         match Voice_config.load_detailed () with
-        | Error Voice_config.Not_configured -> Refused_voice_not_configured
+        | Error Voice_config.Not_configured ->
+          Refused_voice_unavailable voice_not_configured_message
         | Error (Voice_config.Invalid reason) -> Refused_by_voice_config reason
         | Ok vcfg ->
-          (match meta.always_allow with
-           | Some true -> Exempt_from_gate
-           | Some false | None ->
-             (match meta.voice_always_allow with
-              | Some true -> Exempt_from_gate
-              | Some false | None ->
-                if vcfg.Voice_config.gate.Voice_config.always_allow
-                then Exempt_from_gate
-                else Reviewed_by_gate))
+          (match Voice_bridge.prepare_speech ~config:vcfg ~agent_id:meta.name ?provider () with
+           | Error reason -> Refused_voice_unavailable reason
+           | Ok prepared ->
+             if meta.always_allow = Some true || meta.voice_always_allow = Some true
+                || vcfg.gate.always_allow
+             then Exempt_from_gate prepared
+             else Reviewed_by_gate prepared)
       in
       (match route with
-       | Exempt_from_gate -> start_exempt run_speak
+       | Exempt_from_gate prepared -> start_exempt (run_speak prepared)
        | Refused_by_voice_config reason ->
          Keeper_tool_execution.failure
            ~class_:Tool_result.Runtime_failure
@@ -240,14 +237,14 @@ let handle_speak_with_outcome
               [ "agent_id", `String meta.name
               ; "message", `String reason
               ])
-       | Refused_voice_not_configured ->
+       | Refused_voice_unavailable reason ->
          Keeper_tool_execution.failure
            ~class_:Tool_result.Dependency_unavailable
            (Tool_args.error_response_with
               [ "agent_id", `String meta.name
-              ; "message", `String voice_not_configured_message
+              ; "message", `String reason
               ])
-       | Reviewed_by_gate ->
+       | Reviewed_by_gate prepared ->
          (* Synchronous on purpose: the tool schema promises "blocks until
             playback finishes". The former fire-and-forget queue returned
             status="queued" immediately, so the model never saw playback
@@ -257,11 +254,15 @@ let handle_speak_with_outcome
            ~operation:(command_to_string Speak)
            ~input:args
            ~call_summary:(speak_call_summary ~message)
-           ~continue:run_speak)
-    | _ ->
-      Keeper_tool_execution.success
-        (Yojson.Safe.to_string
-           (keeper_text_fallback_json ~agent_id:meta.name ~message)))
+           ~continue:(run_speak prepared))
+    | None ->
+      Keeper_tool_execution.failure
+        ~class_:Tool_result.Dependency_unavailable
+        (Tool_args.error_response_with
+           [ "agent_id", `String meta.name
+           ; "reason", `String "speech_clock_unavailable"
+           ; "message", `String "The speech clock is unavailable. No audio or text was sent."
+           ]))
 
 (* Listen opens the user's microphone window, so it never becomes a Gate
    request. An approval cycle outlives the recording window (auto_judge
@@ -295,57 +296,81 @@ let handle_listen_with_outcome ~(meta : keeper_meta) ~(args : Yojson.Safe.t) ()
          ; "agent_id", `String meta.name
          ])
 
-let append_assoc_fields json fields =
-  match json with
-  | `Assoc existing -> `Assoc (existing @ fields)
-  | other -> `Assoc (("voice_config", other) :: fields)
-
-(* How a voice turn travels. Operator speech is transcribed into a normal
-   keeper text turn; keeper speech leaves through keeper_voice_speak as a TTS
-   clip the dashboard fetches by token. A voice message to send elsewhere is
-   made by keeper_voice_clip and posted by keeper_surface_post. *)
-let voice_loop_json =
+(* Report only configured routes. This is a local read, so it cannot attest
+   to a microphone, a working provider, playback, or a person hearing it. *)
+let voice_agent_json ~agent_id (cap : Voice_bridge.agent_voice) =
+  let configuration =
+    match cap.setup with
+    | No_configuration -> "not_configured"
+    | Missing_tts -> "no_tts"
+    | No_speaker -> "no_enabled_speaker"
+    | Configured -> "configured"
+  in
+  let clock = Option.is_some (Eio_context.get_clock_opt ()) in
+  let speak = clock && cap.assignments <> [] in
+  let strings xs = `List (List.map (fun s -> `String s) xs) in
+  let assignment (a : Voice_bridge.assignment) =
+    `Assoc [ "endpoint_id", `String a.endpoint_id; "voice", `String a.selected_voice ]
+  in
+  let voices =
+    List.concat_map (fun (a : Voice_bridge.assignment) -> a.voices) cap.assignments
+    |> Json_util.dedupe_keep_order
+  in
+  let when_enabled enabled value = if enabled then [value] else [] in
+  let operator_input =
+    `Assoc
+      [ "capture", `String "dashboard_microphone_or_audio_upload"
+      ; "server_route", `String "POST /api/v1/voice/transcribe"
+      ; "handoff", `String "transcribed_text_enters_normal_keeper_turn"
+      ]
+  in
+  let keeper_output =
+    `Assoc
+      ([ "tool", `String (command_to_string Speak)
+       ; "delivery", `String (if cap.makes_clip then "tts_audio_clip" else "voice_mcp") ]
+       @ when_enabled cap.makes_clip
+           ("browser_route", `String ("GET " ^ Voice_bridge_core.voice_audio_path "<token>")))
+  in
+  let voice_message =
+    `Assoc
+      [ "tool", `String (command_to_string Clip)
+      ; "delivery", `String "attachment_id"
+      ; "send_with", `String "keeper_surface_post as_voice_message"
+      ]
+  in
   `Assoc
-    [ ( "operator_input"
-      , `Assoc
-          [ "capture", `String "dashboard_microphone_or_audio_upload"
-          ; "server_route", `String "POST /api/v1/voice/transcribe"
-          ; "handoff", `String "transcribed_text_enters_normal_keeper_turn"
-          ] )
-    ; ( "keeper_output"
-      , `Assoc
-          [ "tool", `String "keeper_voice_speak"
-          ; "delivery", `String "tts_audio_clip"
-          ; ( "browser_route"
-            , `String ("GET " ^ Voice_bridge_core.voice_audio_path "<token>") )
-          ] )
-    ; ( "voice_message"
-      , `Assoc
-          [ "tool", `String "keeper_voice_clip"
-          ; "delivery", `String "attachment_id"
-          ; "send_with", `String "keeper_surface_post as_voice_message"
-          ] )
+    [ "agent_id", `String agent_id
+    ; "configuration", `String configuration
+    ; "provider_probed", `Bool false
+    ; "speech_clock_available", `Bool clock
+    ; "voice", (match cap.assignments with [] -> `Null | first :: _ -> `String first.selected_voice)
+    ; "available_voices", strings voices
+    ; "assignments", `List (List.map assignment cap.assignments)
+    ; "input_modes", strings
+        (when_enabled cap.transcribes "browser_record_transcribe"
+         @ when_enabled (clock && cap.transcribes) "server_microphone_listen")
+    ; "output_modes", strings
+        (when_enabled (speak && cap.makes_clip) "tts_audio_clip"
+         @ when_enabled (speak && cap.plays_locally) "local_playback_if_configured"
+         @ when_enabled (speak && cap.speaks_via_mcp) "voice_mcp"
+         @ when_enabled cap.sends_audio "attachment_id")
+    ; "voice_loop", `Assoc
+        (when_enabled cap.transcribes ("operator_input", operator_input)
+         @ when_enabled speak ("keeper_output", keeper_output)
+         @ when_enabled cap.sends_audio ("voice_message", voice_message))
     ]
-
-let voice_agent_capability_fields =
-  [ "voice_loop", voice_loop_json
-  ; ( "input_modes"
-    , `List [ `String "browser_record_transcribe"; `String "server_microphone_listen" ] )
-  ; ( "output_modes"
-    , `List [ `String "tts_audio_clip"; `String "local_playback_if_configured" ] )
-  ]
 
 let handle_agent_with_outcome ~(meta : keeper_meta) =
   match Voice_bridge.get_agent_voice ~agent_id:meta.name with
-  | Ok json ->
+  | Ok cap ->
     Keeper_tool_execution.success
-      (Yojson.Safe.to_string
-         (append_assoc_fields json voice_agent_capability_fields))
+      (Yojson.Safe.to_string (voice_agent_json ~agent_id:meta.name cap))
   | Error err ->
     Keeper_tool_execution.failure
       ~class_:Tool_result.Runtime_failure
       (Tool_args.error_response_with
          [ "agent_id", `String meta.name
+         ; "configuration", `String "invalid"
          ; "message", `String err
          ])
 

@@ -60,14 +60,6 @@ let test_voice_auth_env_resolution () =
     (Voice.auth_env_name ~endpoint_api_key_env:"VOICE_PROXY_KEY" openai_compat)
 ;;
 
-let test_default_agent_voices_are_config_driven () =
-  check
-    (list (pair string string))
-    "agent voice defaults are not hardcoded"
-    []
-    (Voice.default_agent_voices ())
-;;
-
 let test_voice_mcp_env_no_longer_overrides_default_session_url () =
   Masc_test_deps.with_http_base_url None (fun () ->
     with_env "MASC_HOST" None (fun () ->
@@ -376,66 +368,6 @@ let test_keeper_voice_speak_exempt_keeper_is_refused_when_unconfigured () =
       fail "an exempt keeper without voice did not refuse")
 ;;
 
-(* The legacy memory bank is gone:
-   a spoken or fallback utterance persists via the chat store only, and the
-   speak response no longer reports a memory write. This pins the removal —
-   if the memory_* response fields return, this fails. *)
-let test_keeper_voice_speak_text_fallback_reports_no_memory_fields () =
-  let config = test_config () in
-  let meta = make_keeper_meta "voice-fallback-memory-keeper" in
-  let message = "fallback speech is chat-store only" in
-  let raw =
-    Masc.Keeper_tool_voice_runtime.handle_voice_tool
-      ~config
-      ~meta
-      ~authorize_external_effect:allow_external_effect
-      ~start_exempt:(fun continue -> continue ())
-      ~name:"keeper_voice_speak"
-      ~args:(`Assoc [ "message", `String message ])
-      ()
-  in
-  let json = Yojson.Safe.from_string raw in
-  check string "text fallback status" "text_fallback"
-    Yojson.Safe.Util.(member "status" json |> to_string);
-  check bool "no memory_recorded field" true
-    Yojson.Safe.Util.(member "memory_recorded" json = `Null);
-  check bool "no memory_rows_written field" true
-    Yojson.Safe.Util.(member "memory_rows_written" json = `Null)
-;;
-
-let test_keeper_voice_agent_reports_turn_based_capability () =
-  Eio_main.run
-  @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
-  let net = Eio.Stdenv.net env in
-  let clock = Eio.Stdenv.clock env in
-  let mono_clock = Eio.Stdenv.mono_clock env in
-  Eio_context.with_test_env ~net ~clock ~mono_clock ~sw (fun () ->
-    let config = test_config () in
-    let meta = make_keeper_meta "voice-capability-keeper" in
-    let agent =
-      Masc.Keeper_tool_voice_runtime.handle_voice_tool
-        ~config
-        ~meta
-        ~authorize_external_effect:allow_external_effect
-        ~start_exempt:(fun continue -> continue ())
-        ~name:"keeper_voice_agent"
-        ~args:(`Assoc [])
-        ()
-      |> Yojson.Safe.from_string
-    in
-    let loop = Yojson.Safe.Util.member "voice_loop" agent in
-    check string "loop input route" "POST /api/v1/voice/transcribe"
-      Yojson.Safe.Util.(
-        member "operator_input" loop |> member "server_route" |> to_string);
-    check string "loop output tool" "keeper_voice_speak"
-      Yojson.Safe.Util.(member "keeper_output" loop |> member "tool" |> to_string);
-    check string "loop output route" "GET /api/v1/voice/audio/<token>"
-      Yojson.Safe.Util.(
-        member "keeper_output" loop |> member "browser_route" |> to_string))
-;;
-
 let test_playback_timeout_parsers_and_budget () =
   check (option (float 0.001)) "afinfo duration line parses"
     (Some 236.6)
@@ -612,6 +544,129 @@ let failover_config_json =
   }
 }
 |}
+;;
+
+let test_speak_without_clock_reports_no_effect () =
+  let config = test_config () in
+  let meta = make_keeper_meta "voice-no-clock" in
+  let chat () =
+    Masc.Keeper_chat_store.load_all ~base_dir:voice_test_base ~keeper_name:meta.name
+  in
+  let before = List.length (chat ()) in
+  let outcome =
+    Masc.Keeper_tool_voice_runtime.handle_voice_tool_with_outcome
+      ~config ~meta
+      ~authorize_external_effect:(fun ~operation:_ ~input:_ ~call_summary:_ ~continue:_ ->
+        fail "no speech can be approved without a clock")
+      ~start_exempt:(fun _ -> fail "no speech can begin without a clock")
+      ~name:"keeper_voice_speak" ~args:(`Assoc ["message", `String "hello"]) ()
+  in
+  (match outcome.disposition with
+   | Tool_result.Failed Dependency_unavailable -> ()
+   | Tool_result.Failed _ | Tool_result.Completed () | Tool_result.Deferred () ->
+     fail "missing speech clock must be a dependency failure");
+  let json = Yojson.Safe.from_string outcome.raw_output in
+  check (option string) "speak reason" (Some "speech_clock_unavailable")
+    (Json_util.get_string json "reason");
+  check int "no chat delivery" before (List.length (chat ()));
+  check bool "no audio assignment or preview" true
+    (List.for_all (fun key -> Option.is_none (Json_util.assoc_member_opt key json))
+       ["voice"; "message_preview"; "attachment_id"; "audio_file"])
+;;
+
+let test_keeper_voice_agent_reports_configured_routes () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Eio_context.with_test_env ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
+    ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw @@ fun () ->
+  let config = test_config () in
+  let meta = make_keeper_meta "voice-routes" in
+  let run ?(authorize = allow_external_effect) name args =
+    Masc.Keeper_tool_voice_runtime.handle_voice_tool_with_outcome
+      ~config ~meta ~authorize_external_effect:authorize
+      ~start_exempt:(fun _ -> fail "test speech requires review") ~name ~args ()
+  in
+  let read ~valid state =
+    let result = run "keeper_voice_agent" (`Assoc []) in
+    (match result.disposition, valid with
+     | Tool_result.Failed Runtime_failure, false | Tool_result.Completed (), true -> ()
+     | (Tool_result.Failed _ | Tool_result.Completed () | Tool_result.Deferred ()), _ ->
+       fail ("unexpected voice read " ^ result.raw_output));
+    let response = Yojson.Safe.from_string result.raw_output in
+    check (option string) "configuration" (Some state)
+      (Json_util.get_string response "configuration");
+    response
+  in
+  let disabled ~valid state =
+    let result = read ~valid state in
+    check (option string) "no invented voice" None (Json_util.get_string result "voice");
+    let open Yojson.Safe.Util in
+    check bool "no output" true (member "output_modes" result = if valid then `List [] else `Null);
+    check bool "no guidance to speak" true (member "voice_loop" result = `Null
+      || member "keeper_output" (member "voice_loop" result) = `Null);
+    let speech =
+      run ~authorize:(fun ~operation:_ ~input:_ ~call_summary:_ ~continue:_ ->
+        fail "cannot approve an unavailable speaker")
+        "keeper_voice_speak" (`Assoc ["message", `String "hello"])
+    in
+    (match speech.disposition, valid with
+     | Tool_result.Failed Dependency_unavailable, true | Tool_result.Failed Runtime_failure, false -> ()
+     | (Tool_result.Failed _ | Tool_result.Completed () | Tool_result.Deferred ()), _ ->
+       fail ("unexpected speech " ^ speech.raw_output));
+    result
+  in
+  remove_voice_config_file ();
+  ignore (disabled ~valid:true "not_configured");
+  with_voice_config_file broken_config_json (fun () -> ignore (disabled ~valid:false "invalid"));
+  with_voice_config_file {|{"stt":{"default_model":"stt","endpoints":[
+      {"id":"in","kind":"whisper_cli"}]}}|} (fun () ->
+    let stt = disabled ~valid:true "no_tts" in
+    check string "input still configured" "POST /api/v1/voice/transcribe"
+      Yojson.Safe.Util.(stt |> member "voice_loop" |> member "operator_input"
+        |> member "server_route" |> to_string));
+  with_voice_config_file {|{"tts":{"default_voice":"off","endpoints":[
+      {"id":"off","kind":"macos_say","enabled":false}]}}|}
+    (fun () -> ignore (disabled ~valid:true "no_enabled_speaker"));
+  with_voice_config_file failover_config_json (fun () ->
+    let agent = read ~valid:true "configured" in
+    let open Yojson.Safe.Util in
+    let loop = member "voice_loop" agent in
+    check string "configured voice" "test-voice" (agent |> member "voice" |> to_string);
+    check string "clip output route" "GET /api/v1/voice/audio/<token>"
+      (loop |> member "keeper_output" |> member "browser_route" |> to_string);
+    check string "sendable clip" "keeper_voice_clip"
+      (loop |> member "voice_message" |> member "tool" |> to_string));
+  let marker = Filename.concat voice_test_base "selected-speaker" in
+  let command = Filename.concat voice_test_base "speaker.sh" in
+  write_file command ("#!/bin/sh\nprintf '%s' \"$2\" > " ^ Filename.quote marker ^ "\nexit 7\n");
+  Unix.chmod command 0o700;
+  let file =
+    Printf.sprintf {|{"tts":{"default_voice":"section","endpoints":[
+      {"id":"off","kind":"macos_say","enabled":false,"default_voice":"ignored"},
+      {"id":"active","kind":"espeak_ng","command":%S,
+       "default_voice":"provider","agent_voices":{"voice-routes":"chosen"}}]},
+      "local_playback":{"enabled":false}}|} command
+  in
+  with_voice_config_file file (fun () ->
+    let agent = read ~valid:true "configured" in
+    let open Yojson.Safe.Util in
+    check string "first active endpoint" "chosen" (agent |> member "voice" |> to_string);
+    check (list string) "effective catalogue" ["provider"; "chosen"]
+      (agent |> member "available_voices" |> to_list |> List.map to_string);
+    check (list string) "command supports a dashboard clip" ["tts_audio_clip"]
+      (agent |> member "output_modes" |> to_list |> List.map to_string);
+    check bool "read runs no command" false (Sys.file_exists marker);
+    let authorize ~operation:_ ~input:_ ~call_summary:_ ~continue =
+      remove_voice_config_file ();
+      continue ()
+    in
+    let speech = run ~authorize "keeper_voice_speak" (`Assoc ["message", `String "hello"]) in
+    (match speech.disposition with
+     | Tool_result.Failed Runtime_failure -> ()
+     | Tool_result.Failed _ | Tool_result.Completed () | Tool_result.Deferred () ->
+       fail "a command that exits 7 has not played anything");
+    check string "the approved command received the selected voice" "chosen"
+      (Fs_compat.load_file marker))
 ;;
 
 let test_public_voice_when_unconfigured () =
@@ -1081,10 +1136,6 @@ let () =
     [ ( "adapter"
       , [ test_case "voice auth env resolution" `Quick test_voice_auth_env_resolution
         ; test_case
-            "default agent voices are config driven"
-            `Quick
-            test_default_agent_voices_are_config_driven
-        ; test_case
             "voice mcp env no longer overrides default session url"
             `Quick
             test_voice_mcp_env_no_longer_overrides_default_session_url
@@ -1175,13 +1226,13 @@ let () =
             `Quick
             test_keeper_voice_speak_under_an_invalid_config_is_refused_without_review
         ; test_case
-            "fallback speak reports no memory fields"
+            "speech without a clock has no delivery effect"
             `Quick
-            test_keeper_voice_speak_text_fallback_reports_no_memory_fields
+            test_speak_without_clock_reports_no_effect
         ; test_case
             "voice_agent reports turn-based capability"
             `Quick
-            test_keeper_voice_agent_reports_turn_based_capability
+            test_keeper_voice_agent_reports_configured_routes
         ] )
     ; ( "playback_timeout"
       , [ test_case

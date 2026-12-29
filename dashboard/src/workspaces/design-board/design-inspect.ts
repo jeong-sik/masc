@@ -6,7 +6,7 @@ import { html } from '../../lib/html'
 import { contrastRatio, type Rgb } from '../../lib/srgb-contrast'
 import type { MeasuredElement, Shot, Word } from './design-answers'
 import type { Board } from './design-board'
-import { pathTo, smallestAt } from './design-elements'
+import { pathTo, smallestAt, type Point } from './design-elements'
 import type { Line, Readings } from './design-line'
 import { SourceButton } from './design-sources'
 import './design-inspect.css'
@@ -136,9 +136,38 @@ function paint(name: string, value: string | undefined) {
   </div>`
 }
 
+// The pointer and its pin can be anywhere in a box. The numbers describe
+// the top left of the element itself, in the original drawing.
+export function shiftedPixel(start: number, delta: number) {
+  return delta ? Number((start + delta).toFixed(3)) : start
+}
+
+function axis(label: string, start: number, delta = 0) {
+  const now = shiftedPixel(start, delta)
+  return html`<div>
+    <dt>${label}</dt>
+    <dd>
+      ${delta !== 0 && html`<span className="db-was-at">${start} → </span>`}
+      <data value=${now}>${now}</data>
+    </dd>
+  </div>`
+}
+
+// Only these values follow the handle. The picker and the properties
+// of the measured drawing have no reason to update on a pointer sample.
+function Dimensions({ item, move }: { item: MeasuredElement; move?: ReadonlySignal<Point | null> }) {
+  const by = move?.value
+  return html`
+    <dl className="db-geometry" aria-label="요소 위치와 크기">
+      ${axis('X', item.x, by?.x)}
+      ${axis('Y', item.y, by?.y)}
+      <div><dt>폭 × 높이</dt><dd>${item.width} × ${item.height}</dd></div>
+    </dl>`
+}
+
 /** `word` was left here before. */
-export function ElementProperties({ inspection, word, compact, children }: {
-  inspection: Inspection; word?: Word; compact?: boolean; children?: ReactNode
+export function ElementProperties({ inspection, word, move, children }: {
+  inspection: Inspection; word?: Word; move?: ReadonlySignal<Point | null>; children?: ReactNode
 }) {
   if (!inspection) return null
   if (inspection.kind === 'changed') return html`<p className="db-inspect" role="status">다른 그림에 남긴 메모입니다.</p>`
@@ -151,18 +180,23 @@ export function ElementProperties({ inspection, word, compact, children }: {
   const about = word && aboutIn(path, word)
   return html`
     <section className="db-inspect" aria-label="요소 속성">
+      <div className="db-inspect-head">
+        <h2>요소 속성</h2>
+        <span>시안 왼쪽 위 (0, 0) · X 오른쪽 · Y 아래 · px</span>
+        <${Dimensions} item=${item} move=${move} />
+      </div>
       <div className="db-ancestors" role="group" aria-label="상위 요소와 선택한 요소">
         ${path.map((box, index) => html`
           <span key=${box.mark}>
             ${index > 0 && html`<span aria-hidden="true">›</span>`}
-            <button type="button" aria-pressed=${box === item} title=${nameOf(box)} disabled=${compact}
+            <button type="button" aria-pressed=${box === item} title=${nameOf(box)} disabled=${!!move}
               onClick=${() => choose(box)}>${nameOf(box)}</button>
           </span>`)}
-        ${!compact && html`<${SourceButton} key=${JSON.stringify([inspection.fields, item.mark])}
+        ${!move && html`<${SourceButton} key=${JSON.stringify([inspection.fields, item.mark])}
           line=${inspection.line} fields=${inspection.fields} mark=${item.mark} name=${nameOf(item)} />`}
         ${children}
       </div>
-      ${!compact && html`<dl className="db-properties" aria-live="polite">
+      ${!move && (font || ground || item.part) && html`<dl className="db-properties" aria-live="polite">
         ${font && html`
           <div><dt>지정 글꼴${font.style && ' · ' + (font.style === 'italic' ? '기울임' : font.style)}</dt><dd>${font.family}</dd></div>
           <div><dt>글자 크기</dt><dd>${font.size}px</dd></div>
@@ -171,7 +205,6 @@ export function ElementProperties({ inspection, word, compact, children }: {
           ${paint('배경색', ground)}
           ${contrast(font.ink, ground)}`}
         ${!font && paint('배경색', ground)}
-        <div className="db-dimensions"><dt>요소 크기</dt><dd>${item.width} × ${item.height} px</dd></div>
         ${item.part && html`<div><dt>컴포넌트</dt><dd>${item.part}</dd></div>`}
       </dl>`}
       ${about && item !== about && html`<p>메모 위치 · ${nameOf(about)}</p>`}

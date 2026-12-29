@@ -106,6 +106,48 @@
   margin-left: auto;
 }
 
+.db-pick-element {
+  padding-inline: var(--sp-3);
+  font-size: var(--fs-14);
+  color: var(--db-focus);
+}
+
+.db-pick-element[aria-expanded="true"] {
+  background: var(--db-focus);
+  color: var(--db-focus-gap);
+}
+
+.db-room .db-hand.db-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-5);
+  padding-bottom: var(--sp-3);
+  overflow-wrap: anywhere;
+}
+
+.db-picker > div {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.db-picker .db-pick-sheet {
+  display: grid;
+  gap: var(--sp-1);
+  font-size: var(--fs-14);
+}
+
+.db-pick-sheet select {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  padding-inline: var(--sp-3);
+  background: var(--db-soft);
+  color: var(--db-ink);
+  border-radius: 4px;
+  font-size: var(--fs-16);
+}
+
 .db-beam:has(.db-revision-actions) {
   display: flex;
   flex-direction: column;

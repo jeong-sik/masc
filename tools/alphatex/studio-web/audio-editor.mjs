@@ -1,3 +1,6 @@
+import { keyName, movedPointer } from './piano-roll.mjs'
+import { writeLabel } from './studio-labels.mjs'
+
 const clock = (seconds) => {
   const ms = Math.round(seconds * 1000)
   return Math.floor(ms / 60000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2, '0')
@@ -13,9 +16,13 @@ export function audioEditor(host, palette, actions) {
       <output class="ms-wave-clock" data-a="position" aria-label="원본 재생 위치" aria-live="off"></output>
       <div class="ms-wave-zoom"><button data-a="zoom">선택 확대</button><button data-a="fit">전체 보기</button></div></div>
     <div class="ms-wave-area"><div class="ms-wave-ruler" data-a="ruler" aria-hidden="true"></div>
-      <div class="ms-wave-plot" data-a="plot"><canvas data-a="canvas" aria-label="원본 파형. 드래그하거나 아래 시작과 끝 프레임을 입력해 구간을 선택하세요."></canvas>
+      <div class="ms-wave-plot" data-a="plot">
+      <i data-a="band" class="ms-wave-band" aria-hidden="true"></i>
+      <canvas data-a="canvas" tabindex="0" aria-label="원본 파형. 끌어서 구간 선택, Shift와 끌기로 구간 이동. 좌우로 한 프레임 이동, Shift와 좌우로 끝 조절, Z로 확대 또는 전체 보기, Enter로 미리듣기, Esc로 끌기 취소."></canvas>
+      <i data-a="left" class="ms-wave-edge" aria-hidden="true"></i><i data-a="right" class="ms-wave-edge" aria-hidden="true"></i>
       <span class="ms-wave-status" data-a="waveStatus" role="status" hidden></span><div class="ms-wave-head" data-a="head" hidden></div></div>
-      <div class="ms-wave-caption"><span class="ms-wave-legend"><i></i>원본 <i></i>편집본</span><span data-a="extent"></span></div></div>
+      <div class="ms-wave-caption"><span class="ms-wave-legend"><i></i>원본 <i></i>편집본</span>
+      <span class="ms-wave-hint">Shift + 끌기 이동 · ← → 한 프레임 · Z 확대 · Enter 미리듣기</span><span data-a="extent"></span></div></div>
     <div class="ms-audio-panels">
       <section class="ms-wave-selection"><header><h4>선택 구간</h4><output data-a="length"></output></header>
         <div class="ms-wave-fields"><label>시작 프레임<input data-a="from" type="number" step="1"></label>
@@ -38,7 +45,7 @@ export function audioEditor(host, palette, actions) {
   const equalRange = (a, b) => a.startFrame === b.startFrame && a.endFrame === b.endFrame
 
   function setPosition(frame, showHead) {
-    el.position.textContent = time(frame)
+    writeLabel(el.position, time(frame))
     const x = fraction(frame)
     el.head.hidden = !showHead || x < 0 || x > 1
     if (!el.head.hidden) el.head.style.left = x * 100 + '%'
@@ -80,8 +87,6 @@ export function audioEditor(host, palette, actions) {
     el.ruler.replaceChildren(...labels)
     ctx.fillStyle = colors.beat
     ctx.fillRect(0, center, w, 1)
-    ctx.fillStyle = colors.selection
-    ctx.fillRect(x(selection.startFrame), 0, x(selection.endFrame) - x(selection.startFrame), h)
     // The companion reports the extrema of equal source-time bins. Reduce all
     // bins covered by each pixel so narrow transients survive a zoomed-out view.
     const gain = 10 ** (edit.gainDb / 20)
@@ -110,36 +115,42 @@ export function audioEditor(host, palette, actions) {
         if (Math.abs(bottom - y(lo)) >= 2) ctx.fillRect(px, Math.min(bottom, y(lo)), 1, 1)
       }
     }
-    ctx.fillStyle = colors.accent
-    for (const f of [selection.startFrame, selection.endFrame]) {
-      const at = x(f)
-      if (at < 0 || at > w) continue
-      ctx.fillRect(clamp(at - 1, 0, w - 2), 0, 2, h)
-      ctx.fillRect(clamp(at - 3, 0, w - 6), 0, 6, 10)
+  }
+
+  // Selection changes neither the ruler nor a sample of the signal. Keep
+  // the tint underneath the waveform and both edges above it as we drag.
+  function selectionFields() {
+    const start = fraction(selection.startFrame), end = fraction(selection.endFrame)
+    el.band.style.left = clamp(start, 0, 1) * 100 + '%'
+    el.band.style.right = (1 - clamp(end, 0, 1)) * 100 + '%'
+    for (const [edge, at] of [[el.left, start], [el.right, end]]) {
+      edge.hidden = at < 0 || at > 1
+      if (!edge.hidden) edge.style.setProperty('--edge', at * 100 + '%')
     }
+    el.from.value = selection.startFrame
+    el.to.value = selection.endFrame
+    el.from.max = selection.endFrame - 1
+    el.to.min = selection.startFrame + 1
+    const selectedFrames = selection.endFrame - selection.startFrame
+    writeLabel(el.length, time(selectedFrames) + ' · ' + selectedFrames.toLocaleString() + ' fr')
+    el.trim.disabled = busy || equalRange(selection, edit)
+    el.audition.disabled = busy || selection.startFrame >= edit.endFrame || selection.endFrame <= edit.startFrame
+    el.zoom.disabled = equalRange(selection, visible) && (peaks !== null || zoomRequest !== null)
+    if (playing?.showPosition) playing.showPosition()
+    else setPosition(selection.startFrame, false)
   }
 
   function fields() {
-    el.from.value = selection.startFrame
-    el.to.value = selection.endFrame
     el.from.min = '0'
-    el.from.max = selection.endFrame - 1
-    el.to.min = selection.startFrame + 1
     el.to.max = audio.frames
-    const selectedFrames = selection.endFrame - selection.startFrame
-    el.length.textContent = time(selectedFrames) + ' · ' + selectedFrames.toLocaleString() + ' fr'
     el.clip.textContent = time(edit.startFrame) + ' – ' + time(edit.endFrame)
     el.extent.textContent = audio.frames.toLocaleString() + ' frames · ' + time(audio.frames)
     el.gain.value = edit.gainDb
     el.fadeIn.value = +(edit.fadeInFrames * 1000 / audio.sampleRate).toFixed(5)
     el.fadeOut.value = +(edit.fadeOutFrames * 1000 / audio.sampleRate).toFixed(5)
-    el.trim.disabled = busy || equalRange(selection, edit)
-    el.audition.disabled = busy || selection.startFrame >= edit.endFrame || selection.endFrame <= edit.startFrame
     el.reset.disabled = busy || (edit.startFrame === 0 && edit.endFrame === audio.frames)
-    el.zoom.disabled = equalRange(selection, visible) && (peaks !== null || zoomRequest !== null)
     el.fit.disabled = visible.startFrame === 0 && visible.endFrame === audio.frames
-    if (playing?.showPosition) playing.showPosition()
-    else setPosition(selection.startFrame, false)
+    selectionFields()
     draw()
   }
 
@@ -147,46 +158,104 @@ export function audioEditor(host, palette, actions) {
     if (!Number.isSafeInteger(startFrame) || !Number.isSafeInteger(endFrame)
         || startFrame < 0 || endFrame > audio.frames || startFrame >= endFrame) {
       actions.error(new Error('원본 범위 안에서 끝 프레임을 시작 프레임보다 크게 입력하세요.'))
-      fields()
+      selectionFields()
       return
     }
     if (playing?.selected && (startFrame !== selection.startFrame || endFrame !== selection.endFrame)) stop()
     selection = { startFrame, endFrame }
-    fields()
+    selectionFields()
   }
-  const frameAt = (event) => {
-    const box = el.canvas.getBoundingClientRect()
-    return clamp(visible.startFrame + Math.round((event.clientX - box.left) / box.width * span()),
-      visible.startFrame, visible.endFrame)
+  const frameAt = (x, box) => clamp(visible.startFrame + Math.round((x - box.left) / box.width * span()),
+    visible.startFrame, visible.endFrame)
+  function shiftRange(original, offset) {
+    const delta = clamp(offset, -original.startFrame, audio.frames - original.endFrame)
+    setRange(original.startFrame + delta, original.endFrame + delta)
   }
   el.canvas.onpointerdown = (event) => {
     if (busy || drag || event.button !== 0) return
+    el.canvas.focus({ preventScroll: true })
+    const box = el.canvas.getBoundingClientRect()
+    if (!box.width) return
     el.canvas.setPointerCapture(event.pointerId)
-    const frame = frameAt(event)
-    const hit = span() * 7 / el.plot.clientWidth
-    const anchor = Math.abs(frame - selection.startFrame) <= hit ? selection.endFrame
-      : Math.abs(frame - selection.endFrame) <= hit ? selection.startFrame : frame
-    drag = { id: event.pointerId, anchor, original: selection }
+    const frame = frameAt(event.clientX, box)
+    const hit = span() * 7 / box.width
+    const left = Math.abs(frame - selection.startFrame), right = Math.abs(frame - selection.endFrame)
+    const anchor = Math.min(left, right) > hit ? frame : left < right ? selection.endFrame : selection.startFrame
+    drag = { id: event.pointerId, box, anchor, original: selection, from: frame, shift: event.shiftKey, down: event.clientX }
   }
-  function move(event) {
+  function move(current, x) {
+    // A click gives the waveform keyboard focus without replacing the
+    // current range by a single frame or nudging the nearest edge.
+    if (current.previous === undefined && !movedPointer(current.down, 0, x, 0)) return
+    const frame = frameAt(x, current.box)
+    if (current.previous === frame) return
+    current.previous = frame
+    if (current.shift) return shiftRange(current.original, frame - current.from)
+    const lo = clamp(Math.min(current.anchor, frame), 0, audio.frames - 1)
+    setRange(lo, Math.max(lo + 1, current.anchor, frame))
+  }
+  el.canvas.onpointermove = event => {
     if (drag?.id !== event.pointerId) return
-    const frame = frameAt(event)
-    const lo = clamp(Math.min(drag.anchor, frame), 0, audio.frames - 1)
-    setRange(lo, Math.max(lo + 1, drag.anchor, frame))
+    const current = drag
+    current.x = event.clientX
+    if (current.frame !== undefined) return
+    current.frame = requestAnimationFrame(() => {
+      current.frame = undefined
+      if (current === drag) move(current, current.x)
+    })
   }
-  el.canvas.onpointermove = move
+  function endDrag() {
+    const current = drag
+    drag = null
+    if (current.frame !== undefined) cancelAnimationFrame(current.frame)
+    if (el.canvas.hasPointerCapture?.(current.id)) el.canvas.releasePointerCapture(current.id)
+    return current
+  }
+  function cancelDrag() {
+    if (!drag) return
+    selection = endDrag().original
+    selectionFields()
+  }
   el.canvas.onpointerup = (event) => {
     if (drag?.id !== event.pointerId) return
-    move(event)
-    drag = null
+    const box = el.canvas.getBoundingClientRect()
+    if (box.left !== drag.box.left || box.width !== drag.box.width) return cancelDrag()
+    move(endDrag(), event.clientX)
   }
-  el.canvas.onpointercancel = () => {
-    if (drag) { selection = drag.original; drag = null; fields() }
+  el.canvas.onpointercancel = el.canvas.onlostpointercapture = event => {
+    if (drag?.id === event.pointerId) cancelDrag()
+  }
+  el.canvas.onblur = cancelDrag
+  el.canvas.onkeydown = event => {
+    if (busy || event.isComposing || event.defaultPrevented || event.altKey) return
+    const key = keyName(event)
+    if (event.ctrlKey || event.metaKey) {
+      if (key !== 'a' || event.shiftKey || drag) return
+      event.preventDefault()
+      return el.all.click()
+    }
+    if (drag) {
+      if (key === 'Escape') { event.preventDefault(); cancelDrag() }
+      return
+    }
+    const delta = key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : 0
+    if (delta) {
+      event.preventDefault()
+      if (event.shiftKey) setRange(selection.startFrame, clamp(selection.endFrame + delta, selection.startFrame + 1, audio.frames))
+      else shiftRange(selection, delta)
+    } else if (key === 'z' || key === 'Enter') {
+      event.preventDefault()
+      if (event.repeat) return
+      if (key === 'Enter') el.audition.click()
+      else if (equalRange(selection, visible) && !el.fit.disabled) el.fit.click()
+      else el.zoom.click()
+    }
   }
   el.from.onchange = () => setRange(el.from.valueAsNumber, selection.endFrame)
   el.to.onchange = () => setRange(selection.startFrame, el.to.valueAsNumber)
   el.all.onclick = () => setRange(0, audio.frames)
   async function showRange(range) {
+    cancelDrag()
     zoomRequest?.abort()
     zoomRequest = null
     visible = { startFrame: range.startFrame, endFrame: range.endFrame }
@@ -335,12 +404,14 @@ export function audioEditor(host, palette, actions) {
   const observer = new ResizeObserver(draw)
   observer.observe(el.plot)
   function deactivate() {
+    cancelDrag()
     stop()
     if (zoomRequest) void showRange({ startFrame: 0, endFrame: audio.frames })
   }
   return {
     repaint: draw,
     open(metadata) {
+      cancelDrag()
       stop()
       audio = metadata
       edit = metadata.edit
@@ -348,12 +419,11 @@ export function audioEditor(host, palette, actions) {
       peaks = audio.peaks
       el.waveStatus.hidden = true
       selection = { startFrame: edit.startFrame, endFrame: edit.endFrame }
-      drag = null
       el.format.textContent = 'WAV  /  ' + audio.sampleRate / 1000 + ' kHz  /  '
         + (audio.channels === 1 ? 'Mono' : audio.channels === 2 ? 'Stereo' : audio.channels + ' ch')
     },
     render(current, locked, canUndo, canRedo) {
-      if (edit !== current || locked) stop()
+      if (edit !== current || locked) { cancelDrag(); stop() }
       edit = current
       busy = locked
       host.inert = locked
@@ -361,7 +431,7 @@ export function audioEditor(host, palette, actions) {
       el.redo.disabled = locked || !canRedo
       fields()
     },
-    viewport: () => ({ selection, visible }),
+    viewport: () => ({ selection: drag?.original ?? selection, visible }),
     restore(state) {
       if (state?.selection) selection = state.selection
       if (state?.visible) void showRange(state.visible)

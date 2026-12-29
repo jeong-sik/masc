@@ -29,7 +29,7 @@ export function studioPalette(host) {
     page: token('--bg-0'), surface: token('--bg-1'), panel: token('--bg-2'), raised: token('--bg-3'),
     grid: token('--line-1'), beat: token('--line-2'), bar: token('--line-3'),
     ink: token('--fg-1'), secondary: token('--fg-2'), muted: token('--fg-3'),
-    accent: token('--brass-1'), selection: token('--brass-soft'),
+    accent: token('--brass-1'),
     naturalKey: token(light ? '--bg-1' : '--fg-2'), accidentalKey: token(light ? '--fg-2' : '--bg-2'),
     keyLabel: token(light ? '--fg-1' : '--bg-0'), tracks: trackTokens.map(token),
   }
@@ -119,7 +119,7 @@ function overlay(className) {
 
 // Ignore the small hand movement of a normal click when inferring a drag
 // on a surface that has no drag handler of its own.
-function movedPointer(x, y, endX, endY) {
+export function movedPointer(x, y, endX, endY) {
   return Math.hypot(endX - x, endY - y) >= 5
 }
 

@@ -30,6 +30,82 @@ describe('Music Studio workspace', () => {
   })
   afterEach(() => { unmount?.(); unmount = undefined; vi.unstubAllGlobals(); document.body.replaceChildren() })
 
+  it('slides and trims a sample precisely, restoring the range when pointer capture is lost', async () => {
+    const song = clip('sample')
+    const remember = vi.fn()
+    song.audio.frames = song.audio.edit.endFrame = 80000
+    const command = vi.fn(async (request: { op: string; audioEdit?: typeof song.audio.edit }) => {
+      switch (request.op) {
+        case 'list': return { projects: [song] }
+        case 'open': return song
+        case 'waveform': return { ...request, peaks: song.audio.peaks }
+        case 'save': return { ...song, revision: 'r2', audio: { ...song.audio, edit: request.audioEdit } }
+        default: throw new Error('Unexpected command ' + request.op)
+      }
+    })
+    const host = document.createElement('div')
+    document.body.append(host)
+    unmount = mountStudio(host, { command, createPlayer, project: song.id, signal: new AbortController().signal,
+      recordDiagnostic: async () => {}, recall: () => undefined, remember })
+    const field = (name: string) => host.querySelector<HTMLInputElement>('[data-a=' + name + ']')!
+    await vi.waitFor(() => expect(field('from')?.valueAsNumber).toBe(0))
+    const canvas = host.querySelector<HTMLCanvasElement>('[data-a=canvas]')!
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 220))
+    Object.defineProperty(canvas, 'setPointerCapture', { value() {} })
+    const pointer = (type: string, clientX: number, shiftKey = false, pointerId = 1) =>
+      canvas.dispatchEvent(new PointerEvent(type, { clientX, shiftKey, pointerId, button: 0 }))
+    const key = (key: string, shiftKey = false) =>
+      canvas.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }))
+    const selection = () => [field('from').valueAsNumber, field('to').valueAsNumber]
+    pointer('pointerdown', 100)
+    pointer('pointermove', 300)
+    pointer('pointerup', 400)
+    expect(selection()).toEqual([10000, 40000])
+    pointer('pointerdown', 200)
+    pointer('pointerup', 200)
+    pointer('pointerdown', 398)
+    pointer('pointerup', 399)
+    expect(selection()).toEqual([10000, 40000])
+    pointer('pointerdown', 200, true)
+    pointer('pointermove', 650)
+    await vi.waitFor(() => expect(selection()).toEqual([50000, 80000]))
+    pointer('lostpointercapture', 650, false, 2)
+    expect(selection()).toEqual([50000, 80000])
+    pointer('lostpointercapture', 650)
+    expect(selection()).toEqual([10000, 40000])
+    pointer('pointerdown', 400)
+    pointer('pointermove', 550)
+    key('Escape')
+    pointer('pointerup', 550)
+    expect(selection()).toEqual([10000, 40000])
+    pointer('pointerdown', 200, true)
+    pointer('pointerup', 650)
+    key('ArrowLeft')
+    key('ArrowLeft', true)
+    expect(selection()).toEqual([49999, 79998])
+    key('z')
+    await vi.waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({
+      op: 'waveform', startFrame: 49999, endFrame: 79998,
+    }), expect.anything()))
+    expect(field('undo').disabled).toBe(true)
+    field('trim').click()
+    field('undo').click()
+    expect(field('reset').disabled).toBe(true)
+    field('redo').click()
+    host.querySelector<HTMLButtonElement>('[data-el=save]')!.click()
+    await vi.waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({
+      op: 'save', audioEdit: { ...song.audio.edit, startFrame: 49999, endFrame: 79998 },
+    })))
+    await vi.waitFor(() => expect(field('reset').disabled).toBe(false))
+    key('z')
+    pointer('pointerdown', 100)
+    pointer('pointermove', 300)
+    await vi.waitFor(() => expect(selection()).toEqual([10000, 30000]))
+    unmount!()
+    unmount = undefined
+    expect(remember.mock.calls.at(-1)?.[1]?.viewport.selection).toEqual({ startFrame: 49999, endFrame: 79998 })
+  })
+
   it('grants and revokes access on the selected song and discards a late list from another song', async () => {
     const a = clip('take-a'), b = clip('take-b')
     const stale = deferred<{ items: string[]; next_offset: null }>()

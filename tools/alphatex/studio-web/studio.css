@@ -305,6 +305,18 @@
 .ms-wave-ruler span {position:absolute;top:4px;padding-left:4px;font:10px ui-monospace,monospace;color:var(--fg-2)}
 .ms-wave-plot {position:relative;flex:1;min-height:110px;overflow:hidden;background:var(--bg-1);border:1px solid var(--line-1);border-top:none}
 .ms-wave-plot canvas {position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.ms-wave-plot canvas:focus-visible {outline-offset:-3px}
+.ms-wave-band,.ms-wave-edge {position:absolute;inset-block:0;pointer-events:none}
+.ms-wave-band {background:var(--brass-soft)}
+.ms-wave-edge {inset-inline:0}
+.ms-wave-edge::before,.ms-wave-edge::after {
+  content:'';position:absolute;top:0;background:var(--brass-1);
+  left:clamp(0px, var(--edge) - var(--w) / 2, 100% - var(--w));width:var(--w)
+}
+.ms-wave-edge::before {--w:2px;bottom:0}
+.ms-wave-edge::after {--w:6px;height:10px}
+.ms-wave-hint {text-align:center}
+@container (max-width:760px) { .ms-wave-hint {display:none} }
 .ms-wave-head {position:absolute;top:0;bottom:0;border-left:2px solid var(--fg-1);box-shadow:-1px 0 var(--bg-1),1px 0 var(--bg-1);pointer-events:none}
 .ms-wave-status {position:absolute;top:12px;left:12px;color:var(--fg-1);background:var(--bg-1);padding:4px 8px;pointer-events:none}
 .ms-wave-caption {justify-content:space-between;min-height:26px;font-size:11px}

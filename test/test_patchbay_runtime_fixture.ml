@@ -292,6 +292,21 @@ let decide_task config ~task_id ~verification_id ~verdict =
 
 module FC = Patchbay_first_class
 
+let query_verification_history ~config ~task_id verification_id =
+  match
+    Masc.Task.Tool.dispatch { config; agent_name = "reviewer"; sw = None }
+      ~name:"masc_task_history"
+      ~args:(`Assoc [ "task_id", `String task_id; "verification_id", verification_id ])
+  with
+  | Some result -> result
+  | None -> Alcotest.fail "task history tool is not routed"
+
+let exact_verification_history ~config ~task_id verification_id =
+  let open Yojson.Safe.Util in
+  let result = query_verification_history ~config ~task_id (`String verification_id) in
+  if not (Tool_result.is_success result) then Alcotest.fail (Tool_result.message result);
+  Tool_result.data result |> member "changes" |> to_list
+
 let slug raw =
   match FC.validate_slug raw with
   | Ok slug -> slug

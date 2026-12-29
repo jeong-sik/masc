@@ -5787,6 +5787,7 @@
    test_patchbay_runtime_fusion
    test_patchbay_runtime_kept_rows
    test_patchbay_runtime_passage
+   test_patchbay_runtime_restart
    test_patchbay_runtime_routing
    test_patchbay_runtime_tasks
    test_patchbay_runtime_turn

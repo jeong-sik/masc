@@ -7,6 +7,22 @@ module Arrived = Keeper_arrived_stimuli
 module Batch = Keeper_heartbeat_source_batch
 module Queue = Keeper_registry_event_queue
 
+let heartbeat_context ~config ~sw ~env : _ Keeper_types_profile.context =
+  { config; agent_name = "patchbay-turn"; sw; clock = Eio.Stdenv.clock env
+  ; proc_mgr = None; net = None
+  ; publication_recovery_provider = Masc_test_deps.non_runtime_publication_recovery_provider }
+;;
+
+let acknowledge ~base_path ~keeper_name ~selection =
+  (match Queue.terminalize_pending_turn_completed_result ~base_path keeper_name
+           ~selection ~applied_at:(Time_compat.now ()) with
+   | Ok (Queue.Turn_source_acked (Queue.Acked _)) -> ()
+   | Ok (Queue.Turn_source_acked (Queue.Ack_committed_followup_failed { detail; _ }))
+   | Error detail -> Alcotest.fail detail
+   | Ok (Queue.Turn_selection_withdrawn | Queue.Turn_source_acked (Queue.Already_acked _)) ->
+       Alcotest.fail "input disappeared before completion")
+;;
+
 let check_delivery ~ctx ~meta ~keeper_name ~base_path ~mode ~urgency =
   let read () = Queue.pending_selections_result ~base_path keeper_name in
   let pending () =
@@ -70,13 +86,7 @@ let check_delivery ~ctx ~meta ~keeper_name ~base_path ~mode ~urgency =
   in
   check "the autonomous turn took the exact input" true (selection = original);
   check "retained until completion" true (pending () = [ original ]);
-  (match Queue.terminalize_pending_turn_completed_result ~base_path keeper_name
-           ~selection ~applied_at:(Time_compat.now ()) with
-   | Ok (Queue.Turn_source_acked (Queue.Acked _)) -> ()
-   | Ok (Queue.Turn_source_acked (Queue.Ack_committed_followup_failed { detail; _ }))
-   | Error detail -> Alcotest.fail detail
-   | Ok (Queue.Turn_selection_withdrawn | Queue.Turn_source_acked (Queue.Already_acked _)) ->
-       Alcotest.fail "input disappeared before completion");
+  acknowledge ~base_path ~keeper_name ~selection;
   check "released after completion" true (pending () = [])
 ;;
 
@@ -118,12 +128,7 @@ let test_turn_delivery () =
               };
           }));
   Eio.Switch.run @@ fun sw ->
-  let ctx : _ Keeper_types_profile.context =
-    { config; agent_name = "patchbay-turn"; sw; clock = Eio.Stdenv.clock env
-    ; proc_mgr = None; net = None
-    ; publication_recovery_provider =
-        Masc_test_deps.non_runtime_publication_recovery_provider }
-  in
+  let ctx = heartbeat_context ~config ~sw ~env in
   List.iter (fun (keeper_name, _, mode, urgency) ->
     match Keeper_registry.get ~base_path keeper_name with
     | None -> Alcotest.failf "missing Keeper %s" keeper_name

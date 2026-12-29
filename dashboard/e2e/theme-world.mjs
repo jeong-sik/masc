@@ -769,6 +769,9 @@ export async function checkWorld({ page, origin, size, capture, choose, notify }
   await page.locator('html[data-dashboard-look="glass"]').waitFor()
   await checkLongRead({
     page, origin, size, capture, desk, log, writes,
+    seedMark(seq) {
+      decisions.set(seq, { ...reviewAt(seq), decision: 'CHECKED', generation: 1, changeId: 'c'.repeat(64) })
+    },
     async refresh({ additions, marks }, during) {
       marksAvailable = marks
       heldLog = Promise.withResolvers()

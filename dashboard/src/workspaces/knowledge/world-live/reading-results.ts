@@ -88,15 +88,17 @@ export function useReadingResults({ district, focus, history, pinned, select, se
   }, [outsideReview, found, matches, focus])
   useLayoutEffect(() => {
     if (state !== 'ready') return
-    if (returnFocus.current && index >= count) {
-      setCount(index + 1)
-      return
-    }
     const key = returnFocus.current
     if (!key) return
+    // Expanding a page moves keyboard focus to the first newly visible
+    // result. The selected document and its draft must stay where they are.
+    const position = found.findIndex(row => row.key === key)
+    if (position >= count) {
+      setCount(position + 1)
+      return
+    }
     returnFocus.current = null
-    const node = index >= 0 && found[index]?.key === key
-      ? list.current?.children[index]?.querySelector('button') : null
+    const node = position >= 0 ? list.current?.children[position]?.querySelector('button') : null
     const target = node ?? searchRef.current
     target?.focus({ preventScroll: true })
     target?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
@@ -149,7 +151,10 @@ export function useReadingResults({ district, focus, history, pinned, select, se
     older: index < 0 ? undefined : found[index + 1],
     newer: index < 1 ? undefined : found[index - 1],
     additions, reveal, focusRow, reviewFilter, filterReviews, reviews, outsideReview, nextMatch, unknownMarks,
-    more: () => setCount(count + PAGE),
+    more() {
+      returnFocus.current = found[count]?.key ?? null
+      setCount(count + PAGE)
+    },
   }
 }
 

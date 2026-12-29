@@ -433,9 +433,11 @@ async function carryToEdge({ page, picture, heading, shot, hold }) {
   await waitForPiece(page, { x: 0, y: room })
 }
 
-export async function checkDesignBoard({ page, origin, size, capture }) {
+export async function checkDesignBoard({ page, origin, size, capture, delay }) {
+  const blocked=Promise.withResolvers()
+  if(!delay)blocked.resolve()
   const installation = 'studio', design = 'neighbourhood', owner = 'dawn'
-  const cards = [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
+  const cards = [await card(page, '#152942', delay==='replace'?'Bread':'오후 2시'), await card(page, '#155445', '토요일 경기')]
   const reference = await card(page, '#713d24', '토요일 오후 2시')
   const files = new Map(cards.map(({ shot, bytes }) => [shot.picture, { type: 'image/png', bytes }]))
   const pinTarget = (shot, x, y) => {
@@ -481,6 +483,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     // The fixture worker checks their draft, frame and picture together.
     if (action.kind === 'elements' && action.design === design) {
       readings.push(action.picture)
+      await blocked.promise
       const card = cards[action.draft - 1]
       assert.equal(action.picture, card.shot.picture)
       assert.equal(action.frame, card.shot.frame)
@@ -507,6 +510,103 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const decoded = locator => locator.locator('img.db-page[src]').evaluate(image => image.decode())
   const primary = board.locator('figure[data-draft="1"]')
   await decoded(primary)
+  if(delay){
+    try{
+      await press('확대 50%')
+      const image=primary.locator('img.db-page')
+      await image.scrollIntoViewIfNeeded()
+      const {heading,shot}=cards[0]
+      const bounds=await image.boundingBox()
+      const scale=bounds.width/shot.width
+      assert(Math.abs(scale-.5)<.001)
+      const x=Math.round(bounds.x+(heading.x+heading.w/2)*scale)
+      const y=Math.round(bounds.y+(heading.y+heading.h/2)*scale)
+      const dx=delay==='edge'?25:6
+      await page.mouse.move(x,y)
+      await page.mouse.down()
+      await page.mouse.move(x+dx,y+8,{steps:5})
+      await page.mouse.up()
+      const cancel=board.getByRole('button',{name:'이동 취소'})
+      await cancel.waitFor({timeout:5000})
+      const input=board.getByLabel('직접 쓰기')
+      await input.fill('아래 두 칸')
+      await input.evaluate(el=>el.setSelectionRange(1,1))
+      await input.press('Enter')
+      const sends=()=>studio.calls.filter(a=>a.kind==='pin').length
+      assert.equal(sends(),0)
+      if(delay==='write')await capture(page,'desktop-design-pending')
+      if(delay==='cancel'){
+        await cancel.focus()
+        await input.evaluate(el=>{
+          window.enters=[]
+          window.addEventListener('keydown',event=>{
+            if(event.key==='Enter')window.enters.push({repeat:event.repeat,note:el===event.target})
+          },true)
+        })
+        await page.keyboard.down('Enter')
+        try{
+          assert.deepEqual(await input.evaluate(el=>[el===document.activeElement,el.selectionStart]),[true,1])
+          await page.keyboard.down('Enter')
+        }finally{await page.keyboard.up('Enter')}
+        const events=await page.evaluate(()=>window.enters)
+        console.info('DESIGN_HELD '+JSON.stringify({events,sends:sends()}))
+        assert.deepEqual(events,[{repeat:false,note:false},{repeat:true,note:true}])
+        assert.equal(sends(),0)
+        assert.deepEqual(await input.evaluate(el=>[el===document.activeElement,el.selectionStart]),[true,1])
+      }
+      if(delay==='replace')await page.keyboard.press('Escape')
+      blocked.resolve()
+      const handle=board.getByRole('button',{name:'선택한 요소 이동'})
+      const location=async()=>board.locator('.db-geometry data').evaluateAll(list=>list.map(t=>Number(t.innerText)))
+      if(delay==='replace'){
+        await board.locator('.db-hand').waitFor({state:'detached'})
+        await image.click({position:{x:35,y:15}})
+        await board.getByRole('button',{name:'본문',pressed:true}).waitFor()
+        assert.equal(await handle.count(),0)
+        assert.deepEqual(await location(),[0,0])
+      }else if(delay==='cancel'){
+        await board.getByRole('button',{name:heading.reads,pressed:true}).waitFor()
+        assert.equal(await handle.count(),0)
+        assert.deepEqual(await location(),[heading.x,heading.y])
+        assert.equal(await input.inputValue(),'아래 두 칸')
+        assert.deepEqual(await input.evaluate(el=>[el===document.activeElement,el.selectionStart]),[true,1])
+        await page.keyboard.press('ArrowRight')
+        await page.keyboard.insertText('로')
+        assert.equal(await input.inputValue(),'아래로 두 칸')
+      }else{
+        await handle.waitFor({timeout:5000})
+        const before=await input.evaluate(el=>[el===document.activeElement,el.selectionStart,el.value])
+        assert.deepEqual(before,[true,1,'아래 두 칸'])
+        await page.keyboard.press('ArrowRight')
+        assert.equal(await input.evaluate(el=>el.selectionStart),2)
+        await page.keyboard.insertText('로')
+        assert.equal(await input.inputValue(),'아래로 두 칸')
+        const right=Math.min(shot.width-heading.w,heading.x+dx/scale)
+        assert.deepEqual(await location(),[right,heading.y+8/scale])
+        await waitForPiece(page,{x:(right-heading.x)*scale,y:8})
+        if(delay==='write')await capture(page,'desktop-design-caret')
+      }
+      const actual=await location()
+      const state=await input.evaluate(el=>[el===document.activeElement,el.selectionStart])
+      assert.equal(readings.length,1)
+      assert.equal(sends(),0)
+      console.info('DESIGN_DELAY '+JSON.stringify({delay,actual,scale,state,readings:readings.length,sends:sends()}))
+      if(delay==='replace' && page.context().browser().browserType().name()==='chromium'){
+        await page.keyboard.press('Escape')
+        await press('요소 속성')
+        const list=board.getByRole('combobox',{name:'시안 1 요소 선택'})
+        await list.focus()
+        await page.keyboard.press('Shift+KeyB')
+        assert.deepEqual(await list.evaluate(el=>[document.activeElement===el,el.value]),[true,heading.mark])
+        await page.keyboard.press('Escape')
+        await board.getByRole('region',{name:'요소 선택'}).waitFor({state:'detached'})
+        assert.equal(readings.length,1)
+        assert.equal(sends(),0)
+        console.info('DESIGN_CAPITAL '+JSON.stringify({entry:heading.reads,escaped:true,readings:readings.length,sends:sends()}))
+      }
+      return
+    }finally{blocked.resolve()}
+  }
   await press('구현 링크 추가')
   const built = 'https://league.example.org/games'
   await board.getByLabel('구현 화면 주소').fill(built)

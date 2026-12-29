@@ -22,7 +22,8 @@
     - [Supersede], [old] not held and the claim held: {!Already_done}.
     - [Supersede], neither held: [Refused Unknown_fact]. The claim is not
       added.
-    - [Supersede], [old] is the claim itself: [Refused Supersedes_itself].
+    - [Supersede], [old] is the claim itself and held as an ordinary fact:
+      [Refused Supersedes_itself]. An absent identity still gives [Unknown_fact].
     - [Remember] or [Supersede] of a blank claim: [Refused Blank_claim]. The
       snapshot does not write one.
     - Any write on a blank trace: [Refused Blank_trace]. The snapshot names

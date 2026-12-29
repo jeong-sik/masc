@@ -19,6 +19,8 @@ const readings = new Map([
   [5, { ...measured, scope: 'request_series', request_count: 3,
     ...counts(700, 578, null), first_request: counts(100, 0, 85) }],
   [4, { ...measured, scope: 'client_turn', excluded_attempts: 2, excluded_readings: 0,
+    claude_code_delivery: { mode: 'resume', compacted: true,
+      blocks: [{ id: 'memory_os_recall', action: 'held' }, { id: 'dynamic_context', action: 'partial' }] },
     ...counts(988_277, 67_893, 920_378) }],
   [3, { ...measured, scope: 'client_turn', ...counts(344_110, 184_552, 0) }],
   [2, { ...measured, scope: 'conversation_delta', position: 'fresh', codex_start: 'binding_changed',
@@ -46,14 +48,23 @@ for (const [turn, report] of [
   })
 }
 turns.count = turns.entries.length
+
+function partsOf(turn) {
+  const recall = ['memory_os_recall', '풍향과 강수량을 함께 기록합니다.']
+  switch (turn) {
+    case 7: return [['memory_os_recall', '다음 관측은 동쪽 능선에서 시작합니다.']]
+    case 6: return [['memory_os_recall', '다음 관측은 서쪽 능선에서 시작합니다.']]
+    case 4: return [recall, ['dynamic_context', '관측 기록을 정리합니다.\n\n동쪽 관측소']]
+    case 3: return [recall, ['dynamic_context', '관측 기록을 정리합니다.\n\n서쪽 관측소']]
+    case 1: return [recall, ['dynamic_context', '서쪽 관측소'], ['temporal_summary', '오늘 저녁']]
+    default: return [['dynamic_context', '관측 기록을 정리합니다.']]
+  }
+}
+
 const captures = turns.entries.map(({ record }) => {
   const { trace_id, turn_ref, absolute_turn, ts } = record
   const latest = absolute_turn === 7
-  const text = latest ? '다음 관측은 동쪽 능선에서 시작합니다.'
-    : absolute_turn === 6 ? '다음 관측은 서쪽 능선에서 시작합니다.' : '관측 기록을 정리합니다.'
-  const parts = absolute_turn === 1
-    ? [['memory_os_recall', '풍향과 강수량을 함께 기록합니다.'], ['dynamic_context', '서쪽 관측소'], ['temporal_summary', '오늘 저녁']]
-    : [[latest || absolute_turn === 6 ? 'memory_os_recall' : 'dynamic_context', text]]
+  const parts = partsOf(absolute_turn)
   const assembled = parts.map(([, body]) => body).join('\n\n')
   const bytes = Buffer.byteLength(assembled)
   const blocks = parts.map(([id, body]) => ({
@@ -231,8 +242,23 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   await panel.getByRole('note').waitFor()
   assert.equal(await edge('last', 51_906), 51_175)
   assert.equal(await meter.locator('.kpt-cache-create').getAttribute('width'), '920378')
+  const claude = panel.locator('details[data-claude-mode="resume"]')
+  await claude.locator('summary').click()
+  assert(await claude.locator('[data-block="memory_os_recall"][data-action="held"]').isVisible())
+  assert(await claude.locator('[data-block="dynamic_context"][data-action="partial"]').isVisible())
+  // In this turn both reported decisions refer to the assembled input.
+  // A held block is still inspectable even though it was not sent again.
+  const assembledBlocks = page.getByTestId('keeper-prompt-block').locator('.kpt-block-id')
+  await assembledBlocks.nth(1).waitFor({ state: 'attached' })
+  const decisions = await claude.locator('[data-block]').evaluateAll(rows => rows.map(row => row.dataset.block))
+  assert.deepEqual(decisions, await assembledBlocks.allTextContents())
+  assert(await claude.locator('[data-claude-compaction="observed"]').isVisible())
+  assert.equal(await panel.locator('[data-codex-resume]').count(), 0)
+  assert.equal(await claude.evaluate(el => el.scrollWidth > el.clientWidth), false)
+  await claude.scrollIntoViewIfNeeded()
   await capture(page, size + '-keeper-prompt-retry')
   await select(3, 184_552, 344_110)
+  assert.equal(await panel.locator('[data-claude-mode]').count(), 0)
   assert.equal(await panel.locator('[data-request]').count(), 0)
   await capture(page, size + '-keeper-prompt-held')
   await select(2, 76_000, 154_000)

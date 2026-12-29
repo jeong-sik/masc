@@ -76,7 +76,7 @@ export function promptCacheReading(record: TurnRecordEntry | null, reading: Prom
   }
   const requestOnly = (note?: string) => ({
     record, unreported: reading?.state === 'unreported',
-    main: fallback, aggregate: false, first: null, last: null, note, start: undefined, resume: undefined,
+    main: fallback, aggregate: false, first: null, last: null, note, start: undefined, delivery: undefined,
   })
   if (reading?.state === 'unresolved') return requestOnly(unresolvedReasons[reading.reason])
   if (reading?.state === 'unreadable') return requestOnly('집계 기록을 확인할 수 없습니다.')
@@ -123,8 +123,8 @@ export function promptCacheReading(record: TurnRecordEntry | null, reading: Prom
     main, aggregate: true,
     start: reading.scope === 'conversation_delta' && reading.position === 'fresh'
       ? reading.codex_start : undefined,
-    resume: reading.scope === 'conversation_delta' && reading.position === 'resumed'
-      ? reading.codex_resume : undefined,
+    delivery: reading.scope === 'client_turn' ? reading.claude_code_delivery
+      : reading.scope === 'conversation_delta' && reading.position === 'resumed' ? reading.codex_resume : undefined,
     first: oneRequest ? null : first,
     last: oneRequest || incompatible ? null : last,
     note: notes.length ? notes.join(' ') : undefined,

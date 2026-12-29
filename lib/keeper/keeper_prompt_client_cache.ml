@@ -2,7 +2,7 @@ module Resolution = Keeper_usage_resolution
 module Window = Keeper_prompt_cache_window
 
 type basis =
-  | Client_turn
+  | Client_turn of Runtime_prompt_delivery.claude option
   | Fresh_conversation of Runtime_observation.codex_start option
   | Resumed_conversation of Runtime_prompt_delivery.t option
   | Request_series of int
@@ -24,7 +24,7 @@ type t =
 (* A single resolved request is not a total over tool rounds. Only the
    writer, which saw every reading and the winning attempt, can give that
    total. The last request must fit in it even when a row is damaged. *)
-let paired ~basis ~runtime_id ~codex_session ~window (sample : Resolution.sample) =
+let paired ~basis ~runtime_id ~client_session ~window (sample : Resolution.sample) =
   let measured basis counts first =
     Measured { basis; runtime_id; counts; first; window }
   in
@@ -46,13 +46,19 @@ let paired ~basis ~runtime_id ~codex_session ~window (sample : Resolution.sample
     if not (Option.for_all (Window.contains total) first) then Unreadable
     else
       (match basis with
-       | Turn_total -> measured Client_turn total first
+       | Turn_total ->
+         let delivery =
+           match client_session with
+           | Some (Runtime_observation.Claude_code_session delivery) -> Some delivery
+           | Some (Codex_start _ | Codex_resume _) | None -> None
+         in
+         measured (Client_turn delivery) total first
        | Conversation_counter counter when String.equal runtime_id counter.runtime_id ->
-         let scope = match counter.position, codex_session with
+         let scope = match counter.position, client_session with
            | Fresh, Some (Runtime_observation.Codex_start reason) -> Fresh_conversation (Some reason)
-           | Fresh, (Some (Codex_resume _) | None) -> Fresh_conversation None
+           | Fresh, (Some (Codex_resume _ | Claude_code_session _) | None) -> Fresh_conversation None
            | Resumed, Some (Codex_resume delivery) -> Resumed_conversation (Some delivery)
-           | Resumed, (Some (Codex_start _) | None) -> Resumed_conversation None
+           | Resumed, (Some (Codex_start _ | Claude_code_session _) | None) -> Resumed_conversation None
          in
          measured scope total first
        | Conversation_counter _ | Per_request | Unavailable -> Unreadable)
@@ -60,17 +66,29 @@ let paired ~basis ~runtime_id ~codex_session ~window (sample : Resolution.sample
   | (Turn_total | Conversation_counter _), Some (Requests _ | Incomplete), _ -> Unreadable
 ;;
 
-(* A start and resume are exclusive. If the optional receipt is malformed
-   or newer than this reader, keep the independently validated counts. *)
-let session_of_runtime runtime =
-  match Json_util.assoc_member_opt "codex_start" runtime,
-        Json_util.assoc_member_opt "codex_resume" runtime with
-  | Some (`String start), None ->
+(* The runtime emits one decision at most. Ignore repeated, cross-client
+   or malformed optional receipts without throwing away valid counts.
+   Other clients also report a turn total, so the scope alone cannot
+   identify a Claude Code attempt. *)
+let session_of_runtime (runtime : Yojson.Safe.t) =
+  let fields = match runtime with `Assoc fields -> fields | _ -> [] in
+  let decisions =
+    List.filter (function
+      | ("codex_start" | "codex_resume" | "claude_code_delivery"), _ -> true
+      | _ -> false) fields
+  in
+  match decisions with
+  | [ "codex_start", `String start ] ->
     Option.map (fun reason -> Runtime_observation.Codex_start reason)
       (Runtime_observation.codex_start_of_string start)
-  | None, Some json ->
+  | [ "codex_resume", json ] ->
     Option.map (fun delivery -> Runtime_observation.Codex_resume delivery)
       (Result.to_option (Runtime_prompt_delivery.of_json json))
+  | [ "claude_code_delivery", json ]
+    when List.filter (fun (key, _) -> key = "attempt_details_source") fields
+         = [ "attempt_details_source", `String "claude_code" ] ->
+    Option.map (fun delivery -> Runtime_observation.Claude_code_session delivery)
+      (Result.to_option (Runtime_prompt_delivery.claude_of_json json))
   | _ -> None
 ;;
 
@@ -92,8 +110,8 @@ let of_turn row =
        match runtime_id, Json_util.assoc_string_opt "usage_trust" row with
        | Some runtime_id, Some trust
          when String.equal trust (Keeper_usage_trust.to_string Usage_trusted) ->
-         let codex_session = Option.bind runtime session_of_runtime in
-         let paired = paired ~basis ~runtime_id ~codex_session in
+         let client_session = Option.bind runtime session_of_runtime in
+         let paired = paired ~basis ~runtime_id ~client_session in
          (match Json_util.assoc_member_opt "cache_window" row with
           | None | Some `Null -> paired ~window:None sample
           | Some value ->
@@ -212,13 +230,15 @@ let to_json = function
     in
     let scope, fields =
       match basis with
-      | Client_turn -> "client_turn", []
+      | Client_turn None -> "client_turn", []
+      | Client_turn (Some delivery) ->
+        "client_turn", [ Runtime_observation.client_session_field (Claude_code_session delivery) ]
       | Fresh_conversation None -> session Fresh []
       | Fresh_conversation (Some reason) ->
-        session Fresh [ "codex_start", `String (Runtime_observation.codex_start_to_string reason) ]
+        session Fresh [ Runtime_observation.client_session_field (Codex_start reason) ]
       | Resumed_conversation None -> session Resumed []
       | Resumed_conversation (Some delivery) ->
-        session Resumed [ "codex_resume", Runtime_prompt_delivery.to_json delivery ]
+        session Resumed [ Runtime_observation.client_session_field (Codex_resume delivery) ]
       | Request_series count -> "request_series", [ "request_count", `Int count ]
     in
     let exclusions =
@@ -243,7 +263,7 @@ let response_field value =
   let key =
     match value with
     | Measured { basis = Request_series _; _ } | Incomplete_series -> "request_cache"
-    | Measured { basis = (Client_turn | Fresh_conversation _ | Resumed_conversation _); _ }
+    | Measured { basis = (Client_turn _ | Fresh_conversation _ | Resumed_conversation _); _ }
     | Unreported | Unreadable | Retry_read | Unresolved _ -> "client_cache"
   in
   key, to_json value

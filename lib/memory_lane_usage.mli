@@ -1,0 +1,25 @@
+(** Aggregate the existing Exact slot receipts of the two memory lanes
+    that keep no per-run journal. The working-context lane is separate. *)
+
+type operation =
+  | Read_range
+  | Read_item_alone
+  | Make_room
+  | Molt
+  | Plan_search
+  | Classify
+
+val observe : operation -> (unit -> 'a) -> 'a
+(** Scope to one producer's walk. Include earlier visits even when a later
+    slot answers. A launched CLI is an invocation of a local client and
+    provides no provider usage. Unreported usage contributes no token
+    samples. An HTTP output stop uses the provider's reported counts,
+    never the configured reserve. A held CLI did not run. Only bounded
+    labels and counts leave this scope.
+    Results, exceptions and cancellation belong to the caller. *)
+
+val health_json : unit -> Yojson.Safe.t
+(** Process-wide counters for the full operator health read. Only series
+    with the closed label vocabulary of these producers are visible.
+    Unlabelled startup cells and missing samples supply no rows. Both
+    families read the same store the OTLP exporter reads. *)

@@ -268,10 +268,10 @@ type lane_walked =
 (* One walk over the lane's slots, HTTP and CLI alike
    (RFC exact-lane-walks-one-slot-list). Every slot is asked to match the
    schema of the question's kind. *)
-let walk_lane env ~(lane : Lane.t) ~resolved ~known ~schema ~asked text =
+let walk_lane env ~operation ~(lane : Lane.t) ~resolved ~known ~schema ~asked text =
   let requirement = Exact.make_output_requirement ~schema ~minimum_guarantee:Json_syntax in
   let resolved = to_call lane ~known resolved in
-  match
+  let run () =
     Exact_lane_slots.walk
       ~net:env.net
       ~clock:env.clock
@@ -289,7 +289,8 @@ let walk_lane env ~(lane : Lane.t) ~resolved ~known ~schema ~asked text =
       ~on_failed:(fun ~failed:_ -> Ok ())
       ~on_advance:(fun ~failed:_ ~next:_ -> proceed ())
       (Lane.matching_slots lane resolved)
-  with
+  in
+  match Memory_lane_usage.observe operation run with
   | Exact_lane_walk.Answered
       { slot = _; value = Exact_lane_slots.Http_answered { slot_id; success }; passed = _ } ->
     Ok (Lane_answered { slot = slot_id; answer = success.accepted })
@@ -305,8 +306,14 @@ let walk_lane env ~(lane : Lane.t) ~resolved ~known ~schema ~asked text =
 
 let walk env (input : input) ~which ~schema (question : Read_result.question) text =
   let known = Librarian_bottom.known input.bottom which question.id in
+  let operation =
+    match which with
+    | Librarian_bottom.With_memory -> Memory_lane_usage.Read_range
+    | Alone -> Memory_lane_usage.Read_item_alone
+  in
   let* walked =
-    walk_lane env ~lane:input.lane ~resolved:input.resolved ~known ~schema ~asked:question.id text
+    walk_lane env ~operation ~lane:input.lane ~resolved:input.resolved ~known ~schema
+      ~asked:question.id text
   in
   match walked with
   | Lane_answered { slot; answer } -> Ok (Read_result.Answered { question; answer; slot })
@@ -382,8 +389,13 @@ let ask_room env (input : room_input) =
     read_memory room_unread ~tail:input.tail ~snapshot_path:(snapshot_path input.place)
   in
   let room = compose_room env input ~memory tail in
+  let operation =
+    match input.asked.molt_trigger with
+    | None -> Memory_lane_usage.Make_room
+    | Some _ -> Memory_lane_usage.Molt
+  in
   let* walked =
-    walk_lane env ~lane:input.lane ~resolved:input.resolved ~known:[] ~schema:room.schema
+    walk_lane env ~operation ~lane:input.lane ~resolved:input.resolved ~known:[] ~schema:room.schema
       ~asked:room.question.id room.text
   in
   match walked with

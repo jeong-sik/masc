@@ -38,7 +38,7 @@ let system_one_table =
    \  { endpoint = \"http://127.0.0.1:9/reserve\", model = \"reserve-model\", api_key_env = \"MASC_TEST_RESERVE_KEY\" },\n\
    ]\n\
    board_attention = false\nboard_attention_confidence_floor = 0.45\n\
-   context_review = true\nskill_applicability = true\nworkspace_memory_selection_enabled = true\n\
+   context_review = true\nskill_applicability = true\n\
    excluded_keepers = [\"workplace-chat-context-collector\", \"other\"]\n"
 ;;
 
@@ -94,7 +94,6 @@ let test_system_one_reads_the_whole_table () =
       t.Runtime_schema.board_attention_confidence_floor;
     check bool "Context review enabled" true t.Runtime_schema.context_review;
     check bool "Skill applicability enabled" true t.Runtime_schema.skill_applicability;
-    check bool "Shared memory selection enabled" true t.Runtime_schema.workspace_memory_selection_enabled;
     check (list string) "excluded keepers, in order"
       [ "workplace-chat-context-collector"; "other" ]
       t.Runtime_schema.excluded_keepers
@@ -151,19 +150,21 @@ let test_system_one_refuses_invalid_routes () =
     ; "[system_one.routes]\ncontex_review = [" ^ destination ^ "]", "system_one.routes.contex_review"
     ; "[system_one.routes]\nboard_attention = []", "system_one.routes.board_attention"
     ; "[system_one.routes]\nskill_applicability = 1", "system_one.routes.skill_applicability"
-    ; "[system_one.routes]\nworkspace_memory_selection = [" ^ destination ^ "," ^ destination ^ "]",
-      "system_one.routes.workspace_memory_selection[1]"
+    ; "[system_one.routes]\nboard_attention = [" ^ destination ^ "," ^ destination ^ "]",
+      "system_one.routes.board_attention[1]"
     ; "[system_one.routes]\ncontext_review = [{ endpoint = \"https://example.org\", model = \"pick\" }]",
       "system_one.routes.context_review[0].api_key_env"
     ; "[decision_service]\nexcluded_keepers = [\"private\"]\n[system_one]\nenabled = true", "decision_service"
     ]
 ;;
 
-(* An unread table may contain exclusions. Reject it before shutdown. *)
+(* The v0.93.1 and v0.94.0 defaults also include a disabled selection
+   switch. Renaming the table alone must not pass the restart guard. *)
 let test_restart_checks_the_model_reader_before_replacing () =
   let current = Fs_compat.load_file (Filename.concat (repo_root ()) "config/runtime.toml") in
-  let previous = String_util.replace_substring
-      ~needle:"[system_one]" ~by:"[decision_service]" current in
+  let old_settings table =
+    String_util.replace_substring ~needle:"[system_one]"
+      ~by:(table ^ "\nworkspace_memory_selection_enabled = false") current in
   let check_replacement text =
     with_temp_runtime_toml text (fun config_path ->
       let before = Runtime.runtime_state () in
@@ -171,23 +172,44 @@ let test_restart_checks_the_model_reader_before_replacing () =
       check bool "restart preflight publishes nothing" true (Runtime.runtime_state () == before);
       result)
   in
-  (match check_replacement previous with
-   | Error _ -> ()
-   | Ok () -> fail "restart would shut down a workspace the replacement cannot load");
+  List.iter (fun text -> match check_replacement text with
+    | Error _ -> ()
+    | Ok () -> fail "restart would shut down a workspace the replacement cannot load")
+    [ String_util.replace_substring ~needle:"[system_one]" ~by:"[decision_service]" current
+    ; old_settings "[typesafeai]"
+    ; old_settings "[system_one]"
+    ];
   List.iter (fun text -> match check_replacement text with
     | Ok () -> ()
     | Error detail -> failf "valid workspace or initial setup blocked: %s" detail)
     [ current; "[system_one]\nenabled = false\n" ]
 ;;
 
+let test_system_one_reports_independent_errors () =
+  let input =
+    {|[system_one]
+workspace_memory_selection_enabled = false
+enabled = 1
+destinations = [{ endpoint = "http://127.0.0.1:9/decision" }]
+[system_one.routes]
+workspace_memory_selection = [{ endpoint = "http://127.0.0.1:9/pick", model = "pick", api_key_env = "PICK_KEY" }]
+|} in
+  match Runtime_toml.parse_string (lsp_probe_config input) with
+  | Ok _ -> fail "unknown switches and incomplete destinations must block startup"
+  | Error errors ->
+    let paths = List.map (fun (error : Runtime_toml.parse_error) -> error.path) errors in
+    List.iter (fun path ->
+      if not (List.mem path paths) then failf "missing %s in %s" path (error_messages errors))
+      [ "system_one.workspace_memory_selection_enabled"; "system_one.enabled"
+      ; "system_one.destinations[0].model"; "system_one.destinations[0].api_key_env"
+      ; "system_one.routes.workspace_memory_selection" ]
+;;
+
 let test_system_one_refuses_a_stray_key () =
   system_one_rejects ~what:"a stray [system_one] key"
     "[system_one]\nabsorb_gate = true\n" "unknown [system_one] key \"absorb_gate\"";
   system_one_rejects ~what:"a sub-table where a switch is expected"
-    "[system_one.context_review]\nenabled = true\n" "context_review must be a boolean";
-  system_one_rejects ~what:"nonboolean shared-memory selection opt-in"
-    "[system_one]\nworkspace_memory_selection_enabled = \"true\"\n"
-    "workspace_memory_selection_enabled must be a boolean"
+    "[system_one.context_review]\nenabled = true\n" "context_review must be a boolean"
 ;;
 
 (* otoml's strict float getter still reads a TOML integer, so the two
@@ -383,6 +405,8 @@ let suites =
       ; test_case "refuses invalid routes at their TOML path" `Quick test_system_one_refuses_invalid_routes
       ; test_case "restart checks the model reader before replacing" `Quick
             test_restart_checks_the_model_reader_before_replacing
+      ; test_case "reports independent table, destination and route errors" `Quick
+            test_system_one_reports_independent_errors
       ; test_case "refuses a stray key" `Quick test_system_one_refuses_a_stray_key
       ; test_case "reads integer confidence floor boundaries" `Quick
             test_system_one_reads_integer_confidence_floor_boundaries

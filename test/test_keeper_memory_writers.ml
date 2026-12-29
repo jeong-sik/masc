@@ -1438,7 +1438,6 @@ let test_recall_withholds_stale_cache_when_writer_changes () =
   let rendered =
     Recall.render_demand_notice_if_current
       ~writer_current:(fun () -> false)
-      ~memory_select_route:Unavailable
       ~memory_search_route:Direct
       ~config
       ~keepers_dir

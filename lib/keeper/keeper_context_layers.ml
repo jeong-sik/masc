@@ -146,9 +146,11 @@ let partition_by_author rendered =
     { text = Buffer.contents buffer; spans }
   in
   project host_spans, project outside_spans
-let append_unattributed rendered reason suffix =
+let append_source rendered source suffix =
   { text = rendered.text ^ suffix;
-    spans = rendered.spans @ [make_span (Unattributed reason) (String.length rendered.text) suffix] }
+    spans = rendered.spans @ [make_span source (String.length rendered.text) suffix] }
+let append_layer rendered layer suffix = append_source rendered (Layer layer) suffix
+let append_unattributed rendered reason suffix = append_source rendered (Unattributed reason) suffix
 let prepend_prepared_unattributed reason prefix rendered =
   { text = prefix.content_text ^ rendered.text;
     spans = prepared_span (Unattributed reason) 0 prefix ::

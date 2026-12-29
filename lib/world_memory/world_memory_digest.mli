@@ -51,6 +51,15 @@ val for_reader
     {!newest_seq}, so a change of anything the reader does not get leaves the
     digest as it was. [None] when there is nothing to tell. *)
 
+val commit_inventory_on
+  :  Sqlite3.db
+  -> now:float
+  -> actor:string
+  -> World_memory_rows.index_inventory
+  -> (world_digest * bool, World_memory_db.error) result
+(** Commit from the same full inventory used to reconcile the search table
+    inside this transaction. *)
+
 val commit_on
   :  Sqlite3.db
   -> now:float

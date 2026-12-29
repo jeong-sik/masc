@@ -19,3 +19,8 @@ val matches_outside :
   t -> issued:string -> Agent_core.Types.message -> bool
 (** Bind ordinary recall only to the exact projected carrier of the issued
     text, including its metadata. *)
+
+val is_outside_carrier : Agent_core.Types.message -> bool
+(** Shape check for a captured Outside context, plain or Fleet-stamped.
+    The stamp alone proves nothing. The request's issuer binding and the
+    stored message artifact are checked separately. *)

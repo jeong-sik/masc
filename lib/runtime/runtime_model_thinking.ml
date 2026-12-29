@@ -331,6 +331,27 @@ let beside_levels snapshot (config : Schema.config) (service : Runtime_service.t
        |> Option.to_result ~none:no_field)
 ;;
 
+(* An account can have a narrower catalog even after the current service
+   table overrides it. Check each request without that table. The absence of
+   an answer from an account is not evidence that the list is open. *)
+let unverified_efforts snapshot (config : Schema.config) service ~model =
+  match service, stated_levels config service ~model with
+  | Http _, Some (_ :: _ as declared) ->
+    let untold = { config.orders with services = [] } in
+    let open_at account =
+      match request_at snapshot untold service ~model account ~effort:None ~thinking:None with
+      | Error _ -> false
+      | Ok (spec, request) ->
+        is_unsaid spec request
+        && Option.is_none (capabilities_of request).accepted_reasoning_efforts
+    in
+    (match accounts_to_ask config service with
+     | Ok (_ :: _ as accounts) when List.for_all open_at accounts -> Some declared
+     | Ok _ | Error _ -> None)
+  | Http _, (Some [] | None)
+  | (Claude_code | Codex | Acp _), (Some _ | None) -> None
+;;
+
 (* Neither the catalog nor a file has a row under this name. *)
 let unknown_model = "a model nobody lists"
 

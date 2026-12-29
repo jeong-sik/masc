@@ -92,7 +92,7 @@ function serviceHead(service: ModelService, now: number): string {
 }
 
 /** What an account said of a model, in the shape of an offer. What it does not say, the person is asked once the model is chosen. */
-const asOffer = (listed: ListedModel): ModelOffer => ({ ...listed, takesTools: listed.takesTools ?? true, makesImages: null, described: false })
+const asOffer = (listed: ListedModel): ModelOffer => ({ ...listed, unverifiedEfforts: null, takesTools: listed.takesTools ?? true, makesImages: null, described: false })
 
 /** As the server has it for a step that can come to either account: where one of them does not say, no list is of both. A model that takes none on one takes none. */
 const effortsOfBoth = (one: ListedModel['efforts'], other: ListedModel['efforts']): ListedModel['efforts'] =>
@@ -202,10 +202,10 @@ function offered(index: ServiceIndex, now: number, search: Search): readonly Gro
   const { service } = index
   const rows = service.offers
     .filter((offer) => serves(offer, search.uses) && finds(search.typed, service, offer.model))
-    .map(({ model, window }): ModelRow => {
-      // One the service lists without its size. An account that was asked can have said it.
-      const said = typeof window === 'number' ? null : saidOf(index, model).said
-      const listed = typeof said?.window === 'number' ? said : null
+    .map(({ model, window, unverifiedEfforts }): ModelRow => {
+      // A fresh account listing can supply a missing size or limit a local allowance.
+      const said = typeof window === 'number' && !unverifiedEfforts ? null : saidOf(index, model).said
+      const listed = typeof said?.window === 'number' || (unverifiedEfforts && said?.efforts) ? said : null
       const size = window ?? listed?.window ?? null
       return {
         kind: 'model', id: rowId(service.name, model), label: model, service: service.name, model, window: size, wanted: wantedOf(search, size), listed, isTyped: false, after: null,

@@ -354,6 +354,8 @@ let types ~standing ~request_value ~job_lack =
         ; field "window" int (fun (offer : Runtime_model_offers.t) -> offer.window)
         ; field "efforts" efforts_type (fun (offer : Runtime_model_offers.t) ->
             efforts offer.efforts)
+        ; field "unverifiedEfforts" efforts_type (fun (offer : Runtime_model_offers.t) ->
+            Option.map (List.map Effort.to_string) offer.unverified_efforts)
         ; field "thinkingSwitch" (req bool) (fun (offer : Runtime_model_offers.t) ->
             offer.thinking_switch)
         ; field "takesTools" (req bool) (fun (offer : Runtime_model_offers.t) -> offer.takes_tools)

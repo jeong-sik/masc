@@ -129,7 +129,12 @@ let own t line =
   | Change _ | Add _ | New_order _ | Everywhere _ | Describe _ -> None
 
 (* The efforts it takes, and whether its thinking can be turned off. *)
+let local_allowance = function
+  | Offered { offer = { unverified_efforts; _ }; _ } -> unverified_efforts
+  | Listed _ | Written _ -> None
+
 let said_of_effort = function
+  | Offered { offer = { unverified_efforts = Some _; _ }; _ } -> (None, false)
   | Offered { offer = { efforts; thinking_switch; _ }; _ }
   | Listed { model = { efforts; thinking_switch; _ }; _ } ->
       (efforts, thinking_switch)
@@ -142,8 +147,14 @@ let leaves_efforts_open line =
 
 (* What the model takes, as far as somebody says. *)
 let taken_manners t line =
+  let levels =
+    match local_allowance line, listed_as t line with
+    | Some _, Some { efforts = Some _ as efforts; thinking_switch; _ } ->
+        efforts, thinking_switch
+    | (Some _ | None), (Some _ | None) -> said_of_effort line
+  in
   let taken =
-    match said_of_effort line with
+    match levels with
     | Some (_ :: _ as efforts), (true | false) ->
         List.map (fun effort -> Reasons effort) efforts
     | (Some [] | None), true -> [ Thinks true; Thinks false ]
@@ -259,8 +270,10 @@ let efforts_to_state settings t line =
                 chosen
           | Add _ | Change _ | Everywhere _ | Describe _ -> []
         in
-        if List.for_all (fun level -> List.mem level existing) requested then None
-        else Some (List.sort_uniq Stdlib.compare (existing @ chosen @ requested))
+        let allowed = Option.value ~default:[] (local_allowance line) @ existing in
+        let added = List.filter (fun level -> not (List.mem level allowed)) requested in
+        if added = [] || not (List.for_all (takes_effort t line) added) then None
+        else Some (List.sort_uniq Stdlib.compare (allowed @ chosen @ requested))
 
 (* {1 The list} *)
 

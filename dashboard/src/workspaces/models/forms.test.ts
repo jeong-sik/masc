@@ -187,6 +187,25 @@ it('previews the exact unverified allowance and sends it with a replacement', as
   ])
 })
 
+it('adds a kept effort to a local allowance in the replacement form', async () => {
+  const router = makeService('router', [makeAccount('r', 0)], {
+    kind: 'API', offers: [makeOffer('nova', { described: true, efforts: ['high'], unverifiedEfforts: ['high'] })],
+  })
+  const stored = at('r2', { services: [router], orders: [makeOrder('main', [makeStep('router', 'old', { effort: 'medium' })])], jobs: [] })
+  act(() => { server.held.value = server.now = stored })
+  const { form, from, save } = await replaceWithNova()
+  await from('old')
+  await type(form.getByRole('combobox'), 'nova')
+  await press(form.getByRole('option', { name: /nova/ }))
+  expect(save().hasAttribute('disabled')).toBe(false)
+  expect(form.getByTestId('models-effort-declaration').textContent).toContain('medium, high')
+  server.saves(at('r3'))
+  await press(save())
+  expect(server.sent[0]?.changes).toMatchObject([
+    { change: 'describe_model', efforts: ['medium', 'high'] }, { change: 'replace_model' },
+  ])
+})
+
 it('asks whether a model uses tools once only a job is to call it', async () => {
   const { form, from, pickNova, save } = await replaceWithNova()
   await pickNova()

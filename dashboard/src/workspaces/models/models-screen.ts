@@ -95,6 +95,7 @@ export const modelsScreenQueryNode = graphql`
           model
           window
           efforts
+          unverifiedEfforts
           thinkingSwitch
           takesTools
           takesImages

@@ -96,6 +96,7 @@ type offer = {
   model : string;
   window : int nullable;
   efforts : string list nullable;
+  unverified_efforts <json name="unverifiedEfforts"> : string list nullable;
   thinking_switch <json name="thinkingSwitch"> : bool;
   takes_tools <json name="takesTools"> : bool;
   takes_images <json name="takesImages"> : bool nullable;

@@ -9,6 +9,7 @@ type t =
   { model : string
   ; window : int option
   ; efforts : Thinking.levels
+  ; unverified_efforts : Llm_provider.Reasoning_effort.t list option
   ; thinking_switch : bool
   ; takes_tools : bool
   ; takes_images : bool option
@@ -37,6 +38,7 @@ let of_client snapshot ~thinking ~window (service : Runtime_service.t) client =
            { model
            ; window = window ~model
            ; efforts
+           ; unverified_efforts = None
            ; thinking_switch = switch
            ; takes_tools = true
            ; takes_images = supports_image_input
@@ -56,6 +58,7 @@ let of_acp_client ~window (service : Runtime_service.t) =
        { model
        ; window = window ~model
        ; efforts = Thinking.levels_of_list efforts
+       ; unverified_efforts = None
        ; thinking_switch = false
        ; takes_tools = true
        ; takes_images =
@@ -95,6 +98,7 @@ let of_provider snapshot ~thinking name =
                   | Some window when window > 0 -> Some window
                   | Some _ | None -> None)
              ; efforts
+             ; unverified_efforts = None
              ; thinking_switch = switch
              ; takes_tools = takes.supports_tools
              ; takes_images =
@@ -115,6 +119,7 @@ let of_provider snapshot ~thinking name =
 ;;
 
 let describe
+      ~unverified
       ~thinking
       ~window
       (service : Runtime_schema.service)
@@ -138,6 +143,7 @@ let describe
       (match efforts, listed with
        | Unsaid, Some offer -> offer.efforts
        | Unsaid, None | (Takes _ | Unasked _), (Some _ | None) -> efforts)
+  ; unverified_efforts = unverified ~model:spec.api_name
   ; thinking_switch = switch
     (* An official client hands its tools to the model itself, and an HTTP turn
        reads the catalog's row of a model that has one. *)
@@ -166,6 +172,7 @@ let of_service snapshot (config : Runtime_schema.config) name =
   in
   let accounts = config.providers in
   let thinking = Thinking.at_service snapshot config service.name in
+  let unverified = Thinking.unverified_efforts snapshot config service.name in
   let window ~model = Catalog.max_context snapshot ~accounts service.name ~model in
   let listed =
     match service.name with
@@ -182,14 +189,14 @@ let of_service snapshot (config : Runtime_schema.config) name =
     List.map
       (fun offer ->
          match Runtime_schema.described_model service offer.model with
-         | Some model -> describe ~thinking ~window service (Some offer) model
+         | Some model -> describe ~unverified ~thinking ~window service (Some offer) model
          | None -> offer)
       listed
     @ List.filter_map
         (fun model ->
            if Option.is_some (offer_of model)
            then None
-           else Some (describe ~thinking ~window service None model))
+           else Some (describe ~unverified ~thinking ~window service None model))
         service.models
   in
   { models

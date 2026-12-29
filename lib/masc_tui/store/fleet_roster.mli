@@ -26,13 +26,13 @@ val company_groups :
 val company_groups_with_costs :
   ?attention:Keeper_companies.attention_item list ->
   ?now_unix:float ->
-  keeper_costs_24h:(string * float) list ->
+  keeper_costs_24h:Keeper_companies.daily_costs ->
   Fleet_state.t ->
   Keeper_companies.company_group list
 val grouped_keepers :
   ?attention:Keeper_companies.attention_item list ->
   ?now_unix:float ->
-  ?keeper_costs_24h:(string * float) list ->
+  ?keeper_costs_24h:Keeper_companies.daily_costs ->
   Fleet_state.t ->
   Keeper_companies.company_group list
 (** Group filtered keepers along [t.group_axis] (company, status, sandbox, or

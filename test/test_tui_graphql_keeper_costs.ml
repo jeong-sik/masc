@@ -185,6 +185,35 @@ let test_unreadable_answers_are_errors () =
   is_error "a sum of another type"
     {|{"data":{"keeperCosts":{"windowMinutes":60,"generatedAt":1.0,"keepers":[{"keeperName":"a","recordsRead":"COMPLETE","sampleCount":1,"totalTokens":"many","totalCostUsd":null,"tokensSamples":{"reported":0,"unreported":1,"unread":0},"costSamples":{"reported":0,"unreported":1,"unread":0}}]}}}|}
 
+let test_charge_evidence () =
+  let samples reported unreported unread =
+    `Assoc ["reported", `Int reported; "unreported", `Int unreported; "unread", `Int unread]
+  in
+  let measured = samples 1 0 0 in
+  let reading ?(name="a") ?(amount=`Float 0.) ?(records="COMPLETE") ?(cost=measured)
+      ?(tokens=measured) () =
+    `Assoc ["keeperName", `String name; "recordsRead", `String records;
+            "sampleCount", `Int 1; "totalTokens", `Int 5; "totalCostUsd", amount;
+            "tokensSamples", tokens; "costSamples", cost]
+  in
+  let window ?(minutes=1440) keepers =
+    let data = `Assoc ["keeperCosts", `Assoc [
+        "windowMinutes", `Int minutes; "generatedAt", `Float 1.; "keepers", `List keepers]]
+    in
+    Wire_keeper_costs.decode_keeper_costs_window ~observed_at:t0 (`Assoc ["data", data])
+  in
+  let valid = reading () in
+  let rows = (Result.get_ok (window [valid; reading ~name:"b" ~amount:(`Float 0.002) ()])).rows in
+  Alcotest.(check (list (option (float 1e-9)))) "known zero and sub-cent readings"
+    [Some 0.; Some 0.002]
+    (List.map (fun (r : Wire_keeper_costs.keeper_cost_row) -> Observed.to_option r.total_cost_usd) rows);
+  List.iter (fun answer ->
+    Alcotest.(check bool) "contradictory evidence must fail decoding" true (Result.is_error answer))
+    [ window ~minutes:0 [valid]; window [valid; valid]; window [reading ~name:" " ()];
+      window [reading ~cost:(samples 0 1 0) ()]; window [reading ~cost:(samples 2 (-1) 0) ()];
+      window [reading ~tokens:(samples 1 0 1) ()]; window [reading ~records:"FAILED" ()];
+      window [reading ~amount:`Null ()]; window [reading ~amount:(`Float (-0.5)) ()] ]
+
 let test_extended_keeper_cost_row_fields () =
   with_workspace @@ fun ~config ->
   let open Yojson.Safe.Util in
@@ -243,6 +272,7 @@ let () =
             test_query_fits_get_budget
         ; Alcotest.test_case "the server's answer decodes through atdgen" `Quick
             test_live_roundtrip_via_atdgen
+        ; Alcotest.test_case "consistent daily costs and sample coverage" `Quick test_charge_evidence
         ; Alcotest.test_case "extended token, cache and latency fields resolve"
             `Quick test_extended_keeper_cost_row_fields
         ; Alcotest.test_case "an unreadable answer is an error" `Quick

@@ -51,6 +51,34 @@ let keeper_cost_row_of_costs_graphql ~observed_at (r : Costs_gql.row) :
        | `Partial | `Failed -> true);
   }
 
+let valid_samples ~count ~total_present (s : Costs_gql.sample_counts) =
+  count >= 0 && s.reported >= 0 && s.reported <= count
+  && s.unreported >= 0 && s.unreported <= count - s.reported
+  && s.unread = count - s.reported - s.unreported
+  && total_present = (s.reported > 0)
+
+let validate_window (w : Costs_gql.window) =
+  let names = Hashtbl.create (List.length w.keepers) in
+  let rec check = function
+    | [] -> Ok ()
+    | (r : Costs_gql.row) :: rest ->
+        let count = r.sample_count in
+        if String.trim r.keeper_name = "" || Hashtbl.mem names r.keeper_name then
+          Error "keeper costs require a unique nonempty Keeper name"
+        else if not (valid_samples ~count ~total_present:(Option.is_some r.total_cost_usd) r.cost_samples)
+             || not (valid_samples ~count ~total_present:(Option.is_some r.total_tokens) r.tokens_samples)
+             || (r.records_read = `Failed && count <> 0)
+             || Option.exists (fun amount -> amount < 0. || not (Float.is_finite amount)) r.total_cost_usd
+             || Option.exists (fun n -> n < 0) r.total_tokens then
+          Error "keeper cost samples disagree with their window"
+        else begin
+          Hashtbl.add names r.keeper_name ();
+          check rest
+        end
+  in
+  if w.window_minutes <= 0 then Error "keeper cost window must be positive"
+  else check w.keepers
+
 let decode_keeper_costs_window ~observed_at json =
   let* data = Planning_graphql_normalize.extract_normalized_data json in
   let* (root : Costs_gql.query_root) =
@@ -62,6 +90,7 @@ let decode_keeper_costs_window ~observed_at json =
         Error ("keeper costs GraphQL JSON error: " ^ msg)
   in
   let w = root.keeper_costs in
+  let* () = validate_window w in
   Ok
     {
       generated_at_unix = w.generated_at;

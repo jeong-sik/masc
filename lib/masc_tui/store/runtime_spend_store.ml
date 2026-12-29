@@ -84,100 +84,86 @@ let effective_cache_hit_pct t =
     ~runtime_metrics:t.Runtime_state.runtime_metrics
 
 type spend_24h_source =
-  | Spend_provider_24h
+  | Spend_models_24h
+  | Spend_runtimes_24h
   | Spend_keeper_turns_24h
   | Spend_unreported
 
 type spend_24h_breakdown = {
   source : spend_24h_source;
   total_usd : float Observed.t;
-  provider_usd : float Observed.t;
   keeper_attributed_usd : float Observed.t;
-  system_unattributed_usd : float option;
 }
 
 type spend_table_window =
   | Spend_window_mtd of { month : string; days_covered : int }
   | Spend_window_month_complete of { month : string; days_covered : int }
-  | Spend_window_24h of { window_minutes : int }
+  | Spend_window_rolling of { window_minutes : int }
   | Spend_window_none
 
-let provider_spend_24h_usd t =
-  match Observed.to_option t.Runtime_state.models_metrics with
-  | Some m when Observed.is_value m.fleet_cost_usd -> m.fleet_cost_usd
-  | Some _ | None -> (
-      match Observed.to_option t.Runtime_state.runtime_metrics with
-      | Some r when Observed.is_value r.fleet_cost_usd -> r.fleet_cost_usd
-      | Some _ | None -> Observed.unreported)
+let day_minutes = Wire_model_metrics.models_chart_window_minutes
 
-let window_cost (row : Wire_keeper_costs.keeper_cost_row) =
-  if row.rows_unread || row.cost_missing_samples <> 0
+let daily_turn_costs t =
+  let available ~window_minutes cost =
+    window_minutes = day_minutes &&
+    Option.exists (fun c -> Float.is_finite c && c >= 0.) (Observed.to_option cost)
+  in
+  let measured source window amount =
+    let amount = if Observed.is_stale window then Observed.invalidate amount else amount in
+    Some (source, amount)
+  in
+  match Observed.to_option t.Runtime_state.models_metrics with
+  | Some m when available ~window_minutes:m.window_minutes m.fleet_cost_usd ->
+      measured Spend_models_24h t.models_metrics m.fleet_cost_usd
+  | Some _ | None ->
+      match Observed.to_option t.runtime_metrics with
+      | Some r when r.state = Wire_runtime_metrics.Runtime_metrics_ready
+                    && r.unattributed_entries = 0
+                    && available ~window_minutes:r.window_minutes r.fleet_cost_usd ->
+          measured Spend_runtimes_24h t.runtime_metrics r.fleet_cost_usd
+      | Some _ | None -> None
+
+let window_charge (row : Wire_keeper_costs.keeper_cost_row) =
+  let open Keeper_companies in
+  if row.rows_unread || row.sample_count < 0 || row.cost_missing_samples <> 0
      || row.cost_reported_samples <> row.sample_count
-  then None
-  else match Observed.to_option row.total_cost_usd with
-  | Some c when Float.is_finite c && c >= 0. -> Some c
-  | Some _ | None -> None
+  then Incomplete
+  else match row.sample_count, row.total_cost_usd with
+  | 0, Observed.Absent -> No_turns
+  | _, Observed.Value { data; _ } when row.sample_count > 0 && Float.is_finite data && data >= 0. ->
+      Measured data
+  | _, (Observed.Value _ | Observed.Absent | Observed.Loading _ | Observed.Unreported
+       | Observed.Failed _) -> Incomplete
+
+let window_cost row =
+  match window_charge row with
+  | Keeper_companies.Measured amount -> Some amount
+  | No_turns | Incomplete -> None
+
+let keeper_costs_24h_assoc t =
+  match t.Runtime_state.keeper_costs with
+  | Observed.Value { data; _ } when data.window_minutes = day_minutes ->
+      Observed.map (fun (kc : Wire_keeper_costs.keeper_costs_window) ->
+        List.map (fun (row : Wire_keeper_costs.keeper_cost_row) ->
+          row.keeper_name, window_charge row) kc.rows) t.keeper_costs
+  | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported
+  | Observed.Failed _ -> Observed.unreported
 
 let keeper_attributed_spend_24h_usd t =
-  match t.Runtime_state.keeper_costs with
-  | Observed.Value { data; observed_at; _ } when data.window_minutes = 24 * 60 ->
-      let rec sum acc seen = function
-        | [] ->
-          if seen && Float.is_finite acc then Observed.known ~observed_at acc
-          else Observed.unreported
-        | row :: rest ->
-          match window_cost row with
-          | Some c -> sum (acc +. c) true rest
-          | None when not row.rows_unread && row.sample_count = 0
-                      && row.cost_reported_samples = 0 && row.cost_missing_samples = 0 ->
-            sum acc seen rest
-          | None -> Observed.unreported
-      in
-      sum 0. false data.rows
-  | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported
-  | Observed.Failed _ ->
-      Observed.unreported
-
-let effective_spend_24h_usd t =
-  let prov = provider_spend_24h_usd t in
-  if Observed.is_value prov then prov else keeper_attributed_spend_24h_usd t
+  Keeper_companies.total_cost (keeper_costs_24h_assoc t)
 
 let spend_24h_breakdown t =
-  let provider_usd = provider_spend_24h_usd t in
   let keeper_attributed_usd = keeper_attributed_spend_24h_usd t in
   let source, total_usd =
-    if Observed.is_value provider_usd then (Spend_provider_24h, provider_usd)
-    else if Observed.is_value keeper_attributed_usd then
-      (Spend_keeper_turns_24h, keeper_attributed_usd)
-    else (Spend_unreported, Observed.unreported)
+    match daily_turn_costs t with
+    | Some measured -> measured
+    | None when Observed.is_value keeper_attributed_usd ->
+        Spend_keeper_turns_24h, keeper_attributed_usd
+    | None -> Spend_unreported, Observed.unreported
   in
-  (* A Keeper's unread records are missing from its sum, so the difference would
-     be that Keeper's spend and not the system's. *)
-  let every_record_read =
-    match Observed.to_option t.Runtime_state.keeper_costs with
-    | Some costs ->
-        List.for_all
-          (fun (row : Wire_keeper_costs.keeper_cost_row) -> not row.rows_unread)
-          costs.rows
-    | None -> false
-  in
-  let system_unattributed_usd =
-    match
-      (Observed.to_option provider_usd, Observed.to_option keeper_attributed_usd)
-    with
-    | Some p, Some k
-      when every_record_read && Float.is_finite p && Float.is_finite k
-           && p > k +. 0.005 ->
-        Some (p -. k)
-    | _ -> None
-  in
-  {
-    source;
-    total_usd;
-    provider_usd;
-    keeper_attributed_usd;
-    system_unattributed_usd;
-  }
+  { source; total_usd; keeper_attributed_usd }
+
+let effective_spend_24h_usd t = (spend_24h_breakdown t).total_usd
 
 let keeper_spend_table_window t =
   match Observed.to_option t.Runtime_state.efficiency with
@@ -192,7 +178,7 @@ let keeper_spend_table_window t =
   | None -> (
       match Observed.to_option t.Runtime_state.keeper_costs with
       | Some kc when kc.rows <> [] ->
-          Spend_window_24h { window_minutes = kc.window_minutes }
+          Spend_window_rolling { window_minutes = kc.window_minutes }
       | Some _ | None -> Spend_window_none)
 
 type monthly_tool_coverage = {
@@ -306,17 +292,6 @@ let sync_keeper_companies (ks : Wire_keepers_roster.keeper_summary list) t =
   in
   { t with Runtime_state.keeper_companies }
 
-let keeper_costs_24h_assoc t =
-  match Observed.to_option t.Runtime_state.keeper_costs with
-  | None -> []
-  | Some kc ->
-      List.filter_map
-        (fun (r : Wire_keeper_costs.keeper_cost_row) ->
-          match Observed.to_option r.total_cost_usd with
-          | Some c -> Some (r.keeper_name, c)
-          | None -> None)
-        kc.rows
-
 (* The roster carries no cost or tokens; keeper-costs is their one source.
    A keeper the response lists no row for reads as [Absent]. *)
 let keeper_cost_field ~keeper t field =
@@ -335,15 +310,28 @@ let keeper_cost_field ~keeper t field =
 
 let keeper_cost_usd ~keeper t =
   keeper_cost_field ~keeper t (fun (r : Wire_keeper_costs.keeper_cost_row) ->
-      r.total_cost_usd)
+      Observed.bind r.total_cost_usd (fun _ ->
+        if Option.is_some (window_cost r) then r.total_cost_usd else Observed.unreported))
+
+let keeper_cost_24h_usd ~keeper t =
+  match Observed.to_option t.Runtime_state.keeper_costs with
+  | Some kc when kc.window_minutes <> day_minutes -> Observed.unreported
+  | Some _ | None -> keeper_cost_usd ~keeper t
 
 let keeper_tokens ~keeper t =
   keeper_cost_field ~keeper t (fun (r : Wire_keeper_costs.keeper_cost_row) ->
-      r.total_tokens)
+      Observed.bind r.total_tokens (fun tokens ->
+        if not r.rows_unread && tokens >= 0 && r.sample_count > 0
+           && r.tokens_missing_samples = 0 && r.tokens_reported_samples = r.sample_count
+        then r.total_tokens else Observed.unreported))
+
+let window_label ~window_minutes =
+  if window_minutes mod 60 = 0 then Printf.sprintf "%dh" (window_minutes / 60)
+  else Printf.sprintf "%dm" window_minutes
 
 let keeper_costs_window_label t =
   match Observed.to_option t.Runtime_state.keeper_costs with
-  | Some kc -> Some (Printf.sprintf "%dh" (Int.max 1 (kc.window_minutes / 60)))
+  | Some kc -> Some (window_label ~window_minutes:kc.window_minutes)
   | None -> None
 
 let compare_keeper_spend (a : keeper_spend_row) (b : keeper_spend_row) =

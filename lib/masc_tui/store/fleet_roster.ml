@@ -220,12 +220,13 @@ let company_groups_with_costs ?attention ?now_unix ~keeper_costs_24h t =
   |> List.map (fun (g : Keeper_companies.company_group) ->
        let turns_complete = g.turns_complete && complete_roster t in
        { g with keepers = sort_roster_keepers t g.keepers; turns_complete;
+                cost_24h_usd = if complete_roster t then g.cost_24h_usd else Observed.unreported;
                 sparkline_24h = if turns_complete then g.sparkline_24h else [] })
 
 let company_groups ?attention ?now_unix t =
-  company_groups_with_costs ?attention ?now_unix ~keeper_costs_24h:[] t
+  company_groups_with_costs ?attention ?now_unix ~keeper_costs_24h:Observed.unreported t
 
-let grouped_keepers ?attention ?now_unix ?(keeper_costs_24h = []) t =
+let grouped_keepers ?attention ?now_unix ?(keeper_costs_24h = Observed.unreported) t =
   match t.Fleet_state.group_axis with
   | Fleet_state.Group_by_company ->
       company_groups_with_costs ?attention ?now_unix ~keeper_costs_24h t
@@ -254,11 +255,7 @@ let grouped_keepers ?attention ?now_unix ?(keeper_costs_24h = []) t =
                     Fleet_state.String_map.add kn (prev + 1) acc)
               Fleet_state.String_map.empty items
       in
-      let cost_by_keeper =
-        List.fold_left
-          (fun acc (kn, usd) -> Fleet_state.String_map.add kn usd acc)
-          Fleet_state.String_map.empty keeper_costs_24h
-      in
+      let cost_of = Keeper_companies.group_cost keeper_costs_24h in
       let buckets =
         List.fold_left
           (fun acc (k : Wire_keepers_roster.keeper_summary) ->
@@ -285,7 +282,6 @@ let grouped_keepers ?attention ?now_unix ?(keeper_costs_24h = []) t =
             let docker_count = ref 0 in
             let turns_24h = ref 0 in
             let complete = ref 0 in
-            let cost_24h_usd = ref 0.0 in
             let spark_slots = Array.make Wire_turn_pulse.pulse_window_slots_24h 0.0 in
             let has_spark = ref false in
             List.iter
@@ -306,10 +302,6 @@ let grouped_keepers ?attention ?now_unix ?(keeper_costs_24h = []) t =
                  | Some Wire_keepers_roster.Profile_remote_ssh -> incr ssh_count
                  | Some Wire_keepers_roster.Profile_docker -> incr docker_count
                  | Some (Wire_keepers_roster.Profile_other _) | None -> ());
-                (match Fleet_state.String_map.find_opt k.name cost_by_keeper with
-                 | Some c when Float.is_finite c ->
-                     cost_24h_usd := !cost_24h_usd +. c
-                 | Some _ | None -> ());
                 match (now_opt, Fleet_state.String_map.find_opt k.name t.Fleet_state.turn_pulses) with
                 | Some now_u, Some pulse ->
                     if Wire_turn_pulse.covers_window ~now_unix:now_u pulse then incr complete;
@@ -343,7 +335,7 @@ let grouped_keepers ?attention ?now_unix ?(keeper_costs_24h = []) t =
                 docker_count = !docker_count;
                 turns_24h = !turns_24h;
                 turns_complete;
-                cost_24h_usd = !cost_24h_usd;
+                cost_24h_usd = if complete_roster t then cost_of ks else Observed.unreported;
                 sparkline_24h =
                   if !has_spark && turns_complete then Array.to_list spark_slots else [];
               }

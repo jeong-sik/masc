@@ -15,6 +15,9 @@ type attention_item = {
   keeper : string option;
 }
 
+type charge = No_turns | Measured of float | Incomplete
+type daily_costs = (string * charge) list Observed.t
+
 type company_group = {
   company : string;
   keepers : Wire_keepers_roster.keeper_summary list;
@@ -28,7 +31,7 @@ type company_group = {
   docker_count : int;
   turns_24h : int;
   turns_complete : bool;
-  cost_24h_usd : float;
+  cost_24h_usd : float Observed.t;
   sparkline_24h : float list;
 }
 
@@ -44,8 +47,41 @@ let resolve_company (k : Wire_keepers_roster.keeper_summary) =
   | Some c -> c
   | None -> "Other"
 
+let sum_cost readings =
+  let rows = Option.value ~default:[] (Observed.to_option readings) in
+  let costs = Hashtbl.create (List.length rows) in
+  List.iter (fun (keeper, cost) ->
+    let value = if Hashtbl.mem costs keeper then Incomplete else cost in
+    Hashtbl.replace costs keeper value) rows;
+  fun owners ->
+    let counted = Hashtbl.create (List.length owners) in
+    let rec add sum measured = function
+      | [] ->
+        if measured && Float.is_finite sum then Observed.map (fun _ -> sum) readings
+        else Observed.unreported
+      | name :: rest ->
+        if Hashtbl.mem counted name then Observed.unreported
+        else (
+          Hashtbl.add counted name ();
+          match Hashtbl.find_opt costs name with
+          | Some No_turns -> add sum measured rest
+          | Some (Measured value) when Float.is_finite value && value >= 0. ->
+              add (sum +. value) true rest
+          | Some (Incomplete | Measured _) | None -> Observed.unreported)
+    in
+    add 0. false owners
+
+let group_cost readings =
+  let sum = sum_cost readings in
+  fun members ->
+    sum (List.map (fun (row : Wire_keepers_roster.keeper_summary) -> row.name) members)
+
+let total_cost readings =
+  let rows = Option.value ~default:[] (Observed.to_option readings) in
+  sum_cost readings (List.map fst rows)
+
 let group_by_company ?(attention = []) ?(sandbox_profiles = [])
-    ?(keeper_costs_24h = []) ?now_unix ?(turn_pulses = []) keepers =
+    ?(keeper_costs_24h = Observed.unreported) ?now_unix ?(turn_pulses = []) keepers =
   let profile_tbl =
     if sandbox_profiles = [] then None
     else begin
@@ -54,14 +90,7 @@ let group_by_company ?(attention = []) ?(sandbox_profiles = [])
       Some tbl
     end
   in
-  let cost_tbl =
-    if keeper_costs_24h = [] then None
-    else begin
-      let tbl = Hashtbl.create (max 8 (List.length keeper_costs_24h)) in
-      List.iter (fun (n, c) -> Hashtbl.replace tbl n c) keeper_costs_24h;
-      Some tbl
-    end
-  in
+  let cost_of = group_cost keeper_costs_24h in
   let pulse_tbl =
     if turn_pulses = [] || Option.is_none now_unix then None
     else begin
@@ -114,7 +143,6 @@ let group_by_company ?(attention = []) ?(sandbox_profiles = [])
         let docker_count = ref 0 in
         let turns_24h = ref 0 in
         let complete = ref 0 in
-        let cost_24h_usd = ref 0.0 in
         let spark_sums = ref None in
         List.iter
           (fun (k : Wire_keepers_roster.keeper_summary) ->
@@ -171,13 +199,7 @@ let group_by_company ?(attention = []) ?(sandbox_profiles = [])
                     done;
                     turns_24h := !turns_24h + !member_turns
                 | None -> ())
-            | Some _, None | None, (Some _ | None) -> ());
-            (match cost_tbl with
-            | None -> ()
-            | Some tbl -> (
-                match Hashtbl.find_opt tbl k.Wire_keepers_roster.name with
-                | Some c -> cost_24h_usd := !cost_24h_usd +. c
-                | None -> ())))
+            | Some _, None | None, (Some _ | None) -> ()))
           members;
         let turns_complete = !complete = List.length members in
         let sparkline_24h =
@@ -198,7 +220,7 @@ let group_by_company ?(attention = []) ?(sandbox_profiles = [])
           docker_count = !docker_count;
           turns_24h = !turns_24h;
           turns_complete;
-          cost_24h_usd = !cost_24h_usd;
+          cost_24h_usd = cost_of members;
           sparkline_24h;
         }
         :: acc)

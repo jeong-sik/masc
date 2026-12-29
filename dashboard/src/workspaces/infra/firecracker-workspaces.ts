@@ -30,21 +30,42 @@ function dispatchOutcome(event: Extract<SshPool['lastDispatch'], { kind: 'observ
 
 function LastCommand({ pool, complete }: { readonly pool: SshPool; readonly complete: boolean }) {
   const latest = pool.lastDispatch
-  if (!complete || pool.keepers === null) return html`<span>최근 실행 확인 필요</span>`
+  if (!complete || pool.keepers === null) return html`<span>최근 실행 확인 필요 · 배정 목록 미확인</span>`
   if (pool.keepers.length === 0) return html`<span>이 풀에 배정된 Keeper가 없습니다.</span>`
   switch (latest.kind) {
     case 'unseen': return html`<span>이 서버에서 확인된 명령 기록이 없습니다.</span>`
-    case 'unknown': return html`<span title=${latest.raw}>최근 실행 확인 필요</span>`
+    case 'unknown': return html`<span title=${latest.raw}>최근 실행 확인 필요 · 기록을 해석할 수 없음</span>`
     case 'observed': {
       const outcome = dispatchOutcome(latest.event)
       return html`
         <span>최근 실행</span>
         <strong>${latest.keeper}</strong>
         <span className="sbx-word" data-tone=${outcome.tone} title=${outcome.raw ?? undefined}>${outcome.text}</span>
-        <span>${formatUnixTs(latest.event.atUnix)}</span>
+        <time>${formatUnixTs(latest.event.atUnix)}</time>
       `
     }
   }
+}
+
+function KeeperDispatchWarnings({ pool }: { readonly pool: SshPool }) {
+  const warnings = pool.keeperDispatches
+    .map(dispatch => ({ ...dispatch, outcome: dispatchOutcome(dispatch.event) }))
+    .filter(({ outcome }) => outcome.tone === 'warn')
+  if (warnings.length === 0) return null
+  return html`
+    <details>
+      <summary>Keeper별 마지막 실패 및 확인 필요 (${warnings.length})</summary>
+      <ul>
+        ${warnings.map(({ keeper, event, outcome }) => html`
+          <li key=${keeper}>
+            <strong>${keeper}</strong>
+            <span className="sbx-word" data-tone=${outcome.tone} title=${outcome.raw ?? undefined}>${outcome.text}</span>
+            <time>${formatUnixTs(event.atUnix)}</time>
+          </li>
+        `)}
+      </ul>
+    </details>
+  `
 }
 
 function WorkspaceGuide() {
@@ -95,17 +116,18 @@ export function FirecrackerWorkspaces({ pools, filtering, complete }: {
               <span className="sbx-inline"><${LastCommand} pool=${pool} complete=${complete} /></span>
               ${pool.shim.kind === 'answered'
                 ? html`
-                    <span>게스트 응답 확인 ${pool.shim.observedAt ? formatUnixTs(pool.shim.observedAt) : ''}</span>
-                    <span>실행 파일 빌드 <b className="sbx-word" data-tone=${shim.tone} title=${shim.raw ?? undefined}>${shim.text}</b></span>
+                    <span>마지막 probe 응답 ${pool.shim.observedAt ? html`<time>${formatUnixTs(pool.shim.observedAt)}</time>` : '시각 미보고'}</span>
+                    <span>마지막 probe에서 본 빌드 <b className="sbx-word" data-tone=${shim.tone} title=${shim.raw ?? undefined}>${shim.text}</b></span>
                   `
                 : html`<span>게스트 응답 <b className="sbx-word" data-tone=${shim.tone} title=${shim.raw ?? undefined}>${shim.text}</b></span>`}
             </div>
+            <${KeeperDispatchWarnings} pool=${pool} />
             ${pool.shim.kind === 'answered' && pool.shim.parity.status.kind === 'known' && pool.shim.parity.status.code === 'mismatch' &&
-              html`<p>게스트 실행 파일과 서버의 빌드가 다릅니다. 명령 결과는 위의 최근 실행에서 확인하세요.</p>`}
+              html`<p>마지막 probe에서 본 게스트 빌드가 서버 빌드와 달랐습니다.</p>`}
           </div>
         `
       })}
-      <p>SSH 한도는 동시 요청 수입니다. 현재 실행 중인 게스트 수는 수집하지 않습니다. 최근 실행은 이 서버가 기록한 마지막 명령입니다.</p>
+      <p>SSH 한도는 동시 요청 수입니다. 현재 실행 중인 게스트 수는 수집하지 않습니다. 최근 실행과 빌드는 각각 마지막 명령과 마지막 probe의 기록입니다. 다른 Keeper 또는 교체 전 게스트의 기록일 수 있습니다.</p>
       <${WorkspaceGuide} />
     </section>
   `

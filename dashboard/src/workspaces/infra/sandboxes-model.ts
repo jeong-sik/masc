@@ -118,6 +118,7 @@ export interface SshPool {
    *  has no `keeper_sessions`. */
   readonly keepers: readonly string[] | null
   readonly lastDispatch: PoolDispatch
+  readonly keeperDispatches: readonly ObservedDispatch[]
 }
 
 /** A machine folder on this host that kept its old shim when the server
@@ -206,30 +207,43 @@ type RelayShimParity = FleetSnapshot['shimParity']
 type RelayGuest = FleetSnapshot['microvmGuests'][number]
 type RelayPool = FleetSnapshot['sshPools'][number]
 type Dispatch = NonNullable<RelayPool['keeperSessions'][number]['lastDispatch']>
+type ObservedDispatch = {
+  readonly kind: 'observed'
+  readonly keeper: string
+  readonly event: Exclude<Dispatch, { readonly __typename: '%other' }>
+}
 type PoolDispatch =
   | { readonly kind: 'unseen' }
   | { readonly kind: 'unknown'; readonly raw: string }
-  | { readonly kind: 'observed'; readonly keeper: string; readonly event: Exclude<Dispatch, { readonly __typename: '%other' }> }
+  | ObservedDispatch
 
 // The per-Keeper process result is independent of the SSH and shim probes.
 // A missing timestamp cannot be ordered against a known event in the pool.
-function latestDispatch(sessions: RelayPool['keeperSessions']): PoolDispatch {
-  let latest: PoolDispatch = { kind: 'unseen' }
+function dispatchEvidence(sessions: RelayPool['keeperSessions']): Pick<SshPool, 'lastDispatch' | 'keeperDispatches'> {
+  let latest: ObservedDispatch | undefined
+  let unknown: string | undefined
+  const byKeeper = new Map<string, ObservedDispatch>()
   for (const session of sessions) {
     const event = session.lastDispatch
     if (event == null) continue
     if (event.__typename !== 'SandboxPayloadFinished' && event.__typename !== 'SandboxDispatchFailed') {
-      return { kind: 'unknown', raw: event.__typename }
+      unknown ??= event.__typename
+      continue
     }
     const keeper = text(session.keeper)
     if (!keeper || !Number.isFinite(event.atUnix) || event.atUnix <= 0) {
-      return { kind: 'unknown', raw: '실행 기록의 Keeper 또는 시각을 확인할 수 없습니다.' }
+      unknown ??= '실행 기록의 Keeper 또는 시각을 확인할 수 없습니다.'
+      continue
     }
-    if (latest.kind !== 'observed' || event.atUnix > latest.event.atUnix) {
-      latest = { kind: 'observed', keeper, event }
-    }
+    const observed: ObservedDispatch = { kind: 'observed', keeper, event }
+    const previous = byKeeper.get(keeper)
+    if (!previous || event.atUnix > previous.event.atUnix) byKeeper.set(keeper, observed)
+    if (!latest || event.atUnix > latest.event.atUnix) latest = observed
   }
-  return latest
+  return {
+    lastDispatch: unknown === undefined ? latest ?? { kind: 'unseen' } : { kind: 'unknown', raw: unknown },
+    keeperDispatches: [...byKeeper.values()],
+  }
 }
 
 function text(raw: unknown): string | null {
@@ -582,7 +596,7 @@ export function decodeSandboxFleetResult(
             reachability: decodeReachability(pool.reachability),
             shim: decodePoolShim(pool.shimProbe),
             keepers: distinctNames(pool.keeperSessions.map((session) => session.keeper)),
-            lastDispatch: latestDispatch(pool.keeperSessions),
+            ...dispatchEvidence(pool.keeperSessions),
           })),
           shimsNotPlaced: rawShimsNotPlaced.map((row) => ({
             folder: text(row.folder),

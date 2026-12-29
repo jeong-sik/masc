@@ -1462,7 +1462,9 @@ describe('Keeper workspace connector timeline', () => {
     expect(view.getByRole('article', tool).dataset.outcome).toBe('rejected')
   })
 
-  it('looks up older rejections only for services attached to a selected Keeper and always allows clearing', async () => {
+  it('keeps a service refusal across a failed refresh and a switch off, and still lets the user clear it', async () => {
+    const byKeeper = new Map([['studio', [github]]])
+    vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedValue({ byKeeper }))
     window.localStorage.setItem(timelinePreferenceKey(authSession.value)!, JSON.stringify({
       compact: false, webhooks: 'all', filters: { keepers: ['unattached'], services: ['slack', 'github'] },
     }))
@@ -1487,7 +1489,24 @@ describe('Keeper workspace connector timeline', () => {
     expect(view.queryByRole('button', toggle)).toBeNull()
     fireEvent.click(view.getByRole('button', { name: 'unattached 필터 해제' }))
     fireEvent.click(await view.findByRole('button', toggle))
-    await view.findByRole('article', { name: /studio · GitHub · Gate · github_get_pr_info/ })
+    const refusal = { name: /studio · GitHub · Gate · github_get_pr_info/ }
+    await view.findByRole('article', refusal)
+
+    // A failed refresh can neither confirm the mapping nor prove a detach.
+    vi.mocked(readKeeperIdentityConnections).mockReturnValue({
+      kind: 'value', stale: true, data: { byKeeper }, updatedAt: Date.now(),
+      refreshError: { kind: 'server', status: 503, code: null, message: 'retry', retryable: true },
+    })
+    view.rerender(html`<${route} />`)
+    await view.findByText(/조회가 불완전합니다/)
+    expect(view.queryByRole('article')).toBeNull()
+    expect(view.getByRole('button', { name: /github 필터 해제/i })).toBeTruthy()
+    expect(view.getByRole('button', { ...toggle, pressed: true })).toBeTruthy()
+
+    const off: IdentityConnection = { ...github, state: { kind: 'off' } }
+    vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedValue({ byKeeper: new Map([['studio', [off]]]) }))
+    view.rerender(html`<${route} />`)
+    expect((await view.findByRole('article', refusal)).dataset.outcome).toBe('rejected')
     fireEvent.click(view.getByRole('button', { name: 'GitHub 필터 해제' }))
     fireEvent.click(view.getByRole('button', { ...toggle, pressed: true }))
     await view.findByText('#product-reviews')

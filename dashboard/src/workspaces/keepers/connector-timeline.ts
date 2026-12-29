@@ -18,7 +18,7 @@ import {
   type StreamGroup, type StreamItem,
 } from './connector-timeline-turns'
 import { ConversationCard } from './connector-conversation-card'
-import { ApprovalRow, TurnRow } from './connector-timeline-turn'
+import { ActivityGroupRow, TurnRow } from './connector-timeline-turn'
 import { SelectionContext, useTimelineSelection } from './connector-timeline-selection'
 import { QuestionBar, TimelineQuestions } from './connector-timeline-questions'
 import { ActivitySummaryPanel, periodLabel, type SummaryRange } from './activity-summary'
@@ -413,8 +413,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   // be far apart in time, but its checkbox must reach them on the first page.
   // Approval boundaries precede filtering. A direct receipt stays addressable.
   const runs = useMemo(() => approvalRuns(received), [received])
-  const ordered = useMemo<StreamItem[]>(() => mode === 'stream' ? streamItems(results, !linked, runs)
-    : results.map(row => ({ kind: 'row' as const, row })), [mode, results, linked, runs])
+  const ordered = useMemo<StreamItem[]>(() => mode === 'stream' ? streamItems(results, !linked && !directWebhook, runs)
+    : results.map(row => ({ kind: 'row' as const, row })), [mode, results, linked, directWebhook, runs])
   // Anchor the cursor and citation to their containing item across live
   // inserts and layout changes. Keep a neighbour for the return arrow key.
   const cursorIndex = useMemo(() => cursorRow === null ? -1 : itemForRow(ordered, cursorRow), [ordered, cursorRow])
@@ -712,7 +712,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
                     patch=${patch}
                     onKeeper=${onKeeper}
                   />
-                ` : html`<${item.kind === 'approvals' ? ApprovalRow : TurnRow} group=${item} names=${accounts?.personal}
+                ` : html`<${item.kind === 'turn' ? TurnRow : ActivityGroupRow} group=${item} names=${accounts?.personal}
                   repeats=${repeats} open=${open} toggle=${() => toggleGroup(item)}>
                   ${open && item.rows.map(row => renderEvent(row))}
                 <//>`}
@@ -950,8 +950,9 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       <div className="ct-notice">
         ${preferences && directWebhook && visibility !== 'all' && html`
           <span role="status">이 링크를 보는 동안 웹훅을 모두 표시합니다.</span>`}
-        ${preferences && !directWebhook && html`
-          <label className="ct-webhook-mode" data-quiet=${preferences.view.webhooks !== 'all'}
+        ${preferences && !directWebhook && !linked && html`
+          <div className="ct-webhook-filter">
+          <label className="ct-webhook-mode" data-pinned="true" data-quiet=${preferences.view.webhooks !== 'all'}
             title="표시할 기록만 고릅니다. 웹훅 수신·발신과 트리거는 계속 동작합니다.">
             <${Webhook} size=${14} aria-hidden="true" />
             <select value=${preferences.view.webhooks} aria-label="웹훅 표시"
@@ -963,7 +964,12 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               <option value="problems">웹훅 문제만</option>
               <option value="hidden">웹훅 숨김</option>
             </select>
-          </label>`}
+          </label>
+          <button type="button" aria-label=${visibility === 'problems' ? '웹훅 모두 보기' : '웹훅 문제만'}
+            onClick=${() => showWebhooks(visibility === 'problems' ? 'all' : 'problems')}>
+            ${visibility === 'problems' ? '모두 보기' : '문제만'}
+          </button>
+          </div>`}
         ${hasEventTimes && !linked && html`
           <label className="ct-webhook-mode" data-quiet=${timeBasis === 'occurred'}
             title="불러온 CloudEvents의 정렬, 날짜, 시간대 필터에 적용합니다. 발생 시각이 없으면 수신 시각을 씁니다.">
@@ -983,7 +989,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         ${preferences && directPatch && preferences.view.patches !== 'all' && html`
           <span role="status">이 링크를 보는 동안 Patchbay를 모두 표시합니다.</span>`}
         ${preferences && !personal && !directPatch && html`
-          <label className="ct-webhook-mode" data-quiet=${preferences.view.patches !== 'all'}
+          <label className="ct-webhook-mode" data-pinned=${hidePatches} data-quiet=${hidePatches}
             title="표시할 기록만 고릅니다. 패치 케이블은 계속 신호를 전합니다.">
             <${Cable} size=${14} aria-hidden="true" />
             <select value=${preferences.view.patches} aria-label="Patchbay 표시"

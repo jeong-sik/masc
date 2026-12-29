@@ -2640,6 +2640,30 @@ describe('Keeper workspace connector timeline', () => {
     expect(calls.slice().sort()).toEqual(roster.map(k => k.name))
   })
 
+  it('asks the server for problems before the receipt limit and restores the full binding', async () => {
+    const normal = Array.from({ length: 100 }, (_, index) => ({
+      ...hook, id: (index + 1).toString(16).padStart(64, '0'), ts: 850 - index,
+      kind: 'webhook_in', state: 'received', http_status: null, kept: true,
+    }))
+    const rejected = { ...hook, kind: 'webhook_rejected', state: 'rejected', http_status: 403 }
+    const activity = vi.fn((url: URL) => activityPage(url.searchParams.get('webhooks') === 'problems'
+      ? [incoming, rejected] : normal))
+    network({ activity })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    const name = '공용 · 웹훅 수신 100건 · builds / deployed'
+    const group = await view.findByRole('region', { name })
+    expect(within(group).getByText('넘기지 않음')).toBeTruthy()
+    expect(within(group).queryByRole('checkbox')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '웹훅 문제만' }))
+    await view.findByText('#product-reviews')
+    expect(view.getByText('HTTP 403')).toBeTruthy()
+    expect(view.queryByRole('region', { name })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '웹훅 모두 보기' }))
+    await view.findByRole('region', { name })
+    expect(activity.mock.calls.map(([url]) => url.search)).toEqual(['', '?webhooks=problems', ''])
+  })
+
   it('links only webhook receipts to their own installation, independent of Keeper and binding', async () => {
     const activity = vi.fn(() => activityPage([
       incoming,

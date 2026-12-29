@@ -5,7 +5,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { ServiceMark } from './connector-timeline-event'
 import { clock } from './connector-timeline-labels'
 import type { TimelineCall } from './connector-timeline-model'
-import type { ApprovalGroup, TurnGroup } from './connector-timeline-turns'
+import type { ApprovalGroup, TurnGroup, WebhookGroup } from './connector-timeline-turns'
 import { TimelineStamp } from './connector-timeline-selection'
 import './connector-timeline-turn.css'
 
@@ -74,17 +74,22 @@ export function TurnRow({ group, names, repeats, open, toggle, children }: {
   </div>`
 }
 
-export function ApprovalRow({ group, names, open, toggle, children }: {
-  group: ApprovalGroup; names?: ReadonlyMap<string, string>; open: boolean; toggle: () => void; children: ReactNode
+export function ActivityGroupRow({ group, names, open, toggle, children }: {
+  group: ApprovalGroup | WebhookGroup; names?: ReadonlyMap<string, string>; open: boolean; toggle: () => void; children: ReactNode
 }) {
   const detailsId = useId()
   const first = group.rows[0]
-  const keeper = names?.get(first.keeper) ?? first.keeper
+  const hook = group.kind === 'webhooks' ? group.rows[0].receipt : null
+  const keeperId = group.kind === 'approvals' ? group.rows[0].keeper : group.rows[0].receipt.keeper
+  const keeper = keeperId ? names?.get(keeperId) ?? keeperId : '공용'
   const times = [first.instant!, group.rows.at(-1)!.instant!].sort((a, b) => a.getTime() - b.getTime())
   const range = times.map(at => clock.format(at)).join(' – ')
-  const label = '자동 승인 ' + group.rows.length + '건'
-  const action = first.operationLabel ?? first.operation
-  return html`<section className="ct-turn ct-approvals" data-open=${open} aria-label=${keeper + ' · ' + label}>
+  const label = (hook ? '웹훅 수신 ' : '자동 승인 ') + group.rows.length.toLocaleString() + '건'
+  const action = group.kind === 'approvals' ? group.rows[0].operationLabel ?? group.rows[0].operation
+    : [hook?.installation, hook?.label, hook?.delivery?.githubEvent ?? hook?.delivery?.cloudEvent?.type]
+      .filter(Boolean).join(' / ')
+  return html`<section className=${hook ? 'ct-turn ct-webhooks' : 'ct-turn ct-approvals'} data-open=${open}
+    aria-label=${[keeper, label, hook && action].filter(Boolean).join(' · ')}>
     <div className="ct-approval-head">
       <${TimelineStamp} rows=${group.rows}>
         <span className="ct-approval-clock">${range}</span>
@@ -95,10 +100,11 @@ export function ApprovalRow({ group, names, open, toggle, children }: {
         <strong>${label}</strong>
         <span className="ct-approval-tool" data-provider=${first.connection.providerId}>
           <${ServiceMark} id=${first.connection.providerId} label=${first.connection.providerLabel} />
-          <bdi>${first.connection.providerLabel} · ${action}</bdi>
+          <bdi>${hook ? action : first.connection.providerLabel + ' · ' + action}</bdi>
         </span>
+        ${hook?.kept && html`<span className="ct-kept">넘기지 않음</span>`}
         <span className="ct-approval-keeper">
-          <${KeeperBadge} id=${first.keeper} name=${keeper} portrait size="sm" variant="sigil" />
+          ${keeperId && html`<${KeeperBadge} id=${keeperId} name=${keeper} portrait size="sm" variant="sigil" />`}
           <bdi>${keeper}</bdi>
         </span>
       </button>

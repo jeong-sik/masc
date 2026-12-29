@@ -136,6 +136,25 @@
   background: transparent;
 }
 .ct-webhook-mode:focus-within { outline: 2px solid var(--focus); }
+.ct-webhook-filter {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--ct-rule);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+}
+.ct-webhook-filter .ct-webhook-mode {
+  border: 0;
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
+}
+.ct-webhook-filter button {
+  padding: var(--sp-1) var(--sp-3);
+  border-inline-start: 1px solid var(--ct-rule);
+  font: inherit;
+}
+.ct-webhook-filter button:hover { background: var(--ct-wash); }
+.ct-webhook-filter button:focus-visible { outline: 2px solid var(--focus); }
+.ap-shell[data-mobile="true"] .ct-webhook-filter { min-height: 40px; }
 .ct-coverage, .ct-advanced { display: contents; }
 .ct-controls button.ct-more-filters, .ct-coverage-toggle { display: none; }
 .ct-notice button { color: var(--info-fg); cursor: pointer; }
@@ -548,7 +567,7 @@
   .ct-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .ct-options .ct-search { grid-column: 1 / span 3; margin: 0; }
   .ct-controls button.ct-more-filters { display: inline-flex; }
-  .ct-advanced[data-open="false"], .ct-view[data-more="false"] .ct-webhook-mode[data-quiet="false"] { display: none; }
+  .ct-advanced[data-open="false"], .ct-view[data-more="false"] .ct-webhook-mode:not([data-pinned="true"])[data-quiet="false"] { display: none; }
   .ct-view[data-more="false"] .ct-notice > .ct-coverage-toggle { min-height: 24px; }
   .ct-notice { padding-block: var(--sp-1); }
   .ct-controls { padding-block: var(--sp-2); }
@@ -584,7 +603,7 @@
 .ct-controls button.ct-waiting { border-color: transparent; color: var(--warn-fg); font-weight: 630; }
 .ct-waiting b { font-variant-numeric: tabular-nums; }
 
-.ct-view[data-focused="true"] :is(.ct-actions > :not(.ct-focus), .ct-flows, .ct-hour-summary, .ct-options, .ct-services, .ct-webhook-mode, .ct-coverage-toggle, .ct-coverage, .ct-picked) { display: none; }
+.ct-view[data-focused="true"] :is(.ct-actions > :not(.ct-focus), .ct-flows, .ct-hour-summary, .ct-options, .ct-services, .ct-webhook-mode:not([data-pinned="true"]), .ct-coverage-toggle, .ct-coverage, .ct-picked) { display: none; }
 .ct-view[data-focused="true"] .ct-notice { padding: 0; }
 .ct-view[data-focused="true"] .ct-display { display: flex; flex-wrap: wrap; margin: 0; }
 .ct-view[data-focused="true"] .ct-controls { padding-block: var(--sp-2); }

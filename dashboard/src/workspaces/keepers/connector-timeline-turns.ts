@@ -35,7 +35,17 @@ export interface ApprovalGroup {
   readonly rows: [DecisionRow, ...DecisionRow[]]
 }
 
-export type StreamGroup = TurnGroup | ChatGroup | ApprovalGroup
+type WebhookRow = TimelineReceipt & {
+  readonly receipt: Extract<TimelineReceipt['receipt'], { kind: 'webhook_in' }>
+}
+
+export interface WebhookGroup {
+  readonly kind: 'webhooks'
+  readonly id: string
+  readonly rows: [WebhookRow, ...WebhookRow[]]
+}
+
+export type StreamGroup = TurnGroup | ChatGroup | ApprovalGroup | WebhookGroup
 export type StreamItem = { readonly kind: 'row'; readonly row: TimelineRow } | StreamGroup
 
 export function streamItemId(item: StreamItem) {
@@ -60,6 +70,7 @@ const conversationKey = (row: TimelineReceipt) => 'chat:' + row.id
 // A turn can contain an already expanded call. An adjacent conversation
 // can contain several previously open runs. A named thread has its own ID.
 export function expansionKeys(group: StreamGroup) {
+  if (group.kind === 'webhooks') return [group.id]
   if (group.kind === 'turn') return [group.id, ...group.rows.map(row => row.id)]
   if (group.kind === 'approvals') return [group.id, ...group.rows.map(row => 'approvals:' + row.id)]
   return group.scope === 'thread' ? [group.id] : group.rows.map(conversationKey)
@@ -148,11 +159,37 @@ function byTurn(rows: readonly TimelineRow[]) {
   return turns
 }
 
+// Count receipts, not deliveries. A binding belongs to an installation.
+// Never combine a kept receipt with a forwarded one, different event
+// sources or kinds, or an exception with ordinary incoming activity.
+function webhookGroups(rows: readonly TimelineRow[]) {
+  const bindings = new Map<string, WebhookGroup>()
+  const membership = new Map<string, WebhookGroup>()
+  for (const row of rows) {
+    if (row.flow !== 'in' || !row.instant || row.receipt.kind !== 'webhook_in') continue
+    const receipt = row.receipt
+    const { delivery, label } = receipt
+    if (!label || receipt.detail !== null || (delivery && delivery.count !== 1)) continue
+    const cloud = delivery?.cloudEvent
+    if (cloud?.type === null || delivery?.githubEvent === null) continue
+    const id = 'webhooks:' + JSON.stringify([row.day, receipt.keeper, receipt.installation, label, !!receipt.kept,
+      cloud?.sourceKey, cloud?.type, delivery?.githubEvent])
+    const found = bindings.get(id)
+    const member: WebhookRow = { ...row, receipt }
+    const group: WebhookGroup = found ?? { kind: 'webhooks', id, rows: [member] }
+    if (found) found.rows.push(member)
+    else bindings.set(id, group)
+    membership.set(row.id, group)
+  }
+  return membership
+}
+
 /** Group visible members only. Turns and threads can span intervening
  *  activity. Automatic approvals must be consecutive in the original stream. */
-export function streamItems(rows: readonly TimelineRow[], groupChats = true, runs = approvalRuns(rows)): StreamItem[] {
+export function streamItems(rows: readonly TimelineRow[], groupReceipts = true, runs = approvalRuns(rows)): StreamItem[] {
   const turns = byTurn(rows)
-  const chats = groupChats ? chatGroups(rows) : undefined
+  const chats = groupReceipts ? chatGroups(rows) : undefined
+  const webhooks = groupReceipts ? webhookGroups(rows) : undefined
   const placed = new Set<string>()
   const items: StreamItem[] = []
   for (const row of rows) {
@@ -168,9 +205,9 @@ export function streamItems(rows: readonly TimelineRow[], groupChats = true, run
         continue
       }
     }
-    const chat = chats?.get(row.id)
-    if (chat && chat.rows.length > 1) {
-      if (chat.rows[0].id === row.id) items.push(chat)
+    const receipts = chats?.get(row.id) ?? webhooks?.get(row.id)
+    if (receipts && receipts.rows.length > 1) {
+      if (receipts.rows[0].id === row.id) items.push(receipts)
       continue
     }
     const found = turnOf(row)

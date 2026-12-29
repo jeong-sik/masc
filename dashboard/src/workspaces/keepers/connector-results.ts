@@ -18,8 +18,6 @@ import { driveFetchProjection, driveTextTemplates, embeddedDocument } from './co
 import { documentTemplates } from './connector-documents'
 import { workspaceTemplates } from './connector-workspace'
 
-export type { ConnectorResult } from './connector-model'
-
 const templates = new Map<string, Template>([
   ...driveTemplates,
   ...atlassianTemplates,

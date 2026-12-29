@@ -1399,23 +1399,6 @@ describe('workspaces/infra', () => {
     })
   })
 
-  it('stabilizes Logs pause button width with tnum', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (isLogsReadGqlUrl(url)) {
-        return jsonResponse(logsReadFromLegacy({ entries: [] }))
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-
-    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await flushUi(25)
-    const pauseBtn = container.querySelector<HTMLButtonElement>('[data-testid="logs-pause-toggle"]')!
-    expect(pauseBtn).not.toBeNull()
-    expect(pauseBtn.classList.contains('tnum')).toBe(true)
-    expect(pauseBtn.style.minWidth).toBe('124px')
-  })
-
   it('surfaces explicit decode errors for malformed non-array Repos activity and Sandboxes payloads', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)

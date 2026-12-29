@@ -2,7 +2,7 @@ import type { PortraitSlot } from '../../lib/keeper-portrait'
 import type { BilingualCopy } from '../../lib/copy'
 import { parseUniqueJson } from '../../lib/json-unique'
 import { createSseParser } from '../../lib/sse-reader'
-import { isRecord, isStringArray } from '../../lib/type-guards'
+import { isRecord } from '../../lib/type-guards'
 /**
  * Work Workspace (`2 Work`) — Shared Props, Closed-Sum Wire Types, Decoders & Safe Formatters.
  *
@@ -31,7 +31,7 @@ import type { OutsideTextQuestion } from './outside-text-question'
 import { formatMilliCandleObserved } from '../../api/keeper-diagnostics'
 import type { GoalProof } from '../../types/core'
 import { ok, err, type Result } from '../../lib/result'
-import { decodeReviewObservation, type ReviewObservation } from '../../lib/review-observation'
+import type { ReviewObservation } from '../../lib/review-observation'
 import { fetchDashboardShellPaths } from '../../api/dashboard-shell-paths'
 import { authSession, canAccessMemberWorkspace } from '../../core/auth'
 import { type ApiError, apiMutateText } from '../../core/transport'
@@ -39,9 +39,9 @@ import { noticeNamesFor } from '../../core/observer-notice'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { asNonEmptyString, asString } from '../../lib/json-coerce'
 
-export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
+export type { WorkspaceViewProps } from '../types'
 
-export { normalizeWorkSubroute, type WorkSubroute } from './subroutes'
+export { normalizeWorkSubroute } from './subroutes'
 
 /** The workspace a write means. The server refuses one that names another. */
 export interface ExpectedWorkspace {
@@ -492,17 +492,6 @@ export type VerificationLines =
   | { readonly kind: 'unreported' }
   | { readonly kind: 'unavailable'; readonly reason: string | null }
 
-function decodeVerificationLines(raw: unknown, error?: unknown, aggregateError?: string | null): VerificationLines {
-  if (error != null) return { kind: 'unavailable', reason: asNonEmptyString(error) }
-  if (raw == null) return { kind: 'unreported' }
-  if (!isStringArray(raw)) {
-    return { kind: 'unavailable', reason: '목록의 형식이 잘못되었습니다.' }
-  }
-  // Earlier servers reported one error for both lists and returned [] for a failed read.
-  if (raw.length === 0 && error === undefined && aggregateError) return { kind: 'unavailable', reason: null }
-  return { kind: 'reported', lines: raw }
-}
-
 export interface VerificationRequestItem {
   readonly requestId: string
   readonly taskId: string
@@ -514,27 +503,6 @@ export interface VerificationRequestItem {
   readonly submittedEvidence: VerificationLines
   readonly evidenceProjectionError: string | null
   readonly review: ReviewObservation
-}
-
-export function decodeVerificationRequestItem(raw: unknown): VerificationRequestItem | null {
-  if (!isRecord(raw)) return null
-  const requestId = asNonEmptyString(raw.request_id)
-  const taskId = asNonEmptyString(raw.task_id)
-  if (!requestId || !taskId) return null
-  const aggregateError = asNonEmptyString(raw.evidence_projection_error)
-  return {
-    requestId,
-    taskId,
-    taskTitle: asString(raw.task_title, taskId),
-    submittedBy: asString(raw.submitted_by, 'unknown'),
-    createdAt: typeof raw.created_at === 'string' || typeof raw.created_at === 'number' ? raw.created_at : null,
-    completionContract: decodeVerificationLines(raw.completion_contract),
-    requiredArtifacts: decodeVerificationLines(raw.required_artifacts, raw.required_artifacts_error, aggregateError),
-    submittedEvidence: decodeVerificationLines(raw.submitted_evidence, raw.submitted_evidence_error, aggregateError),
-    evidenceProjectionError: raw.required_artifacts_error === undefined || raw.submitted_evidence_error === undefined
-      ? aggregateError : null,
-    review: decodeReviewObservation(raw.review_observation),
-  }
 }
 
 // ── 2. Tasks ──────────────────────────────────────────────────────────

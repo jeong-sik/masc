@@ -1,34 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
   decodePresetDeleted,
-  decodePresetListing,
   decodePresetRestored,
   decodePresetSaved,
-  decodePresetShow,
   isValidPresetName,
 } from './presets-wire'
-import { committedRuntime, listing, manifest, restored, show } from './presets-wire.test-fixture'
+import { committedRuntime, manifest, restored } from './presets-wire.test-fixture'
 
 describe('presets at the wire boundary', () => {
-  it('reads the listing, unreadable directories included', () => {
-    const decoded = decodePresetListing(listing(['default', '_autosave'], [{ name: 'broken', reason: 'manifest.json: invalid JSON' }]))
-    expect(decoded.presets.map(p => p.name)).toEqual(['default', '_autosave'])
-    expect(decoded.unreadable).toEqual([{ name: 'broken', reason: 'manifest.json: invalid JSON' }])
-  })
-
-  it('reads a job with steps of its own and one that follows the default order', () => {
-    const decoded = decodePresetShow(show('default'))
-    const [own, following] = decoded.preset.lanes
-    expect(own?.steps?.map(step => [step.model, step.effort])).toEqual([['claude-opus-5-6', 'high'], ['glm-5.3-flash', undefined]])
-    expect(following?.steps).toBeNull()
-    expect(decoded.saved_settings).toEqual({ status: 'differs' })
-  })
-
   it('refuses words it does not know', () => {
-    expect(() => decodePresetShow(show('default', { saved_settings: { status: 'stale' } }))).toThrow()
-    expect(() => decodePresetShow(show('default', { saved_settings: { status: 'unavailable' } }))).toThrow()
-    expect(() => decodePresetShow(show('default', { default_prompts: { status: 'differs' } }))).toThrow()
-    expect(() => decodePresetListing({ ok: true, presets: [] })).toThrow()
     expect(() => decodePresetRestored(restored('default', { status: 'partial' }))).toThrow()
   })
 

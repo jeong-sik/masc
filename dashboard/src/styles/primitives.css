@@ -727,7 +727,6 @@
 .btn-ghost,
 .btn-danger,
 .btn-subtle,
-.btn-ok,
 .btn-warn {
   display: inline-flex;
   align-items: center;
@@ -795,17 +794,6 @@
 .btn-subtle:active:not(:disabled, [aria-disabled="true"]) {
   background: var(--button-subtle-bg-pressed);
   color: var(--fg-1);
-}
-
-.btn-ok {
-  border-color: var(--button-ok-border);
-  background: var(--button-ok-bg);
-  color: var(--button-ok-fg);
-}
-.btn-ok:hover:not(:disabled) { background: var(--button-ok-bg-hover); }
-.btn-ok[aria-pressed="true"],
-.btn-ok:active:not(:disabled, [aria-disabled="true"]) {
-  background: var(--button-ok-bg-pressed);
 }
 
 .btn-warn {
@@ -889,12 +877,12 @@
   flex: none;
 }
 
-:where(.btn-primary, .btn-ghost, .btn-danger, .btn-subtle, .btn-ok, .btn-warn):disabled {
+:where(.btn-primary, .btn-ghost, .btn-danger, .btn-subtle, .btn-warn):disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
-:where(.btn-primary, .btn-ghost, .btn-danger, .btn-subtle, .btn-ok, .btn-warn)[aria-busy="true"] {
+:where(.btn-primary, .btn-ghost, .btn-danger, .btn-subtle, .btn-warn)[aria-busy="true"] {
   cursor: progress;
 }
 
@@ -902,16 +890,6 @@
   min-height: var(--ctrl-h-sm, 26px);
   padding: var(--sp-0) var(--sp-2);
   font-size: var(--fs-12);
-}
-
-.btn-md {
-  min-height: var(--btn-h, 32px);
-  padding: var(--sp-1) var(--sp-3);
-  font-size: var(--fs-13);
-}
-
-.btn-block {
-  width: 100%;
 }
 
 .btn-compact,
@@ -1984,11 +1962,6 @@ select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
 .ap-feedback-alert--err {
   border-color: var(--err-border);
   background: var(--err-soft);
-}
-
-.ap-feedback-alert--warn {
-  border-color: var(--warn-border);
-  background: var(--warn-soft);
 }
 
 /* OAuth services are available in both Keeper settings and Observability. */

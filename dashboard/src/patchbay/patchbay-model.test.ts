@@ -25,8 +25,6 @@ import {
   patchRequiresOperatorAuthority,
   removeUtilityFromPatch,
   renderPatchToml,
-  wakeModeFromToml,
-  wakeModeToToml,
   wakeOptionsFor,
   type PatchbayCable,
   type PatchbayPatch,
@@ -83,7 +81,6 @@ describe('patchbay-model', () => {
       expect(signals(other)).not.toContain('STEER')
     }
     expect(signals(source, 'group:hosts.in.dispatch_one')).not.toContain('STEER')
-    expect(wakeModeFromToml(wakeModeToToml('STEER'))).toBe('STEER')
   })
 
   it('keeps literal IDs distinct from escaped schedule components in cable endpoints', () => {

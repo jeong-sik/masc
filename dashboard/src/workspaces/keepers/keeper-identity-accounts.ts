@@ -17,8 +17,6 @@ import { KeeperSharePicker, chosenForLogin, useShareChoices } from './keeper-sha
 import type { KeeperAttachedAccount } from './types'
 import './keeper-identity-accounts.css'
 
-export { accountNameProblem } from '../../lib/oauth-account'
-
 /** Which app a login would use: its own, `default`'s, or one to check first. */
 export type AppNote = 'own' | 'default' | 'check' | 'default_check'
 

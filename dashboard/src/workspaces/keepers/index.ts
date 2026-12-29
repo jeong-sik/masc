@@ -865,5 +865,3 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     </div>
   `
 }
-
-export default KeepersWorkspace

@@ -21,14 +21,11 @@ import { workTabs } from './subroutes'
 import { preloadWorkspaceMaterials } from './workspace-materials-preload'
 import {
   normalizeWorkSubroute,
-  type WorkSubroute,
-  type WorkspaceInspectPayload,
   type WorkspaceViewProps,
 } from './types'
 
 export { preloadWorkSubroute } from './subroutes'
 
-export type { WorkspaceInspectPayload, WorkspaceViewProps, WorkSubroute }
 export * from './types'
 
 /** The first Goal list read did not answer, so there is no list to show. */

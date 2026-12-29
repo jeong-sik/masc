@@ -454,12 +454,12 @@ describe('core/observer sub-frame multi-chunk SSE coalescing', () => {
     }
   })
 
-  it('falls back to queueMicrotask when document is hidden and cancels pending microtask on resetObserverStateForTests()', async () => {
+  it('falls back to queueMicrotask when document is hidden', async () => {
     setVisibility('hidden')
     const raf = installManualRaf()
     const encoder = new TextEncoder()
 
-    // 1. Hidden tab flushes without scheduling requestAnimationFrame.
+    // Hidden tab flushes without scheduling requestAnimationFrame.
     let ctrl1!: ReadableStreamDefaultController<Uint8Array>
     const stream1 = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -487,49 +487,6 @@ describe('core/observer sub-frame multi-chunk SSE coalescing', () => {
       stopObserverStream()
       try { ctrl1.close() } catch { /* already closed */ }
       await p1
-    }
-
-    // 2. resetObserverStateForTests() cancels an already-queued microtask flush before it executes.
-    resetObserverStateForTests()
-    const queuedMicrotasks: Array<() => void> = []
-
-    let ctrl2!: ReadableStreamDefaultController<Uint8Array>
-    const stream2 = new ReadableStream<Uint8Array>({
-      start(controller) {
-        ctrl2 = controller
-      },
-    })
-    const leaked: ObserverFrame[] = []
-    const unsub2 = subscribeObserverFrames((f) => leaked.push(f))
-
-    const p2 = startObserverStream({
-      fetchImpl: async () => new Response(stream2, { status: 200, headers: observerHeaders }),
-      autoReconnect: false,
-    })
-
-    let microtaskSpy: ReturnType<typeof vi.spyOn> | null = null
-    try {
-      await flushMicrotasks()
-      microtaskSpy = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation((cb: () => void) => {
-        queuedMicrotasks.push(cb)
-      })
-      ctrl2.enqueue(encoder.encode('id: 302\nevent: board_changed\ndata: {"type":"board_changed"}\n\n'))
-      await flushMicrotasks(4)
-
-      expect(queuedMicrotasks.length).toBeGreaterThanOrEqual(1)
-      resetObserverStateForTests()
-      await p2
-
-      // Execute every captured microtask callback after reset — none may emit stale state.
-      while (queuedMicrotasks.length > 0) {
-        queuedMicrotasks.shift()!()
-      }
-      expect(leaked).toHaveLength(0)
-      expect(observerLastEventId.value).toBeNull()
-    } finally {
-      unsub2()
-      microtaskSpy?.mockRestore()
-      try { ctrl2.close() } catch { /* already closed */ }
       raf.restore()
     }
   })

@@ -11,7 +11,7 @@ import { html } from '../../lib/html'
 import { useThemeRevision } from '../../lib/use-theme-revision'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import type uPlot from 'uplot'
-import { getUPlotSync, publishCrosshair } from '../../core/time-window'
+import { getUPlotSync } from '../../core/time-window'
 import {
   LEGEND_TIME_LABEL,
   legendPointIndex,
@@ -412,13 +412,6 @@ export function UPlotChart(props: UPlotChartProps) {
                   ],
                 }
               : {}),
-            setCursor: [
-              (u) => {
-                const idx = u.cursor.idx
-                const ts = idx != null && u.data[0] ? u.data[0][idx] ?? null : null
-                publishCrosshair(ts, props.id ?? props.title ?? null)
-              },
-            ],
           },
         }
 

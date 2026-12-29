@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeSchedulesResponse, type ScheduleRow } from '../../workspaces/work/schedule-observation'
+import type { ScheduleRow, ScheduleRun } from '../../workspaces/work/schedule-observation'
 import type { BoardFeedPost, RuntimeAlertRow, TaskFeedItem } from './diff'
 import { NotificationDiffer, askSeed } from './diff'
 import { decodeRuntimeAlerts } from './feed'
@@ -31,7 +31,31 @@ function task(over: Partial<TaskFeedItem> = {}): TaskFeedItem {
   }
 }
 
-function scheduleRow(over: Record<string, unknown> = {}): Record<string, unknown> {
+interface WakeInput {
+  readonly attempt_id?: string
+  readonly status?: ScheduleRun['status']
+  readonly finished_at_iso?: string | null
+  readonly error?: string | null
+}
+
+interface ReactionInput {
+  readonly projection_status: 'matched_turn_finished'
+  readonly turn_finished_recorded_at_iso: string
+  readonly turn_finished_disposition: string
+  readonly reason: string
+}
+
+interface RawScheduleInput {
+  readonly schedule_id?: string
+  readonly schedule_instance_id?: string | null
+  readonly status?: ScheduleRow['status']
+  readonly payload_keeper_name?: string | null
+  readonly payload_summary?: string | null
+  readonly last_wake?: WakeInput | null
+  readonly keeper_reaction_evidence?: ReactionInput | null
+}
+
+function scheduleRow(over: RawScheduleInput = {}): RawScheduleInput {
   return {
     schedule_id: 'sched-1',
     status: 'scheduled',
@@ -41,16 +65,55 @@ function scheduleRow(over: Record<string, unknown> = {}): Record<string, unknown
   }
 }
 
-function wake(over: Record<string, unknown> = {}): Record<string, unknown> {
+function wake(over: WakeInput = {}): WakeInput {
   return { attempt_id: 'att-1', status: 'succeeded', finished_at_iso: '2026-12-11T07:00:00.000Z', ...over }
 }
 
-function schedules(rows: readonly Record<string, unknown>[]): readonly ScheduleRow[] {
-  const page = decodeSchedulesResponse({
-    status: 'ok', schedule_store_known: true, schedule_store_read_error: null, requests: rows,
-  })
-  if (page.state !== 'available') throw new Error(page.reason)
-  return page.rows
+function schedules(rows: readonly RawScheduleInput[]): readonly ScheduleRow[] {
+  return rows.map((row) => ({
+    scheduleId: row.schedule_id ?? 'sched-1',
+    scheduleInstanceId: row.schedule_instance_id ?? null,
+    status: row.status ?? 'scheduled',
+    dueAt: null,
+    nextDueAt: null,
+    requestedAt: null,
+    requestedBy: null,
+    requestedByKind: null,
+    createdAt: null,
+    editedAt: null,
+    expiresAt: null,
+    expiresAtUnix: null,
+    cancellation: null,
+    recurrence: null,
+    repeat: null,
+    definition: null,
+    keeperName: row.payload_keeper_name ?? null,
+    target: null,
+    summary: row.payload_summary ?? null,
+    message: null,
+    action: undefined,
+    lastWake: row.last_wake ? {
+      attemptId: row.last_wake.attempt_id ?? null,
+      status: row.last_wake.status ?? null,
+      settlement: null,
+      dueAt: null,
+      dispatchStartedAt: null,
+      dispatchFinishedAt: row.last_wake.finished_at_iso ?? null,
+      receipt: null,
+      reaction: row.keeper_reaction_evidence ? {
+        status: row.keeper_reaction_evidence.projection_status,
+        turnStartedAt: null,
+        turnFinishedAt: row.keeper_reaction_evidence.turn_finished_recorded_at_iso,
+        ackAt: null,
+        cancelledAt: null,
+        outcome: row.keeper_reaction_evidence.turn_finished_disposition,
+        reason: row.keeper_reaction_evidence.reason,
+      } : null,
+      error: row.last_wake.error ?? null,
+    } : null,
+    queueStatus: null,
+    hold: null,
+  }))
 }
 
 describe('NotificationDiffer · Board', () => {

@@ -161,7 +161,6 @@ const ArtifactShareSchema = Schema.Struct({
 export type ArtifactShareOperation = { id: string; operationId: string; expectedVersion: number; shared: boolean;
   expectedArtifactRevision: number; expectedArtifactSha256: string }
 export type ArtifactShareResult = typeof ArtifactShareSchema.Type
-export type PublishedArtifact = typeof PublishedArtifactSchema.Type
 export type ArtifactDocument = typeof DocumentSchema.Type
 export type ArtifactPublication = typeof ArtifactPublicationSchema.Type
 export type ArtifactDraft = {

@@ -1,6 +1,3 @@
-import { isRecord } from './type-guards'
-import { asNonEmptyString } from './json-coerce'
-
 // What the server last saw of a verification request's review.
 //
 // A row of `Query.verificationRequests` carries `review_observation`:
@@ -51,31 +48,6 @@ export type ReviewObservation =
   | { readonly kind: 'stopped'; readonly cause: ReviewStopCause; readonly detail: string | null }
   /** A state this build does not know. Kept as sent, not folded into a known one. */
   | { readonly kind: 'unrecognized'; readonly state: string; readonly detail: string | null }
-
-export function decodeReviewObservation(raw: unknown): ReviewObservation {
-  if (!isRecord(raw)) return { kind: 'absent' }
-  const state = asNonEmptyString(raw.state)
-  if (state === null) return { kind: 'absent' }
-  const detail = asNonEmptyString(raw.detail)
-  switch (state) {
-    case 'unobserved':
-    case 'running':
-    case 'execution_pending':
-    case 'approved':
-    case 'rejected':
-    case 'superseded':
-      return { kind: state, detail }
-    case 'unavailable':
-    case 'not_reviewed':
-    case 'commit_failed':
-    case 'execution_repair_required':
-    case 'failed':
-    case 'cancelled':
-      return { kind: 'stopped', cause: state, detail }
-    default:
-      return { kind: 'unrecognized', state, detail }
-  }
-}
 
 function stopCauseLabel(cause: ReviewStopCause): string {
   switch (cause) {

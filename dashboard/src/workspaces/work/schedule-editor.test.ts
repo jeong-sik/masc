@@ -4,11 +4,45 @@ import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { nowSecondsSignal } from '../../lib/now-signal'
-import lookup from '../../api/fixtures/scheduled-automation-lookup-found.json'
 import { ScheduleActionDialog, type ScheduleDialog } from './schedule-editor'
-import { decodeScheduleDetail, type ScheduleRow } from './schedule-observation'
+import type { ScheduleRow } from './schedule-observation'
 
-const stored = decodeScheduleDetail(lookup, lookup.schedule_id, lookup.request.schedule_instance_id).request
+const stored: ScheduleRow = {
+  scheduleId: 'sched-dashboard-fixture',
+  scheduleInstanceId: '01a0d0e7-dd7a-7000-a714-b85ba455ddcd',
+  status: 'scheduled',
+  dueAt: '1970-01-01T00:04:20.000Z',
+  nextDueAt: '1970-01-01T00:04:20.000Z',
+  requestedAt: '1970-01-01T00:01:40.000Z',
+  requestedBy: 'requester',
+  requestedByKind: 'human_operator',
+  createdAt: '1970-01-01T00:01:41.000Z',
+  editedAt: null,
+  expiresAt: null,
+  expiresAtUnix: null,
+  cancellation: null,
+  recurrence: 'every 60s',
+  repeat: { kind: 'interval', seconds: 60 },
+  definition: null,
+  keeperName: null,
+  target: null,
+  summary: null,
+  message: null,
+  action: undefined,
+  lastWake: {
+    attemptId: '01a0d0e7-dd7a-7001-a714-b85ba455ddcd',
+    status: 'succeeded',
+    settlement: 'accepted',
+    dueAt: '1970-01-01T00:03:20.000Z',
+    dispatchStartedAt: '1970-01-01T00:03:22.000Z',
+    dispatchFinishedAt: '1970-01-01T00:03:23.000Z',
+    receipt: null,
+    reaction: null,
+    error: null,
+  },
+  queueStatus: null,
+  hold: null,
+}
 const wake: NonNullable<ScheduleRow['definition']> & { readonly kind: 'keeper' } = {
   kind: 'keeper', keeper: 'reporter', message: '확인', title: null, urgency: null, delivery: null, watch: null,
 }

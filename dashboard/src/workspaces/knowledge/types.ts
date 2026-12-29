@@ -8,7 +8,7 @@
 
 import type { MemoryRecoveryAct } from '../../lib/memory-recovery'
 
-export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
+export type { WorkspaceViewProps } from '../types'
 
 export type KnowledgeSubroute = 'board' | 'wiki' | 'artifacts' | 'memory' | 'skills'
 

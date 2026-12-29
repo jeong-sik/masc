@@ -325,5 +325,3 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
     </div>
   `
 }
-
-export default AccountWorkspace

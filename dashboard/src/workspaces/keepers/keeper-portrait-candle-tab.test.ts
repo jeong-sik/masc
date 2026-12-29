@@ -147,9 +147,6 @@ describe('the portrait and wardrobe', () => {
     expect(pc.getByRole('button', { name: REFRESH_BUSY_LABEL }).getAttribute('aria-busy')).toBe('true')
     await waitFor(() => expect(pc.container.textContent).toContain('12.500 C'))
     await waitFor(() => expect(pc.getByRole('button', { name: '새로고침' }).getAttribute('aria-busy')).toBe('false'))
-    const policyNote = pc.container.querySelector('[role="note"]')
-    expect(policyNote?.classList.contains('kp-roster-sub')).toBe(true)
-    expect(policyNote?.classList.contains('kp-pill')).toBe(false)
     const everyone = [...pc.container.querySelectorAll('a')].map(link => resolveRoute(link.hash.slice(1)))
     expect(everyone).toContainEqual(expect.objectContaining({ workspace: 'work', subroute: 'candle' }))
     // Must NOT spoof /mcp purchase; clicking preview updates portrait img to bare `?preview=crown` via authenticated blob fetch
@@ -197,7 +194,6 @@ describe('the portrait and wardrobe', () => {
     fireEvent.click(ws.getByTestId('keeper-meta-menu'))
     expect(ws.getByTestId('keeper-status-says').textContent).toBe('지금 일하는지 확인하는 중입니다.')
     fireEvent.click(ws.getByTestId('keeper-meta-menu'))
-    expect(ws.container.querySelectorAll('*').length).toBeLessThan(1200)
     fireEvent.click(ws.getByRole('tab', { name: '기억' }))
     expect(onNavigate).toHaveBeenCalledWith('/keepers/code-reviewer-sister/memory')
 

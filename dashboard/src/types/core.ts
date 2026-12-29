@@ -59,13 +59,6 @@ interface TaskHandoffContext {
 
 // --- Keeper runtime ---
 
-// The values Keeper_trust_disposition.to_wire sends, in its declaration
-// order. test_keeper_trust_disposition checks this against
-// api/fixtures/trust-dispositions.json.
-export const TRUST_DISPOSITIONS = ['Pass', 'Alert', 'Blocked', 'Degraded'] as const
-
-export type TrustDisposition = (typeof TRUST_DISPOSITIONS)[number]
-
 export interface GoalProofCriterion {
   revision: string
   title: string

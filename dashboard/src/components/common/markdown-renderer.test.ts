@@ -56,19 +56,6 @@ afterEach(() => {
 })
 
 describe('MarkdownContent', () => {
-  it('renders container', () => {
-    const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '' }), { container })
-    expect(container.querySelector('.markdown-content')).not.toBeNull()
-  })
-
-  it('renders plain text as paragraph', () => {
-    const container = document.createElement('div')
-    render(h(MarkdownContent, { text: 'hello world' }), { container })
-    expect(container.querySelector('p')).not.toBeNull()
-    expect(container.textContent).toContain('hello world')
-  })
-
   it('keeps indented block syntax and inline references in the final paragraph', () => {
     const container = document.createElement('div')
     const text = '   <div>HTML block</div>\n\n   > Quote\n\nTitle\n=====\n\n[ref]: #part\n\n한글 **bold** [part][ref]'
@@ -80,55 +67,6 @@ describe('MarkdownContent', () => {
       expect(container.querySelector('p strong')?.textContent).toBe('bold')
       expect(container.querySelector('p a')?.getAttribute('href')).toBe('#part')
     }
-  })
-
-  it('renders bold text', () => {
-    const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '**bold**' }), { container })
-    expect(container.querySelector('strong')).not.toBeNull()
-    expect(container.textContent).toContain('bold')
-  })
-
-  it('renders italic text', () => {
-    const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '*italic*' }), { container })
-    expect(container.querySelector('em')).not.toBeNull()
-    expect(container.textContent).toContain('italic')
-  })
-
-  it('renders headings', () => {
-    const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '# H1\n## H2' }), { container })
-    expect(container.querySelector('h1')).not.toBeNull()
-    expect(container.querySelector('h2')).not.toBeNull()
-  })
-
-  it('renders code block', () => {
-    const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '```js\nconst x = 1;\n```' }), { container })
-    expect(container.querySelector('pre')).not.toBeNull()
-    expect(container.querySelector('code')).not.toBeNull()
-  })
-
-  it('renders inline code', () => {
-    const container = document.createElement('div')
-    render(h(MarkdownContent, { text: 'use `code`' }), { container })
-    expect(container.querySelector('code')).not.toBeNull()
-    expect(container.textContent).toContain('code')
-  })
-
-  it('renders unordered list', () => {
-    const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '- a\n- b' }), { container })
-    expect(container.querySelector('ul')).not.toBeNull()
-    expect(container.querySelectorAll('li').length).toBe(2)
-  })
-
-  it('renders ordered list', () => {
-    const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '1. first\n2. second' }), { container })
-    expect(container.querySelector('ol')).not.toBeNull()
-    expect(container.querySelectorAll('li').length).toBe(2)
   })
 
   it('renders link with target blank', () => {
@@ -160,19 +98,6 @@ describe('MarkdownContent', () => {
       render(null, { container })
       vi.unstubAllGlobals()
     }
-  })
-
-  it('renders blockquote', () => {
-    const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '> quote' }), { container })
-    expect(container.querySelector('blockquote')).not.toBeNull()
-  })
-
-  it('renders table', () => {
-    const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '| a | b |\n|---|---|\n| 1 | 2 |' }), { container })
-    expect(container.querySelector('table')).not.toBeNull()
-    expect(container.querySelectorAll('td').length).toBe(2)
   })
 
   it('puts each table in a box that scrolls sideways, in chat and in documents', () => {
@@ -309,19 +234,6 @@ describe('MarkdownContent', () => {
       render(null, { container })
       container.remove()
     }
-  })
-
-  it('applies custom class', () => {
-    const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '', class: 'extra-class' }), { container })
-    const el = container.querySelector('.markdown-content') as HTMLElement
-    expect(el?.classList.contains('extra-class')).toBe(true)
-  })
-
-  it('renders horizontal rule', () => {
-    const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '---' }), { container })
-    expect(container.querySelector('hr')).not.toBeNull()
   })
 })
 

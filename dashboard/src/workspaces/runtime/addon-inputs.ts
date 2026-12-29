@@ -425,7 +425,7 @@ export type InputChange =
   | { readonly kind: 'replace_record'; readonly sourceId: string; readonly record: RecordSpec; readonly shown: string }
   | { readonly kind: 'remove_record'; readonly sourceId: string; readonly shown: string }
 
-export { WEBHOOK_PROTOCOLS, type WebhookProtocol } from './webhook-protocols'
+export type { WebhookProtocol } from './webhook-protocols'
 
 /** Mirrors `Lane_webhook_config.identity`. */
 export type WebhookIdentity =

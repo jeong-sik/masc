@@ -29,11 +29,6 @@ vi.mock('../../shell/shell-state', () => ({
   pushShellToast: mockPushShellToast,
 }))
 
-import {
-  DiscordPolicyPreview,
-  DiscordStancePreview,
-  SlackPolicyPreview,
-} from './connector-previews'
 import { ConnectorPolicyEditor } from './connector-policy-editor'
 import { isSlackDisabled, SlackConnectorSection } from './connector-slack-section'
 import { keeperSlackBotPath } from '../../routes/paths'
@@ -110,46 +105,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   globalThis.fetch = originalFetch
-})
-
-describe('connector-previews', () => {
-  it('switches SlackPolicyPreview cleanly across its three modes', () => {
-    const view = render(html`<${SlackPolicyPreview} policyMode="mention_or_thread" />`)
-    expect(view.getByTestId('slack-policy-preview').textContent).toContain('답장 안 함')
-    expect(view.getByTestId('slack-policy-preview').textContent).toContain('PR 목록 조회 완료 · 3건')
-    expect(view.getByTestId('slack-policy-preview').textContent).toContain('멘션 없이 이어서 응답')
-
-    view.rerender(html`<${SlackPolicyPreview} policyMode="mention_only" />`)
-    expect(view.getByTestId('slack-policy-preview').textContent).toContain('답장 안 함 (@멘션 필요)')
-
-    view.rerender(html`<${SlackPolicyPreview} policyMode="all" />`)
-    expect(view.getByTestId('slack-policy-preview').textContent).toContain('멘션 없이 바로 응답')
-  })
-
-  it('renders neutral DiscordPolicyPreview and DiscordStancePreview without fictional names', () => {
-    const discordPolicy = render(html`<${DiscordPolicyPreview} policyMode="user_only" operatorId="998877" />`)
-    expect(discordPolicy.container.querySelectorAll('.cmsg-av.discord').length).toBeGreaterThan(0)
-    const discordText = discordPolicy.getByTestId('discord-policy-preview').textContent ?? ''
-    expect(discordText).toContain('998877')
-    expect(discordText).not.toContain('관리자')
-    expect(discordText).toContain('# 채널')
-    expect(discordText).toContain('@keeper')
-    expect(discordText).not.toMatch(/sangsu|luna|sol|민수|지훈|MASC Lab|dev-masc/)
-    cleanup()
-
-    const stanceView = render(html`<${DiscordStancePreview} stance="passive" />`)
-    const passiveText = stanceView.getByTestId('discord-stance-preview').textContent ?? ''
-    expect(passiveText).toContain('조용히 기억함 (답장 X)')
-    expect(passiveText).toContain('기억한 맥락으로 답변')
-    expect(passiveText).not.toMatch(/sangsu|luna|sol|민수|지훈|MASC Lab|dev-masc/)
-
-    stanceView.rerender(html`<${DiscordStancePreview} stance="wake" />`)
-    expect(stanceView.getByTestId('discord-stance-preview').textContent).toContain('스스로 깨어나 응답')
-
-    stanceView.rerender(html`<${DiscordStancePreview} stance="ignore" />`)
-    expect(stanceView.getByTestId('discord-stance-preview').textContent).toContain('읽지 않음 (무시)')
-    expect(stanceView.getByTestId('discord-stance-preview').textContent).toContain('@멘션에만 응답')
-  })
 })
 
 describe('ConnectorPolicyEditor', () => {

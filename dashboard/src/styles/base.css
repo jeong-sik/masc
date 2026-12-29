@@ -174,17 +174,6 @@
   overflow-wrap: anywhere;
 }
 
-@keyframes masc-slide-in-right {
-  from {
-    opacity: 0;
-    transform: translateX(var(--sp-3));
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
 .sr-only {
   position: absolute;
   width: 1px;

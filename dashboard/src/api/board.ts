@@ -232,8 +232,6 @@ export function normalizeKeeperSummaryAttemptDisposition(
   }
 }
 
-export { decodeApprovalQueuePhase }
-
 function normalizeCableHandover(raw: unknown): KeeperApprovalCableHandover | null {
   if (!isRecord(raw)) return null
   switch (raw.kind) {

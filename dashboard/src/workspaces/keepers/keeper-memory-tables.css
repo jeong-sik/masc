@@ -76,16 +76,6 @@
   color: var(--fg-1);
 }
 
-.kp-sr-copy-buffer {
-  position: fixed;
-  top: 0;
-  left: -9999px;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-}
-
 /* Memory fact tables keep the card's width: the columns declare their widths
    (keeper-memory-tab.ts), and a claim with a long path, URL or code wraps
    inside its cell instead of widening the table. */

@@ -9,7 +9,6 @@ const TARGET_FILES = [
   'src/api/dashboard-runtime.ts',
   'src/components/common/feedback-state.ts',
   'src/lib/async-state.ts',
-  'src/components/common/normalize.ts',
   'src/schemas/sse.ts',
 ]
 
@@ -25,9 +24,7 @@ const TARGET_TEST_FILES = [
 const LEGACY_VALIBOT_FILES = [
   'src/api/schemas/drift-error.test.ts',
   'src/api/schemas/drift-error.ts',
-  'src/api/schemas/gate-connectors.ts',
   'src/api/schemas/operator-action.ts',
-  'src/api/schemas/runtime-resolved.ts',
 ]
 
 export default defineConfig({
@@ -93,13 +90,6 @@ export default defineConfig({
         'react/exhaustive-deps': 'error',
         'typescript/consistent-type-imports': 'error',
         'typescript/no-floating-promises': 'error',
-      },
-    },
-    {
-      files: ['src/components/common/normalize.ts'],
-      rules: {
-        'typescript/no-unsafe-assignment': 'error',
-        'typescript/no-unsafe-member-access': 'error',
       },
     },
     {

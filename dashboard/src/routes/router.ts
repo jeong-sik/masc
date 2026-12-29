@@ -90,7 +90,7 @@ export interface ResolvedRoute {
   readonly defaultProvenance: Exclude<ViewProvenance, 'STREAM_GAP'>
 }
 
-export { KEEPER_ENTITY_TABS, type KeeperEntityTab }
+export type { KeeperEntityTab }
 
 // Keep this a query on the fleet. /keepers/connectors is a valid Keeper.
 export const KEEPER_TIMELINE = {

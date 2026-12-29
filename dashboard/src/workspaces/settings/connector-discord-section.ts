@@ -60,7 +60,7 @@ interface StatusBadge {
 
 const DISCORD_CONNECTOR_ID = 'discord'
 
-export { isDiscordDisabled, discordConfigInvalidReason }
+export { isDiscordDisabled }
 
 function discordCredentialBadgeOf(row: GateConnectorRow): StatusBadge {
   switch (row.credential_source) {

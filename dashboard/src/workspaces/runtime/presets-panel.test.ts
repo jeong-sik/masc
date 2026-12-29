@@ -14,7 +14,7 @@ import { renderInShell } from '../../test-support/relay-shell'
 import { jobWords } from '../models/words'
 import { PresetsTab } from './presets-tab'
 import { PromptsTab } from './prompts-tab'
-import { decodePresetShow } from './presets-wire'
+import type { PresetShow } from './presets-wire'
 import { committedRuntime, listing, manifest, restored, show } from './presets-wire.test-fixture'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -74,7 +74,7 @@ function gqlPresetsListing(names: readonly string[], unreadable: readonly unknow
 }
 
 function gqlPresetDetail(raw: ReturnType<typeof show>) {
-  const rest = decodePresetShow(raw)
+  const rest = raw as unknown as PresetShow
   return {
     __typename: 'PresetDetailFound',
     directory: rest.directory,

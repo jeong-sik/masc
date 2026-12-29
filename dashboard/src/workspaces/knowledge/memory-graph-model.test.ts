@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { layoutMemoryDependencies } from './memory-dependency-layout'
-import { buildWorldAtlasPacket, packWorldAtlasRequest, unpackWorldAtlasBundles, unpackWorldAtlasLayout } from './world-memory-atlas-packet'
+import { buildWorldAtlasPacket, hydrateWorldAtlasLayout, packWorldAtlasRequest, unpackWorldAtlasBundles } from './world-memory-atlas-packet'
 import { indexWorldMemoryBundles } from './world-memory-bundles'
 import {
   buildCategoryDistribution,
@@ -298,7 +298,10 @@ describe('memory-graph-model', () => {
         const received = structuredClone(packet, {
           transfer: [packet.positions.buffer, packet.relations.buffer, packet.memberships.buffer],
         })
-        const restored = unpackWorldAtlasLayout(snapshot, topology, received)
+        const hydration = hydrateWorldAtlasLayout(snapshot, topology, received)
+        let step = hydration.next()
+        while (!step.done) step = hydration.next()
+        const restored = step.value
         const baseline = layoutMemoryDependencies(topology, compact)
         expect(observedLayout(restored)).toEqual(observedLayout(baseline))
         expect(unpackWorldAtlasBundles(snapshot, received)).toEqual(indexWorldMemoryBundles(topology))

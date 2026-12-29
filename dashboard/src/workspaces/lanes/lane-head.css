@@ -4,10 +4,7 @@
  */
 
 .lh-tile {
-  /* No kind chosen: a neutral ring; each chosen kind sets its own accent below. */
-  --lh-accent: #8b93a1;
   --lh-bg: #181c23;
-  --lh-well: #13161c;
   --lh-ink: #e7e9ee;
   --lh-border: color-mix(in srgb, var(--lh-ink) 14%, transparent);
 
@@ -26,21 +23,9 @@
 
 [data-theme="light"] .lh-tile {
   --lh-bg: #f3f0ea;
-  --lh-well: #faf8f4;
   --lh-ink: #23262b;
   --lh-border: color-mix(in srgb, var(--lh-ink) 13%, transparent);
 }
-
-.lh-tile[data-archetype="goal"] { --lh-accent: #e85a2a; }
-.lh-tile[data-archetype="pipeline"] { --lh-accent: #3b82f6; }
-.lh-tile[data-archetype="watch"] { --lh-accent: #d99316; }
-.lh-tile[data-archetype="solo"] { --lh-accent: #22b073; }
-
-.lh-tile[data-variant="1"][data-archetype="goal"] { --lh-accent: #22b073; }
-.lh-tile[data-variant="2"][data-archetype="pipeline"] { --lh-accent: #e85a2a; }
-.lh-tile[data-variant="3"][data-archetype="pipeline"] { --lh-accent: #d99316; }
-.lh-tile[data-variant="1"][data-archetype="watch"] { --lh-accent: #3b82f6; }
-.lh-tile[data-variant="2"][data-archetype="solo"] { --lh-accent: #6366f1; }
 
 .lh-tile--flagship { width: 84px; height: 60px; border-radius: 7px; }
 .lh-tile--pb-flagship { width: 52px; height: 36px; border-radius: 5px; }

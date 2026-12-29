@@ -56,7 +56,6 @@ describe('webhooks on the rack', () => {
     `)
 
     const card = view.getByTestId('pb-mod-addon-ops-webhook')
-    expect(card.className).toContain('pb-strip-card--webhook')
     expect(card.textContent).toContain('Webhook')
     expect(card.textContent).toContain('키 점검 1')
     expect(card.textContent).toContain('GitHub')

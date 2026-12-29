@@ -7,7 +7,6 @@
   --fg-3: var(--lk-soft);
   --focus: var(--lk-accent);
   --line-1: transparent;
-  --color-fg-link: var(--lk-accent);
   display: flex;
   flex-direction: column;
   gap: var(--sp-4);

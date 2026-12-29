@@ -335,7 +335,7 @@ export function inlineSpansToText(spans: readonly InlineSpan[]): string {
 
 /**
  * Escapes `\` and `|` inside a Markdown table cell for lossless editor
- * round-tripping (`buildAuthorBodyPayload` unescapes the exact pair).
+ * round-tripping (`validateAndBuildAuthorBodyPayload` unescapes the exact pair).
  */
 export function escapeTableCellText(cell: string): string {
   return cell
@@ -639,12 +639,6 @@ export function validateAndBuildAuthorBodyPayload(
     case 'divider':
       return ok({ kind: 'divider' })
   }
-}
-
-export function buildAuthorBodyPayload(prev: DraftBlockBody, editedText: string): Record<string, unknown> {
-  const res = validateAndBuildAuthorBodyPayload(prev, editedText)
-  if (!res.ok) throw new Error(res.error)
-  return res.value
 }
 
 // ── Strict Wire Decoders ──────────────────────────────────────────────────

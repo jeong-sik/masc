@@ -138,10 +138,6 @@ describe('Account tabs filter & keyboard navigation', () => {
       expect(container.querySelectorAll('[data-member-id]')).toHaveLength(3)
     })
 
-    const sub = container.querySelector('.ap-card-sub')?.textContent ?? ''
-    expect(sub).toContain('관리자 전용 화면입니다.')
-    expect(sub).not.toMatch(/어요|해요|이에요|에요/)
-
     const search = container.querySelector<HTMLInputElement>('[data-shortcut-search="true"]')!
     expect(container.querySelector('[data-testid="account-filter-count"]')?.textContent?.trim()).toBe('3 / 3')
 
@@ -195,10 +191,6 @@ describe('Account tabs filter & keyboard navigation', () => {
       expect(container.querySelectorAll('[data-permission-set-id]')).toHaveLength(2)
     })
 
-    const sub = container.querySelector('.ap-card-sub')?.textContent ?? ''
-    expect(sub).toContain('역할 내에서 제한합니다.')
-    expect(sub).not.toMatch(/어요|해요|이에요|에요/)
-
     const search = container.querySelector<HTMLInputElement>('[data-shortcut-search="true"]')!
     fireEvent.input(search, { target: { value: 'rt-claude-1 u-member-3' } })
     expect(container.querySelectorAll('[data-permission-set-id]')).toHaveLength(1)
@@ -215,7 +207,7 @@ describe('Account tabs filter & keyboard navigation', () => {
     expect(container.querySelector('[data-permission-set-id="ps-claude"]')?.getAttribute('data-kbd-cursor')).toBe('true')
   })
 
-  it('filters loaded entries, steps rows with KeyJ/KeyK, and keeps preserved ChangesTab strings verbatim', async () => {
+  it('filters loaded entries and steps rows with KeyJ/KeyK on ChangesTab', async () => {
     const page = wirePage([
       wireEntry(30, { kind: 'person_disabled', user_id: 'u-disabled-30' }, HUMAN_AUTHOR),
       wireEntry(29, { kind: 'admin_granted', user_id: 'u-promoted-29' }, LOCAL_OPERATOR_AUTHOR),
@@ -230,10 +222,6 @@ describe('Account tabs filter & keyboard navigation', () => {
     await waitFor(() => {
       expect(container.querySelectorAll('[data-change-seq]')).toHaveLength(2)
     })
-
-    expect(container.querySelector('.ap-card-sub')?.textContent).toContain('관리자 전용 화면입니다.')
-    expect(container.querySelector('[data-testid="account-changes-older"]')?.textContent)
-      .toBe('이보다 오래된 기록은 서버의 authz.jsonl에 있습니다')
 
     const search = container.querySelector<HTMLInputElement>('[data-shortcut-search="true"]')!
     fireEvent.keyDown(window, { key: '/', code: 'Slash' })

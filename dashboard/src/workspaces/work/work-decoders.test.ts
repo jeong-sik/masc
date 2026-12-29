@@ -11,7 +11,7 @@ import {
   gqlDashboardGatePendingItem,
   gqlDashboardGateResolvedItem,
 } from '../../test-support/gate-graphql'
-import { decodeVerificationRequestItem, toolApprovalTimeout } from './types'
+import { toolApprovalTimeout } from './types'
 import {
   mapRelayGoalActivity,
   mapRelayGoalToItem,
@@ -53,54 +53,6 @@ function mapWorkGoal(overrides: Partial<RelayGoalWorkFieldsShape> = {}) {
     ...overrides,
   })
 }
-
-describe('Work › submitted Task verification evidence', () => {
-  const request = { request_id: 'verification-1', task_id: 'task-1' }
-
-  it('preserves complete lists and distinguishes an omitted list from a malformed list', () => {
-    const observation = decodeVerificationRequestItem({ ...request, submitted_evidence: [], required_artifacts: ['one', 2] })!
-    expect(observation.completionContract).toEqual({ kind: 'unreported' })
-    expect(observation.requiredArtifacts.kind).toBe('unavailable')
-    expect(observation.submittedEvidence).toEqual({ kind: 'reported', lines: [] })
-  })
-
-  it('keeps a confirmed empty evidence list when the artifact projection alone failed', () => {
-    const observation = decodeVerificationRequestItem({ ...request,
-      required_artifacts: [], required_artifacts_error: 'unreadable',
-      submitted_evidence: [], submitted_evidence_error: null, evidence_projection_error: 'unreadable',
-    })!
-    expect(observation.requiredArtifacts).toEqual({ kind: 'unavailable', reason: 'unreadable' })
-    expect(observation.submittedEvidence).toEqual({ kind: 'reported', lines: [] })
-    expect(observation.evidenceProjectionError).toBeNull()
-  })
-
-  it('keeps known evidence and leaves indeterminate empty fields unknown on aggregate-only responses', () => {
-    const observation = decodeVerificationRequestItem({ ...request,
-      required_artifacts: [], submitted_evidence: ['artifact:report.txt'], evidence_projection_error: 'unreadable',
-    })!
-    expect(observation.requiredArtifacts).toEqual({ kind: 'unavailable', reason: null })
-    expect(observation.submittedEvidence).toEqual({ kind: 'reported', lines: ['artifact:report.txt'] })
-    expect(observation.evidenceProjectionError).toBe('unreadable')
-  })
-})
-
-describe('Work › what the server saw of a verification request\'s review', () => {
-  const request = { request_id: 'verification-1', task_id: 'task-1' }
-
-  it('reads the review through the shared decoder, with the server\'s reason', () => {
-    expect(decodeVerificationRequestItem({ ...request,
-      review_observation: { state: 'rejected', detail: 'Missing regression test', actor: 'code-reviewer' } })!.review)
-      .toEqual({ kind: 'rejected', detail: 'Missing regression test' })
-    expect(decodeVerificationRequestItem({ ...request,
-      review_observation: { state: 'not_reviewed', detail: '', actor: '' } })!.review)
-      .toEqual({ kind: 'stopped', cause: 'not_reviewed', detail: null })
-  })
-
-  it('reads a row with no observation as absent, not as a review the server has no record of', () => {
-    expect(decodeVerificationRequestItem(request)!.review).toEqual({ kind: 'absent' })
-    expect(decodeVerificationRequestItem({ ...request, review_observation: 'running' })!.review).toEqual({ kind: 'absent' })
-  })
-})
 
 describe('Work › Relay Goals fields', () => {
   it('reads pending approvals and how long the goal has been idle', () => {

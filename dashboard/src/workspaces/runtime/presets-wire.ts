@@ -174,8 +174,6 @@ export type PresetSaved = Schema.Schema.Type<typeof PresetSavedSchema>
 export type PresetDeleted = Schema.Schema.Type<typeof PresetDeletedSchema>
 export type PresetRestored = { readonly ok: true; readonly report: RestoreReport }
 
-export const decodePresetListing = Schema.decodeUnknownSync(PresetListingSchema)
-export const decodePresetShow = Schema.decodeUnknownSync(PresetShowSchema)
 export const decodePresetSaved = Schema.decodeUnknownSync(PresetSavedSchema)
 export const decodePresetDeleted = Schema.decodeUnknownSync(PresetDeletedSchema)
 const decodePresetRestoredShape = Schema.decodeUnknownSync(PresetRestoredSchema)

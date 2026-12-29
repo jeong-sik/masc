@@ -37,12 +37,10 @@ import { ok } from '../lib/result'
 import {
   CROSSHAIR_SYNC_KEY,
   getUPlotSync,
-  publishCrosshair,
   resetTimeWindowForTests,
   setTimeWindow,
   timeWindow,
   timeWindowSeconds,
-  crosshairCursor,
 } from './time-window'
 import {
   acquireViewStream,
@@ -349,9 +347,6 @@ describe('core/observer & core/time-window', () => {
     expect(timeWindow.value).toBe('7d')
     expect(window.location.search).toContain('win=7d')
     expect(timeWindowSeconds('7d')).toBe(7 * 86_400)
-
-    publishCrosshair(1_700_000_123, 'cost-chart')
-    expect(crosshairCursor.value).toEqual({ timestamp: 1_700_000_123, sourceId: 'cost-chart' })
 
     const syncSpy = vi.fn((key: string) => ({ key }))
     const s1 = getUPlotSync({ sync: syncSpy })

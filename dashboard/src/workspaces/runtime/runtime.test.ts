@@ -1417,7 +1417,6 @@ describe('workspaces/runtime', () => {
     }, { timeout: 3000 })
     expect(card503.textContent).toContain('HTTP 503')
     expect(card503.textContent).toContain('browser lane addon is not attached')
-    expect(container.querySelector('[data-testid="runtime-addons-tab"]')?.classList.contains('ov--split')).toBe(true)
   })
 
   it('opens the matching live Music Lane and removes the entry after detach', async () => {

@@ -40,7 +40,7 @@ import { WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, webhookGuide } from './webhoo
 export {
   WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, WEBHOOK_QUICK_PRESETS, webhookDefaults, webhookSupports,
   DEFAULT_STANDARD_TOLERANCE_SECONDS, needsWebhookKey, freeWebhookPort, uniqueWebhookName, webhookGuide, webhookKeyPrompt, webhookTolerance,
-  type WebhookPresetTemplate, type WebhookProtocolInfo, type ToleranceMode,
+  type WebhookPresetTemplate,
 } from './webhook-protocols'
 
 export const LANE_ADDON_WEBHOOKS_PATH = '/api/v1/lane-addons/webhooks'

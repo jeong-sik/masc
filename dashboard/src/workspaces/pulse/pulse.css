@@ -658,10 +658,6 @@
   min-width: 0;
 }
 
-.pulse-spark-disclosure {
-  background: var(--bg-1);
-}
-
 .pulse-candle-disclosure {
   background: var(--bg-1);
 }
@@ -670,21 +666,6 @@
   .pulse-digest-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-}
-
-.pulse-digest-box {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  padding: var(--sp-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
-  min-width: 0;
-}
-
-.pulse-digest-box[data-accent="brass"] {
-  border-color: var(--brass-border);
 }
 
 .pulse-kv-grid {
@@ -762,17 +743,5 @@
   border-radius: var(--radius-sm);
   border: 1px solid var(--line-1);
   background: var(--bg-1);
-  min-width: 0;
-}
-
-.pulse-keeper-lane-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-1);
-  margin-top: var(--sp-1);
-  font-family: var(--font-mono);
-  font-size: var(--fs-10);
-  color: var(--fg-3);
-  overflow-wrap: anywhere;
   min-width: 0;
 }

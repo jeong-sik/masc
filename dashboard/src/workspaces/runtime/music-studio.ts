@@ -1,3 +1,4 @@
+import { studioScoreRenderer as beforeScore } from './before-score'
 import '../../components/common/rich-code-preview.css'
 import scoreFontUrl from '@coderline/alphatab/font/Bravura.woff2?url'
 import './music-studio.css'
@@ -160,7 +161,7 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
             exportWave(bytes, fontWith, signal, options),
           loadScoreArchive: () => import('fflate'),
           score: (bytes: Uint8Array) => engine.importer.ScoreLoader.loadScoreFromBytes(bytes),
-          drawScore: studioScoreRenderer(engine, abort.signal),
+          drawScore: ((window as any).__mode==='base'?beforeScore:studioScoreRenderer)(engine, abort.signal),
           createPlayer: (listener: Listener) => new MusicPlayer(listener, fontWith),
         })
       })

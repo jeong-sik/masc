@@ -377,6 +377,14 @@ val logout_argv :
     is the successful local [gh --version] output of the target machine.
     Only known local-only versions may omit [--no-revoke]. *)
 
+val verify_logout :
+  no_saved_login:(unit -> bool) ->
+  (observation, string) result ->
+  (observation, string) result
+(** After a successful logout command, a failed probe can stand for an
+    absent login only if the same machine confirms the saved login is
+    gone. A projected credential still has to answer for itself. *)
+
 val local_logout :
   config:Workspace.config -> keeper_name:string -> hostname:string ->
   user:string option -> (observation, string) result

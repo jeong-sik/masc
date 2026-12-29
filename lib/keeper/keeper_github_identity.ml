@@ -1676,6 +1676,20 @@ let run_cli_status ~observe =
   if print_observation_result (observe ()) then 0 else 1
 ;;
 
+(* A status command that ran and failed is an observation too. Its failure
+   alone cannot tell an empty configuration from an unreachable GitHub. *)
+let verify_logout ~no_saved_login = function
+  | Ok ({ stored; effective; projected_token_env_names; _ } as observed)
+    when stored.authenticated && effective.authenticated
+         || (not stored.authenticated
+             && (effective.authenticated || List.is_empty projected_token_env_names)
+             && no_saved_login ()) ->
+    Ok observed
+  | Ok _ | Error _ ->
+    Error
+      "Login removed. Could not verify the remaining GitHub identities. Check keeper-github status."
+;;
+
 let local_logout ~config ~keeper_name ~hostname ~user =
   let* existing = existing_config_dir ~config ~keeper_name in
   match existing with
@@ -1691,8 +1705,15 @@ let local_logout ~config ~keeper_name ~hostname ~user =
     let* argv = logout_argv ~hostname ~user ~version in
     match run_inherited ~timeout_sec:login_timeout_sec ~env argv with
     | Unix.WEXITED 0 ->
+      let no_saved_login () =
+        match existing_logins ~config ~keeper_name with
+        | Ok None -> true
+        | Ok (Some (_, logins)) ->
+          not (List.exists (fun { host; _ } -> String.equal host hostname) logins)
+        | Error _ -> false
+      in
       observe ~config ~keeper_name ~hostname
-      |> Result.map_error (fun _ -> "Login removed. Recheck remaining accounts with keeper-github status.")
+      |> verify_logout ~no_saved_login
     | (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status ->
       Error ("gh auth logout failed: " ^ Process_exit_text.short status)
 ;;

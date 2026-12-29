@@ -93,6 +93,10 @@ case "${1-}:${2-}" in
   auth:logout)
     [ "$3" = "--no-revoke" ] && [ "$4" = "--hostname" ] && [ "$5" = "github.com" ] || exit 63
     [ "$GIT_CONFIG_KEY_0" = credential.helper ] && [ "$GIT_CONFIG_VALUE_0" = "" ] || exit 62
+    if [ "${6-}" = "--user" ] && [ "${7-}" = "former" ]; then
+      printf '%s\n' "removed" > "$GH_CONFIG_DIR/former-removed"
+      exit 0
+    fi
     printf '{}\n' > "$GH_CONFIG_DIR/hosts.yml"
     rm "$GH_CONFIG_DIR/stored-login"
     ;;
@@ -111,6 +115,10 @@ case "${1-}:${2-}" in
     printf '%s\n' "github.com:" "  user: stored-user" "  oauth_token: fixture-token" > "$GH_CONFIG_DIR/hosts.yml"
     ;;
   api:--hostname)
+    if [ -f "$GH_CONFIG_DIR/probe-error" ]; then
+      echo "GitHub unavailable" >&2
+      exit 1
+    fi
     # [--include] puts the status line and headers first, as real gh does.
     # The projected token answers like a fine-grained PAT: no scopes header.
     if [ -n "${GH_TOKEN-}" ]; then
@@ -236,6 +244,18 @@ let test_local_logout_preserves_other_logins () =
       let status, _, _ = lane.run_login ~scopes:[] ~on_stdout_chunk:ignore ~on_stderr_chunk:ignore in
       Alcotest.check process_status_testable "fixture signed in" (Unix.WEXITED 0) status;
       require (lane.secure_after_login ())) [first; other];
+    let dir = Github.config_dir ~config ~keeper_name:first in
+    let outage = Filename.concat dir "probe-error" in
+    write_file outage "offline";
+    Alcotest.(check int) "an unverified remaining login fails the CLI" 1
+      (Github.run_cli_status ~observe:(fun () ->
+         Github.local_logout ~config ~keeper_name:first ~hostname ~user:(Some "former")));
+    Alcotest.(check bool) "the removal itself succeeded" true
+      (Sys.file_exists (Filename.concat dir "former-removed"));
+    Sys.remove outage;
+    let remaining = require (Github.observe ~config ~keeper_name:first ~hostname) in
+    Alcotest.(check bool) "the next status reads the remaining login" true
+      remaining.stored.authenticated;
     let observed = require (Github.local_logout ~config ~keeper_name:first ~hostname ~user:None) in
     Alcotest.(check bool) "selected login is gone" false observed.stored.authenticated;
     let unchanged = require (Github.observe ~config ~keeper_name:other ~hostname) in

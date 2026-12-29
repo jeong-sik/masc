@@ -167,6 +167,10 @@ val gh_config_dir : t -> string
     [<keeper_control_root>/.config/gh] for OpenSSH, the mounted snapshot path
     for a guest. *)
 
+val empty_logout_mapping : t -> bool
+(** True only when the endpoint confirms the whole GitHub hosts file is
+    the empty mapping left by [gh auth logout]. No file bytes leave it. *)
+
 val transport : t -> transport
 
 (** Guest-local execution through this Keeper microVM runner is unavailable

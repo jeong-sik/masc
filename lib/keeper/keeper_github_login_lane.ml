@@ -243,8 +243,9 @@ let inspect_or_logout ~action ~config ~(meta : Keeper_meta_contract.keeper_meta)
       let* argv = Keeper_github_identity.logout_argv ~hostname ~user ~version in
       let* (_ : string) = step ~redaction endpoint ~argv in
       Keeper_sandbox_remote.invalidate_preflight endpoint;
-      inspect () |> Result.map_error (fun _ ->
-        "Login removed on the endpoint. Verification failed. Check keeper-github status.")
+      inspect ()
+      |> Keeper_github_identity.verify_logout
+           ~no_saved_login:(fun () -> Keeper_sandbox_remote.empty_logout_mapping endpoint)
 ;;
 
 let observe = inspect_or_logout ~action:`Observe

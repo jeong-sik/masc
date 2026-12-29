@@ -97,7 +97,7 @@ let stub_main () =
   | Error error ->
     write_all Unix.stderr ("ssh stub: " ^ error);
     exit 1
-  | Ok (request, _stdin) ->
+  | Ok (request, input) ->
     let record tag = save (frame_path ~dir tag) frame in
     (match request.argv with
      | argv
@@ -149,12 +149,18 @@ let stub_main () =
        else (
          save (Filename.concat dir "removed") "yes";
          write_all Unix.stderr (trailer 0))
+     | [ "cmp"; "-s"; path; "-" ] when String.equal path (expected_gh_dir ^ "/hosts.yml") ->
+       record "empty-check";
+       let removed = Sys.file_exists (Filename.concat dir "removed") in
+       write_all Unix.stderr (trailer (if removed && String.equal input "{}\n" then 0 else 1))
      | argv
        when List.equal String.equal argv (Keeper_github_identity.auth_probe_argv ~hostname)
        ->
        record "probe";
        if Sys.file_exists (Filename.concat dir "removed")
        then (write_all Unix.stderr ("no saved login" ^ trailer 4); exit 0);
+       if Sys.file_exists (Filename.concat dir "probe-error")
+       then (write_all Unix.stderr ("GitHub unavailable" ^ trailer 1); exit 0);
        if Sys.file_exists (Filename.concat dir "fail-transport")
        then (
          (* The host goes away: no trailer, and exit 255, as ssh's own. *)
@@ -666,6 +672,14 @@ let test_logout_stays_on_endpoint () =
      check bool "the removal completed before the status read failed" true
        (Sys.file_exists (frame_path ~dir "remove-former")));
   Sys.remove offline;
+  let api_down = Filename.concat dir "probe-error" in
+  save api_down "yes";
+  check int "a completed SSH request with a failed API probe needs operator attention" 1
+    (Keeper_github_identity.run_cli_status ~observe:(fun () -> logout ~user:"former" ()));
+  let empty_check = frame_path ~dir "empty-check" in
+  check bool "checked whether any login remained on the endpoint" true (Sys.file_exists empty_check);
+  Sys.remove api_down;
+  Sys.remove empty_check;
   Sys.remove (frame_path ~dir "remove-former");
   (match logout ~user:"former" () with
    | Error detail -> fail detail
@@ -680,6 +694,7 @@ let test_logout_stays_on_endpoint () =
      check string "same endpoint directory" expected_gh_dir observed.config_dir;
      check bool "the next probe observes the removal" false observed.stored.authenticated);
   check bool "endpoint received the logout" true (Sys.file_exists (frame_path ~dir "logout"));
+  check bool "the last login left a confirmed empty mapping" true (Sys.file_exists empty_check);
   check bool "no host fallback" false
     (Sys.file_exists (Keeper_github_identity.config_dir ~config ~keeper_name));
   List.iter (fun tag ->

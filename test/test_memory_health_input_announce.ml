@@ -80,11 +80,11 @@ let test_writes_under_the_workspace_announce_their_keeper () =
     Server_memory_health_broadcast.install ~sw ~mono_clock ~config;
     Fs_compat.mkdir_p config_keepers_dir;
     Fs_compat.mkdir_p runtime_keepers_dir;
-    Keeper_memory_health_input.written ~keepers_dir:runtime_keepers_dir ~keeper_id:"largo";
+    Keeper_memory_health_input.written Health_only ~keepers_dir:runtime_keepers_dir ~keeper_id:"largo";
     await_health ();
     check (list string) "a write under the runtime keepers dir names its Keeper"
       [ "largo" ] (heard ());
-    Keeper_memory_health_input.written ~keepers_dir:config_keepers_dir ~keeper_id:"piano";
+    Keeper_memory_health_input.written Inventory ~keepers_dir:config_keepers_dir ~keeper_id:"piano";
     await_health ();
     check (list string) "a write under the config keepers dir names its Keeper"
       [ "largo"; "piano" ] (heard ());
@@ -92,7 +92,7 @@ let test_writes_under_the_workspace_announce_their_keeper () =
        directory once the signal resolves it. *)
     let alias = Filename.concat elsewhere "runtime-keepers-alias" in
     Unix.symlink runtime_keepers_dir alias;
-    Keeper_memory_health_input.written ~keepers_dir:alias ~keeper_id:"largo";
+    Keeper_memory_health_input.written Health_only ~keepers_dir:alias ~keeper_id:"largo";
     await_health ();
     check (list string) "a write through a symlinked keepers dir names its Keeper"
       [ "largo"; "piano"; "largo" ] (heard ());
@@ -105,7 +105,7 @@ let test_writes_under_the_workspace_announce_their_keeper () =
     await_health ();
     check (list string) "a snapshot commit names its Keeper"
       [ "largo"; "piano"; "largo"; "forte" ] (heard ());
-    Keeper_memory_health_input.written ~keepers_dir:elsewhere ~keeper_id:"largo";
+    Keeper_memory_health_input.written Health_only ~keepers_dir:elsewhere ~keeper_id:"largo";
     Keeper_memory_commit_notifications.notify_committed
       { Keeper_memory_commit_notifications.keepers_dir = elsewhere
       ; keeper_id = "largo"
@@ -114,7 +114,7 @@ let test_writes_under_the_workspace_announce_their_keeper () =
       };
     check (list string) "a write under another directory is not this workspace's"
       [ "largo"; "piano"; "largo"; "forte" ] (heard ()));
-  Keeper_memory_health_input.written ~keepers_dir:runtime_keepers_dir ~keeper_id:"largo";
+  Keeper_memory_health_input.written Health_only ~keepers_dir:runtime_keepers_dir ~keeper_id:"largo";
   check (list string) "once the server's switch is released nothing is announced"
     [ "largo"; "piano"; "largo"; "forte" ] (heard ())
 ;;
@@ -142,7 +142,7 @@ let test_a_failing_subscriber_stops_nothing () =
   in
   Fun.protect ~finally:(fun () -> List.iter (fun unsubscribe -> unsubscribe ()) unsubscribers)
     (fun () ->
-      Keeper_memory_health_input.written ~keepers_dir:runtime_keepers_dir ~keeper_id:"largo";
+      Keeper_memory_health_input.written Health_only ~keepers_dir:runtime_keepers_dir ~keeper_id:"largo";
       check int "the other subscriber still heard it, and the writer went on" 1 !told)
 ;;
 
@@ -175,7 +175,7 @@ let test_a_turn_record_prune_tells_its_keeper () =
   let told = ref [] in
   let unsubscribe =
     Keeper_memory_health_input.subscribe
-      (fun { Keeper_memory_health_input.keepers_dir; keeper_id } ->
+      (fun { Keeper_memory_health_input.keepers_dir; keeper_id; _ } ->
          told := (keepers_dir, keeper_id) :: !told)
   in
   Fun.protect ~finally:unsubscribe (fun () ->
@@ -203,8 +203,8 @@ let ledger_status ~config =
    kept from before. *)
 let test_world_writes_announce_what_a_reader_then_sees () =
   with_workspace
-  @@ fun ~clock:_ ~mono_clock ~await_health:_ ~config ~elsewhere ~config_keepers_dir:_
-       ~runtime_keepers_dir:_ ~heard:_ ->
+  @@ fun ~clock:_ ~mono_clock ~await_health ~config ~elsewhere ~config_keepers_dir
+       ~runtime_keepers_dir ~heard ->
   let base_path = config.Workspace.base_path in
   let seen = ref [] in
   let notices = Eio.Stream.create 1 in
@@ -234,14 +234,33 @@ let test_world_writes_announce_what_a_reader_then_sees () =
     Eio.Switch.run (fun sw ->
       Server_memory_health_broadcast.install ~sw ~mono_clock ~config;
       check string "no ledger is written yet" "MISSING" (ledger_status ~config);
+      Fs_compat.mkdir_p runtime_keepers_dir;
+      let keeper_name = "largo" in
+      Keeper_request_start.record ~config ~keeper_name
+        { trace_id = "start"; sends_from = From_handoff_list; log_end = Before_start };
+      await_health ();
+      (* The second health delivery also lets the publisher finish the
+         first batch, including any spurious workspace-wide wakeup. *)
+      Keeper_request_start.forget ~config ~keeper_name;
+      await_health ();
+      check (list string) "request boundaries still reach the Keeper's readers"
+        [keeper_name; keeper_name] (heard ());
+      check (list bool) "request activity does not clear a shared reading" [] !seen;
       Workspace_memory_ledger.save ~base_path Workspace_memory_ledger.empty |> require;
       Eio.Stream.take notices;
       check (list bool) "the ledger is readable at notification" [ true ] !seen;
       check string "the woken reader reads the new ledger" "AVAILABLE" (ledger_status ~config);
+      Fs_compat.mkdir_p config_keepers_dir;
+      Keeper_memory_commit_notifications.notify_committed
+        { keepers_dir = Unix.realpath config_keepers_dir; keeper_id = keeper_name
+        ; store = Ordinary; revision = 1 };
+      await_health ();
+      Eio.Stream.take notices;
+      check (list bool) "a Keeper memory commit also wakes the workspace" [ true; true ] !seen;
       Workspace_memory_changed.written ~directory:elsewhere;
-      check int "another workspace is not announced here" 1 (List.length !seen));
+      check int "another workspace is not announced here" 2 (List.length !seen));
     Workspace_memory_ledger.save ~base_path Workspace_memory_ledger.empty |> require;
-    check int "a released server no longer announces" 1 (List.length !seen))
+    check int "a released server no longer announces" 2 (List.length !seen))
 ;;
 
 let test_world_commit_keeps_its_result_when_a_subscriber_cancels () =
@@ -299,7 +318,7 @@ let test_world_writer_never_waits_for_sse_fanout () =
         (* A suspended World fanout also cannot hold up another read model.
            The signal names the directory a write resolved to, so it exists. *)
         Fs_compat.mkdir_p runtime_keepers_dir;
-        Keeper_memory_health_input.written ~keepers_dir:runtime_keepers_dir ~keeper_id:"largo";
+        Keeper_memory_health_input.written Health_only ~keepers_dir:runtime_keepers_dir ~keeper_id:"largo";
         await_health ();
         Eio.Promise.resolve finish_fanout ());
       Ok ()) with

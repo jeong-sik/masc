@@ -6,7 +6,8 @@
     active memory or runtime keepers directory, the Keeper's cached row
     ({!Keeper_memory_health.invalidate_after_write}) is
     emptied first, and then {!Workspace_dataset_event.Memory_health} is announced for
-    the Keeper. A write to the original config directory is still announced
+    the Keeper. Health-only changes stop there. A change of the workspace
+    inventory under the original config directory is still announced
     as a change of the workspace memory
     ({!Workspace_dataset_event.World_memory}) when the fleet is served from a
     different memory directory.

@@ -17,8 +17,12 @@
     {!Keeper_memory_commit_notifications}, which a reader of this signal also
     subscribes to.
 
-    It is a wake signal: it names the Keeper and the keepers directory the
-    file lives under, not what was written. A reader reads the row again. *)
+    A reader reads the row again. A turn boundary or health counter alone
+    does not change the workspace's shared claims or their visibility. *)
+
+type impact =
+  | Health_only  (** Runtime activity and measurements. *)
+  | Inventory  (** The Keeper's files, membership or visibility may have changed. *)
 
 type event =
   { keepers_dir : string
@@ -26,6 +30,7 @@ type event =
           {!Keeper_memory_commit_notifications.event} names it, so one
           comparison matches both signals. *)
   ; keeper_id : string
+  ; impact : impact
   }
 
 val subscribe : (event -> unit) -> (unit -> unit)
@@ -33,7 +38,7 @@ val subscribe : (event -> unit) -> (unit -> unit)
     Callbacks run synchronously on the writer's domain, often while the store
     still holds its lock, so they must not read files, block or yield. *)
 
-val written : keepers_dir:string -> keeper_id:string -> unit
+val written : impact -> keepers_dir:string -> keeper_id:string -> unit
 (** Run every callback for [keeper_id]'s file under [keepers_dir]. With no
     subscriber it does nothing, so a process that does not serve the health
     row pays nothing. Never raises: the callers have already committed and

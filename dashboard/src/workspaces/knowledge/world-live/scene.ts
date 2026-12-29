@@ -89,10 +89,20 @@ export interface District {
   readonly state: 'loading' | 'unavailable' | 'ready' | 'stale'
   readonly partial?: boolean
   readonly observedKeepers?: ReadonlySet<string>
-  /** Last successful read, used only for keeping an existing report on screen. */
+  /** A dated work observation can stay on screen. Only records from the
+   * current read can open a destination or become new evidence. */
   readonly reportRead?: Pick<District, 'records' | 'observedKeepers'>
 }
 export type Scene = Readonly<Record<Place, District>>
+
+/** Render only. Board and memory can become private and have no reportRead.
+ * Do not pass this projection to the guide or use it to bind questions. */
+export function readingScene(scene: Scene): Scene {
+  function display(district: District) {
+    return district.reportRead ? { ...district, records: district.reportRead.records } : district
+  }
+  return { ...scene, turn: display(scene.turn), task: display(scene.task), goal: display(scene.goal) }
+}
 
 export const ready = (records: readonly RecordView[], note: string | null = null, partial = false): District =>
   ({ records, note, state: 'ready', partial })
@@ -110,7 +120,7 @@ function district<T>(obs: Observed<T>, build: (data: T) => District): District {
 function liveDistrict<T>(obs: Observed<T>, build: (data: T) => District): District {
   if (obs.kind === 'value' && obs.stale && !obs.refreshError) {
     const prior = build(obs.data)
-    if (prior.state === 'ready') return { ...unread('stale'), reportRead: prior }
+    if (prior.state === 'ready') return { ...unread('stale'), note: prior.note, reportRead: prior }
     return prior
   }
   return district(obs, build)

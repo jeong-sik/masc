@@ -8,8 +8,8 @@ type store =
    reads as if that commit were the cause. Log the onset once, at the source. *)
 (* The memory health row measures the Librarian gap on the meta's trace and
    has none to measure without a meta. *)
-let memory_health_moved ~base_path ~keeper_name =
-  Keeper_memory_health_input.written
+let memory_health_moved impact ~base_path ~keeper_name =
+  Keeper_memory_health_input.written impact
     ~keepers_dir:(Common.keepers_runtime_dir_of_base ~base_path)
     ~keeper_id:keeper_name
 ;;
@@ -55,5 +55,5 @@ let observe_uncertain_write ~unsettled ~base_path ~keeper_name ~moves_roster () 
   Atomic.set unsettled true;
   Keeper_row_broadcast.changed ~keeper_name;
   if moves_roster then Keeper_row_broadcast.roster_changed ();
-  memory_health_moved ~base_path ~keeper_name
+  memory_health_moved Inventory ~base_path ~keeper_name
 ;;

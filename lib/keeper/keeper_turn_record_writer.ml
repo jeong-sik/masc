@@ -3,7 +3,7 @@ let write ~config (record : Turn_record.t) =
   try
     let store = Keeper_types_support.keeper_turn_record_store config keeper_name in
     Dated_jsonl.append store (Turn_record.to_json record);
-    Keeper_memory_health_input.written
+    Keeper_memory_health_input.written Health_only
       ~keepers_dir:(Workspace.keepers_runtime_dir config) ~keeper_id:keeper_name;
     match record.turn_kind with
     | Turn_record.Autonomous ->

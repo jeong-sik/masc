@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { observerHeaders } from '../../../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../../core/auth'
-import { keeperRosterSources, resetObserverStateForTests } from '../../../core/observer'
+import { keeperRosterSources, observerConnected, observerLastEventId, resetObserverStateForTests, startObserverStream } from '../../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../../core/relay-environment'
 import { resourceCache } from '../../../core/resource-cache'
 import { resetTimeWindowForTests } from '../../../core/time-window'
@@ -62,6 +63,7 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
   const host = {
     revision,
     world: { claims: [{ claimId: 'wf-1', claim: '부두 개방' }] } as WorldMemorySaid,
+    holdWorld: null as Promise<void> | null,
     ledger,
     balance: '9007199254740993000',
     answer: async () => reply('사관의 답변'),
@@ -75,10 +77,12 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
     }
     if (log.asks(input, init)) return log.answer(input, init)
     switch (graphqlOperation(input, init)) {
-      case 'MemoryTabWorldMemoryQuery': return Response.json(worldMemoryGraphqlBody({
-        ...host.world,
-        log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: host.revision },
-      }))
+      case 'MemoryTabWorldMemoryQuery':
+        if (host.holdWorld) await host.holdWorld
+        return Response.json(worldMemoryGraphqlBody({
+          ...host.world,
+          log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: host.revision },
+        }))
       case 'CuratorConflictsQuery': return Response.json({ data: { workspaceMemoryLedger: {
         status: 'AVAILABLE', conflicts: [{ id: 'group-id', text: '따로 읽은 분류', members: [
           { sourceState: 'PRESENT', currentClaim: '분류 원문' },
@@ -208,7 +212,7 @@ it('opens from Memory and follows actual turn, Task and Goal ids without sending
   act(() => { navigate(WORLD_LIVE_PATH) })
   const cast = within(await view.findByRole('group', { name: '활동 중인 Keeper' }))
   fireEvent.change(view.getByRole('combobox', { name: '세계 테마' }), { target: { value: 'samguk' } })
-  fireEvent.click(cast.getByRole('button', { name: /han/ }))
+  fireEvent.click(await cast.findByRole('button', { name: /han/ }))
   await view.findByRole('button', { name: /Goal · 운항 재개/ })
   expect(view.getByRole('textbox', { description: /han/ })).toBeTruthy()
   expect(view.queryByRole('button', { name: /관련 없는 배/ })).toBeNull()
@@ -241,7 +245,8 @@ it('opens from Memory and follows actual turn, Task and Goal ids without sending
 it('keeps a dated answer mounted during work refresh and hides it on loss of access', async () => {
   const { view, host, click } = openWorld()
   const cast = within(await view.findByRole('group', { name: '활동 중인 Keeper' }))
-  fireEvent.click(cast.getByRole('button', { name: /han/ }))
+  const person = await cast.findByRole('button', { name: /han/ })
+  fireEvent.click(person)
   await view.findByRole('button', { name: /Goal · 운항 재개/ })
   host.answer = async () => reply('당시 관측', [1, 3], [1, 2, 3])
   click('지금 해설')
@@ -254,11 +259,17 @@ it('keeps a dated answer mounted during work refresh and hides it on loss of acc
   })
   await waitFor(() => expect(mapButton.getAttribute('aria-disabled')).toBe('true'))
   expect(document.activeElement).toBe(mapButton)
+  expect(cast.getByRole('button', { name: /han/ })).toBe(person)
+  fireEvent.click(person)
+  expect(view.queryByRole('link', { name: /Keeper에서 열기/ })).toBeNull()
+  expect(view.getByText('당시 관측')).toBe(report)
   click('근거 1 지도에서 보기')
   expect(view.getByText('당시 관측')).toBe(report)
   expect((view.getByRole('button', { name: '지금 해설' }) as HTMLButtonElement).disabled).toBe(true)
   click('다시 읽기')
   await waitFor(() => expect(mapButton.getAttribute('aria-disabled')).toBe('false'))
+  expect(cast.getByRole('button', { name: /han/ })).toBe(person)
+  expect(view.getByRole('link', { name: /Keeper에서 열기/ }).getAttribute('href')).toContain('/han')
   expect(view.getByText('당시 관측')).toBe(report)
   expect(view.getByRole('button', { name: /· Goal · 2건/ }).getAttribute('aria-description')).toContain('운항 재개')
   act(() => resourceCache.rejectFrame(executionKey, currentSessionEpoch(), {
@@ -267,6 +278,152 @@ it('keeps a dated answer mounted during work refresh and hides it on loss of acc
   // The Task was selected but not cited. The narrator still read it.
   await waitFor(() => expect(view.queryByText('당시 관측')).toBeNull())
   expect(host.requests).toHaveLength(1)
+})
+
+function liveUpdates() {
+  let events!: ReadableStreamDefaultController<Uint8Array>
+  const stream = new ReadableStream<Uint8Array>({ start(controller) { events = controller } })
+  const running = startObserverStream({
+    fetchImpl: async () => new Response(stream, { headers: observerHeaders }), autoReconnect: false,
+  })
+  const notify = (id: number, change: object) => {
+    const data = JSON.stringify({ type: 'workspace_dataset_changed', ...change })
+    events.enqueue(new TextEncoder().encode(`id: ${id}\ndata: ${data}\n\n`))
+  }
+  return { notify, close: () => act(async () => { events.close(); await running }) }
+}
+
+it('rereads writer health without interrupting a live search and revalidates real changes before showing or sending them', async () => {
+  const { notify, close } = liveUpdates()
+  const health = { dataset: 'dashboard_observation', topic: 'keeper_memory_health', keeper: 'han' }
+  let release!: () => void
+  try {
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    resetRouterForTests(ROUTE.knowledgeMemory)
+    const { view, host, log, click } = openWorld()
+    await view.findByRole('link', { name: '세계 보기' })
+    await waitFor(() => expect(resourceCache.observe('kn:memory:world').value.kind).toBe('value'))
+    host.world = { ...host.world, writers: { errorCount: 1, warnCount: 0, keepers: [] } }
+    notify(1, health)
+    await waitFor(() => expect(resourceCache.observe('kn:memory:world').value).toMatchObject({
+      kind: 'value', stale: false, data: { world: { writers: { errorCount: 1 } } },
+    }))
+    act(() => { navigate(WORLD_LIVE_PATH) })
+    await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })
+    click('기억 찾기')
+    const search = view.getByRole('searchbox') as HTMLInputElement
+    expect(document.activeElement).toBe(search)
+    fireEvent.change(search, { target: { value: 'r2' } })
+    const source = () => view.queryByRole('link', { name: /월드 메모리에서 열기/ })
+    const original = source()!
+    expect(original.getAttribute('href')).toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 2, updatedSeq: 2 }))
+    notify(2, health)
+    await waitFor(() => expect(observerLastEventId.value).toBe('2'))
+    expect(source()).toBe(original)
+    expect(document.activeElement).toBe(search)
+    expect(log.askedPeriods()).toEqual(['WINDOW_24H'])
+
+    host.holdWorld = new Promise<void>(resolve => { release = resolve })
+    log.changes = [...log.changes, change(3, '항로 변경')]
+    host.revision = log.observedRev = 3
+    notify(3, { dataset: 'world_memory' })
+    await waitFor(() => expect(log.askedPeriods()).toEqual(['WINDOW_24H', 'WINDOW_24H']))
+    expect(source()).toBeNull()
+    expect(view.queryByText('부두 개방')).toBeNull()
+    expect(document.activeElement).toBe(search)
+    fireEvent.submit(view.getByRole('textbox').closest('form')!)
+    expect(host.requests).toEqual([])
+    release()
+    await view.findByRole('button', { name: /· 월드 메모리 · 3건/ })
+    expect(source()?.getAttribute('href')).toBe(original.getAttribute('href'))
+    expect(view.getByRole('searchbox')).toBe(search)
+    expect(search.value).toBe('r2')
+    expect(document.activeElement).toBe(search)
+    click('지금 해설')
+    await view.findByText('사관의 답변')
+    expect(host.requests[0]?.evidence).toEqual([{ kind: 'memory', seq: 2 }])
+    log.changes = log.changes.filter(row => row.seq !== 2)
+    notify(4, { dataset: 'world_memory' })
+    await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })
+    expect(source()).toBeNull()
+    expect(view.queryByText('사관의 답변')).toBeNull()
+    expect(view.getByRole('button', { name: '지금 해설' })).toHaveProperty('disabled', true)
+    click('최신 기록 따라가기')
+    expect(source()?.getAttribute('href')).toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 3, updatedSeq: 3 }))
+  } finally {
+    release?.()
+    await close()
+  }
+})
+
+it.each([
+  ['personal', { dataset: 'dashboard_observation', topic: 'personal_keepers', scope: 'workspace' }],
+  ['operator', { type: 'runtime_config_changed', ts_unix: 1_700_000_100 }],
+] as const)('retires sources on a %s Keeper reader change even at the same ledger revision', async (kind, notice) => {
+  const { notify, close } = liveUpdates()
+  let release!: () => void
+  try {
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    const { view, host, log, click } = openWorld()
+    await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })
+    click('기억 찾기')
+    if (kind === 'operator') {
+      fireEvent.change(view.getByRole('combobox', { name: '기억 범위' }), { target: { value: 'current' } })
+    }
+    await view.findByRole('heading', { name: '부두 개방' })
+    click('분류 읽기')
+    await view.findByText('분류 원문')
+    click('지금 해설')
+    await view.findByText('사관의 답변')
+    const search = view.getByRole('searchbox')
+    search.focus()
+    host.holdWorld = new Promise<void>(resolve => { release = resolve })
+    host.world = { claims: [] }
+    log.changes = []
+    notify(1, notice)
+    await waitFor(() => expect(observerLastEventId.value).toBe('1'))
+    await waitFor(() => expect(view.queryByRole('link', { name: /월드 메모리에서 열기/ })).toBeNull())
+    expect(view.queryByText('부두 개방')).toBeNull()
+    expect(view.queryByText('분류 원문')).toBeNull()
+    expect(view.queryByText('사관의 답변')).toBeNull()
+    expect(document.activeElement).toBe(search)
+    fireEvent.submit(view.getByRole('textbox').closest('form')!)
+    expect(host.requests).toHaveLength(1)
+    await waitFor(() => expect(log.askedPeriods()).toEqual(['WINDOW_24H', 'WINDOW_24H']))
+    release()
+    await view.findByRole('button', { name: /· 월드 메모리 · 0건/ })
+    expect(view.getByRole('button', { name: '분류 읽기' })).toBeTruthy()
+    expect(view.queryByText('부두 개방')).toBeNull()
+    expect(view.getByRole('button', { name: '지금 해설' })).toHaveProperty('disabled', true)
+    expect(document.activeElement).toBe(search)
+  } finally {
+    release?.()
+    await close()
+  }
+})
+
+it('keeps the draft, pending request and answer when the reader selects the same record again', async () => {
+  const { view, host, click } = openWorld()
+  await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })
+  click('기억 찾기')
+  const input = view.getByRole('textbox')
+  const words = '지금 배를 댈 수 있을까?'
+  fireEvent.change(input, { target: { value: words } })
+  let respond!: (response: Response) => void
+  host.answer = () => new Promise<Response>(resolve => { respond = resolve })
+  click('물어보기')
+  await waitFor(() => expect(host.requests).toHaveLength(1))
+  click(/부두 개방.*r2/)
+  expect(view.getByRole('textbox')).toBe(input)
+  expect(input).toHaveProperty('value', words)
+  await act(async () => { respond(reply('문을 열었습니다.')) })
+  const answer = await view.findByText('문을 열었습니다.')
+  click(/· 월드 메모리 · 2건/)
+  expect(view.getByText('문을 열었습니다.')).toBe(answer)
+  expect(host.requests).toHaveLength(1)
+  click('← 이전 기록')
+  expect(view.queryByText('문을 열었습니다.')).toBeNull()
+  expect(view.getByRole('textbox')).toHaveProperty('value', '')
 })
 
 it('pins a historical change across a new reading and keeps a hypothetical separate from the real record', async () => {
@@ -292,6 +449,36 @@ it('pins a historical change across a new reading and keeps a hypothetical separ
   click('최신 기록 따라가기')
   expect(source()).toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 3, updatedSeq: 3 }))
   expect(log.faults).toEqual([])
+})
+
+it('cannot reopen a withdrawn claim by going back to a different memory view within the cache lifetime', async () => {
+  resetRouterForTests(ROUTE.knowledgeMemory)
+  const { view, host, click, log } = openWorld()
+  await view.findByRole('link', { name: '세계 보기' })
+  await waitFor(() => expect(resourceCache.observe('kn:memory:world').value.kind).toBe('value'))
+  act(() => { navigate(WORLD_LIVE_PATH) })
+  await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })
+  click('기억 찾기')
+  fireEvent.change(view.getByRole('combobox', { name: '기억 범위' }), { target: { value: 'current' } })
+  await view.findByRole('heading', { name: '부두 개방' })
+  log.changes = []
+  host.world = { claims: [{ claimId: 'wf-west', claim: '서쪽 정박지' }] }
+  click('다시 읽기')
+  await view.findByRole('button', { name: /서쪽 정박지/ })
+  await waitFor(() => expect(resourceCache.observe('kn:memory:diff:24h').value).toMatchObject({
+    kind: 'value', stale: false,
+  }))
+  let release!: () => void
+  host.holdWorld = new Promise<void>(resolve => { release = resolve })
+  try {
+    act(() => { navigate(ROUTE.knowledgeMemory) })
+    await view.findByRole('link', { name: '세계 보기' })
+    expect(view.queryByText('부두 개방')).toBeNull()
+  } finally {
+    release()
+  }
+  await view.findByRole('heading', { name: '서쪽 정박지' })
+  expect(host.requests).toEqual([])
 })
 
 it('compares two revisions of one memory, holds both across arrivals and refuses a missing revision', async () => {
@@ -435,6 +622,12 @@ it('reads long-standing claims and their actual conflicts outside the period wit
   expect(host.requests).toHaveLength(1)
   fireEvent.change(scope, { target: { value: 'changes' } })
   expect((view.getByRole('button', { name: '물어보기' }) as HTMLButtonElement).disabled).toBe(true)
+  const question = view.getByRole('textbox')
+  question.focus()
+  fireEvent.change(question, { target: { value: '' } })
+  expect(document.activeElement).toBe(question)
+  expect(view.getByRole('heading', { name: '부두 개방' })).toBeTruthy()
+  expect(view.getByRole('button', { name: '최신 기록 따라가기' })).toBeTruthy()
   expect(host.requests).toHaveLength(1)
 })
 
@@ -597,9 +790,14 @@ it('marks missing relation texts as a gap even with a current map and a successf
   const district = within(view.getByRole('region', { name: '장소 기록' }))
   await district.findByText(/관계 1건은 기록 당시의 두 문장을 확인할 수 없습니다/)
   expect(district.queryByText('부두 개방')).toBeNull()
+  // The old selection is gone. A new relation must not silently take
+  // its place as the subject of the reader's question.
+  expect((view.getByRole('button', { name: '지금 해설' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(host.requests).toEqual([])
+  click(/r3 ·/)
   click('지금 해설')
   await waitFor(() => expect(host.requests[0]?.incomplete).toContain('memory'))
-  expect(host.requests[0]?.evidence).toHaveLength(1)
+  expect(host.requests[0]?.evidence).toEqual([{ kind: 'memory', seq: 3 }])
 })
 
 it('excludes mismatched memory revisions, never turns a failed ledger into a zero and rejects invented sources', async () => {

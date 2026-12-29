@@ -64,6 +64,10 @@ export type ServerRead =
   | 'artifact_checks'
   /** The memory the Keepers share: `Query.worldMemory`, and what changed in it over a time window. */
   | 'world_memory'
+  /** The writer health rows of `Query.worldMemory` also follow individual Keeper activity. */
+  | 'world_writers'
+  /** On-demand classifications and sources visible to the current reader. */
+  | 'curator_conflicts'
   /** The tools and how often each was called, `Query.dashboardTools`. */
   | 'tool_catalog'
   /** The tool calls of a time window: `Query.toolSeries` and `Query.toolQuality`. */
@@ -82,7 +86,7 @@ export const TOPIC_READS: ReadsByName = {
   keeper_runtime_trace: [],
   keeper_sandbox: [],
   keeper_turns: ['connector_turns', 'ask_followup'],
-  keeper_memory_health: [],
+  keeper_memory_health: ['world_writers'],
   // A runtime input or the Keeper roster changed. The account list names the model of each Runtime
   // from runtime.toml.
   runtime_resolved: ['runtime_resolved', 'model_settings', 'provider_accounts'],
@@ -124,8 +128,9 @@ export const TOPIC_READS: ReadsByName = {
   // the disk again on each read.
   host_disk: ['host_disk'],
   provider_accounts: ['provider_accounts'],
-  // A person made a Keeper, gave it a Runtime or set who reads it.
-  personal_keepers: ['personal_keepers'],
+  // Includes a change to who can read a personal Keeper. Neither the
+  // shared ledger revision nor the visible text has to change with it.
+  personal_keepers: ['personal_keepers', 'world_memory', 'curator_conflicts'],
   // Something the Shell counts changed: the running Keepers, a turn, the Tasks, the agents, the Keeper
   // groups, the Runtimes or the 24-hour cost.
   shell: ['shell'],
@@ -170,7 +175,8 @@ export const DATASET_READS: ReadsByName = {
 const EVENT_READS: ReadsByName = {
   // runtime.toml was saved, by any writer, and the values hold. `runtime_resolved` also comes each time the standing
   // of an account moves, which no setting shows.
-  runtime_config_changed: ['settings'],
+  // The saved file also sets the operator's [keeper_readers].
+  runtime_config_changed: ['settings', 'world_memory', 'curator_conflicts'],
   // The worker of a plugin with tools for Keepers began to serve, or ended.
   lane_addon_exports_changed: ['lane_addon_workers'],
 }

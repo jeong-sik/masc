@@ -7,8 +7,10 @@ import { participants, PLACES_IN_ORDER, trail, type District, type Place, type R
 export type Mode = 'observe' | 'imagine'
 export type Selection = {
   readonly place: Place
-  /** A place follows its lead story. An individual stops on that exact record. */
+  /** An individual stops on that exact record. A place shows its lead story. */
   readonly key: string | null
+  /** Without an explicit follow, pin the first available memory on entry. */
+  readonly follow?: true
   /** A comparison pins both endpoints. Do not silently slide it forward. */
   readonly compareTo?: string
   readonly collection?: false

@@ -5,7 +5,7 @@ type store =
   ; remove : Keeper_meta_contract.keeper_meta -> (unit, string) result
   }
 
-val memory_health_moved : base_path:string -> keeper_name:string -> unit
+val memory_health_moved : Keeper_memory_health_input.impact -> base_path:string -> keeper_name:string -> unit
 
 val creates_or_removes_meta : Keeper_owner_reducer.persistence_intent -> bool
 

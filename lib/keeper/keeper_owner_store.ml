@@ -30,7 +30,7 @@ let set_metadata_fault (a : Actor.t) ~moves_roster detail =
        before its durability became uncertain. Revalidate that observation. *)
     Keeper_row_broadcast.changed ~keeper_name;
     if moves_roster then Keeper_row_broadcast.roster_changed ();
-    Keeper_meta_commit.memory_health_moved ~base_path:a.owner.base_path ~keeper_name
+    Keeper_meta_commit.memory_health_moved Inventory ~base_path:a.owner.base_path ~keeper_name
 ;;
 
 let set_operation_fault (a : Actor.t) fault =
@@ -98,7 +98,8 @@ let commit_metadata (a : Actor.t) transition =
         meta.Keeper_meta_contract.runtime.trace_id)
     in
     if not (Option.equal Keeper_id.Trace_id.equal (trace before) (trace after))
-    then Keeper_meta_commit.memory_health_moved ~base_path ~keeper_name;
+    then Keeper_meta_commit.memory_health_moved
+      (if moves_roster then Inventory else Health_only) ~base_path ~keeper_name;
     Ok ()
 ;;
 

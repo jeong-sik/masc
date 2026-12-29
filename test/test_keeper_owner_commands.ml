@@ -624,14 +624,14 @@ let test_memory_health_hears_a_new_trace_or_meta () =
   let told = ref [] in
   Eio.Switch.on_release sw
     (Keeper_memory_health_input.subscribe
-       (fun { Keeper_memory_health_input.keepers_dir; keeper_id } ->
-          told := (keepers_dir, keeper_id) :: !told));
+       (fun { Keeper_memory_health_input.keepers_dir; keeper_id; impact } ->
+          told := ((keepers_dir, keeper_id), impact = Inventory) :: !told));
   let take () =
     let seen = List.rev !told in
     told := [];
     seen
   in
-  let told_as = check (list (pair string string)) in
+  let told_as = check (list (pair (pair string string) bool)) in
   let path = Filename.concat base_path "operations.sqlite3" in
   let owner =
     owner_ok
@@ -643,7 +643,7 @@ let test_memory_health_hears_a_new_trace_or_meta () =
   in
   let current () = Option.get (Keeper_owner.projection owner).meta in
   ignore (owner_ok (Keeper_owner.apply_meta owner (Create (make_meta "heard"))));
-  told_as "a created meta" [ runtime_keepers_dir, "heard" ] (take ());
+  told_as "a created meta adds a Keeper" [ (runtime_keepers_dir, "heard"), true ] (take ());
   ignore (owner_ok (Keeper_owner.apply_meta owner (assign_task "same-trace")));
   ignore (owner_ok (Keeper_owner.apply_meta owner (usage_commit (current ()))));
   told_as "changes that keep the trace say nothing" [] (take ());
@@ -653,12 +653,12 @@ let test_memory_health_hears_a_new_trace_or_meta () =
     | Error detail -> fail detail
   in
   ignore (owner_ok (Keeper_owner.apply_meta owner (usage_commit ~next_trace_id (current ()))));
-  told_as "a new trace" [ runtime_keepers_dir, "heard" ] (take ());
+  told_as "a new trace changes only health" [ (runtime_keepers_dir, "heard"), false ] (take ());
   ignore
     (owner_ok
        (Keeper_owner.apply_meta owner
           (Delete_if_snapshot (Keeper_meta_json.Snapshot_digest.of_meta (current ())))));
-  told_as "a removed meta" [ runtime_keepers_dir, "heard" ] (take ())
+  told_as "a removed meta drops a Keeper" [ (runtime_keepers_dir, "heard"), true ] (take ())
 ;;
 
 (* A full mailbox takes the command in the same scheduler pass the owner

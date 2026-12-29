@@ -37,17 +37,20 @@ let install ~sw ~mono_clock ~(config : Workspace.config) =
     Keeper_memory_health.watch_fleet
       ~base_path ~config_keepers_dir ~runtime_keepers_dir
   in
-  let written ~keepers_dir ~keeper_id =
+  let written (impact : Keeper_memory_health_input.impact) ~keepers_dir ~keeper_id =
     let feeds_fleet = invalidate ~keepers_dir ~keeper_id in
     (* The workspace inventory also follows configuration and removals
        at the original root while a different memory table is active. *)
-    if feeds_fleet || String.equal keepers_dir config_keepers_dir then world_changed ();
+    (match impact with
+     | Health_only -> ()
+     | Inventory ->
+       if feeds_fleet || String.equal keepers_dir config_keepers_dir then world_changed ());
     if feeds_fleet then enqueue (Workspace_dataset_event.Memory_health { keeper = keeper_id })
   in
   let unsubscribe_inputs =
     Keeper_memory_health_input.subscribe
-      (fun { Keeper_memory_health_input.keepers_dir; keeper_id } ->
-         written ~keepers_dir ~keeper_id)
+      (fun { Keeper_memory_health_input.keepers_dir; keeper_id; impact } ->
+         written impact ~keepers_dir ~keeper_id)
   in
   let unsubscribe_commits =
     Keeper_memory_commit_notifications.subscribe
@@ -57,7 +60,7 @@ let install ~sw ~mono_clock ~(config : Workspace.config) =
         ; store = Keeper_memory_commit_notifications.(Ordinary | Source_bound)
         ; revision = _
         }
-      -> written ~keepers_dir ~keeper_id)
+      -> written Inventory ~keepers_dir ~keeper_id)
   in
   let unsubscribe_world =
     Workspace_memory_changed.subscribe (fun ~directory ->

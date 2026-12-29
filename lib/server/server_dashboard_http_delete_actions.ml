@@ -1283,7 +1283,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
       ~finally:(fun () ->
         Dated_jsonl.directories_removed ();
         Keeper_row_facts.decision_records_removed ();
-        Keeper_memory_health_input.written ~keepers_dir ~keeper_id:keeper_name)
+        Keeper_memory_health_input.written Inventory ~keepers_dir ~keeper_id:keeper_name)
       (fun () ->
         Eio_context.run_on_owner_domain (fun () ->
           Keeper_memory_lane.with_librarian_purge

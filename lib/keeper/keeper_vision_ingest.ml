@@ -126,7 +126,7 @@ let record_eviction ?base_path ~keeper_name ~mode ~(result : eviction_result) ~r
       Keeper_metrics.(to_string VisionIngestErrors)
       ~labels:[ "keeper", keeper_name; "reason", reason ]
       ();
-    Keeper_memory_health_input.written
+    Keeper_memory_health_input.written Health_only
       ~keepers_dir:(Keeper_vision_tool.vision_keepers_dir ?base_path ())
       ~keeper_id:keeper_name
   | Eviction_ok -> ()

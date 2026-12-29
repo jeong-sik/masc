@@ -257,32 +257,16 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
   const questionRef = useRef<HTMLTextAreaElement>(null)
 
   const ended = edition && endedTurns(scene, edition.story.selected)
+  const checking = pick && (scene[pick.place].state === 'loading' || scene[pick.place].state === 'stale')
 
   return html`<section ref=${anchor} tabIndex=${-1} className="wl-guide" aria-label="세계 해설">
     <div className="wl-flex">
-      <h2>${speaker}</h2>
+      <h2>AI 해설 · ${speaker}</h2>
       ${!pick && mode === 'observe' && html`<button type="button" className="btn-ghost btn-sm"
         aria-pressed=${automatic} disabled=${!automatic && (!canFollow || loading)}
         onClick=${() => automatic ? stop() : setAutomatic(true)}>
         ${automatic ? '실시간 해설 끄기' : '실시간 해설 켜기'}
       </button>`}
-    </div>
-    ${automatic && !canFollow && html`<p role="status">새 기록을 확인할 때까지 자동 해설을 쉽니다.</p>`}
-    <div aria-live="polite">
-      ${edition && (ended === null
-        ? html`<p>발췌한 기록이 달라졌거나 확인되지 않아 이전 해설을 숨겼습니다.</p>`
-        : html`
-          ${ended.size > 0 && html`<p>해설에 사용한 턴 중 관측 이후 끝난 턴이 있습니다.</p>`}
-          <${Report} edition=${edition} point=${point} ended=${ended} scene=${scene} />
-        `)}
-      ${problem && html`<p className="wl-warning" role="alert">${problem}</p>`}
-      ${loading && html`<p>근거를 읽고 있습니다… <button type="button" className="btn-ghost btn-sm" onClick=${() => {
-        stop()
-        queueMicrotask(() => {
-          if (questionRef.current?.isConnected) questionRef.current.focus()
-        })
-      }}>중단</button>
-        <small>중단해도 서버에서 후속 모델을 호출할 수 있습니다.</small></p>`}
     </div>
     <form onSubmit=${(event: SubmitEvent<HTMLFormElement>) => {
       event.preventDefault()
@@ -301,22 +285,18 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
             setProblem(null)
           }} /> 가정해 보기</label>
       </div>
-      ${target && scene[target.pick.place].reportRead ? html`<small id="wl-subject">질문할 기록을 다시 읽고 있습니다.</small>`
-        : moved ? html`<small className="wl-warning" id="wl-subject" role="status">
+      ${checking ? html`<small className="wl-subject" id="wl-subject">질문할 기록을 다시 확인하고 있습니다.</small>`
+        : moved ? html`<small className="wl-subject wl-warning" id="wl-subject" role="status">
         작성 중인 질문의 기록이 달라졌거나 지금 확인되지 않습니다. 대상을 확인해야 보낼 수 있습니다.
       </small>` : pick?.collection && rows.length > 0 ? html`<small className="wl-subject" id="wl-subject">
         기억 ${rows.length}건에서 질문에 맞는 근거를 찾습니다. 다른 장소의 기록은 보내지 않습니다.
+      </small>` : pick && !rows[0] ? html`<small className="wl-subject" id="wl-subject">
+        해설할 수 있는 기록이 없습니다. 목록에서 다른 기록을 선택하세요.
       </small>` : pick && rows[0] && html`<small className="wl-subject" id="wl-subject">
         ${target && '질문 대상 고정 · '}${rows[0].title} · ${rows[0].line}${pick.compareTo && rows[1] && ` → ${rows[1].title} · ${rows[1].line}`}
       </small>`}
-      ${rebind && fresh[0] && html`<button type="button" className="btn-ghost btn-sm wl-retarget"
-          disabled=${loading || lost} onClick=${() => {
-            compose({ words, target: bind(scene, requested, fresh) })
-            setEdition(null)
-            setProblem(null)
-          }}>질문 대상 변경 · ${requested?.collection ? collectionName : `${fresh[0].title} · ${fresh[0].line}`}</button>`}
-      <textarea ref=${questionRef} id="wl-question" aria-describedby=${moved || (pick && rows[0]) ? 'wl-subject' : undefined}
-        rows="2" value=${words} disabled=${pick && !rows[0] && !words}
+      <textarea ref=${questionRef} id="wl-question" aria-describedby=${pick ? 'wl-subject' : undefined}
+        rows="2" value=${words} readOnly=${pick && !rows[0] && !words}
         aria-invalid=${tooLong ? true : undefined} aria-errormessage=${tooLong ? 'wl-question-limit' : undefined}
         placeholder=${mode === 'imagine' ? '이 규칙이 바뀐다면 어떤 일이 생길까?'
           : pick?.compareTo ? '그 뒤로 어떻게 달라졌어?' : '여기서 지금 무슨 일이 일어나고 있어?'}
@@ -327,13 +307,19 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
       ${limits && tooLong && html`<small role="alert" className="wl-warning" id="wl-question-limit">
         질문을 ${limits.questionChars}자 이내로 줄여 주세요. 입력한 내용은 그대로 두었습니다.
       </small>`}
-      <${Scope} gaps=${gaps} />
       <div className="wl-flex">
         ${!moved && html`<${Preview} rows=${rows} focused=${Boolean(pick)} />`}
         <button type="submit" className="btn-primary" disabled=${!ready || loading || tooLong || (blank && mode === 'imagine')} aria-busy=${loading}>
           ${mode === 'imagine' ? '가상 장면 보기' : !blank ? '물어보기' : pick?.compareTo ? '변화 해설' : '지금 해설'}
         </button>
       </div>
+      ${rebind && fresh[0] && html`<button type="button" className="btn-ghost btn-sm wl-retarget"
+          disabled=${loading || lost} onClick=${() => {
+            compose({ words, target: bind(scene, requested, fresh) })
+            setEdition(null)
+            setProblem(null)
+          }}>질문 대상 변경 · ${requested?.collection ? collectionName : `${fresh[0].title} · ${fresh[0].line}`}</button>`}
+      <${Scope} gaps=${gaps} />
     </form>
     <small>${limits && `질문은 ${limits.questionChars}자까지 보낼 수 있습니다. `}
       ${(!pick || pick.place === 'memory') && (scene.memory.memoryScope === 'current'
@@ -347,5 +333,22 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
         ? '선택한 기록과 함께 읽은 기억은 인용에서 빠져도 검토에 보냅니다. '
         : '선별한 기억은 인용에서 빠져도 검토에 보냅니다. ')}
       ${!pick && '실시간 해설은 변경 시 분당 최대 한 번 요청합니다. '}외부 모델에 자료가 전송될 수 있고 여러 번의 호출로 비용이 발생할 수 있습니다.</small>
+    ${automatic && !canFollow && html`<p role="status">새 기록을 확인할 때까지 자동 해설을 쉽니다.</p>`}
+    <div aria-live="polite">
+      ${edition && (ended === null
+        ? html`<p>발췌한 기록이 달라졌거나 확인되지 않아 이전 해설을 숨겼습니다.</p>`
+        : html`
+          ${ended.size > 0 && html`<p>해설에 사용한 턴 중 관측 이후 끝난 턴이 있습니다.</p>`}
+          <${Report} edition=${edition} point=${point} ended=${ended} scene=${scene} />
+        `)}
+      ${problem && html`<p className="wl-warning" role="alert">${problem}</p>`}
+      ${loading && html`<p>근거를 읽고 있습니다… <button type="button" className="btn-ghost btn-sm" onClick=${() => {
+        stop()
+        queueMicrotask(() => {
+          if (questionRef.current?.isConnected) questionRef.current.focus()
+        })
+      }}>중단</button>
+        <small>중단해도 서버에서 후속 모델을 호출할 수 있습니다.</small></p>`}
+    </div>
   </section>`
 }

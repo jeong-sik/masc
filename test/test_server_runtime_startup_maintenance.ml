@@ -448,6 +448,25 @@ let test_prune_settled_verifier_executions () =
   let live_dir = mk_exec live_digest old_ts in
   let old_dir = mk_exec settled_old_digest old_ts in
   let fresh_dir_exec = mk_exec settled_fresh_digest fresh_ts in
+  (* A review record that cannot be read may name any execution, so the prune
+     removes none while there is one. *)
+  let unreadable_record =
+    List.fold_left
+      Filename.concat
+      (Masc.Lane_addon_store.root store)
+      [ Masc.Lane_addon_store.tool_request_owners_directory
+      ; Agent_core_sha256.hex Masc.Verifier_review_owner.scope
+      ; Agent_core_sha256.hex "verif-unreadable:attempt-0" ^ ".json"
+      ]
+  in
+  (match Fs_compat.save_file_atomic_strict unreadable_record "{" with
+   | Ok () -> ()
+   | Error detail -> Alcotest.fail detail);
+  (match SM.prune_settled_verifier_executions ~now ~base_path ~days:30 () with
+   | Error _ -> ()
+   | Ok n -> Alcotest.failf "pruned %d executions past an unreadable review record" n);
+  Alcotest.(check bool) "nothing removed past an unreadable record" true (Sys.file_exists old_dir);
+  Sys.remove unreadable_record;
   let removed =
     match SM.prune_settled_verifier_executions ~now ~base_path ~days:30 () with
     | Ok n -> n

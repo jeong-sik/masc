@@ -156,7 +156,7 @@ val binding_reply_limit : (string * Yojson.Safe.t) list -> (int, string) result
     number. *)
 type namespace_entry = Record_entry | Staged_entry | Unknown_entry
 val tool_request_owner_entry : string -> namespace_entry
-(** How {!tool_request_owner_inventory} treats one name in a scope directory:
+(** How {!fold_tool_request_owner_inventory} treats one name in a scope directory:
     a record, an interrupted staged write it skips, or an entry that fails the
     whole inventory. *)
 val save_binding : t -> instance_id:string -> Yojson.Safe.t -> (unit, string) result
@@ -269,15 +269,23 @@ val load_tool_request : t -> scope:string -> request_id:string ->
     {!load_tool_request_owner} apply to both files. [None] means no record; a
     body that is not there is [None] beside the record, and the caller compares
     the bytes with its digest. *)
-val tool_request_owner_inventory : t -> scope:string -> ((string * Yojson.Safe.t) list, string) result
-(** Complete sorted published [.json] records in one scope, with filenames for
-    the consumer's exact key/schema validation. Missing descendants under an
-    existing owned parent return an empty list; errors and a listed file that
-    disappears never do. Every file is a regular single-link owned record.
-    The whole blocking scope runs on one system thread in Eio, under the same
-    original-scope serializer as publication and known-ID reads. This is not an
-    atomic multi-record transaction; callers retain their process lease and
-    serialization and revalidate the original record before effects. *)
+val fold_tool_request_owner_inventory :
+  t -> scope:string -> init:'a ->
+  f:('a -> file_name:string -> Yojson.Safe.t -> ('a, string) result) ->
+  ('a, string) result
+(** Fold over the published [.json] records of one scope in filename order,
+    with filenames for the consumer's exact key/schema validation. [f] takes a
+    record before the next file is read, so what stays in memory is what [f]
+    keeps. Missing descendants under an existing owned parent give [init];
+    errors and a listed file that disappears never do. An error, of a read, of
+    [f], or of a directory that changed meanwhile, rejects the whole fold, so
+    [f] must do nothing but build its answer. Every file is a regular
+    single-link owned record.
+    The whole blocking scope, [f] included, runs on one system thread in Eio,
+    under the same original-scope serializer as publication and known-ID reads:
+    [f] must not read or write this store. This is not an atomic multi-record
+    transaction; callers retain their process lease and serialization and
+    revalidate the original record before effects. *)
 val tool_request_scope_with_bodies : t -> scope:string ->
   request_digest_of:(Yojson.Safe.t -> (string, string) result) ->
   ((string * Yojson.Safe.t * string option) list option, string) result
@@ -302,10 +310,13 @@ val tool_request_chain_with_bodies : t -> scope:string ->
 type owner_metadata_observation =
   | Published_owner_metadata of string * Yojson.Safe.t
   | Malformed_owner_json
-val observe_tool_request_owner_metadata :
-  t -> scope:string -> (owner_metadata_observation list, string) result
-(** Observe the same scope through the same owned, durable file and directory
-    checks as {!tool_request_owner_inventory}. Only a JSON parse failure after
+val fold_observed_tool_request_owner_metadata :
+  t -> scope:string -> init:'a ->
+  f:('a -> owner_metadata_observation -> ('a, string) result) ->
+  ('a, string) result
+(** Observe the same scope, one record at a time, through the same owned,
+    durable file and directory checks as {!fold_tool_request_owner_inventory},
+    with the same rules for [f]. Only a JSON parse failure after
     a verified read is represented as an individual [Malformed_owner_json];
     filesystem, sync, ownership, unknown-entry and membership failures reject
     the whole observation. This partial view grants no execution authority. *)
@@ -318,7 +329,7 @@ val fold_tool_request_owner_inventory_all :
     scope-directory name, filename and parsed record JSON at a time to [f].
     The names are the actual ones on disk, for the Owner's strict key check.
     Reads use the same descriptor/no-follow/durability checks and per-scope
-    publication serializer as {!tool_request_owner_inventory}. Malformed
+    publication serializer as {!fold_tool_request_owner_inventory}. Malformed
     names, vanished listed entries or any unreadable scope fail the whole
     fold. Scope membership is checked again before return; individual scope
     reads are serialized, not one cross-scope atomic snapshot. No Keeper
@@ -444,14 +455,16 @@ val publish_for_keeper : base_path:string -> t -> Yojson.Safe.t ->
     published body and not by that body's text. No message is sent here. *)
 
 module For_testing : sig
-  val tool_request_owner_inventory :
+  val fold_tool_request_owner_inventory :
     after_listing:(string -> unit) -> sync_file:(Unix.file_descr -> unit) ->
-    sync_parent:(Unix.file_descr -> unit) -> t -> scope:string ->
-    ((string * Yojson.Safe.t) list, string) result
-  val observe_tool_request_owner_metadata :
+    sync_parent:(Unix.file_descr -> unit) -> t -> scope:string -> init:'a ->
+    f:('a -> file_name:string -> Yojson.Safe.t -> ('a, string) result) ->
+    ('a, string) result
+  val fold_observed_tool_request_owner_metadata :
     after_listing:(string -> unit) -> sync_file:(Unix.file_descr -> unit) ->
-    sync_parent:(Unix.file_descr -> unit) -> t -> scope:string ->
-    (owner_metadata_observation list, string) result
+    sync_parent:(Unix.file_descr -> unit) -> t -> scope:string -> init:'a ->
+    f:('a -> owner_metadata_observation -> ('a, string) result) ->
+    ('a, string) result
   val remove_binding : sync_parent:(string -> unit) -> t -> instance_id:string -> (unit, string) result
   val binding_inventory : sync_parent:(string -> unit) -> root:string -> binding_inventory
   val issue_detail : Fs_compat.owned_regular_file_read_error -> string

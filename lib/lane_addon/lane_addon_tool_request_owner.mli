@@ -52,6 +52,13 @@ val load : store:Lane_addon_store.t -> scope:string -> request_id:string ->
     bytes do not match the record's digest, are errors. This restores a known
     ID, not restart discovery or permission to dispatch or commit. The caller
     owns workspace authority. *)
+val fold : store:Lane_addon_store.t -> scope:string -> init:'a -> f:('a -> Record.t -> 'a) ->
+  ('a, error) result
+(** What {!discover} reads, given to [f] one record at a time in the order
+    {!discover} lists them. A scope only grows, so a caller that needs a part
+    of each record folds, and holds that part alone. [f] runs while the scope
+    is held: it must not read or write the store. An error rejects the whole
+    fold, also when [f] has seen records. *)
 val discover : store:Lane_addon_store.t -> scope:string -> (Record.t list, error) result
 (** Read and strictly validate every published record in this scope, including
     its exact hashed filename, canonical summary and complete progress
@@ -64,8 +71,12 @@ val discover : store:Lane_addon_store.t -> scope:string -> (Record.t list, error
     serialized owner. *)
 type observation_issue = Malformed_owner_metadata
 type observation = private { records : Record.t list; issues : observation_issue list }
-val observe : store:Lane_addon_store.t -> scope:string -> (observation, error) result
+val observe : store:Lane_addon_store.t -> scope:string -> keep:(Record.t -> bool) ->
+  (observation, error) result
 (** Observe individually valid metadata without reading request bodies.
+    [records] are the ones [keep] answers true for; the others are dropped as
+    they are read. [keep] runs while the scope is held: it must not read or
+    write the store.
     Malformed JSON or owner schema becomes an unattributable issue alongside
     known records. A mismatched physical scope/key, filesystem, ownership,
     sync or directory error rejects the whole observation. This partial,

@@ -638,8 +638,8 @@ let all_pending_commits ~terminal_pending ~store ~installation_id ~package_id =
     let* record = as_load_error (Owner.load_listed ~store record) in
     as_corrupt (retained_of_record ~installation_id ~package_id record) |> Result.map (fun retained -> [retained])
   in
-  let+ observation = as_load_error (Owner.observe ~store ~scope) in
+  let+ observation = as_load_error (Owner.observe ~store ~scope ~keep:unsettled) in
   let { pending; unreadable } =
-    List.filter unsettled observation.Owner.records
+    observation.Owner.records
     |> recover_each ~terminal_pending ~name:(fun record -> "record " ^ Owner.Record.request_id record) ~read in
   { pending = List.sort by_verification_and_attempt pending; unreadable }, List.length observation.issues

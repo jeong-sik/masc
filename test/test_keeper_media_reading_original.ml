@@ -341,8 +341,9 @@ let test_store_corruption_refuses () =
            (Store.tool_request_body_path ~scope:Owner.scope ~request_digest:record.request_digest) in
        save path "{}"
      | Malformed | Not_regular ->
-       let entries = strings (Store.tool_request_owner_inventory fixture.store ~scope:Owner.scope) in
-       let name = match entries with [name,_] -> name | [] | _ :: _ :: _ -> fail "expected one actual record" in
+       let names = strings (Store.fold_tool_request_owner_inventory fixture.store ~scope:Owner.scope
+           ~init:[] ~f:(fun names ~file_name _json -> Ok (file_name :: names))) in
+       let name = match names with [name] -> name | [] | _ :: _ :: _ -> fail "expected one actual record" in
        let path = Filename.concat (Filename.concat (Filename.concat (Store.root fixture.store)
            Store.tool_request_owners_directory) (Agent_core_sha256.hex Owner.scope)) name in
        if fault = Malformed then save path "{"

@@ -25,8 +25,10 @@ let path root id = Filename.concat (directory root) (Agent_core_sha256.hex id ^ 
 let save path bytes = get (Fs_compat.save_file_atomic_strict path bytes)
 let fail_inventory value = match value with Error _ -> () | Ok _ -> Alcotest.fail "failed inventory became complete"
 let fail_load value = match value with Error _ -> () | Ok _ -> Alcotest.fail "unsafe original became valid or absent"
+let every (_ : Owner.Record.t) = true
 let inventory ?(after_listing=fun _ -> ()) ?(sync_file=Unix.fsync) ?(sync_parent=Unix.fsync) store =
-  Store.For_testing.tool_request_owner_inventory ~after_listing ~sync_file ~sync_parent store ~scope
+  Store.For_testing.fold_tool_request_owner_inventory ~after_listing ~sync_file ~sync_parent store ~scope
+    ~init:[] ~f:(fun rows ~file_name json -> Ok ((file_name,json) :: rows))
 let test_restart_discovers_original_input_progress_and_scope () = with_store (fun root store ->
   retain store "a";retain store "b";retain ~scope:"other-owner" store "outside";
   let original = some (owned (load store "a")) in
@@ -248,7 +250,7 @@ let test_partial_observation_keeps_verified_metadata_only () = with_store (fun r
   let damaged_path = path root "damaged" in
   let original = Fs_compat.load_file damaged_path in
   let expect_partial () =
-    let observation = owned (Owner.observe ~store ~scope) in
+    let observation = owned (Owner.observe ~store ~scope ~keep:every) in
     Alcotest.(check (list string)) "the unrelated valid record remains observable"
       ["valid"] (List.map Owner.Record.request_id observation.records);
     Alcotest.(check int) "malformed metadata remains an unattributable issue" 1
@@ -269,7 +271,7 @@ let test_partial_observation_keeps_verified_metadata_only () = with_store (fun r
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
       Alcotest.fail "fixture original record is not an object" in
   save damaged_path (Yojson.Safe.to_string mismatched_key);
-  fail_inventory (Owner.observe ~store ~scope);
+  fail_inventory (Owner.observe ~store ~scope ~keep:every);
   let fields = match Yojson.Safe.from_string original with
     | `Assoc fields -> fields
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
@@ -282,23 +284,78 @@ let test_partial_observation_keeps_verified_metadata_only () = with_store (fun r
     ] in
   List.iter (fun json ->
     save damaged_path (Yojson.Safe.to_string json);
-    fail_inventory (Owner.observe ~store ~scope)) conflicting_claims;
+    fail_inventory (Owner.observe ~store ~scope ~keep:every)) conflicting_claims;
   save damaged_path original;
   let wrong_filename = Filename.concat (directory root) "wrong-key.json" in
   save wrong_filename "{invalid JSON";
-  fail_inventory (Owner.observe ~store ~scope);
+  fail_inventory (Owner.observe ~store ~scope ~keep:every);
   Sys.remove wrong_filename;
   let unknown = Filename.concat (directory root) "unknown-entry" in
   save unknown original;
-  fail_inventory (Owner.observe ~store ~scope);
+  fail_inventory (Owner.observe ~store ~scope ~keep:every);
   Sys.remove unknown;
   let observe ?(after_listing=fun _ -> ()) ?(sync_file=Unix.fsync) ?(sync_parent=Unix.fsync) () =
-    Store.For_testing.observe_tool_request_owner_metadata ~after_listing ~sync_file ~sync_parent store ~scope in
+    Store.For_testing.fold_observed_tool_request_owner_metadata ~after_listing ~sync_file ~sync_parent store ~scope
+      ~init:0 ~f:(fun seen (_ : Store.owner_metadata_observation) -> Ok (seen + 1)) in
   let fail_sync _ = raise (Unix.Unix_error (Unix.EIO,"fsync","fixture")) in
   fail_inventory (observe ~sync_file:fail_sync ());
   fail_inventory (observe ~sync_parent:fail_sync ());
   fail_inventory (observe ~after_listing:(fun _ -> Sys.remove damaged_path) ()))
 ;;
+
+(* A scope of thousands of records is read at every start. Each record is given
+   over before the next file is opened, so the reader never holds them all. *)
+let test_a_fold_gives_each_record_before_it_reads_the_next () = with_store (fun _root store ->
+  let ids = ["a";"b";"c"] in
+  List.iter (retain store) ids;
+  let reads = ref 0 in
+  let sync_file descriptor = incr reads; Unix.fsync descriptor in
+  let rec strictly_increasing = function
+    | earlier :: (later :: _ as rest) -> earlier < later && strictly_increasing rest
+    | [_] | [] -> true in
+  let expect_one_at_a_time what reads_when_given =
+    let given = List.rev reads_when_given in
+    Alcotest.(check int) (what ^ " gives every record") (List.length ids) (List.length given);
+    Alcotest.(check bool) (what ^ " reads a file between two records") true (strictly_increasing given) in
+  expect_one_at_a_time "the strict fold"
+    (get (Store.For_testing.fold_tool_request_owner_inventory ~after_listing:(fun _ -> ()) ~sync_file
+      ~sync_parent:Unix.fsync store ~scope ~init:[]
+      ~f:(fun seen ~file_name:_ _json -> Ok (!reads :: seen))));
+  reads := 0;
+  expect_one_at_a_time "the partial fold"
+    (get (Store.For_testing.fold_observed_tool_request_owner_metadata ~after_listing:(fun _ -> ()) ~sync_file
+      ~sync_parent:Unix.fsync store ~scope ~init:[]
+      ~f:(fun seen (_ : Store.owner_metadata_observation) -> Ok (!reads :: seen)))))
+
+let test_a_fold_answers_as_discovery_or_not_at_all () = with_store (fun root store ->
+  let add ids record = Owner.Record.request_id record :: ids in
+  Alcotest.(check (list string)) "a scope nobody wrote folds to the start" ["start"]
+    (owned (Owner.fold ~store ~scope ~init:["start"] ~f:add));
+  List.iter (retain store) ["a";"b";"c"];
+  let discovered = owned (Owner.discover ~store ~scope) in
+  Alcotest.(check (list string)) "the records discovery lists, in its order"
+    (List.map Owner.Record.request_id discovered)
+    (List.rev (owned (Owner.fold ~store ~scope ~init:[] ~f:add)));
+  (* The damaged record is the last one read: what the fold had by then is not
+     an answer. *)
+  let last = Owner.Record.request_id (List.nth discovered 2) in
+  save (path root last) "{invalid JSON";
+  let given = ref 0 in
+  fail_inventory (Owner.fold ~store ~scope ~init:() ~f:(fun () (_ : Owner.Record.t) -> incr given));
+  Alcotest.(check int) "the records before it were given" 2 !given)
+
+let test_an_observation_keeps_only_what_was_asked_for () = with_store (fun root store ->
+  List.iter (retain store) ["wanted";"other";"damaged"];
+  save (path root "damaged") "{invalid JSON";
+  let wanted record = String.equal (Owner.Record.request_id record) "wanted" in
+  let observation = owned (Owner.observe ~store ~scope ~keep:wanted) in
+  Alcotest.(check (list string)) "the record asked for" ["wanted"]
+    (List.map Owner.Record.request_id observation.records);
+  Alcotest.(check int) "a malformed record is reported whatever is kept" 1 (List.length observation.issues);
+  (* A record under another's name rejects the observation, also when nothing
+     of it would be kept. *)
+  Sys.rename (path root "other") (path root "damaged");
+  fail_inventory (Owner.observe ~store ~scope ~keep:wanted))
 
 let test_listed_disappearance_and_same_name_directory_replacement_are_errors () =
   with_store (fun root store -> retain store "original";
@@ -623,6 +680,12 @@ let () =
   Alcotest.test_case "bad record and unknown entry refuse complete inventory" `Quick test_bad_record_or_unknown_name_never_returns_a_partial_inventory;
   Alcotest.test_case "partial metadata observation keeps verified records and refuses unsafe reads" `Quick
     test_partial_observation_keeps_verified_metadata_only;
+  Alcotest.test_case "a fold gives each record before it reads the next" `Quick
+    test_a_fold_gives_each_record_before_it_reads_the_next;
+  Alcotest.test_case "a fold answers as discovery or not at all" `Quick
+    test_a_fold_answers_as_discovery_or_not_at_all;
+  Alcotest.test_case "an observation keeps only what was asked for" `Quick
+    test_an_observation_keeps_only_what_was_asked_for;
   Alcotest.test_case "listed disappearance and directory replacement" `Quick test_listed_disappearance_and_same_name_directory_replacement_are_errors;
   Alcotest.test_case "symlink hardlink and nonregular records" `Quick test_symlink_hardlink_and_nonregular_records_are_refused;
   Alcotest.test_case "symlink hardlink nonregular and writable bodies" `Quick

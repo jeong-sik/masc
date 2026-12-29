@@ -99,6 +99,17 @@ def exercise(binary, base):
     zero = usage()
     assert zero["input_tokens_subtotal"] == zero["output_tokens_subtotal"] == 0
     assert zero["positive_ledger_cost_usd_subtotal"] is None
+    assert zero["cost_usd_subtotal"] is None
+    rows(settled("free", cost_usd=0, cost_usd_source="reported_zero",
+                 cost_status_reason="agent_core_reported_cost"),
+         settled("contradiction", cost_usd=12, cost_usd_source="computed",
+                 cost_status_reason="agent_core_cost_unreported"))
+    free = usage()
+    assert free["cost_usd_subtotal"] == 0 and free["readings_with_reported_cost"] == 1
+    assert free["positive_ledger_cost_usd_subtotal"] is None
+    general = run("--period", "all", "--task", "task-001")
+    assert general["total_cost_usd_known"] == 0 and general["missing_cost_entries"] == 1
+    assert general["cost_complete"] is False and general["tokens_complete"] is True
 
     rows(settled("ok"), settled("ok", usage_projection="raw_observation", usage_scope="per_request"),
          settled("ok", usage_projection="resolved_attempt_delta", routing_run_id="attempt",
@@ -119,7 +130,37 @@ def exercise(binary, base):
         "task_ids_with_measured_tokens": 1, "readings_with_tokens": 2,
         "input_tokens_subtotal": 6, "output_tokens_subtotal": 4,
         "readings_with_positive_cost": 2, "positive_ledger_cost_usd_subtotal": 0.5,
+        "readings_with_reported_cost": 2, "cost_usd_subtotal": 0.5,
     }
+    rows(settled("cross"), settled("cross", "outside", agent="different"),
+         settled("good", cost_usd=0.125), settled("raw", usage_projection="raw_observation",
+                 usage_scope="per_request", cost_usd=10))
+    for scope in [("--agent", "worker"), ("--task", "task-001")]:
+        general = run("--period", "all", *scope)
+        assert general["total_entries"] == 1 and general["conflicting_inference_keys"] == 1
+        assert general["total_cost_usd_known"] == 0.125 and not general["cost_complete"]
+        assert general["total_tokens_known"] == 5 and not general["tokens_complete"]
+    rows(settled("charge", input_tokens=-1, usage_trust="untrusted", cost_usd=3),
+         settled("no-usage", usage_missing=True, input_tokens=None, output_tokens=None, cost_usd=None))
+    gaps = run("--period", "all")
+    assert gaps["total_tokens_known"] is None and gaps["total_cost_usd_known"] == 3
+    assert gaps["incomplete_token_entries"] == 2 and gaps["usage_missing_entries"] == 1
+    assert gaps["by_agent"][0]["cost_usd_known"] == 3
+    assert gaps["by_agent"][0]["tokens_known"] is None
+    rows(settled("untrusted", usage_trust="untrusted", cost_usd=0.5),
+         settled("anomaly", usage_anomaly=True, cost_usd=0.25),
+         settled("uncertain-free", usage_trust="untrusted", input_tokens=0,
+                 output_tokens=0, cost_usd=0, cost_status_reason="no_billable_tokens"))
+    trust = usage()
+    assert trust["readings_with_tokens"] == 0 and trust["input_tokens_subtotal"] is None
+    assert trust["readings_with_reported_cost"] == 2 and trust["cost_usd_subtotal"] == 0.75
+    trust_report = run("--period", "all")
+    assert trust_report["total_tokens_known"] is None
+    assert trust_report["total_cost_usd_known"] == 0.75 and not trust_report["cost_complete"]
+    rows(settled("first", cost_usd=1e308), settled("second", cost_usd=1e308))
+    run("--period", "all", ok=False)
+    rows(settled("big", input_tokens=(1 << 62) - 1, output_tokens=1))
+    run("--period", "all", ok=False)
     rows(settled("padded", " task-001"))
     assert report()["current_linked_task_usage"]["status"] == "unavailable"
     day.write_text("broken\n", encoding="utf-8")
@@ -159,6 +200,41 @@ def exercise(binary, base):
     goal["phase"] = "executing"
     write_json(root / "goals.json", goals)
     assert "completed phase" in run("--goal", "g", ok=False)
+
+    rows(settled("historical", "legacy", source="manual_cli", trace_id=None,
+                 keeper_turn_id=None, agent_core_turn_ordinal=None,
+                 input_tokens=0, output_tokens=0, cost_usd=0))
+    old = run("--period", "all", "--task", "legacy")
+    assert old["total_cost_usd_known"] is None and old["total_tokens_known"] is None
+    unknown = run("--period", "all", "--agent", "unobserved")
+    assert unknown["total_entries"] == 0 and unknown["total_cost_usd_known"] is None
+    assert not unknown["tokens_complete"] and not unknown["cost_complete"]
+
+    log = ("--log", "--agent", "manual", "--model", "fixture")
+    run("--period", "not-a-window", ok=False)
+    run(*log, ok=False)
+    run(*log, "4", "--cost", "1", ok=False)
+    run(*log, "--period", "all", "--tokens", "4", ok=False)
+    run("--report", *log, "--tokens", "4", ok=False)
+    run(*log, "--cost", "nan", ok=False)
+    run(*log, "--tokens", "-1", ok=False)
+    unpriced = run(*log, "--task", "omitted", "--tokens", "8")
+    assert unpriced["logged"] and unpriced["cost_usd"] is None
+    assert unpriced["input_tokens"] == 8 and unpriced["output_tokens"] is None
+    receipt = run(*log, "--task", "explicit", "--cost", "0", "--input-tokens", "0",
+                  "--output-tokens", "0")
+    assert receipt["cost_usd"] == receipt["input_tokens"] == receipt["output_tokens"] == 0
+    explicit = run("--period", "all", "--task", "explicit")
+    assert explicit["total_cost_usd_known"] == 0 and explicit["cost_complete"]
+    assert explicit["total_tokens_known"] == 0 and explicit["tokens_complete"]
+    omitted = run("--period", "all", "--task", "omitted")
+    assert omitted["total_cost_usd_known"] is None and not omitted["cost_complete"]
+    assert omitted["total_tokens_known"] == 8 and not omitted["tokens_complete"]
+    manual = run("--agent", "manual", "--period", "monthly")
+    assert abs(manual["until_unix"] - manual["since_unix"] - 30 * 86400) < 0.001
+    assert manual["total_entries"] == 2 and manual["missing_cost_entries"] == 1
+    assert manual["total_cost_usd_known"] == 0 and not manual["cost_complete"]
+    assert manual["by_agent"][0]["incomplete_token_entries"] == 1
 
 
 if __name__ == "__main__":

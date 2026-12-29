@@ -103,11 +103,10 @@ val to_json :
 val of_json : Yojson.Safe.t -> (t, decode_error) result
 (** Decode only the current row contract. *)
 
-(** Whether the amount of a row is known. The server writes a reading that
-    came without a cost as [cost_usd = 0.0], and says in the same row that the
-    cost was not reported. A row of [masc-cost --log] says neither: there an
-    amount greater than zero is known, and a zero is not, because the command
-    writes the same zero with [--cost 0] and without [--cost]. *)
+(** Whether the amount of a row is known. Older automatic rows may store
+    zero beside a missing-charge verdict. Older manual rows give no way to
+    tell whether a zero was supplied. New manual rows record the presence
+    of each argument. *)
 type cost_reporting =
   | Cost_complete
   | Cost_incomplete
@@ -116,6 +115,28 @@ val cost_reporting_of_json : Yojson.Safe.t -> cost_reporting
 (** A reported amount is independent of token validity. A charge requires
     one finite nonnegative amount with consistent cost fields. A no-token
     verdict cannot certify zero after an estimation failure. *)
+
+type observed_usage = {
+  input : int option;
+  output : int option;
+  price : float option;
+}
+
+val observed_usage : t -> Yojson.Safe.t -> observed_usage
+(** Supply a decoded row and the JSON it came from. A token gap and a
+    charge gap are independent. Older manual zeros are ambiguous.
+    A row marked untrusted may still report a charge, but supplies no
+    counters. With no such marker, validate each counter separately. *)
+
+val observed_cache_tokens : Yojson.Safe.t -> int option * int option
+(** Cache reads and writes from a reported, usable observation. An
+    ambiguous or invalid counter cannot contribute a measured zero. *)
+
+val manual_json :
+  agent:string -> task_id:string option -> model:string -> ts_unix:float ->
+  observed_usage -> (Yojson.Safe.t, string) result
+(** Serialize a manual reading for the existing ledger with an explicit
+    presence flag per amount. Require one or more valid amounts. *)
 
 val store_of_masc_root : string -> Dated_jsonl.t
 val store_of_base_path : base_path:string -> Dated_jsonl.t

@@ -155,6 +155,25 @@ describe('action form', () => {
     expect(buildAction(variants[1]!, {})).toEqual({ kind: 'b' })
   })
 
+  it.each([false, true])('checks the final payload for rounded nested numbers (raw editor %s)', async raw => {
+    const onSubmit = vi.fn()
+    const onInvalid = vi.fn()
+    const operation = { type: 'object', properties: { rows: { type: 'array' } } }
+    const view = render(html`<${LaneAddonActionForm} schema=${raw ? {} : operation} onSubmit=${onSubmit} onInvalid=${onInvalid} />`)
+    const submit = (number: string) => {
+      const rows = `[{"id":${number}}]`
+      fireEvent.input(view.container.querySelector('textarea')!, { target: { value: raw ? `{"rows":${rows}}` : rows } })
+      fireEvent.click(view.container.querySelector('.btn-primary')!)
+    }
+    submit('9007199254740993')
+    submit('1e400')
+    expect(onInvalid).toHaveBeenCalledTimes(2)
+    expect(onSubmit).not.toHaveBeenCalled()
+    submit('9007199254740991')
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ rows: [{ id: Number.MAX_SAFE_INTEGER }] }))
+    view.unmount()
+  })
+
   it('submits the filled inputs', async () => {
     const onSubmit = vi.fn()
     const el = mount(html`<${LaneAddonActionForm} schema=${schema} onSubmit=${onSubmit} onInvalid=${vi.fn()} />`)

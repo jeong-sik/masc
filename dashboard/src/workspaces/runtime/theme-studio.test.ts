@@ -108,6 +108,7 @@ function serve(read: () => Response | Promise<Response> = () => schedules(), fix
       settings = { ...settings, revision: 'r2', jobs: [makeJob(job, order.steps, { answersNow: order.answersNow })] }
       return Response.json({ revision: settings.revision, undo: null, warnings: [], keys_left: [] })
     }
+    if (path === instantPath) return Response.json({ ...body, incarnation: body.expected_incarnation, state: 'confirmed', result: {} })
     if (path === SCHEDULE_CREATE_TOOL_PATH && fixture.create) {
       if (typeof body.schedule_id !== 'string') throw new Error('Missing schedule id')
       return fixture.create(body.schedule_id)
@@ -176,6 +177,7 @@ it('copies an order to this installation only and sends a fresh request for each
   for (const brief of ['   ', '해 뜰 무렵', '소나기']) {
     fireEvent.input(editor.getByRole('textbox'), { target: { value: brief } })
     await act(async () => fireEvent.click(submit))
+    await waitFor(() => expect(submit.hasAttribute('disabled')).toBe(false))
   }
   const commands = writes.slice(1)
   expect(commands).toEqual(['해 뜰 무렵', '소나기'].map(brief => ({ path: instantPath, body: {

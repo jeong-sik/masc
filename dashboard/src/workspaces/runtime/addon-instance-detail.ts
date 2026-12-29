@@ -360,9 +360,11 @@ export function LaneAddonActionForm({ schema, unavailable, row, onSubmit, onInva
     try {
       const value: unknown = showRaw ? JSON.parse(rawJson) : buildAction(open!, draft)
       if (!isRecord(value)) throw new Error('JSON 객체가 필요합니다.')
+      const action = row ? { ...value, ...row.locked } : value
+      if (hasUnsafeNumber(action)) throw new Error('정확하게 전달할 수 없는 숫자가 있습니다. 입력 범위를 확인하세요.')
       sending.current = true
       setBusy(true)
-      await onSubmit(row ? { ...value, ...row.locked } : value)
+      await onSubmit(action)
     } catch (err) {
       onInvalid(err instanceof Error ? err.message : String(err))
     } finally {

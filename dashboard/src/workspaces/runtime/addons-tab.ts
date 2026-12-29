@@ -147,6 +147,7 @@ import { isServingWorker, KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY,
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { ADDON_SETTINGS_VIEW, addonSettingsPath, designBoardPath, entityPath, musicStudioPath, patchbayPath, ROUTE } from '../../routes/paths'
 import { isRecord } from '../../lib/type-guards'
+import { actionBook, ActionReceipts, postAction, type ActionResult } from './addon-action-receipts'
 import { randomUuid } from '../../lib/uuid'
 
 const addonPatchTargets = createPreloadableLazy(async () => (await import('./addon-patch-targets')).AddonPatchTargets)
@@ -229,13 +230,6 @@ function filterRack(rack: Rack, query: string): Rack {
   const cables = rack.cables.filter((cable) => visibleIds.has(cable.toModuleId))
   return { shared, solo, unplaced, refusedFiles, cables }
 }
-
-export type ActionResult =
-  | { readonly kind: 'accepted'; readonly requestId: string; readonly receipt: unknown }
-  | { readonly kind: 'refused'; readonly reason: string }
-  | { readonly kind: 'unconfirmed'; readonly requestId: string }
-  /** The operator declined, or the screen moved to another session before the answer. */
-  | { readonly kind: 'dropped' }
 
 export function AddonsTab(props: WorkspaceViewProps) {
   const musicCap = musicCapability()
@@ -1063,7 +1057,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
     }
   }
 
-  const sendAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>): Promise<ActionResult> => {
+  const selectedWorker = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    selectedWorker.current = !commandUnavailable && !rackError && selectedInstance ? selectedInstance.instance_id : null
+  })
+  const sendAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>, via: 'form' | 'study'): Promise<ActionResult> => {
     if (commandUnavailable) return { kind: 'refused', reason: commandUnavailable }
     if (!canWriteWorkspaceContent(authSession.peek()) || !currentWorker(inst.instance_id)) {
       return { kind: 'refused', reason: '실행할 Add-on이 바뀌었습니다. 목록에서 대상을 다시 확인하세요.' }
@@ -1092,47 +1090,43 @@ export function AddonsTab(props: WorkspaceViewProps) {
       }
       if (!window.confirm(`${inst.title} · 새 작업을 여시겠습니까?\n${String(action.topic ?? '')}\n\n${costNote}\n${submissionNote(scope)}`)) return { kind: 'dropped' }
     }
-    const startEpoch = currentSessionEpoch()
-    const requestId = `req-${randomUuid()}`
-    const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/actions', {
-      instance_id: inst.instance_id,
-      expected_incarnation: inst.incarnation,
-      request_id: requestId,
-      action,
-    })
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return { kind: 'dropped' }
-    if (!res.ok) {
-      if (['unauthorized', 'forbidden', 'csrf_rejected', 'validation', 'not_found', 'conflict_cas'].includes(res.error.kind)) {
-        return { kind: 'refused', reason: `요청이 거절됐습니다. ${res.error.message}` }
-      }
-      setBanner({ kind: 'err', text: `요청 접수 여부를 확인하지 못했습니다. 요청 ID ${requestId}. 다시 제출하기 전에 Add-on 목록을 새로 불러와 작업 상태를 확인하세요.` })
-      return { kind: 'unconfirmed', requestId }
-    }
-    setBanner(null)
-    pushShellToast(`${inst.title}에서 요청을 접수했습니다.`, 'success')
-    return { kind: 'accepted', requestId, receipt: res.value }
+    const allowed = () => mountedRef.current && isEpochCurrent(epoch) && selectedWorker.current === inst.instance_id
+    // StudyControl owns the round, including reading the same id and explicitly starting a new round.
+    const result = via === 'study'
+      ? await postAction({ instance_id: inst.instance_id, expected_incarnation: inst.incarnation, request_id: `req-${randomUuid()}` }, action)
+      : await actionBook(inst)?.send(inst, action, allowed)
+    if (!result || !allowed()) return { kind: 'dropped' }
+    if (result.kind === 'accepted') setBanner(null)
+    return result
   }
-  const handleInvokeAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>) => {
-    const result = await sendAction(inst, action)
-    if (result.kind === 'refused') setBanner({ kind: 'err', text: result.reason })
-    if (result.kind !== 'accepted') return
+
+  const inspectAction = (title: string, requestId: string, receipt: unknown) => {
     props.onInspect({
-      title: `실행 내역 · ${inst.title}`,
-      subtitle: result.requestId,
+      title: `실행 내역 · ${title}`,
+      subtitle: requestId,
       kind: 'addon_action_receipt',
-      data: result.receipt,
+      data: receipt,
       render: () => html`
-        <${StructuredPayloadView}
-          value=${result.receipt}
-          defaultCollapsed=${false}
-          testId="addon-action-receipt-payload"
-        />
+        <${StructuredPayloadView} value=${receipt} defaultCollapsed=${false} testId="addon-action-receipt-payload" />
       `,
     })
   }
+  const handleInvokeAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>) => {
+    const result = await sendAction(inst, action, 'form')
+    if (result.kind === 'refused') setBanner({ kind: 'err', text: result.reason })
+    if (result.kind === 'accepted') inspectAction(inst.title, result.requestId, result.receipt)
+  }
   const handleRowAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>) => {
-    const result = await sendAction(inst, action)
-    return result.kind === 'refused' ? result.reason : null
+    const result = await sendAction(inst, action, 'form')
+    switch (result.kind) {
+      case 'accepted':
+        if (isRecord(result.receipt) && result.receipt.state === 'failed_before_effect') return '실행 전에 실패했습니다. 요청 기록을 확인한 뒤 수정하세요.'
+        if (isRecord(result.receipt) && result.receipt.state === 'outcome_unknown') return `실행 결과 불명 · ${result.requestId}. 작업 요청 기록에서 결과를 확인하세요.`
+        return null
+      case 'refused': return result.reason
+      case 'dropped': return '요청을 확인하고 있습니다. 작업 요청 기록을 확인하세요.'
+      case 'unconfirmed': return `접수 여부 미확인 · ${result.requestId}. 같은 내용으로 다시 누르면 기존 요청의 결과만 조회합니다.`
+    }
   }
 
   // A catalog or preview still on its way must not reopen what was closed.
@@ -2275,6 +2269,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
           `}
           ${!queueInSettings && queue}
       `}
+      ${!rackError && selectionMatches && selectedInstance && canWriteWorkspaceContent(session) && html`
+        <${ActionReceipts} instance=${selectedInstance}
+          inspect=${(id: string, receipt: unknown) => inspectAction(selectedInstance.title, id, receipt)} />`}
       ${openGuidedSettings && preferences}
       ${palettePackage && canAdminAddons && playerTarget && (manual || serving) && !paletteSchedule && html`
         <p className="la-notice" role="alert">운영자 전용 설치를 확인할 수 없습니다.
@@ -2288,7 +2285,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${study?.kind === 'unreadable' && html`<div role="alert" className="la-notice">${study.message}</div>`}
       ${study?.kind === 'study' && selectedInstance && html`
         <${StudyControl} study=${study} instance=${selectedInstance} unavailable=${commandUnavailable}
-          send=${(action: Record<string, unknown>) => sendAction(selectedInstance, action)}
+          send=${(action: Record<string, unknown>) => sendAction(selectedInstance, action, 'study')}
           refresh=${() => void loadAddons('manual')} canAdmin=${canAdminAddons} onChanged=${refreshImpact} />
       `}
       ${selectionMatches && asksPanel}

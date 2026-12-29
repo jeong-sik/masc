@@ -7,6 +7,34 @@ import { measuredTurns } from '../src/test-support/keeper-prompt-turns.ts'
 
 const keeper = 'dawn'
 const turns = measuredTurns(keeper)
+const counts = (input, read, write) => ({
+  input_tokens: input, cache_read_input_tokens: read, cache_creation_input_tokens: write,
+})
+const template = turns.entries[0].record
+const measured = { state: 'measured', runtime_id: template.runtime_profile }
+const readings = new Map([
+  [7, { ...measured, scope: 'conversation_delta', position: 'resumed',
+    ...counts(3_077_585, 3_049_233, 0), first_request: counts(172_764, 158_783, 0) }],
+  [6, { state: 'unresolved', reason: 'baseline_missing' }],
+  [5, { ...measured, scope: 'request_series', request_count: 3,
+    ...counts(700, 578, null), first_request: counts(100, 0, 85) }],
+  [4, { ...measured, scope: 'client_turn', excluded_attempts: 2, excluded_readings: 0,
+    ...counts(988_277, 67_893, 920_378) }],
+  [3, { ...measured, scope: 'client_turn', ...counts(344_110, 184_552, 0) }],
+])
+for (const [turn, report] of [
+  [5, counts(400, 398, 0)],
+  [4, counts(51_906, 51_175, 729)],
+  [3, { ...counts(173_142), input_provenance: 'agent_held_context', output_tokens: undefined }],
+]) {
+  turns.entries.push({
+    diff_vs_prev: null, record: {
+      ...template, ...report, absolute_turn: turn, ts: template.ts - (7 - turn),
+      turn_ref: template.trace_id + '#' + turn,
+    },
+  })
+}
+turns.count = turns.entries.length
 const captures = turns.entries.map(({ record }) => {
   const { trace_id, turn_ref, absolute_turn, ts } = record
   const latest = absolute_turn === 7
@@ -16,7 +44,11 @@ const captures = turns.entries.map(({ record }) => {
     id: latest ? 'memory_os_recall' : 'dynamic_context', destination: 'extra_context',
     bytes, sha256: createHash('sha256').update(text).digest('hex'),
   }
-  const identity = { trace_id, turn_ref, absolute_turn, captured_at: ts - 1 }
+  const cache = readings.get(absolute_turn)
+  const identity = {
+    trace_id, turn_ref, absolute_turn, captured_at: ts - 1,
+    ...(cache.scope === 'request_series' ? { request_cache: cache } : { client_cache: cache }),
+  }
   return {
     index: {
       ...identity, block_count: 1, total_block_bytes: bytes, blocks: [block],
@@ -25,10 +57,6 @@ const captures = turns.entries.map(({ record }) => {
     body: {
       ...identity, keeper, schema: 'masc.prompt-capture.v1', blocks: [{ ...block, text }],
       assembled: text, assembled_bytes: bytes, system_prompt: null, system_prompt_partition: null,
-      client_cache: latest ? {
-        state: 'measured', scope: 'conversation_delta', runtime_id: record.runtime_profile,
-        input_tokens: 3_077_585, cache_read_input_tokens: 3_049_233,
-      } : { state: 'unresolved', reason: 'baseline_missing' },
     },
   }
 })
@@ -54,8 +82,12 @@ export async function checkKeeperPrompt({ page, origin, size, capture }) {
   await page.goto(origin + '/dashboard/#' + keeperPath(keeper, 'prompt'))
   const panel = page.getByTestId('keeper-cache-panel')
   const meter = panel.getByRole('meter')
-  const delta = panel.locator('data')
+  const delta = panel.locator('.kpt-ctx-head data')
+  const edge = async (name, input) => Math.round(
+    Number(await panel.locator(`[data-request="${name}"] data`).getAttribute('value')) * input / 100,
+  )
   await delta.waitFor()
+  await page.getByTestId('keeper-prompt-block').waitFor()
   await panel.scrollIntoViewIfNeeded()
   const geometry = await meter.evaluate(el => ({
     read: el.querySelector('rect').getBoundingClientRect().width,
@@ -65,8 +97,10 @@ export async function checkKeeperPrompt({ page, origin, size, capture }) {
     clipped: el.closest('.kpt-ctx-box').scrollWidth > el.closest('.kpt-ctx-box').clientWidth,
   }))
   assert(geometry.read > 0 && geometry.read < geometry.input && !geometry.clipped)
-  assert.equal(geometry.readTokens, 186_601)
-  assert.equal(geometry.inputTokens, 187_087)
+  assert.equal(geometry.readTokens, 3_049_233)
+  assert.equal(geometry.inputTokens, 3_077_585)
+  assert.equal(await edge('first', 172_764), 158_783)
+  assert.equal(await edge('last', 187_087), 186_601)
   assert.equal(Math.round(Number(await delta.getAttribute('value')) * 3077585 / 100), 3049233)
   await capture(page, size + '-keeper-prompt-cache')
   const older = page.locator('button[data-turn-ref="trace-one#6"]')
@@ -79,4 +113,25 @@ export async function checkKeeperPrompt({ page, origin, size, capture }) {
   await capture(page, size + '-keeper-prompt-zero-read')
   await page.getByTestId('keeper-prompt-block').locator('summary').click()
   assert.equal(await page.getByTestId('keeper-prompt-block').locator('pre').innerText(), captures[1].body.assembled)
+  const select = async (turn, read, input) => {
+    const option = page.locator(`button[data-turn-ref="trace-one#${turn}"]`)
+    if (size === 'phone') await option.tap()
+    else await option.click()
+    await panel.locator(`[role="meter"][aria-valuenow="${read}"][aria-valuemax="${input}"]`).waitFor()
+    await panel.scrollIntoViewIfNeeded()
+    assert.equal(await panel.evaluate(el => el.scrollWidth > el.clientWidth), false)
+  }
+  await select(5, 578, 700)
+  assert.equal(await edge('first', 100), 0)
+  assert.equal(await edge('last', 400), 398)
+  assert.equal(await meter.locator('.kpt-cache-create').count(), 0)
+  await capture(page, size + '-keeper-prompt-requests')
+  await select(4, 67_893, 988_277)
+  await panel.getByRole('note').waitFor()
+  assert.equal(await edge('last', 51_906), 51_175)
+  assert.equal(await meter.locator('.kpt-cache-create').getAttribute('width'), '920378')
+  await capture(page, size + '-keeper-prompt-retry')
+  await select(3, 184_552, 344_110)
+  assert.equal(await panel.locator('[data-request]').count(), 0)
+  await capture(page, size + '-keeper-prompt-held')
 }

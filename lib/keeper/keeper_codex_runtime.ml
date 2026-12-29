@@ -1178,13 +1178,21 @@ let failed_before_turn_start = function
    has no one count that measures it, so it reports no spend rather than the
    count that restarted from zero. *)
 let answer_of_turn (turn : Runtime_codex_turn.turn_result) : Finish.answer =
-  let usage, cache, request_context =
+  let usage, cache, request_context, opening_request =
     match turn.usage with
-    | Some (Runtime_codex_turn.Thread_count { last; thread_total }) ->
+    | Some (Runtime_codex_turn.Thread_count { last; thread_total; opening }) ->
+      let measured (first : Runtime_codex_turn.opening) =
+        Runtime_observation.Counter_request
+          { request = request_context_of_last_usage (Runtime_codex_turn.Request_usage first.request)
+          ; at_input = first.cumulative.input_tokens
+          ; at_read = first.cumulative.cached_input_tokens
+          }
+      in
       ( Some (api_usage_of_token_usage thread_total)
       , Some (reported_cache_usage_of_token_usage thread_total)
-      , Some (request_context_of_last_usage last) )
-    | Some Runtime_codex_turn.Thread_count_replaced | None -> None, None, None
+      , Some (request_context_of_last_usage last)
+      , Option.map measured opening )
+    | Some Runtime_codex_turn.Thread_count_replaced | None -> None, None, None, None
   in
   let images =
     List.map
@@ -1204,6 +1212,7 @@ let answer_of_turn (turn : Runtime_codex_turn.turn_result) : Finish.answer =
        | Some _ -> Runtime_usage_scope.Conversation_cumulative
        | None -> Runtime_usage_scope.Usage_scope_unavailable)
   ; request_context
+  ; opening_request
   ; context_window = turn.model_context_window
   }
 ;;

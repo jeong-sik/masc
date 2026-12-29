@@ -1430,18 +1430,28 @@ absolute turn together — rather than joining nearby timestamps.
   latest preparation. Block sizes count UTF-8 bytes. The assembled System
   prompt and extra context can also contain separators. A resumed client can
   reuse context it already holds. Use the provider request when available to
-  check what was serialized. The block list alone cannot establish delivery or
-  cache hits for an individual block.
+  check what was serialized. The comparison counts whole consecutive blocks
+  with the same order, destination, byte length and digest from the beginning.
+  The first difference refers to the prepared blocks. The provider can apply
+  other tools, instructions and history before that content.
 - **Prompt Cache** divides cache reads by total input tokens. Input already
   includes reads and writes. Output is separate. For example, reading 186,601
-  of 187,087 input tokens gives 99.74%. The timeline names the scope of this
-  reading. A final request after tool calls can reuse most of its input even
-  when the first request changed substantially. For the selected turn,
-  `client_cache` can also supply the increase in one session's counters
-  (세션 증가분) or the sum for one client turn (클라이언트 턴 합계). Each
-  excludes other attempts. If the client lacks a previous count or a counter
-  goes backwards, the panel explains why a session increase is unavailable.
-  Only a measured zero read with positive input gives 0%.
+  of 187,087 input tokens gives 99.74% on the last request. The same session
+  can read 3,049,233 of 3,077,585 new input tokens over the turn (99.08%).
+  The timeline and bar give priority to the resolved increase for a new or
+  resumed session, a client turn total, or the sum of measured responses
+  on the answering attempt. A transport retry can serialize a request twice
+  before a response supplies one set of counts. A missing baseline, counter regression or gap in
+  request counts leaves only a separately measured last request, if available.
+  Only a measured zero read with positive input gives 0%. The panel identifies
+  excluded attempts and earlier client readings when recorded.
+- **First and last requests** show the scope behind that total. A new turn
+  can start cold and finish with a high cache read share after tools run.
+  Codex supplies a measured request alongside a running count. Its first
+  measured frame must agree with the starting input and read counters.
+  Claude Code supplies root assistant inputs separately from its result.
+  An ACP client's held context describes occupancy only. Earlier records may
+  lack the first measurement or request sum. No client reports per-block hits.
 - **Skill calls and use** distinguishes invocation, delivery and observed action.
   It looks up the physical receiving turn across retained activation ledgers,
   including results whose original invocation belongs to another trace. Each

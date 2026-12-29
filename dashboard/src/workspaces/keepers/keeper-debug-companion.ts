@@ -42,6 +42,7 @@ import type { TurnRecordEntry, TurnRecordsResponse } from '../../api/dashboard-t
 import type { Result } from '../../lib/result'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { TurnCachePanel } from './turn-cache-panel'
+import { captureReading } from './prompt-cache-reading'
 import { turnContextWindow } from '../../lib/turn-context-window'
 import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
 import { clearKeeperHistoryAction, resetKeeperAction } from './keeper-lifecycle-api'
@@ -576,7 +577,17 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const showSelectedTurnPlaceholder = selectedTurnRef !== null
     && !selectableTurns.some(({ turnRef }) => turnRef === selectedTurnRef)
   const promptResult = lastPrompt?.turnRef === effectiveTurnRef ? lastPrompt.result : null
-  const visiblePrompt = promptResult?.ok ? promptResult.value : null
+  const selectedIndex = canAdminDebug ? promptIndex?.find(e => e.turn_ref === effectiveTurnRef) : undefined
+  const visiblePrompt = canAdminDebug && promptResult?.ok
+    && (!selectedIndex || promptResult.value.captured_at >= selectedIndex.captured_at)
+    ? promptResult.value : null
+  // A retry can replace an index row and its body at different times.
+  // A record from before either preparation cannot describe its requests.
+  const selectedPreparation = visiblePrompt && (!selectedIndex || visiblePrompt.captured_at > selectedIndex.captured_at)
+    ? visiblePrompt : selectedIndex
+  const awaitingNewRecord = selectedTurnRecord && selectedPreparation
+    && selectedTurnRecord.ts < selectedPreparation.captured_at
+  const selectedCache = captureReading(selectedIndex, visiblePrompt)
   // Until the index is read nobody knows which turns have a capture, and an older index does not know a newer turn.
   const indexUnread = promptIndex === null || contextUnread === 'loading' ? contextUnread : null
   // The capture of the chosen turn is read after the index.
@@ -874,14 +885,16 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                   emptyLabel=${turns ? '턴별 캐시 히트 데이터 없음' : UNREAD_TEXT[contextUnread]}
                 />
 
-                ${selectedTurnRecord
+                ${awaitingNewRecord
+                  ? html`<div className="kp-empty" role="status">다시 준비한 프롬프트의 턴 기록을 기다리고 있습니다.</div>`
+                  : selectedTurnRecord
                   ? html`
                       <div className="kp-card">
                         <div className="kp-card-head">
                           <h3>입력 토큰 · #${selectedTurnRecord.absolute_turn}</h3>
                           <span className="kp-roster-sub">출력 ${selectedTurnRecord.output_tokens?.toLocaleString('en-US') ?? '미상'} tok</span>
                         </div>
-                        <${TurnCachePanel} record=${selectedTurnRecord} clientCache=${visiblePrompt?.client_cache} />
+                        <${TurnCachePanel} record=${selectedTurnRecord} reading=${selectedCache} />
                       </div>
                     `
                   : effectiveTurnRef !== null && html`<div className="kp-empty" role="status">${exactStatus}</div>`}

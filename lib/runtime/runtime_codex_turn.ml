@@ -30,10 +30,13 @@ type frame_usage =
       }
   | Context_window_filled of { context_window : int }
 
+type opening = { request : token_usage; cumulative : token_usage }
+
 type turn_usage =
   | Thread_count of
       { last : last_usage
       ; thread_total : token_usage
+      ; opening : opening option
       }
   | Thread_count_replaced
 
@@ -73,8 +76,15 @@ let fold_turn_usage seen frame =
   match seen, frame with
   | Some Thread_count_replaced, (Counted _ | Context_window_filled _)
   | (None | Some (Thread_count _)), Context_window_filled _ -> Thread_count_replaced
-  | (None | Some (Thread_count _)), Counted { last; thread_total } ->
-    Thread_count { last; thread_total }
+  | Some (Thread_count { opening = Some _ as opening; _ }), Counted { last; thread_total } ->
+    Thread_count { last; thread_total; opening }
+  | (None | Some (Thread_count { opening = None; _ })), Counted { last; thread_total } ->
+    let opening =
+      match last with
+      | Request_usage request -> Some { request; cumulative = thread_total }
+      | Context_estimate _ -> None
+    in
+    Thread_count { last; thread_total; opening }
 ;;
 
 type media_output =

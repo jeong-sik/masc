@@ -93,11 +93,13 @@ type turn_usage =
    the field is in scope at its use site. *)
 type assistant_usage =
   { seen_message_ids : (string, unit) Hashtbl.t
+  ; mutable first_input : request_input option
   ; mutable newest_input : request_input option
   }
 
 type observed_usage =
   { latest_request_input : request_input option
+  ; first_request_input : request_input option
   ; turn_total : turn_usage option
   }
 

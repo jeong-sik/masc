@@ -44,6 +44,11 @@ type frame_usage =
       }
   | Context_window_filled of { context_window : int }
 
+type opening = { request : token_usage; cumulative : token_usage }
+(** The first measured request and its simultaneous counter, never a
+    compaction estimate. A replay or gap can be identified only once the
+    Keeper resolves this conversation against its own starting count. *)
+
 (* A turn's frames, folded. [Thread_count] holds the newest [last] and the
    thread's running count, from which the turn's spend is resolved against
    the previous count of the same thread. [Thread_count_replaced] says a
@@ -53,6 +58,7 @@ type turn_usage =
   | Thread_count of
       { last : last_usage
       ; thread_total : token_usage
+      ; opening : opening option
       }
   | Thread_count_replaced
 

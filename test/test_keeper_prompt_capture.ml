@@ -329,6 +329,7 @@ let test_captured_client_cache () =
       Dated_jsonl.append_at store ~ts:at
         (`Assoc (Metrics.fields Turn @
           [ "name", `String name; "trace_id", `String trace; "keeper_turn_id", `Int turn
+          ; "ts_unix", `Float at
           ; "runtime", `Assoc [ "runtime_id", `String runtime ]
           ; "usage_trust", `String trust
           ; "usage_resolution", R.to_json resolution ]))
@@ -387,15 +388,137 @@ let test_captured_client_cache () =
     append R.Turn_total (sample 50 (Some 51));
     Alcotest.(check string) "impossible readings cannot become full hits"
       "unreadable" (read () |> member "state" |> to_string);
+    append ~at:(captured_at -. 1.) R.Turn_total (sample 51 (Some 2));
+    Alcotest.(check string) "earlier settlement of the same turn cannot explain a retry"
+      "unreported" (read () |> member "state" |> to_string);
     (match Fs_compat.save_file_atomic (latest_store_file store) "{broken\n" with
      | Ok () -> ()
      | Error detail -> Alcotest.fail detail);
     let damaged = Client_cache.read ~store ~keeper ~turn_ref ~captured_at in
-    Alcotest.(check bool) "a damaged ledger is not cached as a missing measurement"
-      false (Client_cache.readable damaged);
+    Alcotest.(check string) "an invalid row remains visible as damaged"
+      "unreadable" (Client_cache.to_json damaged |> member "state" |> to_string);
+    Alcotest.(check bool) "unchanged damage can be kept until the file changes"
+      true (Client_cache.cacheable damaged);
     append ~cursor basis total;
     Alcotest.(check int) "a later valid row restores the same turn's measurement"
       75 (read () |> member "cache_read_input_tokens" |> to_int))
+;;
+
+let test_timeline_cache_windows () =
+  with_workspace (fun config ->
+    let open Masc in
+    let module S = Keeper_turn_spend in
+    let module R = Keeper_usage_resolution in
+    let module Window = Keeper_prompt_cache_window in
+    let module O = Runtime_observation in
+    let store = Keeper_types_support.keeper_metrics_store config keeper in
+    let now = Time_compat.now () in
+    let trace_id = "cache-turns" and runtime_id = "runtime-a" in
+    let ref_of n = Ids.Turn_ref.make ~trace_id ~absolute_turn:n in
+    let sample ?write input read : R.sample =
+      { input_tokens = input; output_tokens = 2; cache_creation_input_tokens = write
+      ; cache_read_input_tokens = read; cost_usd = None }
+    in
+    let start run t =
+      S.start_attempt t ~routing_run_id:run ~lane_attempt_index:0 ~runtime_id
+    in
+    let response t ordinal value =
+      S.observe_agent_core_response t ~response_id:(Int.to_string ordinal)
+        ~ordinal ~model:"probe" value |> Result.get_ok
+    in
+    let save ?opening_request ?(cursor = R.empty_cursors) n observations =
+      let attempts = S.attempts observations in
+      let resolved = S.resolve_turn ~cursor ~observed_at:now attempts in
+      let winner = Option.get resolved.turn_reading in
+      let runtime = O.runtime_observation_of_capture
+          ~selected_model:(Some "probe") ~capture:(O.create_attempt_capture ~runtime_id ())
+          ~attempt_details_source:"fixture" ?opening_request () in
+      let window = Window.capture ~attempt_count:(List.length attempts) ~resolved
+          ~runtime:(Some runtime) |> Option.get in
+      Dated_jsonl.append_at store ~ts:now
+        (`Assoc (Keeper_metrics_record.fields Turn @
+          [ "name", `String keeper; "trace_id", `String trace_id; "keeper_turn_id", `Int n
+          ; "ts_unix", `Float now; "runtime", `Assoc [ "runtime_id", `String runtime_id ]
+          ; "usage_trust", `String "trusted"; "usage_resolution", R.to_json winner.resolution
+          ; "cache_window", Window.to_json window ]))
+    in
+    (* Same runtime and lane index, different routing run. No losing usage
+       enters the three-request window. One unknown write stays unknown. *)
+    let lost = response (start "previous" S.empty) 1 (Some (sample 5000 (Some 4900))) in
+    let initial = response (start "winner" lost) 1 (Some (sample ~write:85 100 (Some 0))) in
+    let finish value =
+      let next = response initial 2 value in
+      response next 3 (Some (sample ~write:0 400 (Some 398)))
+    in
+    save 1 (finish (Some (sample 200 (Some 180))));
+    save 2 (finish (Some (sample 200 None)));
+    save 3 (finish (Some (sample ~write:9 200 (Some 195))));
+    let cursor = R.set_cursor R.empty_cursors
+        { runtime_id; conversation_id = "session"; cumulative = sample 1000 (Some 600) } in
+    let client observation t =
+      S.observe_client_report t
+        { Keeper_client_usage_report.official_turn = 1; response_id = "response"
+        ; model = "probe"; conversation_id = "session"; position = Resumed
+        ; usage_scope = Runtime_usage_scope.Conversation_cumulative
+        ; count = Running_count observation; vendor_total_tokens = None }
+      |> Result.get_ok
+    in
+    let conversation =
+      start "client" S.empty
+      |> client (sample 1120 (Some 600)) |> client (sample 1120 (Some 600))
+      |> client (sample 1620 (Some 1100))
+    in
+    let opening at_input =
+      let request : O.request_context =
+        { input_tokens = 120; output_tokens = Some 1; provenance = Measured_request
+        ; cache = Some { cache_read_input_tokens = Some 0; cache_creation_input_tokens = None } }
+      in
+      O.Counter_request { request; at_input; at_read = 600 }
+    in
+    save ~cursor ~opening_request:(opening 1120) 4 conversation;
+    save ~cursor ~opening_request:(opening 1000) 5 conversation;
+    save ~cursor ~opening_request:(opening 1320) 6 conversation;
+    let page = Client_cache.read_page ~store ~keeper
+        (List.init 7 (fun i -> ref_of (i + 1), now -. 1.)) in
+    let read n = Client_cache.find page (ref_of n) |> Client_cache.to_json in
+    let field n = Client_cache.find page (ref_of n) |> Client_cache.response_field |> fst in
+    Alcotest.(check string) "response sums do not change client usage decoding" "request_cache" (field 1);
+    Alcotest.(check string) "incomplete series use the same separate field" "request_cache" (field 2);
+    Alcotest.(check string) "session increases belong to the client" "client_cache" (field 4);
+    let open Yojson.Safe.Util in
+    let check label expected row field =
+      Alcotest.(check int) label expected (row |> member field |> to_int)
+    in
+    check "responses in this attempt" 3 (read 1) "request_count";
+    check "other run excluded" 1 (read 1) "excluded_attempts";
+    check "inclusive inputs summed once" 700 (read 1) "input_tokens";
+    check "read tokens summed once" 578 (read 1) "cache_read_input_tokens";
+    check "a real cold opening" 0 (read 1 |> member "first_request") "cache_read_input_tokens";
+    Alcotest.(check bool) "unknown write leaves the total write unknown" true
+      (read 1 |> member "cache_creation_input_tokens" = `Null);
+    List.iter (fun n ->
+      Alcotest.(check string) "a gap or impossible partition invalidates the sum"
+        "incomplete_requests" (read n |> member "reason" |> to_string)) [ 2; 3 ];
+    check "first measured request survives repeated reports" 120
+      (read 4 |> member "first_request") "input_tokens";
+    List.iter (fun n ->
+      check "only the final counter minus the baseline" 620 (read n) "input_tokens";
+      check "paired reads" 500 (read n) "cache_read_input_tokens") [ 4; 5; 6 ];
+    List.iter (fun n ->
+      Alcotest.(check bool) "replay or skipped updates cannot supply the first request" true
+        (read n |> member "first_request" = `Null)) [ 5; 6 ];
+    Alcotest.(check string) "a missing turn stays unknown" "unreported"
+      (read 7 |> member "state" |> to_string);
+    let path = latest_store_file store in
+    let saved = path ^ ".kept" in
+    let fetch () = Client_cache.read_page ~store ~keeper [ ref_of 1, now -. 1. ] in
+    Unix.rename path saved;
+    Unix.mkdir path 0o700;
+    let failed = Fun.protect ~finally:(fun () -> Unix.rmdir path; Unix.rename saved path) fetch in
+    Alcotest.(check bool) "failed store access must be retried on the next read"
+      false (Client_cache.page_cacheable failed);
+    let restored = Client_cache.find (fetch ()) (ref_of 1) |> Client_cache.to_json in
+    check "restored access to the same measurements" 578 restored "cache_read_input_tokens")
 ;;
 
 (* [None] is a turn that assembled no blocks. An empty string would be a block
@@ -771,6 +894,8 @@ let () =
             test_diff_turns_structural_and_line_hunks
         ; Alcotest.test_case "pair a capture with resolved client usage only" `Quick
             test_captured_client_cache
+        ; Alcotest.test_case "timeline separates first reports and complete request series" `Quick
+            test_timeline_cache_windows
         ] )
     ; ( "boundaries"
       , [ Alcotest.test_case "never captured is its own error" `Quick

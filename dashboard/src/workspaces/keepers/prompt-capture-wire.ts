@@ -51,29 +51,82 @@ const PromptBlockSchema = Schema.Struct({
   destination: BlockDestinationSchema,
 })
 
-// The final client's resolved delta is separate from the last request on
-// the turn record. No raw conversation counter is used as a denominator.
+const cacheInput = {
+  input_tokens: Schema.Int,
+  cache_read_input_tokens: Schema.Int,
+  cache_creation_input_tokens: Schema.optional(Schema.NullOr(Schema.Int)),
+}
+const settled = {
+  state: Schema.Literal('measured'),
+  runtime_id: Schema.String,
+  excluded_attempts: Schema.optional(Schema.Int),
+  excluded_readings: Schema.optional(Schema.Int),
+  first_request: Schema.optional(Schema.NullOr(Schema.Struct(cacheInput))),
+  ...cacheInput,
+}
+// A client's resolved delta or a single attempt's complete request sum.
+// No raw conversation counter is used as a denominator.
 const ClientCacheSchema = Schema.Union(
   Schema.Struct({ state: Schema.Literal('unreported', 'unreadable') }),
   Schema.Struct({
     state: Schema.Literal('unresolved'),
     reason: Schema.Literal('baseline_missing', 'counter_regressed', 'invalid_observation', 'scope_unavailable'),
   }),
+  Schema.Struct({ ...settled, scope: Schema.Literal('client_turn') }),
   Schema.Struct({
-    state: Schema.Literal('measured'),
-    scope: Schema.Literal('client_turn', 'conversation_delta'),
-    runtime_id: Schema.String,
-    input_tokens: Schema.Int,
-    cache_read_input_tokens: Schema.Int,
+    ...settled,
+    scope: Schema.Literal('conversation_delta'),
+    position: Schema.optional(Schema.Literal('fresh', 'resumed')),
   }),
 )
+const RequestCacheSchema = Schema.Union(
+  Schema.Struct({ state: Schema.Literal('unresolved'), reason: Schema.Literal('incomplete_requests') }),
+  Schema.Struct({
+    ...settled,
+    scope: Schema.Literal('request_series'),
+    request_count: Schema.Int,
+    first_request: Schema.Struct(cacheInput),
+  }),
+)
+
+// A new usage scope cannot invalidate the separately captured prompt.
+// Decode each optional observation after validating the enclosing row.
+const cacheFields = {
+  client_cache: Schema.optional(Schema.Unknown),
+  request_cache: Schema.optional(Schema.Unknown),
+}
+type CacheFields = {
+  readonly client_cache?: Schema.Schema.Type<typeof ClientCacheSchema>
+  readonly request_cache?: Schema.Schema.Type<typeof RequestCacheSchema>
+}
+export type PromptCacheReading = CacheFields[keyof CacheFields]
+type WithCache<T> = Omit<T, keyof CacheFields> & CacheFields
+const decodeClientCache = Schema.decodeUnknownResult(ClientCacheSchema)
+const decodeRequestCache = Schema.decodeUnknownResult(RequestCacheSchema)
+
+function decodedCache(client: unknown, requests: unknown): CacheFields {
+  if (client === undefined && requests === undefined) return {}
+  if (requests === undefined) {
+    const result = decodeClientCache(client)
+    if (result.ok) return { client_cache: result.value }
+  } else if (client === undefined) {
+    const result = decodeRequestCache(requests)
+    if (result.ok) return { request_cache: result.value }
+  }
+  return { client_cache: { state: 'unreadable' } }
+}
+
+function readCache<T extends { client_cache?: unknown; request_cache?: unknown }>(row: T): WithCache<T> {
+  const { client_cache, request_cache, ...capture } = row
+  return { ...capture, ...decodedCache(client_cache, request_cache) }
+}
 
 const PromptCaptureSchema = Schema.Struct({
   schema: Schema.Literal(PROMPT_CAPTURE_SCHEMA),
   keeper: Schema.String,
   turn_ref: Schema.String,
   captured_at: Schema.Number,
-  client_cache: Schema.optional(ClientCacheSchema),
+  ...cacheFields,
   trace_id: Schema.String,
   absolute_turn: Schema.Int,
   blocks: Schema.Array(PromptBlockSchema),
@@ -92,6 +145,7 @@ const PromptCaptureIndexBlockSchema = Schema.Struct({
 
 const PromptCaptureIndexEntrySchema = Schema.Struct({
   turn_ref: Schema.String,
+  ...cacheFields,
   ordinary_memory_ids: Schema.optional(Schema.NullOr(Schema.Array(Schema.String.pipe(Schema.pattern(/^sha256:[a-f0-9]{64}$/))))),
   trace_id: Schema.String,
   absolute_turn: Schema.Int,
@@ -237,10 +291,12 @@ const PromptDiffSchema = Schema.Struct({
   assembled: CarrierDiffSchema,
 })
 
-export type PromptCapture = Schema.Schema.Type<typeof PromptCaptureSchema>
+export type PromptCapture = WithCache<Schema.Schema.Type<typeof PromptCaptureSchema>>
 export type PromptCaptureIndexBlock = Schema.Schema.Type<typeof PromptCaptureIndexBlockSchema>
-export type PromptCaptureIndexEntry = Schema.Schema.Type<typeof PromptCaptureIndexEntrySchema>
-export type PromptCaptureIndexPage = Schema.Schema.Type<typeof PromptCaptureIndexPageSchema>
+export type PromptCaptureIndexEntry = WithCache<Schema.Schema.Type<typeof PromptCaptureIndexEntrySchema>>
+export type PromptCaptureIndexPage = Omit<Schema.Schema.Type<typeof PromptCaptureIndexPageSchema>, 'entries'> & {
+  readonly entries: readonly PromptCaptureIndexEntry[]
+}
 export type DiffHunk = Schema.Schema.Type<typeof DiffHunkSchema>
 export type BlockDiff = Schema.Schema.Type<typeof BlockDiffSchema>
 export type CarrierDiff = Schema.Schema.Type<typeof CarrierDiffSchema>
@@ -266,7 +322,7 @@ function validateBlocks(entry: PromptCaptureIndexEntry | PromptCapture) {
  * a stored capture that has one without the other (`row_of_json`).
  */
 export function decodePromptCapture(input: unknown): PromptCapture {
-  const capture = decodeCaptureShape(input)
+  const capture = readCache(decodeCaptureShape(input))
   validateBlocks(capture)
   if ((capture.system_prompt === null) !== (capture.system_prompt_partition === null)) {
     throw new Error('prompt-capture: system_prompt and system_prompt_partition must be present together')
@@ -277,15 +333,17 @@ export function decodePromptCapture(input: unknown): PromptCapture {
 export function decodePromptCaptureIndex(input: unknown): PromptCaptureIndexPage {
   const page = decodeIndexShape(input)
   const turns = new Set<string>()
-  for (const entry of page.entries) {
+  const entries = page.entries.map(raw => {
+    const entry = readCache(raw)
     validateBlocks(entry)
     if (turns.has(entry.turn_ref) || entry.blocks.length !== entry.block_count
       || entry.total_block_bytes !== entry.blocks.reduce((total, block) => total + block.bytes, 0)) {
       throw new Error('prompt-captures: inconsistent turn or block totals')
     }
     turns.add(entry.turn_ref)
-  }
-  return page
+    return entry
+  })
+  return { ...page, entries }
 }
 
 export function decodePromptDiff(input: unknown): PromptDiff {
@@ -300,6 +358,14 @@ export interface IndexDiffSummary {
   readonly changed: number
   readonly unchanged: number
   readonly deltaBytes: number
+  /** Whole leading blocks in assembly order. Separators and client-side
+   * projection are not captured as block payload. This is not a cache offset. */
+  readonly leading: {
+    readonly count: number
+    readonly bytes: number
+    readonly before: PromptCaptureIndexBlock | null
+    readonly after: PromptCaptureIndexBlock | null
+  }
   readonly byBlock: ReadonlyMap<PromptBlockId, { readonly status: BlockChangeBadge; readonly deltaBytes: number }>
 }
 
@@ -340,12 +406,20 @@ export function compareIndexEntries(
       byBlock.set(b.id, { status: 'removed', deltaBytes: -b.bytes })
     }
   }
+  let count = 0
+  let bytes = 0
+  for (const block of target.blocks) {
+    if (base.blocks[count]?.id !== block.id || byBlock.get(block.id)?.status !== 'unchanged') break
+    count += 1
+    bytes += block.bytes
+  }
   return {
     added,
     removed,
     changed,
     unchanged,
     deltaBytes: target.total_block_bytes - base.total_block_bytes,
+    leading: { count, bytes, before: base.blocks[count] ?? null, after: target.blocks[count] ?? null },
     byBlock,
   }
 }

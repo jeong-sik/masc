@@ -790,6 +790,10 @@ let answer_of_turn
        | Some _ -> Runtime_usage_scope.Turn_total
        | None -> Runtime_usage_scope.Usage_scope_unavailable)
   ; request_context = Option.map request_context_of_request_input usage.latest_request_input
+  ; opening_request =
+      Option.map
+        (fun first -> Runtime_observation.Client_request (request_context_of_request_input first))
+        usage.first_request_input
   ; context_window = None
   }
 ;;

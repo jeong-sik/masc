@@ -36,6 +36,7 @@ let turn_cache_key ~config ~keeper ~turn_ref =
    is the same one, of the same size and times. *)
 let provider_input_manifest_cache = Read_cache.create ~max_entries:64 ~ttl_s:60.0
 let prompt_captures_index_cache = Read_cache.create ~max_entries:64 ~ttl_s:30.0
+let prompt_index_usage_cache = Read_cache.create ~max_entries:64 ~ttl_s:30.0
 let prompt_capture_cache = Read_cache.create ~max_entries:64 ~ttl_s:60.0
 let prompt_client_cache = Read_cache.create ~max_entries:64 ~ttl_s:60.0
 let prompt_diff_cache = Read_cache.create ~max_entries:64 ~ttl_s:60.0
@@ -148,6 +149,38 @@ let prompt_capture_error_status = function
   | Keeper_prompt_capture.Artifact_unreadable _ -> `Service_unavailable
 ;;
 
+(* Keep the lightweight index independent of heartbeat writes. One pass
+   over the Keeper's metrics answers all the exact preparations on the
+   page. Never use a reading for the same turn from a different retry. *)
+let read_prompt_index ~config ~keeper ~limit =
+  let open Result.Syntax in
+  let module Capture = Keeper_prompt_capture in
+  let module Usage = Keeper_prompt_client_cache in
+  let store = Keeper_types_support.keeper_prompt_capture_store config keeper in
+  let key = String.concat "\000" [ Workspace.masc_dir config; keeper; Int.to_string limit ] in
+  let* page =
+    Read_cache.read prompt_captures_index_cache ~key
+      ~stamp:(fun () -> latest_store_file_stamp store)
+      (fun () -> Capture.list_recent ~config ~keeper ~limit)
+  in
+  let metrics = Keeper_types_support.keeper_metrics_store config keeper in
+  let captures =
+    List.map (fun (e : Capture.index_entry) -> e.ie_turn_ref, e.ie_captured_at) page.ip_entries
+  in
+  let version =
+    String.concat "\000"
+      (List.map (fun (turn, at) -> Printf.sprintf "%s@%h" (Ids.Turn_ref.to_string turn) at) captures)
+  in
+  let+ readings =
+    Read_cache.read prompt_index_usage_cache ~key
+      ~stamp:(fun () ->
+        Option.map (fun latest -> latest ^ "\000" ^ version) (latest_store_file_stamp metrics))
+      ~settled:Usage.page_cacheable
+      (fun () -> Ok (Usage.read_page ~store:metrics ~keeper captures))
+  in
+  Capture.index_page_to_json ~cache_field:(fun ref -> Usage.response_field (Usage.find readings ref)) page
+;;
+
 let handle_prompt_captures_get state req reqd name =
   let bad_request detail =
     Http.Response.json_value ~status:`Bad_request (`Assoc [ "error", `String detail ]) reqd
@@ -170,18 +203,8 @@ let handle_prompt_captures_get state req reqd name =
       let surface = "/api/v1/keepers/:name" ^ Types.keeper_suffix_prompt_captures in
       let computed =
         Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-          let store = Keeper_types_support.keeper_prompt_capture_store config name in
-          let key =
-            String.concat "\000" [ Workspace.masc_dir config; name; Int.to_string limit ]
-          in
-          Read_cache.read
-            prompt_captures_index_cache
-            ~key
-            ~stamp:(fun () -> latest_store_file_stamp store)
-            (fun () ->
-              Keeper_prompt_capture.list_recent ~config ~keeper:name ~limit
-              |> Result.map (fun page ->
-                with_dashboard_surface surface (Keeper_prompt_capture.index_page_to_json page))))
+          read_prompt_index ~config ~keeper:name ~limit
+          |> Result.map (with_dashboard_surface surface))
       in
       (match computed with
        | Ok json -> Http.Response.json_value ~compress:true ~request:req json reqd
@@ -211,10 +234,11 @@ let read_capture_with_usage ~config ~keeper ~turn_ref () =
   let+ usage =
     Read_cache.read prompt_client_cache ~key:(Printf.sprintf "%s\000%h" key captured_at)
       ~stamp:(fun () -> latest_store_file_stamp metrics)
-      ~settled:Keeper_prompt_client_cache.readable
+      ~settled:Keeper_prompt_client_cache.cacheable
       (fun () -> Ok (Keeper_prompt_client_cache.read ~store:metrics ~keeper ~turn_ref ~captured_at))
   in
-  with_response_field "client_cache" (Keeper_prompt_client_cache.to_json usage) body
+  let key, value = Keeper_prompt_client_cache.response_field usage in
+  with_response_field key value body
 ;;
 
 let handle_prompt_capture_get state req reqd name =

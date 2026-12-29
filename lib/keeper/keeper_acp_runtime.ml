@@ -1058,6 +1058,7 @@ let run_without_lifecycle
              else None)
         ; usage_scope = Keeper_acp_usage.usage_scope_of_driver config.driver
         ; request_context = Keeper_acp_usage.held_context_of_usage answer.usage
+        ; opening_request = None
         ; context_window = None
         }
     in

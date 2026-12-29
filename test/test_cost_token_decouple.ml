@@ -942,7 +942,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
       ; subscription =
           { authentication = Claude_ai; subscription_type = None; api_provider = First_party }
       ; resumed = false
-      ; usage = { latest_request_input = None; turn_total = Some turn_total }
+      ; usage = { latest_request_input = None; first_request_input = None; turn_total = Some turn_total }
       }
     |> Masc.Keeper_official_client_finish.response ~latency_ms:10
   in

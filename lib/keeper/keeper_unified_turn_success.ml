@@ -96,6 +96,7 @@ let append_metrics_snapshot
       ~result
       ~latency_ms
       ~usage_resolution
+      ~cache_window
       ~turn_cost
       ~(lifecycle : KEC.post_turn_lifecycle)
   =
@@ -133,6 +134,7 @@ let append_metrics_snapshot
          ~result
          ~latency_ms
          ~usage_resolution
+         ?cache_window
          ~turn_cost
          ~channel
          ~checkpoint_bytes:lifecycle.checkpoint_bytes
@@ -633,6 +635,12 @@ let handle
   (* The no-progress loop detector is retired, so the
      metrics-updated meta flows through unchanged (no loop-detection rebind). *)
   let terminal_outcome = terminal_outcome_of_result result in
+  let cache_window =
+    Keeper_prompt_cache_window.capture
+      ~attempt_count:(List.length spend)
+      ~resolved:turn_spend
+      ~runtime:result.runtime_observation
+  in
   append_metrics_snapshot
     ~config
     ~meta
@@ -643,6 +651,7 @@ let handle
     ~result
     ~latency_ms
     ~usage_resolution
+    ~cache_window
     ~turn_cost
     ~lifecycle;
   let turn_mode = KUM.turn_mode_of_result result in

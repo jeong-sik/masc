@@ -247,7 +247,8 @@ val diff_schema : string
 val capture_response_to_json : keeper:string -> capture -> Yojson.Safe.t
 
 (** Versioned index response JSON ([masc.prompt-capture-index.v1]). *)
-val index_page_to_json : index_page -> Yojson.Safe.t
+val index_page_to_json :
+  ?cache_field:(Ids.Turn_ref.t -> string * Yojson.Safe.t) -> index_page -> Yojson.Safe.t
 
 (** Versioned diff response JSON ([masc.prompt-diff.v1]). *)
 val prompt_diff_to_json : prompt_diff -> Yojson.Safe.t

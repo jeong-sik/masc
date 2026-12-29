@@ -1,0 +1,41 @@
+(** Cache evidence for the attempt that produced the answer. This is a
+    projection of the turn's existing resolutions. It neither resolves usage
+    again nor advances a cursor. No prompts or conversation IDs are stored. *)
+type counts = private { input : int; read : int; write : int option }
+
+val of_sample : Keeper_usage_resolution.sample -> counts option
+(** [None] if reads are unknown or the reported components do not fit. *)
+
+type source =
+  | Client of counts option
+      (** First measured root request, when attributable. The client's total
+          is already in the metrics row's usage resolution. *)
+  | Requests of { first : counts; total : counts; count : int }
+      (** Every response on the final lane attempt, in order, counted once. *)
+  | Incomplete
+      (** Some response of that attempt had no usable measurement. *)
+
+type t = private
+  { source : source
+  ; excluded_attempts : int
+  ; excluded_readings : int
+  }
+
+val capture :
+  attempt_count:int ->
+  resolved:Keeper_turn_spend.turn_resolution ->
+  runtime:Runtime_observation.runtime_observation option ->
+  t option
+(** [None] if the final attempt did not report, or its identity is missing
+    or disagrees with the result. Only the last client reading is shown
+    after a conversation switch or counter reset. *)
+
+val to_json : t -> Yojson.Safe.t
+val of_json : Yojson.Safe.t -> (t, string) result
+val counts_to_json : counts -> Yojson.Safe.t
+val contains : counts -> counts -> bool
+(** [contains total part] checks the partition of both reads and other input. *)
+
+val valid_series : count:int -> first:counts -> last:counts -> total:counts -> bool
+(** The end points must fit together in the sum. If there are no intermediate
+    responses, the end points alone must explain the entire measurement. *)

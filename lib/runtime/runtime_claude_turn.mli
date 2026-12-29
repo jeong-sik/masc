@@ -89,13 +89,16 @@ type turn_usage =
   ; reported_cache_read_input_tokens : int option
   }
 
-(** Two facts about one client turn that neither stands in for. *)
+(** The observed root inputs and the result-frame total have different scopes. *)
 type observed_usage =
   { latest_request_input : request_input option
         (** Newest root assistant request, deduplicated by message id: the
             context that request occupied. Child tool envelopes carry their
             own model and usage and cannot replace this root observation.
             Not what the turn spent. *)
+  ; first_request_input : request_input option
+        (** First root assistant request with a reported input. Child tool
+            traffic and repeated message frames do not replace it. *)
   ; turn_total : turn_usage option
         (** Result-frame sum over this client turn's provider calls: what
             the turn spent. Not a context window size. *)
@@ -186,6 +189,7 @@ val compare_window : rate_limit_window -> rate_limit_window -> int
 
 type assistant_usage =
   { seen_message_ids : (string, unit) Hashtbl.t
+  ; mutable first_input : request_input option
   ; mutable newest_input : request_input option
   }
 

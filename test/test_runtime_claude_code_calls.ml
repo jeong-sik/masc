@@ -39,6 +39,12 @@ let test_latest_request_input_and_result_total_both_travel () =
       match run_fixture path with
       | Error error -> fail (Runtime_claude_error.error_to_string error)
       | Ok turn ->
+        (match turn.usage.first_request_input with
+         | Some first ->
+           check int "the first reported root request remains distinct" 100 first.input_tokens;
+           check (option int) "do not import a later hit into the opening request"
+             None first.reported_cache_read_input_tokens
+         | None -> fail "the first root request disappeared");
         (match turn.usage.latest_request_input with
          | Some input ->
            check int "latest counted input, not sum or result total" 200

@@ -46,10 +46,11 @@ export function cacheReadPercent(read: number, input: number): number | null {
 
 /** Input already includes reads and writes. Neither output nor block bytes
  * belong in this denominator. A measured empty input still has counts. */
-export function measuredCacheCounts(record: TurnRecordEntry | null | undefined) {
-  if (record?.input_provenance !== 'measured_request') return null
-  const scope = record.usage_scope
-  if (scope !== 'per_request' && scope !== 'turn_total') return null
+export function cacheInputCounts(record: {
+  readonly input_tokens?: number | null
+  readonly cache_read_input_tokens?: number | null
+  readonly cache_creation_input_tokens?: number | null
+}) {
   const inputTokens = record.input_tokens
   const cacheRead = record.cache_read_input_tokens
   const cacheCreate = record.cache_creation_input_tokens ?? null
@@ -57,11 +58,22 @@ export function measuredCacheCounts(record: TurnRecordEntry | null | undefined) 
   if (cacheCreate !== null && (!isCount(cacheCreate) || cacheCreate > inputTokens - cacheRead)) return null
 
   return {
-    scope,
     cacheRead,
     cacheCreate,
     uncachedInput: cacheCreate === null ? null : inputTokens - cacheRead - cacheCreate,
     inputTokens,
+  }
+}
+
+export function measuredCacheCounts(record: TurnRecordEntry | null | undefined) {
+  if (record?.input_provenance !== 'measured_request') return null
+  const scope = record.usage_scope
+  if (scope !== 'per_request' && scope !== 'turn_total') return null
+  const counts = cacheInputCounts(record)
+  if (!counts) return null
+  return {
+    scope,
+    ...counts,
     outputTokens: isCount(record.output_tokens) ? record.output_tokens : null,
     latencyMs: isCount(record.request_latency_ms) ? record.request_latency_ms : null,
   } satisfies Omit<TurnCacheHitMetric, 'hitPct'>

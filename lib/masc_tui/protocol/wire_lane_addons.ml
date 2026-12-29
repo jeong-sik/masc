@@ -545,67 +545,87 @@ let encode_addon_declaration_save ~mode ~file_name ~source_text
 
 let decode_addon_declaration_document json =
   let* _, doc = unwrap_v2_or_raw json in
-  let* file_name = required_nonblank_string doc "file_name" in
-  let* source_path = required_nonblank_string doc "source_path" in
+  let* file_name = required_string_field doc "file_name" in
+  let* source_path = required_string_field doc "source_path" in
   let* source_text = required_string_field doc "source_text" in
-  let* source_revision = required_nonblank_string doc "source_revision" in
-  let desired_revision =
-    match optional_nonblank_string doc "desired_revision" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let valid, messages =
-    match optional_object_field doc "validation" with
-    | Ok (Some v) ->
-        let ok =
-          match optional_bool_field v "valid" with
-          | Ok (Some b) -> b
-          | Ok None | Error _ -> true
-        in
-        let msgs =
-          match optional_string_list v "messages" with
-          | Ok xs -> xs
-          | Error _ -> []
-        in
-        (ok, msgs)
-    | Ok None | Error _ -> (true, [])
-  in
-  Ok
-    {
-      file_name;
-      source_path;
-      source_text;
-      source_revision;
-      desired_revision;
-      valid;
-      messages;
-    }
+  let* source_revision = required_string_field doc "source_revision" in
+  let* desired_revision = required_nullable_nonblank_string_field doc "desired_revision" in
+  let* validation = required_object_field doc "validation" in
+  let* valid = required_bool_field validation "valid" in
+  let* messages = required_string_list validation "messages" in
+  if not (String.equal (Filename.basename source_path) file_name
+          && Filename.check_suffix file_name ".toml") then
+    Error "declaration path and file name disagree"
+  else if not (String.equal source_revision (Agent_core_sha256.hex source_text)) then
+    Error "declaration revision does not identify the returned text"
+  else if valid <> List.is_empty messages || (valid && Option.is_none desired_revision)
+          || List.exists (fun s -> String.equal (String.trim s) "") messages then
+    Error "inconsistent declaration validation"
+  else
+    Ok { file_name; source_path; source_text; source_revision; desired_revision; valid; messages }
 
 type addon_declaration_durability =
   | Declaration_durable
   | Declaration_unconfirmed of string
 
-type addon_declaration_receipt = {
-  document : addon_declaration_document;
-  durability : addon_declaration_durability;
-  owner_recheck_required : bool;
-}
+type declaration_state =
+  | Declaration_created
+  | Declaration_saved
+  | Declaration_unchanged
 
-let decode_addon_declaration_receipt json =
-  let* document = required_object_field json "document" in
-  let* document = decode_addon_declaration_document document in
-  let* write = required_object_field json "write" in
-  let* durability = required_string_field write "durability" in
-  let* durability =
-    match durability with
-    | "durable" -> Ok Declaration_durable
-    | "unconfirmed" ->
-        let* detail = required_string_field write "detail" in
-        Ok (Declaration_unconfirmed detail)
-    | other -> Error (Printf.sprintf "write.durability: unknown value %S" other)
+type addon_declaration_receipt =
+  | Declaration_published of {
+      state : declaration_state;
+      document : addon_declaration_document;
+      durability : addon_declaration_durability;
+      owner_recheck_required : bool;
+    }
+  | Declaration_withheld
+
+let decode_addon_declaration_receipt ~mode ~file_name ~source_text
+    ~expected_source_revision json =
+  let* _, body = unwrap_v2_or_raw json in
+  let* application = required_string_field body "application" in
+  let* write = required_object_field body "write" in
+  let* reported = required_string_field write "state" in
+  let* state =
+    match mode, expected_source_revision, reported with
+    | `Create, None, "created" -> Ok Declaration_created
+    | `Save, Some from, ("saved" | "unchanged") when is_lowercase_sha256_hex from ->
+        let changed = not (String.equal from (Agent_core_sha256.hex source_text)) in
+        if changed && String.equal reported "saved" then Ok Declaration_saved
+        else if (not changed) && String.equal reported "unchanged" then Ok Declaration_unchanged
+        else Error "declaration change disagrees with the submitted revision"
+    | (`Save | `Create), (None | Some _), _ ->
+        Error "declaration receipt does not match the requested operation"
   in
-  let* recheck = optional_bool_field write "owner_recheck_required" in
-  Ok { document; durability; owner_recheck_required = recheck = Some true }
+  let* owner_recheck_required = required_bool_field write "owner_recheck_required" in
+  let* durability = required_string_field write "durability" in
+  let* detail = required_nullable_nonblank_string_field write "detail" in
+  let* document = required_member body "document" in
+  if not (String.equal application "pending_reconciliation") || has_field body "error" then
+    Error "unexpected declaration application result"
+  else
+    match document with
+    | `Null ->
+        (* A publication whose owner could not be confirmed can omit both
+           the document and the fsync detail for a restricted caller. *)
+        if owner_recheck_required && Option.is_none detail
+           && List.mem durability [ "durable"; "unconfirmed" ]
+        then Ok Declaration_withheld
+        else Error "missing declaration document"
+    | raw ->
+        let* document = decode_addon_declaration_document raw in
+        let* durability =
+          match durability, detail with
+          | "durable", None -> Ok Declaration_durable
+          | "unconfirmed", Some detail -> Ok (Declaration_unconfirmed detail)
+          | _, (None | Some _) -> Error "invalid declaration durability evidence"
+        in
+        if document.valid && String.equal document.file_name (String.trim file_name)
+           && String.equal document.source_text source_text then
+          Ok (Declaration_published { state; document; durability; owner_recheck_required })
+        else Error "declaration receipt does not confirm the submitted document"
 
 let encode_addon_evidence ~instance_id ~row_ids ?keeper_name ?broadcast
     ?request_id () =

@@ -4,6 +4,88 @@ open Masc_tui_protocol
 open Masc_tui_store
 open Test_store_fixture
 
+let test_declaration_submissions () =
+  let now = Clock.Mono.zero in
+  let initial = Model.initial ~auth_session:Rbac.admin_session () in
+  let file_name = "observer.toml" in
+  let source_path = "/config/lane-addons/observer.toml" in
+  let document : Wire_lane_addons.addon_declaration_document =
+    { file_name; source_path; source_text = "id = \"observer\"";
+      source_revision = String.make 64 'd'; desired_revision = Some "desired";
+      valid = true; messages = [] }
+  in
+  let receive (m : Model.t) reply =
+    Update.step ~now m (Msg.Http_reply { epoch = m.epoch; reply })
+  in
+  let read m =
+    let m, cmds = Update.execute_slash ~now m (Slash.Addon (Slash.Addon_decl_read source_path)) in
+    match m.runtime.pending_addon_decl_path with
+    | Some (path, read_id) ->
+        Alcotest.(check bool) "request identifies the active read" true
+          (cmds = [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_declaration
+                      { source_path = path; read_id } } ]);
+        m, read_id
+    | None -> Alcotest.fail "no pending declaration"
+  in
+  let answer m read_id result =
+    fst (receive m (Msg.Reply_lane_addon_declaration { source_path; read_id; result }))
+  in
+  let first, previous = read initial in
+  let second, current = read first in
+  let stale = answer second previous (Ok document) in
+  let stale = answer stale previous (Error (Msg.Decode_error "old read")) in
+  Alcotest.(check bool) "overlapping reads of the same file" true
+    (Option.is_none stale.inline_modal && stale.runtime.pending_addon_decl_path = Some (source_path, current));
+  let wrong = answer stale current (Ok { document with source_path = "/other/observer.toml" }) in
+  Alcotest.(check bool) "another directory cannot supply this form" true
+    (Option.is_none wrong.inline_modal && Option.is_none wrong.runtime.pending_addon_decl_path);
+  let modal (m : Model.t) =
+    match m.inline_modal with Some modal -> modal | None -> Alcotest.fail "no declaration form"
+  in
+  let broken = answer stale current (Ok { document with valid = false; messages = [ "invalid TOML" ] }) in
+  Alcotest.(check bool) "existing invalid files open with their validation error" true
+    (Option.is_some (modal broken).error && not (modal broken).submitting);
+  let send m =
+    let sending, posts = Update_nav_submit.submit_inline_modal ~now m in
+    let submission_id = (modal sending).submission_id in
+    let req = Cmd.Post_lane_addon_declaration_save
+        { mode = `Save; file_name; source_text = document.source_text;
+          expected_source_revision = Some document.source_revision; submission_id } in
+    Alcotest.(check bool) "send exactly the current file once" true
+      ((modal sending).submitting && posts = [ Cmd.Http_post { epoch = sending.epoch; req } ]);
+    sending, submission_id
+  in
+  let sending, first_id = send (answer stale current (Ok document)) in
+  let saved m submission_id result =
+    receive m (Msg.Reply_lane_addon_declaration_saved { file_name; submission_id; result })
+  in
+  let warning m =
+    match m.Model.toast with Some t -> t.level = Model.Toast_warning | None -> false
+  in
+  let retry, _ = saved sending first_id (Error (Msg.Decode_error "malformed receipt")) in
+  Alcotest.(check bool) "an unverified receipt leaves a warning on the editable draft" true
+    (warning retry && Option.is_some (modal retry).error && not (modal retry).submitting);
+  let next, next_id = send retry in
+  let confirmed = Ok (Wire_lane_addons.Declaration_published
+      { state = Declaration_unchanged; document; durability = Declaration_durable; owner_recheck_required = false }) in
+  let late, _ = saved next first_id confirmed in
+  let late, _ = saved late first_id (Error (Msg.Decode_error "late error")) in
+  Alcotest.(check bool) "earlier receipts cannot settle a later submission of the same text" true
+    (first_id <> next_id && (modal late).submitting && (modal late).submission_id = next_id
+     && Option.is_none (modal late).error);
+  let withheld, _ = saved late next_id (Ok Wire_lane_addons.Declaration_withheld) in
+  Alcotest.(check bool) "missing evidence leaves the draft and warns" true
+    (warning withheld && Option.is_some (modal withheld).error);
+  let uncertain, _ = saved late next_id (Ok (Wire_lane_addons.Declaration_published
+      { state = Declaration_unchanged; document; durability = Declaration_unconfirmed "sync";
+        owner_recheck_required = false })) in
+  Alcotest.(check bool) "publication does not guarantee disk durability" true (warning uncertain);
+  let done_, commands = saved late next_id confirmed in
+  Alcotest.(check bool) "current receipt closes the form and refreshes without posting" true
+    (Option.is_none done_.inline_modal
+     && commands = [ Cmd.Http_get { epoch = done_.epoch; req = Cmd.Get_lane_addons } ]
+     && (match done_.toast with Some t -> t.level = Model.Toast_success | None -> false))
+
 let test_skill_mutation_reference () =
   let now = Clock.Mono.zero in
   let initial = Model.initial ~auth_session:Rbac.admin_session () in
@@ -88,7 +170,8 @@ let test_preset_denial_refresh () =
 
 let suites =
   [ ( "runtime_editor_authority"
-    , [ Alcotest.test_case "exact skill mutation reference" `Quick test_skill_mutation_reference
+    , [ Alcotest.test_case "Declaration reads and writes belong to one submission" `Quick test_declaration_submissions
+      ; Alcotest.test_case "exact skill mutation reference" `Quick test_skill_mutation_reference
       ; Alcotest.test_case "preset access recheck" `Quick test_preset_denial_refresh
       ] )
   ; ( "skills_and_addons"
@@ -1068,6 +1151,7 @@ let suites =
                        reply =
                          Msg.Reply_lane_addon_declaration
                            {
+                             read_id = 1;
                              source_path = "stale.toml";
                              result =
                                Ok

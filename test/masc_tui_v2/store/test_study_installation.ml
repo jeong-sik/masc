@@ -89,11 +89,11 @@ let test_register () =
   Alcotest.(check bool) "demotion cancels the grant" false (posted forbidden);
   let invalid = change "study_timezone" "Seoul" armed in
   let sending, posts = Update_nav_submit.submit_inline_modal ~now invalid in
-  let file_name = match posts with
-    | [ Cmd.Http_post { req = Post_lane_addon_declaration_save { file_name; _ }; _ } ] -> file_name
+  let file_name, submission_id = match posts with
+    | [ Cmd.Http_post { req = Post_lane_addon_declaration_save { file_name; submission_id; _ }; _ } ] -> file_name, submission_id
     | _ -> Alcotest.fail "expected one registration request" in
   let rejected, commands = receive sending (Msg.Reply_lane_addon_declaration_saved {
-      file_name; result = Error (Msg.Http_error { status = 400; body = "Unknown zone"; api_error = None }) }) in
+      file_name; submission_id; result = Error (Msg.Http_error { status = 400; body = "Unknown zone"; api_error = None }) }) in
   Alcotest.(check bool) "a bad time zone leaves the selections editable without another save" true
     (Option.is_some (modal rejected).error && not (modal rejected).submitting && not (posted commands));
   let doc = saved (change "study_timezone" "Asia/Seoul" rejected) in

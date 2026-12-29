@@ -225,7 +225,7 @@ type get_request =
   (* Wave 4 Layer 4: Exact Run Detail & Lane Add-ons *)
   | Get_exact_lane_run_detail of { run_id : string }
   | Get_goal_confirmation of { goal_id : string; node_id : string }
-  | Get_lane_addon_declaration of { source_path : string }
+  | Get_lane_addon_declaration of { source_path : string; read_id : int }
   | Get_lane_addon_action_status of {
       submission_id : int;
       instance_id : string;
@@ -609,6 +609,7 @@ type post_request =
   | Post_preset_delete of { name : string }
   (* Lane Add-ons & Browser Operator *)
   | Post_lane_addon_declaration_save of {
+      submission_id : int;
       mode : [ `Create | `Save ];
       file_name : string;
       source_text : string;

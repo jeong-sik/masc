@@ -4061,6 +4061,8 @@ let () =
     [
       ( "config",
         [
+          Alcotest.test_case "Add-on file publication and the submitted change" `Quick
+            Test_declaration_roundtrip.test;
           Alcotest.test_case
             "tui.* Settings enums -> Board_dispatch & Tui_preference" `Quick
             test_tui_settings_enum_parity_roundtrip;

@@ -536,6 +536,7 @@ let test_streams_and_d4_elevations () =
          source_revision = String.make 64 'a'; desired_revision = "disabled"});
       Cmd.Post_lane_addon_declaration_save
         {
+          submission_id = 1;
           mode = `Save;
           file_name = "web.toml";
           source_text = "[addon]";

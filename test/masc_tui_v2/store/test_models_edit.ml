@@ -31,7 +31,7 @@ let at settings order step : Models_edit.at =
 let sent_for settings choice =
   match Models_decision.decide settings choice with
   | Save edit -> made settings edit
-  | Make _ | Ask_first _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
+  | Make _ | Ask_first _ | Same_as_now | Nothing_chosen | No_window | No_tools | No_images ->
       Alcotest.fail "the choice can be saved as it is"
 
 let on_order (settings : Wire_models.t) name edit =
@@ -229,7 +229,7 @@ let test_everybody_goes_by_the_first_order () =
   let edit =
     match Models_decision.decide settings choice with
     | Make { first; next } -> Models_decision.new_order settings ~first ~next ~for_everybody:false
-    | Save _ | Ask_first _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
+    | Save _ | Ask_first _ | Same_as_now | Nothing_chosen | No_window | No_tools | No_images ->
         Alcotest.fail "finishing the selection should create the first order"
   in
   Alcotest.check changes "it is the default, and whoever was given a name of none follows it"
@@ -333,7 +333,7 @@ let on_glm text settings purpose =
 let unknown settings purpose =
   match Models_decision.decide settings (on_glm "glm-6" settings purpose) with
   | Ask_first asked -> Models_choice.type_text "262k" asked
-  | Save _ | Make _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
+  | Save _ | Make _ | Same_as_now | Nothing_chosen | No_window | No_tools | No_images ->
       Alcotest.fail "a model nobody knows asks for its window first"
 
 (* {1 What a step says stays until a person changes it} *)
@@ -386,6 +386,45 @@ let test_a_model_off_the_list_is_not_replaced_by_another () =
     (with_step settings 0 { at.was with effort = Some Effort_high })
     (sent_for settings (Models_choice.turn_manner settings 1 choice))
 
+let test_existing_api_step_preserves_unknown_capabilities () =
+  let settings =
+    saying Fixture.settings "main" 2 (fun spec ->
+        { spec with model = "glm-remote"; accounts = Some [ "glm-home" ] })
+  in
+  let at = at settings "main" 2 in
+  let choice = Models_choice.start settings (Change at) in
+  Alcotest.check changes "changing only accounts sends no model declaration"
+    (with_step settings 2 { at.was with accounts = None })
+    (sent_for settings (Models_choice.turn_accounts settings 1 choice))
+
+let test_catalogue_tools_and_listed_window () =
+  let model = "x-ai/grok-4.7" in
+  let service (s : service) =
+    if not (String.equal s.name "openrouter") then s
+    else
+      let omit (o : offer) = if String.equal o.model model then { o with window = None } else o in
+      { s with offers = List.map omit s.offers }
+  in
+  let settings = { Fixture.settings with services = List.map service Fixture.settings.services } in
+  List.iter (fun takes_tools ->
+    let listed : Wire_model_listing.model =
+      { model; window = Some 128_000; takes_tools; takes_images = None;
+        efforts = None; thinking_switch = false }
+    in
+    let account = "openrouter-home" in
+    let choice =
+      Models_choice.start settings (Add (In_order "main"))
+      |> Models_choice.ask_account settings ~account
+      |> Models_choice.heard settings ~account (Ok [ listed ])
+      |> Models_choice.type_text model
+    in
+    match sent_for settings choice with
+    | Setting (Describe_model { max_context; tools_support; _ }) :: Set_order _ :: [] ->
+        Alcotest.(check int) "listed window" 128_000 max_context;
+        Alcotest.(check (option bool)) "catalogue owns tool support" (Some true) tools_support
+    | _ -> Alcotest.fail "expected the description and the new step together")
+    [ None; Some false ]
+
 let test_a_service_that_is_gone_chooses_nothing () =
   let settings =
     saying Fixture.settings "main" 0 (fun spec -> { spec with service = "gone" })
@@ -437,19 +476,29 @@ let glm_6 : spec =
 
 let test_a_model_nobody_knows_is_described_with_the_step () =
   let settings = Fixture.settings in
-  Alcotest.check changes "its window goes along, and tools are not a question for an order"
+  let choose = unknown settings (Add (In_order "main")) in
+  Alcotest.(check bool) "an order does not imply support" true
+    (Models_decision.decide settings choose = No_tools);
+  let confirmed = Models_choice.turn_tools choose in
+  Alcotest.(check bool) "an explicit no stays no" true
+    (Models_decision.decide settings (Models_choice.turn_tools confirmed) = No_tools);
+  Alcotest.check changes "its window and explicit tool support go along"
     [
       described ~tools:true ();
       Set_order
         { order = "main"; steps = specs settings "main" @ [ glm_6 ]; max_context = None };
     ]
-    (sent_for settings (unknown settings (Add (In_order "main"))))
+    (sent_for settings confirmed)
 
 let test_a_size_typed_after_the_name_is_not_asked_for () =
   let settings = Fixture.settings and main = Models_choice.Add (In_order "main") in
-  Alcotest.check changes "the same is saved as when it is asked for"
-    (sent_for settings (unknown settings main))
-    (sent_for settings (on_glm "glm-6 262k" settings main));
+  (match Models_decision.decide settings (on_glm "glm-6 262k" settings main) with
+   | Ask_first asked ->
+       Alcotest.check changes "the same is saved after explicit confirmation"
+         (sent_for settings (Models_choice.turn_tools (unknown settings main)))
+         (sent_for settings (Models_choice.turn_tools asked))
+   | Save _ | Make _ | Same_as_now | Nothing_chosen | No_window | No_tools | No_images ->
+       Alcotest.fail "the size is not evidence for tools");
   match
     Models_decision.decide settings
       (on_glm "glm-6 262k" settings (Add (In_job "librarian_memory")))
@@ -457,7 +506,7 @@ let test_a_size_typed_after_the_name_is_not_asked_for () =
   | Ask_first { question = Some { window; tools = None; _ }; _ } ->
       Alcotest.(check string) "what is left to say is asked, with the size filled in"
         "262000" window
-  | Ask_first _ | Save _ | Make _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
+  | Ask_first _ | Save _ | Make _ | Same_as_now | Nothing_chosen | No_window | No_tools | No_images ->
       Alcotest.fail "nobody knows whether the model takes tools"
 
 let test_a_job_asks_whether_the_model_takes_tools () =
@@ -483,12 +532,15 @@ let test_a_job_asks_whether_the_model_takes_tools () =
     on_order settings "main" (fun o ->
         { o with steps = o.steps @ [ { (List.hd o.steps) with spec = glm_6 } ] })
   in
-  Alcotest.check changes "nobody is asked once an order calls it"
+  let shared = unknown called (Add (In_job name)) in
+  Alcotest.(check bool) "another order's use cannot supply an answer" true
+    (Models_decision.decide called shared = No_tools);
+  Alcotest.check changes "the answer is shared after confirmation"
     [
       described ~tools:true ();
       Set_job_steps { job = name; steps = Some (own @ [ glm_6 ]) };
     ]
-    (sent_for called (unknown called (Add (In_job name))))
+    (sent_for called (Models_choice.turn_tools shared))
 
 (* On a server of one's own. Its window is known, and nothing else is. *)
 let mini : spec = { glm_6 with service = "workshop"; model = "inkling-2-mini" }
@@ -517,7 +569,7 @@ let test_an_effort_nobody_knows_of_is_written_down () =
       described ~tools:true ~efforts:[ Effort_high ] ();
       main { glm_6 with effort = Some Effort_high };
     ]
-    (sent_for settings (to_high (unknown settings (Add (In_order "main")))));
+    (sent_for settings (to_high (Models_choice.turn_tools (unknown settings (Add (In_order "main"))))));
   let added = choose_mini settings (Add (In_order "main")) in
   Alcotest.check changes "with one whose window is known"
     [ mini_is ~efforts:[ Effort_high ] (); main { mini with effort = Some Effort_high } ]
@@ -644,7 +696,8 @@ let test_a_service_says_what_an_unknown_model_takes () =
   in
   let turned by settings =
     sent_for settings
-      (Models_choice.turn_manner settings by (unknown settings (Add (In_order "main"))))
+      (Models_choice.turn_manner settings by
+         (Models_choice.turn_tools (unknown settings (Add (In_order "main")))))
   in
   let none = takes (Some []) and two = takes (Some [ Effort_low; Effort_high ]) in
   Alcotest.check changes "none, so there is nothing to choose" (is_saved none glm_6)
@@ -657,12 +710,23 @@ let test_a_service_says_what_an_unknown_model_takes () =
    them. *)
 let test_whether_a_model_reads_images () =
   let settings = Fixture.settings in
-  Alcotest.check changes "one that is put where images are read does"
+  let reader = choose_mini settings (Add (In_seat Reads_images)) in
+  let asked =
+    match Models_decision.decide settings reader with
+    | Ask_first asked -> asked
+    | Save _ | Make _ | Same_as_now | Nothing_chosen | No_window | No_tools | No_images ->
+        Alcotest.fail "the seat cannot imply support"
+  in
+  Alcotest.(check bool) "an image reader cannot save an unknown capability" true
+    (Models_decision.decide settings asked = No_images);
+  Alcotest.(check bool) "a negative answer is not promoted" true
+    (Models_decision.decide settings (Models_choice.turn_images settings (-1) asked) = No_images);
+  Alcotest.check changes "confirmed image reader"
     [
       mini_is ~images_support:true ();
       Set_media { seat = Reads_images; step = Some mini };
     ]
-    (sent_for settings (choose_mini settings (Add (In_seat Reads_images))));
+    (sent_for settings (Models_choice.turn_images settings 1 asked));
   let corrected settings =
     Models_choice.start settings
       (Describe { service = mini.service; model = mini.model })
@@ -874,6 +938,10 @@ let () =
             test_an_effort_nobody_lists_stays;
           Alcotest.test_case "a model off the list" `Quick
             test_a_model_off_the_list_is_not_replaced_by_another;
+          Alcotest.test_case "current API step keeps its model" `Quick
+            test_existing_api_step_preserves_unknown_capabilities;
+          Alcotest.test_case "catalogue tools and listed window" `Quick
+            test_catalogue_tools_and_listed_window;
           Alcotest.test_case "a service that is gone" `Quick
             test_a_service_that_is_gone_chooses_nothing;
         ] );

@@ -50,7 +50,8 @@ type decision =
   | Same_as_now
   | Nothing_chosen
   | No_window  (** What was typed is no number of tokens. *)
-  | No_tools  (** Nobody said whether the model takes tools. *)
+  | No_tools  (** Missing declaration or a required tool capability was denied. *)
+  | No_images  (** An image reader needs explicit support. *)
 
 val decide : Wire_models.t -> Models_choice.t -> decision
 

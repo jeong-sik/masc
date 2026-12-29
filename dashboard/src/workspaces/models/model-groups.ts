@@ -3,7 +3,7 @@
 import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import type { ListedModel } from './connect/listed-models'
 import type { Listing, Listings } from './listings'
-import { canServe, type ModelOffer, type ModelService, type ModelSettings, type StepUse } from './model-types'
+import { canServe, type Candidate, type ModelOffer, type ModelService, type ModelSettings, type StepUse } from './model-types'
 import { serviceTrouble } from './standing-words'
 import { howItThinks, takesEffort, type ModelRef, type Wanted } from './step-draft'
 import { isEffort, readings, type Typed } from './typed-words'
@@ -44,7 +44,7 @@ export interface Group {
 }
 
 /** Whether a model can do everything it is wanted for. */
-const serves = (offer: ModelOffer, uses: readonly StepUse[]): boolean => uses.every((use) => canServe(offer, use))
+const serves = (offer: Candidate, uses: readonly StepUse[]): boolean => uses.every((use) => canServe(offer, use))
 
 /** Said of models that do not serve. `which` they are has its particle already. */
 function cannotWords({ ko, en }: BilingualCopy, use: StepUse): string {
@@ -70,7 +70,7 @@ export interface Search {
 }
 
 /** The use that none of them serves, which says the most of why they are left out. */
-const lackOf = (offers: readonly ModelOffer[], uses: readonly StepUse[]): StepUse => uses.find((use) => offers.every((offer) => !canServe(offer, use))) ?? 'job'
+const lackOf = (offers: readonly Candidate[], uses: readonly StepUse[]): StepUse => uses.find((use) => offers.every((offer) => !canServe(offer, use))) ?? 'job'
 
 export const plain = (text: string): string => text.toLowerCase().replace(/[-._]/g, '')
 
@@ -92,7 +92,7 @@ function serviceHead(service: ModelService, now: number): string {
 }
 
 /** What an account said of a model, in the shape of an offer. What it does not say, the person is asked once the model is chosen. */
-const asOffer = (listed: ListedModel): ModelOffer => ({ ...listed, unverifiedEfforts: null, takesTools: listed.takesTools ?? true, makesImages: null, described: false })
+export const asOffer = (listed: ListedModel): Candidate => ({ ...listed, makesImages: null })
 
 /** As the server has it for a step that can come to either account: where one of them does not say, no list is of both. A model that takes none on one takes none. */
 const effortsOfBoth = (one: ListedModel['efforts'], other: ListedModel['efforts']): ListedModel['efforts'] =>
@@ -260,7 +260,7 @@ function more(settings: ModelSettings, index: ServiceIndex, search: Search): rea
 }
 
 /** What a service, or an account of it that was asked, says of a model by its very name. */
-function known(index: ServiceIndex, model: string): ModelOffer | undefined {
+function known(index: ServiceIndex, model: string): Candidate | undefined {
   const { said } = saidOf(index, model)
   return index.offers.get(model) ?? (said ? asOffer(said) : undefined)
 }

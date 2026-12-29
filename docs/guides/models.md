@@ -294,8 +294,14 @@ accepted-reasoning-efforts = ["low", "medium", "high"]
 `supports-image-input = true` under `capabilities` says that the model reads images.
 
 You can say all of this on the Models screen. It asks for the window, the tools and
-the images when you pick such a model, and fills in what the server says. When you
-pick a new level and nobody lists the ones it takes, the screen shows which levels
+the images when you pick such a model, and fills in what the server says.
+A Keeper order requires explicit tool support. A job can use a model without
+tools unless the model also serves a Keeper. In the TUI, press Tab to answer
+the tools question. When choosing an image reader, use the arrow keys to
+confirm image support. Your answers are declarations in the settings and do
+not run a provider test.
+
+When you pick a new level and nobody lists the ones it takes, the screen shows which levels
 it will allow in your settings. These are the levels you request and the ones
 already in use by steps the server accepts for that model. A replacement that
 keeps each step's effort carries those levels over. This is a local declaration.

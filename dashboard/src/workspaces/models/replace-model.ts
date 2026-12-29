@@ -8,6 +8,7 @@ import { resolveCopy } from '../../lib/copy'
 import { ShellIcon } from '../../shell/icons'
 import { AlsoChanged } from './also-changed'
 import { ContextDrops } from './context-drop'
+import { asOffer } from './model-groups'
 import { ModelPicker } from './model-picker'
 import {
   canServe, everyStep, followersOf, keepersOf, offerOf, serviceNamed, useOf, type ModelSettings, type StepUse,
@@ -18,7 +19,7 @@ import { foundApartAt, mergedBy, replaceModel } from './replace-edit'
 import { FormNote } from './save-note'
 import { Fields, SaveButton, useSaving } from './saving'
 import {
-  ALL_EFFORTS, howItThinks, isDescribedByHand, isUnfinished, takesEffort, withKnownTools, withModel, withWanted, type ModelRef, type StepDraft, type Thinks,
+  ALL_EFFORTS, howItThinks, isDescribedByHand, readyFor, takesEffort, withKnownTools, withModel, withWanted, type ModelRef, type StepDraft, type Thinks,
   type Wanted,
 } from './step-draft'
 import { DescribeField, foundWords, passedWords } from './step-fields'
@@ -116,7 +117,7 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
   const places = used?.places ?? []
   // Most models are called by an order, so until one is chosen on the left the list shows what an order takes.
   const uses: readonly StepUse[] = used ? places.map((place) => useOf(place.in)) : ['order']
-  const draft = chosen && withKnownTools(stored, chosen, uses)
+  const draft = chosen && withKnownTools(stored, chosen)
   const offer = draft ? offerOf(stored, draft.service, draft.model) : undefined
   const thinks = draft && howItThinks(stored, draft)
   const takesNone = thinks?.efforts?.length === 0
@@ -137,13 +138,14 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
       })
     : null
   const merged = edit ? mergedBy(edit, stored) : 0
-  const canSave = edit !== null && !isRefused && draft !== null && !isUnfinished(draft)
+  const canSave = edit !== null && !isRefused && draft !== null && readyFor(stored, draft, uses)
 
   const chooseFrom = saving.field(({ service, model, places: next }: UsedModel) => {
     setFrom({ service, model })
     setDropsValues(false)
     // Other places ask other things of the new model, and it may not serve there.
-    if (offer && next.some((place) => !canServe(offer, useOf(place.in)))) setChosen(null)
+    const candidate = offer ?? (draft?.listed ? asOffer(draft.listed) : undefined)
+    if (candidate && next.some((place) => !canServe(candidate, useOf(place.in)))) setChosen(null)
   })
   return html`
     <${DialogOverlay} labelledBy="mdl-replace-title" overlayClass="mdl-overlay" panelClass="mdl-dialog" onClose=${onClose}>

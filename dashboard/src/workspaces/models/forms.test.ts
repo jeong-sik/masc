@@ -167,6 +167,10 @@ it('does not send the Keepers of an order to a model without tools, though that 
   await pickNova()
   await press(form.getByRole('radio', { name: '아니요' }))
   await from('sol')
+  expect(save().hasAttribute('disabled')).toBe(true)
+  await press(save())
+  expect(server.sent).toHaveLength(0)
+  await press(form.getByRole('radio', { name: '네' }))
   server.saves(at('r2'))
   await press(save())
   expect(server.sent[0]?.changes).toMatchObject([{ change: 'describe_model', tools_support: true }, { change: 'replace_model', model: 'sol' }])
@@ -219,9 +223,11 @@ it('asks whether a model uses tools once only a job is to call it', async () => 
 
 it('says what a save took from an order, as one who saves while writing the size has not read it', async () => {
   act(() => { server.held.value = server.now = at('r1', { orders: [makeOrder('main', [sol], { window: 400_000 })] }) })
-  const { from, pickNova, save } = await replaceWithNova()
+  const { form, from, pickNova, save } = await replaceWithNova()
   await from('sol')
   await pickNova()
+  expect(save().hasAttribute('disabled')).toBe(true)
+  await press(form.getByRole('radio', { name: '네' }))
   server.saves(at('r2'))
   await press(save())
   const said = screen.getByTestId('models-undo').textContent

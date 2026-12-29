@@ -7,7 +7,7 @@ import { setJob, setSeat } from './job-edits'
 import { stepsOf, type ModelStep } from './model-types'
 import { placesOfModel } from './parts'
 import { mergedBy, replaceModel } from './replace-edit'
-import { alsoChanged, draftOf, howItThinks, isUnfinished, mannerLost, takesEffort, usesTools, withAdded, withDraft, withModel, type StepDraft } from './step-draft'
+import { alsoChanged, draftOf, howItThinks, isUnfinished, mannerLost, readyFor, takesEffort, usesTools, withAdded, withDraft, withKnownTools, withModel, type StepDraft } from './step-draft'
 import { assignKeepers } from './who-uses-edits'
 
 const MAIN = { kind: 'order', name: 'main' } as const
@@ -306,11 +306,42 @@ it('leaves the accounts and request values of a step with the service it goes aw
   expect(withModel(before, draftOf(before, sol), { service: 'claude', model: 'opus' })).toMatchObject({ accounts: null, request: [] })
 })
 
-it('asks whether a model nobody lists uses tools, but not for a Keeper, who cannot do without', () => {
+it('uses an account listing for efforts without silently replacing a saved tools answer', () => {
+  for (const takesTools of [true, false]) {
+    const settings = makeSettings({
+      services: [makeService('router', [makeAccount('r', 0)], {
+        kind: 'API',
+        offers: [makeOffer('nova', { described: true, takesTools, window: 200_000, unverifiedEfforts: ['high'] })],
+      })],
+    })
+    const listed = { model: 'nova', window: 128_000, efforts: ['low'], takesTools: !takesTools, takesImages: null, thinkingSwitch: false }
+    const draft = withKnownTools(settings, withModel(settings, null, { service: 'router', model: 'nova', listed }))
+    expect(howItThinks(settings, draft).efforts).toEqual(['low'])
+    expect(usesTools(settings, draft)).toBeNull()
+    expect(draft.described).toBeNull()
+    expect(readyFor(settings, draft, ['order'])).toBe(takesTools)
+    const changed = { ...draft, described: { window: 200_000, tools: !takesTools } }
+    expect(readyFor(settings, changed, ['order'])).toBe(!takesTools)
+  }
+})
+
+it('keeps tool requirements separate from the evidence for each use', () => {
   const settings = makeSettings({ services: [makeService('router', [makeAccount('r', 0)], { kind: 'API' })] })
   const unlisted = withModel(settings, null, { service: 'router', model: 'nova' })
-  expect([usesTools(settings, unlisted, ['job']), usesTools(settings, unlisted, ['job', 'order'])]).toEqual([null, true])
-  // Nor in a job, once an order calls it too.
   const called = { ...settings, orders: [makeOrder('main', [makeStep('router', 'nova')])] }
-  expect(usesTools(called, unlisted, ['job'])).toBe(true)
+  expect(usesTools(called, unlisted)).toBeNull()
+  for (const tools of [null, false, true]) {
+    const draft = withKnownTools(settings, { ...unlisted, described: { window: 128_000, tools } })
+    expect(draft.described?.tools).toBe(tools)
+    expect(readyFor(settings, draft, ['job'])).toBe(tools !== null)
+    expect(readyFor(settings, draft, ['job', 'order'])).toBe(tools === true)
+    expect(readyFor(called, draft, ['job'])).toBe(tools === true)
+    const listed = { model: 'nova', window: 128_000, takesTools: tools, takesImages: null, efforts: null, thinkingSwitch: false }
+    const found = withKnownTools(settings, withModel(settings, null, { service: 'router', model: 'nova', listed }))
+    expect(readyFor(settings, found, ['order'])).toBe(tools === true)
+    expect(usesTools(settings, found)).toBe(tools)
+  }
+  const edit = addSteps(MAIN, [{ ...unlisted, effort: 'high', described: { window: 128_000, tools: null } }])
+  const drawn = edit.draw(called)
+  expect(drawn && edit.changes(drawn, called).filter(({ change }) => change === 'describe_model')).toEqual([])
 })

@@ -311,12 +311,14 @@ let question view choice line ({ window; tools; images } : Models_choice.questio
   let service = Models_items.service_of line in
   let model = Models_items.model_of line in
   let whose =
-    match Models_choice.listed_as choice line, line with
-    | Some { window = Some _; _ }, (Offered _ | Listed _ | Written _) ->
-        say view ~ko:"이 제공자 서버가 알려 준 값입니다." ~en:"Reported by this provider's server."
-    | (Some { window = None; _ } | None), Offered { offer = { window = Some _; _ }; _ } ->
+    match Models_choice.typed_size choice line, line, Models_choice.listed_as choice line with
+    | Some _, (Offered _ | Listed _ | Written _), (Some _ | None) ->
+        say view ~ko:"모델 이름과 함께 입력한 값입니다." ~en:"Entered with the model name."
+    | None, Offered { offer = { window = Some _; _ }; _ }, (Some _ | None) ->
         say view ~ko:"현재 설정에 저장된 값입니다." ~en:"Saved in current settings."
-    | (Some { window = None; _ } | None), (Offered _ | Listed _ | Written _) ->
+    | None, (Offered _ | Listed _ | Written _), Some { window = Some _; _ } ->
+        say view ~ko:"이 제공자 서버가 알려 준 값입니다." ~en:"Reported by this provider's server."
+    | None, (Offered _ | Listed _ | Written _), (Some { window = None; _ } | None) ->
         say view ~ko:"이 제공자가 이 모델의 컨텍스트 크기를 알려 주지 않습니다."
           ~en:"This provider does not report the context size for this model."
   in
@@ -336,12 +338,13 @@ let question view choice line ({ window; tools; images } : Models_choice.questio
   let tools =
     match Models_decision.tools view.settings choice line with
     | Its_own -> []
-    | Has_to_have ->
-        only
-          (say view ~ko:"Keeper는 도구를 사용합니다. 도구 사용을 지원하는 모델만 선택하세요."
-             ~en:"Keepers use tools; choose a model that supports tools.")
-    | Not_known ->
-        [
+    | (Has_to_have | Not_known) as need ->
+        (if need = Has_to_have then
+           only
+             (say view ~ko:"Keeper가 사용합니다. 도구 지원을 확인한 뒤 Tab으로 선택하세요."
+                ~en:"Keepers require tools. Confirm support with Tab.")
+         else [])
+        @ [
           Window.choices view
             ~label:(say view ~ko:"도구" ~en:"Tools")
             ~chosen:tools
@@ -359,12 +362,13 @@ let question view choice line ({ window; tools; images } : Models_choice.questio
     in
     match Models_decision.images view.settings choice line with
     | Its_own -> []
-    | Has_to_have ->
-        only
-          (say view ~ko:"이미지 읽기 설정입니다. 이미지 읽기를 지원하는 모델만 선택하세요."
-             ~en:"This slot requires image reading; choose a model that supports images.")
-    | Not_known ->
-        [
+    | (Has_to_have | Not_known) as need ->
+        (if need = Has_to_have then
+           only
+             (say view ~ko:"이미지 읽기가 필요합니다. 지원 여부를 확인한 뒤 ←→로 선택하세요."
+                ~en:"Image input is required. Confirm support with the arrow keys.")
+         else [])
+        @ [
           Window.choices view
             ~label:(say view ~ko:"이미지 읽기" ~en:"Images")
             ~chosen:images

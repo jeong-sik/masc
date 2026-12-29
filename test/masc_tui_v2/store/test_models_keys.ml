@@ -288,7 +288,9 @@ let test_the_name_of_a_service_is_no_effort () =
   Alcotest.check sent "the low of SiliconFlow"
     (writes [ put_in (plain_spec ~effort:Effort_low "siliconflow" "zai-org/glm-5.4") ])
     (added "glm-5.4 low");
-  Alcotest.check sent "a model nobody lists"
+  Alcotest.check sent "an unlisted model needs a tool answer" []
+    (added "minimax minimax-m9 max 300k");
+  Alcotest.check sent "a model nobody lists after explicit confirmation"
     (writes
        [
          Setting
@@ -299,7 +301,8 @@ let test_the_name_of_a_service_is_no_effort () =
               });
          put_in (plain_spec ~effort:Effort_max "minimax" "minimax-m9");
        ])
-    (added "minimax minimax-m9 max 300k")
+    (snd (press (letters "+minimax minimax-m9 max 300k" @ [ enter; tab; enter ])
+            (on_order "main" settings)))
 
 let test_a_version_is_no_size () =
   let _, requests =
@@ -820,7 +823,7 @@ let test_the_other_step_with_the_same_model () =
     (is_on "main" 2 left (read left store))
 
 let test_a_question_is_about_the_line_it_was_asked_of () =
-  let asked = letters "+glm-6" @ [ enter ] and written = letters "262k" @ [ enter ] in
+  let asked = letters "+glm-6" @ [ enter ] and written = letters "262k" @ [ tab; enter ] in
   let sent_with between =
     snd (press (asked @ between @ written) (on_order "main" Fixture.settings))
   in

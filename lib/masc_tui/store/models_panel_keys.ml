@@ -25,7 +25,17 @@ let choose settings (choice : Models_choice.t) ~save ~make ~then_ : act =
   | Same_as_now -> quiet then_
   | Nothing_chosen -> tell (Models_decision.why_nothing settings choice)
   | No_window -> tell no_context
-  | No_tools -> tell no_tools
+  | No_tools ->
+      (match choice.question with
+       | Some { tools = Some false; _ } ->
+           tell (Say.make
+             ~ko:"Keeper에 도구 지원이 필요합니다. Tab으로 지원을 확인하거나 다른 모델을 선택하세요."
+             ~en:"Keepers require tools. Confirm support with Tab or choose another model.")
+       | Some { tools = (Some true | None); _ } | None -> tell no_tools)
+  | No_images ->
+      tell
+        (Say.make ~ko:"이미지를 읽을 수 있는 모델인지 확인한 뒤 ←→로 선택해 주세요."
+           ~en:"Confirm image input support with the arrow keys or choose another model.")
 
 let choose_and_save settings choice =
   let make ~first ~next =
@@ -139,10 +149,10 @@ let model settings (choice : Models_choice.t) =
           [ give_up ];
         ]
   | Some _, _ ->
-      let when_not_known (ability : Models_decision.ability option) binding =
+      let when_editable (ability : Models_decision.ability option) binding =
         match ability with
-        | Some Not_known -> [ binding ]
-        | Some (Its_own | Has_to_have) | None -> []
+        | Some (Not_known | Has_to_have) -> [ binding ]
+        | Some Its_own | None -> []
       in
       let known ability = Option.map (ability settings choice) line in
       let tools =
@@ -163,8 +173,8 @@ let model settings (choice : Models_choice.t) =
       List.concat
         [
           [ saves settings choice ];
-          when_not_known (known Models_decision.tools) tools;
-          when_not_known (known Models_decision.images) images;
+          when_editable (known Models_decision.tools) tools;
+          when_editable (known Models_decision.images) images;
           one_more settings choice;
           [ back ];
         ]

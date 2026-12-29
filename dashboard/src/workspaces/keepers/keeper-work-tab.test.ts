@@ -336,6 +336,7 @@ describe('the Work tab', () => {
     const stats = view.getByRole('region', { name: '도구 호출 통계' })
     await waitFor(() => expect(stats.textContent).toContain('성공 1 · 보류 1 · 실패 1 · 미확정 1'))
     expect(stats.textContent).toContain('성공 — · 보류 — · 실패 0 · 미확정 —')
+    expect(stats.textContent).toContain('기간 미확인')
     expect(stats.textContent).toContain('p95 0ms')
     expect(stats.textContent).toContain('p95 미측정')
   })

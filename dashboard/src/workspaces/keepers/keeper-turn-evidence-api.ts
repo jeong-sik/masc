@@ -100,6 +100,11 @@ function postObservation(item: Record<string, unknown>): PostObservation | undef
     approvalRef: typeof ref === 'string' && /^[a-f0-9]{64}$/.test(ref) ? ref : undefined }
 }
 
+function recordedDuration(value: unknown): number | null {
+  const ms = asFiniteNumber(value)
+  return ms !== null && ms >= 0 ? ms : null
+}
+
 export function fetchKeeperToolCallsApi(
   keeper: string, limit = 50, signal?: AbortSignal, scope: 'single' | 'workspace' = 'single',
   period?: TimelinePeriod,
@@ -117,25 +122,28 @@ export function fetchKeeperToolCallsApi(
         if (!isRecord(raw) || !Array.isArray(raw.entries)) throw new Error('도구 호출 응답에 entries가 없습니다.')
         const rec = raw
         const list = raw.entries
-        // A combined history must not assign a missing owner to the Keeper
-        // it happened to request. Keep older single-Keeper previews readable.
-        if (scope === 'workspace' && (rec.keeper !== keeper || list.some(item =>
-          !isRecord(item) || item.keeper !== keeper ||
-          (item.record_kind !== 'tool_call' && item.record_kind !== 'lifecycle_event')))) {
+        const owner = asNonEmptyString(rec.keeper)
+        if ((owner !== null && rec.keeper !== keeper) || (scope === 'workspace' && owner === null)) {
           throw new Error('Keeper 또는 도구 기록의 출처가 일치하지 않습니다.')
         }
         const entries: KeeperToolCallEntry[] = []
         for (const item of list) {
-          if (!isRecord(item)) continue
-          const rk = item.record_kind
-          const post = postObservation(item)
+          if (!isRecord(item)) throw new Error('도구 기록 행을 읽을 수 없습니다.')
+          const source = asNonEmptyString(item.keeper)
+          const kind = item.record_kind === 'tool_call' || item.record_kind === 'lifecycle_event'
+            ? item.record_kind : 'unknown'
+          if ((source !== null && item.keeper !== keeper)
+            || (scope === 'workspace' && (source === null || kind === 'unknown'))) {
+            throw new Error('Keeper 또는 도구 기록의 출처가 일치하지 않습니다.')
+          }
+          const post = source === keeper ? postObservation(item) : undefined
           entries.push({
-            ts: asFiniteNumber(item.ts) ?? 0,
-            record_kind: rk === 'lifecycle_event' ? rk : 'tool_call',
+            ts: asFiniteNumber(item.ts),
+            record_kind: kind,
             ...(post && { post }),
-            keeper: asNonEmptyString(item.keeper) ?? keeper,
+            keeper: source,
             tool: asNonEmptyString(item.tool) ?? 'unknown',
-            duration_ms: asFiniteNumber(item.duration_ms) ?? 0,
+            duration_ms: recordedDuration(item.duration_ms),
             outcome: readRecordedToolOutcome(item.outcome),
             failure_class: asNonEmptyString(item.failure_class) ?? undefined,
             execution_id: asNonEmptyString(item.execution_id) ?? undefined,
@@ -155,7 +163,7 @@ export function fetchKeeperToolCallsApi(
         }
         const window = readCallWindow(rec.window, period)
         if (period?.kind === 'failures' && entries.some(entry => entry.record_kind !== 'tool_call'
-          || entry.outcome !== 'failed' || entry.ts < period.from || entry.ts >= period.until)) {
+          || entry.outcome !== 'failed' || entry.ts === null || entry.ts < period.from || entry.ts >= period.until)) {
           throw new Error('기간 내 실패한 호출과 일치하지 않습니다.')
         }
         if (period?.kind === 'failure-turn' && entries.some(entry => entry.record_kind !== 'tool_call'
@@ -163,7 +171,7 @@ export function fetchKeeperToolCallsApi(
           throw new Error('실패한 호출과 같은 턴의 기록이 아닙니다.')
         }
         return {
-          keeper: asNonEmptyString(rec.keeper) ?? keeper,
+          keeper,
           count: asFiniteNumber(rec.count) ?? entries.length,
           ...decodeToolSource(rec),
           entries,
@@ -182,6 +190,9 @@ export function fetchKeeperToolStatsApi(keeper: string, windowHours = 24, signal
       decode: (raw) => {
         if (!isRecord(raw) || !Array.isArray(raw.tools)) throw new Error('도구 통계 응답에 tools가 없습니다.')
         const rec = raw
+        const source = asNonEmptyString(rec.keeper)
+        if (source !== null && rec.keeper !== keeper) throw new Error('도구 통계의 Keeper가 일치하지 않습니다.')
+        const hours = asCount(rec.window_hours)
         const tools = raw.tools.map((t) => {
           if (!isRecord(t)) throw new Error('도구별 통계 행을 읽을 수 없습니다.')
           const count = asCount(t.call_count)
@@ -200,13 +211,13 @@ export function fetchKeeperToolStatsApi(keeper: string, windowHours = 24, signal
             failure_count: failure,
             deferred_count: deferred,
             unknown_count: unknown,
-            avg_duration_ms: asCount(t.avg_duration_ms),
-            p95_duration_ms: asCount(t.p95_duration_ms),
+            avg_duration_ms: recordedDuration(t.avg_duration_ms),
+            p95_duration_ms: recordedDuration(t.p95_duration_ms),
           }
         })
         return {
-          keeper: asNonEmptyString(rec.keeper) ?? keeper,
-          window_hours: asFiniteNumber(rec.window_hours) ?? windowHours,
+          keeper,
+          window_hours: hours !== null && hours > 0 ? hours : null,
           total_entries: asCount(rec.total_entries),
           ...decodeToolSource(rec),
           tools,

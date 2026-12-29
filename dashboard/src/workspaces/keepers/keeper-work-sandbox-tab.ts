@@ -36,7 +36,7 @@ import { KeeperForks } from './keeper-forks'
 import { KeeperNextTurnWords } from './keeper-next-turn-words'
 import { SandboxToolUsage } from './sandbox-tool-usage'
 import { KeeperSandboxTerminal } from './keeper-sandbox-terminal'
-import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
+import { KeeperToolCallInspector, toolDurationLabel } from './keeper-tool-call-inspector'
 import { fetchKeeperSandbox } from '../../api/sandboxes-relay'
 import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
 import { fetchKeeperLinkedTasksApi } from './keeper-linked-tasks-api'
@@ -311,12 +311,12 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
       <!-- Tool Stats 24h Summary -->
       <section className="kp-card" aria-label="도구 호출 통계">
         <div className="kp-card-head">
-          <h3>도구 호출 통계 (24시간 · ${observedCount(statsRead.received, toolStats?.total_entries, statsLimited)}회)</h3>
+          <h3>도구 호출 통계 (${toolStats?.window_hours ? `${toolStats.window_hours}시간` : '기간 미확인'} · ${observedCount(statsRead.received, toolStats?.total_entries, statsLimited)}회)</h3>
         </div>
         <${KeeperReadNotice} label="도구 호출 통계" read=${statsRead} />
         <${RetainedNotice} observation=${toolStats?.retained} />
         ${statsWarning && html`<p className="kp-roster-sub" role="status">${statsWarning}</p>`}
-        ${statsRead.received && !statsLimited && toolStats?.total_entries === 0 && toolStats.tools.length === 0 && html`<div className="kp-empty">24시간 동안 부른 도구가 없습니다</div>`}
+        ${statsRead.received && !statsLimited && toolStats?.total_entries === 0 && toolStats.tools.length === 0 && html`<div className="kp-empty">${toolStats.window_hours ? `${toolStats.window_hours}시간 동안 부른 도구가 없습니다` : '조회 결과에 기록된 도구가 없습니다'}</div>`}
         ${toolStats && toolStats.tools.length > 0 && html`
               <div className="kp-grid-4">
                 ${toolStats.tools.slice(0, 8).map((st) => html`
@@ -327,7 +327,7 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
                       성공 ${st.success_count ?? '—'} · 보류 ${st.deferred_count ?? '—'} · 실패 ${st.failure_count ?? '—'} · 미확정 ${st.unknown_count ?? '—'}
                     </span>
                     <span className="kp-roster-sub">
-                      p95 ${st.p95_duration_ms === null ? '미측정' : `${st.p95_duration_ms}ms`}
+                      p95 ${toolDurationLabel(st.p95_duration_ms)}
                     </span>
                   </div>
                 `)}
@@ -377,7 +377,8 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
 
   const toolCallColumns = useMemo<readonly DataTableColumn<KeeperToolCallEntry>[]>(() => [
     { id: 'tool', header: '도구', width: '16rem', accessor: (r) => r.tool, sortable: true },
-    { id: 'kind', header: '종류', width: '5.5rem', accessor: (r) => r.record_kind },
+    { id: 'kind', header: '종류', width: '7rem', accessor: (r) => r.record_kind,
+      cell: (r) => [r.record_kind === 'unknown' ? '종류 미확인' : r.record_kind, r.keeper === null ? '출처 미확인' : ''].filter(Boolean).join(' · ') },
     {
       id: 'outcome',
       header: '결과',
@@ -392,7 +393,8 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
       id: 'duration',
       header: '걸린 시간 (ms)',
       width: '8rem',
-      accessor: (r) => Math.round(r.duration_ms),
+      accessor: (r) => r.duration_ms,
+      cell: (r) => toolDurationLabel(r.duration_ms),
       numeric: true,
       sortable: true,
     },
@@ -428,7 +430,7 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
         getRowId=${(r: KeeperToolCallEntry, idx: number) => r.execution_id ?? `${r.ts}-${idx}`}
         onRowClick=${(row: KeeperToolCallEntry) => props.onInspect({
           title: `Tool Call · ${row.tool}`,
-          subtitle: `${keeperName} · ${Math.round(row.duration_ms)}ms`,
+          subtitle: `${keeperName} · ${toolDurationLabel(row.duration_ms)}`,
           kind: 'tool_call',
           data: row,
           render: () => html`

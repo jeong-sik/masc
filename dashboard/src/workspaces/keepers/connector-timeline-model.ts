@@ -148,7 +148,7 @@ function operationKey(row: TimelineRow) {
 function timestamp(row: TimelineRow) {
   switch (row.flow) {
     case 'decision': return row.ts ?? Number.NaN
-    case 'tool': return row.entry.ts
+    case 'tool': return row.entry.ts ?? Number.NaN
     case 'in':
     case 'out':
     case 'change':
@@ -279,8 +279,8 @@ export function connectorCalls(source: TimelineSource, entries: readonly KeeperT
     const remote = entry.tool.slice(connection.providerId.length + 1).trim()
     if (!remote) return
     const { known, args, operation, unregistered } = toolProjection(connection.providerId, entry.tool, remote, entry.input)
-    const time = new Date(entry.ts * 1000)
-    const instant = entry.ts > 0 && Number.isFinite(time.getTime()) ? time : null
+    const time = entry.ts === null || entry.ts <= 0 ? null : new Date(entry.ts * 1000)
+    const instant = time && Number.isFinite(time.getTime()) ? time : null
     const scopes = callScopes(connection.providerId, entry, args)
     // A new call can arrive ahead of this one. Only identical coordinates
     // in this Keeper's history need a tie-breaker, never the page offset.

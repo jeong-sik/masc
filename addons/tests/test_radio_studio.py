@@ -34,6 +34,8 @@ from studio_stream import (
 SEND = "/studio/publish?ch="
 WATCH = "/studio/watch?ch="
 STATUS = "/studio/status?ch=main"
+SIGNAL = "/studio/signal?ch=main"
+CHECK_INPUT = {"X-Studio-Check": "input"}
 PROGRAM = "/studio/program?ch=main"
 PICTURE = "/studio/program/now?ch=main"
 LAYERS = "/studio/layers.mjs"
@@ -124,7 +126,7 @@ class LocalStudio(receiver.StationCase):
             self.assertEqual(response.status, 200)
             self.assertEqual(response.content_type, "application/javascript")
         for header in ("Forwarded", "X-Forwarded-Host", "X-Forwarded-For", "CF-Connecting-IP"):
-            for path in ("/studio", "/studio/art.js", STATUS, SEND + "main", WATCH + "main",
+            for path in ("/studio", "/studio/art.js", STATUS, SIGNAL, SEND + "main", WATCH + "main",
                          PROGRAM, PICTURE, "/studio/auto/director.mjs", LAYERS, WAVE):
                 self.assertEqual((await self.local.get(path, headers={header: "localhost"})).status, 404)
         relay = await self.start(receiver.build_receiver(
@@ -134,12 +136,12 @@ class LocalStudio(receiver.StationCase):
         info = await (await relay.get("/station", headers=headers)).json()
         self.assertNotIn("studio", info["capabilities"])
         self.assertNotIn("live_voice", info["capabilities"])
-        for path in ("/studio", PROGRAM, PICTURE, "/studio/auto/booth.mjs", LAYERS, WAVE):
+        for path in ("/studio", PROGRAM, PICTURE, "/studio/auto/booth.mjs", LAYERS, WAVE, SIGNAL):
             self.assertEqual((await relay.get(path, headers=headers)).status, 404)
         await self.publish(receiver.RADIO)
         public = receiver.TestClient(self.station)
         self.addAsyncCleanup(public.close)
-        for path in (STATUS, PROGRAM, PICTURE, LAYERS, WAVE):
+        for path in (STATUS, SIGNAL, PROGRAM, PICTURE, LAYERS, WAVE):
             self.assertEqual((await public.get(path, headers={"Host": "radio.example"})).status, 404)
 
     async def test_program_is_current_channel_only_and_cannot_claim_the_sender(self) -> None:
@@ -393,6 +395,61 @@ class LocalStudio(receiver.StationCase):
         permission = output.permission("main")
         assert isinstance(permission, Permit)
         return output, permission
+
+    async def test_input_check_accepts_only_the_current_station_source_without_claiming_the_sender(self) -> None:
+        self.assertEqual((await self.local.get(SIGNAL, headers=CHECK_INPUT)).status, 403)
+        self.assertEqual((await self.local.head(SIGNAL, headers=CHECK_INPUT)).status, 405)
+        for query in ("&ch=cinema", "&file=other.mp3", "&offset=10"):
+            self.assertEqual((await self.local.get(SIGNAL + query, headers=CHECK_INPUT)).status, 400)
+        _, permit = self.grant(b"another recording")
+        file = self.store.audio_dir / "test_approved.mp3"
+        file.write_bytes(b"ID3" + bytes(512))
+        item = self.store.enqueue_segment(kind=SegmentKind.VOICE, speaker="host-a", duration=45,
+                                          audio_file=file.name, text="Private script", now=self.at)
+        self.store.start_segment(item["id"], self.at)
+        with (patch.object(Output, "permission", return_value=permit),
+              patch("studio_sound.asyncio.create_subprocess_exec") as start):
+            for headers in ({}, {**CHECK_INPUT, "Sec-Fetch-Site": "cross-site"},
+                            {**CHECK_INPUT, "Origin": "https://radio.example"}):
+                self.assertEqual((await self.local.get(SIGNAL, headers=headers)).status, 403)
+            result = await (await self.local.get(SIGNAL, headers=CHECK_INPUT)).json()
+            start.assert_not_called()
+            self.assertEqual(result, {"channel": "main", "segment": item["id"], "at": self.at,
+                                      "sound": "unapproved"})
+            self.assertFalse((await (await self.local.get(STATUS)).json())["occupied"])
+            sender = await self.connect(SEND + "main")
+            await sender.receive_json()
+            self.assertEqual((await self.local.get(SIGNAL, headers=CHECK_INPUT)).status, 409)
+            start.assert_not_called()
+
+    async def test_input_check_discards_a_late_read_after_a_cut_or_a_revocation(self) -> None:
+        output, _ = self.grant(b"one")
+        segment = self.store.enqueue_segment(kind=SegmentKind.TRACK, duration=30, speaker="host-a",
+                                             title="First song", now=self.at)
+        self.store.start_segment(segment["id"], self.at)
+        entered, resume = asyncio.Event(), asyncio.Event()
+
+        async def delayed(*_args: object) -> dict:
+            entered.set()
+            await resume.wait()
+            return {"sound": "air", "peak_dbfs": [-12.5]}
+
+        with patch.object(Output, "permission", side_effect=output.permission), patch("studio.check_input", delayed):
+            async with asyncio.timeout(5):
+                for code in (403, 409):
+                    entered.clear()
+                    resume.clear()
+                    waiting = asyncio.ensure_future(self.local.get(SIGNAL, headers=CHECK_INPUT))
+                    await entered.wait()
+                    self.assertEqual((await self.local.get(SIGNAL, headers=CHECK_INPUT)).status, 409)
+                    self.assertFalse((await (await self.local.get(STATUS)).json())["occupied"])
+                    if code == 403:
+                        self.grant(b"two")
+                    else:
+                        self.at += 31
+                    resume.set()
+                    self.assertEqual((await waiting).status, code)
+            self.assertFalse((await (await self.local.get(STATUS)).json())["occupied"])
 
     async def test_cut_while_reading_audio_waits_for_the_picture_and_uses_its_cue(self) -> None:
         output, permit = self.grant(b"local")

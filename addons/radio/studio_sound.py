@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import math
+import sys
+from array import array
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -22,6 +25,18 @@ from models import TrackSource
 from studio_output import Permit
 
 RATE = 48_000
+
+
+def pcm_samples(block: bytes) -> array:
+    samples = array("h", block)
+    if sys.byteorder != "little":
+        samples.byteswap()
+    return samples
+
+
+def peak_dbfs(samples: array) -> float | None:
+    peak = max(max(samples), -min(samples))
+    return round(20 * math.log10(peak / 32768), 1) if peak else None
 
 
 class Sound(StrEnum):
@@ -245,3 +260,26 @@ class Soundtrack:
             return self.silence
         self.position += size // self.sample_bytes
         return (self.silence[:lead] + raw).ljust(len(self.silence), b"\0")
+
+
+async def check_input(permit: Permit, cue: Cue | None, at: float) -> dict[str, object]:
+    """Measure up to one second of the same PCM a new HLS sender would receive."""
+    if cue is None or not cue.start <= at < cue.end:
+        return {"sound": Sound.NONE}
+    offset = round((at - cue.start) * RATE)
+    frames = min(RATE, round((cue.end - cue.start) * RATE) - offset)
+    if frames < 1:
+        return {"sound": Sound.ENDED}
+    track = Soundtrack(permit, frames)
+    try:
+        block = await track.block(cue, at)
+    finally:
+        await track.close()
+    if track.state not in (Sound.AIR, Sound.ENDED):
+        return {"sound": track.state}
+    channels = permit.channel.audio_channels
+    samples = pcm_samples(block)
+    return {
+        "sound": track.state, "sample_rate": RATE, "frames": frames, "offset": offset,
+        "peak_dbfs": [peak_dbfs(samples[i::channels]) for i in range(channels)],
+    }

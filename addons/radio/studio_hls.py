@@ -4,19 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
 import re
 import socket
-import sys
 import tempfile
-from array import array
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from studio_output import STUDIO, Output, Permit, Picture
-from studio_sound import RATE, Soundtrack, reap
+from studio_sound import RATE, Soundtrack, pcm_samples, peak_dbfs, reap
 
 if TYPE_CHECKING:
     from studio_stream import Frame
@@ -157,10 +154,7 @@ class Simulcast:
             self.silent_run += 1
             self.max_silent_run = max(self.max_silent_run, self.silent_run)
         else:
-            samples = array("h", block)
-            if sys.byteorder != "little":
-                samples.byteswap()
-            self.peak_dbfs = round(20 * math.log10(max(max(samples), -min(samples)) / 32768), 1)
+            self.peak_dbfs = peak_dbfs(pcm_samples(block))
             self.silent_run = 0
 
     def _delivered(self, number: int | None, previous: int | None, block: bytes, late: float) -> None:

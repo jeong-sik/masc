@@ -11,7 +11,7 @@ from aiohttp import web
 from models import SegmentKind, slug
 from receiver_version import STUDIO_PATH
 from studio_output import Disabled, Output, Permit
-from studio_sound import Cue, Masters, Speech
+from studio_sound import Cue, Masters, Speech, check_input
 from studio_stream import Programme, Studios
 
 # The local controls, programme reads and WebSockets stay here. Only the
@@ -131,13 +131,18 @@ def install(
     *,
     origin: str,
     direct: Callable[[web.Request], bool],
-    read: Callable[[str], Programme],
+    read: Callable[[str, Permit | None], Programme],
     file: Callable[[str], bytes | None],
     resolve: Callable[[str | None], str],
     clock: Callable[[], float],
     output: Output,
 ) -> Studios:
-    studios = Studios(read, clock)
+    def on_air(channel: str) -> Programme:
+        room = studios.active.get(channel)
+        return read(channel, room.output.permit if room and room.output else None)
+
+    studios = Studios(on_air, clock)
+    checking = asyncio.Lock()
     automatic = _auto_bundle(file)
 
     def require_local(request: web.Request) -> None:
@@ -163,7 +168,7 @@ def install(
         permission = await asyncio.to_thread(output.permission, channel)
         room = studios.active.get(channel)
         return web.json_response({
-            "programme": read(channel).fields,
+            "programme": read(channel, None).fields,
             "occupied": room is not None,
             "viewers": room.confirmed if room else 0,
             "auto_scenes": bool(automatic),
@@ -180,12 +185,47 @@ def install(
 
     async def now_playing(request: web.Request) -> web.Response:
         require_local(request)
-        current = read(screen_channel(request)).fields
+        current = read(screen_channel(request), None).fields
         # No queue, operational state, listener information or scripts.
         return web.json_response({key: current[key] for key in (
             "station", "channel", "name", "programme", "host", "state", "now",
             "kind", "title", "byline", "start", "end", "until",
         )})
+
+    async def signal(request: web.Request) -> web.Response:
+        require_local(request)
+        # A normal status read or a cross-site image must never start a
+        # decoder. The console can only ask about the current channel.
+        if (request.headers.getall("X-Studio-Check", []) != ["input"]
+                or request.headers.getall("Origin", [origin]) != [origin]
+                or request.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"):
+            raise web.HTTPForbidden()
+        channel = screen_channel(request)
+        if set(request.query) != {"ch"}:
+            raise web.HTTPBadRequest()
+        if checking.locked() or channel in studios.active:
+            raise web.HTTPConflict()
+        async with checking:
+            permit = await asyncio.to_thread(output.permission, channel)
+            if isinstance(permit, Disabled):
+                raise web.HTTPForbidden()
+            programme = read(channel, permit)
+            at = clock()
+            try:
+                async with asyncio.timeout(5):
+                    result = await check_input(permit, programme.cue, at)
+            except OSError as exc:
+                raise web.HTTPServiceUnavailable() from exc
+            if await asyncio.to_thread(output.permission, channel) != permit:
+                raise web.HTTPForbidden()
+            current = read(channel, permit)
+            if (channel in studios.active or current.cue != programme.cue
+                    or current.fields["segment"] != programme.fields["segment"]
+                    or (programme.until is not None and clock() >= programme.until)):
+                raise web.HTTPConflict()
+            return web.json_response({
+                "channel": channel, "segment": programme.fields["segment"], "at": at, **result,
+            }, headers={"Cache-Control": "no-store"})
 
     async def connect(request: web.Request) -> web.WebSocketResponse:
         require_local(request)
@@ -225,6 +265,7 @@ def install(
     if automatic:
         app.router.add_get(PROGRAM + "/now", now_playing)
     app.router.add_get("/studio/status", status)
+    app.router.add_get("/studio/signal", signal, allow_head=False)
     app.router.add_get("/studio/output/{channel}/{session}/{file}", media)
     app.router.add_get("/studio/publish", connect, allow_head=False)
     app.router.add_get("/studio/watch", connect, allow_head=False)

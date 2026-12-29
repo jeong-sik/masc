@@ -31,14 +31,29 @@ let effect_title ~verification ~evidence =
 
 (* The fixture worker does a real read followed by a non-idempotent Task write.
    No lookup of an earlier effect can conceal a duplicate intake here. *)
-let follow_up ~config sent (selection : Keeper_event_queue_state.pending_selection) =
+let follow_up ~config ~turn_ref ~observed sent (selection : Keeper_event_queue_state.pending_selection) =
   let open Yojson.Safe.Util in
   let event = match Keeper_event_queue.patchbay_event selection.source with
     | Some event -> event
     | None -> Alcotest.fail "a different wake entered the review turn" in
-  let delivery = match List.filter (fun d -> String.equal d.event_id event.pe_event_id) sent with
+  let sentence =
+    match List.find_opt (fun (row : Keeper_world_observation.pending_board_event) ->
+            String.equal row.post_id selection.source.post_id) observed with
+    | Some { event_kind = Work_event { sentence; _ }; _ } -> sentence
+    | _ -> Alcotest.fail "the selected event did not reach the Keeper's work rows"
+  in
+  (* Resolve the two inputs to masc_task_history from the Keeper's own
+     observation. The passage supplies the candidates and a separate check
+     that the identified pair is the one routed for this event. *)
+  let names d =
+    String_util.contains_substring sentence d.task_id
+    && String_util.contains_substring sentence d.verification
+  in
+  let delivery = match List.filter names sent with
     | [one] -> one
-    | [] | _ :: _ :: _ -> Alcotest.fail "the turn does not name one delivered event" in
+    | [] | _ :: _ :: _ -> Alcotest.fail "the work row does not identify one submission" in
+  Alcotest.(check string) "the observed submission belongs to the selected event"
+    event.pe_event_id delivery.event_id;
   let { task_id; verification; _ } = delivery in
   let submission = match exact_verification_history ~config ~task_id verification with
     | [verdict; submission] ->
@@ -52,7 +67,17 @@ let follow_up ~config sent (selection : Keeper_event_queue_state.pending_selecti
   let evidence = match refs with
     | [item] -> to_string item
     | _ -> Alcotest.fail "each test submission hands off exactly one source" in
-  ignore (create_one ~created_by:keeper_name config (effect_title ~verification ~evidence) : string)
+  let read_at = Time_compat.now () in
+  let created = create_one ~created_by:keeper_name config (effect_title ~verification ~evidence) in
+  let written_at = Time_compat.now () in
+  let admitted = match selection.first_admitted_at with
+    | Some at -> at | None -> Alcotest.fail "missing durable queue admission" in
+  Printf.printf "Wake action %s\n%!"
+    (Yojson.Safe.to_string (`Assoc
+      ["verification", `String verification; "event", `String delivery.event_id;
+       "turn", `String (Ids.Turn_ref.to_string turn_ref); "admitted_at", `Float admitted;
+       "history_read_at", `Float read_at; "created_task", `String created;
+       "created_at", `Float written_at]))
 
 let consume ~env ~(config : Workspace.config) sent =
   let base_path = config.base_path in
@@ -80,7 +105,8 @@ let consume ~env ~(config : Workspace.config) sent =
     let turn_ref = Ids.Turn_ref.make ~trace_id:session_id ~absolute_turn:number in
     Keeper_turn_log_turn.around ~place ~turn_ref ~runtime:"test-reviewer" ~task:No_task
       ~stimuli:(List.map Keeper_turn_log_turn.stimulus (Batch.stimuli sources))
-      ~succeeded:(fun () -> true) (fun _ -> List.iter (follow_up ~config sent) selections);
+      ~succeeded:(fun () -> true) (fun _ ->
+        List.iter (follow_up ~config ~turn_ref ~observed:intake.pending_board_events sent) selections);
     List.iter (fun selection -> Turn.acknowledge ~base_path ~keeper_name ~selection) selections;
     if remaining > count then next (number + 1) (remaining - count)
   in
@@ -97,6 +123,10 @@ let check_turns ~config sent =
       | Schedule _ | Connector _ | Hitl _ | Ask _ | Completion_rejected _ | Completion_approved _
       | Task_cancelled _ | Workspace_message _ | Delegate _ | Fork _ | Check_run _ ->
           Alcotest.fail "non-review stimulus in reviewer log") turn.stimuli in
+    Printf.printf "Wake turn %s\n%!"
+      (Yojson.Safe.to_string (`Assoc
+        ["turn", `String (Ids.Turn_ref.to_string turn.turn_ref); "opened_at", `Float turn.opened_at;
+         "closed_at", `Float turn.closed_at; "events", `List (List.map (fun id -> `String id) ids)]));
     Private_jsonl_scan.Continue (ids @ acc)
   in
   let actual, problem = Log.fold ~path ~keeper_name ~init:[] ~f:collect in
@@ -104,9 +134,36 @@ let check_turns ~config sent =
   Alcotest.(check (list string)) "each exact delivery entered a closed turn once"
     (List.map (fun d -> d.event_id) sent) actual
 
+let check_receipts ~(config : Workspace.config) sent =
+  let module State = Keeper_event_queue_state in
+  let base_path = config.base_path in
+  let state = match Keeper_event_queue_persistence.load_state_result ~base_path ~keeper_name with
+    | Ok state -> state | Error detail -> Alcotest.fail detail in
+  let completed = function
+    | State.Current_receipt {transition = Ack_source_terminal {source; source_receipt = Turn_completed; _}; _} ->
+        source.post_id
+    | State.Projected_witness {source_kind = Source_patchbay_event; kind = Projected_turn_completed; post_id; _} ->
+        post_id
+    | _ -> Alcotest.fail "expected a turn-completed receipt, not a removal or cancellation"
+  in
+  let expected = List.map (fun d -> Keeper_event_queue.patchbay_post_id ~event_id:d.event_id) sent in
+  Alcotest.(check (list string)) "cold queue retains one completion per event"
+    (List.sort String.compare expected)
+    (List.map completed (State.projected_dispositions state) |> List.sort String.compare);
+  Alcotest.(check int) "every completion was projected before restart" 0
+    (List.length (State.transition_outbox state))
+
 let run_phase ~env ~base_path phase =
   let config = Workspace_utils.default_config base_path in
+  (match phase with
+   | Reopen -> check_receipts ~config (deliveries ~config)
+   | Restore | Consume -> ());
   with_installed_runtime ~config (fun () -> Patchbay_kept_sources.recover_sources ~config);
+  let backlog = Workspace.read_backlog config in
+  Alcotest.(check bool) "recovery has no Task submission left to dispatch" true
+    (List.for_all (fun (row : Patchbay_task_input.committed) ->
+       Option.is_none row.input.submission_verification_id)
+       (Patchbay_task_input.pending backlog.patchbay_task_inputs));
   let sent = deliveries ~config in
   if sent = [] then Alcotest.fail "no submissions recovered";
   let pending () =

@@ -145,17 +145,22 @@ type place =
 (* A token rotation leaves the App ID and workspace unchanged. Do not
    substitute a fresh installation for the one the owner authorized. Keep
    checking the reservation during an unlink, before inspecting any code. *)
-let installed_workspace (trusted : Authz_zone.trusted) ~keeper =
+let installed_bot (trusted : Authz_zone.trusted) ~keeper =
   let open Option.Syntax in
   let* engine = Result.to_option (Authz_types.Engine_name.of_string keeper) in
   let* bot, _ = Slack_apps.open_keeper_bot ~keeper_name:keeper in
   let state = (trusted :> Authz_zone.snapshot).state in
   match Authz_slack_link_state.registration state.slack_links engine with
-  | None -> Some bot.team_id
+  | None -> Some bot
   | Some registered ->
     if Authz_slack_link_state.matches_installation registered
          ~app_id:bot.bot_app_id ~team_id:bot.team_id
-    then Some bot.team_id else None
+    then Some bot else None
+;;
+
+let installed_workspace trusted ~keeper =
+  Option.map (fun (bot : Slack_app.bot_identity) -> bot.team_id)
+    (installed_bot trusted ~keeper)
 ;;
 
 let receiving_workspace trusted ~keeper ~place =
@@ -239,7 +244,7 @@ let mention_registration trusted ~keeper ~sender_team_id ~sender_user_id ~place 
   in
   let* _, _ = account ~sender_team_id ~sender_user_id in
   let* owner = owner_registration trusted ~keeper in
-  let* bot, _ = Slack_apps.open_keeper_bot ~keeper_name:keeper in
+  let* bot = installed_bot trusted ~keeper in
   let* base_path =
     match Runtime_account_access.current () with
     | Some (Multi_account { base_path; _ }) -> Some base_path
@@ -273,11 +278,15 @@ let judged_registration trusted ~keeper ~sender_team_id ~sender_user_id ~place ~
      | Some _ as reference -> decision, reference
      | None -> Wrong_installation, None)
   | Guest { grant = Channel_mention; _ } -> Wrong_installation, None
-  | Guest_refused { refusal = Not_a_guest; linked } as refused when direct_mention ->
-    (match mention_registration trusted ~keeper ~sender_team_id ~sender_user_id ~place with
-     | Some _ as reference -> Guest { grant = Channel_mention; linked }, reference
-     | None -> refused, None)
-  | (Guest_refused _ | Not_linked | Linked_not_allowed _ | Test_operator
+  | Guest_refused { refusal; linked } as refused ->
+    (match refusal with
+     | Not_a_guest when direct_mention ->
+       (match mention_registration trusted ~keeper ~sender_team_id ~sender_user_id ~place with
+        | Some _ as reference -> Guest { grant = Channel_mention; linked }, reference
+        | None -> refused, None)
+     | Not_a_guest | Person_grant_revocation_pending _
+     | Owner_inactive _ | Owner_revocation_pending _ -> refused, None)
+  | (Not_linked | Linked_not_allowed _ | Test_operator
     | No_access_environment | Zone_uncertain _ | Wrong_installation) as decision ->
     decision, None
 ;;

@@ -3,7 +3,8 @@
     {!Lane_addon_visibility.reader_of_request} to identify the reader. *)
 
 (** The Patchbay catalog and the person's patch list omit whole documents
-    with model seats unless the reader has operator access. *)
+    with model seats or Slack member lists unless the reader has operator
+    access, including when the patch is disabled. *)
 val can_read : access:Lane_addon_sources.access -> Patchbay_toml.patch_doc -> bool
 
 (** The writer of a patch. A person's account id names the patches they own:

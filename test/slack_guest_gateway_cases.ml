@@ -353,6 +353,16 @@ let bot_handoff () =
   check string "new thread" "durable" (submit (bot_mention "1710000000.000714"));
   check string "the root also reserves its thread" "bot_echo"
     (submit (bot_mention ~thread:"1710000000.000714" "1710000000.000715"));
+  let competing = "1710000000.000730" in
+  let left, right =
+    Eio.Fiber.pair
+      (fun () -> submit (bot_mention ~thread:competing "1710000000.000731"))
+      (fun () -> submit (bot_mention ~thread:competing ~user:"U0SECOND" "1710000000.000732"))
+  in
+  check (list string) "competing handoffs have one winner" [ "bot_echo"; "durable" ]
+    (List.sort String.compare [left; right]);
+  rig.drain ();
+  check int "only the three distinct threads were recorded" 3 (fst (rig.kept ()));
   mention_patch rig ~enabled:false ~selection;
   check bool "off before reply" false (may Slack_sender_access.may_post_guest_reply);
   check string "off before admission" "bot_echo" (submit (bot_mention "1710000000.000716"));

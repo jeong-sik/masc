@@ -4,13 +4,12 @@ import type { Ref } from 'react'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import type { CableFocus } from './patchbay-cable-focus'
-import { channelFilterLabel } from '../../patchbay/patchbay-channel-filter'
-import type { ChannelNamesForCable } from './patchbay-slack-channels'
+import { slackChannelKeeper, type ChannelNamesForCable } from './patchbay-slack-channels'
 import { effectFilterLabel } from '../../patchbay/patchbay-effect-filter'
 import {
-  bringsOwnerMentions,
   cableFlowStateLabel,
   formatCableRecordKo,
+  humanFilterLabel,
   judgesToolCalls,
   type CableFlowState,
   type FlowSummaryChip,
@@ -107,7 +106,7 @@ export function FlowBar(props: FlowBarProps) {
               const actTip = primaryCable ? formatCableRecordKo(primaryCable, props.nowSec) : null
               const chipState = chipFlowState(chip.cableIds, states)
               const takes = primaryCable === undefined ? null
-                : bringsOwnerMentions(primaryCable) ? channelFilterLabel(primaryCable.whenFilter, props.channelNamesFor(primaryCable))
+                : slackChannelKeeper(primaryCable) !== null ? humanFilterLabel(primaryCable.whenFilter, props.channelNamesFor(primaryCable))
                 : judgesToolCalls(primaryCable) ? effectFilterLabel(primaryCable.whenFilter)
                 : null
               const chipTip = [

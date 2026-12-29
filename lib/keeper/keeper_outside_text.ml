@@ -144,6 +144,12 @@ let reply_only turn =
 
 type sender_status = Current of t | Changed | Pending of Registry.verification
 
+let same_invitation (left : Slack_sender_access.grant) (right : Slack_sender_access.grant) =
+  match left, right with
+  | Invitation a, Invitation b -> Grant.equal a b
+  | Channel_mention, _ | _, Channel_mention -> false
+;;
+
 let sender_status turn facts =
   match turn.sender with
   | Other_channel -> Current turn
@@ -160,8 +166,8 @@ let sender_status turn facts =
     | _, Unverified why -> Pending why
     | Observation, Observation -> Current turn
     | Manager expected, Manager person when Person.equal expected person -> Current turn
-    | Guest (Invitation grant, linked), Guest (Invitation now, person)
-      when Grant.equal grant now && Option.equal Person.equal linked person -> Current turn
+    | Guest (grant, linked), Guest (now, person)
+      when same_invitation grant now && Option.equal Person.equal linked person -> Current turn
     | (Manager _ | Guest _ | Other_channel | Observation | Refused | Unverified _),
       (Manager _ | Guest _ | Other_channel | Observation | Refused) -> Changed
 ;;

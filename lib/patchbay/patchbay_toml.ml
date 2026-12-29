@@ -231,7 +231,9 @@ let parse_filter raw =
       | Ok Filter_any -> add None
       | Ok (Filter_writers writers) when Outside_text_laws.mem_standing writers Guest ->
           add (Some writers)
-      | Ok _ | Error _ -> Error "Slack mentions require a writer selection including guest"
+      | Ok (Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_effects _
+           | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _)
+      | Error _ -> Error "Slack mentions require a writer selection including guest"
 
 let writer_filter writers =
   "writer:" ^ String.concat "," (List.map Outside_text_vocabulary.standing writers)

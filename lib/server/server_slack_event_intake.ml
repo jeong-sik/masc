@@ -102,7 +102,9 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
            admit Server_slack_keeper_queue_entry.Guest_message registration
        | Zone_uncertain reason, _ ->
            Server_slack_gateway_app.ingress_refusal (Authz_zone.uncertain_to_string reason)
-       | _ -> ignore_bot ())
+       | (Guest { grant = (Channel_mention | Invitation _); _ }
+         | Linked_and_allowed _ | Guest_refused _ | Not_linked | Linked_not_allowed _
+         | Wrong_installation | Test_operator | No_access_environment), _ -> ignore_bot ())
     | `Human direct_mention ->
       match
         Server_slack_sender_gate.gate ~direct_mention ~base_path:base_dir
@@ -119,6 +121,8 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
   in
   match ev with
   | Gw.Message_create { bot_id = Some _; _ } -> ignore_bot ()
+  | Gw.App_mention { user_id; _ } when Option.exists (String.equal user_id) bot_user_id ->
+    ignore_bot ()
   | Gw.Message_create
       { channel_id; ts; bot_id = None; conversation; team_id = event_team_id; user_id; thread_ts
       ; sender_team_id; text; mentions_bot; _ } ->

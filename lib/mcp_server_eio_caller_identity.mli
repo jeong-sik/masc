@@ -7,23 +7,6 @@ type direct_call_authority =
     operator or seat profile membership gate.  It does not weaken
     authentication. *)
 
-(** A resolved caller name tagged with the origin decided at mint time.
-
-    The auth-fallback gate matches this closed sum totally instead of
-    probing the name with [String.starts_with ~prefix:"agent-"]. *)
-type minted_name =
-  | Stable of string             (** Caller supplied [_agent_name]; stable identity. *)
-  | Ephemeral of string          (** System-minted (own fallback / [`System_fallback] identity / cached ephemeral). *)
-  | Resolved_external of string  (** [`Supplied] session identity the call's marker did not name, or cached non-ephemeral name; never token-rewritten by string shape. *)
-
-val minted_name_to_string : minted_name -> string
-
-val minted_name_is_transient : minted_name -> bool
-(** Total match deciding whether the silent auth-token fallback should
-    fire (and, after re-tagging, the ephemerality cached for a session).
-    This is origin-based, not shape-based: [Stable -> false],
-    [Ephemeral -> true], [Resolved_external _ -> false]. *)
-
 val alias_may_rewrite_identity :
   credential_owner:string -> agent_name:string -> bool
 (** Whether the workspace display alias ([Workspace.resolve_agent_name], a

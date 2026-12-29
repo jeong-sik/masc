@@ -2,11 +2,6 @@ val prune_flat_jsonl_older_than : days:int -> string -> int
 (** Flat-file mtime retention under an absolute physical directory spelling.
     Root links are refused; production passes use a held runtime root. *)
 
-val keeper_scoped_flat_stores : string list
-(** Flat-JSONL stores pruned keeper-scoped ([keepers/<name>/<store>]) by
-    mtime in BOTH passes: [raw-traces] (one file per turn) and
-    [runtime-manifests] (one rotated JSONL per trace). *)
-
 val prune_shared_jsonl_stores :
   days:int -> masc_root:string -> int
 (** Prune every shared retention-covered JSONL store in one fold: the
@@ -15,9 +10,12 @@ val prune_shared_jsonl_stores :
     ([.jsonl], [.jsonl.<n>], [.log], [.log.<n>]) recursively to bounded depth
     (removing owner-owned empty child directories under [logs/], never [logs/]
     itself), keeper-scoped trajectories and [keeper_chat_events], flat
-    [messages/] JSON files and [keeper_scoped_flat_stores]. [masc_root] is
-    [<base>/.masc]. Both the startup pass and the 24h periodic pass call
-    exactly this function so the covered-store set cannot drift. One admitted
+    [messages/] JSON files, and each Keeper's flat JSONL stores
+    ([keepers/<name>/raw-traces], one file per turn, and
+    [keepers/<name>/runtime-manifests], one rotated file per trace).
+    [masc_root] is [<base>/.masc]. Both the startup pass and the 24h
+    periodic pass call exactly this function so the covered-store set cannot
+    drift. One admitted
     physical runtime-root descriptor owns all traversal and unlink operations;
     configured BasePath aliases are resolved before that binding, while runtime
     root/descendant links are refused or skipped. This is per-pass containment,

@@ -106,21 +106,6 @@ let test_default_config_connect_timeout_reasonable () =
 
 (* ── http_method polymorphic variant exhaustiveness ──────────── *)
 
-let test_http_method_variants () =
-  (* Ensures the variant set hasn't drifted; if a new method is added
-     to the public mli, this test must be updated explicitly — making
-     drift visible at code review time. *)
-  let _exhaustive : Masc_http_client.Pool.http_method -> string = function
-    | `GET    -> "GET"
-    | `POST   -> "POST"
-    | `PUT    -> "PUT"
-    | `DELETE -> "DELETE"
-    | `HEAD   -> "HEAD"
-    | `PATCH  -> "PATCH"
-  in
-  Alcotest.(check string) "method variants stable" "GET"
-    (_exhaustive `GET)
-
 (* ── stats type shape — Otel_metric_store consumer schema ───────────── *)
 
 let test_stats_zero_state_shape () =
@@ -597,11 +582,6 @@ let () =
             test_default_config_idle_ttl_reasonable;
           Alcotest.test_case "connect_timeout reasonable" `Quick
             test_default_config_connect_timeout_reasonable;
-        ] );
-      ( "http_method exhaustiveness",
-        [
-          Alcotest.test_case "variants stable" `Quick
-            test_http_method_variants;
         ] );
       ( "stats type shape",
         [

@@ -109,11 +109,6 @@ let test_task_row_key_names_read_back () =
         (K.of_string (K.to_string key) = Some key))
     K.all
 
-let test_task_row_key_names_are_distinct () =
-  let names = List.map K.to_string K.all in
-  check int "no two keys share a name" (List.length names)
-    (List.length (List.sort_uniq String.compare names))
-
 let test_task_row_key_refuses_other_names () =
   List.iter
     (fun name ->
@@ -180,7 +175,6 @@ let () =
     ];
     "Task_row_key", [
       test_case "names read back" `Quick test_task_row_key_names_read_back;
-      test_case "names are distinct" `Quick test_task_row_key_names_are_distinct;
       test_case "other names are refused" `Quick test_task_row_key_refuses_other_names;
       test_case "wire names" `Quick test_task_row_key_wire_names;
     ];

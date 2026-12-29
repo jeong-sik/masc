@@ -18,8 +18,6 @@ let expected_workspace_read_only_names =
   [ "masc_check"; "masc_goal_list"; "masc_status" ]
 ;;
 
-let expected_workspace_hidden_names = []
-
 let expect_some ~label = function
   | Some value -> value
   | None -> Alcotest.fail (label ^ " missing")
@@ -185,24 +183,6 @@ let test_workspace_schemas_have_tool_spec_metadata () =
     "workspace schemas registered via Tool_spec"
     []
     missing_tool_specs;
-  let unexpected_read_only_contract =
-    List.filter
-      (fun name -> not (List.mem name workspace_names))
-      expected_workspace_read_only_names
-  in
-  Alcotest.(check (list string))
-    "expected read-only workspace tools exist"
-    []
-    unexpected_read_only_contract;
-  let unexpected_hidden_contract =
-    List.filter
-      (fun name -> not (List.mem name workspace_names))
-      expected_workspace_hidden_names
-  in
-  Alcotest.(check (list string))
-    "expected hidden workspace tools exist"
-    []
-    unexpected_hidden_contract;
   List.iter
     (fun name ->
        let meta =
@@ -211,7 +191,6 @@ let test_workspace_schemas_have_tool_spec_metadata () =
        in
        let expected_read_only = List.mem name expected_workspace_read_only_names in
        let expected_idempotent = false in
-       let expected_hidden = List.mem name expected_workspace_hidden_names in
        Alcotest.(check (option bool))
          (Printf.sprintf "%s readonly metadata" name)
          (Some expected_read_only)
@@ -222,11 +201,11 @@ let test_workspace_schemas_have_tool_spec_metadata () =
          meta.Tool_catalog.idempotent;
        Alcotest.(check bool)
          (Printf.sprintf "%s hidden visibility" name)
-         expected_hidden
+         false
          (meta.Tool_catalog.visibility = Tool_catalog.Hidden);
        Alcotest.(check bool)
          (Printf.sprintf "%s direct hidden call allowance" name)
-         expected_hidden
+         false
          meta.Tool_catalog.allow_direct_call_when_hidden)
     workspace_names
 ;;

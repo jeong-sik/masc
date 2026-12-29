@@ -49,8 +49,6 @@ type _ turn_state =
   | Failed : failure_reason -> [`Failed] turn_state
   | Cancelled : cancel_reason -> [`Cancelled] turn_state
 
-val cancel_reason_label : cancel_reason -> string
-val failure_reason_label : failure_reason -> string
 val state_symbol : _ turn_state -> string
 (** Stable phase name used in audits and metrics. *)
 

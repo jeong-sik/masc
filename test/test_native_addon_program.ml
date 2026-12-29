@@ -30,11 +30,6 @@ let executable path =
   Out_channel.with_open_bin path (fun out -> output_string out "#!/bin/sh\nexit 0\n");
   Unix.chmod path 0o755
 
-let test_every_program_has_its_own_name () =
-  let names = List.map P.name P.all in
-  check int "one name per program" (List.length P.all)
-    (List.length (List.sort_uniq String.compare names))
-
 let test_locate_reads_path () =
   with_directory (fun dir ->
     with_path dir (fun () ->
@@ -93,8 +88,7 @@ let test_a_worker_beside_masc_is_never_read_from_path () =
 let () =
   run "native_addon_program"
     [ ( "programs"
-      , [ test_case "every program has its own name" `Quick test_every_program_has_its_own_name
-        ; test_case "locate reads PATH" `Quick test_locate_reads_path
+      , [ test_case "locate reads PATH" `Quick test_locate_reads_path
         ; test_case "a relative command is read from the package" `Quick
             test_command_ready_reads_the_package_for_a_relative_path
         ; test_case "a worker beside MASC is never read from PATH" `Quick

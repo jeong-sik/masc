@@ -458,27 +458,6 @@ let test_sandbox_target_propagates_to_every_stage () =
       (Gate.verdict_tag other)
 ;;
 
-let test_too_complex_reason_tags_are_stable () =
-  (* Telemetry tags must not change shape without an intentional
-     migration — downstream JSONL consumers depend on these. *)
-  Alcotest.(check string)
-    "unsupported_nested_pipeline tag"
-    "unsupported_nested_pipeline"
-    (Gate.too_complex_reason_tag Gate.Unsupported_nested_pipeline);
-  Alcotest.(check string)
-    "heredoc tag"
-    "heredoc"
-    (Gate.too_complex_reason_tag (Gate.Unsupported_construct `Heredoc));
-  Alcotest.(check string)
-    "cmd_subst tag"
-    "cmd_subst"
-    (Gate.too_complex_reason_tag (Gate.Unsupported_construct `Cmd_subst));
-  Alcotest.(check string)
-    "shell_builtin tag"
-    "shell_builtin"
-    (Gate.too_complex_reason_tag (Gate.Unsupported_construct (`Shell_builtin "eval")))
-;;
-
 (* {1 Phase 0 PR-A2 corpus extension — three new fixtures}
 
    The fixtures are also pinned by [test_corpus_pinned] above. These
@@ -595,10 +574,6 @@ let () =
         ] )
     ; ( "phase_1_telemetry"
       , [ Alcotest.test_case
-            "too_complex reason tags stable"
-            `Quick
-            test_too_complex_reason_tags_are_stable
-        ; Alcotest.test_case
             "subst-bearing IR allows, children listed"
             `Quick
             test_subst_bearing_ir_allows_and_lists_children

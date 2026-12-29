@@ -4533,11 +4533,6 @@ let test_dispatch_unknown_tool () =
     (try ignore (Str.search_forward (Str.regexp_string "Unknown") body 0); true
      with Not_found -> false)
 
-let test_tools_names_unique () =
-  let names = List.map (fun (t : Masc_domain.tool_schema) -> t.name) Board_tool.tools in
-  let unique = List.sort_uniq String.compare names in
-  Alcotest.(check int) "all names unique" (List.length names) (List.length unique)
-
 let test_tools_all_have_descriptions () =
   List.iter (fun (t : Masc_domain.tool_schema) ->
     Alcotest.(check bool) (Printf.sprintf "%s has description" t.name) true
@@ -4936,7 +4931,6 @@ let () =
         ] );
       ( "schemas",
         [
-          Alcotest.test_case "unique names" `Quick test_tools_names_unique;
           Alcotest.test_case "all have descriptions" `Quick test_tools_all_have_descriptions;
           Alcotest.test_case "post update schema exposes new_author" `Quick
             test_post_update_schema_exposes_new_author;

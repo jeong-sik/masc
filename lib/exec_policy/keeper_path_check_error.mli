@@ -8,13 +8,8 @@
     Workaround Rejection Bar signature #2 (string/substring classifier
     boosted instead of removed).
 
-    Goal:
-    - One typed variant per emit category (exhaustive [match] forces
-      new variants to update all callers at compile time).
-    - Stable lowercase [prefix_token] per variant — kept identical to
-      the prior raw-string prefixes so downstream observers
-      (dashboard tool-quality, log aggregators) keep working without
-      a behaviour change in this PR. *)
+    One typed variant per emit category: an exhaustive [match] forces
+    new variants to update all callers at compile time. *)
 
 type t =
   | Path_outside_whitelist of
@@ -30,9 +25,4 @@ val to_message : t -> string
 (** Render the user-facing error message — keeps the prior wording
     so downstream tools that match on these messages keep their
     contract. *)
-
-val message_prefix : t -> string
-(** Stable lowercase prefix token used by downstream classifiers
-    (e.g. dashboard tool-quality). Always a strict prefix of the
-    lowercase form of [to_message]. *)
 

@@ -280,12 +280,6 @@ module Shell_timeout : sig
   val bucket_key : bucket -> string
   (** Lowercase token used in env var names. *)
 
-
-
-  val per_bucket_env_var : bucket:bucket -> string
-  (** [MASC_KEEPER_SHELL_TIMEOUT_<BUCKET>_SEC]. *)
-
-
   val global_default_sec : float
   (** Used when the per-bucket env value is not a number (30.0s). *)
 

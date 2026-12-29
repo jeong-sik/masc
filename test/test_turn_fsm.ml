@@ -1,31 +1,6 @@
-(** Keeper turn states, labels and stop-signal transitions. *)
+(** Keeper turn states and stop-signal transitions. *)
 
 module F = Turn_fsm
-
-let test_turn_state_labels_cover_every_variant () =
-  let pairs : (F.any_state * string) list =
-    [ F.Any F.Idle, "idle"
-    ; F.Any F.Phase_gating, "phase_gating"
-    ; F.Any F.Runtime_routing, "runtime_routing"
-    ; F.Any F.Awaiting_provider, "awaiting_provider"
-    ; F.Any F.Streaming, "streaming"
-    ; F.Any F.Awaiting_tool_result, "awaiting_tool"
-    ; F.Any F.Completing, "completing"
-    ; F.Any F.Done, "done"
-    ; F.Any (F.Failed (F.Failure_runtime_error "x")), "failed:runtime_error"
-    ; ( F.Any (F.Failed (F.Failure_provider_error { kind = "k"; detail = "d" }))
-      , "failed:provider_error" )
-    ; F.Any (F.Cancelled F.Cancelled_supervisor_stop), "cancelled:supervisor_stop"
-    ]
-  in
-  List.iter
-    (fun (F.Any s, expected) ->
-       Alcotest.(check string)
-         ("turn_state_label " ^ expected)
-         expected
-         (F.turn_state_label s))
-    pairs
-;;
 
 let check_action ?ctx expected ~from_state ~to_state =
   match F.classify_transition ?ctx ~from_state ~to_state () with
@@ -233,43 +208,6 @@ let test_terminal_stutter_requires_unchanged_stop_context () =
     Alcotest.failf
       "unchanged terminal stop context should be TerminalStutter, got %s"
       (F.transition_action_label action)
-;;
-
-let test_cancel_reason_labels_documented () =
-  let pairs : (F.cancel_reason * string) list =
-    [ F.Cancelled_supervisor_stop, "supervisor_stop"
-    ; F.Cancelled_external, "external_cancel"
-    ; F.Cancelled_provider_timeout, "provider_timeout"
-    ; F.Cancelled_input_required, "input_required"
-    ]
-  in
-  List.iter
-    (fun (r, expected) ->
-       Alcotest.(check string)
-         ("cancel_reason " ^ expected)
-         expected
-         (F.cancel_reason_label r))
-    pairs
-;;
-
-let test_failure_reason_labels_documented () =
-  let pairs : (F.failure_reason * string) list =
-    [ ( F.Failure_runtime_unavailable { base = "ollama:7b"; resolved = None }
-      , "runtime_unavailable" )
-    ; F.Failure_provider_error { kind = "k"; detail = "d" }, "provider_error"
-    ; F.Failure_receipt_lost { primary_error = "e"; fallback_path = None }, "receipt_lost"
-    ; F.Failure_runtime_error "msg", "runtime_error"
-    ; ( F.Failure_unexpected_exception { exn = "Boom"; backtrace = None }
-      , "unexpected_exception" )
-    ]
-  in
-  List.iter
-    (fun (r, expected) ->
-       Alcotest.(check string)
-         ("failure_reason " ^ expected)
-         expected
-         (F.failure_reason_label r))
-    pairs
 ;;
 
 let all_observable_states : F.any_state list =
@@ -662,7 +600,6 @@ let () =
   Alcotest.run "turn_fsm"
     [ "turn transitions",
       [ Alcotest.test_case "candidate and failure observations" `Quick test_lane_observations
-      ; Alcotest.test_case "turn_state covers every variant" `Quick test_turn_state_labels_cover_every_variant
       ; Alcotest.test_case "actions emitted by turn transitions" `Quick test_transition_actions
       ; Alcotest.test_case "invalid transition rejected" `Quick test_invalid_transition_rejected
       ; Alcotest.test_case "stop_signaled blocks forward transitions" `Quick test_stop_signaled_blocks_forward_transitions
@@ -670,8 +607,6 @@ let () =
       ; Alcotest.test_case "SupervisorRequestsStop requires signal transition" `Quick test_supervisor_requests_stop_requires_signal_transition
       ; Alcotest.test_case "HonorStopSignal requires active signal context" `Quick test_honor_stop_signal_requires_active_signal_context
       ; Alcotest.test_case "TerminalStutter requires unchanged stop context" `Quick test_terminal_stutter_requires_unchanged_stop_context
-      ; Alcotest.test_case "cancel_reason labels match docs" `Quick test_cancel_reason_labels_documented
-      ; Alcotest.test_case "failure_reason labels match docs" `Quick test_failure_reason_labels_documented
       ; Alcotest.test_case "exhaustive 1445 matrix and laws parity" `Quick test_exhaustive_1445_matrix_and_laws_parity
       ; Alcotest.test_case "failure payload invariance on terminal stutter" `Quick test_failure_payload_invariance_on_terminal_stutter_and_failures
       ; Alcotest.test_case "state symbols" `Quick test_state_symbols

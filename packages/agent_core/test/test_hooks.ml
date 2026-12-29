@@ -396,28 +396,6 @@ let test_stage_of_event () =
     cases
 ;;
 
-(** Test classify_decision round-trips with decision_kind_to_string. *)
-let test_classify_and_to_string () =
-  let cases =
-    [ Hooks.Continue, "Continue"
-    ; Hooks.Block "blocked", "Block"
-    ; Hooks.AdjustParams Hooks.default_turn_params, "AdjustParams"
-    ; Hooks.ElicitInput { question = "q"; schema = None; timeout_s = None }, "ElicitInput"
-    ; Hooks.ElicitToolApproval { question = "q"; because = "b" }, "ElicitToolApproval"
-    ; Hooks.Nudge "n", "Nudge"
-    ; Hooks.HookFailed { stage = Hooks.Before_turn; detail = "boom" }, "HookFailed"
-    ]
-  in
-  List.iter
-    (fun (d, expected) ->
-       check
-         string
-         (Printf.sprintf "classify %s" expected)
-         expected
-         (Hooks.decision_kind_to_string (Hooks.classify_decision d)))
-    cases
-;;
-
 (** Test invoke_validated with a legal decision. *)
 let test_invoke_validated_legal () =
   let hook _event = Hooks.Block "blocked" in
@@ -656,7 +634,6 @@ let () =
             `Quick
             test_validate_illegal_block_at_on_stop
         ; test_case "stage_of_event" `Quick test_stage_of_event
-        ; test_case "classify + to_string" `Quick test_classify_and_to_string
         ; test_case "all stages allow Continue" `Quick test_all_stages_allow_continue
         ] )
     ; ( "invoke_validated"

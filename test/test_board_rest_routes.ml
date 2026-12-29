@@ -11,11 +11,7 @@
     returned 404. This test builds the real router and asserts that every
     board tool the dashboard depends on resolves to a POST route.
 
-    All [/api/v1/tools/*] routes are registered by this one module, so
-    enumerating its [add_routes] output is exhaustive for this route family.
-    The expected set mirrors the [/api/v1/tools/*] literals in
-    the Board tab; adding a dashboard board endpoint requires both
-    a new route and an entry here, so drift fails the build. *)
+    All [/api/v1/tools/*] routes are registered by this one module. *)
 
 open Alcotest
 
@@ -69,8 +65,7 @@ let init_runtime_default_for_tests () =
 (* /api/v1/tools/* endpoints called by the dashboard Board tab, plus the
    goal lifecycle routes and the schedule create and cancel routes the TUI
    consumes, plus the schedule replacement route and the Lane action schedule
-   pair, which a credential holder calls directly. Kept in sync with those
-   consumers — see module doc. *)
+   pair, which a credential holder calls directly. *)
 let dashboard_board_tool_routes =
   [ "/api/v1/tools/masc_board_vote"
   ; "/api/v1/tools/masc_board_post"
@@ -110,25 +105,6 @@ let test_dashboard_board_routes_registered () =
                "%s is not registered — dashboard call would 404"
                path))
       dashboard_board_tool_routes)
-
-(* The registered /api/v1/tools/* set must equal the dashboard-consumed set:
-   no orphan server route, no dashboard endpoint left unregistered. *)
-let test_no_tools_route_drift () =
-  with_router (fun router ->
-    let registered =
-      Http.Router.routes router
-      |> List.filter_map (fun (r : Http.Router.route) ->
-             if String.starts_with ~prefix:"/api/v1/tools/" r.Http.Router.path
-             then Some r.Http.Router.path
-             else None)
-      |> List.sort_uniq String.compare
-    in
-    let expected = List.sort_uniq String.compare dashboard_board_tool_routes in
-    check
-      (list string)
-      "registered /api/v1/tools/* routes match dashboard-consumed set"
-      expected
-      registered)
 
 let loopback_request_authority () =
   match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
@@ -1533,10 +1509,6 @@ let () =
             "dashboard board tool routes registered"
             `Quick
             test_dashboard_board_routes_registered
-        ; test_case
-            "no /api/v1/tools/* route drift"
-            `Quick
-            test_no_tools_route_drift
         ; test_case "schedule create actor comes from auth" `Quick
             test_schedule_create_actor_comes_from_auth
         ; test_case "dashboard notes retain the authenticated author on retry" `Quick

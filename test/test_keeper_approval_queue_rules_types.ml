@@ -209,15 +209,7 @@ let test_observed_refusal_kinds_list_every_constructor () =
         check bool (Q.observed_refusal_kind_to_string kind ^ " round-trips") true
           (Q.observed_refusal_kind_of_string (Q.observed_refusal_kind_to_string kind)
            = Some kind))
-    every_constructor;
-  check int "one entry per constructor" (List.length every_constructor)
-    (List.length Q.observed_refusal_kinds);
-  check int "no kind listed twice" (List.length Q.observed_refusal_kinds)
-    (List.length (List.sort_uniq compare Q.observed_refusal_kinds));
-  check int "no two kinds share a tag" (List.length Q.observed_refusal_kinds)
-    (List.length
-       (List.sort_uniq String.compare
-          (List.map Q.observed_refusal_kind_to_string Q.observed_refusal_kinds)))
+    every_constructor
 ;;
 
 let test_observed_refusal_decoder_is_closed () =

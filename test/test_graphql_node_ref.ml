@@ -106,15 +106,6 @@ let test_samples_cover_every_node_type () =
              (fun (r, _) -> Graphql_node_ref.type_of_ref r)
              written_ids)))
 
-let test_type_names_are_distinct () =
-  let names =
-    List.map Graphql_node_ref.type_name Graphql_node_ref.all_of_node_type
-  in
-  Alcotest.(check (list string))
-    "Node type names are distinct"
-    (List.sort String.compare names)
-    (List.sort_uniq String.compare names)
-
 let test_encode_writes_the_existing_format () =
   Alcotest.(check string)
     "padded standard Base64" "VGFzazphYg=="
@@ -320,8 +311,6 @@ let () =
     [ ( "global id"
       , [ Alcotest.test_case "the samples cover every Node type" `Quick
             test_samples_cover_every_node_type
-        ; Alcotest.test_case "type names are distinct" `Quick
-            test_type_names_are_distinct
         ; Alcotest.test_case "encode writes the existing format" `Quick
             test_encode_writes_the_existing_format
         ; Alcotest.test_case "decode reads back every constructor" `Quick

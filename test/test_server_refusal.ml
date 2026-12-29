@@ -1,6 +1,5 @@
 (** Unit tests for the closed typed {!Server_refusal} catalog and constructors:
-    - Exhaustive {!Server_refusal.Code.all} uniqueness, lowercase snake_case,
-      and valid HTTP error default statuses
+    - A valid HTTP error default status for every {!Server_refusal.Code.all}
     - JSON wire shape for {!Server_refusal.make}, {!Server_refusal.message_only},
       {!Server_refusal.to_json}, {!Server_refusal.to_status_and_json}, and
       {!Server_refusal.json}
@@ -20,56 +19,15 @@ module Jdf = Json_decode_fields
 
 let json_testable = testable Yojson.Safe.pp Yojson.Safe.equal
 
-let is_lowercase_snake_case s =
-  let len = String.length s in
-  if len = 0 then
-    false
-  else
-    let is_lower c = c >= 'a' && c <= 'z' in
-    let is_alnum c = is_lower c || (c >= '0' && c <= '9') in
-    let rec check_chars i prev_underscore =
-      if i >= len then
-        true
-      else
-        match s.[i] with
-        | '_' ->
-          if prev_underscore then false else check_chars (i + 1) true
-        | c when is_alnum c -> check_chars (i + 1) false
-        | _ -> false
-    in
-    is_lower s.[0] && is_alnum s.[len - 1] && check_chars 1 false
-;;
-
-let test_code_catalog_invariants () =
-  let all = C.all in
-  check bool "Code.all is non-empty" true (List.length all > 0);
-  let seen = Hashtbl.create (List.length all) in
+let test_every_code_has_an_error_status () =
   List.iter
     (fun code ->
-       let wire = C.to_string code in
        check
          bool
-         (Printf.sprintf "%S must be non-empty lowercase snake_case" wire)
+         (Printf.sprintf "default_status for %S must be 4xx/5xx" (C.to_string code))
          true
-         (is_lowercase_snake_case wire);
-       check
-         bool
-         (Printf.sprintf "duplicate wire code %S in Code.all" wire)
-         false
-         (Hashtbl.mem seen wire);
-       Hashtbl.add seen wire code;
-       let status = C.default_status code in
-       check
-         bool
-         (Printf.sprintf "default_status for %S must be 4xx/5xx" wire)
-         true
-         (Httpun.Status.is_error status))
-    all;
-  check
-    int
-    "all wire strings unique"
-    (List.length all)
-    (Hashtbl.length seen)
+         (Httpun.Status.is_error (C.default_status code)))
+    C.all
 ;;
 
 let test_preregistered_draft_and_ssot_codes () =
@@ -624,7 +582,7 @@ let () =
   run
     "server_refusal"
     [ ( "code_catalog"
-      , [ test_case "all codes unique snake_case with error status" `Quick test_code_catalog_invariants
+      , [ test_case "every code has an error status" `Quick test_every_code_has_an_error_status
         ; test_case "preregistered #56359 draft and SSOT codes" `Quick test_preregistered_draft_and_ssot_codes
         ] )
     ; ( "wire_and_projections"

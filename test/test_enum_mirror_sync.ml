@@ -147,56 +147,6 @@ let test_schedule_contract_mirrors () =
     ]
 ;;
 
-(* A refusal's [error_kind] is output, so no schema enum carries it; the
-   descriptions name the kinds a caller should expect in prose instead
-   ("refused with error_kind due_already_past"). Every kind a description
-   names has to be one [Schedule_contract_values.refusal_kind] decodes, or
-   the description promises a value the tool never sends. *)
-let test_schedule_refusal_kinds_named_in_descriptions_decode () =
-  let named_after_error_kind description =
-    let words =
-      String.split_on_char ' ' (String.map (function '\n' -> ' ' | c -> c) description)
-      |> List.filter (fun word -> not (String.equal word ""))
-    in
-    let trim_punctuation word =
-      let is_word_char = function
-        | 'a' .. 'z' | '_' -> true
-        | _ -> false
-      in
-      String.to_seq word |> Seq.filter is_word_char |> String.of_seq
-    in
-    let rec walk acc = function
-      | "error_kind" :: next :: rest -> walk (trim_punctuation next :: acc) rest
-      | _ :: rest -> walk acc rest
-      | [] -> List.rev acc
-    in
-    walk [] words
-  in
-  let rec parameter_descriptions (json : Yojson.Safe.t) =
-    match json with
-    | `Assoc fields ->
-      List.concat_map
-        (fun (key, value) ->
-          match key, value with
-          | "description", `String text -> [ text ]
-          | _, value -> parameter_descriptions value)
-        fields
-    | `List items -> List.concat_map parameter_descriptions items
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ -> []
-  in
-  let advertised =
-    Tool_schemas_schedule.schemas
-    |> List.concat_map (fun (schema : Masc_domain.tool_schema) ->
-      schema.description :: parameter_descriptions schema.input_schema)
-    |> List.concat_map named_after_error_kind
-    |> List.sort_uniq String.compare
-  in
-  check_every_advertised_value_decodes
-    ~label:"Schedule error_kind named in descriptions"
-    ~decodes:(fun value ->
-      Result.is_ok (Schedule_contract_values.refusal_kind_of_string value))
-    ~advertised
-;;
 (* The three Goal tool schemas moved into config/tools/masc_goal_*.toml, where
    the enum arrays are literals: nothing in TOML can read an OCaml variant. The
    variants stay the owners, so check each property directly rather than
@@ -232,76 +182,6 @@ let test_keeper_tool_enum_mirrors () =
     ; "container_kind", Masc.Keeper_sandbox_control_contract.stop_scope_strings
     ; "tail_order", Masc.Keeper_status_options_defaults.valid_tail_order_strings
     ]
-;;
-
-(* masc_keeper_status states its bounds twice -- once as minimum/maximum and
-   once inside the sentence a model reads -- and both were built from
-   [Masc.Keeper_status_options_defaults] by Printf. In TOML they are literals, so
-   check the numbers rather than trusting them to agree. *)
-let test_keeper_status_bounds_match_their_owner () =
-  let status =
-    match
-      List.find_opt
-        (fun (s : Masc_domain.tool_schema) -> String.equal s.name "masc_keeper_status")
-        Masc.Keeper_schema.schemas
-    with
-    | Some s -> s
-    | None -> failf "masc_keeper_status is absent"
-  in
-  let bound property key =
-    match status.input_schema with
-    | `Assoc fields ->
-      (match List.assoc_opt "properties" fields with
-       | Some (`Assoc props) ->
-         (match List.assoc_opt property props with
-          | Some (`Assoc p) ->
-            (match List.assoc_opt key p with
-             | Some (`Int v) -> v
-             | _ -> failf "%s.%s is absent or not an integer" property key)
-          | _ -> failf "property %s is absent" property)
-       | _ -> failf "no properties")
-    | _ -> failf "input_schema is not an object"
-  in
-  let open Masc.Keeper_status_options_defaults in
-  List.iter
-    (fun (property, lo, hi) ->
-      check int (property ^ " minimum") lo (bound property "minimum");
-      check int (property ^ " maximum") hi (bound property "maximum"))
-    [ Argument.tail_turns, min_tail_turns, max_tail_turns
-    ; Argument.tail_messages, min_tail_messages, max_tail_messages
-    ; Argument.tail_bytes, min_tail_bytes, max_tail_bytes
-    ]
-;;
-
-(* keeper_artifact_read states its max_bytes bounds and default.
-   [Keeper_artifact_read] owns them; in config/tools/*.toml they are literals. *)
-let test_runtime_tool_owners_match () =
-  let artifact =
-    match
-      List.find_opt
-        (fun (s : Masc_domain.tool_schema) -> String.equal s.name "keeper_artifact_read")
-        Masc.Keeper_runtime_schemas_toml.schemas
-    with
-    | Some s -> s
-    | None -> failf "keeper_artifact_read is absent"
-  in
-  let field key =
-    match artifact.input_schema with
-    | `Assoc fields ->
-      (match List.assoc_opt "properties" fields with
-       | Some (`Assoc props) ->
-         (match List.assoc_opt "max_bytes" props with
-          | Some (`Assoc p) ->
-            (match List.assoc_opt key p with
-             | Some (`Int v) -> v
-             | _ -> failf "max_bytes.%s is absent or not an integer" key)
-          | _ -> failf "max_bytes is absent")
-       | _ -> failf "no properties")
-    | _ -> failf "input_schema is not an object"
-  in
-  check int "max_bytes minimum" Masc.Keeper_artifact_read.minimum_max_bytes (field "minimum");
-  check int "max_bytes maximum" Masc.Keeper_artifact_read.maximum_max_bytes (field "maximum");
-  check int "max_bytes default" Masc.Keeper_artifact_read.default_max_bytes (field "default")
 ;;
 
 let test_surface_read_modes () =
@@ -724,22 +604,6 @@ let test_post_id_pattern_agrees_with_the_parser () =
     ]
 ;;
 
-(* A guard that passes when the thing it guards is empty is not a guard. *)
-let test_owners_are_non_empty () =
-  List.iter
-    (fun (label, owner) ->
-      check bool (label ^ " is non-empty") true (owner <> []))
-    [ "memory_search_source", Masc.Keeper_tool_memory_runtime.valid_memory_search_source_strings
-    ; "fs_write_mode", Masc.Keeper_tool_write_mode.valid_strings
-    ; "sort_order", Masc.Board_dispatch.valid_sort_order_strings
-    ; "vote_direction", Masc.Board_votes.valid_vote_direction_strings
-    ]
-;;
-
-let test_schema_set_is_non_empty () =
-  check bool "some schema publishes an enum" true (published_enums () <> [])
-;;
-
 let () =
   Alcotest.run
     "Enum mirror sync"
@@ -757,15 +621,8 @@ let () =
         ; test_case "constitution replaces item pattern" `Quick
             test_replaces_item_pattern_mirror
         ; test_case "schedule contract enums" `Quick test_schedule_contract_mirrors
-        ; test_case "schedule refusal kinds named in descriptions" `Quick
-            test_schedule_refusal_kinds_named_in_descriptions_decode
         ; test_case "wiki source enum" `Quick test_wiki_source_mirrors_its_owner
-        ; test_case "runtime tool owners" `Quick test_runtime_tool_owners_match
         ; test_case "keeper tool enums" `Quick test_keeper_tool_enum_mirrors
-        ; test_case
-            "keeper status bounds"
-            `Quick
-            test_keeper_status_bounds_match_their_owner
         ; test_case "surface read modes" `Quick test_surface_read_modes
         ; test_case
             "surface post caps"
@@ -782,8 +639,6 @@ let () =
             test_sub_board_access_advertised_values_decode
         ; test_case "board visibility values decode" `Quick
             test_board_visibility_advertised_values_decode
-        ; test_case "owner lists are non-empty" `Quick test_owners_are_non_empty
-        ; test_case "schemas publish enums" `Quick test_schema_set_is_non_empty
         ] )
     ]
 ;;

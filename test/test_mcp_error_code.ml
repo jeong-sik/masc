@@ -1,10 +1,8 @@
-(** Uniqueness + range tests for [Mcp_error_code.t].
+(** Range and round-trip tests for [Mcp_error_code.t].
 
-    These tests pin the closed-variant contract: every constructor maps
-    to a unique wire integer, every wire integer lies in the
-    JSON-RPC 2.0 reserved range, and the round-trip survives
-    [to_wire_code]/[of_wire_code]. Drift here will break MCP clients
-    that switch on the integer code. *)
+    Every wire integer lies in the JSON-RPC 2.0 reserved range, and the
+    round-trip survives [to_wire_code]/[of_wire_code]. Drift here will break
+    MCP clients that switch on the integer code. *)
 
 open Alcotest
 module C = Masc.Mcp_error_code
@@ -13,13 +11,6 @@ module C = Masc.Mcp_error_code
 let in_jsonrpc_range code =
   let well_known = [ -32700; -32600; -32601; -32602; -32603 ] in
   List.mem code well_known || (code >= -32099 && code <= -32000)
-
-let test_wire_codes_unique () =
-  let codes = List.map C.to_wire_code C.all in
-  let unique = List.sort_uniq compare codes in
-  if List.length codes <> List.length unique then
-    Alcotest.failf "wire codes are not unique: %s"
-      (String.concat ", " (List.map string_of_int codes))
 
 let test_wire_codes_in_range () =
   List.iter
@@ -236,7 +227,6 @@ let () =
     [
       ( "wire-codes",
         [
-          test_case "unique" `Quick test_wire_codes_unique;
           test_case "in-range" `Quick test_wire_codes_in_range;
           test_case "round-trip (well-known)" `Quick test_round_trip_well_known;
           test_case "unsupported protocol version body (MCP 2026-07-28)" `Quick

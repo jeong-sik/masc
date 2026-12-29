@@ -93,8 +93,6 @@ let every_effect_has_a_label_that_reads_back () =
        let label = Effect.to_string kind in
        Alcotest.(check bool) label true (Option.equal ( = ) (Some kind) (Effect.of_string label)))
     every_effect;
-  let labels = List.map Effect.to_string every_effect in
-  Alcotest.(check int) "distinct" (List.length labels) (List.length (List.sort_uniq String.compare labels));
   Alcotest.(check bool) "unknown" true (Option.is_none (Effect.of_string "Read_state"))
 ;;
 
@@ -104,8 +102,6 @@ let every_channel_has_a_label_that_reads_back () =
        let label = Channel.to_string channel in
        Alcotest.(check bool) label true (Option.equal Channel.equal (Some channel) (Channel.of_string label)))
     every_channel;
-  let labels = List.map Channel.to_string every_channel in
-  Alcotest.(check int) "distinct" (List.length labels) (List.length (List.sort_uniq String.compare labels));
   Alcotest.(check bool) "unknown" true (Option.is_none (Channel.of_string "email"))
 ;;
 

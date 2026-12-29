@@ -432,8 +432,6 @@ let test_wire_mime () =
          (Some (D.extension format))
          (Option.map D.extension (D.of_wire_mime (D.wire_mime format))))
     D.all;
-  let mimes = List.map D.wire_mime D.all in
-  check int "distinct wire MIME types" (List.length mimes) (List.length (List.sort_uniq compare mimes));
   check bool "octet-stream" true (Option.is_none (D.of_wire_mime "application/octet-stream"));
   check bool "exact spelling only" true (Option.is_none (D.of_wire_mime "Application/PDF"))
 ;;

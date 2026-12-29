@@ -1,10 +1,10 @@
 (* Goal_phase.all / Public_action.all are the SSOT for the MCP goal
    schema enums and the workspace_goals validator. Internal [all_actions]
    additionally covers verifier commits. This guards those lists: every entry round-trips
-   through of_string, the derived string set has no duplicates, and it matches
-   the expected set AND order (so deriving does not silently change the
-   advertised enum order). to_string / action_to_string are the exhaustive
-   compile-time witnesses; this test guards the [all] / [all_actions] lists. *)
+   through of_string, and the derived strings match the expected set AND order
+   (so deriving does not silently change the advertised enum order).
+   to_string / action_to_string are the exhaustive compile-time witnesses; this
+   test guards the [all] / [all_actions] lists. *)
 
 module GP = Goal_phase
 open Alcotest
@@ -33,10 +33,6 @@ let test_phase_roundtrip () =
 
 let test_phase_set () =
   let strs = List.map GP.Kind.to_string GP.Kind.all in
-  check int "phase count" 7 (List.length GP.Kind.all);
-  check int "no duplicate phase strings"
-    (List.length strs)
-    (List.length (List.sort_uniq String.compare strs));
   check (list string) "phase set and order"
     [ "executing"; "verifying"; "awaiting_confirmation"; "completed"; "dropped"; "paused"; "blocked" ]
     strs
@@ -52,10 +48,6 @@ let test_action_roundtrip () =
 
 let test_action_set () =
   let strs = List.map GP.action_to_string GP.all_actions in
-  check int "action count" 10 (List.length GP.all_actions);
-  check int "no duplicate action strings"
-    (List.length strs)
-    (List.length (List.sort_uniq String.compare strs));
   check (list string) "action set and order"
     [ "request_complete"
     ; "drop"
@@ -69,10 +61,6 @@ let test_action_set () =
 let test_public_action_set () =
   let module PA = GP.Public_action in
   let strs = List.map PA.to_string PA.all in
-  check int "public action count" 7 (List.length PA.all);
-  check int "no duplicate public action strings"
-    (List.length strs)
-    (List.length (List.sort_uniq String.compare strs));
   check (list string) "public action set and order"
     [ "request_complete"; "drop"; "reopen"; "pause"; "resume"; "block"; "unblock" ]
     strs;

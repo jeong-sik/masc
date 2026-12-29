@@ -1125,15 +1125,6 @@ let test_stream_idle_timeout_toml_wrong_type_returns_error () =
            "turn.stream_idle_timeout_sec: expected a numeric TOML value"
          (Keeper_runtime_config.load_failure_to_string failure))
 
-(* The bootstrap counter labels itself from load_failure_kind, and its help text
-   enumerates these three labels. *)
-let test_every_failure_kind_has_a_label () =
-  check (list string) "the counter's labels"
-    [ "read_error"; "parse_error"; "validate_error" ]
-    (List.map Keeper_runtime_config.load_failure_kind_label
-       Keeper_runtime_config.[ Read; Parse; Validate ])
-;;
-
 let test_removed_toml_overlay_is_pending_restart () =
   with_clean_boot_overrides @@ fun () ->
   Config_boot_overrides.set "MASC_KEEPER_STREAM_IDLE_TIMEOUT_SEC" "42";
@@ -1792,8 +1783,6 @@ let () =
             test_boot_settings_reach_consumers_and_projection
         ; test_case "a save puts only the values read at each use in force" `Quick
             test_a_save_puts_only_the_values_read_at_each_use_in_force
-        ; test_case "every failure kind has a label" `Quick
-            test_every_failure_kind_has_a_label
         ; test_case "removed TOML overlay is pending restart" `Quick
             test_removed_toml_overlay_is_pending_restart
         ; test_case "settings projection uses typed effective values" `Quick

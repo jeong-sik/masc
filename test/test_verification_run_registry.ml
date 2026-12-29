@@ -54,8 +54,7 @@ let register t ~verification_id ~started_at =
 ;;
 
 (* Every outcome constructor, each with the detail a surface must be able to
-   show. Reused by the label, serialization and replay cases so a new
-   constructor fails all three at once instead of silently skipping them. *)
+   show. Reused by the serialization and replay cases. *)
 let all_outcomes : (string * E.outcome) list =
   [ "approved", E.Approved { reason = "" }
   ; "rejected", E.Rejected { reason = "aria attributes are not committed" }
@@ -89,17 +88,6 @@ let test_running_before_completion () =
       "no elapsed while running"
       None
       (Option.map Yojson.Safe.to_string (field (R.run_to_yojson run) "elapsed_s"))
-;;
-
-let test_every_outcome_has_a_distinct_label () =
-  let labels = List.map (fun (_, outcome) -> E.outcome_label outcome) all_outcomes in
-  let expected = List.map fst all_outcomes in
-  check (list string) "labels match the wire vocabulary" expected labels;
-  check
-    int
-    "labels are distinct"
-    (List.length expected)
-    (List.length (List.sort_uniq String.compare labels))
 ;;
 
 let test_outcome_detail_reaches_the_surface () =
@@ -691,10 +679,6 @@ let () =
     "verification_run_registry"
     [ ( "rfc-0361-d4"
       , [ test_case "running review is visible before it ends" `Quick test_running_before_completion
-        ; test_case
-            "every outcome has a distinct wire label"
-            `Quick
-            test_every_outcome_has_a_distinct_label
         ; test_case
             "failure outcomes carry an operator-readable cause"
             `Quick

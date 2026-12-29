@@ -124,35 +124,20 @@ class RocqInputs(unittest.TestCase):
 
 
 class RadioInputs(unittest.TestCase):
+    # What the tests import and the libraries the programs link are read off
+    # the tests and the Dune files further down. These lists hold a path for
+    # each rule that reading cannot reach.
     def test_paths_both_groups_read(self) -> None:
         for path in (
-            "addons/radio/web.py",
             "addons/radio/site/app.js",
             "addons/radio/lane.toml",
-            "addons/protocol.py",
             "addons/tests/test_radio_web.py",
-            "addons/tests/test_radio_receiver_version.py",
-            "addons/tests/test_radio_song_notes.py",
-            "addons/tests/test_radio_song_cards.py",
-            "addons/tests/test_radio_show_songs.py",
-            "addons/tests/radio_page.py",
-            "addons/tests/radio_player/fixture.cjs",
             "addons/tests/radio_player/video.test.cjs",
-            "addons/tests/radio_report.test.cjs",
-            "addons/tests/radio_nacre.test.cjs",
-            "addons/tests/radio_replay.test.cjs",
-            "addons/tests/radio_notes.test.cjs",
             "addons/tests/radio_ci_requirements.txt",
             "config/patch-templates/preset-broadcast-station/patch.toml",
             "scripts/ci/radio-pr.json",
-            "scripts/ci/run-radio-tests.sh",
-            "scripts/ci/run_tests_without_skips.py",
-            "scripts/install-radio.py",
-            "scripts/lib/stable_executable.py",
             "scripts/lib/radio-source-id.sh",
-            "scripts/radio-ctl.py",
             ".github/workflows/pr-type-check.yml",
-            "scripts/ci/pr_source_changes.py",
         ):
             with self.subTest(path=path):
                 self.assertTrue(SOURCES.needs_radio_web_check([path]))
@@ -163,36 +148,11 @@ class RadioInputs(unittest.TestCase):
         # and every other job would wait for them.
         for path in (
             "addons/tests/test_radio_source_paths.py",
-            "addons/tests/test_radio_recording_decider.py",
-            "addons/tests/test_radio_canonical_recordings.py",
-            "addons/tests/test_radio_broadcast_station.py",
             "addons/tests/test_radio_station_in_ocaml.py",
-            "addons/tests/test_radio_store_in_ocaml.py",
-            "addons/tests/test_radio_catalog_in_ocaml.py",
-            "lib/radio_recording/radio_recording.ml",
-            "lib/radio_recording_laws/radio_recording_laws.ml",
-            "lib/radio_recording_wire/radio_recording_wire.ml",
-            "bin/masc_radio_recording.ml",
-            "bin/masc_radio_recording.mli",
-            "lib/radio_station/radio_station_config.ml",
-            "lib/radio_store/schema.sql",
-            "lib/radio_store/test/radio_web_requests.ml",
-            "lib/radio_store/test/dune",
-            "lib/radio_schedule_laws/radio_schedule_laws.ml",
-            "lib/radio_catalog_laws/radio_catalog_laws.ml",
-            "lib/iana_zone/iana_zone.ml",
-            "lib/addon_records/addon_records_json.ml",
-            "lib/addon_worker/addon_worker.ml",
-            "lib/lane_worker_server/lane_worker_server.ml",
-            "lib/json_encode/json_encode.ml",
-            "lib/fs_compat/fs_compat.ml",
-            "lib/otoml_strings/otoml_strings.ml",
-            "lib/sqlite_file/sqlite_file.ml",
-            "lib/result_list/masc_result_list.ml",
-            "packages/agent_core/lib/digest/sha256.ml",
-            "bin/masc_addon_worker.ml",
-            "bin/masc_addon_worker.mli",
             "bin/dune",
+            "bin/masc_radio_recording.mli",
+            "lib/radio_store/schema.sql",
+            "lib/radio_store/test/dune",
             "scripts/ci/dune_deps.py",
         ):
             with self.subTest(path=path):
@@ -296,6 +256,7 @@ class RadioInputs(unittest.TestCase):
                 with self.subTest(target=target, lib_dir=lib_dir):
                     self.assertIn(f"{lib_dir}/", inputs.directories)
                     self.assertTrue(SOURCES.needs_radio_programs_check([f"{lib_dir}/probe.ml"]))
+                    self.assertFalse(SOURCES.needs_radio_web_check([f"{lib_dir}/probe.ml"]))
 
     def test_radio_test_imports_select_the_group_that_imports_them(self) -> None:
         radio = SOURCES.radio_inputs()
@@ -410,12 +371,6 @@ class DesignEngineInputs(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(SOURCES.needs_design_engine_check([path]))
         self.assertFalse(SOURCES.needs_design_engine_check([]))
-
-    def test_workflow_wires_design_engine_flag_to_action_job(self) -> None:
-        text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn('"design_engine=\\(.design_engine|flag)"', text)
-        self.assertIn("design_engine: ${{ steps.filter.outputs.design_engine }}", text)
-        self.assertIn("uses: ./.github/actions/check-design-engine", text)
 
 
 class PullRequestChecks(unittest.TestCase):

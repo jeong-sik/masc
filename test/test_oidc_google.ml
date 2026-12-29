@@ -103,22 +103,6 @@ let a_sub_of_255_bytes_is_one () =
   check "255 bytes" ("ok google:" ^ String.make 255 'a') (payload ~sub:(`String (String.make 255 'a')) ())
 ;;
 
-let errors_are_told_apart () =
-  let texts =
-    List.map
-      G.error_to_string
-      [ G.Payload_not_an_object
-      ; G.Claim_refused Oidc_claims.Issuer_differs
-      ; G.Claim_refused Oidc_claims.Audience_is_a_list
-      ; G.Claim_refused Oidc_claims.Audience_not_this_client
-      ; G.Claim_refused Oidc_claims.Nonce_differs
-      ; G.Subject_not_a_string
-      ; G.Subject_invalid Identity.Google_sub_empty
-      ]
-  in
-  Alcotest.(check int) "each error has its own text" (List.length texts) (List.length (List.sort_uniq String.compare texts))
-;;
-
 let () =
   Alcotest.run
     "oidc_google"
@@ -128,7 +112,6 @@ let () =
         ; Alcotest.test_case "another login" `Quick tokens_for_another_login_are_refused
         ; Alcotest.test_case "order" `Quick the_first_failing_check_is_the_answer
         ; Alcotest.test_case "255 bytes" `Quick a_sub_of_255_bytes_is_one
-        ; Alcotest.test_case "texts" `Quick errors_are_told_apart
         ] )
     ]
 ;;

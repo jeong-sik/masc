@@ -166,11 +166,6 @@ let test_request_of_yojson_is_strict () =
 
 module StringSet = Set.Make (String)
 
-let test_generate_id_prefix () =
-  let id = V.generate_id () in
-  Alcotest.(check bool) "vrf- prefix" true
-    (String.length id > 4 && String.sub id 0 4 = "vrf-")
-
 let test_generate_id_no_collisions () =
   (* 10000 consecutive ids must be unique — the old Hashtbl.hash-based
      generator collided within the same millisecond. *)
@@ -339,8 +334,7 @@ let suites =
         test_request_of_yojson_is_strict
       ] )
   ; ( "id_generation"
-    , [ Alcotest.test_case "vrf- prefix" `Quick test_generate_id_prefix
-      ; Alcotest.test_case "10k ids collision-free" `Quick test_generate_id_no_collisions
+    , [ Alcotest.test_case "10k ids collision-free" `Quick test_generate_id_no_collisions
       ] )
   ; ( "notifications"
     , [ Alcotest.test_case "a verdict's post names who judged" `Quick

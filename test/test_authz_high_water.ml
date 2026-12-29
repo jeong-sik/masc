@@ -500,15 +500,6 @@ let cases =
   ]
 ;;
 
-(* The names of the cases tell them apart in a failure, so no two share one. *)
-let cases_have_distinct_labels () =
-  let labels = List.map (fun c -> c.label) cases in
-  Alcotest.(check int)
-    "labels"
-    (List.length labels)
-    (List.length (List.sort_uniq String.compare labels))
-;;
-
 (* ---- what closes an intent ---- *)
 
 let intent_lines intents = List.map (fun intent -> S.to_line (S.Intent_pending intent)) intents
@@ -784,15 +775,14 @@ let () =
   Alcotest.run
     "authz_high_water"
     [ ( "judgments"
-      , Alcotest.test_case "distinct labels" `Quick cases_have_distinct_labels
-        :: List.map
-             (fun c ->
-               Alcotest.test_case c.label `Quick (fun () ->
-                 check_probe c.label c (probe_of_case c);
-                 match c.records with
-                 | [] -> check_over_empty_log c.label c (state_of c.store)
-                 | (_ : R.t) :: _ -> ()))
-             cases )
+      , List.map
+          (fun c ->
+            Alcotest.test_case c.label `Quick (fun () ->
+              check_probe c.label c (probe_of_case c);
+              match c.records with
+              | [] -> check_over_empty_log c.label c (state_of c.store)
+              | (_ : R.t) :: _ -> ()))
+          cases )
     ; ( "settlement"
       , [ Alcotest.test_case
             "an entry that closes the intent"

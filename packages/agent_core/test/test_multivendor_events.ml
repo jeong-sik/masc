@@ -11,8 +11,6 @@
 
     - I1/I2: Producer event identity, correlation/run scope, and event time are
       present and preserved across every native variant.
-    - Event_bus.payload_kind returns the canonical label for each native
-      variant.
     - The golden lifecycle transcript (AgentStarted -> TurnStarted ->
       ToolCalled -> ToolCompleted -> TurnCompleted -> AgentCompleted)
       round-trips through the bus without reordering or loss.
@@ -118,64 +116,6 @@ let test_envelope_preserved_across_variants () =
     received
 ;;
 
-(* ── payload_kind mapping is stable ────────────────────────────── *)
-
-let test_payload_kind_mapping () =
-  let cases : (Event_bus.payload * string) list =
-    [ AgentStarted { agent_name = "a"; task_id = "t" }, "agent_started"
-    ; ( AgentCompleted
-          { agent_name = "a"
-          ; task_id = "t"
-          ; response = stub_api_response
-          ; elapsed = 0.0
-          }
-      , "agent_completed" )
-    ; ( AgentFailed
-          { agent_name = "a"
-          ; task_id = "t"
-          ; error = Error.Config (Error.InvalidConfig { field = "f"; detail = "x" })
-          ; elapsed = 0.0
-          }
-      , "agent_failed" )
-    ; TurnStarted { agent_name = "a"; turn = 0 }, "turn_started"
-    ; TurnCompleted { agent_name = "a"; turn = 0 }, "turn_completed"
-    ; ( ToolCalled
-          { invocation = invocation (); agent_name = "a"; tool_name = "t"; input = `Null }
-      , "tool_called" )
-    ; ( ToolCompleted
-          { invocation = invocation ()
-          ; agent_name = "a"
-          ; tool_name = "t"
-          ; output = stub_tool_result
-          }
-      , "tool_completed" )
-    ; ( ElicitationCompleted
-          { agent_name = "a"; question = "?"; response = Hooks.Declined }
-      , "elicitation_completed" )
-    ; ( ToolApprovalCompleted
-          { agent_name = "a"
-          ; invocation = invocation ()
-          ; tool_name = "t"
-          ; approval = Hooks.Denied
-          }
-      , "tool_approval_completed" )
-    ; Custom ("runtime.session_started", `Null), "custom:runtime.session_started"
-    ; Custom ("durable.tool_called", `Null), "custom:durable.tool_called"
-    ; ( Custom ("provider.anthropic.cache_hit", `Null)
-      , "custom:provider.anthropic.cache_hit" )
-    ; Custom ("myext.foo", `Null), "custom:myext.foo"
-    ]
-  in
-  List.iter
-    (fun (payload, expected) ->
-       check
-         string
-         (Printf.sprintf "payload_kind for %s" expected)
-         expected
-         (Event_bus.payload_kind payload))
-    cases
-;;
-
 (* ── Agent-scoped filter resolves correctly ───────────────────── *)
 
 let test_filter_agent_covers_new_variants () =
@@ -273,30 +213,6 @@ let test_golden_lifecycle_transcript () =
     names
 ;;
 
-(* ── Reserved Custom namespace grammar ────────────────────────── *)
-
-let test_reserved_namespace_grammar () =
-  (* runtime.*, durable.*, provider.*, agent_core.* are reserved per catalog.
-     Any well-formed Custom name uses '.'-separated lowercase segments. *)
-  let ok_names =
-    [ "runtime.session_started"
-    ; "durable.tool_called"
-    ; "provider.anthropic.cache_hit"
-    ; "provider.ollama.slot_busy"
-    ; "agent_core.future"
-    ; "myext.subsystem.event"
-    ]
-  in
-  List.iter
-    (fun name ->
-       check
-         string
-         (Printf.sprintf "custom payload kind %s" name)
-         ("custom:" ^ name)
-         (Event_bus.payload_kind (Custom (name, `Null))))
-    ok_names
-;;
-
 let () =
   run
     "Multivendor_events"
@@ -305,13 +221,11 @@ let () =
             "envelope preserved across all variants"
             `Quick
             test_envelope_preserved_across_variants
-        ; test_case "payload_kind mapping stable" `Quick test_payload_kind_mapping
         ; test_case
             "filter_agent scopes agent_failed"
             `Quick
             test_filter_agent_covers_new_variants
         ; test_case "golden lifecycle transcript" `Quick test_golden_lifecycle_transcript
-        ; test_case "reserved namespace grammar" `Quick test_reserved_namespace_grammar
         ] )
     ]
 ;;

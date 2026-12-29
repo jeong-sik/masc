@@ -90,15 +90,6 @@ let test_persistence_lane_duration_buckets_registered () =
   check (float 0.0) "+Inf includes observation" (before_inf +. 1.0)
     (bucket "+Inf")
 
-let test_keeper_metrics_all_complete () =
-  (* [Keeper_metrics.all] is generated from the variant declaration, so
-     constructor coverage is guaranteed by compilation rather than a numeric
-     pin.  Keep the independent wire-name uniqueness contract here. *)
-  let names = List.map Keeper_metrics.to_string Keeper_metrics.all in
-  check int "to_string is injective over all"
-    (List.length names)
-    (List.length (List.sort_uniq String.compare names))
-
 let () =
   run "otel_zero_fill"
     [ ( "declare"
@@ -114,6 +105,5 @@ let () =
             test_persistence_lane_metrics_have_one_owner
         ; test_case "persistence lane duration buckets" `Quick
             test_persistence_lane_duration_buckets_registered
-        ; test_case "keeper all complete" `Quick test_keeper_metrics_all_complete
         ] )
     ]

@@ -11,18 +11,10 @@ val agent_staleness_threshold_s : float
 (** How long after creation a Keeper with no recorded turn still reads as
     [Starting_up] rather than [Never_started]. *)
 
-val keeper_quiet_reason_to_string : keeper_quiet_reason -> string
-(** Canonical wire form of the keeper diagnostic's [quiet_reason]. Pinned by
-    exhaustive match in [test_keeper_status_bridge.ml]. *)
-
 type keeper_next_action_path =
   | Recover
   | Probe
   | Direct_message
-
-val keeper_next_action_path_to_string : keeper_next_action_path -> string
-(** Canonical wire form of the keeper diagnostic's [next_action_path]. Pinned by
-    exhaustive match in [test_keeper_status_bridge.ml]. *)
 
 val string_of_fiber_health : fiber_health -> string
 val keeper_turn_record_freshness_slo_s : keepalive_interval_s:float -> float

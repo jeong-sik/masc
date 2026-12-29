@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetAuthStateForTests } from './auth'
 import {
-  SERVER_BOOT_STEPS,
   decodeBootingRefusal,
   decodeReadiness,
   serverBoot,
@@ -38,12 +37,6 @@ describe('core/server-boot decoding', () => {
     expect(decodeReadiness(200, { ready: false, phase: 'blocking' }).kind).toBe('unreachable')
     expect(decodeReadiness(503, { ready: true, phase: 'ready' }).kind).toBe('unreachable')
     expect(decodeReadiness(502, '<html>bad gateway</html>').kind).toBe('unreachable')
-  })
-
-  it('knows every step the server names, in order', () => {
-    expect(new Set(SERVER_BOOT_STEPS).size).toBe(SERVER_BOOT_STEPS.length)
-    expect(SERVER_BOOT_STEPS[0]).toBe('initializing')
-    expect(SERVER_BOOT_STEPS[SERVER_BOOT_STEPS.length - 1]).toBe('starting_keeper_loops')
   })
 
   it('takes only the server_booting 503 refusal as a boot state', () => {

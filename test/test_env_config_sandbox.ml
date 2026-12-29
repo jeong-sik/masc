@@ -99,15 +99,6 @@ let test_invalid_float_falls_to_global_default () =
 (* 3. Shell_timeout bucket variant                                  *)
 (* ---------------------------------------------------------------- *)
 
-let test_per_bucket_env_var_shape () =
-  check string "Io env var name"
-    "MASC_KEEPER_SHELL_TIMEOUT_IO_SEC"
-    (S.Shell_timeout.per_bucket_env_var ~bucket:S.Shell_timeout.Io);
-  check string "Cleanup_rm env var name"
-    "MASC_KEEPER_SHELL_TIMEOUT_CLEANUP_RM_SEC"
-    (S.Shell_timeout.per_bucket_env_var
-       ~bucket:S.Shell_timeout.Cleanup_rm)
-
 let test_per_bucket_env_override () =
   with_clean_sandbox_env @@ fun () ->
   with_env "MASC_KEEPER_SHELL_TIMEOUT_READ_SEC" (Some "7.5") (fun () ->
@@ -125,9 +116,7 @@ let () =
             test_invalid_float_falls_to_global_default
         ] )
     ; ( "shell-timeout-bucket",
-        [ test_case "env var name shape" `Quick
-            test_per_bucket_env_var_shape
-        ; test_case "per-bucket env override" `Quick
+        [ test_case "per-bucket env override" `Quick
             test_per_bucket_env_override
         ] )
     ]

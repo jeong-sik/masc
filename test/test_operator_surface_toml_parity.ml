@@ -1,4 +1,4 @@
-(** What the published surface says: which tools the operator surface declares, and two invariants.
+(** Two invariants of the published operator surface.
 
     The descriptions and input schemas this suite also pinned were literals
     read off the same published values before the declarations moved into
@@ -7,40 +7,6 @@
     are gone; every case that stays reads the published value. *)
 
 open Alcotest
-(* Each pair binds a name to the value the module exposes under it, so a value
-   repointed at another declaration -- or two values swapped -- fails here. A
-   lookup that went to the file, or to the name the loaded schema carries,
-   would pass in both cases: the file still says the expected thing, and a swap
-   leaves both names present. *)
-let bindings : (string * Masc_domain.tool_schema) list =
-  let open Tool_schemas_operator_surface in
-  [ "masc_broadcast", broadcast
-  ; "masc_config", config
-  ; "masc_dashboard", dashboard
-  ; "masc_gc", gc
-  ; "masc_sandbox_volume_gc", sandbox_volume_gc
-  ; "masc_sandbox_volume_choose_again", sandbox_volume_choose_again
-  ; "masc_sandbox_old_volumes", sandbox_old_volumes
-  ; "masc_keeper_waiting_inventory", keeper_waiting_inventory
-  ; "masc_messages", messages
-  ; "masc_pause_status", pause_status
-  ; "masc_plan_clear_task", plan_clear_task
-  ; "masc_plan_get_task", plan_get_task
-  ; "masc_plan_set_task", plan_set_task
-  ; "masc_start", start
-  ; "masc_tool_help", tool_help
-  ]
-;;
-
-let loaded name : Masc_domain.tool_schema =
-  match List.assoc_opt name bindings with
-  | Some schema -> schema
-  | None -> failwith (name ^ " is not bound in Tool_schemas_operator_surface")
-;;
-
-(* Three checks that lived in test_tool_descriptors_gen and have nothing to do
-   with code generation. Deleting the generator's regression suite would have
-   taken them with it. *)
 
 let has_schema name schemas =
   List.exists (fun (s : Masc_domain.tool_schema) -> String.equal s.name name) schemas
@@ -52,7 +18,7 @@ let test_config_category_enum_matches_its_owner () =
   let published =
     let open Yojson.Safe.Util in
     match
-      (loaded "masc_config").input_schema
+      Tool_schemas_operator_surface.config.input_schema
       |> member "properties"
       |> member "category"
       |> member "enum"
@@ -71,13 +37,6 @@ let test_config_category_enum_matches_its_owner () =
 (* pause_status is Operator_only: reached through control_schema, never
    through the list a Keeper model reads. *)
 let test_control_operations_stay_off_the_published_list () =
-  check
-    (list string)
-    "the typed control projection is exhaustive"
-    [ "masc_pause_status" ]
-    (List.map
-       (fun operation -> (Tool_schemas_misc.control_schema operation).name)
-       Tool_schemas_misc.control_operations);
   List.iter
     (fun name ->
        check

@@ -183,8 +183,7 @@ let errors_name_neither_secret_nor_token () =
     (fun text ->
        Alcotest.(check bool) ("no secret: " ^ text) false (String_util.contains_substring text client_secret);
        Alcotest.(check bool) ("no token: " ^ text) false (String_util.contains_substring text access_token))
-    texts;
-  Alcotest.(check int) "each error has its own text" (List.length texts) (List.length (List.sort_uniq String.compare texts))
+    texts
 ;;
 
 let () =

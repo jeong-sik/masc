@@ -61,13 +61,6 @@ type flow_outcome =
   | Cancellation_settlement_failed
   | Crashed
 
-val outcome_label : flow_outcome -> string
-(** The metric label for an outcome. The text is the contract with anything
-    reading the [HitlSummaryOutcomes] counter, so it is derived here rather
-    than restated at each recording site; [test_hitl_summary_worker] pins
-    every pair. *)
-
-
 val spawn
   :  sw:Eio.Switch.t
   -> entry:Keeper_approval_queue_rules_types.pending_approval

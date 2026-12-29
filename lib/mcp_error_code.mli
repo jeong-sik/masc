@@ -105,8 +105,7 @@ val to_http_status : t -> Httpun.Status.t
 
 val all : t list
 (** Enumerable list of every constructor, with a canonical exemplar for
-    [Quiet] (reason = ["<exemplar>"], recovered = false). Used by
-    [test/test_mcp_error_code.ml] to assert wire-code uniqueness. *)
+    [Quiet] (reason = ["<exemplar>"], recovered = false). *)
 
 val response :
   ?id:Yojson.Safe.t -> ?data:Yojson.Safe.t -> t -> string -> Yojson.Safe.t

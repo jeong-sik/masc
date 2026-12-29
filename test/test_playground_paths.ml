@@ -43,10 +43,6 @@ let test_base_path_from_a_directory_under_masc () =
     (base "/w/.masc/playground/alice/repo/.masc/keepers");
   check (option string) "none on the way up" None (base "/tmp/vision-store")
 
-let test_all_playgrounds_prefix_stable () =
-  check string "canonical prefix"
-    ".masc/playground" PP.all_playgrounds_prefix
-
 let test_bundle_root_format () =
   check string "bundle root has trailing slash"
     ".masc/playground/beta/"
@@ -160,8 +156,7 @@ let () =
         test_case "unsafe chars replaced" `Quick test_sanitize_replaces_unsafe_chars;
       ]);
       ("prefix", [
-        test_case "all_playgrounds_prefix stable" `Quick test_all_playgrounds_prefix_stable;
-      ]);
+        ]);
       ("paths", [
         test_case "bundle_root format" `Quick test_bundle_root_format;
       ]);

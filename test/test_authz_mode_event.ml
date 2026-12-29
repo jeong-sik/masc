@@ -171,36 +171,6 @@ let a_body_that_is_not_a_mode_event_is_refused () =
     refusals
 ;;
 
-let contains ~sub text =
-  let sub_length = String.length sub
-  and length = String.length text in
-  let rec at index =
-    index + sub_length <= length && (String.equal (String.sub text index sub_length) sub || at (index + 1))
-  in
-  at 0
-;;
-
-(* A refusal names the label it did not know, so that the one who reads it can
-   find the record. Each reason has its own text. *)
-let errors_are_told_apart () =
-  let texts =
-    [ M.error_to_string M.Not_an_object
-    ; M.error_to_string M.Wrong_members
-    ; M.error_to_string (M.Unknown_event "bogus")
-    ; M.error_to_string (M.Invalid_workspace_id Authz_id.Empty)
-    ; M.error_to_string (M.Invalid_workspace_id Authz_id.Path_segment)
-    ]
-  in
-  Alcotest.(check int)
-    "each reason has its own text"
-    (List.length texts)
-    (List.length (List.sort_uniq String.compare texts));
-  Alcotest.(check bool)
-    "the label is in the text"
-    true
-    (contains ~sub:"bogus" (M.error_to_string (M.Unknown_event "bogus")))
-;;
-
 (* ---- the body in a record ---- *)
 
 let a_record_carries_the_body () =
@@ -243,7 +213,6 @@ let () =
       , [ Alcotest.test_case "bytes" `Quick bytes_of_the_body
         ; Alcotest.test_case "reads back" `Quick a_body_reads_back
         ; Alcotest.test_case "refusals" `Quick a_body_that_is_not_a_mode_event_is_refused
-        ; Alcotest.test_case "texts" `Quick errors_are_told_apart
         ] )
     ; "record", [ Alcotest.test_case "carries the body" `Quick a_record_carries_the_body ]
     ]

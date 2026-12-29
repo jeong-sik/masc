@@ -30,7 +30,3 @@ let to_message = function
     Printf.sprintf "Path blocked: %s (outside allowed directories)" (one_line path)
 ;;
 
-let message_prefix = function
-  | Path_outside_whitelist _ -> "path blocked:"
-;;
-

@@ -11,10 +11,9 @@
      so an alternatives entry can never become a dangling
      reference at the source of truth.
 
-   Same workspace setup as
-   test_tool_help_registry_shard_coverage_10101.ml — the registry
-   resolves the runtime base path, which the #9903 prod-guard
-   rejects under HOME. *)
+   The registry resolves the runtime base path when it is first
+   read, which the #9903 prod-guard rejects under HOME, so the
+   suite adopts a temp workspace before any case runs. *)
 
 let () =
   let dir =

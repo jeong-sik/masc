@@ -390,6 +390,16 @@ function* encodedEvents(events) {
   }
 }
 function encodeTrack(events) { return chunk('MTrk', join([...encodedEvents(events)])) }
+// Match performanceMidi: muting a lane takes away its keys, including
+// note-on with zero velocity. Timing, pedal, setup and SysEx still play.
+function encodeAudibleTrack(events, muted) {
+  if (!muted) return encodeTrack(events)
+  return encodeTrack(events.filter(event => {
+    if (event.kind !== 'channel') return true
+    const status = event.bytes[0], type = status & 0xf0
+    return (type !== 0x80 && type !== 0x90) || !(muted & (1 << (status & 15)))
+  }))
+}
 // A track on a channel of its own can be edited as a one-track SMF.
 // Its ordinal event IDs are the same apart from the track prefix. A shared
 // channel can release a note in a different track, so leave those files whole.
@@ -412,10 +422,22 @@ function indexIndependentTracks(source) {
   const header = headerChunk(1, tracks.length, timing.ppq)
   const single = headerChunk(0, 1, timing.ppq)
   const originalTracks = tracks.map(encodeTrack)
-  let padded
+  // Keep one muted rendering per track. The full first track with a
+  // padded end must survive mute and solo too. Never cache an edit.
+  const mutedTracks = new Map()
+  let paddedFirst
+  function variant(index, mask, pad) {
+    const prior = mask ? mutedTracks.get(index) : paddedFirst
+    if (prior?.mask === mask && prior.pad === pad) return prior.bytes
+    const events = parse(join([single, originalTracks[index]])).tracks[0]
+    if (pad) events.at(-1).tick = pad
+    const bytes = encodeAudibleTrack(events, mask)
+    if (mask) mutedTracks.set(index, { mask, pad, bytes })
+    else paddedFirst = { mask, pad, bytes }
+    return bytes
+  }
   return {
-    owners,
-    encode(edits, lasts) {
+    encode(edits, lasts, audible) {
       const changes = new Map(), named = new Set()
       for (const edit of edits) {
         // Structural changes and edits referring to an earlier round must
@@ -428,6 +450,11 @@ function indexIndependentTracks(source) {
         const { tick, ...values } = edit
         changes.get(index).push({ ...values, id: '0:' + ordinal, start: tick })
       }
+      // Different lanes within a single MTrk can be soloed separately.
+      const muted = new Map()
+      for (const [channel, index] of owners) {
+        if (!audible(index, channel)) muted.set(index, (muted.get(index) ?? 0) | (1 << channel))
+      }
       // All edits are relative to the saved file, including after undo.
       // Never transfer a cached buffer or apply a delta to the previous mix.
       const output = originalTracks.slice()
@@ -437,20 +464,17 @@ function indexIndependentTracks(source) {
         const updated = materialize(editMidiSourceNotes(track, local)).tracks[0]
         horizon = Math.max(horizon, updated.at(-1).tick)
         if (index === 0) first = updated
-        else output[index] = encodeTrack(updated)
+        else output[index] = encodeAudibleTrack(updated, muted.get(index))
       }
       // The editor may round a short final bar up. As in performanceMidi,
       // extend only the first end marker, and only beyond the edited song.
+      const tail = lasts > horizon ? lasts : 0
       if (first) {
-        if (lasts > horizon) first.at(-1).tick = lasts
-        output[0] = encodeTrack(first)
-      } else if (lasts > horizon) {
-        if (lasts !== padded?.lasts) {
-          const track = parse(join([single, originalTracks[0]])).tracks[0]
-          track.at(-1).tick = lasts
-          padded = { lasts, bytes: encodeTrack(track) }
-        }
-        output[0] = padded.bytes
+        if (tail) first.at(-1).tick = tail
+        output[0] = encodeAudibleTrack(first, muted.get(0))
+      } else if (tail && !muted.has(0)) output[0] = variant(0, 0, tail)
+      for (const [index, mask] of muted) {
+        if (!changes.has(index)) output[index] = variant(index, mask, index === 0 ? tail : 0)
       }
       return join([header, ...output])
     },
@@ -470,9 +494,7 @@ export function independentMidiTracks() {
       independent = indexIndependentTracks(source)
       original = source.original
     }
-    if (!independent) return
-    for (const [channel, track] of independent.owners) if (!audible(track, channel)) return
-    return independent.encode(edits, lasts)
+    return independent?.encode(edits, lasts, audible)
   }
 }
 function fallbackTrackNamePrefix(events, name) {

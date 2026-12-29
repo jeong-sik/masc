@@ -77,23 +77,9 @@ keeper_surface_post(surface = "slack", content = "기한 지난 작업 1건", te
 답변에 포함할 파일은 손님에게 공개하기로 한 파일만 고른다. 최종 답과 첨부는 Patchbay의 같은 답장 조건과 검토를 거친다. `keeper_surface_post`로 따로 보내거나 다른 스레드에 복사하지 않는다.
 손님 답에 선택 버튼, 도구 승인, 멘션 알림을 붙이지 않는다. 원본 파일을 읽지 못했다면 필요한 수치를 글로 요청한다.
 
-## 버튼이나 드롭다운으로 답 받기
+## 버튼과 입력
 
-결정을 물을 때 `masc_ask`에 질문을 한 개 보낸다. MASC가 기록된 선택지로 직접 컨트롤을 만든다.
-Slack에 보낸 본문과 선택지는 그 대화를 읽는 사람 모두에게 보인다. 개인 답이나 비밀을 넣지 않는다.
-같은 질문을 `keeper_surface_post`로 다시 쓰지 않는다.
-
-```json
-{"questions":[{"header":"배포 대상","prompt":"어느 환경에 배포할까요?","mode":"multi","choices":[{"label":"검증"},{"label":"스테이징"}]}]}
-```
-
-- 등록된 운영 Keeper의 Slack 주인만 해당 메시지에서 답할 수 있다. 손님에게 도구 승인이나 질문 결정을 맡기지 않는다.
-- `single`은 25개까지 버튼, 26~100개는 드롭다운이다. `multi`는 100개까지 드롭다운에서 선택한 뒤 **답 보내기**로 확정한다.
-- 라벨은 겹치지 않게 75자 안에 쓴다. 본문이 섹션을 넘거나 라벨이 가려져야 할 때, 질문이 여러 개일 때, 자유 입력이나 개인 Keeper의 질문에는 대시보드를 쓴다.
-- `slack_post`가 `waiting_for_approval`이면 승인을 기다린다. `unconfirmed`라면 전송 여부를 확인한다. 게시 결과와 질문의 답은 별개다.
-- 링크를 여는 버튼에는 `url`을 넣는다. 직접 쓴 `action_id`는 도구를 실행하지 않는다. 도구 승인과 질문용 식별자는 호스트가 만든다.
-
-[버튼](https://docs.slack.dev/reference/block-kit/block-elements/button-element/) · [선택 메뉴](https://docs.slack.dev/reference/block-kit/block-elements/select-menu-element/) · [여러 항목 선택](https://docs.slack.dev/reference/block-kit/block-elements/multi-select-menu-element/)
+운영 Keeper의 주인에게 결정을 물을 때는 `masc_ask`를 쓴다. 질문과 선택지가 대화 전체에 공개된다. 직접 작성한 버튼에는 응답 처리가 자동으로 연결되지 않는다. 질문 예시와 선택 메뉴, 입력 요소의 위치는 `references/controls.md`를 읽는다.
 
 ## 블록 고르기
 
@@ -129,7 +115,7 @@ Slack 은 Keeper 가 쓴 링크를 펼치지 않는다. 미리보기가 필요�
 
 `blocks` 를 직접 쓰기 전에 `references/blocks.md` 를 읽는다. 문단·목록·인용·코드, 표·차트·카드·`layout`, 이미지와 작업 출처의 JSON 예시가 있다.
 파일·음성을 보내거나 세션 제목을 바꾸고 닫을 때는 `references/files-and-sessions.md` 를 읽는다.
-둘 다 `keeper_skill` 을 이 스킬과 같은 `identity` 에 `file` 을 더해 부르면 온다.
+참고 파일은 `keeper_skill`에 이 스킬의 `identity`와 해당 `file` 경로를 함께 넘겨 읽는다.
 
 ## 블록이 거절되면
 

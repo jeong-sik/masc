@@ -1,6 +1,7 @@
 open Result.Syntax
 module Name = Keeper_id.Keeper_name
 module Uid = Keeper_id.Uid
+module Directory_descriptor = Fs_compat_internal.Directory_descriptor
 
 type access = Read | Read_write
 let access_name = function Read -> "read" | Read_write -> "read_write"
@@ -14,8 +15,12 @@ type s3_target =
   ; access_key_hint : string
   }
 
+type volume =
+  | Volume_uuid of Uuidm.t
+  | Device_number of int
+
 type backend =
-  | Local_backend of { device : int; inode : int }
+  | Local_backend of { volume : volume; inode : int }
   | S3_backend of s3_target
 
 type folder =
@@ -100,9 +105,11 @@ let render {path; backend; grants; refused_grants; lane_grants; name = _} =
   in
   let fields : (string * Otoml.t) list =
     match backend with
-    | Local_backend { device; inode } ->
+    | Local_backend { volume; inode } ->
         [ "path", Otoml.TomlString path
-        ; "device", Otoml.TomlInteger device
+        ; (match volume with
+           | Volume_uuid uuid -> "volume", Otoml.TomlString (Uuidm.to_string uuid)
+           | Device_number device -> "device", Otoml.TomlInteger device)
         ; "inode", Otoml.TomlInteger inode
         ; grant_field
         ]
@@ -245,11 +252,22 @@ let parse ~name content =
           ; lane_grants
           })
   else (
-    let* () = fields t (if has_lanes then ["device"; "grant"; "inode"; "lane"; "path"]
-                        else ["device"; "grant"; "inode"; "path"]) in
+    let* volume_key, volume =
+      if List.mem "volume" keys then
+        let* raw = text t "volume" in
+        let* uuid = Uuidm.of_string raw |> Option.to_result ~none:Invalid_config in
+        Ok ("volume", Volume_uuid uuid)
+      else
+        let* device = checked (Otoml.find_result t Otoml.get_integer ["device"]) in
+        Ok ("device", Device_number device)
+    in
+    let* () =
+      fields t
+        (List.sort String.compare
+           ([ volume_key; "grant"; "inode"; "path" ] @ if has_lanes then [ "lane" ] else []))
+    in
     let* path = text t "path" in
     if Filename.is_relative path || String.contains path '\000' then Error Invalid_config else
-    let* device = checked (Otoml.find_result t Otoml.get_integer ["device"]) in
     let* inode = checked (Otoml.find_result t Otoml.get_integer ["inode"]) in
     let* grants, refused_grants = read_grants () in
     let* lane_grants =
@@ -259,7 +277,7 @@ let parse ~name content =
     Ok
       { name
       ; path
-      ; backend = Local_backend { device; inode }
+      ; backend = Local_backend { volume; inode }
       ; grants
       ; refused_grants
       ; lane_grants
@@ -421,11 +439,39 @@ let load ?(missing = Denied) ~root ~registry name =
   | Error _ -> Error Registry_unavailable
 ;;
 
-let check_directory ~root ~config ~device ~inode path =
+(* Only for observations made while both are attached. *)
+let same_entry (a : Unix.stats) (b : Unix.stats) = a.st_dev = b.st_dev && a.st_ino = b.st_ino
+
+(* Read the volume from the open directory, so that it describes the entry
+   observed as [stat] and not one that took its path since. *)
+let volume_of path (stat : Unix.stats) =
+  try
+    let directory = Directory_descriptor.open_root path in
+    Fun.protect ~finally:(fun () -> Unix.close directory) @@ fun () ->
+    if not (same_entry (Unix.fstat directory) stat) then Error Folder_unavailable
+    else
+      Ok (match Directory_descriptor.volume_uuid directory with
+        | Some uuid -> Volume_uuid uuid
+        | None -> Device_number stat.st_dev)
+  with Unix.Unix_error _ -> Error Folder_unavailable
+;;
+
+let is_registered_entry ~volume ~inode path (stat : Unix.stats) =
+  stat.st_ino = inode
+  &&
+  match volume with
+  | Device_number device -> stat.st_dev = device
+  | Volume_uuid registered ->
+      (match volume_of path stat with
+       | Ok (Volume_uuid current) -> Uuidm.equal registered current
+       | Ok (Device_number _) | Error _ -> false)
+;;
+
+let check_directory ~root ~config ~is_expected path =
   try
     let stat = Unix.lstat path in
     if owned_dir stat && String.equal (Unix.realpath path) path
-       && stat.st_dev = device && stat.st_ino = inode
+       && is_expected stat
        && not (contains (Unix.stat root) path || contains stat root || overlaps_config config path stat)
     then Ok stat
     else Error Folder_unavailable
@@ -484,19 +530,20 @@ let set ~base_path ~name ~path ~grants =
   let* () = validate_name name in
   with_registry ~base_path ~create:true ~absent:(Error Registry_unavailable) @@ fun ~root ~registry ~config ->
   with_writer registry @@ fun () ->
-  let* path, device, inode =
+  let* path, observed =
     try
       let observed = Unix.lstat (selected_path path) in
       if not (owned_dir observed) then Error Folder_unavailable
-      else Ok (Unix.realpath path, observed.st_dev, observed.st_ino)
+      else Ok (Unix.realpath path, observed)
     with Unix.Unix_error _ -> Error Folder_unavailable
   in
-  let* _ = check_directory ~root ~config ~device ~inode path in
+  let* stat = check_directory ~root ~config ~is_expected:(same_entry observed) path in
+  let* volume = volume_of path stat in
   let* () =
     save ~root ~registry
       { name
       ; path
-      ; backend = Local_backend { device; inode }
+      ; backend = Local_backend { volume; inode = stat.st_ino }
       ; grants
       ; refused_grants = []
       ; lane_grants = []
@@ -933,7 +980,7 @@ let inspect_preset_target ~root ~root_stat ~config (candidate : preset_candidate
              let real_target = Unix.realpath target_path in
              if not (String.equal (Filename.dirname real_target) candidate.parent_dir) then None
              else
-               match check_directory ~root ~config ~device:stat.st_dev ~inode:stat.st_ino real_target with
+               match check_directory ~root ~config ~is_expected:(same_entry stat) real_target with
                | Ok verified -> Some (real_target, true, Some verified)
                | Error _ -> None
            with Unix.Unix_error _ -> None)
@@ -967,8 +1014,8 @@ let presets ?home_dir ?xdg_data_home ?external_roots ~base_path () =
             List.find_map (fun (f : folder) ->
               let same_path = String.equal f.path target_path in
               let same_inode = match f.backend, target_stat with
-                | Local_backend { device; inode }, Some (st : Unix.stats) ->
-                    device = st.st_dev && inode = st.st_ino
+                | Local_backend { volume; inode }, Some stat ->
+                    is_registered_entry ~volume ~inode target_path stat
                 | (Local_backend _ | S3_backend _), _ -> false
               in
               if same_path || same_inode then Some f.name else None) folders
@@ -1020,7 +1067,7 @@ let ensure_owned_child ~root ~config ~parent ~leaf =
         then Error (Storage Folder_unavailable)
         else
           let* verified =
-            check_directory ~root ~config ~device:child_stat.st_dev ~inode:child_stat.st_ino real_child
+            check_directory ~root ~config ~is_expected:(same_entry child_stat) real_child
             |> Result.map_error (fun e -> Storage e)
           in
           Ok (real_child, verified)
@@ -1095,10 +1142,13 @@ let register_preset ?home_dir ?xdg_data_home ?external_roots ?name ?subfolder ~b
            | None -> Ok (container_path, container_stat)
            | Some sub -> ensure_owned_child ~root ~config ~parent:container_path ~leaf:sub
          in
+         let* volume =
+           volume_of target_path target_stat |> Result.map_error (fun e -> Storage e)
+         in
          save ~root ~registry
            { name = effective_name
            ; path = target_path
-           ; backend = Local_backend { device = target_stat.st_dev; inode = target_stat.st_ino }
+           ; backend = Local_backend { volume; inode = target_stat.st_ino }
            ; grants = []
            ; refused_grants = []
            ; lane_grants = []
@@ -1257,8 +1307,11 @@ type binding =
 
 let verify_folder_target ~root ~registry ~config (folder : folder) =
   match folder.backend with
-  | Local_backend { device; inode } ->
-      let* _ = check_directory ~root ~config ~device ~inode folder.path in
+  | Local_backend { volume; inode } ->
+      let* _ =
+        check_directory ~root ~config folder.path
+          ~is_expected:(is_registered_entry ~volume ~inode folder.path)
+      in
       Ok ()
   | S3_backend { config = _; access_key_hint } ->
       let* _ =
@@ -1273,8 +1326,11 @@ let resolve_with ~base_path ~name permission =
   let* folder, _ = load ~root ~registry name in
   let* access = permission folder |> Option.to_result ~none:Denied in
   match folder.backend with
-  | Local_backend { device; inode } ->
-      let* stat = check_directory ~root ~config ~device ~inode folder.path in
+  | Local_backend { volume; inode } ->
+      let* stat =
+        check_directory ~root ~config folder.path
+          ~is_expected:(is_registered_entry ~volume ~inode folder.path)
+      in
       Ok { registry; target = Local_target { directory = folder.path; stat }; access }
   | S3_backend { config = s3_config; access_key_hint } ->
       let* credentials =

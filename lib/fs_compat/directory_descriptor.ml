@@ -6,6 +6,10 @@ external search_child : Unix.file_descr -> string -> Unix.file_descr
 external open_entry : Unix.file_descr -> string -> Unix.file_descr
   = "caml_masc_owned_entry_open"
 external names : Unix.file_descr -> string list = "caml_masc_owned_directory_names"
+external volume_uuid_bytes : Unix.file_descr -> string option
+  = "caml_masc_owned_directory_volume_uuid"
+
+let volume_uuid directory = Option.bind (volume_uuid_bytes directory) Uuidm.of_binary_string
 
 let child open_at directory name =
   if not (Capability_leaf.is_valid name) then invalid_arg "expected one child name";

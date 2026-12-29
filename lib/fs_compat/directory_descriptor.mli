@@ -6,6 +6,12 @@ val names : Unix.file_descr -> string list
     cleanup readers. Child operations accept one name. They never follow a
     final symbolic link. The caller must close the returned descriptor. *)
 
+val volume_uuid : Unix.file_descr -> Uuidm.t option
+(** The UUID stored on the volume that holds this open directory. Unlike
+    [st_dev], which macOS assigns as it attaches disks, it names the same
+    volume after a restart. [None] when the filesystem reports none, and
+    always on Linux. Raises [Unix.Unix_error]. *)
+
 val rename_noreplace :
   Unix.file_descr -> string -> Unix.file_descr -> string -> unit
 (** Move one leaf between held directories only if the destination is

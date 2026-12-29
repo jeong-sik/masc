@@ -141,6 +141,78 @@ let test_authority ~base_path ~root ~path =
   expect_error "symlinked declaration" Registry_unavailable (resolve ())
 ;;
 
+let test_registered_volume ~base_path ~root ~path =
+  let a = grant "writer" Read_write and name = "team" in
+  let resolve () = Storage.resolve ~base_path ~keeper:"writer" ~uid:(Some a.uid) ~name in
+  let inode = (Unix.lstat path).st_ino and device = (Unix.lstat path).st_dev in
+  let declaration = Filename.concat (Filename.concat root "storage") (name ^ ".toml") in
+  let declare volume =
+    Fs_compat.save_file declaration
+      (Printf.sprintf
+         "path = '%s'\n%s\ninode = %d\n[[grant]]\nkeeper = \"writer\"\nuid = %S\naccess = \"read_write\"\n"
+         path volume inode (Uid.to_string a.uid))
+  in
+  let volume uuid = Printf.sprintf "volume = %S" uuid in
+  let another = volume "5a70352f-d53e-4e8d-9b63-3fa006ce36cf" in
+  let device_number number = Printf.sprintf "device = %d" number in
+  ok (Storage.set ~base_path ~name ~path ~grants:[a]);
+  declare (device_number device);
+  Alcotest.(check bool) "a device number names an attached volume" true
+    ((ok (resolve ())).access = Read_write);
+  declare (device_number (device + 1));
+  expect_error "another device" Folder_unavailable (resolve ());
+  declare another;
+  expect_error "the same path and inode on another volume" Folder_unavailable (resolve ());
+  declare (volume "studio");
+  expect_error "a volume named by no UUID" Invalid_config (resolve ());
+  declare (another ^ "\n" ^ device_number device);
+  expect_error "two names for one volume" Invalid_config (resolve ())
+;;
+
+let hdiutil = "/usr/bin/hdiutil"
+
+(* A restart gives the disks of a Mac new device numbers. So does attaching
+   them again in another order. *)
+let test_reattached_volume ~base_path ~root:_ ~path:_ =
+  let a = grant "writer" Read_write and name = "team" in
+  let mount = Filename.concat base_path "drive" in
+  let elsewhere = Filename.concat base_path "elsewhere" in
+  let folder = Filename.concat mount "shared" in
+  let run args =
+    let command = Filename.quote_command hdiutil args in
+    if Sys.command command <> 0 then Alcotest.fail ("failed: " ^ command)
+  in
+  let create volume =
+    let image = Filename.concat base_path (volume ^ ".dmg") in
+    run ["create"; "-quiet"; "-size"; "12m"; "-fs"; "APFS"; "-volname"; volume; image];
+    image
+  in
+  let detach directory = run ["detach"; "-quiet"; directory] in
+  let with_attached image directory f =
+    run ["attach"; "-quiet"; "-nobrowse"; "-mountpoint"; directory; image];
+    Fun.protect f ~finally:(fun () -> detach directory)
+  in
+  let resolve () = Storage.resolve ~base_path ~keeper:"writer" ~uid:(Some a.uid) ~name in
+  List.iter (fun directory -> Unix.mkdir directory 0o700) [mount; elsewhere];
+  let registered = create "masc-registered" and other = create "masc-other" in
+  let device =
+    with_attached registered mount (fun () ->
+      Unix.mkdir folder 0o700;
+      ok (Storage.set ~base_path ~name ~path:folder ~grants:[a]);
+      (Unix.lstat folder).st_dev)
+  in
+  expect_error "the drive is detached" Folder_unavailable (resolve ());
+  with_attached other elsewhere (fun () ->
+    with_attached registered mount (fun () ->
+      Alcotest.(check bool) "the drive has another device number" true
+        ((Unix.lstat folder).st_dev <> device);
+      Alcotest.(check bool) "its folder is still the registered one" true
+        ((ok (resolve ())).access = Read_write)));
+  with_attached other mount (fun () ->
+    Unix.mkdir folder 0o700;
+    expect_error "another drive at the same path" Folder_unavailable (resolve ()))
+;;
+
 let test_config_mount ~base_path ~root ~path =
   let a = grant "writer" Read_write and name = "team" in
   let set () = Storage.set ~base_path ~name ~path ~grants:[a] in
@@ -1069,10 +1141,16 @@ let () =
   Fs_compat.set_fs fs;
   Alcotest.run "Keeper storage"
     [ "registration",
+      (if Sys.file_exists hdiutil
+       then [ Alcotest.test_case "keep a folder when its drive is attached again" `Quick
+                (with_workspace fs test_reattached_volume) ]
+       else [])
+      @
       [ Alcotest.test_case "share, revoke and preserve host data" `Quick (with_workspace fs test_grants)
       ; Alcotest.test_case "serialize stale revocations and keep an empty registration" `Quick
           (with_workspace fs test_concurrent_revoke)
       ; Alcotest.test_case "refuse unsafe or ambiguous declarations" `Quick (with_workspace fs test_authority)
+      ; Alcotest.test_case "bind a folder to its volume" `Quick (with_workspace fs test_registered_volume)
       ; Alcotest.test_case "keep shares and registry outside mounted config" `Quick (with_workspace fs test_config_mount)
       ; Alcotest.test_case "bind Lane grants to one installation revision" `Quick (with_workspace fs test_lane_grants)
       ; Alcotest.test_case "resolve the default folder name after waiting for the writer" `Quick

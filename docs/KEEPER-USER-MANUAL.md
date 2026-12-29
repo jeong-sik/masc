@@ -1515,7 +1515,10 @@ absolute turn together — rather than joining nearby timestamps.
   settlement, so the next resume can send an unchanged memory block again.
   A boundary observed after dispatch does not change the delivery shown for
   that input. Older captures, missing usage and failed attempts cannot supply
-  this detail. Other clients with a turn total do not inherit this label.
+  this detail. When a tool ends the turn or the host yields, the host can
+  settle the turn without a delivery record. In that case compression can
+  clear the held context even though the panel shows no compression marker.
+  Other clients with a turn total do not inherit this label.
 - **Skill calls and use** distinguishes invocation, delivery and observed action.
   It looks up the physical receiving turn across retained activation ledgers,
   including results whose original invocation belongs to another trace. Each

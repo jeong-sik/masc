@@ -255,6 +255,32 @@ let test_execution_receipts_and_missing_observations () =
     Alcotest.(check bool) "a conflict prevents a complete answer" true (read ()).partial_read)
 ;;
 
+let test_resolution_precedes_the_window () =
+  with_tmpdir (fun masc_root ->
+    let path = prepare_path ~masc_root "boundary" in
+    let receipt ts execution_id disposition =
+      row (call "send" ~ts ~execution_id ~disposition)
+    in
+    write path (lines
+      [receipt 99. "first" Failed; receipt 100. "first" Completed
+      ;receipt 99. "second" Deferred; receipt 101. "second" Completed
+      ;receipt 99. "third" Completed; receipt 110. "third" Deferred
+      ;row (call "send" ~ts:102. ~error:"refused")
+      ;row (call "send" ~ts:102.)
+      ;row (call "send" ~ts:102. ~disposition:Completed ~error:"delivery")]);
+    let check ~since ~retain_since expected =
+      let activity = Activity.read ~masc_root ~keeper_name ~since ~retain_since in
+      let stats = tool "send" activity in
+      Alcotest.(check (list int)) "outcome first, then window"
+        expected [stats.call_count; stats.success_count; stats.failure_count; stats.deferred_count;
+                  stats.unknown_count; activity.conflicting_executions]
+    in
+    check ~since:100. ~retain_since:0. [5; 2; 1; 0; 2; 1];
+    check ~since:101. ~retain_since:0. [4; 2; 1; 0; 1; 0];
+    check ~since:100. ~retain_since:100. [6; 3; 1; 1; 1; 0];
+    check ~since:100. ~retain_since:0. [5; 2; 1; 0; 2; 1])
+;;
+
 let test_damage_survives_append_and_clears_on_repair () =
   with_tmpdir (fun masc_root ->
     let path = prepare_path ~masc_root "integrity" in
@@ -451,6 +477,7 @@ let () =
     ; ( "tool counts"
       , [ case "counts and durations" test_counts_and_durations
         ; case "the same execution settles at most once" test_execution_receipts_and_missing_observations
+        ; case "settlement and conflicts cross the cutoff" test_resolution_precedes_the_window
         ; case "trace damage survives a cache hit and append" test_damage_survives_append_and_clears_on_repair
         ; case "unreadable listing" test_unreadable_listing
         ; case "hours" test_hours

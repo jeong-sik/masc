@@ -1736,11 +1736,15 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
       in
       (match Observed.to_option st.tool_stats with
       | Some stats ->
-          let failed, deferred, unknown =
+          let failed, unresolved =
             List.fold_left
-              (fun (f, d, u) (t : Wire_keeper_tool_calls.keeper_tool_stat_row) ->
-                f + t.failure_count, d + t.deferred_count, u + t.unknown_count)
-              (0, 0, 0) stats.tools
+              (fun (f, u) (t : Wire_keeper_tool_calls.keeper_tool_stat_row) ->
+                f + t.failure_count, u + (t.call_count - t.failure_count - t.success_count))
+              (0, 0) stats.tools
+          in
+          let unsettled =
+            if unresolved = 0 then ""
+            else Printf.sprintf " · %d pending/unknown" unresolved
           in
           let coverage =
             match stats.stale_reason with
@@ -1758,8 +1762,8 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
               ~en:"[Enter/Space] Fetch/More"
           in
           let left_s =
-            Printf.sprintf "%dh · %d calls%s · %d failed · %d deferred · %d unknown%s · %s"
-              stats.window_hours stats.total_entries coverage failed deferred unknown
+            Printf.sprintf "%dh · %d calls%s · %d failed%s%s · %s"
+              stats.window_hours stats.total_entries coverage failed unsettled
               (if String.equal top_str "" then "" else " · " ^ top_str)
               hint_s
           in

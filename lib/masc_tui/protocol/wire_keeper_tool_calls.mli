@@ -27,8 +27,6 @@ type keeper_tool_stat_row = {
   call_count : int;
   success_count : int;
   failure_count : int;
-  deferred_count : int;
-  unknown_count : int;
   avg_duration_ms : int;
   p95_duration_ms : int;
   max_duration_ms : int;
@@ -39,8 +37,6 @@ type keeper_tool_hourly_bucket = {
   hour : string;
   call_count : int;
   error_count : int;
-  deferred_count : int;
-  unknown_count : int;
 }
 
 type keeper_tool_stats = {

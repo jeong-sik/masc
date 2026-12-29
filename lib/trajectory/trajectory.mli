@@ -71,6 +71,10 @@ val entry_to_json :
   tool_call_entry ->
   Yojson.Safe.t
 
+val observed_disposition : tool_call_entry -> Tool_measurement.disposition option
+(** An explicit execution outcome has priority. Otherwise an observed error
+    reports failure. No other outcome follows from absence of an error. *)
+
 val tool_call_entry_of_json : Yojson.Safe.t -> tool_call_entry option
 (** [None] when a member that [entry_to_json] writes is missing or has another
     JSON type. *)

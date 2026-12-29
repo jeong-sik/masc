@@ -59,7 +59,7 @@ let trajectory_line_to_chat_trace_step = function
          ; execution_id =
              Option.map Ids.Execution_id.of_string entry.execution_id
          ; status =
-             (match entry.disposition with
+             (match Trajectory.observed_disposition entry with
               | Some Tool_measurement.Completed -> Some Keeper_chat_blocks.Trace_tool_ok
               | Some Deferred -> Some Keeper_chat_blocks.Trace_tool_pending
               | Some Failed -> Some Keeper_chat_blocks.Trace_tool_err

@@ -5,10 +5,10 @@
 let operation_name = "TuiKeeperToolStatsQuery"
 
 let query =
-  "query TuiKeeperToolStatsQuery($keeper: String!, $windowHours: Int!) {\n  keeperToolStats(keeper: $keeper, windowHours: $windowHours) {\n    keeper\n    windowHours\n    totalEntries\n    health\n    staleReason\n    tools {\n      name\n      callCount\n      successCount\n      failureCount\n      deferredCount\n      unknownCount\n      avgDurationMs\n      p95DurationMs\n      maxDurationMs\n      lastUsedAt\n    }\n    timeline {\n      hour\n      callCount\n      errorCount\n      deferredCount\n      unknownCount\n    }\n  }\n}\n"
+  "query TuiKeeperToolStatsQuery($keeper: String!, $windowHours: Int!) {\n  keeperToolStats(keeper: $keeper, windowHours: $windowHours) {\n    keeper\n    windowHours\n    totalEntries\n    health\n    staleReason\n    tools {\n      name\n      callCount\n      successCount\n      failureCount\n      avgDurationMs\n      p95DurationMs\n      maxDurationMs\n      lastUsedAt\n    }\n    timeline {\n      hour\n      callCount\n      errorCount\n    }\n  }\n}\n"
 
 let compact_query =
-  "query TuiKeeperToolStatsQuery($keeper:String!,$windowHours:Int!){keeperToolStats(keeper:$keeper,windowHours:$windowHours){keeper windowHours totalEntries health staleReason tools{name callCount successCount failureCount deferredCount unknownCount avgDurationMs p95DurationMs maxDurationMs lastUsedAt}timeline{hour callCount errorCount deferredCount unknownCount}}}"
+  "query TuiKeeperToolStatsQuery($keeper:String!,$windowHours:Int!){keeperToolStats(keeper:$keeper,windowHours:$windowHours){keeper windowHours totalEntries health staleReason tools{name callCount successCount failureCount avgDurationMs p95DurationMs maxDurationMs lastUsedAt}timeline{hour callCount errorCount}}}"
 
 let get_path ~keeper ~window_hours =
   let variables =
@@ -19,4 +19,4 @@ let get_path ~keeper ~window_hours =
           ("windowHours", `Int window_hours);
          ])
   in
-  "/graphql?query=query%20TuiKeeperToolStatsQuery%28%24keeper%3AString%21%2C%24windowHours%3AInt%21%29%7BkeeperToolStats%28keeper%3A%24keeper%2CwindowHours%3A%24windowHours%29%7Bkeeper%20windowHours%20totalEntries%20health%20staleReason%20tools%7Bname%20callCount%20successCount%20failureCount%20deferredCount%20unknownCount%20avgDurationMs%20p95DurationMs%20maxDurationMs%20lastUsedAt%7Dtimeline%7Bhour%20callCount%20errorCount%20deferredCount%20unknownCount%7D%7D%7D&variables=" ^ Wire_common.percent_encode variables
+  "/graphql?query=query%20TuiKeeperToolStatsQuery%28%24keeper%3AString%21%2C%24windowHours%3AInt%21%29%7BkeeperToolStats%28keeper%3A%24keeper%2CwindowHours%3A%24windowHours%29%7Bkeeper%20windowHours%20totalEntries%20health%20staleReason%20tools%7Bname%20callCount%20successCount%20failureCount%20avgDurationMs%20p95DurationMs%20maxDurationMs%20lastUsedAt%7Dtimeline%7Bhour%20callCount%20errorCount%7D%7D%7D&variables=" ^ Wire_common.percent_encode variables

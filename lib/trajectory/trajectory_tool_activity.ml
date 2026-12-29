@@ -85,7 +85,7 @@ let call_of_entry (entry : Trajectory.tool_call_entry) =
   ; ts_iso = entry.ts_iso
   ; tool_name = entry.tool_name
   ; duration_ms = entry.duration_ms
-  ; disposition = entry.disposition
+  ; disposition = Trajectory.observed_disposition entry
   ; execution_id = entry.execution_id
   }
 
@@ -110,7 +110,7 @@ let reconcile previous call =
     | None, Some _ | Some Deferred, Some (Completed | Failed) -> Consistent call
 ;;
 
-let coalesce calls =
+let coalesce ~since calls =
   let add (known, separate) call =
     match call.execution_id with
     | None -> known, call :: separate
@@ -125,7 +125,9 @@ let coalesce calls =
   String_map.fold (fun _ identity (calls, conflicts) ->
     match identity with
     | Consistent call -> call :: calls, conflicts
-    | Conflict call -> { call with disposition = None } :: calls, conflicts + 1)
+    | Conflict call ->
+      { call with disposition = None } :: calls,
+      (if call.ts >= since then conflicts + 1 else conflicts))
     known (separate, 0)
 ;;
 
@@ -292,6 +294,8 @@ let rec read_file ~retain_since path kept =
 (* An answer stands for every cutoff that lets the same calls through. *)
 type answer = {
   files : kept_file String_map.t;
+  retained_after : float;
+  retained_upto : float;
   after : float;  (** The newest call that was left out. *)
   upto : float;  (** The oldest call that was counted. *)
   activity : t;
@@ -341,16 +345,20 @@ let trace_files dir =
      with Unix.Unix_error (err, _, _) -> Error (Unix.error_message err))
 ;;
 
-let answer_of_calls ~since ~retained_since files calls =
-  let counted, left_out = List.partition (fun call -> call.ts >= since) calls in
-  let effective, conflicting_executions = coalesce counted in
+let answer_of_calls ~since ~retain_since files calls =
+  let retained, expired = List.partition (fun call -> call.ts >= retain_since) calls in
+  let resolved, conflicting_executions = coalesce ~since retained in
+  let counted, left_out = List.partition (fun call -> call.ts >= since) resolved in
   let newest calls = List.fold_left (fun ts call -> Float.max ts call.ts) Float.neg_infinity calls in
+  let oldest calls = List.fold_left (fun ts call -> Float.min ts call.ts) Float.infinity calls in
   { files
-  ; after = Float.max (Float.pred retained_since) (newest left_out)
-  ; upto = List.fold_left (fun ts call -> Float.min ts call.ts) Float.infinity counted
+  ; retained_after = newest expired
+  ; retained_upto = oldest retained
+  ; after = newest left_out
+  ; upto = oldest counted
   ; activity =
-      { tools = tools_of_calls effective
-      ; timeline = timeline_of_calls effective
+      { tools = tools_of_calls counted
+      ; timeline = timeline_of_calls counted
       ; latest_ts = (match counted with [] -> None | _ :: _ -> Some (newest counted))
       ; issues = []; conflicting_executions; partial_read = conflicting_executions > 0
       }
@@ -394,17 +402,16 @@ let read ~masc_root ~keeper_name ~since ~retain_since =
         files)
     in
     let stands (answer : answer) =
-      answer.files == files && since > answer.after && since <= answer.upto
+      answer.files == files
+      && retain_since > answer.retained_after && retain_since <= answer.retained_upto
+      && since > answer.after && since <= answer.upto
     in
     let answers = Atomic.get keeper.answers in
     let activity =
       match List.find_opt stands answers with
      | Some answer -> answer.activity
      | None ->
-       let retained_since =
-         String_map.fold (fun _ (file : kept_file) ts -> Float.max ts file.since) files retain_since
-       in
-       let answer = answer_of_calls ~since ~retained_since files (List.concat calls) in
+       let answer = answer_of_calls ~since ~retain_since files (List.concat calls) in
        let same_files = List.filter (fun (other : answer) -> other.files == files) answers in
        ignore
          (Atomic.compare_and_set keeper.answers answers

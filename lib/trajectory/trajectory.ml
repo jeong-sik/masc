@@ -151,6 +151,13 @@ let withheld_thinking_entry_to_json (e : withheld_thinking_entry) : Yojson.Safe.
 (* Decoders live next to the serializers above and are shared by the read
    paths. *)
 
+let observed_disposition (entry : tool_call_entry) =
+  match entry.disposition, entry.error with
+  | Some outcome, _ -> Some outcome
+  | None, Some _ -> Some Tool_measurement.Failed
+  | None, None -> None
+;;
+
 (* Every member [entry_to_json] writes is required with its JSON type. A missing
    [ts] read as [0.0], or a missing [tool_name] as [""], would be a call the
    Keeper never made, before every real one. [result] and [error] are written as

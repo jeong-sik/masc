@@ -784,14 +784,14 @@ let test_keeper_tool_stats_wire () =
     expect_ok "decode_keeper_tool_stats"
       (Wire_keeper_tool_calls.decode_keeper_tool_stats
          (parse_json
-            {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":24,"totalEntries":10,"health":"fresh","staleReason":null,
-               "tools":[{"name":"masc_board_post","callCount":10,"successCount":6,"failureCount":1,"deferredCount":2,"unknownCount":1,"avgDurationMs":42,"p95DurationMs":110,"maxDurationMs":200,"lastUsedAt":"2026-11-23T05:00:00Z"}],
-               "timeline":[{"hour":"2026-11-23T05:00:00Z","callCount":10,"errorCount":1,"deferredCount":2,"unknownCount":1}]}}}|}))
+            {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":24,"totalEntries":18,"health":"fresh","staleReason":null,
+               "tools":[{"name":"masc_board_post","callCount":10,"successCount":6,"failureCount":1,"avgDurationMs":42,"p95DurationMs":110,"maxDurationMs":200,"lastUsedAt":"2026-11-23T05:00:00Z"}],
+               "timeline":[{"hour":"2026-11-23T05:00:00Z","callCount":6,"errorCount":1}]}}}|}))
   in
   let expected : Wire_keeper_tool_calls.keeper_tool_stats =
     { keeper = "alpha"
     ; window_hours = 24
-    ; total_entries = 10
+    ; total_entries = 18
     ; health = Some "fresh"
     ; stale_reason = None
     ; tools =
@@ -799,14 +799,12 @@ let test_keeper_tool_stats_wire () =
           ; call_count = 10
           ; success_count = 6
           ; failure_count = 1
-          ; deferred_count = 2
-          ; unknown_count = 1
           ; avg_duration_ms = 42
           ; p95_duration_ms = 110
           ; max_duration_ms = 200
           ; last_used_at = "2026-11-23T05:00:00Z"
           } ]
-    ; timeline = [ { hour = "2026-11-23T05:00:00Z"; call_count = 10; error_count = 1; deferred_count = 2; unknown_count = 1 } ]
+    ; timeline = [ { hour = "2026-11-23T05:00:00Z"; call_count = 6; error_count = 1 } ]
     }
   in
   Alcotest.(check bool) "the statistics decode as the server answers them" true
@@ -822,6 +820,14 @@ let test_keeper_tool_stats_wire () =
   (match
      Wire_keeper_tool_calls.decode_keeper_tool_stats
        (parse_json
+          {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":1,"totalEntries":1,"health":"fresh","staleReason":null,
+             "tools":[{"name":"send","callCount":1,"successCount":1,"failureCount":1,"avgDurationMs":0,"p95DurationMs":0,"maxDurationMs":0,"lastUsedAt":"2026-11-23T05:00:00Z"}],"timeline":[]}}}|})
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "more settlements than calls");
+  (match
+     Wire_keeper_tool_calls.decode_keeper_tool_stats
+       (parse_json
           {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":1,"totalEntries":-1,"health":"fresh","staleReason":null,"tools":[],"timeline":[]}}}|})
    with
    | Error _ -> ()
@@ -830,7 +836,7 @@ let test_keeper_tool_stats_wire () =
      Wire_keeper_tool_calls.decode_keeper_tool_stats
        (parse_json
           {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":1,"totalEntries":1,"health":"fresh","staleReason":null,
-             "tools":[{"name":" ","callCount":1,"successCount":1,"failureCount":0,"deferredCount":0,"unknownCount":0,"avgDurationMs":1,"p95DurationMs":1,"maxDurationMs":1,"lastUsedAt":""}],"timeline":[]}}}|})
+             "tools":[{"name":" ","callCount":1,"successCount":1,"failureCount":0,"avgDurationMs":1,"p95DurationMs":1,"maxDurationMs":1,"lastUsedAt":""}],"timeline":[]}}}|})
    with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "a blank tool name must not decode");

@@ -14,8 +14,6 @@ type tool = {
   call_count <json name="callCount"> : int;
   success_count <json name="successCount"> : int;
   failure_count <json name="failureCount"> : int;
-  deferred_count <json name="deferredCount"> : int;
-  unknown_count <json name="unknownCount"> : int;
   avg_duration_ms <json name="avgDurationMs"> : int;
   p95_duration_ms <json name="p95DurationMs"> : int;
   max_duration_ms <json name="maxDurationMs"> : int;
@@ -26,8 +24,6 @@ type bucket = {
   hour : string;
   call_count <json name="callCount"> : int;
   error_count <json name="errorCount"> : int;
-  deferred_count <json name="deferredCount"> : int;
-  unknown_count <json name="unknownCount"> : int;
 }
 
 type stats = {

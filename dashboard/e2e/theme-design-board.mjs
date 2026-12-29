@@ -934,8 +934,10 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
       const half = { x: Math.round(shift.x / 2), y: Math.round(shift.y / 2) }
       await page.mouse.move(x + half.x, y + half.y, { steps: 12 })
       await waitForPiece(page, half)
+      await coordinates(Math.round(half.x / zoom), Math.round(half.y / zoom))
       await page.mouse.move(x + shift.x, y + shift.y, { steps: 12 })
       await waitForPiece(page, shift)
+      await coordinates(Math.round(shift.x / zoom), Math.round(shift.y / zoom))
       assert.equal(await proposal.count(), 0)
       await capture(page, size + '-design-carried')
       const carrying = await picture.boundingBox()
@@ -954,11 +956,17 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     await press('겹쳐 비교')
     const under = primary.locator('.db-sheet > img.db-page')
     await under.evaluate(image => image.decode())
+    const overflows = () => under.evaluate(image => {
+      const stage = image.closest('.db-stage')
+      return stage.scrollHeight > stage.clientHeight
+    })
+    assert.equal(await overflows(), false, 'The drawing must fit before inspecting the element')
     const start = await under.boundingBox()
     await under.click({ position: point })
     await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
     await coordinates()
     const inspected = await under.boundingBox()
+    assert.equal(await overflows(), true, 'Opening properties must introduce vertical overflow here')
     assert.equal(inspected.x, start.x)
     assert.equal(inspected.width, start.width)
     await press('그만두기')

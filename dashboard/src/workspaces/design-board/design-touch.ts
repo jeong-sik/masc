@@ -2,7 +2,7 @@
  *  there comes along. A place is pointed at, or a move proposed, only when the pointer lets go. */
 
 import { signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
-import { useEffect, useMemo, type MouseEvent, type PointerEvent } from 'react'
+import { useEffect, useEffectEvent, useMemo, type MouseEvent, type PointerEvent } from 'react'
 import { html } from '../../lib/html'
 import { isDismissEscape } from '../../lib/keyboard'
 import type { MeasuredElement, Shot } from './design-answers'
@@ -43,8 +43,11 @@ interface Press {
   at: Pointer
 }
 
+type OnPage = Pointer & { readonly currentTarget: HTMLElement }
+
 type Hand =
   | { readonly kind: 'empty' }
+  | { readonly kind: 'waiting'; at: OnPage }
   | { readonly kind: 'over'; readonly item: MeasuredElement }
   | { readonly kind: 'holds'; readonly item: MeasuredElement | undefined; readonly press: Press }
   | {
@@ -71,9 +74,10 @@ function isLoose(item: MeasuredElement, shot: Shot): boolean {
 export function useTouch({ board: { elements }, design, details, put }: Pinning, draft: number, shot: Shot) {
   const { frame, picture } = shot
   // A press on one picture ends when another one comes in its place.
-  const { fields, hand } = useMemo(() => ({
-    fields: { design, draft, frame, picture }, hand: signal<Hand>(EMPTY),
-  }), [design, draft, frame, picture])
+  const { fields, hand, measurements } = useMemo(() => {
+    const fields = { design, draft, frame, picture }
+    return { fields, hand: signal<Hand>(EMPTY), measurements: elements.of(fields) }
+  }, [design, draft, frame, picture, elements])
 
   useEffect(() => {
     const giveUp = (event: globalThis.KeyboardEvent) => {
@@ -102,11 +106,11 @@ export function useTouch({ board: { elements }, design, details, put }: Pinning,
   }, [hand])
 
   const boxes = () => {
-    const measured = elements.of(fields).peek()
+    const measured = measurements.peek()
     return measured.kind === 'here' ? measured.elements : []
   }
   /** The place under the pointer. A press that the page has captured can end beside it, where there is none. */
-  const under = ({ currentTarget, clientX, clientY }: MouseEvent<HTMLElement>) => {
+  const under = ({ currentTarget, clientX, clientY }: OnPage) => {
     const box = currentTarget.getBoundingClientRect()
     const isBeside = clientX < box.left || clientX > box.right || clientY < box.top || clientY > box.bottom
     return isBeside ? null : placeOn(shot, box, clientX, clientY)
@@ -119,10 +123,17 @@ export function useTouch({ board: { elements }, design, details, put }: Pinning,
       ? chosen : smallestAt(boxes(), at)
   }
 
-  const hover = (event: PointerEvent<HTMLElement>) => {
+  const hover = (event: OnPage) => {
+    const now = hand.peek()
+    if (measurements.peek().kind === 'reading') {
+      const { currentTarget, clientX, clientY } = event
+      const at = { currentTarget, clientX, clientY }
+      if (now.kind === 'waiting') now.at = at
+      else hand.value = { kind: 'waiting', at }
+      return
+    }
     const at = under(event)
     const item = at === null ? undefined : smallestAt(boxes(), at)
-    const now = hand.peek()
     if (item === undefined) hand.value = EMPTY
     else if (now.kind !== 'over' || now.item !== item) hand.value = { kind: 'over', item }
   }
@@ -161,6 +172,23 @@ export function useTouch({ board: { elements }, design, details, put }: Pinning,
     hand.value = { kind: 'carries', item, press, by: signal(by), pull }
   }
 
+  // The first read may finish after the pointer has stopped. A hover is
+  // about its last position, a press about the box where it started.
+  const resume = useEffectEvent((now: Hand) => {
+    if (now !== hand.peek()) return
+    if (now.kind === 'waiting') hover(now.at)
+    if (now.kind !== 'holds' || now.item) return
+    const item = takenAt(now.press.place)
+    if (!item) return
+    const held = { ...now, item }
+    hand.value = held
+    carry(held)
+    carried()?.pull?.moved()
+  })
+  useEffect(() => measurements.subscribe(result => {
+    if (result.kind === 'here' || result.kind === 'failed') resume(hand.peek())
+  }), [measurements, hand])
+
   return {
     hand,
     page: {
@@ -176,7 +204,7 @@ export function useTouch({ board: { elements }, design, details, put }: Pinning,
         const place = under(event)
         const from = pointOn(shot, currentTarget.getBoundingClientRect(), clientX, clientY)
         const item = place === null ? undefined : takenAt(place)
-        if (place === null || from === null || (!item && elements.of(fields).peek().kind === 'here')) {
+        if (place === null || from === null || (!item && measurements.peek().kind === 'here')) {
           hand.value = EMPTY
           return
         }
@@ -204,6 +232,7 @@ export function useTouch({ board: { elements }, design, details, put }: Pinning,
             return
           case 'done': if (!isDown) hover(event); return
           case 'empty':
+          case 'waiting':
           case 'over': hover(event)
         }
       },
@@ -237,7 +266,10 @@ export function useTouch({ board: { elements }, design, details, put }: Pinning,
         if (now.kind === 'carries' || (now.kind === 'holds' && event.buttons !== 0)) hand.value = DONE
       },
       onPointerCancel() { hand.value = EMPTY },
-      onPointerLeave() { if (hand.peek().kind === 'over') hand.value = EMPTY },
+      onPointerLeave() {
+        const { kind } = hand.peek()
+        if (kind === 'over' || kind === 'waiting') hand.value = EMPTY
+      },
       onClick(event: MouseEvent<HTMLElement>) {
         const { kind } = hand.peek()
         hand.value = EMPTY
@@ -272,5 +304,6 @@ export function Outlines({ hand, pinning, draft, shot, scale }: {
       ${held !== undefined && html`<${SelectionBox} key=${held.mark} item=${held} shot=${shot} />`}
     </span>
     ${now.kind === 'carries' && html`
-      <${InTheAir} shelf=${pinning.board.shelf} item=${now.item} shot=${shot} by=${now.by} scale=${scale} />`}`
+      <${InTheAir} shelf=${pinning.board.shelf} item=${now.item} shot=${shot} by=${now.by} scale=${scale}
+        preview=${now.item === chosen ? arrangement?.preview : undefined} />`}`
 }

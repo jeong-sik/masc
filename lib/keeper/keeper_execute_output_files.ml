@@ -79,7 +79,6 @@ let publish ~placement ~base_path ~redaction (files : Process_output_capture.fil
     | None -> Eio_guard.run_in_systhread ~label:"keeper-execute-publish-output" f
   in
   run (fun () ->
-    let redaction = Keeper_secret_redaction.copy_for_current_domain redaction in
     let temporary_files = ref [] in
     (* Redaction may expand a stream. Even if both sources fit their
        separate limits, the combined output may not. Check the actual

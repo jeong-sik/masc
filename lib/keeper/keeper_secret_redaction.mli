@@ -5,20 +5,13 @@
     cross storage or external channel boundaries. *)
 
 type t
+(** Immutable, so a snapshot taken on one domain may be used on any other. *)
 
 val empty : t
 
-val copy_for_current_domain : t -> t
-(** Obtain a domain-local redaction snapshot for the captured exact values.
-    No secret files are reread and no mutable compiled pattern is shared with
-    the source snapshot or across domains; repeated calls on the same domain
-    with identical exact values reuse that domain's cached compiled patterns
-    and warmed DFAs. *)
-
 val same_policy : t -> t -> bool
-(** Whether the snapshots redact the same exact values. Compiled patterns are
-    domain-local, so object identity does not establish a policy change.
-    This compares only immutable values and is safe across domains. *)
+(** Whether the snapshots redact the same exact values. Two snapshots of one
+    Keeper can be separate reads of unchanged values. *)
 
 val ssh_remote_token_file : base_path:string -> keeper_name:string -> string
 (** Host-side 0600 registration file for a remote keeper's GitHub token.
@@ -46,9 +39,9 @@ val snapshot_with_additional_secret_files :
     unmasking tokens. Missing or unreadable roots/files are ignored;
     redaction must never fail a chat turn.
 
-    Every call stats the source files; the values are read and compiled
-    again only when a file's identity, size or mtime differs from the
-    snapshot memoised on the calling domain for the same arguments. *)
+    Every call stats the source files; the values are read again only when a
+    file's identity, size or mtime differs from the snapshot memoised for the
+    same arguments. *)
 
 val snapshot_with_additional_secret_files_waiting :
   redact_identity_scalars:bool ->
@@ -56,11 +49,10 @@ val snapshot_with_additional_secret_files_waiting :
   base_path:string ->
   keeper_name:string ->
   t
-(** {!snapshot_with_additional_secret_files} for a fiber that may wait: a pool
-    job lists and stats the source files, which for a Keeper with 73 of them
-    is about half a millisecond of system calls. The answer is the same
-    snapshot of the calling domain. The fiber can be cancelled while it waits,
-    and must not hold a [Stdlib.Mutex]. *)
+(** {!snapshot_with_additional_secret_files} in a pool job, for a fiber that may
+    wait: for a Keeper with 73 source files the stats alone are about half a
+    millisecond of system calls. The fiber can be cancelled while it waits, and
+    must not hold a [Stdlib.Mutex]. *)
 
 val snapshot_waiting : base_path:string -> keeper_name:string -> t
 (** {!snapshot} for a fiber that may wait, as
@@ -156,9 +148,9 @@ val redact_approval_json : t -> Yojson.Safe.t -> Yojson.Safe.t
     becomes the text [[REDACTED]]. *)
 
 module For_testing : sig
-  val shares_compiled_patterns : t -> t -> bool
-  (** Physical equality of the two snapshots' compiled pattern lists: true
-      when the second call served the first call's memoised snapshot. *)
+  val is_the_same_snapshot : t -> t -> bool
+  (** Physical equality: true when the second call served the first call's
+      memoised snapshot. *)
 end
 
 val ssh_dirname : string

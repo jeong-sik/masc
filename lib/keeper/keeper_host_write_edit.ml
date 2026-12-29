@@ -18,13 +18,10 @@ let store_edit_snapshots (place : Place.t) ~before ~after =
     Option.iter
       (fun hook -> hook ())
       (Eio.Fiber.get Keeper_tool_filesystem_runtime_test_seams.before_edit_snapshot_key);
-    (* The whole file is scanned. The worker scans with its own copy of the
-       compiled values, which may not be shared between domains. *)
+    (* The whole file is scanned, so a worker does it. *)
     let redacted =
       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-        Keeper_secret_redaction.redact_text
-          (Keeper_secret_redaction.copy_for_current_domain redaction)
-          bytes)
+        Keeper_secret_redaction.redact_text redaction bytes)
     in
     Tool_blob_store.put_durable store ~bytes:redacted ~mime:"application/octet-stream"
     |> fun reference -> Tool_output.with_preview reference ""

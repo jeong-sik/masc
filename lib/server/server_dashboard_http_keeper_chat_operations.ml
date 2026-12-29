@@ -597,12 +597,9 @@ let handle_get ~direct_request_index ~credential_request state request reqd = fu
           replay apply: preserve envelope identities and protocol fields.
           The journal is redacted at publish; this also covers
           lines written before that held. The snapshot is taken here, where
-          its secret files are statted; its compiled patterns guard their
-          own automaton with a mutex (Re 1.14), and the chat store already
-          redacts with a caller's snapshot inside a pool job. Reading the
-          page's rows, decoding them, redacting them and building the JSON
-          are one job off the serving fiber; the read covers the page, not
-          the journal. *)
+          its secret files are statted. Reading the page's rows, decoding
+          them, redacting them and building the JSON are one job off the
+          serving fiber; the read covers the page, not the journal. *)
        let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
        (match
           Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->

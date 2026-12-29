@@ -1,8 +1,9 @@
+(* Nothing here is written after it is built, so one snapshot serves every
+   domain. [exact_values] holds the longest value first. *)
 type t =
-  { patterns : Re.re list
-  ; any_exact_value : Re.re option
-  ; exact_values : string list
+  { exact_values : string list
   ; exact_values_by_first_byte : string list Iarray.t
+  ; value_prefixes : string
   ; max_exact_value_len : int
   ; has_multiline_exact_value : bool
   }
@@ -52,15 +53,49 @@ let group_by_first_byte values =
     (List.rev values);
   Iarray.of_array groups
 
+(* A set of the first [prefix_bytes] bytes of the values, one bit for each
+   slot a prefix hashes to. A search of a text asks it at every byte, and a
+   text rarely has a value's prefix, so most bytes cost one lookup. Prefixes
+   that share a slot only cost a comparison. *)
+let prefix_bytes = 4
+let prefix_slot_bits = 15
+let bits_per_byte = 8
+
+(* 2^32 divided by the golden ratio: a product with it spreads nearby
+   prefixes over the high bits of its low 32 (Knuth's multiplicative hash). *)
+let prefix_multiplier = 0x9E3779B1
+
+let prefix_slot text index =
+  let prefix = Int32.to_int (String.get_int32_le text index) in
+  (prefix * prefix_multiplier) lsr (32 - prefix_slot_bits) land ((1 lsl prefix_slot_bits) - 1)
+;;
+
+let prefixes_of values =
+  let bits = Bytes.make ((1 lsl prefix_slot_bits) / bits_per_byte) '\000' in
+  List.iter
+    (fun value ->
+       let slot = prefix_slot value 0 in
+       let at = slot / bits_per_byte in
+       let bit = 1 lsl (slot mod bits_per_byte) in
+       Bytes.set bits at (Char.chr (Char.code (Bytes.get bits at) lor bit)))
+    values;
+  Bytes.to_string bits
+;;
+
+let has_prefix_at prefixes text index =
+  let slot = prefix_slot text index in
+  Char.code prefixes.[slot / bits_per_byte] land (1 lsl (slot mod bits_per_byte)) <> 0
+;;
+
 let empty =
-  { patterns = []
-  ; any_exact_value = None
-  ; exact_values = []
+  { exact_values = []
   ; exact_values_by_first_byte = group_by_first_byte []
+  ; value_prefixes = prefixes_of []
   ; max_exact_value_len = 0
   ; has_multiline_exact_value = false
   }
 
+(* At least [prefix_bytes]: a value is looked for by its first ones. *)
 let min_secret_len = 8
 let max_secret_file_bytes = 64 * 1024
 let stream_emit_bytes = 4 * 1024
@@ -104,16 +139,12 @@ let add_lines value acc =
   |> String.split_on_char '\n'
   |> List.fold_left (fun acc line -> add_value line acc) acc
 
-(* A snapshot is a function of the bytes of its source files. Building one
-   reads every file and compiles one regex per value, and a fresh [Re.re]
-   starts with an empty DFA that [Re.replace_string] fills again on first
-   use. Chat loads, connector deliveries and stream projections asked for a
-   snapshot per call, and on 2026-09-05 regex compilation was 35% of the
-   main domain's busy time (RFC main-domain-scheduler-latency §8.8). The
-   walk is therefore split in two: enumerating the regular files with the
-   stat that identifies their bytes, then reading them. A call always
-   enumerates; it reads and compiles only when a stamp differs from the one
-   memoised for the same request key on the same domain. *)
+(* A snapshot is a function of the bytes of its source files, and building one
+   reads every file. Chat loads, connector deliveries and stream projections
+   ask for a snapshot per call. The walk is therefore split in two:
+   enumerating the regular files with the stat that identifies their bytes,
+   then reading them. A call always enumerates; it reads only when a stamp
+   differs from the one memoised for the same request key. *)
 (* [Whole_and_lines] is a file that is a secret: its text, and each of its
    lines, is a value. [Whole_and_mapping_scalars] is a mapping that holds
    secrets among other fields (the GitHub CLI's [hosts.yml]): its text and the
@@ -348,9 +379,8 @@ let values_of_source ~(redact_identity_scalars : bool) { source_path; extraction
    A spelling is an exact value like the one it spells, and it is held to the
    size that one is. A JSON string writes a control character in six bytes, so
    a value made of them is six times as long there. The longest exact value
-   is what an unterminated stream line keeps back, and every exact value is
-   compiled again by each copy of the snapshot, so a spelling past
-   [max_secret_file_bytes] would let one file raise both past the bound the
+   is what an unterminated stream line keeps back, so a spelling past
+   [max_secret_file_bytes] would let one file raise that past the bound the
    file was read under.
 
    Not covered: a spelling longer than [max_secret_file_bytes], a value quoted
@@ -378,13 +408,7 @@ let dedupe values =
        if len_cmp <> 0 then len_cmp else String.compare b a)
     values
 
-let compile_exact_values values =
-  let patterns = List.map (fun value -> Re.compile (Re.str value)) values in
-  let any_exact_value =
-    match values with
-    | [] -> None
-    | values -> Some (Re.compile (Re.alt (List.map Re.str values)))
-  in
+let of_exact_values values =
   let max_exact_value_len =
     List.fold_left (fun longest value -> max longest (String.length value)) 0 values
   in
@@ -393,10 +417,9 @@ let compile_exact_values values =
       (fun value -> String.contains value '\n' || String.contains value '\r')
       values
   in
-  { patterns
-  ; any_exact_value
-  ; exact_values = values
+  { exact_values = values
   ; exact_values_by_first_byte = group_by_first_byte values
+  ; value_prefixes = prefixes_of values
   ; max_exact_value_len
   ; has_multiline_exact_value
   }
@@ -413,64 +436,11 @@ let build ~redact_identity_scalars ~ref_values sources =
     |> with_spellings
     |> dedupe
   in
-  compile_exact_values values
-
-(* Domain-local cache for [copy_for_current_domain]. Separate from [memo] so
-   the returned snapshot never shares mutable [Re.re] DFA state with the source
-   snapshot or with another domain, while worker domains reuse warmed DFAs
-   across repeated jobs for identical exact-value sets. Bounded to 64 entries
-   so rotated secret sets age out LRU-style rather than staying resident. *)
-let max_copy_memo_entries = 64
-
-type copy_memo_entry =
-  { copied_exact_values : string list
-  ; copied_snapshot : t
-  }
-
-let copy_memo : copy_memo_entry list ref Domain.DLS.key =
-  Domain.DLS.new_key (fun () -> ref [])
-;;
-
-let rec take_prefix limit acc = function
-  | [] -> List.rev acc
-  | _ when limit <= 0 -> List.rev acc
-  | item :: rest -> take_prefix (limit - 1) (item :: acc) rest
-;;
-
-let exact_values_equal left right =
-  left == right || List.equal String.equal left right
-;;
-
-let copy_for_current_domain snapshot =
-  let values = snapshot.exact_values in
-  match values with
-  | [] -> empty
-  | _ ->
-    let entries = Domain.DLS.get copy_memo in
-    let rec find_and_promote prefix = function
-      | [] -> None
-      | entry :: rest when exact_values_equal entry.copied_exact_values values ->
-        if prefix <> []
-        then entries := entry :: List.rev_append prefix rest;
-        Some entry.copied_snapshot
-      | entry :: rest -> find_and_promote (entry :: prefix) rest
-    in
-    match find_and_promote [] !entries with
-    | Some cached -> cached
-    | None ->
-      let compiled = compile_exact_values values in
-      entries :=
-        { copied_exact_values = values; copied_snapshot = compiled }
-        :: take_prefix (max_copy_memo_entries - 1) [] !entries;
-      compiled
-;;
+  of_exact_values values
 
 let same_policy left right =
   left == right || List.equal String.equal left.exact_values right.exact_values
 
-(* The memo is per domain: a compiled [Re.re] fills its DFA tables lazily
-   while matching, so one must not be shared between domains. Fibers of one
-   domain interleave only at suspension points and matching has none. *)
 type memo_key =
   { key_base_path : string
   ; key_keeper_name : string
@@ -506,7 +476,14 @@ let stamp_equal a b =
   && Int.equal a.size b.size
   && Float.equal a.mtime b.mtime
 
-let memo : memo_entry list ref Domain.DLS.key = Domain.DLS.new_key (fun () -> ref [])
+let memo : memo_entry list Atomic.t = Atomic.make []
+
+(* When two domains read a change at once, the later entry stays. If that one
+   is of older files, its stamps differ and the next call reads again. *)
+let remember entry =
+  Atomic_util.update memo (fun entries ->
+    entry :: List.filter (fun held -> not (key_equal held.key entry.key)) entries)
+;;
 
 let stamp_of_source { source_path; st; extraction = _ } =
   { stamp_path = source_path
@@ -516,10 +493,10 @@ let stamp_of_source { source_path; st; extraction = _ } =
   ; mtime = st.Unix.st_mtime
   }
 
-(* The snapshot this domain holds for [key], when it was built from the files
-   [stamps] names. *)
+(* The snapshot kept for [key], when it was built from the files [stamps]
+   names. *)
 let held ~key ~stamps ~ref_generation =
-  match List.find_opt (fun entry -> key_equal entry.key key) !(Domain.DLS.get memo) with
+  match List.find_opt (fun entry -> key_equal entry.key key) (Atomic.get memo) with
   | Some entry
     when List.equal stamp_equal entry.stamps stamps
          && Int.equal entry.ref_generation ref_generation -> Some entry.snapshot
@@ -553,41 +530,21 @@ let snapshot_with_additional_secret_files
                   (Keeper_secret_projection.secret_roots ~base_path ~keeper_name))
       in
       let snapshot = build ~redact_identity_scalars ~ref_values sources in
-      let entries = Domain.DLS.get memo in
-      entries
-        := { key; stamps; ref_generation; snapshot }
-           :: List.filter (fun entry -> not (key_equal entry.key key)) !entries;
+      remember { key; stamps; ref_generation; snapshot };
       snapshot
 
-(* Only the stamps cross the domains: a compiled pattern may not. Stamps that
-   do not match list the files again here, next to the read that uses the
-   listing, so a file replaced while the job waited is read by its own size. *)
 let snapshot_with_additional_secret_files_waiting
       ~redact_identity_scalars
       ~additional_secret_files
       ~base_path
       ~keeper_name
   =
-  let stamps =
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      sources ~additional_secret_files ~base_path ~keeper_name
-      |> List.map stamp_of_source)
-  in
-  let key =
-    { key_base_path = base_path
-    ; key_keeper_name = keeper_name
-    ; key_redact_identity_scalars = redact_identity_scalars
-    ; key_additional_secret_files = additional_secret_files
-    }
-  in
-  match held ~key ~stamps ~ref_generation:(Keeper_secret_ref.generation ()) with
-  | Some snapshot -> snapshot
-  | None ->
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     snapshot_with_additional_secret_files
       ~redact_identity_scalars
       ~additional_secret_files
       ~base_path
-      ~keeper_name
+      ~keeper_name)
 
 let snapshot ~base_path ~keeper_name =
   snapshot_with_additional_secret_files
@@ -605,11 +562,47 @@ let snapshot_waiting ~base_path ~keeper_name =
     ~keeper_name
 ;;
 
-(* A text contains one of the exact values when [any_exact_value] matches it,
-   and a replacement pass that finds nothing returns its input, so a text
-   [any_exact_value] does not match leaves the passes with nothing to do. The
-   passes keep their longest-value-first order when something matches: a value
-   that contains another must be replaced before the shorter one splits it. *)
+let exact_value_starts_at text ~index value =
+  let value_len = String.length value in
+  let rec equal offset =
+    offset = value_len
+    || (Char.equal text.[index + offset] value.[offset] && equal (offset + 1))
+  in
+  index + value_len <= String.length text
+  && Char.equal text.[index] value.[0]
+  && equal 1
+;;
+
+let exact_values_starting_with redaction byte =
+  Iarray.get redaction.exact_values_by_first_byte (Char.code byte)
+;;
+
+(* The exact values [text] holds, the longest first. *)
+let exact_values_in t text =
+  let last = String.length text - prefix_bytes in
+  let rec scan found index =
+    if index > last then found
+    else if not (has_prefix_at t.value_prefixes text index) then scan found (index + 1)
+    else (
+      let found =
+        List.fold_left
+          (fun found value ->
+             if (not (List.memq value found)) && exact_value_starts_at text ~index value
+             then value :: found
+             else found)
+          found
+          (exact_values_starting_with t text.[index])
+      in
+      scan found (index + 1))
+  in
+  match scan [] 0 with
+  | [] -> []
+  | found -> List.filter (fun value -> List.memq value found) t.exact_values
+;;
+
+(* The longest value goes first: a value that contains another must be replaced
+   before the shorter one splits it. A value the text does not hold has nothing
+   to replace, so only the ones it holds take a pass. *)
 let redact_exact_pieces t text =
   let pieces =
     if String.equal text "" then []
@@ -618,13 +611,10 @@ let redact_exact_pieces t text =
           { source = { first_byte = 0; past_byte = String.length text }; text }
       ]
   in
-  match t.any_exact_value with
-  | Some any_exact_value when Re.execp any_exact_value text ->
-      List.fold_left
-        (fun pieces pattern -> Secret_patterns.mask_matches pattern pieces)
-        pieces
-        t.patterns
-  | Some _ | None -> pieces
+  List.fold_left
+    (fun pieces value -> Secret_patterns.mask_value value pieces)
+    pieces
+    (exact_values_in t text)
 
 let redact_text_mapped t text =
   Secret_patterns.redact_pieces (redact_exact_pieces t text)
@@ -664,21 +654,6 @@ let create_stream_state ?(mode = Line_buffered) redaction =
   ; in_unterminated_pem = false
   ; owned = None
   }
-;;
-
-let exact_value_starts_at text ~index value =
-  let value_len = String.length value in
-  let rec equal offset =
-    offset = value_len
-    || (Char.equal text.[index + offset] value.[offset] && equal (offset + 1))
-  in
-  index + value_len <= String.length text
-  && Char.equal text.[index] value.[0]
-  && equal 1
-;;
-
-let exact_values_starting_with redaction byte =
-  Iarray.get redaction.exact_values_by_first_byte (Char.code byte)
 ;;
 
 let exact_value_at redaction text index =
@@ -1278,5 +1253,5 @@ let redact_approval_json t json =
   |> Command_secret_mask.redact_json
 
 module For_testing = struct
-  let shares_compiled_patterns a b = a.patterns == b.patterns
+  let is_the_same_snapshot a b = a == b
 end

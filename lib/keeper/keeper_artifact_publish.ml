@@ -68,8 +68,8 @@ let shown ~base_path ~keeper_name args =
         ~redact_identity_scalars:true ~additional_secret_files:[] ~base_path ~keeper_name in
     let preview =
       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-        let local = Keeper_secret_redaction.copy_for_current_domain redaction in
-        Keeper_secret_redaction.redact_approval_text local text |> Tool_blob_store.make_preview) in
+        Keeper_secret_redaction.redact_approval_text redaction text
+        |> Tool_blob_store.make_preview) in
     let* reference =
       Tool_output.make_artifact_ref ~sha256:(file :> Agent_core_sha256.t)
         ~bytes:(String.length text)

@@ -133,8 +133,8 @@ let test_snapshot_masks_the_value_projection_delivers () =
   not_contains "delivered value hidden"
     (R.redact_text redaction ("token=" ^ secret)) secret
 
-(* The snapshot is memoised per domain on the identity of its source files.
-   Unchanged files serve the same compiled patterns; a changed file rebuilds. *)
+(* The snapshot is memoised on the identity of its source files. Unchanged files
+   serve the same snapshot; a changed file rebuilds. *)
 let test_snapshot_is_reused_until_a_source_changes () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
@@ -146,8 +146,8 @@ let test_snapshot_is_reused_until_a_source_changes () =
   write_file env_file (first_secret ^ "\n");
   let first = R.snapshot ~base_path:base ~keeper_name in
   let again = R.snapshot ~base_path:base ~keeper_name in
-  Alcotest.(check bool) "unchanged sources share the compiled patterns" true
-    (R.For_testing.shares_compiled_patterns first again);
+  Alcotest.(check bool) "unchanged sources give the same snapshot" true
+    (R.For_testing.is_the_same_snapshot first again);
   (* A different request key is a different entry even over the same files. *)
   let scalars_off =
     R.snapshot_with_additional_secret_files
@@ -156,13 +156,13 @@ let test_snapshot_is_reused_until_a_source_changes () =
       ~base_path:base
       ~keeper_name
   in
-  Alcotest.(check bool) "another request key does not share" false
-    (R.For_testing.shares_compiled_patterns first scalars_off);
+  Alcotest.(check bool) "another request key has its own snapshot" false
+    (R.For_testing.is_the_same_snapshot first scalars_off);
   (* Appending a value changes the file's size, so the next call rebuilds. *)
   write_file env_file (first_secret ^ "\n" ^ second_secret ^ "\n");
   let rebuilt = R.snapshot ~base_path:base ~keeper_name in
   Alcotest.(check bool) "a changed source rebuilds the snapshot" false
-    (R.For_testing.shares_compiled_patterns first rebuilt);
+    (R.For_testing.is_the_same_snapshot first rebuilt);
   let redacted = R.redact_text rebuilt ("a=" ^ first_secret ^ " b=" ^ second_secret) in
   not_contains "old value still hidden" redacted first_secret;
   not_contains "new value hidden after rebuild" redacted second_secret;
@@ -191,8 +191,8 @@ let listing_jobs () =
     0
     [ "read"; "background" ]
 
-(* The waiting form answers with the calling domain's own snapshot, and sees a
-   changed file as the other form does. *)
+(* The waiting form answers with the snapshot the other form does, and sees a
+   changed file as it does. *)
 let test_the_waiting_snapshot_lists_the_files_on_the_pool () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
@@ -224,21 +224,21 @@ let test_the_waiting_snapshot_lists_the_files_on_the_pool () =
   let turn_start () = R.snapshot_waiting ~base_path:base ~keeper_name in
   let first = direct () in
   let jobs_before = listing_jobs () in
-  Alcotest.(check bool) "unchanged files give the snapshot this domain holds" true
-    (R.For_testing.shares_compiled_patterns first (waiting ()));
+  Alcotest.(check bool) "unchanged files give the snapshot already held" true
+    (R.For_testing.is_the_same_snapshot first (waiting ()));
   Alcotest.(check int) "the files were listed in one pool job" 1
     (listing_jobs () - jobs_before);
   write_file env_file (first_secret ^ "\n" ^ second_secret ^ "\n");
   let rebuilt = waiting () in
   Alcotest.(check bool) "a changed file rebuilds the snapshot" false
-    (R.For_testing.shares_compiled_patterns first rebuilt);
+    (R.For_testing.is_the_same_snapshot first rebuilt);
   not_contains "the new value is hidden"
     (R.redact_text rebuilt ("b=" ^ second_secret)) second_secret;
   Alcotest.(check bool) "both forms hold one snapshot" true
-    (R.For_testing.shares_compiled_patterns rebuilt (direct ()));
+    (R.For_testing.is_the_same_snapshot rebuilt (direct ()));
   let jobs_before = listing_jobs () in
   Alcotest.(check bool) "a turn start is given that snapshot too" true
-    (R.For_testing.shares_compiled_patterns rebuilt (turn_start ()));
+    (R.For_testing.is_the_same_snapshot rebuilt (turn_start ()));
   Alcotest.(check int) "a turn start lists the files in one pool job" 1
     (listing_jobs () - jobs_before);
   let jobs_before = listing_jobs () in
@@ -911,13 +911,7 @@ let test_exact_value_is_masked_in_printed_json () =
     (R.redact_text redaction printed);
   Alcotest.(check string) "the value as written is masked as before"
     "echo [REDACTED] done"
-    (R.redact_text redaction ("echo " ^ quoted_secret ^ " done"));
-  let copy = R.copy_for_current_domain redaction in
-  Alcotest.(check bool) "a copy for another domain holds the same values" true
-    (R.same_policy redaction copy);
-  Alcotest.(check string) "and masks the printed arguments too"
-    {|{"command":"echo [REDACTED] done"}|}
-    (R.redact_text copy printed)
+    (R.redact_text redaction ("echo " ^ quoted_secret ^ " done"))
 
 (* A Slack or Discord table becomes Markdown while the message is decoded, so
    these characters stand behind backslashes when the Keeper's values are
@@ -1666,55 +1660,36 @@ let test_line_buffered_long_token_crossing_bounded_flush () =
   check_long_token_streaming ~mode ~label:"line: url credential with long password" ~forbidden
     ("go https://user:" ^ body ^ "@example.com/path rest")
 
-let test_copy_for_current_domain_reuses_per_domain_without_cross_domain_sharing () =
+(* One snapshot serves every domain: a worker is given the one the main domain
+   built, masks with it, and what a worker reads after a change is what the main
+   domain gets next. *)
+let test_domains_share_one_snapshot () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  let keeper_name = "copy-memo-keeper" in
+  let keeper_name = "shared-snapshot-keeper" in
   let root = secret_root_default ~base ~keeper_name in
   let env_file = Filename.concat (Filename.concat root "env") "SERVICE_TOKEN" in
-  let secret_v1 = "secret.copy.memo.v1" in
-  let secret_v2 = "secret.copy.memo.v2" in
-  write_file env_file (secret_v1 ^ "\n");
-  let src = R.snapshot ~base_path:base ~keeper_name in
-  let copy1 = R.copy_for_current_domain src in
-  let copy2 = R.copy_for_current_domain src in
-  Alcotest.(check bool) "copy never shares compiled patterns with source snapshot" false
-    (R.For_testing.shares_compiled_patterns src copy1);
-  Alcotest.(check bool) "repeated copies on the same domain reuse compiled patterns" true
-    (R.For_testing.shares_compiled_patterns copy1 copy2);
-  Alcotest.(check bool) "copy keeps identical policy" true (R.same_policy src copy1);
-  not_contains "copy masks v1 secret" (R.redact_text copy1 ("tok=" ^ secret_v1)) secret_v1;
-  let worker =
-    Domain.spawn (fun () ->
-      let w1 = R.copy_for_current_domain src in
-      let w2 = R.copy_for_current_domain src in
-      let shares_within_worker = R.For_testing.shares_compiled_patterns w1 w2 in
-      let shares_with_source = R.For_testing.shares_compiled_patterns src w1 in
-      let shares_with_main_copy = R.For_testing.shares_compiled_patterns copy1 w1 in
-      let masked = R.redact_text w2 ("worker=" ^ secret_v1) in
-      shares_within_worker, shares_with_source, shares_with_main_copy, masked)
+  let first_secret = "secret.shared.snapshot.v1" in
+  let second_secret = "secret.shared.snapshot.v2.longer" in
+  let on_a_worker text =
+    Domain.join
+      (Domain.spawn (fun () ->
+         let snapshot = R.snapshot ~base_path:base ~keeper_name in
+         snapshot, R.redact_text snapshot text))
   in
-  let shares_within_worker, shares_with_source, shares_with_main_copy, masked =
-    Domain.join worker
-  in
-  Alcotest.(check bool) "worker domain reuses its own compiled patterns across calls" true
-    shares_within_worker;
-  Alcotest.(check bool) "worker domain never shares patterns with source domain" false
-    shares_with_source;
-  Alcotest.(check bool) "worker domain never shares patterns with main domain copy cache" false
-    shares_with_main_copy;
-  not_contains "worker copy masks v1 secret" masked secret_v1;
-  (* Rotating the secret compiles a distinct entry without reusing stale patterns. *)
-  write_file env_file (secret_v2 ^ "\n");
-  let src2 = R.snapshot ~base_path:base ~keeper_name in
-  let copy_v2 = R.copy_for_current_domain src2 in
-  Alcotest.(check bool) "rotated exact values compile fresh patterns" false
-    (R.For_testing.shares_compiled_patterns copy1 copy_v2);
-  not_contains "rotated copy masks v2 secret"
-    (R.redact_text copy_v2 ("tok=" ^ secret_v2)) secret_v2;
-  let empty_copy = R.copy_for_current_domain R.empty in
-  Alcotest.(check bool) "empty snapshot copy preserves empty policy" true
-    (R.same_policy R.empty empty_copy)
+  write_file env_file (first_secret ^ "\n");
+  let main = R.snapshot ~base_path:base ~keeper_name in
+  let worker, masked = on_a_worker ("tok=" ^ first_secret) in
+  Alcotest.(check bool) "a worker is given the snapshot main built" true
+    (R.For_testing.is_the_same_snapshot main worker);
+  not_contains "the worker masks the value" masked first_secret;
+  write_file env_file (second_secret ^ "\n");
+  let worker, masked = on_a_worker ("tok=" ^ second_secret) in
+  Alcotest.(check bool) "a changed file is read again" false
+    (R.For_testing.is_the_same_snapshot main worker);
+  not_contains "the worker masks the new value" masked second_secret;
+  Alcotest.(check bool) "main is given the snapshot the worker built" true
+    (R.For_testing.is_the_same_snapshot worker (R.snapshot ~base_path:base ~keeper_name))
 ;;
 
 let test_centralized_secret_pattern_classifiers () =
@@ -1917,9 +1892,9 @@ let () =
           Alcotest.test_case "line buffered: long token crossing a bounded flush" `Quick
             test_line_buffered_long_token_crossing_bounded_flush;
           Alcotest.test_case
-            "copy_for_current_domain reuses per domain without cross-domain sharing"
+            "domains share one snapshot"
             `Quick
-            test_copy_for_current_domain_reuses_per_domain_without_cross_domain_sharing;
+            test_domains_share_one_snapshot;
           Alcotest.test_case
             "centralized Secret_patterns key and CLI classifiers"
             `Quick

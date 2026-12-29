@@ -658,10 +658,7 @@ let note_attempt ~writer ~now ~runtime_id ~checkpoint_owner =
 
 let note_failure ~writer ~now ~runtime_id detail =
   Option.iter (fun writer ->
-    let redaction =
-      with_lock (fun () -> (!writer).text_intake.redaction)
-      |> Keeper_secret_redaction.copy_for_current_domain
-    in
+    let redaction = with_lock (fun () -> (!writer).text_intake.redaction) in
     let detail =
       Keeper_secret_redaction.redact_text redaction detail
       |> Observability_redact.redact_preview ~max_len:tail_bytes

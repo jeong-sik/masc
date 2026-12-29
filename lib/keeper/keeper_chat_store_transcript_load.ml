@@ -61,10 +61,7 @@ let continues transcript ~earlier =
 ;;
 
 let fold_back ?from { path; first_row; rows_end; redaction } ~init ~f =
-  let decode ~at row =
-    let redaction = Keeper_secret_redaction.copy_for_current_domain redaction in
-    at, parse_transcript_row ~path ~redaction row
-  in
+  let decode ~at row = at, parse_transcript_row ~path ~redaction row in
   let step acc (at, message) =
     match message with
     | None -> Private_jsonl_scan.Continue acc

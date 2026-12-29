@@ -168,12 +168,11 @@ let create_operation_event_bus ~sw ~base_path ~keeper_name ~continuation_channel
      them: an event can hold a whole tool result. *)
   let journal_batch batch =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      let redaction = Keeper_secret_redaction.copy_for_current_domain journal_redaction in
-      let redact_text = Keeper_secret_redaction.redact_text redaction in
+      let redact_text = Keeper_secret_redaction.redact_text journal_redaction in
       let public_batch =
         List.map
           (with_event (fun event ->
-             Keeper_chat_events.mask_approval_values redaction event
+             Keeper_chat_events.mask_approval_values journal_redaction event
              |> Keeper_chat_events.public_content ~redact_text))
           batch
       in

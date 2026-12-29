@@ -606,7 +606,7 @@ let default_redact_for_keepers_dir ~keepers_dir ~keeper_id =
 
 let resolve_redact ?redact ~keepers_dir ~keeper_id () =
   match redact with
-  | Some r -> Keeper_secret_redaction.copy_for_current_domain r
+  | Some r -> r
   | None -> default_redact_for_keepers_dir ~keepers_dir ~keeper_id
 ;;
 

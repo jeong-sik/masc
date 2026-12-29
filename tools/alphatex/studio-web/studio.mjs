@@ -3,7 +3,8 @@ import { arrangementPanel } from './arrangement-panel.mjs'
 import { barsSelection, selectionBar, selectionSpan, proposalAudition } from './proposal-audition.mjs'
 import { chordMidi, noteMidi, plainly, scaleMidi } from './note-midi.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
-import { applySourceEdits, fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, performanceMidi, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
+import { fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
+import { playbackPreparation } from './playback.mjs'
 import { instrumentName, instrumentOptions } from './instruments.mjs'
 import { pianoRoll, pitchName, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks, keyName, rollRows } from './piano-roll.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
@@ -447,6 +448,7 @@ export function mountStudio(host, bridge) {
     notePlayer.play(() => midi, plainly, 0)
   }
   const loadingMessage = '바꾼 악기를 받고 있습니다. 그동안 앞의 소리로 이어집니다.'
+  const playback = playbackPreparation()
   const player = bridge.createPlayer({
     began: () => enter('playing'),
     practice: status => practice.report(status),
@@ -488,6 +490,7 @@ export function mountStudio(host, bridge) {
     pausedTick = null
     stopTake()
     player.stop()
+    playback.cancel()
     practice.stopped()
     backing.position()
     made = null
@@ -602,8 +605,14 @@ export function mountStudio(host, bridge) {
   }
   async function prepareMidi(tracks = audibleTrackIds()) {
     validatePartRoutes(draft.parts, draft.tracks)
-    const midi = applySourceEdits(song.kind, song.midi, sourceEdits())
-    return performanceMidi(timing, midi, draft.parts, tracks, trackSounds(draft.tracks), maxTick)
+    // Leave the displayed notes, glyphs and selection in the editor. Only
+    // the source and pending edits are needed to rebuild its MIDI tracks.
+    const { kind, sheet, trackNames } = timing
+    return playback.make({
+      doc: { kind, trackNames, sheet: sheet && { clock: sheet.clock, endTick: sheet.endTick } },
+      source: song.midi, edits: sourceEdits(), parts: draft.parts, tracks,
+      sounds: trackSounds(draft.tracks), lasts: maxTick,
+    })
   }
   const songMidi = () => (made ??= prepareMidi())
   // The song that plays goes on as the edited one, without a break.
@@ -2761,6 +2770,7 @@ export function mountStudio(host, bridge) {
     stopObservingGestures()
     window.removeEventListener('beforeunload', beforeUnload)
     stop(false)
+    playback.close()
     backing.destroy()
     for (const one of [player, notePlayer, takePlayer, samples]) one?.close()
     waveEditor?.close()

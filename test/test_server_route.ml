@@ -1145,7 +1145,8 @@ let test_music_studio_package () =
   let module Music = Server_routes_http_routes_music.For_testing in
   let file path : Lane_addon_carried.file = { path; contents = "bytes of " ^ path } in
   let whole = List.map file
-      ["lane.toml"; "studio/part-1.mjs"; "studio/studio-command.mjs"; "studio/studio.css"; "studio/studio.mjs"] in
+      ["lane.toml"; "studio/part-1.mjs"; "studio/studio-command.mjs"; "studio/studio.css"; "studio/studio.mjs";
+       "studio/playback-worker.mjs"] in
   let without name = List.filter (fun (file : Lane_addon_carried.file) -> not (String.equal file.path name)) whole in
   let node = Some "/bin/node" in
   check bool "the page, the program and Node" true (Music.studio ~files:whole ~node = Ok "/bin/node");
@@ -1155,6 +1156,14 @@ let test_music_studio_package () =
     ["studio/studio-command.mjs"; "studio/studio.css"; "studio/studio.mjs"];
   let asked revision name = Music.asked_page_file ~files:whole (revision ^ "/" ^ name) |> Option.map snd in
   check (option string) "the page" (Some "bytes of studio/studio.css") (asked Music.revision "studio.css");
+  let worker = Music.revision ^ "/playback-worker.mjs" in
+  check (option (pair string string)) "the MIDI worker belongs to this build"
+    (Some ("text/javascript", "bytes of studio/playback-worker.mjs"))
+    (Music.asked_page_file ~files:whole worker);
+  let prior = without "studio/playback-worker.mjs" in
+  check bool "the page can prepare a song without the worker" true (Music.studio ~files:prior ~node = Ok "/bin/node");
+  check (option (pair string string)) "no worker in the older package" None (Music.asked_page_file ~files:prior worker);
+  check (option string) "worker of a different revision" None (asked (String.make 64 '0') "playback-worker.mjs");
   check (option string) "a page of another build" None (asked (String.make 64 '0') "studio.css");
   List.iter (fun name -> check (option string) (name ^ " is not for the browser") None (asked Music.revision name))
     ["studio-command.mjs"; "part-1.mjs"; "../lane.toml"; ""]

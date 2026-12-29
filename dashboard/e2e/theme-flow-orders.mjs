@@ -3,6 +3,7 @@ import { HALF_HOUR_SEC } from '../src/flow-views/scene.ts'
 import { FLOW_VIEW_IDS } from '../src/lib/flow-view-ids.ts'
 import { inJack, moduleAddrKey, outJack } from '../src/lib/patchbay-address.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { assignedGoalTasks } from '../src/test-support/lanes-task-goals.ts'
 import { resizeDashboard } from './theme-inspection.mjs'
 
 // One read-only flow. Its configured, latest, waiting and failed destinations
@@ -11,7 +12,11 @@ export async function withFlowReadings(page, origin) {
   let gated = false
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
     const request = route.request()
-    if (graphqlOperation(request.url(), { body: request.postData() }) !== 'PatchbayRelayQuery') return route.fallback()
+    const operation = graphqlOperation(request.url(), { body: request.postData() })
+    if (operation === 'TaskSourcesExecutionQuery') {
+      return route.fulfill({ json: assignedGoalTasks({ artwork: 'dawn', archived: 'former', 'album-review': 'former' }) })
+    }
+    if (operation !== 'PatchbayRelayQuery') return route.fallback()
     const response = await route.fetch()
     const payload = await response.json()
     const now = Math.floor(Date.now() / 1000)
@@ -173,6 +178,21 @@ async function checkPictureFilters(page, capture, addApprovalGate) {
   await trigger.click()
   const menu = page.locator('.lk-filter-menu')
   await menu.getByRole('button', { name: 'Goal' }).click()
+  const artwork = menu.getByRole('checkbox', { name: 'artwork' })
+  await artwork.waitFor()
+  assert.equal(await menu.getByRole('checkbox', { name: 'archived' }).count(), 0)
+  await menu.getByRole('button', { name: '선택만 보기' }).click()
+  await artwork.check()
+  await album.waitFor({ state: 'detached' })
+  await waiting.waitFor({ state: 'detached' })
+  const focused = list.getByRole('group', { name: 'Keeper' }).getByRole('option')
+  await focused.filter({ hasText: /^dawn\b/ }).waitFor({ state: 'attached' })
+  assert.equal(await focused.count(), 1)
+  await artwork.uncheck()
+  await menu.getByRole('button', { name: '선택 숨기기' }).click()
+  await album.filter({ hasText: '9건' }).waitFor({ state: 'attached' })
+  await waiting.waitFor()
+  console.info('Glass focused a listed task holder, omitted the unlisted one, and restored the flow')
   await menu.getByRole('checkbox', { name: 'album-review' }).check()
   await album.filter({ hasText: '7건' }).waitFor({ state: 'attached' })
   await waiting.waitFor({ state: 'detached' })

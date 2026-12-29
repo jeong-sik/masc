@@ -510,11 +510,9 @@ function WorkflowsTabLookChoices(props: {
   const { roster } = readKeeperRosterSources()
   const tasks = resourceCache.observeKeepingLastValue<ExecutionTasks>(executionKey).value
   return html`<${LookFilterChoices} control=${props.control} goals=${goals}
+    flows=${props.flowRead} roster=${roster} tasks=${tasks}
     goalNotice=${!goalsKnown ? '이름을 확인할 수 없는 Goal은 ID로 표시합니다.'
-      : retainedWarnings.length > 0 ? '마지막으로 읽은 Goal 이름입니다.' : null}
-    keepers=${roster.kind === 'value' ? roster.data.rows : []}
-    tasks=${tasks.kind === 'value' ? tasks.data.tasks : EMPTY_TASKS}
-    snapshot=${props.flowRead.kind === 'value' ? props.flowRead.snapshot : null} />`
+      : retainedWarnings.length > 0 ? '마지막으로 읽은 Goal 이름입니다.' : null} />`
 }
 
 /** A look, beside the board for the same reason as the rack: what draws here would start again with each answer. */

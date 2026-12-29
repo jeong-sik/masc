@@ -702,40 +702,43 @@ cache_ttl_sec = 900.0
 # actions and scripts/searxng-local.sh.
 searxng_image = "ghcr.io/searxng/searxng:2026.10.13-22c64b8d3@sha256:9b61996edcc679fb6665290f95fda15389a14eda6060e41a25c63ab2758f2436"
 
-[typesafeai]
-# TypeSafe AI (System One Jev): the Board attention judgment and the opt-in
-# reviews below ask these servers. Keys stay in the environment; each
-# destination names the variable holding its own, and the lane stays off until
-# one of them holds a key. A workspace runtime.toml without this table, or
-# without one of its keys, uses the value in the runtime.toml the server
-# binary carries. Read when the runtime config loads.
+[system_one]
+# A decision can use a normal MASC model order. To use an existing
+# [runtime.orders.triage], replace the entire destinations array with:
+# order = "triage"
+# Its accounts and failover apply. No separate decision API key is needed.
 enabled = true
-# The System One servers asked in order until one answers. OpenRouter's
-# /api/v1/systemone speaks the same protocol, so it can follow as a reserve.
+# Alternatively, give a list of servers speaking the System One protocol.
+# Each uses the named environment variable. A server without a key is skipped.
 destinations = [
   { endpoint = "https://api.typesafe.ai/v1/systemone", model = "jev-latest", api_key_env = "TYPESAFEAI_API_KEY" },
 ]
 board_attention = true
-# Jev's positive answer on an unaddressed comment always goes to full review.
-# Other Board attention decisions settle at or above this confidence (0 to 1). Below it the
-# board_attention_exact lane judges the candidate. This follows TypeSafe's
-# confidence-gated routing (https://docs.typesafe.ai/confidence.md: act when
-# confidence is high, fall back to a different system when it is low). With
-# the three relevance choices, confidence = (3 x top probability - 1) / 2, so
-# 0.3 means Jev's top choice holds about 53% of the probability. Measured on
-# the 2026-09-23..30 logs: of 36,807 not-relevant Jev answers the LLM lane
-# judged again, it overturned 1,304. Below 0.3 were 7.3% of those answers and
-# 41% of the overturns; at or above it the LLM overturned 2.3%.
+# The full judgment uses [runtime.exact_output_lanes.board_attention_exact]
+# when System One is unavailable, uncertain or below this confidence (0 to 1).
+# A positive first choice on an unaddressed comment always needs full review.
+# Only decision servers report confidence. A model order chooses a label
+# and can explicitly request review. Reassess the floor when changing servers.
 board_attention_confidence_floor = 0.3
-# Each of these sends content to the vendor that turning on the Board gate did
-# not choose, so each is its own opt-in. skill_applicability sends the Skill a
-# Keeper reads with the conversation of its turn and the input of the tool calls
-# it already made, with secret values masked.
+# These three jobs send different content. Each requires a separate opt-in,
+# even with its own server. Skill applicability includes the turn and tool
+# inputs, with secret values masked.
 context_review = false
 skill_applicability = false
 workspace_memory_selection_enabled = false
-# Keepers whose content never reaches the vendor, whichever gate asks.
+# Exclude these Keepers from every System One job.
 excluded_keepers = []
+
+# Override any job with an order name or a nonempty list of decision
+# servers. The override replaces the default and all its reserves. Naming
+# the route does not turn the job on.
+# [system_one.routes]
+# board_attention = "triage"
+# skill_applicability = "triage"
+# workspace_memory_selection = "review"
+# context_review = [
+#   { endpoint = "https://openrouter.ai/api/v1/decisions", model = "typesafe/jev-1.14", api_key_env = "OPENROUTER_API_KEY" },
+# ]
 
 [skills]
 # The Skill resource read bound is not configured here: it is the Skill file

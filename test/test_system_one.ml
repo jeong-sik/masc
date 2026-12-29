@@ -1,7 +1,7 @@
-(** Unit tests for TypeSafe AI System One integration and Board Attention adapter. *)
+(** Unit tests for System One integration and Board Attention adapter. *)
 
-module T = Masc.Typesafeai_types
-module C = Masc.Typesafeai_config
+module T = Masc.System_one_types
+module C = Masc.System_one_config
 
 let test_request_encoding () =
   let state = `Assoc [ "text", `String "Please review this pull request" ] in
@@ -297,7 +297,7 @@ let test_choice_set_builds_request_and_decodes_answer () =
       (teams ())
       (choice_answer ~choice:"backend" ~probabilities:[ "frontend", 0.05; "backend", 0.95 ])
   with
-  | Ok { T.choice = Backend; reported_probabilities = [ (Frontend, _); (Backend, _) ]; _ } -> ()
+  | Ok { T.choice = Backend; distribution = Some { reported_probabilities = [ (Frontend, _); (Backend, _) ]; _ } } -> ()
   | Ok _ -> Alcotest.fail "the answer decoded to the wrong options"
   | Error detail -> Alcotest.fail detail
 ;;
@@ -335,6 +335,12 @@ let test_choice_protocol_before_effect_authority () =
     (Result.is_ok (T.decode_choice (teams ()) tied))
 ;;
 
+let distribution (decoded : _ T.decoded_choice) =
+  match decoded.distribution with
+  | Some report -> report
+  | None -> Alcotest.fail "the decision server distribution was lost"
+;;
+
 let test_reported_choice_preserves_nonunit_values () =
   let options = ["mergeable"; "different_context"; "loses_knowledge"; "uncertain"] in
   let choices = match T.choice_set ~options ~label:Fun.id ~describe:(fun _ -> None) with
@@ -349,9 +355,9 @@ let test_reported_choice_preserves_nonunit_values () =
     | Error detail -> Alcotest.fail detail
     | Ok decoded ->
       Alcotest.(check string) "reported selection" choice decoded.choice;
-      Alcotest.(check bool) "no normalization or rounding" true (decoded.reported_probabilities = probabilities);
+      Alcotest.(check bool) "no normalization or rounding" true ((distribution decoded).reported_probabilities = probabilities);
       Alcotest.(check (float 0.)) "sum remains diagnostic"
-        (List.fold_left (+.) 0. values) decoded.reported_probability_sum)
+        (List.fold_left (+.) 0. values) (distribution decoded).reported_probability_sum)
     ["mergeable", [0.8;0.01;0.17;0.01];
      "loses_knowledge", [0.02;0.;0.8;0.17];
      "mergeable", [0.8;0.01;0.19;0.01]];
@@ -362,16 +368,16 @@ let test_reported_choice_preserves_nonunit_values () =
         (choice_answer ~choice:"mergeable" ~probabilities) with
       | Ok decoded -> decoded | Error detail -> Alcotest.fail detail in
     Alcotest.(check bool) "raw member order remains available" true
-      (decoded.reported_probabilities=probabilities);
+      ((distribution decoded).reported_probabilities=probabilities);
     Alcotest.(check (float 0.)) "diagnostic sum ignores JSON key permutation"
-      (List.fold_left (+.) 0. canonical_values) decoded.reported_probability_sum)
+      (List.fold_left (+.) 0. canonical_values) (distribution decoded).reported_probability_sum)
     [canonical; List.rev canonical; List.tl canonical @ [List.hd canonical]];
   (* A sum of 1.6 is deliberately accepted as reported values. It does not
      become a certified normalized distribution by passing Choice decoding. *)
   (match T.decode_choice (teams ())
       (choice_answer ~choice:"backend" ~probabilities:["frontend",0.8;"backend",0.8]) with
    | Error detail -> Alcotest.fail detail
-   | Ok decoded -> Alcotest.(check (float 0.)) "non-normalized sum is preserved" 1.6 decoded.reported_probability_sum);
+   | Ok decoded -> Alcotest.(check (float 0.)) "non-normalized sum is preserved" 1.6 (distribution decoded).reported_probability_sum);
   List.iter (fun confidence ->
     Alcotest.(check bool) "invalid confidence still rejected" true
       (Result.is_error (T.decode_choice choices
@@ -389,31 +395,32 @@ let test_choice_set_rejects_no_options_and_shared_labels () =
   | Ok _ -> Alcotest.fail "two options sharing a label were accepted"
 ;;
 
-(* Before any load the lane reads the [typesafeai] table of the runtime.toml
+(* Before any load the lane reads the [system_one] table of the runtime.toml
    this build carries: the code holds no table of its own. *)
 let test_config_before_any_load_is_the_shipped_table () =
   Alcotest.(check bool) "the table of this build's runtime.toml" true
-    (Runtime_schema.equal_typesafeai
-       (Runtime_typesafeai_policy.current ())
-       (Masc_test_deps.shipped_typesafeai ()))
+    (Runtime_schema.equal_system_one
+       (Runtime_system_one_policy.current ())
+       (Masc_test_deps.shipped_system_one ()))
 ;;
 
 
 let policy
       ?(enabled = true)
-      ?(destinations = (Masc_test_deps.shipped_typesafeai ()).Runtime_schema.destinations)
+      ?(destinations = Masc_test_deps.decision_servers (Masc_test_deps.shipped_system_one ()))
       ?(board_attention = true)
       ?(board_attention_confidence_floor =
-        (Masc_test_deps.shipped_typesafeai ()).Runtime_schema.board_attention_confidence_floor)
+        (Masc_test_deps.shipped_system_one ()).Runtime_schema.board_attention_confidence_floor)
       ?(context_review = false)
       ?(skill_applicability = false)
       ?(workspace_memory_selection_enabled = false)
       ?(excluded_keepers = [])
       ()
-  : Runtime_schema.typesafeai
+  : Runtime_schema.system_one
   =
   { Runtime_schema.lane_enabled = enabled
-  ; destinations
+  ; default_route = Decision_servers destinations
+  ; routes = []
   ; board_attention
   ; board_attention_confidence_floor
   ; context_review
@@ -423,7 +430,7 @@ let policy
   }
 ;;
 
-let with_policy p f = Masc_test_deps.with_typesafeai_policy p f
+let with_policy p f = Masc_test_deps.with_system_one_policy p f
 let with_key key f = Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" key f
 
 let destination
@@ -431,29 +438,29 @@ let destination
       ?(model = "jev-next")
       ?(api_key_env = "TYPESAFEAI_API_KEY")
       ()
-  : Runtime_schema.typesafeai_destination
+  : Runtime_schema.system_one_destination
   =
   { Runtime_schema.endpoint; model; api_key_env }
 ;;
 
-(* The lane reads the published [typesafeai] table, and the key alone comes
+(* The lane reads the published [system_one] table, and the key alone comes
    from the environment. *)
 let test_config_reads_the_published_policy () =
   with_policy (policy ()) (fun () ->
     Alcotest.(check bool) "the shipped table's destinations" true
-      (C.configured_destinations ()
-       = (Masc_test_deps.shipped_typesafeai ()).Runtime_schema.destinations));
+      (C.configured_route (C.current ()) Board_attention
+       = (Masc_test_deps.shipped_system_one ()).Runtime_schema.default_route));
   let named = destination (), [] in
   with_policy (policy ~destinations:named ()) (fun () ->
-    Alcotest.(check bool) "the table's destinations" true (C.configured_destinations () = named))
+    Alcotest.(check bool) "the table's destinations" true (C.configured_route (C.current ()) Board_attention = Decision_servers named))
 ;;
 
 (* What the settings page says beside a switch of the lane, for a workspace
    whose file turns it on. *)
 let switch_problem key =
   (Masc_test_deps.settings_field
-     ~runtime_toml:(Printf.sprintf "[typesafeai]\n%s = true\n" key)
-     ("typesafeai." ^ key)).problem
+     ~runtime_toml:(Printf.sprintf "[system_one]\n%s = true\n" key)
+     ("system_one." ^ key)).problem
 ;;
 
 (* The lane's own switch and one for each question asked of it. *)
@@ -484,11 +491,12 @@ let test_only_destinations_with_a_key_are_armed () =
       ()
   in
   let armed () =
-    match C.lane_destinations ~account_request:Runtime_account_access.Operator_call with
+    match C.lane_destinations ~account_request:Runtime_account_access.Operator_call (C.current ()) Board_attention with
     | Error reason -> [ C.unavailable_reason_to_string reason ]
-    | Ok (first, rest) ->
+    | Ok (Order _) -> Alcotest.fail "expected decision servers"
+    | Ok (Servers (first, rest)) ->
       List.map
-        (fun (armed : Masc.Typesafeai_client.destination) ->
+        (fun (armed : Masc.System_one_client.destination) ->
            String.concat "|" [ armed.endpoint; armed.model; armed.api_key ])
         (first :: rest)
   in
@@ -508,7 +516,7 @@ let test_only_destinations_with_a_key_are_armed () =
         Alcotest.(check (list string)) "the one left out is named for the boot report"
           [ second_key ]
           (List.map
-             (fun (left_out : Runtime_schema.typesafeai_destination) -> left_out.api_key_env)
+             (fun (left_out : Runtime_schema.system_one_destination) -> left_out.api_key_env)
              (C.unarmed_destinations ()))));
     with_key None (fun () ->
       with_second (Some "k-openrouter") (fun () ->
@@ -536,10 +544,10 @@ let test_a_destination_is_named_without_its_credentials () =
   in
   with_key (Some "secret-not-for-projection") (fun () ->
     with_policy (policy ~destinations:(configured, []) ()) (fun () ->
-      match C.lane_destinations ~account_request:Runtime_account_access.Operator_call with
+      match C.lane_destinations ~account_request:Runtime_account_access.Operator_call (C.current ()) Board_attention with
       | Error reason -> Alcotest.fail (C.unavailable_reason_to_string reason)
-      | Ok (armed, _) ->
-        let named = Masc.Typesafeai_client.identify armed in
+      | Ok armed ->
+        let named = fst (Masc.System_one_client.identify_all armed) in
         Alcotest.(check (pair string string)) "the armed destination's name"
           ("https://fixture.invalid/systemone", "jev-next")
           (named.destination_uri, named.model)))
@@ -549,8 +557,8 @@ let test_a_destination_is_named_without_its_credentials () =
    on, and a gate can still be turned off by name without touching the other. *)
 let test_each_gate_has_its_own_switch () =
   let gates () =
-    ( Result.is_ok (C.board_attention_destinations ~keeper_id:"polisher")
-    , Result.is_ok (C.context_review_destinations ~keeper_id:"polisher") )
+    ( Result.is_ok (C.for_keeper (C.current ()) Board_attention ~keeper_id:"polisher")
+    , Result.is_ok (C.for_keeper (C.current ()) Context_review ~keeper_id:"polisher") )
   in
   with_key (Some "synthetic-jev-key") (fun () ->
     with_policy (policy ()) (fun () ->
@@ -582,40 +590,41 @@ let test_each_gate_has_its_own_switch () =
 let test_an_excluded_keeper_keeps_its_content_home () =
   let state = function
     | Error reason -> C.unavailable_reason_to_string reason
-    | Ok ((first : Masc.Typesafeai_client.destination), _) -> "on:" ^ first.api_key
+    | Ok (Masc.System_one_client.Order _) -> Alcotest.fail "expected decision servers"
+    | Ok (Masc.System_one_client.Servers (first, _)) -> "on:" ^ first.api_key
   in
   let excluded = "workplace-chat-context-collector" in
   with_key (Some "synthetic-jev-key") (fun () ->
     with_policy (policy ~context_review:true ~excluded_keepers:[ excluded ] ()) (fun () ->
       Alcotest.(check string) "context review excludes the named keeper" "keeper_excluded"
-        (state (C.context_review_destinations ~keeper_id:excluded));
+        (state (C.for_keeper (C.current ()) Context_review ~keeper_id:excluded));
       Alcotest.(check string) "the Board gate excludes the same keeper" "keeper_excluded"
-        (state (C.board_attention_destinations ~keeper_id:excluded));
+        (state (C.for_keeper (C.current ()) Board_attention ~keeper_id:excluded));
       Alcotest.(check string) "another keeper gets the key at context review" "on:synthetic-jev-key"
-        (state (C.context_review_destinations ~keeper_id:"polisher"));
+        (state (C.for_keeper (C.current ()) Context_review ~keeper_id:"polisher"));
       Alcotest.(check string) "and at the Board gate" "on:synthetic-jev-key"
-        (state (C.board_attention_destinations ~keeper_id:"polisher"));
-      Alcotest.(check bool) "the exclusion is one question" true (C.is_excluded ~keeper_id:excluded));
+        (state (C.for_keeper (C.current ()) Board_attention ~keeper_id:"polisher"));
+      Alcotest.(check bool) "the exclusion is one question" true (C.is_excluded (C.current ()) ~keeper_id:excluded));
     with_policy (policy ~excluded_keepers:[ "polisher" ] ()) (fun () ->
       Alcotest.(check string) "an exclusion does not turn a gate on" "context_review_disabled"
-        (state (C.context_review_destinations ~keeper_id:"polisher")));
+        (state (C.for_keeper (C.current ()) Context_review ~keeper_id:"polisher")));
     with_policy (policy ~enabled:false ~context_review:true ~excluded_keepers:[ "polisher" ] ()) (fun () ->
       Alcotest.(check string) "the exclusion is named before the lane switch" "keeper_excluded"
-        (state (C.context_review_destinations ~keeper_id:"polisher")));
+        (state (C.for_keeper (C.current ()) Context_review ~keeper_id:"polisher")));
     with_policy (policy ~enabled:false ~context_review:true ()) (fun () ->
       Alcotest.(check string) "a gate that is on names the lane switch" "lane_disabled"
-        (state (C.context_review_destinations ~keeper_id:"polisher")));
+        (state (C.for_keeper (C.current ()) Context_review ~keeper_id:"polisher")));
     with_policy (policy ~enabled:false ~context_review:false ()) (fun () ->
       Alcotest.(check string) "a gate that is off names its own switch, not the lane's"
         "context_review_disabled"
-        (state (C.context_review_destinations ~keeper_id:"polisher"))));
+        (state (C.for_keeper (C.current ()) Context_review ~keeper_id:"polisher"))));
   with_key None (fun () ->
     with_policy (policy ~context_review:true ~excluded_keepers:[ "polisher" ] ()) (fun () ->
       Alcotest.(check string) "the exclusion is named before the missing key" "keeper_excluded"
-        (state (C.context_review_destinations ~keeper_id:"polisher")));
+        (state (C.for_keeper (C.current ()) Context_review ~keeper_id:"polisher")));
     with_policy (policy ~context_review:true ()) (fun () ->
       Alcotest.(check string) "a gate that is on names the missing key" "no_armed_destination"
-        (state (C.context_review_destinations ~keeper_id:"polisher"))))
+        (state (C.for_keeper (C.current ()) Context_review ~keeper_id:"polisher"))))
 ;;
 
 let test_context_and_skill_reviews_require_their_own_opt_in () =
@@ -625,8 +634,8 @@ let test_context_and_skill_reviews_require_their_own_opt_in () =
   in
   let check_reviews label expected =
     Alcotest.(check (pair string string)) label expected
-      (state (C.context_review_destinations ~keeper_id:"polisher"),
-       state (C.skill_applicability_destinations ~keeper_id:"polisher"))
+      (state (C.for_keeper (C.current ()) Context_review ~keeper_id:"polisher"),
+       state (C.for_keeper (C.current ()) Skill_applicability ~keeper_id:"polisher"))
   in
   with_key (Some "synthetic-jev-key") (fun () ->
     with_policy (policy ()) (fun () ->
@@ -650,7 +659,7 @@ let test_context_and_skill_reviews_require_their_own_opt_in () =
 ;;
 
 let test_workspace_memory_selection_requires_its_own_opt_in () =
-  let state () = match C.workspace_memory_selection_destinations ~keeper_id:"reader" with
+  let state () = match C.for_keeper (C.current ()) Workspace_memory_selection ~keeper_id:"reader" with
     | Ok _ -> "enabled"
     | Error reason -> C.unavailable_reason_to_string reason in
   with_key (Some "synthetic-jev-key") (fun () ->
@@ -678,7 +687,7 @@ let test_unknown_excluded_keepers_are_named () =
 
 
 let () =
-  Alcotest.run "typesafeai"
+  Alcotest.run "system_one"
     [ ( "codecs"
       , [ Alcotest.test_case "request_encoding" `Quick test_request_encoding
         ; Alcotest.test_case "response_decoding" `Quick test_response_decoding

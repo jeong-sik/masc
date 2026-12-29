@@ -33,6 +33,7 @@ type refusal =
   | Order_in_use of {
       order : string;
       keepers : string list;
+      decisions : string list;
       default : bool;
       spare : bool;
     }
@@ -173,7 +174,8 @@ let refusal json =
       let* keepers = require_string_list json "keepers" in
       let* default = required_bool_field json "default" in
       let* spare = required_bool_field json "spare" in
-      Ok (Order_in_use { order; keepers; default; spare })
+      let* decisions = require_string_list json "decisions" in
+      Ok (Order_in_use { order; keepers; decisions; default; spare })
   | "order_exists" ->
       let* order = required_string_field json "order" in
       Ok (Order_exists { order })

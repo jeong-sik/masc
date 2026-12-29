@@ -534,8 +534,8 @@ let tree_sections t =
             ("candle", Wire_config.Cat_board_memory_candle, "Candle", "candle")
         | "board" :: _ ->
             ("board", Wire_config.Cat_board_memory_candle, "Board", "board")
-        | "typesafeai" :: _ ->
-            ("typesafeai", Wire_config.Cat_board_memory_candle, "TypeSafeAI", "typesafeai")
+        | "system_one" :: _ ->
+            ("system_one", Wire_config.Cat_board_memory_candle, "System One", "system_one")
         | "web_search" :: _ ->
             ("web_search", Wire_config.Cat_board_memory_candle, "Web Search", "web_search")
         | "skills" :: _ ->

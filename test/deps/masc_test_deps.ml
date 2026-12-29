@@ -476,15 +476,15 @@ let settings_field ~runtime_toml full_key : Masc.Config_schema_projection.field_
      | None -> Alcotest.failf "the settings do not list %s" full_key)
 ;;
 
-(** The [typesafeai] table of the runtime.toml this build carries, which a
+(** The [system_one] table of the runtime.toml this build carries, which a
     runtime.toml without the table reads. A test that needs a whole policy
     starts from it and changes what it is about. *)
-let shipped_typesafeai () =
-  match Runtime_toml.shipped_typesafeai () with
+let shipped_system_one () =
+  match Runtime_toml.shipped_system_one () with
   | Ok policy -> policy
   | Error errors ->
     Alcotest.failf
-      "this build's runtime.toml cannot supply [typesafeai]: %s"
+      "this build's runtime.toml cannot supply [system_one]: %s"
       (String.concat
          "; "
          (List.map
@@ -492,13 +492,19 @@ let shipped_typesafeai () =
             errors))
 ;;
 
-(** Publish a [typesafeai] policy for the duration of [f], then restore the
+let decision_servers (policy : Runtime_schema.system_one) =
+  match policy.default_route with
+  | Decision_servers servers -> servers
+  | Model_order _ -> Alcotest.fail "expected a decision server fixture"
+;;
+
+(** Publish a [system_one] policy for the duration of [f], then restore the
     one that was published: what [Runtime.set_loaded] does on load, for a test
     that has no runtime.toml. *)
-let with_typesafeai_policy (policy : Runtime_schema.typesafeai) f =
-  let inherited = Runtime_typesafeai_policy.current () in
-  Runtime_typesafeai_policy.publish policy;
-  Fun.protect ~finally:(fun () -> Runtime_typesafeai_policy.publish inherited) f
+let with_system_one_policy (policy : Runtime_schema.system_one) f =
+  let inherited = Runtime_system_one_policy.current () in
+  Runtime_system_one_policy.publish policy;
+  Fun.protect ~finally:(fun () -> Runtime_system_one_policy.publish inherited) f
 ;;
 
 let init_unified_tool_registry () =

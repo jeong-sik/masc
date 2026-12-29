@@ -8,6 +8,9 @@ val keeper : string
 
 (** Read-only Tool-plan proposal assembly from exact capability references. *)
 
+val judge_decision : string
+(** A model order chooses one declared label per question. *)
+
 val judge_board : string
 (** Relevance of one Board signal to one Keeper. *)
 

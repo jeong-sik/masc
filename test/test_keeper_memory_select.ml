@@ -74,10 +74,11 @@ let with_fixture ?(writer=false) ?(enabled=true) ?(excluded=false) test =
     observed:=Yojson.Safe.from_string body :: !observed; !reply body)) in
   let key="MASC_TEST_MEMORY_SELECT_KEY" in
   Masc_test_deps.with_process_env key (Some "synthetic-local-key") @@ fun () ->
-  Masc_test_deps.with_typesafeai_policy
-    {(Masc_test_deps.shipped_typesafeai ()) with lane_enabled=true;workspace_memory_selection_enabled=enabled;
+  Masc_test_deps.with_system_one_policy
+    {(Masc_test_deps.shipped_system_one ()) with lane_enabled=true;workspace_memory_selection_enabled=enabled;
       excluded_keepers=(if excluded then [keeper_id] else []);
-      destinations=({Runtime_schema.endpoint=server.base_url;model="fixture";api_key_env=key},[])} @@ fun () ->
+      routes=[Workspace_memory_selection, Decision_servers ({Runtime_schema.endpoint=server.base_url;model="fixture";api_key_env=key},[])];
+      default_route=Decision_servers ({endpoint="http://127.0.0.1:1";model="other";api_key_env=key},[])} @@ fun () ->
   let context : Dispatch.context =
     {config;meta;publication_recovery={provider=Masc.Keeper_publication_recovery_availability.non_runtime_provider;keeper_name=keeper_id};
      ctx_work=Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"test";
@@ -499,8 +500,8 @@ let test_source_read_failure () =
 let test_policy_revoked_during_judgment () =
   with_fixture @@ fun ~config:_ ~meta:_ ~keepers_dir:_ ~keeper_id:_ ~observed ~reply ~dispatch ->
   reply:=(fun body ->
-    let policy=Runtime_typesafeai_policy.current () in
-    Runtime_typesafeai_policy.publish {policy with workspace_memory_selection_enabled=false};
+    let policy=Runtime_system_one_policy.current () in
+    Runtime_system_one_policy.publish {policy with workspace_memory_selection_enabled=false};
     response ~choose:(fun _ -> "current_decision") body);
   let output=dispatch () in
   check int "one judgment before revocation" 1 (List.length !observed);
@@ -544,10 +545,10 @@ let test_stalled_endpoint_ends_at_the_turn_clock () =
     Eio.Fiber.await_cancel ());
   let key="MASC_TEST_MEMORY_SELECT_STALLED_KEY" in
   Masc_test_deps.with_process_env key (Some "synthetic-stalled-key") @@ fun () ->
-  Masc_test_deps.with_typesafeai_policy
-    {(Masc_test_deps.shipped_typesafeai ()) with lane_enabled=true;workspace_memory_selection_enabled=true;
+  Masc_test_deps.with_system_one_policy
+    {(Masc_test_deps.shipped_system_one ()) with lane_enabled=true;workspace_memory_selection_enabled=true;
       excluded_keepers=[];
-      destinations=({Runtime_schema.endpoint=Printf.sprintf "http://127.0.0.1:%d/evaluate" port;
+      default_route=Decision_servers ({Runtime_schema.endpoint=Printf.sprintf "http://127.0.0.1:%d/evaluate" port;
                      model="fixture";api_key_env=key},[])} @@ fun () ->
   let clock=Eio_mock.Clock.make () in
   let context : Dispatch.context =

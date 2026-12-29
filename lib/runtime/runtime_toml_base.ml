@@ -240,11 +240,18 @@ let unread_names toml =
     | [] -> []
     | unread -> error (String.concat ", " (List.map fst unread)) message
   in
+  let decision_tables, others =
+    List.partition (fun (name, _) -> String.equal name "typesafeai") tables
+  in
   refused
+    "Move [typesafeai] and its destinations to [system_one] before starting MASC. Keep all \
+     switches and excluded_keepers together with the servers."
+    decision_tables
+  @ refused
     "MASC reads no such table, so remove it. If it holds an account or a model, write that where \
      MASC reads it: an account at [providers.<account>], a model that answers as a step of \
      [runtime.orders.<order>], and a model its service does not describe at \
      [runtime.services.<service>.models.<model>]"
-    tables
+    others
   @ refused "MASC reads no such key. A setting is written in a table" keys
 ;;

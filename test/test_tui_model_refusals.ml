@@ -52,12 +52,15 @@ let as_the_screen_reads_it : Edit.refusal -> Answer.refusal =
   | Order_in_use { order; references } ->
       let keeper : Text.route_reference -> string option = function
         | Keeper_assignment keeper -> Some keeper
-        | Default_runtime | Spare_lane -> None
+        | Default_runtime | Spare_lane | Decision_order _ -> None
       in
       Order_in_use
         {
           order;
           keepers = List.filter_map keeper references;
+          decisions = List.filter_map (function
+            | Text.Decision_order _ as r -> Some (Text.route_reference_to_string r)
+            | Keeper_assignment _ | Default_runtime | Spare_lane -> None) references;
           default = List.mem Text.Default_runtime references;
           spare = List.mem Text.Spare_lane references;
         }
@@ -129,7 +132,7 @@ let refusals : Edit.refusal list =
     Order_in_use
       {
         order = "main";
-        references = [ Keeper_assignment "triage"; Default_runtime; Spare_lane ];
+        references = [ Keeper_assignment "triage"; Default_runtime; Spare_lane; Decision_order (Some Context_review) ];
       };
     Order_in_use { order = "main"; references = [] };
     Model_in_use

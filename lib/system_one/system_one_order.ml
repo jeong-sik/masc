@@ -1,0 +1,193 @@
+module Exact = Agent_core.Exact_output
+module Slots = Exact_lane_slots
+module Walk = Exact_lane_walk
+module Visit = Exact_lane_slot_visit
+module Outcome = Exact_lane_slot_outcome
+module Types = System_one_types
+
+open Result.Syntax
+
+type t =
+  { base_path : string
+  ; first : Slots.t
+  ; rest : Slots.t list
+  }
+
+let resolve (_ : Runtime_account_access.host_account) ~name =
+  let* base_path =
+    match Runtime_account_access.current () with
+    | None -> Error "runtime account access is unavailable"
+    | Some (Host_tool { base_path } | Multi_account { base_path; _ }) -> Ok base_path
+  in
+  let* order =
+    Runtime_order_slots.resolve ~order:(Some name)
+    |> Result.map_error Runtime_order_slots.unavailable_to_string
+  in
+  match Slots.of_resolved_lane order with
+  | [] -> Error (Printf.sprintf "no account of order %S takes a decision" name)
+  | first :: rest -> Ok { base_path; first; rest }
+;;
+
+type target =
+  { destination_uri : string
+  ; model : string
+  }
+
+let target = function
+  | Slots.Http_slot slot ->
+    let binding = Exact.admitted_target_binding slot.admitted_target in
+    { destination_uri = binding.endpoint; model = binding.model_id }
+  | Slots.Cli_slot { runtime_id; runtime } ->
+    let model =
+      match runtime with
+      | Some runtime -> runtime.model.api_name
+      | None -> runtime_id
+    in
+    { destination_uri = "masc:runtime/" ^ Uri.pct_encode runtime_id; model }
+;;
+
+let targets t = target t.first, List.map target t.rest
+
+type refusal = string Outcome.unanswered
+
+let refusal_detail : refusal -> string = function
+  | Refused (Sized Input_too_large) -> "input too large"
+  | Refused (Sized Output_over_reserve) -> "output too large"
+  | Refused (Sized Window_reached) -> "context window reached"
+  | Refused Unsized -> "request refused"
+  | Silent Not_called -> "not called"
+  | Silent Unavailable -> "runtime unavailable"
+  | Silent Busy -> "account busy"
+  | Silent Overdue -> "request overdue"
+  | Silent Lost -> "request lost"
+  | Silent (Unusable detail) -> detail
+;;
+
+type answer =
+  { target : target
+  ; response : Types.eval_response
+  ; request_body_sha256 : string
+  ; passed : (target * refusal) list
+  }
+
+(* The same offered labels constrain the schema and the decoder. A client
+   may ignore the schema. Reject extra, missing or duplicate question IDs
+   and unoffered values before the walk accepts an answer. *)
+let request ~state ~questions =
+  let rec choices seen = function
+    | [] -> Ok (List.rev seen)
+    | (_, (Types.Score _ | Types.Noul _)) :: _ ->
+      Error "a decision order accepts only choice questions"
+    | (id, Types.Choice { criteria; _ }) :: rest ->
+      if List.mem_assoc id seen || criteria = [] then Error "invalid decision questions"
+      else choices ((id, List.map fst criteria) :: seen) rest
+  in
+  let* choices = choices [] questions in
+  let* () = if choices = [] then Error "no decision questions" else Ok () in
+  let ids = List.map fst choices in
+  let properties =
+    List.map (fun (id, labels) ->
+      id, `Assoc [ "type", `String "string"; "enum", Json_encode.string_list labels ]) choices
+  in
+  let schema =
+    `Assoc
+      [ "type", `String "object"
+      ; "properties", `Assoc properties
+      ; "required", Json_encode.string_list ids
+      ; "additionalProperties", `Bool false
+      ]
+  in
+  let fields = List.map (fun (id, q) -> id, Types.question_to_yojson q) questions in
+  let json = `Assoc [ "state", state; "questions", `Assoc fields ] in
+  let* prompt =
+    Prompt_registry.render_prompt_template Prompt_names.judge_decision
+      [ "request_json", Yojson.Safe.to_string json ]
+  in
+  let decode = function
+    | `Assoc answers when
+        List.sort String.compare (List.map fst answers) = List.sort String.compare ids ->
+      let rec read acc = function
+        | [] -> Ok (List.rev acc)
+        | (id, labels) :: rest ->
+          (match List.assoc_opt id answers with
+           | Some (`String label) when List.mem label labels ->
+             read ((id, Types.Model_choice label) :: acc) rest
+           | _ -> Error "the model did not choose an offered label")
+      in
+      read [] choices
+    | _ -> Error "the model did not answer each question exactly once"
+  in
+  Ok (prompt, Exact.make_output_requirement ~schema ~minimum_guarantee:Json_syntax, decode)
+;;
+
+let rejected slot =
+  let bodies = { Visit.empty_or_partial = "incomplete output"; not_json = "invalid JSON" } in
+  let destination =
+    match slot with
+    | Walk.Held { slot; _ } | Walk.Failed { slot; _ } -> target slot
+  in
+  let refusal =
+    match Visit.of_passed slot with
+    | Error _ -> Outcome.Silent Unavailable
+    | Ok (Visit.Http_visit (_, visit)) -> Visit.classify_unanswered bodies (Http visit)
+    | Ok (Visit.Cli_visit (_, visit)) -> Visit.classify_unanswered bodies (Cli visit)
+  in
+  destination, refusal
+;;
+
+let passed = function
+  | Walk.Ruled_out slot -> rejected slot
+  | Walk.Seats_full slot -> target slot, Outcome.Silent Not_called
+;;
+
+type no_record_error = |
+let proceed (_ : 'a) : (unit, no_record_error) result = Ok ()
+
+let ask ~clock ~state ~questions t =
+  let fail reason = Error ((target t.first, reason), []) in
+  match Eio_context.get_net_opt (), request ~state ~questions with
+  | None, _ -> fail (Outcome.Silent Unavailable)
+  | Some _, Error detail -> fail (Outcome.Silent (Unusable detail))
+  | Some net, Ok (prompt, requirement, decode) ->
+    let validate_http success =
+      match decode (Exact.flow_success_output success).output with
+      | Ok answers -> Exact.Accept answers
+      | Error reason -> Exact.Reject_and_advance reason
+    in
+    match Slots.walk ~net ~clock ~base_dir:t.base_path ~codex_tools:`None
+            ~admission_class:(Standalone_lane.admission_class_of_caller Keeper_work)
+            ~messages:[ Llm_provider.Types.user_msg prompt ] ~requirement
+            ~cli_request:(Some { Slots.system_prompt = ""; prompt })
+            ~before_measurement_dispatch:proceed ~on_measurement_terminal:proceed
+            ~before_dispatch:proceed ~validate_http ~validate_cli:decode
+            ~before_cli_visit:(fun ~runtime_id:_ -> proceed ())
+            ~on_failed:(fun ~failed:_ -> proceed ())
+            ~on_advance:(fun ~failed:_ ~next:_ -> proceed ())
+            (t.first :: t.rest)
+    with
+    | Walk.Answered { slot; value; passed = earlier } ->
+      let answers, request_body_sha256, usage =
+        match value with
+        | Slots.Http_answered { success; _ } ->
+          let output = Exact.flow_success_output success.transport_success in
+          let usage =
+            Option.map (fun (u : Llm_provider.Types.api_usage) ->
+              { Types.input_tokens = u.input_tokens; output_tokens = u.output_tokens }) output.usage
+          in
+          success.accepted, Exact.receipt_request_body_sha256 output.receipt, usage
+        | Slots.Cli_answered { accepted; _ } ->
+          let submitted = Keeper_lane_cli_oneshot.prompt_with_schema ~requirement ~prompt in
+          accepted, Agent_core_sha256.hex submitted, None
+      in
+      let target = target slot in
+      let response = { Types.model = target.model; answers; usage } in
+      Ok { target; response; request_body_sha256; passed = List.map passed earlier }
+    | Walk.Exhausted { passed = first :: rest; _ } ->
+      Error (rejected first, List.map rejected rest)
+    | Walk.Exhausted { passed = []; _ } -> fail (Outcome.Silent Not_called)
+    | Walk.Stopped { slot; passed = earlier; _ } ->
+      let stopped = target slot, Outcome.Silent Unavailable in
+      match List.map passed earlier with
+      | [] -> Error (stopped, [])
+      | first :: rest -> Error (first, rest @ [ stopped ])
+;;

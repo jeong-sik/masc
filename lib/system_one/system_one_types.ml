@@ -35,6 +35,7 @@ type noul_answer =
   }
 
 type answer =
+  | Model_choice of string
   | Choice_answer of choice_answer
   | Score_answer of score_answer
   | Noul_answer of noul_answer
@@ -105,7 +106,7 @@ let request_to_yojson ~model ~state ~questions =
 
 let finite_float ~field value =
   if Float.is_finite value then Ok value
-  else Error (Printf.sprintf "typesafeai: %s must be finite" field)
+  else Error (Printf.sprintf "system_one: %s must be finite" field)
 ;;
 
 let parse_probabilities probabilities =
@@ -116,14 +117,15 @@ let parse_probabilities probabilities =
       loop ((key, value) :: acc) rest
     | (key, `Int value) :: rest -> loop ((key, float_of_int value) :: acc) rest
     | (key, _) :: _ ->
-      Error (Printf.sprintf "typesafeai: probability for %S must be a number" key)
+      Error (Printf.sprintf "system_one: probability for %S must be a number" key)
   in
   match probabilities with
-  | [] -> Error "typesafeai: 'probabilities' map is empty"
+  | [] -> Error "system_one: 'probabilities' map is empty"
   | _ :: _ -> loop [] probabilities
 ;;
 
 let answer_to_yojson = function
+  | Model_choice choice -> `Assoc [ "type", `String "model_choice"; "choice", `String choice ]
   | Noul_answer { noul } ->
     `Assoc [ "type", `String "noul"; "noul", `Float noul ]
   | Choice_answer { choice; probabilities; confidence } ->
@@ -142,7 +144,7 @@ let answer_to_yojson = function
 let confidence_value ~field value =
   let* value = finite_float ~field value in
   if value >= 0.0 && value <= 1.0 then Ok value
-  else Error ("typesafeai: " ^ field ^ " must be in [0, 1]")
+  else Error ("system_one: " ^ field ^ " must be in [0, 1]")
 ;;
 
 let answer_of_yojson json =
@@ -155,23 +157,23 @@ let answer_of_yojson json =
           let* noul = finite_float ~field:"noul" n in
           Ok (Noul_answer { noul })
         | Some (`Int i) -> Ok (Noul_answer { noul = float_of_int i })
-        | _ -> Error "typesafeai: noul answer missing numeric 'noul' field")
+        | _ -> Error "system_one: noul answer missing numeric 'noul' field")
      | Some (`String "choice") ->
        let* choice =
          match List.assoc_opt "choice" fields with
          | Some (`String s) -> Ok s
-         | _ -> Error "typesafeai: choice answer missing 'choice' field"
+         | _ -> Error "system_one: choice answer missing 'choice' field"
        in
        let* confidence =
          match List.assoc_opt "confidence" fields with
          | Some (`Float f) -> confidence_value ~field:"choice confidence" f
          | Some (`Int i) -> confidence_value ~field:"choice confidence" (float_of_int i)
-         | _ -> Error "typesafeai: choice answer missing numeric 'confidence' field"
+         | _ -> Error "system_one: choice answer missing numeric 'confidence' field"
        in
        let* probabilities =
          match List.assoc_opt "probabilities" fields with
          | Some (`Assoc probs) -> parse_probabilities probs
-         | _ -> Error "typesafeai: choice answer missing 'probabilities' map"
+         | _ -> Error "system_one: choice answer missing 'probabilities' map"
        in
        Ok (Choice_answer { choice; probabilities; confidence })
      | Some (`String "score") ->
@@ -179,13 +181,13 @@ let answer_of_yojson json =
          match List.assoc_opt "score" fields with
          | Some (`Float f) -> finite_float ~field:"score" f
          | Some (`Int i) -> Ok (float_of_int i)
-         | _ -> Error "typesafeai: score answer missing numeric 'score' field"
+         | _ -> Error "system_one: score answer missing numeric 'score' field"
        in
        let* confidence =
          match List.assoc_opt "confidence" fields with
          | Some (`Float f) -> confidence_value ~field:"score confidence" f
          | Some (`Int i) -> confidence_value ~field:"score confidence" (float_of_int i)
-         | _ -> Error "typesafeai: score answer missing numeric 'confidence' field"
+         | _ -> Error "system_one: score answer missing numeric 'confidence' field"
        in
        let* probabilities =
          match List.assoc_opt "probabilities" fields with
@@ -200,16 +202,16 @@ let answer_of_yojson json =
                 | _ ->
                   Error
                     (Printf.sprintf
-                       "typesafeai: score level %S must be a non-negative integer" key))
+                       "system_one: score level %S must be a non-negative integer" key))
            in
            parse_levels [] probabilities
-         | _ -> Error "typesafeai: score answer missing 'probabilities' map"
+         | _ -> Error "system_one: score answer missing 'probabilities' map"
        in
        Ok (Score_answer { score; probabilities; confidence })
      | Some (`String other) ->
-       Error (Printf.sprintf "typesafeai: unknown answer type %S" other)
-     | _ -> Error "typesafeai: answer missing 'type' field")
-  | _ -> Error "typesafeai: answer must be a JSON object"
+       Error (Printf.sprintf "system_one: unknown answer type %S" other)
+     | _ -> Error "system_one: answer missing 'type' field")
+  | _ -> Error "system_one: answer must be a JSON object"
 ;;
 
 let usage_of_yojson = function
@@ -228,7 +230,7 @@ let eval_response_of_yojson json =
     let* model =
       match List.assoc_opt "model" fields with
       | Some (`String m) -> Ok m
-      | _ -> Error "typesafeai: response missing 'model' string"
+      | _ -> Error "system_one: response missing 'model' string"
     in
     let* answers =
       match List.assoc_opt "answers" fields with
@@ -236,13 +238,13 @@ let eval_response_of_yojson json =
         let rec parse_answers acc = function
           | [] -> Ok (List.rev acc)
           | (id, _) :: _ when List.mem_assoc id acc ->
-            Error (Printf.sprintf "typesafeai: duplicate answer ID %S" id)
+            Error (Printf.sprintf "system_one: duplicate answer ID %S" id)
           | (id, ans_json) :: rest ->
             let* ans = answer_of_yojson ans_json in
             parse_answers ((id, ans) :: acc) rest
         in
         parse_answers [] ans_list
-      | _ -> Error "typesafeai: response missing 'answers' map"
+      | _ -> Error "system_one: response missing 'answers' map"
     in
     let usage =
       match List.assoc_opt "usage" fields with
@@ -250,7 +252,7 @@ let eval_response_of_yojson json =
       | None -> None
     in
     Ok { model; answers; usage }
-  | _ -> Error "typesafeai: response must be a JSON object"
+  | _ -> Error "system_one: response must be a JSON object"
 ;;
 
 type 'option choice_set =
@@ -262,14 +264,14 @@ type 'option choice_set =
 let choice_set ~options ~label ~describe =
   let labels = List.map label options in
   match options with
-  | [] -> Error "typesafeai: a choice question needs at least one option"
+  | [] -> Error "system_one: a choice question needs at least one option"
   | _ :: _ ->
     if List.length (List.sort_uniq String.compare labels) = List.length labels
     then Ok { options; label; describe }
     else
       Error
         (Printf.sprintf
-           "typesafeai: choice options share a label: %s"
+           "system_one: choice options share a label: %s"
            (String.concat ", " labels))
 ;;
 
@@ -280,33 +282,42 @@ let choice_of_set ~instructions set =
     }
 ;;
 
-type 'option decoded_choice =
-  { choice : 'option
-  ; reported_probabilities : ('option * float) list
+type 'option distribution =
+  { reported_probabilities : ('option * float) list
   ; reported_probability_sum : float
   ; confidence : float
+  }
+
+type 'option decoded_choice =
+  { choice : 'option
+  ; distribution : 'option distribution option
+      (** Present for the decision protocol. A model order returns the
+          chosen label alone and makes no probability claim. *)
   }
 
 let option_of_label set label =
   match List.find_opt (fun option -> String.equal (set.label option) label) set.options with
   | Some option -> Ok option
-  | None -> Error (Printf.sprintf "typesafeai: %S is not one of the question's options" label)
+  | None -> Error (Printf.sprintf "system_one: %S is not one of the question's options" label)
 ;;
 
 let decode_choice set = function
+  | Model_choice label ->
+    let* choice = option_of_label set label in
+    Ok { choice; distribution = None }
   | Choice_answer { choice; probabilities; confidence } ->
     let labels = List.map (fun option -> set.label option) set.options in
     let probability_labels = List.map fst probabilities in
     let* () =
       if List.sort String.compare probability_labels = List.sort String.compare labels
       then Ok ()
-      else Error "typesafeai: probabilities must cover each declared option exactly once"
+      else Error "system_one: probabilities must cover each declared option exactly once"
     in
     let unit_probability value = Float.is_finite value && value >= 0.0 && value <= 1.0 in
     let* () =
       if unit_probability confidence && List.for_all (fun (_, p) -> unit_probability p) probabilities
       then Ok ()
-      else Error "typesafeai: probabilities and confidence must be finite values from zero to one"
+      else Error "system_one: probabilities and confidence must be finite values from zero to one"
     in
     (* JSON object member order has no semantic meaning. Sum in the declared
        option order so diagnostic validation survives object reserialization. *)
@@ -315,7 +326,7 @@ let decode_choice set = function
     let* () =
       match List.assoc_opt choice probabilities with
       | Some p when p > 0.0 && List.for_all (fun (_, other) -> p >= other) probabilities -> Ok ()
-      | _ -> Error "typesafeai: choice must have a positive highest reported probability"
+      | _ -> Error "system_one: choice must have a positive highest reported probability"
     in
     let* choice = option_of_label set choice in
     let rec decode_probabilities acc = function
@@ -325,7 +336,10 @@ let decode_choice set = function
         decode_probabilities ((option, probability) :: acc) rest
     in
     let* probabilities = decode_probabilities [] probabilities in
-    Ok ({ choice; reported_probabilities = probabilities; reported_probability_sum = total; confidence } : _ decoded_choice)
-  | Score_answer _ -> Error "typesafeai: expected a choice answer, got a score answer"
-  | Noul_answer _ -> Error "typesafeai: expected a choice answer, got a noul answer"
+    let distribution =
+      { reported_probabilities = probabilities; reported_probability_sum = total; confidence }
+    in
+    Ok { choice; distribution = Some distribution }
+  | Score_answer _ -> Error "system_one: expected a choice answer, got a score answer"
+  | Noul_answer _ -> Error "system_one: expected a choice answer, got a noul answer"
 ;;

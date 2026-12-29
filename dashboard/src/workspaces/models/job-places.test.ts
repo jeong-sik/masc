@@ -25,6 +25,6 @@ describe('where an internal job is looked after', () => {
     }
     expect(opened('hitl_auto_judge')).toContain('approval')
     expect(opened('librarian_memory')).toContain('memory_os.librarian')
-    expect(opened('board_attention_exact')).toContain('typesafeai.board_attention')
+    expect(opened('board_attention_exact')).toContain('system_one.board_attention')
   })
 })

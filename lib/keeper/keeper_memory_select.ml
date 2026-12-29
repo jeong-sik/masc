@@ -168,12 +168,12 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
       ~message:detail
       (`Assoc [ "error", `String detail ])
   | Ok (query, limit) ->
-    (match Typesafeai_config.workspace_memory_selection_destinations ~keeper_id:meta.name with
+    (match System_one_config.for_keeper (System_one_config.current ()) Workspace_memory_selection ~keeper_id:meta.name with
      | Error reason ->
        Keeper_tool_execution.success_data
          (`Assoc
             [ "status", `String "unavailable"
-            ; "reason", `String (Typesafeai_config.unavailable_reason_to_string reason)
+            ; "reason", `String (System_one_config.unavailable_reason_to_string reason)
             ; "selected", `List []
             ; "incomplete", `Bool true
             ; ( "guidance"
@@ -237,7 +237,7 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
           let bound = admitted && current () in
           let after = if bound then collect ~config ~meta ~keepers_dir else before in
           let publication_policy =
-            Typesafeai_config.workspace_memory_selection_destinations ~keeper_id:meta.name
+            System_one_config.for_keeper (System_one_config.current ()) Workspace_memory_selection ~keeper_id:meta.name
           in
           let same_store = bound && current () in
           let assessment =

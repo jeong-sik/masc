@@ -1,6 +1,6 @@
-module Client = Typesafeai_client
+module Client = System_one_client
 
-let schema = "masc.health.typesafeai.v1"
+let schema = "masc.health.system_one.v1"
 
 let iso at = Masc_domain.iso8601_of_unix_seconds at
 
@@ -37,13 +37,12 @@ let outcome_json : Client.destination_outcome option -> Yojson.Safe.t = function
       ]
 ;;
 
-let section_json ~configured ~outcomes =
+let section_fields ~configured ~outcomes =
   match configured with
   | Error reason ->
-    `Assoc
-      [ "schema", `String schema
+    [ "schema", `String schema
       ; "status", `String "disabled"
-      ; "reason", `String (Typesafeai_config.unavailable_reason_to_string reason)
+      ; "reason", `String (System_one_config.unavailable_reason_to_string reason)
       ; "operator_action_required", `Bool false
       ; "operator_action_reasons", `List []
       ; "status_reasons", `List []
@@ -93,8 +92,7 @@ let section_json ~configured ~outcomes =
       else if action_reasons <> [] then Health_status.Warning
       else Health_status.Ok
     in
-    `Assoc
-      [ "schema", `String schema
+    [ "schema", `String schema
       ; "status", `String (Health_status.to_string status)
       ; "operator_action_required", `Bool (action_reasons <> [])
       ; "operator_action_reasons", Json_encode.string_list action_reasons
@@ -111,14 +109,39 @@ let section_json ~configured ~outcomes =
       ]
 ;;
 
-(* The health section is the operator's view of the lane. *)
-let configured_destinations () =
-  Typesafeai_config.lane_destinations ~account_request:Runtime_account_access.Operator_call
-  |> Result.map (fun (first, rest) -> Client.identify first, List.map Client.identify rest)
-;;
+let section_json ~configured ~outcomes = `Assoc (section_fields ~configured ~outcomes)
 
 let health_json () =
-  section_json
-    ~configured:(configured_destinations ())
-    ~outcomes:(Client.destination_outcomes ())
+  let module Config = System_one_config in
+  let policy = Config.current () in
+  let outcomes = Client.destination_outcomes () in
+  let routes =
+    Config.enabled_jobs policy
+    |> List.map (fun job ->
+      let configured =
+        Config.lane_destinations ~account_request:Runtime_account_access.Operator_call policy job
+        |> Result.map Client.identify_all
+      in
+      Runtime_schema.system_one_job_key job, configured)
+  in
+  let destinations =
+    List.concat_map
+      (function _, Ok (first, rest) -> first :: rest | _, Error _ -> [])
+      routes
+    |> List.fold_left
+         (fun seen destination ->
+            if List.exists (same_destination destination) seen then seen else destination :: seen)
+         []
+    |> List.rev
+  in
+  let configured =
+    match destinations, routes with
+    | first :: rest, _ -> Ok (first, rest)
+    | [], (_, result) :: _ -> result
+    | [], [] -> Error Config.Lane_disabled
+  in
+  let jobs =
+    List.map (fun (key, configured) -> key, section_json ~configured ~outcomes) routes
+  in
+  `Assoc (("jobs", `Assoc jobs) :: section_fields ~configured ~outcomes)
 ;;

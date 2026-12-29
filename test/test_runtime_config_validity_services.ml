@@ -30,12 +30,12 @@ let test_lsp_servers_reads_a_command_per_language () =
       config.Runtime_schema.lsp_servers
 ;;
 
-(* [typesafeai] is the lane's table; the key is not in it. A key the table
+(* [system_one] is the lane's table; the key is not in it. A key the table
    leaves out, or the whole table, is read from the runtime.toml this build
    carries; a key written is read strictly, so a misspelt key is a load
    error. *)
-let typesafeai_table =
-  "[typesafeai]\nenabled = false\n\
+let system_one_table =
+  "[system_one]\nenabled = false\n\
    destinations = [\n\
    \  { endpoint = \"http://127.0.0.1:9/judge\", model = \"jev-1.13\", api_key_env = \"TYPESAFEAI_API_KEY\" },\n\
    \  { endpoint = \"http://127.0.0.1:9/reserve\", model = \"~typesafe/jev-latest\", api_key_env = \"OPENROUTER_API_KEY\" },\n\
@@ -45,7 +45,7 @@ let typesafeai_table =
    excluded_keepers = [\"workplace-chat-context-collector\", \"other\"]\n"
 ;;
 
-let typesafeai_document text =
+let system_one_document text =
   match Otoml.Parser.from_string_result text with
   | Ok document -> document
   | Error detail -> failf "the fixture must parse: %s" detail
@@ -54,7 +54,7 @@ let typesafeai_document text =
 (* Two ways into the same values: a runtime.toml without the table, and the
    build file's own table read as a present one. The second also proves that
    table writes every key, since it may read no other file. *)
-let test_typesafeai_absent_is_the_shipped_table () =
+let test_system_one_absent_is_the_shipped_table () =
   let shipped_document =
     match Shipped_runtime_toml.document () with
     | Ok document -> document
@@ -62,25 +62,25 @@ let test_typesafeai_absent_is_the_shipped_table () =
   in
   match
     ( Runtime_toml.parse_string (lsp_probe_config "")
-    , Runtime_toml.parse_typesafeai
+    , Runtime_toml.parse_system_one
         ~shipped:(fun () -> Error "a table that writes every key reads no other file")
         shipped_document )
   with
-  | Error errors, (Ok _ | Error _) -> failf "no [typesafeai] must parse: %s" (error_messages errors)
+  | Error errors, (Ok _ | Error _) -> failf "no [system_one] must parse: %s" (error_messages errors)
   | Ok _, Error errors ->
-    failf "this build's [typesafeai] must write every key: %s" (error_messages errors)
+    failf "this build's [system_one] must write every key: %s" (error_messages errors)
   | Ok config, Ok shipped ->
-    check bool "the values of this build's [typesafeai]" true
-      (Runtime_schema.equal_typesafeai shipped config.Runtime_schema.typesafeai)
+    check bool "the values of this build's [system_one]" true
+      (Runtime_schema.equal_system_one shipped config.Runtime_schema.system_one)
 ;;
 
-let test_typesafeai_reads_the_whole_table () =
-  match Runtime_toml.parse_string (lsp_probe_config typesafeai_table) with
+let test_system_one_reads_the_whole_table () =
+  match Runtime_toml.parse_string (lsp_probe_config system_one_table) with
   | Error errors -> failf "the table must parse: %s" (error_messages errors)
   | Ok config ->
-    let t = config.Runtime_schema.typesafeai in
+    let t = config.Runtime_schema.system_one in
     check bool "enabled" false t.Runtime_schema.lane_enabled;
-    let first, rest = t.Runtime_schema.destinations in
+    let first, rest = Masc_test_deps.decision_servers t in
     check string "first endpoint" "http://127.0.0.1:9/judge" first.Runtime_schema.endpoint;
     check string "first model" "jev-1.13" first.Runtime_schema.model;
     check string "first key variable" "TYPESAFEAI_API_KEY" first.Runtime_schema.api_key_env;
@@ -101,20 +101,20 @@ let test_typesafeai_reads_the_whole_table () =
       t.Runtime_schema.excluded_keepers
 ;;
 
-let test_typesafeai_reads_destinations_written_as_table_headers () =
+let test_system_one_reads_destinations_written_as_table_headers () =
   let tail =
-    "[[typesafeai.destinations]]\nendpoint = \"http://127.0.0.1:9/judge\"\nmodel = \"jev-1.13\"\n\
+    "[[system_one.destinations]]\nendpoint = \"http://127.0.0.1:9/judge\"\nmodel = \"jev-1.13\"\n\
      api_key_env = \"TYPESAFEAI_API_KEY\"\n\
-     [[typesafeai.destinations]]\nendpoint = \"http://127.0.0.1:9/reserve\"\n\
+     [[system_one.destinations]]\nendpoint = \"http://127.0.0.1:9/reserve\"\n\
      model = \"~typesafe/jev-latest\"\napi_key_env = \"OPENROUTER_API_KEY\"\n"
   in
   match Runtime_toml.parse_string (lsp_probe_config tail) with
   | Error errors -> failf "table headers must parse: %s" (error_messages errors)
   | Ok config ->
-    let first, rest = config.Runtime_schema.typesafeai.Runtime_schema.destinations in
+    let first, rest = Masc_test_deps.decision_servers config.Runtime_schema.system_one in
     check string "first endpoint" "http://127.0.0.1:9/judge" first.Runtime_schema.endpoint;
     check (list string) "the rest, in order" [ "http://127.0.0.1:9/reserve" ]
-      (List.map (fun (d : Runtime_schema.typesafeai_destination) -> d.endpoint) rest)
+      (List.map (fun (d : Runtime_schema.system_one_destination) -> d.endpoint) rest)
 ;;
 
 let has_substring haystack needle =
@@ -123,7 +123,7 @@ let has_substring haystack needle =
   n = 0 || go 0
 ;;
 
-let typesafeai_rejects ~what tail expected =
+let system_one_rejects ~what tail expected =
   match Runtime_toml.parse_string (lsp_probe_config tail) with
   | Ok _ -> failf "%s must not parse" what
   | Error errors ->
@@ -132,90 +132,118 @@ let typesafeai_rejects ~what tail expected =
     then failf "%s: expected %S in %S" what expected messages
 ;;
 
-let test_typesafeai_refuses_a_stray_key () =
-  typesafeai_rejects ~what:"a stray [typesafeai] key"
-    "[typesafeai]\nabsorb_gate = true\n" "unknown [typesafeai] key \"absorb_gate\"";
-  typesafeai_rejects ~what:"a sub-table where a switch is expected"
-    "[typesafeai.context_review]\nenabled = true\n" "context_review must be a boolean";
-  typesafeai_rejects ~what:"nonboolean shared-memory selection opt-in"
-    "[typesafeai]\nworkspace_memory_selection_enabled = \"true\"\n"
+let test_system_one_refuses_invalid_routes () =
+  let destination =
+    {|{ endpoint = "https://decisions.example/v1", model = "pick", api_key_env = "PICK_KEY" }|}
+  in
+  let check_refused (input, path) =
+    match Runtime_toml.parse_string (lsp_probe_config input) with
+    | Ok _ -> failf "invalid configuration accepted at %s" path
+    | Error errors ->
+      if not (List.exists (fun (error : Runtime_toml.parse_error) -> String.equal error.path path) errors)
+      then failf "expected error at %s, got %s" path (error_messages errors)
+  in
+  List.iter check_refused
+    [ "[system_one]\nroutes = true", "system_one.routes"
+    ; "[system_one]\norder = \"missing\"", "system_one.order"
+    ; "[system_one]\norder = \"chosen\"\ndestinations = [" ^ destination ^ "]", "system_one.order"
+    ; "[system_one.routes]\ncontext_review = \"missing\"", "system_one.routes.context_review"
+    ; "[system_one.routes]\ncontext_review = \"  \"", "system_one.routes.context_review"
+    ; "[system_one.routes]\ncontex_review = [" ^ destination ^ "]", "system_one.routes.contex_review"
+    ; "[system_one.routes]\nboard_attention = []", "system_one.routes.board_attention"
+    ; "[system_one.routes]\nskill_applicability = 1", "system_one.routes.skill_applicability"
+    ; "[system_one.routes]\nworkspace_memory_selection = [" ^ destination ^ "," ^ destination ^ "]",
+      "system_one.routes.workspace_memory_selection[1]"
+    ; "[system_one.routes]\ncontext_review = [{ endpoint = \"https://example.org\", model = \"pick\" }]",
+      "system_one.routes.context_review[0].api_key_env"
+    ; "[typesafeai]\nexcluded_keepers = [\"private\"]\n[system_one]\nenabled = true", "typesafeai"
+    ]
+;;
+
+let test_system_one_refuses_a_stray_key () =
+  system_one_rejects ~what:"a stray [system_one] key"
+    "[system_one]\nabsorb_gate = true\n" "unknown [system_one] key \"absorb_gate\"";
+  system_one_rejects ~what:"a sub-table where a switch is expected"
+    "[system_one.context_review]\nenabled = true\n" "context_review must be a boolean";
+  system_one_rejects ~what:"nonboolean shared-memory selection opt-in"
+    "[system_one]\nworkspace_memory_selection_enabled = \"true\"\n"
     "workspace_memory_selection_enabled must be a boolean"
 ;;
 
 (* otoml's strict float getter still reads a TOML integer, so the two
    boundaries can be written as 0 and 1. *)
-let test_typesafeai_reads_integer_confidence_floor_boundaries () =
+let test_system_one_reads_integer_confidence_floor_boundaries () =
   List.iter
     (fun (literal, expected) ->
-       let tail = "[typesafeai]\nboard_attention_confidence_floor = " ^ literal ^ "\n" in
+       let tail = "[system_one]\nboard_attention_confidence_floor = " ^ literal ^ "\n" in
        match Runtime_toml.parse_string (lsp_probe_config tail) with
        | Error errors ->
          failf "floor %s must parse: %s" literal (error_messages errors)
        | Ok config ->
          check (float 0.0) ("floor " ^ literal) expected
-           config.Runtime_schema.typesafeai.Runtime_schema.board_attention_confidence_floor)
+           config.Runtime_schema.system_one.Runtime_schema.board_attention_confidence_floor)
     [ "0", 0.0; "1", 1.0 ]
 ;;
 
-let test_typesafeai_refuses_a_confidence_floor_outside_0_to_1 () =
-  typesafeai_rejects ~what:"a floor above 1"
-    "[typesafeai]\nboard_attention_confidence_floor = 1.5\n" "must be a number from 0 to 1";
-  typesafeai_rejects ~what:"a negative floor"
-    "[typesafeai]\nboard_attention_confidence_floor = -0.1\n" "must be a number from 0 to 1";
-  typesafeai_rejects ~what:"a floor that is not a number"
-    "[typesafeai]\nboard_attention_confidence_floor = \"low\"\n"
+let test_system_one_refuses_a_confidence_floor_outside_0_to_1 () =
+  system_one_rejects ~what:"a floor above 1"
+    "[system_one]\nboard_attention_confidence_floor = 1.5\n" "must be a number from 0 to 1";
+  system_one_rejects ~what:"a negative floor"
+    "[system_one]\nboard_attention_confidence_floor = -0.1\n" "must be a number from 0 to 1";
+  system_one_rejects ~what:"a floor that is not a number"
+    "[system_one]\nboard_attention_confidence_floor = \"low\"\n"
     "board_attention_confidence_floor must be a float"
 ;;
 
-let test_typesafeai_refuses_a_value_that_names_nothing () =
-  typesafeai_rejects ~what:"the endpoint key the table no longer reads"
-    "[typesafeai]\nendpoint = \"http://127.0.0.1:9/judge\"\n" "unknown [typesafeai] key \"endpoint\"";
-  typesafeai_rejects ~what:"a blank destination endpoint"
-    "[typesafeai]\ndestinations = [{ endpoint = \"  \", model = \"m\", api_key_env = \"K\" }]\n"
+let test_system_one_refuses_a_value_that_names_nothing () =
+  system_one_rejects ~what:"the endpoint key the table no longer reads"
+    "[system_one]\nendpoint = \"http://127.0.0.1:9/judge\"\n" "unknown [system_one] key \"endpoint\"";
+  system_one_rejects ~what:"a blank destination endpoint"
+    "[system_one]\ndestinations = [{ endpoint = \"  \", model = \"m\", api_key_env = \"K\" }]\n"
     "endpoint must be non-empty";
-  typesafeai_rejects ~what:"a destination without its key variable"
-    "[typesafeai]\ndestinations = [{ endpoint = \"http://127.0.0.1:9/judge\", model = \"m\" }]\n"
+  system_one_rejects ~what:"a destination without its key variable"
+    "[system_one]\ndestinations = [{ endpoint = \"http://127.0.0.1:9/judge\", model = \"m\" }]\n"
     "api_key_env is required";
-  typesafeai_rejects ~what:"a key variable with whitespace"
-    "[typesafeai]\ndestinations = [{ endpoint = \"http://127.0.0.1:9/judge\", model = \"m\", api_key_env = \"A B\" }]\n"
+  system_one_rejects ~what:"a key variable with whitespace"
+    "[system_one]\ndestinations = [{ endpoint = \"http://127.0.0.1:9/judge\", model = \"m\", api_key_env = \"A B\" }]\n"
     "must name an environment variable without whitespace";
-  typesafeai_rejects ~what:"a stray destination key"
-    "[typesafeai]\ndestinations = [{ endpoint = \"http://127.0.0.1:9/judge\", model = \"m\", api_key_env = \"K\", key = \"secret\" }]\n"
-    "unknown [typesafeai.destinations[0]] key \"key\"";
-  typesafeai_rejects ~what:"an empty destination list"
-    "[typesafeai]\ndestinations = []\n" "destinations must name at least one server";
-  typesafeai_rejects ~what:"the same server and model twice"
-    "[typesafeai]\ndestinations = [{ endpoint = \"http://127.0.0.1:9/judge\", model = \"m\", api_key_env = \"K\" }, { endpoint = \"http://127.0.0.1:9/judge\", model = \"m\", api_key_env = \"L\" }]\n"
+  system_one_rejects ~what:"a stray destination key"
+    "[system_one]\ndestinations = [{ endpoint = \"http://127.0.0.1:9/judge\", model = \"m\", api_key_env = \"K\", key = \"secret\" }]\n"
+    "unknown [system_one.destinations[0]] key \"key\"";
+  system_one_rejects ~what:"an empty destination list"
+    "[system_one]\ndestinations = []\n" "destinations must name at least one server";
+  system_one_rejects ~what:"the same server and model twice"
+    "[system_one]\ndestinations = [{ endpoint = \"http://127.0.0.1:9/judge\", model = \"m\", api_key_env = \"K\" }, { endpoint = \"http://127.0.0.1:9/judge\", model = \"m\", api_key_env = \"L\" }]\n"
     "is listed twice";
-  typesafeai_rejects ~what:"destinations that is not an array"
-    "[typesafeai]\ndestinations = \"http://127.0.0.1:9/judge\"\n" "destinations must be an array of tables";
-  typesafeai_rejects ~what:"a keeper name with whitespace"
-    "[typesafeai]\nexcluded_keepers = [\"a b\"]\n" "must be non-empty without whitespace";
-  typesafeai_rejects ~what:"a blank keeper name"
-    "[typesafeai]\nexcluded_keepers = [\"\"]\n"
-    "typesafeai.excluded_keepers: keeper name \"\" must be non-empty without whitespace";
-  typesafeai_rejects ~what:"a non-string keeper list"
-    "[typesafeai]\nexcluded_keepers = [1]\n" "excluded_keepers must be an array of strings";
-  typesafeai_rejects ~what:"a non-boolean switch" "[typesafeai]\nenabled = \"yes\"\n" "enabled must be a boolean"
+  system_one_rejects ~what:"destinations that is not an array"
+    "[system_one]\ndestinations = \"http://127.0.0.1:9/judge\"\n" "destinations must be an array of tables";
+  system_one_rejects ~what:"a keeper name with whitespace"
+    "[system_one]\nexcluded_keepers = [\"a b\"]\n" "must be non-empty without whitespace";
+  system_one_rejects ~what:"a blank keeper name"
+    "[system_one]\nexcluded_keepers = [\"\"]\n"
+    "system_one.excluded_keepers: keeper name \"\" must be non-empty without whitespace";
+  system_one_rejects ~what:"a non-string keeper list"
+    "[system_one]\nexcluded_keepers = [1]\n" "excluded_keepers must be an array of strings";
+  system_one_rejects ~what:"a non-boolean switch" "[system_one]\nenabled = \"yes\"\n" "enabled must be a boolean"
 ;;
 
 (* A workspace table names what it changes. Each key it leaves out comes from
-   the build's table, here [typesafeai_table], whose every value differs from
+   the build's table, here [system_one_table], whose every value differs from
    the workspace's. *)
-let test_typesafeai_reads_a_left_out_key_from_the_shipped_table () =
+let test_system_one_reads_a_left_out_key_from_the_shipped_table () =
   match
-    Runtime_toml.parse_typesafeai
-      ~shipped:(fun () -> Ok (typesafeai_document typesafeai_table))
-      (typesafeai_document "[typesafeai]\nenabled = true\ncontext_review = false\n")
+    Runtime_toml.parse_system_one
+      ~shipped:(fun () -> Ok (system_one_document system_one_table))
+      (system_one_document "[system_one]\nenabled = true\ncontext_review = false\n")
   with
   | Error errors -> failf "a table that leaves keys out must parse: %s" (error_messages errors)
   | Ok t ->
     check bool "the workspace's enabled" true t.Runtime_schema.lane_enabled;
     check bool "the workspace's context_review" false t.Runtime_schema.context_review;
-    let first, rest = t.Runtime_schema.destinations in
+    let first, rest = Masc_test_deps.decision_servers t in
     check (list string) "the shipped destinations, in order"
       [ "http://127.0.0.1:9/judge"; "http://127.0.0.1:9/reserve" ]
-      (List.map (fun (d : Runtime_schema.typesafeai_destination) -> d.endpoint) (first :: rest));
+      (List.map (fun (d : Runtime_schema.system_one_destination) -> d.endpoint) (first :: rest));
     check bool "the shipped board_attention" false t.Runtime_schema.board_attention;
     check (float 0.0) "the shipped board_attention_confidence_floor" 0.45
       t.Runtime_schema.board_attention_confidence_floor;
@@ -226,10 +254,10 @@ let test_typesafeai_reads_a_left_out_key_from_the_shipped_table () =
 
 (* The code holds no value of its own: a key neither file writes is a load
    error, and so is a build file that cannot supply the table. *)
-let test_typesafeai_refuses_a_key_neither_file_writes () =
+let test_system_one_refuses_a_key_neither_file_writes () =
   let refuses ~what ~shipped workspace expected =
     match
-      Runtime_toml.parse_typesafeai ~shipped:(fun () -> shipped) (typesafeai_document workspace)
+      Runtime_toml.parse_system_one ~shipped:(fun () -> shipped) (system_one_document workspace)
     with
     | Ok _ -> failf "%s must not parse" what
     | Error errors ->
@@ -238,16 +266,16 @@ let test_typesafeai_refuses_a_key_neither_file_writes () =
       then failf "%s: expected %S in %S" what expected messages
   in
   refuses ~what:"a table in neither file"
-    ~shipped:(Ok (typesafeai_document "[otel]\nenabled = false\n"))
-    "" "has no [typesafeai] table";
+    ~shipped:(Ok (system_one_document "[otel]\nenabled = false\n"))
+    "" "has no [system_one] table";
   refuses ~what:"a key in neither table"
-    ~shipped:(Ok (typesafeai_document "[typesafeai]\nenabled = true\n"))
-    "[typesafeai]\ncontext_review = false\n"
-    "typesafeai.destinations: destinations is in neither this runtime.toml nor the one this \
+    ~shipped:(Ok (system_one_document "[system_one]\nenabled = true\n"))
+    "[system_one]\ncontext_review = false\n"
+    "system_one.destinations: destinations is in neither this runtime.toml nor the one this \
      masc build carries";
   refuses ~what:"a build file that cannot be read"
     ~shipped:(Error "the file is not embedded")
-    "[typesafeai]\nenabled = false\n"
+    "[system_one]\nenabled = false\n"
     "cannot be read: the file is not embedded"
 ;;
 
@@ -320,22 +348,23 @@ let suites =
       ; test_case "Runtime.lsp_servers answers the operator, then the table" `Quick
             test_runtime_lsp_servers_answers_the_operator_then_the_table
       ] )
-  ; ( "typesafeai"
+  ; ( "system_one"
     , [ test_case "absent is this build's table" `Quick
-            test_typesafeai_absent_is_the_shipped_table
+            test_system_one_absent_is_the_shipped_table
       ; test_case "reads a left-out key from this build's table" `Quick
-            test_typesafeai_reads_a_left_out_key_from_the_shipped_table
+            test_system_one_reads_a_left_out_key_from_the_shipped_table
       ; test_case "refuses a key neither file writes" `Quick
-            test_typesafeai_refuses_a_key_neither_file_writes
-      ; test_case "reads the whole table" `Quick test_typesafeai_reads_the_whole_table
+            test_system_one_refuses_a_key_neither_file_writes
+      ; test_case "reads the whole table" `Quick test_system_one_reads_the_whole_table
       ; test_case "reads destinations written as table headers" `Quick
-            test_typesafeai_reads_destinations_written_as_table_headers
-      ; test_case "refuses a stray key" `Quick test_typesafeai_refuses_a_stray_key
+            test_system_one_reads_destinations_written_as_table_headers
+      ; test_case "refuses invalid routes at their TOML path" `Quick test_system_one_refuses_invalid_routes
+      ; test_case "refuses a stray key" `Quick test_system_one_refuses_a_stray_key
       ; test_case "reads integer confidence floor boundaries" `Quick
-            test_typesafeai_reads_integer_confidence_floor_boundaries
+            test_system_one_reads_integer_confidence_floor_boundaries
       ; test_case "refuses a confidence floor outside 0 to 1" `Quick
-            test_typesafeai_refuses_a_confidence_floor_outside_0_to_1
+            test_system_one_refuses_a_confidence_floor_outside_0_to_1
       ; test_case "refuses a value that names nothing" `Quick
-            test_typesafeai_refuses_a_value_that_names_nothing
+            test_system_one_refuses_a_value_that_names_nothing
       ] )
   ]

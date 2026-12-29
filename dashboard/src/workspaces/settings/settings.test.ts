@@ -66,9 +66,9 @@ const SAMPLE_SCHEMA = {
       title: 'Voice & Connectors',
       field_count: 1,
       fields: [{
-        table: 'typesafeai',
+        table: 'system_one',
         key: 'api_key',
-        full_key: 'typesafeai.api_key',
+        full_key: 'system_one.api_key',
         type: 'string',
         current_value: 'sk-redacted',
         default_value: null,
@@ -77,7 +77,7 @@ const SAMPLE_SCHEMA = {
         reload_scope: 'restart_required',
         secret: true,
         writable: true,
-        description: 'TypeSafeAI API 시크릿 키',
+        description: 'System One API 시크릿 키',
       }],
     },
   ],
@@ -654,7 +654,7 @@ describe('workspaces/settings', () => {
     const patchBodies: Record<string, unknown>[] = []
     const field = (key: string, type: string, current: unknown) => ({
       ...SAMPLE_SCHEMA.categories[0]!.fields[0]!,
-      table: 'typesafeai', key, full_key: `typesafeai.${key}`, type, current_value: current, default_value: current,
+      table: 'system_one', key, full_key: `system_one.${key}`, type, current_value: current, default_value: current,
       enum_values: undefined,
       range: type === 'float'
         ? { kind: 'float', min_inclusive: null, max_inclusive: null, min_exclusive: null, max_exclusive: null }
@@ -670,9 +670,9 @@ describe('workspaces/settings', () => {
         }] } }
         : {})
     }) as typeof fetch
-    resetRouterForTests('/settings/typesafeai')
-    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="typesafeai" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    const row = (key: string) => container.querySelector(`[data-field-key="typesafeai.${key}"]`)!
+    resetRouterForTests('/settings/system_one')
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="system_one" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const row = (key: string) => container.querySelector(`[data-field-key="system_one.${key}"]`)!
     const floor = await vi.waitFor(() => {
       const box = row('board_attention_confidence_floor')?.querySelector('input')
       expect(box).toBeTruthy()
@@ -691,8 +691,8 @@ describe('workspaces/settings', () => {
       .find((button) => button.textContent === '저장')!)
     await vi.waitFor(() => expect(patchBodies).toHaveLength(1))
     expect(patchBodies[0]?.changes).toEqual([
-      { op: 'set_float', table: 'typesafeai', key: 'board_attention_confidence_floor', full_key: 'typesafeai.board_attention_confidence_floor', value: 0.05 },
-      { op: 'set_string_array', table: 'typesafeai', key: 'excluded_keepers', full_key: 'typesafeai.excluded_keepers', value: ['alice', 'bob smith'] },
+      { op: 'set_float', table: 'system_one', key: 'board_attention_confidence_floor', full_key: 'system_one.board_attention_confidence_floor', value: 0.05 },
+      { op: 'set_string_array', table: 'system_one', key: 'excluded_keepers', full_key: 'system_one.excluded_keepers', value: ['alice', 'bob smith'] },
     ])
 
     const revert = await vi.waitFor(() => {
@@ -1343,7 +1343,7 @@ describe('workspaces/settings', () => {
     expect(box().value).toBe('level server')
 
     fireEvent.input(box(), { target: { value: 'api_key' } })
-    expect(rows()).toEqual(['typesafeai.api_key'])
+    expect(rows()).toEqual(['system_one.api_key'])
     expect(currentRoute.value.query.q).toBeUndefined()
 
     // The same words asked for again from the command box are searched again.

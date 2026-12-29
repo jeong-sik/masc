@@ -23,7 +23,7 @@ let of_string_opt raw =
      (#27560). *)
   | "ok" | "good" | "healthy" | "empty" -> Some Ok
   (* [idle] is what a section emits when nothing was asked of it, as the
-     TypeSafeAI checks do before their first request. It is not [Ok]: nothing
+     System One checks do before their first request. It is not [Ok]: nothing
      succeeded, there was simply nothing to do, and an operator wants that
      difference. Absent here it fell to [Unknown], which ranks 2 — the same
      rung as [Degraded] — so a quiet section read as a troubled one

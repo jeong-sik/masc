@@ -258,8 +258,8 @@
   (alias runtest-test_dashboard_observation_quota)))
 
 (test
- (name test_typesafeai)
- (modules test_typesafeai)
+ (name test_system_one)
+ (modules test_system_one)
  (libraries alcotest masc masc_test_deps))
 
 (test
@@ -282,11 +282,11 @@
  (libraries masc_test_deps exact_output_fixture autonomous_result_fixture eio_main unix))
 
 (test
- (name test_typesafeai_destinations)
- (modules test_typesafeai_destinations)
+ (name test_system_one_destinations)
+ (modules test_system_one_destinations)
  (libraries alcotest masc masc_test_deps eio_main))
 
-(include stanzas/test_typesafeai_client_redaction.inc)
+(include stanzas/test_system_one_client_redaction.inc)
 
 (test
  (name test_keeper_librarian_cancellation)

@@ -296,13 +296,14 @@ let defer_for_capacity prepared ~refusal =
   | _ -> unchanged ()
 
 let prepare_available ~config ~keeper_id ~purpose ~initial ~read_phase =
+  let policy = System_one_config.current () in
   let result,adapter =
-    match Typesafeai_config.workspace_memory_selection_destinations ~keeper_id with
-      | Error reason -> Error (Typesafeai_config.unavailable_reason_to_string reason),None
+    match System_one_config.for_keeper policy Workspace_memory_selection ~keeper_id with
+      | Error reason -> Error (System_one_config.unavailable_reason_to_string reason),None
       | Ok destinations ->
         let adapter = IO.create ~config ~keeper_id ~destinations in
         let result = collect_with
-          ~is_excluded:(fun keeper_id -> Typesafeai_config.is_excluded ~keeper_id)
+          ~is_excluded:(fun keeper_id -> System_one_config.is_excluded policy ~keeper_id)
           ~initial ~read_phase
           ~evaluate:(IO.evaluate ~clock:(Eio_context.get_clock_opt ()) adapter) ~purpose in
         let result = match IO.retain_result adapter ~purpose (Result.map fst result) with
@@ -329,8 +330,9 @@ let prepare_available ~config ~keeper_id ~purpose ~initial ~read_phase =
   let validate payload =
     match Yojson.Safe.Util.member "selected" payload with
     | `List (_ :: _ as rows) ->
-      let* _ = Typesafeai_config.workspace_memory_selection_destinations ~keeper_id
-        |> Result.map_error Typesafeai_config.unavailable_reason_to_string in
+      let policy = System_one_config.current () in
+      let* _ = System_one_config.for_keeper policy Workspace_memory_selection ~keeper_id
+        |> Result.map_error System_one_config.unavailable_reason_to_string in
       let* phase = read_phase () in
       List.fold_left (fun result row ->
         let* () = result in
@@ -339,7 +341,7 @@ let prepare_available ~config ~keeper_id ~purpose ~initial ~read_phase =
         let excluded = match Yojson.Safe.Util.member "members" current with
           | `List members -> List.exists (fun member ->
               match Yojson.Safe.Util.member "keeper_id" member with
-              | `String keeper_id -> Typesafeai_config.is_excluded ~keeper_id
+              | `String keeper_id -> System_one_config.is_excluded policy ~keeper_id
               | _ -> true) members
           | _ -> true in
         if excluded then Error "selected source is now excluded from retrieval"

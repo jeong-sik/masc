@@ -5,6 +5,7 @@
     instead of string literals. *)
 
 let keeper = "keeper"
+let judge_decision = "judge.decision"
 let judge_board = "judge.board"
 let judge_effect = "judge.effect"
 let judge_effect_results = "judge.effect.results"

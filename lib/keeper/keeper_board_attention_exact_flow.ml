@@ -469,43 +469,42 @@ let error_detail = function
   | Lane_exhausted { standing = _; detail } | Walk_stopped { stop = _; detail } -> detail
 ;;
 
-(* What TypeSafe AI Jev answered for a candidate before the walk called any
-   slot. [Jev_decided] settles the candidate with Jev's decision. A decision
-   requiring review ([Jev_review]), an explicit uncertain answer ([Jev_uncertain]) and
-   every arm where Jev gave no answer go to the walk.
-   The terminal log line carries this value, so what Jev said and what the
+(* What System One answered for a candidate before the walk called any
+   slot. [System_one_decided] settles the candidate with System One's decision. A decision
+   requiring review ([System_one_review]), an explicit uncertain answer ([System_one_uncertain]) and
+   every arm where System One gave no answer go to the walk.
+   The terminal log line carries this value, so what System One said and what the
    lane then decided are read from one entry. *)
-type jev_first =
-  | Jev_off
-      (** No key in any variable the destinations name, [\[typesafeai\] enabled = false], this
-          gate's own [\[typesafeai\] board_attention = false], or the keeper
-          is in [\[typesafeai\] excluded_keepers] (the log says which). *)
-  | Jev_cli_only
-      (** Jev is on, but the lane declares no HTTP slot. Jev is asked only in
-          front of a lane with an HTTP slot (RFC exact-lane-walks-one-slot-list
-          3.4). *)
-  | Jev_not_pending
-      (** Jev is on, but the candidate is not pending, so it is not
+type system_one_first =
+  | System_one_off
+      (** No key in any variable the destinations name, [\[system_one\] enabled = false], this
+          gate's own [\[system_one\] board_attention = false], or the keeper
+          is in [\[system_one\] excluded_keepers] (the log says which). *)
+  | System_one_cli_only
+      (** A decision server is not asked before a CLI-only lane.
+          A named order has its own admitted slots. *)
+  | System_one_not_pending
+      (** System One is on, but the candidate is not pending, so it is not
           eligible for a new judgment. *)
-  | Jev_decided of
+  | System_one_decided of
       { provenance : Keeper_board_attention_candidate.system_one_provenance
       ; verdict : Keeper_board_attention_judgment.t
-      ; confidence : float
+      ; confidence : float option
       ; judged_at : float
       }
-  | Jev_review of
-      { reason : Typesafeai_board_attention.review_reason
+  | System_one_review of
+      { reason : System_one_board_attention.review_reason
       ; provenance : Keeper_board_attention_candidate.system_one_provenance
       ; verdict : Keeper_board_attention_judgment.t
-      ; confidence : float
+      ; confidence : float option
       }
-  | Jev_uncertain of
+  | System_one_uncertain of
       { provenance : Keeper_board_attention_candidate.system_one_provenance
       ; rationale : string
-      ; confidence : float
+      ; confidence : float option
       }
-      (** Jev explicitly requested full review. *)
-  | Jev_failed of { reason : string }
+      (** System One explicitly requested full review. *)
+  | System_one_failed of { reason : string }
 
 let declares_http_slot slots =
   List.exists
@@ -515,76 +514,78 @@ let declares_http_slot slots =
     slots
 ;;
 
-let ask_jev ~clock prepared =
-  match Typesafeai_config.board_attention_destinations ~keeper_id:prepared.candidate.keeper_name with
-  | Error Typesafeai_config.Keeper_excluded ->
+let ask_system_one ~clock prepared =
+  let policy = System_one_config.current () in
+  match System_one_config.for_keeper policy Board_attention ~keeper_id:prepared.candidate.keeper_name with
+  | Error (System_one_config.Order_unavailable reason) -> System_one_failed { reason }
+  | Error System_one_config.Keeper_excluded ->
     (* The record says [off]; this line says why, by name. *)
     Log.Keeper.info
       ~keeper_name:prepared.candidate.keeper_name
-      "board attention: this keeper is in [typesafeai].excluded_keepers; Jev not asked";
-    Jev_off
+      "board attention: this keeper is in [system_one].excluded_keepers; System One not asked";
+    System_one_off
   | Error
-      ( Typesafeai_config.Lane_disabled | Typesafeai_config.Access_unpublished
-      | Typesafeai_config.Host_account_not_shared | Typesafeai_config.No_armed_destination
-      | Typesafeai_config.Board_attention_disabled
-      | Typesafeai_config.Context_review_disabled | Typesafeai_config.Skill_applicability_disabled
-      | Typesafeai_config.Workspace_memory_selection_disabled ) ->
-    Jev_off
+      ( System_one_config.Lane_disabled | System_one_config.Access_unpublished
+      | System_one_config.Host_account_not_shared | System_one_config.No_armed_destination
+      | System_one_config.Board_attention_disabled
+      | System_one_config.Context_review_disabled | System_one_config.Skill_applicability_disabled
+      | System_one_config.Workspace_memory_selection_disabled ) ->
+    System_one_off
+  | Ok (System_one_client.Servers _) when not (declares_http_slot prepared.slots) ->
+    System_one_cli_only
   | Ok destinations ->
-    if not (declares_http_slot prepared.slots)
-    then Jev_cli_only
-    else
-      (* [prepare] admits only a pending candidate; Jev is asked for the
+      (* [prepare] admits only a pending candidate; System One is asked for the
          same one. *)
       (match prepared.candidate.Keeper_board_attention_candidate.status with
        | Keeper_board_attention_candidate.Judged _
        | Keeper_board_attention_candidate.Judgment_failed _
-       | Keeper_board_attention_candidate.Consumed _ -> Jev_not_pending
+       | Keeper_board_attention_candidate.Consumed _ -> System_one_not_pending
        | Keeper_board_attention_candidate.Pending _ ->
          (* A direct-style Eio request on this keeper's board-attention
             worker fiber: the wait suspends that fiber alone, as the
             [Exact_output] request does, so it delays this candidate's
             judgment and nothing else on the domain. *)
          (match
-            Typesafeai_board_attention.judge_candidate
+            System_one_board_attention.judge_candidate
               ~clock
               ~destinations
               ~candidate:prepared.candidate
               ()
           with
-          | Error reason -> Jev_failed { reason }
-          | Ok { Typesafeai_board_attention.assessment; provenance; confidence } ->
+          | Error reason -> System_one_failed { reason }
+          | Ok { System_one_board_attention.assessment; provenance; confidence } ->
             (match assessment with
-             | Typesafeai_board_attention.Needs_review rationale ->
-               Jev_uncertain { provenance; rationale; confidence }
-             | Typesafeai_board_attention.Decided verdict ->
-               match Typesafeai_board_attention.settlement
-                       ~floor:(Typesafeai_config.board_attention_confidence_floor ())
+             | System_one_board_attention.Needs_review rationale ->
+               System_one_uncertain { provenance; rationale; confidence }
+             | System_one_board_attention.Decided verdict ->
+               match System_one_board_attention.settlement
+                       ~floor:(System_one_config.board_attention_confidence_floor policy)
                        ~confidence ~signal:prepared.candidate.signal verdict with
+               | Review reason -> System_one_review { reason; provenance; verdict; confidence }
                | Settle ->
-                 Jev_decided
-                   { provenance; verdict; confidence; judged_at = Eio.Time.now clock }
-               | Review reason -> Jev_review { reason; provenance; verdict; confidence })))
+                 System_one_decided
+                   { provenance; verdict; confidence; judged_at = Eio.Time.now clock })))
 ;;
 
-let jev_answer_label = function
-  | Jev_off -> "off"
-  | Jev_cli_only -> "cli_only"
-  | Jev_not_pending -> "not_pending"
-  | Jev_decided { verdict; _ } ->
+let system_one_answer_label = function
+  | System_one_off -> "off"
+  | System_one_cli_only -> "cli_only"
+  | System_one_not_pending -> "not_pending"
+  | System_one_decided { verdict; _ } ->
     Keeper_board_attention_judgment.decision_to_string
       verdict.Keeper_board_attention_judgment.decision
-  | Jev_review { reason = Low_confidence; _ } -> "low_confidence"
-  | Jev_review { reason = Comment_relevance; _ } -> "comment_review"
-  | Jev_uncertain _ -> "uncertain"
-  | Jev_failed _ -> "failed"
+  | System_one_review { reason = Low_confidence; _ } -> "low_confidence"
+  | System_one_review { reason = Comment_relevance; _ } -> "comment_review"
+  | System_one_uncertain _ -> "uncertain"
+  | System_one_failed _ -> "failed"
 ;;
 
-(* [rejudged] appears when Jev's answer required full review. It is the
+(* [rejudged] appears when the first decision required full review. It is the
    decision the walk over the lane's slots then returned, or [null] when the
    walk returned no judgment. *)
-let jev_first_to_yojson jev_first result =
-  let answer = "answer", `String (jev_answer_label jev_first) in
+let system_one_first_to_yojson system_one_first result =
+  let answer = "answer", `String (system_one_answer_label system_one_first) in
+  let confidence_json = function Some value -> `Float value | None -> `Null in
   let with_provenance provenance fields =
     `Assoc
       (fields
@@ -600,12 +601,12 @@ let jev_first_to_yojson jev_first result =
            judgment.Keeper_board_attention_candidate.verdict.Keeper_board_attention_judgment.decision)
     | Error _ -> `Null
   in
-  match jev_first with
-  | Jev_off | Jev_cli_only | Jev_not_pending -> `Assoc [ answer ]
-  | Jev_decided { provenance; confidence; _ } ->
-    with_provenance provenance [ answer; "confidence", `Float confidence ]
-  | Jev_failed { reason } -> `Assoc [ answer; "reason", `String reason ]
-  | Jev_review { reason = _; provenance; verdict; confidence } ->
+  match system_one_first with
+  | System_one_off | System_one_cli_only | System_one_not_pending -> `Assoc [ answer ]
+  | System_one_decided { provenance; confidence; _ } ->
+    with_provenance provenance [ answer; "confidence", confidence_json confidence ]
+  | System_one_failed { reason } -> `Assoc [ answer; "reason", `String reason ]
+  | System_one_review { reason = _; provenance; verdict; confidence } ->
     with_provenance
       provenance
       [ answer
@@ -614,20 +615,20 @@ let jev_first_to_yojson jev_first result =
             (Keeper_board_attention_judgment.decision_to_string
                verdict.Keeper_board_attention_judgment.decision) )
       ; "rationale", `String verdict.Keeper_board_attention_judgment.rationale
-      ; "confidence", `Float confidence
+      ; "confidence", confidence_json confidence
       ; "rejudged", rejudged
       ]
-  | Jev_uncertain { provenance; rationale; confidence } ->
+  | System_one_uncertain { provenance; rationale; confidence } ->
     with_provenance
       provenance
       [ answer
       ; "rationale", `String rationale
-      ; "confidence", `Float confidence
+      ; "confidence", confidence_json confidence
       ; "rejudged", rejudged
       ]
 ;;
 
-let observe_terminal prepared ~jev_first result =
+let observe_terminal prepared ~system_one_first result =
   let outcome = result |> terminal_outcome |> terminal_outcome_to_string in
   Log.Keeper.emit
     Log.Info
@@ -636,17 +637,17 @@ let observe_terminal prepared ~jev_first result =
       (`Assoc
           [ "candidate_id", `String prepared.candidate.candidate_id
           ; "outcome", `String outcome
-          ; "jev", jev_first_to_yojson jev_first result
+          ; "system_one", system_one_first_to_yojson system_one_first result
           ])
     (Printf.sprintf
-       "board_attention exact_flow.execute terminal candidate_id=%s outcome=%s jev=%s"
+       "board_attention exact_flow.execute terminal candidate_id=%s outcome=%s system_one=%s"
        prepared.candidate.candidate_id
        outcome
-       (jev_answer_label jev_first))
+       (system_one_answer_label system_one_first))
 ;;
 
 (* The slot a run record names: the one that answered, the one the walk
-   stopped at, or the last one it called. A Jev answer names none. *)
+   stopped at, or the last one it called. A System One answer names none. *)
 let rec last_called = function
   | [] -> None
   | Exact_lane_walk.Failed { slot; failure = _ } :: _ -> Some (Exact_lane_slots.id slot)
@@ -741,13 +742,13 @@ let execute
       , Some (Exact_lane_slots.id slot)
       , None )
   in
-  let jev_first, (result, selected_slot, usage) =
+  let system_one_first, (result, selected_slot, usage) =
     Exact_lane_slot_capture.with_capture slot_capture (fun () ->
       try
-        let jev_first = ask_jev ~clock prepared in
-        match jev_first with
-        | Jev_decided { provenance; verdict; judged_at; confidence = _ } ->
-          ( jev_first
+        let system_one_first = ask_system_one ~clock prepared in
+        match system_one_first with
+        | System_one_decided { provenance; verdict; judged_at; confidence = _ } ->
+          ( system_one_first
           , ( Ok
                 { Keeper_board_attention_candidate.verdict
                 ; slot_id = provenance.answering_model_id
@@ -756,12 +757,12 @@ let execute
                 }
             , None
             , None ) )
-        | Jev_off
-        | Jev_cli_only
-        | Jev_not_pending
-        | Jev_review _
-        | Jev_uncertain _
-        | Jev_failed _ -> jev_first, walk ()
+        | System_one_off
+        | System_one_cli_only
+        | System_one_not_pending
+        | System_one_review _
+        | System_one_uncertain _
+        | System_one_failed _ -> system_one_first, walk ()
       with
       | Eio.Cancel.Cancelled _ as exn ->
         complete ~selected_slot:None Exact_lane_run_registry.Cancelled `Null;
@@ -787,6 +788,6 @@ let execute
        ~selected_slot
        (Exact_lane_run_registry.Failed { code; detail = error_detail error })
        (`Assoc [ "terminal_outcome", `String code ]));
-  observe_terminal prepared ~jev_first result;
+  observe_terminal prepared ~system_one_first result;
   result
 ;;

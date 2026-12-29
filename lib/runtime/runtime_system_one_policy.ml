@@ -1,11 +1,11 @@
-(* The [typesafeai] table of the loaded runtime.toml, for readers outside
+(* The [system_one] table of the loaded runtime.toml, for readers outside
    {!Runtime}: {!Runtime.set_loaded} publishes it, and before any load it is
    the table of the runtime.toml this build carries. One [Atomic.t] so a
    reader never sees a torn refresh. It is its own module, not a field readers
-   take from [Runtime], because the readers ([Typesafeai_config], and through
+   take from [Runtime], because the readers ([System_one_config], and through
    it the keeper gates) sit below [Runtime] in the dependency order. *)
 
-let published : Runtime_schema.typesafeai option Atomic.t = Atomic.make None
+let published : Runtime_schema.system_one option Atomic.t = Atomic.make None
 
 (* The build's table is read on each call until a load publishes one: the
    parsed file is kept by {!Shipped_runtime_toml}, and the table is a few
@@ -14,7 +14,7 @@ let current () =
   match Atomic.get published with
   | Some policy -> policy
   | None ->
-    (match Runtime_toml.shipped_typesafeai () with
+    (match Runtime_toml.shipped_system_one () with
      | Ok policy -> policy
      | Error errors ->
        raise
@@ -27,4 +27,4 @@ let current () =
                   errors))))
 ;;
 
-let publish (policy : Runtime_schema.typesafeai) = Atomic.set published (Some policy)
+let publish (policy : Runtime_schema.system_one) = Atomic.set published (Some policy)

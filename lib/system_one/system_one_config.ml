@@ -1,0 +1,144 @@
+(* The lane's settings are the [system_one] table of runtime.toml, published
+   on load by [Runtime.set_loaded] into [Runtime_system_one_policy]; only the
+   keys are read from the environment, because they are secrets, and each
+   destination names the variable holding its own. *)
+
+type t = Runtime_schema.system_one
+
+let current = Runtime_system_one_policy.current
+
+type destinations = System_one_client.destinations
+
+type unavailable_reason =
+  | Lane_disabled
+  | Order_unavailable of string
+  | No_armed_destination
+  | Board_attention_disabled
+  | Context_review_disabled
+  | Skill_applicability_disabled
+  | Workspace_memory_selection_disabled
+  | Keeper_excluded
+  | Access_unpublished
+  | Host_account_not_shared
+
+let unavailable_reason_to_string = function
+  | Lane_disabled -> "lane_disabled"
+  | Order_unavailable _ -> "order_unavailable"
+  | No_armed_destination -> "no_armed_destination"
+  | Board_attention_disabled -> "board_attention_disabled"
+  | Context_review_disabled -> "context_review_disabled"
+  | Skill_applicability_disabled -> "skill_applicability_disabled"
+  | Workspace_memory_selection_disabled -> "workspace_memory_selection_disabled"
+  | Keeper_excluded -> "keeper_excluded"
+  | Access_unpublished -> "access_unpublished"
+  | Host_account_not_shared -> "host_account_not_shared"
+;;
+
+let job_switch (policy : t) : Runtime_schema.system_one_job -> bool * unavailable_reason = function
+  | Board_attention -> policy.board_attention, Board_attention_disabled
+  | Context_review -> policy.context_review, Context_review_disabled
+  | Skill_applicability -> policy.skill_applicability, Skill_applicability_disabled
+  | Workspace_memory_selection ->
+    policy.workspace_memory_selection_enabled, Workspace_memory_selection_disabled
+;;
+
+let enabled_jobs policy =
+  List.filter (fun job -> fst (job_switch policy job)) Runtime_schema.all_of_system_one_job
+;;
+
+let configured_route (policy : t) job =
+  match List.assoc_opt job policy.routes with
+  | Some route -> route
+  | None -> policy.default_route
+;;
+
+let has_key (destination : Runtime_schema.system_one_destination) =
+  Env_config_core.raw_value_opt destination.api_key_env
+  |> String_util.option_trim
+  |> Option.is_some
+;;
+
+(* A destination is armed when the variable it names
+   holds a non-blank key. The key is an account of the host, so it is read
+   only with the proof that the access shares the accounts of the host (plan
+   D4c). One that holds no key is left out of the walk; the table keeps
+   naming it. *)
+let arm (_ : Runtime_account_access.host_account) (destination : Runtime_schema.system_one_destination) =
+  Env_config_core.raw_value_opt destination.api_key_env
+  |> String_util.option_trim
+  |> Option.map (fun api_key ->
+    { System_one_client.endpoint = destination.endpoint; model = destination.model; api_key })
+;;
+
+(* The destinations the walk leaves out while it still has one to ask: each
+   names a variable that holds no key, so a misspelt variable name silently
+   turns a reserve route off. With no destination armed the lane is simply
+   off, and nothing is singled out. Only the presence of a key is read. *)
+let unarmed_destinations () =
+  let policy = current () in
+  let destinations =
+    enabled_jobs policy
+    |> List.concat_map (fun job ->
+      match configured_route policy job with
+      | Model_order _ -> []
+      | Decision_servers (first, rest) -> first :: rest)
+    |> List.sort_uniq Stdlib.compare
+  in
+  if policy.lane_enabled && List.exists has_key destinations
+  then List.filter (fun destination -> not (has_key destination)) destinations
+  else []
+;;
+
+let lane_destinations ~account_request (policy : t) job =
+  if not policy.lane_enabled
+  then Error Lane_disabled
+  else (
+    match Runtime_account_access.host_access_for account_request with
+    | Error Runtime_account_access.Host_unpublished -> Error Access_unpublished
+    | Error Runtime_account_access.Host_not_shared -> Error Host_account_not_shared
+    | Ok host ->
+      match configured_route policy job with
+      | Model_order name ->
+        (match System_one_order.resolve host ~name with
+         | Error detail -> Error (Order_unavailable detail)
+         | Ok _ when current () != policy ->
+           (* Resolution can wait for a concurrent configuration save.
+              Never send an older job's data through the new order. *)
+           Error (Order_unavailable "the decision policy changed during resolution")
+         | Ok order -> Ok (System_one_client.Order order))
+      | Decision_servers (first, rest) ->
+        (match List.filter_map (arm host) (first :: rest) with
+         | [] -> Error No_armed_destination
+         | first :: rest -> Ok (System_one_client.Servers (first, rest))))
+;;
+
+let is_excluded (policy : t) ~keeper_id = List.mem keeper_id policy.excluded_keepers
+
+let board_attention_confidence_floor (policy : t) = policy.board_attention_confidence_floor
+
+(* Check the job switch and exclusion before account access. An unavailable
+   server cannot change which jobs or Keepers may send content. *)
+let for_keeper policy job ~keeper_id =
+  let switched_on, off = job_switch policy job in
+  if not switched_on
+  then Error off
+  else if is_excluded policy ~keeper_id
+  then Error Keeper_excluded
+  else (
+    match Runtime_account_access.engine_keeper_admission keeper_id with
+    | Runtime_account_access.Registered_operator_keeper ->
+      lane_destinations
+        ~account_request:(Runtime_account_access.keeper_tool_request ~keeper_name:keeper_id)
+        policy job
+    | Runtime_account_access.Active_person_keeper _
+    | Runtime_account_access.Owner_disabled _
+    | Runtime_account_access.Unregistered_keeper
+    | Runtime_account_access.Authz_uncertain -> Error Host_account_not_shared)
+;;
+
+(* The names that exclude nobody: a keeper is excluded by its name, so a
+   misspelt name silently excludes nothing. Boot asks this with the keepers
+   it found and reports each. *)
+let unknown_excluded_keepers ~known =
+  List.filter (fun name -> not (List.mem name known)) (current ()).Runtime_schema.excluded_keepers
+;;

@@ -991,18 +991,18 @@ let test_multi_account () =
              with Host_account_not_shared; the operator's view of the lane and
              registered Operator Keepers are admitted via host_access_for. *)
           let jev_key_variable = "MASC_TEST_D4C_JEV_KEY" in
-          let found_policy = Runtime_typesafeai_policy.current () in
+          let found_policy = Runtime_system_one_policy.current () in
           let shipped_policy =
-            match Runtime_toml.shipped_typesafeai () with
+            match Runtime_toml.shipped_system_one () with
             | Ok policy -> policy
-            | Error _ -> Alcotest.fail "this build's runtime.toml cannot supply [typesafeai]"
+            | Error _ -> Alcotest.fail "this build's runtime.toml cannot supply [system_one]"
           in
           let lane, operator_lane, person_gates, health, op_gate =
             with_env jev_key_variable "jev-key" (fun () ->
-              Runtime_typesafeai_policy.publish
+              Runtime_system_one_policy.publish
                 { shipped_policy with
-                  destinations =
-                    ( { (fst shipped_policy.Runtime_schema.destinations) with
+                  default_route = Decision_servers
+                    ( { (fst (Masc_test_deps.decision_servers shipped_policy)) with
                         endpoint = Printf.sprintf "http://127.0.0.1:%d/v1/systemone" port
                       ; api_key_env = jev_key_variable
                       }
@@ -1010,36 +1010,38 @@ let test_multi_account () =
                 ; context_review = true
                 };
               Fun.protect
-                ~finally:(fun () -> Runtime_typesafeai_policy.publish found_policy)
+                ~finally:(fun () -> Runtime_system_one_policy.publish found_policy)
                 (fun () ->
-                  ( Masc.Typesafeai_config.lane_destinations ~account_request:(turn alice ())
-                  , Masc.Typesafeai_config.lane_destinations ~account_request:Access.Operator_call
+                  let module Decisions = Masc.System_one_config in
+                  let policy = Decisions.current () in
+                  ( Decisions.lane_destinations ~account_request:(turn alice ()) policy Board_attention
+                  , Decisions.lane_destinations ~account_request:Access.Operator_call policy Board_attention
                   , [ ( "Person Board attention"
-                      , Masc.Typesafeai_config.board_attention_destinations ~keeper_id:"kp-alice" )
+                      , Decisions.for_keeper policy Board_attention ~keeper_id:"kp-alice" )
                     ; ( "Person context review"
-                      , Masc.Typesafeai_config.context_review_destinations ~keeper_id:"kp-alice" )
+                      , Decisions.for_keeper policy Context_review ~keeper_id:"kp-alice" )
                     ]
-                  , Server_typesafeai_health.health_json ()
-                  , Masc.Typesafeai_config.board_attention_destinations ~keeper_id:op_keeper_name )))
+                  , Server_system_one_health.health_json ()
+                  , Decisions.for_keeper policy Board_attention ~keeper_id:op_keeper_name )))
           in
           List.iter
             (fun (label, destinations) ->
               match destinations with
-              | Error Masc.Typesafeai_config.Host_account_not_shared -> ()
+              | Error Masc.System_one_config.Host_account_not_shared -> ()
               | Error reason ->
                 Alcotest.failf
                   "%s was refused for another reason: %s"
                   label
-                  (Masc.Typesafeai_config.unavailable_reason_to_string reason)
-              | Ok (_ : Masc.Typesafeai_config.destinations) ->
+                  (Masc.System_one_config.unavailable_reason_to_string reason)
+              | Ok (_ : Masc.System_one_config.destinations) ->
                 Alcotest.failf "%s was given a destination with the key of the host" label)
             (("a person's view of the lane", lane) :: person_gates);
           (match operator_lane with
-           | Ok (_ : Masc.Typesafeai_config.destinations) -> ()
+           | Ok (_ : Masc.System_one_config.destinations) -> ()
            | Error reason ->
              Alcotest.failf
                "the operator's view of the lane was refused: %s"
-               (Masc.Typesafeai_config.unavailable_reason_to_string reason));
+               (Masc.System_one_config.unavailable_reason_to_string reason));
           Alcotest.(check bool)
             "the health of the lane is the operator's view and is not disabled"
             true
@@ -1050,11 +1052,11 @@ let test_multi_account () =
                 | _ -> false)
              | _ -> false);
           (match op_gate with
-           | Ok (_ : Masc.Typesafeai_config.destinations) -> ()
+           | Ok (_ : Masc.System_one_config.destinations) -> ()
            | Error reason ->
              Alcotest.failf
                "Operator Keeper Board attention refused: %s"
-               (Masc.Typesafeai_config.unavailable_reason_to_string reason));
+               (Masc.System_one_config.unavailable_reason_to_string reason));
           (* MASC tools that send with a key of the host (plan D4d). Web
              search (direct handle, keeper enrichment path, and Lane Add-on
              runner) refuses host-key providers to a person before any network

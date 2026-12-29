@@ -17,13 +17,13 @@ let with_gate_http_fixture f =
   @@ fun () ->
   Masc_http_client.with_scoped_pool ~sw ~env @@ fun () ->
   Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" (Some "synthetic-jev-key") @@ fun () ->
-  Masc_test_deps.with_typesafeai_policy
-    (Masc_test_deps.shipped_typesafeai ()) @@ fun () ->
+  Masc_test_deps.with_system_one_policy
+    (Masc_test_deps.shipped_system_one ()) @@ fun () ->
   f ~sw ~net ~clock
 ;;
 
 let test_transport_diagnostics_preserve_cause_without_configured_credentials () =
-  let module Client = Masc.Typesafeai_client in
+  let module Client = Masc.System_one_client in
   let endpoint =
     "http://fixture-user:fixture-password@example.test/evaluate?access=fixture-query#fixture-fragment"
   in
@@ -36,7 +36,7 @@ let test_transport_diagnostics_preserve_cause_without_configured_credentials () 
     let failure = Client.For_testing.transport_failure ~endpoint ~api_key detail in
     let rendered = Client.refusal_to_string failure in
     Alcotest.(check string) "diagnostic cause and safe destination remain"
-      (Printf.sprintf "typesafeai: transport failure: %s url=%s normalized=%s key=[REDACTED]"
+      (Printf.sprintf "system_one: transport failure: %s url=%s normalized=%s key=[REDACTED]"
          cause displayed displayed) rendered;
     let json = Client.refusal_to_yojson failure in
     let open Yojson.Safe.Util in
@@ -50,7 +50,7 @@ let test_transport_diagnostics_preserve_cause_without_configured_credentials () 
 
 let test_failure_bodies_omit_configured_credentials () =
   with_gate_http_fixture @@ fun ~sw ~net ~clock ->
-  let module Client = Masc.Typesafeai_client in
+  let module Client = Masc.System_one_client in
   let open Yojson.Safe.Util in
   let socket = Eio.Net.listen net ~sw ~backlog:8 ~reuse_addr:true
       (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
@@ -77,7 +77,7 @@ let test_failure_bodies_omit_configured_credentials () =
     reply := status, "gateway echo " ^ api_key ^ " url=" ^ endpoint ^ suffix;
     let destination = { Client.endpoint; model = "gateway-echo-model"; api_key } in
     let failure =
-      match Client.evaluate ~clock ~destinations:(destination, []) ~state:`Null ~questions:[] () with
+      match Client.evaluate ~clock ~destinations:(Client.Servers (destination, [])) ~state:`Null ~questions:[] () with
       | Error failure ->
         (only_one ~what:"attempts" ~to_json:Client.attempt_to_yojson
            (Client.attempts failure)).refusal
@@ -87,6 +87,7 @@ let test_failure_bodies_omit_configured_credentials () =
      | Client.Http_response_failure { body; destination_uri; _ } ->
        Alcotest.(check string) "the typed observation already omits known credentials" expected body;
        Alcotest.(check string) "the typed destination is safe" displayed destination_uri
+     | Client.Order_refusal _ -> Alcotest.fail "unexpected model order"
      | Client.Transport_failure detail -> Alcotest.fail detail);
     let json = Client.refusal_to_yojson failure in
     let body = member "body" json in
@@ -103,7 +104,7 @@ let test_failure_bodies_omit_configured_credentials () =
 ;;
 
 let test_capacity_requires_one_code_at_every_destination () =
-  let module Client = Masc.Typesafeai_client in
+  let module Client = Masc.System_one_client in
   let refused body : Client.attempt =
     let destination_uri = "https://example.test" in
     { destination_uri; model = "m"
@@ -124,7 +125,7 @@ let test_capacity_requires_one_code_at_every_destination () =
 
 let () =
   Alcotest.run
-    "typesafeai_client_redaction"
+    "system_one_client_redaction"
     [ ( "judgment"
       , [ Alcotest.test_case "transport diagnostics retain cause without credentials" `Quick
             test_transport_diagnostics_preserve_cause_without_configured_credentials

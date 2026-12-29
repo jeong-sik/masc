@@ -5,7 +5,7 @@ type t =
   | Exec
   | Egress
   | Lsp
-  | Typesafeai
+  | System_one
   | Skills
   | Keeper_readers
   | Voice
@@ -70,7 +70,7 @@ let key = function
   | Exec -> "exec"
   | Egress -> "egress"
   | Lsp -> "lsp"
-  | Typesafeai -> "typesafeai"
+  | System_one -> "system_one"
   | Skills -> "skills"
   | Keeper_readers -> "keeper_readers"
   | Voice -> "voice"

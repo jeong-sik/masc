@@ -1,0 +1,36 @@
+(** An ordinary model order answering closed-choice questions. No account
+    outside the named order can be called. Only the labels travel back to
+    the caller. Neither confidence nor probabilities are inferred. *)
+
+type t
+
+val resolve : Runtime_account_access.host_account -> name:string -> (t, string) result
+(** Freeze an order's admitted HTTP and official client slots. *)
+
+type target =
+  { destination_uri : string
+  ; model : string
+  }
+
+val targets : t -> target * target list
+
+type refusal = string Exact_lane_slot_outcome.unanswered
+
+val refusal_detail : refusal -> string
+
+type answer =
+  { target : target
+  ; response : System_one_types.eval_response
+  ; request_body_sha256 : string
+  ; passed : (target * refusal) list
+  }
+
+val ask :
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  state:Yojson.Safe.t ->
+  questions:(string * System_one_types.question) list ->
+  t ->
+  (answer, (target * refusal) * (target * refusal) list) result
+(** A malformed answer advances to the next admitted slot. An HTTP receipt
+    identifies its wire body. A client receipt identifies its submitted
+    prompt including the schema. An order accepts choice questions only. *)

@@ -99,7 +99,8 @@ Claude Code·Codex처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `lane_cli_probe.md` | `bin/masc_lane_cli_probe.ml` | system+user 픽스처 쌍 |
 | `eval.calibration.few_shot.md` | `eval_calibration.ml` | 다른 프롬프트 안에 끼워짐 |
 | `goal_criterion_review.md` | `goal_criterion_agent.ml` — Goal 성공 조건의 실재성·도달 가능성 심사 | system (`primary`) |
-| `judge.board_policy.md`, `judge.board_system_one.md` | `typesafeai/typesafeai_board_attention.ml` — 전체·System One Board 관련성 정책 및 질의 | 조립용 슬롯 (`fragment`) |
+| `judge.md` (`judge.decision`) | `system_one/system_one_order.ml` — 일반 모델 순서로 질문마다 선택지 하나를 판정 | `request_json` |
+| `judge.board_policy.md`, `judge.board_system_one.md` | `system_one/system_one_board_attention.ml` — 전체·System One Board 관련성 정책 및 질의 | 조립용 슬롯 (`fragment`) |
 | `keeper.antigravity.native_none.md` | `keeper/keeper_acp_runtime.ml` — Antigravity ACP 내장 도구 차단과 MASC MCP 경로 안내 | system (`primary`) |
 | `keeper.codex.native_read.md` | `keeper/keeper_codex_runtime.ml` — Codex 내장 읽기 모드와 MASC 파일 변경 경로 안내 | system (`primary`) |
 | `keeper.fork.md`, `keeper.fork.channel.md`, `keeper.fork.panel.md` | `keeper_fork/keeper_fork_runner.ml`, `keeper/keeper_fork_walk.ml` — 독립 분기 작업, 채널 응답 분기, 라디오 패널 분기 | system (`primary`) |
@@ -110,7 +111,7 @@ Claude Code·Codex처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `keeper.vision.extraction_query.md`, `keeper.vision.output.md`, `keeper.vision.request_header.md` | `keeper/keeper_vision_ingest.ml`, `keeper/keeper_vision_tool.ml` — 첨부 이미지 텍스트 추출 질의, 요청 안내, 출력 지침 | system / user (`primary`) |
 | `librarian.context_review.md` | `keeper/keeper_librarian_context_review.ml` — 작업 문맥 변경안의 의미 보존 검토 | 조립용 슬롯 (`fragment`) |
 | `runtime_verification.challenge.md` | `runtime/runtime_verification.ml` — 런타임 연결 점검 시 도구 호출·반환 확인 질의 | user (`primary`) |
-| `skill.applicability.md`, `skill.applicability_advice.md`, `skill.applicability_projection.md`, `skill.applicability_unavailable.md` | `typesafeai/typesafeai_skill_applicability.ml`, `keeper/keeper_instruction_skill.ml` — 고정 Skill 적용 적합성 판정 및 안내 투영 | 조립용 슬롯 (`fragment`) |
+| `skill.applicability.md`, `skill.applicability_advice.md`, `skill.applicability_projection.md`, `skill.applicability_unavailable.md` | `system_one/system_one_skill_applicability.ml`, `keeper/keeper_instruction_skill.ml` — 고정 Skill 적용 적합성 판정 및 안내 투영 | 조립용 슬롯 (`fragment`) |
 
 ## 파일 경계의 규칙
 

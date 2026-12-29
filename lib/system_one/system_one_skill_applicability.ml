@@ -1,5 +1,5 @@
-module Client = Typesafeai_client
-module Types = Typesafeai_types
+module Client = System_one_client
+module Types = System_one_types
 
 type decision = Applicable | Not_applicable | Insufficient_context
 
@@ -22,7 +22,7 @@ type outcome =
   | Judged of Client.evaluated * decision Types.decoded_choice
 
 type t =
-  | Skipped of Typesafeai_config.unavailable_reason
+  | Skipped of System_one_config.unavailable_reason
   | Context_unavailable
   | Question_unavailable of string
   | Clock_unavailable
@@ -38,10 +38,21 @@ let not_asked ~keeper_id ~reason unavailable =
   unavailable
 ;;
 
+let distribution_fields (judgment : decision Types.decoded_choice) =
+  match judgment.distribution with
+  | None -> []
+  | Some { confidence; reported_probabilities; reported_probability_sum } ->
+    [ "confidence", `Float confidence
+    ; "reported_probability_sum", `Float reported_probability_sum
+    ; "reported_probabilities", `Assoc (List.map
+        (fun (choice, probability) -> label choice, `Float probability) reported_probabilities)
+    ]
+;;
+
 let assess ?clock ~keeper_id ~context ~reference ~body () =
-  match Typesafeai_config.skill_applicability_destinations ~keeper_id with
+  match System_one_config.for_keeper (System_one_config.current ()) Skill_applicability ~keeper_id with
   | Error reason -> Skipped reason
-  | Ok ((first, rest) as armed) ->
+  | Ok armed ->
     let question () =
       let open Result.Syntax in
       let* applicable = Prompt_registry.render_prompt_template Prompt_names.skill_applicability_applicable [] in
@@ -64,7 +75,8 @@ let assess ?clock ~keeper_id ~context ~reference ~body () =
       | Ok _, None -> not_asked ~keeper_id ~reason:"the turn has no clock" Clock_unavailable
       | Ok (choices, question), Some clock ->
        let requested_models =
-         List.map (fun (destination : Client.destination) -> destination.model) (first :: rest)
+         let first, rest = Client.identify_all armed in
+         List.map (fun (destination : Client.destination_id) -> destination.model) (first :: rest)
        in
        let body_sha256 = Agent_core_sha256.hex body in
        let state = `Assoc
@@ -109,13 +121,10 @@ let assess ?clock ~keeper_id ~context ~reference ~body () =
             ; "model", `String evaluated.response.model
             ; "request_body_sha256", `String evaluated.request_body_sha256 ]
         | Judged (evaluated, judgment) -> observe
-            [ "status", `String "judged"; "model", `String evaluated.response.model
+            ([ "status", `String "judged"; "model", `String evaluated.response.model
             ; "request_body_sha256", `String evaluated.request_body_sha256
             ; "decision", `String (label judgment.choice)
-            ; "reported_probability_sum", `Float judgment.reported_probability_sum
-            ; "reported_probabilities", `Assoc (List.map
-                (fun (choice, probability) -> label choice, `Float probability)
-                judgment.reported_probabilities) ]);
+            ] @ distribution_fields judgment));
        Evaluated { reference; body_sha256; requested_models; outcome })
 ;;
 
@@ -131,7 +140,7 @@ let evaluated_fields (evaluated : Client.evaluated) =
 let to_yojson = function
   | Skipped reason -> `Assoc
       [ "status", `String "skipped"
-      ; "reason", `String (Typesafeai_config.unavailable_reason_to_string reason) ]
+      ; "reason", `String (System_one_config.unavailable_reason_to_string reason) ]
   | Context_unavailable -> `Assoc
       [ "status", `String "unavailable"; "reason", `String "turn_context_unavailable" ]
   | Question_unavailable reason -> `Assoc
@@ -150,11 +159,7 @@ let to_yojson = function
       | Judged (evaluated, judgment) ->
         [ "status", `String "judged"
         ; "decision", `String (label judgment.choice)
-        ; "confidence", `Float judgment.confidence
-        ; "reported_probability_sum", `Float judgment.reported_probability_sum
-        ; "reported_probabilities", `Assoc (List.map
-            (fun (choice, probability) -> label choice, `Float probability) judgment.reported_probabilities)
-        ] @ evaluated_fields evaluated
+        ] @ distribution_fields judgment @ evaluated_fields evaluated
     in
     `Assoc ([ "reference", Skill_reference.to_yojson reference
             ; "body_sha256", `String body_sha256

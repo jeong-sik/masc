@@ -668,26 +668,26 @@ let test_jev_unavailable_clock_sends_no_request_and_preserves_policy_precedence 
   let server = Exact_output_fixture.start_server ~sw ~net ~clock
       (Exact_output_fixture.Reply
          {|{"model":"fixture-jev","answers":{"applicability":{"type":"choice","choice":"applicable","confidence":1,"probabilities":{"applicable":1,"not_applicable":0,"insufficient_context":0}}}}|}) in
-  let policy = { (Masc_test_deps.shipped_typesafeai ()) with skill_applicability = true;
-      destinations = ({ (fst (Masc_test_deps.shipped_typesafeai ()).Runtime_schema.destinations) with endpoint = server.base_url }, []) } in
+  let policy = { (Masc_test_deps.shipped_system_one ()) with skill_applicability = true;
+      default_route = Decision_servers ({ (fst (Masc_test_deps.decision_servers (Masc_test_deps.shipped_system_one ()))) with endpoint = server.base_url }, []) } in
   Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" (Some "synthetic-skill-key") @@ fun () ->
-  let assess context = Typesafeai_skill_applicability.assess ~keeper_id:"skill-fixture"
+  let assess context = System_one_skill_applicability.assess ~keeper_id:"skill-fixture"
       ~context ~reference ~body () in
   let inspect ~status ~reason assessment =
     let open Yojson.Safe.Util in
-    let observed = Typesafeai_skill_applicability.to_yojson assessment in
+    let observed = System_one_skill_applicability.to_yojson assessment in
     check string "assessment remains explicit" status (observed |> member "status" |> to_string);
     check string "the owning unavailable reason is preserved" reason (observed |> member "reason" |> to_string);
     check bool "no invented model advice" true
-      (Option.is_none (Result.get_ok (Typesafeai_skill_applicability.model_advice assessment)));
+      (Option.is_none (Result.get_ok (System_one_skill_applicability.model_advice assessment)));
     check int "unavailable assessment sends no HTTP request" 0 (Exact_output_fixture.post_count server)
   in
-  Masc_test_deps.with_typesafeai_policy policy (fun () ->
+  Masc_test_deps.with_system_one_policy policy (fun () ->
     inspect ~status:"unavailable" ~reason:"clock_unavailable"
       (assess (Some (fun () -> `Assoc [ "request", `String "inspect the current task" ])));
     inspect ~status:"unavailable" ~reason:"turn_context_unavailable" (assess None));
   List.iter (fun (policy, reason) ->
-    Masc_test_deps.with_typesafeai_policy policy (fun () ->
+    Masc_test_deps.with_system_one_policy policy (fun () ->
       inspect ~status:"skipped" ~reason (assess None)))
     [ { policy with skill_applicability = false }, "skill_applicability_disabled"
     ; { policy with excluded_keepers = [ "skill-fixture" ] }, "keeper_excluded" ]
@@ -740,11 +740,11 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
         ; response "not-an-offered-choice"
         ; response ~extra_answers:[ "surplus", `Assoc [ "type", `String "noul"; "noul", `Float 1.0 ] ] "applicable"
         ; "not-json"; response "applicable" ]) in
-  let policy = { (Masc_test_deps.shipped_typesafeai ()) with
+  let policy = { (Masc_test_deps.shipped_system_one ()) with
       skill_applicability = true;
-      destinations = ({ (fst (Masc_test_deps.shipped_typesafeai ()).Runtime_schema.destinations) with endpoint = server.base_url }, []) } in
+      default_route = Decision_servers ({ (fst (Masc_test_deps.decision_servers (Masc_test_deps.shipped_system_one ()))) with endpoint = server.base_url }, []) } in
   Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" (Some "synthetic-skill-key") @@ fun () ->
-  Masc_test_deps.with_typesafeai_policy policy @@ fun () ->
+  Masc_test_deps.with_system_one_policy policy @@ fun () ->
   let captured = ref None in
   let call_number = ref 0 in
   let persist ~case ~wire_outcome ~output =
@@ -759,7 +759,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
   let tool = Masc.Keeper_instruction_skill.make_instruction_skill_tool
       ~config:(Masc.Workspace.default_config (Sys.getcwd ()))
       ~assess_applicability:(fun ~reference ~body ->
-        let assessment = Masc.Typesafeai_skill_applicability.assess ~clock ~keeper_id:"skill-fixture"
+        let assessment = Masc.System_one_skill_applicability.assess ~clock ~keeper_id:"skill-fixture"
           ~context:(Some (fun () -> `Assoc [ "request", `String "inspect the current task" ]))
           ~reference ~body () in
         received_assessment := Some assessment; assessment)
@@ -828,7 +828,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
   let no_context_tool = Masc.Keeper_instruction_skill.make_instruction_skill_tool
       ~config:(Masc.Workspace.default_config (Sys.getcwd ()))
       ~assess_applicability:(fun ~reference ~body ->
-        Masc.Typesafeai_skill_applicability.assess ~clock ~keeper_id:"skill-fixture"
+        Masc.System_one_skill_applicability.assess ~clock ~keeper_id:"skill-fixture"
           ~context:None ~reference ~body ())
       ~on_result:(fun ~input:_ result -> captured := Some result)
       ~available_list
@@ -846,7 +846,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
   ignore (run_skill_tool tool (`Assoc [ "name", `String "guide" ]));
   check int "unavailable reference does not call JEV" sent (Exact_output_fixture.post_count server);
   List.iter (fun policy ->
-    Masc_test_deps.with_typesafeai_policy policy (fun () ->
+    Masc_test_deps.with_system_one_policy policy (fun () ->
       let output = run_skill_tool tool (Reference.to_yojson reference) in
       check bool "policy skip leaves body readable" true
         (String_util.contains_substring output "FROZEN_SKILL_BODY");
@@ -887,14 +887,14 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
   let near_selected = skill_of_reference near_snapshot near_reference in
   let near_server = Exact_output_fixture.start_server ~sw ~net ~clock
       (Exact_output_fixture.Reply (response "applicable")) in
-  Masc_test_deps.with_typesafeai_policy { policy with
-      destinations = ({ (fst (Masc_test_deps.shipped_typesafeai ()).Runtime_schema.destinations) with endpoint = near_server.base_url }, []) }
+  Masc_test_deps.with_system_one_policy { policy with
+      default_route = Decision_servers ({ (fst (Masc_test_deps.decision_servers (Masc_test_deps.shipped_system_one ()))) with endpoint = near_server.base_url }, []) }
     (fun () ->
       let received_assessment = ref None in
       let near_tool = Masc.Keeper_instruction_skill.make_instruction_skill_tool
           ~config:(Masc.Workspace.default_config log_root)
           ~assess_applicability:(fun ~reference ~body ->
-            let assessment = Masc.Typesafeai_skill_applicability.assess ~clock ~keeper_id:"skill-fixture"
+            let assessment = Masc.System_one_skill_applicability.assess ~clock ~keeper_id:"skill-fixture"
               ~context:(Some (fun () -> `Assoc [ "request", `String "inspect the current task" ]))
               ~reference ~body () in
             received_assessment := Some assessment; assessment)
@@ -939,8 +939,8 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
   let blocked = Exact_output_fixture.start_server ~sw ~net ~clock
       ~on_request_before_reply:(fun () -> Eio.Fiber.await_cancel ())
       (Exact_output_fixture.Reply (response "applicable")) in
-  Masc_test_deps.with_typesafeai_policy { policy with
-      destinations = ({ (fst (Masc_test_deps.shipped_typesafeai ()).Runtime_schema.destinations) with endpoint = blocked.base_url }, []) } @@ fun () ->
+  Masc_test_deps.with_system_one_policy { policy with
+      default_route = Decision_servers ({ (fst (Masc_test_deps.decision_servers (Masc_test_deps.shipped_system_one ()))) with endpoint = blocked.base_url }, []) } @@ fun () ->
   captured := None;
   let cancellation, resolve_cancellation = Eio.Promise.create () in
   let pending = Eio.Fiber.fork_promise ~sw (fun () ->

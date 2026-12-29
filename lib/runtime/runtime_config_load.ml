@@ -194,7 +194,7 @@ type materialized_config =
   ; media : Runtime_schema.media_overrides
   ; lanes : Runtime_lane.t list
   ; lsp_servers : (string * (string * string list)) list
-  ; typesafeai : Runtime_schema.typesafeai
+  ; system_one : Runtime_schema.system_one
   ; browser : Browser_configuration.t
   ; machines : Machine_configuration.t
   ; media_readers : Runtime_schema.media_reader_decl list
@@ -440,7 +440,7 @@ let materialize_config
     ; media = cfg.media
     ; lanes
     ; lsp_servers = cfg.lsp_servers
-    ; typesafeai = cfg.typesafeai
+    ; system_one = cfg.system_one
     ; browser = cfg.browser
     ; machines = cfg.machines
     ; media_readers = cfg.media_readers

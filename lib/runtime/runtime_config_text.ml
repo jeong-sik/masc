@@ -169,11 +169,14 @@ let remove_egress_allow_text content ~keeper_name =
 (* A Keeper asks its assigned order, or the default when unassigned.
    An operator Keeper can then ask the spare. *)
 type route_reference =
+  | Decision_order of Runtime_schema.system_one_job option
   | Keeper_assignment of string
   | Default_runtime
   | Spare_lane
 
 let route_reference_to_string = function
+  | Decision_order None -> "[system_one].order"
+  | Decision_order (Some job) -> "[system_one.routes]." ^ Runtime_schema.system_one_job_key job
   | Keeper_assignment keeper_name -> Printf.sprintf "[%s].%s" assignments_table keeper_name
   | Default_runtime -> "[runtime].default, which every keeper without an assignment walks"
   | Spare_lane -> "[runtime].spare, which operator keeper turns walk after their own route"
@@ -336,9 +339,15 @@ let order_references (config : Runtime_schema.config) ~order =
     | Some id when names_order id -> [ reference ]
     | Some _ | None -> []
   in
+  let decision job = function
+    | Runtime_schema.Model_order id -> named_by (Decision_order job) (Some id)
+    | Runtime_schema.Decision_servers _ -> []
+  in
   List.filter_map
     (fun (keeper, target) -> if names_order target then Some (Keeper_assignment keeper) else None)
     config.keeper_assignments
   @ named_by Default_runtime config.default_runtime_id
   @ named_by Spare_lane config.spare_lane_id
+  @ decision None config.system_one.default_route
+  @ List.concat_map (fun (job, route) -> decision (Some job) route) config.system_one.routes
 ;;

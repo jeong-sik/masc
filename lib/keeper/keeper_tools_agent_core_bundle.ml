@@ -768,7 +768,7 @@ let make_tool_bundle_for_capability_surface
                        (turn.Keeper_gate.snapshot ()))
                   gate_context
               in
-              Typesafeai_skill_applicability.assess
+              System_one_skill_applicability.assess
                 ?clock
                 ~keeper_id:meta.name
                 ~context

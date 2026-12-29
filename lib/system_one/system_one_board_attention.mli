@@ -1,6 +1,5 @@
-(** TypeSafe AI System One adapter for Board Attention Candidate judgment.
-    Evaluates relevance in one System One request that returns a choice with
-    its confidence, bypassing free-text LLM generation. *)
+(** System One adapter for Board Attention Candidate judgment.
+    Evaluates relevance as a choice, with confidence only for decision servers. *)
 
 type assessment =
   | Decided of Keeper_board_attention_judgment.t
@@ -10,11 +9,10 @@ type assessment =
 type judged =
   { assessment : assessment
   ; provenance : Keeper_board_attention_candidate.system_one_provenance
-      (** The configured destination, exact request-body digest, and the model
-          the System One response says answered. *)
-  ; confidence : float
-      (** Validated 0..1 confidence. The Board attention flow sends a decision
-          below its settle floor to the LLM lane. *)
+      (** The answering destination, request digest and model. *)
+  ; confidence : float option
+      (** A server reports confidence in [0,1]. A model order
+          has no numeric confidence. Both can request review. *)
   }
 
 type review_reason = Low_confidence | Comment_relevance
@@ -22,7 +20,7 @@ type settlement = Settle | Review of review_reason
 
 val settlement :
   floor:float ->
-  confidence:float ->
+  confidence:float option ->
   signal:Board_dispatch.board_signal ->
   Keeper_board_attention_judgment.t ->
   settlement
@@ -32,7 +30,7 @@ val settlement :
 
 val judge_candidate :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  destinations:Typesafeai_config.destinations ->
+  destinations:System_one_config.destinations ->
   candidate:Keeper_board_attention_candidate.candidate ->
   unit ->
   (judged, string) result
@@ -43,11 +41,13 @@ val judge_candidate :
 
 val judge_candidates :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  destinations:Typesafeai_config.destinations ->
+  destinations:System_one_config.destinations ->
   candidates:Keeper_board_attention_candidate.candidate list ->
   unit ->
   ((Keeper_board_attention_candidate.candidate * (judged, string) result) list, string) result
 (** Evaluate one signal with one question per candidate. All candidates must
     carry the same signal and distinct identities. Empty input makes no call.
     Transport failures and structurally malformed responses affect the batch.
-    Missing answers and decoded but unoffered choices affect only their candidate. Callers apply keeper exclusions before calling. *)
+    A model order must answer the whole batch. A decision server's missing
+    or unoffered choices affect only their candidate. Callers apply Keeper
+    exclusions before calling. *)

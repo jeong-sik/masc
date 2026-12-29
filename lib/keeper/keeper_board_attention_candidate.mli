@@ -50,7 +50,7 @@ type judgment_source =
           to name and none is invented: the slot id is the whole
           provenance. *)
   | Vendor_system_one of system_one_provenance
-      (** TypeSafe AI System One answered before any catalog slot was tried.
+      (** System One answered before any catalog slot was tried.
           It is not a slot and no AGENT_CORE attempt was allocated, so there
           is no receipt. Its own provenance identifies the outbound request
           and the response that answered it. *)

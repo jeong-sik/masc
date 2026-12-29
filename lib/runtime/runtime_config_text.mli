@@ -50,6 +50,7 @@ val set_workspace_pool :
 
 (** A place in runtime.toml that names an order. *)
 type route_reference =
+  | Decision_order of Runtime_schema.system_one_job option
   | Keeper_assignment of string  (** [\[runtime.assignments\].<keeper>] *)
   | Default_runtime  (** [\[runtime\].default] *)
   | Spare_lane  (** [\[runtime\].spare] *)
@@ -91,4 +92,4 @@ val remove_own_exec_ssh_endpoint_text :
     the registry does not hold it. Pure. *)
 
 val order_references : Runtime_schema.config -> order:string -> route_reference list
-(** The assignments, default and spare that name this order. *)
+(** The assignments, default, spare and System One routes that name this order. *)

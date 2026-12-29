@@ -311,8 +311,8 @@ let make_health_json ?(listener = default_listener) ~request_authority request =
         | None ->
           Server_keeper_waiting_inventory.health_placeholder ~status:Health_status.Unavailable)
   in
-  let typesafeai_json =
-    compute_section ~name:"typesafeai" ~timings Server_typesafeai_health.health_json
+  let system_one_json =
+    compute_section ~name:"system_one" ~timings Server_system_one_health.health_json
   in
   let fd_accountant_json =
     compute_section ~name:"fd_accountant" ~timings fd_accountant_snapshot_json
@@ -418,7 +418,7 @@ let make_health_json ?(listener = default_listener) ~request_authority request =
     ("keeper_hitl_gate", keeper_hitl_gate_json);
     ("keeper_event_queue", keeper_event_queue_json);
     ("keeper_waiting_inventory", keeper_waiting_inventory_json);
-    ("typesafeai", typesafeai_json);
+    ("system_one", system_one_json);
     ("skill_catalog", skill_catalog_json);
     ("dashboard_bundle", dashboard_bundle_json);
     (* Paused-keeper visibility: a keeper with [meta.paused = true] does not

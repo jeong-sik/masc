@@ -1,6 +1,6 @@
 (** Host retrieval when the current request cannot call or load the shared
     reader. No memory mutation or broad briefing substitution occurs.
-    Honors the TypeSafe lane switch, credentials and Keeper exclusion. Model
+    Honors the System One lane switch, credentials and Keeper exclusion. Model
     calls persist their request and response. Changed ledger/source evidence
     prevents publishing that selection; failures remain explicit. *)
 

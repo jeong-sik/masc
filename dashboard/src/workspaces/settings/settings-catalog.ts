@@ -160,14 +160,14 @@ export const SETTINGS_PAGES = [
     sections: [],
   },
   {
-    id: 'typesafeai',
+    id: 'system_one',
     group: 'keepers',
-    title: { ko: '판단 맡기기 (TypeSafe AI)', en: 'Outside decisions (TypeSafe AI)' },
-    about: { ko: '새 글을 볼 Keeper 고르기 같은 판단을 외부 서비스 TypeSafe AI에 맡길지 정합니다.', en: 'Choose which decisions, such as who sees a new post, go to TypeSafe AI, an outside service.' },
+    title: { ko: '판단 맡기기 (System One)', en: 'System One decisions' },
+    about: { ko: '판단을 맡길 일반 모델 순서나 판정 전용 서버를 정합니다. 보드, 문맥, 스킬, 공유 기억에 각각 다른 경로를 쓸 수 있습니다.', en: 'Use a model order or a decision server for each job. A job’s route replaces the default.' },
     sections: [
-      { id: 'service', title: { ko: '서비스', en: 'Service' }, holds: ['typesafeai.enabled', 'typesafeai.excluded_keepers'] },
-      { id: 'questions', title: { ko: '맡기는 판단', en: 'What it decides' }, holds: ['typesafeai.board_attention', 'typesafeai.board_attention_confidence_floor', 'typesafeai'] },
-      { id: 'servers', title: { ko: '물어볼 서버', en: 'Servers it asks' }, holds: ['typesafeai.destinations'], closed: true },
+      { id: 'service', title: { ko: '서비스', en: 'Service' }, holds: ['system_one.enabled', 'system_one.excluded_keepers'] },
+      { id: 'questions', title: { ko: '맡기는 판단', en: 'What it decides' }, holds: ['system_one.board_attention', 'system_one.board_attention_confidence_floor', 'system_one'] },
+      { id: 'servers', title: { ko: '모델 순서와 판정 서버', en: 'Model orders and decision servers' }, holds: ['system_one.order', 'system_one.destinations', 'system_one.routes'], closed: true },
     ],
   },
   {

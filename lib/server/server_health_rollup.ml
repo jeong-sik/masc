@@ -26,7 +26,7 @@ let rolled_up_section_names =
     "keeper_hitl_gate";
     "keeper_event_queue";
     "keeper_waiting_inventory";
-    "typesafeai";
+    "system_one";
     "skill_catalog";
     "schedule_runner";
     "runtime_startup_degradation";

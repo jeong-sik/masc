@@ -6,12 +6,17 @@ type destination =
   ; api_key : string
   }
 
+type destinations =
+  | Servers of (destination * destination list)
+  | Order of System_one_order.t
+
 type destination_id =
   { destination_uri : string
   ; model : string
   }
 
 type refusal =
+  | Order_refusal of System_one_order.refusal
   | Transport_failure of string
   | Http_response_failure of
       { status : int
@@ -32,7 +37,7 @@ type failure =
   }
 
 type evaluated =
-  { response : Typesafeai_types.eval_response
+  { response : System_one_types.eval_response
   ; destination : destination_id
   ; request_body_sha256 : string
   ; passed_over : attempt list
@@ -50,6 +55,17 @@ let identify (destination : destination) : destination_id =
   { destination_uri = endpoint_for_observation destination.endpoint
   ; model = destination.model
   }
+;;
+
+let order_id (target : System_one_order.target) : destination_id =
+  { destination_uri = target.destination_uri; model = target.model }
+;;
+
+let identify_all = function
+  | Servers (first, rest) -> identify first, List.map identify rest
+  | Order order ->
+    let first, rest = System_one_order.targets order in
+    order_id first, List.map order_id rest
 ;;
 
 let destination_id_to_yojson ({ destination_uri; model } : destination_id) =
@@ -76,12 +92,15 @@ let transport_failure ~endpoint ~api_key detail =
 ;;
 
 let refusal_to_string = function
-  | Transport_failure detail -> "typesafeai: transport failure: " ^ detail
+  | Order_refusal reason -> System_one_order.refusal_detail reason
+  | Transport_failure detail -> "system_one: transport failure: " ^ detail
   | Http_response_failure { status; destination_uri; detail; _ } ->
-    Printf.sprintf "typesafeai: HTTP %d returned by %s: %s" status destination_uri detail
+    Printf.sprintf "system_one: HTTP %d returned by %s: %s" status destination_uri detail
 ;;
 
 let refusal_to_yojson = function
+  | Order_refusal reason ->
+    `Assoc [ "kind", `String "order"; "detail", `String (System_one_order.refusal_detail reason) ]
   | Transport_failure detail ->
     `Assoc [ "kind", `String "transport"; "detail", `String detail ]
   | Http_response_failure { status; destination_uri; body; detail } ->
@@ -116,7 +135,7 @@ let failure_to_string failure =
   match attempts failure with
   | [ only ] -> refusal_to_string only.refusal
   | asked ->
-    "typesafeai: every destination refused: "
+    "system_one: every destination refused: "
     ^ String.concat
         "; "
         (List.map
@@ -131,6 +150,8 @@ let failure_to_string failure =
 
 let refusal_summary ({ destination_uri; refusal; _ } : attempt) =
   match refusal with
+  | Order_refusal reason ->
+    Printf.sprintf "%s: %s" destination_uri (System_one_order.refusal_detail reason)
   | Transport_failure detail -> Printf.sprintf "%s did not answer: %s" destination_uri detail
   | Http_response_failure { status = 200; _ } ->
     Printf.sprintf "the answer of %s could not be read" destination_uri
@@ -152,7 +173,7 @@ let failure_to_yojson failure =
 (* One destination: post the body with its model id and decode what it
    returns. [Error] is that destination's refusal. *)
 let ask ~clock ~state ~questions { endpoint; model; api_key } =
-  let request_json = Typesafeai_types.request_to_yojson ~model ~state ~questions in
+  let request_json = System_one_types.request_to_yojson ~model ~state ~questions in
   let body = Yojson.Safe.to_string request_json in
   let request_body_sha256 = Agent_core_sha256.hex body in
   let headers =
@@ -185,7 +206,7 @@ let ask ~clock ~state ~questions { endpoint; model; api_key } =
       | json -> Ok json
       | exception Yojson.Json_error msg -> failed ("invalid response JSON: " ^ msg)
     in
-    (match Typesafeai_types.eval_response_of_yojson parsed_json with
+    (match System_one_types.eval_response_of_yojson parsed_json with
      | Error detail -> failed detail
      | Ok response -> Ok (response, request_body_sha256))
   else
@@ -202,6 +223,10 @@ type refusal_class =
   | Transport
 
 let refusal_class = function
+  | Order_refusal (Refused _) -> Request_refused
+  | Order_refusal (Silent (Unusable _)) -> Response_unusable
+  | Order_refusal (Silent (Not_called | Unavailable | Busy)) -> Server_error
+  | Order_refusal (Silent (Overdue | Lost)) -> Transport
   | Transport_failure _ -> Transport
   | Http_response_failure { status; _ } ->
     if status = 402 then Payment_required
@@ -274,7 +299,7 @@ let destination_outcomes () = Outcomes.bindings (Atomic.get outcomes)
    or too large says nothing about the next. A request that really is wrong
    costs one refused call per destination and ends with all of them on
    record. *)
-let evaluate
+let evaluate_servers
       ~clock
       ~destinations:(first, rest)
       ~state
@@ -316,6 +341,33 @@ let evaluate
   walk None first rest
 ;;
 
+let evaluate_order ~clock ~state ~questions order =
+  let record ((target : System_one_order.target), reason) =
+    let id = order_id target in
+    let refusal = Order_refusal reason in
+    (match reason with
+     | Silent Not_called -> ()
+     | Silent (Unavailable | Busy | Overdue | Lost | Unusable _) | Refused _ ->
+       note_refusal id ~at:(Time_compat.now ()) refusal);
+    { destination_uri = id.destination_uri; model = id.model; refusal }
+  in
+  match System_one_order.ask ~clock ~state ~questions order with
+  | Ok { target; response; request_body_sha256; passed } ->
+    let passed_over = List.map record passed in
+    let destination = order_id target in
+    note_answer destination ~at:(Time_compat.now ());
+    Ok { response; destination; request_body_sha256; passed_over }
+  | Error (first, rest) ->
+    let first_attempt = record first in
+    Error { first_attempt; later_attempts = List.map record rest }
+;;
+
+let evaluate ~clock ~destinations ~state ~questions () =
+  match destinations with
+  | Servers destinations -> evaluate_servers ~clock ~destinations ~state ~questions ()
+  | Order order -> evaluate_order ~clock ~state ~questions order
+;;
+
 module For_testing = struct
   let transport_failure = transport_failure
 end
@@ -332,5 +384,7 @@ let failure_kind failure =
           | _ -> false)
        | _ -> false
        with Yojson.Json_error _ -> false)
+    | Order_refusal (Refused (Sized _)) -> true
+    | Order_refusal (Refused Unsized | Silent _)
     | Transport_failure _ | Http_response_failure _ -> false in
   if List.for_all capacity (attempts failure) then Capacity_refused else Other_refusal

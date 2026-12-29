@@ -1,4 +1,4 @@
-module Types = Typesafeai_types
+module Types = System_one_types
 
 type candidate = { id : string; summary : string }
 type use = For_current_decision | For_comparison

@@ -21,6 +21,7 @@ export type Refusal =
       readonly code: 'order_in_use'
       readonly order: string
       readonly keepers: readonly string[]
+      readonly decisions: readonly string[]
       readonly isDefault: boolean
       readonly isSpare: boolean
     }
@@ -95,8 +96,8 @@ function readRefusal(raw: Readonly<Record<string, unknown>>): Refusal | null {
     case 'accounts_undecided':
       return typeof service === 'string' && isStringArray(raw.accounts) ? { code, service, accounts: raw.accounts } : null
     case 'order_in_use':
-      return typeof order === 'string' && isStringArray(raw.keepers) && typeof raw.default === 'boolean' && typeof raw.spare === 'boolean'
-        ? { code, order, keepers: raw.keepers, isDefault: raw.default, isSpare: raw.spare }
+      return typeof order === 'string' && isStringArray(raw.keepers) && isStringArray(raw.decisions) && typeof raw.default === 'boolean' && typeof raw.spare === 'boolean'
+        ? { code, order, keepers: raw.keepers, decisions: raw.decisions, isDefault: raw.default, isSpare: raw.spare }
         : null
     case 'order_exists':
     case 'order_absent':

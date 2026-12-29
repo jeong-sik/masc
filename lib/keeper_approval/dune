@@ -15,6 +15,7 @@
   masc.keeper_failure_taxonomy
   masc.keeper_metrics
   masc.keeper_runtime
+  masc.masc_types
   masc.otel_metric_store
   masc_core
   masc_log

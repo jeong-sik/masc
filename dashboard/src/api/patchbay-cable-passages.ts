@@ -36,6 +36,7 @@ const patchbayCablePassagesQuery = graphql`
           eventRef
           turnHistory {
             runningSince
+            runningRef
             boundary
             attempts {
               turnRef

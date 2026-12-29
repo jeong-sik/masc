@@ -241,18 +241,18 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
     const selected = { ref: 'id-a', verificationId: 'vrf-a' }
     const newest: CablePassageLine[] = [
       { ...lineOf('same-task', 1, false), event: { ...selected, history: {
-        keeper: 'k-1', boundary: 'LOG_START', runningSince: null,
+        keeper: 'k-1', boundary: 'LOG_START', running: null,
         attempts: [
           { ref: 'turn-1', start: 10, end: 20, until: 21, outcome: 'ERRORED' },
           { ref: 'turn-3', start: 24, end: 35, until: 36, outcome: 'COMPLETED' },
         ],
       } } },
       { ...lineOf('same-task', 1, true), keeperName: 'k-2', event: { ...selected, history: {
-        keeper: 'k-2', boundary: 'WINDOW_LIMIT', runningSince: 11, attempts: [],
+        keeper: 'k-2', boundary: 'WINDOW_LIMIT', running: { ref: 'turn-2', start: 11 }, attempts: [],
       } } },
       { ...lineOf('same-task', 1, true), keeperName: 'k-3', event: { ...selected, history: null } },
       { ...lineOf('same-task', 1, true), keeperName: 'k-4', event: { ...selected, history: {
-        keeper: 'k-4', boundary: 'WINDOW_LIMIT', runningSince: null, attempts: [],
+        keeper: 'k-4', boundary: 'WINDOW_LIMIT', running: null, attempts: [],
       } } },
       { ...lineOf('same-task', 1, false), keeperName: 'other', event: {
         ref: 'id-b', verificationId: 'vrf-b', history: null,

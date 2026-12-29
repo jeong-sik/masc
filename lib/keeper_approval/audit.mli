@@ -204,6 +204,8 @@ val day_string_of_ts : float -> string
 
 type resolved_history =
   { resolved_rows : Yojson.Safe.t list
+    (** Includes the physical [turn_ref] from the recorded request origin,
+        or null. A Keeper's turn counter alone does not identify a turn. *)
   ; resolved_matched : int
   ; resolved_limit : int
   ; resolved_window_minutes : int

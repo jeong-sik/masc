@@ -1027,7 +1027,7 @@ let test_approval_rules_and_unavailable () =
 let test_recent_resolved_paging_and_clamping () =
   with_workspace @@ fun ~base_path ~config ->
   let now = Unix.gettimeofday () in
-  let write_resolved ~id ~offset ~decision =
+  let write_resolved ~id ~offset ~decision extra_fields =
     ignore
       (Audit.record_resolved
          ~base_path
@@ -1044,13 +1044,17 @@ let test_recent_resolved_paging_and_clamping () =
          ~decision
          ~summary_status:Rules_types.Summary_not_requested
          ~exact_attempt:Rules_types.Exact_unbound
-         ~extra_fields:[]
+         ~extra_fields
          ()
        : Audit.resolved_receipt)
   in
-  write_resolved ~id:"ap-old" ~offset:30.0 ~decision:Rules_types.Decision.Approve;
-  write_resolved ~id:"ap-mid" ~offset:20.0 ~decision:(Rules_types.Decision.Reject "needs review");
-  write_resolved ~id:"ap-new" ~offset:10.0 ~decision:Rules_types.Decision.Approve;
+  let turn_ref = Ids.Turn_ref.make ~trace_id:"trace-a" ~absolute_turn:10 in
+  let operation_id = Keeper_operation_id.of_string "op-a" |> Result.get_ok in
+  let origin = Keeper_approval_origin.direct_operation ~operation_id ~turn_ref in
+  write_resolved ~id:"ap-old" ~offset:30.0 ~decision:Rules_types.Decision.Approve [];
+  write_resolved ~id:"ap-mid" ~offset:20.0 ~decision:(Rules_types.Decision.Reject "needs review")
+    ["origin", Keeper_approval_origin.to_yojson origin];
+  write_resolved ~id:"ap-new" ~offset:10.0 ~decision:Rules_types.Decision.Approve [];
   let query_for ~limit ~window =
     Printf.sprintf
       {|{
@@ -1068,6 +1072,7 @@ let test_recent_resolved_paging_and_clamping () =
                 decisionReason
                 resolvedAt
                 turnId
+                turnRef
                 taskId
                 goalId
                 actor
@@ -1111,6 +1116,9 @@ let test_recent_resolved_paging_and_clamping () =
     [ "ap-new"; "ap-mid" ]
     (List.map (fun r -> r |> member "approvalId" |> to_string) items);
   let second = List.nth items 1 in
+  Alcotest.(check (list (option string))) "a matching counter cannot invent a missing trace"
+    [None; Some (Ids.Turn_ref.to_string turn_ref)]
+    (List.map (fun item -> item |> member "turnRef" |> to_string_option) items);
   Alcotest.(check string) "decisionKind REJECT" "REJECT" (second |> member "decisionKind" |> to_string);
   Alcotest.(check string) "decisionReason" "needs review" (second |> member "decisionReason" |> to_string);
   Alcotest.(check string) "decisionSource" "HUMAN_OPERATOR" (second |> member "decisionSource" |> to_string);

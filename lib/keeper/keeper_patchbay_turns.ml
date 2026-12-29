@@ -13,20 +13,23 @@ type attempt = {
 
 type boundary = Log_start | Window_limit | Read_error
 type running = { running_ref : Ids.Turn_ref.t; started_at : float }
-type history = { attempts : attempt list; boundary : boundary; running_since : float option }
+type history = { attempts : attempt list; boundary : boundary; active : running option }
 
 type selection = Skip | Latest | For_event of Agent_core_sha256.t
-type latest = Unobserved | Unreadable | Running of float | Finished of attempt
+type latest = Unobserved | Unreadable | Running of running | Finished of attempt
 type observation = { latest : latest; history : history option }
 
 let summary latest = { latest; history = None }
 
 let event_of : Keeper_turn_log.stimulus -> string option = function
   | Patchbay_event { event } -> Some event
+  (* A Slack owner mention follows the connector intake. Its passage
+     carries the same event id as the attention the Keeper took. *)
+  | Connector { attention } -> Some attention
   | Schedule { occurrence; schedule = _ } ->
       Some (Patchbay_producer.schedule_tick_event_id ~occurrence_id:occurrence)
   | Board _ | Board_routing_pending _ | Board_attention _ | Bootstrap | Tool_result _
-  | Connector _ | Hitl _ | Ask _ | Completion_rejected _ | Completion_approved _
+  | Hitl _ | Ask _ | Completion_rejected _ | Completion_approved _
   | Task_cancelled _ | Workspace_message _ | Delegate _ | Fork _
   | Check_run _ -> None
 
@@ -79,14 +82,14 @@ let read ~config ~pending ~include_history keeper_name events answers =
              A retry at the same time still has its own reference. *)
           if List.exists (fun a -> Ids.Turn_ref.equal a.turn_ref running.running_ref) attempts
           then last
-          else Running running.started_at
+          else Running running
       | Some None -> Unobserved
       | None -> last
     in
-    let running_since =
-      match latest with Running at -> Some at | Finished _ | Unreadable | Unobserved -> None
+    let active =
+      match latest with Running turn -> Some turn | Finished _ | Unreadable | Unobserved -> None
     in
-    let history = if include_history then Some { attempts; boundary; running_since } else None in
+    let history = if include_history then Some { attempts; boundary; active } else None in
     Rows.add key { latest; history } rows
   in
   Events.fold observe events answers
@@ -107,7 +110,7 @@ let for_lines ~selection ~config ~reads_keeper ~pending lines =
         if not (selected event && Keeper_config.validate_name name && reads_keeper name) then state
         else match Rows.find_opt key pending with
           | Some (Some running) when not include_history ->
-              asked, Rows.add key (summary (Running running.started_at)) active
+              asked, Rows.add key (summary (Running running)) active
           | Some None when not include_history -> state
           | Some _ | None ->
               let add_event prior = Some (Events.add event (Option.value ~default:Events.empty prior)) in

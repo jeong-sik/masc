@@ -33,6 +33,8 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   let readCatalog = false
   const passageReads = []
   const eventRef = 'a'.repeat(64)
+  const turnRef = 'sample#7'
+  const callReads = []
   const rule = { keeper, writers: ['stranger', 'linked_person'], ask: ['answers_here', 'posts_elsewhere'] }
   const passage = { waiting: null, undelivered: [], recentDeliveries: [] }
   const patch = {
@@ -75,6 +77,16 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
     })
     return route.fulfill({ response, json })
   })
+  await page.route(url => url.origin === origin && url.pathname === `/api/v1/keepers/${keeper}/tool-calls`, route => {
+    const ref = new URL(route.request().url()).searchParams.get('turn_ref')
+    if (!ref) return route.fallback()
+    callReads.push(ref)
+    return route.fulfill({ json: {
+      keeper, count: 1, health: 'ok',
+      window: { scope: 'turn', from: 1782522102, until: 1782522111, truncated: false, clock_reversed: false },
+      entries: [{ keeper, record_kind: 'tool_call', tool: 'keeper_surface_read', ts: 1782522103, outcome: 'succeeded' }],
+    } })
+  })
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
     const req = route.request()
     const { op, vars } = parseGraphqlRequest(req.url(), { body: req.postData() }) ?? {}
@@ -94,15 +106,25 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
     if (op === 'PatchbayCablePassagesQuery') {
       passageReads.push(vars)
       return answer({ patchbayCablePassages: { __typename: 'PatchbayCablePassageLines', total: 1, waiting: null,
-        unreadQueues: [], newest: [{ at: 1782522101, subjectKey: 'channel-review-sample', channelId: null, keeperName: keeper,
+        unreadQueues: [], newest: [{ at: 1782522101, subjectKey: 'channel-review-sample', channelId: channel.mappingId, keeperName: keeper,
           outcome: 'DELIVERED', undelivered: null, refusalDetail: null, inQueue: false, eventRef,
           verificationId: null,
           turnHistory: vars.historyForEvent !== eventRef ? null : {
-            boundary: 'LOG_START', runningSince: null,
-            attempts: [{ turnRef: 'turn-channel-review-sample', openedAt: 1782522102, closedAt: 1782522110,
+            boundary: 'LOG_START', runningSince: null, runningRef: null,
+            attempts: [{ turnRef, openedAt: 1782522102, closedAt: 1782522110,
               callsUntil: 1782522111, outcome: 'ERRORED' }],
           },
         }] } })
+    }
+    if (op === 'PatchbayTurnApprovalsQuery') {
+      const decision = { keeperName: keeper, toolName: 'outside_text_auto', heldTool: 'keeper_surface_post',
+        decisionSource: 'HUMAN_OPERATOR', decisionKind: 'REJECT', approvalId: 'checked', turnRef, resolvedAt: 1782522107 }
+      return answer({ dashboardGate: {
+        approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: [] },
+        recentResolved: { __typename: 'DashboardGateRecentResolvedReady',
+          items: [{ ...decision, approvalId: 'elsewhere', turnRef: 'different#7', heldTool: 'other_turn' }, decision],
+          page: { windowMinutes: 1440, truncated: false, scanExhausted: false } },
+      } })
     }
     if (op === 'DashboardGateQuery') return answer(gqlDashboardGateData({
       hitl: gqlDashboardGateHitl({
@@ -224,9 +246,21 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   await capture(page, size + '-approval-prompt-tool')
 
   await page.evaluate(path => { location.hash = path }, patchbayPath(patch.id))
-  await page.getByRole('button', { name: '신호 추적', exact: true }).click()
-  await page.getByRole('combobox', { name: '통과 기록을 읽을 저장된 연결' }).selectOption('called')
-  await page.getByTestId('pb-cable-passages').getByRole('button', { name: 'channel-review-sample' }).click()
+  const order = page.getByRole('region', { name: 'Keeper 실행 순서' })
+  await order.getByText(/#sandbox/).waitFor()
+  await reveal(order)
+  await capture(page, size + '-run-order')
+  await order.getByRole('button', { name: '기록으로 따라가기' }).click()
+  await page.getByTestId('pb-cable-passages').getByRole('button', { name: '#sandbox' }).click()
+  const trace = page.getByRole('region', { name: '실행 기록', exact: true })
+  const events = trace.getByRole('list', { name: '이 턴의 승인과 도구 기록' })
+  await events.getByText('keeper_surface_read', { exact: true }).waitFor()
+  await events.getByText('keeper_surface_post', { exact: true }).waitFor()
+  assert.deepEqual(callReads, [turnRef])
+  assert.equal(await trace.getByText(/other_turn/).count(), 0)
+  assert.ok(await trace.evaluate(root => root.scrollWidth <= root.clientWidth), 'The turn fits its rack')
+  await reveal(trace)
+  await capture(page, size + '-run-trace')
   await page.getByRole('list', { name: '신호를 받은 턴' }).getByRole('link', { name: /^오류 기록/ }).waitFor()
   const fromJack = patch.cables[0].fromJack
   const toJack = patch.cables[0].toJack

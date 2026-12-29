@@ -13,12 +13,12 @@ type running = { running_ref : Ids.Turn_ref.t; started_at : float }
 type history = {
   attempts : attempt list; (** Oldest first in log order, once per turn. *)
   boundary : boundary;
-  running_since : float option;
+  active : running option;
   (** A close for this same turn supersedes a stale registry observation. *)
 }
 
 type selection = Skip | Latest | For_event of Agent_core_sha256.t
-type latest = Unobserved | Unreadable | Running of float | Finished of attempt
+type latest = Unobserved | Unreadable | Running of running | Finished of attempt
 type observation = { latest : latest; history : history option }
 
 (** [Skip] opens no log. [Latest] reads the current status of a batch of

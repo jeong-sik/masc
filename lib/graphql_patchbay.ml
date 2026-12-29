@@ -1899,7 +1899,12 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null boundary_typ) ~args:Arg.[]
             ~resolve:(fun _ (history : Turns.history) -> history.boundary)
         ; Schema.field "runningSince" ~typ:Schema.float ~args:Arg.[]
-            ~resolve:(fun _ (history : Turns.history) -> history.running_since)
+            ~resolve:(fun _ (history : Turns.history) ->
+              Option.map (fun (turn : Turns.running) -> turn.started_at) history.active)
+        ; Schema.field "runningRef" ~typ:Schema.string ~args:Arg.[]
+            ~resolve:(fun _ (history : Turns.history) ->
+              Option.map (fun (turn : Turns.running) ->
+                Ids.Turn_ref.to_string turn.running_ref) history.active)
         ]
   in
   let turn_of (view : Graphql_cable_passages.passage_line_view) = view.turn.latest in
@@ -1973,7 +1978,7 @@ let make_fields (type ctx)
             ~typ:Schema.float ~args:Arg.[]
             ~resolve:(fun _ view ->
               match turn_of view with
-              | Running at | Finished { opened_at = at; _ } -> Some at
+              | Running { started_at = at; _ } | Finished { opened_at = at; _ } -> Some at
               | Unreadable | Unobserved -> None)
         ; Schema.field "turnClosedAt"
             ~typ:Schema.float ~args:Arg.[]

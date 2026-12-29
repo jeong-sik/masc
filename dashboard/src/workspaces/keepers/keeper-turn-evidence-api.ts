@@ -85,6 +85,7 @@ export function fetchKeeperToolCallsApi(
     `/api/v1/keepers/${encodeURIComponent(keeper)}/tool-calls?${query}`,
     {
       signal,
+      ...(period?.kind === 'turn' && { cache: 'no-store' as const }),
       timeoutMs: DEFAULT_GET_TIMEOUT_MS,
       decode: (raw) => {
         if (!isRecord(raw) || !Array.isArray(raw.entries)) throw new Error('도구 호출 응답에 entries가 없습니다.')

@@ -2,9 +2,9 @@
 
 val cable_event_id : Keeper_event_queue.stimulus_payload -> string option
 (** The event id by which the passage record names a queue row with this
-    payload: a patchbay event's own id, and for a scheduled wake the id of the
-    schedule's tick, because a cable that wakes on a tick leaves the row to
-    the scheduler. [None] for a payload no cable adds. *)
+    payload. Owner mentions use the connector attention id, scheduled
+    wakes the tick id, and other cables their patchbay event id. Only a
+    matching delivery on the passage record establishes a cable. *)
 
 type cable_turn = {
   turn_started_at : float;

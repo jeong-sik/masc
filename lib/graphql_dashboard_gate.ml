@@ -162,6 +162,7 @@ type resolved_approval =
   ; decision_reason : string option
   ; resolved_at : float
   ; turn_id : int option
+  ; turn_ref : Ids.Turn_ref.t option
   ; task_id : string option
   ; goal_id : string option
   ; actor : string option
@@ -409,6 +410,15 @@ let decode_resolved_row (json : Yojson.Safe.t) : (resolved_approval, string) res
     let* decision_reason = optional_string_field fields "decision_reason" in
     let* resolved_at = required_finite_float_field fields "resolved_at" in
     let* turn_id = optional_nonnegative_int_field fields "turn_id" in
+    let* reference = optional_string_field fields "turn_ref" in
+    let* turn_ref =
+      match reference with
+      | None -> Ok None
+      | Some ref ->
+        (match Ids.Turn_ref.of_string ref with
+         | Some turn -> Ok (Some turn)
+         | None -> Error "turn_ref is invalid")
+    in
     let* task_id = optional_string_field fields "task_id" in
     let* goal_id = optional_string_field fields "goal_id" in
     let* actor = optional_string_field fields "actor" in
@@ -433,6 +443,7 @@ let decode_resolved_row (json : Yojson.Safe.t) : (resolved_approval, string) res
       ; decision_reason
       ; resolved_at
       ; turn_id
+      ; turn_ref
       ; task_id
       ; goal_id
       ; actor
@@ -1696,6 +1707,10 @@ let make_fields (type ctx)
             ~typ:Schema.int
             ~args:Arg.[]
             ~resolve:(fun _ (r : resolved_approval) -> r.turn_id)
+        ; Schema.field "turnRef"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : resolved_approval) -> Option.map Ids.Turn_ref.to_string r.turn_ref)
         ; Schema.field "taskId"
             ~typ:Schema.string
             ~args:Arg.[]

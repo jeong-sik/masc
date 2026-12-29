@@ -1090,7 +1090,7 @@ let test_cable_event_turn () =
   in
   append_line line;
   append_line same_subject;
-  let opened = open_turn ws "alpha" ~stimuli:[Turn_log.Patchbay_event {event = envelope.event_id}] 1 in
+  let opened = open_turn ws "alpha" ~stimuli:[Turn_log.Connector {attention = envelope.event_id}] 1 in
   let read ~reads_keeper variables =
     query ws ~reads_keeper ~variables
       {|query CableTurns($readTurns: Boolean, $historyForEvent: String) {
@@ -1101,7 +1101,7 @@ let test_cable_event_turn () =
             newest {
               subjectKey eventRef inQueue
               turnOpenedAt turnClosedAt turnRef turnOutcome turnCallsUntil turnLogUnreadable
-              turnHistory { boundary runningSince attempts { turnRef openedAt closedAt callsUntil outcome } }
+              turnHistory { boundary runningSince runningRef attempts { turnRef openedAt closedAt callsUntil outcome } }
             }
           }
         }
@@ -1122,10 +1122,11 @@ let test_cable_event_turn () =
   let held when_taken = P.Row_map.singleton ("alpha", envelope.event_id) when_taken in
   let waiting ~pending ~closed ~running =
     match history pending line with
-    | Some {attempts; running_since; boundary = T.Log_start} ->
+    | Some {attempts; active; boundary = T.Log_start} ->
         Alcotest.(check bool) "keeps prior failures even when queued" true
           (List.map (fun (a : T.attempt) -> a.outcome) attempts = closed);
-        Alcotest.(check bool) "only a genuinely open turn is running" true (running_since = running)
+        Alcotest.(check bool) "only a genuinely open turn is running" true
+          (Option.map (fun (turn : T.running) -> turn.started_at) active = running)
     | _ -> Alcotest.fail "the pending row hid turn evidence"
   in
   waiting ~pending:(held None) ~closed:[] ~running:None;
@@ -1151,7 +1152,7 @@ let test_cable_event_turn () =
          (Ids.Turn_ref.to_string actual)
    | _ -> Alcotest.fail "no turn for the scheduled wake");
   (match lookup later with
-   | { attempts = []; running_since = None; _ } -> ()
+   | { attempts = []; active = None; _ } -> ()
    | _ -> Alcotest.fail "a later occurrence has no result");
   let hidden = history ~reads_keeper:(Fun.const false) (held (active 2)) line in
   Alcotest.(check bool) "private running turn and previous attempts withheld" true (hidden = None);
@@ -1210,7 +1211,7 @@ let test_cable_event_turn () =
       (Turns.turns_looked_at + 1) in
   close_turn_at ws "alpha" ~opened ws.now;
   (match lookup line with
-   | { attempts = []; running_since = None; boundary = T.Window_limit } -> ()
+   | { attempts = []; active = None; boundary = T.Window_limit } -> ()
    | _ -> Alcotest.fail "outside this page is unobserved");
   (match (lookup same_subject).attempts with
    | [{outcome = Turn_log.Completed; _}] -> ()
@@ -1258,8 +1259,11 @@ let test_cable_event_turn () =
       (`Assoc ["name", `String "alpha"; "trace_id", `String (trace "alpha")]) |> ok "reviewer" in
   let _entry = Keeper_registry.For_testing.register ~base_path "alpha" meta in
   Fun.protect ~finally:(fun () -> Keeper_registry.For_testing.unregister ~base_path "alpha") (fun () ->
-    let stimulus = Patchbay_keeper_delivery.keeper_event_stimulus ~now:ws.now ~wake:F.Wake_now
-        ~operator_authority:false ~outcome:None envelope in
+    let channel = ok "channel" (Keeper_continuation_channel.dashboard ~thread_id:"mention") in
+    let stimulus : Keeper_event_queue.stimulus =
+      { post_id = envelope.event_id; urgency = Low; arrived_at = ws.now;
+        payload = Connector_attention { event_id = envelope.event_id; channel } }
+    in
     Keeper_registry_event_queue.enqueue_durable_result ~base_path "alpha" stimulus |> ok "queued wake";
     let during turn_id running =
       let observation_token = Keeper_turn_observation_token.fresh () in
@@ -1271,13 +1275,16 @@ let test_cable_event_turn () =
           Alcotest.(check bool) "the delivery is still held" true (member "inQueue" row = `Bool true);
           let history = member "turnHistory" row in
           Alcotest.(check bool) "the registry reference distinguishes a retry from a closed turn"
-            running (member "runningSince" history <> `Null))
+            running (member "runningSince" history <> `Null);
+          Alcotest.(check (option string)) "approval lookup follows only the open attempt"
+            (if running then Some (Ids.Turn_ref.to_string (turn_ref "alpha" turn_id)) else None)
+            (Yojson.Safe.Util.to_string_option (member "runningRef" history)))
     in
     during (failed + 2) false;
     during (failed + 3) true);
   append_text (log_path ws "alpha") "not a turn record\n";
   match lookup line with
-  | { attempts = []; boundary = T.Read_error; running_since = None } -> ()
+  | { attempts = []; boundary = T.Read_error; active = None } -> ()
   | _ -> Alcotest.fail "do not skip unreadable log lines"
 ;;
 

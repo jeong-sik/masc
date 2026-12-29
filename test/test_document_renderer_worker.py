@@ -369,6 +369,9 @@ class PageTests(unittest.TestCase):
         def picture(name: str, alt: str = "") -> dict[str, object]:
             return {"t": "Image", "c": [["", [], []], words(alt), [f"media/{name}.png", ""]]}
 
+        def linked(inline: dict[str, object]) -> dict[str, object]:
+            return {"t": "Link", "c": [["", [], []], [inline], ["https://example.org", ""]]}
+
         def figure(caption: str, *inner: dict[str, object]) -> dict[str, object]:
             return {"t": "Figure", "c": [["", [], []], [None, [para(caption)]], list(inner)]}
 
@@ -378,6 +381,10 @@ class PageTests(unittest.TestCase):
                 match block:
                     case {"t": "Para", "c": [{"t": "Image", "c": [_, alt, [path, _]]}]}:
                         shown.append((path, "".join(word["c"] for word in alt)))
+                    case {"t": "Para", "c": [{"t": "Link", "c": [_, [{"t": "Image", "c": [_, _, [path, _]]}], [url, _]]}]}:
+                        shown.append((path, url))
+                    case {"t": "Header", "c": [level, _, []]}:
+                        shown.append(level)
                     case {"t": "Table"}:
                         shown.append([[cell[0]["c"][0]["c"] for cell in row] for row in page_blocks.table_rows(block)])
                     case _:
@@ -392,11 +399,21 @@ class PageTests(unittest.TestCase):
              ["건수", ("media/chart.png", ""), "원본", [["값"]]]),
             ("captioned picture", figure("설명", {"t": "Plain", "c": [picture("a", "다른 말")]}),
              ["설명", ("media/a.png", "다른 말")]),
-            ("list", {"t": "BulletList", "c": [[para("가"), held], [para("나")]]}, ["- 가", "- 나", [["값"]]]),
+            ("list", {"t": "BulletList", "c": [[para("가"), held], [para("나")]]}, ["- 가", [["값"]], "- 나"]),
+            ("numbered list", {"t": "OrderedList", "c": [[3, {}, {}], [
+                [para("가")], [para("나"), held], [{"t": "Plain", "c": [picture("a")]}], [para("라")], [para("마")],
+            ]]}, ["3. 가", "4. 나", [["값"]], ("media/a.png", ""), "6. 라", "7. 마"]),
             ("gallery", {"t": "BulletList", "c": [[{"t": "Plain", "c": [picture("a")]}], [{"t": "Plain", "c": [picture("b")]}]]},
              [("media/a.png", ""), ("media/b.png", "")]),
             ("quotation", {"t": "BlockQuote", "c": [held]}, [[["값"]]]),
             ("line of text", {"t": "Para", "c": [*words("앞"), picture("a"), *words("뒤")]}, ["앞뒤", ("media/a.png", "")]),
+            ("picture before its text", {"t": "Para", "c": [picture("a"), {"t": "SoftBreak"}, *words("설명")]},
+             [("media/a.png", ""), "설명"]),
+            ("linked picture", {"t": "Para", "c": [linked(picture("a", "자료"))]}, [("media/a.png", "https://example.org")]),
+            ("linked picture in text", {"t": "Para", "c": [*words("앞"), linked(picture("a")), *words("뒤")]},
+             ["앞뒤", ("media/a.png", "https://example.org")]),
+            ("heading with only a picture", {"t": "Header", "c": [2, ["", [], []], [picture("a", "로고")]]},
+             [2, ("media/a.png", "로고")]),
             ("table cell", in_cell, [[["칸"]], ("media/cell.png", "")]),
         ):
             with self.subTest(name):

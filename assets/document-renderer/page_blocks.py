@@ -346,6 +346,20 @@ def tables(document: dict[str, object]) -> list[dict[str, object]]:
     return found
 
 
+def has_words(node: object) -> bool:
+    match node:
+        case {"t": "Str" | "Code" | "CodeBlock" | "Math"}:
+            return True
+        case {"t": "Image"}:
+            return False
+        case dict():
+            return any(map(has_words, node.values()))
+        case list():
+            return any(map(has_words, node))
+        case _:
+            return False
+
+
 def without_media(node: object, held: list[dict[str, object]]) -> object:
     """[node] without the tables and pictures inside it. They go to [held] in their order."""
     match node:
@@ -359,6 +373,14 @@ def without_media(node: object, held: list[dict[str, object]]) -> object:
                         held.append({"t": "Para", "c": [item]})
                     case {"t": "Table" | "Figure"}:
                         held.append(item)
+                    case {"t": "Link", "c": [shape, list(inner), target]} if not has_words(inner):
+                        # The picture is all there is to press, so it keeps the address.
+                        pictures: list[dict[str, object]] = []
+                        without_media(inner, pictures)
+                        held += [
+                            {"t": "Para", "c": [{"t": "Link", "c": [shape, picture["c"], target]}]}
+                            for picture in pictures
+                        ]
                     case _:
                         kept.append(without_media(item, held))
             return kept
@@ -366,23 +388,12 @@ def without_media(node: object, held: list[dict[str, object]]) -> object:
             return node
 
 
-def has_words(node: object) -> bool:
-    match node:
-        case {"t": "Str" | "Code" | "CodeBlock" | "Math"}:
-            return True
-        case dict():
-            return any(map(has_words, node.values()))
-        case list():
-            return any(map(has_words, node))
-        case _:
-            return False
-
-
 def slide_blocks(blocks: list[dict[str, object]]) -> Iterator[dict[str, object]]:
     def text(found: list[dict[str, object]]) -> str:
         return " ".join(plain(Reader(lambda _: False).blocks(found)).split())
 
     for block in blocks:
+        held: list[dict[str, object]] = []
         match block:
             case {"t": "Div", "c": [_, list(inner)]}:
                 yield from slide_blocks(inner)
@@ -398,15 +409,43 @@ def slide_blocks(blocks: list[dict[str, object]]) -> Iterator[dict[str, object]]
                             yield {"t": "Para", "c": [{"t": "Image", "c": [shape, [], target]}]}
                         case _:
                             yield part
-            case {"t": "Para" | "Plain", "c": [{"t": "Image"} as picture]}:
+            case {"t": "Para" | "Plain", "c": [
+                {"t": "Image"} | {"t": "Link", "c": [_, [{"t": "Image"}], _]} as picture
+            ]}:
                 yield {"t": "Para", "c": [picture]}
+            case {"t": "Para" | "Plain" as kind, "c": list(inlines)}:
+                # A picture that opens a paragraph stays in front of its text.
+                opening = next((at for at, inline in enumerate(inlines) if has_words(inline)), len(inlines))
+                without_media(inlines[:opening], held)
+                yield from slide_blocks(held)
+                after: list[dict[str, object]] = []
+                rest = without_media(inlines[opening:], after)
+                if has_words(rest):
+                    yield {"t": kind, "c": rest}
+                yield from slide_blocks(after)
+            case {"t": "BulletList" | "OrderedList" as kind, "c": content}:
+                items = content if kind == "BulletList" else content[1]
+                shown: list[object] = []
+                for number, item in enumerate(items):
+                    inside: list[dict[str, object]] = []
+                    rest = without_media(item, inside)
+                    # An item that was only a picture leaves no empty mark behind.
+                    if not inside or has_words(rest):
+                        shown.append(rest)
+                        after_shown = number + 1
+                    # What an item holds comes before the next item.
+                    if shown and (inside or number == len(items) - 1):
+                        if kind == "BulletList":
+                            yield {"t": kind, "c": shown}
+                        else:
+                            start, *style = content[0]
+                            yield {"t": kind, "c": [[start + after_shown - len(shown), *style], shown]}
+                        shown = []
+                    yield from slide_blocks(inside)
             case _:
-                held: list[dict[str, object]] = []
                 rest = without_media(block, held)
-                if not held:
-                    yield block
-                    continue
-                if isinstance(rest, dict) and has_words(rest):
+                # A heading starts a slide even when a picture was all it had.
+                if not held or block.get("t") == "Header" or has_words(rest):
                     yield rest
                 yield from slide_blocks(held)
 

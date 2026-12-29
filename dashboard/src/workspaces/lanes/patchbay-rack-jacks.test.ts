@@ -166,17 +166,25 @@ describe('plugging cables on the rack', () => {
     const snapshot = makeFixtureSnapshot()
     const patch = snapshot.patches[0]!
     const line = { ...patch.cables[0]!, fromJack: OUT_JACK, whenFilter: 'any' }
+    const other = 'domain:verifier.out.verdict_approved'
     await mountRack({ ...snapshot, patches: [{ ...patch, utilities: [], cables: [
       { ...line, id: 'held', toJack: IN_JACK, gate: 'false' },
       { ...line, id: 'review', toJack: 'group:reviewers.in.dispatch_one', gate: 'approval_clear' },
+      { ...line, id: 'approved-held', fromJack: other, toJack: IN_JACK, gate: 'false' },
+      { ...line, id: 'approved-review', fromJack: other, toJack: 'group:reviewers.in.dispatch_one', gate: 'approval_clear' },
     ] }] })
     await startEditing(container)
     const rack = within(container)
-    const preview = () => act(async () => { fireEvent.click(jackEl(OUT_JACK)!, { shiftKey: true }) })
+    const preview = (jack = OUT_JACK) => act(async () => { fireEvent.click(jackEl(jack)!, { shiftKey: true }) })
     const notice = rack.getByRole('status', { name: '신호 미리보기 알림' })
     expect(notice.textContent?.trim()).toBe('')
+    // Switching sources must update the live region even with the same count.
+    await preview(other)
+    expect(notice.textContent).toMatch(/검증 승인.*연결 2개/)
+    expect(rack.getByTestId('patchbay-cable-approved-held').dataset.previewStop).toBe('closed')
     await preview()
-    expect(notice.textContent).toContain('연결 2개')
+    expect(notice.textContent).toMatch(/작업 제출.*연결 2개/)
+    expect(rack.getByTestId('patchbay-cable-approved-held').dataset.previewStop).toBeUndefined()
     const group = rack.getByRole('group', { name: '미리보기에서 멈춘 연결' })
     const choose = (name: RegExp) => act(async () => { fireEvent.click(within(group).getByRole('button', { name })) })
     const current = (id: string) => within(rack.getByTestId('patchbay-cable-' + id)).getByRole('button').getAttribute('aria-pressed')

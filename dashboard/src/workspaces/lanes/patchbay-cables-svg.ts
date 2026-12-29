@@ -194,7 +194,7 @@ export function computeCableGeometry(
   return pack(c1, c2, true)
 }
 
-interface SocketMeasurement {
+export interface SocketMeasurement {
   readonly point: Point2D
   readonly shelf: JackShelf
 }
@@ -206,37 +206,54 @@ interface MeasuredLayout {
   readonly sockets: ReadonlyMap<string, SocketMeasurement>
 }
 
-/** A wire from a back row must not look plugged into the nearer jacks it
- * passes. Cut a small gap around those sockets, including in the hit area.
- * The two sockets actually connected to the wire always stay intact. */
-function jackClearances(layout: MeasuredLayout, cables: readonly PatchbayCable[], prefix: string) {
-  const clips = new Map<string, { id: string; d: string }>()
-  const radius = 19
+// Keep the diameter below the socket spacing (34px port + --sp-2 gap,
+// 42px at default density). Overlapping even-odd holes uncover the wire.
+const CLEARANCE_RADIUS = 19
+
+/** Gaps belong only to unrelated jacks between a wire and the corridor. */
+export function jackClearances(
+  sockets: ReadonlyMap<string, SocketMeasurement>,
+  cables: readonly Pick<PatchbayCable, 'id' | 'fromJack' | 'toJack'>[],
+) {
+  const gaps = new Map<string, Point2D[]>()
+  const radius = CLEARANCE_RADIUS
   let frontTop = -Infinity
   let frontBottom = Infinity
-  for (const { shelf, point } of layout.sockets.values()) {
+  for (const { shelf, point } of sockets.values()) {
     if (shelf === 'top') frontTop = Math.max(frontTop, point.y)
     else frontBottom = Math.min(frontBottom, point.y)
   }
   for (const cable of cables) {
-    const from = layout.sockets.get(cable.fromJack)
-    const to = layout.sockets.get(cable.toJack)
+    const from = sockets.get(cable.fromJack)
+    const to = sockets.get(cable.toJack)
     if (!from || !to) continue
     const left = Math.min(from.point.x, to.point.x) - radius
     const right = Math.max(from.point.x, to.point.x) + radius
     const top = Math.min(from.point.y, to.point.y) + radius
     const bottom = Math.max(from.point.y, to.point.y) - radius
     if (frontTop < top && frontBottom > bottom) continue
-    let holes = ''
-    for (const socket of layout.sockets.values()) {
+    const points: Point2D[] = []
+    for (const socket of sockets.values()) {
       if (socket === from || socket === to) continue
       const { x, y } = socket.point
       if (x < left || x > right || (socket.shelf === 'top' ? y < top : y > bottom)) continue
-      const arc = `a${radius} ${radius} 0 1 0`
-      holes += `M${fmt(x - radius)} ${fmt(y)}${arc} ${radius * 2} 0${arc} ${-radius * 2} 0Z`
+      points.push(socket.point)
     }
-    if (!holes) continue
-    clips.set(cable.id, {
+    if (points.length > 0) gaps.set(cable.id, points)
+  }
+  return gaps
+}
+
+/** Clip the painted wire and its hit area together. */
+function cableClips(layout: MeasuredLayout, cables: readonly PatchbayCable[], prefix: string) {
+  const clips = new Map<string, { id: string; d: string }>()
+  const radius = CLEARANCE_RADIUS
+  const arc = `a${radius} ${radius} 0 1 0`
+  for (const [id, points] of jackClearances(layout.sockets, cables)) {
+    const holes = points.map(({ x, y }) =>
+      `M${fmt(x - radius)} ${fmt(y)}${arc} ${radius * 2} 0${arc} ${-radius * 2} 0Z`,
+    ).join('')
+    clips.set(id, {
       id: `${prefix}-clear-${clips.size}`,
       d: `M0 0H${fmt(layout.width)}V${fmt(layout.height)}H0Z${holes}`,
     })
@@ -348,7 +365,7 @@ function cableColorTone(
 export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
   const layout = useMeasuredSockets(props.chassisEl, props.layoutSignature)
   const prefix = useId().replace(/[^a-zA-Z0-9_-]/g, '')
-  const clips = useMemo(() => jackClearances(layout, props.cables, prefix), [layout, props.cables, prefix])
+  const clips = useMemo(() => cableClips(layout, props.cables, prefix), [layout, props.cables, prefix])
   const utilById = new Map(props.utilities.map((u) => [u.id, u]))
   const drawContext: CableDrawContext = {
     utilities: props.utilities,

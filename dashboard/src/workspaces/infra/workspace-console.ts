@@ -105,21 +105,28 @@ function Review({ action, view, onCancel, onConfirm }: {
 }
 
 interface Props { refreshKey: number; onSettled: () => void }
-type Plan = { revision: string; action: PoolAction; state: PoolView['worker'] }
+type Plan = { revision: string; action: PoolAction; state: NonNullable<PoolView['worker']>['state'] | undefined }
 
 export function WorkspaceConsole({ refreshKey, onSettled }: Props) {
   const control = useWorkspacePool(refreshKey, onSettled)
   const [plan, setPlan] = useState<Plan | null>(null)
+  const [changed, setChanged] = useState(false)
   const origin = useRef<HTMLButtonElement | null>(null)
   const { view, writing, failure, uncertain, refresh, paused, setPaused } = control
   const worker = view?.worker
   const available = view && !failure ? enabledActions(view) : []
   const applying = writing || view?.operation?.phase === 'running'
   const notice = view && !applying ? hostNotice(view) : null
-  const cancellable = plan && view?.revision === plan.revision
-    && plan.state?.state === worker?.state && available.includes(plan.action)
+  const canConfirm = plan !== null && view?.revision === plan.revision
+    && plan.state === worker?.state && available.includes(plan.action)
+  useEffect(() => {
+    if (plan && !canConfirm) {
+      setPlan(null)
+      setChanged(true)
+    }
+  }, [plan, canConfirm])
   const start = (action: PoolAction) => {
-    if (!view || !cancellable) return
+    if (!view || !canConfirm) return
     setPlan(null)
     void control.start(action, view.revision)
   }
@@ -131,13 +138,13 @@ export function WorkspaceConsole({ refreshKey, onSettled }: Props) {
           ${worker && 'name' in worker && html`<span>${worker.name}</span>`}
           ${worker?.state === 'running' && html`<span className="sbx-pill" data-tone="ok">실행 중</span>`}
           ${worker?.state === 'stopped' && html`<span className="sbx-pill" data-tone="idle">꺼짐</span>`}
-          ${view && html`<${ResourceStamp} view=${view} />`}
+          ${view && html`<${ResourceStamp} view=${view} paused=${paused} />`}
         </div>
         <div className="fc-actions">
           ${!applying && worker && ['running', 'stopped', 'transition', 'unavailable'].includes(worker.state) && html`
             <button type="button" className="btn-ghost" aria-pressed=${!paused}
               onClick=${() => setPaused(!paused)}>${paused ? '자동 측정 재개' : '자동 측정 일시정지'}</button>`}
-          ${!applying && html`<button type="button" className="btn-ghost" onClick=${refresh}>상태 확인</button>`}
+          ${!applying && html`<button type="button" className="btn-ghost" disabled=${view?.refreshing && !paused && !failure} onClick=${refresh}>상태 확인</button>`}
         </div>
       </div>
       ${failure && html`<p className="fc-problem" role="alert">${failure}${worker ? ' 아래 수치는 마지막으로 읽은 값입니다.' : ''}</p>`}
@@ -158,19 +165,20 @@ export function WorkspaceConsole({ refreshKey, onSettled }: Props) {
           <div className="fc-actions">
             ${available.map((action, index) => html`
               <button key=${action} type="button" className=${index === 0 && action !== 'disable' ? 'btn-primary' : 'btn-ghost'}
-                aria-expanded=${plan?.action === action}
+                aria-expanded=${canConfirm && plan?.action === action}
                 onClick=${(ev: { currentTarget: HTMLButtonElement }) => {
                   origin.current = ev.currentTarget
-                  setPlan({ revision: view.revision, state: worker ?? null, action })
+                  setChanged(false)
+                  setPlan({ revision: view.revision, state: worker?.state, action })
                 }}>${action === 'enable' && worker?.state === 'incomplete' ? '이어서 설정' : actions[action]}</button>
             `)}
           </div>
         </div>
       `}
-      ${plan && view && cancellable && html`
+      ${plan && view && canConfirm && html`
         <${Review} action=${plan.action} view=${view} onCancel=${() => { setPlan(null); origin.current?.focus() }}
           onConfirm=${() => start(plan.action)} />`}
-      ${plan && !cancellable && !applying && html`<p role="status">상태가 바뀌었습니다. 적용 내용을 다시 확인하세요.</p>`}
+      ${changed && !applying && html`<p role="status">상태가 바뀌었습니다. 적용 내용을 다시 확인하세요.</p>`}
     </section>
   `
 }

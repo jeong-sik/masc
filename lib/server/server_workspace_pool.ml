@@ -129,7 +129,7 @@ let refresh t = locked t (fun () -> t.sample <- None)
 (* Coalesce tabs. Only readers on the resource screen trigger inspection. *)
 let sample_interval = 5.
 
-let observe t =
+let observe ?(refresh = false) t =
   let* choice = selection t in
   let now = Time_compat.now () in
   let snapshot, start_probe, version =
@@ -143,7 +143,7 @@ let observe t =
       let due =
         match sample with
         | None -> true
-        | Some row -> now -. row.at >= sample_interval
+        | Some row -> refresh || now < row.at || now -. row.at >= sample_interval
       in
       let owned = match choice.pool with Config.Operator_pool _ -> false | No_pool | Managed_pool _ -> true in
       let start = owned && due && not t.probing && not (running t.operation) in
@@ -245,7 +245,10 @@ let start t input ~settled =
     let result = protect (fun () -> perform t choice action update) in
     succeeded := Result.is_ok result;
     Result.iter_error (fun reason -> Log.Server.warn "Workspace pool %s: %s" (action_name action) reason) result;
-    settled action ~id:op.id ~success:!succeeded
+    (* A secondary inventory or audit failure must not unwind the server
+       switch or change the outcome of an already committed operation. *)
+    ignore (protect (fun () -> settled action ~id:op.id ~success:!succeeded; Ok ())
+            : (unit, string) result)
   in
   if background t ~finish work then Ok (operation_json op)
   else Error Unavailable

@@ -1,5 +1,4 @@
 open Alcotest
-open Masc
 
 module Pool = Server_workspace_pool
 module Selection = Managed_workspace_pool
@@ -86,7 +85,10 @@ let lifecycle () = fixture @@ fun ~sw ~base_path ~file ->
   let original = In_channel.with_open_bin file In_channel.input_all in
   let preview = read controller in
   Eio.Promise.await inspect_started;
-  let again = read controller in
+  let again = match Pool.observe ~refresh:true controller with
+    | Ok view -> view
+    | Error _ -> fail "failed to refresh during a probe"
+  in
   check int "concurrent reads share a probe" 1 !inspections;
   check bool "no invented metrics" true (field "worker" again = `Null);
   check (list int) "reading does not provision" [] !visited;

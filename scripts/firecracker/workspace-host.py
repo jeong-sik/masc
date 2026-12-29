@@ -575,6 +575,7 @@ def sample_worker(name):
     raw = capture("limactl", "shell", name, "--", "sudo", "-n", "-H", "-u", "masc-pool",
                   "/usr/bin/python3", "-I", "-B", "-c", program, quiet=True, timeout=12)
     data = json.loads(raw)
+
     # Only project the typed counters and identifiers. Do not relay arbitrary worker output.
     def number(row, key, *, minimum=1):
         n = row[key]
@@ -584,6 +585,8 @@ def sample_worker(name):
     result = {key: number(data, key) for key in (
         "max_cpus", "max_memory_mib", "guest_cpus", "guest_memory_mib", "idle_sec",
         "memory_total", "disk_total")}
+    require(result["guest_cpus"] <= result["max_cpus"] and result["guest_memory_mib"] <= result["max_memory_mib"],
+            "invalid guest budget")
     for kind in ("memory", "disk"):
         key = kind + "_available"
         result[key] = number(data, key, minimum=0)

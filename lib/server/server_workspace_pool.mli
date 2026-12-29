@@ -13,9 +13,10 @@ val create :
            update:(Server_workspace_pool_worker.progress -> unit) -> (int, string) result) ->
   t
 
-val observe : t -> (Yojson.Safe.t, rejection) result
+val observe : ?refresh:bool -> t -> (Yojson.Safe.t, rejection) result
 (** Read the selection. Start at most one resource probe; an absent sample
-    means no measurement yet, not an idle guest. *)
+    means no measurement yet, not an idle guest. [refresh] requests a new
+    measurement without discarding the last complete sample. *)
 
 val refresh : t -> unit
 (** Invalidate the sample on a manual fleet refresh. *)

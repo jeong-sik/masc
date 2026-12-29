@@ -109,9 +109,12 @@ export function FirecrackerWorkspaces({ pools, filtering, complete, refreshKey, 
 }) {
   const workspaces = pools.filter((pool) => poolChannelLabel(pool) !== null)
   const empty = workspaces.length === 0
-  if (empty && (filtering || !complete || pools.some(pool => pool.channel !== 'SHELL'))) return null
+  if (empty && filtering) return null
+  // The admin API can read the managed worker while the independent fleet
+  // inventory is pending. Never offer the empty-fleet guide on a partial read.
+  const shellOnly = empty && complete && pools.every(pool => pool.channel === 'SHELL')
   return html`
-    <section className=${empty ? 'sbx-fc wka-card sbx-fc-help' : 'sbx-fc wka-card'} aria-label="Firecracker 작업 공간">
+    <section className=${shellOnly ? 'sbx-fc wka-card sbx-fc-help' : 'sbx-fc wka-card'} aria-label="Firecracker 작업 공간">
       <strong>Firecracker 작업 공간</strong>
       <p>필요할 때만 VM을 켭니다. 인터넷은 차단하고, VM이 꺼져도 파일은 Keeper별로 보관합니다.</p>
       ${!filtering && html`<${WorkspaceConsole} key=${sessionEpoch.value}
@@ -146,7 +149,7 @@ export function FirecrackerWorkspaces({ pools, filtering, complete, refreshKey, 
         `
       })}
       ${!empty && html`<p>SSH 한도는 동시에 보낼 수 있는 요청 수입니다. 최근 명령과 점검은 서로 다른 게스트의 기록일 수 있습니다.</p>`}
-      <${WorkspaceGuide} />
+      ${(!empty || shellOnly) && html`<${WorkspaceGuide} />`}
     </section>
   `
 }

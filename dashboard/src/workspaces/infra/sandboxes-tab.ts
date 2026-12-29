@@ -221,6 +221,9 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
       </header>
 
       ${problem !== null && html`<div role="alert" className="ap-error">${problem}</div>`}
+      ${mayRead && html`<${FirecrackerWorkspaces} pools=${filteredPools} filtering=${filterActive}
+        refreshKey=${poolRefresh} onSettled=${reading.again}
+        complete=${fleet !== null && !probeFailed && missing.length === 0} />`}
       <${FleetReadState} reading=${reading} />
       ${fleet && html`
         <div className="sbx-body">
@@ -270,9 +273,6 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
             </div>
           `}
           <${UnboundTable} keepers=${filteredUnbound} onOpen=${openKeeperSandboxConfig} onOpenRuntime=${openRuntime} />
-          <${FirecrackerWorkspaces} pools=${filteredPools} filtering=${filterActive}
-            refreshKey=${poolRefresh} onSettled=${reading.again}
-            complete=${!probeFailed && missing.length === 0} />
           ${totalCount === 0 && missing.length === 0 && html`
             <p className="wka-card dtable-absent" data-testid="sandboxes-none">샌드박스를 쓰는 Keeper가 없습니다.</p>
           `}

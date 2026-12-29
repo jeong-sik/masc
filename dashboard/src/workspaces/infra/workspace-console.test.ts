@@ -121,6 +121,32 @@ describe('Firecracker setup in the workspace', () => {
     ui.rerender(surface(1))
     await waitFor(() => expect(screen.queryByRole('button', { name: '설치하고 기본값 저장' })).toBeNull())
     expect(screen.queryByRole('button', { name: '기본 배정 끄기' })).toBeNull()
+    view = preflight
+    ui.rerender(surface(2))
+    await button('새 Keeper 기본으로 설정')
+    expect(screen.queryByRole('button', { name: '설치하고 기본값 저장' })).toBeNull()
+    expect(writes).toEqual([])
+  })
+
+  it('stops sampling across visibility changes and allows a fresh measurement on demand', async () => {
+    if (installed.worker?.state !== 'running') throw new Error('fixture')
+    view = installed
+    render(surface(0))
+    const cpu = await screen.findByRole('meter', { name: 'CPU' })
+    const read = vi.mocked(fetch)
+    const count = read.mock.calls.length
+    await click('자동 측정 일시정지')
+    fireEvent(document, new Event('visibilitychange'))
+    expect(read.mock.calls).toHaveLength(count)
+    view = { ...installed, worker: { ...installed.worker, usage: { ...installed.worker.usage, cpu_percent: 32 } } }
+    await click('상태 확인')
+    await waitFor(() => expect((cpu as HTMLMeterElement).value).toBe(32))
+    expect(String(read.mock.calls.at(-1)?.[0])).toContain('refresh=1')
+    fireEvent(document, new Event('visibilitychange'))
+    expect(read.mock.calls).toHaveLength(count + 1)
+    view = installed
+    await click('자동 측정 재개')
+    await waitFor(() => expect((cpu as HTMLMeterElement).value).toBe(0))
     expect(writes).toEqual([])
   })
 

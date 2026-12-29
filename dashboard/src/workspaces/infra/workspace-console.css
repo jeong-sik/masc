@@ -4,6 +4,7 @@
   border-top: 1px solid var(--line-1);
   font-variant-numeric: tabular-nums;
   container-type: inline-size;
+  overflow-wrap: anywhere;
 }
 
 .fc-line, .fc-actions, .fc-choice > div, .fc-complete, .fc-build, .fc-guests li {
@@ -67,6 +68,8 @@
 .sbx-fc .fc-problem { color: var(--err-fg); }
 .fc-review h4 { margin: 0; font-size: var(--fs-14); }
 .fc-review ol { padding-inline-start: var(--sp-4); margin-block: var(--sp-2); }
+.fc-review li { list-style: decimal; padding-inline-start: var(--sp-1); }
+.fc-review li + li { margin-block-start: var(--sp-1); }
 .fc-review .fc-actions { margin-block-start: var(--sp-3); justify-content: flex-end; }
 .fc-guests { margin: var(--sp-2) 0; padding: 0; }
 .fc-guests li { padding-block: var(--sp-1); }

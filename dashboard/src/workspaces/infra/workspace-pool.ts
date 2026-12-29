@@ -58,14 +58,22 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
   const [paused, setPaused] = useState(false)
   const [tick, setTick] = useState(0)
   const serial = useRef(0)
+  const manual = useRef(false)
+  const fleetKey = useRef(refreshKey)
   const posting = useRef(false)
   const awaiting = useRef<string | null>(null)
   const settle = useRef(onSettled)
   settle.current = onSettled
-  const refresh = useCallback(() => setTick(x => x + 1), [])
+  const refresh = useCallback(() => {
+    manual.current = true
+    setTick(x => x + 1)
+  }, [])
 
   useEffect(() => {
     if (writing || !canAccessAdmin(authSession.peek())) return
+    const fleetRefresh = fleetKey.current !== refreshKey
+    fleetKey.current = refreshKey
+    if (paused && !manual.current && !fleetRefresh && !awaiting.current) return
     const controller = new AbortController()
     const mine = ++serial.current
     const epoch = currentSessionEpoch()
@@ -76,7 +84,9 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
       clearTimeout(timer)
       if (!current() || pending || document.hidden) return
       pending = true
-      const result = await apiGetV2<PoolView>(path, {
+      const url = manual.current ? path + '?refresh=1' : path
+      manual.current = false
+      const result = await apiGetV2<PoolView>(url, {
         signal: controller.signal, decode: raw => v.parse(snapshot, raw),
       })
       pending = false
@@ -84,10 +94,11 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
       if (!result.ok) {
         if (result.error.kind === 'unauthorized' || result.error.kind === 'forbidden') setView(null)
         setFailure('워커 상태를 읽지 못했습니다. 연결과 관리자 권한을 확인하세요.')
-        if (!paused) timer = setTimeout(read, RESOURCE_POLL_MS)
+        if (!paused || awaiting.current) timer = setTimeout(read, RESOURCE_POLL_MS)
+        else document.removeEventListener('visibilitychange', read)
         return
       }
-      const next = result.data
+      const next = result.value
       setFailure(null)
       setView(next)
       const op = next.operation
@@ -102,9 +113,10 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
       else if (!paused && next.worker && ['running', 'transition', 'stopped', 'unavailable'].includes(next.worker.state)) {
         timer = setTimeout(read, RESOURCE_POLL_MS)
       }
+      else if (paused) document.removeEventListener('visibilitychange', read)
     }
-    void read()
     document.addEventListener('visibilitychange', read)
+    void read()
     return () => {
       controller.abort()
       clearTimeout(timer)
@@ -125,9 +137,9 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
     })
     posting.current = false
     if (!isEpochCurrent(epoch)) return
-    if (result.ok && result.data.id === revision && result.data.action === action) {
+    if (result.ok && result.value.id === revision && result.value.action === action) {
       awaiting.current = revision
-      setView({ ...view, operation: result.data })
+      setView({ ...view, operation: result.value })
     } else if (!result.ok && result.error.kind === 'conflict_cas') {
       setUncertain('다른 작업이 시작됐거나 설정이 바뀌었습니다. 새 상태를 확인하세요.')
     } else {

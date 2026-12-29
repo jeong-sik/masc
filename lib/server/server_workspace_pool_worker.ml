@@ -75,6 +75,12 @@ let invoke ~base_path ~expected_port purpose ?timeout_sec ~line () =
   in
   Pool.with_command ~base_path ~expected_port purpose (fun argv ->
     let env = Env_keeper_scrub.filter_environment (Unix.environment ()) in
+    (* Use the same instance registry as the host CLI, even when the
+       operator keeps Lima disks on a separate volume. *)
+    let env = match Sys.getenv_opt "LIMA_HOME" with
+      | None -> env
+      | Some dir -> Array.append [| "LIMA_HOME=" ^ dir |] env
+    in
     match Process_eio.run_argv_observed ~env ~stdin_content:"" ~fallback_policy:Eio_only
             ~on_stdout_chunk ?timeout_sec argv with
     | Ok (Child_status (Unix.WEXITED 0), _, _) when Buffer.length pending = 0 -> Ok ()

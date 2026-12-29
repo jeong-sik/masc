@@ -272,7 +272,8 @@ let add_routes ~sw router =
        "/api/v1/infra/sandboxes/workspace-pool"
        (fun state _actor req reqd ->
          let base = (Mcp_server.workspace_config state).base_path in
-         match Console.observe (controller base) with
+         let refresh = Server_utils.query_param req "refresh" = Some "1" in
+         match Console.observe ~refresh (controller base) with
          | Ok view -> reply req reqd `OK (Env.ok view)
          | Error error -> reject req reqd error)
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin)

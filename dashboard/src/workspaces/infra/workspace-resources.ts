@@ -91,8 +91,9 @@ export function hostNotice(view: PoolView): string | null {
   }
 }
 
-export function ResourceStamp({ view }: { view: PoolView }) {
+export function ResourceStamp({ view, paused }: { view: PoolView; paused: boolean }) {
   return html`<span className="fc-stamp">
-    ${view.refreshing ? '측정 중…' : view.observed_at === null ? null : `측정 ${formatUnixTs(view.observed_at)}`}
+    ${view.refreshing && !paused ? '측정 중…' : view.observed_at === null ? null : `측정 ${formatUnixTs(view.observed_at)}`}
+    ${paused && ' · 자동 측정 멈춤'}
   </span>`
 }

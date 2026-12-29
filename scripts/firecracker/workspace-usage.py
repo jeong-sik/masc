@@ -38,10 +38,10 @@ def measure():
             or not (state / "pool.sock").is_socket()):
         raise ValueError("not a managed workspace service")
     profile = cfg["profiles"][cfg["workspace_pool"]["profile"]]
-    before, idle = ticks()
     guests = inventory(state)
-    # Use an interval even on a warm cache. CPU time spent measuring is
-    # part of the worker's load; this is not a percentage for the whole Mac.
+    # Start after the inventory helper exits so that its Python startup
+    # cost does not dominate an otherwise idle worker's short CPU sample.
+    before, idle = ticks()
     time.sleep(0.25)
     after, idle_end = ticks()
     elapsed = after - before

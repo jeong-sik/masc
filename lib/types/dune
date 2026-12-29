@@ -35,7 +35,7 @@
   masc.agent_core.llm_provider
   yojson
   unix
-  time_compat
+  masc.masc_random_id
   masc.time_codec
   masc.patchbay_task_input
   masc.shared_types

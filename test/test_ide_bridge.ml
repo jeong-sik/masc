@@ -28,6 +28,42 @@ let all ~base ~codebase =
     let page = events ~base ~codebase ~limit:200 ~offset () in
     match page with [] -> List.rev acc | _ :: _ -> read (offset + List.length page) (List.rev_append page acc)
   in read 0 []
+(* Two fresh dispatch processes, each making its first non-journalled call
+   at the same application time. A local counter restarts in each one. *)
+let emit_first_id path =
+  Eio_mock.Backend.run_full (fun env ->
+    Time_compat.set_clock (env#clock :> float Eio.Time.clock_ty Eio.Resource.t);
+    Fun.protect ~finally:Time_compat.clear_clock (fun () ->
+      let now = Time_compat.now () in
+      let execution = Ids.Execution_id.generate () in
+      Yojson.Safe.to_file path
+        (`List [`Float now; Ids.Execution_id.to_yojson execution])))
+
+let test_independent_dispatch_processes () =
+  with_store (fun base ->
+    let first name =
+      let path = Filename.concat base name in
+      let program = Sys.executable_name in
+      let pid = Unix.create_process program [|program; "--emit-first-execution"; path|]
+          Unix.stdin Unix.stdout Unix.stderr in
+      (match snd (Unix.waitpid [] pid) with
+       | Unix.WEXITED 0 -> ()
+       | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> fail "dispatch child failed");
+      match Yojson.Safe.from_file path with
+      | `List [`Float at; raw] -> at, get (Ids.Execution_id.of_yojson raw)
+      | _ -> fail "invalid child receipt"
+    in
+    let at_a, a = first "a.json" in
+    let at_b, b = first "b.json" in
+    check (float 0.) "same application time" at_a at_b;
+    check bool "separate calls have separate identities" false (Ids.Execution_id.equal a b);
+    let executions = [a; b; Ids.Execution_id.of_string "exec-1718150400000-0001"] in
+    List.iter write executions;
+    let rows = all ~base ~codebase:"github.com_owner_repo" in
+    check (list string) "current and retained receipts survive the canonical join"
+      (List.map Ids.Execution_id.to_string executions |> List.sort String.compare)
+      (List.map id rows |> List.sort String.compare))
+
 let test_new_facts_survive_without_derived_writer () =
   with_store (fun base ->
     (* The retired weaker store cannot accept any append. Canonical facts do
@@ -127,9 +163,13 @@ let test_observed_row_without_primary_identity_is_unavailable () =
       match Calls.read_addressed ~base_path:base ~codebase:"github.com_owner_repo" ~keeper_names:keepers ~limit:10 ~offset:0 with
       | Error _ -> () | Ok _ -> failf "observed row without %s was silently omitted" missing))
     ["keeper"; "ts"; "execution_id"]
-let () = run "canonical IDE facts"
+let () =
+  match Sys.argv with
+  | [| _; "--emit-first-execution"; path |] -> emit_first_id path
+  | _ -> run "canonical IDE facts"
   [ "journal to IDE",
-    [ test_case "new facts survive unavailable duplicate writer and index reopen" `Quick test_new_facts_survive_without_derived_writer;
+    [ test_case "independent dispatch processes join without collision" `Quick test_independent_dispatch_processes;
+      test_case "new facts survive unavailable duplicate writer and index reopen" `Quick test_new_facts_survive_without_derived_writer;
       test_case "immutable scope is filtered before paging" `Quick test_filter_before_page_and_immutable_attribution;
       test_case "ambiguous canonical identity rejects activity" `Quick test_ambiguous_identity_is_unavailable;
       test_case "canonical identity includes unaddressed and legacy rows" `Quick test_ambiguity_includes_unaddressed_and_legacy_rows;

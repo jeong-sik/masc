@@ -1182,6 +1182,46 @@ let test_world_memory_red_team_security_hardening () =
     seq_after_sync_1 seq_after_sync_2
 ;;
 
+let test_short_words_rank_within_the_readers_world () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+  Domain_pool_ref.set pool;
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  with_temp_dir @@ fun base_path ->
+  let module Search = Masc.World_memory_search in
+  let put keeper_id claim =
+    let fact_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim in
+    ignore (world (Masc.World_memory_facts.put ~base_path ~now:206.0 ~actor:keeper_id
+      ~fact_id ~claim ~category:Types.Fact ~facets:[] ~scope:"workspace"
+      ~provenance:(Proposed_by { keeper_id; source_fact_ids = [] }) ~lifecycle:Working))
+  in
+  let first reads_keeper =
+    let result = world (Search.find ~reads_keeper ~base_path ~query:"DB RC" ~limit:1) in
+    match result.hits with
+    | [Search.Fact_hit (hit, fact)] ->
+      check string "the score names the returned fact" fact.fact_id hit.target_id;
+      fact.claim, hit.score, result.total_matches, result.all_terms_count
+    | _ -> fail "expected one visible fact"
+  in
+  let visible = String.equal "pilot" in
+  List.iter (put "pilot") ["DB 001"; "DB 002"; "DB 003"; "RC 004"];
+  let ((best, _, total, complete) as before) = first visible in
+  check string "one uncommon match leads the partial results" "RC 004" best;
+  check (pair int (option int)) "counts precede the limit" (4, Some 0) (total, complete);
+  List.iter (put "other") ["RC 005"; "RC 006"; "RC 007"; "RC 008"; "unrelated"];
+  check bool "unreadable matches and misses leave the ranking and score alone"
+    true (before = first visible);
+  let best, _, total, _ = first reads_keeper in
+  check bool "DB is now the rarer word for a reader of both sources"
+    true (List.mem best ["DB 001"; "DB 002"; "DB 003"]);
+  check int "the other reader gets all matching sources" 8 total;
+  put "pilot" "RC and DB";
+  let best, _, _, complete = first visible in
+  check (pair string (option int)) "complete hits precede partial matches"
+    ("RC and DB", Some 1) (best, complete)
+;;
+
 (* task-3978: a ledger written by v0.78.0 or earlier keeps rows under the
    newline-delimited fact ID. Promoting the same (scope, claim) on the current
    build continues that row instead of inserting a duplicate under the JSON ID. *)
@@ -2107,6 +2147,8 @@ let () =
             test_world_memory_red_team_security_hardening
         ; test_case "the digest lists the most recently written facts first" `Quick
             test_world_digest_lists_recent_facts_first
+        ; test_case "short words rank within the reader's World" `Quick
+            test_short_words_rank_within_the_readers_world
         ; test_case "only insert-only World transactions preserve the reader" `Quick
             test_world_update_after_commit
         ; test_case "world promotions join their shared ledger claim" `Quick

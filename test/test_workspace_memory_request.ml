@@ -250,6 +250,24 @@ let test_selected_do_not_consume_search_depth () =
   ignore (run ~ledger:Ledger.empty ~for_second:[] first (sourced "pilot" "east.md" first.claim)
             (sourced "pilot" "west.md" first.claim))
 
+(* The planner asks for just one source. A frequent short word used to
+   outrank even the exact equipment identifier in this six-row corpus. *)
+let test_a_common_word_does_not_take_the_one_neighbor () =
+  let subject = pending "writer" "DB ZX9012" in
+  let distinctive = sourced "pilot" "records/engine.md" "ZX9012" in
+  let frequent = List.init 4 (fun i ->
+      pending "archivist" (Printf.sprintf "DB %04d" i)) in
+  let pending = [subject] in
+  let current = subject :: (frequent @ [distinctive]) in
+  let batch = get (Request.prepare ~search:(originals 1 pending) ~render
+      ~ledger:Ledger.empty ~current ~pending ~previous_claims:Ledger.Fact_map.empty
+      ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0)) in
+  Alcotest.(check bool) "the classifier gets the identifier's source at depth one" true
+    (List.map (fun (row : Request.row) -> row.neighbors) batch.rows = [[distinctive]]);
+  Alcotest.(check int) "no extra lookup is needed" 1 batch.index_stats.queries_executed;
+  Alcotest.(check int) "a search hit cannot manufacture an existing group" 0
+    (List.length (Request.claim_ids batch))
+
 let test_model_answer_uses_request_local_ids () =
   let batch = prepare [changed; second] in
   let id_of = local_id batch in
@@ -572,6 +590,8 @@ let () =
                          test_searches_reach_sources_by_identity
                        ; Alcotest.test_case "selected sources leave search depth to other evidence" `Quick
                          test_selected_do_not_consume_search_depth
+                       ; Alcotest.test_case "one available neighbor carries the distinctive evidence" `Quick
+                         test_a_common_word_does_not_take_the_one_neighbor
                        ; Alcotest.test_case "a mixed backlog restores peers after bisection" `Quick
                          test_mixed_backlog_recovers_peers_after_bisection
                        ; Alcotest.test_case "model answer uses request-local ids" `Quick

@@ -187,8 +187,14 @@ Current Memory OS search returns whole-query hits in store order, then hits
 with every literal term in any order, then partial hits. Within each tier
 ordinary claims precede file claims. An exact file path or basename can supply
 a term. SQLite FTS5 trigram BM25 orders indexed fragments within a group.
-Short terms use literal matching with ASCII word boundaries for short ASCII
-words. If ranking fails, a partial scan keeps store order within each group
+One- and two-character terms use literal matching with ASCII word boundaries
+for short ASCII words. The trigram tokenizer cannot score these terms.
+For each such match `Fts5_query` uses the inverse document frequency from
+[SQLite FTS5 BM25](https://sqlite.org/fts5.html#the_bm25_function) for one
+occurrence in an average-length document. Repeating a word in the document
+does not increase this contribution. World search counts its short-term
+frequencies over the reader's visible rows before pagination. Keeper search
+counts them over the indexed claims. If ranking fails, a partial scan keeps store order within each group
 and indicates incomplete coverage. For current results the ordered
 `selection_evidence.match_reasons` distinguishes `whole_query`, `all_terms`,
 `query_terms` and `unfiltered`. A hit can share a term with an unrelated event.
@@ -362,7 +368,8 @@ facts. Personal observations stay outside the index. Before applying its
 depth, each query excludes its subject's Keeper and all source identities
 already selected for classification. When the frame or a provider refusal
 shortens the batch, a source outside that prefix can be a neighbor again.
-The index keeps the same corpus while measuring the frame. The host takes one result
+The index keeps the same corpus while measuring the frame, including the
+frequencies of short terms. The host takes one result
 from each list in turn, starting with the original query, and keeps each
 source identity once. Different paths can support the same wording.
 The classifier sees the stored statements and their ledger memberships.

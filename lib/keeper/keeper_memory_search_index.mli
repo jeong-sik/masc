@@ -20,7 +20,10 @@
     terms (1–2 alphanumeric characters) enforce ASCII word boundaries (so [RC]
     matches [RC는] and [RC-12] while excluding [source]/[SRC], and [no] excludes
     [astronomy]), while short non-ASCII or punctuated terms keep case-insensitive
-    substring matching. *)
+    substring matching. A hit contributes the FTS5 inverse document frequency
+    for one occurrence at average length. Repeated query terms retain their
+    multiplicity. The frequency uses the same input table as the trigrams,
+    before owner or selected-source exclusions. *)
 
 type error = Index_unavailable of string
 

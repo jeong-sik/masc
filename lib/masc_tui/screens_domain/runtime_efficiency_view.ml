@@ -550,11 +550,6 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
     match Observed.to_option rt.Runtime_state.efficiency with
     | None -> plain
     | Some reading ->
-      let measured, calls, overflowed =
-        List.fold_left (fun (measured, calls, overflowed) (r : Wire_keeper_efficiency.keeper_efficiency_row) ->
-          measured + r.tool_timing.measured, calls + r.calls, overflowed || r.tool_timing.overflowed)
-          (0, 0, false) reading.keepers
-      in
       let rejected = reading.tool_rows_rejected in
       let notes =
         [ (if rejected = 0 then "" else
@@ -563,10 +558,6 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
         ; (if reading.cost_rows_rejected = 0 then "" else
              Say.resolve lang (Say.make ~ko:(Printf.sprintf "비용 기록 누락 %d" reading.cost_rows_rejected)
                ~en:(Printf.sprintf "%d unread cost rows" reading.cost_rows_rejected)))
-        ; (if measured = calls then "" else
-             Say.resolve lang (Say.make ~ko:(Printf.sprintf "시간 측정 %d/%d" measured calls)
-               ~en:(Printf.sprintf "Timed %d/%d" measured calls)))
-        ; (if overflowed then Say.resolve lang (Say.make ~ko:"시간 합계 초과" ~en:"Duration overflow") else "")
         ; plain ]
       in
       String.concat " · " (List.filter (fun note -> note <> "") notes)
@@ -599,10 +590,28 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
         (Some badge, groups_subtitle)
     | Runtime_spend_store.Spend_window_none -> (None, groups_subtitle)
   in
+  let footer_hint =
+    Option.bind (Observed.to_option rt.Runtime_state.efficiency) (fun reading ->
+      let c = Runtime_spend_store.monthly_tool_coverage reading in
+      let measurement =
+        if c.missing_durations = 0 && c.invalid_durations = 0 then None
+        else
+          Some (Say.resolve lang
+            (Say.make
+               ~ko:(Printf.sprintf "시간 미보고 %d · 오류 %d · 측정 %d/%d"
+                      c.missing_durations c.invalid_durations c.measured_durations c.recorded_calls)
+               ~en:(Printf.sprintf "Duration missing %d · invalid %d · timed %d/%d"
+                      c.missing_durations c.invalid_durations c.measured_durations c.recorded_calls)))
+      in
+      if c.duration_overflow then
+        let warning = Say.resolve lang (Say.make ~ko:"시간 합계 초과" ~en:"Duration overflow") in
+        Some (match measurement with None -> warning | Some text -> warning ^ " · " ^ text)
+      else measurement)
+  in
   let tbl_inner =
     Card.draw ~cache grid ~rect:bottom_rect ~theme
       (H.card_spec ~focused:(Pane_focus.body_has_focus model) ?badge:tbl_badge
-         ~subtitle:tbl_subtitle
+         ~subtitle:tbl_subtitle ?footer_hint
          (Say.resolve lang
             (Say.make ~ko:"조직 · Keeper별 비용 효율 표"
                ~en:"Company & Keeper Cost Efficiency")))

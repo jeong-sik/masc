@@ -195,6 +195,28 @@ let keeper_spend_table_window t =
           Spend_window_24h { window_minutes = kc.window_minutes }
       | Some _ | None -> Spend_window_none)
 
+type monthly_tool_coverage = {
+  recorded_calls : int;
+  measured_durations : int;
+  missing_durations : int;
+  invalid_durations : int;
+  duration_overflow : bool;
+}
+
+let monthly_tool_coverage (month : Wire_keeper_efficiency.efficiency_month) =
+  List.fold_left
+    (fun acc (row : Wire_keeper_efficiency.keeper_efficiency_row) ->
+      let t = row.tool_timing in
+      { recorded_calls = acc.recorded_calls + row.calls
+      ; measured_durations = acc.measured_durations + t.measured
+      ; missing_durations = acc.missing_durations + t.missing
+      ; invalid_durations = acc.invalid_durations + t.invalid
+      ; duration_overflow = acc.duration_overflow || t.overflowed
+      })
+    { recorded_calls = 0; measured_durations = 0; missing_durations = 0
+    ; invalid_durations = 0; duration_overflow = false }
+    month.keepers
+
 let tool_series_totals t =
   match Observed.to_option (Runtime_tools_store.daily_tool_usage t) with
   | None -> None

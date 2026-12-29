@@ -86,6 +86,18 @@ val keeper_spend_table_window : Runtime_state.t -> spend_table_window
 (** Authoritative time-window provenance of {!keeper_spend_rows} so monthly MTD
     ([Query.keeperEfficiency]) is never mislabeled as 24h. *)
 
+type monthly_tool_coverage = {
+  recorded_calls : int;
+  measured_durations : int;
+  missing_durations : int;
+  invalid_durations : int;
+  duration_overflow : bool;
+}
+
+val monthly_tool_coverage : Wire_keeper_efficiency.efficiency_month -> monthly_tool_coverage
+(** Coverage of readable calls in the entire selected month. A malformed
+    time differs from an unreported one. Unreadable rows are counted apart. *)
+
 val tool_series_totals : Runtime_state.t -> (int * int * float option) option
 (** The reported daily call count, failures and whole-window p95. *)
 

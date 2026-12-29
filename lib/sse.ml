@@ -247,8 +247,13 @@ let delivery_fanout_mutex = Stdlib.Mutex.create ()
 let max_buffer_size = 1000
 let buffer_ttl_seconds = Env_config.InternalTimers.sse_buffer_ttl_sec
 
+(* A public invalidation carries no Keeper data. Retain the right to
+   annotate a verified addition only with its exact occurrence. It expires
+   with that occurrence and never goes into a queue or external payload. *)
+type buffered = { delivery : delivery; added_by : Authz_types.Engine_name.t option }
+
 type event_buffer_state = {
-  events_by_id : delivery IntMap.t;
+  events_by_id : buffered IntMap.t;
   count : int;
   evicted_through : int;
       (* The highest id either eviction ever removed, 0 when none has. A
@@ -266,13 +271,13 @@ let event_buffer_state_of_events events =
   let events_by_id =
     List.fold_left
       (fun acc (delivery : delivery) ->
-         IntMap.add delivery.event_id delivery acc)
+         IntMap.add delivery.event_id { delivery; added_by = None } acc)
       IntMap.empty events
   in
   { events_by_id; count = IntMap.cardinal events_by_id; evicted_through = 0 }
 
 let event_buffer_events_newest_first state =
-  state.events_by_id |> IntMap.bindings |> List.rev_map snd
+  state.events_by_id |> IntMap.bindings |> List.rev_map (fun (_, entry) -> entry.delivery)
 
 let event_buffer_events_for_test () =
   Atomic.get event_buffer |> event_buffer_events_newest_first
@@ -281,12 +286,12 @@ let set_event_buffer_for_test events =
   Atomic.set event_buffer (event_buffer_state_of_events events)
 
 (** Add one canonical delivery to the replay buffer, maintaining max size. *)
-let buffer_event delivery =
+let buffer_delivery ~added_by delivery =
   Lockfree_atomic.update_with_commit event_buffer (fun state ->
     run_test_hook buffer_commit_test_hook;
     let replacing = IntMap.mem delivery.event_id state.events_by_id in
     let events_by_id =
-      IntMap.add delivery.event_id delivery state.events_by_id
+      IntMap.add delivery.event_id { delivery; added_by } state.events_by_id
     in
     let count = if replacing then state.count else state.count + 1 in
     let events_by_id, count, evicted_through =
@@ -298,6 +303,14 @@ let buffer_event delivery =
           max state.evicted_through oldest_id )
     in
     { next_state = { events_by_id; count; evicted_through }; result = () })
+
+let buffer_event delivery = buffer_delivery ~added_by:None delivery
+
+let extension_visible ~event_id ~frame ~may_read =
+  match IntMap.find_opt event_id (Atomic.get event_buffer).events_by_id with
+  | Some { delivery; added_by = Some keeper } when String.equal delivery.frame frame ->
+    may_read (About.Keeper keeper)
+  | Some _ | None -> false
 
 let session_kind_matches_target target ~jsonrpc_payload kind =
   match target with
@@ -376,7 +389,7 @@ let event_matches_session ?identity ~session_id ~kind event =
 let get_events_after_raw last_id =
   let state = Atomic.get event_buffer in
   let _older_or_equal, _at_last_id, newer = IntMap.split last_id state.events_by_id in
-  newer |> IntMap.bindings |> List.map snd
+  newer |> IntMap.bindings |> List.map (fun (_, entry) -> entry.delivery)
 
 let get_events_after_for_test = get_events_after_raw
 
@@ -391,7 +404,7 @@ type replay = { deliveries : delivery list; continuity : replay_continuity }
 let replay_after last_id ~keep =
   let state = Atomic.get event_buffer in
   let _older_or_equal, _at_last_id, newer = IntMap.split last_id state.events_by_id in
-  let deliveries = newer |> IntMap.bindings |> List.map snd |> List.filter keep in
+  let deliveries = newer |> IntMap.bindings |> List.map (fun (_, entry) -> entry.delivery) |> List.filter keep in
   let continuity =
     if state.evicted_through > last_id
     then After_gap { missed_through = state.evicted_through }
@@ -448,11 +461,11 @@ let cleanup_expired_events () =
   Lockfree_atomic.update_with_commit event_buffer (fun state ->
     let events_by_id, evicted, evicted_through =
       IntMap.fold
-        (fun id (delivery : delivery) (kept, evicted, through) ->
-          if now -. delivery.emitted_at > buffer_ttl_seconds then
+        (fun id entry (kept, evicted, through) ->
+          if now -. entry.delivery.emitted_at > buffer_ttl_seconds then
             (kept, evicted + 1, max through id)
           else
-            (IntMap.add id delivery kept, evicted, through))
+            (IntMap.add id entry kept, evicted, through))
         state.events_by_id
         (IntMap.empty, 0, state.evicted_through)
     in
@@ -1047,7 +1060,7 @@ let broadcast_is_unobservable target ~buffer ~notify_external =
      this path. *)
   | All | Observers -> false
 
-let broadcast_deliver ~buffer ~notify_external ~event_type ~on_committed ~about target json =
+let broadcast_deliver ~added_by ~buffer ~notify_external ~event_type ~on_committed ~about target json =
   let t0 = Time_compat.now () in
   let jsonrpc_payload =
     Sse_jsonrpc_filter.jsonrpc_message_for_agent_stream json
@@ -1076,7 +1089,7 @@ let broadcast_deliver ~buffer ~notify_external ~event_type ~on_committed ~about 
     }
   in
   if buffer then
-    buffer_event delivery;
+    buffer_delivery ~added_by delivery;
   (* The [SMap.t] returned by [Atomic.get] is immutable
      (Lockfree_atomic.update_with_commit replaces it wholesale on
      subscribe/unsubscribe), so we iterate it directly with [SMap.iter].
@@ -1153,12 +1166,12 @@ let broadcast_deliver ~buffer ~notify_external ~event_type ~on_committed ~about 
 
 (* [about] has no default: every producer names what its event is about (RFC
    keeper-events-reach-their-readers D1). *)
-let broadcast_impl ?(buffer = true) ?(notify_external = true)
+let broadcast_impl ?added_by ?(buffer = true) ?(notify_external = true)
     ?(event_type = "message") ?on_committed ~about target json =
   if broadcast_is_unobservable target ~buffer ~notify_external
   then Transport_metrics.inc_sse_broadcast_skipped_no_observer ()
   else
-    broadcast_deliver ~buffer ~notify_external ~event_type ~on_committed ~about target json
+    broadcast_deliver ~added_by ~buffer ~notify_external ~event_type ~on_committed ~about target json
 
 (** Publish to the [All] target. *)
 let broadcast ~about json = broadcast_impl ~about All json
@@ -1167,6 +1180,9 @@ let broadcast ~about json = broadcast_impl ~about All json
     - [All]: same recipients as [broadcast]
     - [Observers]: dashboard / read-only viewers only *)
 let broadcast_to ~about target json = broadcast_impl ~about target json
+
+let broadcast_observer_extension ~added_by json =
+  broadcast_impl ~added_by ~about:About.Workspace Observers json
 
 let broadcast_to_sse_observers ~about json =
   broadcast_impl ~about ~notify_external:false Observers json

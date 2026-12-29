@@ -1,12 +1,7 @@
 open Result.Syntax
 open World_memory_types
 
-type batch_report =
-  { upserted_facts : world_fact list
-  ; edges_added : world_edge list
-  ; digest : world_digest
-  ; digest_changed : bool
-  }
+type batch_report = World_memory_promotion.batch_report
 
 (* The shared ledger claim each proposer's source facts were classified
    into, read once per batch off the caller's domain (RFC
@@ -23,11 +18,8 @@ let shared_claims ~base_path =
   | Ok ledger -> World_memory_sources.of_ledger ledger
 
 let process_promotions_sync ~base_path ~now ~keeper_id promotions =
-  let* upserted_facts, edges_added, digest, digest_changed =
-    World_memory_promotion.apply ~base_path ~now ~keeper_id
-      ~shared_claim:(World_memory_sources.shared_claim (shared_claims ~base_path)) promotions
-  in
-  Ok { upserted_facts; edges_added; digest; digest_changed }
+  World_memory_promotion.apply ~base_path ~now ~keeper_id
+    ~shared_claim:(World_memory_sources.shared_claim (shared_claims ~base_path)) promotions
 ;;
 
 let fold_shared_claims_sync ~base_path ~now =
@@ -183,12 +175,12 @@ let sync_wiki_and_artifacts_sync_detailed ~base_path ~now () =
        Log.Server.warn "world_memory curator index sync kept %s, which did not open: %s"
          entry_id reason)
     unread;
-  let* upserted, _, digest, digest_changed =
+  let* upserted, removed, digest, digest_changed =
     World_memory_index.sync ~base_path ~now ~actor:"world_curator"
       ~unread:(List.map fst unread) inputs
     |> Result.map_error World_memory_db.error_to_string
   in
-  Ok (upserted, digest, digest_changed)
+  Ok (upserted, digest, digest_changed || upserted > 0 || removed > 0)
 ;;
 
 let sync_wiki_and_artifacts_sync ~base_path ~now () =
@@ -218,8 +210,8 @@ type t =
 let start ~sw ~base_path ~now ~on_updated =
   let mailbox = Eio.Stream.create 256 in
   let fold_queued = Atomic.make false in
-  let notify () =
-    try on_updated () with
+  let notify (update : World_memory_promotion.update) =
+    try on_updated update with
     | Eio.Cancel.Cancelled _ as exn -> raise exn
     | exn ->
       Log.Server.warn "world_memory curator on_updated callback failed: %s"
@@ -230,22 +222,21 @@ let start ~sw ~base_path ~now ~on_updated =
       let handle_message = function
         | Promotions { keeper_id; promotions } ->
           (match process_promotions_sync ~base_path ~now:(now ()) ~keeper_id promotions with
-           | Ok report when report.digest_changed -> notify ()
-           | Ok _ -> ()
+           | Ok report -> Option.iter notify report.update
            | Error err ->
              Log.Server.warn "world_memory curator promotion batch failed (%s): %s"
                keeper_id (World_memory_db.error_to_string err))
         | Sync_index ->
           (match sync_wiki_and_artifacts_sync_detailed ~base_path ~now:(now ()) () with
-           | Ok (_, _, true) -> notify ()
+           | Ok (_, _, true) -> notify Recheck
            | Ok (_, _, false) -> ()
            | Error detail ->
              Log.Server.warn "world_memory curator index sync failed: %s" detail)
         | Fold_shared_claims ->
           Atomic.set fold_queued false;
           (match fold_shared_claims_sync ~base_path ~now:(now ()) with
-           | Ok (_, true) -> notify ()
-           | Ok (_, false) -> ()
+           | Ok ([], false) -> ()
+           | Ok (_ :: _, _) | Ok ([], true) -> notify Recheck
            | Error err ->
              Log.Server.warn "world_memory curator shared claim fold failed: %s"
                (World_memory_db.error_to_string err))

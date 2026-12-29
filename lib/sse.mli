@@ -234,6 +234,16 @@ val broadcast_to : about:About.t -> broadcast_target -> Yojson.Safe.t -> unit
     reaches a session only if its reader function admits it (RFC
     keeper-events-reach-their-readers D1). *)
 
+val broadcast_observer_extension : added_by:Authz_types.Engine_name.t -> Yojson.Safe.t -> unit
+(** Broadcast a regular workspace notice with no owner or change details
+    on the wire. Only the replay buffer also records whose readers can
+    be told this was an extension of the dataset. *)
+
+val extension_visible :
+  event_id:int -> frame:string -> may_read:(About.t -> bool) -> bool
+(** Check the exact retained occurrence against the reader's rights now.
+    Eviction, an ordinary broadcast or an unrelated frame gives [false]. *)
+
 val broadcast_to_sse_observers : about:About.t -> Yojson.Safe.t -> unit
 (** Send to the observer sessions only, without external subscribers. It does
     not suspend: the fan-out holds a [Stdlib.Mutex], checks each session's

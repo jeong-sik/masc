@@ -2164,7 +2164,7 @@ let test_automatic_world_recall () =
   Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
     ~keeper_id:"person-world-source-id" ~engine_name:person;
   let promote keeper_id now =
-    let facts, _, _, _ =
+    let { World_memory_promotion.upserted_facts = facts; _ } =
       require_ok World_memory_db.error_to_string
         (World_memory_promotion.apply ~base_path ~now ~keeper_id
            ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ -> None) [ promotion ])
@@ -2252,7 +2252,7 @@ let test_automatic_world_recall () =
   (* Two Keepers' facts were classified into one shared claim, and the later
      promotion put its own words in the place of the first ones. *)
   let promote_shared keeper_id claim now =
-    let facts, _, _, _ =
+    let { World_memory_promotion.upserted_facts = facts; _ } =
       require_ok World_memory_db.error_to_string
         (World_memory_promotion.apply ~base_path ~now ~keeper_id
            ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ ->

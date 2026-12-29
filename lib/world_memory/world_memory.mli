@@ -10,7 +10,7 @@ val start_workspace_curator
   :  sw:Eio.Switch.t
   -> base_path:string
   -> now:(unit -> float)
-  -> on_updated:(unit -> unit)
+  -> on_updated:(World_memory_promotion.update -> unit)
   -> Curator.t
 
 val find_workspace_curator : base_path:string -> Curator.t option

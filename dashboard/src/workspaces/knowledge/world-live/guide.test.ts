@@ -16,11 +16,14 @@ const runningTurn = {
 } satisfies RecordView
 
 function page(seq: number, connected = true, preview = runningTurn.line,
-  turn: RecordView | null = runningTurn, draft: Draft | null = null) {
+  turn: RecordView | null = runningTurn, draft: Draft | null = null, keeperObserved = true) {
   const empty: District = { state: 'ready', note: null, records: [] }
   const scene: Scene = {
     board: empty, candle: empty, goal: empty, task: empty,
-    turn: { ...empty, records: turn ? [{ ...turn, line: preview }] : [] },
+    turn: {
+      ...empty, records: turn ? [{ ...turn, line: preview }] : [],
+      observedKeepers: new Set(keeperObserved ? [runningTurn.title] : []),
+    },
     memory: { ...empty, records: [{
       place: 'memory', state: 'added', version: String(seq), key: `memory:${seq}`, title: `기록 ${seq}`, line: '추가', at: seq, href: '#memory',
     }] },
@@ -123,11 +126,12 @@ it('coalesces changes while busy, ignores token previews and pauses on lost stre
   expect(sent).toHaveLength(4)
   expect(view.getByText('관측')).toBeTruthy()
   view.rerender(page(5, true, runningTurn.line, { ...runningTurn, key: 'next-turn' }))
-  expect(view.queryByText('관측')).toBeNull()
+  expect(view.getByText('관측')).toBeTruthy()
+  expect(view.getByText(/관측 이후 끝난 턴/)).toBeTruthy()
   expect(view.queryByText('취소한 답')).toBeNull()
 })
 
-it('keeps the report when the cited turn opens a tool during the request', async () => {
+it('shows a dated report when a cited turn ends during the request, if the Keeper is still visible', async () => {
   authSession.value = makeSignedInSession()
   let release!: (response: Response) => void
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(() => new Promise(resolve => { release = resolve })))
@@ -135,10 +139,12 @@ it('keeps the report when the cited turn opens a tool during the request', async
   fireEvent.click(view.getByRole('button', { name: '지금 해설' }))
   const usingTool: RecordView = { ...runningTurn, state: 'tool', version: JSON.stringify([['tool', 'Read', 'open', 'tool-1']]) }
   view.rerender(page(1, true, '도구 사용 중', usingTool))
+  view.rerender(page(1, true, runningTurn.line, null))
   await act(async () => { release(reviewed('도구 이전 관측')) })
   expect(view.getByText('도구 이전 관측')).toBeTruthy()
+  expect(view.getByText(/관측 이후 끝난 턴/)).toBeTruthy()
 
-  view.rerender(page(1, true, runningTurn.line, null))
+  view.rerender(page(1, true, runningTurn.line, null, null, false))
   expect(view.queryByText('도구 이전 관측')).toBeNull()
 })
 

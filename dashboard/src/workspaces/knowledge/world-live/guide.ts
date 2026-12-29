@@ -3,7 +3,7 @@ import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCur
 import { formatTimeHmMs } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { useLatestRead } from '../../../lib/use-request'
-import { description, evidence, incomplete, narrate, sameRecord, sameScene, stillShared, type Mode, type Selection, type Story } from './narration'
+import { description, evidence, incomplete, narrate, reportVisibility, sameRecord, sameScene, type Mode, type Selection, type Story } from './narration'
 import { PLACES, PLACES_IN_ORDER, type Place, type RecordView, type Scene } from './scene'
 
 const MINUTE = 60_000
@@ -190,6 +190,8 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
     drop()
   }
 
+  const visibility = edition ? reportVisibility(scene, edition.story.selected) : null
+
   return html`<section ref=${anchor} tabIndex=${-1} className="wl-guide" aria-label="세계 해설">
     <div className="wl-flex">
       <h2>${speaker}</h2>
@@ -201,9 +203,12 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
     </div>
     ${automatic && !canFollow && html`<p role="status">새 기록을 확인할 때까지 자동 해설을 쉽니다.</p>`}
     <div aria-live="polite">
-      ${edition && (stillShared(scene, edition.story.selected)
-        ? html`<${Report} edition=${edition} point=${point} />`
-        : html`<p>발췌한 기록이 달라졌거나 확인되지 않아 이전 해설을 숨겼습니다.</p>`)}
+      ${edition && (visibility === 'hidden'
+        ? html`<p>발췌한 기록이 달라졌거나 확인되지 않아 이전 해설을 숨겼습니다.</p>`
+        : html`
+          ${visibility === 'past' && html`<p>해설에 사용한 턴 중 관측 이후 끝난 턴이 있습니다.</p>`}
+          <${Report} edition=${edition} point=${point} />
+        `)}
       ${problem && html`<p className="wl-warning">${problem}</p>`}
       ${loading && html`<p>근거를 읽고 있습니다… <button type="button" className="btn-ghost btn-sm" onClick=${stop}>중단</button>
         <small>중단해도 서버에서 후속 모델을 호출할 수 있습니다.</small></p>`}

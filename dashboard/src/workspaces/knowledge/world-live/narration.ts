@@ -111,13 +111,22 @@ export function sameScene(previous: Scene, scene: Scene) {
   })
 }
 
-export function stillShared(scene: Scene, selected: readonly RecordView[]) {
-  // The selector returns positions only. A draft can quote every selected
-  // record, including those that did not make the final citation list.
-  return selected.every(row => {
-    const visible = index(scene[row.place]).get(row.key)
-    return visible && sameRecord(visible, row)
-  })
+export function reportVisibility(scene: Scene, selected: readonly RecordView[]): 'current' | 'past' | 'hidden' {
+  // The draft can quote every selected record, including uncited ones.
+  let past = false
+  for (const row of selected) {
+    const district = scene[row.place]
+    const visible = index(district).get(row.key)
+    if (visible && sameRecord(visible, row)) continue
+    // A successful read for this Keeper can establish that the prior turn
+    // is no longer active. A missing or failed Keeper read cannot.
+    if (!visible && row.place === 'turn' && district.state === 'ready' && district.observedKeepers?.has(row.title)) {
+      past = true
+    } else {
+      return 'hidden'
+    }
+  }
+  return past ? 'past' : 'current'
 }
 
 export interface Story {

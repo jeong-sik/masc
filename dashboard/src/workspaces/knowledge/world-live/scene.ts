@@ -57,6 +57,7 @@ export interface District {
   readonly note: string | null
   readonly state: 'loading' | 'unavailable' | 'ready' | 'stale'
   readonly partial?: boolean
+  readonly observedKeepers?: ReadonlySet<string>
 }
 export type Scene = Readonly<Record<Place, District>>
 
@@ -79,9 +80,11 @@ function recent(a: RecordView, b: RecordView) {
 export function keepers({ turns, previews }: RunningTurnsRead): District {
   return district(turns, rows => {
     const records: RecordView[] = []
+    const observedKeepers = new Set<string>()
     let missing = 0
     for (const [name, row] of rows) {
       if (row.status === 'unavailable') { missing++; continue }
+      observedKeepers.add(name)
       if (!row.active) continue
       const turn = observedTurn(row.active, previews.get(name))
       const preview = turn.preview
@@ -99,7 +102,10 @@ export function keepers({ turns, previews }: RunningTurnsRead): District {
         ...(task && { next: `task:${task}`, detail: `턴 시작 시 Task · ${task}` }),
       })
     }
-    return ready(records.sort(recent), missing ? `Keeper ${missing}명의 활동은 확인하지 못했습니다.` : null, missing > 0)
+    return {
+      ...ready(records.sort(recent), missing ? `Keeper ${missing}명의 활동은 확인하지 못했습니다.` : null, missing > 0),
+      observedKeepers,
+    }
   })
 }
 

@@ -171,10 +171,10 @@ let model_advice = function
   | Skipped _ | Context_unavailable | Question_unavailable _ | Clock_unavailable -> Ok None
   | Evaluated { outcome; _ } ->
     let key, variables = match outcome with
-      | Failed failure ->
-        Prompt_names.skill_applicability_unavailable, ["reason", Client.failure_summary failure]
-      | Invalid_answer (_, reason) ->
-        Prompt_names.skill_applicability_unavailable, ["reason", reason]
+      | Failed _ ->
+        Prompt_names.skill_applicability_unavailable, ["reason", "review_failed"]
+      | Invalid_answer _ ->
+        Prompt_names.skill_applicability_unavailable, ["reason", "invalid_answer"]
       | Judged (_, judgment) ->
         Prompt_names.skill_applicability_advice, ["decision", label judgment.choice]
     in

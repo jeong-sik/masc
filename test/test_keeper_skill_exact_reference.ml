@@ -828,15 +828,23 @@ let test_advice_reaches_the_model_without_selecting_or_authorizing () =
   check string "the bundled advice uses the served decision" "applicable"
     (applicable |> member "decision" |> to_string);
   ignore (invoke "insufficient_context");
-  let _, invalid = invoke "advice unavailable" in
+  let invalid_output, invalid = invoke "invalid_answer" in
   check string "bad choice remains explicit" "invalid_answer" (invalid |> member "status" |> to_string);
-  let _, surplus = invoke "advice unavailable" in
+  check bool "the model does not receive the decoder diagnostic" false
+    (String_util.contains_substring invalid_output (invalid |> member "reason" |> to_string));
+  let _, surplus = invoke "invalid_answer" in
   check string "a surplus answer violates the one-question response contract"
     "invalid_answer" (surplus |> member "status" |> to_string);
   check int "the invalid receipt retains both returned answers" 2
     (surplus |> member "returned_answers" |> to_assoc |> List.length);
-  let _, failed = invoke "advice unavailable" in
+  let failed_output, failed = invoke "review_failed" in
   check string "service decode failure remains explicit" "failed" (failed |> member "status" |> to_string);
+  let attempts = failed |> member "failure" |> member "attempts" |> to_list in
+  check (list string) "the receipt identifies the failed server"
+    [ System_one_client.endpoint_for_observation server.base_url ]
+    (List.map (fun attempt -> attempt |> member "destination_uri" |> to_string) attempts);
+  check bool "the model does not receive the server address" false
+    (String_util.contains_substring failed_output server.base_url);
   let sent = Exact_output_fixture.post_count server in
   let no_context_tool = Masc.Keeper_instruction_skill.make_instruction_skill_tool
       ~config:(Masc.Workspace.default_config (Sys.getcwd ()))

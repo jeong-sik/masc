@@ -42,7 +42,8 @@ Librarian acquires its lane before generating a proposed summary. When the
 lane is off, the pending range stays unconsumed. A pass that already acquired
 its calls can finish. After generation, an enabled context review checks the
 proposal against the source. A failed review or a request for revision
-withholds the new working context.
+withholds the new working context. A verdict of `insufficient_evidence`
+allows the usual write checks to proceed.
 
 Verifier refuses new implicit reviews, while an accepted
 review retains its declared CLI execution constraint. An explicit single-runtime

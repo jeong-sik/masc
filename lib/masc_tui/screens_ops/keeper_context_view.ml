@@ -1736,16 +1736,20 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
       in
       (match Observed.to_option st.tool_stats with
       | Some stats ->
-          let tot_fail =
+          let failed, unresolved =
             List.fold_left
-              (fun acc (t : Wire_keeper_tool_calls.keeper_tool_stat_row) ->
-                acc + t.failure_count)
-              0 stats.tools
+              (fun (f, u) (t : Wire_keeper_tool_calls.keeper_tool_stat_row) ->
+                f + t.failure_count, u + (t.call_count - t.failure_count - t.success_count))
+              (0, 0) stats.tools
           in
-          let fail_pct =
-            if stats.total_entries > 0 then
-              float_of_int tot_fail /. float_of_int stats.total_entries *. 100.0
-            else 0.0
+          let unsettled =
+            if unresolved = 0 then ""
+            else Printf.sprintf " · %d pending/unknown" unresolved
+          in
+          let coverage =
+            match stats.stale_reason with
+            | Some detail -> " · " ^ detail
+            | None -> ""
           in
           let top_str =
             stats.tools |> List.take 3
@@ -1758,8 +1762,8 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
               ~en:"[Enter/Space] Fetch/More"
           in
           let left_s =
-            Printf.sprintf "%dh: %d calls · %.1f%% fail%s · %s" stats.window_hours
-              stats.total_entries fail_pct
+            Printf.sprintf "%dh · %d calls%s · %d failed%s%s · %s"
+              stats.window_hours stats.total_entries coverage failed unsettled
               (if String.equal top_str "" then "" else " · " ^ top_str)
               hint_s
           in

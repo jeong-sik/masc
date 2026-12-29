@@ -58,6 +58,7 @@ let make_entry ~tid ~seq : Trajectory.tool_call_entry =
     result = None;
     duration_ms = 0;
     error = None;
+    disposition = Some Completed;
     execution_id = None;
   }
 

@@ -10,7 +10,7 @@ let with_tmpdir f =
   let dir = Filename.temp_dir "trajectory-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 
-let call ?(ts = 1000.0) ?(turn = 1) ?error ?execution_id ?(duration_ms = 10)
+let call ?(ts = 1000.0) ?(turn = 1) ?error ?disposition ?execution_id ?(duration_ms = 10)
     ?(args = `Assoc []) tool_name : Trajectory.tool_call_entry =
   { ts
   ; ts_iso = Masc_domain.iso8601_of_unix_seconds ts
@@ -20,6 +20,7 @@ let call ?(ts = 1000.0) ?(turn = 1) ?error ?execution_id ?(duration_ms = 10)
   ; result = Some "ok"
   ; duration_ms
   ; error
+  ; disposition
   ; execution_id
   }
 
@@ -200,9 +201,9 @@ let test_counts_and_durations () =
       (lines
          (List.map row
             ([ call "tool_read_file" ~duration_ms:50
-             ; call "tool_execute" ~ts:1003.0 ~duration_ms:300
-             ; call "tool_execute" ~ts:1001.0 ~duration_ms:100
-             ; call "tool_execute" ~ts:1002.0 ~duration_ms:200 ~error:"timeout"
+             ; call "tool_execute" ~disposition:Completed ~ts:1003.0 ~duration_ms:300
+             ; call "tool_execute" ~disposition:Completed ~ts:1001.0 ~duration_ms:100
+             ; call "tool_execute" ~disposition:Failed ~ts:1002.0 ~duration_ms:200 ~error:"timeout"
              ]
              (* 100, 200, ..., 2000: index round(19 * 0.95) = 18 *)
              @ List.init 20 (fun i -> call "steps" ~duration_ms:((i + 1) * 100))
@@ -222,13 +223,119 @@ let test_counts_and_durations () =
     Alcotest.(check int) "the least used comes last" 1
       (List.nth activity.tools (List.length activity.tools - 1)).call_count)
 
+let test_execution_receipts_and_missing_observations () =
+  with_tmpdir (fun masc_root ->
+    let path = prepare_path ~masc_root "receipts" in
+    let receipt id disposition =
+      row (call "send" ~execution_id:id ~disposition)
+    in
+    write path (lines
+      [ receipt "a" Completed; receipt "b" Deferred; receipt "c" Failed
+      ; row (call "send" ~execution_id:"legacy"); receipt "a" Completed ]);
+    let read () = Activity.read ~masc_root ~keeper_name ~since:0. ~retain_since:0. in
+    let counts expected =
+      let activity = read () in
+      let stats = tool "send" activity in
+      Alcotest.(check (list int)) "one count per execution" expected
+        [stats.call_count; stats.success_count; stats.deferred_count;
+         stats.failure_count; stats.unknown_count];
+      match activity.timeline with
+      | [ hour ] ->
+        Alcotest.(check (list int)) "hourly outcomes agree"
+          [stats.call_count; stats.deferred_count; stats.failure_count; stats.unknown_count]
+          [hour.call_count; hour.deferred_count; hour.error_count; hour.unknown_count]
+      | _ -> Alcotest.fail "one observed hour"
+    in
+    counts [4; 1; 1; 1; 1];
+    append path (lines [receipt "b" Completed; receipt "b" Deferred]);
+    counts [4; 2; 0; 1; 1];
+    append path (lines [receipt "c" Completed]);
+    counts [4; 2; 0; 0; 2];
+    Alcotest.(check int) "two different terminal receipts disagree" 1 (read ()).conflicting_executions;
+    Alcotest.(check bool) "a conflict prevents a complete answer" true (read ()).partial_read)
+;;
+
+let test_resolution_precedes_the_window () =
+  with_tmpdir (fun masc_root ->
+    let path = prepare_path ~masc_root "boundary" in
+    let receipt ts execution_id disposition =
+      row (call "send" ~ts ~execution_id ~disposition)
+    in
+    write path (lines
+      [receipt 99. "first" Failed; receipt 100. "first" Completed
+      ;receipt 99. "second" Deferred; receipt 101. "second" Completed
+      ;receipt 99. "third" Completed; receipt 110. "third" Deferred
+      ;row (call "send" ~ts:102. ~error:"refused")
+      ;row (call "send" ~ts:102.)
+      ;row (call "send" ~ts:102. ~disposition:Completed ~error:"delivery")]);
+    let check ~since ~retain_since expected =
+      let activity = Activity.read ~masc_root ~keeper_name ~since ~retain_since in
+      let stats = tool "send" activity in
+      Alcotest.(check (list int)) "outcome first, then window"
+        expected [stats.call_count; stats.success_count; stats.failure_count; stats.deferred_count;
+                  stats.unknown_count; activity.conflicting_executions]
+    in
+    check ~since:100. ~retain_since:0. [5; 2; 1; 0; 2; 1];
+    check ~since:101. ~retain_since:0. [4; 2; 1; 0; 1; 0];
+    check ~since:100. ~retain_since:100. [6; 3; 1; 1; 1; 0];
+    check ~since:100. ~retain_since:0. [5; 2; 1; 0; 2; 1])
+;;
+
+let test_damage_survives_append_and_clears_on_repair () =
+  with_tmpdir (fun masc_root ->
+    let path = prepare_path ~masc_root "integrity" in
+    let now = Time_compat.now () in
+    let valid = row (call "send" ~ts:now ~disposition:Completed) in
+    let summary = {|{"type":"trajectory_summary","keeper_name":"k","trace_id":"t","total_turns":1,"total_tool_calls":1,"outcome":{"status":"completed"},"task_id":null,"started_at":1.0,"ended_at":2.0}|} in
+    let malformed =
+      match Trajectory.entry_to_json (call "wrong" ~ts:now) with
+      | `Assoc fields -> Yojson.Safe.to_string (`Assoc (("disposition", `String "accepted") :: fields))
+      | _ -> Alcotest.fail "expected trace object"
+    in
+    write path (lines [valid; summary; "{broken"; malformed]);
+    let read () =
+      Keeper_tool_stats.read ~masc_root ~keeper_name ~window_hours:24
+    in
+    let check_damage n =
+      let stats = read () in
+      Alcotest.(check int) "only valid calls" n stats.total_entries;
+      Alcotest.(check string) "partial across reads" "coverage_gap" stats.health;
+      match stats.read_issues with
+      | [ issue ] ->
+        Alcotest.(check string) "damaged trace" "integrity.jsonl" issue.file;
+        Alcotest.(check (pair int int)) "syntax and record errors" (1, 1)
+          (issue.invalid_json, issue.invalid_record);
+        Alcotest.(check (pair (option int) (option int))) "nonblank record positions"
+          (Some 3, Some 4) (issue.first_skipped_record, issue.last_skipped_record)
+      | _ -> Alcotest.fail "expected one damaged trace"
+    in
+    check_damage 1;
+    check_damage 1;
+    append path (lines [valid]);
+    check_damage 2;
+    write (path ^ ".fixed") (lines [valid; summary]);
+    Unix.rename (path ^ ".fixed") path;
+    let repaired = read () in
+    Alcotest.(check int) "the replaced trace has no damage" 0 (List.length repaired.read_issues);
+    Alcotest.(check bool) "the fresh source is complete" false (repaired.health = "coverage_gap"))
+;;
+
+let test_unreadable_listing () =
+  with_tmpdir (fun masc_root ->
+    let dir = Trajectory.trajectories_dir masc_root keeper_name in
+    Fs_compat.mkdir_p (Filename.dirname dir);
+    write dir "not a directory";
+    let result = Activity.read ~masc_root ~keeper_name ~since:0. ~retain_since:0. in
+    Alcotest.(check bool) "unreadable directory cannot prove an empty window" true result.partial_read)
+;;
+
 let test_hours () =
   with_tmpdir (fun masc_root ->
     write (prepare_path ~masc_root "first")
       (lines [ row (call "t" ~ts:1. ~error:"old"); row (call "t" ~ts:7201.) ]);
     write (prepare_path ~masc_root "second")
       (lines
-         [ row (call "t" ~ts:10801.); row (call "t" ~ts:7203. ~error:"exit 1"); row (call "t" ~ts:7202.) ]);
+         [ row (call "t" ~ts:10801.); row (call "t" ~ts:7203. ~disposition:Failed ~error:"exit 1"); row (call "t" ~ts:7202.) ]);
     let activity = Activity.read ~masc_root ~keeper_name ~since:7200. ~retain_since:0. in
     Alcotest.(check (list (triple string int int))) "hour, calls, errors"
       [ "1970-01-01T02:00:00Z", 3, 1; "1970-01-01T03:00:00Z", 1, 0 ]
@@ -369,6 +476,10 @@ let () =
         ] )
     ; ( "tool counts"
       , [ case "counts and durations" test_counts_and_durations
+        ; case "the same execution settles at most once" test_execution_receipts_and_missing_observations
+        ; case "settlement and conflicts cross the cutoff" test_resolution_precedes_the_window
+        ; case "trace damage survives a cache hit and append" test_damage_survives_append_and_clears_on_repair
+        ; case "unreadable listing" test_unreadable_listing
         ; case "hours" test_hours
         ; case "the window moves over files that stay" test_the_window_moves_over_files_that_stay
         ; case "counts follow the files" test_counts_follow_the_files

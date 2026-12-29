@@ -24,5 +24,6 @@
   dated_jsonl
   masc_core
   masc_log
+  (re_export masc.tool_types)
   masc.sample_rank
   masc.json_encode))

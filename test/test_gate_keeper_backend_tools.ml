@@ -192,6 +192,7 @@ let trajectory_entry_of_tool_call ~ts ~turn (call_id, tool_name, input)
   ; result = Some {|{"ok":true}|}
   ; duration_ms = 1
   ; error = None
+  ; disposition = Some Completed
   ; execution_id = Some ("exec-" ^ call_id)
   }
 

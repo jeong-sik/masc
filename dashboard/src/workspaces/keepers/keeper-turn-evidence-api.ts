@@ -36,7 +36,7 @@ import type {
   RawTraceTurnItem,
 } from './types'
 import { isRecord } from '../../lib/type-guards'
-import { asFiniteNumber, asNonEmptyString } from '../../lib/json-coerce'
+import { asCount, asFiniteNumber, asNonEmptyString } from '../../lib/json-coerce'
 
 export function fetchKeeperTurnRecordsApi(keeper: string, limit = 60): Promise<Result<TurnRecordsResponse, ApiError>> {
   return apiGet<TurnRecordsResponse>(
@@ -182,18 +182,32 @@ export function fetchKeeperToolStatsApi(keeper: string, windowHours = 24, signal
       decode: (raw) => {
         if (!isRecord(raw) || !Array.isArray(raw.tools)) throw new Error('도구 통계 응답에 tools가 없습니다.')
         const rec = raw
-        const tools = raw.tools.filter(isRecord).map((t) => ({
-          name: asNonEmptyString(t.name) ?? 'unknown',
-          call_count: asFiniteNumber(t.call_count) ?? 0,
-          success_count: asFiniteNumber(t.success_count) ?? 0,
-          failure_count: asFiniteNumber(t.failure_count) ?? 0,
-          avg_duration_ms: asFiniteNumber(t.avg_duration_ms) ?? 0,
-          p95_duration_ms: asFiniteNumber(t.p95_duration_ms) ?? 0,
-        }))
+        const tools = raw.tools.map((t) => {
+          if (!isRecord(t)) throw new Error('도구별 통계 행을 읽을 수 없습니다.')
+          const count = asCount(t.call_count)
+          const success = asCount(t.success_count)
+          const failure = asCount(t.failure_count)
+          const deferred = asCount(t.deferred_count)
+          const unknown = asCount(t.unknown_count)
+          if (count !== null && success !== null && failure !== null && deferred !== null && unknown !== null
+            && count !== success + failure + deferred + unknown) {
+            throw new Error('호출 수와 처리 상태별 합계가 다릅니다.')
+          }
+          return {
+            name: asNonEmptyString(t.name) ?? '이름 미보고',
+            call_count: count,
+            success_count: success,
+            failure_count: failure,
+            deferred_count: deferred,
+            unknown_count: unknown,
+            avg_duration_ms: asCount(t.avg_duration_ms),
+            p95_duration_ms: asCount(t.p95_duration_ms),
+          }
+        })
         return {
           keeper: asNonEmptyString(rec.keeper) ?? keeper,
           window_hours: asFiniteNumber(rec.window_hours) ?? windowHours,
-          total_entries: asFiniteNumber(rec.total_entries) ?? tools.reduce((total, tool) => total + tool.call_count, 0),
+          total_entries: asCount(rec.total_entries),
           ...decodeToolSource(rec),
           tools,
         }

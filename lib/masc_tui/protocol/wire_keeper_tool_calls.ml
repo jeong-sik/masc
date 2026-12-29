@@ -86,6 +86,10 @@ let decode_tool_stat_row (t : Keeper_tool_stats_graphql_t.tool) =
   let* failure_count =
     nonnegative ~what:"keeperToolStats failureCount" t.failure_count
   in
+  let* () =
+    if call_count - success_count >= failure_count then Ok ()
+    else Error "keeperToolStats terminal outcomes exceed callCount"
+  in
   let* avg_duration_ms =
     nonnegative ~what:"keeperToolStats avgDurationMs" t.avg_duration_ms
   in

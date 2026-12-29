@@ -14,6 +14,8 @@ type t =
   ; health : string
   ; stale_reason : string
   ; coverage_gaps : Yojson.Safe.t list
+  ; read_issues : Trajectory_tool_activity.read_issue list
+  ; conflicting_executions : int
   ; tools : Trajectory_tool_activity.tool_stat list
   ; timeline : Trajectory_tool_activity.hourly_bucket list
   ; durable_store : string
@@ -24,7 +26,8 @@ let recent_coverage_gap_count = 32
 let read ~masc_root ~keeper_name ~window_hours =
   let now = Time_compat.now () in
   let cutoff hours = now -. (float_of_int hours *. Masc_time_constants.hour) in
-  let { Trajectory_tool_activity.tools; timeline; latest_ts; partial_read } =
+  let { Trajectory_tool_activity.tools; timeline; latest_ts; issues = read_issues
+      ; conflicting_executions; partial_read } =
     Trajectory_tool_activity.read
       ~masc_root
       ~keeper_name
@@ -77,6 +80,8 @@ let read ~masc_root ~keeper_name ~window_hours =
   ; health
   ; stale_reason
   ; coverage_gaps
+  ; read_issues
+  ; conflicting_executions
   ; tools
   ; timeline
   ; durable_store = Trajectory.trajectories_dir masc_root keeper_name
@@ -105,6 +110,8 @@ let to_json t =
     ; "health", `String t.health
     ; "stale_reason", if t.stale_reason = "" then `Null else `String t.stale_reason
     ; "coverage_gaps", `List t.coverage_gaps
+    ; "read_issues", `List (List.map Trajectory_tool_activity.read_issue_to_json t.read_issues)
+    ; "conflicting_executions", `Int t.conflicting_executions
     ; "tools", `List (List.map Trajectory_tool_activity.tool_stat_to_json t.tools)
     ; "timeline", `List (List.map Trajectory_tool_activity.hourly_bucket_to_json t.timeline)
     ]

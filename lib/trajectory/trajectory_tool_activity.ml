@@ -7,6 +7,8 @@ type tool_stat = {
   call_count : int;
   success_count : int;
   failure_count : int;
+  deferred_count : int;
+  unknown_count : int;
   avg_duration_ms : int;
   p95_duration_ms : int;
   max_duration_ms : int;
@@ -17,14 +19,33 @@ type hourly_bucket = {
   hour : string;
   call_count : int;
   error_count : int;
+  deferred_count : int;
+  unknown_count : int;
+}
+
+type read_issue = {
+  file : string;
+  invalid_json : int;
+  invalid_record : int;
+  first_skipped_record : int option;
+  last_skipped_record : int option;
+  unreadable : bool;
 }
 
 type t = {
   tools : tool_stat list;
   timeline : hourly_bucket list;
   latest_ts : float option;
+  issues : read_issue list;
+  conflicting_executions : int;
   partial_read : bool;
 }
+
+let read_issue_to_json (issue : read_issue) =
+  `Assoc [ "file", `String issue.file; "invalid_json", `Int issue.invalid_json
+         ; "invalid_record", `Int issue.invalid_record; "unreadable", `Bool issue.unreadable
+         ; "first_skipped_record", Json_encode.int_opt issue.first_skipped_record
+         ; "last_skipped_record", Json_encode.int_opt issue.last_skipped_record ]
 
 let tool_stat_to_json (s : tool_stat) : Yojson.Safe.t =
   `Assoc [
@@ -32,6 +53,8 @@ let tool_stat_to_json (s : tool_stat) : Yojson.Safe.t =
     ("call_count", `Int s.call_count);
     ("success_count", `Int s.success_count);
     ("failure_count", `Int s.failure_count);
+    ("deferred_count", `Int s.deferred_count);
+    ("unknown_count", `Int s.unknown_count);
     ("avg_duration_ms", `Int s.avg_duration_ms);
     ("p95_duration_ms", `Int s.p95_duration_ms);
     ("max_duration_ms", `Int s.max_duration_ms);
@@ -43,6 +66,8 @@ let hourly_bucket_to_json (b : hourly_bucket) : Yojson.Safe.t =
     ("hour", `String b.hour);
     ("call_count", `Int b.call_count);
     ("error_count", `Int b.error_count);
+    ("deferred_count", `Int b.deferred_count);
+    ("unknown_count", `Int b.unknown_count);
   ]
 
 (* What the counts need of a call. Its arguments and result are not kept. *)
@@ -51,7 +76,8 @@ type call = {
   ts_iso : string;
   tool_name : string;
   duration_ms : int;
-  failed : bool;
+  disposition : Tool_measurement.disposition option;
+  execution_id : string option;
 }
 
 let call_of_entry (entry : Trajectory.tool_call_entry) =
@@ -59,29 +85,83 @@ let call_of_entry (entry : Trajectory.tool_call_entry) =
   ; ts_iso = entry.ts_iso
   ; tool_name = entry.tool_name
   ; duration_ms = entry.duration_ms
-  ; failed = Option.is_some entry.error
+  ; disposition = Trajectory.observed_disposition entry
+  ; execution_id = entry.execution_id
   }
+
+(* IDs come from dispatch and are shared by a deferred receipt and its
+   settlement. Never join on a tool name, timestamp or arguments. Conflicting
+   terminal receipts leave one unresolved call and an explicit gap. *)
+type resolution = Consistent of call | Conflict of call
+
+let reconcile previous call =
+  let later a b = if a.ts > b.ts then a else b in
+  match previous with
+  | Conflict prior -> Conflict (later prior call)
+  | Consistent prior when not (String.equal prior.tool_name call.tool_name) ->
+    Conflict (later prior call)
+  | Consistent prior ->
+    let open Tool_measurement in
+    match prior.disposition, call.disposition with
+    | Some Completed, Some Failed | Some Failed, Some Completed -> Conflict (later prior call)
+    | None, None | Some Deferred, Some Deferred
+    | Some Completed, Some Completed | Some Failed, Some Failed -> Consistent (later prior call)
+    | Some _, None | Some (Completed | Failed), Some Deferred -> previous
+    | None, Some _ | Some Deferred, Some (Completed | Failed) -> Consistent call
+;;
+
+let coalesce ~since calls =
+  let add (known, separate) call =
+    match call.execution_id with
+    | None -> known, call :: separate
+    | Some id ->
+      let update = function
+        | None -> Some (Consistent call)
+        | Some prior -> Some (reconcile prior call)
+      in
+      String_map.update id update known, separate
+  in
+  let known, separate = List.fold_left add (String_map.empty, []) calls in
+  String_map.fold (fun _ identity (calls, conflicts) ->
+    match identity with
+    | Consistent call -> call :: calls, conflicts
+    | Conflict call ->
+      { call with disposition = None } :: calls,
+      (if call.ts >= since then conflicts + 1 else conflicts))
+    known (separate, 0)
+;;
+
+type counts = { successes : int; failures : int; deferred : int; unknown : int }
+
+let zero = { successes = 0; failures = 0; deferred = 0; unknown = 0 }
+
+let count counts call =
+  match call.disposition with
+  | Some Tool_measurement.Completed -> { counts with successes = counts.successes + 1 }
+  | Some Failed -> { counts with failures = counts.failures + 1 }
+  | Some Deferred -> { counts with deferred = counts.deferred + 1 }
+  | None -> { counts with unknown = counts.unknown + 1 }
+;;
 
 type tally = {
   durations : int list;
-  failures : int;
+  counts : counts;
   newest : call;
 }
 
 let tools_of_calls calls =
-  let failure call = if call.failed then 1 else 0 in
   let add tallies call =
-    String_map.update call.tool_name
-      (function
-       | None ->
-         Some { durations = [ call.duration_ms ]; failures = failure call; newest = call }
-       | Some tally ->
-         Some
-           { durations = call.duration_ms :: tally.durations
-           ; failures = tally.failures + failure call
-           ; newest = (if call.ts > tally.newest.ts then call else tally.newest)
-           })
-      tallies
+    let update previous =
+      let tally = match previous with
+        | None -> { durations = []; counts = zero; newest = call }
+        | Some tally -> tally
+      in
+      Some
+        { durations = call.duration_ms :: tally.durations
+        ; counts = count tally.counts call
+        ; newest = (if call.ts > tally.newest.ts then call else tally.newest) }
+    in
+    String_map.update call.tool_name update tallies
   in
   let stat name tally =
     let durations = Array.of_list tally.durations in
@@ -89,8 +169,10 @@ let tools_of_calls calls =
     let call_count = Array.length durations in
     { name
     ; call_count
-    ; success_count = call_count - tally.failures
-    ; failure_count = tally.failures
+    ; success_count = tally.counts.successes
+    ; failure_count = tally.counts.failures
+    ; deferred_count = tally.counts.deferred
+    ; unknown_count = tally.counts.unknown
     ; avg_duration_ms = Array.fold_left ( + ) 0 durations / call_count
     ; p95_duration_ms =
         Option.fold ~none:0 ~some:(Array.get durations) (Tool_rank_laws.rank P95 call_count)
@@ -113,24 +195,43 @@ let hour_start_iso ts =
 let timeline_of_calls calls =
   let add buckets call =
     let hour = hour_start_iso call.ts in
-    let error = if call.failed then 1 else 0 in
     String_map.update hour
-      (function
-       | None -> Some { hour; call_count = 1; error_count = error }
-       | Some (bucket : hourly_bucket) ->
-         Some
-           { bucket with
-             call_count = bucket.call_count + 1
-           ; error_count = bucket.error_count + error
-           })
-      buckets
+      (fun prior -> Some (count (Option.value ~default:zero prior) call)) buckets
   in
-  List.fold_left add String_map.empty calls |> String_map.bindings |> List.map snd
+  List.fold_left add String_map.empty calls
+  |> String_map.bindings
+  |> List.map (fun (hour, counts) ->
+       { hour; call_count = counts.successes + counts.failures + counts.deferred + counts.unknown
+       ; error_count = counts.failures; deferred_count = counts.deferred
+       ; unknown_count = counts.unknown })
+
+type contents = { calls : call list; records : int; issue : read_issue }
+
+let empty_contents path =
+  { calls = []; records = 0
+  ; issue = { file = Filename.basename path; invalid_json = 0; invalid_record = 0
+            ; first_skipped_record = None; last_skipped_record = None; unreadable = false } }
+;;
+
+let damage contents kind =
+  let issue = contents.issue in
+  let first_skipped_record =
+    match issue.first_skipped_record with
+    | None -> Some contents.records
+    | Some _ as earlier -> earlier
+  in
+  let issue = { issue with first_skipped_record; last_skipped_record = Some contents.records } in
+  let issue = match kind with
+    | `Json -> { issue with invalid_json = issue.invalid_json + 1 }
+    | `Record -> { issue with invalid_record = issue.invalid_record + 1 }
+  in
+  { contents with issue }
+;;
 
 type kept_file = {
   cursor : Dated_jsonl.append_cursor;
-  since : float;  (** [calls] has every call of the file from this time on. *)
-  calls : call list;
+  since : float;
+  contents : contents;
 }
 
 (* A file nobody writes to any more drops its calls that are past their time
@@ -150,30 +251,40 @@ let rec read_file ~retain_since path kept =
   match usable with
   | Some file
     when retain_since -. file.since <= prune_after_s
-         && Dated_jsonl.append_cursor_unchanged file.cursor -> file.calls, kept, false
+         && Dated_jsonl.append_cursor_unchanged file.cursor -> file.contents, kept
   | Some _ | None ->
-    let add calls = function
+    let add previous row =
+      let contents = { previous with records = previous.records + 1 } in
+      match row with
       | Dated_jsonl.Parsed json ->
-        (match Trajectory.tool_call_entry_of_json json with
-         | Some entry when entry.ts >= retain_since -> call_of_entry entry :: calls
-         | Some _ | None -> calls)
-      | Dated_jsonl.Malformed_json _ -> calls
+        (match Trajectory.trajectory_line_of_json json with
+         | Trajectory.Parsed_line (Tool_call entry) when entry.ts >= retain_since ->
+           { contents with calls = call_of_entry entry :: contents.calls }
+         | Parsed_line (Tool_call _ | Withheld_thinking _) | Skipped_line -> contents
+         | Malformed_line -> damage contents `Record)
+      | Dated_jsonl.Malformed_json _ -> damage contents `Json
     in
     let unread detail =
       Log.Keeper.warn "tool activity: %s was not read: %s" path detail;
-      match usable with
-      | Some file -> file.calls, usable, true
-      | None -> [], None, true
+      let base = match usable with
+        | Some file -> file.contents
+        | None -> empty_contents path
+      in
+      { base with issue = { base.issue with unreadable = true } }, usable
+    in
+    let init = match usable with
+      | Some file -> { file.contents with calls = calls_since retain_since file.contents.calls }
+      | None -> empty_contents path
     in
     (match
        Dated_jsonl.fold_private_file_appended_entries_result path
          ~cursor:(Option.map (fun file -> file.cursor) usable)
-         ~init:(Option.fold ~none:[] ~some:(fun file -> calls_since retain_since file.calls) usable)
+         ~init
          ~f:add
      with
-     | Ok (Dated_jsonl.Appended ((calls, last_row), cursor)) ->
-       Option.fold ~none:calls ~some:(add calls) last_row
-       , Some { cursor; since = retain_since; calls }, false
+     | Ok (Dated_jsonl.Appended ((contents, last_row), cursor)) ->
+       Option.fold ~none:contents ~some:(add contents) last_row
+       , Some { cursor; since = retain_since; contents }
      | Ok Dated_jsonl.Cursor_invalidated ->
        (match usable with
         | Some _ -> read_file ~retain_since path None
@@ -183,6 +294,8 @@ let rec read_file ~retain_since path kept =
 (* An answer stands for every cutoff that lets the same calls through. *)
 type answer = {
   files : kept_file String_map.t;
+  retained_after : float;
+  retained_upto : float;
   after : float;  (** The newest call that was left out. *)
   upto : float;  (** The oldest call that was counted. *)
   activity : t;
@@ -217,47 +330,68 @@ let kept_keeper ~retain_since dir =
       keeper)
 
 let trace_files dir =
-  if Sys.file_exists dir then
-    Sys.readdir dir |> Array.to_list
-    |> List.filter_map (fun name ->
-         if Filename.check_suffix name ".jsonl" then Some (Filename.concat dir name)
-         else None)
-  else []
+  match Unix.opendir dir with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
+  | exception Unix.Unix_error (err, _, _) -> Error (Unix.error_message err)
+  | stream ->
+    let rec collect paths =
+      match Unix.readdir stream with
+      | exception End_of_file -> Ok (List.sort String.compare paths)
+      | name ->
+        if Filename.check_suffix name ".jsonl" then collect (Filename.concat dir name :: paths)
+        else collect paths
+    in
+    (try Fun.protect ~finally:(fun () -> Unix.closedir stream) (fun () -> collect [])
+     with Unix.Unix_error (err, _, _) -> Error (Unix.error_message err))
+;;
 
-let answer_of_calls ~since ~retained_since files calls =
-  let counted, left_out = List.partition (fun call -> call.ts >= since) calls in
+let answer_of_calls ~since ~retain_since files calls =
+  let retained, expired = List.partition (fun call -> call.ts >= retain_since) calls in
+  let resolved, conflicting_executions = coalesce ~since retained in
+  let counted, left_out = List.partition (fun call -> call.ts >= since) resolved in
   let newest calls = List.fold_left (fun ts call -> Float.max ts call.ts) Float.neg_infinity calls in
+  let oldest calls = List.fold_left (fun ts call -> Float.min ts call.ts) Float.infinity calls in
   { files
-  ; after = Float.max (Float.pred retained_since) (newest left_out)
-  ; upto = List.fold_left (fun ts call -> Float.min ts call.ts) Float.infinity counted
+  ; retained_after = newest expired
+  ; retained_upto = oldest retained
+  ; after = newest left_out
+  ; upto = oldest counted
   ; activity =
       { tools = tools_of_calls counted
       ; timeline = timeline_of_calls counted
       ; latest_ts = (match counted with [] -> None | _ :: _ -> Some (newest counted))
-      ; partial_read = false
+      ; issues = []; conflicting_executions; partial_read = conflicting_executions > 0
       }
   }
 
 let read ~masc_root ~keeper_name ~since ~retain_since =
   let retain_since = Float.min since retain_since in
   let dir = Trajectory.trajectories_dir masc_root keeper_name in
+  let empty =
+    { tools = []; timeline = []; latest_ts = None; issues = []; conflicting_executions = 0
+    ; partial_read = false }
+  in
   match trace_files dir with
-  | [] ->
+  | Error detail ->
+    Log.Keeper.warn "tool activity: cannot list %s: %s" dir detail;
+    let issue = (empty_contents dir).issue in
+    { empty with partial_read = true; issues = [{ issue with unreadable = true }] }
+  | Ok [] ->
     Mutex.protect kept_keepers_mu (fun () -> Hashtbl.remove kept_keepers dir);
-    { tools = []; timeline = []; latest_ts = None; partial_read = false }
-  | paths ->
+    empty
+  | Ok paths ->
     let keeper = kept_keeper ~retain_since dir in
     let previous = Atomic.get keeper.files in
-    let files, calls, partial_read =
+    let files, calls, issues =
       List.fold_left
-        (fun (files, calls, partial_read) path ->
-          let read, kept, unread =
-            read_file ~retain_since path (String_map.find_opt path previous)
-          in
+        (fun (files, calls, issues) path ->
+          let read, kept = read_file ~retain_since path (String_map.find_opt path previous) in
+          let issue = read.issue in
+          let damaged = issue.unreadable || Option.is_some issue.first_skipped_record in
           ( Option.fold ~none:files ~some:(fun file -> String_map.add path file files) kept
-          , read :: calls
-          , partial_read || unread ))
-        (String_map.empty, [], false) paths
+          , read.calls :: calls
+          , if damaged then issue :: issues else issues ))
+        (String_map.empty, [], []) paths
     in
     let files =
       if String_map.equal ( == ) previous files then previous
@@ -268,17 +402,16 @@ let read ~masc_root ~keeper_name ~since ~retain_since =
         files)
     in
     let stands (answer : answer) =
-      answer.files == files && since > answer.after && since <= answer.upto
+      answer.files == files
+      && retain_since > answer.retained_after && retain_since <= answer.retained_upto
+      && since > answer.after && since <= answer.upto
     in
     let answers = Atomic.get keeper.answers in
     let activity =
       match List.find_opt stands answers with
      | Some answer -> answer.activity
      | None ->
-       let retained_since =
-         String_map.fold (fun _ (file : kept_file) ts -> Float.max ts file.since) files retain_since
-       in
-       let answer = answer_of_calls ~since ~retained_since files (List.concat calls) in
+       let answer = answer_of_calls ~since ~retain_since files (List.concat calls) in
        let same_files = List.filter (fun (other : answer) -> other.files == files) answers in
        ignore
          (Atomic.compare_and_set keeper.answers answers
@@ -286,4 +419,4 @@ let read ~masc_root ~keeper_name ~since ~retain_since =
           : bool);
        answer.activity
     in
-    if partial_read then { activity with partial_read = true } else activity
+    if issues = [] then activity else { activity with partial_read = true; issues }

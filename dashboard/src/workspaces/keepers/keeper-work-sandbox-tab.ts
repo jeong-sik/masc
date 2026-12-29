@@ -56,8 +56,8 @@ export function KeeperWorkSandboxTab(props: KeeperWorkSandboxTabProps) {
   return html`<${KeeperWorkSandboxView} key=${JSON.stringify([sessionEpoch.value, props.keeperName])} ...${props} />`
 }
 
-function observedCount(received: boolean, count: number | undefined, limited: boolean): string | number {
-  if (!received || count === undefined) return '—'
+function observedCount(received: boolean, count: number | null | undefined, limited: boolean): string | number {
+  if (!received || count == null) return '—'
   if (!limited) return count
   return count > 0 ? `관측 ${count}` : '—'
 }
@@ -316,15 +316,18 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
         <${KeeperReadNotice} label="도구 호출 통계" read=${statsRead} />
         <${RetainedNotice} observation=${toolStats?.retained} />
         ${statsWarning && html`<p className="kp-roster-sub" role="status">${statsWarning}</p>`}
-        ${statsRead.received && !statsLimited && toolStats?.tools.length === 0 && html`<div className="kp-empty">24시간 동안 부른 도구가 없습니다</div>`}
+        ${statsRead.received && !statsLimited && toolStats?.total_entries === 0 && toolStats.tools.length === 0 && html`<div className="kp-empty">24시간 동안 부른 도구가 없습니다</div>`}
         ${toolStats && toolStats.tools.length > 0 && html`
               <div className="kp-grid-4">
                 ${toolStats.tools.slice(0, 8).map((st) => html`
                   <div key=${st.name} className="kp-kv-box">
                     <span className="kp-kv-k kst-tool-stat-key" title=${st.name}>${st.name}</span>
-                    <span className="kp-kv-v">${st.call_count}회</span>
+                    <span className="kp-kv-v">${st.call_count ?? '—'}회</span>
                     <span className="kp-roster-sub">
-                      성공 ${st.success_count} · 실패 ${st.failure_count} · p95 ${Math.round(st.p95_duration_ms)}ms
+                      성공 ${st.success_count ?? '—'} · 보류 ${st.deferred_count ?? '—'} · 실패 ${st.failure_count ?? '—'} · 미확정 ${st.unknown_count ?? '—'}
+                    </span>
+                    <span className="kp-roster-sub">
+                      p95 ${st.p95_duration_ms === null ? '미측정' : `${st.p95_duration_ms}ms`}
                     </span>
                   </div>
                 `)}

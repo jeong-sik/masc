@@ -23,6 +23,14 @@ let keeper_tool_stat_typ =
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
           ~resolve:(fun _ (t : Trajectory_tool_activity.tool_stat) -> t.failure_count)
+      ; Schema.field "deferredCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Trajectory_tool_activity.tool_stat) -> t.deferred_count)
+      ; Schema.field "unknownCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Trajectory_tool_activity.tool_stat) -> t.unknown_count)
       ; Schema.field "avgDurationMs"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
@@ -56,6 +64,14 @@ let keeper_tool_hourly_bucket_typ =
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
           ~resolve:(fun _ (b : Trajectory_tool_activity.hourly_bucket) -> b.error_count)
+      ; Schema.field "deferredCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (b : Trajectory_tool_activity.hourly_bucket) -> b.deferred_count)
+      ; Schema.field "unknownCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (b : Trajectory_tool_activity.hourly_bucket) -> b.unknown_count)
       ]
 
 let keeper_tool_stats_typ =

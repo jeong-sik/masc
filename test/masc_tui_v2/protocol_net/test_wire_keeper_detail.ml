@@ -785,7 +785,7 @@ let test_keeper_tool_stats_wire () =
       (Wire_keeper_tool_calls.decode_keeper_tool_stats
          (parse_json
             {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":24,"totalEntries":18,"health":"fresh","staleReason":null,
-               "tools":[{"name":"masc_board_post","callCount":10,"successCount":9,"failureCount":1,"avgDurationMs":42,"p95DurationMs":110,"maxDurationMs":200,"lastUsedAt":"2026-11-23T05:00:00Z"}],
+               "tools":[{"name":"masc_board_post","callCount":10,"successCount":6,"failureCount":1,"avgDurationMs":42,"p95DurationMs":110,"maxDurationMs":200,"lastUsedAt":"2026-11-23T05:00:00Z"}],
                "timeline":[{"hour":"2026-11-23T05:00:00Z","callCount":6,"errorCount":1}]}}}|}))
   in
   let expected : Wire_keeper_tool_calls.keeper_tool_stats =
@@ -797,7 +797,7 @@ let test_keeper_tool_stats_wire () =
     ; tools =
         [ { name = "masc_board_post"
           ; call_count = 10
-          ; success_count = 9
+          ; success_count = 6
           ; failure_count = 1
           ; avg_duration_ms = 42
           ; p95_duration_ms = 110
@@ -817,6 +817,14 @@ let test_keeper_tool_stats_wire () =
    with
    | Ok { health = Some "coverage_gap"; stale_reason = Some "store behind"; tools = []; _ } -> ()
    | Ok _ | Error _ -> Alcotest.fail "a stale source decodes with its reason");
+  (match
+     Wire_keeper_tool_calls.decode_keeper_tool_stats
+       (parse_json
+          {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":1,"totalEntries":1,"health":"fresh","staleReason":null,
+             "tools":[{"name":"send","callCount":1,"successCount":1,"failureCount":1,"avgDurationMs":0,"p95DurationMs":0,"maxDurationMs":0,"lastUsedAt":"2026-11-23T05:00:00Z"}],"timeline":[]}}}|})
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "more settlements than calls");
   (match
      Wire_keeper_tool_calls.decode_keeper_tool_stats
        (parse_json

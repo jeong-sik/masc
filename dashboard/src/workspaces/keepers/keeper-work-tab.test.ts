@@ -321,6 +321,25 @@ describe('the Work tab', () => {
     }
   })
 
+  it('separates unreported fields, measured zero, pending receipts and calls with unknown outcomes', async () => {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      if (String(input).includes('/tool-stats')) return Response.json({
+        keeper: 'hermes', health: 'ok', total_entries: 5,
+        tools: [
+          { name: 'send', call_count: 4, success_count: 1, failure_count: 1, deferred_count: 1, unknown_count: 1, p95_duration_ms: 0 },
+          { name: 'read', call_count: 1, failure_count: 0 },
+        ],
+      })
+      return Response.json({ health: 'empty', entries: [], count: 0 })
+    })
+    const view = render(html`<${KeeperWorkSandboxTab} keeperName="hermes" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const stats = view.getByRole('region', { name: '도구 호출 통계' })
+    await waitFor(() => expect(stats.textContent).toContain('성공 1 · 보류 1 · 실패 1 · 미확정 1'))
+    expect(stats.textContent).toContain('성공 — · 보류 — · 실패 0 · 미확정 —')
+    expect(stats.textContent).toContain('p95 0ms')
+    expect(stats.textContent).toContain('p95 미측정')
+  })
+
   it('distinguishes a retained empty stats projection from a fresh empty calls source', async () => {
     const empty = { health: 'empty', stale_reason: 'no_entries', coverage_gaps: [] }
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {

@@ -14,6 +14,7 @@ type tool_call_entry = {
   result : string option;
   duration_ms : int;                (** Wall-clock execution time *)
   error : string option;            (** Exception message if failed *)
+  disposition : Tool_measurement.disposition option;
   execution_id : string option;
       (** Canonical join key minted at the dispatch boundary; the
           tool_calls JSONL row for the same execution carries the identical
@@ -109,6 +110,9 @@ let entry_to_json ?runtime_contract ?action_radius (e : tool_call_entry) : Yojso
        ("duration_ms", `Int e.duration_ms);
        ("error", Json_encode.string_opt e.error);
      ]
+    @ (match e.disposition with
+       | Some value -> [ "disposition", Tool_measurement.disposition_to_yojson value ]
+       | None -> [])
     @ (match e.execution_id with
        | Some id -> [ ("execution_id", `String id) ]
        | None -> [])
@@ -147,6 +151,13 @@ let withheld_thinking_entry_to_json (e : withheld_thinking_entry) : Yojson.Safe.
 (* Decoders live next to the serializers above and are shared by the read
    paths. *)
 
+let observed_disposition (entry : tool_call_entry) =
+  match entry.disposition, entry.error with
+  | Some outcome, _ -> Some outcome
+  | None, Some _ -> Some Tool_measurement.Failed
+  | None, None -> None
+;;
+
 (* Every member [entry_to_json] writes is required with its JSON type. A missing
    [ts] read as [0.0], or a missing [tool_name] as [""], would be a call the
    Keeper never made, before every real one. [result] and [error] are written as
@@ -176,7 +187,22 @@ let tool_call_entry_of_json (json : Yojson.Safe.t) : tool_call_entry option =
   let* duration_ms = int "duration_ms" in
   let* error = optional_string "error" in
   let* execution_id = optional_string "execution_id" in
-  Some { ts; ts_iso; turn; tool_name; args; result; duration_ms; error; execution_id }
+  let* disposition =
+    match member "disposition" with
+    | None -> Some None
+    | Some value ->
+      Result.to_option (Tool_measurement.disposition_of_yojson value) |> Option.map Option.some
+  in
+  let valid_timestamp =
+    Float.is_finite ts &&
+    (match Unix.gmtime ts with
+     | _ -> true
+     | exception Unix.Unix_error _ -> false)
+  in
+  if not valid_timestamp || String.trim tool_name = "" || String.trim ts_iso = ""
+     || turn < 0 || duration_ms < 0 || Option.exists (fun id -> String.trim id = "") execution_id
+  then None
+  else Some { ts; ts_iso; turn; tool_name; args; result; duration_ms; error; execution_id; disposition }
 
 (* ================================================================ *)
 (* File I/O                                                         *)
@@ -467,10 +493,11 @@ let trajectory_line_of_json json =
           | Some entry -> Parsed_line (Withheld_thinking entry)
           | None -> Malformed_line)
        | _ -> Malformed_line)
-  | _ ->
+  | None | Some (`String "tool_call") ->
       (match tool_call_entry_of_json json with
        | Some entry -> Parsed_line (Tool_call entry)
        | None -> Malformed_line)
+  | Some _ -> Malformed_line
 ;;
 
 (* One line for each read of the file, not one for each row: a trace is read

@@ -259,7 +259,6 @@ async function checkOfficeSettings(page, size, capture) {
   assert.ok(await inspector.evaluate(el => document.activeElement === el))
   const save = inspector.getByRole('button', { name: '패치 저장' })
   assert.ok(await save.isDisabled())
-  await checkWireCaption(page, size, capture)
   await checkFit()
   if (size === 'desktop') {
     await page.getByTestId('pb-connected').evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
@@ -274,6 +273,7 @@ async function checkOfficeSettings(page, size, capture) {
   assert.equal(await bar.count(), 0)
   await timing.getByTestId('pb-wake-STEER').click()
   await bar.waitFor()
+  await checkWireCaption(page, size, capture)
   await checkDraftBar(bar, size, 'edit')
   // At the very end of the rack a sticky footer rests above the page
   // padding. Check the sticky position during a real scroll first.
@@ -364,6 +364,23 @@ async function checkOfficeSettings(page, size, capture) {
   }
   await inspector.getByRole('button', { name: '설정 닫기' }).click()
   await inspector.waitFor({ state: 'detached' })
+
+  // Restoring the current saved patch removes the review trigger itself.
+  // Keyboard navigation must resume at the rack rather than at the page top.
+  const power = page.getByTestId('patchbay-toggle-enabled')
+  const enabled = await power.getAttribute('aria-checked')
+  await power.click()
+  assert.notEqual(await power.getAttribute('aria-checked'), enabled)
+  await review.press('Enter')
+  await comparison.getByRole('button', { name: '저장본으로 되돌리기' }).press('Enter')
+  await bar.waitFor({ state: 'detached' })
+  assert.equal(await power.getAttribute('aria-checked'), enabled)
+  const heading = page.getByRole('heading', { name: '배선 랙' })
+  await heading.and(page.locator(':focus')).waitFor()
+  assert.ok(await heading.evaluate(node => {
+    const rect = node.getBoundingClientRect()
+    return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+  }), 'After restoring the saved version, the focused heading should be visible')
 }
 
 // The long Keeper sends one signal and receives another. A short name

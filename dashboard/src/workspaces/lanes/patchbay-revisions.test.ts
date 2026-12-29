@@ -138,7 +138,7 @@ describe('rack versions', () => {
     fireEvent.change(choose, { target: { value: 'base' } })
     expect(view.getByText(current.revision!).closest('details')).toBe(view.getByText('기준 문서 보기').closest('details'))
     expect(apply).not.toHaveBeenCalled()
-    fireEvent.click(view.getByRole('button', { name: '기준을 초안으로 복원' }))
+    fireEvent.click(view.getByRole('button', { name: '저장본으로 되돌리기' }))
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({ name: current.name, revision: current.revision }))
   })
 
@@ -164,7 +164,7 @@ describe('rack versions', () => {
     )
     expect(view.getByText(flow(before)).closest('li')?.dataset.change).toBe('remove')
     expect(view.getByText(flow(edited)).closest('li')?.dataset.change).toBe('add')
-    fireEvent.click(view.getByRole('button', { name: '기준을 초안으로 복원' }))
+    fireEvent.click(view.getByRole('button', { name: '저장본으로 되돌리기' }))
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({
       utilities: before.utilities, cables: [expect.objectContaining({ id: oldCable.id, toJack })],
     }))

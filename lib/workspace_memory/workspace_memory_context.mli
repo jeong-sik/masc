@@ -6,6 +6,25 @@ type t
 
 include module type of struct include Workspace_memory_inventory end
 
+type original_state =
+  | In_snapshot
+  | Merged_or_revised
+  | Archived_by_molt
+  | Not_in_snapshot
+  | Unresolved
+
+val observe_originals
+  :  base_path:string
+  -> reads_keeper:(string -> bool)
+  -> keeper_ids:string list
+  -> keeper_id:string
+  -> memory_id:string
+  -> original_state
+(** Observe the permitted ordinary stores of the named Keepers once. Use the
+    same writer checks and departure evidence as the Curator. The returned
+    function answers from that observation, without disclosing original or
+    replacement text. [Not_in_snapshot] makes no claim about validity. *)
+
 val collect : base_path:string -> (t, string) result
 val keepers : t -> keeper list
 (** Every discovered Keeper, in discovery order. *)

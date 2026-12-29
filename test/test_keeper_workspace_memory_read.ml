@@ -14,9 +14,10 @@ let require = function Ok value -> value | Error detail -> fail detail
 let world result = Result.map_error Masc.World_memory_db.error_to_string result |> require
 let keeper_name = "reader"
 
-let publish base_path ?(scope = "workspace") ?(lifecycle = World.Working) owner now claim =
+let publish base_path ?(scope = "workspace") ?(lifecycle = World.Working) ?source owner now claim =
   let fact_id = World.fact_id_of_claim ~scope:(World.scope_of_string scope |> require) ~claim in
-  let provenance = World.Proposed_by { keeper_id = owner; source_fact_ids = [owner ^ "-source"] } in
+  let source_fact_ids = [Option.value source ~default:(owner ^ "-source")] in
+  let provenance = World.Proposed_by { keeper_id = owner; source_fact_ids } in
   let fact =
     Masc.World_memory_facts.put ~base_path ~now ~actor:owner ~fact_id ~scope ~claim
       ~category:Fact ~facets:[] ~provenance ~lifecycle |> world
@@ -136,12 +137,56 @@ let test_complete_terms_precede_partial_evidence () =
      && Json.member "all_terms_count" shortened = `Null)
 ;;
 
+let test_source_identity_is_observed_on_demand () =
+  with_workspace @@ fun base_path ->
+  let module Types = Masc.Keeper_memory_os_types in
+  let module Current = Masc.Keeper_memory_os_current in
+  let keeper_id = "writer" in
+  let keepers_dir = (Masc.Keeper_memory_writers.binding ~base_path).keepers_dir in
+  Fs_compat.mkdir_p keepers_dir;
+  let path = Current.path_for_keepers_dir ~keepers_dir ~keeper_id in
+  let original = "Internal draft for the harbour guide" in
+  let source = Types.memory_id_of_claim original in
+  let save revision claim =
+    let origin : Types.origin = { kind = Authored; trace_id = "trace" } in
+    let fact = Types.observed ~origin ~claim ~category:Fact ~now:1. in
+    let snapshot : Current.t =
+      { revision; updated_at = float_of_int revision
+      ; source = { kind = Explicit_write; trace_id = "trace" }
+      ; facts = [fact]
+      ; change = { added = [fact]; removed = []; retained = 0; invalidated = [] } }
+    in
+    Fs_compat.save_file_atomic_strict path (Yojson.Safe.to_string (Current.to_json snapshot))
+    |> require
+  in
+  save 1 original;
+  let id = publish base_path ~source keeper_id 1. "Harbour gates open at dawn" in
+  let check_states expected =
+    let hits = read base_path (`Assoc ["query", `String "Harbour"]) |> items "matches" in
+    let hit = match hits with [hit] -> hit | _ -> fail "expected the published World fact" in
+    check string "source availability does not retire the shared fact" id (field "target_id" hit);
+    let opened = read base_path (detail id) in
+    List.iter (fun answer ->
+      check (list string) "the query and detail report the original ID's state" [expected]
+        (items "source_states" answer |> List.map Json.to_string);
+      let body = Yojson.Safe.to_string answer in
+      check bool "no other Keeper's source identity or text is returned" false
+        (String_util.contains_substring body source || String_util.contains_substring body original))
+      [hit; opened]
+  in
+  check_states "exact_current";
+  save 2 "The source was replaced independently";
+  check_states "not_current";
+  Fs_compat.save_file path "{broken";
+  check_states "unresolved"
+;;
+
 let test_briefing_and_librarian_bounds () =
   with_workspace @@ fun base_path ->
   let module Index = Masc.World_memory_index in
   let module Librarian = Masc.World_memory_librarian_index in
   let claim i =
-    Printf.sprintf "Evidence %d %s" i (String.make (World.max_claim_bytes - 32) 'q')
+    Printf.sprintf "Evidence %d %s" i (String.concat " " (List.init 220 (fun _ -> "harbour")))
   in
   for i = 1 to 5 do
     ignore (publish base_path ~lifecycle:World.Canonical keeper_name (float_of_int i) (claim i))
@@ -258,6 +303,8 @@ let () =
   run "Keeper shared memory reads"
     [ "conflicts",
       [ test_case "complete terms precede partial evidence" `Quick test_complete_terms_precede_partial_evidence
+      ; test_case "original claim changes and unavailable evidence reach search and detail" `Quick
+          test_source_identity_is_observed_on_demand
       ; test_case "a changed index reaches both bounded memory readers" `Quick
           test_briefing_and_librarian_bounds
       ; test_case "open both facts from the index" `Quick test_open_both_sides

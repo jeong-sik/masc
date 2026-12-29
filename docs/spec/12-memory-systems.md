@@ -410,6 +410,25 @@ changes to resource summaries and facets. Edges are read separately.
 The Curator file uses strict atomic replacement and schema decoding. A
 missing file is a separate discovery state.
 
+Opening a World fact or getting it in a search page reports `source_states`.
+The host first obtains the visible World revision. It then consults the
+ordinary snapshots and departure history of the proposers on that page,
+using the same checks as the Curator. These stores can change independently.
+The states identify the original claims at lookup, without disclosing
+another Keeper's source IDs, texts or the number of sources.
+
+| State | Evidence |
+|---|---|
+| `exact_current` | The original claim ID is still in the ordinary snapshot. |
+| `merged_or_revised` | The recorded merge or revision leads to a current claim. Its meaning can differ. |
+| `molted` | A structural cleanup archived the original claim. |
+| `not_current` | The original ID is absent from a readable snapshot and has no confirmed link in the observed departures. |
+| `unresolved` | The original identity or its store observation is unavailable or incomplete. |
+
+A fact can have several states. None authorizes an action or a lifecycle
+change. Discovery, index and briefing do not read these source stores.
+Use the returned revision to detect changes between search and detail.
+
 `keeper_workspace_memory_read` returns at most five search hits. On both
 backends, `total_matches` counts readable matches before the limit and
 `truncated` indicates more results. The first `all_terms_count` matches in the

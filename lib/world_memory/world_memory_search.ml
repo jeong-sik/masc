@@ -86,27 +86,34 @@ let compare_hits (a : search_hit) (b : search_hit) =
   | order -> order
 ;;
 
-let readable_ids ~reads_keeper db =
-  let ids of_row rows =
-    List.fold_left
-      (fun ids row -> Set_util.StringSet.add (of_row row) ids)
-      Set_util.StringSet.empty rows
-  in
+type hit =
+  | Fact_hit of search_hit * world_fact
+  | Resource_hit of search_hit
+
+let row = function Fact_hit (hit, _) | Resource_hit hit -> hit
+
+let visible_hit ~reads_keeper db =
+  let module Facts = Set_util.StringMap in
+  let module Entries = Set_util.StringSet in
   let* facts = World_memory_rows.facts ~include_inactive:false db in
   let+ entries = World_memory_rows.index db in
-  let { World_memory_snapshot.visible_facts = facts; visible_entries = entries } =
+  let { World_memory_snapshot.visible_facts; visible_entries } =
     World_memory_snapshot.visible ~reads_keeper ~facts ~entries
   in
-  let facts = ids (fun (fact : world_fact) -> fact.fact_id) facts
-  and entries = ids (fun (entry : index_entry) -> entry.entry_id) entries in
+  let facts = List.fold_left (fun acc (f : world_fact) -> Facts.add f.fact_id f acc)
+      Facts.empty visible_facts
+  and entries = List.fold_left (fun acc (e : index_entry) -> Entries.add e.entry_id acc)
+      Entries.empty visible_entries in
   fun (hit : search_hit) ->
     match hit.entry_type with
-    | Fts_world_fact -> Set_util.StringSet.mem hit.target_id facts
-    | Fts_indexed (_ : index_entry_kind) -> Set_util.StringSet.mem hit.target_id entries
+    | Fts_world_fact ->
+      Facts.find_opt hit.target_id facts |> Option.map (fun fact -> Fact_hit (hit, fact))
+    | Fts_indexed _ ->
+      if Entries.mem hit.target_id entries then Some (Resource_hit hit) else None
 ;;
 
 type page =
-  { hits : search_hit list
+  { hits : hit list
   ; total_matches : int
   ; all_terms_count : int option
   }
@@ -123,16 +130,19 @@ let find ~reads_keeper ~base_path ~query ~limit =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       let+ hits =
         World_memory_db.read ~base_path (fun db ->
-          let* reads = readable_ids ~reads_keeper db in
+          let* visible = visible_hit ~reads_keeper db in
           Sql.fold db ~operation:"search" sql values ~init:[] (fun hits stmt ->
             let+ hit = hit_of_row ~terms words stmt in
             match hit with
-            | Some ((_, row) as hit) when reads row -> hit :: hits
-            | Some _ | None -> hits))
+            | None -> hits
+            | Some (covers, hit) ->
+              (match visible hit with
+               | Some result -> (covers, result) :: hits
+               | None -> hits)))
       in
       let hits = Option.value hits ~default:[] in
       let complete, partial = List.partition fst hits in
-      let ranked rows = List.map snd rows |> List.sort compare_hits in
+      let ranked rows = List.map snd rows |> List.sort (fun a b -> compare_hits (row a) (row b)) in
       { hits = List.take (Int.max 0 (Int.min max_limit limit)) (ranked complete @ ranked partial)
       ; total_matches = List.length hits
       ; all_terms_count = count (List.length complete)

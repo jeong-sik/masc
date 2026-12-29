@@ -19,6 +19,39 @@ let search_limit = 5
 (* The Curator has no World Memory briefing. *)
 let no_digest_yet = `Assoc [ "status", `String "pending"; "briefing", `Null ]
 
+(* A proposal names local facts at promotion time. Check their identities
+   only for the requested page, after the World read transaction has closed.
+   Share no source text, paths, IDs, counts or per-proposer breakdown. *)
+let source_states ~reads_keeper ~base_path facts =
+  let module World = World_memory_types in
+  let proposals (fact : World.world_fact) = World.proposals_of_provenance fact.provenance in
+  let keeper_ids =
+    List.concat_map proposals facts
+    |> List.filter_map (fun (p : World.proposal) ->
+      if List.exists Keeper_memory_os_types.is_ordinary_memory_id p.source_fact_ids
+      then Some p.keeper_id else None)
+  in
+  let observe =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Workspace_memory_context.observe_originals ~base_path ~reads_keeper ~keeper_ids)
+  in
+  let of_proposal (p : World.proposal) =
+    match p.source_fact_ids with
+    | [] -> [ Workspace_memory_context.Unresolved ]
+    | ids -> List.map (fun memory_id -> observe ~keeper_id:p.keeper_id ~memory_id) ids
+  in
+  let name = function
+    | Workspace_memory_context.In_snapshot -> "exact_current"
+    | Merged_or_revised -> "merged_or_revised"
+    | Archived_by_molt -> "molted"
+    | Not_in_snapshot -> "not_current"
+    | Unresolved -> "unresolved"
+  in
+  fun fact ->
+    let states = List.concat_map of_proposal (proposals fact) in
+    `List (List.map (fun state -> `String (name state)) (List.sort_uniq compare states))
+;;
+
 let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
   let fact_json fact =
     World_memory_types.scrub_fact ~reads_keeper:(String.equal keeper_name) fact
@@ -87,6 +120,23 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
   | Search query ->
     (match World_memory_search.find ~reads_keeper ~base_path ~query ~limit:search_limit with
      | Ok { hits; total_matches; all_terms_count } ->
+       let facts =
+         List.filter_map
+           (function
+             | World_memory_search.Fact_hit (_, fact) -> Some fact
+             | Resource_hit _ -> None)
+           hits
+       in
+       let states = source_states ~reads_keeper ~base_path facts in
+       let hit_json = function
+         | World_memory_search.Resource_hit row -> `Assoc (World_memory_types.search_hit_fields row)
+         | Fact_hit (row, fact) ->
+           `Assoc
+             (World_memory_types.search_hit_fields row
+              @ [ "revision", `Int fact.revision
+                ; "lifecycle", `String (World_memory_types.lifecycle_to_string fact.lifecycle)
+                ; "source_states", states fact ])
+       in
        ok_data
          (`Assoc
             [ "status", `String "available"
@@ -95,7 +145,8 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
             ; "all_terms_count", Json_encode.option (fun n -> `Int n) all_terms_count
             ; "query_truncated", `Bool (Option.is_none all_terms_count)
             ; "truncated", `Bool (total_matches > List.length hits)
-            ; "matches", `List (List.map World_memory_types.search_hit_to_json hits)
+            ; "semantic_verification", `String "not_performed"
+            ; "matches", `List (List.map hit_json hits)
             ])
      | Error e -> err_of e)
   | Detail id ->
@@ -108,10 +159,13 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
      with
      | Ok None -> ok_data (`Assoc [ "found", `Bool false; "id", `String id ])
      | Ok (Some (fact, edges)) ->
+       let states = source_states ~reads_keeper ~base_path [fact] in
        ok_data
          (`Assoc
             [ "found", `Bool true
             ; "fact", fact_json fact
+            ; "source_states", states fact
+            ; "semantic_verification", `String "not_performed"
             ; "edges", `List (List.map World_memory_types.world_edge_to_json edges)
             ])
      | Error e -> err_of e)

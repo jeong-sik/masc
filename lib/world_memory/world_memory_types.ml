@@ -701,12 +701,11 @@ type search_hit =
   ; score : float
   }
 
-let search_hit_to_json (h : search_hit) =
-  `Assoc
-    [ "entry_type", `String (fts_entry_kind_to_string h.entry_type)
-    ; "target_id", `String h.target_id
-    ; "title", `String h.title
-    ; "body", `String h.body
-    ; "score", `Float h.score
-    ]
+let search_hit_fields (h : search_hit) =
+  [ "entry_type", `String (fts_entry_kind_to_string h.entry_type)
+  ; "target_id", `String h.target_id
+  ; "title", `String h.title
+  ; "body", `String h.body
+  ; "score", `Float h.score
+  ]
 ;;

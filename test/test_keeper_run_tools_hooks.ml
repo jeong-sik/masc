@@ -2170,6 +2170,67 @@ let test_an_unreadable_index_is_an_error_not_an_empty_read () =
               failf "readable ledger answered an index error: %s" detail))
 ;;
 
+let test_validation_refusal_accounting () =
+  with_temp_base_path @@ fun base_path ->
+  let module Calls = Masc.Keeper_tool_call_log in
+  Tool_dispatch.clear_hooks ();
+  Fun.protect ~finally:(fun () ->
+    Tool_dispatch.clear_hooks ();
+    Masc.Keeper_execution_join.For_testing.clear ();
+    Calls.reset_for_testing ()) (fun () ->
+    Eio_main.run @@ fun env ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    Time_compat.set_clock (Eio.Stdenv.clock env);
+    Calls.reset_for_testing ();
+    Calls.init ~base_path ();
+    let config = Masc.Workspace.default_config base_path in
+    let masc_root = Masc.Workspace.masc_dir config in
+    let keeper_name = "validation-cost" and trace_id = "validation-trace" in
+    let trajectory_acc = Trajectory.create_accumulator ~masc_root ~keeper_name ~trace_id () in
+    let hooks = Masc.Keeper_hooks_agent_core.make_hooks ~config
+        ~meta_ref:(ref (make_meta keeper_name)) ~turn_ctx_cell:(Calls.create_turn_ctx_cell ())
+        ~trace_id ~keeper_turn_id:1 ~trajectory_acc () in
+    let ran = ref 0 and seen = ref [] in
+    Tool_dispatch.register_dispatch_observer (fun _ result ->
+      Option.iter (fun value -> seen := value :: !seen) result);
+    let name = "count_items" in
+    let tool = Agent_core.Tool.create ~name ~description:"validation fixture"
+        ~parameters:[{Agent_core.Types.name="count";description="count";param_type=Integer;required=true}]
+        (fun _ -> incr ran; Ok { Agent_core.Types.content="unexpected"; content_blocks=None; _meta=None }) in
+    let report = Agent_core.Agent_tools.execute_tools ~context:(Agent_core.Context.create_sync ())
+        ~tools:[tool] ~hooks:{hooks with pre_tool_use=None}
+        ~event_bus:None ~tracer:Agent_core.Tracing.null ~agent_name:keeper_name
+        ~turn_count:1 ~usage:Agent_core.Types.empty_usage
+        [Agent_core.Types.ToolUse {id="rejected"; name; input=`Assoc ["count",`String "invalid"]}] in
+    check bool "model receives a correction opportunity" true (Result.is_ok report);
+    check int "handler not entered" 0 !ran;
+    check bool "one failed observation" true
+      (List.map Tool_result.failure_class !seen = [Some Tool_result.Policy_rejection]);
+    Calls.flush_now ();
+    let row = match Calls.read_recent ~keeper_name () with
+      | Ok [row] -> row
+      | Ok rows -> failf "expected one refusal, got %d" (List.length rows)
+      | Error (Calls.Index_unavailable error) -> fail error in
+    check bool "shared reader sees failed" true
+      (Tool_result.recorded_call_outcome row = Tool_result.Recorded_failed);
+    check (option string) "typed refusal" (Some "policy_rejection") (Json_util.get_string row "failure_class");
+    let id = Option.get (Json_util.get_string row "execution_id") in
+    (match Trajectory.finalize trajectory_acc Trajectory.Completed with
+     | Trajectory.Finalized _ -> ()
+     | Trajectory.Finalization_pending _ -> fail "missing trajectory");
+    (match Trajectory.read_recent_lines ~masc_root ~keeper_name ~trace_id with
+     | [Trajectory.Tool_call entry] ->
+       check (option string) "same execution" (Some id) entry.execution_id;
+       check bool "failed at the same boundary" true (entry.disposition = Some Tool_measurement.Failed)
+     | entries -> failf "expected one event, got %d" (List.length entries));
+    let month = Keeper_efficiency.month_of_unix_time (Unix.time ()) in
+    let view = Keeper_efficiency.read_month ~masc_root ~month |> Result.get_ok in
+    match view.keepers with
+    | [count] -> check (list int) "one failed monthly call" [1;1;0;0]
+        [count.calls;count.failed;count.unsettled;count.malformed]
+    | rows -> failf "expected one reporting keeper, got %d" (List.length rows))
+;;
+
 let test_a_rejected_call_leaves_a_row () =
   let rows =
     rejected_rows_for ~stage:Agent_core.Hooks.Validation_before_execution ()
@@ -2186,6 +2247,8 @@ let test_a_rejected_call_leaves_a_row () =
     in
     check string "the tool that refused" "keeper_broadcast" (field "tool");
     check string "recorded wire failure" "error" (field "wire_outcome");
+    check string "typed failure" "failed" (field "disposition");
+    check string "typed class" "policy_rejection" (field "failure_class");
     check string "legacy success field is absent" "<absent>" (field "success");
     (* The quality tables group rows by these, and a refused call counts as a
        failure there. *)
@@ -2940,6 +3003,7 @@ let () =
             "a call refused before execution leaves a row"
             `Quick
             test_a_rejected_call_leaves_a_row
+        ; test_case "validation has one failure in every read" `Quick test_validation_refusal_accounting
         ; test_case
             "a call refused before execution reaches the dispatch observers once"
             `Quick

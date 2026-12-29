@@ -497,38 +497,27 @@ let answered t ~invocation ~tool_name ~input ~(output : Agent_core.Types.tool_re
    rejection class and says no effect began, the shape
    [handle_validation_error] gives a descriptor-level rejection, under the
    internal tool name the other observers receive. *)
-let tell_dispatch_observers ~tool_name ~duration_ms ~error =
-  Tool_dispatch.run_dispatch_observers
-    Dispatch_outcome.Handled
-    (Some
-       (Tool_result.Failed
-          { effect_disposition = Tool_result.Proven_pre_effect
-          ; class_ = Tool_result.Policy_rejection
-          ; message = error
-          ; data_source = Tool_result.Explicit_data `Null
-          ; metadata = None
-          ; tool_name = Keeper_tool_descriptor_resolution.canonical_tool_name tool_name
-          ; duration_ms
-          }))
-;;
-
-(* The row shows the Keeper the arguments it was refused for. Without it a
-   refused call left only a counter, and the Keeper repeated it. *)
 let refused t ~invocation ~tool_name ~input ~error ~duration_ms =
   record_tool_use_failure ~keeper_name:(keeper_name t) ~tool_name;
-  write
-    t
-    ~invocation
-    (row
-       t
-       ~invocation
-       ~tool_name
-       ~input
-       ~output_text:error
-       ~result_bytes:(String.length error)
-       ~duration_ms
-       ~wire_outcome:Tool_result.Error);
-  tell_dispatch_observers ~tool_name ~duration_ms ~error
+  let rejection : Tool_result.result =
+    Tool_result.Failed
+      { effect_disposition = Tool_result.Proven_pre_effect
+      ; class_ = Tool_result.Policy_rejection
+      ; message = error
+      ; data_source = Tool_result.Explicit_data `Null
+      ; metadata = None
+      ; tool_name = Keeper_tool_descriptor_resolution.canonical_tool_name tool_name
+      ; duration_ms
+      } in
+  let logged =
+    row t ~invocation ~tool_name ~input ~output_text:error
+      ~result_bytes:(String.length error) ~duration_ms ~wire_outcome:Tool_result.Error in
+  let logged = { logged with typed_result = Some rejection } in
+  write t ~invocation logged;
+  Option.iter (fun trajectory ->
+    add_to_trajectory t trajectory ~shown_output:error ~disposition:Tool_measurement.Failed logged)
+    t.trajectory;
+  Tool_dispatch.run_dispatch_observers Dispatch_outcome.Handled (Some rejection)
 ;;
 
 (* The call has no result, and its effect may or may not have happened.

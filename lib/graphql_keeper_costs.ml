@@ -83,6 +83,14 @@ let keeper_efficiency_row_typ =
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
           ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) -> k.deferred)
+      ; Schema.field "unsettled"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Keeper_efficiency.keeper_month) -> row.unsettled)
+      ; Schema.field "malformed"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Keeper_efficiency.keeper_month) -> row.malformed)
       ; Schema.field "toolMs"
           ~typ:(Schema.non_null Schema.float)
           ~args:Arg.[]
@@ -148,6 +156,22 @@ let keeper_efficiency_month_typ =
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
           ~resolve:(fun _ (v : Keeper_efficiency.month_view) -> v.days_covered)
+      ; Schema.field "costRowsDecoded"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Keeper_efficiency.month_view) -> row.cost_coverage.decoded)
+      ; Schema.field "costRowsRejected"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Keeper_efficiency.month_view) -> row.cost_coverage.rejected)
+      ; Schema.field "costRowsUnattributed"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Keeper_efficiency.month_view) -> row.cost_coverage.unattributed)
+      ; Schema.field "costFieldsComplete"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Keeper_efficiency.month_view) -> row.cost_fields_complete)
       ; Schema.field "fleet"
           ~typ:(Schema.non_null keeper_efficiency_fleet_typ)
           ~args:Arg.[]

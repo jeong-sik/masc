@@ -22,8 +22,8 @@
       carries ({!Gateway_spend_fields}): it exists on that row and no other,
       so adding it repeats nothing. It is summed apart, by
       {!read_gateway_spend_window}, and never enters a [keeper_month].
-    - [calls]/[failed]/[deferred]/[tool_ms]: [record_kind = tool_call] rows,
-      by their typed disposition when one is recorded.
+    - [calls]/[failed]/[deferred]/[unsettled]/[malformed]: [tool_call] rows
+      classified by the same recorded outcome as the detail view.
 
     [Keeper_efficiency_ledgers] keeps what it has counted, so a read takes
     only the rows added since the one before it.
@@ -45,6 +45,8 @@ type keeper_month = Keeper_efficiency_day.keeper_totals = {
   calls : int;
   failed : int;
   deferred : int;
+  unsettled : int;
+  malformed : int;
   tool_ms : float;
 }
 (** Month totals for one Keeper. [input_tokens] is the resolved spend's
@@ -82,6 +84,8 @@ type month_view = {
   month : string;  (** ["YYYY-MM"], as requested. *)
   generated_at : float;  (** Unix time of the aggregation that answered. *)
   days_covered : int;  (** Days of the month with at least one row. *)
+  cost_coverage : Keeper_efficiency_day.cost_coverage;
+  cost_fields_complete : bool;
   keepers : keeper_month list;  (** Sorted by keeper name. *)
   fleet : fleet;
 }
@@ -109,7 +113,9 @@ val read_month_for_reader :
   month:string ->
   (month_view, string) result
 (** As {!read_month}, keeping only Keepers admitted by [reads_keeper]. Both
-    [days_covered] and [fleet] are computed over visible Keepers alone. *)
+    [days_covered] and [fleet] use visible Keepers. Rejected costs with a
+    known owner follow that same filter. A line with no owner can affect
+    the entire period's completeness, never a Keeper's attributed spend. *)
 
 module Gateway_spend : sig
   type row = Keeper_efficiency_day.gateway_row =

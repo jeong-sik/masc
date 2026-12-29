@@ -209,8 +209,9 @@ let test_keeper_efficiency_filters_by_reads_keeper () =
       Dated_jsonl.append_at store ~ts (resolved_row ~agent:"beta" ~turn:1 ~cost_usd:4.5);
       Dated_jsonl.append_at store ~ts (resolved_row ~agent:"beta" ~turn:2 ~cost_usd:5.5));
   let query =
-    "{ keeperEfficiency { daysCovered fleet { turnsTotal costUsdPerTurn } \
-     keepers { keeper turns costUsd } } }"
+    "{ keeperEfficiency { daysCovered costRowsDecoded costRowsRejected costRowsUnattributed \
+     costFieldsComplete fleet { turnsTotal costUsdPerTurn costComplete } \
+     keepers { keeper turns costUsd failed unsettled malformed } } }"
   in
   let run ~caller ~reads_keeper =
     let answered = exec_ok ~config ~caller ~reads_keeper query in
@@ -225,6 +226,8 @@ let test_keeper_efficiency_filters_by_reads_keeper () =
   List.iter
     (fun (label, caller) ->
       let scoped = run ~caller ~reads_keeper:(String.equal "alpha") in
+      Alcotest.(check int) (label ^ ": source count scoped") 1
+        (scoped |> member "costRowsDecoded" |> to_int);
       Alcotest.(check int) (label ^ ": daysCovered") 1
         (scoped |> member "daysCovered" |> to_int);
       Alcotest.(check (list string)) (label ^ ": only alpha") [ "alpha" ]

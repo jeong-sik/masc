@@ -63,6 +63,12 @@ final class AlsaPlayback {
             try audioChecked(snd_pcm_sw_params_current(handle, software), "read audio start parameters")
             try audioChecked(snd_pcm_sw_params_set_start_threshold(handle, software, buffer / period * period), "set audio start threshold")
             try audioChecked(snd_pcm_sw_params_set_avail_min(handle, software, period), "set audio wake threshold")
+            // What was played turns silent, or a device that runs dry plays the
+            // oldest part of its buffer again until it has stopped.
+            var boundary: snd_pcm_uframes_t = 0
+            try audioChecked(snd_pcm_sw_params_get_boundary(software, &boundary), "read audio buffer boundary")
+            try audioChecked(snd_pcm_sw_params_set_silence_threshold(handle, software, 0), "set audio silence threshold")
+            try audioChecked(snd_pcm_sw_params_set_silence_size(handle, software, boundary), "set audio silence")
             try audioChecked(snd_pcm_sw_params(handle, software), "apply audio start parameters")
         } catch { snd_pcm_close(handle); throw error }
         self.handle = handle; self.rate = Double(rate); self.channels = Int(channels)

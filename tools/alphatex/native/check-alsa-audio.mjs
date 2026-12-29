@@ -147,7 +147,7 @@ try {
     const parts = sounds(heard.left).map(part => ({ start: part[0], frames: sourceFrames(heard, part) }))
     assert.equal(parts.length, dry + 1, JSON.stringify(parts.map(({ start, frames }) => [start, frames.length])))
     for (const { start, frames } of parts) {
-      assert.deepEqual(breaks(frames, Infinity), [])
+      assert.deepEqual(breaks(frames, Infinity).map(at => [frames[at - 1], frames[at]]), [])
       // The driver knows its position to within a block.
       const early = (start - parts[0].start) - (frames[0] - parts[0].frames[0])
       assert.ok(Math.abs(early) <= position, `the file went on ${early} frames off its time`)

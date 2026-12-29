@@ -105,6 +105,10 @@ type written_at =
   }
 (** What a stored row says of when it was written, as {!holds_row} takes it. *)
 
+val tool_turn_range : conversation -> Keeper_tool_call_index.turn_range
+(** A lower bound for the reverse tool ledger read. Membership still comes
+    from {!holds_row} for every selected turn. *)
+
 val chat_start : conversation -> int
 (** The byte of the chat file where the conversation's rows start. No row
     before it belongs to the conversation. *)

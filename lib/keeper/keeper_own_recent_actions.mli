@@ -72,6 +72,15 @@ type turn =
   ; calls : call list  (** Persisted order: oldest call of the turn first. *)
   }
 
+type display =
+  | Detail of call
+  | Omitted of { first : int; last : int; count : int }
+
+val display_calls : limit:int -> turn -> display list
+(** Transmission order. Preserve the first call, last call, latest refusal
+    and then the newest remaining calls. A gap names the omitted one-based
+    ordinal range in this turn. The limit has to fit all three anchors. *)
+
 val turns_of_rows
   :  keeper_name:string
   -> max_turns:int

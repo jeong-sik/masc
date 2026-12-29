@@ -55,6 +55,44 @@ type turn =
   ; calls : call list
   }
 
+type display =
+  | Detail of call
+  | Omitted of { first : int; last : int; count : int }
+
+let display_calls ~limit turn =
+  if limit < File_setting.minimum_own_calls_per_turn then
+    invalid_arg "recent actions must have room for the first, last and latest refused call";
+  let count, refusal =
+    List.fold_left (fun (n, refusal) (call : call) ->
+      match call.outcome with
+      | Failed_call _ -> n + 1, Some (n + 1)
+      | Ok_call | Posted_call _ | Deferred_call | Unrecorded_call -> n + 1, refusal)
+      (0, None) turn.calls
+  in
+  (* The first call owns one slot. If the newest refusal is outside the
+     tail, shorten the tail by one, reserving that slot for the refusal. *)
+  let tail =
+    if count <= limit then 1
+    else
+      let from = count - limit + 2 in
+      match refusal with
+      | Some pos when pos > 1 && pos < from -> from + 1
+      | None | Some _ -> from
+  in
+  let add (pos, rev) call =
+    let displayed =
+      if pos = 1 || pos >= tail || Some pos = refusal then Detail call :: rev
+      else
+        match rev with
+        | Omitted gap :: rest ->
+          Omitted { first=gap.first; last=pos; count=gap.count + 1 } :: rest
+        | Detail _ :: _ | [] -> Omitted { first=pos; last=pos; count=1 } :: rev
+    in
+    pos + 1, displayed
+  in
+  List.fold_left add (1, []) turn.calls |> snd |> List.rev
+;;
+
 let string_field name json =
   match Json_util.assoc_member_opt name json with
   | Some (`String s) -> Some s
@@ -344,7 +382,8 @@ let collect ~conversation ~keeper_name ~max_turns =
       let turn = Option.map (fun trace_id -> Ids.Turn_ref.make ~trace_id ~absolute_turn:turn) trace in
       Keeper_session_record.holds_row conversation ~turn ~chat_at:None
     in
-    match Keeper_tool_call_log.read_recent_turn_rows ~keeper_name ~max_turns ~holds with
+    let range = Keeper_session_record.tool_turn_range conversation in
+    match Keeper_tool_call_log.read_recent_turn_rows ~keeper_name ~max_turns ~range ~holds with
     | Error (Keeper_tool_call_log.Index_unavailable detail) -> Error detail
     | Ok rows ->
       Ok (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->

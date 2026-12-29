@@ -1483,7 +1483,50 @@ module Traced_turns = Set.Make (struct
     if c <> 0 then c else Int.compare n m
 end)
 
-let turn_locations store ~keeper_name ~max_turns ~holds =
+type turn_range =
+  | All_turns
+  | After_clear of { first_trace : string; first_turn : int; running_trace : string }
+
+(* A timestamp alone cannot identify the clear: late rows of an older turn
+   may follow the new one. Seek the earliest possible retained timestamp
+   using the trace/turn index only when we reach excluded history. *)
+let earliest_candidate store ~keeper_name ~first_trace ~first_turn ~running_trace =
+  let oldest trace from_turn =
+    let operation = "find earliest visible turn" in
+    let+ found = Sql.first store.db ~operation
+      "SELECT MIN(ts) FROM rows INDEXED BY rows_keeper_turn \
+       WHERE keeper_name = ? AND trace_id = ? AND keeper_turn_id >= ?"
+      [Sqlite3.Data.TEXT keeper_name; Sqlite3.Data.TEXT trace; int from_turn]
+      (fun stmt -> match Sqlite3.column stmt 0 with
+       | Sqlite3.Data.FLOAT ts -> Ok (Some ts)
+       | Sqlite3.Data.NULL -> Ok None
+       | Sqlite3.Data.NONE | Sqlite3.Data.INT _ | Sqlite3.Data.TEXT _ | Sqlite3.Data.BLOB _ ->
+         Error "invalid retained turn timestamp")
+    in
+    Option.join found
+  in
+  let* first = oldest first_trace first_turn in
+  if String.equal running_trace first_trace then Ok first
+  else
+    let+ running = oldest running_trace Int.min_int in
+    match first, running with
+    | Some a, Some b -> Some (Float.min a b)
+    | None, other | other, None -> other
+;;
+
+let turn_locations store ~keeper_name ~max_turns ~range ~holds =
+  let before_range =
+    match range with
+    | All_turns -> (fun _ -> Ok false)
+    | After_clear {first_trace;first_turn;running_trace} ->
+      let earliest = lazy (earliest_candidate store ~keeper_name ~first_trace ~first_turn ~running_trace) in
+      fun stmt ->
+        let* oldest = Lazy.force earliest in
+        match oldest, float_cell (Sqlite3.column stmt 4) with
+        | None, _ -> Ok true
+        | Some bound, Some ts -> Ok (ts < bound)
+        | Some _, None -> Error "invalid candidate timestamp"
+  in
   let operation = "select whole turns" in
   Sql.with_statement store.db ~operation turn_rows_sql (fun stmt ->
     let* () = Sql.bind store.db ~operation stmt [Sqlite3.Data.TEXT keeper_name] in
@@ -1495,12 +1538,17 @@ let turn_locations store ~keeper_name ~max_turns ~holds =
         else if rc <> Sqlite3.Rc.ROW then Error (Sql.failure store.db ~operation rc)
         else
           let next = visited + 1 in
+          let skip () =
+            let* past = before_range stmt in
+            if past then Ok (visited, selected, candidates)
+            else read remaining next selected candidates
+          in
           match nullable_text_cell (Sqlite3.column stmt 6), nullable_int_cell (Sqlite3.column stmt 7),
                 int_cell (Sqlite3.column stmt 8) with
-          | Some _, Some None, _ -> read remaining next selected candidates
+          | Some _, Some None, _ -> skip ()
           | Some trace, Some (Some turn), Some first ->
               if not (project (fun () -> holds ~trace ~turn))
-              then read remaining next selected candidates
+              then skip ()
               else
                 let* location = location_of_stmt ~require_execution:false ~operation stmt in
                 let key = Option.map (fun id -> id, turn) trace in
@@ -1520,10 +1568,10 @@ let turn_locations store ~keeper_name ~max_turns ~holds =
       | None | Some _ -> Some ((visited - rank, identity), location)) candidates)
 ;;
 
-let recent_turn_rows ~store ~keeper_name ~max_turns ~holds =
+let recent_turn_rows ~store ~keeper_name ~max_turns ~range ~holds =
   if max_turns <= 0 then Ok []
   else with_index ~store ~read:(fun ~files index ->
-    let* selection = turn_locations index ~keeper_name ~max_turns ~holds in
+    let* selection = turn_locations index ~keeper_name ~max_turns ~range ~holds in
     let positions, locations = List.split selection in
     let* rows = rows_of_locations ~files locations in
     let rec verify acc positions rows =

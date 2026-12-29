@@ -188,8 +188,8 @@ let rejected_digest_input input =
 (* A turn is rendered as rows in the recorded order. Successful calls that
    follow one another with the same attribution are one row: the attribution
    is stated once, and each tool is named once per run with the number of
-   calls in it. No call disappears and the order of the calls is kept; a
-   refused, deferred or unrecorded call ends the run and keeps its own row.
+   calls in it. A refusal, deferral, unrecorded call or explicit gap
+   ends a run. The digest counts refusals before the display selection.
 
    One saved prompt stated the same attribution 216 times, once per
    successful call, and those repeats were 31% of its characters. *)
@@ -240,7 +240,7 @@ let add_tool_to_run run tool =
   | tools -> { run with run_tools_newest_first = (tool, 1) :: tools }
 ;;
 
-let format_own_recent_actions_turn ~current_task_id (turn : Keeper_own_recent_actions.turn) =
+let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_recent_actions.turn) =
   let turn_id = string_of_int turn.turn_id in
   let provenance_json provenance =
     Keeper_own_recent_actions.provenance_to_json ~current_task_id provenance
@@ -355,7 +355,17 @@ let format_own_recent_actions_turn ~current_task_id (turn : Keeper_own_recent_ac
            [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool ])
   in
   let initial = { finished_newest_first = []; open_run = None; details_visible = true } in
-  let rows = List.fold_left add_call initial turn.calls in
+  let add rows = function
+    | Keeper_own_recent_actions.Detail call -> add_call rows call
+    | Keeper_own_recent_actions.Omitted {first; last; count} ->
+      let omitted =
+        render_fragment Prompt_names.keeper_world_own_recent_actions_omitted
+          [ "turn_id", turn_id; "first", string_of_int first
+          ; "last", string_of_int last; "count", string_of_int count ]
+      in
+      add_own_row {rows with details_visible=false} omitted
+  in
+  let rows = List.fold_left add initial (Keeper_own_recent_actions.display_calls ~limit turn) in
   (close_run rows |> List.rev |> String.concat "\n"), rows.details_visible
 ;;
 
@@ -1907,8 +1917,9 @@ let format_recent_actions_section ~current_task_id own_recent_actions
           ^ "\n\n"))
   | Ok turns ->
     let failures = Keeper_own_recent_actions.digest_failures turns in
+    let limit = File_setting.(read own_calls_per_turn) in
     let rows, visible =
-      List.map (format_own_recent_actions_turn ~current_task_id) turns |> List.split
+      List.map (format_own_recent_actions_turn ~limit ~current_task_id) turns |> List.split
     in
     (* The digest points to the latest turn. Each row is sent with it or
        already held by the resumed session under that row's exact digest. *)

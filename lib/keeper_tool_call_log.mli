@@ -219,6 +219,7 @@ val read_addressed :
 val read_recent_turn_rows :
   keeper_name:string ->
   max_turns:int ->
+  range:Keeper_tool_call_index.turn_range ->
   holds:(trace:string option -> turn:int -> bool) ->
   ((int * Yojson.Safe.t) list, index_error) result
 (** Whole turns in the running conversation, with their source positions.

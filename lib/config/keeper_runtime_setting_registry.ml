@@ -736,6 +736,11 @@ let all =
       ~consumers:[ "Keeper_world_observation" ]
       ~category:Turn
       "Workspace announcements shown to a Keeper each turn; 0 shows none"
+  ; file_setting File_setting.own_calls_per_turn (Integer Number_unit.Count) display_int
+      ~range:(int_range ~min:File_setting.minimum_own_calls_per_turn ())
+      ~consumers:[ "Keeper_unified_prompt" ]
+      ~category:Turn
+      "Detailed tool calls per recent turn. Preserve the first call, newest refusal and last call."
   ; file_setting File_setting.own_turns_max (Integer Number_unit.Count) display_int
       ~range:(int_range ~min:0 ~max:200 ())
       ~consumers:[ "Keeper_world_observation"; "Keeper_unified_turn" ]

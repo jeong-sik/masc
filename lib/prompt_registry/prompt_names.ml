@@ -435,6 +435,7 @@ let keeper_world_work_events_heading = "keeper.world.work_events.heading"
 let keeper_world_work_events_intro = "keeper.world.work_events.intro"
 let keeper_world_work_events_retries = "keeper.world.work_events.retries"
 let keeper_world_webhooks_received_intro = "keeper.world.webhooks_received.intro"
+let keeper_world_own_recent_actions_omitted = "keeper.world.own_recent_actions.omitted"
 let keeper_world_own_recent_actions_heading = "keeper.world.own_recent_actions.heading"
 let keeper_world_own_recent_actions_intro = "keeper.world.own_recent_actions.intro"
 

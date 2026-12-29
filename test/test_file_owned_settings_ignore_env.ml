@@ -82,6 +82,7 @@ let file_owned_keys =
   ; "turn.own_board_posts_max"
   ; "turn.fleet_messages_max"
   ; "turn.own_turns_max"
+  ; "turn.own_calls_per_turn"
   ; "turn.checkpoint_save_min_interval_sec"
   ; "turn.redact_account_names"
   ; "approval.wait_sec"

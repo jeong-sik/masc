@@ -211,6 +211,47 @@ let own_recent_actions_section body =
 (* The live shape that starved keeper [analyst] on 2026-08-23: turns whose
    successful calls carry large argument objects. 1,312 successes carried
    538,743 bytes against 20 refusals carrying 6,417. *)
+let test_bounded_action_details () =
+  let module Actions = Masc.Keeper_own_recent_actions in
+  let action pos tool outcome = call ~source_position:pos ~tool ~input:"{}" ~outcome in
+  let mixed = action_turn 7
+      [action 0 "write" Actions.Ok_call; action 1 "read" Actions.Ok_call;
+       action 2 "edit" (Actions.Failed_call (Some "blocked")); action 3 "later" Actions.Deferred_call;
+       action 4 "read" Actions.Ok_call; action 5 "finish" Actions.Unrecorded_call] in
+  let shown = Actions.display_calls ~limit:File_setting.minimum_own_calls_per_turn mixed in
+  (match shown with
+   | [ Detail a; Omitted left; Detail b; Omitted right; Detail c ] ->
+     check (triple string string string) "preserves anchors" ("write", "edit", "finish")
+       (a.tool, b.tool, c.tool);
+     check (list (triple int int int)) "each gap owns its position and count"
+       [(2,2,1); (4,5,2)] [(left.first,left.last,left.count); (right.first,right.last,right.count)]
+   | _ -> fail "a hidden run swallowed a required detail");
+  let limit = File_setting.(read own_calls_per_turn) in
+  let render count =
+    let payload = String.make 512 'x' in
+    let calls = List.init count (fun i ->
+      call ~source_position:i ~tool:"Edit" ~input:payload ~outcome:(Actions.Failed_call (Some "refused"))) in
+    let turn = action_turn 8 calls in
+    let selected = Actions.display_calls ~limit turn in
+    let details, omitted = List.fold_left (fun (details, omitted) -> function
+      | Actions.Detail _ -> details + 1, omitted
+      | Actions.Omitted gap -> details, omitted + gap.count) (0,0) selected in
+    check (pair int int) "counts cover the entire turn" (limit, count - limit) (details, omitted);
+    (match Actions.digest_failures [turn] with
+     | [digest] -> check int "refusal total includes omitted rows" count digest.failure_count
+     | _ -> fail "repeated refusal lost its count");
+    let section =
+      { base_observation with WO.own_recent_actions = Ok [turn] }
+      |> user_message |> own_recent_actions_section
+    in
+    check bool "the model can tell this is partial" true
+      (String_util.contains_substring section (Printf.sprintf "omitted for %d calls" omitted));
+    String.length section
+  in
+  let one = render (limit + 1_000) and two = render (limit + 2_000) in
+  check bool "doubling a same-width refusal count adds no payload to the briefing" true (two <= one)
+;;
+
 let test_successful_call_arguments_are_not_replayed () =
   let big = String.make 4000 'x' in
   let observation =
@@ -1878,6 +1919,7 @@ let () =
         [
           test_case "a successful call replays no argument body" `Quick
             test_successful_call_arguments_are_not_replayed;
+          test_case "busy turns keep bounded details with exact counts" `Quick test_bounded_action_details;
           test_case "a refused call keeps what was sent" `Quick
             test_refused_call_keeps_its_arguments;
           test_case "failed payloads remain retrievable through the offered reader" `Quick

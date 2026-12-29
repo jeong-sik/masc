@@ -343,6 +343,37 @@ describe('보기 and 편집', () => {
     ])
   })
 
+  it.each([
+    ['utility:release-gate.out.fire', 'keeper:music-keeper.in.inbox'],
+    ['keeper:wkbl-data.out.connector_message', 'keeper:wkbl-data.in.connector_turn'],
+  ])('wires an unused endpoint from connected-only search: %s', async (from, to) => {
+    const snapshot = handoffSnapshot()
+    const patch = snapshot.patches[0]!
+    await mountRack({
+      ...snapshot,
+      outJacks: [...snapshot.outJacks, { jack: 'keeper:wkbl-data.out.connector_message', produced: true }],
+      patches: [{
+        ...patch,
+        utilities: [{ id: 'release-gate', kind: 'GATE', gate: 'true', branches: [] }],
+        cables: [...patch.cables, { ...patch.cables[0]!, id: 'gate-input', toJack: 'utility:release-gate.in.trigger' }],
+      }, ...snapshot.patches.slice(1)],
+    })
+    await startEditing(container)
+    const rack = within(container)
+    expect(onRack('pb-connected-only')?.getAttribute('aria-pressed')).toBe('true')
+    expect(onRack(`pb-jack-${to}`)).toBeNull()
+    await press('pb-connect-search')
+    const sourceSearch = rack.getByRole('searchbox', { name: '내보낼 잭 검색' })
+    await act(async () => { fireEvent.input(sourceSearch, { target: { value: from } }) })
+    expect(onRack(`pb-wire-option-${from}`)).toHaveProperty('disabled', false)
+    await press(`pb-wire-option-${from}`)
+    const targetSearch = rack.getByRole('searchbox', { name: '받는 잭 검색' })
+    await act(async () => { fireEvent.input(targetSearch, { target: { value: to } }) })
+    expect(onRack(`pb-wire-option-${to}`)).toHaveProperty('disabled', false)
+    await press(`pb-wire-option-${to}`)
+    expect(onRack(`pb-jack-${to}`)?.dataset.wired).toBe('true')
+  })
+
   it('searches goals by title and ID, keeps both ends of matching wires and recovers an empty selection', async () => {
     await act(async () => {
       render(h(PatchbayRack, {

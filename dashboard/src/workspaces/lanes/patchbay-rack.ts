@@ -24,7 +24,6 @@ import {
 } from 'react'
 import { authSession, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
-import { inJack } from '../../lib/patchbay-address'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import type { PatchbayPractice, PatchbayTriggersRequest } from '../../routes/paths'
 import { ShellPart } from '../../shell/shell-part'
@@ -112,7 +111,7 @@ import {
   addonKey,
   clonePatch,
   groupNames,
-  keeperKey,
+  walkKey,
   NO_CABLES,
   NO_PATCHES,
   NO_UTILITIES,
@@ -134,7 +133,10 @@ import { useRackSnapshot } from './patchbay-rack-snapshot'
 import { drawnCableStates, patchListLines, readPatchStatus } from './patchbay-rack-status'
 import { useRackSync } from './patchbay-rack-sync'
 import { useRackWrites } from './patchbay-rack-writes'
-import { groupCard, groupSeats, groupSummary } from './patchbay-receiver-strips'
+import { groupCard, groupSeats, groupSummary, keeperBayPorts, type ChannelWiring } from './patchbay-receiver-strips'
+import { utilityBayPorts, walkBayPorts } from './patchbay-logic-strips'
+import { fusionBayPorts } from './patchbay-source-strips'
+import { onlyReviews } from './patchbay-walk-card'
 import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { shelfLayoutSignature } from './patchbay-shelf-layout'
 import { useShelfModules, workspaceKeepers } from './patchbay-shelf-modules'
@@ -872,6 +874,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const qualificationOf = (required: readonly string[], name: string) => memberQualification(required, identityRead, name)
   const walkFormShown = walkVocabulary !== null && walkFormOpen
   const canWireChannels = canBeginCable && !inWalkthrough && (isAdmin || owned)
+  const channelWiring: ChannelWiring = !canWireChannels ? 'none' : isAdmin ? 'operator' : 'owner'
   const shelfCommon = {
     modules: shelf,
     jacks,
@@ -949,7 +952,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         keeperCards.onToggle(key)
       },
     },
-    channelWiring: !canWireChannels ? 'none' : isAdmin ? 'operator' : 'owner',
+    channelWiring,
     keepersTitleRef: keepersTitle.titleRef,
     keeperApproval: approvalPath && transport.approvalRoute ? {
       keepers: new Set(approvalPath.sources.map(({ rule }) => rule.keeper)),
@@ -1406,7 +1409,17 @@ export function PatchbayRack(input: PatchbayRackProps) {
       drop=${dropCable}
       openShelves=${openShelves}
       options=${(direction: 'in' | 'out') => {
-        const cards = [...liveGroups.map(groupCardOf), ...(snapshot?.availableAddons ?? []).map(addonCardOf)]
+        const walks = draft?.walks ?? []
+        const cards = [
+          ...groups.map(groupCardOf),
+          ...(snapshot?.availableAddons ?? []).map(addonCardOf),
+          keeperBayPorts(shelf.directKeepers, groups, cables, wiredJacks, channelWiring),
+          ...utilities.map(utility => utilityBayPorts(utility, wiredJacks)),
+          ...walks.filter(walk => wiredModuleKeys.has(walkKey(walk.id)) || !onlyReviews(walk, walks, cables))
+            .map(walk => walkBayPorts(walk.id, wiredJacks)),
+          ...[...new Set(utilities.filter(isFusionSeat).map(seat => seat.fusionPreset))]
+            .map(id => fusionBayPorts(id, wiredJacks)),
+        ]
         return direction === 'out'
           ? [
               ...cables.map(c => c.fromJack),
@@ -1415,7 +1428,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
             ]
           : [
               ...cables.map(c => c.toJack),
-              ...workspaceKeeperNames.map(name => inJack(keeperKey(name), 'inbox')),
               ...cards.flatMap(card => card.inPorts.map(port => port.jack)),
             ]
       }}

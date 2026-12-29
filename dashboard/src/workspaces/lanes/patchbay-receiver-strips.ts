@@ -414,18 +414,13 @@ export interface KeepersStripProps {
   readonly approval?: { readonly keepers: ReadonlySet<string>; readonly open: () => void }
 }
 
-export function KeepersStrip(props: KeepersStripProps) {
-  const { look, jacks, cables, groups, keepers, directKeepers, channelWiring, keeperCards } = props
-  // The Keepers this patch calls by name get a chip with what they do now; the rest are only jacks to plug into.
-  const wiredKeepers = keepers.filter((k) => k.wired)
-  const openKeeper = wiredKeepers.find((k) => directCardKey(k.name) === keeperCards.openKey)
-  // The patchbay's read of each member's model turn. A Keeper in no group has none.
-  const turnByName = new Map(groups.flatMap((g) => g.members.map((m) => [m.name, m.status] as const)))
+export function keeperBayPorts(keepers: readonly ShelfKeeper[], groups: readonly PatchbayGroup[],
+  cables: readonly PatchbayCable[], wired: RackJacks['wired'], channelWiring: ChannelWiring) {
   const inPorts = keepers.flatMap((k) => {
     const key = keeperKey(k.name)
-    const inbox = bayInPort(jacks.wired, key, 'inbox', k.name, 'orange')
+    const inbox = bayInPort(wired, key, 'inbox', k.name, 'orange')
     const keeperIn = (port: 'connector_turn' | 'connector_reply' | 'tool_run') =>
-      ({ ...bayInPort(jacks.wired, key, port, shortPortLabel(port), 'orange'), owner: k.name })
+      ({ ...bayInPort(wired, key, port, shortPortLabel(port), 'orange'), owner: k.name })
     const inputs = [keeperIn('connector_turn'), keeperIn('connector_reply')]
     const run = keeperIn('tool_run')
     return [
@@ -444,8 +439,19 @@ export function KeepersStrip(props: KeepersStripProps) {
       ...(channelWiring === 'operator' ? OPERATOR_OUT_PORTS : []),
     ]
     return mergeUnique(offered, wiredOutPortsFor(key, cables))
-      .map((port) => ({ ...bayOutPort(jacks.wired, key, port, shortPortLabel(port), 'orange'), owner: k.name }))
+      .map((port) => ({ ...bayOutPort(wired, key, port, shortPortLabel(port), 'orange'), owner: k.name }))
   })
+  return { inPorts, outPorts }
+}
+
+export function KeepersStrip(props: KeepersStripProps) {
+  const { look, jacks, cables, groups, keepers, directKeepers, channelWiring, keeperCards } = props
+  // The Keepers this patch calls by name get a chip with what they do now; the rest are only jacks to plug into.
+  const wiredKeepers = keepers.filter((k) => k.wired)
+  const openKeeper = wiredKeepers.find((k) => directCardKey(k.name) === keeperCards.openKey)
+  // The patchbay's read of each member's model turn. A Keeper in no group has none.
+  const turnByName = new Map(groups.flatMap((g) => g.members.map((m) => [m.name, m.status] as const)))
+  const { inPorts, outPorts } = keeperBayPorts(keepers, groups, cables, jacks.wired, channelWiring)
   // Every Keeper's 받은함 is a place a cable can go, so none is folded away.
   const shownOut = foldPorts(outPorts, jacks, { expanded: look.expanded, keepOne: false, keepWalkthroughTarget: false })
   return html`

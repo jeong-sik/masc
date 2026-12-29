@@ -82,6 +82,12 @@ or lost connection, so clients must read back its outcome before retrying.
 - GraphQL `Query.publishedArtifacts`: metadata list plus per-entry diagnostics.
 - `GET /api/v1/published-artifacts/<id>?revision=<n>`: selected revision, exact
   body and available revision metadata. Omitted revision means latest.
+- `GET /api/v1/published-artifact-exports/<id>?format=<f>&revision=<n>`: the
+  selected revision as a PDF, HWPX, HWP, DOCX, PPTX, XLSX, Markdown or HTML
+  file. The document renderer container opens the page that a shared link shows,
+  with the pictures the revision names, no network and no scripts. The result is
+  not stored. Only signed-in members may ask, because each request runs a
+  container.
 - `POST /api/v1/published-artifacts`: same publication request as the tool;
   author is the authenticated actor, never supplied in JSON.
 - Signed-in human workspace members with the Worker or Admin role can list the

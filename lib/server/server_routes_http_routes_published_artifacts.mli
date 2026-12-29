@@ -30,6 +30,23 @@ val read :
   actor:string option ->
   request:Httpun.Request.t ->
   read_result
+type exported = { filename : string; content_type : string; bytes : string }
+type export_result = Export_private | Export_refused of response | Exported of exported
+
+val export :
+  ?runner:Document_renderer.runner ->
+  host_detail:host_detail ->
+  base_path:string ->
+  actor:string option ->
+  request:Httpun.Request.t ->
+  unit ->
+  export_result
+(** [GET /api/v1/published-artifact-exports/<id>?format=<f>&revision=<n>]: one
+    revision as a file of a {!Page_export_format.t}, converted from the page a
+    shared link shows. A signed-in reader may export what they may read, one
+    file at a time: a second request is refused with 429 until the first has its
+    answer. *)
+
 val publish : config:Workspace.config -> actor:string -> body:string -> response
 val set_check : config:Workspace.config -> actor:string -> body:string -> response
 val set_share : config:Workspace.config -> body:string -> response

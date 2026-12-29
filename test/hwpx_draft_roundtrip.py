@@ -93,6 +93,36 @@ class DraftRoundtrip(unittest.TestCase):
             self.assertGreater(rows[0], bottom)
             bottom = rows[-1]
 
+    def check_page_exports(self, root: Path) -> None:
+        """One HTML page, exported by the browser path in every format."""
+        width, height = struct.unpack_from(">II", (root / "page.pdf.png").read_bytes(), 16)
+        pixels = subprocess.run(
+            ["convert", str(root / "page.pdf.png"), "-alpha", "remove", "-depth", "8", "rgb:-"],
+            check=True, stdout=subprocess.PIPE,
+        ).stdout
+        self.assertEqual(len(pixels), width * height * 3)
+        for name, color in (("drawing", b"\x7a\x1f\xa2"), ("picture", CHARTS[0][1])):
+            self.assertIn(color * 8, pixels, f"the page's {name} is not on the PDF")
+        for name in ("page.docx.md", "page.pptx.md", "page.hwpx.md", "page.hwp.md", "page.md"):
+            text = (root / name).read_text(encoding="utf-8")
+            with self.subTest(name):
+                for word in ("운영 보고", "지점별", "서울", "12", "접힌 설명", "그림을 불러오지 못했습니다"):
+                    self.assertIn(word, text)
+                self.assertNotIn("매출12억", text)
+                self.assertNotIn("스크립트", text)
+        sheet = (root / "page.xlsx.md").read_text(encoding="utf-8")
+        for word in ("지점", "12월", "서울"):
+            self.assertIn(word, sheet)
+        self.assertEqual((root / "page.md").read_text(encoding="utf-8").count("data:image/png;base64,"), 2)
+        page = (root / "page.html").read_text(encoding="utf-8")
+        self.assertIn("data:image/png;base64,", page)
+        self.assertNotIn("/api/v1/attachments/", page)
+        for name, folder in (("page.docx", "word/media/"), ("page.hwpx", "BinData/")):
+            with zipfile.ZipFile(root / name) as document:
+                pictures = [entry for entry in document.namelist() if entry.startswith(folder)]
+            self.assertEqual(len(pictures), 2, f"{name}: {pictures}")
+        print("Exported one HTML page in every format and read each result back.")
+
     def test_draft_export_and_reopen(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -105,6 +135,7 @@ class DraftRoundtrip(unittest.TestCase):
                 header = ET.fromstring(document.read("Contents/header.xml"))
                 section = ET.fromstring(document.read("Contents/section0.xml"))
             self.check_page(root / "page.png")
+            self.check_page_exports(root)
 
         paragraphs = section.findall(HP + "p")
         captions = [paragraph_text(p) for p in paragraphs]

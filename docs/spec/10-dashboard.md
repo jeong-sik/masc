@@ -36,6 +36,8 @@ The UI projects source facts from:
   immutable originals and cached page PNGs, normalized PDF, and extracted text;
 - [Draft exports to HWPX](../guides/draft-hwpx-export.ko.md) with inline emphasis,
   web links, tables and pictures placed with their captions;
+- [Published artifact exports](../guides/artifact-export.ko.md) to PDF, HWPX, HWP,
+  DOCX, PPTX, XLSX, Markdown and HTML;
 - agent core runtime/provider/model call telemetry, canonical execution
   identities, and Skill catalog/editor and tool execution telemetry.
 

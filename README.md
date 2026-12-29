@@ -265,6 +265,7 @@ Available menus depend on your permissions.
 | Change its portrait, instructions or sandbox | **Keepers → Portrait & Candle, Settings** |
 | Read discussions, [published files](docs/design/report-artifacts.md#user-flow) or shared knowledge | **Knowledge → Board, Wiki, Artifacts, Shared Memory, Skills** |
 | [Export a shared draft to HWPX (Korean guide)](docs/guides/draft-hwpx-export.ko.md) | **Knowledge → Artifacts → 공동 편집 (Draft) → 내보내기 (Export) → HWPX** |
+| [Save a published artifact as PDF, Hangul or Word (Korean guide)](docs/guides/artifact-export.ko.md) | **Knowledge → Artifacts → 내보내기 (Export)** |
 | Check usage, quotas, tools, sandboxes or logs | **Observability → Pulse, Usage & Quotas, Tools, Infra** |
 | See which account will answer next | **[Models](#models) → Model Orders & Accounts** |
 | Register a repository | **Settings → Git repositories** |

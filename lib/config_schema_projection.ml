@@ -458,7 +458,7 @@ let system_one_problem switch =
           | Some Config.Route_unconfigured ->
             (match job with
              | Board_attention -> None
-             | Context_review | Skill_applicability | Workspace_memory_selection ->
+             | Context_review | Skill_applicability ->
                Some "choose a model order or decision servers for this job in [system_one.routes]")
           | None
           | Some (Config.Lane_disabled | Config.No_armed_destination

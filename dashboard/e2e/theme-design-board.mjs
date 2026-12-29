@@ -269,6 +269,35 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
       assert(await thumbnail.evaluate(img => img.checkVisibility({ contentVisibilityAuto: true })),
         'The restored picture must render immediately')
     }
+    // The oldest card just got a new note. Use its unchanged neighbour
+    // to exercise a retained link that already has keyboard focus.
+    const next = table.locator('.db-drawn > a').nth(count - 2)
+    await next.focus()
+    assert(await next.evaluate(a => document.activeElement === a))
+    await next.click()
+    await board.locator('figure[data-draft="2"] img.db-page[src]').first().evaluate(image => image.decode())
+    assert(await table.evaluate(root => {
+      const link = root.querySelector('.db-drawn > a')
+      link.focus({ preventScroll: true })
+      return root.hidden && !root.contains(document.activeElement)
+    }), 'A hidden history must not take focus from the opened draft')
+    await page.goBack()
+    await next.waitFor()
+    console.info('DESIGN_REOPEN Focused thumbnail opened and returned')
+    if (!await page.evaluate(() => CSS.supports('overflow-clip-margin', '8px'))) {
+      const previousScroll = await table.evaluate(root => root.scrollTop)
+      await page.keyboard.press('Tab')
+      await next.focus()
+      assert(await next.evaluate(link => {
+        const leaf = link.querySelector('.db-leaf')
+        if (!leaf || !link.matches(':focus-visible') || !link.closest('.db-drawn[data-measured]')) return false
+        const ring = getComputedStyle(leaf, '::after')
+        return ring.content !== 'none' && ring.borderTopStyle === 'solid'
+          && ring.borderTopWidth === '3px' && ring.boxShadow !== 'none'
+      }), 'A retained thumbnail must paint its keyboard ring above the picture')
+      await capture(page, 'desktop-design-history-keyboard-focus')
+      await table.evaluate((root, top) => { root.scrollTop = top }, previousScroll)
+    }
     const step = 36
     const short = await table.evaluate(scroll, step)
     assert(Math.abs(await table.evaluate(root => root.scrollTop) - step * short.length) < 1)

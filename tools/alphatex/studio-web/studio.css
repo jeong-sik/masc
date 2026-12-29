@@ -329,6 +329,9 @@
   /* The score shows the numbers of a note only when they are asked for, so then all of them. */
   .ms-document.is-scoring .ms-inspector:has(.ms-note-values:not([hidden])) {flex-wrap:wrap}
   .ms-document.is-scoring .ms-note-values {flex:1 1 100%;flex-wrap:wrap}
+  /* The roll's row moves sideways. The typed location has the line above it and does not move off with the fields. */
+  .ms-roll:not([hidden]) ~ .ms-inspector {padding-top:23px}
+  .ms-roll:not([hidden]) ~ .ms-inspector .ms-note-position {position:sticky;left:0;flex:none;align-self:flex-start;width:0;height:0;margin:-19px -6px 0 0;line-height:16px}
   .ms-transport [data-el=seek] {width:9rem}
 }
 @media(max-height:740px){

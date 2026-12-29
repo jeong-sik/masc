@@ -218,6 +218,8 @@ export function S3BucketPlace({
                   aria-label="Cloudflare Account ID"
                   placeholder="예: 0123456789abcdef0123456789abcdef"
                   autoComplete="off"
+                  spellCheck=${false}
+                  autoCapitalize="off"
                   disabled=${blocked}
                   value=${accountId}
                   ...${bindText(setAccountId)}
@@ -233,6 +235,8 @@ export function S3BucketPlace({
                   aria-label="HTTPS 엔드포인트"
                   placeholder="https://s3.example.com"
                   autoComplete="off"
+                  spellCheck=${false}
+                  autoCapitalize="off"
                   disabled=${blocked}
                   value=${customEndpoint}
                   ...${bindText(setCustomEndpoint)}
@@ -314,6 +318,8 @@ export function S3BucketPlace({
                 aria-label="Secret Access Key"
                 placeholder="저장하면 다시 보이지 않습니다"
                 autoComplete="new-password"
+                spellCheck=${false}
+                autoCapitalize="off"
                 disabled=${blocked}
                 value=${secretAccessKey}
                 ...${bindText(setSecretAccessKey)}

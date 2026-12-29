@@ -101,10 +101,23 @@ describe('AlphaTex score rendering, theme palette, profile switching, diagnostic
 
     const zoom = view.getByRole('button', { name: '악보 확대 보기' })
     exercisePreview(zoom)
+    const scoreSvg = view.getByTestId('alphatex-score-svg')
+    expect(scoreSvg.getAttribute('role')).toBe('button')
+    expect(scoreSvg.tabIndex).toBe(0)
+    expect(scoreSvg.getAttribute('aria-label')).toBe('악보 크게 보기')
+
     scoreBtn.focus()
-    fireEvent.click(view.getByTestId('alphatex-score-svg'))
+    fireEvent.click(scoreSvg)
     fireEvent.click(view.getByRole('button', { name: '닫기' }))
     expect(document.activeElement).toBe(zoom)
+
+    // Keyboard activation on zoomable score surface (held Space prevents scroll without opening; Enter/Space open zoom)
+    expect(fireEvent.keyDown(scoreSvg, { key: ' ', repeat: true })).toBe(false)
+    expect(view.queryByRole('button', { name: '닫기' })).toBeNull()
+    expect(fireEvent.keyDown(scoreSvg, { key: 'Enter' })).toBe(false)
+    fireEvent.click(view.getByRole('button', { name: '닫기' }))
+    expect(fireEvent.keyDown(scoreSvg, { key: ' ' })).toBe(false)
+    fireEvent.click(view.getByRole('button', { name: '닫기' }))
 
     // Clicking Play in jsdom (no AudioContext) surfaces graceful inline notice instead of throwing
     fireEvent.click(view.getByRole('button', { name: '악보 재생' }))

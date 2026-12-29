@@ -365,19 +365,19 @@ export const semantic: ReadonlyArray<TokenBase> = (() => {
   out.push(t('button-danger-fg', 'var(--err-fg)', 'role', 'color'))
   out.push(t('button-danger-border', 'transparent', 'role', 'color'))
   out.push(t('button-danger-bg-hover', 'var(--bad-20)', 'role', 'color'))
-  out.push(t('button-danger-bg-pressed', 'var(--bad-30)', 'role', 'color'))
+  out.push(t('button-danger-bg-pressed', mix('err', 23), 'role', 'color'))
 
   out.push(t('button-ok-bg', 'var(--ok-soft)', 'role', 'color'))
   out.push(t('button-ok-fg', 'var(--ok-fg)', 'role', 'color'))
   out.push(t('button-ok-border', 'transparent', 'role', 'color'))
   out.push(t('button-ok-bg-hover', 'var(--ok-20)', 'role', 'color'))
-  out.push(t('button-ok-bg-pressed', 'var(--ok-20)', 'role', 'color'))
+  out.push(t('button-ok-bg-pressed', mix('ok', 28), 'role', 'color'))
 
   out.push(t('button-warn-bg', 'var(--warn-soft)', 'role', 'color'))
   out.push(t('button-warn-fg', 'var(--warn-fg)', 'role', 'color'))
   out.push(t('button-warn-border', 'transparent', 'role', 'color'))
   out.push(t('button-warn-bg-hover', 'var(--warn-24)', 'role', 'color'))
-  out.push(t('button-warn-bg-pressed', 'var(--warn-24)', 'role', 'color'))
+  out.push(t('button-warn-bg-pressed', mix('warn', 30), 'role', 'color'))
 
   out.push(t('button-subtle-bg', 'transparent', 'role', 'color'))
   out.push(t('button-subtle-fg', 'var(--fg-3)', 'role', 'color'))

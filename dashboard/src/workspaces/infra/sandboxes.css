@@ -206,6 +206,7 @@
   font-size: var(--fs-11);
   color: var(--fg-3);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .sbx-filter-clear {

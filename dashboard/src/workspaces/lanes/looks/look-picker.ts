@@ -43,7 +43,8 @@ function revealTile(panel: HTMLElement, tile: HTMLElement) {
 /** The look worn last in this tab, to come back to from the list. */
 const wornLast = signal<LookId | null>(null)
 
-const Small = ({ look }: { readonly look: LookEntry }) => html`<img src=${look.small} alt="" draggable=${false} />`
+const Small = ({ look }: { readonly look: LookEntry }) =>
+  html`<img src=${look.small} alt="" draggable=${false} loading="lazy" decoding="async" />`
 
 function nextTile(key: string, at: number, count: number, across: number): number | null {
   const to = key === 'ArrowRight' ? at + 1 : key === 'ArrowLeft' ? at - 1

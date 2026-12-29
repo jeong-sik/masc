@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render } from '@testing-library/react'
+import { fireEvent, render } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { DataTable, type DataTableColumn } from './data-table'
 
@@ -49,6 +49,30 @@ describe('DataTable polish & empty state', () => {
       { container },
     )
     expect(container.querySelector('.dtable-absent')?.textContent).toBe('없음')
+  })
+
+  it('prevents page scroll on held Space repeat without re-invoking onRowClick', () => {
+    const onRowClick = vi.fn()
+    const rowData: Row = { id: '1', name: 'Alpha', value: 1 }
+    render(
+      html`<${DataTable}
+        data=${[rowData]}
+        columns=${COLUMNS}
+        getRowId=${(r: Row) => r.id}
+        onRowClick=${onRowClick}
+      />`,
+      { container },
+    )
+    const tr = container.querySelector<HTMLTableRowElement>('tbody tr')!
+    expect(fireEvent.keyDown(tr, { key: ' ', repeat: true })).toBe(false)
+    expect(onRowClick).not.toHaveBeenCalled()
+
+    expect(fireEvent.keyDown(tr, { key: ' ' })).toBe(false)
+    expect(onRowClick).toHaveBeenCalledTimes(1)
+    expect(onRowClick).toHaveBeenLastCalledWith(rowData)
+
+    expect(fireEvent.keyDown(tr, { key: ' ', altKey: true })).toBe(true)
+    expect(onRowClick).toHaveBeenCalledTimes(1)
   })
 })
 

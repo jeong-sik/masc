@@ -643,7 +643,7 @@ export function DocumentPreviewCard({
           onClick=${handleOpen}
         >
           ${canPreview && thumbUrl
-            ? html`<img className="dpv-card-thumb-img" src=${thumbUrl} alt=${`${displayName} 1쪽 미리보기`} />`
+            ? html`<img className="dpv-card-thumb-img" src=${thumbUrl} alt=${`${displayName} 1쪽 미리보기`} loading="lazy" decoding="async" />`
             : html`<span>${canPreview && state.kind === 'loading' ? '…' : badge}</span>`}
         </button>
 

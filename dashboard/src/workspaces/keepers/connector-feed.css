@@ -27,7 +27,8 @@
   line-height: 1.6;
 }
 .cf-view :is(button, a) { font-family: inherit; }
-.cf-view :is(.md-master, .md-detail) { border-block: 0; border-radius: 0; overscroll-behavior-y: contain; }
+.cf-view :is(.md-master, .md-detail) { border-block: 0; border-radius: 0; }
+.ap-shell:not([data-mobile="true"]) .cf-view :is(.md-master, .md-detail) { overscroll-behavior-y: contain; }
 .cf-view .md-detail { background: var(--bg-0); }
 
 /* The bar and an opened thread's name stay while the posts go by. They start
@@ -79,6 +80,7 @@
 .cf-waiting .kb-root + .kb-root { margin-inline-start: -8px; }
 @keyframes cf-waiting-in { from { opacity: 0; transform: translateY(-6px); } }
 @media (prefers-reduced-motion: reduce) { .cf-view .cf-waiting { animation: none; } }
+:root[data-reduce-motion="on"] .cf-view .cf-waiting { animation: none; }
 .cf-news { color: var(--info-fg); font-size: var(--fs-12); font-weight: 700; font-variant-numeric: tabular-nums; }
 
 .cf-faces { display: flex; gap: var(--sp-1); overflow-x: auto; padding: var(--sp-3); border-bottom: 1px solid var(--line-1); }

@@ -2002,7 +2002,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                           onKeyDown=${(ev: ReactKeyboardEvent) => {
                             if (isUnmodifiedKeyDown(ev) && (ev.key === 'Enter' || ev.key === ' ')) {
                               ev.preventDefault()
-                              toggleNode(node)
+                              if (!ev.repeat) toggleNode(node)
                             }
                           }}
                         >

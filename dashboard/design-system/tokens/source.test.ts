@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, it, expect } from 'vitest'
 import { source } from './source'
 import { contrastRatio, type Rgb } from '../../src/lib/srgb-contrast'
 
 const ALL = [...source.raw, ...source.semantic]
+const shellCss = readFileSync(resolve(__dirname, '../../src/styles/shell.css'), 'utf8')
 
 describe('design-system tokens (source.ts)', () => {
   it('every token name is a valid CSS custom-property ident', () => {
@@ -18,14 +21,18 @@ describe('design-system tokens (source.ts)', () => {
   })
 })
 
-// Measure the border against the panel it sits on. An empty control needs
-// a visible edge even when it has no text or placeholder.
-function oklchToSrgb(value: string): Rgb {
+function parseOklch(value: string): [number, number, number] {
   const match = value.match(/^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\)$/)
   if (!match) throw new Error(`Expected oklch() token value, got: ${value}`)
-  const L = Number(match[1])
-  const C = Number(match[2])
-  const H = Number(match[3]) * (Math.PI / 180)
+  return [Number(match[1]), Number(match[2]), Number(match[3])]
+}
+
+function oklchToSrgb(value: string): Rgb {
+  return oklchChannelsToSrgb(...parseOklch(value))
+}
+
+function oklchChannelsToSrgb(L: number, C: number, hue: number): Rgb {
+  const H = hue * (Math.PI / 180)
   const a = C * Math.cos(H)
   const b = C * Math.sin(H)
   const l_ = L + 0.3963377774 * a + 0.2158037573 * b
@@ -46,12 +53,12 @@ function oklchToSrgb(value: string): Rgb {
   return [encode(lin[0]), encode(lin[1]), encode(lin[2])]
 }
 
-function edgeColor(value: string, background: Rgb, lookup: (name: string) => string): Rgb {
+function resolveColorOverBg(value: string, background: Rgb, lookup: (name: string) => string): Rgb {
   const alias = /^var\(--([a-z0-9-]+)\)$/.exec(value)?.[1]
-  if (alias) return oklchToSrgb(lookup(alias))
+  if (alias) return resolveColorOverBg(lookup(alias), background, lookup)
   const tint = /^color-mix\(in oklch,\s*var\(--([a-z0-9-]+)\)\s+([\d.]+)%,\s*transparent\)$/.exec(value)
   if (!tint?.[1]) return oklchToSrgb(value)
-  const fg = oklchToSrgb(lookup(tint[1]))
+  const fg = resolveColorOverBg(lookup(tint[1]), background, lookup)
   const alpha = Number(tint[2]) / 100
   const blend = (i: 0 | 1 | 2) => fg[i] * alpha + background[i] * (1 - alpha)
   return [blend(0), blend(1), blend(2)]
@@ -71,11 +78,69 @@ it('keeps empty inputs and high-contrast controls distinguishable from their pan
       ? ['input-edge-border']
       : ['input-edge-border', 'card-border', 'field-border', 'button-ghost-border']
     for (const panel of ['bg-0', 'bg-1', 'bg-2']) {
+      // An empty control needs a visible edge even when it has no text or placeholder.
       const bg = oklchToSrgb(lookup(panel))
       for (const border of borders) {
-        const edge = edgeColor(lookup(border), bg, lookup)
+        const edge = resolveColorOverBg(lookup(border), bg, lookup)
         expect(contrastRatio(edge, bg), `${id} ${border} on ${panel}`).toBeGreaterThanOrEqual(minContrast)
       }
     }
   }
 })
+
+it('keeps danger, ok, and warn pressed button states distinct from hover and >= 4.5:1 AA on bg-0..2 across all themes', () => {
+  const minContrast = 4.5 // WCAG 1.4.3 AA
+  const buttons = [
+    { tone: 'danger', fg: 'button-danger-fg', hover: 'button-danger-bg-hover', pressed: 'button-danger-bg-pressed' },
+    { tone: 'ok', fg: 'button-ok-fg', hover: 'button-ok-bg-hover', pressed: 'button-ok-bg-pressed' },
+    { tone: 'warn', fg: 'button-warn-fg', hover: 'button-warn-bg-hover', pressed: 'button-warn-bg-pressed' },
+  ] as const
+  for (const id of ['dark', 'light', 'high-contrast-dark', 'high-contrast-light'] as const) {
+    const theme = source.themes.find((candidate) => candidate.id === id)
+    if (id !== 'dark' && !theme) throw new Error(`Missing theme ${id}`)
+    const lookup = (name: string) => {
+      const token = theme?.tokens.find((t) => t.name === name) ?? ALL.find((t) => t.name === name)
+      if (!token) throw new Error(`Missing ${name} in ${id}`)
+      return token.value
+    }
+    for (const { tone, fg, hover, pressed } of buttons) {
+      expect(lookup(pressed), `${id} button-${tone}-bg-pressed distinct from hover`).not.toBe(lookup(hover))
+      for (const panel of ['bg-0', 'bg-1', 'bg-2']) {
+        const bg = oklchToSrgb(lookup(panel))
+        const fgRgb = resolveColorOverBg(lookup(fg), bg, lookup)
+        const hoverBg = resolveColorOverBg(lookup(hover), bg, lookup)
+        const pressedBg = resolveColorOverBg(lookup(pressed), bg, lookup)
+        expect(pressedBg, `${id} button-${tone} pressed != hover on ${panel}`).not.toEqual(hoverBg)
+        expect(contrastRatio(fgRgb, pressedBg), `${id} button-${tone} pressed on ${panel}`).toBeGreaterThanOrEqual(minContrast)
+      }
+    }
+  }
+})
+
+it.each(['dark', 'light', 'high-contrast-dark', 'high-contrast-light'] as const)(
+  'keeps the solid danger button pressed text at >= 4.5:1 AA in %s',
+  (id) => {
+    const foreground = /\.btn-primary\.ap-danger-solid\s*\{[^}]*\bcolor:\s*var\(--([a-z0-9-]+)\)/.exec(shellCss)?.[1]
+    const activeRule = /\.btn-primary\.ap-danger-solid:active[^{]*\{([^}]*)\}/.exec(shellCss)?.[1] ?? ''
+    const mix = /background:\s*color-mix\(in oklch,\s*var\(--([a-z0-9-]+)\)\s+([\d.]+)%,\s*var\(--([a-z0-9-]+)\)\)/.exec(activeRule)
+    if (!foreground || !mix?.[1] || !mix[3]) throw new Error('Missing solid danger button colors in shell.css')
+
+    const theme = source.themes.find((candidate) => candidate.id === id)
+    if (id !== 'dark' && !theme) throw new Error(`Missing theme ${id}`)
+    const lookup = (name: string) => {
+      const token = theme?.tokens.find((t) => t.name === name) ?? ALL.find((t) => t.name === name)
+      if (!token) throw new Error(`Missing ${name} in ${id}`)
+      return token.value
+    }
+
+    const [l1, c1, h1] = parseOklch(lookup(mix[1]))
+    const [l2, c2, h2] = parseOklch(lookup(mix[3]))
+    const secondWeight = 1 - Number(mix[2]) / 100
+    const blend = (first: number, second: number) => first + (second - first) * secondWeight
+    // CSS uses the shorter hue arc and borrows the hue of the chromatic color for gray.
+    const hueDelta = ((h2 - h1 + 540) % 360) - 180
+    const hue = c1 === 0 ? h2 : h1 + (c2 === 0 ? 0 : hueDelta * secondWeight)
+    const pressed = oklchChannelsToSrgb(blend(l1, l2), blend(c1, c2), hue)
+    expect(contrastRatio(oklchToSrgb(lookup(foreground)), pressed)).toBeGreaterThanOrEqual(4.5)
+  },
+)

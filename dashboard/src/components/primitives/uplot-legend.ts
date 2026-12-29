@@ -132,10 +132,10 @@ export function makeLegendTogglesReachable(chart: LegendToggleTarget): void {
     name.setAttribute('role', 'button')
     name.setAttribute('aria-pressed', String(chart.series[seriesIdx]?.show !== false))
     name.addEventListener('keydown', (event) => {
-      if (!isUnmodifiedKeyDown(event) || event.repeat) return
+      if (!isUnmodifiedKeyDown(event)) return
       if (event.key !== 'Enter' && event.key !== ' ') return
       event.preventDefault()
-      chart.setSeries(seriesIdx, { show: chart.series[seriesIdx]?.show === false })
+      if (!event.repeat) chart.setSeries(seriesIdx, { show: chart.series[seriesIdx]?.show === false })
     })
   })
 }

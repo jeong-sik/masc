@@ -172,6 +172,8 @@ export function WizardKeyBox(props: KeyActions & {
               aria-label="외부 서비스 서명 시크릿"
               value=${form.input}
               placeholder=${WEBHOOK_PROTOCOL_INFO[protocol].keyPlaceholder}
+              spellCheck=${false}
+              autoCapitalize="off"
               autoComplete="new-password"
               disabled=${busy}
               onInput=${(e: SyntheticEvent<HTMLInputElement>) => {

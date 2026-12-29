@@ -287,9 +287,13 @@ export function ConnectorPolicyEditor({
               <input
                 id=${userIdInputId}
                 type="text"
+                inputMode="numeric"
                 className="ap-input mono"
                 data-testid="policy-operator-id-input"
                 aria-invalid=${invalidDiscordId}
+                autoComplete="off"
+                spellCheck=${false}
+                autoCapitalize="off"
                 placeholder="123456789012345678"
                 value=${userId}
                 disabled=${!canAdmin || saving}

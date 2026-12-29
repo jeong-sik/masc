@@ -75,7 +75,7 @@ function RunTimeline({ run }: { readonly run: ScheduleRun }) {
       `)}
     </ol>
     ${run.error && html`
-      <p className=${dispatchTone === 'err' ? 'wk-notice wk-notice--err' : 'wk-notice'}>${run.error}</p>
+      <p className=${dispatchTone === 'err' ? 'wk-notice wk-notice--err' : 'wk-notice'} role=${dispatchTone === 'err' ? 'alert' : undefined}>${run.error}</p>
     `}
     ${observationReason && html`<p className="wk-notice wk-notice--warn">${observationReason}</p>`}
   `

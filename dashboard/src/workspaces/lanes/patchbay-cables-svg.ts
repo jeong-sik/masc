@@ -517,7 +517,7 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
                 if (isUnmodifiedKeyDown(e) && (e.key === 'Enter' || e.key === ' ')) {
                   e.preventDefault()
                   e.stopPropagation()
-                  props.onSelectCable(item.cable.id)
+                  if (!e.repeat) props.onSelectCable(item.cable.id)
                 }
               }}
             >

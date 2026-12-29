@@ -654,9 +654,11 @@
 }
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .wk-schedule-calendar-plane { transition: transform var(--t-slow) var(--ease-out); }
+  :root:not([data-reduce-motion="on"]) .wk-schedule-calendar-plane {
+    transition: transform var(--t-slow) var(--ease-out);
+  }
 
-  .wk-schedule-hero:hover .wk-schedule-calendar-plane {
+  :root:not([data-reduce-motion="on"]) .wk-schedule-hero:hover .wk-schedule-calendar-plane {
     transform: translateY(8px) perspective(34rem) rotateX(49deg) rotateZ(-23deg);
   }
 }

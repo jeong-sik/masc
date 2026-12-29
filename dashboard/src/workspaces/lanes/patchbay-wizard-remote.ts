@@ -409,6 +409,9 @@ function RepositoryField(props: TargetFieldProps) {
         data-testid="pb-wiz-remote-repo"
         value=${choice.repo}
         placeholder="owner/repo"
+        spellCheck=${false}
+        autoCapitalize="off"
+        autoComplete="off"
         disabled=${registering}
         onInput=${(e: SyntheticEvent<HTMLInputElement>) => choose({ repo: e.currentTarget.value })}
       />
@@ -442,6 +445,7 @@ function TeamField(props: TargetFieldProps) {
       ${!choice.allPublicTeams && teams.length > 0 && html`
         <select
           className="pb-wiz-input"
+          aria-label="대상 팀 선택"
           data-testid="pb-wiz-remote-team-select"
           value=${choice.teamId}
           disabled=${registering}

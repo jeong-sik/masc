@@ -121,7 +121,7 @@ export function ReferenceEditor({ reference, onUse, note = '이미지와 링크�
             onClick=${() => { setError(null); setFile(null) }}>이미지 빼기</button>`}
       </div>
       <input type="url" aria-label="원본 링크" placeholder="웹페이지 또는 디자인 공유 링크" value=${text}
-        autoComplete="off" disabled=${reading}
+        autoComplete="off" spellCheck=${false} autoCapitalize="off" disabled=${reading}
         onInput=${({ currentTarget }: ChangeEvent<HTMLInputElement>) => { setError(null); setText(currentTarget.value) }} />
       <p>${note}</p>
       ${error && html`<p role="alert">${error}</p>`}

@@ -740,6 +740,7 @@
   font-size: var(--fs-12);
   font-weight: 500;
   line-height: 1.25;
+  touch-action: manipulation;
   user-select: none;
   cursor: pointer;
   transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
@@ -1826,6 +1827,7 @@ select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
   font-size: var(--fs-12);
   font-weight: 500;
   white-space: nowrap;
+  touch-action: manipulation;
   user-select: none;
   cursor: pointer;
   transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);

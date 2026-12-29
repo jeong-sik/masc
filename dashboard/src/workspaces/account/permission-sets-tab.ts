@@ -285,7 +285,10 @@ function PermissionSetForm({
           <input
             type="text"
             className="ap-input mono"
+            aria-label="허용할 모델 ID 목록"
             data-field="permission-set-runtimes"
+            spellCheck=${false}
+            autoCapitalize="off"
             placeholder="쉼표 또는 공백으로 구분 (예: rt-claude-1, rt-codex-2)"
             value=${editor.runtimeIdsText}
             onInput=${(e: SyntheticEvent) => {
@@ -654,7 +657,7 @@ export function PermissionSetsTab(): ReactElement {
 
                       ${isConfirmingDelete && deletionBlock === null && html`
                         <div className="ap-inline-panel ap-inline-panel--err" data-testid="delete-permission-set-confirm">
-                          <span>
+                          <span role="alert">
                             권한 묶음 <strong>${record.name}</strong> (<code className="mono">${record.id}</code>) 항목을 삭제합니다.
                           </span>
                           <div className="ap-acct-actions">

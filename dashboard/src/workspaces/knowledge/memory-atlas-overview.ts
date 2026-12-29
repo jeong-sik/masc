@@ -220,10 +220,10 @@ export function AtlasTerritory({ cluster, shape, selected, overview, overviewWid
       aria-label=${overview ? `${label}, ${subtitle}` : undefined}
       onClick=${overview ? () => onEnter(cluster) : undefined}
       onKeyDown=${overview ? (event: ReactKeyboardEvent) => {
-        if (!isUnmodifiedKeyDown(event) || event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return
+        if (!isUnmodifiedKeyDown(event) || (event.key !== 'Enter' && event.key !== ' ')) return
         event.preventDefault()
         event.stopPropagation()
-        onEnter(cluster)
+        if (!event.repeat) onEnter(cluster)
       } : undefined}>
       ${shape && html`
         <g transform=${`translate(${projectedX} ${y}) scale(${projectedWidth / w} 1)`}

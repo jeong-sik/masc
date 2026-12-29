@@ -97,7 +97,7 @@ export function SessionsPanel(): ReactElement {
 
       ${elsewhere && confirming && html`
         <div className="ap-inline-panel ap-inline-panel--err">
-          <span>지금 이 브라우저만 남기고 다른 곳에서 모두 로그아웃합니다. 토큰은 그대로 남습니다.</span>
+          <span role="alert">지금 이 브라우저만 남기고 다른 곳에서 모두 로그아웃합니다. 토큰은 그대로 남습니다.</span>
           <div className="ap-acct-actions">
             <button
               type="button"

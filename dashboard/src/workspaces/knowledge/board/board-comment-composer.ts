@@ -100,6 +100,7 @@ export function BoardCommentComposer(props: {
         <textarea
           ref=${field}
           className="kn-textarea kn-textarea--reply"
+          aria-label="댓글 내용"
           required
           placeholder=${props.allowFiles
             ? '댓글 내용을 입력하세요 (필수 · Markdown · 이미지 붙여넣기/드롭 · ⌘↵ 등록)…'
@@ -107,7 +108,7 @@ export function BoardCommentComposer(props: {
           value=${text}
           onInput=${(event: ChangeEvent<HTMLTextAreaElement>) => setText(event.currentTarget.value)}
           onKeyDown=${(event: KeyboardEvent) => {
-            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !isImeComposing(event)) void send(event)
+            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !isImeComposing(event) && !event.repeat) void send(event)
           }}
         />
       <//>

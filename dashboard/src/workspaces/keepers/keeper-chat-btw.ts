@@ -11,7 +11,7 @@ import {
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { authSession } from '../../core/auth'
 import { html } from '../../lib/html'
-import { isImeComposing } from '../../lib/keyboard'
+import { isImeComposing, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { randomUuid } from '../../lib/uuid'
 import type { ChatOperations } from './chat-operations'
 import { acceptedReplyState } from './chat-stream-notices'
@@ -185,6 +185,7 @@ export function KeeperChatBtwBox({ btw, draft }: { readonly btw: BtwQuery; reado
           ref=${inputRef}
           type="text"
           className="kp-input"
+          aria-label="임시 사이드 질문"
           placeholder="임시 사이드 질문을 입력하세요…"
           value=${question}
           onInput=${(e: SyntheticEvent<HTMLInputElement>) => typeSideQuestion(draft, e.currentTarget.value)}
@@ -196,9 +197,9 @@ export function KeeperChatBtwBox({ btw, draft }: { readonly btw: BtwQuery; reado
               close()
               return
             }
-            if (e.key === 'Enter') {
+            if (isUnmodifiedKeyDown(e) && e.key === 'Enter') {
               e.preventDefault()
-              ask()
+              if (!e.repeat) ask()
             }
           }}
         />
@@ -210,8 +211,8 @@ export function KeeperChatBtwBox({ btw, draft }: { readonly btw: BtwQuery; reado
           <${MarkdownContent} text=${state.prompt} />
           ${state.reply
             ? html`<${MarkdownContent} text=${state.reply} streaming=${isAsking} linkPreviews />`
-            : isAsking && html`<div>응답 수신 중…</div>`}
-          ${state.error && html`<div className="ap-error">${state.error}</div>`}
+            : isAsking && html`<div role="status">응답 수신 중…</div>`}
+          ${state.error && html`<div className="ap-error" role="alert">${state.error}</div>`}
         </div>
       `}
     </section>

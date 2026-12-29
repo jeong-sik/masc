@@ -200,6 +200,8 @@ export function WizardForm(props: WizardFormProps) {
             data-testid="pb-wiz-destination"
             value=${draft.destination}
             placeholder=${guide.destinationPlaceholder}
+            spellCheck=${false}
+            autoCapitalize="off"
             required
             disabled=${busy}
             onInput=${(e: SyntheticEvent<HTMLInputElement>) => section.edit({ destination: typed(e) })}
@@ -457,6 +459,8 @@ function SecretInput(props: Section & { readonly show: boolean; readonly classNa
       aria-label="서명 키"
       value=${props.draft.secret}
       placeholder=${props.placeholder}
+      spellCheck=${false}
+      autoCapitalize="off"
       autoComplete="new-password"
       disabled=${props.busy}
       onInput=${(e: SyntheticEvent<HTMLInputElement>) => props.edit({ secret: typed(e), secretTyped: true })}

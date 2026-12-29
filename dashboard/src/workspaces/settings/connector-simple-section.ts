@@ -1044,6 +1044,8 @@ export function SimpleConnectorSection({
                   id="telegram-bot-token-input"
                   type="password"
                   autoComplete="new-password"
+                  spellCheck=${false}
+                  autoCapitalize="off"
                   className="ap-input mono"
                   aria-label="Telegram 봇 토큰"
                   data-testid="telegram-bot-token-input"
@@ -1377,6 +1379,8 @@ export function SimpleConnectorSection({
                     className="ap-input mono"
                     aria-label="대화방 ID"
                     data-testid="simple-channel-id-input"
+                    spellCheck=${false}
+                    autoCapitalize="off"
                     placeholder=${channelPlaceholderOf(kind)}
                     value=${channelId}
                     disabled=${busy}

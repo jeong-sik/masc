@@ -30,6 +30,23 @@ assert show["sha"]==source
 assert digest(folder/"recording"/"tv.mp4")==show["media"]["sha256"]
 assert digest(folder/"recording"/"radio.m4a")==show["radio"]["sha256"]
 assert len(show["chapters"])==5
+# Inspect level variation between utterances and the whole programme with a second FFmpeg filter.
+def loudness(start,end,kind):
+    chain=f"atrim=start={start}:end={end},asetpts=PTS-STARTPTS,ebur128=peak=true"
+    proc=subprocess.run(["ffmpeg","-nostdin","-nostats","-hide_banner","-loglevel","info",
+        "-threads","1","-filter_threads","1","-i",str(folder/"recording"/"tv.mp4"),
+        "-map","0:a:0","-af",chain,"-f","null","-"],stderr=subprocess.PIPE,text=True,timeout=35)
+    (raw/("meter-"+kind+".txt")).write_text(proc.stderr)
+    proc.check_returncode()
+    summary=proc.stderr.rsplit("Summary:",1)[-1]
+    def find(label,unit):
+        match=re.search(r"\b"+label+r":\s*(-?\d+(?:\.\d+)?)\s+"+unit,summary)
+        return float(match[1]) if match else None
+    return dict(start=start,end=end,filter=chain,integrated_lufs=find("I","LUFS"),peak_dbtp=find("Peak","dBFS"),lra_lu=find("LRA","LU"))
+full=loudness(0,show["radio"]["streams"][0]["duration"],"all")
+voices=[dict(speaker=part["speaker"],title=part["title"],**loudness(part["from_s"],part["to_s"],str(i+1))) for i,part in enumerate(show["chapters"])]
+store("voice-levels.json",dict(reference=show["media"]["integrated_lufs"],whole=full,chapters=voices))
+print("speech meter",full,[s["integrated_lufs"] for s in voices],flush=True)
 live=check("tour","report.json")
 clips=check("tour","files.json")
 onair=check("tour","console.json")

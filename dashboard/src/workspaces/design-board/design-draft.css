@@ -137,7 +137,29 @@
   font-size: var(--fs-14);
 }
 
+.db-pick-action {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: var(--sp-2);
+}
+
+.db-pick-action .db-key {
+  flex: 0 0 auto;
+  gap: var(--sp-2);
+  padding-inline: var(--sp-3);
+  white-space: nowrap;
+}
+
+.db-pick-action kbd {
+  padding: 0 var(--sp-1);
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: var(--fs-12);
+}
+
 .db-pick-sheet select {
+  flex: 1 1 13rem;
   min-width: 0;
   width: 100%;
   min-height: 44px;

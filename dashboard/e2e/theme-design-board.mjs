@@ -594,6 +594,22 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await chooseElement.locator('option[value="' + heading.mark + '"]').waitFor({ state: 'attached' })
   assert.equal(await picker.getByRole('combobox').count(), 1)
   await capture(page, size + '-design-picker')
+  if (size === 'desktop' && process.platform === 'linux' && page.context().browser().browserType().name() === 'chromium') {
+    // Each arrow changes a closed native select on Linux.
+    await chooseElement.focus()
+    await page.keyboard.press('ArrowDown')
+    assert.deepEqual(await chooseElement.evaluate(el => [document.activeElement === el, el.value]), [true, heading.within])
+    assert.equal(await properties.count(), 0)
+    await page.keyboard.press('ArrowDown')
+    assert.deepEqual(await chooseElement.evaluate(el => [document.activeElement === el, el.value]), [true, heading.mark])
+    await capture(page, 'desktop-design-key-choice')
+    await page.keyboard.press('Enter')
+    await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+    await coordinates()
+    assert.equal(studio.calls.filter(action => action.kind === 'pin').length, 0)
+    await press('그만두기')
+    await picker.waitFor()
+  }
   await chooseElement.selectOption(heading.mark)
   await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
   await coordinates()

@@ -498,7 +498,7 @@ let test_detach_reply_names_the_declaration_it_removed () =
       (In_channel.with_open_bin path In_channel.input_all);
     detach clock config second)
 
-let test_detach_preserves_edits_that_keep_worker_inputs () =
+let test_detach_preserves_concurrent_edits () =
   let verify edit = with_fixture (fun env _ config directory packages state ->
     let clock = Eio.Stdenv.clock env in
     let manifest = package packages "ready" in
@@ -509,6 +509,9 @@ let test_detach_preserves_edits_that_keep_worker_inputs () =
     let changed = match edit with
       | `Disable -> "enabled = false\n" ^ initial
       | `Concurrency -> "max_exact_in_flight = 3\n" ^ initial
+      | `New_binding -> declaration ~id:"observer" ~manifest ~operator_authority:true ~setting:"later" ()
+      | `Created -> initial
+      | `Invalid -> initial ^ "missing = ["
       | `Webhook -> initial ^ {|
 [[webhooks]]
 id = "receive"
@@ -522,27 +525,30 @@ output_id = "updates"
     ignore (reconcile config directory);
     let id = declared_instance config "observer" |> text "instance_id" in
     await_ready clock config id;
-    write path changed;
-    check bool "an edit already visible prevents stopping the worker" true
-      (Result.is_error (Runtime.dispatch ~config ~operation:Lane_addon_operation.Detach
-        (`Assoc ["instance_id", `String id])));
-    check (list string) "the original worker still runs" [] (stops state);
-    write path initial;
+    if edit = `Created then Sys.remove path
+    else (
+      write path changed;
+      check bool "an edit already visible prevents stopping the worker" true
+        (Result.is_error (Runtime.dispatch ~config ~operation:Lane_addon_operation.Detach
+          (`Assoc ["instance_id", `String id])));
+      check (list string) "the original worker still runs" [] (stops state);
+      write path initial);
     state.during_stop := (fun () -> write path changed);
     let answer = dispatch config Lane_addon_operation.Detach ["instance_id", `String id] in
     await_detached clock config id;
     check string "the edit survived cleanup" changed (In_channel.with_open_bin path In_channel.input_all);
-    check string "the operator can see why the file remains" "changed_during_cleanup"
+    check string "the operator can see why the file remains"
+      (if edit = `Invalid then "recheck_failed" else "changed_during_cleanup")
       (answer |> member "declaration" |> text "reason");
     state.during_stop := ignore;
     ignore (reconcile config directory);
     match edit with
-    | `Disable -> check (list string) "a disabled declaration does not replace the worker" [id] (starts state)
-    | `Concurrency | `Webhook ->
+    | `Disable | `Invalid -> check (list string) "no replacement for an inactive or invalid file" [id] (starts state)
+    | `Concurrency | `Webhook | `Created | `New_binding ->
         let replacement = text "instance_id" (declared_instance config "observer") in
         check bool "the edited file can still start its worker" true (replacement <> id);
         await_ready clock config replacement) in
-  List.iter verify [`Disable; `Concurrency; `Webhook]
+  List.iter verify [`Disable; `Concurrency; `Webhook; `New_binding; `Created; `Invalid]
 
 let test_changed_binding_retires_before_replacement () =
   with_fixture (fun env _ config directory packages state ->
@@ -2957,7 +2963,7 @@ let test_unlistable_binding_store_stops_reconciliation () =
 let () = run "Lane Add-on TOML reconciliation" ["declarative optional extension", [
   test_case "Detach reply names the declaration file it removed" `Quick
     test_detach_reply_names_the_declaration_it_removed;
-  test_case "Detach checks source text across cleanup" `Quick test_detach_preserves_edits_that_keep_worker_inputs;
+  test_case "Detach checks source text across cleanup" `Quick test_detach_preserves_concurrent_edits;
   test_case "persistent runtime switch preserves old state and requires new installation" `Quick
     test_persistent_runtime_switch_requires_new_installation;
   test_case "created container waits for accepted startup" `Quick test_created_container_waits_for_start_acceptance;

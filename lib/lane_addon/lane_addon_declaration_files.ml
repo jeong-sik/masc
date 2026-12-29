@@ -157,6 +157,8 @@ let save_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json
    declaration, if any. Detach asks this before it stops anything, so a
    declaration that changed or became invalid since it was applied is refused
    while the worker still runs. *)
+type candidate = Missing | New_revision | Checked of Lane_addon_config.declaration
+
 let removable_declaration ~packages ~access ~workspace ~directory (owner : Lane_addon_retained_binding.configuration_owner) =
   let snapshot = Lane_addon_config.load ~packages ~workspace ~directory in
   if not snapshot.complete then Error "Lane configuration directory could not be read; removal was not applied"
@@ -165,9 +167,9 @@ let removable_declaration ~packages ~access ~workspace ~directory (owner : Lane_
     let issues = List.filter (fun (i : Lane_addon_config.issue) -> i.id = Some owner.Lane_addon_retained_binding.id) snapshot.issues in
     match matches, issues with
     | [d], [] when d.revision = owner.Lane_addon_retained_binding.revision ->
-        let* () = Lane_addon_operator_authority.change_declaration_file ~access d.authority in Ok (Some d)
-    | [_], [] -> Error "Lane configuration changed; refresh before removing its current installation"
-    | [], [] when not (List.mem owner.Lane_addon_retained_binding.source_path snapshot.paths) -> Ok None
+        let* () = Lane_addon_operator_authority.change_declaration_file ~access d.authority in Ok (Checked d)
+    | [_], [] -> Ok New_revision
+    | [], [] when not (List.mem owner.Lane_addon_retained_binding.source_path snapshot.paths) -> Ok Missing
     | ([] | [_]), issues when not (List.exists (fun (i : Lane_addon_config.issue) ->
         i.kind = Lane_addon_config.Duplicate_id) issues) ->
         Error "Lane declaration is invalid; correct or remove the declaration before detaching"
@@ -181,11 +183,12 @@ type removal = {
 let check_configuration_removable ~packages ~access ~workspace ~directory ~observed owner =
   let* current = removable_declaration ~packages ~access ~workspace ~directory owner in
   match current with
-  | None -> Ok {owner; file=None}
-  | Some d when Option.exists (fun revision ->
+  | Missing -> Ok {owner; file=None}
+  | New_revision -> Error "Lane configuration changed; refresh before removing its current installation"
+  | Checked d when Option.exists (fun revision ->
       not (Agent_core_sha256.equal revision d.source_revision)) observed ->
       Error "Lane declaration changed since the last reading; refresh before detaching"
-  | Some d -> Ok {owner; file=Some (d.source_path, d.source_revision)}
+  | Checked d -> Ok {owner; file=Some (d.source_path, d.source_revision)}
 
 (* What one Detach did to the declaration that wanted its worker. Deleting the
    file edits the operator's configuration, so the answer names the file. *)
@@ -217,14 +220,15 @@ let declaration_outcome_json outcome =
 let remove_configuration_file ~packages ~access ~workspace ~directory {owner; file} =
     let kept = Ok (Declaration_kept Changed_during_cleanup) in
     match file, removable_declaration ~packages ~access ~workspace ~directory owner with
-    | _, Ok None -> Ok Declaration_absent
+    | _, Ok Missing -> Ok Declaration_absent
+    | _, Ok New_revision -> kept
     | _, Error detail ->
         Log.Misc.warn "Lane declaration not removed after cleanup: %s" detail;
         Ok (Declaration_kept Recheck_failed)
-    | None, Ok (Some _) -> kept
-    | Some (path, revision), Ok (Some d)
+    | None, Ok (Checked _) -> kept
+    | Some (path, revision), Ok (Checked d)
       when path <> d.source_path || not (Agent_core_sha256.equal revision d.source_revision) -> kept
-    | Some (path, revision), Ok (Some _) ->
+    | Some (path, revision), Ok (Checked _) ->
         (* Take ownership of the directory entry before validating the bytes
            to remove. An editor can replace it while the inventory is read.
            The staged name is outside the *.toml inventory and stays in the

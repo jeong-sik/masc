@@ -54,6 +54,7 @@ type pull_request = {
   keeper : string nullable;
   title : string nullable;
   head_review <json name="headReview"> : pull_head_review;
+  head_approved <json name="headApproved"> : bool nullable;
 }
 
 type pulls_repository_not_visible = { not_visible <json name="notVisible"> : bool }

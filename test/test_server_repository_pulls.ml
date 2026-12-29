@@ -1035,6 +1035,8 @@ let pull ~number ~author =
   ; title = None
   ; head_oid = None
   ; reviews = Facts.Reviews_not_read
+  ; opened_by = Facts.Actor_absent
+  ; writer_verdicts = Facts.Reviews_not_read
   }
 
 let test_join_is_exact () =
@@ -1291,14 +1293,15 @@ let test_lane_addon_github_without_a_reader_has_no_session () =
 
 (* --- Title, head object id and the last review of each account --- *)
 
-let column_node ~number columns =
+let column_node ?review ~number columns =
   Printf.sprintf
     {|{"number":%d,"isDraft":false,%s
-       "reviewDecision":null,"mergeable":"MERGEABLE",
+       "reviewDecision":%s,"mergeable":"MERGEABLE",
        "authored":{"nodes":[{"commit":{"parents":{"totalCount":1},"author":{"name":"edgar"}}}]},
        "head":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"checkRunCountsByState":[{"state":"SUCCESS","count":1}],"statusContextCountsByState":[]}}}}]}}|}
     number
     columns
+    (match review with None -> "null" | Some text -> Yojson.Safe.to_string (`String text))
 
 let read_one body =
   let http_post, _ = recording_stub [ ok_response body ] in
@@ -1386,6 +1389,45 @@ let head_review_name = function
   | Facts.Not_reviewed_on_head -> "not_reviewed_on_head"
   | Facts.Review_history_incomplete -> "review_history_incomplete"
   | Facts.Head_review_unknown -> "unknown"
+
+let test_writer_approval_of_the_current_commit () =
+  let verdict ~login ~state ~oid =
+    Printf.sprintf {|{"state":"%s","author":{"__typename":"User","login":"%s"},"commit":{"oid":"%s"}}|}
+      state login oid
+  in
+  let connection cut rows =
+    Printf.sprintf {|{"pageInfo":{"hasNextPage":%b},"nodes":[%s]}|} cut (String.concat "," rows)
+  in
+  let old = verdict ~login:"A" ~state:"APPROVED" ~oid:"older" in
+  let current = verdict ~login:"B" ~state:"APPROVED" ~oid:"head" in
+  let comment = verdict ~login:"B" ~state:"COMMENTED" ~oid:"head" in
+  let dismissed = verdict ~login:"B" ~state:"DISMISSED" ~oid:"head" in
+  let self = verdict ~login:"Writer" ~state:"APPROVED" ~oid:"head" in
+  let case ?(head="head") ?(cut=false) ?(cut_activity=false) label activity decisions expected =
+    let columns =
+      Printf.sprintf
+        {|"headRefOid":"%s","author":{"__typename":"User","login":"writer"},
+          "latestReviews":%s,"writerVerdicts":%s,|}
+        head (connection cut_activity activity) (connection cut decisions)
+    in
+    let body = page ~has_next:false ~cursor:None
+      [column_node ~review:"APPROVED" ~number:1 columns] in
+    match read_one body with
+    | [ pull ], 0 ->
+      Alcotest.(check bool) "PR approval remains its own fact" true (pull.review = Facts.Review_approved);
+      Alcotest.(check (option bool)) label expected (Facts.head_approved pull)
+    | _ -> Alcotest.fail "expected a readable pull request"
+  in
+  case "a new comment cannot transfer an old approval" [old; comment] [old] (Some false);
+  case "a current writer approved" [old; current] [old; current] (Some true);
+  case "a subsequent comment leaves the verdict" [comment] [current] (Some true);
+  case "a dismissed verdict does not count" [dismissed] [dismissed] (Some false);
+  case "an inconsistent response does not authorize approval" [dismissed] [current] None;
+  case "same account irrespective of case" [self] [self] (Some false);
+  case ~head:"new" "the commit changed" [current] [current] (Some false);
+  case ~cut:true "missing verdicts" [current] [current] None;
+  case ~cut_activity:true "partial review activity" [current] [current] None
+;;
 
 let test_head_review_is_decided_by_the_commit_alone () =
   let review commit_oid =
@@ -1511,6 +1553,8 @@ let () =
       , [ Alcotest.test_case "join is exact" `Quick test_join_is_exact
         ; Alcotest.test_case "head review is decided by the commit alone" `Quick
             test_head_review_is_decided_by_the_commit_alone
+        ; Alcotest.test_case "active writer verdict and review activity are separate" `Quick
+            test_writer_approval_of_the_current_commit
         ; Alcotest.test_case
             "unreadable keeper list is visible"
             `Quick

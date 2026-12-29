@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<b15d1c5e45813d78693b87ce968de90e>>
- * @relayHash cabf3fc4f161cfc585e161c73932234c
+ * @generated SignedSource<<bb658a789257f849ce60366a64aa3e1e>>
+ * @relayHash 749a6fd6cae35fb9739b4155a7a02ad6
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID cec766c583df6f1c34f4ec73bc4dd2afab1075cf58cce4a4c32b85adc02f78f4
+// @relayRequestID ea0a52749d4dbaf86ac756e3dab80f5f3e911381654fd929b1aa0a0f44913c2b
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PullCheckState = "FAILING" | "NONE" | "PASSING" | "RUNNING" | "%future added value";
@@ -96,6 +96,7 @@ export type ReposReadsRepositoryPullsQuery$data = {
           readonly author: string | null | undefined;
           readonly checks: PullCheckState;
           readonly draft: boolean;
+          readonly headApproved: boolean | null | undefined;
           readonly headReview: PullHeadReview;
           readonly keeper: string | null | undefined;
           readonly mergeable: PullMergeable;
@@ -408,6 +409,13 @@ v5 = [
                         "alias": null,
                         "args": null,
                         "kind": "ScalarField",
+                        "name": "headApproved",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
                         "name": "author",
                         "storageKey": null
                       },
@@ -560,16 +568,16 @@ return {
     "selections": (v5/*:: as any*/)
   },
   "params": {
-    "cacheID": "cabf3fc4f161cfc585e161c73932234c",
-    "id": "cec766c583df6f1c34f4ec73bc4dd2afab1075cf58cce4a4c32b85adc02f78f4",
+    "cacheID": "749a6fd6cae35fb9739b4155a7a02ad6",
+    "id": "ea0a52749d4dbaf86ac756e3dab80f5f3e911381654fd929b1aa0a0f44913c2b",
     "metadata": {},
     "name": "ReposReadsRepositoryPullsQuery",
     "operationKind": "query",
-    "text": "query ReposReadsRepositoryPullsQuery {\n  repositoryPulls {\n    reader {\n      __typename\n      ... on PullsReaderNotDeclared {\n        notDeclared\n      }\n      ... on PullsReaderDeclarationInvalid {\n        reason\n      }\n      ... on PullsReaderTokenUnreadable {\n        error\n      }\n      ... on PullsReaderReady {\n        ready\n      }\n    }\n    keepers {\n      __typename\n      ... on PullsKeepersNotListed {\n        notListed\n      }\n      ... on PullsKeepersListed {\n        listed\n      }\n      ... on PullsKeepersListFailed {\n        reason\n      }\n    }\n    repositoriesError\n    repositories {\n      repositoryId\n      slug\n      pulls {\n        __typename\n        ... on PullsNotRead {\n          notRead\n        }\n        ... on PullsNotGithub {\n          notGithub\n        }\n        ... on PullsRead {\n          observedAt\n          undecodable\n          pulls {\n            number\n            draft\n            checks\n            review\n            mergeable\n            headReview\n            author\n            keeper\n            title\n          }\n        }\n        ... on PullsFailed {\n          observedAt\n          failure {\n            __typename\n            ... on PullsRepositoryNotVisible {\n              notVisible\n            }\n            ... on PullsTokenRejected {\n              rejected\n            }\n            ... on PullsRateLimited {\n              resetAt\n            }\n            ... on PullsForbidden {\n              status\n            }\n            ... on PullsHttpStatus {\n              status\n            }\n            ... on PullsGraphqlErrors {\n              messages\n            }\n            ... on PullsTransportFailed {\n              message\n            }\n            ... on PullsResponseUnreadable {\n              message\n            }\n          }\n        }\n      }\n    }\n  }\n}\n"
+    "text": "query ReposReadsRepositoryPullsQuery {\n  repositoryPulls {\n    reader {\n      __typename\n      ... on PullsReaderNotDeclared {\n        notDeclared\n      }\n      ... on PullsReaderDeclarationInvalid {\n        reason\n      }\n      ... on PullsReaderTokenUnreadable {\n        error\n      }\n      ... on PullsReaderReady {\n        ready\n      }\n    }\n    keepers {\n      __typename\n      ... on PullsKeepersNotListed {\n        notListed\n      }\n      ... on PullsKeepersListed {\n        listed\n      }\n      ... on PullsKeepersListFailed {\n        reason\n      }\n    }\n    repositoriesError\n    repositories {\n      repositoryId\n      slug\n      pulls {\n        __typename\n        ... on PullsNotRead {\n          notRead\n        }\n        ... on PullsNotGithub {\n          notGithub\n        }\n        ... on PullsRead {\n          observedAt\n          undecodable\n          pulls {\n            number\n            draft\n            checks\n            review\n            mergeable\n            headReview\n            headApproved\n            author\n            keeper\n            title\n          }\n        }\n        ... on PullsFailed {\n          observedAt\n          failure {\n            __typename\n            ... on PullsRepositoryNotVisible {\n              notVisible\n            }\n            ... on PullsTokenRejected {\n              rejected\n            }\n            ... on PullsRateLimited {\n              resetAt\n            }\n            ... on PullsForbidden {\n              status\n            }\n            ... on PullsHttpStatus {\n              status\n            }\n            ... on PullsGraphqlErrors {\n              messages\n            }\n            ... on PullsTransportFailed {\n              message\n            }\n            ... on PullsResponseUnreadable {\n              message\n            }\n          }\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "298f7ff11aec59f1f9d11b61ebb7d342";
+(node as any).hash = "f701764abc3ad17027f95245e54e9c17";
 
 export default node;

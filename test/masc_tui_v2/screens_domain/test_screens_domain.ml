@@ -2661,6 +2661,7 @@ let test_layer3_repos_prs_git_drift () =
       keeper = None;
       title = Some "Operator visibility wave";
       head_review = REVIEWED_ON_HEAD;
+      head_approved = Some true;
     }
   in
   let pulls_snap pulls : Wire_infra.repository_pulls_snapshot =

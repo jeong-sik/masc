@@ -825,7 +825,7 @@ let test_layer3_repos_pulls_and_observation () =
                       "author": "jeong-sik",
                       "keeper": "code-reviewer",
                       "title": "Dashboard visibility wave",
-                      "headReview": "REVIEWED_ON_HEAD"
+                      "headReview": "REVIEWED_ON_HEAD", "headApproved": false
                     }
                   ]
                 }
@@ -869,6 +869,7 @@ let test_layer3_repos_pulls_and_observation () =
               review = APPROVED;
               mergeable = MERGEABLE;
               head_review = REVIEWED_ON_HEAD;
+              head_approved = Some false;
               _;
             };
           ];

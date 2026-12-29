@@ -2156,6 +2156,7 @@ type repository_pull_row = {
   keeper : string option;
   title : string option;
   head_review : Repository_pulls_graphql_t.pull_head_review;
+  head_approved : bool option;
 }
 
 type repository_pulls_state =
@@ -2236,6 +2237,7 @@ let decode_pull_row (row : Repository_pulls_graphql_t.pull_request) :
         keeper = nonblank_text_opt row.keeper;
         title = nonblank_text_opt row.title;
         head_review = row.head_review;
+        head_approved = row.head_approved;
       }
 
 (* The one line the screen shows for a repository the reader could not read.

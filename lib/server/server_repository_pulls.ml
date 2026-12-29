@@ -162,8 +162,11 @@ let query =
     pullRequests(states: OPEN, first: $first, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number isDraft reviewDecision mergeable title headRefOid
+        number isDraft reviewDecision mergeable title headRefOid author { __typename login }
         latestReviews(first: 10) { pageInfo { hasNextPage } nodes { state author { __typename login } commit { oid } } }
+        writerVerdicts: latestOpinionatedReviews(first: 10, writersOnly: true) {
+          pageInfo { hasNextPage } nodes { state author { __typename login } commit { oid } }
+        }
         head: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 1) { checkRunCountsByState { state count } statusContextCountsByState { state count } } } } } }
         authored: commits(last: $authorWindow) { nodes { commit { parents { totalCount } author { name } } } }
       }
@@ -422,8 +425,8 @@ let decode_latest_review node =
 
 (* One review that cannot be read makes the whole list unread: a list with a
    hole in it would answer "no review on the head" for a review it skipped. *)
-let decode_latest_reviews node =
-  match Json_util.assoc_member_opt "latestReviews" node with
+let decode_latest_reviews name node =
+  match Json_util.assoc_member_opt name node with
   | Some (`Assoc _ as connection) ->
     let truncated =
       match
@@ -466,7 +469,9 @@ let decode_pull ~repo_slug node =
          ; author
          ; title = decode_title node
          ; head_oid = decode_head_oid node
-         ; reviews = decode_latest_reviews node
+         ; reviews = decode_latest_reviews "latestReviews" node
+         ; opened_by = decode_actor node
+         ; writer_verdicts = decode_latest_reviews "writerVerdicts" node
          }
      | _ -> None)
   | _ -> None

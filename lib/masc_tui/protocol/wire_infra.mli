@@ -716,6 +716,7 @@ type repository_pull_row = {
   keeper : string option;
   title : string option;
   head_review : Repository_pulls_graphql_t.pull_head_review;
+  head_approved : bool option;
 }
 
 type repository_pulls_state =

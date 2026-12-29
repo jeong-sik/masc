@@ -51,14 +51,10 @@ let rank placement =
   position 0 all
 ;;
 
-(* What the review decision says about approval once row 3 has taken the
-   changes-requested pull requests out. A review of any verdict sits "on the
-   head" (a comment, a dismissed approval, a line written by the author), so
-   only the decision tells a head that is done from a head GitHub still holds
-   for an approval. *)
 type approval =
   | Approval_pending
   | Approval_settled
+  | Approval_unknown
 
 (* Rows 4 to 6 of the table. Every constructor of the mergeable and
    head-review columns is written, so a new constructor in
@@ -77,7 +73,8 @@ let from_mergeable ~approval ~running (pull : R.pull_request) =
       | R.Reviewed_on_head ->
         (match approval with
          | Approval_pending -> Needs Awaiting_approval
-         | Approval_settled -> Not_listed Reviewed_on_head)
+         | Approval_settled -> Not_listed Reviewed_on_head
+         | Approval_unknown -> Not_listed Head_review_unknown)
       | R.Head_review_unknown -> Not_listed Head_review_unknown)
 ;;
 
@@ -86,7 +83,15 @@ let after_checks ~running (pull : R.pull_request) =
   match pull.review with
   | R.Review_changes_requested -> Needs Changes_requested
   | R.Review_waiting -> from_mergeable ~approval:Approval_pending ~running pull
-  | R.Review_approved | R.Review_none -> from_mergeable ~approval:Approval_settled ~running pull
+  | R.Review_none -> from_mergeable ~approval:Approval_settled ~running pull
+  | R.Review_approved ->
+    let approval =
+      match R.head_approved pull with
+      | Some true -> Approval_settled
+      | Some false -> Approval_pending
+      | None -> Approval_unknown
+    in
+    from_mergeable ~approval ~running pull
 ;;
 
 let placement_of (pull : R.pull_request) =

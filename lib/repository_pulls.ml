@@ -56,6 +56,8 @@ type pull_request =
   ; title : string option
   ; head_oid : string option
   ; reviews : latest_reviews
+  ; opened_by : actor
+  ; writer_verdicts : latest_reviews
   }
 
 type head_review =
@@ -151,6 +153,52 @@ let head_review_of pull =
     else if truncated
     then Review_history_incomplete
     else Not_reviewed_on_head
+
+let account = function
+  | Actor_user login | Actor_bot login ->
+    let trimmed = String.trim login in
+    if String.equal trimmed "" || not (String.equal trimmed login) then None
+    else Some (String.lowercase_ascii login)
+  | Actor_other _ | Actor_absent -> None
+
+(* A decision on the PR can survive a push. A later comment can also be
+   the account's latest review without superseding its approval. Keep the
+   two GitHub connections separate and qualify the opinion on its own SHA. *)
+let head_approved pull =
+  match pull.head_oid, account pull.opened_by, pull.reviews, pull.writer_verdicts with
+  | Some head, Some author, Reviews_read { truncated = false; reviews = activity },
+    Reviews_read { truncated = false; reviews }
+    when String.trim head <> "" && String.equal head (String.trim head) ->
+    let rec inspect approved = function
+      | [] -> Some approved
+      | review :: remaining ->
+        match review.verdict with
+        | Verdict_unrecognized _ | Verdict_changes_requested -> None
+        | Verdict_dismissed | Verdict_pending | Verdict_commented ->
+          inspect approved remaining
+        | Verdict_approved ->
+          match review.commit_oid, account review.reviewer with
+          | None, _ | Some "", _ -> None
+          | Some oid, _ when not (String.equal oid head) -> inspect approved remaining
+          | Some _, None -> None
+          | Some _, Some login when String.equal login author -> inspect approved remaining
+          | Some _, Some login ->
+            (* Disagreement between the two connections cannot prove approval.
+               A comment may have followed the still-current decision. *)
+            let same_actor latest = account latest.reviewer = Some login in
+            match List.filter same_actor activity with
+            | [] | _ :: _ :: _ -> None
+            | [ latest ] ->
+              match latest.verdict with
+              | Verdict_commented -> inspect true remaining
+              | Verdict_approved ->
+                if review_on_head ~head latest then inspect true remaining else None
+              | Verdict_unrecognized _ | Verdict_changes_requested
+              | Verdict_dismissed | Verdict_pending -> None
+    in
+    inspect false reviews
+  | (None | Some _), _, (Reviews_not_read | Reviews_read _),
+    (Reviews_not_read | Reviews_read _) -> None
 
 (* --- JSON --- *)
 

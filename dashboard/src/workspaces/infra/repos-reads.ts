@@ -119,6 +119,7 @@ const reposReadsRepositoryPullsQuery = graphql`
               review
               mergeable
               headReview
+              headApproved
               author
               keeper
               title
@@ -342,6 +343,7 @@ function mapRelayPull(raw: RelayPullRequest): RepoPull | null {
     review,
     mergeable,
     headReview,
+    headApproved: typeof raw.headApproved === 'boolean' ? raw.headApproved : null,
     author: stringOrNull(raw.author),
     keeper: stringOrNull(raw.keeper),
     title: stringOrNull(raw.title),

@@ -259,6 +259,7 @@ let row_json row =
     ; "review", `String (R.review_state_to_string pull.R.review)
     ; "mergeable", `String (R.mergeable_to_string pull.R.mergeable)
     ; "head_review", `String (R.head_review_to_string row.head_review)
+    ; "head_approved", Json_encode.bool_opt (R.head_approved pull)
     ; "head_oid", Json_encode.string_opt pull.R.head_oid
     ; "author", Json_encode.string_opt pull.R.author
     ; "keeper", Json_encode.string_opt row.keeper

@@ -24,6 +24,7 @@ on:
           - radio-endurance
           - radio-full
           - radio-paths
+          - radio-reserve
           - radio-audio
           - radio-codec
 
@@ -114,8 +115,8 @@ jobs:
           if-no-files-found: error
 
   radio-paths:
-    if: inputs.target == 'radio-paths'
-    name: Receive a stage clip, archived speech and local two-way audio
+    if: inputs.target == 'radio-paths' || inputs.target == 'radio-reserve'
+    name: Measure the public receiver and fallback at playback
     runs-on: ubuntu-24.04
     timeout-minutes: 16
     env:
@@ -150,11 +151,15 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
           { node --version; "$RUNNER_TEMP/radio/bin/python" --version; pnpm exec playwright --version; ffmpeg -version; } > "$RUNNER_TEMP/proof/environment.txt"
-      - name: Exercise public stage and replay and private device checks
+      - name: Exercise live handover or public stage and replay
+        env:
+          PROBE: ${{ inputs.target }}
         run: |
           set -euo pipefail
           umask 077
-          "$RUNNER_TEMP/radio/bin/python" -u -B driver/scripts/ci/radio_endurance/paths.py "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/log.txt"
+          driver_name=paths
+          if [[ "$PROBE" == "radio-reserve" ]]; then driver_name=reserve; fi
+          "$RUNNER_TEMP/radio/bin/python" -u -B driver/scripts/ci/radio_endurance/"$driver_name".py "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/log.txt"
       - name: Save independent receipts and received streams
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

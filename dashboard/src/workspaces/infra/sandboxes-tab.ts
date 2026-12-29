@@ -93,6 +93,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
   const reading = useSandboxFleet()
   const { fleet, mayRead } = reading
   const [problem, setProblem] = useState<string | null>(null)
+  const [poolRefresh, setPoolRefresh] = useState(0)
   const [filterQuery, setFilterQuery] = useState('')
   const filterInputRef = useRef<HTMLInputElement>(null)
   const openKeeperSandboxConfig = useCallback((keeper: string) => {
@@ -107,6 +108,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
     const epoch = currentSessionEpoch()
     const asked = await apiMutate<unknown>('POST', '/api/v1/infra/sandboxes/probe', {})
     if (!isEpochCurrent(epoch)) return
+    if (asked.ok) setPoolRefresh(value => value + 1)
     setProblem(asked.ok ? null : `서버가 다시 재지 못했습니다: ${asked.error.message}`)
     await reading.again()
   }
@@ -269,6 +271,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
           `}
           <${UnboundTable} keepers=${filteredUnbound} onOpen=${openKeeperSandboxConfig} onOpenRuntime=${openRuntime} />
           <${FirecrackerWorkspaces} pools=${filteredPools} filtering=${filterActive}
+            refreshKey=${poolRefresh} onSettled=${reading.again}
             complete=${!probeFailed && missing.length === 0} />
           ${totalCount === 0 && missing.length === 0 && html`
             <p className="wka-card dtable-absent" data-testid="sandboxes-none">샌드박스를 쓰는 Keeper가 없습니다.</p>

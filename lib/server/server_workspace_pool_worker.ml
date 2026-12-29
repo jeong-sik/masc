@@ -1,0 +1,111 @@
+module Pool = Managed_workspace_pool
+open Result.Syntax
+
+type stage =
+  | Preflight | Assets | Firecracker | Kernel | Debian | Disk
+  | Worker | Image | Identity | Guest | Saving
+
+type progress = { stage : stage; transfer : (int * int) option }
+
+let initial = { stage = Preflight; transfer = None }
+
+let wire = function
+  | Preflight -> "preflight"
+  | Assets -> "assets"
+  | Firecracker -> "firecracker"
+  | Kernel -> "kernel"
+  | Debian -> "debian"
+  | Disk -> "disk"
+  | Worker -> "worker"
+  | Image -> "image"
+  | Identity -> "identity"
+  | Guest -> "guest"
+  | Saving -> "saving"
+;;
+
+let progress_json { stage; transfer } : Yojson.Safe.t =
+  let counts =
+    match transfer with
+    | None -> []
+    | Some (received, total) -> ["received", `Int received; "total", `Int total]
+  in
+  `Assoc (("step", `String (wire stage)) :: counts)
+;;
+
+let parse_progress line =
+  let simple stage = Some { stage; transfer = None } in
+  let download fields stage =
+    match List.assoc_opt "received" fields, List.assoc_opt "total" fields with
+    | Some (`Int n), Some (`Int total) when n >= 0 && n <= total && total > 0 ->
+      Some { stage; transfer = Some (n, total) }
+    | _ -> None
+  in
+  match Yojson.Safe.from_string line with
+  | `Assoc fields ->
+    (match List.assoc_opt "step" fields with
+     | Some (`String "preflight") -> simple Preflight
+     | Some (`String "assets") -> simple Assets
+     | Some (`String "firecracker") -> download fields Firecracker
+     | Some (`String "kernel") -> download fields Kernel
+     | Some (`String "debian") -> download fields Debian
+     | Some (`String "disk") -> simple Disk
+     | Some (`String "worker") -> simple Worker
+     | Some (`String "image") -> simple Image
+     | Some (`String "identity") -> simple Identity
+     | Some (`String "guest") -> simple Guest
+     | Some _ | None -> None)
+  | _ | exception Yojson.Json_error _ -> None
+;;
+
+let invoke ~base_path ~expected_port purpose ?timeout_sec ~line () =
+  (* Read the event stream, not the bounded preview or human stderr. *)
+  let pending = Buffer.create 256 in
+  let on_stdout_chunk chunk =
+    let rec append start =
+      match String.index_from_opt chunk start '\n' with
+      | None -> Buffer.add_substring pending chunk start (String.length chunk - start)
+      | Some stop ->
+        Buffer.add_substring pending chunk start (stop - start);
+        let value = Buffer.contents pending in
+        Buffer.clear pending;
+        line value;
+        append (stop + 1)
+    in
+    append 0
+  in
+  Pool.with_command ~base_path ~expected_port purpose (fun argv ->
+    let env = Env_keeper_scrub.filter_environment (Unix.environment ()) in
+    match Process_eio.run_argv_observed ~env ~stdin_content:"" ~fallback_policy:Eio_only
+            ~on_stdout_chunk ?timeout_sec argv with
+    | Ok (Child_status (Unix.WEXITED 0), _, _) when Buffer.length pending = 0 -> Ok ()
+    | Ok (Child_status (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, _) ->
+      Error "worker helper did not complete the check"
+    | Ok (Deadline_expired _, _, _) -> Error "worker inspection timed out"
+    | Ok (Runner_failed, _, _) | Error _ -> Error "worker helper could not run")
+;;
+
+let inspect ~base_path ~expected_port =
+  let view = ref None in
+  let line text = view := Some text in
+  (* A non-mutating SSH inspection has no reason to wait on a wedged limactl. *)
+  let* () = invoke ~base_path ~expected_port Inspect ~timeout_sec:30. ~line () in
+  match !view with
+  | None -> Error "worker inspection returned no data"
+  | Some text ->
+    (match Yojson.Safe.from_string text with
+     | `Assoc _ as report -> Ok report
+     | _ | exception Yojson.Json_error _ -> Error "worker inspection returned invalid data")
+;;
+
+let prepare ~base_path ~expected_port ~update =
+  let final = ref None in
+  let line text =
+    match parse_progress text with
+    | Some next -> final := None; update next
+    | None -> final := Some text
+  in
+  let* () = invoke ~base_path ~expected_port Web_setup ~line () in
+  match !final with
+  | Some text -> Pool.receipt text
+  | None -> Error "missing guest receipt"
+;;

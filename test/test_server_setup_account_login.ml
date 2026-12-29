@@ -68,8 +68,11 @@ let boundaries () = Eio_main.run (fun env ->
         Eio.Switch.on_release sw (fun () -> Server_auth.For_testing.restore_server_state previous);
         Server_auth.publish_server_state state;
         let router = Server_routes_http_routes_dashboard.add_routes ~sw ~clock:(Eio.Stdenv.clock env)
-          (Http_server_eio.Router.create ()) in
+          (Http_server_eio.Router.create ())
+          |> Server_dashboard_http_infra_sandboxes.add_routes ~sw in
+        let pool_path = "/api/v1/infra/sandboxes/workspace-pool" in
         let paths = ["POST","/api/v1/setup/host-accounts/login";
+          "GET",pool_path; "POST",pool_path;
           "POST","/api/v1/setup/host-accounts/login/invalid/input";
           "POST","/api/v1/setup/host-accounts/login/invalid/cancel";
           "GET","/api/v1/setup/host-accounts/login/invalid";
@@ -81,6 +84,11 @@ let boundaries () = Eio_main.run (fun env ->
             (request router ~headers:admin_pat ~method_ ~path ~body:"{}");
           check string "player denied" "403"
             (request router ~headers:player ~method_ ~path ~body:"{}")) paths;
+        List.iter (fun body -> check string "invalid pool action refused before work" "400"
+          (request router ~headers:admin_post ~method_:"POST" ~path:pool_path ~body))
+          [{|{"action":"run","revision":"v"}|};
+           {|{"action":"enable","revision":"v","command":"run"}|};
+           {|{"action":"enable","action":"disable","revision":"v"}|}];
         List.iter (fun body -> check string "admin malformed login refused" "400"
           (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login" ~body))
           ["{"; {|{"integration_id":"codex","home":"/tmp/other"}|};

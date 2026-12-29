@@ -1,0 +1,141 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import * as v from 'valibot'
+import { apiGetV2, apiMutateV2, authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from '../../core'
+
+const path = '/api/v1/infra/sandboxes/workspace-pool'
+const positive = v.pipe(v.number(), v.safeInteger(), v.minValue(1))
+const count = v.pipe(v.number(), v.safeInteger(), v.minValue(0))
+const name = v.pipe(v.string(), v.nonEmpty())
+const usage = v.pipe(v.object({
+  cpu_percent: v.nullable(v.pipe(v.number(), v.minValue(0), v.maxValue(100))),
+  memory_total: positive, memory_available: count, disk_total: positive, disk_available: count,
+  max_cpus: positive, max_memory_mib: positive, guest_cpus: positive, guest_memory_mib: positive,
+  idle_sec: positive, shim_source: name,
+  guests: v.array(v.object({
+    keeper: name, state: v.picklist(['running', 'stopped']), cpus: positive, memory: positive,
+  })),
+}), v.check(row => row.memory_available <= row.memory_total && row.disk_available <= row.disk_total
+  && row.guest_cpus <= row.max_cpus && row.guest_memory_mib <= row.max_memory_mib))
+const linux = { name, local_shim: v.boolean(), cpus: positive, memory: positive, disk: positive }
+const worker = v.union([
+  v.object({ state: v.picklist(['unsupported', 'lima_missing', 'lima_version', 'unavailable']) }),
+  v.object({ state: v.picklist(['empty', 'missing', 'incomplete']), local_shim: v.boolean() }),
+  v.object({ state: v.picklist(['stopped', 'transition']), ...linux }),
+  v.object({ state: v.literal('running'), ...linux, usage }),
+])
+const operation = v.object({
+  id: name,
+  action: v.picklist(['enable', 'disable', 'verify']),
+  phase: v.picklist(['running', 'succeeded', 'failed']),
+  started_at: v.number(), finished_at: v.nullable(v.number()),
+  progress: v.union([
+    v.object({ step: v.picklist(['preflight', 'assets', 'disk', 'worker', 'image', 'identity', 'guest', 'saving']) }),
+    v.object({ step: v.picklist(['firecracker', 'kernel', 'debian']), received: count, total: positive }),
+  ]),
+})
+const snapshot = v.object({
+  selection: v.picklist(['empty', 'disabled', 'default', 'manual', 'operator']),
+  endpoint: v.nullable(name), revision: name, source: v.nullable(name),
+  refreshing: v.boolean(), observed_at: v.nullable(v.number()),
+  operation: v.nullable(operation), worker: v.nullable(worker),
+})
+
+export type PoolView = v.InferOutput<typeof snapshot>
+export type PoolOperation = v.InferOutput<typeof operation>
+export type PoolAction = PoolOperation['action']
+export type RunningWorker = Extract<v.InferOutput<typeof worker>, { state: 'running' }>
+
+const OPERATION_POLL_MS = 1_000
+const RESOURCE_POLL_MS = 6_000
+
+// One pending read per mounted view. A write or a manual refresh retires
+// that read. A lost acknowledgement is reconciled by id, never resubmitted.
+export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
+  const [view, setView] = useState<PoolView | null>(null)
+  const [failure, setFailure] = useState<string | null>(null)
+  const [writing, setWriting] = useState(false)
+  const [uncertain, setUncertain] = useState<string | null>(null)
+  const [paused, setPaused] = useState(false)
+  const [tick, setTick] = useState(0)
+  const serial = useRef(0)
+  const posting = useRef(false)
+  const awaiting = useRef<string | null>(null)
+  const settle = useRef(onSettled)
+  settle.current = onSettled
+  const refresh = useCallback(() => setTick(x => x + 1), [])
+
+  useEffect(() => {
+    if (writing || !canAccessAdmin(authSession.peek())) return
+    const controller = new AbortController()
+    const mine = ++serial.current
+    const epoch = currentSessionEpoch()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let pending = false
+    const current = () => !controller.signal.aborted && serial.current === mine && isEpochCurrent(epoch)
+    const read = async () => {
+      clearTimeout(timer)
+      if (!current() || pending || document.hidden) return
+      pending = true
+      const result = await apiGetV2<PoolView>(path, {
+        signal: controller.signal, decode: raw => v.parse(snapshot, raw),
+      })
+      pending = false
+      if (!current()) return
+      if (!result.ok) {
+        if (result.error.kind === 'unauthorized' || result.error.kind === 'forbidden') setView(null)
+        setFailure('워커 상태를 읽지 못했습니다. 연결과 관리자 권한을 확인하세요.')
+        if (!paused) timer = setTimeout(read, RESOURCE_POLL_MS)
+        return
+      }
+      const next = result.data
+      setFailure(null)
+      setView(next)
+      const op = next.operation
+      if (op?.id === awaiting.current) setUncertain(null)
+      if (op?.phase === 'running') awaiting.current = op.id
+      else if (awaiting.current !== null) {
+        if (op?.id !== awaiting.current) setUncertain('요청 결과를 확인하지 못했습니다. 현재 배정과 워커를 확인하세요.')
+        else settle.current()
+        awaiting.current = null
+      }
+      if (next.refreshing || op?.phase === 'running') timer = setTimeout(read, OPERATION_POLL_MS)
+      else if (!paused && next.worker && ['running', 'transition', 'stopped', 'unavailable'].includes(next.worker.state)) {
+        timer = setTimeout(read, RESOURCE_POLL_MS)
+      }
+    }
+    void read()
+    document.addEventListener('visibilitychange', read)
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', read)
+    }
+  }, [tick, refreshKey, paused, writing])
+
+  const start = async (action: PoolAction, revision: string) => {
+    if (posting.current || failure || view?.revision !== revision || view.operation?.phase === 'running'
+      || !canAccessAdmin(authSession.peek())) return
+    posting.current = true
+    serial.current++
+    setWriting(true)
+    setUncertain(null)
+    const epoch = currentSessionEpoch()
+    const result = await apiMutateV2<PoolOperation>('POST', path, { action, revision }, {
+      decode: raw => v.parse(operation, raw),
+    })
+    posting.current = false
+    if (!isEpochCurrent(epoch)) return
+    if (result.ok && result.data.id === revision && result.data.action === action) {
+      awaiting.current = revision
+      setView({ ...view, operation: result.data })
+    } else if (!result.ok && result.error.kind === 'conflict_cas') {
+      setUncertain('다른 작업이 시작됐거나 설정이 바뀌었습니다. 새 상태를 확인하세요.')
+    } else {
+      awaiting.current = revision
+      setUncertain('요청 결과를 확인 중입니다. 같은 요청을 다시 보내지 않습니다.')
+    }
+    setWriting(false)
+    refresh()
+  }
+  return { view, failure, writing, uncertain, paused, setPaused, refresh, start }
+}

@@ -1,0 +1,30 @@
+(** A controller lives for the server switch. Work continues if the browser
+    disconnects. No mutations take place when observing a workspace. *)
+
+type t
+type action = Enable | Disable | Verify
+type rejection = Invalid | Busy | Changed | Protected | Unavailable
+
+val create :
+  sw:Eio.Switch.t ->
+  base_path:string ->
+  inspect:(base_path:string -> expected_port:int -> (Yojson.Safe.t, string) result) ->
+  prepare:(base_path:string -> expected_port:int ->
+           update:(Server_workspace_pool_worker.progress -> unit) -> (int, string) result) ->
+  t
+
+val observe : t -> (Yojson.Safe.t, rejection) result
+(** Read the selection. Start at most one resource probe; an absent sample
+    means no measurement yet, not an idle guest. *)
+
+val refresh : t -> unit
+(** Invalidate the sample on a manual fleet refresh. *)
+
+val start :
+  t -> Yojson.Safe.t ->
+  settled:(action -> id:string -> success:bool -> unit) ->
+  (Yojson.Safe.t, rejection) result
+(** Requires a single action and the exact revision returned by [observe].
+    The result is acceptance, never completion. *)
+
+val action_name : action -> string

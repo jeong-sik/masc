@@ -1,0 +1,176 @@
+import { useEffect, useRef, useState } from 'react'
+import { html } from '../../lib/html'
+import { formatBinaryBytes as bytes } from './host-storage-card'
+import { formatUnixTs } from './types'
+import { useWorkspacePool, type PoolAction, type PoolOperation, type PoolView } from './workspace-pool'
+import { hostNotice, ResourceStamp, WorkerResources } from './workspace-resources'
+import './workspace-console.css'
+
+const actions = {
+  enable: '새 Keeper 기본으로 설정',
+  disable: '기본 배정 끄기',
+  verify: '실행 점검',
+} satisfies Record<PoolAction, string>
+
+const labels = {
+  preflight: '설치 환경 확인', assets: '설치 파일 확인', firecracker: 'Firecracker 다운로드',
+  kernel: 'Linux 커널 다운로드', debian: 'Debian 이미지 다운로드', disk: '워커 디스크 준비',
+  worker: 'Linux 워커 연결', image: '게스트 이미지 준비', identity: '워커 신원 및 서비스 확인',
+  guest: '오프라인 VM 명령 실행', saving: '새 Keeper 기본 설정 저장',
+} satisfies Record<PoolOperation['progress']['step'], string>
+
+function retryHint(step: PoolOperation['progress']['step']): string {
+  switch (step) {
+    case 'preflight': return 'Mac의 지원 여부와 Lima, 설치된 게스트 실행 파일을 확인하세요.'
+    case 'assets':
+    case 'firecracker':
+    case 'kernel':
+    case 'debian': return '네트워크와 디스크 공간을 확인하세요. 다시 설치하면 검증을 마친 파일은 재사용하고 중단된 다운로드를 이어받습니다.'
+    case 'disk':
+    case 'image': return 'Linux 워커의 디스크 여유 공간과 이미지 준비 상태를 확인하세요.'
+    case 'worker':
+    case 'identity': return 'Lima 워커의 기동 상태와 등록된 SSH 연결을 확인하세요. 기존 호스트 키는 자동 교체하지 않습니다.'
+    case 'guest': return 'VM이 모두 사용 중이면 자리가 날 때 다시 점검하세요. 작업 공간의 배정은 바꾸지 않았습니다.'
+    case 'saving': return '저장 중 다른 변경이 있었거나 디스크 기록을 확인하지 못했습니다. 현재 기본 배정 상태를 다시 확인하세요.'
+  }
+}
+
+function Operation({ op }: { op: PoolOperation }) {
+  const progress = op.progress
+  if (op.phase === 'failed') return html`
+    <div className="fc-note" data-tone="warn" role="alert">
+      <strong>${actions[op.action]} · ${labels[progress.step]} 실패</strong>
+      <p>${retryHint(progress.step)}</p>
+    </div>`
+  if (op.phase === 'succeeded') return html`
+    <div className="fc-complete" role="status">
+      <span className="sbx-pill" data-tone="ok">완료</span>
+      ${actions[op.action]} · ${formatUnixTs(op.finished_at)}
+    </div>`
+  return html`
+    <div className="fc-note" role="status">
+      <strong>${actions[op.action]} · ${labels[progress.step]}</strong>
+      ${'received' in progress
+        ? html`<progress aria-label=${labels[progress.step]} max=${progress.total} value=${progress.received} />
+            <span>${bytes(progress.received)} / ${bytes(progress.total)} · ${Math.floor(100 * progress.received / progress.total)}%</span>`
+        : html`<progress aria-label=${labels[progress.step]} />`}
+      <p>${formatUnixTs(op.started_at)} 시작 · 화면을 닫아도 서버에서 계속 진행합니다.</p>
+    </div>`
+}
+
+function enabledActions(view: PoolView): PoolAction[] {
+  const w = view.worker
+  if (view.selection === 'operator' || view.operation?.phase === 'running') return []
+  const options: PoolAction[] = []
+  const exists = view.selection === 'default' || view.selection === 'manual'
+  const ready = w?.state === 'stopped' || w?.state === 'running'
+  if (view.selection !== 'default' && (ready || ((w?.state === 'empty' || w?.state === 'incomplete') && w.local_shim))) {
+    options.push('enable')
+  }
+  if (exists && ready) options.push('verify')
+  if (view.selection === 'default') options.push('disable')
+  return options
+}
+
+function Review({ action, view, onCancel, onConfirm }: {
+  action: PoolAction; view: PoolView; onCancel: () => void; onConfirm: () => void
+}) {
+  const title = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { title.current?.focus({ preventScroll: true }) }, [])
+  const first = view.worker?.state === 'empty' || view.worker?.state === 'incomplete'
+  return html`
+    <div className="fc-note fc-review" role="group" aria-label="적용 내용 확인">
+      <h4 ref=${title} tabIndex="-1">${actions[action]} · 적용 내용 확인</h4>
+      ${action === 'disable' ? html`
+        <p>새 Keeper를 만들 때 이 풀을 자동 선택하지 않습니다. Linux 워커는 켜져 있고 기존 Keeper의 연결과 파일은 유지됩니다.</p>
+      ` : html`
+        <ol>
+          <li>${first ? '필요한 파일을 내려받고 Linux 워커를 준비합니다. 처음에는 몇 분이 걸릴 수 있습니다.'
+            : '기존 Linux 워커에 연결합니다. 꺼져 있으면 켭니다.'}</li>
+          <li>점검용 VM 한 대를 켜고 Git, ripgrep, Python 실행을 확인합니다. 점검이 끝나면 유휴 시간이 지난 뒤 꺼집니다.</li>
+          <li>${action === 'enable' ? '점검을 통과한 뒤 새 Keeper의 기본값을 저장합니다. 기존 Keeper는 그대로입니다.'
+            : '배정과 파일을 유지합니다. 실행 점검에서는 기존 게스트 실행 파일을 교체하지 않습니다.'}</li>
+        </ol>
+        ${first && html`<p><strong>2 vCPU · 메모리 3 GiB · 디스크 최대 16 GiB</strong> · Linux 워커는 계속 켜져 있습니다.</p>`}
+        <p>게스트에서는 인터넷을 사용할 수 없습니다. 작업 파일은 Keeper별로 따로 보관합니다.</p>
+      `}
+      <div className="fc-actions">
+        <button type="button" className="btn-ghost" onClick=${onCancel}>취소</button>
+        <button type="button" className="btn-primary" onClick=${onConfirm}>
+          ${action === 'disable' ? '자동 배정만 끄기' : action === 'verify' ? '점검 시작' : first ? '설치하고 기본값 저장' : '점검 후 기본값 저장'}
+        </button>
+      </div>
+    </div>
+  `
+}
+
+interface Props { refreshKey: number; onSettled: () => void }
+type Plan = { revision: string; action: PoolAction; state: PoolView['worker'] }
+
+export function WorkspaceConsole({ refreshKey, onSettled }: Props) {
+  const control = useWorkspacePool(refreshKey, onSettled)
+  const [plan, setPlan] = useState<Plan | null>(null)
+  const origin = useRef<HTMLButtonElement | null>(null)
+  const { view, writing, failure, uncertain, refresh, paused, setPaused } = control
+  const worker = view?.worker
+  const available = view && !failure ? enabledActions(view) : []
+  const applying = writing || view?.operation?.phase === 'running'
+  const notice = view && !applying ? hostNotice(view) : null
+  const cancellable = plan && view?.revision === plan.revision
+    && plan.state?.state === worker?.state && available.includes(plan.action)
+  const start = (action: PoolAction) => {
+    if (!view || !cancellable) return
+    setPlan(null)
+    void control.start(action, view.revision)
+  }
+  return html`
+    <section className="fc-console" aria-label="관리 워커">
+      <div className="fc-line">
+        <div className="sbx-inline">
+          <strong>Linux 워커</strong>
+          ${worker && 'name' in worker && html`<span>${worker.name}</span>`}
+          ${worker?.state === 'running' && html`<span className="sbx-pill" data-tone="ok">실행 중</span>`}
+          ${worker?.state === 'stopped' && html`<span className="sbx-pill" data-tone="idle">꺼짐</span>`}
+          ${view && html`<${ResourceStamp} view=${view} />`}
+        </div>
+        <div className="fc-actions">
+          ${!applying && worker && ['running', 'stopped', 'transition', 'unavailable'].includes(worker.state) && html`
+            <button type="button" className="btn-ghost" aria-pressed=${!paused}
+              onClick=${() => setPaused(!paused)}>${paused ? '자동 측정 재개' : '자동 측정 일시정지'}</button>`}
+          ${!applying && html`<button type="button" className="btn-ghost" onClick=${refresh}>상태 확인</button>`}
+        </div>
+      </div>
+      ${failure && html`<p className="fc-problem" role="alert">${failure}${worker ? ' 아래 수치는 마지막으로 읽은 값입니다.' : ''}</p>`}
+      ${uncertain && html`<p className="fc-problem" role="status">${uncertain}</p>`}
+      ${writing ? html`<p role="status">설정 요청을 보내는 중…</p>`
+        : view?.operation ? html`<${Operation} op=${view.operation} />` : null}
+      ${!view && !failure && html`<p role="status">워커 확인 중…</p>`}
+      ${notice && html`<p className="fc-notice">${notice}</p>`}
+      ${(worker?.state === 'lima_missing' || worker?.state === 'lima_version') && html`
+        <a href="https://lima-vm.io/docs/installation/" target="_blank" rel="noopener noreferrer">Lima 설치 안내 ↗</a>`}
+      ${worker?.state === 'running' && view && html`<${WorkerResources} worker=${worker} source=${view.source} />`}
+      ${view && !applying && html`
+        <div className="fc-line fc-choice">
+          <div>
+            <strong>새 Keeper 기본 배정</strong>
+            <span>${view.selection === 'default' ? '켜짐' : view.selection === 'operator' ? '별도 관리' : '꺼짐'}</span>
+          </div>
+          <div className="fc-actions">
+            ${available.map((action, index) => html`
+              <button key=${action} type="button" className=${index === 0 && action !== 'disable' ? 'btn-primary' : 'btn-ghost'}
+                aria-expanded=${plan?.action === action}
+                onClick=${(ev: { currentTarget: HTMLButtonElement }) => {
+                  origin.current = ev.currentTarget
+                  setPlan({ revision: view.revision, state: worker ?? null, action })
+                }}>${action === 'enable' && worker?.state === 'incomplete' ? '이어서 설정' : actions[action]}</button>
+            `)}
+          </div>
+        </div>
+      `}
+      ${plan && view && cancellable && html`
+        <${Review} action=${plan.action} view=${view} onCancel=${() => { setPlan(null); origin.current?.focus() }}
+          onConfirm=${() => start(plan.action)} />`}
+      ${plan && !cancellable && !applying && html`<p role="status">상태가 바뀌었습니다. 적용 내용을 다시 확인하세요.</p>`}
+    </section>
+  `
+}

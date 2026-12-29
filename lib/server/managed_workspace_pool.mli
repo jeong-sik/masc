@@ -1,0 +1,38 @@
+(** The CLI and the web console both change the managed pool through this
+    selection. A successful worker check alone does not publish a default. *)
+
+type selection = private
+  { pool : Runtime_config_text.workspace_pool
+  ; marker : Fs_compat.owned_regular_file_snapshot option
+  }
+
+val read : base_path:string -> (selection, string) result
+(** [marker] is absent if the operator has no explicit opt-out file. *)
+
+val revision : selection -> string
+(** Compare the displayed choice and any concurrent opt-out, independently
+    of edits to unrelated sections of runtime.toml. *)
+
+val expected_port : selection -> int
+(** Zero only if no managed endpoint was selected. *)
+
+type change = Enable_verified of int | Disable
+
+val change :
+  base_path:string ->
+  expected:selection ->
+  publish:(edit:(string -> (string, string) result) -> (unit, string) result) ->
+  change -> (unit, string) result
+(** Recheck the preference under the CLI's lock and the endpoint under the
+    runtime writer lock. Preserve existing assignments and independently managed defaults. *)
+
+type helper = Prepare | Resume | Inspect | Web_setup
+
+val with_command :
+  base_path:string -> expected_port:int -> helper ->
+  (string list -> ('a, string) result) -> ('a, string) result
+(** Use only the helper embedded in the running binary. [Inspect] cannot
+    start the Linux worker or allocate a guest. *)
+
+val receipt : string -> (int, string) result
+(** Read the SSH port proved by the worker installation. *)

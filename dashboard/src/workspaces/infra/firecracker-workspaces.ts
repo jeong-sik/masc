@@ -1,4 +1,6 @@
 import { html } from '../../lib/html'
+import { sessionEpoch } from '../../core'
+import { WorkspaceConsole } from './workspace-console'
 import type { SshPool } from './sandboxes-model'
 import { MEASURE_AGAIN } from './sandbox-fleet-read'
 import { poolShimWord, reachabilityWord, type Word } from './sandboxes-words'
@@ -85,7 +87,7 @@ function KeeperDispatchWarnings({ pool }: { readonly pool: SshPool }) {
 function WorkspaceGuide() {
   return html`
     <details className="sbx-fc-guide">
-      <summary>Mac에서 Firecracker 설정하기</summary>
+      <summary>고급 설정 · 터미널에서 직접 실행하기</summary>
       <p>중첩 가상화를 지원하는 Apple Silicon Mac에 Lima 2 이상과 설치본에 맞는 ARM64 게스트 실행 파일이 필요합니다. MASC 작업 공간 폴더에서 현재 설정부터 확인하세요.</p>
       <code>masc setup --base-path . --workspace-pool status</code>
       <p>새 Keeper의 기본 환경으로 쓰려면 다음 명령으로 게스트 실행까지 검증하세요. 처음에는 Linux 워커를 만듭니다. 워커는 2 CPU, 메모리 3 GiB, 디스크 16 GiB로 설정되고 게스트가 없어도 켜져 있습니다.</p>
@@ -98,20 +100,22 @@ function WorkspaceGuide() {
   `
 }
 
-export function FirecrackerWorkspaces({ pools, filtering, complete }: {
+export function FirecrackerWorkspaces({ pools, filtering, complete, refreshKey, onSettled }: {
   readonly pools: readonly SshPool[]
   readonly filtering: boolean
   readonly complete: boolean
+  readonly refreshKey: number
+  readonly onSettled: () => void
 }) {
   const workspaces = pools.filter((pool) => poolChannelLabel(pool) !== null)
-  if (workspaces.length === 0) {
-    if (filtering || !complete || pools.some((pool) => pool.channel !== 'SHELL')) return null
-    return html`<div className="sbx-fc-help"><${WorkspaceGuide} /></div>`
-  }
+  const empty = workspaces.length === 0
+  if (empty && (filtering || !complete || pools.some(pool => pool.channel !== 'SHELL'))) return null
   return html`
-    <section className="sbx-fc wka-card" aria-label="Firecracker 작업 공간">
+    <section className=${empty ? 'sbx-fc wka-card sbx-fc-help' : 'sbx-fc wka-card'} aria-label="Firecracker 작업 공간">
       <strong>Firecracker 작업 공간</strong>
-      <p>Keeper마다 파일을 따로 보관합니다. 게스트는 필요할 때 켜지고 유휴 상태가 되면 꺼집니다. 인터넷을 사용할 수 없습니다.</p>
+      <p>필요할 때만 VM을 켭니다. 인터넷은 차단하고, VM이 꺼져도 파일은 Keeper별로 보관합니다.</p>
+      ${!filtering && html`<${WorkspaceConsole} key=${sessionEpoch.value}
+        refreshKey=${refreshKey} onSettled=${onSettled} />`}
       ${workspaces.map((pool, index) => {
         const reach = reachabilityWord(pool)
         const shim = poolShimWord(pool)
@@ -137,11 +141,11 @@ export function FirecrackerWorkspaces({ pools, filtering, complete }: {
             </div>
             <${KeeperDispatchWarnings} pool=${pool} />
             ${pool.shim.kind === 'answered' && pool.shim.parity.status.kind === 'known' && pool.shim.parity.status.code === 'mismatch' &&
-              html`<p>마지막 점검에서 게스트와 서버의 빌드가 달랐습니다. 명령의 성공 여부는 최근 실행에서 확인하세요.</p>`}
+              html`<p>마지막 게스트 응답의 빌드가 서버와 다릅니다. 이 표시는 점검 당시의 기록입니다. 명령의 성공 여부는 최근 실행에서 확인하세요.</p>`}
           </div>
         `
       })}
-      <p>SSH 한도는 동시 요청 수입니다. 현재 실행 중인 게스트 수는 수집하지 않습니다. 마지막 명령과 게스트 점검은 서로 다른 Keeper 또는 교체 전 게스트의 기록일 수 있습니다.</p>
+      ${!empty && html`<p>SSH 한도는 동시에 보낼 수 있는 요청 수입니다. 최근 명령과 점검은 서로 다른 게스트의 기록일 수 있습니다.</p>`}
       <${WorkspaceGuide} />
     </section>
   `

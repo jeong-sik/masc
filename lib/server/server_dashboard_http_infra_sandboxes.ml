@@ -223,7 +223,44 @@ let fleet_observation ~sw ~now ~base_path =
     Option.map snd cached
 ;;
 
+module Console = Server_workspace_pool
+
+let controllers ~sw =
+  let lock = Stdlib.Mutex.create () in
+  let by_base = Hashtbl.create 1 in
+  fun base_path ->
+    Stdlib.Mutex.protect lock (fun () ->
+      match Hashtbl.find_opt by_base base_path with
+      | Some controller -> controller
+      | None ->
+        let controller =
+          Console.create ~sw ~base_path
+            ~inspect:Server_workspace_pool_worker.inspect
+            ~prepare:Server_workspace_pool_worker.prepare
+        in
+        Hashtbl.add by_base base_path controller;
+        controller)
+;;
+
+let reply req reqd status value =
+  Http.Response.json_value ~request:req ~status
+    ~extra_headers:["cache-control", "no-store"] value reqd
+;;
+
+let reject req reqd reason =
+  let code, message =
+    match reason with
+    | Console.Invalid -> Env.Invalid_param, "Unknown workspace action or invalid preview"
+    | Changed -> Env.Conflict_cas, "The workspace preference changed. Read it again."
+    | Busy -> Env.Conflict_cas, "Another workspace operation is running."
+    | Protected -> Env.Validation_failed, "The action does not apply to this workspace pool."
+    | Unavailable -> Env.Store_unavailable, "Cannot read the workspace pool configuration."
+  in
+  reply req reqd (Env.error_status code) (Env.error_json ~code message)
+;;
+
 let add_routes ~sw router =
+  let controller = controllers ~sw in
   Graphql_sandboxes.install_server_fleet_reader (fun ~base_path ->
     match fleet_observation ~sw ~now:(Time_compat.now ()) ~base_path with
     | None -> Graphql_sandboxes.Server_probe_pending
@@ -231,11 +268,47 @@ let add_routes ~sw router =
     | Some (Ok snapshot) ->
       Graphql_sandboxes.Server_snapshot (Sandbox_fleet.with_host_storage ~base_path snapshot));
   router
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
+       "/api/v1/infra/sandboxes/workspace-pool"
+       (fun state _actor req reqd ->
+         let base = (Mcp_server.workspace_config state).base_path in
+         match Console.observe (controller base) with
+         | Ok view -> reply req reqd `OK (Env.ok view)
+         | Error error -> reject req reqd error)
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin)
+       "/api/v1/infra/sandboxes/workspace-pool"
+       (fun state actor req reqd ->
+         let config = Mcp_server.workspace_config state in
+         let base_path = config.base_path in
+         let settled action ~id ~success =
+           ignore (trigger_probe ~sw ~base_path : bool);
+           match action with
+           | Console.Verify -> ()
+           | Enable | Disable ->
+             Audit_log.log_action config ~agent_id:actor ~action:Audit_log.RuntimeConfigWrite
+               ~details:(`Assoc
+                 [ "operation", `String "workspace_pool"
+                 ; "change", `String (Console.action_name action)
+                 ; "id", `String id ])
+               ~outcome:(if success then Audit_log.Success else Audit_log.Failure "pool change unconfirmed") ()
+         in
+         Http.Request.read_body_async reqd (fun body ->
+           match Yojson.Safe.from_string body with
+           | exception Yojson.Json_error _ -> reject req reqd Invalid
+           | input ->
+             (match Workspace.validate_expected_workspace ~config input with
+              | Error Invalid_workspace_precondition -> reject req reqd Invalid
+              | Error Workspace_precondition_failed -> reject req reqd Changed
+              | Ok input ->
+                match Console.start (controller base_path) input ~settled with
+                | Ok accepted -> reply req reqd `Accepted (Env.ok accepted)
+                | Error error -> reject req reqd error)))
   |> Server_route.post
        (Server_route.Token_permission Masc_domain.CanAdmin)
        "/api/v1/infra/sandboxes/probe"
        (fun state _actor req reqd ->
           let base_path = (Mcp_server.workspace_config state).base_path in
+          Console.refresh (controller base_path);
           let started = trigger_probe ~sw ~base_path in
           Http.Response.json_value
             ~status:`Accepted

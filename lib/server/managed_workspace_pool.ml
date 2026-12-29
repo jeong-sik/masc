@@ -1,0 +1,129 @@
+open Result.Syntax
+module Config = Runtime_config_text
+
+let receipt text =
+  match Yojson.Safe.from_string text with
+  | `Assoc fields ->
+    (match List.assoc_opt "port" fields with
+     | Some (`Int port) when port >= 1024 && port <= 65535 -> Ok port
+     | _ -> Error "the worker installer returned no usable SSH port")
+  | _ -> Error "invalid worker setup receipt"
+  | exception Yojson.Json_error _ -> Error "the worker installer returned no receipt"
+;;
+
+type helper = Prepare | Resume | Inspect | Web_setup
+
+let with_command ~base_path ~expected_port purpose run =
+  let* python =
+    Runtime_setup_login_session.python ~binary:(Unix.realpath Sys.executable_name)
+    |> Option.to_result ~none:"workspace setup needs Python 3"
+  in
+  let* source =
+    Source_identity.current
+    |> Option.map Source_identity.to_string
+    |> Option.to_result ~none:"workspace setup needs a build identity"
+  in
+  let path, out = Filename.open_temp_file ~temp_dir:(Runtime_process_folder.temp_dir ())
+      ~perms:0o600 "masc-workspace-" ".pyz" in
+  Fun.protect ~finally:(fun () ->
+    close_out_noerr out;
+    try Sys.remove path with Sys_error _ -> ()) (fun () ->
+    output_string out Embedded_workspace_pool.script;
+    close_out out;
+    run ([ python; "-I"; "-B"; path; "--base-path"; base_path; "--source"; source
+         ; "--expected-port"; string_of_int expected_port ]
+         @ (match purpose with
+             | Prepare -> []
+             | Resume -> [ "--resume" ]
+             | Inspect -> [ "--inspect" ]
+             | Web_setup -> [ "--events" ])))
+;;
+
+let with_selection_lock disabled run =
+  match File_lock_eio.with_durable_lock_observed ~lock_path:(disabled ^ ".lock") run with
+  | Lock_not_acquired error -> Error (File_lock_eio.durable_lock_error_to_string error)
+  | Body_completed { value; release_error } ->
+    Option.iter (fun error ->
+      prerr_endline (File_lock_eio.durable_lock_error_to_string error)) release_error;
+    value
+;;
+
+let opt_out_revision path =
+  match Fs_compat.load_owned_regular_file_with_snapshot ~single_link:true
+          ~owner_uid:(Unix.geteuid ()) ~ownership_root:(Filename.dirname path) path with
+  | Ok None -> Ok None
+  | Ok (Some marker) when String.equal marker.content "off\n" -> Ok (Some marker.snapshot)
+  | Ok (Some _) ->
+    Error (Printf.sprintf
+      "Unrecognized workspace pool opt-out file %s. Inspect its contents and move it aside before retrying."
+      path)
+  | Error error -> Error (Fs_compat.owned_regular_file_read_error_to_string error)
+;;
+
+type selection =
+  { pool : Config.workspace_pool
+  ; marker : Fs_compat.owned_regular_file_snapshot option
+  }
+
+let preference base_path = Filename.concat base_path ".masc/workspace-pool.disabled"
+
+let read ~base_path =
+  let* marker = opt_out_revision (preference base_path) in
+  let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  let* text = Runtime_config_file.load_file_result path in
+  let* pool = Config.workspace_pool text in
+  Ok { pool; marker }
+;;
+
+let revision { pool; marker } =
+  let endpoint =
+    match pool with
+    | No_pool -> "none"
+    | Managed_pool { port; selected } -> Printf.sprintf "pool:%d:%b" port selected
+    | Operator_pool name -> "operator:" ^ name
+  in
+  let opt =
+    match marker with
+    | None -> "none"
+    | Some m ->
+      Printf.sprintf "%d:%d:%d:%d:%d:%h:%h"
+        m.device m.inode m.owner_uid m.permissions m.file_size m.modified_at m.changed_at
+  in
+  Server_dashboard_http_v2_envelope.sha256_hex (endpoint ^ "\000" ^ opt)
+;;
+
+let expected_port { pool; _ } =
+  match pool with Managed_pool p -> p.port | No_pool | Operator_pool _ -> 0
+;;
+
+type change = Enable_verified of int | Disable
+
+let change ~base_path ~expected ~publish action =
+  let disabled = preference base_path in
+  let save ~port ~selected =
+    publish ~edit:(fun text -> Config.set_workspace_pool text ~expected:expected.pool ~port ~selected)
+  in
+  with_selection_lock disabled (fun () ->
+    let* current = read ~base_path in
+    if current.pool <> expected.pool
+       || not (Option.equal Fs_compat.equal_owned_regular_file_snapshot current.marker expected.marker)
+    then Error "workspace pool preference changed during setup. Preserved the selection."
+    else
+      match current.pool, action with
+      | Operator_pool name, _ -> Error ("preserved the operator's default workspace pool " ^ name)
+      | (Managed_pool _ | No_pool), Disable ->
+        (* Before the first install there is no endpoint on which to remember off. *)
+        let* () = match current.pool with
+          | Managed_pool { port; _ } -> save ~port ~selected:false
+          | No_pool -> Ok ()
+          | Operator_pool _ -> Error "operator-managed pool"
+        in
+        Fs_compat.save_file_atomic_strict disabled "off\n"
+      | (Managed_pool _ | No_pool), Enable_verified port ->
+        let* () = save ~port ~selected:true in
+        if Option.is_some current.marker then ignore (Fs_compat.unlink_if_exists disabled : bool);
+        let* after = read ~base_path in
+        if after.pool = Managed_pool { port; selected = true } && Option.is_none after.marker
+        then Ok ()
+        else Error "could not confirm the new default or the opt-out file")
+;;

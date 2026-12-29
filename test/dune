@@ -5333,6 +5333,11 @@
  (modules test_server_setup_account_login)
  (libraries masc_test_deps masc_tui_protocol))
 
+(test
+ (name test_server_workspace_pool)
+ (modules test_server_workspace_pool)
+ (libraries masc_test_deps))
+
 (include stanzas/test_candle_appraisal_flow.inc)
 
 (include stanzas/test_verifier_review_worker.inc)

@@ -9,4 +9,5 @@
 val add_routes :
   sw:Eio.Switch.t -> Http_server_eio.Router.t -> Http_server_eio.Router.t
 (** Give {!Graphql_sandboxes} this server's observations, and register
-    [POST /api/v1/infra/sandboxes/probe]. *)
+    [POST /api/v1/infra/sandboxes/probe] and the administrator's managed
+    worker observation and setup at [/api/v1/infra/sandboxes/workspace-pool]. *)

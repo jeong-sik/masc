@@ -1,0 +1,252 @@
+open Result.Syntax
+
+module Pool = Managed_workspace_pool
+module Worker = Server_workspace_pool_worker
+module Config = Runtime_config_text
+
+type action = Enable | Disable | Verify
+type rejection = Invalid | Busy | Changed | Protected | Unavailable
+type phase = Running | Succeeded of float | Failed of float
+
+type operation =
+  { id : string
+  ; action : action
+  ; started : float
+  ; progress : Worker.progress
+  ; phase : phase
+  }
+
+type sample =
+  { revision : string
+  ; at : float
+  ; result : (Yojson.Safe.t, string) result
+  }
+
+type t =
+  { sw : Eio.Switch.t
+  ; base_path : string
+  ; inspect : base_path:string -> expected_port:int -> (Yojson.Safe.t, string) result
+  ; prepare : base_path:string -> expected_port:int ->
+      update:(Worker.progress -> unit) -> (int, string) result
+  ; lock : Stdlib.Mutex.t
+  ; mutable nonce : string
+  ; mutable operation : operation option
+  ; mutable sample : sample option
+  ; mutable probing : bool
+  }
+
+let create ~sw ~base_path ~inspect ~prepare =
+  { sw; base_path; inspect; prepare; lock = Stdlib.Mutex.create ()
+  ; nonce = Random_id.hex ~bytes:16; operation = None; sample = None; probing = false }
+;;
+
+let locked t = Stdlib.Mutex.protect t.lock
+
+let action_name = function
+  | Enable -> "enable"
+  | Disable -> "disable"
+  | Verify -> "verify"
+;;
+
+let decode = function
+  | `Assoc fields when List.length fields = 2 ->
+    (match List.assoc_opt "action" fields, List.assoc_opt "revision" fields with
+     | Some (`String "enable"), Some (`String rev) -> Ok (Enable, rev)
+     | Some (`String "disable"), Some (`String rev) -> Ok (Disable, rev)
+     | Some (`String "verify"), Some (`String rev) -> Ok (Verify, rev)
+     | _ -> Error Invalid)
+  | _ -> Error Invalid
+;;
+
+let running = function
+  | Some { phase = Running; _ } -> true
+  | Some { phase = Succeeded _ | Failed _; _ } | None -> false
+;;
+
+let operation_json op : Yojson.Safe.t =
+  let phase, finished =
+    match op.phase with
+    | Running -> "running", `Null
+    | Succeeded at -> "succeeded", `Float at
+    | Failed at -> "failed", `Float at
+  in
+  `Assoc
+    [ "id", `String op.id; "action", `String (action_name op.action)
+    ; "started_at", `Float op.started; "finished_at", finished
+    ; "phase", `String phase; "progress", Worker.progress_json op.progress ]
+;;
+
+let revision t selection =
+  Server_dashboard_http_v2_envelope.sha256_hex (t.nonce ^ Pool.revision selection)
+;;
+
+let selection_json (choice : Pool.selection) =
+  match choice.pool with
+  | Config.No_pool -> if Option.is_some choice.marker then "disabled" else "empty"
+  | Managed_pool { selected = true; _ } -> "default"
+  | Managed_pool { selected = false; _ } -> "manual"
+  | Operator_pool _ -> "operator"
+;;
+
+let source =
+  match Source_identity.current with
+  | None -> `Null
+  | Some id -> `String (Source_identity.to_string id)
+;;
+
+let selection t =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    match Pool.read ~base_path:t.base_path with
+    | Ok choice -> Ok choice
+    | Error _ -> Error Unavailable)
+;;
+
+(* No switch, I/O or callbacks under the mutex. If the switch is already
+   closing, fork can return without running the child at all. *)
+let background t ~finish work =
+  let entered = Atomic.make false in
+  let rollback () = if not (Atomic.get entered) then finish () in
+  Fun.protect ~finally:rollback (fun () ->
+    Eio.Fiber.fork ~sw:t.sw (fun () ->
+      Atomic.set entered true;
+      Fun.protect ~finally:finish (fun () ->
+        Eio.Fiber.yield ();
+        work ())));
+  Atomic.get entered
+;;
+
+let protect work =
+  try work () with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn ->
+    Llm_provider.Reserved_exn.reraise_if_reserved exn;
+    Log.Server.warn "Workspace pool action failed: %s" (Printexc.to_string exn);
+    Error "workspace pool unavailable"
+;;
+
+let refresh t = locked t (fun () -> t.sample <- None)
+
+(* Coalesce tabs. Only readers on the resource screen trigger inspection. *)
+let sample_interval = 5.
+
+let observe t =
+  let* choice = selection t in
+  let now = Time_compat.now () in
+  let snapshot, start_probe, version =
+    locked t (fun () ->
+      let version = revision t choice in
+      let sample =
+        match t.sample with
+        | Some row when String.equal row.revision version -> Some row
+        | Some _ | None -> None
+      in
+      let due =
+        match sample with
+        | None -> true
+        | Some row -> now -. row.at >= sample_interval
+      in
+      let owned = match choice.pool with Config.Operator_pool _ -> false | No_pool | Managed_pool _ -> true in
+      let start = owned && due && not t.probing && not (running t.operation) in
+      if start then t.probing <- true;
+      let at, worker =
+        match sample with
+        | None -> `Null, `Null
+        | Some { at; result = Ok data; _ } -> `Float at, data
+        | Some { at; result = Error _; _ } ->
+          `Float at, `Assoc ["state", `String "unavailable"]
+      in
+      let view = `Assoc
+        [ "selection", `String (selection_json choice)
+        ; "endpoint", (match choice.pool with
+            | Operator_pool name -> `String name
+            | Managed_pool _ -> `String Config.workspace_pool_name
+            | No_pool -> `Null)
+        ; "source", source; "revision", `String version
+        ; "operation", (match t.operation with None -> `Null | Some op -> operation_json op)
+        ; "refreshing", `Bool t.probing; "observed_at", at; "worker", worker ]
+      in
+      view, start, version)
+  in
+  if start_probe then (
+    let finish () = locked t (fun () -> t.probing <- false) in
+    ignore (background t ~finish (fun () ->
+      let result = protect (fun () ->
+        t.inspect ~base_path:t.base_path ~expected_port:(Pool.expected_port choice)) in
+      let measured = { revision = version; at = Time_compat.now (); result } in
+      locked t (fun () -> t.sample <- Some measured)) : bool));
+  Ok snapshot
+;;
+
+let publish ~base_path ~edit =
+  let runtime_config_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  match Runtime_config_commit.edit_config_text_if_changed ~runtime_config_path edit with
+  | Error detail -> Error detail
+  | Ok (Config_text_unchanged _) | Ok (Config_text_committed { durability = Durable; _ }) -> Ok ()
+  | Ok (Config_text_committed { durability = Durability_unconfirmed _; _ }) ->
+    Error "change visible but persistence unconfirmed"
+;;
+
+let perform t (expected : Pool.selection) action update =
+  let base_path = t.base_path in
+  let save change =
+    update { Worker.stage = Saving; transfer = None };
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Pool.change ~base_path ~expected ~publish:(publish ~base_path) change)
+  in
+  match action with
+  | Disable -> save Disable
+  | Enable | Verify ->
+    let expected_port = Pool.expected_port expected in
+    let* port = t.prepare ~base_path ~expected_port ~update in
+    if expected_port <> 0 && expected_port <> port then Error "worker port changed"
+    else if action = Verify then Ok ()
+    else save (Enable_verified port)
+;;
+
+let allowed (choice : Pool.selection) action =
+  match choice.pool, action with
+  | Operator_pool _, _ | No_pool, Verify -> false
+  | Managed_pool _, _ | No_pool, (Enable | Disable) -> true
+;;
+
+let start t input ~settled =
+  let* action, expected_revision = decode input in
+  let* choice = selection t in
+  let op =
+    { action; id = expected_revision; started = Time_compat.now ()
+    ; progress = Worker.initial; phase = Running }
+  in
+  let next = Random_id.hex ~bytes:16 in
+  let* () =
+    locked t (fun () ->
+      if running t.operation then Error Busy
+      else if not (String.equal expected_revision (revision t choice)) then Error Changed
+      else if not (allowed choice action) then Error Protected
+      else (
+        (* Consume the preview even when a failed request is replayed. *)
+        t.nonce <- next;
+        t.operation <- Some op;
+        t.sample <- None;
+        Ok ()))
+  in
+  let latest = ref op in
+  let update progress =
+    locked t (fun () ->
+      latest := { !latest with progress };
+      t.operation <- Some !latest)
+  in
+  let succeeded = ref false in
+  let finish () =
+    let at = Time_compat.now () in
+    let phase = if !succeeded then Succeeded at else Failed at in
+    locked t (fun () -> t.operation <- Some { !latest with phase }; t.sample <- None)
+  in
+  let work () =
+    let result = protect (fun () -> perform t choice action update) in
+    succeeded := Result.is_ok result;
+    Result.iter_error (fun reason -> Log.Server.warn "Workspace pool %s: %s" (action_name action) reason) result;
+    settled action ~id:op.id ~success:!succeeded
+  in
+  if background t ~finish work then Ok (operation_json op)
+  else Error Unavailable
+;;

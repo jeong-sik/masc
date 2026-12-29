@@ -63,6 +63,71 @@ class Installation(unittest.TestCase):
         self.guest.assert_called_once_with(self.root, self.port)
         self.assertEqual(sum("start" in argv for argv in self.calls), 1)
 
+    def test_dashboard_observes_without_creating_keys_booting_or_leasing(self):
+        inspect = self.host["inspect_worker"]
+        self.row.update(cpus=2, memory=3 << 30, disk=16 << 30)
+        home = self.base / ".masc"
+        home.mkdir()
+        native_capture = inspect.__globals__["capture"]
+
+        def capture(*argv, **options):
+            if argv == ("limactl", "--version"):
+                return b"limactl version 2.0.3\n"
+            return native_capture(*argv, **options)
+
+        with patch.dict(inspect.__globals__, supports_nested=lambda: True, capture=capture), \
+                patch("shutil.which", return_value="/fake/limactl"):
+            self.assertEqual(inspect(self.base, "", 0)["state"], "empty")
+            self.assertEqual(list(home.iterdir()), [])
+            (home / "ssh").mkdir()
+            self.root.rename(home / "ssh/firecracker")
+            self.assertEqual(inspect(self.base, "", self.port)["state"], "stopped")
+            self.assertEqual(self.calls, [("limactl", "list", "--format", "json")])
+            self.row["status"] = "Running"
+            sample = {"guests": [], "cpu_percent": 0}
+            with patch.dict(inspect.__globals__, sample_worker=Mock(return_value=sample)) as patched:
+                self.assertEqual(inspect(self.base, "", self.port)["usage"], sample)
+                patched["sample_worker"].assert_called_once_with(self.name)
+                with self.assertRaises(ValueError):
+                    inspect(self.base, "", self.port + 1)
+                (home / "ssh/firecracker/known_hosts").write_text("wrong key\n")
+                with self.assertRaises(ValueError):
+                    inspect(self.base, "", self.port)
+                patched["sample_worker"].assert_called_once_with(self.name)
+        self.guest.assert_not_called()
+        self.assertFalse(any("start" in command for command in self.calls))
+
+    def test_dashboard_observes_only_the_verified_linux_resource_fields(self):
+        sample = self.host["sample_worker"]
+        metrics = dict(memory_total=1024, memory_available=0, disk_total=1024, disk_available=512,
+                       max_cpus=2, max_memory_mib=1024, guest_cpus=1, guest_memory_mib=512,
+                       cpu_percent=0, idle_sec=30, shim_source="c" * 40 + "/clean",
+                       guests=[dict(keeper="review", state="running", cpus=1, memory=512 << 20)])
+        raw = {**metrics, "logs": "private", "guests": [{**metrics["guests"][0], "path": "private"}]}
+        bundle = MagicMock()
+        bundle.return_value.__enter__.return_value.read.return_value = b"pass"
+        capture = Mock(side_effect=lambda *_, **_kw: json.dumps(raw).encode())
+        with patch.dict(sample.__globals__, ZipFile=bundle, capture=capture):
+            self.assertEqual(sample(self.name), metrics)
+            raw["guests"][0]["state"] = "indeterminate"
+            with self.assertRaises(ValueError):
+                sample(self.name)
+            raw["guests"] = []
+            raw["cpu_percent"] = None
+            self.assertIsNone(sample(self.name)["cpu_percent"])
+            raw.pop("memory_available")
+            with self.assertRaises(KeyError):
+                sample(self.name)
+
+    def test_web_progress_tracks_partial_transfer_without_exposing_terminals(self):
+        download = self.host["download"]
+        url, _, size = self.host["KERNEL"]
+        out = io.StringIO()
+        with patch.dict(download.__globals__, events=True), redirect_stdout(out), redirect_stderr(io.StringIO()):
+            self.host["progress"]("private machine path")
+            download(url, 2048, size)
+        self.assertEqual(json.loads(out.getvalue()), {"step": "kernel", "received": 2048, "total": size})
+
     def test_stopped_worker_reserves_its_port_and_key_creation_is_retryable(self):
         namespace = self.prepare.__globals__
         socket = MagicMock()

@@ -1,0 +1,139 @@
+open Alcotest
+open Masc
+
+module Pool = Server_workspace_pool
+module Selection = Managed_workspace_pool
+
+let checked = function Ok value -> value | Error message -> fail message
+let field key json = Yojson.Safe.Util.member key json
+let read controller =
+  match Pool.observe controller with
+  | Ok result -> result
+  | Error _ -> fail "cannot read the pool"
+
+let input view action =
+  `Assoc ["action", `String action; "revision", field "revision" view]
+
+let fixture f =
+  Adopted_workspace.with_adopted None @@ fun () ->
+  Masc_test_deps.with_process_env "OPENAI_API_KEY" (Some "synthetic-no-network") @@ fun () ->
+  let base_path = Filename.temp_dir "pool-console-" "" in
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let runtime = Runtime_config_commit.For_testing.snapshot () in
+  let catalog = Llm_provider.Catalog_snapshot.current () in
+  Fun.protect ~finally:(fun () ->
+    Runtime_config_commit.For_testing.restore runtime;
+    Llm_provider.Catalog_snapshot.publish catalog;
+    Fs_compat.remove_tree base_path) @@ fun () ->
+  let file = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  Fs_compat.mkdir_p (Filename.dirname file);
+  let model = {|[{ service = "openai-responses", model = "gpt-5.6-luna" }]|} in
+  Out_channel.with_open_bin file (fun out ->
+    output_string out "[runtime]\ndefault = \"main\"\n";
+    List.iter (fun lane ->
+      Printf.fprintf out "[runtime.exact_output_lanes.%s]\nsteps = %s\nmax_output_tokens = 4096\n" lane model)
+      (List.sort_uniq String.compare ("librarian_exact" :: Standalone_lane.required_ids));
+    Printf.fprintf out {|[providers.openai-responses]
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com"
+[providers.openai-responses.credentials]
+type = "env"
+key = "OPENAI_API_KEY"
+[runtime.orders.main]
+steps = %s
+|} model);
+  Eio.Switch.run (fun sw -> f ~sw ~base_path ~file)
+;;
+
+let submit controller request =
+  let done_, resolve = Eio.Promise.create () in
+  let settled _ ~id ~success = Eio.Promise.resolve resolve (id, success) in
+  match Pool.start controller request ~settled with
+  | Ok receipt ->
+    check bool "bound to the preview" true (field "id" receipt = field "revision" request);
+    (fun () ->
+      let id, ok = Eio.Promise.await done_ in
+      check bool "same operation" true (`String id = field "id" receipt);
+      ok)
+  | Error _ -> fail "operation was not accepted"
+;;
+
+let no_execution _ ~id:_ ~success:_ = fail "unexpected operation"
+
+let lifecycle () = fixture @@ fun ~sw ~base_path ~file ->
+  let inspect_started, inspected = Eio.Promise.create () in
+  let release, release_probe = Eio.Promise.create () in
+  let inspections = ref 0 in
+  let inspect ~base_path:_ ~expected_port:_ =
+    incr inspections;
+    if !inspections = 1 then Eio.Promise.resolve inspected ();
+    Eio.Promise.await release;
+    Ok (`Assoc ["state", `String "empty"; "local_shim", `Bool true])
+  in
+  let prepare_started, started = Eio.Promise.create () in
+  let guest, finish = Eio.Promise.create () in
+  let visited = ref [] in
+  let prepare ~base_path:_ ~expected_port ~update =
+    visited := expected_port :: !visited;
+    update { Server_workspace_pool_worker.stage = Kernel; transfer = Some (4096, 8192) };
+    if expected_port = 0 then Eio.Promise.resolve started ();
+    Eio.Promise.await guest;
+    Ok 22565
+  in
+  let controller = Pool.create ~sw ~base_path ~inspect ~prepare in
+  let original = In_channel.with_open_bin file In_channel.input_all in
+  let preview = read controller in
+  Eio.Promise.await inspect_started;
+  let again = read controller in
+  check int "concurrent reads share a probe" 1 !inspections;
+  check bool "no invented metrics" true (field "worker" again = `Null);
+  check (list int) "reading does not provision" [] !visited;
+  Eio.Promise.resolve release_probe ();
+  let command = input preview "enable" in
+  let done_ = submit controller command in
+  Eio.Promise.await prepare_started;
+  check bool "reject a second install" true
+    (Pool.start controller command ~settled:no_execution = Error Pool.Busy);
+  let observed = field "operation" (read controller) in
+  check bool "progress survives reconnect" true (field "received" (field "progress" observed) = `Int 4096);
+  check string "pending guest proof leaves config intact" original
+    (In_channel.with_open_bin file In_channel.input_all);
+  Eio.Promise.resolve finish ();
+  check bool "worker proved" true (done_ ());
+  let enabled = read controller in
+  check bool "committed" true (field "selection" enabled = `String "default");
+  check bool "never resubmit after loss of acknowledgement" true
+    (Pool.start controller command ~settled:no_execution = Error Pool.Changed);
+  let disable = submit controller (input enabled "disable") in
+  check bool "disabled" true (disable ());
+  let choice = checked (Selection.read ~base_path) in
+  check bool "keep the endpoint for prior assignments" true
+    (choice.pool = Runtime_config_text.Managed_pool { port = 22565; selected = false });
+  check bool "persist opt-out" true (Option.is_some choice.marker);
+  let verify = submit controller (input (read controller) "verify") in
+  check bool "checked existing endpoint" true (verify ());
+  check (list int) "disable never opens a guest" [22565; 0] !visited;
+  check bool "verify is not opt-in" true ((checked (Selection.read ~base_path)).pool = choice.pool)
+;;
+
+let concurrent_choice () = fixture @@ fun ~sw ~base_path ~file ->
+  let inspect ~base_path:_ ~expected_port:_ = Error "unavailable" in
+  let prepare ~base_path:_ ~expected_port:_ ~update:_ =
+    let expected = checked (Selection.read ~base_path) in
+    checked (Selection.change ~base_path ~expected ~publish:(fun ~edit:_ -> fail "no managed endpoint") Disable);
+    Ok 23456
+  in
+  let c = Pool.create ~sw ~base_path ~inspect ~prepare in
+  let original = In_channel.with_open_bin file In_channel.input_all in
+  let finish = submit c (input (read c) "enable") in
+  check bool "installation lost the race" false (finish ());
+  check string "later opt-out preserved" original (In_channel.with_open_bin file In_channel.input_all);
+  check bool "still opted out" true (field "selection" (read c) = `String "disabled")
+;;
+
+let () =
+  run "managed workspace console"
+    [ "workspace", [ test_case "read, prepare, inspect progress, opt out and verify" `Quick lifecycle
+                   ; test_case "CLI opt-out during guest check" `Quick concurrent_choice ] ]

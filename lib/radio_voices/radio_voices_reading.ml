@@ -176,9 +176,14 @@ let candidates numbers plan (line : line) =
 
 let missing what = Error (Laws.N_line, what)
 
-let with_number t candidate act = match candidate.number with
-  | Ok number -> act number
-  | Error why -> Health.failed t.health candidate.reader No_voice; missing why
+let with_number t candidate service act =
+  let service = Lazy.force service in
+  match candidate.number with
+  | Ok number -> act service number
+  | Error why ->
+    let issue = if Option.is_some (Eleven.key_id service) then Health.No_voice else Health.Unavailable in
+    Health.failed t.health candidate.reader issue;
+    missing why
 
 (* Without ffmpeg a sound of another kind is of no use. *)
 let with_ffmpeg t act = match t.voices.ffmpeg with
@@ -200,10 +205,10 @@ let ask t limits (line : line) candidate service =
   let { speaker; words; language; _ } : line = line in
   match candidate.reader with
   | R_paid ->
-    heard (with_number t candidate (fun voice -> Eleven.recorded (Lazy.force service) clock limits.service ~voice ~language words))
+    heard (with_number t candidate service (fun service voice -> Eleven.recorded service clock limits.service ~voice ~language words))
   | R_flash ->
-    heard (with_number t candidate (fun voice -> Eleven.flash (Lazy.force service) clock limits.service ~voice ~language words))
-  | R_turbo -> heard (with_number t candidate (fun voice -> Eleven.turbo (Lazy.force service) clock limits.service ~voice words))
+    heard (with_number t candidate service (fun service voice -> Eleven.flash service clock limits.service ~voice ~language words))
+  | R_turbo -> heard (with_number t candidate service (fun service voice -> Eleven.turbo service clock limits.service ~voice words))
   | R_masc ->
     (match t.voices.masc with
      | None -> missing "there is no masc"
@@ -275,16 +280,19 @@ let rests t line candidate service =
 
 let give_rest t line candidate service trouble =
   let rest = Laws.rest shortest_rest longest_rest usual_rest rest_of_a_program trouble in
-  Option.iter (fun seconds ->
-    Hashtbl.replace t.rests (resting line candidate)
-      (Eio.Time.now (Eio.Stdenv.clock t.env) +. Float.of_int seconds, tag candidate service)) rest;
-  rest
+  Option.bind rest (fun seconds ->
+    let key = tag candidate service in
+    if Option.exists (fun key -> not (Health.is_current t.health key)) key then None
+    else (
+      Hashtbl.replace t.rests (resting line candidate)
+        (Eio.Time.now (Eio.Stdenv.clock t.env) +. Float.of_int seconds, key);
+      Some seconds))
 
 (* Decide once, after permission, whether an attempt needs the reader.
    A damaged copy can require a new call even though the file exists. *)
 type 'a source = Disk_result of 'a | Needs_reader of (Eleven.service Lazy.t -> 'a)
 
-let result_of_attempt t ~requested ~alternate candidate result =
+let result_of_attempt t ~requested ~alternate candidate service result =
   let used = candidate.reader in
   match result with
   | Ok _ -> Health.rendered t.health ~requested ~used ~alternate
@@ -294,7 +302,7 @@ let result_of_attempt t ~requested ~alternate candidate result =
        (* The service reports HTTP and socket errors when they occur.
           Failure after receiving audio belongs to the local renderer. *)
        (match trouble with
-        | Laws.N_here -> Health.failed t.health used Processing
+        | Laws.N_here -> Health.failed ?key:(tag candidate service) t.health used Processing
         | N_closed | N_told _ | N_line | N_silent | N_slow | N_program -> ())
      | R_masc | R_preset | R_engine | R_system -> Health.failed t.health used Unavailable)
 
@@ -313,7 +321,7 @@ let try_voices t line ~wanted ~withdrawn ~unvoiced source all =
         | Needs_reader read ->
           let result = read service in
           (match all with
-           | first :: _ -> result_of_attempt t ~requested:first.reader ~alternate:(index > 0) candidate result
+           | first :: _ -> result_of_attempt t ~requested:first.reader ~alternate:(index > 0) candidate service result
            | [] -> ());
           result in
       (match result with

@@ -26,13 +26,13 @@ let status_code status body =
   | Ok value ->
     match value |> member "detail" |> member "status" with
     | `String "invalid_api_key" when status = 401 -> Invalid_key
-    | `String "quota_exceeded" -> Quota
+    | `String "quota_exceeded" when status <> 404 -> Quota
     | `String "voice_not_found" -> Voice_not_found
     | `Assoc _ | `List _ | `Null | `String _ | `Float _ | `Bool _ | `Int _ | `Intlit _ -> Unspecified
 
 let http status body =
   let detail =
-    if List.mem status [400; 401; 403] && String.length body <= 4096
+    if List.mem status [400; 401; 403; 404] && String.length body <= 4096
     then status_code status body
     else Unspecified in
   Http (status, detail)
@@ -55,6 +55,8 @@ let create ~now =
 
 let same t key = Option.exists (equal_key key) t.active
 
+let is_current t key = Mutex.protect t.lock (fun () -> same t key)
+
 let admit t key =
   Mutex.protect t.lock (fun () ->
     if not (same t key) then (
@@ -72,15 +74,16 @@ let entry t reader =
 let failed ?key t reader issue =
   let at = t.now () in
   Mutex.protect t.lock (fun () ->
-    if Option.exists (same t) key && t.credential <> Rejected then (
-      match issue with
-      | Http (status, detail) ->
-        if status = 401 then
-          t.credential <- (match detail with
-            | Invalid_key -> Rejected
-            | Unspecified | Quota | Voice_not_found -> Unconfirmed)
-      | Websocket _ | Timeout | Connection | Invalid_audio | Processing | Unavailable | No_voice -> ());
-    Hashtbl.replace t.entries reader { (entry t reader) with failure = Some (at, issue) })
+    if Option.exists (fun saved -> not (same t saved)) key then () else (
+      if Option.is_some key && t.credential <> Rejected then (
+        match issue with
+        | Http (status, detail) ->
+          if status = 401 then
+            t.credential <- (match detail with
+              | Invalid_key -> Rejected
+              | Unspecified | Quota | Voice_not_found -> Unconfirmed)
+        | Websocket _ | Timeout | Connection | Invalid_audio | Processing | Unavailable | No_voice -> ());
+      Hashtbl.replace t.entries reader { (entry t reader) with failure = Some (at, issue) }))
 
 let rendered t ~requested ~used ~alternate =
   let at = t.now () in

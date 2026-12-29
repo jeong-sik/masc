@@ -11,6 +11,7 @@ let line = frame ^ frame
 
 type service = {
   calls : int ref;
+  replace_key : string -> unit;
   number : string ref;
   answer : (unit -> (string, string) result) ref;
 }
@@ -22,6 +23,7 @@ let with_studio act =
           Out_channel.with_open_gen [ Open_creat; Open_excl; Open_wronly ] 0o600 supplied
             (fun out -> output_string out "offline");
           let service = {
+            replace_key = (fun key -> Out_channel.with_open_bin supplied (fun out -> output_string out key));
             calls = ref 0; number = ref "firstVoiceId"; answer = ref (fun () -> Ok line)
           } in
           let connect ~url:_ ~closed:_ talk =

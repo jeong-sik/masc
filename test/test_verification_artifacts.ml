@@ -103,7 +103,9 @@ let test_keeper_task_projection_never_exposes_snapshot_or_verdict_action () =
    typed reason on Error -- instead of reading the host bundle the store can
    reach (#33745). *)
 let test_injected_artifact_read_answers_the_snapshot () =
-  with_temp_dir (fun base_path ->
+  with_eio_temp_dir (fun base_path ->
+      let content = "captured-by-backend" in
+      let bytes = String.length content in
       let artifact_read =
         Some
           (fun ~worker ~relative ->
@@ -111,9 +113,9 @@ let test_injected_artifact_read_answers_the_snapshot () =
                String.equal worker "endpoint-worker"
                && String.equal relative "evidence.txt"
              then
-               Ok
-                 ((VS.Text_payload { content = "captured-by-backend"; bytes = 20 })
-                   : VS.artifact_payload)
+               Ok (VS.Text_payload { content; bytes })
+             else if String.equal relative "incomplete.txt" then
+               Ok (VS.Text_payload { content; bytes = bytes + 1 })
              else Error (VS.Evidence_read_error "backend: not found"))
       in
       let json =
@@ -121,7 +123,7 @@ let test_injected_artifact_read_answers_the_snapshot () =
           ?artifact_read
           ~base_path
           ~worker:"endpoint-worker"
-          [ "artifact:evidence.txt"; "artifact:missing.txt" ]
+          [ "artifact:evidence.txt"; "artifact:missing.txt"; "artifact:incomplete.txt" ]
       in
       let open Yojson.Safe.Util in
       let items = json |> to_list in
@@ -135,7 +137,25 @@ let test_injected_artifact_read_answers_the_snapshot () =
         "artifact_unreadable" (kind_of (List.nth items 1));
       Alcotest.(check string) "carrying the reader's reason code"
         "read_error"
-        (List.nth items 1 |> member "reason" |> member "code" |> to_string))
+        (List.nth items 1 |> member "reason" |> member "code" |> to_string);
+      Alcotest.(check string) "an incomplete capture cannot supply a text identity"
+        "artifact_unreadable" (kind_of (List.nth items 2));
+      (* An older request may already contain the inconsistent count. Both
+         its submission receipt and its operator read must reject it. *)
+      let fields = to_assoc (List.hd items) in
+      let invalid = `Assoc (("bytes", `Int (bytes + 1)) :: List.remove_assoc "bytes" fields) in
+      let request_id = "vrf-missing-byte" in
+      (match V.create_request ~base_path ~request_id ~task_id:"task-001" ~worker:"omega"
+               ~output:(`Assoc ["submitted_evidence", `List [invalid]])
+               ~criteria:["check the file"] () with
+       | Ok _ -> ()
+       | Error detail -> Alcotest.fail detail);
+      match VS.submission_receipt ~base_path ~request_id ~task_id:"task-001" ~worker:"omega",
+            inspect_evidence ~base_path ~request_id () with
+      | Error (VS.Evidence_snapshot_invalid _),
+        VS.Evidence_unavailable {reason = VS.Evidence_snapshot_invalid _; _} -> ()
+      | (Ok _ | Error _), (VS.Evidence_available _ | VS.Evidence_unavailable _) ->
+        Alcotest.fail "a short text was accepted as a complete submitted file")
 
 (* An injected reader answers under the same text line the direct read
    holds: bytes that are not valid UTF-8 are typed invalid_utf8, a codepoint

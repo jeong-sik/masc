@@ -792,7 +792,9 @@ let submitted_evidence_item_of_yojson = function
                 (Json_util.excerpt value))
          | None -> Error "submitted evidence snapshot is missing bytes"
        in
-       Ok (Evidence_artifact { reference; content; bytes })
+       if String.length content <> bytes then
+         Error "submitted evidence text does not match its recorded byte count"
+       else Ok (Evidence_artifact { reference; content; bytes })
      | Some (`String "artifact_body") ->
        let open Result.Syntax in
        let* () =

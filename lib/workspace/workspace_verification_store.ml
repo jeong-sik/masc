@@ -504,7 +504,10 @@ let captured_files ~base_path items =
    and the record keeps the address, so the same bytes stored twice name one
    blob and the sweep counts the reference. *)
 let store_text_artifact ~base_path ~reference ~content ~bytes =
-  if bytes <= verification_evidence_max_bytes
+  if String.length content <> bytes then
+    Evidence_artifact_unreadable
+      { reference; reason = Evidence_read_error "The text did not match its reported byte count" }
+  else if bytes <= verification_evidence_max_bytes
   then Evidence_artifact { reference; content; bytes }
   else
     let store = Tool_blob_store.create ~base_path in

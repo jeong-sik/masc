@@ -191,6 +191,7 @@ let classify_read_outcome ~lane ~endpoint_name ~exits ~max_bytes outcome =
 ;;
 
 let run_endpoint_command_with_status
+    ~purpose
     ~acquire_endpoint
     ~exits
     ~(config : Workspace.config)
@@ -216,7 +217,7 @@ let run_endpoint_command_with_status
     | Bytes _ -> Keeper_sandbox_remote.Binary_bytes
     | Text _ -> Keeper_sandbox_remote.Text_capture
   in
-  let runner = Keeper_sandbox_remote.runner ~stdout_mode ~timeout_sec endpoint in
+  let runner = Keeper_sandbox_remote.runner ~purpose ~stdout_mode ~timeout_sec endpoint in
   let outcome =
     runner ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:None
       ~argv:command_argv ~env:[||] ~cwd:(Some cwd)
@@ -335,7 +336,8 @@ let run_docker ~base_path ~exits ~head_program ~timeout_sec ~capture request lau
     in
     Error (Keeper_sandbox_exec_failure.docker_exec_error ~head_program ~status ~output)
 
-let run_captured ?read_authority ?turn_sandbox_factory
+let run_captured ?(purpose = Keeper_sandbox_remote.Keeper_command)
+    ?read_authority ?turn_sandbox_factory
     ~exits
     ~config ~(meta : keeper_meta)
     ~(command_argv : string list) ~capture
@@ -355,7 +357,7 @@ let run_captured ?read_authority ?turn_sandbox_factory
   match read_authority with
   | Some authority ->
     Keeper_sandbox_remote_lane.with_read_authority_endpoint ~timeout_sec authority ~config ~meta (fun endpoint ->
-      run_endpoint_command_with_status
+      run_endpoint_command_with_status ~purpose
         ~acquire_endpoint:(fun ~cwd:_ -> Ok endpoint)
         ~exits ~config ~meta ~command_argv ~capture ~timeout_sec ())
   | None ->
@@ -368,9 +370,9 @@ let run_captured ?read_authority ?turn_sandbox_factory
          domain. A read handed over goes on when its caller is cancelled: it
          ends within its own time and leaves nothing on the endpoint. *)
       Eio_context.run_on_owner_domain (fun () ->
-        run_endpoint_command_with_status
+        run_endpoint_command_with_status ~purpose
           ~acquire_endpoint:(fun ~cwd ->
-            Keeper_sandbox_remote_lane.endpoint ?turn_sandbox_factory
+            Keeper_sandbox_remote_lane.endpoint ~purpose ?turn_sandbox_factory
               ~access:Keeper_sandbox_remote.Read_only ~config ~meta ~cwd ())
           ~exits ~config ~meta ~command_argv ~capture ~timeout_sec ())
     | Ok Attached_guest ->
@@ -378,9 +380,9 @@ let run_captured ?read_authority ?turn_sandbox_factory
          returning; other backends rely on exec. After an error, a separate
          absence observation can replace it with a confirmed fact. *)
       (match
-         run_endpoint_command_with_status
+         run_endpoint_command_with_status ~purpose
            ~acquire_endpoint:(fun ~cwd:_ ->
-             Keeper_sandbox_remote_lane.attached_guest_endpoint ~timeout_sec
+             Keeper_sandbox_remote_lane.attached_guest_endpoint ~purpose ~timeout_sec
                ~access:Keeper_sandbox_remote.Read_only ~config ~meta ())
            ~exits ~config ~meta ~command_argv ~capture ~timeout_sec ()
        with
@@ -443,10 +445,10 @@ let run_captured ?read_authority ?turn_sandbox_factory
                 ~host_root ~croot ~uid ~gid ~seccomp_args
                 ~secret_args:secret_projection.docker_args ~command_argv)))
 
-let run_command_bytes ?read_authority ?turn_sandbox_factory ?(ok_exit_codes = [ 0 ])
+let run_command_bytes ?purpose ?read_authority ?turn_sandbox_factory ?(ok_exit_codes = [ 0 ])
     ~config ~meta ~command_argv ~timeout_sec () =
   let exits = List.map (fun code -> code, Stdout) ok_exit_codes in
-  run_captured ?read_authority ?turn_sandbox_factory ~exits ~config ~meta
+  run_captured ?purpose ?read_authority ?turn_sandbox_factory ~exits ~config ~meta
     ~command_argv ~capture:(Bytes { stdout_limit = None }) ~timeout_sec ()
 
 let run_command_with_status ?read_authority ?turn_sandbox_factory ?(exits = default_exits)

@@ -287,7 +287,7 @@ let resolve_on_endpoint ~config ~meta ~base_dir ~file_path =
           (Repo_git.Inspection_budget.remaining_timeout (Repo_git.Inspection_budget.create ()))
       in
       let ask ~host_dir =
-        Keeper_sandbox_tree_search.git ~config ~meta ~host_path:host_dir
+        Keeper_sandbox_tree_search.git ~purpose:File_attribution ~config ~meta ~host_path:host_dir
           ~pathspec:Keeper_sandbox_tree_search.No_path ~max_bytes:endpoint_origin_max_bytes
           ~timeout_sec endpoint_origin_args
       in

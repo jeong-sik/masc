@@ -67,6 +67,8 @@ let microvm_guest_local_unavailable_reason =
   "microvm_guest_local_ownership_unverified: the work volume may be shared across workspaces; guest_local is unavailable"
 ;;
 
+type dispatch_purpose = Keeper_command | File_attribution
+
 (* ── What the lane last did ─────────────────────────────────────────────
    Each arm below is one return branch of [runner]: the class is decided
    where the branch is, never read back out of the message text. The record
@@ -1388,12 +1390,16 @@ let lane_standing_of_dispatch ~endpoint = function
      | Shim_refused | Remote_timeout | Trailer_disagreement -> Lane_answering { at })
 ;;
 
-(* No Keeper owns a check run, so nothing keeps its dispatch. *)
-let record_dispatch_for : type lane. lane remote -> dispatch_record -> unit =
-  fun t record ->
+(* Attribution can run after another command has already finished. Never
+   restore a saved record: a different turn may have used the lane since. *)
+let record_dispatch_for : type lane.
+    ?purpose:dispatch_purpose -> lane remote -> dispatch_record -> unit =
+  fun ?(purpose = Keeper_command) t record ->
   (match t.principal with
    | Keeper_principal keeper ->
-     record_dispatch t.shared ~keeper_name:keeper.keeper_name record
+     (match purpose with
+      | Keeper_command -> record_dispatch t.shared ~keeper_name:keeper.keeper_name record
+      | File_attribution -> ())
    | Check_principal -> ());
   set_lane_standing_for t (lane_standing_of_dispatch ~endpoint:t.name record)
 ;;
@@ -2274,7 +2280,8 @@ let with_output_files capture_dir run =
           outcome))
 ;;
 
-let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Effect)
+let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
+      ?(mode = Exec_ssh_protocol.Effect)
       ?capture_dir ?on_receipt ?deadline ~request_root ~timeout_sec t =
   (* A real remote exit/signal is [Ran]; a transport that failed before or
      instead of producing one is [Transport_failed]. Every arm below that
@@ -2411,7 +2418,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
         transport_failed ~failure:Not_sent (transport_error t detail)
       | Start (Error (reason, detail), _) ->
         unavailable reason;
-        record_dispatch_for t
+        record_dispatch_for ~purpose t
           (Dispatch_failed { at = Unix.gettimeofday (); failure = Not_sent; detail });
         transport_failed ~failure:Not_sent detail
       | Start (Ok (v, answer, send), timeout_sec) ->
@@ -2505,7 +2512,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
            (* No byte of the request was written, so it cannot have run. *)
            let not_sent ?prefix_stderr detail =
              let error = transport_error t detail in
-             record_dispatch_for t
+             record_dispatch_for ~purpose t
                (Dispatch_failed
                   { at = Unix.gettimeofday (); failure = Not_sent; detail = error });
              transport_failed ?prefix_stderr ~failure:Not_sent error
@@ -2546,7 +2553,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
            let settle record triple =
              Option.iter (fun value -> observation := value)
                (completed_execution_observation record control_tail);
-             record_dispatch_for t record;
+             record_dispatch_for ~purpose t record;
              triple
            in
            let failed failure detail =
@@ -2628,8 +2635,8 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
               | false, Wire_exit_chunk code -> by_trailer (Unix.WEXITED code))))))
 ;;
 
-let runner ?stdout_mode ?mode ?capture_dir ?on_receipt ?deadline ~timeout_sec t =
-  runner_for_root ?stdout_mode ?mode ?capture_dir ?on_receipt ?deadline
+let runner ?purpose ?stdout_mode ?mode ?capture_dir ?on_receipt ?deadline ~timeout_sec t =
+  runner_for_root ?purpose ?stdout_mode ?mode ?capture_dir ?on_receipt ?deadline
     ~request_root:(workspace_root t) ~timeout_sec t
 ;;
 
@@ -2833,10 +2840,10 @@ let refused_by_shim (failure : Masc_exec.Sandbox_target.transport_failure) recei
             | Transport_unavailable _ | Peer_receipt_missing | Invalid_receipt _ )) ) ) -> false
 ;;
 
-let run_preflight_command_at t ~request_root ~cwd ~error_code argv =
+let run_preflight_command_at ~purpose t ~request_root ~cwd ~error_code argv =
   let receipt = ref None in
   let run =
-    runner_for_root ~request_root
+    runner_for_root ~purpose ~request_root
       ~on_receipt:(fun observation -> receipt := Some observation)
       ~timeout_sec:(preflight_timeout_sec t) t
   in
@@ -2871,14 +2878,14 @@ let run_preflight_command_at t ~request_root ~cwd ~error_code argv =
             (Exec_policy.truncate_for_log stderr)))
 ;;
 
-let run_preflight_command t ~error_code argv =
+let run_preflight_command ~purpose t ~error_code argv =
   let resolved_root = workspace_root t in
-  run_preflight_command_at t ~request_root:resolved_root ~cwd:resolved_root
+  run_preflight_command_at ~purpose t ~request_root:resolved_root ~cwd:resolved_root
     ~error_code argv
 ;;
 
-let run_endpoint_preflight_command t ~error_code argv =
-  run_preflight_command_at t ~request_root:t.remote_root ~cwd:t.remote_root
+let run_endpoint_preflight_command ~purpose t ~error_code argv =
+  run_preflight_command_at ~purpose t ~request_root:t.remote_root ~cwd:t.remote_root
     ~error_code argv
 ;;
 
@@ -2965,12 +2972,12 @@ let available_kib output =
    it is the endpoint's answer, and the command's own refusal does not say
    that. The refusal is recorded as that command's would be. The probe alone
    leaves the lane answering, and this lane takes no Effect command. *)
-let perform_endpoint_preflight ~probe t =
+let perform_endpoint_preflight ~purpose ~probe t =
   let* (_ : Exec_ssh_protocol.major) = probe in
   let* (_ : Exec_ssh_protocol.major) =
     Result.map_error
       (fun failure ->
-         record_dispatch_for t
+         record_dispatch_for ~purpose t
            (Dispatch_failed
               { at = Unix.gettimeofday ()
               ; failure = Not_sent
@@ -2980,27 +2987,27 @@ let perform_endpoint_preflight ~probe t =
       (effect_major t)
   in
   let* _ =
-    run_endpoint_preflight_command t ~error_code:(code t "root_missing")
+    run_endpoint_preflight_command ~purpose t ~error_code:(code t "root_missing")
       [ "test"; "-d"; t.remote_root ]
   in
   Ok ()
 ;;
 
-let perform_workspace_preflight t =
+let perform_workspace_preflight ~purpose t =
   let* _ =
-    run_endpoint_preflight_command t ~error_code:(code t "keeper_root_missing")
+    run_endpoint_preflight_command ~purpose t ~error_code:(code t "keeper_root_missing")
       [ "test"; "-d"; workspace_root t ]
   in
   Ok ()
 ;;
 
-let perform_payload_tool_preflight t =
+let perform_payload_tool_preflight ~purpose t =
   let* _ =
-    run_preflight_command t ~error_code:"remote_git_unavailable"
+    run_preflight_command ~purpose t ~error_code:"remote_git_unavailable"
       [ "git"; "--version" ]
   in
   let* _ =
-    run_preflight_command t ~error_code:"remote_ripgrep_unavailable"
+    run_preflight_command ~purpose t ~error_code:"remote_ripgrep_unavailable"
       [ "rg"; "--version" ]
   in
   Ok ()
@@ -3009,9 +3016,9 @@ let perform_payload_tool_preflight t =
 (* A host under the floor still answers a read, and the commands that free
    space run on the same host. Only a [Read_write] caller is refused for this
    step; see [perform_preflight]. *)
-let perform_disk_preflight t =
+let perform_disk_preflight ~purpose t =
   let* disk =
-    run_preflight_command t ~error_code:(code t "disk_probe_failed")
+    run_preflight_command ~purpose t ~error_code:(code t "disk_probe_failed")
       [ "df"; "-Pk"; workspace_root t ]
   in
   let minimum = Env_config_sandbox.Preflight.ssh_disk_free_min_kib () in
@@ -3042,7 +3049,8 @@ let perform_identity_preflight t =
       Ok ()
     | Login_provisioned ->
     match
-      run_preflight_command t ~error_code:"remote_github_identity_missing"
+      run_preflight_command ~purpose:Keeper_command t
+        ~error_code:"remote_github_identity_missing"
         [ "env"; "GH_CONFIG_DIR=" ^ gh_config_dir t; "gh"; "auth"; "status" ]
     with
     | Ok _ -> Ok ()
@@ -3060,29 +3068,30 @@ let perform_identity_preflight t =
   Ok ()
 ;;
 
-let perform_preflight ~probe t =
+let perform_preflight ~purpose ~probe t =
   let readable =
-    let* () = perform_endpoint_preflight ~probe t in
-    let* () = perform_workspace_preflight t in
-    perform_payload_tool_preflight t
+    let* () = perform_endpoint_preflight ~purpose ~probe t in
+    let* () = perform_workspace_preflight ~purpose t in
+    perform_payload_tool_preflight ~purpose t
   in
-  let writable = Result.bind readable (fun () -> perform_disk_preflight t) in
+  let writable = Result.bind readable (fun () -> perform_disk_preflight ~purpose t) in
   { readable; writable }
 ;;
 
 let check_endpoint_preflight t =
-  Result.map_error preflight_failure_text (perform_endpoint_preflight ~probe:(ask_probe t) t)
+  Result.map_error preflight_failure_text
+    (perform_endpoint_preflight ~purpose:Keeper_command ~probe:(ask_probe t) t)
 ;;
 
 let check_workspace_preflight t =
-  Result.map_error preflight_failure_text (perform_workspace_preflight t)
+  Result.map_error preflight_failure_text (perform_workspace_preflight ~purpose:Keeper_command t)
 ;;
 
-let refresh_preflight ~force ~request_number t =
+let refresh_preflight ~purpose ~force ~request_number t =
   (* NDT-OK: age the cache from the start of the check. *)
   let checked_at = Unix.gettimeofday () in
   let probe = run_probe_recording ~force ~request_number t in
-  let verdict = perform_preflight ~probe:probe.result t in
+  let verdict = perform_preflight ~purpose ~probe:probe.result t in
   (* A check command the shim stopped at its own time limit is a shim that
      answered, and that dispatch leaves the lane answering. The check has no
      answer all the same, and no call gets past it. *)
@@ -3094,7 +3103,7 @@ let refresh_preflight ~force ~request_number t =
   { checked_at; requests_before_probe = probe.requests_before_start; verdict }
 ;;
 
-let shared_preflight ~force ~access ~ttl t =
+let shared_preflight ~purpose ~force ~access ~ttl t =
   let slot = preflight_slot t in
   let before = Atomic.get slot.entry in
   (* NDT-OK: wall time controls only readiness-cache freshness. *)
@@ -3112,18 +3121,18 @@ let shared_preflight ~force ~access ~ttl t =
       | Some entry when request_number < entry.requests_before_probe
                         || (not force && before != after) -> entry.verdict
       | Some _ | None ->
-        let entry = refresh_preflight ~force ~request_number t in
+        let entry = refresh_preflight ~purpose ~force ~request_number t in
         Atomic.set slot.entry (Some entry);
         entry.verdict)
 ;;
 
-let check_preflight ?(force = false) ?(access = Read_write) t =
+let check_preflight ?(purpose = Keeper_command) ?(force = false) ?(access = Read_write) t =
   let ttl = float_of_int (Env_config_sandbox.Preflight.ssh_ttl_sec ()) in
   let verdict =
-    if ttl > 0.0 then shared_preflight ~force ~access ~ttl t
+    if ttl > 0.0 then shared_preflight ~purpose ~force ~access ~ttl t
     else (
       invalidate_preflight t;
-      (refresh_preflight ~force ~request_number:(request_probe t) t).verdict)
+      (refresh_preflight ~purpose ~force ~request_number:(request_probe t) t).verdict)
   in
   verdict_for access verdict
 ;;

@@ -205,8 +205,10 @@ val run_command_with_status :
   (Unix.process_status * string, string) result
 
 (** Require the command's exact stdout, including on every admitted nonzero
-    exit. Command callers bound production at the source. *)
+    exit. Command callers bound production at the source. [purpose] is only
+    for the endpoint's lane report and defaults to [Keeper_command]. *)
 val run_command_bytes :
+  ?purpose:Keeper_sandbox_remote.dispatch_purpose ->
   ?read_authority:Keeper_sandbox_remote_lane.read_authority ->
   ?turn_sandbox_factory:Keeper_sandbox_factory.t ->
   ?ok_exit_codes:int list ->

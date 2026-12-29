@@ -255,6 +255,13 @@ type access =
       (** The call may write: Write, Edit, a checkout, an Execute that
           requests an effect, and an operator admitting a Keeper. *)
 
+type dispatch_purpose =
+  | Keeper_command
+  | File_attribution
+      (** The follow-up origin lookup for a file a tool already touched.
+          The lookup and any preflight it initiates update lane standing
+          without replacing the Keeper command in [last_dispatch]. *)
+
 (** Why an endpoint did not pass its preflight. *)
 type preflight_failure =
   | Preflight_refused of string
@@ -272,6 +279,7 @@ val preflight_failure_name : preflight_failure -> string
 (** ["refused"] or ["unanswered"]. *)
 
 val check_preflight :
+  ?purpose:dispatch_purpose ->
   ?force:bool -> ?access:access -> t -> (unit, preflight_failure) result
 (** Verify endpoint reachability, shim major version, remote git/rg, the
     roots, and free disk. [force=true] refreshes the cached result. A
@@ -414,8 +422,8 @@ val report_openssh : keeper_name:string -> base_path:string -> openssh -> lane_r
     cache entry, or remote probe. A changed host, root, credential path, policy
     or transport does not inherit the previous declaration's observations.
     The probe describes the shared endpoint. The last dispatch is the named
-    Keeper's own on the endpoint, or [None] if it has not dispatched there in
-    this process.
+    Keeper's last command on the endpoint, or [None] before one in this
+    process. A subsequent [File_attribution] lookup leaves it intact.
     File contents replaced at an unchanged credential path are not identified
     by this observation key. Every request nevertheless compares them with
     those its connection was opened with, and replaced ones open a new
@@ -632,13 +640,16 @@ val dispatch_overhead_sec : t -> float
     it. *)
 
 val runner :
+  ?purpose:dispatch_purpose ->
   ?stdout_mode:stdout_mode ->
   ?mode:Exec_ssh_protocol.mode ->
   ?capture_dir:string ->
   ?on_receipt:(execution_observation -> unit) ->
   ?deadline:Monotonic_deadline.t ->
   timeout_sec:float -> t -> Masc_exec.Sandbox_target.runner
-(** Construct a Shell IR runner. [mode] is the box the request asks the shim
+(** Construct a Shell IR runner. [purpose] defaults to [Keeper_command] and
+    affects only the last command shown in the lane report.
+    [mode] is the box the request asks the shim
     to build, {!Exec_ssh_protocol.Effect} when omitted; a caller passes
     [Observe] or [Guest_local] only for an endpoint {!observe_supported}
     answered yes for. Docker accepts only [Observe], even when called without

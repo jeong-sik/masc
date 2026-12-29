@@ -29,6 +29,7 @@ val capture_read_authority :
     capture the attached endpoint without booting it. *)
 
 val ssh_endpoint :
+  ?purpose:Keeper_sandbox_remote.dispatch_purpose ->
   access:Keeper_sandbox_remote.access ->
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
@@ -38,7 +39,8 @@ val ssh_endpoint :
     preflight is enabled) checked for [access]: the Keeper's own, or the one
     a call named. The declaration is taken as given, so the caller has
     already decided the Keeper may run there
-    ({!Keeper_sandbox_ssh.resolve_call_endpoint}). *)
+    ({!Keeper_sandbox_ssh.resolve_call_endpoint}). As with {!endpoint},
+    [purpose] only controls how a fresh preflight is reported. *)
 
 val ssh_read_authority :
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> Exec_ssh_endpoint.t ->
@@ -127,6 +129,7 @@ val microvm_endpoint :
     runtime can restart a guest that went away between calls. *)
 
 val endpoint :
+  ?purpose:Keeper_sandbox_remote.dispatch_purpose ->
   ?turn_sandbox_factory:Keeper_sandbox_factory.t ->
   ?access:Keeper_sandbox_remote.access ->
   config:Workspace.config ->
@@ -143,11 +146,14 @@ val endpoint :
     {!attached_guest_endpoint}. Docker: refused
     ([docker_has_no_remote_lane]).
 
+    [purpose] determines how an OpenSSH preflight is reported. It defaults
+    to [Keeper_command] and never changes the checks or their verdict.
     [access] only matters to Remote_ssh, whose preflight leaves out the
     free-disk floor for [Read_only]. It defaults to [Read_write]: a caller
     that does not say it only reads gets the whole preflight. *)
 
 val attached_guest_endpoint :
+  ?purpose:Keeper_sandbox_remote.dispatch_purpose ->
   ?timeout_sec:float ->
   ?access:Keeper_sandbox_remote.access ->
   config:Workspace.config ->

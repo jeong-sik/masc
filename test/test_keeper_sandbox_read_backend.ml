@@ -1849,6 +1849,84 @@ let test_a_file_is_not_placed_over_a_lane_that_just_failed () =
   Alcotest.(check bool) "and so is one after a call failed on another endpoint" true
     (placing_asks ())
 
+let test_origin_lookup_keeps_the_keepers_command_result () =
+  with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
+  let base, config, meta = named_endpoint_reader () in
+  Fun.protect ~finally:(fun () -> cleanup_fixture_dir base) @@ fun () ->
+  with_logged_ssh ~base ~shim:fake_ssh_success_script @@ fun ~take_argv ->
+  let cwd = Keeper_sandbox.host_root_abs_of_meta ~config meta in
+  let file_path = Filename.concat cwd "notes.txt" in
+  let endpoint =
+    match Keeper_sandbox_remote_lane.endpoint ~config ~meta ~cwd ~access:Read_only () with
+    | Ok endpoint -> endpoint
+    | Error detail -> Alcotest.fail detail
+  in
+  let last () = (Keeper_sandbox_remote.report endpoint).last_dispatch in
+  let status expected =
+    match last () with
+    | Some (Payload_finished { at; status = Unix.WEXITED code }) ->
+      Alcotest.(check int) "reported command exit" expected code;
+      at
+    | _ -> Alcotest.fail "expected a command exit"
+  in
+  let shim = Filename.concat base "fake-shim" in
+  let attribute () =
+    ignore (take_argv () : string);
+    (match
+       Masc.Keeper_write_attribution.resolve_for_keeper ~config ~meta ~base_dir:base ~file_path
+     with
+     | Agent_observation.Unaddressed _ -> ()
+     | Agent_observation.Addressed _ -> Alcotest.fail "no checkout in this fixture");
+    Alcotest.(check bool) "the origin lookup reached the endpoint" true (take_argv () <> "")
+  in
+  write_file shim (fake_ssh_read_status_script 10);
+  attribute ();
+  Alcotest.(check bool) "no command before a tool runs" true (Option.is_none (last ()));
+  write_file shim fake_ssh_success_script;
+  (match
+     Keeper_sandbox_read_backend.read_file ~config ~meta ~host_path:file_path
+       ~max_bytes:4096 ~timeout_sec:2.0 ()
+   with
+   | Ok body -> Alcotest.(check string) "read returned the file" "remote-file-content" body
+   | Error error -> Alcotest.fail (Keeper_sandbox_read_backend.read_error_to_string error));
+  let read_at = status 0 in
+  write_file shim (fake_ssh_read_status_script 10);
+  attribute ();
+  Alcotest.(check (float 0.)) "no checkout does not replace Read" read_at (status 0);
+  (* The same exit is still visible when a regular command returns it. *)
+  (match
+     Keeper_sandbox_read_backend.run_command_bytes ~config ~meta ~ok_exit_codes:[ 10 ]
+       ~command_argv:[ "sh"; "-c"; "exit 10" ] ~timeout_sec:2.0 ()
+   with
+   | Ok (Unix.WEXITED 10, _) -> ()
+   | Ok _ -> Alcotest.fail "wrong command status"
+   | Error detail -> Alcotest.fail detail);
+  let failed_at = status 10 in
+  write_file shim fake_ssh_success_script;
+  attribute ();
+  Alcotest.(check (float 0.)) "origin lookup cannot hide a nonzero exit" failed_at (status 10);
+  let refused_at =
+    with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "true" @@ fun () ->
+    with_env "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC" "0" @@ fun () ->
+    attribute ();
+    Alcotest.(check (float 0.)) "fresh preflight cannot hide the failed command"
+      failed_at (status 10);
+    write_file shim (fake_ssh_read_status_script 9);
+    attribute ();
+    Alcotest.(check (float 0.)) "a refused attribution preflight also leaves it intact"
+      failed_at (status 10);
+    (match Keeper_sandbox_remote_lane.endpoint ~config ~meta ~cwd ~access:Read_only () with
+     | Error _ -> ()
+     | Ok _ -> Alcotest.fail "ordinary preflight should refuse the same endpoint");
+    status 9
+  in
+  write_file (Filename.concat base "ssh-dial") dial_nobody_answers;
+  attribute ();
+  Alcotest.(check (float 0.)) "transport trouble preserves the refusal" refused_at (status 9);
+  match Keeper_sandbox_remote.lane_standing ~base_path:base ~keeper_name:meta.name with
+  | Some (Lane_failed _) -> ()
+  | Some (Lane_answering _) | None -> Alcotest.fail "origin lookup lost its transport failure"
+
 (* A Read or Grep call that names an endpoint reaches that endpoint: ssh is
    started for the named host, and the result names this Keeper's folder
    under that endpoint's root. A call that may not name the endpoint is
@@ -4992,6 +5070,8 @@ let run_tests ~clock ~domain_mgr ~fs ~net ~restore () =
             test_evidence_asks_a_down_endpoint_once;
           Alcotest.test_case "a file is not placed over a lane that just failed" `Quick
             test_a_file_is_not_placed_over_a_lane_that_just_failed;
+          Alcotest.test_case "file attribution preserves the last Keeper command" `Quick
+            test_origin_lookup_keeps_the_keepers_command_result;
           Alcotest.test_case "own tree translates even under a declared root" `Quick
             test_own_tree_translates_even_under_a_declared_root;
           Alcotest.test_case "Read and Grep report the endpoint profile" `Quick

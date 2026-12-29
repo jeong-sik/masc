@@ -172,20 +172,20 @@ type scorecard =
 
 (* Count each declaration file once. A mismatched name can produce two
    refused identities but cannot supply a second seat or a previous pulse. *)
-let turns_24h shell =
-  let open Keeper_types_profile in
+let turns_24h (shell : shell) =
+  let module Profile = Keeper_types_profile in
   Eio.Lazy.force shell.declared
   |> Option.map (fun snapshot ->
        let keepers, invalid_declarations =
          List.fold_left
            (fun ((keepers, invalid) as acc) (name, declaration) ->
-             if not (snapshot_has_file snapshot name) then acc
+             if not (Profile.snapshot_has_file snapshot name) then acc
              else
                match declaration with
                | Ok _ -> name :: keepers, invalid
                | Error _ -> keepers, invalid + 1)
-           ([], List.length (snapshot_invalid_file_names snapshot))
-           (snapshot_declarations snapshot)
+           ([], List.length (Profile.snapshot_invalid_file_names snapshot))
+           (Profile.snapshot_declarations snapshot)
        in
        Keeper_turn_pulse.coverage ~base_path:shell.config.base_path ~now:shell.now
          ~keepers ~invalid_declarations)

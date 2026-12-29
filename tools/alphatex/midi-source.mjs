@@ -428,7 +428,10 @@ export async function encodeMidiFile({ division, tracks, extraChunks = [], fallb
   for (const [index, events] of tracks.entries()) {
     const prefix = fallbackTrackNamePrefix(events, fallbackTrackNames?.[index])
     const bytes = prefix ? [prefix] : []
-    for (const event of encodedEvents(events)) { await checkpoint?.(); bytes.push(event) }
+    for (const event of encodedEvents(events)) {
+      if (checkpoint != null) await checkpoint()
+      bytes.push(event)
+    }
     parts.push(chunk('MTrk', join(bytes)))
   }
   return join([...parts, ...extraChunks.map(value => chunk(value.type, value.data))])

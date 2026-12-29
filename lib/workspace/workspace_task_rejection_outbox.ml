@@ -36,13 +36,15 @@ let undecided_to_string = function
     "current completion rejection conflicts with its Task owner, state or verdict"
   | Rejection.Task_unread detail -> detail
 
-let standing_in_backlog (backlog : Masc_domain.backlog)
+let relation (backlog : D.backlog) task_id =
+  Lifecycle.locate (for_task task_id)
+    (backlog.pending_completion_rejections @ backlog.delivered_completion_rejections)
+
+let standing_of_relation (backlog : Masc_domain.backlog) selected
       ~task_id ~verification_id ~producer ~reason ~authority =
   if not (String.equal task_id (String.trim task_id))
   then Error "completion rejection has a noncanonical Task id"
   else
-    let relation = Lifecycle.locate (for_task task_id)
-      (backlog.pending_completion_rejections @ backlog.delivered_completion_rejections) in
     let owned = match Workspace_task_lifecycle.find_for_update ~task_id backlog.tasks with
       | Error error -> Lifecycle.Err_out (Masc_domain.masc_error_to_string error)
       | Ok target ->
@@ -57,10 +59,26 @@ let standing_in_backlog (backlog : Masc_domain.backlog)
       String.equal item.verification_id verification_id && item.authority = authority in
     let same_payload (item : D.pending_completion_rejection) =
       String.equal item.producer producer && String.equal item.reason reason in
-    match Rejection.recheck exact same_submission same_payload relation owned with
+    match Rejection.recheck exact same_submission same_payload selected owned with
     | Rejection.Current -> Ok Current
     | Rejection.Obsolete -> Ok Obsolete
     | Rejection.Undecided why -> Error (undecided_to_string why)
+
+let standing_in_backlog backlog ~task_id ~verification_id ~producer ~reason ~authority =
+  standing_of_relation backlog (relation backlog task_id)
+    ~task_id ~verification_id ~producer ~reason ~authority
+
+let unanswered_verification backlog ~task_id =
+  match relation backlog task_id with
+  | Lifecycle.Missing -> Ok None
+  | Lifecycle.Ambiguous -> Error (undecided_to_string Rejection.Several_relations)
+  | Lifecycle.Unique item as selected ->
+    let* state = standing_of_relation backlog selected ~task_id
+        ~verification_id:item.verification_id ~producer:item.producer
+        ~reason:item.reason ~authority:item.authority in
+    match state with
+    | Current -> Ok (Some item.verification_id)
+    | Obsolete -> Error "the selected Task rejection is no longer current"
 
 let standing config ~task_id ~verification_id ~producer ~reason ~authority =
   Result.bind (Workspace_backlog.read_backlog_r config)

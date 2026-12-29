@@ -246,6 +246,7 @@ let transition_log_event
       ?duration_ms
       ?handoff_context
       ?replaced_unreadable_handoff
+      ?follows_rejected_verification_id
       ?assignee
       ?(now = now_iso ())
       ()
@@ -258,14 +259,17 @@ let transition_log_event
   let verification_fields =
     match to_status with
     | AwaitingVerification { verification_id; _ } ->
-      let supersedes =
+      let predecessor =
         match from_status with
         | AwaitingVerification { verification_id = previous; _ }
           when not (String.equal previous verification_id) ->
           [ "supersedes_verification_id", `String previous ]
-        | AwaitingVerification _ | Todo | Claimed _ | InProgress _ | Done _ | Cancelled _ -> []
+        | InProgress _ ->
+          optional_field "follows_rejected_verification_id"
+            (Option.map (fun id -> `String id) follows_rejected_verification_id)
+        | AwaitingVerification _ | Todo | Claimed _ | Done _ | Cancelled _ -> []
       in
-      ("verification_id", `String verification_id) :: supersedes
+      ("verification_id", `String verification_id) :: predecessor
     | Todo | Claimed _ | InProgress _ | Done _ | Cancelled _ -> []
   in
   `Assoc

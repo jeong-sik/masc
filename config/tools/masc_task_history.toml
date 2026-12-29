@@ -4,8 +4,10 @@ domain = "work"
 title = "Task Event History"
 description = """
 Read what happened to a task, newest first: claims, transitions, links and \
-completion verdicts, with their notes. older_changes says how many more the \
-limit left out."""
+completion verdicts, with their notes. A submission's follows_rejected_verification_id \
+points to the rejected version. Read it with the same task_id and that verification_id \
+for the reason. supersedes_verification_id names a replacement's pending predecessor. \
+older_changes says how many more the limit left out."""
 
 [[params]]
 name = "task_id"

@@ -117,9 +117,11 @@ val transition_log_event
   -> ?duration_ms:int
   -> ?handoff_context:Masc_domain.task_handoff_context
   -> ?replaced_unreadable_handoff:Masc_domain.replaced_unreadable_handoff
+  -> ?follows_rejected_verification_id:string
   -> ?assignee:string
   -> ?now:string
   -> unit
   -> Yojson.Safe.t
-(** A submission names its verification and, when it replaced a pending
-    verification, the ID it superseded. *)
+(** A submission can replace a pending verification or follow a rejected
+    one. These predecessors have distinct fields. Only the active typed
+    rejection from the pre-transition backlog can identify the latter. *)

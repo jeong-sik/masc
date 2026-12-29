@@ -555,6 +555,8 @@ let test_recovered_submissions_resolve_their_own_handoffs
          (verdict |> member "verdict" |> to_string);
        Alcotest.(check string) "the replacement records its predecessor" first
          (submission |> member "supersedes_verification_id" |> to_string);
+       Alcotest.(check bool) "a replaced pending submission was never rejected" true
+         (member "follows_rejected_verification_id" submission = `Null);
        Alcotest.(check string) "the verdict notes are valid UTF-8"
          "Reviewed evidence\xEF\xBF\xBD" (verdict |> member "notes" |> to_string);
        Alcotest.(check string) "the submission reason is valid UTF-8"
@@ -656,6 +658,7 @@ exclude_actor = false
   Replay.restart ~base_path Reopen;
   Alcotest.(check (list (pair string string))) "restarting after ACK never re-delivers"
     committed (delivered ());
+  let unanswered = Hashtbl.create 4 in
   let check_history (task_id, id, rejected, evidence) =
     match exact_verification_history ~config ~task_id id with
     | [verdict; submission] ->
@@ -667,9 +670,19 @@ exclude_actor = false
           [evidence]
           (submission |> member "handoff_context" |> member "evidence_refs" |> to_list
            |> List.map to_string);
-        if rejected then
-          Alcotest.(check string) "rejection reason stays with the old submission" reason
-            (verdict |> member "reason" |> to_string);
+        let previous = member "follows_rejected_verification_id" submission |> to_string_option in
+        Alcotest.(check (option string)) "the correction names its own immediate predecessor"
+          (Hashtbl.find_opt unanswered task_id) previous;
+        Alcotest.(check bool) "a decided request was not superseded" true
+          (member "supersedes_verification_id" submission = `Null);
+        Option.iter (fun rejected_id ->
+          match exact_verification_history ~config ~task_id rejected_id with
+          | [earlier; _] ->
+            Alcotest.(check (pair string string)) "follow the link back to the exact review"
+              ("rejected", reason)
+              (earlier |> member "verdict" |> to_string, earlier |> member "reason" |> to_string)
+          | _ -> Alcotest.fail "the linked rejected submission could not be read") previous;
+        if rejected then Hashtbl.replace unanswered task_id id;
         Replay.effect_title ~verification:id ~evidence
     | _ -> Alcotest.fail "expected the exact submission and its verdict"
   in

@@ -31,6 +31,12 @@ val standing_in_backlog :
     Conflicting payloads or an inconsistent Task are errors, so the intake
     keeps its source. *)
 
+val unanswered_verification :
+  Masc_domain.backlog -> task_id:string -> (string option, string) result
+(** The verification a new submission would answer, still current in this
+    backlog whether or not its delivery was acknowledged. An ambiguous
+    relation or inconsistent Task is an error. *)
+
 val standing :
   Workspace_utils_backend_setup.config ->
   task_id:string -> verification_id:string -> producer:string -> reason:string ->

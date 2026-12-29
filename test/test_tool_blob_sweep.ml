@@ -276,6 +276,50 @@ let test_finder_file_below_a_store_does_not_end_the_scan () =
       let first = observe_ok ~base_path in
       Alcotest.(check int) "the named blob is live" 0 first.candidates)
 
+let test_keeper_receipts_leave_history_readable () =
+  with_temp_dir (fun base_path ->
+      let store = B.create ~base_path in
+      let in_history = put store "a history entry" in
+      let in_other_file = put store "a same-named file under a session" in
+      let elsewhere = put store "outside the queue receipt grammar" in
+      let unused = put store "no durable reference" in
+      reference_in_history ~base_path [in_history];
+      let keeper = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) "keeper-a" in
+      let save relative bytes =
+        let path = Filename.concat keeper relative in
+        Fs_compat.mkdir_p (Filename.dirname path);
+        Fs_compat.save_file path bytes;
+        path
+      in
+      let key = Agent_core_sha256.hex "operation" in
+      let receipt prefix = prefix ^ "-" ^ key ^ ".sha256" in
+      let signature = hex unused ^ "\n" in
+      List.iter (fun prefix -> ignore (save (receipt prefix) signature))
+        ["board-admission"; "fork-admission"; "task-verdict"; "task-verdict-return"];
+      let login = save "github-cli/hosts.yml" "github.com:\n  user: fixture\n" in
+      ignore (save "github-cli/config.yml" "version: 1\n");
+      ignore (save "github-cli/gitconfig" "[credential]\n");
+      let marker reference = O.encode_for_agent_core (O.Stored reference) in
+      ignore (save ("sessions/" ^ receipt "board-admission") (marker in_other_file));
+      ignore (save "board-admission-extra.sha256" (marker elsewhere));
+      forget_marks ();
+      let report = observe_ok ~base_path in
+      Alcotest.(check int) "history and ordinary files still hold their blobs" 3 report.live_digests;
+      Alcotest.(check int) "a receipt digest does not point to a stored body" 1 report.candidates;
+      Alcotest.(check bool) "observation keeps even that body" true (fetch_exists store unused);
+      let malformed = save (receipt "board-admission") (signature ^ marker unused) in
+      (match S.observe ~base_path ~scope with
+       | Error (S.Scan_failed (Tool_blob_maintenance.Durable_source_parse_failed {path; _})) ->
+         Alcotest.(check string) "the extra bytes block the scan" malformed path
+       | _ -> Alcotest.fail "a bad receipt was not identified");
+      Sys.remove malformed;
+      Sys.remove login;
+      Unix.symlink "config.yml" login;
+      match S.observe ~base_path ~scope with
+      | Error (S.Scan_failed (Tool_blob_maintenance.Durable_source_stat_failed {path; _})) ->
+        Alcotest.(check string) "a symlink under a known name still blocks the scan" login path
+      | _ -> Alcotest.fail "a symlink was treated as a regular login file")
+
 let test_empty_sqlite_and_lane_addon_stores_leave_sweep_classified () =
   with_temp_dir (fun base_path ->
       Unix.chmod base_path 0o700;
@@ -1302,6 +1346,8 @@ let () =
             test_private_jsonl_lock_does_not_end_the_scan
         ; Alcotest.test_case "finder file below a store does not end the scan" `Quick
             test_finder_file_below_a_store_does_not_end_the_scan
+        ; Alcotest.test_case "Keeper receipts, private configuration and adjacent records" `Quick
+            test_keeper_receipts_leave_history_readable
         ; Alcotest.test_case "empty sqlite and lane-addon stores leave sweep classified" `Quick
             test_empty_sqlite_and_lane_addon_stores_leave_sweep_classified
         ; Alcotest.test_case "the folder of the persons leaves the sweep classified" `Quick

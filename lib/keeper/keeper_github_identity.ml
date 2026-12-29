@@ -176,6 +176,8 @@ let ensure_child_directory ~parent ~name ~private_mode =
             path))
 ;;
 
+let config_files = [ "hosts.yml"; "config.yml" ]
+
 let inspect_config_files_in ~on_regular config_path =
   let rec inspect = function
     | [] -> Ok ()
@@ -195,7 +197,7 @@ let inspect_config_files_in ~on_regular config_path =
               (Resource_requirement.kind_name stats.Unix.st_kind)
               path))
   in
-  inspect [ "hosts.yml"; "config.yml" ]
+  inspect config_files
 ;;
 
 let secure_config_files_in config_path =
@@ -676,6 +678,11 @@ let snapshot_cleanup snapshot =
 
 let git_credential_config_file_name = "gitconfig"
 let git_config_global_env_name = "GIT_CONFIG_GLOBAL"
+
+let is_config_file ~keeper_dir ~path =
+  String.equal (Filename.dirname path) (Filename.concat keeper_dir config_dir_name)
+  && List.mem (Filename.basename path) (git_credential_config_file_name :: config_files)
+;;
 
 let git_credential_config_path ~config_dir =
   Filename.concat config_dir git_credential_config_file_name

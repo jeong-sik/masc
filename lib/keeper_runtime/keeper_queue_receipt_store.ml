@@ -4,6 +4,37 @@ open Result.Syntax
 let digest fields =
   Agent_core_sha256.hex (Yojson.Safe.to_string (`List (List.map (fun s -> `String s) fields)))
 
+type signature_kind = Board_admission | Fork_admission | Task_verdict | Task_verdict_return
+
+let signature_prefix = function
+  | Board_admission -> "board-admission-"
+  | Fork_admission -> "fork-admission-"
+  | Task_verdict -> "task-verdict-"
+  | Task_verdict_return -> "task-verdict-return-"
+;;
+
+let signature_suffix = ".sha256"
+
+let signature_filename kind ~key = signature_prefix kind ^ key ^ signature_suffix
+
+let holds_digest ~prefix ~suffix text =
+  let offset = String.length prefix in
+  let length = 2 * Agent_core_sha256.digest_size in
+  String.length text = offset + length + String.length suffix
+  && String.starts_with ~prefix text
+  && String.ends_with ~suffix text
+  && Result.is_ok (Agent_core_sha256.of_hex (String.sub text offset length))
+;;
+
+let is_signature_filename name =
+  String.ends_with ~suffix:signature_suffix name
+  && List.exists
+       (fun kind -> holds_digest ~prefix:(signature_prefix kind) ~suffix:signature_suffix name)
+       [Board_admission; Fork_admission; Task_verdict; Task_verdict_return]
+;;
+
+let is_signature_body = holds_digest ~prefix:"" ~suffix:"\n"
+
 let paused_directory ~root ~keeper_name =
   Filename.concat root ("keeper-" ^ Agent_core_sha256.hex keeper_name)
 

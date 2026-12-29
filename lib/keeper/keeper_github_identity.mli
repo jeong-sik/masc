@@ -93,6 +93,10 @@ type login_lane =
     three on the machine the login was written to. *)
 
 val config_dir : config:Workspace.config -> keeper_name:string -> string
+val is_config_file : keeper_dir:string -> path:string -> bool
+(** An exact path owned by this Keeper's GitHub CLI or the derived Git
+    credential configuration. No file is opened. *)
+
 val container_config_dir : container_masc_dir:string -> keeper_name:string -> string
 
 val git_config_global_env_name : string

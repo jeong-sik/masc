@@ -20,6 +20,7 @@ on:
           - radio-output
           - radio-packets
           - radio-cuts
+          - radio-srt
           - radio-endurance
           - radio-audio
 
@@ -159,6 +160,56 @@ jobs:
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error
+
+  radio-srt:
+    if: inputs.target == 'radio-srt'
+    name: Compare received tails of bounded SRT links
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+    steps:
+      - name: Fetch only the previously recorded rehearsal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 52510962507 --repo "$GITHUB_REPOSITORY" --name "radio-output-$SOURCE" --dir proof
+          test "$(head -1 proof/source.txt)" = "$SOURCE"
+      - name: Compare the last muxed and received frames
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends ffmpeg
+          python3 -u - <<'PY'
+          from pathlib import Path
+          import json, socket, subprocess, time
+          f=Path("proof/chromium/recording/tv.mp4")
+          def count(file):
+              data=json.loads(subprocess.check_output(["ffprobe","-v","error","-threads","1","-count_frames","-show_entries","stream=codec_type,nb_read_frames,duration","-of","json",str(file)]))
+              return {s["codec_type"]:(int(s["nb_read_frames"]),s["duration"]) for s in data["streams"]}
+          def one(extra,latency,rx,flush):
+              with socket.socket(type=socket.SOCK_DGRAM) as port:
+                  port.bind(("127.0.0.1",0))
+                  path=f"srt://127.0.0.1:{port.getsockname()[1]}?"
+              link=path+f"mode=caller&transtype=live&pkt_size=1316&latency={latency}"+extra
+              source=path+f"mode=listener&latency={latency}&listen_timeout=4000000"+rx
+              command=["ffmpeg","-y","-nostdin","-v","error"]
+              listener=subprocess.Popen([*command,"-i",source,"-map","0:v:0","-map","0:a:0","-c","copy","received.mp4"],stderr=subprocess.PIPE)
+              time.sleep(.25)
+              args=[*command,"-nostats","-progress","pipe:1","-xerror","-readrate","1","-i",str(f),"-t","4","-map","0:v:0","-map","0:a:0","-c","copy","-f","mpegts","-muxdelay","0",*flush,link]
+              sent=subprocess.check_output(args,timeout=15,text=True)
+              _, log=listener.communicate(timeout=8)
+              print("result",extra or "default",latency,rx,flush,listener.returncode,count("received.mp4"),[line for line in sent.splitlines() if line.startswith(("frame=","out_time_us="))][-2:])
+          for i in range(2):
+              one("",200000,"",[])
+              one("&linger=1",200000,"",["-flush_packets","1"])
+              one("&linger=1",20000,"",["-flush_packets","1"])
+              one("&linger=1",20000,"&tsbpd=0",["-flush_packets","1"])
+          PY
 
   radio-cuts:
     if: inputs.target == 'radio-cuts'

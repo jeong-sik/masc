@@ -35,7 +35,8 @@ export function currentMemory(now: WorldMemoryNow): District {
     connect(to, from, kind, seq, reason, false)
   }
   const records: RecordView[] = []
-  const recent = [...now.claims.values()].sort((a, b) => (b.updatedSeq ?? 0) - (a.updatedSeq ?? 0))
+  const recent = [...now.claims.values()].sort((a, b) =>
+    (b.updatedSeq ?? 0) - (a.updatedSeq ?? 0) || (a.claimId < b.claimId ? -1 : a.claimId > b.claimId ? 1 : 0))
   for (const { claimId, claim, stage, revision, supportingKeepers, category } of recent) {
     if (revision === null || revision < 1) continue
     const links = (peers.get(claimId) ?? []).sort((a, b) => a.seq - b.seq)

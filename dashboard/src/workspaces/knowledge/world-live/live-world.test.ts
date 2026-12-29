@@ -185,6 +185,12 @@ it('uses the received scalar limit, keeps the full overlong draft, then sends th
   click('물어보기')
   await view.findByText('입항 기록')
   expect(host.requests.map(row => row.question)).toEqual(['🌊부두'])
+  log.observerLimits = { questionChars: 0, excerptChars: -1 }
+  click('다시 읽기')
+  await waitFor(() => expect(log.operations).toHaveLength(3))
+  await waitFor(() => expect(view.getByRole('button', { name: '물어보기' })).toHaveProperty('disabled', false))
+  expect(view.queryByText(/질문을 0자|최대 -1자/)).toBeNull()
+  expect(host.requests).toHaveLength(1)
 })
 
 it('lets a whole-world question reach a later Keeper and Goal, then sends every participant of a pinned Task', async () => {
@@ -245,7 +251,9 @@ it('opens a single recorded event outside the period without substituting a pres
   } finally { copy.mockRestore() }
   const at = '2026-10-24T08:00:00Z'
   log.changes = [
-    ...log.changes,
+    claimChange({ at: '2026-12-02T09:01:00Z', seq: 1, revision: 1, claimId: 'wf-1', claim: '부두 공사',
+      currentRef: { claimId: 'wf-1', revision: 4, category: 'fact' } }),
+    ...log.changes.filter(row => row.seq !== 1),
     claimChange({ at, seq: 48, revision: 4, claimId: 'night-shift', kind: 'RETRACTED', claim: '야간 출항 금지' }),
     addedEdge({ at, seq: 49, fromFactId: 'night-enabled', replacement: {
       predecessorFactId: 'night-shift', predecessorClaim: '야간 출항 금지', successorClaim: '신호등을 켜면 출항 가능',
@@ -271,6 +279,7 @@ it('opens a single recorded event outside the period without substituting a pres
   expect(view.queryByRole('button', { name: '기록 링크 복사' })).toBeNull()
   visit(1)
   await view.findByRole('heading', { name: '부두 공사' })
+  expect(paper().getByText(/당시 1판 · 현재 4판/)).toBeTruthy()
   expect(paper().getByRole('link', { name: /기록된 판 분석/ }).getAttribute('href'))
     .toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 1, updatedSeq: 1 }))
   expect(log.askedChanges()).toEqual([48, 49, 48, 48, 1])
@@ -1112,7 +1121,8 @@ it('traces a current revision on demand, never sends original Keeper statements 
   await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })
   const choice = { claimId: 'wf-a', claim: '썰물 때 작은 배만 입항', revision: 4, supportingKeepers: ['ivy'] }
   const other = { claimId: 'wf-b', claim: '다른 항만', revision: 4 }
-  host.world = { claims: [choice, other] }
+  // An equal updatedSeq is ordered by identity, including across refreshes.
+  host.world = { claims: [other, choice] }
   click('다시 읽기')
   fireEvent.change(view.getByRole('combobox', { name: '기억 범위' }), { target: { value: 'current' } })
   fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))

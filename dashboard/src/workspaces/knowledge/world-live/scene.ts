@@ -63,6 +63,7 @@ export type RecordView = {
   readonly href: string
   /** A precise revision for an answer, or its current neighbour on the graph. */
   readonly versionHref?: string
+  readonly editions?: string
   readonly graphHref?: string
   readonly next?: string
   /** Claim identity stays here, even if two sentences are identical. */
@@ -222,7 +223,7 @@ export function candle(obs: Observed<PulseCandleDigest>, opening: string | null)
 }
 
 function change(event: WorldMemoryChronicleEvent): RecordView {
-  const { factId, revision, seq, relation, currentClaimId } = event
+  const { factId, revision, seq, relation, currentClaimId, currentRevision } = event
   const label = relation ? labelForWorldEdgeKind(relation.kind) : WORLD_MEMORY_CHANGE_LABELS[event.kind]
   return {
     key: `memory:${seq}`, place: 'memory', address: { seq },
@@ -240,8 +241,11 @@ function change(event: WorldMemoryChronicleEvent): RecordView {
       : relation?.reason ?? (event.claimLabel && event.summary !== event.claimLabel ? event.summary : null),
     at: event.timestampSec * 1000,
     href: worldMemoryEventHref(seq),
-    ...(revision !== null && event.kind !== 'retracted'
-      && { versionHref: worldMemoryReplyHref({ factId, revision, updatedSeq: seq }) }),
+    ...(revision !== null && revision > 0 && event.kind !== 'retracted' && {
+      editions: currentClaimId && currentRevision && currentRevision !== revision
+        ? `당시 ${revision}판 · 현재 ${currentRevision}판` : `기록 당시 ${revision}판`,
+      versionHref: worldMemoryReplyHref({ factId, revision, updatedSeq: seq }),
+    }),
     ...(currentClaimId && { graphHref: worldMemoryHash({ kind: 'claim', id: currentClaimId }) }),
   }
 }

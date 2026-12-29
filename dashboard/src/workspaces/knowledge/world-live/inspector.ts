@@ -83,7 +83,7 @@ export function Selected({ scene, row, select, reader = false, exact = false }: 
   const group = participants(scene, row)
   const peers = relatedMemory(scene, row)
   return html`<article className="wl-selected">
-    <small>${row.line} ${timestamp(row)}</small>
+    <small>${row.line} ${timestamp(row)}${row.editions && ` · ${row.editions}`}</small>
     ${row.before && html`<p>${reader && html`<small>이전 문장</small>`}${row.before}</p><span aria-hidden="true">↓</span>`}
     ${row.opposing && html`<p>${row.opposing}</p><small>↔ 서로 충돌하는 주장</small>`}
     <h3>${row.title}</h3>

@@ -10,6 +10,7 @@ import { resourceCache, type FetchReason } from '../../core/resource-cache'
 import { TIME_WINDOWS, timeWindow, type TimeWindow } from '../../core/time-window'
 import { decodeFailed, type ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
+import { isCount } from '../../lib/type-guards'
 import type { LiveWorldProps } from './world-live/use-scene'
 import { buildWorldMemoryChronology, type WorldMemoryChronology, type WorldMemoryNow } from './world-memory-chronology-model'
 import { WORLD_MEMORY_READS, WORLD_MEMORY_TOPICS, WORLD_MEMORY_TTL_MS } from './world-memory-diff-reads'
@@ -29,6 +30,11 @@ const query = graphql`
     }
   }
 `
+
+export function observerLimits(value: LiveWorldProps['limits'] | undefined): LiveWorldProps['limits'] {
+  return isCount(value?.questionChars) && value.questionChars > 0
+    && isCount(value?.excerptChars) && value.excerptChars > 0 ? value : null
+}
 
 export interface CurrentReading {
   readonly scope: 'current'
@@ -58,7 +64,7 @@ async function history(period: TimeWindow, signal: AbortSignal, sequence?: numbe
   if (sequence !== undefined && (memory.events.length > 1 || memory.events.some(row => row.seq !== sequence))) {
     return err(decodeFailed('요청한 변경 번호와 다른 기록입니다.', 'unexpected_change'))
   }
-  return ok({ scope: 'changes', limits: log.diff.observerLimits, memory })
+  return ok({ scope: 'changes', limits: observerLimits(log.diff.observerLimits), memory })
 }
 
 type Reading = CurrentReading | HistoryReading

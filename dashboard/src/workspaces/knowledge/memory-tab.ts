@@ -15,7 +15,7 @@ import { recycleNodesInto } from 'relay-runtime'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import type { MemoryTabDiff_query$key } from '../../__generated__/MemoryTabDiff_query.graphql'
 import type { LiveWorldProps } from './world-live/use-scene'
-import { useWorldReader, type CurrentReading } from './world-reader'
+import { observerLimits, useWorldReader, type CurrentReading } from './world-reader'
 import type {
   MemoryTabWorldMemoryQuery,
   MemoryTabWorldMemoryQuery$data,
@@ -25,7 +25,6 @@ import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { isDismissEscape } from '../../lib/keyboard'
 import { err, ok, type Result } from '../../lib/result'
-import { isCount } from '../../lib/type-guards'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import {
   Suspense,
@@ -456,10 +455,8 @@ function mapWorldMemoryData(
     }
   }
 
-  const limits = data.observerLimits
   return ok({
-    observerLimits: isCount(limits?.questionChars) && limits.questionChars > 0
-      && isCount(limits?.excerptChars) && limits.excerptChars > 0 ? limits : null,
+    observerLimits: observerLimits(data.observerLimits),
     world: {
       ledgerState,
       ...(observedRev !== null && { observedRev }),

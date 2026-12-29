@@ -367,13 +367,14 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
       `}
       <label className="ap-field">
         <span>OAuth Client ID</span>
-        <input className="ap-input mono" ref=${focus.input} required readOnly=${busy}
+        <input className="ap-input mono" ref=${focus.input} required readOnly=${busy} aria-describedby=${describedBy}
           value=${draft.clientId} onInput=${edit('clientId')} />
       </label>
       <label className="ap-field">
         <span>OAuth Client Secret</span>
-        <input type="password" className="ap-input" autoComplete="new-password" readOnly=${busy} required=${needsSecret}
-          disabled=${draft.clientSecret === null} aria-describedby=${scopeId}
+        <input type="password" className="ap-input" autoComplete="new-password" readOnly=${busy}
+          required=${needsSecret && draft.clientSecret !== null} disabled=${draft.clientSecret === null}
+          aria-describedby=${describedBy}
           value=${draft.clientSecret ?? ''} onInput=${edit('clientSecret')} />
       </label>
       ${replacing && !confidential && html`
@@ -385,7 +386,7 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
       `}
       <label className="ap-field">
         <span>OAuth Scopes</span>
-        <input className="ap-input mono" placeholder="공백으로 구분" readOnly=${busy} required=${replacing} disabled=${published}
+        <input className="ap-input mono" placeholder="공백으로 구분" readOnly=${busy} required=${replacing && !published} disabled=${published}
           aria-describedby=${describedBy} value=${draft.scopes ?? ''} onInput=${edit('scopes')} />
       </label>
       ${canClearRestriction && html`

@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, within } from '@testing-library/react'
 import { html } from '../../lib/html'
 import type { IdentityConnection } from './keeper-identity-connections'
 import type { KeeperToolCallEntry } from './types'
-import { connectorCalls, type TimelineSource } from './connector-timeline-model'
+import { connectorCalls, receiptRow, type TimelineSource } from './connector-timeline-model'
 import { repeatedCalls, streamItems } from './connector-timeline-turns'
 import { ConnectorTimeline } from './connector-timeline'
 
@@ -52,6 +52,36 @@ describe('Connector calls by Keeper turn', () => {
     ])
     expect(streamItems(again).map(item => item.kind === 'turn' ? item.rows.length : 0)).toEqual([2, 2])
     expect(repeatedCalls(again).size).toBe(2)
+  })
+
+  it('groups only ordinary receipts of an identical route, day, event and disposition', () => {
+    const receipt = { ts: at, keeper: 'digest', service: 'webhook', kind: 'webhook_in',
+      state: 'received', label: 'reviews', installation: 'builds', http: null, receiptId: null, detail: null } as const
+    const one = receiptRow({ ...receipt, id: 'a' })
+    const two = receiptRow({ ...receipt, id: 'b', ts: at - 400 })
+    const entries = [
+      one,
+      receiptRow({ ...receipt, id: 'reject', kind: 'webhook_rejected', state: 'rejected', http: 401 }),
+      receiptRow({ ...receipt, id: 'unsent', kind: 'webhook_out', state: 'unconfirmed', http: 503 }),
+      receiptRow({ ...receipt, id: 'not-forwarded', kept: true }),
+      receiptRow({ ...receipt, id: 'other', keeper: 'second' }),
+      receiptRow({ ...receipt, id: 'another-route', label: 'other' }),
+      receiptRow({ ...receipt, id: 'another-installation', installation: 'archive' }),
+      receiptRow({ ...receipt, id: 'other-day', ts: at - 86400 }),
+      receiptRow({ ...receipt, id: 'repeated', delivery: { count: 2, firstAt: at, lastAt: at + 5 } }),
+      receiptRow({ ...receipt, id: 'push', delivery: { count: 1, firstAt: at, lastAt: at, githubEvent: 'push' } }),
+      two,
+    ]
+    const items = streamItems(entries)
+    const group = items[0]
+    expect(group?.kind === 'webhooks' && group.rows.map(r => r.id)).toEqual([one.id, two.id])
+    expect(items.slice(1).map(item => item.kind === 'row' && item.row.id)).toEqual(entries.slice(1, -1).map(r => r.id))
+    expect(streamItems(entries, false)).toHaveLength(entries.length)
+    const view = render(html`<${ConnectorTimeline} sources=${[source]} rows=${[one, two]} sourcesReady renderResult=${() => null} />`)
+    const folded = within(view.getByRole('region', { name: 'digest · 웹훅 수신 2건 · builds / reviews' }))
+    expect(folded.queryAllByRole('article')).toHaveLength(0)
+    fireEvent.click(folded.getByRole('button', { name: /웹훅 수신 2건/ }))
+    expect(folded.getAllByRole('article')).toHaveLength(2)
   })
 
   it('folds a turn into one line that opens to its calls', () => {

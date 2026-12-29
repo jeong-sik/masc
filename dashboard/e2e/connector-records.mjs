@@ -3,8 +3,8 @@ import { connectorTimelinePath } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { resizeDashboard } from './theme-inspection.mjs'
 
-// One timeline containing the three kinds of group, a single message and a
-// webhook with no Keeper. Only the first four have a selection control.
+// Conversations, turns, decisions and receipts share the selection gutter.
+// No webhook here belongs to a Keeper.
 async function withRecords(page, origin) {
   const at = Date.parse('2026-12-09T16:45:59+09:00') / 1000
   const message = (id, age, channel, text) => ({
@@ -16,13 +16,21 @@ async function withRecords(page, origin) {
   // A busy turn splits the two directions of the conversation across
   // raw pages. Both messages must be attached by the first click.
   const reply = message('b', 90, 'release', '새 버전이 올라왔습니다.')
+  const binding = { keeper: null, service: 'webhook', installation: 'builds', label: 'review' }
+  const webhook = Array.from({ length: 85 }, (_, i) => ({
+    ...binding, id: (i + 1).toString(16).padStart(64, '0'), ts: at - 135 - i,
+    kind: 'webhook_in', state: 'received', kept: true, http_status: null,
+  }))
+  const refused = { ...binding, id: '9'.repeat(64), ts: at - 153.5,
+    kind: 'webhook_rejected', state: 'rejected', http_status: 403 }
   const entries = [
     message('a', 0, 'release', '배포 후에 모바일 화면도 확인했어요. 변경 사항을 정리해 둘게요.'),
     message('c', 80, 'design', '다음 회의에서 검색 결과 화면을 같이 봐요.'),
     { ...reply, kind: 'reply', state: 'confirmed', message: { ...reply.message, writer: 'keeper', author: null, author_id: null } },
     { id: 'd'.repeat(64), ts: at - 190, keeper: null, service: 'webhook', kind: 'webhook_out',
       state: 'confirmed', label: 'deployed', installation: 'builds', http_status: 202 },
-  ]
+    ...webhook, refused,
+  ].sort((a, b) => b.ts - a.ts)
   const resolved = [110, 130].map(age => ({
     id: 'approval-' + age, keeper_name: 'dawn', tool_name: 'outside_text_auto', event: 'resolved',
     turn_id: null, task_id: null, goal_id: null, decision: 'approve', decision_kind: 'approve',
@@ -46,6 +54,10 @@ async function withRecords(page, origin) {
   ])
   await page.route(url => url.origin === origin && responses.has(url.pathname), route =>
     route.fulfill({ json: responses.get(new URL(route.request().url()).pathname) }))
+  await page.route(url => url.origin === origin && url.pathname === '/api/v1/external-activity'
+    && url.searchParams.get('webhooks') === 'problems', route =>
+    route.fulfill({ json: { schema: 'masc.external_activity.v1', next: null,
+      entries: entries.filter(row => row.service !== 'webhook' || row === refused) } }))
   await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
     const req = route.request()
     const query = parseGraphqlRequest(req.url(), { body: req.postData() })
@@ -93,16 +105,23 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   const group = thread.locator('header').getByRole('checkbox')
   await group.waitFor()
   await list.locator('.ct-turn-head').waitFor()
-  await list.locator('.ct-approval-head').waitFor()
+  await list.locator('.ct-approvals .ct-approval-head').waitFor()
+  const hook = list.getByRole('region', { name: /웹훅 수신 85건/ })
+  await hook.waitFor()
   await choose('glass')
   await page.mouse.move(0, 0)
   const { targets, checks } = await checkTargetColumns(page)
   assert.equal(checks.length, 4)
-  assert.equal(targets.length - checks.length, 1, 'The webhook has no Keeper to ask')
+  assert.equal(targets.length - checks.length, 3, 'The webhook group, refusal and send have no Keeper to ask')
   console.info('Connector record targets', size, JSON.stringify(targets))
   await capture(page, size + '-connector-records')
 
   const press = target => size === 'phone' ? target.tap() : target.click()
+  await press(page.getByRole('button', { name: '웹훅 문제만' }))
+  await hook.waitFor({ state: 'detached' })
+  await list.getByText('HTTP 403', { exact: true }).waitFor()
+  await press(page.getByRole('button', { name: '웹훅 모두 보기' }))
+  await hook.waitFor()
   await press(group)
   assert(await group.isChecked())
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
@@ -123,7 +142,7 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   // Keep a wide timeline beside the docked question panel. A filtered source
   // is rendered outside the stream, even when it is a normal Slack message.
   if (size === 'desktop') await resizeDashboard(page, { width: 1840, height: 940 })
-  const single = list.locator('[data-ct-nav-index] > article[data-flow="in"]')
+  const single = list.locator('[data-ct-nav-index] > article[data-flow="in"]').filter({ has: page.getByRole('checkbox') })
   await press(single.getByRole('checkbox'))
   const tools = page.getByRole('button', { name: '도구 호출', exact: true })
   const folded = !await tools.isVisible()

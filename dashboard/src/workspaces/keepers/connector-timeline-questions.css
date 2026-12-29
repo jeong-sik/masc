@@ -21,6 +21,8 @@
 }
 .ct-approval-head .ct-turn-toggle:hover { background: var(--ct-wash); }
 .ct-approval-head strong { color: var(--ok-fg); font-weight: 600; }
+.ct-webhooks .ct-approval-head strong { color: var(--info-fg); }
+.ct-webhooks .ct-kept { color: var(--ct-muted); font-size: var(--fs-12); }
 .ct-approval-clock { max-width: 6em; line-height: 1.3; }
 .ct-approval-keeper {
   color: var(--fg-2);

@@ -81,7 +81,6 @@
   border: 1px solid var(--pb-hairline);
   border-radius: var(--card-radius);
   background: var(--pb-surface-subtle);
-  scrollbar-gutter: stable;
 }
 .pb-book-contents { grid-area: contents; position: relative; padding: var(--sp-1); }
 .pb-book-contents p { padding: var(--sp-2); font-size: var(--fs-13); }
@@ -154,6 +153,10 @@
 }
 .pb-book-launch { margin-block: var(--sp-2); }
 .pb-book-launch a.pb-btn { color: var(--pb-blue); border-color: currentColor; }
+.pb-book-example {
+  --pb-lesson-padding: var(--sp-4);
+  --pb-lesson-aside: minmax(17.5rem, 25%);
+}
 .pb-book-example .pb-book-launch button { margin-inline-start: auto; }
 .pb-book .pb-book-text {
   max-width: 88ch;

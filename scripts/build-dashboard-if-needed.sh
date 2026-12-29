@@ -250,7 +250,12 @@ needs_rebuild() {
   # hidden entries other than .env* (scratch of tools, not read by the build).
   # A file seen here that the build does not read costs one rebuild, once.
   local newer_input=""
-  newer_input="$(find "$DASHBOARD_DIR" \
+  local -a input_dirs=("$DASHBOARD_DIR")
+  # The Patchbay reader also bundles the server's example files with Vite.
+  if [ -d "$REPO_ROOT/docs/examples/patches" ]; then
+    input_dirs+=("$REPO_ROOT/docs/examples/patches")
+  fi
+  newer_input="$(find "${input_dirs[@]}" \
     \( -name node_modules -o \( -name '.*' ! -name '.env*' \) \) -prune \
     -o -type f -newer "$STAMP" -print -quit)"
   if [ -n "$newer_input" ]; then

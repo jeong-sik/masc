@@ -1,9 +1,11 @@
 import { defineConfig } from 'vitest/config'
+import { dashboardFiles } from './dev/dashboard-files'
 import { dashboardRelayPlugin } from './dev/relay-plugin'
 import { remoteMcpPlugin } from './dev/remote-mcp'
 import { withoutSoundProgramPlugin } from './dev/sound-program-plugin'
 
 export default defineConfig({
+  server: { fs: dashboardFiles },
   plugins: [dashboardRelayPlugin(), remoteMcpPlugin(), withoutSoundProgramPlugin()],
   // vite.config.ts defines both from what the build reads; tests have no
   // source identity and no bundle, so they send document texts.

@@ -1,6 +1,8 @@
 // Walk the product from the rack as well as from a shared chapter address.
 // The page is backed by the gallery's empty test workspace.
 import assert from 'node:assert/strict'
+import { resizeDashboard, setContrast } from './theme-inspection.mjs'
+import { THEME_PRESETS } from '../src/lib/appearance-names.ts'
 import { patchbayManualPath, patchbayPracticePath } from '../src/routes/paths.ts'
 
 export async function checkRackHandbook({ page, size, capture, choose, visit }) {
@@ -16,11 +18,15 @@ export async function checkRackHandbook({ page, size, capture, choose, visit }) 
   }
   const shot = async (name, detail) => {
     if (detail) await detail.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await capture(page, size + '-rack-handbook-' + name)
     const overflow = await book.evaluate(el => [el, el.querySelector('.pb-book-grid'), el.querySelector('article')]
       .filter(part => part.clientWidth && part.scrollWidth > part.clientWidth + 1)
-      .map(part => [part.className, part.scrollWidth, part.clientWidth]))
+      .map(part => ({
+        pane: part.className, total: part.scrollWidth, available: part.clientWidth,
+        protruding: [...part.children].filter(child => child.getBoundingClientRect().right >
+          part.getBoundingClientRect().left + part.clientLeft + part.clientWidth + 1).map(child => child.className),
+      })))
     assert.deepEqual(overflow, [], 'A reader pane overflows in ' + name)
-    await capture(page, size + '-rack-handbook-' + name)
   }
   const press = name => book.getByRole('button', { name, exact: typeof name === 'string' }).click()
   const outcome = value => book.locator('p[role="status"][data-outcome="' + value + '"]').waitFor()
@@ -33,7 +39,7 @@ export async function checkRackHandbook({ page, size, capture, choose, visit }) 
   await opener.click()
   await chapter('start').waitFor()
   await shot('start')
-  if (phone) await page.setViewportSize({ width: 320, height: 720 })
+  if (phone) await resizeDashboard(page, { width: 320, height: 720 })
   await go('rack')
   await press(/작업 제출/)
   await press(/채널로 답장/)
@@ -46,6 +52,11 @@ export async function checkRackHandbook({ page, size, capture, choose, visit }) 
   await book.getByRole('checkbox').check()
   await press('제출 신호 보내기')
   await outcome('closed')
+  assert(await book.locator('.wiring p[data-outcome]').evaluate(status => {
+    const pane = status.closest('article').getBoundingClientRect()
+    const answer = status.getBoundingClientRect()
+    return pane.top <= answer.top && answer.bottom <= pane.bottom
+  }), 'Sending a signal left its result outside the reading pane')
   await shot('gate', book.locator('.chassis'))
 
   const search = book.getByRole('searchbox')
@@ -97,6 +108,28 @@ export async function checkRackHandbook({ page, size, capture, choose, visit }) 
     const match = node.querySelector('summary').getBoundingClientRect()
     return pane.top <= match.top && match.bottom <= pane.bottom
   }), 'The search result stayed outside the reading pane')
+  // A change of theme must preserve an exercise in progress and its usable controls.
+  if (phone) await resizeDashboard(page, { width: 390, height: 844 })
+  await go('judges')
+  await press('초안에서 분리')
+  const trial = book.locator('.split-example aside')
+  for (const preset of THEME_PRESETS) {
+    await choose(preset)
+    await page.evaluate(() => document.fonts.ready)
+    await press('다른 대화에 게시')
+    await outcome('original')
+    await press('코드 실행')
+    await outcome('moved')
+    const fits = await trial.evaluate(section => [...section.querySelectorAll('button')].every(button =>
+      button.scrollWidth <= button.clientWidth + 1 && button.scrollHeight <= button.clientHeight + 1))
+    assert(fits, 'The action label is clipped in ' + preset)
+    if (preset === 'machine') await shot('machine', trial)
+  }
+  await setContrast(page, 'more')
+  await page.locator('html[data-dashboard-look]').waitFor({ state: 'detached' })
+  await outcome('moved')
+  await shot('contrast', trial)
+  await setContrast(page, 'no-preference')
   await go('tools')
   const course = chapter('tools').getByRole('link', { name: /코스 2/ })
   assert.equal(await course.getAttribute('target'), '_blank')
@@ -113,5 +146,5 @@ export async function checkRackHandbook({ page, size, capture, choose, visit }) 
   await chapter('tools').waitFor()
   await page.getByRole('dialog', { name: '패치베이 사용 매뉴얼' }).getByRole('button', { name: '닫기', exact: true }).click()
   await page.getByTestId('pb-practice-pulse').waitFor()
-  console.info('In-product Patchbay handbook', size, 'local wiring, gate, split, trace, draft, chapter and tools lesson')
+  console.info('In-product Patchbay handbook', size, 'local wiring, gate, split, trace, draft, chapter, tools lesson, themes and high contrast', THEME_PRESETS.length)
 }

@@ -1,5 +1,229 @@
 ## [Unreleased]
 
+## [0.94.0] - 2026-12-29
+
+### Added
+
+- The operator tool `masc_sandbox_volume_choose_again` asks again which work volume an Apple container Keeper uses: stay, copy the older volume other workspaces may share, change to another volume of this Keeper that is still there, or start empty. The Keeper goes on with its present volume until the answer, which applies the next time its sandbox starts. When a copy fails or the server stops during it, the Keeper goes on with its present volume and the operator is asked again. No volume a Keeper worked on is deleted and no files are merged.
+- When a restart cuts a run and its request starts again from the message, the Keeper is told which
+  MASC tool calls had started and have no recorded result, each with its main argument, such as the
+  command. It can check whether a call took effect before it does the same again.
+- On the design board a person can drag an element of a draft straight from the picture. It comes
+  off the page as a cut-out piece and leaves a hole, and the place where it is let go goes into the
+  proposal. Held at the edge of the view, it scrolls the page on. Escape puts it back. A box around
+  other elements that was chosen from the path is dragged from anywhere in it. A finger scrolls the
+  page, and moves a piece by its handle.
+- A Keeper can show a draft of Design Studio to another Keeper: `design_invite` lets that Keeper in
+  to a design of the one that calls it, and `design_pin` leaves words at an element of a draft, such
+  as `slow-bread/4#e12`. `design_read` lists them under the name of the Keeper. A Keeper that the
+  operator took out of a design comes back only through the operator.
+- The board shows such words with a square pin and the name. On a question they stay away until it
+  has its answer, and they never go to a Keeper as the words of a person.
+- A Keeper can request the first frame of a Slack or Discord video with
+  `keeper_surface_read(mode="file", video_poster=true)`. The same writer
+  and channel checks apply. A video stays a reference by default.
+  A missing or unusable renderer returns an unavailable reading.
+- Keepers can discover the Slack MCP search, thread and file reads their profile
+  permits. Connection checks report disabled, filtered and damaged catalogs.
+  Missing Slack app credentials stop sign-in before browser consent.
+  An incomplete app cannot replace a working Slack registration.
+  Slack writes remain subject to the existing approval rules.
+- `keeper_surface_read` can read a past upload with `mode="file"`. In Slack
+  the message sender and original file creator must be the same
+  verified principal. A re-share cannot authorize another person's file. In Discord it must be
+  from the requesting user in the current channel. Other authors' files
+  return metadata only. Images, documents and audio use the existing
+  readers. Video results identify the stored reference.
+- The dashboard's Disk tab and the TUI's sandbox summary show how many Apple container volumes the Keepers of a workspace left, and how much disk they take. The server reads them with its periodic volume report: shortly after it starts and then every six hours. Only volumes that the workspace's volume records name are counted. So a volume of the older name is left out while no record says that the Keeper left it, also when the Keeper was removed before this version; and one that another workspace still uses can be counted. `masc_sandbox_old_volumes` lists them all and says which can be deleted.
+- The operator tool `masc_sandbox_old_volumes` lists the Apple container volumes that Keepers of a workspace no longer start on, with their size, the workspaces named on them and what keeps each from being deleted. It deletes only the volumes named in `delete`, and judges each again right before. A volume that names no workspace, or one that has not left, is kept. A workspace whose folder is missing also keeps its volume, until the operator names it in `gone_workspace`. So does a Keeper of this workspace that has not started its sandbox since the upgrade, because it may start on the volume.
+- Compare the same Patchbay connections in vertical and horizontal layouts in `patchbay-themes.html`. Switch between the two enlarged views, or compare an approval with the tool run that followed it.
+- Inspect the size of each prompt block, the versions of memories included in a recorded model request and the overlap between delegated Keeper turns in Patchbay. Follow a delegation to its executing turn and the turn that received its answer.
+- Follow an approval from its recorded request through a decision, grant use or unused close, tool results and Slack or Discord acknowledgement in Patchbay. New completed one-shot posts can identify the corresponding decision. Older posts without this reference remain attributed to their turn.
+- In Patchbay, operator administrators can follow a turn's thought forks through worker execution, admission to the parent queue and receipt by a later turn. The view excludes proposal contents and raw receipts.
+- Search a saved cable's retained deliveries by date, result, recipient, channel ID or record reference. Keep the selected page while new deliveries arrive and look further back for the receiving turn.
+- Follow a queued delivery through turn close and inspect how much of each wait overlapped other work on that Keeper. The chart separates observed intervals from unaccounted time.
+- Patchbay operators can pick a Keeper and an action, then connect an existing judge or add a new judge and its cable in one draft edit. The offline comparison shows the form and the resulting branches.
+- Run `pnpm exec tsx fixtures/patchbay/export.ts` in `dashboard/` to try Patchbay wiring, approval rules and decision history offline. The manual `dashboard-looks` CI artifact also includes an HTML file for comparing desktop and phone captures.
+- Pin one Patchbay run and compare its timing, model input and delivery evidence with another recorded run. Inspect the longest tool call in an overlapping turn and simulate queue order or independent delegations without changing the live workflow.
+- Patchbay shows the eight steps from an input to a Keeper turn ending. Select a saved cable and event to inspect each delivery, retry, pending approval, recent decision and recorded tool result. Slack owner mentions now lead to their receiving turns.
+- The time-ordered record follows a Gate decision into the same Keeper's later turn when that turn received the decision. The record keeps the selected recipient and attempt on refresh and reports gaps in recent history.
+- The card of who may talk to a Keeper in Slack says when that Keeper's work waits for a person: how
+  many approvals, since when, and a link to where they are decided. Before, it read as working while a
+  guest's request was held.
+- The same card shows which calls wait for a person because of a guest, and whether answers to guests
+  are reviewed before they go. Rules that cannot be read are shown as unread, not as none.
+- 세계 보기에서 **기억 전체 선택**을 누르면 다른 장소의 자료를 보내지 않고 선택한 기억 범위 전체에 질문할 수 있습니다.
+- 기간 안의 변경을 모두 물으면 서버가 조회 구간과 기록을 대조합니다. 답 아래에서 질문 당시의 기간을 확인할 수 있습니다.
+- Open the live World view from World Memory or a Flow illustration. Follow a Keeper to its Task and Goal, inspect a past memory change, and read recent Board and Candle activity. Administrators can ask a themed guide to describe selected records with sources or imagine a scenario without changing the workspace.
+
+### Changed
+
+- Removing an Apple container Keeper now also writes on its older work volume (`masc-keeper-work-<name>`) that this workspace left it, when the workspace was named there.
+- An Apple container Keeper no longer starts on a work volume whose owner masc cannot tell. When the older volume (`masc-keeper-work-<keeper>`) names another workspace, the workspace folder moved, a removed Keeper of the same name left its volume, a copy did not finish, or the volume is gone, the guest does not start and the operator gets a question: copy the files to a volume of this workspace, start empty, or stay on the volume. Until the answer, sandbox commands end with `microvm_volume_choice_waiting`, and the sandbox status says so. A volume only this workspace uses is used without a question. No answer deletes the original.
+- A Keeper that gets the answer it was waiting for, or that finds a tool call an interrupted turn left open, no longer encodes its whole history again to save it: only the messages it adds are encoded, and a turn that read the end of its history no longer reads the rest to close that call. Going on after a pause, a retry or an approval compares the stored history with the point it stopped at without reading that point's messages again. The stored history is the same.
+- The design board asks for up to eight pictures at once and sends up to three such questions
+  beside what a person asks and does. Before, each picture was a request of its own, and one began
+  only when the one before had come.
+- The design board opens without waiting for the list of all plugins. While its worker runs, it no
+  longer reads that list again whenever some plugin wrote something down.
+- The operator's port of Lane Add-ons takes `installation_id` and `addon_id` in place of a worker's
+  `instance_id` and `expected_incarnation`, for a page that need not know which worker runs.
+- An element of a draft stands out under the mouse, and its outline snaps shut at the press.
+  Before, each press and each moved pin asked the studio what lay there, and the outline came with
+  the answer. The board now asks for the measured elements of a picture once, when the pointer
+  first comes to it, and the engine that answers is started when a design is opened.
+- The pin of a word that is still to be written is held by its head. A press at its tip is one on
+  the element there.
+- Design Studio answers while it draws. Before, a Keeper's `design_draw` or `design_edit` held up
+  every other call to the installation for up to ten seconds, also the board of a person who only
+  wanted to look. A worker of another Lane Add-on can do the same with the `lane_wait` port that
+  `docs/guides/lane-addon-toml.md` describes.
+- A Keeper's call to Design Studio waits up to thirty seconds for its drawing, no longer ten. So
+  it gets most drawings with its first answer and does not have to call again.
+- Words that a person leaves on a draft in Design Studio reach the Keeper that drew it at once, as
+  that person's message in their conversation. Before, they stayed on the picture until somebody
+  also sent a revision request or the Keeper read the design again. Words on the drafts of a
+  question that waits go along with its answer. A Keeper that ends the question first hears them
+  from `design_show`.
+- Such words are about the element that the person picked at that place, such as the whole card
+  around a label, and no longer always about the innermost one. The message has its address, such
+  as `slow-bread/4#e12`, which `design_read` and `design_look` take.
+- Slack MCP reads, including private search when authorized, now count as
+  `sends_to_network`. An `[[outside_text]]` rule asking only for
+  `writes_outside` no longer asks before these reads. Include
+  `sends_to_network` in `ask` to retain that approval step.
+- When a Patchbay preview stops on several branches, each reason below the rack selects its cable. Animated signals on the shelf stop at their markers and short wires show their direction inside the caption.
+- Patchbay announces the starting jack along with the number of stopped connections so screen reader users can distinguish previews with the same count.
+- The wiring guide explains why a receiving jack refuses a connection. Preview stops remain marked on the wire after the pulse fades, and selecting a wire keeps focus on the rack until its settings are opened.
+- Closing connection settings returns focus to the wire. When the pointer leaves a receiving jack, the wiring guide returns to the jack that still has keyboard focus.
+- Patchbay now carries the dashboard theme through the rack, jacks, cables, connection settings and approval paths. The wiring guide connects its steps and marks the current one on desktop and phone.
+- The diagram draws signals returning to the same module at separate receiving jacks. The original Mermaid graph keeps the loops. On narrow screens, the channel and status sit below the route.
+- Patchbay puts editable cables and the shared tool-approval branches on one rack. Connect a first cable with the wiring guide, preview where its condition stops a signal, and open exact saved cable passages or recent Keeper approval decisions from the rack.
+- A Keeper that goes on after an approval, a retry or a restart no longer encodes its whole history again when it saves the checkpoint it just read: only the messages it adds are encoded. The stored history is the same.
+- A memory commit by one Keeper makes the shared memory read that Keeper's history again. It no longer decodes the unchanged history of every other Keeper.
+- A Slack guest's message now shows where its turn stands, as the owner's does: 👀 when the Keeper's queue takes it, ⏳ while the turn runs, and ✅, ❌ or ⏹️ at the end. A guest whose turn ends without an answer still gets the private notice. The reactions stop when the invitation is revoked.
+- 공유 기억의 충돌 탭과 세계 보기에서 정리 모델의 분류를 열면 지금 남아 있는 원문을 대조할 수 있습니다. 사라진 원문과 저장소를 읽지 못한 경우를 구분합니다.
+- The World guide can select evidence from the whole visible scene. It shows source counts and checks a draft against its citations in a separate model call. Whole-scene questions normally use three calls and focused questions two.
+- 세계 보기에서 기간 내 변경과 현재 공유 중인 기억을 따로 살펴볼 수 있습니다. 현재 기억에 연결된 다른 주장을 따라가거나 함께 질문할 수 있습니다.
+- 세계 해설 서버가 원장에서 기억을 직접 읽고 두 판의 순서와 읽기 권한을 다시 확인합니다. 초안이 인용하지 않은 충돌 기록도 검토할 수 있습니다.
+
+### Fixed
+
+- Keep the Firecracker VM inventory available when a guest starts or is removed during listing (#64611).
+- When the server is killed while a Keeper answers a message, the Keeper goes on with the
+  results of the tools it had already run. Before, its first request after the restart could hold
+  only the last of them, without the message itself, and the Keeper ran the earlier tools again.
+- Saving a group from the settings editor no longer replaces a group file that is a symbolic link.
+  Its members already could not read such a file. The save is now refused as well, and the link stays.
+- The settings API refuses to change a group file that does not parse, such as one with a blank name.
+  The settings editor already could not open such a file. Correct the file by hand first.
+- A call that an Admin's PAT makes on an Operator Keeper now says which effect the scope of the PAT lacks: `manage_operator_keeper`, `manage_own_keeper`, or both at once. Before, `masc_keeper_msg`, `masc_keeper_runtime_assign`, the Keeper routes and the GraphQL fields that read a Keeper's sandbox, sandbox logs and tools answered `caller is not authorized for this Keeper`, the same as for a Keeper of another person. A person's Keeper and a name nobody registered still get that sentence.
+- Removing a Keeper that was the only one recorded on its older Apple work volume no longer ends with `microvm_volume_ownership_unprovable`. The volume and its files are kept as before.
+- A server restart no longer fails the request that a Keeper was answering. The next start puts the
+  request back where it stood in the Keeper's queue and runs it again, whether the server was
+  stopped or died. An Agent API call that was still open goes on from its last checkpoint. Every
+  other run starts again from the message, also one of Claude Code, Codex or another official
+  client. The Keeper is told that an earlier run was cut off and that what it did stays done.
+- A request still fails at a restart when a person had stopped its run, when an Agent API call of
+  the run ended while nobody knows what one of its tools did, when the run had taken a person's
+  answer that nothing else holds, or when nobody knows whether its reply to Slack or Discord was
+  sent. Its line in the chat says so. A run of Claude Code, Codex or another official client that
+  was cut while a tool ran does not fail for it. It starts again from the message.
+- On macOS 27, installing the Music Studio programs compiles arrangement playback and MIDI output without warnings. When an audio player cannot start, playback stops and reports the error. A MIDI message that CoreMIDI could not put in its send list is reported and is not sent.
+- The connector timeline now keeps a loaded thread or turn together across display pages. Selecting a thread includes its matching replies, and later arrivals stay unselected.
+- The connector timeline lines up checkboxes and timestamps for conversations, tool calls, automatic approvals and single records. Empty checkboxes follow the theme. Expanded threads show each message’s checkbox on the left, and phone layouts keep the Keeper beside the time for grouped calls.
+- A drawing at a single width tells the fonts of that width. It told those of the last width that
+  nobody had asked to see.
+- Now and then the engine of Design Studio waited five minutes for the picture of a page and gave up:
+  the page had already drawn something newer than what its window waited for. The window takes the
+  newer one now.
+- Recent Gate decisions in the connector timeline and dashboard now use the same decision history as turn details. Approval requests and summary updates no longer displace decisions or make history appear incomplete.
+- Keeper settings guide admins through the required Slack MCP app setup before opening a login. Saving the same OAuth app preserves its scope restrictions unless the operator edits them.
+- Slack messages preserve styled text, link labels, code languages, task
+  sources and legacy attachment fields. Keepers validate nested rich text,
+  image sources and plan tasks before posting. Notifications in blocks
+  are included in the approved recipients. Templates and authored tables
+  share the same text budget.
+- Direct Slack charts and generated charts share the same limits and label
+  checks. Video, button and data table fallback fields are checked before
+  posting and on approval replay.
+- File comments and notifications use one recipient list. A group named
+  in the text is no longer mentioned a second time in a prefix. Questions
+  treat group tokens as ordinary text.
+- Context actions accept feedback or icon buttons only. Malformed controls
+  and unknown message blocks fail before a post. On receipt a malformed
+  layout fallback leaves its primary rows visible.
+- A pending task can appear in a plan. Empty paragraphs in received
+  messages keep their spacing. Slack preview text carries an unknown
+  writer alongside the author of the original message.
+- Local history and live Slack reads keep the sender label separate from
+  preview authorship. An older row without a preview marker retains its
+  sender and adds an unknown writer. A reaction carries only its sender.
+- Slack controls must fit their position in a section, action row or
+  input. Invalid menu options, numeric inputs and workflow triggers
+  are refused before posting or replaying an approval.
+- A Keeper sees Slack images identified by file ID in blocks and the same
+  visible Discord uploads in a live read as in a new message. Discord
+  history omits signed download URLs, controls, covered attachments,
+  forwarded snapshots and automatic link previews. Rich embed text is
+  still visible.
+  Text, log, patch and transcript uploads use the same format checks on
+  both services.
+- Live Discord reads follow the channel's current Keeper. An exact channel
+  assignment takes precedence over a thread parent or server. A newly
+  learned thread parent can supply the binding. Reassignment during a read
+  withholds the response.
+- Deleting the patch that answers a Keeper's Slack guests now says so before the
+  second press. The guests stayed registered, and each of their messages failed
+  with nothing on the screen that had warned of it.
+- Patch saves and deletions leave an audit row with the account, the patch id
+  and the outcome. So does a change that the patch store refuses. A deleted patch
+  left no trace before.
+- In the offline Patchbay exercise, tapping the cable brings its condition selector into view. The touch target is wider while the painted line stays thin.
+- On narrow phones, Patchbay keeps the cable layer inside the rack when opened. The offline example also fits after rotation and keeps both comparison selectors within reach.
+- The offline Patchbay viewer sets the picture title before taking focus. Closing it returns focus to the thumbnail that opened it, even after switching pictures.
+- Patchbay keeps module positions, spacing and cable shape when you visit the full shelf and return to the connected modules. The rows grow with larger dashboard text and the default gap adjusts to the available width.
+- Patchbay can compare waits when a delivery fell in a gap within the loaded page, even on long-running Keepers. It flags clock conflicts across pages and clears the pinned comparison when the selected Keeper history is no longer accessible.
+- A Slack guest code that nobody has used yet still works after the server restarts, until its
+  24 hours are over. Before, a restart ended every such code, and the person who then sent one
+  was told only that the invitation could not be checked. The server keeps a digest of each code
+  in `.masc/auth/slack-guest-codes.json`, not the code.
+- The invitation text that a Keeper's owner copies for a Slack guest names the app as Slack shows
+  it. Before, it named the Keeper, and a guest who searched Slack for that name did not find an app
+  with another name. When the name could not be read, the card says so and the text names the Keeper.
+- A person who becomes a Slack guest is told to send again what they wrote before that. The app
+  never answers those messages, and nothing said so.
+- A Keeper's `keeper_surface_post` to Slack now mentions the people its text calls with `<@ID>`. Before, only ids in `mention_user_ids` became mentions: a `<@ID>` in the text went out as plain text while the Keeper heard `posted`. An id that is neither a participant nor a member of the channel stops the post and is named in the refusal. A person the text calls is no longer named again on the line above it.
+- A Keeper's turn shows the Slack ids of the people a message mentions by name,
+  so its answer can mention them. An answer in the channel may mention those
+  people even when they never wrote there.
+- 기억 정리기가 같은 설명을 쓴 두 주장을 따로 기록할 수 있습니다. 새 그룹에 속할 원문을 직접 지정하며, 새 충돌은 서로 다른 원문 두 건 이상이 연결됐을 때만 저장합니다. 기존 기록과 식별자는 유지됩니다.
+- 월드 메모리에서 후속 기억을 편집해도 대체 당시 문장이 유지됩니다. 당시 판을 확인할 수 없거나 지금 볼 수 없는 기억은 대체 설명에 쓰지 않습니다.
+- 공유 기억의 충돌과 구체화 이력은 관계를 기록한 시점의 두 문장을 보여 줍니다. 지도로 이동하면 각 기억의 현재 판을 읽을 수 있습니다.
+- 지도와 원장을 다시 맞추는 동안 관계 문장을 숨긴 경우와 기록 당시의 근거를 찾지 못한 경우를 구별합니다.
+- 세계 해설에서 긴 기억의 마지막 문장까지 검토합니다. 자료를 고른 뒤 관련 없는 기억이 추가되거나 문구가 수정돼도 답변이 중단되지 않습니다. 선택한 근거의 변경과 접근권 철회는 계속 확인합니다.
+- World questions stay with their original record as updates arrive. Live narration follows changes beyond the first row and hides answers whose source records have changed or disappeared.
+- 세계 보기에서 선택한 기간과 실제로 확인한 첫 변경·마지막 변경 시각을 나눠 보여 줍니다. 조회 뒤에 원문 근거가 사라지면 다시 읽은 후 질문할 수 있습니다.
+
+### Performance
+
+- The engine of Design Studio shares the widths of a page out between two pages, and looks at both
+  beside each other. Two sample pages at 390 and 1440 took a quarter to a third less time to draw, on
+  Linux with four processors and on macOS with three.
+- The engine of Design Studio takes one full-size picture less for each width that nobody asked to
+  see, and asks for the fonts of all words of a page at once.
+- Returning to a design history reuses the draft cards while the board checks for changes. The board stops tracking the position of each thumbnail once its picture is ready.
+- Design Studio can skip laying out distant drafts when you return to a history. Cards keep their measured height until their contents or the available width changes. A focused thumbnail opens on the first click in WebKit.
+- Design Studio keeps the cards from the last history while you inspect a draft. Going back restores the same pictures and updates changed notes and comparisons.
+- Keeper의 비밀값을 가릴 때 값마다 정규식을 만들지 않아요. 모든 작업이 바뀌지 않는 찾기 표 하나를 같이 써서, 실행 단위마다 들고 있던 복사본이 없어져요. 가려지는 내용은 전과 같아요.
+- Music Studio opens a saved project on the selected track and in the last score view. While reading a long score, it prepares nearby notation between frames. A jump to a distant measure still draws that measure immediately.
+- Music Studio can return to the previous track of a long original score without engraving the same measures again. Changing the score, width, display style or colours releases the old layout.
+- Opening a score with a different number of tracks no longer makes the track handle resize the score while the browser is delivering size changes.
+- Music Studio switches between an original score and its editor without laying out distant systems again. Returning keeps the scroll position and the selected track.
+- The Board no longer keeps a copy of its posts and comments files in memory, and a new comment no
+  longer reads both files from start to end. It tells a file changed by another program by its
+  identity, size and modification time.
+
 ## [0.93.1] - 2026-12-28
 
 ### Upgrade notes

@@ -616,7 +616,7 @@ let still_current_line ids =
   match
     Prompt_registry.render_prompt_template
       Prompt_names.keeper_context_memory_os_recall_still_current
-      [ "memory_ids", String.concat ", " ids ]
+      [ "memory_id_prefix", ""; "memory_ids", String.concat " " ids ]
   with
   | Ok line -> line
   | Error detail -> fail detail
@@ -645,6 +645,54 @@ let test_a_resume_sends_only_the_facts_the_session_lacks () =
   check bool "a fact that is listed again is sent again" true (lists returned "fact-b");
   check string "an id is named by the first digits of its digest" "sha256:aaaaaaaaaaaa"
     (Keeper_memory_os_types.short_memory_id ("sha256:" ^ String.make 64 'a'))
+;;
+
+let test_held_memory_prefixes_preserve_identity () =
+  use_markdown_prompts ();
+  let module Types = Keeper_memory_os_types in
+  let make digits = Types.ordinary_memory_id_of_digest digits in
+  let a = make (String.make 64 'a') and b = make (String.make 64 'b') in
+  let other_a = make (String.make 12 'a' ^ String.make 52 'c') in
+  let added = make (String.make 64 'd') in
+  let ids = [ b; a ] in
+  let prefix, values = Types.held_memory_id_prefixes ~known:(added :: ids) ids in
+  let matches value =
+    List.filter (String.starts_with ~prefix:(prefix ^ value)) (added :: ids)
+  in
+  check (list (list string)) "each compact name selects its original in delivery order"
+    [ [ b ]; [ a ] ] (List.map matches values);
+  let held = start_holding (memory_turn ~revision:1 ids) in
+  let second = memory_turn ~revision:2 (added :: ids) in
+  let delivery = resume ~held second in
+  check bool "only the new fact needs its full row" true
+    (lists delivery added && not (List.exists (lists delivery) ids)
+     && contains delivery.prompt (String.concat " " values));
+  check bool "holding a short name does not replace the full row identity" true
+    (delivery.held_context = start_holding second);
+  let after_retirement = resume
+      ~held:(start_holding (memory_turn ~revision:1 [ a; other_a ]))
+      (memory_turn ~revision:2 [ a ]) in
+  check bool "a retired row with the same prefix cannot be mistaken for the held one" true
+    (not (lists after_retirement a) && names after_retirement (String.make 64 'a')
+     && not (names after_retirement (String.make 52 'c')));
+  let after_addition = resume ~held (memory_turn ~revision:3 [ a; other_a ]) in
+  check bool "a new row sharing an old prefix arrives intact beside an unambiguous reference" true
+    (lists after_addition other_a && not (lists after_addition a)
+     && names after_addition (String.make 64 'a'));
+  let key = Prompt_names.keeper_context_memory_os_recall_still_current in
+  let override template =
+    match Prompt_registry.set_override key template with
+    | Ok () -> resume ~held second
+    | Error detail -> fail detail
+  in
+  Fun.protect ~finally:(fun () -> Prompt_registry.clear_prompt_override key) (fun () ->
+    let legacy = override "Still present {{memory_ids}}" in
+    check bool "the old template receives independently usable prefixes" true
+      (List.for_all (fun id -> names legacy (Types.short_memory_id id)) ids
+       && lists legacy added && not (List.exists (lists legacy) ids));
+    let missing = override "The session holds earlier facts" in
+    check bool "without the names every row is sent again" true
+      (List.for_all (lists missing) (added :: ids)))
 ;;
 
 (* A new session, a compacted one, and one whose copy was sent as one text hold
@@ -800,6 +848,8 @@ let suites =
   ; ( "memory on resume"
     , [ test_case "a resume sends only the facts the session lacks" `Quick
             test_a_resume_sends_only_the_facts_the_session_lacks
+      ; test_case "held memory prefixes preserve identity through additions, withdrawals and overrides"
+          `Quick test_held_memory_prefixes_preserve_identity
       ; test_case "memory goes out whole when the session holds no fact" `Quick
             test_memory_goes_out_whole_when_the_session_holds_no_fact
       ; test_case "a memory block sent as one text replaces the held facts" `Quick

@@ -6,6 +6,26 @@ type t
 
 include module type of struct include Workspace_memory_inventory end
 
+type original_state =
+  | In_snapshot
+  | Merged_or_revised
+  | Archived_by_molt
+  | Not_in_snapshot
+  | Unresolved
+
+val observe_originals
+  :  base_path:string
+  -> reads_keeper:(string -> bool)
+  -> sources:(string * string) list
+  -> keeper_id:string
+  -> memory_id:string
+  -> original_state
+(** [sources] pairs Keeper names with the exact original ordinary IDs on
+    the requested page. Observe each permitted store once using the Curator's
+    writer checks. The result retains only the requested states. Further
+    queries about unrequested IDs, even from the same Keeper, are [Unresolved].
+    [Not_in_snapshot] makes no claim about validity. *)
+
 val collect : base_path:string -> (t, string) result
 val keepers : t -> keeper list
 (** Every discovered Keeper, in discovery order. *)

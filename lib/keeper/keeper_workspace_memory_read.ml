@@ -2,11 +2,12 @@ let failure ~failure_class detail =
   Keeper_tool_execution.failure_data ~class_:failure_class ~message:detail
     (`Assoc ["ok", `Bool false; "error", `String detail])
 
-type selector = Inventory | Index | Briefing | Search of string | Detail of string
+type selector = Inventory | Index | Conflicts | Briefing | Search of string | Detail of string
 
 let selector = function
   | `Assoc [] -> Some Inventory
   | `Assoc [ "view", `String "index" ] -> Some Index
+  | `Assoc [ "view", `String "conflicts" ] -> Some Conflicts
   | `Assoc [ "view", `String "briefing" ] -> Some Briefing
   | `Assoc [ "query", `String query ] when String.trim query <> "" -> Some (Search query)
   | `Assoc [ "id", `String id ] when String.trim id <> "" -> Some (Detail id)
@@ -15,9 +16,40 @@ let selector = function
 (* Both storage backends implement keeper_workspace_memory_read.toml. *)
 let search_limit = 5
 
-(* The briefing is the World Memory digest. The World store has not rendered
-   one yet, or there is no World store. *)
+(* The Curator has no World Memory briefing. *)
 let no_digest_yet = `Assoc [ "status", `String "pending"; "briefing", `Null ]
+
+(* A proposal names local facts at promotion time. Check their identities
+   only for the requested page, after the World read transaction has closed.
+   Share no source text, paths, IDs, counts or per-proposer breakdown. *)
+let source_states ~reads_keeper ~base_path facts =
+  let module World = World_memory_types in
+  let proposals (fact : World.world_fact) = World.proposals_of_provenance fact.provenance in
+  let sources =
+    List.concat_map proposals facts
+    |> List.concat_map (fun (p : World.proposal) ->
+      List.map (fun id -> p.keeper_id, id) p.source_fact_ids)
+  in
+  let observe =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Workspace_memory_context.observe_originals ~base_path ~reads_keeper ~sources)
+  in
+  let of_proposal (p : World.proposal) =
+    match p.source_fact_ids with
+    | [] -> [ Workspace_memory_context.Unresolved ]
+    | ids -> List.map (fun memory_id -> observe ~keeper_id:p.keeper_id ~memory_id) ids
+  in
+  let name = function
+    | Workspace_memory_context.In_snapshot -> "exact_current"
+    | Merged_or_revised -> "merged_or_revised"
+    | Archived_by_molt -> "molted"
+    | Not_in_snapshot -> "not_current"
+    | Unresolved -> "unresolved"
+  in
+  fun fact ->
+    let states = List.concat_map of_proposal (proposals fact) in
+    `List (List.map (fun state -> `String (name state)) (List.sort_uniq compare states))
+;;
 
 let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
   let fact_json fact =
@@ -60,7 +92,7 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
           , Option.fold ~none:`Null ~some:World_memory_types.world_digest_to_json
               (World_memory_digest.of_visible visible) )
         ])
-  | Index ->
+  | (Index | Conflicts) as view ->
     with_snapshot (fun visible edges ->
       let facts = visible.visible_facts in
       let conflicts = World_memory_view.contradictions ~facts edges in
@@ -68,14 +100,14 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
         `Assoc
           [ "from_fact_id", `String edge.from_fact_id; "to_fact_id", `String edge.to_fact_id ]
       in
-      `Assoc
-        [ "status", `String "available"
-        ; "claims", `List (List.map fact_json facts)
-        ; "conflicts", `List (List.map endpoints conflicts)
-        ; ( "index"
-          , `List
-              (List.map World_memory_types.index_entry_to_json visible.visible_entries) )
-        ])
+      let index =
+        if view = Index then
+          [ "claims", `List (List.map fact_json facts)
+          ; "index", `List (List.map World_memory_types.index_entry_to_json visible.visible_entries)
+          ]
+        else []
+      in
+      `Assoc ([ "status", `String "available"; "conflicts", `List (List.map endpoints conflicts) ] @ index))
   | Briefing ->
     with_snapshot (fun visible _edges ->
       let status, briefing =
@@ -87,6 +119,23 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
   | Search query ->
     (match World_memory_search.find ~reads_keeper ~base_path ~query ~limit:search_limit with
      | Ok { hits; total_matches; all_terms_count } ->
+       let facts =
+         List.filter_map
+           (function
+             | World_memory_search.Fact_hit (_, fact) -> Some fact
+             | Resource_hit _ -> None)
+           hits
+       in
+       let states = source_states ~reads_keeper ~base_path facts in
+       let hit_json = function
+         | World_memory_search.Resource_hit row -> `Assoc (World_memory_types.search_hit_fields row)
+         | Fact_hit (row, fact) ->
+           `Assoc
+             (World_memory_types.search_hit_fields row
+              @ [ "revision", `Int fact.revision
+                ; "lifecycle", `String (World_memory_types.lifecycle_to_string fact.lifecycle)
+                ; "source_states", states fact ])
+       in
        ok_data
          (`Assoc
             [ "status", `String "available"
@@ -95,7 +144,8 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
             ; "all_terms_count", Json_encode.option (fun n -> `Int n) all_terms_count
             ; "query_truncated", `Bool (Option.is_none all_terms_count)
             ; "truncated", `Bool (total_matches > List.length hits)
-            ; "matches", `List (List.map World_memory_types.search_hit_to_json hits)
+            ; "semantic_verification", `String "not_performed"
+            ; "matches", `List (List.map hit_json hits)
             ])
      | Error e -> err_of e)
   | Detail id ->
@@ -108,10 +158,13 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
      with
      | Ok None -> ok_data (`Assoc [ "found", `Bool false; "id", `String id ])
      | Ok (Some (fact, edges)) ->
+       let states = source_states ~reads_keeper ~base_path [fact] in
        ok_data
          (`Assoc
             [ "found", `Bool true
             ; "fact", fact_json fact
+            ; "source_states", states fact
+            ; "semantic_verification", `String "not_performed"
             ; "edges", `List (List.map World_memory_types.world_edge_to_json edges)
             ])
      | Error e -> err_of e)
@@ -122,6 +175,7 @@ let handle_curator ~reads_keeper ~base_path selection =
     match selection with
     | Inventory -> View.inventory ~reads_keeper ~base_path ()
     | Index -> View.summary ~reads_keeper ~base_path
+    | Conflicts -> View.conflicts ~reads_keeper ~base_path
     | Briefing -> Ok no_digest_yet
     | Search query -> View.search ~reads_keeper ~base_path ~query ~limit:search_limit
     | Detail id -> View.detail ~reads_keeper ~base_path ~id
@@ -135,7 +189,7 @@ let handle ~keeper_name ~base_path ~args =
   match selector args with
   | None ->
     failure ~failure_class:Tool_result.Policy_rejection
-      "Expected {}, a nonblank query, a nonblank id, or view=index|briefing; use one selector"
+      "Expected {}, a nonblank query, a nonblank id, or view=conflicts|index|briefing. Use one selector"
   | Some selection ->
     let reads_keeper = Keeper_access.reads_in_turn_of keeper_name in
     match Workspace_memory_ledger.read_source ~base_path with

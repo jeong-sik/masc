@@ -9,15 +9,8 @@ type t =
 
 let fragment = Keeper_memory_os_render.fragment
 
-type line =
-  | Fact of string
-  | More of string
-
-let bullet = "- "
-
-(* The bound is measured on the claims as they are, before escaping, and is
-   filled as a digest is. The longest the overflow line can be is with every
-   fact counted. *)
+(* Measure the escaped bytes the walk actually gets. A whole claim
+   either fits, including its XML entities, or is counted as omitted. *)
 let lines ~max_bytes ~header claims =
   let values omitted = [ "omitted", string_of_int omitted ] in
   let wording =
@@ -38,20 +31,12 @@ let lines ~max_bytes ~header claims =
       ~max_bytes
       ~reserve:(1 + String.length longest)
       ~header_bytes:(String.length header)
-      ~row_bytes:(fun claim -> String.length bullet + String.length claim)
-      claims
+      ~row_bytes:String.length
+      (List.map (fun claim -> "- " ^ String_util.escape_xml claim) claims)
   in
-  let facts = List.map (fun claim -> Fact claim) shown in
   if omitted = 0
-  then facts
-  else
-    facts
-    @ [ More (Keeper_memory_os_render.render_resolved_fragment wording (values omitted)) ]
-;;
-
-let escaped = function
-  | Fact claim -> bullet ^ String_util.escape_xml claim
-  | More text -> text
+  then shown
+  else shown @ [ Keeper_memory_os_render.render_resolved_fragment wording (values omitted) ]
 ;;
 
 let render ~facts =
@@ -68,7 +53,6 @@ let render ~facts =
           [ "fact_count", string_of_int (List.length claims) ]
       in
       lines ~max_bytes:(Keeper_memory_digest.max_rendered_bytes ()) ~header claims
-      |> List.map escaped
       |> String.concat "\n"
       |> Printf.sprintf "%s\n%s" header
   in

@@ -1,26 +1,24 @@
 name = "keeper_workspace_memory_read"
 domain = "memory"
 description = """
-Read shared workspace memory. With no selector, get the inventory including conflict_count when available.
-
-Use view=index to inspect conflicts. Each World Memory conflict names two facts. Pass from_fact_id and to_fact_id separately as id to open each side. Curator claims and conflict groups have their own id.
-
-Use query for up to five lexical matches. total_matches counts visible hits before the limit. The first all_terms_count hits cover every literal term, possibly in a title or facet. The rest are partial. If query_truncated is true, narrow the query. Zero complete matches cannot settle a decision. A world_fact match opens by target_id. A claim that relies on a Keeper you may not read is left out. Use view=briefing for a size-limited list of readable World Memory claims, the canonical ones first. Without a World Memory digest, the status is pending. Check project, task branch, chronology and uncertainty before applying a match. An unavailable claim leaves a gap in the evidence. This tool only reads memory."""
+Read visible shared memory. Omit selectors for inventory. Choose one selector.
+Search returns up to five lexical hits. total_matches counts before paging. The first all_terms_count cover every term including titles or facets. Other hits are partial. Narrow a truncated query. ranking_unavailable marks incomplete ranking.
+Open world_fact by target_id. Check revision, scope, dates and evidence. source_states describes the original local IDs at lookup (exact_current, merged_or_revised, molted into archive, not_current, unresolved). Neither lifecycle nor an ID match verifies meaning."""
 
 defer_loading = true
 
 [[params]]
 name = "id"
 type = "string"
-description = "One World fact ID (fact_id, from_fact_id, to_fact_id or a world_fact match's target_id), or a Curator entry ID. Mutually exclusive with query and view."
+description = "World fact ID or Curator entry ID. Open from_fact_id and to_fact_id separately for a World conflict."
 
 [[params]]
 name = "query"
 type = "string"
-description = "Search terms relevant to the current task or concern. Mutually exclusive with id and view."
+description = "Nonblank terms about the decision."
 
 [[params]]
 name = "view"
 type = "string"
-enum = ["index", "briefing"]
-description = "Use index for the full list including conflicts, or briefing for a size-limited list of the shared claims. Mutually exclusive with id and query."
+enum = ["index", "briefing", "conflicts"]
+description = "conflicts for World pairs or Curator groups, briefing for a bounded World digest if present, index for the entire readable list."

@@ -3,12 +3,22 @@ rfc: "keeper-memory-lifecycle-keeps-only-paths-that-do-work"
 title: "Keeper Memory Lifecycle Keeps Only Paths That Do Work"
 status: Draft
 created: 2026-12-07
-updated: 2026-12-23
+updated: 2026-12-29
 author: vincent
 related: []
 ---
 
 # RFC keeper-memory-lifecycle-keeps-only-paths-that-do-work: Keeper 기억의 한살이를 한 장에 적고, 일하지 않는 길을 지운다
+
+## 구현 현황 (2026-12-29)
+
+4.2절과 5.1절에서 삭제를 제안한 두 기능은 아직 코드에 남아 있다.
+`Librarian_plan`은 `Read (Range _)`에서도 `Molt`를 허용한다.
+`keeper_memory_select`와 공유 기억의 호스트 선택은 같은 정책을 확인하며
+저장소 설정은 `workspace_memory_selection_enabled = false`다. 꺼져 있으면
+해당 도구를 제시하지 않고 호스트도 후보를 읽지 않는다. 켜져 있어도
+공유 기억 도구를 직접 부르거나 불러올 수 있는 요청은 호스트 선택을 쓰지 않는다.
+실제 입력 경로는 [Memory Systems](../spec/12-memory-systems.md#recall-contract)에 정리했다.
 
 ## 0. 요약
 
@@ -115,8 +125,8 @@ type, `transition`, `invalid_transition`, 문자열 변환과 그 시험을 지�
 - `keeper_memory_select` 도구(`lib/keeper/keeper_memory_select.ml:173`)
 
 둘 다 `typesafeai.workspace_memory_selection_enabled` 가 켜져 있어야 돈다.
-기본값은 `false` 이고(`lib/runtime/runtime_schema.ml:721`), 저장소 설정과 운영 설정 어디에도 켜는 줄이 없다.
-그래서 World 사실은 턴마다 골라진 적이 없고, `keeper_memory_select` 는 늘 `unavailable` 을 돌려준다.
+12월 7일 조사 때는 저장소 설정과 운영 설정 모두에서 꺼져 있었다.
+그 기간에는 호스트가 World 사실을 고른 기록이 없었고 `keeper_memory_select` 호출은 `unavailable` 이었다.
 11-01~12-07 에 `keeper_memory_select` 호출은 4번, `keeper_memory_search` 는 3,225번이었다.
 
 같은 고르기 모듈을 쓰던 길이 하나 더 있었다.
@@ -145,7 +155,9 @@ type, `transition`, `invalid_transition`, 문자열 변환과 그 시험을 지�
 
 **결정(2026-12-07): A.** 정답 세트(§6)로 쓸모를 잴 수 있을 때까지 바꾸지 않는다.
 
-**결정(2026-12-23): 32 KiB 로 키운다.** 쓸모를 쟀다.
+**2026-12-23 결정으로 32 KiB를 채택했다.** 당시 재생 실험이 잰 값은
+검색 답 후보가 요약에 포함되는 건수다. 실제 검색 감소, 과금 토큰 절약,
+후속 선택과 작업 승인에 미친 영향은 이 수치로 알 수 없다.
 
 12-14 부터 12-22 까지 네 Keeper 가 스스로 기억을 찾은 것 가운데, 답이 저장소에 있던 110건이다.
 찾기 직전에 이 크기의 digest 가 있었다면 답이 이미 들어 있었을 수를 셌다. 가장 최근에 본 사실부터 채운다.

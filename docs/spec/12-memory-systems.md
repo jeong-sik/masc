@@ -64,8 +64,10 @@ source-bound store (`Keeper_memory_source_current`).
 
 A fact stores its exact claim text, typed category,
 `first_seen` and `last_seen` timestamps, writer origin, and observed or derived
-basis (`Keeper_memory_os_types.fact`). Its `memory_id` is the SHA-256 digest of the exact claim
-bytes and is used for exact write receipts, derivation premises, duplicate
+basis (`Keeper_memory_os_types.fact`). For an ordinary fact `memory_id` uses
+the SHA-256 digest of the exact claim bytes. Personal observations use a
+separate identity that includes their scope. Ordinary IDs are used for exact
+write receipts, derivation premises, duplicate
 rejection, retraction, recall evidence, and observability. An observed fact has
 no premises. A derived fact carries one or more typed derivations, each with an
 opaque rule identity and exact premise identities; it remains current while at
@@ -111,12 +113,12 @@ text and identifiers, just as it is for conversation history. Reducing that
 copy requires a registry-wide retention or encrypted-reference design; this
 feature does not introduce a Librarian-only exception to exact observability.
 
-Current Memory OS recall is still Keeper-wide. Actor scoping is a semantic
-Librarian/response contract, not a new audience filter or authorization gate:
-one external actor's preference must not affect or be disclosed to another,
-and no remembered relationship grants effect authority. A future typed
-per-actor recall filter requires evidence of actual cross-actor leakage; this
-change does not silently introduce one.
+Ordinary recall belongs to one Keeper. `Keeper_memory_os_types.is_ordinary`
+includes transcript and Board observations and derived claims. It excludes
+`Observed (Personal _)`. An ordinary claim can still describe an actor.
+The Librarian and the responding Keeper must keep that scope and protect
+the other actor's information. A remembered relationship grants no
+authority to act.
 
 Assistant reply text is never parsed into goal, progress, future work,
 questions, constraints, or any other memory category. An ordinary reply may
@@ -133,15 +135,54 @@ health, and dashboard surfaces report the read failure explicitly.
 
 ## Recall Contract
 
-Recall reads the same current snapshot projected by the dashboard and injects
-it as a digest compiled by `Keeper_memory_digest`: the fact seen last first,
-derived or observed, bounded to `[memory_os] digest_max_bytes`. A fact too
-long for the room that is left is passed over for the next one. The facts left
-out are counted, with a pointer to `keeper_memory_search`. The digest bytes stay identical until the
-snapshot revision advances. A malformed snapshot is reported as unavailable
-rather than silently treated as empty memory.
+`Keeper_run_tools_hooks` assembles ordinary recall for the first request
+of a turn with full MASC tools. It skips this work on post-tool rounds.
+`[memory_os] recall = false` withdraws authority from older recall. Working
+context from the Librarian and shared memory discovery have separate paths.
 
-Explicit Memory OS search returns whole-query hits in store order, then hits
+| Retrieval available on this request | Ordinary recall when enabled |
+|---|---|
+| Direct or loadable search or admitted selection | Current ordinary digest, file-store status, invalidations and the actual lookup route |
+| Only an artifact reader | Revalidate file claims and retain a paged snapshot when there are facts to publish |
+| None | Current ordinary digest and an explicit notice of unavailable retrieval |
+
+The registered `keeper_memory_select` handler is offered only to Keepers
+admitted by `Typesafeai_config.workspace_memory_selection_destinations`.
+The call checks policy again. `keeper_tool_search` counts as a route only
+when offered with a live loader and the requested deferred tool.
+A changed file can invalidate stored claims during lookup. Pending
+invalidation receipts retire after the turn settles.
+
+`Keeper_memory_digest` orders ordinary facts by descending `last_seen`,
+then `memory_id`. Each complete row keeps its exact ID. A row too large
+for the remaining space is skipped. The footer counts omissions. The
+byte target covers this digest alone and rises to fit the header and
+overflow reserve when necessary. The same snapshot, byte target, format
+and line fragments produce identical bytes. The disk copy records the
+render. Reads compile from the current snapshot so the exact emitted
+rows and their versions come from the same read. A malformed snapshot
+makes recall unavailable.
+
+The prompt capture identifies assembled blocks. An official client resuming
+a session can omit an unchanged block or send changed rows with a list of
+held IDs. This relies on the typed session record and row digests. On a
+partial resume, the notice gives the common `sha256:` once and lists the
+first 12 hex digits of each held ID. When a short name is ambiguous among
+the previous and current rows, it lists all 64 digits. Lookups and writes
+still require exact IDs. A reset or changed row needs its complete text.
+The native provider path can attach `automatic_memory_digest` and
+`automatic_world_recall` evidence to a recorded request. Compare the
+actual request, message index and ordered identities for that turn before
+counting delivery. Missing evidence leaves delivery unknown. Neither a
+capture nor a retrieval proves that the model relied on it.
+
+`keeper_memory_search` requires a string query. A deliberately blank query
+browses durable stores. An invalid query, source, limit or cursor shape
+is refused before file revalidation. A stale but well-formed cursor can
+report a committed invalidation. The optional limit is an integer from
+1 to 10 and defaults to 5.
+
+Current Memory OS search returns whole-query hits in store order, then hits
 with every literal term in any order, then partial hits. Within each tier
 ordinary claims precede file claims. An exact file path or basename can supply
 a term. SQLite FTS5 trigram BM25 orders indexed fragments within a group.
@@ -251,8 +292,10 @@ remain visible without their event log, with a null `retrieval`.
 The Keeper Memory reader groups statements across the last 10 or 100 captured
 turns. The capture index's `ordinary_memory_ids` lists the ordinary facts whose
 bodies fit in the assembled input. A missing or null list marks an older,
-unmeasured capture. On current facts, `events.search_turns` counts delivered
-`keeper_memory_search` results by their recorded `turn_ref`. The response's
+unmeasured capture. On current facts, `events.search_turns` counts
+`keeper_memory_search` results recorded with that `turn_ref`. A shortened
+tool log may omit result IDs. Join `retrieval_id` in the same Keeper's
+decision and memory event logs to inspect exact versions. The response's
 `search_history` reports coverage of the active decision log. Selecting a
 turn reads its stored conversation through `turn-transcript` with that exact
 Keeper and turn reference. The World reader groups public changes by memory
@@ -348,8 +391,49 @@ groups and classifications are filtered for this reader before hashing and
 counting. A blocked or unreadable database reports unavailable. A Curator
 conflict group and a World contradiction edge are separate records.
 
+On full surfaces that cannot call or load the shared reader, host
+selection can supply evidence when the same selection policy admits
+the Keeper. With selection disabled or the Keeper excluded, it skips
+candidate loading and adds no selected facts. A normal discovery notice
+names the store, readable claims, conflicts, snapshot identity and lookup
+route. The number of Curator classifications is available in its inventory.
+World proposals are never counted as Curator classifications. Its briefing body
+is available on demand via `view=briefing`. World Memory lists visible
+facts by lifecycle and latest write within a lifecycle. A `Canonical`
+label can come from a joint Keeper proposal. It does not prove the
+underlying claim. The Librarian can separately receive a 4 KiB index
+of readable canonical facts and resource counts as untrusted notes
+when its question includes memory. An isolated item lacks that index.
+
+`view=conflicts` returns only visible conflict pairs or Curator groups.
+Open World endpoints individually by `id`. `view=index` also includes
+the full readable claim list. A World briefing has an 8 KiB limit.
+Its identity covers the visible facts and index entries, including
+changes to resource summaries and facets. A resource tag outside the World
+facet contract stays searchable but is omitted from the briefing's topic
+list. Edges are read separately.
+
 The Curator file uses strict atomic replacement and schema decoding. A
 missing file is a separate discovery state.
+
+Opening a World fact or getting it in a search page reports `source_states`.
+The host first obtains the visible World revision. It then consults the
+ordinary snapshots and departure history of the proposers on that page,
+using the same checks as the Curator. These stores can change independently.
+The states identify the original claims at lookup, without disclosing
+another Keeper's source IDs, texts or the number of sources.
+
+| State | Evidence |
+|---|---|
+| `exact_current` | The original claim ID is still in the ordinary snapshot. |
+| `merged_or_revised` | The recorded merge or revision leads to a current claim. Its meaning can differ. |
+| `molted` | A structural cleanup archived the original claim. |
+| `not_current` | The original ID is absent from a readable snapshot and has no confirmed link in the observed departures. |
+| `unresolved` | The original identity or its store observation is unavailable or incomplete. |
+
+A fact can have several states. None authorizes an action or a lifecycle
+change. Discovery, index and briefing do not read these source stores.
+Use the returned revision to detect changes between search and detail.
 
 `keeper_workspace_memory_read` returns at most five search hits. On both
 backends, `total_matches` counts readable matches before the limit and
@@ -359,7 +443,8 @@ include matches on titles and facets. A World query exceeding 2,048 bytes or
 16 distinct terms sets `query_truncated` and leaves `all_terms_count` null.
 A narrower query can recover the missing distinction. Curator search puts
 the whole phrase first and can fall back to literal and all-term hits when
-its index fails. A search match alone cannot establish applicability.
+its index fails, with `ranking_unavailable=true`. A search match alone
+cannot establish applicability.
 
 ## See also
 

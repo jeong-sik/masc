@@ -680,6 +680,29 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
     | Error detail -> Alcotest.fail detail
   in
   let keepers = collect () in
+  let observe ~reads_keeper =
+    let sources =
+      List.map (fun claim -> keeper_id, Os_types.memory_id (fact_of claim))
+        [molted_claim; dropped_claim; current_claim; current_claim]
+    in
+    Context.observe_originals ~base_path ~reads_keeper ~sources
+  in
+  let states = observe ~reads_keeper:(String.equal keeper_id) in
+  let state claim = states ~keeper_id ~memory_id:(Os_types.memory_id (fact_of claim)) in
+  Alcotest.(check bool) "the same source read distinguishes archive, withdrawal and current"
+    true (state molted_claim = Context.Archived_by_molt
+          && state dropped_claim = Context.Not_in_snapshot
+          && state current_claim = Context.In_snapshot);
+  let only_archived =
+    Context.observe_originals ~base_path ~reads_keeper:(String.equal keeper_id)
+      ~sources:[keeper_id, Os_types.memory_id (fact_of molted_claim)]
+  in
+  Alcotest.(check bool) "a page never discloses a current ID it did not request"
+    true (only_archived ~keeper_id ~memory_id:(Os_types.memory_id (fact_of current_claim))
+          = Context.Unresolved);
+  let denied = observe ~reads_keeper:(Fun.const false) in
+  Alcotest.(check bool) "an unreadable source supplies no current evidence" true
+    (denied ~keeper_id ~memory_id:(Os_types.memory_id (fact_of current_claim)) = Context.Unresolved);
   Alcotest.(check (list string)) "the context names the molted fact" [ molted_claim ]
     (List.concat_map
        (fun (k : Context.keeper) ->

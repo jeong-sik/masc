@@ -267,6 +267,18 @@ let has_digest ~prefix value =
 let is_ordinary_memory_id = has_digest ~prefix:memory_id_prefix
 let ordinary_memory_id_of_digest digest = memory_id_prefix ^ digest
 
+let held_memory_id_prefixes ~known ids =
+  if ids = [] || not (List.for_all is_ordinary_memory_id ids) then "", ids
+  else
+    let unique = List.sort_uniq String.compare (ids @ known) in
+    let short = List.map short_memory_id unique |> List.sort_uniq String.compare in
+    let width =
+      if List.length short = List.length unique then short_memory_id_digits
+      else memory_id_digits
+    in
+    memory_id_prefix, List.map (fun id -> String.sub id (String.length memory_id_prefix) width) ids
+;;
+
 let is_memory_id value =
   is_ordinary_memory_id value || has_digest ~prefix:personal_id_prefix value
 ;;

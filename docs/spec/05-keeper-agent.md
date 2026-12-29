@@ -42,7 +42,10 @@ graph LR
     KCC[context_core] --> KCR[context_runtime] --> KCS[checkpoint_store]
   end
   subgraph Memory
-    KMO[memory_os_current] --> KMR[keeper_memory_recall]
+    KMO[memory_os_current] --> KMD[keeper_memory_digest] --> KMR[keeper_memory_os_recall]
+    KMO --> KMS[keeper_memory_search]
+    KML[keeper_memory_recall] --> KMS
+    KWM[workspace_memory_ledger] --> KTS[keeper_turn_shared_inputs]
   end
   subgraph Turn
     KUT[unified_turn] --> KAR[agent_run] --> KTO[keeper_tools_agent_core]
@@ -231,16 +234,26 @@ effect sink 직전에 opaque operation + normalized input으로 Keeper Gate를
 
 ### 6.1 계층 구조
 
-```
-keeper_memory_recall.ml (history/tail JSONL reading)
-```
+| 경로 | 읽는 것 |
+|---|---|
+| `keeper_memory_os_recall.ml` | Keeper의 현재 일반 기억 요약과 파일 기억의 상태 |
+| `keeper_tool_memory_runtime.ml` | `keeper_memory_search`가 요청한 범위의 기억과 대화 기록 |
+| `keeper_memory_recall.ml` | 기록 파일의 뒷부분 |
+| `keeper_turn_shared_inputs.ml` | 현재 Keeper가 읽을 수 있는 공유 기억의 현황 |
+| `keeper_workspace_memory_read.ml` | 요청한 검색 결과, 원문, 충돌 관계, 요약 또는 색인 |
 
 ### 6.2 Memory Recall
 
-durable 기억은 Memory OS fact store가 단일 경로다. 무엇을 회상할지는
-keeper가 `keeper_memory_search` 도구 호출로 스스로 판단한다.
-`keeper_memory_recall.ml`은 그 도구 경로가 공유하는 typed history/tail 읽기를
-맡는다.
+전체 MASC 도구를 사용하는 Keeper는 `[memory_os] recall`이 켜져 있으면
+첫 요청을 만들 때 일반 기억을 자동으로 받는다. 직접 검색하거나 검색 도구를
+불러올 수 있는 경우 최근에 관측한 기억부터 요약을 채운다. 파일에 연결된
+내용은 검색 시점에 검증한다. 아티팩트만 읽을 수 있는 경우에는 검증 후
+페이지 단위로 읽을 참조를 준다. 공유 기억은 직접 대화와 자율 턴 모두에서
+읽을 수 있는 범위와 조회 방법을 안내한다.
+
+공식 클라이언트가 같은 세션을 이어갈 때는 이미 보낸 행을 생략할 수 있다.
+프롬프트 조립 기록과 모델에 보낸 입력의 차이는
+[Memory Systems](12-memory-systems.md#recall-contract)에 정리했다.
 
 ### 6.3 MASC-Owned Memory
 

@@ -19,8 +19,14 @@ val remove
   -> target_id:string
   -> (unit, World_memory_db.error) result
 
+type hit =
+  | Fact_hit of search_hit * world_fact
+  | Resource_hit of search_hit
+(** The visible fact and its search row come from the same read transaction.
+    The host uses the fact to check sources. A public hit omits local IDs. *)
+
 type page =
-  { hits : search_hit list
+  { hits : hit list
   ; total_matches : int
   ; all_terms_count : int option
   }

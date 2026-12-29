@@ -12,8 +12,8 @@
 type t = private
   { text : string
       (** The block's lines. Claims are XML-escaped, so the block cannot
-          close the [<keeper_memory>] tag it is put in. The bound is measured
-          before escaping. *)
+          close the [<keeper_memory>] tag it is put in. The budget counts
+          escaped bytes including newlines, header and omission count. *)
   ; rev : string
       (** The sha256 of [text]. The walk's receipt keeps it as the memory
           the walk was taken with ({!Patch_walk_key.policy}). *)

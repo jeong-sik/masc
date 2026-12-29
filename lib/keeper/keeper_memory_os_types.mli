@@ -324,6 +324,13 @@ val short_memory_id : string -> string
     fact among the ones a session was shown. Any other text is returned as it
     is. Lookups take the whole ID. *)
 
+val held_memory_id_prefixes : known:string list -> string list -> string * string list
+(** The shared leading text and remaining prefixes for naming held IDs in
+    order. [known] includes the previous and current rows, even those the
+    notice omits. Use whole digests if short names would be ambiguous.
+    Other ID forms are returned intact with empty shared text. This is
+    for display only. Stored identities and tool arguments stay exact. *)
+
 val is_ordinary_memory_id : string -> bool
 (** Recognizes the ordinary ID form used by unscoped Memory views. *)
 

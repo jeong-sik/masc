@@ -62,6 +62,11 @@ val summary :
 (** Claim/conflict summaries with member fact references only. No original
     bodies or workspace-sized fact array is returned. *)
 
+val conflicts :
+  reads_keeper:(string -> bool) -> base_path:string -> (Yojson.Safe.t, string) result
+(** Only the visible conflict groups and their member references. Claim
+    summaries wait for an explicit index request. *)
+
 val inventory :
   ?now:float ->
   reads_keeper:(string -> bool) ->
@@ -83,7 +88,8 @@ val search :
     come first, then all literal terms, then partial matches. Counts include
     visible matches outside the page. Results carry IDs for detail reads.
     An unavailable index preserves literal and all-term matches in store order,
-    with literal matches first. Ledger read failures remain errors. *)
+    with literal matches first and [ranking_unavailable] set. Ledger read
+    failures remain errors. *)
 
 type resolved_snapshot
 val resolve_snapshot :

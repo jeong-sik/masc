@@ -542,6 +542,8 @@ let update ~base_path f =
              Ok next
            end)))
 
+type read_source = World_database | Curator_ledger
+
 type observation =
   | Missing
   | Unavailable of string
@@ -549,7 +551,7 @@ type observation =
       { ledger_sha256 : string
       ; claim_count : int
       ; conflict_count : int
-      ; classified_count : int
+      ; source : read_source
       ; briefing : string option
       }
 
@@ -590,7 +592,7 @@ let observe_world_memory ~reads_keeper ~base_path =
          { ledger_sha256
          ; claim_count
          ; conflict_count
-         ; classified_count = claim_count
+         ; source = World_database
          ; briefing
          }
      | Error err -> Unavailable (World_memory_db.error_to_string err))
@@ -605,7 +607,7 @@ let observe_curator_with ~project ~base_path =
        let ledger_sha256 = sha256 ledger in
        Available { ledger_sha256; claim_count = List.length (claims ledger);
                    conflict_count = List.length (conflicts ledger);
-                   classified_count = List.length (dispositions ledger);
+                   source = Curator_ledger;
                    briefing = None }
   with
   | Unix.Unix_error (Unix.ENOENT, _, _) ->
@@ -616,8 +618,6 @@ let observe_curator_with ~project ~base_path =
     Unavailable (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message error))
 
 let observe_curator ~base_path = observe_curator_with ~project:Fun.id ~base_path
-
-type read_source = World_database | Curator_ledger
 
 let read_source ~base_path =
   match World_memory_db.presence ~base_path with

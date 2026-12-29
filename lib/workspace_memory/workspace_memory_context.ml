@@ -262,6 +262,81 @@ let read_ordinary ~base_path ~keepers_dir ~keeper_id ~had_journal =
       Unavailable detail, Unavailable detail
 ;;
 
+type original_state =
+  | In_snapshot
+  | Merged_or_revised
+  | Archived_by_molt
+  | Not_in_snapshot
+  | Unresolved
+
+(* A page may name several originals from the same store. Hash each
+   candidate at most once, and stop at the last requested identity. *)
+let original_states requested (ordinary, departures) =
+  let module Map = Set_util.StringMap in
+  let rec scan state fact_of ((wanted, found) as acc) rows =
+    if String_set.is_empty wanted then acc
+    else match rows with
+      | [] -> acc
+      | row :: later ->
+        let id = Keeper_memory_os_types.memory_id (fact_of row) in
+        let next =
+          if String_set.mem id wanted
+          then String_set.remove id wanted, Map.add id state found
+          else acc
+        in
+        scan state fact_of next later
+  in
+  match ordinary with
+  | Missing | Unavailable _ -> Map.empty
+  | Available (snapshot : Current.t) ->
+    let current = scan In_snapshot Fun.id (requested, Map.empty) snapshot.facts in
+    match departures with
+    | Missing | Unavailable _ -> snd current
+    | Available (left : departures) ->
+      let archived = scan Archived_by_molt Fun.id current left.molted in
+      let wanted, found =
+        scan Merged_or_revised (fun (row : absorbed) -> row.earlier) archived left.absorbed
+      in
+      String_set.fold (fun id -> Map.add id Not_in_snapshot) wanted found
+;;
+
+(* No source-bound files or unrequested stores are opened. A historical
+   Keeper name is never used as a path unless it was discovered and valid. *)
+let observe_originals ~base_path ~reads_keeper ~sources =
+  let module Map = Set_util.StringMap in
+  let request by_keeper (owner, id) =
+    if not (Keeper_memory_os_types.is_ordinary_memory_id id) then by_keeper
+    else Map.update owner (fun ids ->
+      Some (String_set.add id (Option.value ids ~default:String_set.empty))) by_keeper
+  in
+  let requested = List.fold_left request Map.empty sources in
+  let unresolved ~keeper_id:_ ~memory_id:_ = Unresolved in
+  if Map.is_empty requested then unresolved
+  else
+    let binding = Keeper_memory_writers.binding ~base_path in
+    let keepers_dir = binding.keepers_dir in
+    match discover ~keepers_dir with
+    | Error _ -> unresolved
+    | Ok (ids, journals) ->
+      let read states keeper_id =
+        match Map.find_opt keeper_id requested with
+        | Some wanted when Result.is_ok (Keeper_id.Keeper_name.of_string keeper_id)
+                           && reads_keeper keeper_id ->
+          let stores =
+            read_ordinary ~base_path ~keepers_dir ~keeper_id
+              ~had_journal:(String_set.mem keeper_id journals)
+          in
+          Map.add keeper_id (original_states wanted stores) states
+        | None | Some _ -> states
+      in
+      let states = List.fold_left read Map.empty ids in
+      if not (Keeper_memory_writers.current ~base_path binding) then unresolved
+      else fun ~keeper_id ~memory_id ->
+        match Map.find_opt keeper_id states with
+        | Some states -> Option.value (Map.find_opt memory_id states) ~default:Unresolved
+        | None -> Unresolved
+;;
+
 let read_keeper ~base_path ~keepers_dir ~journals keeper_id =
   let ordinary, departures =
     read_ordinary ~base_path ~keepers_dir ~keeper_id ~had_journal:(String_set.mem keeper_id journals)

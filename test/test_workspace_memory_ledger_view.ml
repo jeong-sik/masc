@@ -190,6 +190,10 @@ let test_index_failure_preserves_matching_without_filler () = with_base (fun bas
   Alcotest.(check int) "total matches remains independent of the result limit" 4
     (limited |> member "total_matches" |> to_int);
   let absent = search "Cobalt" 10 in
+  Alcotest.(check bool) "an empty fallback never certifies full ranking coverage" true
+    (absent |> member "ranking_unavailable" |> to_bool);
+  Alcotest.(check bool) "healthy ranking is distinguishable from a partial scan" false
+    (indexed |> member "ranking_unavailable" |> to_bool);
   Alcotest.(check (list string)) "index failure with no lexical matches returns no filler"
     [] (texts absent);
   Alcotest.(check int) "each search exercised actual index failure" 3 !attempts;
@@ -348,9 +352,11 @@ let test_a_ledger_read_is_cut_for_its_reader () = with_base (fun base_path ->
    | Ledger.Available row ->
      Alcotest.(check string) "the turn and tool identify the same visible ledger"
        (shown |> member "ledger_sha256" |> to_string) row.ledger_sha256;
-     Alcotest.(check (triple int int int)) "hidden members do not change discovery counts"
-       (count "claim_count", count "conflict_count", count "classified_count")
-       (row.claim_count, row.conflict_count, row.classified_count)
+     Alcotest.(check bool) "discovery identifies the Curator source" true
+       (row.source = Ledger.Curator_ledger);
+     Alcotest.(check (pair int int)) "hidden members do not change discovery counts"
+       (count "claim_count", count "conflict_count")
+       (row.claim_count, row.conflict_count)
    | Ledger.Missing -> Alcotest.fail "the saved ledger was not observed"
    | Ledger.Unavailable detail -> Alcotest.fail detail);
   Alcotest.(check (list int)) "claims, conflicts, exclusions and facts count what is shown"

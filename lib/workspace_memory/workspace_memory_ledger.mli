@@ -113,6 +113,8 @@ val update : base_path:string -> (t -> (t, string) result) -> (t, string) result
     already exists and the returned ledger has the identical {!sha256}, the
     write and change notification are skipped. *)
 
+type read_source = World_database | Curator_ledger
+
 type observation =
   | Missing
   | Unavailable of string
@@ -120,13 +122,11 @@ type observation =
       { ledger_sha256 : string
       ; claim_count : int
       ; conflict_count : int
-      ; classified_count : int
+      ; source : read_source
       ; briefing : string option
             (** The reader's World Memory digest. [None] when no shared
                 fact or index entry is visible, or for a Curator ledger. *)
       }
-
-type read_source = World_database | Curator_ledger
 
 val read_source : base_path:string -> (read_source, string) result
 (** Select the Curator only when the World store is absent. A blocked path

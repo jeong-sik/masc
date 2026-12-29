@@ -1716,7 +1716,7 @@ let test_a_turn_reads_what_its_keeper_may_read () =
   let own = "Gantry seven opens at dawn." in
   let own_id = remember ~keeper_id:"personal" own in
   (match discovery "personal" with
-   | Masc.Workspace_memory_ledger.Available { claim_count = 1; briefing = Some body; _ } ->
+   | Masc.Workspace_memory_ledger.Available { source = World_database; claim_count = 1; briefing = Some body; _ } ->
      check bool "new visible evidence reaches the turn before the next digest commit" true
        (String_util.contains_substring body own)
    | Available _ | Missing | Unavailable _ -> fail "the person's new fact was not visible");

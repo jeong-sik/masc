@@ -302,4 +302,6 @@ type search_hit =
   ; score : float
   }
 
-val search_hit_to_json : search_hit -> Yojson.Safe.t
+val search_hit_fields : search_hit -> (string * Yojson.Safe.t) list
+(** Public lexical result fields. Keep the proposers' local identities out
+    of the wire representation. *)

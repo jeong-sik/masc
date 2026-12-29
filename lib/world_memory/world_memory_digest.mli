@@ -21,9 +21,15 @@ val newest_seq : facts:world_fact list -> entries:index_entry list -> int
 val one_line : string -> string
 (** Every control character becomes a space. *)
 
-val within : bytes:int -> rest:string -> string list -> string list
-(** The first lines that fit, then one line that says how many are left out.
-    [rest] names what the lines are. *)
+val max_rendered_bytes : int
+(** Bound on the rendered briefing, including the header and resource summary.
+    A resource tag that does not fit the World facet contract stays searchable
+    but is omitted from the summary. *)
+
+val within : bytes:int -> rest:string -> render:('a -> string) -> 'a list -> string list
+(** The longest ranked prefix that fits with its omission count. Each line
+    includes a leading newline in the budget. [rest] names the omitted rows.
+    Only rows up to the first overflow are formatted. *)
 
 val of_visible : World_memory_snapshot.visible -> world_digest option
 (** Render the same visible rows that inventory and discovery counted. *)

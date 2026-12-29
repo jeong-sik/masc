@@ -37,7 +37,7 @@ import {
 import { MusicOpenButton } from '../common/music-open'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { MidiScorePlayer, formatPlaybackTime } from '../common/alphatab-score'
-import { copyToClipboard } from '../common/copyable-code'
+import { useCopyFeedback } from '../common/copyable-code'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import { previewTrigger } from '../primitives/chat-preview-modal'
 import { MediaLightbox } from '../common/media-lightbox'
@@ -93,35 +93,6 @@ function revokeUrlSafe(url: string | null): void {
   } catch {
     // Ignore revoke errors on already-released object URLs.
   }
-}
-
-function useCopyFeedback<T extends string>(durationMs = 1500): [T | null, (key: T, value: string) => Promise<void>] {
-  const [copiedKey, setCopiedKey] = useState<T | null>(null)
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const mountedRef = useRef(true)
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-      if (timerRef.current !== null) {
-        clearTimeout(timerRef.current)
-        timerRef.current = null
-      }
-    }
-  }, [])
-
-  const trigger = useCallback(async (key: T, value: string) => {
-    if (!(await copyToClipboard(value)) || !mountedRef.current) return
-    setCopiedKey(key)
-    if (timerRef.current !== null) clearTimeout(timerRef.current)
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null
-      if (mountedRef.current) setCopiedKey(null)
-    }, durationMs)
-  }, [durationMs])
-
-  return [copiedKey, trigger]
 }
 
 const DOCUMENT_BADGE_BY_MIME: Readonly<Record<string, string>> = {
@@ -187,7 +158,8 @@ export function MidiAttachmentCard({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [downloading, setDownloading] = useState(false)
-  const [copiedKey, triggerCopy] = useCopyFeedback<'id'>()
+  const { feedback: copyFeedback, copy: triggerCopy } = useCopyFeedback<'id'>()
+  const copiedKey = copyFeedback?.ok ? copyFeedback.key : null
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
@@ -356,7 +328,8 @@ function AudioPlayer({ attachment, epoch }: PlaybackSource) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const { downloading, downloadError, handleDownload } = usePlaybackDownload({ attachment, epoch })
-  const [copiedKey, triggerCopy] = useCopyFeedback<'id'>()
+  const { feedback: copyFeedback, copy: triggerCopy } = useCopyFeedback<'id'>()
+  const copiedKey = copyFeedback?.ok ? copyFeedback.key : null
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
@@ -523,7 +496,8 @@ function VideoPlayer({ attachment, epoch }: PlaybackSource) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const { downloading, downloadError, handleDownload } = usePlaybackDownload({ attachment, epoch })
-  const [copiedKey, triggerCopy] = useCopyFeedback<'id'>()
+  const { feedback: copyFeedback, copy: triggerCopy } = useCopyFeedback<'id'>()
+  const copiedKey = copyFeedback?.ok ? copyFeedback.key : null
   const [zoomOpen, setZoomOpen] = useState(false)
   const [attempt, setAttempt] = useState(0)
 

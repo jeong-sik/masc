@@ -22,7 +22,7 @@ import {
 import { WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
 import {
   activeWorkspaceId, authSession, canAccessMemberWorkspace, canManageWorkspaceContent, canWriteWorkspaceContent,
-  isEpochCurrent, isSharedWorkspaceReadOnly, sessionEpoch,
+  currentSessionEpoch, isEpochCurrent, isSharedWorkspaceReadOnly, sessionEpoch,
 } from '../../core/auth'
 import { graphql } from 'relay-runtime'
 import { markViewSynced } from '../../core/observer'
@@ -385,6 +385,7 @@ export function TasksTab(props: TasksTabProps) {
   const searchInputRef = useRef<HTMLInputElement>(null)
   const deleteConfirmRef = useRef<HTMLDivElement>(null)
   const pendingDeleteFocusRef = useRef<string | null>(null)
+  const actionBusyRef = useRef(false)
   const deleteBusyRef = useRef(false)
   useShortcutSearchTarget(rootRef)
   const routeViewParam = props.route.query.view
@@ -461,6 +462,15 @@ export function TasksTab(props: TasksTabProps) {
   // What the last deletion could not finish, until its cleanup ends.
   const [leftBehind, setLeftBehind] = useState<{ readonly taskId: string; readonly reasons: readonly string[] } | null>(null)
   const mountedRef = useRef(true)
+
+  useEffect(() => {
+    actionBusyRef.current = false
+    deleteBusyRef.current = false
+    pendingDeleteFocusRef.current = null
+    setBusyAction(null)
+    setDeletingTask(null)
+    setDeleteAskedFor(null)
+  }, [epoch])
 
   useEffect(() => {
     mountedRef.current = true
@@ -600,15 +610,24 @@ export function TasksTab(props: TasksTabProps) {
   }, [selectedTaskKey, verifRefreshTick, canReadTaskVerifications, epoch])
 
   const handleInspectVerificationEvidence = async (req: VerificationRequestItem) => {
-    if (!canManageWorkspaceContent(authSession.peek()) || busyAction !== null) return
+    if (!canManageWorkspaceContent(authSession.peek()) || actionBusyRef.current || deleteBusyRef.current) return
+    const startEpoch = currentSessionEpoch()
+    actionBusyRef.current = true
     setBusyAction(`evidence:${req.requestId}`)
     setFeedback(null)
-    const res = await fetchRelayQuery<TasksTabVerificationEvidenceQuery>(
-      tasksTabVerificationEvidenceQuery,
-      { taskId: req.taskId, verificationId: req.requestId },
-    )
-    if (!mountedRef.current || !isEpochCurrent(epoch)) return
-    setBusyAction(null)
+    let res: Awaited<ReturnType<typeof fetchRelayQuery<TasksTabVerificationEvidenceQuery>>>
+    try {
+      res = await fetchRelayQuery<TasksTabVerificationEvidenceQuery>(
+        tasksTabVerificationEvidenceQuery,
+        { taskId: req.taskId, verificationId: req.requestId },
+      )
+    } finally {
+      if (isEpochCurrent(startEpoch)) {
+        actionBusyRef.current = false
+        if (mountedRef.current) setBusyAction(null)
+      }
+    }
+    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     if (selectedTaskKeyRef.current !== req.taskId) return
     if (!res.ok) {
       setFeedback({ kind: 'err', message: `검증 증거 조회 실패: ${res.error.message}` })
@@ -637,12 +656,14 @@ export function TasksTab(props: TasksTabProps) {
     req: VerificationRequestItem,
     verdict: 'approve' | 'reject',
   ) => {
-    if (!canManageWorkspaceContent(authSession.peek()) || busyAction !== null) return
+    if (!canManageWorkspaceContent(authSession.peek()) || actionBusyRef.current || deleteBusyRef.current) return
     const reason = (verdictReasonByReq[req.requestId] ?? '').trim()
     if (verdict === 'reject' && !reason) {
       setFeedback({ kind: 'err', message: '반려(reject) 시 사유를 반드시 입력해야 합니다.' })
       return
     }
+    const startEpoch = currentSessionEpoch()
+    actionBusyRef.current = true
     setBusyAction(`verif:${req.requestId}`)
     setFeedback(null)
     const body: Record<string, unknown> = {
@@ -651,9 +672,16 @@ export function TasksTab(props: TasksTabProps) {
       verdict,
     }
     if (verdict === 'reject') body.reason = reason
-    const res = await apiMutate<unknown>('POST', '/api/v1/verification/verdict', body)
-    if (!mountedRef.current || !isEpochCurrent(epoch)) return
-    setBusyAction(null)
+    let res: Awaited<ReturnType<typeof apiMutate<unknown>>>
+    try {
+      res = await apiMutate<unknown>('POST', '/api/v1/verification/verdict', body)
+    } finally {
+      if (isEpochCurrent(startEpoch)) {
+        actionBusyRef.current = false
+        if (mountedRef.current) setBusyAction(null)
+      }
+    }
+    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     if (!res.ok) {
       setFeedback({ kind: 'err', message: `검증 판정 실패: ${res.error.message}` })
       return
@@ -675,7 +703,7 @@ export function TasksTab(props: TasksTabProps) {
 
   const handleCreateTask = async (e: SyntheticEvent) => {
     e.preventDefault()
-    if (!canWriteWorkspaceContent(authSession.peek()) || busyAction !== null) return
+    if (!canWriteWorkspaceContent(authSession.peek()) || actionBusyRef.current || deleteBusyRef.current) return
     if (taskDescMedia.uploading) {
       setCreateError('이미지 업로드가 끝난 뒤 Task를 생성할 수 있습니다.')
       return
@@ -686,24 +714,35 @@ export function TasksTab(props: TasksTabProps) {
       return
     }
     const submittedForm = createForm.current
+    const startEpoch = currentSessionEpoch()
+    actionBusyRef.current = true
     setBusyAction('create-task')
     setCreateError(null)
-    const res = await callMcpToolViaCore('masc_add_task', args)
-    if (!isEpochCurrent(epoch)) return
-    setBusyAction(null)
+    let res: Awaited<ReturnType<typeof callMcpToolViaCore>>
+    try {
+      res = await callMcpToolViaCore('masc_add_task', args)
+    } finally {
+      if (isEpochCurrent(startEpoch)) {
+        actionBusyRef.current = false
+        if (mountedRef.current) setBusyAction(null)
+      }
+    }
+    if (!isEpochCurrent(startEpoch)) return
     if (!res.ok) {
       const message = `Task 생성 실패: ${res.error.message}`
       // The form can be closed, or its screen left, before the server answers.
-      if (createForm.current && createForm.current === submittedForm) setCreateError(message)
+      if (mountedRef.current && createForm.current && createForm.current === submittedForm) setCreateError(message)
       else pushShellToast(message, 'error')
       return
     }
     // Closing and reopening can keep the submitted draft. Cancelling it
     // starts a different draft whose priority belongs to the new task.
-    setDraft(current => current === draft ? { ...blankTask, priority: draft.priority } : current)
-    if (createForm.current === submittedForm) {
-      taskDescMedia.reset()
-      setShowCreateTask(false)
+    if (mountedRef.current) {
+      setDraft(current => current === draft ? { ...blankTask, priority: draft.priority } : current)
+      if (createForm.current === submittedForm) {
+        taskDescMedia.reset()
+        setShowCreateTask(false)
+      }
     }
     pushShellToast(`Task "${args.title}" 생성 완료`, 'success')
     resourceCache.invalidateTopic('tasks')
@@ -711,24 +750,33 @@ export function TasksTab(props: TasksTabProps) {
   }
 
   const handleTaskTransition = async (task: TaskItem, action: 'claim' | 'start' | 'release') => {
-    if (!canWriteWorkspaceContent(authSession.peek())) return
+    if (!canWriteWorkspaceContent(authSession.peek()) || actionBusyRef.current || deleteBusyRef.current) return
+    const startEpoch = currentSessionEpoch()
+    actionBusyRef.current = true
     setBusyAction(action)
     setFeedback(null)
-    const res = await callMcpToolViaCore('masc_transition', { task_id: task.id, action })
-    if (!isEpochCurrent(epoch)) return
-    setBusyAction(null)
+    let res: Awaited<ReturnType<typeof callMcpToolViaCore>>
+    try {
+      res = await callMcpToolViaCore('masc_transition', { task_id: task.id, action })
+    } finally {
+      if (isEpochCurrent(startEpoch)) {
+        actionBusyRef.current = false
+        if (mountedRef.current) setBusyAction(null)
+      }
+    }
+    if (!isEpochCurrent(startEpoch)) return
     if (!res.ok) {
-      setFeedback({ kind: 'err', message: `전환 실패 (${action}): ${res.error.message}` })
+      if (mountedRef.current) setFeedback({ kind: 'err', message: `전환 실패 (${action}): ${res.error.message}` })
       return
     }
-    setFeedback(null)
+    if (mountedRef.current) setFeedback(null)
     pushShellToast(`${task.id} → ${action} 적용됨`, 'success')
     resourceCache.invalidateTopic('tasks')
     await loadTaskSources('manual')
   }
 
   const handleLinkGoal = async (task: TaskItem) => {
-    if (!canManageWorkspaceContent(authSession.peek())) return
+    if (!canManageWorkspaceContent(authSession.peek()) || actionBusyRef.current || deleteBusyRef.current) return
     const linkable = checkTaskGoalLinkable(task)
     if (!linkable.ok) {
       setFeedback({
@@ -744,58 +792,80 @@ export function TasksTab(props: TasksTabProps) {
       setFeedback({ kind: 'err', message: '연결할 Goal을 선택하세요.' })
       return
     }
+    const startEpoch = currentSessionEpoch()
+    actionBusyRef.current = true
     setBusyAction('link-goal')
     setFeedback(null)
-    const wsRes = await readWorkspacePrecondition()
-    if (!isEpochCurrent(epoch)) return
-    if (!wsRes.ok) {
-      setBusyAction(null)
-      setFeedback({ kind: 'err', message: wsRes.error.message })
-      return
+    let wsRes: Awaited<ReturnType<typeof readWorkspacePrecondition>>
+    let res: Awaited<ReturnType<typeof apiMutate<unknown>>> | null = null
+    try {
+      wsRes = await readWorkspacePrecondition()
+      if (!isEpochCurrent(startEpoch)) return
+      if (!wsRes.ok) {
+        if (mountedRef.current) setFeedback({ kind: 'err', message: wsRes.error.message })
+        return
+      }
+      res = await apiMutate<unknown>(
+        'POST',
+        `/api/v1/tasks/${encodeURIComponent(task.id)}/link-goal`,
+        { goal_id: targetGoalId, expected_workspace: wsRes.value },
+      )
+    } finally {
+      if (isEpochCurrent(startEpoch)) {
+        actionBusyRef.current = false
+        if (mountedRef.current) setBusyAction(null)
+      }
     }
-    const res = await apiMutate<unknown>(
-      'POST',
-      `/api/v1/tasks/${encodeURIComponent(task.id)}/link-goal`,
-      { goal_id: targetGoalId, expected_workspace: wsRes.value },
-    )
-    if (!isEpochCurrent(epoch)) return
-    setBusyAction(null)
+    if (!isEpochCurrent(startEpoch) || res === null) return
     if (!res.ok) {
-      setFeedback({ kind: 'err', message: `Goal 연결 실패: ${res.error.message}` })
+      if (mountedRef.current) setFeedback({ kind: 'err', message: `Goal 연결 실패: ${res.error.message}` })
       return
     }
-    setLinkGoalId('')
-    setFeedback(null)
+    if (mountedRef.current) {
+      setLinkGoalId('')
+      setFeedback(null)
+    }
     pushShellToast(`${task.id} → Goal ${targetGoalId} 연결 완료`, 'success')
     resourceCache.invalidateTopic('tasks')
     await loadTaskSources('manual')
   }
 
   const handleCancelTask = async (task: TaskItem) => {
-    if (!canManageWorkspaceContent(authSession.peek())) return
+    if (!canManageWorkspaceContent(authSession.peek()) || actionBusyRef.current || deleteBusyRef.current) return
+    const startEpoch = currentSessionEpoch()
+    actionBusyRef.current = true
     setBusyAction('cancel')
     setFeedback(null)
-    const wsRes = await readWorkspacePrecondition()
-    if (!isEpochCurrent(epoch)) return
-    if (!wsRes.ok) {
-      setBusyAction(null)
-      setFeedback({ kind: 'err', message: wsRes.error.message })
-      return
+    let wsRes: Awaited<ReturnType<typeof readWorkspacePrecondition>>
+    let res: Awaited<ReturnType<typeof apiMutate<unknown>>> | null = null
+    try {
+      wsRes = await readWorkspacePrecondition()
+      if (!isEpochCurrent(startEpoch)) return
+      if (!wsRes.ok) {
+        if (mountedRef.current) setFeedback({ kind: 'err', message: wsRes.error.message })
+        return
+      }
+      const body: Record<string, unknown> = {
+        task_id: task.id,
+        expected_workspace: wsRes.value,
+      }
+      if (cancelReason.trim()) body.reason = cancelReason.trim()
+      res = await apiMutate<unknown>('POST', '/api/v1/dashboard/tasks/cancel', body)
+    } finally {
+      if (isEpochCurrent(startEpoch)) {
+        actionBusyRef.current = false
+        if (mountedRef.current) setBusyAction(null)
+      }
     }
-    const body: Record<string, unknown> = {
-      task_id: task.id,
-      expected_workspace: wsRes.value,
-    }
-    if (cancelReason.trim()) body.reason = cancelReason.trim()
-    const res = await apiMutate<unknown>('POST', '/api/v1/dashboard/tasks/cancel', body)
-    if (!isEpochCurrent(epoch)) return
-    setBusyAction(null)
+    if (!isEpochCurrent(startEpoch) || res === null) return
     if (!res.ok) {
-      setFeedback({ kind: 'err', message: `Task 취소 실패: ${res.error.message}` })
+      if (mountedRef.current) setFeedback({ kind: 'err', message: `Task 취소 실패: ${res.error.message}` })
       return
     }
-    setCancelReason('')
-    setFeedback(null)
+    if (mountedRef.current) {
+      setCancelReason('')
+      setFeedback(null)
+    }
     pushShellToast(`Task ${task.id} 취소 완료`, 'success')
     resourceCache.invalidateTopic('tasks')
     await loadTaskSources('manual')
@@ -804,7 +874,8 @@ export function TasksTab(props: TasksTabProps) {
   // Deletes the task, or finishes the cleanup of one that is already deleted.
   const handleDeleteTask = async (taskId: string, failure: string) => {
     if (!canManageWorkspaceContent(authSession.peek())) return
-    if (deleteBusyRef.current) return
+    if (deleteBusyRef.current || actionBusyRef.current) return
+    const startEpoch = currentSessionEpoch()
     deleteBusyRef.current = true
     setBusyAction('delete')
     setDeletingTask(selectedTask)
@@ -813,13 +884,15 @@ export function TasksTab(props: TasksTabProps) {
     try {
       res = await deleteTask(taskId)
     } finally {
-      deleteBusyRef.current = false
-      if (isEpochCurrent(epoch)) {
-        setBusyAction(null)
-        setDeletingTask(null)
+      if (isEpochCurrent(startEpoch)) {
+        deleteBusyRef.current = false
+        if (mountedRef.current) {
+          setBusyAction(null)
+          setDeletingTask(null)
+        }
       }
     }
-    if (!isEpochCurrent(epoch)) return
+    if (!isEpochCurrent(startEpoch)) return
     const active = deepestActiveElement()
     const dialog = deleteConfirmRef.current
     const shouldRestoreOnFail =

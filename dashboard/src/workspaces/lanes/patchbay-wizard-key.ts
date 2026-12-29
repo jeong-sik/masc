@@ -73,7 +73,17 @@ export function UnregisteredKey(props: KeyActions & {
   `
 }
 
-const CLOSED = { open: false, input: '', visible: false, error: null }
+interface KeyFormError {
+  readonly message: string
+  readonly invalid: boolean
+}
+
+const CLOSED: {
+  readonly open: boolean
+  readonly input: string
+  readonly visible: boolean
+  readonly error: KeyFormError | null
+} = { open: false, input: '', visible: false, error: null }
 
 /** Opens by itself while the service's own key is still missing. */
 export function WizardKeyBox(props: KeyActions & {
@@ -83,24 +93,19 @@ export function WizardKeyBox(props: KeyActions & {
   const { completion, secret, writes } = props
   const { protocol, providerKeyPending } = completion
   const replaceErrId = useId()
-  const [form, setForm] = useState<{
-    readonly open: boolean
-    readonly input: string
-    readonly visible: boolean
-    readonly error: string | null
-  }>({ ...CLOSED, open: providerKeyPending })
+  const [form, setForm] = useState({ ...CLOSED, open: providerKeyPending })
   const clearInput = () => setForm((held) => ({ ...CLOSED, open: held.open }))
   useForgetOnPageHide(clearInput)
 
   const busy = writes.running !== null
   const receivesWebhook = completion.direction === 'inbound' && completion.choice.source === 'webhook'
-  const say = (error: string | null) => setForm((held) => ({ ...held, error }))
+  const say = (error: KeyFormError | null) => setForm((held) => ({ ...held, error }))
 
   const replace = (event: SyntheticEvent) => {
     event.preventDefault()
     if (!isEpochCurrent(completion.createdEpoch) || writes.inFlight()) return
     const key = parseWebhookKey(protocol, form.input)
-    if (!key.ok) return say(key.error)
+    if (!key.ok) return say({ message: key.error, invalid: true })
     void writes.run('replace_key', async (wanted) => {
       say(null)
       const result = await provisionWebhookKey(completion.identity, completion, key.value)
@@ -114,8 +119,8 @@ export function WizardKeyBox(props: KeyActions & {
       switch (credentialFailure(result.error)) {
         case 'ignore': return
         case 'reselect': return props.onReplaced(BINDING_CHANGED)
-        case 'edit': return say(credentialInputNotice(result.error))
-        case 'retry': return say(result.error.message)
+        case 'edit': return say({ message: credentialInputNotice(result.error), invalid: true })
+        case 'retry': return say({ message: result.error.message, invalid: false })
       }
     })
   }
@@ -171,7 +176,7 @@ export function WizardKeyBox(props: KeyActions & {
               className="pb-wiz-input mono"
               data-testid="pb-wiz-replace-secret-input"
               aria-label="외부 서비스 서명 시크릿"
-              aria-invalid=${form.error !== null}
+              aria-invalid=${form.error?.invalid ? 'true' : undefined}
               aria-describedby=${form.error !== null ? replaceErrId : undefined}
               value=${form.input}
               placeholder=${WEBHOOK_PROTOCOL_INFO[protocol].keyPlaceholder}
@@ -201,7 +206,7 @@ export function WizardKeyBox(props: KeyActions & {
             >${writes.running === 'replace_key' ? '교체 중...' : '키 저장'}</button>
           </div>
           ${form.error !== null && html`
-            <div id=${replaceErrId} className="ap-error" role="alert" data-testid="pb-wiz-replace-secret-error">${form.error}</div>
+            <div id=${replaceErrId} className="ap-error" role="alert" data-testid="pb-wiz-replace-secret-error">${form.error.message}</div>
           `}
         </form>
       `}

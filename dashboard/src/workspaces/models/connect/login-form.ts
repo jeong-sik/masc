@@ -73,7 +73,6 @@ function LineForm({ login: { drawsScreen, sent }, onSay }: LineProps) {
           autoComplete="off"
           autoCapitalize="off"
           spellCheck=${false}
-          aria-invalid=${hasError ? 'true' : undefined}
           aria-describedby=${hasError ? errId : undefined}
         />
         <${Press} isSubmit=${true} isWaiting=${sent.kind === 'sending'}>${say('보내기', 'Send')}<//>

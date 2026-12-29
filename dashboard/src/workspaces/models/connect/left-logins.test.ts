@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../../core/auth'
 import { html } from '../../../lib/html'
@@ -12,6 +12,7 @@ import { createSaveLine } from '../save-line'
 import { openConnectSession, type ConnectSession } from './connect-session'
 import type { Connections, Found } from './connections-read'
 import { LeftLogins } from './left-logins'
+import { LoginRemoval } from './login-removal'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 const folder = (client: string, id: string, account: object) => ({ client, account_id: id, modified_at: '2026-12-01T03:00:00Z', account })
@@ -83,4 +84,51 @@ it('says that the folders could not be read, reads them again, and shows nothing
   fireEvent.click(await again())
   await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull() })
   expect(container.textContent).toBe('')
+})
+
+it('blocks double-submit, disables keep while removing, prevents repeated Enter, and drops late replies after unmount in LoginRemoval', async () => {
+  let finishRemove: (() => void) | null = null
+  const removeCalls: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    removeCalls.push(JSON.parse(String(init?.body)))
+    return await new Promise<Response>((resolve) => {
+      finishRemove = () => resolve(json({ ok: true }))
+    })
+  }))
+
+  const onRemoved = vi.fn()
+  const onLook = vi.fn()
+  const onKeep = vi.fn()
+  function Harness() {
+    const view = useModelsView({ stored: makeExample(), now: 0, mayChange: true, isBehind: false, onNavigate: () => {} })
+    return html`<${ModelsContext.Provider} value=${view}>
+      <${LoginRemoval} found=${offered} id="k2" onRemoved=${onRemoved} onLook=${onLook} onKeep=${onKeep} />
+    <//>`
+  }
+  const rendered = render(html`<${Harness} />`)
+  const removeBtn = screen.getByRole('button', { name: /^삭제/ })
+  const keepBtn = screen.getByRole('button', { name: '그대로 두기' })
+
+  const repeatEnter = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })
+  removeBtn.dispatchEvent(repeatEnter)
+  expect(repeatEnter.defaultPrevented).toBe(true)
+
+  // Two synchronous clicks fire only a single remove request and disable 그대로 두기.
+  fireEvent.click(removeBtn)
+  fireEvent.click(removeBtn)
+  await waitFor(() => expect(finishRemove).not.toBeNull())
+  expect(removeCalls).toHaveLength(1)
+  expect(keepBtn.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(keepBtn)
+  expect(onKeep).not.toHaveBeenCalled()
+
+  // Unmounting mid-flight suppresses onRemoved/onLook when the late answer arrives.
+  rendered.unmount()
+  await act(async () => {
+    finishRemove!()
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+  expect(onRemoved).not.toHaveBeenCalled()
+  expect(onLook).not.toHaveBeenCalled()
 })

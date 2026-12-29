@@ -88,8 +88,13 @@ it('keeps a line that was not sent in its field, and says nothing of the kind on
 
   await write('made-up-code')
   await act(async () => { answers[0]?.('the server is busy') })
-  expect(screen.getByRole('alert').textContent).toContain('the server is busy')
+  const alertEl = screen.getByRole('alert')
+  expect(alertEl.textContent).toContain('the server is busy')
   expect(field()?.value).toBe('made-up-code')
+  expect(field()?.getAttribute('aria-invalid')).toBeNull()
+  const describedBy = field()?.getAttribute('aria-describedby')
+  expect(describedBy).toBeTruthy()
+  expect(document.getElementById(describedBy!)).toBe(alertEl)
   // The answer was wrong, and it has arrived after all.
   await sends('input_ready', {})
   expect(field()?.value).toBe('')

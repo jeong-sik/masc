@@ -9,13 +9,14 @@ import { html } from '../../lib/html'
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type SyntheticEvent,
 } from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
-import { authSession, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { isImeComposing } from '../../lib/keyboard'
 import { pushShellToast } from '../../shell/shell-state'
@@ -67,6 +68,8 @@ export function KeeperNextTurnWords({ keeperName, ownership }: {
   readonly keeperName: string
   readonly ownership?: KeeperOwnership
 }) {
+  const epoch = sessionEpoch.value
+  const errId = useId()
   const locked = !canAdminOperatorKeeper(ownership, authSession.value)
   const read = useKeeperRead(useCallback(
     (signal: AbortSignal) => fetchKeeperOperatorNoteApi(keeperName, signal), [keeperName],
@@ -80,26 +83,48 @@ export function KeeperNextTurnWords({ keeperName, ownership }: {
   const [saving, setSaving] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const request = useRef<AbortController | null>(null)
-  useEffect(() => () => request.current?.abort(), [])
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      request.current?.abort()
+      request.current = null
+    }
+  }, [])
+  useEffect(() => {
+    request.current?.abort()
+    request.current = null
+    setSaving(false)
+    setProblem(null)
+  }, [keeperName, epoch])
 
   const save = async () => {
     if (!canAdminOperatorKeeper(ownership, authSession.peek()) || request.current || words.trim() === '') return
-    const epoch = currentSessionEpoch()
+    const startEpoch = currentSessionEpoch()
     const controller = new AbortController()
     request.current = controller
     setSaving(true)
     setProblem(null)
-    const result = await saveKeeperOperatorNoteApi(keeperName, words, controller.signal)
-    if (controller.signal.aborted || !isEpochCurrent(epoch)) return
-    request.current = null
-    setSaving(false)
-    if (!result.ok) {
-      setProblem(result.error.message)
-      return
+    try {
+      const result = await saveKeeperOperatorNoteApi(keeperName, words, controller.signal)
+      if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!result.ok) {
+        setProblem(result.error.message)
+        return
+      }
+      read.accept(result.value)
+      setEdited((current) => current === words ? null : current)
+      pushShellToast('다음 턴에 전합니다', 'success')
+    } catch (error) {
+      if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(startEpoch)) return
+      setProblem(error instanceof Error ? error.message : String(error))
+    } finally {
+      if (request.current === controller) {
+        request.current = null
+        if (mountedRef.current && isEpochCurrent(startEpoch)) setSaving(false)
+      }
     }
-    read.accept(result.value)
-    setEdited((current) => current === words ? null : current)
-    pushShellToast('다음 턴에 전합니다', 'success')
   }
 
   return html`
@@ -116,6 +141,7 @@ export function KeeperNextTurnWords({ keeperName, ownership }: {
         className="kp-textarea"
         rows=${3}
         aria-label="다음 턴에 전할 말 입력"
+        aria-describedby=${problem !== null ? errId : undefined}
         placeholder="다음 턴에 한 번만 전합니다 (⌘↵ 저장)"
         readOnly=${locked}
         value=${words}
@@ -124,7 +150,7 @@ export function KeeperNextTurnWords({ keeperName, ownership }: {
         }}
         onKeyDown=${(e: ReactKeyboardEvent) => {
           if (locked || isImeComposing(e)) return
-          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !saving) {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.repeat && !saving) {
             e.preventDefault()
             void save()
           }
@@ -139,7 +165,7 @@ export function KeeperNextTurnWords({ keeperName, ownership }: {
               </button>
             `}
         ${saving && html`<span className="sr-only" role="status">저장 중…</span>`}
-        ${problem !== null && html`<span className="ap-error" role="alert">저장 실패 · ${problem}</span>`}
+        ${problem !== null && html`<span id=${errId} className="ap-error" role="alert">저장 실패 · ${problem}</span>`}
       </div>
       ${delivered && html`
         <div className="kp-kv-box" data-testid="keeper-words-delivered">

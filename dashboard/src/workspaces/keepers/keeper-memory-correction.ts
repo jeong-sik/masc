@@ -125,10 +125,13 @@ export function KeeperMemoryCorrection({ keeper, fact, facts, onChanged, onClose
       onClose=${dismiss} overlayClass="kp-modal-backdrop" panelClass="kp-modal">
       <h2 id=${heading}>기억 고치기</h2>
       <textarea ref=${field} className="kp-textarea" aria-label="기억 내용" rows=${TEXT_ROWS}
-        aria-invalid=${problem ? 'true' : undefined}
+        aria-invalid=${unsaved?.kind === 'refused' ? 'true' : undefined}
         aria-describedby=${problem ? `${hint} ${errId}` : hint}
         value=${text} readOnly=${saving}
-        onInput=${(event: SyntheticEvent<HTMLTextAreaElement>) => setText(event.currentTarget.value)}
+        onInput=${(event: SyntheticEvent<HTMLTextAreaElement>) => {
+          setText(event.currentTarget.value)
+          if (unsaved?.kind === 'refused') setUnsaved(null)
+        }}
         onKeyDown=${(event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
           if (isImeComposing(event) || event.repeat || !(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return
           if (!canSave || saving) return

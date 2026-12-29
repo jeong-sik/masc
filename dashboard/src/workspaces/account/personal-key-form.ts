@@ -29,7 +29,6 @@ export function PersonalKeyForm(props: PersonalKeyFormProps): ReactElement {
           autoComplete="off"
           autoFocus
           value=${props.secret}
-          aria-invalid=${props.failure !== null ? 'true' : undefined}
           aria-describedby=${props.failure !== null ? errId : undefined}
           onInput=${(e: SyntheticEvent) => props.onSecret((e.target as HTMLInputElement).value)}
           required

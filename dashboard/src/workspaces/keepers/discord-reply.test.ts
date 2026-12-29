@@ -594,4 +594,31 @@ describe('Dashboard Discord reply', () => {
     expect(textarea.getAttribute('aria-invalid')).toBeNull()
     expect(textarea.getAttribute('aria-describedby')).toBeNull()
   })
+
+  it('keeps aria-describedby on transport and attachment errors without marking the textarea aria-invalid', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path.endsWith('/api/v1/attachments')) return json({ error: 'upload rejected' }, 413)
+      return json({ error: 'rate limited by gateway' }, 429)
+    }))
+    await mount()
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Discord 답장 내용"]')!
+
+    // Attachment upload error links via aria-describedby without aria-invalid
+    await pick('large.pdf')
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
+    const attAlert = container.querySelector<HTMLElement>('[role="alert"]')!
+    expect(textarea.getAttribute('aria-invalid')).toBeNull()
+    expect(textarea.getAttribute('aria-describedby')?.split(/\s+/)).toContain(attAlert.id)
+
+    // HTTP 429 send failure keeps textarea mounted with aria-describedby alert and no aria-invalid
+    act(() => render(null, { container }))
+    await mount()
+    await submitText('전송 테스트')
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('rate limited by gateway'))
+    const textarea2 = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Discord 답장 내용"]')!
+    const errAlert = container.querySelector<HTMLElement>('[role="alert"]')!
+    expect(textarea2).not.toBeNull()
+    expect(textarea2.getAttribute('aria-invalid')).toBeNull()
+    expect(textarea2.getAttribute('aria-describedby')?.split(/\s+/)).toContain(errAlert.id)
+  })
 })

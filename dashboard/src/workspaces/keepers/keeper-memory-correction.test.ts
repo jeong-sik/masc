@@ -305,6 +305,52 @@ describe('correcting a memory', () => {
     fireEvent.keyDown(page.field(), { key: 'Escape' })
     await page.closed()
   })
+
+  it('sets aria-invalid only on refused corrections and clears it on edit, while keeping aria-describedby for unanswered/not_current', async () => {
+    const memory: Memory = { revision: 7, facts: [fact('a', 'The key is in the vault.')] }
+    let mode: 'unanswered' | 'not_current' | 'refused' = 'unanswered'
+    serve(memory, () => {
+      if (mode === 'unanswered') throw new TypeError('connection reset')
+      if (mode === 'not_current') return json({ error: 'memory is not current', code: 'memory_fact_not_current' }, 409)
+      return json({ error: 'claim is rejected', code: 'invalid_request' }, 400)
+    })
+
+    // unanswered (transport error): aria-describedby includes alert id, aria-invalid stays absent
+    const page1 = await openForm('The key is in the vault.')
+    page1.type('The key is in the team vault.')
+    fireEvent.click(page1.button('저장'))
+    const alert1 = await page1.form().findByRole('alert')
+    expect(page1.field().getAttribute('aria-invalid')).toBeNull()
+    expect(page1.field().getAttribute('aria-describedby')?.split(/\s+/)).toContain(alert1.id)
+    fireEvent.click(page1.button('그만두기'))
+    await page1.closed()
+    cleanup()
+
+    // not_current (conflict): aria-describedby includes alert id, aria-invalid stays absent
+    mode = 'not_current'
+    const page2 = await openForm('The key is in the vault.')
+    page2.type('Another text.')
+    fireEvent.click(page2.button('저장'))
+    const alert2 = await page2.form().findByRole('alert')
+    expect(page2.field().getAttribute('aria-invalid')).toBeNull()
+    expect(page2.field().getAttribute('aria-describedby')?.split(/\s+/)).toContain(alert2.id)
+    fireEvent.click(page2.button('그만두기'))
+    await page2.closed()
+    cleanup()
+
+    // refused (validation/refusal): sets aria-invalid="true" and clears both refusal & aria-invalid on edit
+    mode = 'refused'
+    const page3 = await openForm('The key is in the vault.')
+    page3.type('Bad text.')
+    fireEvent.click(page3.button('저장'))
+    const alert3 = await page3.form().findByRole('alert')
+    expect(page3.field().getAttribute('aria-invalid')).toBe('true')
+    expect(page3.field().getAttribute('aria-describedby')?.split(/\s+/)).toContain(alert3.id)
+
+    page3.type('Better text.')
+    expect(page3.field().getAttribute('aria-invalid')).toBeNull()
+    expect(page3.form().queryByRole('alert')).toBeNull()
+  })
 })
 
 describe('the answer to a correction', () => {

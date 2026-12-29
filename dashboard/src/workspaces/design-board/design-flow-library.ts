@@ -29,8 +29,30 @@ export function useFlowLibrary(line: Line, design: Design, draft: number) {
   const [indexError, setIndexError] = useState('')
   const [refresh, setRefresh] = useState(0)
   const locked = useRef(false)
+  const mounted = useRef(true)
+  const scopeGen = useRef(0)
+  const activeScope = useRef({ design: design.design, draft })
+  activeScope.current = { design: design.design, draft }
   const address = { design: design.design, draft }
   const reload = () => setRefresh(n => n + 1)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      scopeGen.current += 1
+      locked.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    scopeGen.current += 1
+    locked.current = false
+    setBusy(false)
+    setProblem('')
+    setMessage('')
+    setSelection(old => (old.loaded === undefined && !old.imported ? old : { key: old.key + 1, imported: false }))
+  }, [design.design, draft])
 
   useEffect(() => {
     let current = true
@@ -62,31 +84,45 @@ export function useFlowLibrary(line: Line, design: Design, draft: number) {
     setSelection(old => ({ key: old.key + 1, loaded, imported }))
   }
 
-  async function work(task: () => Promise<void>) {
+  async function work(task: (isCurrent: () => boolean) => Promise<void>) {
     if (locked.current) return
+    const runGen = scopeGen.current
+    const startDesign = design.design
+    const startDraft = draft
+    const isCurrent = () =>
+      mounted.current
+      && scopeGen.current === runGen
+      && activeScope.current.design === startDesign
+      && activeScope.current.draft === startDraft
     locked.current = true
     setBusy(true)
     setProblem('')
     setMessage('')
     try {
-      await task()
+      await task(isCurrent)
     } catch (error) {
+      if (!isCurrent()) return
       setProblem(error instanceof SyntaxError || error instanceof WireParseError
         ? '동작 파일의 형식이나 버전이 맞지 않습니다.'
         : '동작을 읽거나 저장하지 못했습니다. 목록을 다시 확인하세요.')
     } finally {
-      locked.current = false
-      setBusy(false)
+      if (isCurrent()) {
+        locked.current = false
+        setBusy(false)
+      }
     }
   }
 
   function open(item: File | FlowEntry) {
-    return work(async () => {
+    return work(async (isCurrent) => {
       let selected: FlowFile
       if (item instanceof File) {
-        selected = readFlowFile(JSON.parse(await item.text()))
+        const text = await item.text()
+        if (!isCurrent()) return
+        selected = readFlowFile(JSON.parse(text))
       } else {
         const reply = await line.read('flow', { ...address, ...item })
+        if (!isCurrent()) return
         if (!reply.ok) { setProblem(reply.error); return }
         selected = reply.value
         if (selected.flow.name !== item.name || selected.revision !== item.revision) {
@@ -94,6 +130,7 @@ export function useFlowLibrary(line: Line, design: Design, draft: number) {
           return
         }
       }
+      if (!isCurrent()) return
       const { flow } = selected
       if (flow.design !== design.design || flow.draft !== draft) {
         setProblem(`이 동작은 ${flow.design} 시안 ${flow.draft}에서 시작합니다.`)
@@ -112,8 +149,9 @@ export function useFlowLibrary(line: Line, design: Design, draft: number) {
   }
 
   function save(data: FlowFile, saved: (revision: number) => void) {
-    return work(async () => {
+    return work(async (isCurrent) => {
       const result = await line.act('save_flow', { flow: data.flow, previous: data.revision })
+      if (!isCurrent()) return
       if (result.kind === 'done') {
         saved(result.value.revision)
         setMessage(`${result.value.revision}판을 저장했습니다.`)

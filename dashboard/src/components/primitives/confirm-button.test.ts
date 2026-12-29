@@ -57,4 +57,22 @@ describe('ConfirmButton', () => {
     fireEvent.click(button())
     expect(onConfirm).not.toHaveBeenCalled()
   })
+
+  it('prevents repeated Enter keydown on both direct and dialog confirm buttons', () => {
+    const view = render(asking('초안이 사라집니다.'))
+    fireEvent.click(button())
+    const confirmBtn = within(question()!).getByRole('button', { name: '삭제' })
+    const repeatDialogEnter = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })
+    confirmBtn.dispatchEvent(repeatDialogEnter)
+    expect(repeatDialogEnter.defaultPrevented).toBe(true)
+    const freshDialogEnter = new KeyboardEvent('keydown', { key: 'Enter', repeat: false, bubbles: true, cancelable: true })
+    confirmBtn.dispatchEvent(freshDialogEnter)
+    expect(freshDialogEnter.defaultPrevented).toBe(false)
+
+    view.rerender(asking(null))
+    const directBtn = button()
+    const repeatDirectEnter = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })
+    directBtn.dispatchEvent(repeatDirectEnter)
+    expect(repeatDirectEnter.defaultPrevented).toBe(true)
+  })
 })

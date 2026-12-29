@@ -354,7 +354,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                           autoComplete="off"
                           spellCheck=${false}
                           aria-label=${`${conn.bindingId} 서명 키`}
-                          aria-invalid=${(key !== null && !key.ok) || keyError !== null ? 'true' : undefined}
+                          aria-invalid=${key !== null && !key.ok ? 'true' : undefined}
                           aria-describedby=${[
                             key !== null && !key.ok ? keyReasonId : null,
                             keyError !== null ? keyErrId : null,

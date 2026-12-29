@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ConfigPatchChange, ConfigSchemaData } from '../../api/config-schema'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { ok } from '../../lib/result'
@@ -128,5 +128,34 @@ describe('where a Keeper may connect', () => {
     await waitFor(() => expect(view.getByRole('alert')).toBeTruthy())
     expect(box.value).toBe('bad host')
     expect(box.disabled).toBe(false)
+  })
+
+  it('guards against same-tick double-submit and ignores stale-epoch save completions', async () => {
+    let releasePatch: (() => void) | null = null
+    postPatch.mockImplementation(async ({ changes }: { changes: readonly ConfigPatchChange[] }) => {
+      await new Promise<void>((resolve) => { releasePatch = resolve })
+      for (const change of changes) {
+        if (isStringArray(change.value)) tables = { ...tables, [change.table]: change.value }
+      }
+      return ok({})
+    })
+    const view = open('alpha')
+    const box = await list(view)
+    fireEvent.input(box, { target: { value: 'example.com' } })
+    const btn = saveButton(view)
+
+    // Same-tick double-click triggers only one saveRuntimeValue/postPatch call
+    fireEvent.click(btn)
+    fireEvent.click(btn)
+    await waitFor(() => expect(releasePatch).not.toBeNull())
+    expect(postPatch).toHaveBeenCalledTimes(1)
+    expect(btn.disabled).toBe(true)
+
+    // Advancing sessionEpoch resets saving immediately and ignores the stale completion
+    act(() => { bumpSessionEpoch() })
+    await waitFor(() => expect(btn.disabled).toBe(false))
+    await act(async () => { releasePatch!() })
+    expect(view.queryByRole('alert')).toBeNull()
+    expect(box.value).toBe('example.com')
   })
 })

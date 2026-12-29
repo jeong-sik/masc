@@ -14,6 +14,7 @@ import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-scre
 import { keeperFieldCopy } from './keeper-config-copy'
 import { settingsPagePath } from '../settings/settings-catalog'
 import { KeeperConfigTab } from './keeper-config-tab'
+import { KeeperWebhooksCard } from './keeper-webhooks-card'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { navigate, resetRouterForTests } from '../../routes/router'
@@ -884,6 +885,133 @@ describe('Keeper connections', () => {
     fireEvent.click(await view.findByRole('button', { name: 'Slack work 계정 도구 갱신' }))
     await waitFor(() => expect(writes).toHaveLength(1))
     expect(writes[0]).toEqual({ path: '/api/v1/keepers/alpha/identity-refresh', body: { provider: 'slack', account: 'work' } })
+  })
+
+  it('guards named-account refresh double-submit and clears accountBusy/clientBusy on sessionEpoch advance', async () => {
+    const accounts = [
+      { account: 'default', tool_count: 1, discovered_at: 1 },
+      { account: 'work', tool_count: 1, discovered_at: 1 },
+    ]
+    let resolveRefresh: ((r: Response) => void) | null = null
+    let resolveClient: ((r: Response) => void) | null = null
+    const refreshPosts: unknown[] = []
+    const clientPosts: unknown[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/config/schema')) return envelope(CONTEXT_AND_ACTIVATION_SCHEMA)
+      if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
+      if (url.endsWith('/webhooks')) return json({ keeper: 'alpha', complete: true, connections: [] })
+      if (url.includes('/graphql')) {
+        return json({ data: {
+          gateConnectors: [],
+          keeperGroups: { __typename: 'KeeperGroupsSnapshot', groups: [], configuredKeeperNames: ['alpha'] },
+        } })
+      }
+      if (url.endsWith('/composite')) return json({ secret_projection: { error: null, saved_env: [] } })
+      if (url.includes('/attached-tools')) {
+        return json({
+          providers: [{
+            ...slack, attached: true, enabled: true, tools: ['a'], accounts,
+            login_kept_here: true, app_required: true, client_secret_required: true,
+          }],
+        })
+      }
+      const path = new URL(url, 'http://localhost').pathname
+      if (path.endsWith('/identity-refresh') && init?.method === 'POST') {
+        refreshPosts.push(JSON.parse(String(init.body)))
+        return new Promise<Response>((resolve) => { resolveRefresh = resolve })
+      }
+      if (path.endsWith('/oauth/client') && init?.method === 'POST') {
+        clientPosts.push(JSON.parse(String(init.body)))
+        return new Promise<Response>((resolve) => { resolveClient = resolve })
+      }
+      return json({ ok: true })
+    })
+    const { view } = renderAlpha()
+    const refreshWork = await view.findByRole('button', { name: 'Slack work 계정 도구 갱신' })
+
+    // Same-tick double-click on named-account refresh fires only one POST
+    fireEvent.click(refreshWork)
+    fireEvent.click(refreshWork)
+    await waitFor(() => expect(resolveRefresh).not.toBeNull())
+    expect(refreshPosts).toHaveLength(1)
+    expect(view.getByRole('button', { name: 'Slack default 계정 연결 해제' }).getAttribute('aria-disabled')).toBe('true')
+
+    // Advancing sessionEpoch mid-flight clears accountBusy without waiting for stale response
+    act(() => { bumpSessionEpoch() })
+    await waitFor(() => {
+      expect(view.getByRole('button', { name: 'Slack default 계정 연결 해제' }).getAttribute('aria-disabled')).toBe('false')
+    })
+    resolveRefresh!(json({ ok: true }))
+
+    // Opening OAuth client form, submitting, and advancing sessionEpoch clears clientBusy immediately
+    fireEvent.click(view.getByRole('button', { name: 'Slack 앱 설정' }))
+    fireEvent.input(view.getByLabelText('OAuth Client ID'), { target: { value: 'cid-1' } })
+    fireEvent.input(view.getByLabelText('OAuth Client Secret'), { target: { value: 'csec-1' } })
+    const saveClient = view.getByRole('button', { name: '공용 앱 저장' }) as HTMLButtonElement
+    fireEvent.click(saveClient)
+    fireEvent.click(saveClient)
+    await waitFor(() => expect(resolveClient).not.toBeNull())
+    expect(clientPosts).toHaveLength(1)
+    expect(saveClient.getAttribute('aria-disabled')).toBe('true')
+
+    act(() => { bumpSessionEpoch() })
+    await waitFor(() => expect(saveClient.getAttribute('aria-disabled')).toBe('false'))
+    resolveClient!(json({ ok: true }))
+  })
+
+  it('KeeperWebhooksCard marks aria-invalid only for local key format errors and not for server save errors', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/keepers/maker/webhooks') {
+        return json({
+          keeper: 'maker',
+          complete: true,
+          connections: [{
+            installation_id: 'webhook-maker',
+            run_id: 'default',
+            file_name: 'webhook-maker.toml',
+            source_path: '/cfg/lane-addons/webhook-maker.toml',
+            source_revision: 'b'.repeat(64),
+            enabled: true,
+            operator_authority: true,
+            binding_id: 'inbound',
+            direction: 'inbound',
+            port: 'received',
+            destination: null,
+            endpoint_path: '/api/v1/lane-webhooks/webhook-maker/inbound',
+            patchbay_jack: 'addon:default/webhook-maker.out.received',
+            protocol: 'masc_v1',
+            secret_name: 'inbound_key',
+            timestamp_tolerance_seconds: null,
+            deliver_when: {},
+            credential_status: 'missing',
+            can_provision: true,
+          }],
+        })
+      }
+      if (url === '/api/v1/keepers/maker/webhook-credentials' && init?.method === 'POST') {
+        return json({ error: 'backend unavailable' }, 503)
+      }
+      return json({}, 404)
+    }))
+    const card = render(html`<${KeeperWebhooksCard} keeperName="maker" canManage=${true} />`)
+    const approve = await card.findByTestId('keeper-webhook-approve-webhook-maker:inbound')
+    fireEvent.click(approve)
+    const input = card.getByLabelText('inbound 서명 키') as HTMLInputElement
+
+    // Local key format validation sets aria-invalid="true"
+    fireEvent.input(input, { target: { value: 'too-short' } })
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(input.getAttribute('aria-describedby')).toBeTruthy()
+
+    // Format-valid key hitting a server/transport 503 keeps aria-describedby alert without aria-invalid
+    fireEvent.input(input, { target: { value: 'a'.repeat(64) } })
+    expect(input.getAttribute('aria-invalid')).toBeNull()
+    fireEvent.submit(card.getByTestId('keeper-webhook-form-webhook-maker:inbound'))
+    const alert = await card.findByRole('alert')
+    expect(input.getAttribute('aria-invalid')).toBeNull()
+    expect(input.getAttribute('aria-describedby')?.split(/\s+/)).toContain(alert.id)
   })
 
   it('offers another account only where the server says the service keeps several apart', async () => {

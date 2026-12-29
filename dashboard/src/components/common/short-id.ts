@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react'
 import { html } from '../../lib/html'
 import { shortIdentifier } from '../../lib/short-id'
-import { copyToClipboard } from './copyable-code'
+import { useCopyFeedback } from './copyable-code'
 
 const COPIED_LABEL_MS = 1600
 
@@ -25,21 +24,16 @@ export function ShortId(props: Identifier) {
 }
 
 export function CopyIdButton(props: Identifier) {
-  const [result, setResult] = useState<'copied' | 'failed' | null>(null)
-  useEffect(() => {
-    if (result === null) return undefined
-    const timer = setTimeout(() => setResult(null), COPIED_LABEL_MS)
-    return () => clearTimeout(timer)
-  }, [result])
+  const { feedback, copy } = useCopyFeedback({ durationMs: COPIED_LABEL_MS, recordFailure: true })
   return html`
     <button
       type="button"
       className="ap-copy"
       aria-label=${`${props.what} 복사: ${props.value}`}
       aria-live="polite"
-      onClick=${() => { void copyToClipboard(props.value).then(ok => setResult(ok ? 'copied' : 'failed')) }}
+      onClick=${() => { void copy('default', props.value) }}
     >
-      ${result === 'copied' ? '복사됨' : result === 'failed' ? '복사 안 됨' : '복사'}
+      ${feedback === null ? '복사' : feedback.ok ? '복사됨' : '복사 안 됨'}
     </button>
   `
 }

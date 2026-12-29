@@ -1,7 +1,7 @@
 /** Small parts the rows of the connect window share. */
 
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
-import { copyToClipboard } from '../../../components/common/copyable-code'
+import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react'
+import { useCopyFeedback } from '../../../components/common/copyable-code'
 import { resolveCopy, type BilingualCopy } from '../../../lib/copy'
 import { html } from '../../../lib/html'
 import type { ModelSettings } from '../model-types'
@@ -24,13 +24,14 @@ export interface PressProps {
   readonly takesFocus?: boolean
   /** What it is for, where the words alone do not say of which row. */
   readonly label?: string
+  readonly onKeyDown?: (event: ReactKeyboardEvent<HTMLButtonElement>) => void
   readonly onPress?: (event: MouseEvent) => void
   readonly children: ReactNode
 }
 
 const LOOKS = { primary: 'btn-primary btn-sm', ghost: 'btn-ghost btn-sm', quiet: 'mdl-quiet' } as const
 
-export function Press({ look = 'ghost', isWaiting = false, waits, saves = false, isSubmit = false, takesFocus = false, label, onPress, children }: PressProps) {
+export function Press({ look = 'ghost', isWaiting = false, waits, saves = false, isSubmit = false, takesFocus = false, label, onKeyDown, onPress, children }: PressProps) {
   const { canChange, isUnheard } = useModels()
   const isOff = isWaiting || (saves && !canChange)
   // While nobody knows whether it is saved, it is not shown as going on.
@@ -38,7 +39,7 @@ export function Press({ look = 'ghost', isWaiting = false, waits, saves = false,
   return html`
     <button
       type=${isSubmit ? 'submit' : 'button'} className=${waits === undefined ? LOOKS[look] : `${LOOKS[look]} mdl-save`} autoFocus=${takesFocus}
-      aria-label=${isAtIt ? undefined : label} aria-disabled=${isOff ? 'true' : undefined} onClick=${isOff ? undefined : onPress}
+      aria-label=${isAtIt ? undefined : label} aria-disabled=${isOff ? 'true' : undefined} onKeyDown=${onKeyDown} onClick=${isOff ? undefined : onPress}
     >${waits === undefined ? children : html`
       <span aria-hidden=${isAtIt}>${children}</span>
       <span aria-hidden=${!isAtIt}>${waits}</span>
@@ -49,17 +50,11 @@ export function Press({ look = 'ghost', isWaiting = false, waits, saves = false,
 const COPIED_MS = 2_000
 
 export function CopyPress({ text, children }: { readonly text: string; readonly children: ReactNode }) {
-  const [copied, setCopied] = useState<boolean | null>(null)
+  const { feedback, copy } = useCopyFeedback({ durationMs: COPIED_MS, recordFailure: true })
   const holder = useRef<HTMLSpanElement>(null)
-  useEffect(() => {
-    if (copied === null) return
-    const timer = setTimeout(() => setCopied(null), COPIED_MS)
-    return () => clearTimeout(timer)
-  }, [copied])
-  const copy = async () => setCopied(await copyToClipboard(text, holder.current ?? undefined))
   return html`
     <span ref=${holder} role="status">
-      <${Press} onPress=${() => { void copy() }}>${copied === null ? children : copied ? say('복사했습니다', 'Copied') : say('복사하지 못했습니다', 'Not copied')}<//>
+      <${Press} onPress=${() => { void copy('default', text, holder.current ?? undefined) }}>${feedback === null ? children : feedback.ok ? say('복사했습니다', 'Copied') : say('복사하지 못했습니다', 'Not copied')}<//>
     </span>
   `
 }

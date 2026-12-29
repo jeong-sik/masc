@@ -22,7 +22,7 @@ import {
   peekWorkspaceMediaObjectUrl,
   type WorkspaceMediaObjectUrlLease,
 } from '../../lib/workspace-media-cache'
-import { copyToClipboard } from '../common/copyable-code'
+import { useCopyFeedback } from '../common/copyable-code'
 import {
   MediaLightbox,
   type GalleryNavigation,
@@ -98,9 +98,9 @@ export function WorkspaceChatImage({
   const [naturalDims, setNaturalDims] = useState<{ readonly width: number; readonly height: number } | null>(null)
   const [downloading, setDownloading] = useState(false)
   const [downloadError, setDownloadError] = useState<string | null>(null)
-  const [copiedKey, setCopiedKey] = useState<'id' | 'url' | null>(null)
+  const { feedback: copyFeedback, copy: triggerCopy } = useCopyFeedback<'id' | 'url'>()
+  const copiedKey = copyFeedback?.ok ? copyFeedback.key : null
   const mountedRef = useRef(true)
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const releaseThumbLease = useCallback(() => {
     const prev = thumbLeaseRef.current
@@ -118,10 +118,6 @@ export function WorkspaceChatImage({
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current)
-        copyTimerRef.current = null
-      }
       releaseThumbLease()
       releaseFullLease()
     }
@@ -250,18 +246,9 @@ export function WorkspaceChatImage({
     }
   }
 
-  const handleCopy = async (kind: 'id' | 'url') => {
+  const handleCopy = (kind: 'id' | 'url') => {
     const value = kind === 'id' ? attachmentId : resolveWorkspaceUrl(path)
-    const copied = await copyToClipboard(value)
-    if (!mountedRef.current) return
-    if (copied) {
-      setCopiedKey(kind)
-      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
-      copyTimerRef.current = setTimeout(() => {
-        copyTimerRef.current = null
-        if (mountedRef.current) setCopiedKey((cur) => (cur === kind ? null : cur))
-      }, 1500)
-    }
+    void triggerCopy(kind, value)
   }
 
   const discardBrokenOriginal = () => {

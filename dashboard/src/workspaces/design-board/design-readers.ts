@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import './design-readers.css'
 import { html } from '../../lib/html'
+import { preventRepeatedEnter } from '../../lib/keyboard'
 import { isPersonKeeper } from '../keepers/keeper-access'
 import { loadKeeperRosterSource, readKeeperRosterSources } from '../keepers/keeper-roster-read'
 import type { Board } from './design-board'
@@ -40,23 +41,56 @@ export function DesignReaders({ board: { line, store }, design: { design, owner,
   const busy = moving !== null
   const [trouble, setTrouble] = useState('')
   const door = useRef<HTMLButtonElement>(null)
+  const mountedRef = useRef(true)
+  const designRef = useRef(design)
+  const movingRef = useRef(false)
+  const moveGenRef = useRef(0)
+  designRef.current = design
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
+  useEffect(() => {
+    designRef.current = design
+    moveGenRef.current += 1
+    movingRef.current = false
+    setMoving(null)
+    setTrouble('')
+    setAsked(false)
+  }, [design])
 
   const move = async (keeper: string, enabled: boolean) => {
-    if (busy) return
+    if (movingRef.current) return
+    const startDesign = design
+    const runId = ++moveGenRef.current
+    movingRef.current = true
     // The button that was pressed goes away with the Keeper.
     door.current?.focus()
     setMoving(keeper)
     setTrouble('')
-    const became = await line.act('reader', { design, keeper, enabled })
-    if (became.kind === 'done') {
-      store.amend(design, had => ({ ...had, readers: became.value.readers }))
-    } else {
-      // After a lost answer the design itself says whether it was done.
-      if (became.kind === 'lost') await store.readDesign(design)
-      const now = store.design(design).peek()
-      if (now.kind !== 'known' || now.value.readers.includes(keeper) !== enabled) setTrouble(became.say)
+    try {
+      const became = await line.act('reader', { design: startDesign, keeper, enabled })
+      if (became.kind === 'done') {
+        store.amend(startDesign, had => ({ ...had, readers: became.value.readers }))
+      } else {
+        // After a lost answer the design itself says whether it was done.
+        if (became.kind === 'lost') await store.readDesign(startDesign)
+        if (!mountedRef.current || designRef.current !== startDesign || moveGenRef.current !== runId) return
+        const now = store.design(startDesign).peek()
+        if (now.kind !== 'known' || now.value.readers.includes(keeper) !== enabled) setTrouble(became.say)
+      }
+    } catch {
+      if (mountedRef.current && designRef.current === startDesign && moveGenRef.current === runId) {
+        setTrouble('Keeper 권한을 변경하지 못했습니다.')
+      }
+    } finally {
+      if (moveGenRef.current === runId) {
+        movingRef.current = false
+        if (mountedRef.current && designRef.current === startDesign) setMoving(null)
+      }
     }
-    setMoving(null)
   }
 
   const inside = moving === null || readers.includes(moving) ? readers : [...readers, moving]
@@ -68,7 +102,9 @@ export function DesignReaders({ board: { line, store }, design: { design, owner,
         ${inside.map(keeper => html`
           <li key=${keeper} data-way=${keeper === moving ? 'sending' : undefined}>
             ${keeper}
-            <button type="button" aria-label=${`${keeper} 빼기`} title="빼기" disabled=${busy} onClick=${() => { void move(keeper, false) }}>
+            <button type="button" aria-label=${`${keeper} 빼기`} title="빼기" disabled=${busy}
+              onKeyDown=${preventRepeatedEnter}
+              onClick=${() => { void move(keeper, false) }}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>
             </button>
           </li>`)}

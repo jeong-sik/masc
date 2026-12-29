@@ -4,11 +4,11 @@
  * at every connection.
  */
 
-import { useEffect, useId, useState, type SyntheticEvent } from 'react'
+import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import { listItemsIn, type ConfigSchemaData } from '../../api/config-schema'
 import { ReadAgain } from '../../components/common/read-state'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { sessionEpoch } from '../../core/auth'
+import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { useFollowedReads } from '../../core/followed-reads'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
@@ -45,8 +45,21 @@ export function KeeperAllowedHostsCard({ keeperName }: { readonly keeperName: st
   const [edit, setEdit] = useState<{ readonly text: string; readonly from: string } | null>(null)
   const [saving, setSaving] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
+  const savingRef = useRef(false)
+  const saveTokenRef = useRef(0)
+  const mountedRef = useRef(true)
 
-  useEffect(() => { void loadRuntimeSettings('mount') }, [epoch])
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+  useEffect(() => {
+    saveTokenRef.current += 1
+    savingRef.current = false
+    setSaving(false)
+    setTrouble(null)
+    void loadRuntimeSettings('mount')
+  }, [keeperName, epoch])
   useFollowedReads(SETTINGS_READS, () => { void loadRuntimeSettings('mount') })
 
   const written = read.kind === 'value' ? writtenHosts(read.data, table) : null
@@ -56,7 +69,10 @@ export function KeeperAllowedHostsCard({ keeperName }: { readonly keeperName: st
   const changed = written !== null && edit !== null && linesOf(wanted) !== written
 
   const save = async () => {
-    if (edit === null || written === null) return
+    if (savingRef.current || edit === null || written === null) return
+    const startEpoch = currentSessionEpoch()
+    const token = ++saveTokenRef.current
+    savingRef.current = true
     setSaving(true)
     setTrouble(null)
     try {
@@ -70,13 +86,19 @@ export function KeeperAllowedHostsCard({ keeperName }: { readonly keeperName: st
             : '고치는 사이 다른 사람이 이 목록을 바꿨습니다. 「되돌리기」를 누르면 바뀐 목록이 보입니다.'
         },
       )
+      if (!mountedRef.current || saveTokenRef.current !== token || !isEpochCurrent(startEpoch)) return
       await loadRuntimeSettings('manual')
+      if (!mountedRef.current || saveTokenRef.current !== token || !isEpochCurrent(startEpoch)) return
       setEdit(null)
     } catch (cause) {
+      if (!mountedRef.current || saveTokenRef.current !== token || !isEpochCurrent(startEpoch)) return
       setTrouble(cause instanceof Error ? cause.message : String(cause))
       void loadRuntimeSettings('manual')
     } finally {
-      setSaving(false)
+      if (saveTokenRef.current === token && isEpochCurrent(startEpoch)) {
+        savingRef.current = false
+        if (mountedRef.current) setSaving(false)
+      }
     }
   }
 

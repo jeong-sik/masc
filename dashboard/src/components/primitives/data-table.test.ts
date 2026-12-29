@@ -74,6 +74,21 @@ describe('DataTable polish & empty state', () => {
     expect(fireEvent.keyDown(tr, { key: ' ', altKey: true })).toBe(true)
     expect(onRowClick).toHaveBeenCalledTimes(1)
   })
+
+  it('gives .dtable-scroll a distinct accessible name suffix when caption is provided', () => {
+    render(html`<${DataTable} data=${[]} columns=${COLUMNS} caption="기억 정리" />`, { container })
+    expect(container.querySelector('.dtable-scroll')?.getAttribute('role')).toBe('group')
+    expect(container.querySelector('.dtable-scroll')?.getAttribute('aria-label')).toBe('기억 정리 표')
+
+    render(html`<${DataTable} data=${[]} columns=${COLUMNS} caption="요약 표" />`, { container })
+    expect(container.querySelector('.dtable-scroll')?.getAttribute('aria-label')).toBe('요약 표 스크롤')
+
+    render(html`<${DataTable} data=${[]} columns=${COLUMNS} caption="Metrics Table" />`, { container })
+    expect(container.querySelector('.dtable-scroll')?.getAttribute('aria-label')).toBe('Metrics Table 스크롤')
+
+    render(html`<${DataTable} data=${[]} columns=${COLUMNS} />`, { container })
+    expect(container.querySelector('.dtable-scroll')?.getAttribute('aria-label')).toBe('데이터 표')
+  })
 })
 
 describe('DataTable order when its columns change', () => {

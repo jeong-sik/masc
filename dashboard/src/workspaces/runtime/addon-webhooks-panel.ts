@@ -734,7 +734,6 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
 
                 ${keyOpen && canSaveKeyNow && (() => {
                   const keyFormatInvalid = key !== null && !key.ok
-                  const keyInvalid = keyFormatInvalid || keyError !== null
                   const keyDescribedBy = [
                     keyFormatInvalid ? keyFormatErrId : null,
                     keyError !== null ? keySaveErrId : null,
@@ -760,7 +759,7 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
                           autoComplete="off"
                           spellCheck=${false}
                           aria-label=${`${binding.id} 서명 키`}
-                          aria-invalid=${keyInvalid ? 'true' : undefined}
+                          aria-invalid=${keyFormatInvalid ? 'true' : undefined}
                           aria-describedby=${keyDescribedBy}
                           placeholder=${protoInfo.keyPlaceholder}
                           value=${keyValue}

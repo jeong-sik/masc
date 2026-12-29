@@ -26,7 +26,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createIsland, type Island } from '../../lib/island'
 import { ChatPreviewModal, previewTrigger } from '../primitives/chat-preview-modal'
 import { AlphaTexScoreView, isLightHost, resolveCssColorToRgba } from './alphatab-score'
-import { copyToClipboard } from './copyable-code'
+import { useCopyFeedback } from './copyable-code'
 import { parseChartFenceJson } from '../../lib/chart-block'
 import { StructuredChartView } from './structured-chart'
 import { codeLineContent, useCodeTokens } from './use-code-tokens'
@@ -221,20 +221,8 @@ function PeleDiagramView({
   const [renderError, setRenderError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [zoomOpen, setZoomOpen] = useState(false)
-  const [copiedSource, setCopiedSource] = useState(false)
-  const mountedRef = useRef(true)
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current)
-        copyTimerRef.current = null
-      }
-    }
-  }, [])
+  const { feedback: copyFeedback, copy: copySource } = useCopyFeedback()
+  const copiedSource = copyFeedback?.ok === true
 
   useEffect(() => {
     let active = true
@@ -317,17 +305,7 @@ function PeleDiagramView({
           <button
             type="button"
             className="rich-code-btn"
-            onClick=${async () => {
-              if (await copyToClipboard(source)) {
-                if (!mountedRef.current) return
-                setCopiedSource(true)
-                if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
-                copyTimerRef.current = setTimeout(() => {
-                  copyTimerRef.current = null
-                  if (mountedRef.current) setCopiedSource(false)
-                }, 1500)
-              }
-            }}
+            onClick=${() => { void copySource('default', source) }}
             aria-label="다이어그램 코드 복사"
           >
             ${copiedSource ? '복사됨' : '코드 복사'}
@@ -514,19 +492,8 @@ export function HighlightedCodeBlock({
   }, [targetRow, expanded])
   const tokens = useCodeTokens(normalized, rawLang === '' ? null : rawLang)
   const [wrapped, setWrapped] = useState(false)
-  const [copied, setCopied] = useState(false)
-  const mountedRef = useRef(true)
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current)
-        copyTimerRef.current = null
-      }
-    }
-  }, [])
+  const { feedback: copyFeedback, copy: copyCode } = useCopyFeedback()
+  const copied = copyFeedback?.ok === true
   const isDiff = rawLang === 'diff' || rawLang === 'patch' || rawLang.startsWith('diff:')
 
   const badge = rawLang ? rawLang.toUpperCase() : 'CODE'
@@ -564,17 +531,7 @@ export function HighlightedCodeBlock({
             type="button"
             className="rich-code-btn"
             data-testid="rich-code-copy-btn"
-            onClick=${async () => {
-              if (await copyToClipboard(normalized)) {
-                if (!mountedRef.current) return
-                setCopied(true)
-                if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
-                copyTimerRef.current = setTimeout(() => {
-                  copyTimerRef.current = null
-                  if (mountedRef.current) setCopied(false)
-                }, 1500)
-              }
-            }}
+            onClick=${() => { void copyCode('default', normalized) }}
           >
             ${copied ? '복사됨' : '복사'}
           </button>

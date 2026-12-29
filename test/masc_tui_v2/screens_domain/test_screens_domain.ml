@@ -2094,22 +2094,44 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
     (Observed.to_option (Runtime_spend_store.keeper_cost_usd ~keeper other_window));
   Alcotest.(check (option string)) "actual duration" (Some "30m")
     (Runtime_spend_store.keeper_costs_window_label other_window);
-  List.iter (fun rt ->
-    Alcotest.(check int) "incomplete or mismatched daily records" 0
-      (List.length (Runtime_spend_store.keeper_costs_24h_assoc rt)))
-    [partial; other_window];
-  let group_total fleet amounts =
+  let group_total fleet rt =
+    let amounts = Runtime_spend_store.keeper_costs_24h_assoc rt in
     let grouped = Fleet_roster.grouped_keepers ~keeper_costs_24h:amounts fleet in
     (List.hd grouped).cost_24h_usd
   in
-  let daily_costs = List.map (fun (k : Wire_keepers_roster.keeper_summary) ->
-    k.name, if String.equal keeper k.name then 0.002 else 0.) active_keepers in
+  let idle (k : Wire_keepers_roster.keeper_summary) : Wire_keeper_costs.keeper_cost_row =
+    { keeper_name = k.name; sample_count = 0; rows_unread = false
+    ; cost_reported_samples = 0; cost_missing_samples = 0; total_cost_usd = Observed.absent
+    ; tokens_reported_samples = 0; tokens_missing_samples = 0; total_tokens = Observed.absent }
+  in
+  let remaining = List.map idle (List.tl active_keepers) in
+  let recorded = List.hd keeper_costs.rows in
+  let read rows =
+    Runtime_spend_store.apply_keeper_costs ~observed_at:now_mono
+      { keeper_costs with rows } m0.runtime
+  in
+  let paid = read (recorded :: remaining) in
+  let free = read ({ recorded with total_cost_usd = Observed.known ~observed_at:now_mono 0. } :: remaining) in
+  let idle_only = read (List.map idle active_keepers) in
+  let unread = read (recorded :: { (List.hd remaining) with rows_unread = true } :: List.tl remaining) in
+  let partial_group = read (List.hd partial_costs.rows :: remaining) in
+  let stale = { paid with keeper_costs = Observed.invalidate paid.keeper_costs } in
+  let fleet_amount t = (Runtime_spend_store.spend_24h_breakdown t).keeper_attributed_usd in
+  check_amount "no amount without turns" None (Observed.to_option (fleet_amount idle_only));
+  check_amount "the fleet skips complete idle records" (Some 7.83) (Observed.to_option (fleet_amount paid));
+  check_amount "unread is distinct from idle" None (Observed.to_option (fleet_amount unread));
   List.iter (fun axis ->
     let grouped = {fleet with group_axis = axis} in
-    check_amount "the whole group" (Some 0.002) (group_total grouped daily_costs);
-    check_amount "one unmeasured member" None (group_total grouped (List.tl daily_costs));
+    let value t = Observed.to_option (group_total grouped t) in
+    check_amount "idle members do not hide an observed charge" (Some 7.83) (value paid);
+    check_amount "a measured zero survives" (Some 0.) (value free);
+    check_amount "a stale reading remains available" (Some 7.83) (value stale);
+    Alcotest.(check bool) "the group carries the previous window's stale marker"
+      true (Observed.is_stale (group_total grouped stale));
+    List.iter (fun rt -> check_amount "no evidence of complete spend" None (value rt))
+      [rt_kp_only; partial_group; unread; other_window; idle_only];
     check_amount "a truncated list cannot prove the group total" None
-      (group_total {grouped with roster_truncated=true} daily_costs))
+      (Observed.to_option (group_total {grouped with roster_truncated=true} paid)))
     [Fleet_state.Group_by_company; Fleet_state.Group_by_status;
      Fleet_state.Group_by_sandbox; Fleet_state.Group_by_runtime];
   (match Runtime_spend_store.keeper_spend_table_window rt_kp_only with

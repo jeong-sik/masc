@@ -474,9 +474,9 @@ let company_group_header_row ~(model : Model.t) ~(theme : Theme.t) ~collapsed
   let counts = format_fleet_counts (count_fleet ~model grp.keepers) in
   let infra_mix = format_company_infra_mix grp in
   let cost_s =
-    match grp.cost_24h_usd with
-    | Some usd -> Format_val.format_value Format_val.Usd usd
-    | None -> ""
+    if Observed.is_value grp.cost_24h_usd then
+      Format_val.format_observed Format_val.Usd grp.cost_24h_usd ~lang:model.lang
+    else ""
   in
   let turns_s =
     if grp.turns_24h <= 0 then ""

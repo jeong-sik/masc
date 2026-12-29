@@ -204,8 +204,8 @@ let output ~lang ~done_24h (g : Keeper_companies.company_group) =
   let done_tasks (k : Wire_keepers_roster.keeper_summary) =
     match Lazy.force done_24h with None -> 0 | Some done_by -> done_by k.name
   in
-  match g.cost_24h_usd with
-  | Some usd -> Format_val.format_value Format_val.Usd usd
+  match Observed.to_option g.cost_24h_usd with
+  | Some _ -> Format_val.format_observed Format_val.Usd g.cost_24h_usd ~lang
   | None when g.turns_24h > 0 ->
     let prefix = if g.turns_complete then "" else Say.resolve lang (Say.make ~ko:"부분 " ~en:"part ") in
     prefix ^ turns g.turns_24h
@@ -338,7 +338,7 @@ let draw_company grid ~lang ~(theme : Theme.t) ~columns ~sandboxes ~done_24h (ro
   let output = Grapheme.truncate_to_width ~max_width:columns.output.w (output ~lang ~done_24h g) in
   let w = Grapheme.display_width output in
   put
-    (if Option.is_some g.cost_24h_usd then primary else structure)
+    (if Observed.is_value g.cost_24h_usd then primary else structure)
     output
     { x = Int.max columns.output.x (columns.right - w); w }
 

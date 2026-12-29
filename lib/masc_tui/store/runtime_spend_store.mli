@@ -114,8 +114,9 @@ val sync_keeper_companies : Wire_keepers_roster.keeper_summary list -> Runtime_s
 (** Sync keeper -> resolved company lookup table from the authoritative fleet
     roster so Efficiency & Spend grouping matches Keepers & Pulse. *)
 
-val keeper_costs_24h_assoc : Runtime_state.t -> (string * float) list
-(** Only complete Keeper amounts for a window of exactly 24 hours. *)
+val keeper_costs_24h_assoc : Runtime_state.t -> Keeper_companies.daily_costs
+(** Preserve freshness, incomplete readings and explicit no-turn rows.
+    Only a window of exactly 24 hours can contribute. *)
 
 val keeper_cost_usd : keeper:string -> Runtime_state.t -> float Observed.t
 (** A Keeper's complete cost in the selected window. Incomplete amounts

@@ -220,13 +220,13 @@ let company_groups_with_costs ?attention ?now_unix ~keeper_costs_24h t =
   |> List.map (fun (g : Keeper_companies.company_group) ->
        let turns_complete = g.turns_complete && complete_roster t in
        { g with keepers = sort_roster_keepers t g.keepers; turns_complete;
-                cost_24h_usd = if complete_roster t then g.cost_24h_usd else None;
+                cost_24h_usd = if complete_roster t then g.cost_24h_usd else Observed.unreported;
                 sparkline_24h = if turns_complete then g.sparkline_24h else [] })
 
 let company_groups ?attention ?now_unix t =
-  company_groups_with_costs ?attention ?now_unix ~keeper_costs_24h:[] t
+  company_groups_with_costs ?attention ?now_unix ~keeper_costs_24h:Observed.unreported t
 
-let grouped_keepers ?attention ?now_unix ?(keeper_costs_24h = []) t =
+let grouped_keepers ?attention ?now_unix ?(keeper_costs_24h = Observed.unreported) t =
   match t.Fleet_state.group_axis with
   | Fleet_state.Group_by_company ->
       company_groups_with_costs ?attention ?now_unix ~keeper_costs_24h t
@@ -335,7 +335,7 @@ let grouped_keepers ?attention ?now_unix ?(keeper_costs_24h = []) t =
                 docker_count = !docker_count;
                 turns_24h = !turns_24h;
                 turns_complete;
-                cost_24h_usd = if complete_roster t then cost_of ks else None;
+                cost_24h_usd = if complete_roster t then cost_of ks else Observed.unreported;
                 sparkline_24h =
                   if !has_spark && turns_complete then Array.to_list spark_slots else [];
               }

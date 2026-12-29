@@ -733,9 +733,13 @@ let test_v25_data_pipeline_decoders () =
     (match extras.candle_summary with
      | Some (Wire_keepers_roster.Candle_ready c) -> Some c.circulating_milli
      | Some (Wire_keepers_roster.Candle_off | Wire_keepers_roster.Candle_disabled _) | None -> None);
+  let observed_amounts rows =
+    Observed.known ~observed_at:t0 (List.map (fun (name, amount) ->
+      name, Keeper_companies.Measured amount) rows)
+  in
   let companies =
     Keeper_companies.group_by_company ~sandbox_profiles:extras.sandbox_profiles
-      ~keeper_costs_24h:[ ("alpha-builder", 0.35) ]
+      ~keeper_costs_24h:(observed_amounts [ "alpha-builder", 0.35 ])
       ~now_unix:1795252000.0 ~turn_pulses:extras.turn_pulses
       ks
   in
@@ -747,7 +751,7 @@ let test_v25_data_pipeline_decoders () =
     (List.length cg.sparkline_24h);
   let companies_2d_later =
     Keeper_companies.group_by_company ~sandbox_profiles:extras.sandbox_profiles
-      ~keeper_costs_24h:[ ("alpha-builder", 0.35) ]
+      ~keeper_costs_24h:(observed_amounts [ "alpha-builder", 0.35 ])
       ~now_unix:(1795251600.0 +. (48.0 *. 3600.0))
       ~turn_pulses:extras.turn_pulses
       ks
@@ -755,17 +759,20 @@ let test_v25_data_pipeline_decoders () =
   Alcotest.(check int) "company turns_24h drops to 0 after 2 quiet days" 0
     (List.hd companies_2d_later).turns_24h;
   let check_cost = Alcotest.(check (option (float 1e-9))) in
-  check_cost "company cost" (Some 0.35) cg.cost_24h_usd;
+  check_cost "company cost" (Some 0.35) (Observed.to_option cg.cost_24h_usd);
   let alpha = List.hd cg.keepers in
   let beta = { alpha with name = "another-keeper" } in
-  let charge a b = Keeper_companies.group_cost [alpha.name, a; beta.name, b] [alpha; beta] in
+  let group rows members =
+    Observed.to_option (Keeper_companies.group_cost (observed_amounts rows) members)
+  in
+  let charge a b = group [alpha.name, a; beta.name, b] [alpha; beta] in
   check_cost "explicit zero" (Some 0.) (charge 0. 0.);
   check_cost "small charges survive" (Some 0.003) (charge 0.001 0.002);
   check_cost "overflow is unknown" None (charge Float.max_float Float.max_float);
   check_cost "negative charge" None (charge 1. (-1.));
-  check_cost "unmeasured member" None (Keeper_companies.group_cost [alpha.name, 0.35] [alpha; beta]);
-  check_cost "duplicate cost" None (Keeper_companies.group_cost [alpha.name, 0.35; alpha.name, 0.35] [alpha]);
-  check_cost "duplicate member" None (Keeper_companies.group_cost [alpha.name, 0.35] [alpha; alpha]);
+  check_cost "unmeasured member" None (group [alpha.name, 0.35] [alpha; beta]);
+  check_cost "duplicate cost" None (group [alpha.name, 0.35; alpha.name, 0.35] [alpha]);
+  check_cost "duplicate member" None (group [alpha.name, 0.35] [alpha; alpha]);
   (* 6. Planning backlog, Board signal filter, workspace-memory fallback, Config KO/EN labels *)
   (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
   let _, backlog =

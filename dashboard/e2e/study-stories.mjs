@@ -52,7 +52,7 @@ async function card(page, colour, title) {
 async function scrollHistory({ page, board, installation, designs, cards, capture, origin, mode, n }) {
   // Keep the assets identical across revisions to isolate the cost of
   // scrolling the board from the cost of downloading and decoding images.
-  const design = 'season', count = n%24<12?160:11
+  const design = 'season', count = n%16<8?160:11
   const drafts = Array.from({ length: count }, (_, i) => {
     const n = count - i
     return aDraft(n, [cards[i % cards.length].shot], { from: n === 1 ? null : 1, note: i%17===12 ? NOTE : "" })
@@ -98,6 +98,19 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
     for(let j=0;j<3;j++){
       const last=table.locator('.db-drawn>a').last()
       await last.evaluate(node=>{
+        window.__move=null
+        const table=node.closest('.db-table')
+        const describe=n=>n?.nodeName+'.'+n?.className
+        const observe=(e)=>{
+          const bb=node.getBoundingClientRect()
+          const card=node.closest('li')
+          return [e?.type,Math.round(performance.now()),e?.clientX,e?.clientY,describe(e?.target),describe(document.activeElement),table.scrollTop,table.scrollHeight,bb.x,bb.y,bb.width,bb.height,getComputedStyle(card).contentVisibility,describe(document.elementFromPoint(bb.left+bb.width/2,bb.top+bb.height/2))]
+        }
+        window.__hits=[observe()]
+        if(!window.__hooked) {
+          window.__hooked=true
+          for(const kind of ['pointerdown','mousedown','pointerup','mouseup','click','auxclick','pointercancel'])window.addEventListener(kind,e=>window.__hits.push(observe(e)),true)
+        }
         node.addEventListener('click',()=>{
           const d=window.__move={at:performance.now()}
           const obs=new MutationObserver(()=>{
@@ -112,8 +125,10 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
         },{once:true})
       })
       const original=await last.evaluateHandle(node=>node)
-      await last.click()
-      await page.waitForFunction(()=>window.__move?.decoded!==undefined&&window.__move?.show2!==undefined)
+      if(mode==='tap'&&n>=24)await last.tap({timeout:4000})
+      else await last.click({timeout:4000})
+      try {await page.waitForFunction(()=>window.__move?.decoded!==undefined&&window.__move?.show2!==undefined,null,{timeout:3000})}
+      finally{console.info('HIT_TRACE '+JSON.stringify({mode,n,j,events:await page.evaluate(()=>window.__hits),m:await page.evaluate(()=>window.__move)}))}
       const moved=await table.evaluate(el=>{
         const card=el.querySelector('.db-drawn a')
         card.focus({preventScroll:true})
@@ -157,7 +172,7 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
         const images=[...el.querySelectorAll('.db-drawn > a img')]
         const skipped=images[0]?.checkVisibility?images.filter(img=>!img.checkVisibility({contentVisibilityAuto:true})).length:null
         const measured=el.querySelectorAll('.db-drawn[data-measured]').length
-        card.focus({preventScroll:true})
+        if(window.__mode!=='natural'&&window.__mode!=='tap')card.focus({preventScroll:true})
         const style=getComputedStyle(el)
         return{...window.__back,skipped,measured,totals:window.__counts,visible:rect.top<innerHeight&&rect.bottom>0&&style.visibility==='visible'&&style.opacity==='1',focused:document.activeElement===card,y:el.scrollTop,height:el.clientHeight,extent:el.scrollHeight-el.clientHeight}
       })
@@ -196,7 +211,7 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
 })
     console.info('FRAME_BACK '+JSON.stringify({mode,n,count,screens,sweep}))
     assert(sweep.jumps.every(x=>x.hit),'All visited thumbnails must be clickable')
-    assert(screens.every(x=>x.returned.visible&&x.returned.reused&&x.returned.focused&&Math.abs(x.returned.y-result.end)<=1&&x.returned.height===result.height))
+    assert(screens.every(x=>x.returned.visible&&x.returned.reused&&(['natural','tap'].includes(mode)||x.returned.focused)&&Math.abs(x.returned.y-result.end)<=1&&x.returned.height===result.height))
     assert(result.count===count&&result.runs[0].seen&&result.runs[2].seen)
     const pressed=[]
     for(const {index} of sweep.jumps){
@@ -204,11 +219,11 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
        // Select with a real pointer only after the measured returns. The
        // four probes above record geometry and hit-testing separately.
        await link.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
-       if(n>=24)await link.tap()
-       else await link.click()
+       if(n>=24)await link.tap({timeout:3000})
+       else await link.click({timeout:3000})
        const draft=count-index
        const image=board.locator('figure[data-draft="'+draft+'"] img.db-page[src]').first()
-       await image.waitFor()
+       await image.waitFor({timeout:3000})
        assert(await image.evaluate(async img=>{await img.decode();return img.naturalWidth>0}))
        await page.goBack()
        await table.waitFor()
@@ -292,7 +307,12 @@ export async function checkDesignBoard({ page, origin, size, capture, mode, n })
       status: answer.status, contentType: answer.headers.get('content-type'), body: Buffer.from(await answer.arrayBuffer()),
     })
   })
-  const styles={}
+  const styles={
+     steady:'.db-drawn[data-measured]{content-visibility:auto!important;overflow-clip-margin:8px!important}',
+     ends:'.db-drawn:nth-child(-n+6),.db-drawn:nth-last-child(-n+6){content-visibility:visible!important}',
+     plain:'.db-drawn[data-measured]{content-visibility:visible!important}',
+     noClip:'.db-drawn[data-measured]{overflow-clip-margin:0!important}',
+  }
   await page.addInitScript(({mode,style})=>{
     window.__mode=mode
     const scroll=Element.prototype.scrollTo

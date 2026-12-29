@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
-import { ok } from '../../lib/result'
+import { err, ok } from '../../lib/result'
 import type { DesignPage, Pin, Word } from './design-answers'
 import { openLine, type Post } from './design-line'
 import { openPins } from './design-pins'
@@ -59,6 +59,29 @@ it.each([
   await vi.waitFor(() => expect(second.of(bakery).map(({ way }) => way))
     .toEqual(pins.map(pin => ({ kind: 'kept', pin }))))
   expect(calls).toEqual(['design'])
+})
+
+it.each([
+  { kind: 'forbidden', status: 403 },
+  { kind: 'not_found', status: 404 },
+] as const)('does not resend a word after a confirmed $status refusal', async ({ kind, status }) => {
+  const calls: unknown[] = []
+  let recovered = false
+  const here = tab(async action => {
+    calls.push(action.kind)
+    if (action.kind === 'design') return page()
+    return recovered ? ok({ status: 'confirmed', result: kept })
+      : err({ kind, status, code: null, message: 'Request refused', retryable: false })
+  })
+  here.leave(bakery, remark)
+  await here.still(bakery)
+  expect(here.of(bakery)[0]?.way.kind).toBe('refused')
+
+  recovered = true
+  here.sendAll()
+  await here.still(bakery)
+  expect(here.of(bakery)[0]?.way.kind).toBe('refused')
+  expect(calls).toEqual(['pin'])
 })
 
 it('says when no word is on its way any more', async () => {

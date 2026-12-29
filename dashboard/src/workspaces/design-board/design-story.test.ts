@@ -195,9 +195,11 @@ it.each([
     const { action } = body.arguments as { action?: { kind?: string } }
     if (action?.kind !== 'design') return undefined
     if (code === 'network') return Promise.reject(new TypeError('Failed to fetch'))
-    return Promise.resolve(new Response(JSON.stringify({
-      status: 'failed_before_effect', result: { code, message: '내력을 읽을 수 없습니다.' },
-    }), { status, headers: { 'Content-Type': 'application/json' } }))
+    const response = status === 403 ? { error: 'operator credential required' }
+      : { status: 'failed_before_effect', result: { code, message: '내력을 읽을 수 없습니다.' } }
+    return Promise.resolve(new Response(JSON.stringify(response), {
+      status, headers: { 'Content-Type': 'application/json' },
+    }))
   }
   act(() => { navigate(designStoryLink(board, bread.design)) })
   await screen.findByRole('alert')

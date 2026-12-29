@@ -88,12 +88,20 @@ const lost = (say: string, isLate = false) => ({ kind: 'lost', say, isLate }) as
 function becameOf<T>(answer: Result<unknown, ApiError> | null, read: (raw: unknown) => T): Became<T> {
   // Losing the session invalidates a reading. An act sent before the
   // session changed may still have taken effect, so keep its outcome lost.
-  if (answer === null || (!answer.ok && accessLost(answer.error))) {
+  if (answer === null) {
     return { ...lost('이 계정으로는 디자인 스튜디오를 쓸 수 없습니다.'), discardPrevious: true }
   }
   if (!answer.ok) {
-    const { kind } = answer.error
-    if (kind === 'not_found') return { ...lost('디자인 스튜디오를 찾을 수 없습니다.'), discardPrevious: true }
+    const { kind, status } = answer.error
+    if (kind === 'epoch_stale') {
+      return { ...lost('이 계정으로는 디자인 스튜디오를 쓸 수 없습니다.'), discardPrevious: true }
+    }
+    if (status === 401 || status === 403 || status === 404) {
+      return { ...refused(), discardPrevious: true }
+    }
+    if (accessLost(answer.error)) {
+      return { ...lost('이 계정으로는 디자인 스튜디오를 쓸 수 없습니다.'), discardPrevious: true }
+    }
     return kind === 'validation' ? refused() : lost('디자인 스튜디오와 이어지지 않았습니다.', kind === 'timeout' || kind === 'network')
   }
   const { value } = answer

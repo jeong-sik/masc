@@ -104,13 +104,37 @@ val resolve_or_create
   -> unit
   -> handle option
 
-type refusal = Resource_rejected | Field_rejected | Unattributed
+type refusal =
+  | Resource_rejected
+  | Field_rejected
+  | Check_resource
+      (** An RPC 400/403/404 without details permits a metadata GET, never a
+          generation retry by itself. *)
+  | Unattributed
 
 (** Inspect typed RPC details from the response to the request using [handle].
     Message text, HTTP status alone and conflicting evidence never authorize a
     second request. A field violation allows a plain request but does not
     establish the resource has disappeared. *)
 val classify_refusal : handle:handle -> Http_error.http_error -> refusal
+
+(** Derive a GET URL from the configured collection and the ID of this
+    handle, provided its name describes that collection. *)
+val lookup_url : base_url:string -> handle -> string option
+
+(** Check whether the same credential gets an RPC 403/404 on the resource
+    itself or reads a matching name with an elapsed [expireTime]. A live
+    resource, a transport failure, an ambiguous response and an invalid handle
+    all leave the original decision intact. *)
+val confirm_refusal
+  :  net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  -> ?clock:_ Eio.Time.clock
+  -> ?timeout_s:float
+  -> ?connection_cache:Http_connection.cache
+  -> config:Provider_config.t
+  -> auth_headers:(string * string) list
+  -> handle
+  -> bool
 
 (** Remove only this exact resource. A refusal that arrives after a replacement
     was installed must not remove the replacement or a negative lookup. *)

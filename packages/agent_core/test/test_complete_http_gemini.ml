@@ -112,6 +112,8 @@ let test_gemini_explicit_cache_lifecycle_and_tool_use_prompt_tokens () =
         ~sw
         ~net
         ~evict_mode
+        ~lookup_mode
+        ~lookup_count
         ~create_count
         ~create_headers
         ~seen_bodies
@@ -121,7 +123,28 @@ let test_gemini_explicit_cache_lifecycle_and_tool_use_prompt_tokens () =
     let handler _conn req body =
       let request_body = Eio.Buf_read.(of_flow ~max_size:max_int body |> take_all) in
       let path = Cohttp.Request.uri req |> Uri.path in
-      if String.ends_with ~suffix:"/cachedContents" path
+      if String.equal path "/v1beta/cachedContents/cache-001"
+      then (
+        incr lookup_count;
+        check bool "lookup is a GET" true (Cohttp.Request.meth req = `GET);
+        check string "lookup carries no prompt" "" request_body;
+        let header name = Cohttp.Header.get (Cohttp.Request.headers req) name in
+        check (option string) "same credential" (Some "fixture-key") (header "x-goog-api-key");
+        check (option string) "same quota project" (Some "proj-42") (header "x-goog-user-project");
+        let status, body =
+          match !lookup_mode with
+          | `Live -> `OK, {|{"name":"cachedContents/cache-001","expireTime":"2099-01-01T00:00:00Z"}|}
+          | `Gone -> `Not_found, {|{"error":{"code":404,"status":"NOT_FOUND"}}|}
+          | `Denied -> `Forbidden, {|{"error":{"code":403,"status":"PERMISSION_DENIED"}}|}
+          | `Expired -> `OK, {|{"name":"cachedContents/cache-001","expireTime":"2020-01-01T00:00:00Z"}|}
+          | `Wrong -> `OK, {|{"name":"cachedContents/other","expireTime":"2020-01-01T00:00:00Z"}|}
+          | `Transient -> `Service_unavailable, "{}"
+          | `Unrelated -> `Not_found, "no route"
+          | `Policy ->
+            `Forbidden, {|{"error":{"code":403,"status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"SERVICE_DISABLED"}]}}|}
+        in
+        Cohttp_eio.Server.respond_string ~status ~body ())
+      else if String.ends_with ~suffix:"/cachedContents" path
       then (
         incr create_count;
         create_headers := Cohttp.Header.to_list (Cohttp.Request.headers req);
@@ -161,7 +184,13 @@ let test_gemini_explicit_cache_lifecycle_and_tool_use_prompt_tokens () =
             ~body:(cached_resource_refusal 404 "cachedContents/other") ()
         | `Prose, true ->
           Cohttp_eio.Server.respond_string ~status:`Forbidden
-            ~body:{|{"error":{"code":403,"message":"CachedContent not found (or permission denied)"}}|} ()
+            ~body:{|{"error":{"code":403,"status":"PERMISSION_DENIED","message":"CachedContent not found (or permission denied)"}}|} ()
+        | `Expired_400, true ->
+          Cohttp_eio.Server.respond_string ~status:`Bad_request
+            ~body:{|{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"Cache content 42 is expired.","details":[]}}|} ()
+        | `Opaque_404, true ->
+          Cohttp_eio.Server.respond_string ~status:`Not_found
+            ~body:{|{"error":{"code":404,"status":"NOT_FOUND"}}|} ()
         | `Description, true ->
           Cohttp_eio.Server.respond_string ~status:`Bad_request
             ~body:{|{"error":{"code":400,"details":[{"@type":"type.googleapis.com/google.rpc.BadRequest","fieldViolations":[{"field":"model","description":"cannot use cachedContent"}]}]}}|} ()
@@ -169,7 +198,7 @@ let test_gemini_explicit_cache_lifecycle_and_tool_use_prompt_tokens () =
           Cohttp_eio.Server.respond_string ~status:`Bad_request
             ~body:{|{"error":{"code":400,"details":[{"@type":"type.googleapis.com/google.rpc.BadRequest","fieldViolations":[{"field":"cachedContent"}]}]}}|} ()
         | `None, true
-        | (`None | `Evict_404 | `Evict_403 | `Prose | `Invalid_field
+        | (`None | `Evict_404 | `Evict_403 | `Prose | `Expired_400 | `Opaque_404 | `Invalid_field
           | `Missing_model | `Other_cache | `Description), false ->
           let resp_json =
             {|{"candidates":[{"content":{"role":"model","parts":[{"text":"cached-ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":100,"toolUsePromptTokenCount":14,"candidatesTokenCount":20,"thoughtsTokenCount":10,"cachedContentTokenCount":80,"totalTokenCount":144},"modelVersion":"fixture-gemini"}|}
@@ -197,6 +226,8 @@ let test_gemini_explicit_cache_lifecycle_and_tool_use_prompt_tokens () =
          try
            Eio.Switch.run (fun sw ->
              let evict_mode = ref `None in
+             let lookup_mode = ref `Live in
+             let lookup_count = ref 0 in
              let create_count = ref 0 in
              let create_headers = ref [] in
              let seen_bodies = ref [] in
@@ -205,6 +236,8 @@ let test_gemini_explicit_cache_lifecycle_and_tool_use_prompt_tokens () =
                  ~sw
                  ~net:env#net
                  ~evict_mode
+                 ~lookup_mode
+                 ~lookup_count
                  ~create_count
                  ~create_headers
                  ~seen_bodies
@@ -359,21 +392,29 @@ let test_gemini_explicit_cache_lifecycle_and_tool_use_prompt_tokens () =
                 check (list int) (label ^ ": turn 2 status") [ 200 ] statuses2);
              (* The request itself is evidence. An unrelated refusal stays
                 visible, does not send the prefix again, and leaves a warm cache. *)
-             List.iter (fun (mode, expected) ->
+             List.iter (fun (mode, expected, lookup) ->
                evict_mode := mode;
+               lookup_mode := Option.value ~default:`Live lookup;
+               let lookups = !lookup_count in
                let before = List.length !seen_bodies in
                let refusal, observations, statuses = run_call_observed ~trace_context:trace_turn_2 in
                check bool (label ^ ": original refusal") true
                  (Result.is_error refusal.Llm_provider.Completion_outcome.result);
                check (list int) (label ^ ": status preserved") [expected] statuses;
                check int (label ^ ": one wire observation") 1 (List.length observations);
+               check int (label ^ ": only inspect ambiguous refusals")
+                 (lookups + Bool.to_int (Option.is_some lookup)) !lookup_count;
                check int (label ^ ": no implicit replay") (before + 1) (List.length !seen_bodies);
                evict_mode := `None;
                let reused, _, _ = run_call_observed ~trace_context:trace_turn_2 in
                check bool (label ^ ": still usable") true
                  (Result.is_ok reused.Llm_provider.Completion_outcome.result);
                check int (label ^ ": no replacement created") 1 !create_count)
-               [`Missing_model, 404; `Other_cache, 404; `Description, 400; `Prose, 403];
+               [ `Missing_model, 404, None; `Other_cache, 404, None; `Description, 400, None
+               ; `Prose, 403, Some `Live; `Expired_400, 400, Some `Wrong
+               ; `Opaque_404, 404, Some `Transient; `Prose, 403, Some `Policy
+               ; `Prose, 403, Some `Unrelated; `Expired_400, 400, Some `Live
+               ];
              evict_mode := `Invalid_field;
              let before_field = List.length !seen_bodies in
              let plain, _, _ = run_call_observed ~trace_context:trace_turn_2 in
@@ -414,6 +455,27 @@ let test_gemini_explicit_cache_lifecycle_and_tool_use_prompt_tokens () =
              evict_mode := `None;
              ignore (run_call_observed ~trace_context:trace_turn_3);
              check int (label ^ ": exact rejected resource replaced once") 2 !create_count;
+             List.iter (fun (mode, lookup) ->
+               evict_mode := mode;
+               lookup_mode := lookup;
+               let created, reads, sent = !create_count, !lookup_count, List.length !seen_bodies in
+               let recovered, observations, statuses = run_call_observed ~trace_context:trace_turn_3 in
+               check bool (label ^ ": confirmed stale cache recovers") true
+                 (Result.is_ok recovered.Llm_provider.Completion_outcome.result);
+               check int (label ^ ": one metadata read") (reads + 1) !lookup_count;
+               check int (label ^ ": plain generation once") (sent + 2) (List.length !seen_bodies);
+               let plain_body = Yojson.Safe.from_string (List.hd !seen_bodies) in
+               check bool (label ^ ": restored prefix on plain generation") true
+                 Yojson.Safe.Util.(member "cachedContent" plain_body = `Null
+                                   && member "systemInstruction" plain_body <> `Null);
+               check int (label ^ ": metadata not counted as generation") 1 (List.length observations);
+               check (list int) (label ^ ": final status") [200] statuses;
+               evict_mode := `None;
+               let next, _, _ = run_call_observed ~trace_context:trace_turn_3 in
+               check bool (label ^ ": next turn succeeds") true
+                 (Result.is_ok next.Llm_provider.Completion_outcome.result);
+               check int (label ^ ": next turn replaces the handle") (created + 1) !create_count)
+               [ `Prose, `Gone; `Opaque_404, `Denied; `Expired_400, `Expired ];
              (* Invalid non-positive explicit_context_cache_ttl_s fails closed *)
              let invalid_cfg =
                { config with explicit_context_cache_ttl_s = Some 0 }

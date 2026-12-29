@@ -1802,6 +1802,20 @@ let test_explicit_cached_content_request_omits_prefix_fields () =
   let handle : Gemini_context_cache.handle =
     { key = k1; resource_name = "cachedContents/example" }
   in
+  let lookup base_url resource_name =
+    Gemini_context_cache.lookup_url ~base_url { handle with resource_name }
+  in
+  check (option string) "use the configured Vertex project and region on GET"
+    (Some "https://us-central1-aiplatform.googleapis.com/v1/projects/my-proj/locations/us-central1/cachedContents/42")
+    (lookup vertex_regional "projects/1234/locations/us-central1/cachedContents/42");
+  List.iter (fun name ->
+    check (option string) "no GET for a foreign or malformed name" None
+      (lookup vertex_regional name))
+    [ "cachedContents/42"; "projects/other/locations/us-central1/cachedContents/42"
+    ; "projects/my-proj/locations/global/cachedContents/42"
+    ; "projects/my-proj/locations/us-central1/cachedContents/a/b"
+    ; "projects/my-proj/locations/us-central1/cachedContents/a?b"
+    ];
   let classify code body =
     Gemini_context_cache.classify_refusal ~handle
       (Http_error.HttpError { code; body = Http_error.Received body; retry_after_header = None })
@@ -1814,6 +1828,9 @@ let test_explicit_cached_content_request_omits_prefix_fields () =
   in
   check bool "typed cache resource" true
     (classify 404 resource = Gemini_context_cache.Resource_rejected);
+  check bool "no-details RPC errors only authorize checking the handle" true
+    (classify 400 {|{"error":{"code":400,"status":"INVALID_ARGUMENT","details":[]}}|}
+       = Gemini_context_cache.Check_resource);
   check bool "typed cache field, no resource eviction" true
     (classify 400 bad_field = Gemini_context_cache.Field_rejected);
   let array items = "[" ^ String.concat "," items ^ "]" in

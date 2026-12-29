@@ -81,6 +81,7 @@ let request_headers { config; auth_headers } ~body =
 type cached_prefix =
   { handle : Gemini_context_cache.handle
   ; plain : Complete_common.serialized_http_request
+  ; confirm_refusal : unit -> bool
   }
 
 type t =
@@ -134,7 +135,7 @@ let after_refusal attempt credential refusal =
   else (
     match attempt.cached_prefix with
     | None -> Decided
-    | Some { handle; plain } ->
+    | Some { handle; plain; confirm_refusal } ->
       let retry evidence =
         Diag.warn
           "gemini_context_cache"
@@ -147,6 +148,12 @@ let after_refusal attempt credential refusal =
       | Resource_rejected ->
         Gemini_context_cache.invalidate handle;
         retry "resource"
+      | Check_resource ->
+        if confirm_refusal ()
+        then (
+          Gemini_context_cache.invalidate handle;
+          retry "resource lookup")
+        else Decided
       | Field_rejected -> retry "request field"
       | Unattributed -> Decided)
 ;;
@@ -247,5 +254,18 @@ let first
      with
      | Error _ -> Ok plain
      | Ok cached ->
-       Ok { plain with request = cached; cached_prefix = Some { handle; plain = request } })
+       let confirm_refusal () =
+         match remaining () with
+         | Error `Spent -> false
+         | Ok remaining_s ->
+           let timeout_s =
+             Option.bind clock (fun _ ->
+               Deadline_window.shorter config.connect_timeout_s remaining_s)
+           in
+           Gemini_context_cache.confirm_refusal
+             ~net ?clock ?timeout_s ?connection_cache ~config
+             ~auth_headers:credential.auth_headers handle
+       in
+       let cached_prefix = Some { handle; plain = request; confirm_refusal } in
+       Ok { plain with request = cached; cached_prefix })
 ;;

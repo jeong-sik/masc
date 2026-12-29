@@ -612,7 +612,7 @@ let resolve_or_create
         res))
 ;;
 
-type refusal = Resource_rejected | Field_rejected | Unattributed
+type refusal = Resource_rejected | Field_rejected | Check_resource | Unattributed
 
 (* A repeated discriminator cannot identify the refused resource. Only inspect
    keys used for this decision, without traversing arbitrary metadata. *)
@@ -652,6 +652,7 @@ let inspect_details ~code ~(handle : handle) details =
             loop Field_rejected rest
           | _ -> Unattributed)
        | Some (`String ("type.googleapis.com/google.rpc.ErrorInfo"
+                       | "type.googleapis.com/google.rpc.DebugInfo"
                        | "type.googleapis.com/google.rpc.LocalizedMessage"
                        | "type.googleapis.com/google.rpc.Help"
                        | "type.googleapis.com/google.rpc.RequestInfo")) ->
@@ -688,6 +689,11 @@ let inspect_envelope ~code ~handle = function
          | Some _ -> false
        in
        match field "details" error with
+       | (None | Some (`List []))
+         when consistent_code && consistent_status
+              && Option.is_some (field "code" error)
+              && Option.is_some (field "status" error) ->
+         Check_resource
        | Some (`List details) when consistent_code && consistent_status ->
          inspect_details ~code ~handle details
        | _ -> Unattributed)
@@ -720,4 +726,67 @@ let classify_refusal ~handle (err : Http_error.http_error) =
   | Http_error.AcceptRejected _
   | Http_error.ProviderTerminal _
   | Http_error.ProviderFailure _ -> Unattributed
+;;
+
+let lookup_url ~base_url (handle : handle) =
+  let valid_id = function
+    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '_' -> true
+    | _ -> false
+  in
+  let numeric s =
+    s <> "" && String.for_all (function '0' .. '9' -> true | _ -> false) s
+  in
+  let url id =
+    if id <> "" && String.for_all valid_id id
+    then Some (cached_contents_url ~base_url ^ "/" ^ id)
+    else None
+  in
+  (* A Vertex creation request can name a project by ID while the response
+     names it by number. Always use the caller's configured collection. *)
+  match vertex_target_of_base_url ~base_url, String.split_on_char '/' handle.resource_name with
+  | None, [ "cachedContents"; id ] -> url id
+  | Some (_, project, region),
+    [ "projects"; returned; "locations"; location; "cachedContents"; id ]
+    when String.equal location region
+         && (String.equal returned project || (not (numeric project) && numeric returned)) ->
+    url id
+  | _ -> None
+;;
+
+let expired_metadata ?clock ~(handle : handle) body =
+  match Json_util.from_string_bounded body with
+  | Ok (`Assoc data) when field "name" data = Some (`String handle.resource_name) ->
+    (match field "expireTime" data with
+     | Some (`String value) ->
+       (match Ptime.of_rfc3339 value with
+        | Ok (expiry, Some _, _) ->
+          Float.compare (Ptime.to_float_s expiry) (current_time_s ?clock ()) <= 0
+        | Error _ | Ok (_, None, _) -> false)
+     | _ -> false)
+  | Ok _ | Error _ -> false
+;;
+
+let confirm_refusal
+      ~net ?clock ?timeout_s ?connection_cache
+      ~(config : Provider_config.t) ~auth_headers handle
+  =
+  match lookup_url ~base_url:config.base_url handle with
+  | None -> false
+  | Some url ->
+    let headers = Provider_config.effective_request_headers config @ auth_headers in
+    let result =
+      Eio.Switch.run (fun sw ->
+        Http_client.get_sync ?cache:connection_cache ?clock ?timeout_s
+          ~sw ~net ~url ~headers ())
+    in
+    match result with
+    | Ok { status = 200; body; _ } -> expired_metadata ?clock ~handle body
+    | Ok { status = (403 | 404) as code; body; retry_after_header; _ } ->
+      let error =
+        Http_error.HttpError { code; body = Http_error.Received body; retry_after_header }
+      in
+      (match classify_refusal ~handle error with
+       | Resource_rejected | Check_resource -> true
+       | Field_rejected | Unattributed -> false)
+    | Error _ | Ok _ -> false
 ;;

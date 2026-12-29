@@ -8,8 +8,8 @@ type t = {
   source : FC.out_jack;
   actor : string option;
   goal : string option;
-  (* On the workspace verdict stream the reviewer and whose work they
-     judge are independent. The latter is also heard on narrower outputs. *)
+  (* Only the workspace verdict stream accepts this optional Keeper.
+     The same verdict can also ring the producer's narrower outputs. *)
   producer : string option;
 }
 
@@ -74,7 +74,10 @@ let choice (catalog : Plan.catalog) (source : FC.out_jack) =
   | Some (For_task make) ->
       Ok {context = "task"; build = fun {actor; goal; _} -> Ok (make ~actor ~goal)}
   | Some (For_verdict make) ->
-      Ok {context = "task"; build = fun {producer; actor; goal; _} -> Ok (make ~producer ~actor ~goal)}
+      Ok {context = "task"; build = function
+        | {actor = None; producer; goal; _} -> Ok (make ~producer ~goal)
+        | {actor = Some _; _} ->
+            Error "An operator or a verification run decides the verdict. Choose only the producer."}
   | Some (For_work make) ->
       Ok {context = "work"; build = function
         | {actor = Some keeper_name; goal; _} -> Ok (make ~keeper_name ~goal)
@@ -153,7 +156,7 @@ let report input effects =
 
 type trial = Selection | Rehearsal
 
-(* Keep every other field, including both roles on a verdict. The Goal
+(* Keep every other field, including the producer of the work. The Goal
    of a Goal event is its subject and cannot be removed. *)
 let without_goal : Producer.t -> Producer.t option = function
   | Task_moved move -> Some (Task_moved {move with goals = Goals_linked []})

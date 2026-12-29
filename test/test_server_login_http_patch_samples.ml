@@ -53,7 +53,7 @@ let exercise_example (case : Cases.case) (cable : Patchbay_signal.cable) =
     | Some (Fixed event) -> event
     | Some (For_goal make) -> make ~goal_id:"launch"
     | Some (For_task make) -> make ~actor:None ~goal:None
-    | Some (For_verdict make) -> make ~producer:None ~actor:None ~goal:None
+    | Some (For_verdict make) -> make ~producer:None ~goal:None
     | Some (For_check make) -> make ~keeper_name:"checker" ~goal:None
     | Some (For_work make) -> make ~keeper_name:worker ~goal:None
     | Some (For_member make) -> make ~keeper_name:worker

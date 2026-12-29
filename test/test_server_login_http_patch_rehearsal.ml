@@ -132,8 +132,10 @@ when = "goal:launch"
     let primary, control = results (run ~producer:keeper ~goal_id:(`String goal) approved parallel) in
     check_paths "the same verdict is also heard by its producer" ["wake", ["general"; "personal"]] (paths primary);
     check_paths "both trials keep the producer" (paths primary) (paths control);
-    check_paths "the reviewer is excluded from both routes" []
-      (paths (fst (results (run ~producer:keeper ~actor:(`String keeper) approved parallel))));
+    status "a Keeper cannot decide a verdict" 400
+      (run ~actor:(`String keeper) approved parallel).status;
+    status "a producer cannot be passed as the verdict authority" 400
+      (run ~producer:keeper ~actor:(`String keeper) approved parallel).status;
     status "unknown producer" 400 (run ~producer:"unknown" approved parallel).status;
     status "a task cannot have a verdict producer" 400 (run ~producer:keeper task request).status;
     let approval = "keeper:" ^ keeper ^ ".out.approval_requested" in

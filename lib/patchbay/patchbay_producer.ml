@@ -562,7 +562,7 @@ let on_port ~output ~action ~other : FC.out_port -> _ = function
 type example =
   | Fixed of t
   | For_task of (actor:string option -> goal:string option -> t)
-  | For_verdict of (producer:string option -> actor:string option -> goal:string option -> t)
+  | For_verdict of (producer:string option -> goal:string option -> t)
   | For_work of (keeper_name:string -> goal:string option -> t)
   | For_goal of (goal_id:string -> t)
   | For_check of (keeper_name:string -> goal:string option -> t)
@@ -579,7 +579,7 @@ let example (jack : FC.out_jack) =
     let event = match item with
       | Fixed event -> event
       | For_task make -> make ~actor:None ~goal:None
-      | For_verdict make -> make ~producer:None ~actor:None ~goal:None
+      | For_verdict make -> make ~producer:None ~goal:None
       | For_goal make -> make ~goal_id:event_id
       | For_check make | For_work make -> make ~keeper_name:event_id ~goal:None
       | For_member make | For_schedule make -> make ~keeper_name:event_id
@@ -599,9 +599,11 @@ let example (jack : FC.out_jack) =
   let work move ~actor ~goal =
     Task_moved {event_id; task_id; move; goals = goals goal; revision_digest; actor}
   in
-  let verdict (verdict, flaw_progress) ~producer ~actor ~goal =
+  (* Completion authority identifies a person or a verification run.
+     A Keeper selection can only supply the producer of this work. *)
+  let verdict (verdict, flaw_progress) ~producer ~goal =
     Verdict_given {event_id; task_id; verification_id = event_id; verdict;
-                   flaw_progress; goals = goals goal; producer; actor}
+                   flaw_progress; goals = goals goal; producer; actor = None}
   in
   (* A stopped rejection also rings the ordinary rejection port.
      Use a rejection with no flaw history for that ordinary example. *)
@@ -625,7 +627,7 @@ let example (jack : FC.out_jack) =
   | (Mod_keeper _ | Mod_group _) when port FC.Out_verdict_approved || port FC.Out_verdict_rejected
                                     || port FC.Out_verdict_stopped ->
       one (fun decision -> For_work (fun ~keeper_name ->
-          verdict decision ~producer:(Some keeper_name) ~actor:None)) decisions
+          verdict decision ~producer:(Some keeper_name))) decisions
   | Mod_keeper keeper_name when port FC.Out_turn_closed ->
       single (Fixed (Keeper_turn_closed {event_id; keeper_name}))
   | Mod_keeper keeper_name ->

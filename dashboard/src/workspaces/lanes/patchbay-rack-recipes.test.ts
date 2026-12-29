@@ -123,6 +123,54 @@ describe('choosing work recipes in the rack', () => {
     ])
   })
 
+  it('takes a shortage back to its count and retries the same event with fresh wiring only on request', async () => {
+    authSession.value = makeSignedInSession()
+    const stalled = outJack('domain:verifier', 'verdict_stopped')
+    const destinations: string[] = []
+    const rehearse = vi.fn<Rehearse>(async (_, request) => {
+      const packet = parse(request.draftToml)
+      const cable = (packet.cables as Array<{ id: string; from: string; to: string }>).find(c => c.from === stalled)!
+      destinations.push(cable.to)
+      const kind = cable.to === inJack('group:builders', 'quorum:3') ? 'quorum_short' : 'wake'
+      const sample = { from: stalled, actor: null, producer: 'coordinator', effects: [{ kind, cables: [cable.id] }] }
+      return ok(readRehearsal({
+        kind: 'rehearsed', sample: { ...sample, goal_id: 'pilot' }, without_goal: { ...sample, goal_id: null },
+      }, request))
+    })
+    const transport = { ...makeMockTransport([]), rehearse }
+    const initial = available()
+    await mountRack({ ...initial, outJacks: [...initial.outJacks, { jack: stalled, produced: true }] }, { transport })
+    const sheet = await configure('55')
+    select('recipe-to-0', 'keeper:auditor')
+    click('recipe-include-2')
+    click('recipe-include-3')
+    select('recipe-to-1', 'group:builders')
+    const last = within(q('recipe-to-1')!.closest('section')!)
+    fireEvent.change(last.getByLabelText('수신 방식'), { target: { value: 'quorum' } })
+    fireEvent.change(last.getByLabelText('받을 인원'), { target: { value: '3' } })
+    click('recipe-trial')
+    select('recipe-trial-from', stalled)
+    select('recipe-trial-producer', 'coordinator')
+    select('recipe-trial-goal', 'pilot')
+    await act(async () => { click('recipe-trial-run') })
+    fireEvent.click(sheet.getByRole('button', { name: '기술 책임 배정 인원 조정' }))
+    const count = sheet.getByLabelText('받을 인원')
+    expect(count.closest('details')?.open).toBe(true)
+    expect(document.activeElement).toBe(count)
+    expect(q('recipe-to-0')).toHaveProperty('value', 'keeper:auditor')
+    fireEvent.change(count, { target: { value: '2' } })
+    click('recipe-trial')
+    expect(q('recipe-trial-from')).toHaveProperty('value', stalled)
+    expect(q('recipe-trial-producer')).toHaveProperty('value', 'coordinator')
+    expect(q('recipe-trial-goal')).toHaveProperty('value', 'pilot')
+    expect(q('recipe-trial-results')).toBeNull()
+    expect(rehearse).toHaveBeenCalledTimes(1)
+    await act(async () => { click('recipe-trial-run') })
+    expect(destinations).toEqual([inJack('group:builders', 'quorum:3'), inJack('group:builders', 'quorum:2')])
+    expect(q('recipe-trial-results')?.querySelector('[data-effect="wake"]')).toBeTruthy()
+    expect(transport.savePatch).not.toHaveBeenCalled()
+  })
+
   it('fills only unbound parallel inputs and keeps independent choices in the document', async () => {
     const inventory = available()
     const team = outJack('group:builders', 'task_submitted')

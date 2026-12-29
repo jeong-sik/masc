@@ -6,7 +6,7 @@ import {
 } from '../../../patchbay/patchbay-model'
 import { outcomes } from '../patchbay-trial-outcomes'
 import type { Ports } from './ports'
-import type { Composition } from './wiring'
+import type { Composition, RecipientField } from './wiring'
 
 export function verifierInput(source: string, ports: Ports): boolean {
   const jack = parseOutJack(source)
@@ -19,20 +19,26 @@ function gateLabel(gate: Gate, ports: Ports): string {
   return humanGateLabel(gateText(gate), ports.names)
 }
 
-export function TrialRoute({ cable, composition, ports }: {
+export function TrialRoute({ cable, composition, ports, revise }: {
   readonly cable: PatchbayCable; readonly composition: Composition; readonly ports: Ports
+  readonly revise?: (field: RecipientField) => void
 }) {
   const names = ports.names
   const utilities = new Map(composition.patch.utilities.map(u => [u.id, u]))
   const guard = cable.gate && parseGate(cable.gate)
   const scope = parseFilterExpr(cable.whenFilter)
+  const field = composition.recipientFields.get(cable.id)
+  const action = field?.startsWith('count-') ? '배정 인원 조정' : '받는 곳 변경'
+  const role = composition.labels.get(cable.id) ?? '기존 연결'
   return html`
     <div className="pb-trial-route">
-      <strong>${composition.labels.get(cable.id) ?? '기존 연결'} → ${shortJackLabel(cable.toJack, names, utilities)}</strong>
+      <strong>${role} → ${shortJackLabel(cable.toJack, names, utilities)}</strong>
       <small>${shortJackLabel(cable.fromJack, names, utilities)}
         ${scope.kind === 'goal' && ` · 목표 ${scope.value} 범위`}
         ${guard && ` · ${gateLabel(guard, ports)}`}
       </small>
+      ${revise && field && html`<button type="button" className="pb-btn" aria-label=${role + ' ' + action}
+        onClick=${() => revise(field)}>${action}</button>`}
     </div>
   `
 }
@@ -92,8 +98,9 @@ function Decision({ result, cable, title, ports, split }: {
   `
 }
 
-export function TrialReport({ answer, composition, ports }: {
+export function TrialReport({ answer, composition, ports, revise }: {
   readonly answer: Rehearsal; readonly composition: Composition; readonly ports: Ports
+  readonly revise: (field: RecipientField) => void
 }) {
   if (answer.kind === 'blocked') return html`<p role="alert" className="pb-recipe-warn">
     켤 수 없는 구성이라 시험하지 않았습니다. ${answer.reason}
@@ -110,6 +117,8 @@ export function TrialReport({ answer, composition, ports }: {
   })
   const title = answer.sample.goalId ? `목표 ${answer.sample.goalId}` : '선택한 사건'
   const includesPanel = answer.sample.effects.some(effect => effect.kind === 'panel')
+  const shortage = (id: string) => [primary, other].some(run =>
+    run?.byCable.get(id)?.some(decision => decision.kind === 'no_member' || decision.kind === 'quorum_short'))
   return html`
     <section className="pb-trial-results" aria-label="서버의 경로 판정" data-testid="recipe-trial-results">
       <h4>${shortJackLabel(answer.sample.from, ports.names)} · ${other ? '연결된 목표만 바꾼 결과' : '서버의 경로 판정'}</h4>
@@ -118,7 +127,7 @@ export function TrialReport({ answer, composition, ports }: {
       `}
       ${visible.map(cable => html`
         <div className="pb-trial-row" key=${cable.id} data-cable=${cable.id}>
-          <${TrialRoute} cable=${cable} composition=${composition} ports=${ports} />
+          <${TrialRoute} cable=${cable} composition=${composition} ports=${ports} revise=${shortage(cable.id) ? revise : undefined} />
           <div className="pb-trial-pair">
             <${Decision} title=${title} result=${primary} cable=${cable} ports=${ports} split=${split} />
             ${other && html`<${Decision} title="목표 연결 없음" result=${other} cable=${cable} ports=${ports} split=${split} />`}

@@ -7,9 +7,9 @@ import { type Recipe } from './catalog'
 import { CopyText, Guide } from './guide'
 import type { Ports } from './ports'
 import { Endpoint, RouteEditor } from './route-editor'
-import { Trial, type TrialContext } from './trial'
+import { Trial, type TrialContext, type TrialInputs } from './trial'
 import { TrialRoute } from './trial-results'
-import { canSplit, compose, newRoute, scopedSignals, type Panel, type PanelChoice, type Route } from './wiring'
+import { canSplit, compose, newRoute, scopedSignals, type Field, type Panel, type PanelChoice, type RecipientField, type Route } from './wiring'
 
 export interface DraftOptions {
   /** Null when there is no editable patch. A new patch is still possible. */
@@ -34,6 +34,13 @@ export interface Selections {
   readonly split: boolean
 }
 
+function focusControl(fields: HTMLDivElement | null, field: Field) {
+  const control = fields?.querySelector<HTMLElement>(`[name="recipe-${field}"]`)
+  const more = control?.closest('details')
+  if (more) more.open = true
+  control?.focus()
+}
+
 export function Composer(props: DraftOptions & {
   readonly recipe: Recipe
   readonly ports: Ports
@@ -54,6 +61,8 @@ export function Composer(props: DraftOptions & {
   const [panel, setPanel] = useState<Selections['panel']>(resume?.panel ?? null)
   const [split, setSplit] = useState(resume?.split ?? false)
   const [testing, test] = useState(false)
+  const [retry, setRetry] = useState<TrialInputs | null>(null)
+  const returnTo = useRef<RecipientField | null>(null)
   const recipients = useMemo(() => [...ports.targets.values()], [ports])
   const active = routes.filter(row => row.included)
   const update = (key: number, changes: Partial<Route>) => {
@@ -80,12 +89,15 @@ export function Composer(props: DraftOptions & {
   useLayoutEffect(() => {
     if (problem || !props.trial) test(false)
   }, [problem, props.trial])
-  const goToField = () => {
-    if (!missing) return
-    const control = fields.current?.querySelector<HTMLElement>(`[name="recipe-${missing}"]`)
-    const more = control?.closest('details')
-    if (more) more.open = true
-    control?.focus()
+  useLayoutEffect(() => {
+    if (testing || !returnTo.current) return
+    focusControl(fields.current, returnTo.current)
+    returnTo.current = null
+  }, [testing])
+  const revise = (field: RecipientField, inputs: TrialInputs) => {
+    returnTo.current = field
+    setRetry(inputs)
+    test(false)
   }
   const choosePanel = (e: Change) => {
     const value = e.currentTarget.value
@@ -104,7 +116,7 @@ export function Composer(props: DraftOptions & {
       </div>
       ${testing && props.trial && !problem && result.ok ? html`
         <${Trial} trial=${props.trial} composition=${result} routes=${active} ports=${ports}
-          append=${append} scope=${scope} />
+          append=${append} scope=${scope} revise=${revise} retry=${retry} />
       ` : html`<div className="pb-recipe-scroll" tabIndex=${0}>
         <div className="pb-recipe-column" ref=${fields}>
           <div className="pb-recipe-controls">
@@ -210,10 +222,11 @@ export function Composer(props: DraftOptions & {
         <p role="status" className=${problem ? 'pb-recipe-warn' : ''}>${problem ?? (append
           ? base?.enabled ? '현재 초안에 추가합니다. 저장하면 켜진 패치에 반영됩니다.' : '기존 연결과 꺼짐 상태를 유지합니다.'
           : '초안에 연결을 만듭니다. 저장하거나 켜지 않습니다.')}</p>
-        ${missing && html`<button type="button" className="pb-btn" data-testid="recipe-fix" onClick=${goToField}>해당 항목으로</button>`}
+        ${missing && html`<button type="button" className="pb-btn" data-testid="recipe-fix"
+          onClick=${() => focusControl(fields.current, missing)}>해당 항목으로</button>`}
         ${props.trial && !problem && html`
           <button type="button" className="pb-btn" data-testid="recipe-trial" aria-pressed=${testing}
-            onClick=${() => test(!testing)}>
+            onClick=${() => { if (testing) setRetry(null); test(!testing) }}>
             ${testing ? '‹ 연결 수정' : props.trial.kind === 'server' ? '경로 시험' : '조건 실습'}
           </button>
         `}

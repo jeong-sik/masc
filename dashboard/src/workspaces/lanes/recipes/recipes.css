@@ -212,6 +212,7 @@
   border-radius: var(--radius-sm);
 }
 .pb-trial-route, .pb-trial-decision { gap: var(--sp-1); }
+.pb-trial-route > button { justify-self: start; }
 .pb-trial-pair {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));

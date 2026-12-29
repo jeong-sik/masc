@@ -101,7 +101,12 @@ export function useTouch({ board: { elements }, design, details, put }: Pinning,
     page: {
       onPointerEnter: () => elements.read(fields),
       onPointerDown(event: PointerEvent<HTMLElement>) {
-        if (event.button !== 0 || !event.isPrimary || event.pointerType === 'touch') return
+        if (event.button !== 0 || !event.isPrimary) return
+        // A finger only points. What a mouse did before that is over, also when no click came after it.
+        if (event.pointerType === 'touch') {
+          hand.value = EMPTY
+          return
+        }
         const { currentTarget, clientX, clientY, pointerId: pointer } = event
         const place = under(event)
         const from = pointOn(shot, currentTarget.getBoundingClientRect(), clientX, clientY)
@@ -131,6 +136,8 @@ export function useTouch({ board: { elements }, design, details, put }: Pinning,
       },
       onPointerUp(event: PointerEvent<HTMLElement>) {
         const held = hand.peek()
+        // Beside the page a press ends on nothing.
+        if (held.kind === 'holds' && under(event) === null) hand.value = EMPTY
         if (held.kind !== 'carries' || held.press.pointer !== event.pointerId) return
         carry(held, event)
         const now = hand.peek()

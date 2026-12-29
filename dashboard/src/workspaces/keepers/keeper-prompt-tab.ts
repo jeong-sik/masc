@@ -342,6 +342,7 @@ function TurnTimeline({
   keeper,
   compareBaseRef,
   compareBaseMode,
+  missingBase,
   capturedTurns,
   indexStatus,
   nextLimit,
@@ -356,6 +357,7 @@ function TurnTimeline({
   readonly keeper: string
   readonly compareBaseRef: string | null
   readonly compareBaseMode: 'auto' | string
+  readonly missingBase: boolean
   readonly capturedTurns: readonly TimelineTurn[]
   readonly indexStatus: Observed<PromptCaptureIndexPage>['kind']
   readonly nextLimit: TurnLimit | null
@@ -379,7 +381,6 @@ function TurnTimeline({
   }, [newest, selectedTurnRef, following])
   const known = indexStatus === 'value' || indexStatus === 'absent'
   const count = known ? `${capturedTurns.length}건` : indexStatus === 'loading' ? '확인 중' : '미상'
-  const missingBase = compareBaseMode !== 'auto' && !capturedTurns.some(t => t.turnRef === compareBaseMode)
   const handleKeyDown = (e: ReactKeyboardEvent) => {
     if (!isUnmodifiedKeyDown(e) || turns.length === 0) return
     const idx = turns.findIndex((t) => t.turnRef === selectedTurnRef)
@@ -418,7 +419,7 @@ function TurnTimeline({
               ${loadingMore ? '이전 턴 불러오는 중…' : `이전 턴 더 보기 (${nextLimit}턴)`}
             </button>
           `}
-          ${(capturedTurns.length >= 2 || missingBase) && html`
+          ${(capturedTurns.length >= 2 || compareBaseMode !== 'auto') && html`
             <label className="kpt-compare-controls">
               <span>비교 기준:</span>
               <select
@@ -1402,14 +1403,12 @@ export function KeeperPromptView({
     setBlockFilter(next)
   }
   const baseMode = compareBaseMode === activeTurnRef ? 'auto' : compareBaseMode
-  const compareBaseRef = useMemo(() => {
-    if (activeTurn === null || activeTurn.indexEntry === null) return null
-    if (baseMode === 'auto') return activeTurn.prevCapturedRef
-    return capturedTurns.find(t => t.turnRef === baseMode)?.turnRef ?? null
-  }, [activeTurn, baseMode, capturedTurns])
-
+  const requestedBase = baseMode === 'auto' ? activeTurn?.prevCapturedRef : baseMode
+  const listedBase = requestedBase ? capturedTurns.find(t => t.turnRef === requestedBase)?.indexEntry : null
+  const missingBase = baseMode !== 'auto' && !listedBase
   const currentEntry = activeTurn?.indexEntry ?? null
-  const baseEntry = capturedTurns.find(t => t.turnRef === compareBaseRef)?.indexEntry ?? null
+  const baseEntry = currentEntry ? listedBase ?? null : null
+  const compareBaseRef = baseEntry?.turn_ref ?? null
   const activeIndexDelta = useMemo(() =>
     baseEntry && currentEntry ? compareIndexEntries(baseEntry, currentEntry) : null, [baseEntry, currentEntry])
 
@@ -1522,6 +1521,25 @@ export function KeeperPromptView({
     expandErrorMessages.push(`턴 기록(${rawTurnsObs.error.message})`)
   }
 
+  const missingSelection = (which: 'turn' | 'base' | 'capture') => html`
+    <div className="kp-empty" data-testid=${`keeper-prompt-missing-${which}`}>
+      <div role="status">
+        ${which === 'turn'
+          ? '선택한 턴이 현재 목록에 없습니다. 다른 턴을 선택하거나 최신 턴 따라가기를 켜세요.'
+          : which === 'base'
+            ? '선택한 기준 턴이 현재 캡처 목록에 없습니다. 비교 기준을 바꿀 수 있습니다.'
+            : '선택한 턴의 캡처가 없어 지정한 기준과 비교할 수 없습니다.'}
+      </div>
+      ${isLoadingMore
+        ? html`<span>이전 턴을 불러오는 중…</span>`
+        : nextLimit !== null && html`
+          <button type="button" className="btn-ghost btn-sm" onClick=${handleLoadMore}>
+            이전 턴 더 보기 (${nextLimit}턴)
+          </button>
+        `}
+    </div>
+  `
+
   return html`
     <section className="kp-scroll-pane" data-keeper-tab="prompt" aria-label=${resolveCopy(KEEPER_SEGMENT_COPY.prompt)}>
       <div className="kp-card kpt-card" onClickCapture=${(event: SyntheticEvent) => {
@@ -1569,6 +1587,7 @@ export function KeeperPromptView({
             keeper=${keeperName}
             compareBaseRef=${compareBaseRef}
             compareBaseMode=${baseMode}
+            missingBase=${missingBase}
             capturedTurns=${capturedTurns}
             indexStatus=${effectiveIndexObs.kind}
             nextLimit=${nextLimit}
@@ -1580,9 +1599,7 @@ export function KeeperPromptView({
               setCompareBaseMode(mode)
             }}
           />
-          ${!activeTurn && html`
-            <div className="kp-empty" role="status">선택한 턴이 현재 목록에 없습니다. 다른 턴을 선택하거나 최신 턴 따라가기를 켜세요.</div>
-          `}
+          ${!activeTurn && missingSelection('turn')}
         `}
         ${activeTurn !== null && html`
           <div className="kpt-head-meta">
@@ -1660,14 +1677,18 @@ export function KeeperPromptView({
               onOpenProvider=${() => inspect('provider')}
             />
           `}
-          ${view === 'diff' && !diffChanged && !captureChanged && html`
-            <${PromptDiffView}
-              key=${diffId}
-              diffObs=${compareBaseRef !== null ? diffObs : null}
-              selectedTurn=${activeTurn}
-              compareBaseRef=${compareBaseRef}
-            />
-          `}
+          ${view === 'diff' && !diffChanged && !captureChanged && (
+            baseMode !== 'auto' && !baseEntry
+              ? missingSelection(missingBase ? 'base' : 'capture')
+              : html`
+                <${PromptDiffView}
+                  key=${diffId}
+                  diffObs=${compareBaseRef !== null ? diffObs : null}
+                  selectedTurn=${activeTurn}
+                  compareBaseRef=${compareBaseRef}
+                />
+              `
+          )}
           ${view === 'assembled' && capture !== null && (capture.assembled === null
             ? html`<div className="kp-empty">이 턴은 추가 맥락을 남기지 않았습니다.</div>`
             : html`<pre className="mono kpt-pre" tabIndex=${0} role="region" aria-label="조립된 추가 맥락 원문" data-testid="keeper-prompt-assembled">${capture.assembled}</pre>`)}

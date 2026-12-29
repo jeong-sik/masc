@@ -524,11 +524,64 @@ describe('Keeper → Prompt Time-Machine', () => {
     await changed('albini')
     await waitFor(() => expect(diff()).toBeNull())
     expect(base()?.value).toBe('trace-one#6')
+    expect(container.querySelector('[data-testid="keeper-prompt-missing-base"] button')).toBeNull()
     expect(server.reads.filter(url => url.includes('/prompt-diff?'))).toEqual([DIFF_6_7])
     page.entries[1] = prior
     await changed('albini')
     await waitFor(() => expect(diff()).not.toBeNull())
     expect(server.count(DIFF_6_7)).toBe(1)
+  })
+
+  it.each(['turn', 'base'] as const)('restores the same %s from its out-of-window notice', async which => {
+    const changed = turnNotices()
+    const initial = indexTwoTurns()
+    const latest = initial.entries[0]!
+    const arrivals = Array.from({ length: 59 }, (_, offset) => {
+      const absolute_turn = 66 - offset
+      return { ...latest, absolute_turn, turn_ref: 'trace-one#' + absolute_turn,
+        captured_at: latest.captured_at + absolute_turn }
+    })
+    let advanced = false
+    const server = serve({
+      index: (url) => {
+        const limit = Number(url.split('limit=')[1])
+        const entries = advanced ? [...arrivals, ...initial.entries].slice(0, limit) : initial.entries
+        return jsonResponse({ ...initial, entries, count: entries.length })
+      },
+      providerInput: () => jsonResponse({ error: 'not captured' }, 404),
+    })
+    mount()
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-block"]')).not.toBeNull())
+    const base = () => container.querySelector<HTMLSelectElement>('[data-testid="keeper-prompt-compare-select"]')
+    if (which === 'turn') {
+      click('[data-turn-ref="trace-one#6"]')
+      click('[data-view="system"]')
+    } else {
+      fireEvent.change(base()!, { target: { value: 'trace-one#6' } })
+      click('[data-view="diff"]')
+    }
+    const detail = () => container.querySelector(which === 'turn'
+      ? '[data-testid="keeper-prompt-system"]' : '[data-testid="keeper-prompt-diff-view"]')
+    await waitFor(() => expect(detail()).not.toBeNull())
+    advanced = true
+    await changed('albini')
+    const restore = `[data-testid="keeper-prompt-missing-${which}"] button`
+    await waitFor(() => expect(container.querySelector(restore)).not.toBeNull())
+    expect(detail()).toBeNull()
+    click(restore)
+    await waitFor(() => expect(detail()).not.toBeNull())
+    expect(server.count('/api/v1/keepers/albini/prompt-captures?limit=180')).toBe(1)
+    expect(container.querySelector('[data-testid="keeper-prompt-follow"]:checked')).toBeNull()
+    const selected = container.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')
+    if (which === 'turn') {
+      expect(selected?.dataset.turnRef).toBe('trace-one#6')
+      expect(detail()?.textContent).toBe(SYSTEM_6)
+      expect(server.count(CAPTURE_6)).toBe(1)
+    } else {
+      expect(selected?.dataset.turnRef).toBe('trace-one#7')
+      expect(base()?.value).toBe('trace-one#6')
+      expect(server.count(DIFF_6_7)).toBe(1)
+    }
   })
 
   it('retries visible transient details once per notice burst, leaving successful reads alone', async () => {

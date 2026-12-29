@@ -340,7 +340,12 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
       ...template, ...identity, ts, ...counts(997, 0, 0),
     } }
   })
-  records = { ...records, entries: [...records.entries, ...olderRows], count: 500 }
+  // The first archived record without a capture arrives late. Its
+  // arrival pushes the selected last row out of the 60-turn window.
+  const firstMissing = entries.length - records.count
+  const recent = records.entries
+  const partial = olderRows.filter((_, index) => index !== firstMissing)
+  records = { ...records, entries: [...recent, ...partial], count: recent.length + partial.length }
   announce()
   const more = page.getByTestId('keeper-prompt-load-more')
   const options = timeline.getByRole('option')
@@ -353,15 +358,28 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   assert.equal(await meter.getAttribute('aria-valuenow'), '547559')
   await timeline.scrollIntoViewIfNeeded()
   await capture(page, size + '-keeper-prompt-history')
-  for (const limit of [180, 500]) {
-    await more.click()
-    await options.nth(limit - 1).waitFor({ state: 'attached' })
-    assert.equal(await panel.getAttribute('data-turn-ref'), 'trace-one#8')
-    assert.equal(await meter.getAttribute('aria-valuemax'), '668816')
-  }
-  await more.waitFor({ state: 'detached' })
   await timeline.press('End')
   await page.getByTestId('keeper-prompt-turn-uncaptured').waitFor()
+  const displaced = await panel.getAttribute('data-turn-ref')
+  assert.equal(displaced, records.entries[59].record.turn_ref)
+  records = { ...records, entries: [...recent, ...olderRows], count: recent.length + olderRows.length }
+  announce()
+  const recover = page.getByTestId('keeper-prompt-missing-turn').getByRole('button')
+  await recover.waitFor()
+  assert.equal(await panel.count(), 0)
+  await recover.scrollIntoViewIfNeeded()
+  await capture(page, size + '-keeper-prompt-recover')
+  await recover.click()
+  await options.nth(179).waitFor({ state: 'attached' })
+  await page.getByTestId('keeper-prompt-turn-uncaptured').waitFor()
+  assert.equal(await panel.getAttribute('data-turn-ref'), displaced)
+  assert(await selectionInView())
+  await more.click()
+  await options.nth(499).waitFor({ state: 'attached' })
+  await more.waitFor({ state: 'detached' })
+  assert.equal(await panel.getAttribute('data-turn-ref'), displaced)
+  await timeline.press('End')
+  await page.locator('[data-testid="keeper-cache-panel"][data-turn-ref="earlier#1"]').waitFor()
   assert.equal(await panel.getAttribute('data-turn-ref'), 'earlier#1')
   assert.equal(await meter.getAttribute('aria-valuenow'), '0')
   assert.equal(await meter.getAttribute('aria-valuemax'), '997')

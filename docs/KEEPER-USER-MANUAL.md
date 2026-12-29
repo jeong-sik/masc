@@ -1446,7 +1446,9 @@ absolute turn together — rather than joining nearby timestamps.
   another view such as **턴 비교 Diff** keeps that turn in view. Check
   **최신 턴 따라가기** to return to the most recent capture. A selection
   outside the list stays unavailable until you bring it back into range
-  or pick another one. A missing explicit baseline never silently changes
+  or pick another one. Use **이전 턴 더 보기** in the notice to search
+  a larger window when available. The comparison reopens when both
+  chosen turns return. A missing explicit baseline never silently changes
   to a different turn.
   If a retry replaces the preparation, its blocks and provider input are
   read again. A temporary list failure marks the previous values on screen.

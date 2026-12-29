@@ -3,7 +3,6 @@
 import { execFile } from 'node:child_process'
 import { setTimeout as pause } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { PAGES } from '../crew.ts'
 import { type Browser, BrowserGone } from '../eyes/browser.ts'
 import type { Why } from '../protocol.ts'
 import { Refused } from './refused.ts'
@@ -18,8 +17,7 @@ export interface Limits {
 // An essay of 14,000 px at two widths takes 5 s of work, and 28 s by the clock
 // on a machine with 900 programs waiting. A common page holds 600 MB. An SVG
 // that uses itself ten times over, nine levels deep, asks for 1 GB a second.
-// Each page may hold as much as one that is open alone, whatever is beside it.
-const DRAWING: Limits = { work: 60, megabytes: 3_000 * PAGES, seconds: 300 }
+const DRAWING: Limits = { work: 60, megabytes: 3_000, seconds: 300 }
 const EVERY = 1000
 
 const run = promisify(execFile)

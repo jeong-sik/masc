@@ -101,16 +101,11 @@ export const inCases = (once: Once, { cases, at, scale }: Cased): Promise<Cases 
     // What an element opens can lie beside it. What reaches further than a screen would make all of them small.
     shots.push({ label, picture: await drawing.picture(page, fine), fine, page, about: wide.bottom - wide.y > now.frame.height ? own : wide })
   }
-  // The page at rest, for the states to be held against. Each state is let go again, and other content has a page of its own.
-  let still: Prints | undefined
+  const still = await stage.drawing.prints()
   await shoot('at rest', stage, seen, [])
   for (const one of cases) {
     const whom = one.at ?? at, label = labelOf(one)
-    if ('state' in one) {
-      still ??= await stage.drawing.prints()
-      met.push({ ...one, came: await pose(stage, still, one.state, whom, (now, reach) => shoot(label, stage, now, reach)) })
-      continue
-    }
+    if ('state' in one) { met.push({ ...one, came: await pose(stage, still, one.state, whom, (now, reach) => shoot(label, stage, now, reach)) }); continue }
     // Other content is not taken back, so it is put into a page of its own.
     met.push({ ...one, came: await once(async other => {
       const came = await fill(other, one.stress, whom)

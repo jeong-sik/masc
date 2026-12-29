@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { setTimeout as pause } from 'node:timers/promises'
 import { fold } from '../src/board.ts'
 import { facesIn } from '../src/carry/fonts.ts'
 import { compose } from '../src/compose.ts'
@@ -134,21 +133,6 @@ test('photographs that a page lets come later are in its first picture', { ...dr
     const page = await draw(eyes, html), { palette } = await page.see(DESK)
     await page.close()
     assert.deepEqual(palette.map(p => p.hex), [LOAF], `the colours of drawing ${i}`)
-  }
-})
-
-test('a page is drawn as soon as it is open, also one with nothing on it', { ...drawing, timeout: 240_000 }, async () => {
-  // One of six browsers never drew such a first page. Its window waited without end for a piece that the page had passed over.
-  const BROWSERS = 12, PAGES = 3, LONGEST = 10_000
-  for (let i = 1; i <= BROWSERS; i++) {
-    const eyes = await startBrowser(browser!)
-    try {
-      for (let n = 1; n <= PAGES; n++) {
-        const page = await eyes.open()
-        assert.equal(await Promise.race([page.call('Page.captureScreenshot').then(() => 'drawn'), pause(LONGEST, 'never drawn', { ref: false })]), 'drawn', `page ${n} of browser ${i}`)
-        await page.close()
-      }
-    } finally { await eyes.close() }
   }
 })
 

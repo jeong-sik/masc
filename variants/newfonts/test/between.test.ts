@@ -103,8 +103,9 @@ test('fonts are told of the width that was asked for, and not of those that were
   const notes = async (frame: string) => (await told({ ask: 'draw', draft: { ...page, foundation, order: ['screen'] }, frames: [frame], brief: '' })).notes, tells = (all: readonly string[], what: string) => all.some(note => note.includes(what))
   const wide = await notes('1440')
   assert.ok(tells(wide, 'measured without a picture too: 360'), wide.join('\n'))
-  assert.ok(!tells(wide, 'Nowhere'), wide.join('\n'))
-  assert.ok(tells(await notes('390'), 'Nowhere'))
+  // Between quotes it is a font that some words asked for. What the styles name without them is told at every width.
+  assert.ok(!tells(wide, '"Nowhere"'), wide.join('\n'))
+  assert.ok(tells(await notes('390'), '"Nowhere"'))
 })
 
 test('a page that was seen on no phone is told so once, unless a reason stands behind its screens', { ...drawing, timeout: 120_000 }, async t => {

@@ -315,7 +315,7 @@ export async function draw(browser: Browser, html: string, begins?: Begins): Pro
       // Both of these name them in the order of the page.
       const families = await page.run(() => [...document.querySelectorAll('[data-eyes]')].map(e => getComputedStyle(e).fontFamily.split(',')[0]!.replace(/["']/g, '').trim()))
       const { nodeIds } = await page.call('DOM.querySelectorAll', { nodeId: root.nodeId, selector: '[data-eyes]' }) as { nodeIds: number[] }
-      // Asked for all at once, they do not wait for each other's way there and back.
+      // A page has hundreds of them. Asked for all at once, they do not wait for each other's way there and back.
       const used = await Promise.all(nodeIds.map(async nodeId => (await page.call('CSS.getPlatformFontsForNode', { nodeId }) as { fonts: { familyName: string; glyphCount: number }[] }).fonts))
       // A family can have one place for its Hangul and one for its other letters.
       const drawn = new Map<string, Map<string, number>>()

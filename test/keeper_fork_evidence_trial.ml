@@ -113,7 +113,7 @@ let run env ~case ~trial ~new_candidate_id ~worker ~record ~blind =
         | Thought r ->
           {input with parent=turn; source=Thought {r with turn; call}; subject; context}
         | Panel _ | Panel_delivery _ | Dialogue _ -> failwith "unexpected evidence input" in
-      let model = { (worker question) with correct=None } in
+      let model : model = { (worker question) with correct=None } in
       let current = ref [] in
       let observe_delivery (delivery : delivery) =
         observed := (stage, elapsed_ms (), delivery) :: !observed;

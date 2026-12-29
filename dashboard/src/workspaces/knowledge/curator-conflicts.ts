@@ -34,6 +34,7 @@ interface Conflict {
 }
 
 type Reading =
+  | { readonly kind: 'opening' | 'changed' }
   | { readonly kind: 'missing' }
   | { readonly kind: 'available'; readonly conflicts: readonly Conflict[] }
   | { readonly kind: 'failed'; readonly detail: string }
@@ -145,18 +146,20 @@ export function CuratorConflicts() {
   const epoch = sessionEpoch.value
   const read = useLatestRead()
   const [seen, setSeen] = useState<{ epoch: number; reading: Reading } | null>(null)
-  // A reader policy change (or missed notices) can revoke a source
-  // without changing the ledger. Retire the in-flight read as well.
+  // Source writes, a different policy or a gap in the stream can
+  // invalidate a comparison. Retire the in-flight read as well.
   // Opening each Keeper's store again still requires an explicit click.
   const { drop } = read
-  useEffect(() => followReads(['curator_conflicts'], () => {
+  useEffect(() => followReads(['memory_sources'], () => {
     drop()
-    setSeen(null)
-  }), [drop])
+    setSeen(previous => previous?.epoch === epoch && previous.reading.kind !== 'changed'
+      ? { epoch, reading: { kind: 'changed' } } : previous)
+  }), [drop, epoch])
   const reading = seen?.epoch === epoch ? seen.reading : null
   if (!canAccessMemberWorkspace(authSession.value)) return null
   const load = () => {
     if (!isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return
+    setSeen({ epoch, reading: { kind: 'opening' } })
     void read.run(async (signal, wanted) => {
       const result = await fetchRelaySnapshot<CuratorConflictsQuery>(query, {}, { signal, noStore: true })
       if (!wanted() || !canAccessMemberWorkspace(authSession.peek())) return
@@ -169,16 +172,18 @@ export function CuratorConflicts() {
       <div className="kn-section-head">
         <h3>정리 모델이 찾은 충돌</h3>
         <button type="button" className="btn-ghost btn-sm" disabled=${read.loading}
-          onClick=${load}>${reading ? '분류 다시 읽기' : '분류 읽기'}</button>
+          onClick=${load}>${reading && reading.kind !== 'changed' ? '분류 다시 읽기' : '분류 읽기'}</button>
       </div>
       <p className="kn-row-meta">Keeper들의 기억을 정리한 분류와 지금 읽을 수 있는 원문입니다.
         볼 권한이 없는 기억을 포함한 분류는 목록에서 제외합니다.
         같은 분류에 속하는 주장도 서로 일치할 수 있습니다. 이 자료는 세계 해설에 보내지 않습니다.</p>
       ${read.loading ? html`<p role="status">분류를 읽고 있습니다.</p>` : html`
         ${reading?.kind === 'failed' && html`<p className="kn-notice kn-notice--err" role="alert">${reading.detail}</p>`}
+        ${reading?.kind === 'changed' && html`<p role="status">분류나 원문이 바뀌었을 수 있습니다. 분류를 다시 읽어 주세요.</p>`}
         ${reading?.kind === 'missing' && html`<p role="status">저장된 분류 기록이 없습니다.</p>`}
       `}
-      ${reading?.kind === 'available' && html`<${Classifications} key=${epoch} entries=${reading.conflicts} loading=${read.loading} />`}
+      <${Classifications} key=${epoch} entries=${reading?.kind === 'available' ? reading.conflicts : []}
+        loading=${read.loading || reading?.kind !== 'available'} />
     </section>
   `
 }

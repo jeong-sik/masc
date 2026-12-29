@@ -21,7 +21,7 @@ let memory_health_keeper (payload : Yojson.Safe.t) =
            | Clients | Account_emails | Provider_usage | Provider_standing | Runtime_alerts
            | Keeper_costs | Runtime_metrics
            | Machine_live _ | Play_room _ | Lane_addons _ | Lane_addon_declarations | Browser_observation _
-           | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats | Patchbay
+           | Keeper_oauth_attempts _ | Memory_health _ | Memory_sources | World_memory | Play_seats | Patchbay
            | Dashboard_observation _ ))
      | (Some _ | None), Error _ -> None)
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
@@ -209,11 +209,12 @@ let test_world_writes_announce_what_a_reader_then_sees () =
   let seen = ref [] in
   let notices = Eio.Stream.create 1 in
   let id = "world-memory-write-announcement" in
-  let is_world (event : Sse.external_event) =
+  let changed (event : Sse.external_event) =
     match event.ext_payload with
     | `Assoc fields ->
       (match Workspace_dataset_event.of_fields fields with
-       | Ok Workspace_dataset_event.World_memory -> true
+       | Ok Workspace_dataset_event.World_memory -> Some `World
+       | Ok Workspace_dataset_event.Memory_sources -> Some `Sources
        | Ok Workspace_dataset_event.(
            ( Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals
            | Runtime_config | Keeper_metrics _
@@ -221,14 +222,14 @@ let test_world_writes_announce_what_a_reader_then_sees () =
            | Keeper_costs | Runtime_metrics
            | Machine_live _ | Play_room _ | Lane_addons _ | Lane_addon_declarations | Browser_observation _
            | Keeper_oauth_attempts _ | Memory_health _ | Play_seats | Patchbay | Dashboard_observation _ ))
-       | Error _ -> false)
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
+       | Error _ -> None)
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
   in
   Sse.subscribe_external ~may_read:(fun _ -> true) ~id
     ~callback:(fun event ->
-      if is_world event then (
+      Option.iter (fun kind ->
         seen := Result.is_ok (Workspace_memory_ledger.load ~base_path) :: !seen;
-        Eio.Stream.add notices ()))
+        Eio.Stream.add notices kind) (changed event))
     ();
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) (fun () ->
     Eio.Switch.run (fun sw ->
@@ -247,20 +248,33 @@ let test_world_writes_announce_what_a_reader_then_sees () =
         [keeper_name; keeper_name] (heard ());
       check (list bool) "request activity does not clear a shared reading" [] !seen;
       Workspace_memory_ledger.save ~base_path Workspace_memory_ledger.empty |> require;
-      Eio.Stream.take notices;
+      let await_sources () =
+        match Eio.Stream.take notices with
+        | `Sources -> ()
+        | `World -> fail "a source write withdrew the shared World view"
+      in
+      await_sources ();
       check (list bool) "the ledger is readable at notification" [ true ] !seen;
       check string "the woken reader reads the new ledger" "AVAILABLE" (ledger_status ~config);
       Fs_compat.mkdir_p config_keepers_dir;
-      Keeper_memory_commit_notifications.notify_committed
-        { keepers_dir = Unix.realpath config_keepers_dir; keeper_id = keeper_name
-        ; store = Ordinary; revision = 1 };
+      List.iter (fun store ->
+        Keeper_memory_commit_notifications.notify_committed
+          { keepers_dir = Unix.realpath config_keepers_dir; keeper_id = keeper_name
+          ; store; revision = 1 };
+        await_health ();
+        await_sources ())
+        Keeper_memory_commit_notifications.[ Ordinary; Source_bound ];
+      (* A removal or change of visibility can invalidate both views. *)
+      Keeper_memory_health_input.written Inventory ~keepers_dir:config_keepers_dir ~keeper_id:keeper_name;
       await_health ();
-      Eio.Stream.take notices;
-      check (list bool) "a Keeper memory commit also wakes the workspace" [ true; true ] !seen;
+      let first = Eio.Stream.take notices in
+      let second = Eio.Stream.take notices in
+      check bool "membership changes recheck both sources and World" true (first <> second);
+      seen := [];
       Workspace_memory_changed.written ~directory:elsewhere;
-      check int "another workspace is not announced here" 2 (List.length !seen));
+      check (list bool) "another workspace is not announced here" [] !seen);
     Workspace_memory_ledger.save ~base_path Workspace_memory_ledger.empty |> require;
-    check int "a released server no longer announces" 2 (List.length !seen))
+    check (list bool) "a released server no longer announces" [] !seen)
 ;;
 
 let test_world_commit_keeps_its_result_when_a_subscriber_cancels () =
@@ -298,7 +312,7 @@ let test_world_writer_never_waits_for_sse_fanout () =
     | `Assoc fields ->
       List.assoc_opt "type" fields = Some (`String Workspace_dataset_event.event_type)
       && Result.fold ~error:(fun _ -> false)
-           ~ok:(fun dataset -> Workspace_dataset_event.kind dataset = `World_memory)
+           ~ok:(fun dataset -> Workspace_dataset_event.kind dataset = `Memory_sources)
            (Workspace_dataset_event.of_fields fields)
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
   in

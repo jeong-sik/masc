@@ -112,10 +112,13 @@ type dataset =
       (** An input of [keeper]'s memory health ([Query.keeperMemoryHealth]) or
           of its Memory writer's row changed
           ({!Server_memory_health_broadcast}). Readers read the health again. *)
+  | Memory_sources
+      (** A Keeper source or the Curator ledger changed. Recheck source
+          comparisons. This names no Keeper, source, classification or count.
+          A subsequent promotion into World Memory has its own notice. *)
   | World_memory
-      (** The workspace memory inventory's durable ledger or a constituent
-          Keeper memory changed. Readers revalidate the inventory after this
-          event rather than using a periodic HTTP read. *)
+      (** The shared World view, its history or access to them may have
+          changed. Readers must revalidate before displaying the records. *)
   | Play_seats
       (** A Play invitation or participation changed, or a machine whose seat
           can be held began or stopped showing a screen. The event carries no

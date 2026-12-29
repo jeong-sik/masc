@@ -163,6 +163,7 @@ let dataset_names : (Dataset.kind * string) list =
   ; `Runtime_metrics, "runtime_metrics"
   ; `Machine_live, "machine_live"
   ; `Memory_health, "memory_health"
+  ; `Memory_sources, "memory_sources"
   ; `World_memory, "world_memory"
   ; `Play_seats, "play_seats"
   ; `Play_room, "play_room"
@@ -196,6 +197,7 @@ let _ : Dataset.kind -> unit = function
   | `Runtime_metrics
   | `Machine_live
   | `Memory_health
+  | `Memory_sources
   | `World_memory
   | `Play_seats
   | `Play_room

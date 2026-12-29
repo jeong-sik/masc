@@ -34,6 +34,7 @@ type dataset =
   | Runtime_metrics
   | Machine_live of { machine : Machine_lane.t }
   | Memory_health of { keeper : string }
+  | Memory_sources
   | World_memory
   | Play_seats
   | Dashboard_observation of Sse_event.Types.dashboard_observation_changed_payload
@@ -63,6 +64,7 @@ let kind : dataset -> Sse_event.Workspace_dataset.kind = function
   | Runtime_metrics -> `Runtime_metrics
   | Machine_live _ -> `Machine_live
   | Memory_health _ -> `Memory_health
+  | Memory_sources -> `Memory_sources
   | World_memory -> `World_memory
   | Play_seats -> `Play_seats
   | Dashboard_observation _ -> `Dashboard_observation
@@ -200,7 +202,7 @@ let browser_observation_of_fields fields =
 let keeper_field = function
   | Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals | Runtime_config
   | Clients | Account_emails | Provider_usage | Provider_standing | Runtime_alerts | Keeper_costs
-  | Runtime_metrics | World_memory | Play_seats | Patchbay
+  | Runtime_metrics | Memory_sources | World_memory | Play_seats | Patchbay
   | Lane_addon_declarations -> []
   | Machine_live { machine } | Play_room { machine } ->
       [ "machine", `String (Machine_lane.to_wire machine) ]
@@ -260,6 +262,7 @@ let of_fields fields =
        Result.map (fun machine -> Machine_live { machine }) (machine_of_fields fields)
      | Some `Memory_health ->
        Result.map (fun keeper -> Memory_health { keeper }) (keeper_of_fields name fields)
+     | Some `Memory_sources -> Ok Memory_sources
      | Some `World_memory -> Ok World_memory
      | Some `Play_seats -> Ok Play_seats
      | Some `Dashboard_observation ->
@@ -283,7 +286,7 @@ let about = function
   | Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests
   | Harness_verdicts | Goals | Runtime_config | Clients
   | Account_emails | Provider_usage | Provider_standing | Runtime_alerts | Keeper_costs
-  | Runtime_metrics | World_memory | Play_seats | Machine_live _ | Play_room _
+  | Runtime_metrics | Memory_sources | World_memory | Play_seats | Machine_live _ | Play_room _
   | Lane_addons _ | Lane_addon_declarations | Browser_observation _ | Patchbay ->
       Some Sse_about.Workspace
   | Keeper_metrics { keeper }

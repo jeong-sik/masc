@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { graphql } from 'relay-runtime'
 import type { WorldProposalQuery } from '../../../__generated__/WorldProposalQuery.graphql'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../../../core/auth'
+import { followReads } from '../../../core/observer-notice'
 import { fetchRelaySnapshot } from '../../../core/relay-environment'
 import { html } from '../../../lib/html'
 import { isNonBlank, isRecord } from '../../../lib/type-guards'
@@ -95,6 +96,16 @@ function ReadSources({ factId, revision, open, toggle }: Target & { open: boolea
         : { message: '제안 출처를 읽지 못했습니다. 다시 시도해 주세요.' })
     })
   }, [run, factId, revision])
+  // Reading the Curator ledger can open every Keeper store. Withdraw a
+  // changed source immediately, including a request already in flight.
+  // The World fact is still readable. Only a new click reopens the ledger.
+  useLayoutEffect(() => {
+    if (!open) return
+    return followReads(['memory_sources'], () => {
+      drop()
+      setReading({ message: '출처가 바뀌었을 수 있습니다. 출처를 다시 읽어 주세요.' })
+    })
+  }, [open, drop])
   useEffect(() => { if (open) load() }, [open, load])
   const request = () => {
     if (loading) return

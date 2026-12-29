@@ -27,9 +27,9 @@ let install ~sw ~mono_clock ~(config : Workspace.config) =
   in
   let runtime_keepers_dir = physical (Workspace.keepers_runtime_dir config) in
   let world_directory = physical (Workspace_memory_ledger.directory ~base_path) in
-  let world_changed () =
+  let sources_changed () =
     Graphql_workspace_memory.invalidate_workspace_memory_cache ~base_path ();
-    enqueue Workspace_dataset_event.World_memory
+    enqueue Workspace_dataset_event.Memory_sources
   in
   (* The row goes first: a writer may run on another domain than the
      publisher, so a reader the announcement wakes must already find it empty. *)
@@ -37,20 +37,22 @@ let install ~sw ~mono_clock ~(config : Workspace.config) =
     Keeper_memory_health.watch_fleet
       ~base_path ~config_keepers_dir ~runtime_keepers_dir
   in
-  let written (impact : Keeper_memory_health_input.impact) ~keepers_dir ~keeper_id =
+  let written ~keepers_dir ~keeper_id ~on_inventory =
     let feeds_fleet = invalidate ~keepers_dir ~keeper_id in
     (* The workspace inventory also follows configuration and removals
        at the original root while a different memory table is active. *)
-    (match impact with
-     | Health_only -> ()
-     | Inventory ->
-       if feeds_fleet || String.equal keepers_dir config_keepers_dir then world_changed ());
+    if feeds_fleet || String.equal keepers_dir config_keepers_dir then on_inventory ();
     if feeds_fleet then enqueue (Workspace_dataset_event.Memory_health { keeper = keeper_id })
   in
   let unsubscribe_inputs =
     Keeper_memory_health_input.subscribe
       (fun { Keeper_memory_health_input.keepers_dir; keeper_id; impact } ->
-         written impact ~keepers_dir ~keeper_id)
+         written ~keepers_dir ~keeper_id ~on_inventory:(fun () ->
+           match impact with
+           | Health_only -> ()
+           | Inventory ->
+             sources_changed ();
+             enqueue Workspace_dataset_event.World_memory))
   in
   let unsubscribe_commits =
     Keeper_memory_commit_notifications.subscribe
@@ -60,11 +62,11 @@ let install ~sw ~mono_clock ~(config : Workspace.config) =
         ; store = Keeper_memory_commit_notifications.(Ordinary | Source_bound)
         ; revision = _
         }
-      -> written Inventory ~keepers_dir ~keeper_id)
+      -> written ~keepers_dir ~keeper_id ~on_inventory:sources_changed)
   in
   let unsubscribe_world =
     Workspace_memory_changed.subscribe (fun ~directory ->
-      if String.equal directory world_directory then world_changed ())
+      if String.equal directory world_directory then sources_changed ())
   in
   Eio.Switch.on_release sw (fun () ->
     unsubscribe_inputs ();

@@ -231,7 +231,11 @@ describe('prompt capture wire decoders', () => {
     })).client_cache
     expect(read()).toEqual(total)
     expect(read('future_reason')).toEqual(total)
+    expect(read({})).toEqual(total)
     expect(read('recovery_restart')).toEqual({ ...total, codex_start: 'recovery_restart' })
+    const badCounts = { ...total, input_tokens: '100', codex_start: 'future_reason' }
+    expect(decodePromptCapture(capture({ client_cache: badCounts })).client_cache)
+      .toEqual({ state: 'unreadable' })
   })
 
   it('decodes prompt-capture-index.v1 strictly and compares entries by sha256', () => {

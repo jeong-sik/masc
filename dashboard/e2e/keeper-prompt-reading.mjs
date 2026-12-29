@@ -194,6 +194,10 @@ export async function checkKeeperPrompt({ page, origin, size, capture }) {
   assert.equal(await diff.locator('[data-carrier="system_prompt"] data').count(), 0)
   await details.locator('summary').click()
   await details.locator('.kpt-diff-hunks').waitFor()
+  // Equal byte lengths still have an inspectable content change.
+  const block = diff.locator('details[data-status="changed"]')
+  assert.equal(await block.count(), 1)
+  assert(await block.locator('.kpt-diff-hunks').isVisible())
   assert.equal(await details.evaluate(el => el.scrollWidth > el.clientWidth), false)
   assert.equal(await meter.getAttribute('aria-valuenow'), '3049233')
   await capture(page, size + '-keeper-prompt-prefix')

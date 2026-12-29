@@ -81,7 +81,8 @@ export function promptCacheReading(record: TurnRecordEntry, reading: PromptCache
   const oneRequest = reading.scope === 'request_series' && reading.request_count === 1
   return {
     main, aggregate: true,
-    start: 'codex_start' in reading ? reading.codex_start : undefined,
+    start: reading.scope === 'conversation_delta' && reading.position === 'fresh'
+      ? reading.codex_start : undefined,
     first: oneRequest ? null : first,
     last: oneRequest ? null : last,
     note: exclusions.length ? `이번 집계에서 ${exclusions.join(', ')} 제외` : undefined,

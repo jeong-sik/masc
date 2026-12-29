@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
+import { readdir, readFile } from 'node:fs/promises'
 import * as engine from '@coderline/alphatab'
 import { focusTransfers, observeGesture } from './studio-gesture.mjs'
 
@@ -263,8 +264,67 @@ export async function checkInteraction(page, app, directory, fonts) {
     compose.push(result)
   }
   console.info('MUSIC_COMPOSER', JSON.stringify({ tracks, measures, compose }))
-  const focus = await paper.or(summary).evaluateAll(focusTransfers)
-  console.info('MUSIC_FOCUS', JSON.stringify(focus))
+  const files=[]
+  const dir='../assets/dashboard/assets'
+  for(const file of await readdir(dir))if(file.endsWith('.css')){
+    const css=await readFile(join(dir,file),'utf8')
+    if(!css.includes(':focus-within'))continue
+    if(await page.evaluate(name=>Array.from(document.styleSheets).some(s=>s.href?.endsWith('/'+name)),file))continue
+    files.push(file)
+    await page.addStyleTag({url:new URL('/dashboard/assets/'+file,page.url()).href})
+  }
+  await page.evaluate(()=>document.fonts.ready.then(()=>true))
+  console.info('LOADED_STYLES',JSON.stringify(files))
+  console.info('MUSIC_FOCUS', JSON.stringify(await paper.or(summary).evaluateAll(focusTransfers)))
+  await page.mouse.move(1,1)
+  const outcomes=await page.evaluate(async()=>{
+    const root=document.createElement('section')
+    root.style.cssText='display:block;position:fixed;top:100px;left:100px;z-index:100000;width:400px;min-height:160px;background:var(--bg-1);color:var(--fg-1)'
+    root.id='style-probe'
+    document.body.append(root)
+    const samples=[]
+    const frame=()=>new Promise(requestAnimationFrame)
+    const focus=async el=>{el.focus({preventScroll:true});await frame();if(document.activeElement!==el)throw Error(el.className)}
+    for(const [pane,choice] of [['wk-pane-col','wk-row-btn'],['kn-pane-col','kn-row-btn'],['kp-roster','kp-roster-row']]){
+      root.innerHTML='<button id="elsewhere">outside</button><div class="'+pane+'"><button id="choice" data-selected="true" class="'+choice+'">selected</button><button id="other">other</button></div><i style="background:var(--selection-bg);color:var(--selection-bg-inactive)"></i>'
+      const selected=root.querySelector('#choice'),token=root.querySelector('i')
+      const active=getComputedStyle(token).backgroundColor, inactive=getComputedStyle(token).color
+      const fill=()=>getComputedStyle(selected).backgroundColor
+      const values=[]
+      for(const node of ['#elsewhere','#choice','#other','#elsewhere','#choice']){
+        await focus(root.querySelector(node))
+        values.push(fill())
+      }
+      samples.push({pane,active,inactive,values})
+    }
+    root.innerHTML='<button id="elsewhere">outside</button><div class="ct-view"><div class="ct-grid-events" style="display:flex"><span class="ct-axis">11:30</span><button id="event">action</button></div><i style="color:var(--info-fg);background:var(--line-2)"></i></div>'
+    const token=root.querySelector('i')
+    const active=getComputedStyle(token).color,inactive=getComputedStyle(token).backgroundColor
+    const axis=root.querySelector('.ct-axis')
+    const dot=()=>getComputedStyle(axis,'::after').backgroundColor
+    const values=[]
+    for(const node of ['#elsewhere','#event','#elsewhere']){
+      await focus(root.querySelector(node))
+      values.push(dot())
+    }
+    axis.dataset.marked='true'
+    values.push(dot())
+    delete axis.dataset.marked
+    values.push(dot())
+    return {samples,timeline:{active,inactive,values}}
+  })
+  await page.locator('#style-probe #event').hover()
+  const hovered=await page.locator('#style-probe .ct-axis').evaluate(axis=>getComputedStyle(axis,'::after').backgroundColor)
+  console.info('FOCUS_CUES',JSON.stringify({...outcomes,hovered}))
+  for(const {pane,active,inactive,values} of outcomes.samples){
+    assert.notEqual(active,inactive,pane)
+    assert.deepEqual(values,[inactive,active,active,inactive,active],pane)
+  }
+  const {active,inactive,values}=outcomes.timeline
+  assert.deepEqual(values,[inactive,active,inactive,active,inactive])
+  assert.equal(hovered,active)
+  await page.evaluate(()=>document.getElementById('style-probe').remove())
+  await paper.focus()
   for (const row of compose) {
     assert.deepEqual(row.composer, { elements: 0, labels: 0 })
     assert.deepEqual([row.source, row.paper, row.lanes], [0, 0, 0])

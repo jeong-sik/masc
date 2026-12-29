@@ -122,6 +122,9 @@ it.each([404, 403])('goes along with the answer when the conversation lookup ret
   await press('화면')
   await press('더 크게')
   await waitFor(() => expect(pending()).toEqual([]))
+  await press('남긴 말: 더 크게')
+  await screen.findByText(/답을 맡기면 함께 갑니다/)
+  await press('그만두기')
   await press('이대로 좋습니다')
   await press('맡기기')
 
@@ -134,25 +137,52 @@ it.each([404, 403])('goes along with the answer when the conversation lookup ret
 })
 
 it.each([
-  { state: 'Queued', brings: false },
+  { state: 'Queued', readable: true, brings: false },
+  // It was seen to go before the person lost the way into that conversation.
+  { state: 'Queued', readable: false, brings: false },
   // Nobody has heard of it, and it still lies on the picture.
-  { state: 'Cancelled', brings: true },
-] as const)('asks what became of the message of a word before an answer brings it: $state', async ({ state, brings }) => {
+  { state: 'Cancelled', readable: true, brings: true },
+] as const)('brings a word with the answer unless its message does: $state, readable $readable', async ({ state, readable, brings }) => {
   openDraft()
   await leave('더 크게')
   await waitFor(() => expect(sent()).toHaveLength(1))
   sent()[0]!.state = state
   const round = aRound('slow-bread', 3, { 4: shots }, [4], { at: bread.pins![0]!.at })
   bread.rounds = [round]
+  way = (url, init) => (!readable && url.includes('/chat/operations/')
+    ? Response.json({ error: 'forbidden' }, { status: 403 }) : chats.fetch(url, init))
 
   cleanup()
   openAt(designQuestionLink(board, round))
+  await press('남긴 말: 더 크게')
+  await screen.findByText(brings ? /답을 맡기면 함께 갑니다/ : /miller에게 보냈습니다/)
+  await press('그만두기')
   await press('이대로 좋습니다')
   await press('맡기기')
 
   await waitFor(() => expect(studio.answers).toHaveLength(1))
   expect(JSON.stringify(studio.answers[0]).includes('더 크게')).toBe(brings)
   expect(sent()).toHaveLength(1)
+})
+
+it('holds the answer back while nobody can say whether the message of a word still goes', async () => {
+  openDraft()
+  await leave('더 크게')
+  await waitFor(() => expect(sent()).toHaveLength(1))
+  const round = aRound('slow-bread', 3, { 4: shots }, [4], { at: bread.pins![0]!.at })
+  bread.rounds = [round]
+  // Somebody took it out of the queue meanwhile, and this page last saw it wait there.
+  sent()[0]!.state = 'Cancelled'
+  way = (url, init) => (url.includes('/chat/operations/')
+    ? Response.json({ error: 'unavailable' }, { status: 503 }) : chats.fetch(url, init))
+
+  cleanup()
+  openAt(designQuestionLink(board, round))
+  await press('이대로 좋습니다')
+  await press('맡기기')
+
+  await screen.findByText(/miller에게 보낸 말을 확인하지 못했습니다/)
+  expect(studio.answers).toEqual([])
 })
 
 it('goes only with the answer when nothing had said here that the studio has it', async () => {
@@ -213,6 +243,30 @@ it('goes on saying that an answer may be there when the next try cannot read wha
   await waitFor(() => expect(reads).toBeGreaterThan(0))
   await screen.findByText(/답이 갔는지 확인하지 못했습니다/)
   expect(studio.answers).toHaveLength(1)
+})
+
+it('shows what another Keeper said there once the person has answered, and never sends it as a word of theirs', async () => {
+  const round = aRound('slow-bread', 3, { 4: shots }, [4])
+  bread.rounds = [round]
+  const place = { draft: 4, frame: '390', x: 195, y: 40, at: round.at + 60 }
+  bread.pins = [{ ...place, id: 1, say: '더 크게' }, { ...place, id: 2, say: '가격이 먼저 보입니다', who: 'flour' }]
+  const about: string[] = []
+  way = (url, init) => {
+    if (`${url} ${String(init?.body)}`.includes('design-word.slow-bread.2.')) about.push(url)
+    return chats.fetch(url, init)
+  }
+  openAt(designQuestionLink(board, round))
+  await screen.findByRole('button', { name: '남긴 말: 더 크게' })
+  expect(screen.queryByRole('button', { name: /가격이 먼저 보입니다/ })).toBeNull()
+  await press('이대로 좋습니다')
+  await press('맡기기')
+
+  fireEvent.click(await screen.findByRole('button', { name: /flour.*가격이 먼저 보입니다/ }))
+  const answer = JSON.stringify(studio.answers[0])
+  expect([answer.includes('더 크게'), answer.includes('가격이 먼저 보입니다')]).toEqual([true, false])
+  await press('빼기')
+  await waitFor(() => expect(bread.pins?.map(({ id }) => id)).toEqual([1]))
+  expect(about).toEqual([])
 })
 
 it('sends a word that was left before the board did so, when the person asks for it', async () => {

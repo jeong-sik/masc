@@ -110,20 +110,20 @@ function Drawn({ board, design, draft, index }: {
           </p>`)}
         ${words.length > 0 && html`
           <ul className="db-remarks" aria-label="그림에 남긴 말">
-            ${words.map(({ key, frame, say }) => {
+            ${words.map(({ key, frame, say, by }) => {
               const glass = glassOf(say)
               const label = frameLabel(frame)
               return html`
                 <li key=${key} className=${glass === undefined ? 'db-remark-quote-item' : undefined}>
                   <a
                     className=${`db-remark ${glass === undefined ? 'db-quote' : 'kp-pill'}`}
-                    data-glass=${glass}
+                    data-glass=${glass} data-by=${by === undefined ? undefined : 'keeper'}
                     href=${link(draft.n, { frame })}
-                    aria-label=${`시안 ${draft.n} ${label} 화면 메모 보기: ${say}`}
+                    aria-label=${`시안 ${draft.n} ${label} 화면 ${by === undefined ? '' : `${by}의 `}메모 보기: ${say}`}
                   >
                     <i aria-hidden="true" />
                     <span>${say}</span>
-                    <small className="db-remark-frame">${label}</small>
+                    <small className="db-remark-frame">${by !== undefined && `${by} · `}${label}</small>
                   </a>
                 </li>`
             })}

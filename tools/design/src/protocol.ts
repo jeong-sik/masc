@@ -332,8 +332,8 @@ export interface Answers {
   readonly differ: { readonly changes: readonly Changed[]; /** What is the same to the pixel, a line each. */ readonly same: readonly string[] }
   /** Nothing is there on an empty ground. */
   readonly place: { readonly mark?: string; readonly say: string }
-  /** What to say of it, as `place` does. */
-  readonly named: { readonly say: string }
+  /** What to say of it, as `place` does, and where it lies, in CSS pixels of the page. */
+  readonly named: { readonly say: string; readonly x: number; readonly y: number; readonly width: number; readonly height: number }
   /** From the outermost measured box to the element under the pointer, empty off the page content. */
   readonly inspect: { readonly path: readonly MeasuredElement[] }
   readonly look: { readonly picture: Sha; readonly width: number; readonly height: number; /** What is on the picture, a line each. */ readonly say: readonly string[] }

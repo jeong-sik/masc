@@ -6,6 +6,7 @@ module Lanes = Design_studio_lanes
 module Look = Design_studio_look
 module Make = Design_studio_make
 module Operator = Design_studio_operator
+module Others = Design_studio_others
 module Pack = Design_studio_pack
 module Ports = Design_studio_ports
 module Question = Design_studio_question
@@ -41,6 +42,8 @@ let for_a_keeper kit ~guide ~keeper ~files ~max_reply_bytes = function
   | Release asked -> Pack.answer kit ~keeper asked
   | Import (asked, sent) -> Make.import kit ~keeper ~files (asked, sent)
   | Colours { design; picture } -> Colours.answer kit ~files ~design picture
+  | Invite { design; keeper = guest } -> Others.invite kit ~keeper ~design guest
+  | Remark remark -> Others.leave kit ~keeper remark
 
 let wrong why = Error (Reply.Wrong why)
 

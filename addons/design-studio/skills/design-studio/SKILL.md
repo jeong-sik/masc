@@ -183,6 +183,24 @@ nothing.
 Do not ask a model for a list of faults, yourself included. It finds some on good screens as well. Repair what
 was measured and what you saw.
 
+### Another Keeper's eyes
+
+You know what you meant, and so you see it there. A Keeper that does not know it sees what is there, best one on
+another model. Ask it after your own two rounds, before a person chooses.
+
+1. `design_invite` lets it in to a design of yours.
+2. `masc_keeper_delegate` asks it. Give the address of the draft, who opens the page and what for, and one question
+   that is answered by looking: 「이 화면에서 무엇이 제일 먼저 보이나요?」. Leave out what you meant.
+3. End the turn. You are woken when it has answered. `design_read` with `"what": "pins"` has what it left on the
+   picture, each at its element.
+4. Look at each place with `design_look`. Change what you see there as well, and leave the rest as it is.
+5. Twice there and back brings most of it. Then let a person choose. The two of you need not agree.
+
+When you are the one that is asked, look at the whole picture once, small, and note what you saw first. Then answer
+the question. `design_pin` leaves words at an element: what you see there, and what that does to somebody who reads
+the page, such as 「가격이 이름보다 커서 무엇의 값인지 늦게 읽힙니다」. The two or three that matter most are worth more
+than all of them, and "I saw first what the page is for" is an answer, too.
+
 ## 5. Let a person choose
 
 - One round decides one thing: the look, the build, the parts, the words, or whether a draft is ready to go out.
@@ -200,7 +218,8 @@ was measured and what you saw.
   while no question waits. Each has the address of what it is about, such as `slow-bread/4#e12`: look at that one
   before you change it. When you end a question yourself, `design_show` says what was left on it. `design_read`
   with `"of": "slow-bread"` and `"what": "pins"` has all that still lie there, also what somebody left who then
-  answered away from the board.
+  answered away from the board. Words of a Keeper have its name. A person sees them on the question only after they
+  answered it.
 - "This one, with the letters of that one" is `take` in `design_edit`. It is computed; do not retype it.
 - If they name one thing, change that thing and leave the rest.
 - If they turn everything down, go back to the facts for one that you have not used. A variation of

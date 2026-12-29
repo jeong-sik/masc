@@ -96,9 +96,10 @@ let pin = closed (
     let+ id = need "id" from_one and+ draft = need "draft" from_one and+ frame = need "frame" text
     and+ x = need "x" count and+ y = need "y" count and+ mark = may "mark" any_text and+ on = may "on" any_text
     and+ _ = may "picture" Words.sha and+ _ = may "picked" text and+ say = need "say" any_text
-    and+ _ = need "at" number in
-    let there = String.concat " " (Option.to_list mark @ Option.to_list on) in
-    id, Printf.sprintf "%d at %s (%d, %d) [%s]: %s" draft frame x y there say)
+    and+ who = may "who" text and+ _ = need "at" number in
+    let there = String.concat " " (Option.to_list mark @ Option.to_list on)
+    and by = Option.fold who ~none:"" ~some:(fun name -> " by " ^ name) in
+    id, Printf.sprintf "%d at %s (%d, %d) [%s]%s: %s" draft frame x y there by say)
 
 let release = closed (
     let chosen = closed (

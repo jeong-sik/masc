@@ -39,11 +39,23 @@ let let_in db ~design ~keeper ~now enabled =
   Store.add db "INSERT INTO readers(design, keeper, enabled, at) VALUES (?, ?, ?, ?)"
     [ Store.text design; Store.text keeper; Store.number (Bool.to_int enabled); Store.real now ]
 
-(* Of what the operator said about a Keeper, the last word counts. *)
+(* Of what was said about a Keeper, the last word counts. *)
 let readers db design =
   Store.rows db "SELECT keeper FROM readers AS said WHERE design = ? AND enabled = 1 AND seq = \
                  (SELECT MAX(seq) FROM readers WHERE design = said.design AND keeper = said.keeper) ORDER BY keeper"
     [ Store.text design ] (fun row -> Store.text_at row 0)
+
+type invited = Comes_in_now | Came_in_before | Taken_out
+
+(* Only the operator takes a Keeper out. *)
+let invite db { name = design; owner; _ } keeper ~now =
+  let* said = Store.first db "SELECT enabled FROM readers WHERE design = ? AND keeper = ? ORDER BY seq DESC LIMIT 1"
+      [ Store.text design; Store.text keeper ] (fun row -> Store.number_at row 0) in
+  match said with
+  | Some 0 -> Ok Taken_out
+  | Some _ -> Ok Came_in_before
+  | None when String.equal keeper owner -> Ok Came_in_before
+  | None -> let+ () = let_in db ~design ~keeper ~now true in Comes_in_now
 
 type door =
   | Open of t

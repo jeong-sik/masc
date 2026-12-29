@@ -13,12 +13,13 @@ import type { Design } from './design-store'
 interface Revision extends Writing {
   readonly recipient: string | null
   readonly text: string
-  readonly omitted: readonly number[]
+  /** The words whose tick the person changed. Those of people are ticked from the start, and those of Keepers are not. */
+  readonly changed: readonly number[]
   readonly include: Reference | null
 }
 
 type RevisionState = RequestState<Revision>
-const blank: Revision = { kind: 'writing', recipient: null, text: '', omitted: [], include: null }
+const blank: Revision = { kind: 'writing', recipient: null, text: '', changed: [], include: null }
 // Changing the comparison or revisiting this drawing must not lose an outstanding request's identity.
 const requests = new WeakMap<Board, Map<string, Signal<RevisionState>>>()
 
@@ -30,6 +31,8 @@ function requestOf(board: Board, design: string, draft: number): Signal<Revision
   here.set(key, request)
   return request
 }
+
+const isTicked = ({ changed }: Revision, { id, who }: Pin) => changed.includes(id) !== (who === undefined)
 
 const trimmed = (value: string | undefined) => value?.trim() ?? ''
 
@@ -43,9 +46,8 @@ export function pinContext(pin: Pick<Pin, 'mark' | 'picked' | 'on'>): string {
   return ''
 }
 
-export function pinLabel(pin: Pick<Pin, 'frame' | 'mark' | 'picked' | 'on' | 'say'>): string {
-  const context = pinContext(pin)
-  return context === '' ? `${pin.frame} · ${pin.say}` : `${pin.frame} · ${context} · ${pin.say}`
+export function pinLabel(pin: Pick<Pin, 'who' | 'frame' | 'mark' | 'picked' | 'on' | 'say'>): string {
+  return [pin.who ?? '', pin.frame, pinContext(pin), pin.say].filter(Boolean).join(' · ')
 }
 
 /** Keep the author first in the list. A new request starts without a recipient. */
@@ -68,7 +70,9 @@ export function messageOf(design: string, draft: number, pins: readonly Pin[], w
     ...pins.map(pin => {
       const context = pinContext(pin)
       const detail = context === '' ? '' : ` (${context})`
-      return `• ${pin.frame} 화면 (${pin.x}, ${pin.y})에 남긴 메모${detail} — ${pin.say}`
+      const line = `• ${pin.frame} 화면 (${pin.x}, ${pin.y})에 남긴 ${pin.who === undefined ? '' : `${pin.who}의 `}메모${detail} — ${pin.say}`
+      // A line without the name of its Keeper reads as the words of the person.
+      return pin.who === undefined ? line : line.replace(/[\r\n\u2028\u2029]+/gu, ' ')
     }),
     words.trim(),
     include?.link ? `참고할 원본 — ${include.link.href}` : '',
@@ -91,7 +95,7 @@ export function RevisionRequest({ board, design, draft, reference }: {
     const recipient = reachable.find(one => one.name === state.recipient)
     const words = board.pins.of(design.design).filter(one => one.draft === draft)
     const pins = words.flatMap(({ way }) => way.kind === 'kept' ? [way.pin] : [])
-    const selected = pins.filter(pin => !state.omitted.includes(pin.id))
+    const selected = pins.filter(pin => isTicked(state, pin))
     const include = reference === state.include ? reference : null
     const ready = recipient !== undefined && (selected.length > 0 || state.text.trim() !== '')
     const submitRevision = () => {
@@ -108,7 +112,7 @@ export function RevisionRequest({ board, design, draft, reference }: {
             request.value = {
               ...blank,
               text: state.text,
-              omitted: state.omitted,
+              changed: state.changed,
               include: state.include,
               recipient: currentTarget.value,
             }
@@ -122,10 +126,10 @@ export function RevisionRequest({ board, design, draft, reference }: {
       </label>
       ${pins.map(pin => html`
         <label key=${pin.id}>
-          <input type="checkbox" checked=${!state.omitted.includes(pin.id)}
-            onChange=${({ currentTarget }: ChangeEvent<HTMLInputElement>) => {
-              request.value = { ...state, omitted: currentTarget.checked
-                ? state.omitted.filter(id => id !== pin.id) : [...state.omitted, pin.id] }
+          <input type="checkbox" checked=${isTicked(state, pin)}
+            onChange=${() => {
+              request.value = { ...state, changed: state.changed.includes(pin.id)
+                ? state.changed.filter(id => id !== pin.id) : [...state.changed, pin.id] }
             }} />
           <span>${pinLabel(pin)}</span>
         </label>`)}

@@ -17,6 +17,8 @@ type Way =
 /** A word as the screen shows it. */
 export interface Left extends Word {
   readonly key: string
+  /** The Keeper that left it. */
+  readonly by?: string
   readonly way: Way
 }
 
@@ -31,6 +33,12 @@ interface Going {
 const keyOf = ({ draft, frame, x, y, say, picture, picked }: Word) =>
   JSON.stringify([draft, frame, x, y, say, ...(picture === undefined ? [] : [picture]), ...(picked === undefined ? [] : [{ picked }])])
 const wordOf = ({ draft, frame, x, y, say, picture, picked }: Word): Word => ({ draft, frame, x, y, say, picture, picked })
+
+/** The same words of a Keeper are another word, and confirm nothing that a person sent. */
+const keyOfPin = (pin: Pin) => (pin.who === undefined ? keyOf(pin) : JSON.stringify([keyOf(pin), pin.who]))
+
+/** Whose a word is and what it says, in one line. */
+export const saidBy = ({ by, say }: Pick<Left, 'by' | 'say'>) => (by === undefined ? `남긴 말: ${say}` : `${by}의 말: ${say}`)
 
 /** Where a word was left, as the tools of a Keeper take it. */
 export function placeOf(design: string, { draft, frame, x, y, mark, picked, on }: Pin): string {
@@ -143,8 +151,8 @@ export function openPins(scope: string, line: Line, store: DesignStore, tell: Te
     }
     if (known.kind !== 'known') return [...words.values()]
     for (const pin of known.value.pins) {
-      const key = keyOf(pin)
-      words.set(key, { ...wordOf(pin), key, way: { kind: 'kept', pin } })
+      const key = keyOfPin(pin)
+      words.set(key, { ...wordOf(pin), key, by: pin.who, way: { kind: 'kept', pin } })
     }
     return [...words.values()]
   }
@@ -176,7 +184,7 @@ export function openPins(scope: string, line: Line, store: DesignStore, tell: Te
     await store.readDesign(design)
     const known = store.design(design).peek()
     const say = troubleIn(known)
-    const there = new Map((known.kind === 'known' ? known.value.pins : []).map(pin => [keyOf(pin), pin]))
+    const there = new Map((known.kind === 'known' ? known.value.pins : []).map(pin => [keyOfPin(pin), pin]))
     for (const word of words) {
       const pin = there.get(keyOf(word))
       if (pin !== undefined) {

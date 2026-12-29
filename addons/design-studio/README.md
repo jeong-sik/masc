@@ -50,10 +50,13 @@ warning, where Node.js 22.18 or pnpm is missing.
 | `design_show` | Puts up to five drafts before a person with one question, the one thing that they decide and, if the Keeper says so, why it asks. Or it takes a question back. |
 | `design_release` | Packs a draft as files under a version, and answers with the files, what is otherwise since the last version, and what did not come along. |
 | `design_import` | Begins with something that was made elsewhere, such as a screen that exists: reads a foundation off it, and keeps it as a draft. It answers with what it found, and with what did not come along. Of a picture it tells the colours to choose from, and makes no draft. |
+| `design_invite` | Lets another Keeper in to a design of the one that calls it. It tells that Keeper nothing: `masc_keeper_delegate` asks it. |
+| `design_pin` | Leaves words at an element of a draft, such as `slow-bread/4#e12`, under the name of the Keeper. Keepers read them with `design_read`, and people see them on the board. On a question they show only after its answer. |
 
-Only the Keeper that made a design can read or change it, and those that the
-operator lets in. What people were asked, what they answered and what was
-released is open to every Keeper.
+Only the Keeper that made a design can read or change it, and those that this
+Keeper or the operator lets in. A Keeper that the operator took out comes back
+only through the operator. What people were asked, what they answered and what
+was released is open to every Keeper.
 
 The same call from the same Keeper makes one draft, however often it comes, so
 a call whose answer was lost can be sent again. A refused call has kept nothing.

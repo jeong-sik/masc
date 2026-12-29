@@ -54,7 +54,9 @@ let may_have_an_answer = "If somebody has just answered it, that answer counts."
    question first, no message brings it. A board that had not read the question yet sent it as a message all the
    same, and only the Keeper can know that. *)
 let left_on (kit : Kit.t) (design : Designs.t) pins ({ round; lot; at; _ } : Rounds.t) =
-  let since_then (pin : Pins.t) = List.mem pin.place.draft lot && pin.at >= at in
+  let since_then (pin : Pins.t) = match pin.by with
+    | A_person -> List.mem pin.place.draft lot && pin.at >= at
+    | A_keeper _ -> false in
   match Places.of_all kit design (List.filter since_then pins) with
   | [] -> []
   | _ :: _ as left ->

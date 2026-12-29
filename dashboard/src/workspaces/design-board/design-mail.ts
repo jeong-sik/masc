@@ -64,6 +64,15 @@ function isHeard(state: KeeperOperationState): boolean {
   }
 }
 
+/** Whether the message of a word brings it to the Keeper. What was seen here before counts only for whoever may not ask any more. */
+function brings(found: Awaited<ReturnType<typeof readChatOperation>>, before: Delivery): boolean | 'unsure' {
+  if (found.ok) return isHeard(found.value.state)
+  if (found.error.kind === 'not_found') return false
+  if (found.error.kind !== 'forbidden') return 'unsure'
+  // Giving an answer and reading a Keeper's conversation have separate permissions.
+  return before.kind === 'sent' && isHeard(before.state)
+}
+
 function saysOf(keeper: string, delivery: Delivery): string | null {
   switch (delivery.kind) {
     case 'unread': return null
@@ -130,9 +139,10 @@ export function openMail(store: DesignStore, counter: Counter, available: () => 
       // The person may have sent it meanwhile.
       if (delivery.peek() !== before) return
       if (found.ok) delivery.value = { kind: 'sent', state: found.value.state }
-      else if (found.error.kind !== 'not_found') {
-        if (before.kind === 'unread') delivery.value = { kind: 'unsure' }
-      } else if (before.kind !== 'unsent') delivery.value = { kind: 'unsent' }
+      else if (found.error.kind === 'not_found') {
+        if (before.kind !== 'unsent') delivery.value = { kind: 'unsent' }
+      // Whoever may not read this conversation may not send to it either. What went before that is not known here.
+      } else if (before.kind === 'unread') delivery.value = { kind: found.error.kind === 'forbidden' ? 'unsent' : 'unsure' }
     },
     async tell(name, pin) {
       const known = store.design(name).peek()
@@ -151,18 +161,14 @@ export function openMail(store: DesignStore, counter: Counter, available: () => 
     async unsent(design, pins) {
       const looked = await Promise.all(pins.map(async (pin) => {
         const keeper = recipientOf(design, pin.draft)
-        await underWay.get(deliveryOf(keeper, design.design, pin))
-        return { pin, keeper, found: await readChatOperation(keeper, messageId(design.design, pin)) }
+        const delivery = deliveryOf(keeper, design.design, pin)
+        await underWay.get(delivery)
+        const found = await readChatOperation(keeper, messageId(design.design, pin))
+        return { pin, keeper, brought: brings(found, delivery.peek()) }
       }))
-      const left: Pin[] = []
-      for (const { pin, keeper, found } of looked) {
-        // Giving an answer and reading a Keeper's conversation have separate permissions.
-        if (!found.ok && found.error.kind !== 'not_found' && found.error.kind !== 'forbidden') {
-          return err(`${keeper}에게 보낸 말을 확인하지 못했습니다. 다시 맡겨 주세요.`)
-        }
-        if (!found.ok || !isHeard(found.value.state)) left.push(pin)
-      }
-      return ok(left)
+      const unsure = looked.find(({ brought }) => brought === 'unsure')
+      if (unsure !== undefined) return err(`${unsure.keeper}에게 보낸 말을 확인하지 못했습니다. 다시 맡겨 주세요.`)
+      return ok(looked.flatMap(({ pin, brought }) => (brought ? [] : [pin])))
     },
     async takeBack(name, pin) {
       const known = store.design(name).peek()
@@ -207,7 +213,7 @@ export function useStanding({ store, mail }: Board, name: string, pin: Pin | nul
   if (design === null || pin === null || keeper === null) return { say: null }
   const delivery = mail.of(keeper, name, pin).value
   const say = saysOf(keeper, delivery)
-  if (round !== undefined && delivery.kind === 'unsent') {
+  if (round !== undefined && (delivery.kind === 'unsent' || (delivery.kind === 'sent' && !isHeard(delivery.state)))) {
     return { say: `물음 ${round.round}의 답을 맡기면 함께 갑니다.` }
   }
   if (round !== undefined && delivery.kind === 'unsure') return { say }

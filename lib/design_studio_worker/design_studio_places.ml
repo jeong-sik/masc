@@ -28,7 +28,8 @@ let ask (kit : Kit.t) ({ place = { x; y; _ }; picked; _ } as pin : Pins.t) (show
     let said = match picked with
       | None -> Engine.ask kit.engine ~until (Protocol.place ~facts:shown.facts ~x ~y)
       | Some mark ->
-        Result.map (fun words -> picked, words) (Engine.ask kit.engine ~until (Protocol.named ~facts:shown.facts mark)) in
+        Result.map (fun (named : Protocol.named) -> picked, named.say)
+          (Engine.ask kit.engine ~until (Protocol.named ~facts:shown.facts mark)) in
     match said with
     | Error trouble ->
       prerr_endline ("Design Studio could not ask what lies under a pin: " ^ Engine.words_of trouble);

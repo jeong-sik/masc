@@ -29,6 +29,8 @@ let no_more_than most = checked (fun items ->
     if List.length items > most then Error (Printf.sprintf "must hold at most %d" most) else Ok items)
 
 let of_a_design = told "Its name, such as slow-bread" (checked Address.design_of_text text)
+let a_keeper = checked (fun name ->
+    if blank_at_an_end name then Error "must be the name of a Keeper, without blanks around it" else Ok name) text
 let from_one = whole ~least:1 ~most:largest
 
 (* -- Drawing and editing. -- *)
@@ -337,6 +339,27 @@ let import = closed (
            (design, source, made), given)) in
     asked sent)
 
+(* -- Another Keeper's eyes. -- *)
+
+let invite = closed (
+    let+ design = need "design" of_a_design
+    and+ keeper = need "keeper" (told "The name of the other Keeper, as masc_keeper_list has it" a_keeper) in
+    Invite { design; keeper })
+
+let on_an_element = checked (function
+    | Address.Element (design, which, element) ->
+      Result.map (fun mark -> { design; which }, mark) (Address.on_the_page element)
+    | Design _ | Draft _ -> Error "must be an element of a draft, such as slow-bread/4#e12") address
+
+let remark = closed (
+    let+ draft, mark = need "of" (told "What the words are about, such as slow-bread/4#e12. design_read of the draft \
+                                        with what=outline has the marks" on_an_element)
+    and+ say = need "say" (told "What you see there, and what it does to somebody who reads the page"
+                             (at_most Design_studio_pins.longest))
+    and+ frame = may "frame" (told "The frame that you saw it at, such as 390. The first one of the draft unless you \
+                                    say" text) in
+    Remark { draft; mark; frame; say })
+
 (* -- The list of tools. -- *)
 
 (* A Keeper that has not opened a tool yet sees the first line, up to 80 bytes. *)
@@ -377,4 +400,12 @@ let all = [
             Its colours, letters and sizes get names in a foundation, and any design can wear that. A page becomes a \
             draft that looks the same and uses these names: change that one with design_edit. The answer says what did \
             not come along. Of a picture it tells the colours that could be paper, ink and accent, for you to choose \
-            from, and makes no draft." } ]
+            from, and makes no draft." };
+  { name = invite_name; keeps = true; takes = invite;
+    says = "Let another Keeper in to a design of yours, for a second pair of eyes.\n\
+            From then on it reads, looks at and changes the drafts as you do, and leaves words on them with \
+            design_pin. This tells it nothing: ask it with masc_keeper_delegate what to look for." };
+  { name = pin_name; keeps = true; takes = remark;
+    says = "Leave words at an element of a draft, for whoever reads the design.\n\
+            Look at the draft first. The Keepers of the design read them with design_read, under your name. People \
+            see them on the board, but on a question only after its answer." } ]

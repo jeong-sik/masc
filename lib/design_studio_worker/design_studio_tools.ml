@@ -58,6 +58,8 @@ type import = {
   see : string list option;
 }
 
+type remark = { draft : at_draft; mark : string; frame : string option; say : string }
+
 type asked =
   | Draw of draw * (string * Yojson.Safe.t) list
   | Edit of edit * (string * Yojson.Safe.t) list
@@ -68,6 +70,8 @@ type asked =
   | Release of release
   | Import of import * (string * Yojson.Safe.t) list
   | Colours of { design : string; picture : a_file }
+  | Invite of { design : string; keeper : string }
+  | Remark of remark
 
 (* -- Calls that an answer names. -- *)
 
@@ -79,6 +83,8 @@ let look_name = "design_look"
 let show_name = "design_show"
 let release_name = "design_release"
 let import_name = "design_import"
+let invite_name = "design_invite"
+let pin_name = "design_pin"
 
 let what_text = function
   | Brief -> "brief"

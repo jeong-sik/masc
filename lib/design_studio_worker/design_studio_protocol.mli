@@ -104,8 +104,11 @@ val differ : before:string list -> after:string list -> marks:(string * string) 
 val place : facts:string -> x:int -> y:int -> (string option * string) question
 (** The mark of the element that lies there, and what to say of it. *)
 
-val named : facts:string -> string -> string question
-(** What to say of the element with this mark. Refused with [No_place] where the drawing has none. *)
+(** An element by its mark: what to say of it, and where it lies in CSS pixels of the page. *)
+type named = { say : string; x : float; y : float; width : float; height : float }
+
+val named : facts:string -> string -> named question
+(** Refused with [No_place] where the drawing has none. *)
 
 val inspection : (string list * Yojson.Safe.t) Argument_shape.t
 val inspect : facts:string -> x:int -> y:int -> (string list * Yojson.Safe.t) question

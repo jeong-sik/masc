@@ -1,5 +1,5 @@
 id = "design-studio"
-revision = "0.5.0"
+revision = "0.6.0"
 title = "Design Studio"
 ui_category = "voice_media"
 runtime = "host_process"
@@ -21,7 +21,7 @@ operator = true
 invocation = "host_context"
 export = [
   "design_draw", "design_edit", "design_read", "design_look", "design_show", "design_release", "design_import",
-  "design_flow",
+  "design_flow", "design_invite", "design_pin",
 ]
 read_tools = ["design_read", "design_look"]
 hooks = ["validate_input"]

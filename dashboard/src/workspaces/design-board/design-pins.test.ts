@@ -200,6 +200,20 @@ it('keeps the other tab’s unsent word when saving and removing a word', async 
   }
 })
 
+it('sends the word of a person although a Keeper has said the same at the same place', async () => {
+  await offlineTab(remark)
+  const sent: unknown[] = []
+  const next = tab(async action => {
+    if (action.kind === 'design') return page([{ ...kept, who: 'miller' }])
+    sent.push(action)
+    return ok({ status: 'confirmed', result: { ...kept, id: 4 } })
+  })
+  await next.send(bakery)
+  await vi.waitFor(() => expect(next.of(bakery).map(({ by, way }) => ({ by, way: way.kind })))
+    .toEqual([{ by: 'miller', way: 'kept' }, { by: undefined, way: 'kept' }]))
+  expect(sent).toEqual([{ kind: 'pin', design: bakery, ...remark }])
+})
+
 it('retries the original picture even if another picture has the same note at the same place', async () => {
   const left = { ...remark, picture: 'a'.repeat(64) }
   const other = { ...kept, picture: 'b'.repeat(64) }

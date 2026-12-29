@@ -106,6 +106,8 @@ export interface Word {
 /** A word that the studio keeps. */
 export interface Pin extends Word {
   readonly id: number
+  /** The Keeper that left it. A person did when nobody is named. */
+  readonly who?: string
   /** The element that it is about, and the words on it. */
   readonly mark?: string
   readonly on?: string
@@ -296,7 +298,8 @@ const wordFields = {
 export const readWord = Schema.decodeUnknownSync(Schema.Struct(wordFields))
 
 const PinShape: WireSchema<Pin> = Schema.Struct({
-  ...wordFields, id: FromOne, mark: Schema.optional(Schema.String), on: Schema.optional(Schema.String), at: Seconds,
+  ...wordFields, id: FromOne, who: Schema.optional(Schema.NonEmptyString),
+  mark: Schema.optional(Schema.String), on: Schema.optional(Schema.String), at: Seconds,
 })
 
 const CardShape: WireSchema<Card> = Schema.Struct({

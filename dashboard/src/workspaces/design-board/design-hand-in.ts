@@ -36,9 +36,9 @@ const SKIPPED: AskAnswerDraft = { ...NO_ANSWER, isSkipped: true }
 
 const choiceOf = (round: Round, which: Which) => (which.kind === 'this' ? `${round.design}/${which.draft}` : which.kind)
 
-/** What was left on the pictures of this round since it was asked. The Keeper hears of it with the answer. */
+/** What people left on the pictures of this round since it was asked. The Keeper hears of it with the answer. */
 function leftOn(design: Design, { order, at }: Round): readonly Pin[] {
-  return design.pins.filter(pin => order.includes(pin.draft) && pin.at >= at)
+  return design.pins.filter(({ who, draft, at: left }) => who === undefined && order.includes(draft) && left >= at)
 }
 
 /**
@@ -74,7 +74,7 @@ export function answersFor(
 }
 
 /** The words that people left on the pictures, for an answer that brings them along. */
-export interface LeftWords {
+interface LeftWords {
   /** Those of them that nothing else brings to a Keeper. */
   unsent(design: Design, pins: readonly Pin[]): Promise<Result<readonly Pin[], string>>
   /** They went with an answer, and nothing else is to bring them. */

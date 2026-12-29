@@ -75,7 +75,13 @@ let knows ~kept ~drawn { ask; question; _ } =
   | "differ" -> Answers (`Assoc [ "changes", `List []; "same", `List [] ])
   | "element" -> Answers (`Assoc [ "text", string "<h1>빵</h1>" ])
   | "place" -> Answers (`Assoc [ "mark", string "e1"; "say", string "h1" ])
-  | "named" -> Answers (`Assoc [ "say", string "section" ])
+  | "named" ->
+    let at x y width height = Answers (`Assoc [ "say", string "section"; "x", `Float x; "y", `Float y;
+                                                "width", `Float width; "height", `Float height ]) in
+    (match text_of (field "mark") with
+     | "e404" -> Refuses "no_place"
+     | "e9" -> at (-300.) 800. 100. 400. (* most of it lies beside the page *)
+     | _ -> at 20.5 40. 350. 60.)
   | "look" | "beside" ->
     let picture = string (ok (Bytes.put drawn "a picture")) in
     Answers (`Assoc ([ "picture", picture; "width", `Int 390; "height", `Int 865 ]

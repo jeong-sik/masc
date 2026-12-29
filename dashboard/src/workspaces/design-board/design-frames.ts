@@ -5,7 +5,10 @@ import type { Draft, Round, Shot } from './design-answers'
 export interface Frame { readonly name: string; readonly width: number }
 
 /** Drafts of one design as they lie before a person, from the left. */
-export type Lot = Pick<Round, 'design' | 'order' | 'shown'>
+export interface Lot extends Pick<Round, 'design' | 'order' | 'shown'> {
+  /** Somebody is still to choose, and reads first what they see themselves. What Keepers said there stays away. */
+  readonly unanswered?: boolean
+}
 
 /** How a draft is called while the person chooses: by its turn in the lot, never by its number. */
 export const nameOf = (index: number) => `${index + 1}번`

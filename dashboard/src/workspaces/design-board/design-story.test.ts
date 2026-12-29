@@ -144,6 +144,18 @@ it('shows only remarks confirmed by the studio in the story', async () => {
   expect(story.textContent).not.toContain('빼 주세요')
 })
 
+it('names the Keeper whose words lie on a draft', async () => {
+  const place = { draft: 2, frame: '390', x: 10, y: 20 }
+  bread.pins = [
+    { ...place, id: 2, say: '가격이 먼저 보입니다', who: 'flour', at: START + 80 },
+    { ...place, id: 1, say: '더 크게', at: START + 70 },
+  ]
+  await openStory()
+  const [ofKeeper, ofPerson] = [/가격이 먼저 보입니다/, /더 크게/].map(name => screen.getByRole('link', { name }))
+  expect(ofKeeper?.textContent).toContain('flour')
+  expect(ofPerson?.textContent).not.toContain('flour')
+})
+
 it('says of a question that the answer was handed in, until the studio has it', async () => {
   bread.rounds = [aRound('slow-bread', 1, { 1: shot(1), 2: shot(2) }, [2, 1])]
   openQuestion()

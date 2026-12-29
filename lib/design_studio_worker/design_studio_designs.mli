@@ -1,5 +1,5 @@
 (** The designs, and who comes into them: the Keeper that made one, and those
-    that the operator let in ({!Studio_arrangement_laws.enters}). *)
+    that it or the operator let in ({!Studio_arrangement_laws.enters}). *)
 
 module Names = Design_studio_names
 module Store = Design_studio_store
@@ -35,7 +35,15 @@ val open_to : Store.db -> keeper:string -> (t list, string) result
 (** Those that this Keeper comes into, the newest first. *)
 
 val readers : Store.db -> string -> (string list, string) result
-(** Whom the operator let in, by name. *)
+(** Whom somebody let in, by name. *)
 
 val let_in : Store.db -> design:string -> keeper:string -> now:float -> bool -> (unit, string) result
-(** Or no longer in. *)
+(** The operator says so, or that this Keeper is no longer in. *)
+
+type invited =
+  | Comes_in_now
+  | Came_in_before
+  | Taken_out  (** By the operator, and nobody else lets this Keeper in again. *)
+
+val invite : Store.db -> t -> string -> now:float -> (invited, string) result
+(** The Keeper whose design it is lets another one in. *)

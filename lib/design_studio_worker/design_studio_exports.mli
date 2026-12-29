@@ -13,6 +13,9 @@ val all : t list
 val of_a_design : string Argument_shape.t
 (** The name of one. *)
 
+val a_keeper : string Argument_shape.t
+(** The name of one. The worker does not know who there is. *)
+
 val note : string Argument_shape.fields
 (** Why a draft was made. Empty if nobody said. *)
 

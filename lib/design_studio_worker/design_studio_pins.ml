@@ -4,9 +4,11 @@ open Result.Syntax
 
 type place = { draft : int; frame : string; x : int; y : int }
 type there = { mark : string option; words : string }
+type writer = A_person | A_keeper of string
 type t = {
   id : int;
   design : string;
+  by : writer;
   place : place;
   picture : string option;
   picked : string option;
@@ -27,23 +29,31 @@ let of_row row =
   let* mark = Store.text_or_null_at row 8 in
   let* words = Store.text_or_null_at row 9 in
   let* picture = Store.text_or_null_at row 10 in
-  let+ picked = Store.text_or_null_at row 11 in
-  { id; design; place = { draft; frame; x; y }; picture; picked; say; at;
-    there = Option.map (fun words -> { mark; words }) words }
+  let* picked = Store.text_or_null_at row 11 in
+  let+ keeper = Store.text_or_null_at row 12 in
+  { id; design; by = Option.fold ~none:A_person ~some:(fun name -> A_keeper name) keeper;
+    place = { draft; frame; x; y }; picture; picked; say; at; there = Option.map (fun words -> { mark; words }) words }
 
 let select more =
-  "SELECT pins.seq, design, draft, frame, x, y, say, pins.at, pinned_on.mark, words, picture, pin_levels.mark FROM pins \
+  "SELECT pins.seq, design, draft, frame, x, y, say, pins.at, pinned_on.mark, words, picture, pin_levels.mark, keeper \
+   FROM pins \
    LEFT JOIN pin_pictures ON pin_pictures.pin = pins.seq LEFT JOIN pin_levels ON pin_levels.pin = pins.seq \
+   LEFT JOIN pin_writers ON pin_writers.pin = pins.seq \
    LEFT JOIN pinned_on ON pinned_on.pin = pins.seq LEFT JOIN unpinned ON unpinned.pin = pins.seq \
    WHERE unpinned.pin IS NULL AND " ^ more
 
-let put store ~design ~picture ~picked { draft; frame; x; y } say ~now =
+(* The board shows up to twenty of them in one answer, and the host takes none
+   that is longer than the package says. *)
+let longest = 10_000
+
+let put store ~design ~by ~picture ~picked { draft; frame; x; y } say ~now =
+  let keeper = match by with A_person -> None | A_keeper name -> Some name in
   let said = [ Store.text design; Store.number draft; Store.text frame; Store.number x; Store.number y; Store.text say ] in
   Store.write store (fun db ->
       let find () =
         Store.first db (select "design = ? AND draft = ? AND frame = ? AND x = ? AND y = ? AND say = ? \
-                                AND picture IS ? AND pin_levels.mark IS ?")
-          (said @ [ Store.text_or_null picture; Store.text_or_null picked ]) of_row in
+                                AND picture IS ? AND pin_levels.mark IS ? AND keeper IS ?")
+          (said @ [ Store.text_or_null picture; Store.text_or_null picked; Store.text_or_null keeper ]) of_row in
       let* before = find () in
       match before with
       | Some pin -> Ok pin
@@ -55,6 +65,7 @@ let put store ~design ~picture ~picked { draft; frame; x; y } say ~now =
         let beside insert = Option.fold ~none:(Ok ()) ~some:(fun fact -> Store.add db insert [ Store.text fact ]) in
         let* () = beside "INSERT INTO pin_pictures(pin, picture) VALUES (last_insert_rowid(), ?)" picture in
         let* () = beside "INSERT INTO pin_levels(pin, mark) VALUES (last_insert_rowid(), ?)" picked in
+        let* () = beside "INSERT INTO pin_writers(pin, keeper) VALUES (last_insert_rowid(), ?)" keeper in
         let* pin = find () in
         Option.to_result pin ~none:"words that were just written are not there")
 

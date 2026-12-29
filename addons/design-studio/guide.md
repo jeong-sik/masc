@@ -130,6 +130,10 @@ THEN
 - Words that a person leaves on a draft while no question waits come as a message of their own. Each has the
   address of what it is about, such as slow-bread/4#e12, as the tools take it.
   design_read {"of":"slow-bread","what":"pins"} has all that still lie on the pictures.
+- Another Keeper can look at your draft, best one on another model. design_invite lets it in to the design, and
+  masc_keeper_delegate asks it one question about what is to be seen. It leaves words at the elements with
+  design_pin, and design_read has them with those of the people, under its name. Look at each place yourself
+  before you change it.
 - design_release packs a draft as files for whoever builds with it: the page, its styles, tokens,
   components, pictures and fonts. They say when somebody chose it, or that nobody did.
 - Leave out what you were not told: prices, hours, numbers, addresses, quotations. Ask for them. What you

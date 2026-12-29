@@ -181,8 +181,13 @@ let place ~facts ~x ~y =
   question Reading "place" [ "facts", string facts; "x", `Int x; "y", `Int y ]
     Shape.(closed (let+ mark = may "mark" text and+ say = need "say" any_text in mark, say))
 
+type named = { say : string; x : float; y : float; width : float; height : float }
+
 let named ~facts mark =
-  question Reading "named" [ "facts", string facts; "mark", string mark ] Shape.(closed (need "say" any_text))
+  question Reading "named" [ "facts", string facts; "mark", string mark ] Shape.(closed (
+      let+ say = need "say" any_text and+ x = need "x" number and+ y = need "y" number
+      and+ width = need "width" number and+ height = need "height" number in
+      { say; x; y; width; height }))
 
 (* Only the measured boxes, never a draft's source, style rules or arbitrary attributes. *)
 let inspection : (string list * Yojson.Safe.t) Shape.t = Shape.(

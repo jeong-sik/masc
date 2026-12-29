@@ -36,7 +36,7 @@ function Question({ board, round }: { board: Board; round: Round }) {
   const chosen = which?.kind === 'this' ? round.order.indexOf(which.draft) : null
 
   const { sheets, frames, frame, setFrame, tall, stand, pinning } = useSheets(
-    board, round, chosen, (_, index) => ({ name: nameOf(index), number: index + 1 }),
+    board, { ...round, unanswered: open }, chosen, (_, index) => ({ name: nameOf(index), number: index + 1 }),
   )
   const pointing = pinning.pointed !== null
   const [hand, setHand] = useState<'folded' | 'open' | 'writes'>(() => (saysSomething(marks) ? 'open' : 'folded'))

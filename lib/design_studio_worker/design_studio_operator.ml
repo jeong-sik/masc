@@ -69,8 +69,6 @@ let kinds = Argument_shape.(
     let design = need "design" Exports.of_a_design and from_one = whole ~least:1 ~most:largest in
     let a_mark = checked Address.mark_of_text text in
     let mark = need "mark" a_mark in
-    let a_keeper = checked (fun name ->
-        if blank_at_an_end name then Error "must be the name of a Keeper, without blanks around it" else Ok name) text in
     let place = let+ draft = need "draft" from_one and+ frame = need "frame" text and+ x = need "x" count
       and+ y = need "y" count in
       { Pins.draft; frame; x; y } in
@@ -148,7 +146,7 @@ let kinds = Argument_shape.(
           let+ design = design and+ place = place and+ picture = need "picture" Words.sha and+ mark = mark
           and+ revision = need "revision" count and+ next = need "next" Links.sources in
           Set_sources { design; place; picture; mark; revision; next });
-      "reader", does (let+ design = design and+ keeper = need "keeper" a_keeper and+ enabled = need "enabled" flag in
+      "reader", does (let+ design = design and+ keeper = need "keeper" Exports.a_keeper and+ enabled = need "enabled" flag in
                       Reader { design; keeper; enabled });
       "mix_apply", does (let+ req = mix_fields in Mix_apply req) ])
 
@@ -354,10 +352,6 @@ let check_case (kit : Kit.t) name frame side (change, at) =
 
 (* -- Words at a place of a picture. -- *)
 
-(* The board shows up to twenty of them in one answer, and the host takes none
-   that is longer than the package says. *)
-let longest_words = 10_000
-
 (* A round keeps the picture a person saw, even when the draft was drawn again. *)
 let on_a_vote (kit : Kit.t) name ({ draft; frame; x; y } : Pins.place) picture =
   let+ rounds = was_read (Store.read kit.store (fun db -> Rounds.of_design db name)) in
@@ -368,8 +362,8 @@ let on_a_vote (kit : Kit.t) name ({ draft; frame; x; y } : Pins.place) picture =
 
 let pin (kit : Kit.t) name ({ draft; frame; x; y } as place : Pins.place) picture picked say =
   let* () =
-    if String_util.utf8_length say <= longest_words then Ok ()
-    else refused Invalid (Printf.sprintf "말이 너무 깁니다. 한 번에 %d자까지 남길 수 있습니다." longest_words) in
+    if String_util.utf8_length say <= Pins.longest then Ok ()
+    else refused Invalid (Printf.sprintf "말이 너무 깁니다. 한 번에 %d자까지 남길 수 있습니다." Pins.longest) in
   let* design = design_called kit name in
   let* draft = found kit (fun db -> Drafts.find db ~design:name draft) ~none:"그런 시안이 없습니다." in
   let* is_on_it = match Places.picture kit design draft frame, picture with
@@ -379,7 +373,7 @@ let pin (kit : Kit.t) name ({ draft; frame; x; y } as place : Pins.place) pictur
     | None, _ -> Ok (List.mem frame draft.frames) in
   if not is_on_it then refused Missing "그런 자리가 없습니다."
   else
-    let+ pin = was_written (Pins.put kit.store ~design:name ~picture ~picked place say ~now:(kit.now ())) in
+    let+ pin = was_written (Pins.put kit.store ~design:name ~by:A_person ~picture ~picked place say ~now:(kit.now ())) in
     Board.pin (Places.of_one kit design pin)
 
 let unpin (kit : Kit.t) name id : (Yojson.Safe.t, refusal) result =

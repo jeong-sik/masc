@@ -166,6 +166,7 @@
 .wl-guide ol { padding-inline-start: 1.35rem; font-size: var(--fs-13); }
 .wl-report ol { list-style: decimal; }
 .wl-report li button { margin-inline-start: .25rem; }
+.wl-report li button[aria-disabled="true"] { color: var(--fg-2); cursor: progress; }
 .wl-guide li { margin-block-start: .35rem; }
 .wl-guide summary { color: var(--fg-2); font-size: var(--fs-13); }
 .wl-report { padding-block: .7rem; border-block: var(--wl-rule); }

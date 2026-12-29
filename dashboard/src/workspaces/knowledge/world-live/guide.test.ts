@@ -160,25 +160,34 @@ it('shows a dated report when a cited turn ends during the request, if the Keepe
   expect(point.mock.calls.at(-1)?.[0]).toBeNull()
 })
 
-it('keeps an open report mounted during a turn refresh and hides it on a failed read', async () => {
+it('holds a manual citation during refresh and moves it to a live source when that turn ends', async () => {
   authSession.value = makeSignedInSession()
-  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => reviewed('관측 유지')))
-  const view = render(page(1))
+  const point = vi.fn<(citation: Citation | null) => void>()
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => reviewed('관측 유지', [2, 1])))
+  const view = render(page(1, { point }))
   await act(async () => { fireEvent.click(view.getByRole('button', { name: '지금 해설' })) })
   const report = view.getByText('관측 유지').closest('article')!
   const details = report.querySelector('details')!
   details.open = true
+  const pin = () => point.mock.calls.at(-1)?.[0]?.source.key
+  expect(pin()).toBe('memory:1')
+  fireEvent.click(view.getByRole('button', { name: '근거 2 지도에서 보기' }))
+  expect(pin()).toBe(runningTurn.key)
   const stale: District = { state: 'stale', note: null, records: [] }
-  view.rerender(page(1, { turnDistrict: {
+  view.rerender(page(1, { point, turnDistrict: {
     ...stale, reportRead: { records: [runningTurn], observedKeepers: new Set([runningTurn.keeper]) },
   } }))
   expect(view.getByText('관측 유지').closest('article')).toBe(report)
   expect(details.open).toBe(true)
-
-  view.rerender(page(1))
+  expect(pin()).toBe(runningTurn.key)
+  view.rerender(page(1, { point }))
+  expect(pin()).toBe(runningTurn.key)
+  view.rerender(page(1, { point, turn: null }))
   expect(view.getByText('관측 유지').closest('article')).toBe(report)
-  view.rerender(page(1, { turnDistrict: stale }))
+  expect(pin()).toBe('memory:1')
+  view.rerender(page(1, { point, turnDistrict: stale }))
   expect(view.queryByText('관측 유지')).toBeNull()
+  expect(pin()).toBeUndefined()
 })
 
 it('keeps a question bound through tool activity and blocks it when its task link changes', () => {

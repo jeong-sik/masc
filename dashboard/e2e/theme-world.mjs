@@ -87,7 +87,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
         : comparison ? 'mist가 수리 중이라고 전한 서쪽 부두가 다시 열렸다고 tide가 알렸습니다.'
         : memory ? '서쪽 부두의 수리가 시작됐다고 mist가 전했습니다.'
           : 'dawn은 야간 운항 재개를 목표로 항구 등불을 점검하는 일에 참여하고 있습니다.',
-      sources: comparison ? [1, 2] : memory ? [1] : [1, 3], runtime_id: 'gallery-fixture',
+      sources: comparison ? [1, 2] : memory ? [1] : [3, 1], runtime_id: 'gallery-fixture',
       selected: asked.evidence.map((_, i) => i + 1), selector_runtime_ids: [], reviewer_runtime_id: 'gallery-reader',
     } })
   })
@@ -129,20 +129,23 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await world.getByRole('button', { name: /Goal · 야간 운항 재개/ }).waitFor()
   await world.getByRole('textbox').fill('지금 어떤 일을 하고 있어?')
   await hit('물어보기')
-  await hit('근거 2 지도에서 보기')
+  await hit('근거 1 지도에서 보기')
   assert.deepEqual(questions[0].evidence.map(row => row.kind), ['turn', 'task', 'goal'])
   await capture(page, size + '-world-guide')
-  // A new turn in the roster first invalidates the entire read. Keep the
-  // operator's open disclosure and Goal pin, then retire the old turn pin.
+  // A manually chosen second pin can disappear while the first stays
+  // live. Keep the report open and return the marker to that live Goal.
+  await hit('근거 2 지도에서 보기')
+  const keeperPin = world.getByRole('button', { name: /· Keeper · 6명/ })
+  assert.match(await keeperPin.getAttribute('aria-description'), /dawn/)
   const evidence = world.locator('.wl-report details')
   await evidence.locator('summary').click()
   const openReport = await evidence.elementHandle()
   nextShift = true
   notify({ dataset: 'keeper_turns' })
-  await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor({ state: 'detached' })
-  await world.getByRole('button', { name: /· Keeper · 6명/ }).waitFor()
+  await world.getByRole('button', { name: '근거 2 지도에서 보기' }).waitFor({ state: 'detached' })
+  await keeperPin.waitFor()
   assert(await openReport.evaluate(node => node.isConnected && node.open), 'A roster refresh reset the open report')
-  await world.getByRole('button', { name: '근거 2 지도에서 보기' }).waitFor()
+  await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor()
   assert.match(await world.getByRole('button', { name: /· Goal · 1건/ }).getAttribute('aria-description'), /야간 운항 재개/)
   await evidence.scrollIntoViewIfNeeded()
   await capture(page, size + '-world-turn')

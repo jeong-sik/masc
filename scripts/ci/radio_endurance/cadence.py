@@ -84,13 +84,15 @@ async def run():
             original(self,n,previous,block,late)
             delivered.append((time.monotonic(),n,n==previous,round(late*1000,3),self.input_fps))
         try:
-            recording=t.store.audio_dir/"tone.mp3"
+            recording=t.store.audio_dir/"test_tone500.mp3"
             subprocess.run(["ffmpeg","-nostdin","-loglevel","error","-f","lavfi","-i",
                 "sine=frequency=500:sample_rate=48000:duration=75","-c:a","libmp3lame","-b:a","128k",recording],check=True)
             permissions=t.data_dir/"studio-output.toml"
             permissions.write_text('[channels.main]\nprofile="full-hd"\naudio="stereo"\napproved_sha256='+
                     json.dumps([hashlib.sha256(recording.read_bytes()).hexdigest()])+"\n")
             permissions.chmod(0o600)
+            from audio_files import stat_voice_safe
+            assert stat_voice_safe(t.store.audio_dir,recording.name) is not None
             start=time.monotonic()
             t.air.clock=lambda:t.now+time.monotonic()-start
             item=t.store.enqueue_segment(channel="main",speaker="host-a",speaker_name="기술팀",kind=SegmentKind.VOICE,

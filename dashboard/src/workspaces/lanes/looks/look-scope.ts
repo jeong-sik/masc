@@ -10,6 +10,45 @@ import type { LookFilters } from './look-filters'
 
 type Person = { readonly name: string; readonly group?: string | null }
 
+/** A null entry means a signal with no Goal also uses this cable. Hiding all named Goals must leave it. */
+type SignalGoal = string | null
+
+/** Follow signals forward inside one patch. A Keeper or group can send unrelated events, so only
+ * utility outputs without an explicit Goal forward what came in. Visit each utility once per Goal,
+ * even when several paths converge or a cable leads back to an earlier gate. */
+function utilityRoutes() {
+  type Output = { readonly to: ParsedModuleAddr | null; readonly goals: SignalGoal[] }
+  const outputs = new Map<string, Output[]>()
+  const seen = new Map<string, Set<SignalGoal>>()
+  const pending: { at: string; goal: SignalGoal }[] = []
+  function receive(to: ParsedModuleAddr | null, goal: SignalGoal) {
+    if (to?.kind !== 'utility') return
+    const known = seen.get(to.id) ?? new Set<SignalGoal>()
+    if (known.has(goal)) return
+    known.add(goal)
+    seen.set(to.id, known)
+    pending.push({ at: to.id, goal })
+  }
+  function add(source: string | null, to: ParsedModuleAddr | null, goals: SignalGoal[]) {
+    if (source !== null) {
+      const next = outputs.get(source) ?? []
+      next.push({ to, goals })
+      outputs.set(source, next)
+    } else if (goals.length === 0) receive(to, null)
+    for (const goal of goals) receive(to, goal)
+  }
+  function follow() {
+    // New arrivals extend this queue. Collect every output first so file order never affects reach.
+    for (const { at, goal } of pending) {
+      for (const { to, goals } of outputs.get(at) ?? []) {
+        if (!goals.includes(goal)) goals.push(goal)
+        receive(to, goal)
+      }
+    }
+  }
+  return { add, follow }
+}
+
 /** Only assigned, open work can put a Keeper in a Goal's picture without a line. */
 export function heldGoal(task: TaskItem) {
   const name = task.assignee?.trim()
@@ -27,8 +66,9 @@ export function cableGoals(snapshot: PatchbaySnapshot, people: readonly Person[]
     return group == null ? [] : byGroup.get(group) ?? []
   }
   const atGate = (gate: string | null) => gateLeaves(gate).flatMap(g => g.kind === 'goal_phase' ? [g.goalId] : [])
-  const links = new Map<PatchbayCable, readonly string[]>()
+  const links = new Map<PatchbayCable, readonly SignalGoal[]>()
   for (const patch of snapshot.patches) {
+    const routes = utilityRoutes()
     const gates = new Map(patch.utilities.map(u => [u.id, atGate(u.gate)]))
     // Only this branch carries the Goal. The input and the other outputs can be shared.
     const branches = new Map<string, string>()
@@ -42,20 +82,24 @@ export function cableGoals(snapshot: PatchbaySnapshot, people: readonly Person[]
     }
     const related = (end: ParsedModuleAddr | null) => end?.kind === 'utility' ? gates.get(end.id) ?? [] : fromGroup(end)
     for (const cable of patch.cables) {
-      const from = senderOf(cable.fromJack), filter = parseFilterExpr(cable.whenFilter)
+      const from = senderOf(cable.fromJack), to = receiverOf(cable.toJack)
+      const filter = parseFilterExpr(cable.whenFilter)
       const ids = from?.kind === 'goal' ? [from.id] : []
       const branch = branches.get(cable.fromJack)
       if (branch !== undefined) ids.push(branch)
       if (filter.kind === 'goal') ids.push(filter.value)
-      links.set(cable, ids.length > 0 ? ids : [...related(from), ...related(receiverOf(cable.toJack)), ...atGate(cable.gate)])
+      const goals: SignalGoal[] = ids.length > 0 ? ids : [...related(from), ...related(to), ...atGate(cable.gate)]
+      routes.add(from?.kind === 'utility' && ids.length === 0 ? from.id : null, to, goals)
+      links.set(cable, goals)
     }
+    routes.follow()
   }
   return links
 }
 
 export function selectionOf({ ids, mode }: LookFilters['goals']) {
-  const selected = new Set(ids)
-  return (related: readonly string[]) => selected.size === 0 || (mode === 'only'
+  const selected = new Set<SignalGoal>(ids)
+  return (related: readonly SignalGoal[]) => selected.size === 0 || (mode === 'only'
     ? related.some(id => selected.has(id))
     : related.length === 0 || related.some(id => !selected.has(id)))
 }

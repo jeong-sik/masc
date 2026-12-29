@@ -28,7 +28,7 @@ import './look-card-ask'
 const made = vi.hoisted(() => ({ load: null as null | (() => Promise<unknown>) }))
 vi.mock('../../../flow-views/catalogue', async () => {
   const { LANES_LOOK_PREFS } = await import('../../../lib/user-prefs')
-  const look = { name: '시험', order: { label: '설정 순서', compare: () => 0 }, ground: 'black', ink: 'white', accent: 'gold', small: '', load: () => made.load?.() }
+  const look = { name: '시험', order: { label: '설정 순서', compare: () => 0 }, ground: 'black', ink: 'white', accent: 'gold', small: '/test-picture.webp', load: () => made.load?.() }
   return { LOOKS: Object.fromEntries(LANES_LOOK_PREFS.filter((id) => id !== 'list').map((id) => [id, look])) }
 })
 
@@ -95,12 +95,16 @@ describe('a look on the Lanes screen', () => {
     flow('press', [line('press-a', DRAFT, inbox('ada'), { whenFilter: 'goal:g-1' })]),
     flow('news', [line('news-a', FILED, inbox('ada'))]),
   ])
-  const openPicture = async (room: ReturnType<typeof pictureDesk>) => {
+  const renderPicture = (room: ReturnType<typeof pictureDesk>) => {
     updateUserPrefs({ lanesLook: 'glass' })
     const first = drawn.length
     render(routed(WorkflowsTab, { subroute: 'workflows', onNavigate: navigate, onInspect: vi.fn(), patchbayTransport: room.transport }))
-    await waitFor(() => expect(drawn[first]?.scene.value.flows).toBeInstanceOf(Array))
-    const stage = drawn[first]!
+    return () => drawn[first]
+  }
+  const openPicture = async (room: ReturnType<typeof pictureDesk>) => {
+    const current = renderPicture(room)
+    await waitFor(() => expect(current()?.scene.value.flows).toBeInstanceOf(Array))
+    const stage = current()!
     const ids = () => stage.scene.value.flows?.map(f => f.id)
     const card = (id: string) => act(() => stage.hand.open({ kind: 'flow', id }))
     return { stage, ids, card }
@@ -169,6 +173,53 @@ describe('a look on the Lanes screen', () => {
       await waitFor(() => expect(new Set(ids())).toEqual(new Set(['press', 'news'])))
       expect(document.activeElement).toBe(trigger)
       expect(drawn.at(-1)).toBe(stage)
+      expect(room.savePatch).not.toHaveBeenCalled()
+    } finally { room.leave() }
+  })
+
+  it('keeps focus in the menu when removing a saved selection that is no longer on the server', async () => {
+    const room = pictureDesk()
+    try {
+      const first = await openPicture(room)
+      first.card('press')
+      fireEvent.click(await screen.findByRole('button', { name: '이것만 보기' }))
+      await waitFor(() => expect(first.ids()).toEqual(['press']))
+      cleanup()
+      room.stored.delete('press')
+      const next = await openPicture(room)
+      expect(next.ids()).toEqual([])
+      fireEvent.click(screen.getByTestId('lanes-look-filter'))
+      const menu = within(await screen.findByRole('dialog'))
+      const absent = menu.getByRole('checkbox', { name: /press/ })
+      act(() => absent.focus())
+      fireEvent.click(absent)
+      await waitFor(() => expect(next.ids()).toEqual(['news']))
+      expect(absent.isConnected).toBe(false)
+      expect(document.activeElement).toBe(menu.getByRole('searchbox'))
+      expect(next.stage.hand.edits).toBeDefined()
+      expect(room.savePatch).not.toHaveBeenCalled()
+    } finally { room.leave() }
+  })
+
+  it('lets the reader leave a saved flow focus and see the roster even if the first patch read fails', async () => {
+    const room = pictureDesk()
+    try {
+      const first = await openPicture(room)
+      first.card('press')
+      fireEvent.click(await screen.findByRole('button', { name: '이것만 보기' }))
+      await waitFor(() => expect(first.ids()).toEqual(['press']))
+      cleanup()
+      room.loadSnapshot.mockResolvedValue({ ok: false, error: {
+        kind: 'server', status: 502, code: null, message: 'patches unavailable', retryable: true,
+      } })
+      const current = renderPicture(room)
+      await waitFor(() => expect(screen.getByTestId('lanes-look-line').title).toContain('patches unavailable'))
+      const reset = await screen.findByRole('button', { name: '전체 보기' })
+      const scene = () => current()?.scene.value
+      await waitFor(() => expect(scene()?.keepers).toEqual([]))
+      fireEvent.click(reset)
+      await waitFor(() => expect(scene()?.keepers.map(k => k.name)).toEqual(['ada']))
+      expect(scene()?.flows).toBeNull()
       expect(room.savePatch).not.toHaveBeenCalled()
     } finally { room.leave() }
   })

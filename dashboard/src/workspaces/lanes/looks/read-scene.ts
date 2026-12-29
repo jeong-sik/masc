@@ -13,6 +13,7 @@ import type { TaskItem } from '../../work/types'
 import { indexTasks, keeperTaskText, readKeeper, type TurnView } from '../lanes-model'
 import { moduleAddrKey, type ParsedModuleAddr } from '../../../lib/patchbay-address'
 import {
+  cableRecordOf,
   humanModuleTitle,
   type PatchbayCable,
   type PatchbayPatch,
@@ -28,6 +29,8 @@ import { dayCounts, passageOver, type PassageDay } from './read-passage'
 import {
   DAY_SLOTS,
   HALF_HOUR_SEC,
+  isGone,
+  isSilentEvent,
   type FlowScene,
   type SceneAsk,
   type SceneEnd,
@@ -198,6 +201,14 @@ function orderFlows(before: readonly SceneFlow[], now: readonly SceneFlow[]): re
   return slots.map(flow => flow.delivered === null ? flow : observed[index++] ?? flow)
 }
 
+/** Approval rules, unread records and broken wiring need attention even on a day with no deliveries. */
+function quiet(flow: SceneFlow, cables: readonly PatchbayCable[]): boolean {
+  return flow.on && flow.delivered === 0 && flow.waiting?.count === 0 && flow.lost === null
+    && !flow.holdsRules && flow.lines.length > 0
+    && !flow.lines.some(line => isGone(line.from) || isGone(line.to) || line.events.some(isSilentEvent))
+    && !cables.some(cable => cableRecordOf(cable).kind === 'unread')
+}
+
 function readFlows(
   patches: PatchbaySnapshot,
   input: SceneInput,
@@ -241,8 +252,7 @@ function readFlows(
     if (cables === null) return []
     const flow = readFlow(cables === patch.cables ? patch : { ...patch, cables },
       tints.get(patch.id) ?? 0, input.reader, day, endsOf(patch), jackRingsFor(patches.outJacks, patch.cables))
-    // Neither an unread count nor a waiting or failed delivery means the flow is quiet.
-    if (input.filters?.hideQuiet && flow.on && flow.delivered === 0 && flow.waiting?.count === 0 && flow.lost === null) return []
+    if (input.filters?.hideQuiet && quiet(flow, cables)) return []
     return [flow]
   })
 }

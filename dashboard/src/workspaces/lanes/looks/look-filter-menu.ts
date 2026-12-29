@@ -76,7 +76,7 @@ function options({ snapshot, keepers, tasks, goals }: Sources) {
   }
   const linked = new Set<string>()
   if (snapshot !== null) {
-    for (const ids of cableGoals(snapshot, keepers).values()) for (const id of ids) linked.add(id)
+    for (const ids of cableGoals(snapshot, keepers).values()) for (const id of ids) if (id !== null) linked.add(id)
   }
   for (const task of tasks) {
     const held = heldGoal(task)
@@ -96,6 +96,7 @@ export function LookFilterChoices(props: Sources & { readonly control: PictureFi
   const { filters } = control.state.value
   const [facet, setFacet] = useState<Facet>(() => facets.find(field => idsOf(filters, field).length > 0) ?? 'flows')
   const [query, setQuery] = useState('')
+  const search = useRef<HTMLInputElement>(null)
   const items = useMemo(() => options({ snapshot, keepers, tasks, goals }), [snapshot, keepers, tasks, goals])[facet]
   const ids = idsOf(filters, facet)
   const choice = facet === 'keepers' || facet === 'groups' ? null : filters[facet]
@@ -104,6 +105,8 @@ export function LookFilterChoices(props: Sources & { readonly control: PictureFi
   const rows = [...new Set([...items.keys(), ...ids])].filter(id => matchesSearchQuery(query, [id, items.get(id)]))
   const toggle = (id: string) => {
     const next = selected.has(id) ? ids.filter(value => value !== id) : [...ids, id]
+    // Clearing a selection that disappeared from the source also removes its checkbox.
+    if (!items.has(id)) search.current?.focus({ preventScroll: true })
     control.change({ ...filters, [facet]: choice === null ? next : { ...choice, ids: next } })
   }
   return html`
@@ -125,10 +128,10 @@ export function LookFilterChoices(props: Sources & { readonly control: PictureFi
       </div>
     `}
     ${facet === 'goals' && html`
-      <p>연결이나 담당자가 있는 작업에서 선택합니다. 공유 연결은 관련 Goal을 모두 숨길 때 사라집니다.</p>
+      <p>연결이나 담당자가 있는 작업에서 선택합니다. 여러 Goal이 쓰는 연결은 모두 숨길 때 사라집니다. Goal 없는 신호도 받으면 남습니다.</p>
       ${props.goalNotice !== null && html`<p role="status">${props.goalNotice}</p>`}
     `}
-    <input className="ap-input" type="search" placeholder=${labels[facet] + ' 이름 또는 ID 검색'}
+    <input ref=${search} className="ap-input" type="search" placeholder=${labels[facet] + ' 이름 또는 ID 검색'}
       aria-label=${labels[facet] + ' 검색'} value=${query} autoComplete="off"
       onChange=${(e: ChangeEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)} />
     <div className="lk-filter-rows" key=${facet} role="group" aria-label=${labels[facet] + ' 선택'}>

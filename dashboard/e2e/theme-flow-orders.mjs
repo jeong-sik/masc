@@ -8,6 +8,7 @@ import { resizeDashboard } from './theme-inspection.mjs'
 // One read-only flow. Its configured, latest, waiting and failed destinations
 // are four different Keepers. Only the selected picture changes between views.
 export async function withFlowReadings(page, origin) {
+  let gated = false
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
     const request = route.request()
     if (graphqlOperation(request.url(), { body: request.postData() }) !== 'PatchbayRelayQuery') return route.fallback()
@@ -17,7 +18,7 @@ export async function withFlowReadings(page, origin) {
     const fromJack = outJack(moduleAddrKey({ kind: 'addon', runId: 'desk', installationId: 'atlas' }), 'filed')
     const cable = (name, ago, deliveredCount, rowCount = 0, { failed = false, taken = false } = {}) => ({
       id: name, fromJack, fromJackProduced: true, toJack: inJack(moduleAddrKey({ kind: 'keeper', name }), 'inbox'),
-      gate: null, judge: null, review: null, excludeActor: false, whenFilter: name === 'moon' ? 'goal:album-review' : '', wake: 'NOW',
+      gate: null, judge: null, review: null, excludeActor: false, whenFilter: '', wake: 'NOW',
       lastFiredAt: now - ago, lastSubjectKey: null,
       passage: {
         recentDeliveries: [{ startsAt: Math.floor((now - ago) / HALF_HOUR_SEC) * HALF_HOUR_SEC, deliveredCount }],
@@ -26,16 +27,26 @@ export async function withFlowReadings(page, origin) {
           turns: taken ? [{ keeperName: name, startedAt: now - 5 }] : [] },
       },
     })
+    const approval = { id: 'approval', kind: 'GATE', gate: 'approval_clear', branches: [],
+      fusionPreset: null, fusionMember: null, modelSeat: null }
+    const jack = moduleAddrKey({ kind: 'utility', id: approval.id })
+    const moon = cable('moon', 60, 2, 1)
+    const whenFilter = 'goal:album-review'
+    const review = gated ? [
+      { ...cable('approval-input', 60, 0), whenFilter, toJack: inJack(jack, 'trigger'), lastFiredAt: null },
+      { ...moon, fromJack: outJack(jack, 'fire') },
+    ] : [{ ...moon, whenFilter }]
     payload.data.patchbay.patches = [{
       id: 'preview', name: 'album', description: '', enabled: true, revision: 'preview-1', toml: '',
       archetype: null, cover: null, bays: [], layout: null, judges: [], selfRunningLoop: null,
-      mounted: [], outsideText: [], utilities: [], walks: [],
+      mounted: [], outsideText: [], utilities: gated ? [approval] : [], walks: [],
       authority: { __typename: 'PatchbaySharedPatch', editable: false, deletable: false },
-      cables: [cable('moon', 60, 2, 1), cable('rain', 10, 1),
+      cables: [...review, cable('rain', 10, 1),
         cable('mist', 30, 4, 3, { taken: true }), cable('tide', 90, 2, 0, { failed: true })],
     }]
     await route.fulfill({ response, json: payload })
   })
+  return () => { gated = true }
 }
 
 async function measurePicker(page, picker) {
@@ -91,7 +102,7 @@ async function checkTemporaryList(page, picker, capture, picture) {
   console.info('Restored picture after narrow and phone lists', picture)
 }
 
-export async function checkFlowOrders(page, capture) {
+export async function checkFlowOrders(page, capture, addApprovalGate) {
   page.on('console', message => {
     if (message.type() === 'error' || message.type() === 'warning') console.warn('Flow drawing', message.text())
   })
@@ -142,10 +153,10 @@ export async function checkFlowOrders(page, capture) {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await open.click()
   await picker.getByTestId('lanes-look-glass').click()
-  await checkPictureFilters(page, capture)
+  await checkPictureFilters(page, capture, addApprovalGate)
 }
 
-async function checkPictureFilters(page, capture) {
+async function checkPictureFilters(page, capture, addApprovalGate) {
   const frame = page.getByTestId('lanes-look')
   const canvas = frame.locator('.lk-stage canvas').first()
   const trigger = page.getByTestId('lanes-look-filter')
@@ -176,6 +187,8 @@ async function checkPictureFilters(page, capture) {
   assert(await trigger.evaluate(button => button === document.activeElement))
   assert(await canvas.evaluate((node, original) => node === original, first), 'Changing filters preserves the drawing')
 
+  // The saved Goal selection must still reach moon when a gate is inserted before it.
+  addApprovalGate()
   await page.reload()
   await canvas.waitFor()
   await album.filter({ hasText: '7건' }).waitFor({ state: 'attached' })
@@ -203,6 +216,7 @@ async function checkPictureFilters(page, capture) {
   if (await list.getAttribute('aria-activedescendant') !== await album.getAttribute('id')) await page.keyboard.press('PageDown')
   await page.keyboard.press('Enter')
   await card.waitFor()
-  assert.deepEqual(new Set(await card.locator('.lk-line-words > strong').allTextContents()), new Set(['moon', 'rain', 'mist', 'tide']))
-  console.info('Glass filters restored all four receivers after hiding a Goal, reloading, hiding the flow and resetting')
+  const gate = await card.locator('.lk-lines section').filter({ has: page.getByText('moon', { exact: true }) }).locator('h3').innerText()
+  assert.deepEqual(new Set(await card.locator('.lk-line-words > strong').allTextContents()), new Set([gate, 'moon', 'rain', 'mist', 'tide']))
+  console.info('Glass filters restored the approval gate and all four receivers after hiding a Goal, reloading, hiding the flow and resetting')
 }

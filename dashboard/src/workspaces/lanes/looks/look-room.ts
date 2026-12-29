@@ -201,12 +201,13 @@ function OpenRoom(props: LookRoomProps & Pick<SceneInput, 'keepers' | 'asks' | '
   const until = useMemo<ReadUntil>(() => ({ keepers: keepersUntil, flows: flowsUntil }), [keepersUntil, flowsUntil])
   const { filters } = props.filters.state.value
   const filtered = filterCount(filters) > 0
+  const workingUnknown = filters.working && (turns === 'unseen' || keepers.some(k => k.turn_unread))
   const scene = useScene({ keepers, turns, tasks, patches, asks, diskPct, reader,
     filters: filtered ? filters : undefined, ...props.known }, moves, props.nowSec)
 
   // A drag or an unplug on a partial line could edit cables the reader cannot see.
   return html`
     <${LookFrame} look=${look} scene=${scene} clock=${clock} candles=${candles} moves=${moves}
-      filters=${props.filters} canWrite=${canWrite && !filtered} until=${until} onFail=${props.onFail} />
+      filters=${props.filters} workingUnknown=${workingUnknown} canWrite=${canWrite && !filtered} until=${until} onFail=${props.onFail} />
   `
 }

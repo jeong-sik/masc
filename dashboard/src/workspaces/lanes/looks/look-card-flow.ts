@@ -220,7 +220,7 @@ export function FlowCard({ flow, scene, clock, until, faces, moves, canWrite, sa
       <div className="lk-filter-actions" role="group" aria-label="내 그림에서">
         <button type="button" className="lk-quiet" onClick=${() => onFilter('only')}>이것만 보기</button>
         <button type="button" className="lk-quiet" onClick=${() => onFilter('hide')}>숨기기</button>
-        ${filtered && html`<small className="lk-soft">보이는 연결만 집계합니다. 전체 배선은 패치베이에서 확인하세요.</small>`}
+        ${filtered && html`<small className="lk-soft">보이는 연결만 집계합니다.${flow.canChange && ' 그림에서 편집하려면 필터를 초기화하세요.'}</small>`}
       </div>
     `}
     ${choosing === 'move' && mayMove

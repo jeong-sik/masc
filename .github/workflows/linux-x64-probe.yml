@@ -100,8 +100,7 @@ jobs:
       - name: Switch themes on desktop and phone with local fixtures
         working-directory: dashboard
         run: |
-          read -ra journeys <<< "$DASHBOARD_JOURNEYS"
-          gallery=(pnpm exec tsx e2e/theme-gallery.mjs --built --browser "$DASHBOARD_BROWSER" "${journeys[@]}")
+          gallery=(pnpm exec tsx e2e/theme-gallery.mjs --built --browser "$DASHBOARD_BROWSER" --journeys="$DASHBOARD_JOURNEYS")
           if [ "$DASHBOARD_BROWSER" = firefox ]; then
             LIBGL_ALWAYS_SOFTWARE=1 xvfb-run --auto-servernum "${gallery[@]}" --headed
           else

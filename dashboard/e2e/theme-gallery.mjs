@@ -41,8 +41,9 @@ import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
 import { checkClosedWaitPush } from './wait-push-language.mjs'
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+const { values } = parseArgs({ options: {
   built: { type: 'boolean' }, browser: { type: 'string', default: 'chromium' }, headed: { type: 'boolean' },
+  journeys: { type: 'string', default: '' },
 } })
 const engine = [chromium, firefox, webkit].find(type => type.name() === values.browser)
 assert(engine, 'Unknown Playwright browser: ' + values.browser)
@@ -401,12 +402,6 @@ try {
   const testPush = values.built && engine === chromium
   const channel = testPush ? 'chromium' : undefined
   browser = await engine.launch({ headless: !values.headed, channel })
-  const runtime = {
-    browser: engine.name(), channel, version: browser.version(), platform: process.platform, arch: process.arch,
-    built: Boolean(values.built), headed: Boolean(values.headed), journeys: positionals.length ? positionals : 'all',
-  }
-  console.info('Theme browser', runtime)
-  await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
   // The built worker is a separate entry point. Keep it out of every
   // screenshot context and use Chromium's local push event for this check.
   if (testPush) {
@@ -416,7 +411,7 @@ try {
       recordFailure('wait-push', 'closed dashboard', error)
     }
   }
-  // Walked in this order. Names on the command line choose some of them.
+  // Walked in this order. --journeys chooses some of them.
   const journeys = [
     'keeper-prompt',
     'world',
@@ -448,10 +443,17 @@ try {
   ]
   // The comparison shows the pictures that these take.
   const sources = { 'patchbay-comparison': ['approval-route', 'rack-names'] }
-  assert.deepEqual(positionals.filter(name => !journeys.includes(name)), [],
+  const names = values.journeys.split(/\s+/).filter(Boolean)
+  assert.deepEqual(names.filter(name => !journeys.includes(name)), [],
     'Unknown journeys. Choose from ' + journeys.join(' '))
-  const chosen = new Set(positionals.flatMap(name => [name, ...(sources[name] ?? [])]))
+  const chosen = new Set(names.flatMap(name => [name, ...(sources[name] ?? [])]))
   const walked = journeys.filter(name => chosen.size === 0 || chosen.has(name))
+  const runtime = {
+    browser: engine.name(), channel, version: browser.version(), platform: process.platform, arch: process.arch,
+    built: Boolean(values.built), headed: Boolean(values.headed), journeys: walked,
+  }
+  console.info('Theme browser', runtime)
+  await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
   // Every journey called patchbay-… opens this page.
   let patchbayFiles
   if (walked.some(name => name.startsWith('patchbay-'))) {

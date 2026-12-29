@@ -200,7 +200,7 @@ under `dark` and `light` palettes. The light example uses #595959 on white
 to exercise secondary text near the 7:1 limit.
 
 For a focused run against the Vite development server, run
-`agent-check -- pnpm exec tsx e2e/theme-gallery.mjs design` from `dashboard/` on
-the shared Mac, with the journeys to walk. Append `--browser firefox` or
+`agent-check -- pnpm exec tsx e2e/theme-gallery.mjs --journeys 'design design-flow'`
+from `dashboard/` on the shared Mac. Append `--browser firefox` or
 `--browser webkit` to select an installed engine. The scenario starts and stops
 both local servers itself.

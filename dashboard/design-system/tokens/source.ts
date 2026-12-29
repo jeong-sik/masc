@@ -539,6 +539,7 @@ const highContrastLightTokens: ReadonlyArray<TokenBase> = (() => {
     t('cta-bg-hover', 'oklch(0.200 0.000 0)', 'raw', 'color'),
     t('focus', 'oklch(0.400 0.165 245)', 'raw', 'color'),
     ...themeAccent('oklch(0.430 0.145 74)'),
+    t('brass-3', 'oklch(0.320 0.100 70)', 'raw', 'color'),
     t('ok', 'oklch(0.380 0.145 152)', 'raw', 'color'),
     t('ok-fg', 'oklch(0.320 0.145 152)', 'raw', 'color'),
     t('warn', 'oklch(0.450 0.155 88)', 'raw', 'color'),

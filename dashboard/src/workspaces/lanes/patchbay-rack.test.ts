@@ -593,6 +593,10 @@ describe('the rack of a patch', () => {
       ...base,
       patches: [{
         ...basePatch,
+        utilities: [
+          ...basePatch.utilities,
+          { id: 'council-in', kind: 'FUSION_INPUT', fusionPreset: 'council-long-panel', gate: null, branches: [] },
+        ],
         walks: [{
           id: 'walk-long-review-loop',
           keeper: 'b-1',
@@ -647,7 +651,7 @@ describe('the rack of a patch', () => {
     expect(titleOf('pb-mod-group-builders')).toBe('builders')
     expect(titleOf('pb-mod-walk:walk-long-review-loop')).toBe('walk-long-review-loop')
     expect(titleOf('pb-mod-util-review-gate')).toBe('review-gate')
-    expect(titleOf('pb-mod-addon-run1-wkbl')).toBe('wkbl')
+    expect(titleOf('pb-mod-addon-run1-wkbl')).toBe('wkbl (run1)')
     expect(subTitleOf('pb-mod-addon-run1-wkbl')).toBe('run1')
   })
 })

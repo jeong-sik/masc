@@ -145,13 +145,26 @@ function makeThemeLookup(
   id: 'dark' | 'light' | 'high-contrast-dark' | 'high-contrast-light',
   overrides: Readonly<Record<string, string>> = {},
 ): (name: string) => string {
-  const theme = source.themes.find((candidate) => candidate.id === id)
-  if (id !== 'dark' && !theme) throw new Error(`Missing theme ${id}`)
+  const byId = new Map(source.themes.map((theme) => [theme.id, theme]))
+  // Mirror the real CSS cascade in tokens.generated.css:
+  // `[data-theme="light"][data-contrast="high"]` matches :root, [data-theme="light"],
+  // :root[data-contrast="high"], and [data-theme="light"][data-contrast="high"].
+  const layers = id === 'dark'
+    ? [ALL]
+    : id === 'light'
+      ? [ALL, byId.get('light')!.tokens]
+      : id === 'high-contrast-dark'
+        ? [ALL, byId.get('high-contrast-dark')!.tokens]
+        : [ALL, byId.get('light')!.tokens, byId.get('high-contrast-dark')!.tokens, byId.get('high-contrast-light')!.tokens]
+  const resolved = new Map<string, string>()
+  for (const layer of layers) {
+    for (const token of layer) resolved.set(token.name, token.value)
+  }
+  for (const [name, value] of Object.entries(overrides)) resolved.set(name, value)
   return (name: string) => {
-    if (name in overrides) return overrides[name]!
-    const token = theme?.tokens.find((t) => t.name === name) ?? ALL.find((t) => t.name === name)
-    if (!token) throw new Error(`Missing ${name} in ${id}`)
-    return token.value
+    const value = resolved.get(name)
+    if (value === undefined) throw new Error(`Missing ${name} in ${id}`)
+    return value
   }
 }
 
@@ -166,7 +179,11 @@ function parseUserPrefsPreset(preset: 'paper-sepia' | 'ash'): Record<string, str
   return map
 }
 
-it('keeps Keeper chips (k-1..k-12) at >= 4.5:1 AA across all 4 core themes, hcDark brass-3 >= 4.5:1, and warm light shadows', () => {
+it('keeps Keeper chips (k-1..k-12) at >= 4.5:1 AA across all 4 core themes, hcDark/hcLight brass-3 >= 4.5:1 under real CSS cascade, and warm light shadows', () => {
+  const hcDarkNames = new Set(source.themes.find((theme) => theme.id === 'high-contrast-dark')!.tokens.map((t) => t.name))
+  const hcLightNames = new Set(source.themes.find((theme) => theme.id === 'high-contrast-light')!.tokens.map((t) => t.name))
+  expect([...hcDarkNames].filter((name) => !hcLightNames.has(name))).toEqual([])
+
   for (const id of ['dark', 'light', 'high-contrast-dark', 'high-contrast-light'] as const) {
     const lookup = makeThemeLookup(id)
     const panels = id === 'dark' ? (['bg-0', 'bg-1', 'bg-2'] as const) : (['bg-0', 'bg-1', 'bg-2', 'bg-3'] as const)
@@ -180,12 +197,14 @@ it('keeps Keeper chips (k-1..k-12) at >= 4.5:1 AA across all 4 core themes, hcDa
     }
   }
 
-  const hcDarkLookup = makeThemeLookup('high-contrast-dark')
-  for (const panel of ['bg-0', 'bg-1', 'bg-2'] as const) {
-    expect(
-      contrastRatio(oklchToSrgb(hcDarkLookup('brass-3')), oklchToSrgb(hcDarkLookup(panel))),
-      `high-contrast-dark brass-3 on ${panel}`,
-    ).toBeGreaterThanOrEqual(4.5)
+  for (const id of ['high-contrast-dark', 'high-contrast-light'] as const) {
+    const lookup = makeThemeLookup(id)
+    for (const panel of ['bg-0', 'bg-1', 'bg-2', 'bg-3'] as const) {
+      expect(
+        contrastRatio(oklchToSrgb(lookup('brass-3')), oklchToSrgb(lookup(panel))),
+        `${id} brass-3 on ${panel}`,
+      ).toBeGreaterThanOrEqual(4.5)
+    }
   }
 
   const darkLookup = makeThemeLookup('dark')

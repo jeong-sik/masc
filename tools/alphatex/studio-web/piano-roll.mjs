@@ -424,7 +424,7 @@ export function pianoRoll(container, palette, actions) {
   zoomKeys.className = 'ms-key-zoom'
   cursor.hidden = frame.hidden = band.hidden = true
   container.append(canvas, cursor, frame, head, band, zoomKeys)
-  const readout = rollReadout(container, pitchName, drumNames)
+  const readout = rollReadout(container, pitchName, drumNames, actions.inspect)
   let state,
     drag,
     windowNotes,

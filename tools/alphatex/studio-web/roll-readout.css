@@ -26,6 +26,11 @@
 .ms-roll-readout > div {display:flex;align-items:center;gap:14px;min-height:27px;padding:0 10px;white-space:nowrap}
 .ms-roll-readout span {overflow:hidden;text-overflow:ellipsis}
 .ms-roll-mode {color:var(--brass-1);font-weight:600}
+.music-studio .ms-roll-properties {
+  grid-area:1/1;justify-self:start;max-width:100%;min-height:24px;padding:1px 7px;
+  font-weight:600;color:var(--brass-1);overflow:hidden;text-overflow:ellipsis
+}
+.music-studio .ms-roll-properties:focus-visible {outline-offset:-2px}
 .ms-roll-pitch {font-weight:600;color:var(--fg-1)}
 .ms-roll-hint {margin-inline-start:auto;color:var(--fg-3)}
 @container (max-width: 720px) {
@@ -33,7 +38,7 @@
 }
 @container (max-width: 500px) {
   .ms-roll-readout > div {
-    display:grid;grid-template-columns:minmax(0, 1fr) auto auto;grid-template-rows:19px 19px;
+    display:grid;grid-template-columns:minmax(0, 1fr) auto auto;grid-template-rows:24px 19px;
     gap:0 10px;padding:2px 8px
   }
   .ms-roll-pitch {grid-area:2/1}

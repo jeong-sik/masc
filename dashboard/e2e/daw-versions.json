@@ -1,0 +1,198 @@
+{
+  "base": "571af2aa67da96cf55901325f59d2901b5c0ff52",
+  "head": "f588939ca81eea12435626885df17e89538b803f",
+  "files": {
+    "audio-editor.mjs": {
+      "base": "319ec5892558b4b5ee57c365e6b5422f3908117e",
+      "change": "3b6e94d40f50a842de28a1f09332d4d5a85fb0b6",
+      "table": [
+        [
+          433,
+          1,
+          "    viewport: () => ({ selection, visible }),"
+        ],
+        [
+          425,
+          1,
+          "      if (edit !== current || locked) stop()"
+        ],
+        [
+          421,
+          0,
+          "      drag = null"
+        ],
+        [
+          413,
+          1
+        ],
+        [
+          406,
+          1
+        ],
+        [
+          257,
+          1
+        ],
+        [
+          227,
+          25,
+          "  el.canvas.onpointercancel = () => {",
+          "    if (drag) { selection = drag.original; drag = null; fields() }"
+        ],
+        [
+          220,
+          6,
+          "    move(event)",
+          "    drag = null"
+        ],
+        [
+          218,
+          0,
+          "  el.canvas.onpointermove = move"
+        ],
+        [
+          198,
+          19,
+          "    const frame = frameAt(event)",
+          "    const lo = clamp(Math.min(drag.anchor, frame), 0, audio.frames - 1)",
+          "    setRange(lo, Math.max(lo + 1, drag.anchor, frame))"
+        ],
+        [
+          185,
+          12,
+          "  function move(event) {"
+        ],
+        [
+          179,
+          5,
+          "    const frame = frameAt(event)",
+          "    const hit = span() * 7 / el.plot.clientWidth",
+          "    const anchor = Math.abs(frame - selection.startFrame) <= hit ? selection.endFrame",
+          "      : Math.abs(frame - selection.endFrame) <= hit ? selection.startFrame : frame",
+          "    drag = { id: event.pointerId, anchor, original: selection }"
+        ],
+        [
+          175,
+          3
+        ],
+        [
+          167,
+          5,
+          "  const frameAt = (event) => {",
+          "    const box = el.canvas.getBoundingClientRect()",
+          "    return clamp(visible.startFrame + Math.round((event.clientX - box.left) / box.width * span()),",
+          "      visible.startFrame, visible.endFrame)"
+        ],
+        [
+          165,
+          1,
+          "    fields()"
+        ],
+        [
+          160,
+          1,
+          "      fields()"
+        ],
+        [
+          152,
+          1,
+          "    if (playing?.showPosition) playing.showPosition()",
+          "    else setPosition(selection.startFrame, false)"
+        ],
+        [
+          151,
+          0,
+          "    el.zoom.disabled = equalRange(selection, visible) && (peaks !== null || zoomRequest !== null)"
+        ],
+        [
+          150,
+          0,
+          "    el.trim.disabled = busy || equalRange(selection, edit)",
+          "    el.audition.disabled = busy || selection.startFrame >= edit.endFrame || selection.endFrame <= edit.startFrame"
+        ],
+        [
+          134,
+          11,
+          "    el.length.textContent = time(selectedFrames) + ' · ' + selectedFrames.toLocaleString() + ' fr'"
+        ],
+        [
+          133,
+          0,
+          "    el.to.max = audio.frames"
+        ],
+        [
+          131,
+          0,
+          "    el.from.min = '0'"
+        ],
+        [
+          119,
+          10,
+          "  function fields() {"
+        ],
+        [
+          117,
+          0,
+          "    ctx.fillStyle = colors.accent",
+          "    for (const f of [selection.startFrame, selection.endFrame]) {",
+          "      const at = x(f)",
+          "      if (at < 0 || at > w) continue",
+          "      ctx.fillRect(clamp(at - 1, 0, w - 2), 0, 2, h)",
+          "      ctx.fillRect(clamp(at - 3, 0, w - 6), 0, 6, 10)",
+          "    }"
+        ],
+        [
+          89,
+          0,
+          "    ctx.fillStyle = colors.selection",
+          "    ctx.fillRect(x(selection.startFrame), 0, x(selection.endFrame) - x(selection.startFrame), h)"
+        ],
+        [
+          47,
+          1,
+          "    el.position.textContent = time(frame)"
+        ],
+        [
+          23,
+          2,
+          "      <div class=\"ms-wave-caption\"><span class=\"ms-wave-legend\"><i></i>원본 <i></i>편집본</span><span data-a=\"extent\"></span></div></div>"
+        ],
+        [
+          18,
+          4,
+          "      <div class=\"ms-wave-plot\" data-a=\"plot\"><canvas data-a=\"canvas\" aria-label=\"원본 파형. 드래그하거나 아래 시작과 끝 프레임을 입력해 구간을 선택하세요.\"></canvas>"
+        ],
+        [
+          0,
+          3
+        ]
+      ]
+    },
+    "piano-roll.mjs": {
+      "base": "69cad74bfb5dfca8421349c18b050ac5d654a7db",
+      "change": "6dd28f69eb39d5c0ba355d262a17c988553fd2f7",
+      "table": [
+        [
+          122,
+          1,
+          "function movedPointer(x, y, endX, endY) {"
+        ],
+        [
+          32,
+          1,
+          "    accent: token('--brass-1'), selection: token('--brass-soft'),"
+        ]
+      ]
+    },
+    "studio.css": {
+      "base": "da584e656438af8f7daf2aa114d3d4bb23427700",
+      "change": "09186c2d7a6423f7a9223ea02e5bb3d1db84498a",
+      "table": [
+        [
+          307,
+          12
+        ]
+      ]
+    }
+  }
+}

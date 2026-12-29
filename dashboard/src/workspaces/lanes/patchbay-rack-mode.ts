@@ -3,8 +3,8 @@
 import { useState } from 'react'
 import { defaultRackMode, type RackMode } from './patchbay-rack-scope'
 
-/** A saved patch opens for reading. Its first edit keeps only wired modules in sight.
- *  Empty patches and practice racks need the full shelves to find their first jack. */
+/** A patch opened for reading keeps its wired ends in sight on the first edit.
+ *  A restored draft can have unfinished modules, so it resumes on the full shelves. */
 export function useRackMode(input: {
   /** Names what is on the rack: the patch, and the preset or walkthrough it is seen in. */
   readonly shownKey: string
@@ -16,7 +16,7 @@ export function useRackMode(input: {
   const ownDefault = defaultRackMode(input.patch)
   const initial = {
     key: shownKey, mode: ownDefault,
-    connected: { view: false, edit: !input.patch.isNew && input.patch.cableCount > 0 },
+    connected: { view: false, edit: ownDefault === 'view' },
   }
   const [chosen, setChosen] = useState(initial)
   const current = chosen.key === shownKey ? chosen : initial

@@ -16,21 +16,22 @@
   position: relative;
   flex: 1;
   min-height: 0;
-  overflow: hidden auto;
+  /* The editor can make a short page scroll. With our WebKit scrollbar,
+     scrollbar-gutter alone lets the centred drawing shift under the pointer. */
+  overflow: hidden scroll;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
 }
 
 /* One draft at a time: the next one is a swipe away, at the same place of its page. */
 .db-stage[data-one] {
-  overflow-x: auto;
+  overflow: auto;
   scroll-snap-type: x mandatory;
   scrollbar-width: none;
 }
 
 /* Zoomed beyond the available pane width: free 2D scrolling without snap interference. */
 .db-stage[data-zoomed] {
-  overflow: auto;
+  overflow-x: auto;
   scroll-snap-type: none;
 }
 

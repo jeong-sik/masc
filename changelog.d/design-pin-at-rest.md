@@ -1,3 +1,3 @@
 ### Fixed
 
-- Design Studio pins now mark the selected point immediately. Picking an element and switching between its pin and placement controls no longer force a layout just to read the stage after it resizes.
+- Design Studio pins mark the selected point immediately. Opening the properties keeps the drawing under the pointer, even when the editor makes a scrollbar appear. Choosing an element and switching between its pin and placement controls also take less work in WebKit.

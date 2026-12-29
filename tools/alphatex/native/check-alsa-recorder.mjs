@@ -50,7 +50,12 @@ try {
       { kind: 'on', seconds: 0, channel: 1, pitch: 60, velocity: 100 }, { kind: 'off', seconds: 0.25, channel: 1, pitch: 60 }] }))
     const phrase = startProgram(join(installed, 'music-midi'), ['play', '--file', timeline, '--destination', destination.id])
     assert.equal(await phrase.ended, 0, phrase.text())
-    await delay(500)
+    // Half a block after the last one came, so that the rest of a block is
+    // waiting when the recording stops.
+    const heardBlocks = () => take.json().filter(event => event.kind === 'audio').length, before = heardBlocks()
+    await take.until(() => heardBlocks() > before + 3, 'more blocks')
+    await delay(50)
+    const stopped = process.hrtime.bigint()
     take.child.stdin.write('stop\n')
     assert.equal(await take.ended, 0, take.text())
     const session = JSON.parse(await readFile(join(directory, 'session.json'), 'utf8'))
@@ -66,6 +71,10 @@ try {
     // with the frames, and the notes fall inside the recording.
     const blocks = await rows(join(directory, 'audio-blocks.jsonl')), notes = (await rows(join(directory, 'midi.ump.jsonl'))).filter(row => row.words[0] >>> 20 === 0x409 || row.words[0] >>> 20 === 0x408)
     const [first, last] = [blocks[0], blocks.at(-1)]
+    // Host time is the clock of `hrtime`. The card gives its sound in periods
+    // of about 5 ms, and only the one under way may be missing at the end.
+    const missing = Number(stopped - BigInt(first.hostTime)) / 1e9 - samples.length / rate
+    assert.ok(missing < 0.02, `the last ${missing} s before the stop are not recorded`)
     const elapsed = Number(BigInt(last.hostTime) - BigInt(first.hostTime)) / 1e9, played = Number(last.frameOffset) / rate
     assert.ok(Math.abs(elapsed - played) < 0.02, `${elapsed} s for ${played} s of frames`)
     assert.equal(notes.length, 2)

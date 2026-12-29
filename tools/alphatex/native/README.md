@@ -25,6 +25,9 @@ that is built in, or `usb:ID,DEV=NUMBER`. The ID of a USB card is made from its
 name and serial number, with the same rules as for MIDI: ALSA names two devices
 of one model in the order they are connected, so their ALSA names are refused.
 
+A WAV file on Linux holds 4 GB: about three hours of stereo at 48 kHz. A longer
+recording stops with an error and keeps what it has.
+
 Build the standalone helper with the Xcode command-line tools. The sources and
 frameworks of every helper are in `../native-programs.mjs`:
 

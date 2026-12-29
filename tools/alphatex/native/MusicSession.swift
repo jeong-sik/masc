@@ -292,7 +292,7 @@ final class Capture {
         state.lock()
         if stopping || finished { state.unlock(); return }
         let wasAccepting = accepting
-        stopping = true; accepting = false
+        stopping = true
         state.unlock()
         if wasAccepting {
             // A pending main-queue device notification must not let an
@@ -300,7 +300,9 @@ final class Capture {
             do { try route.check(); try checkMidiSources() }
             catch { fail("capture device became unavailable: \(error)") }
         }
+        // Until it has stopped, the route hands over sound it has recorded.
         route.stop()
+        state.lock(); accepting = false; state.unlock()
         try? midiInput?.close(); midiInput = nil
         callbacks.wait()
         do { try route.close() } catch { fail("monitor route cleanup failed: \(error)") }

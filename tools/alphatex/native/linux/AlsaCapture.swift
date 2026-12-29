@@ -130,7 +130,7 @@ final class CaptureRoute {
     private let engine = AVAudioEngine()
     private var source: AlsaInput?, playback: AlsaPlayback?, monitor: MonitorNode?
     private var configurationObserver: NSObjectProtocol?
-    private var record: ((AVAudioPCMBuffer, UInt64) -> Void)?
+    private var record: ((AVAudioPCMBuffer, UInt64) -> Void)?, handOver: (() -> Void)?
     private var changed: () -> Void = {}, lost: (Error) -> Void = { _ in }
     // A shorter period than playback uses: a player hears this delay.
     private static let monitorPeriod = 256
@@ -153,12 +153,19 @@ final class CaptureRoute {
         }
         return format
     }
-    // Blocks of `frames` frames, on the input's thread.
+    // Blocks of `frames` frames on the input's thread, and what is left of the
+    // last one from `stop`.
     func record(frames: AVAudioFrameCount, _ receive: @escaping (AVAudioPCMBuffer, AVAudioTime) -> Void) throws {
         guard let source, let block = AVAudioPCMBuffer(pcmFormat: source.format, frameCapacity: frames + UInt32(source.period)),
               let target = block.floatChannelData else { throw AudioFailure("cannot allocate the recording block") }
         let format = source.format
         var position: AVAudioFramePosition = 0, host: UInt64 = 0
+        let handOver = {
+            guard block.frameLength > 0 else { return }
+            receive(block, AVAudioTime(hostTime: host, sampleTime: position, atRate: format.sampleRate))
+            position += Int64(block.frameLength); block.frameLength = 0
+        }
+        self.handOver = handOver
         record = { period, periodHost in
             guard let samples = period.floatChannelData else { return }
             if block.frameLength == 0 { host = periodHost }
@@ -166,9 +173,7 @@ final class CaptureRoute {
                 (target[channel] + Int(block.frameLength)).update(from: samples[channel], count: Int(period.frameLength))
             }
             block.frameLength += period.frameLength
-            guard block.frameLength >= frames else { return }
-            receive(block, AVAudioTime(hostTime: host, sampleTime: position, atRate: format.sampleRate))
-            position += Int64(block.frameLength); block.frameLength = 0
+            if block.frameLength >= frames { handOver() }
         }
     }
     // `changed` asks for a `check`; `lost` says why the input is gone.
@@ -199,6 +204,7 @@ final class CaptureRoute {
         if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
         configurationObserver = nil
         source?.stop()
+        handOver?()
         engine.stop()
     }
     func close() throws { source = nil; playback = nil }

@@ -16,6 +16,7 @@ import { createPreloadableLazy } from '../../lib/lazy-component'
 import type { MemoryTabDiff_query$key } from '../../__generated__/MemoryTabDiff_query.graphql'
 import type { LiveWorldProps } from './world-live/use-scene'
 import { observerLimits, useWorldReader, type CurrentReading } from './world-reader'
+import { WorldReviews, useWorldReviews } from './world-live/world-review'
 import type {
   MemoryTabWorldMemoryQuery,
   MemoryTabWorldMemoryQuery$data,
@@ -174,6 +175,7 @@ const memoryTabWorldMemoryQuery = graphql`
     worldMemory {
       state
       observerLimits { questionChars excerptChars }
+      myReviews @skip(if: $includeWriters) { seq version decision generation changeId }
       digest {
         text
         factCount
@@ -517,7 +519,7 @@ async function readCurrent(signal: AbortSignal): Promise<Result<CurrentReading, 
   const { world, edges, observerLimits } = read.value
   if (world.ledgerState !== 'available') return err(worldMemoryDecodeError('월드 메모리를 확인할 수 없습니다.'))
   return ok({
-    scope: 'current', limits: observerLimits,
+    scope: 'current', limits: observerLimits, reviews: res.value.worldMemory.myReviews ?? null,
     current: indexWorldMemoryNow(world.claims, edges, world.observedRev),
   })
 }
@@ -526,6 +528,7 @@ function ReadingTab({ section, sequence }: { section: ReaderSection | 'live'; se
   const root = useRef<HTMLDivElement>(null)
   useShortcutSearchTarget(root)
   const reader = useWorldReader(readCurrent, section === 'live' ? undefined : section === 'history' ? 'changes' : 'current', sequence)
+  const reviews = useWorldReviews(reader)
   useLayoutEffect(() => {
     // A later refusal or removal in this reader supersedes the closed
     // analysis view, even on a quick return within its TTL.
@@ -534,8 +537,10 @@ function ReadingTab({ section, sequence }: { section: ReaderSection | 'live'; se
   }, [])
   return html`<div ref=${root} className="kn-scroll-body">
     <${Suspense} fallback=${html`<p role="status">${section === 'live' ? '세계 지도를 펼치는 중…' : '공유 기억을 여는 중…'}</p>`}>
-      ${section === 'live' ? html`<${liveWorld.Component} ...${reader} />`
-        : html`<${sharedMemory.Component} ...${reader} section=${section} />`}
+      <${WorldReviews.Provider} value=${reviews}>
+        ${section === 'live' ? html`<${liveWorld.Component} ...${reader} onRefresh=${reviews.refresh} />`
+          : html`<${sharedMemory.Component} ...${reader} onRefresh=${reviews.refresh} section=${section} />`}
+      <//>
     <//>
   </div>`
 }

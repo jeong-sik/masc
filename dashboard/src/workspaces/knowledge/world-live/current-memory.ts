@@ -48,6 +48,7 @@ export function currentMemory(now: WorldMemoryNow): District {
       detail: [stage, category?.replaceAll('_', ' ')].filter(Boolean).join(' · '),
       at: null, peers: links, href: worldMemoryHash({ kind: 'claim', id: claimId }),
       ...(isWorldMemorySequence(updatedSeq) && {
+        reviewSeq: updatedSeq,
         changeHref: worldMemoryEventHref(updatedSeq),
         versionHref: worldMemoryReplyHref({ factId: claimId, revision, updatedSeq }),
       }),

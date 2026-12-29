@@ -60,6 +60,12 @@ export async function checkWorld({ page, origin, size, capture, choose, notify }
   let heldTurns
   let heldLog
   let heldMap
+  let heldDecision
+  const decisions = new Map()
+  const writes = []
+  const reviewAt = seq => decisions.get(seq) ?? {
+    seq, version: seq.toString(16).padStart(64, '0'), generation: 0, changeId: null, decision: 'UNREVIEWED',
+  }
   const task = {
     id: 'dGFzazoxNw==', taskId: 'task-17', title: '항구 등불 점검', contract: null, description: '',
     priority: 2, createdAt: ago(80), lastTransitionAt: ago(4), goalId: 'goal-3',
@@ -77,18 +83,33 @@ export async function checkWorld({ page, origin, size, capture, choose, notify }
     const request = parseGraphqlRequest(req.url(), { body: req.postData() })
     const data = fields => route.fulfill({ json: { data: fields } })
     switch (request?.op) {
+      case 'WorldReviewSaveMutation': {
+        const { seq, decision, expectedChangeId, version } = request.vars
+        const before = reviewAt(seq)
+        assert.equal(req.method(), 'POST')
+        assert.equal(expectedChangeId, before.changeId)
+        assert.equal(version, before.version)
+        writes.push(request.vars)
+        if (heldDecision) await heldDecision.promise
+        const review = { seq, version, decision, generation: before.generation + 1, changeId: writes.length.toString(16).padStart(64, 'a') }
+        decisions.set(seq, review)
+        return data({ saveWorldMemoryReview: { outcome: 'SAVED', review } })
+      }
       case 'MemoryTabWorldMemoryQuery':
         mapReads++
         lastMapWriters = request.vars.includeWriters
         if (heldMap) await heldMap.promise
         return route.fulfill({ json: worldMemoryGraphqlBody({
           claims,
+          myReviews: claims.map(row => reviewAt(row.updatedSeq)),
           edges: [{ fromFactId: 'west-tide-limit', toFactId: 'west-tide', kind: 'CONTRADICTS', createdSeq: 45 }],
           log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: log.observedRev },
         }) })
       case 'WorldMemoryDiffReadsQuery':
       case 'WorldReaderQuery': {
         if (heldLog) await heldLog.promise
+        log.myReviews = log.changes.filter(row => request.vars.seq == null || request.vars.seq === row.seq)
+          .map(row => reviewAt(row.seq))
         const body = JSON.stringify({ operationName: request.op, query: (request.op === 'WorldReaderQuery' ? reader : diff).params.text, variables: request.vars })
         return route.fulfill({ json: await log.answer(req.url(), { body }).json() })
       }
@@ -245,12 +266,39 @@ export async function checkWorld({ page, origin, size, capture, choose, notify }
   await desk.getByText('조회 완료', { exact: true }).waitFor()
   await sameHeading(true)
   await watch.dispose()
+  const choice = desk.getByRole('combobox', { name: '내 표시로 거르기' })
+  const personal = paperNow.getByRole('group', { name: '내 표시' })
+  const keepLater = personal.getByRole('button', { name: '나중에 보기' })
+  const mapBeforeSave = mapReads
+  assert.deepEqual(writes, [])
+  const stableLater = await aim(keepLater)
+  heldDecision = Promise.withResolvers()
+  try {
+    await keepLater.click()
+    await personal.getByText('내 표시 저장 중…').waitFor()
+    assert.equal(await keepLater.getAttribute('aria-pressed'), 'false')
+    await stableLater(size + ' pending personal mark')
+  } finally {
+    heldDecision.resolve()
+    heldDecision = undefined
+  }
+  await personal.getByRole('button', { name: '나중에 보기', pressed: true }).waitFor()
+  await stableLater(size + ' saved personal mark')
+  assert.deepEqual(writes, [{ scope: 'CURRENT', seq: 44, version: reviewAt(44).version, decision: 'LATER', expectedChangeId: null }])
+  assert.equal(mapReads, mapBeforeSave)
+  await capture(page, size + '-memory-later')
   if (size === 'phone') {
     await desk.getByRole('button', { name: '← 목록으로' }).click()
     assert(await headline.isHidden())
     assert(await tide.evaluate(el => document.activeElement === el))
   }
   assert.equal(await searchNow.inputValue(), 'mist')
+  await choice.selectOption('LATER')
+  await searchNow.fill('')
+  assert.equal(await index.getByRole('button').count(), 1)
+  assert(await tide.getByText('나중에 보기', { exact: true }).isVisible())
+  await capture(page, size + '-memory-filter')
+  await choice.selectOption('ALL')
   await desk.getByRole('link', { name: '충돌 검토' }).click()
   await desk.getByRole('button', { name: '분류 읽기' }).waitFor()
   assert.equal(await index.getByRole('button').count(), 2)
@@ -282,16 +330,30 @@ export async function checkWorld({ page, origin, size, capture, choose, notify }
   assert(await work.evaluate(el => el === document.activeElement))
   await desk.getByRole('link', { name: '현재 기억', exact: true }).click()
   await searchNow.fill('열렸다')
+  await choice.selectOption('UNREVIEWED')
   const currentPier = index.getByRole('button', { name: /서쪽 부두가 다시 열렸다/ })
   await currentPier.click()
+  const confirmRecord = personal.getByRole('button', { name: '이 판 확인' })
+  const sameCheck = await aim(confirmRecord)
+  await confirmRecord.click()
+  await personal.getByRole('button', { name: '이 판 확인', pressed: true }).waitFor()
+  await desk.getByText('필터 밖', { exact: true }).waitFor()
+  await sameCheck(size + ' personal mark left the filter')
+  await capture(page, size + '-memory-checked')
   await desk.getByRole('link', { name: '이 판의 변경 보기 →' }).click()
   await desk.getByRole('link', { name: '기록된 판 분석 →' }).waitFor()
   assert.deepEqual(log.askedChanges(), [46, 47])
   assert.equal(new URL(page.url()).hash, worldMemoryEventHref(47))
+  await personal.getByRole('button', { name: '이 변경 확인', pressed: true }).click()
+  await personal.getByRole('button', { name: '이 변경 확인', pressed: false }).waitFor()
+  assert.deepEqual(writes.map(({ seq, scope, decision }) => [seq, scope, decision]),
+    [[44, 'CURRENT', 'LATER'], [47, 'CURRENT', 'CHECKED'], [47, 'HISTORY', 'UNREVIEWED']])
   await desk.getByRole('link', { name: '← 현재 기억으로' }).click()
   await currentPier.waitFor()
   assert.equal(await searchNow.inputValue(), '열렸다')
+  assert.equal(await choice.inputValue(), 'UNREVIEWED')
   assert(await currentPier.evaluate(el => el === document.activeElement))
+  assert.equal(await currentPier.getByText('확인함', { exact: true }).count(), 0)
   assert.equal(questions.length, 0)
   console.info(size, 'Shared memory held the same heading during and after a delayed read, with no unsolicited source or model request')
   await choose('dark')

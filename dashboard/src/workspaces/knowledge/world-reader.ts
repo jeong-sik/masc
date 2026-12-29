@@ -26,6 +26,7 @@ const query = graphql`
       ... on WorldMemoryDiff @alias(as: "diff") {
         storeState
         observerLimits { questionChars excerptChars }
+        myReviews { seq version decision generation changeId }
         ...WorldMemoryChronologyModel_diff
       }
       ... on MemoryDiffUnavailable { detail }
@@ -41,12 +42,14 @@ export function observerLimits(value: LiveWorldProps['limits'] | undefined): Liv
 export interface CurrentReading {
   readonly scope: 'current'
   readonly limits: LiveWorldProps['limits']
+  readonly reviews: LiveWorldProps['reviews']
   readonly current: WorldMemoryNow
 }
 
 interface HistoryReading {
   readonly scope: 'changes'
   readonly limits: LiveWorldProps['limits']
+  readonly reviews: LiveWorldProps['reviews']
   readonly memory: WorldMemoryHistory
 }
 
@@ -66,7 +69,7 @@ async function history(period: TimeWindow, signal: AbortSignal, sequence?: numbe
   if (!memory) {
     return err(decodeFailed('요청한 변경 번호와 다른 기록입니다.', 'unexpected_change'))
   }
-  return ok({ scope: 'changes', limits: observerLimits(log.diff.observerLimits), memory })
+  return ok({ scope: 'changes', limits: observerLimits(log.diff.observerLimits), memory, reviews: log.diff.myReviews ?? null })
 }
 
 type Reading = CurrentReading | HistoryReading
@@ -80,7 +83,7 @@ export function useWorldReader(
   current: (signal: AbortSignal) => Promise<Result<CurrentReading, ApiError>>,
   requested?: Reading['scope'],
   sequence?: number,
-): LiveWorldProps {
+): Omit<LiveWorldProps, 'onRefresh'> & { onRefresh: () => Promise<LiveWorldProps['reviews']> } {
   const [userScope, setScope] = useState<Reading['scope']>('changes')
   const scope = requested ?? userScope
   const period = timeWindow.value
@@ -89,7 +92,7 @@ export function useWorldReader(
   const observation = resourceCache.observe<Reading>(key).value
   const [retry, setRetry] = useState<{ key: string } | null>(null)
   function read(reason: FetchReason) {
-    if (!canAccessMemberWorkspace(authSession.peek())) return
+    if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(null)
     if (reason === 'manual') {
       for (const other of keys) if (other !== key) resourceCache.clearKey(other)
     }
@@ -102,6 +105,7 @@ export function useWorldReader(
       setRetry(ticket)
       void request.finally(() => setRetry(active => active === ticket ? null : active))
     }
+    return request.then(next => next.kind === 'value' && !next.stale ? next.data.reviews : null)
   }
   useLayoutEffect(() => {
     const unsubscribe = subscribeObserverFrames(({ data }) => {
@@ -118,8 +122,8 @@ export function useWorldReader(
       if (exact) resourceCache.clearKey(exact)
     }
   }, [exact])
-  useEffect(() => read('mount'), [key])
-  useFollowedReads(WORLD_MEMORY_READS, () => read('sse'))
+  useEffect(() => { void read('mount') }, [key])
+  useFollowedReads(WORLD_MEMORY_READS, () => { void read('sse') })
   const failed = observation.kind === 'value' && !!observation.refreshError && retry?.key !== key
   const lastRead = observation.kind === 'value' && observation.stale && observation.onlyAdditions
     ? { at: observation.updatedAt, failed } : null
@@ -130,7 +134,7 @@ export function useWorldReader(
   const pending = observation.kind === 'loading' ? 'loading'
     : observation.kind === 'value' && !failed ? 'stale' : 'unavailable'
   return {
-    scope, setScope, sequence, lastRead, limits: value?.limits ?? null,
+    scope, setScope, sequence, lastRead, limits: value?.limits ?? null, reviews: value?.reviews ?? null,
     memory: value?.scope === 'changes' ? value.memory : pending,
     current: value?.scope === 'current' ? value.current : pending,
     onRefresh: () => read('manual'),

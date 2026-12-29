@@ -1,7 +1,8 @@
-import { useLayoutEffect, useMemo, useReducer, useRef, useState, type RefObject } from 'react'
+import { useContext, useLayoutEffect, useMemo, useReducer, useRef, useState, type RefObject } from 'react'
 import { matchesSearchQuery } from '../../../lib/shortcut-search'
 import { choose, type View } from './map'
 import type { District, RecordView } from './scene'
+import { WorldReviews, type ReviewFilter } from './world-review'
 
 const PAGE = 8
 
@@ -20,6 +21,12 @@ function search(rows: readonly RecordView[], term: string, history: boolean) {
     [row.line, row.title, row.before, row.opposing, row.detail].map(text => text?.normalize())))
 }
 
+export interface ReadingPosition {
+  filter: string
+  reviewFilter: ReviewFilter
+  count: number
+}
+
 interface Options {
   district: District
   focus: RecordView | null
@@ -27,7 +34,7 @@ interface Options {
   pinned: boolean
   select: View['select']
   searchRef: RefObject<HTMLInputElement | null>
-  initial?: { filter: string; count: number }
+  initial?: ReadingPosition
 }
 
 /** Rows, keyboard neighbours and the position in the list share one result. */
@@ -35,6 +42,9 @@ export function useReadingResults({ district, focus, history, pinned, select, se
   const { records: rows, state } = district
   const [filter, setFilter] = useState(initial?.filter ?? '')
   const term = filter.trim().normalize()
+  const reviews = useContext(WorldReviews)
+  const [choice, setChoice] = useState<ReviewFilter>(initial?.reviewFilter ?? 'ALL')
+  const reviewFilter = reviews?.enabled ? choice : 'ALL'
   const [count, setCount] = useState(initial?.count ?? PAGE)
   const [order, setOrder] = useState<readonly string[] | null>(null)
   const [origin, setOrigin] = useState<string | null>(null)
@@ -57,13 +67,25 @@ export function useReadingResults({ district, focus, history, pinned, select, se
 
   const visible = useMemo(() => inOrder(rows, pinned && state === 'ready' ? order : null),
     [rows, pinned, state, order])
-  const found = useMemo(() => search(visible, term, history), [visible, term, history])
-  const additions = useMemo(() => {
-    if (visible === rows || !term) return rows.length - visible.length
-    return search(rows, term, history).length - found.length
-  }, [rows, visible, term, history, found])
+  const matches = useMemo(() => search(visible, term, history), [visible, term, history])
+  const { found, additions, unknownMarks } = useMemo(() => {
+    const narrow = (items: readonly RecordView[]) => reviewFilter === 'ALL' ? items
+      : items.filter(row => reviews?.lookup(row)?.decision === reviewFilter)
+    const found = narrow(matches)
+    const additions = visible === rows ? 0 : narrow(search(rows, term, history)).length - found.length
+    const unknownMarks = reviewFilter === 'ALL' ? 0 : matches.filter(row => !reviews?.lookup(row)?.decision).length
+    return { found, additions, unknownMarks }
+  }, [matches, reviewFilter, reviews, rows, visible, term, history])
   const index = focus ? found.indexOf(focus) : -1
   const source = origin && index < 0 ? found.find(row => row.key === origin) : undefined
+  const outsideReview = !!focus && !source && index < 0 && matches.includes(focus)
+  // Keep reading the chosen record when marking it removes it from this
+  // filter. Only an explicit step moves to another result.
+  const nextMatch = useMemo(() => {
+    if (!focus || !outsideReview) return undefined
+    const candidates = new Set(found)
+    return matches.slice(matches.indexOf(focus) + 1).find(row => candidates.has(row)) ?? found[0]
+  }, [outsideReview, found, matches, focus])
   useLayoutEffect(() => {
     if (state !== 'ready') return
     if (returnFocus.current && index >= count) {
@@ -82,6 +104,11 @@ export function useReadingResults({ district, focus, history, pinned, select, se
 
   function filterBy(value: string) {
     setFilter(value)
+    setOrigin(null)
+    setCount(PAGE)
+  }
+  function filterReviews(next: ReviewFilter) {
+    setChoice(next)
     setOrigin(null)
     setCount(PAGE)
   }
@@ -121,7 +148,7 @@ export function useReadingResults({ district, focus, history, pinned, select, se
     found, index, source, back, related, pick, filter, filterBy, term, count, setCount, list,
     older: index < 0 ? undefined : found[index + 1],
     newer: index < 1 ? undefined : found[index - 1],
-    additions, reveal, focusRow,
+    additions, reveal, focusRow, reviewFilter, filterReviews, reviews, outsideReview, nextMatch, unknownMarks,
     more: () => setCount(count + PAGE),
   }
 }

@@ -43,6 +43,7 @@ import { checkClosedWaitPush } from './wait-push-language.mjs'
 
 const { values } = parseArgs({ options: {
   built: { type: 'boolean' }, browser: { type: 'string', default: 'chromium' }, headed: { type: 'boolean' },
+  journeys: { type: 'string', default: '' },
 } })
 const engine = [chromium, firefox, webkit].find(type => type.name() === values.browser)
 assert(engine, 'Unknown Playwright browser: ' + values.browser)
@@ -401,12 +402,6 @@ try {
   const testPush = values.built && engine === chromium
   const channel = testPush ? 'chromium' : undefined
   browser = await engine.launch({ headless: !values.headed, channel })
-  const runtime = {
-    browser: engine.name(), channel, version: browser.version(), platform: process.platform, arch: process.arch,
-    built: Boolean(values.built), headed: Boolean(values.headed),
-  }
-  console.info('Theme browser', runtime)
-  await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
   // The built worker is a separate entry point. Keep it out of every
   // screenshot context and use Chromium's local push event for this check.
   if (testPush) {
@@ -416,8 +411,8 @@ try {
       recordFailure('wait-push', 'closed dashboard', error)
     }
   }
-  let patchbayFiles
-  for (const journey of [
+  // Walked in this order. --journeys chooses some of them.
+  const journeys = [
     'keeper-prompt',
     'world',
     'approval-notice',
@@ -445,19 +440,37 @@ try {
     'studio',
     'editor',
     'routes',
-  ]) {
+  ]
+  // The comparison shows the pictures that these take.
+  const sources = { 'patchbay-comparison': ['approval-route', 'rack-names'] }
+  const names = values.journeys.split(/\s+/).filter(Boolean)
+  assert.deepEqual(names.filter(name => !journeys.includes(name)), [],
+    'Unknown journeys. Choose from ' + journeys.join(' '))
+  const chosen = new Set(names.flatMap(name => [name, ...(sources[name] ?? [])]))
+  const walked = journeys.filter(name => chosen.size === 0 || chosen.has(name))
+  const runtime = {
+    browser: engine.name(), channel, version: browser.version(), platform: process.platform, arch: process.arch,
+    built: Boolean(values.built), headed: Boolean(values.headed), journeys: walked,
+  }
+  console.info('Theme browser', runtime)
+  await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
+  // Every journey called patchbay-… opens this page.
+  let patchbayFiles
+  if (walked.some(name => name.startsWith('patchbay-'))) {
+    try {
+      patchbayFiles = await writePatchbayExample(directory)
+    } catch (error) {
+      recordFailure('patchbay-example', 'export', error)
+    }
+  }
+  for (const journey of walked) {
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     let example
     if (journey === 'patchbay-example' || journey === 'patchbay-comparison') {
+      if (!patchbayFiles) continue
       try {
-        if (journey === 'patchbay-example') {
-          patchbayFiles = await writePatchbayExample(directory)
-          example = patchbayFiles.file
-        } else {
-          if (!patchbayFiles) continue
-          example = await patchbayFiles.writeComparison()
-        }
+        example = journey === 'patchbay-example' ? patchbayFiles.file : await patchbayFiles.writeComparison()
       } catch (error) {
         recordFailure(journey, 'export', error)
         continue

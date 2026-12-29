@@ -32,7 +32,8 @@ pnpm exec tsx fixtures/patchbay/export.ts
    과거 기록은 배선 랙에서 바꾼 규칙의 영향을 받지 않습니다.
 
 원격 `dashboard-looks` 수동 검사에서 내려받은 파일 묶음에는 **화면 비교** 탭이 있는
-`patchbay-themes.html`도 있습니다. **배선 배치**에서 같은 패치의 상하·좌우 배선을 보며
+`patchbay-themes.html`도 있습니다. 여정을 골라 돌릴 때는 `patchbay-comparison`을 넣으세요.
+**배선 배치**에서 같은 패치의 상하·좌우 배선을 보며
 **작업 제출 → mist**가 어디서 차단되는지 찾아보세요. 화면을 눌러 확대하고 **다른 화면**을
 누르면 확대 상태로 두 배치를 번갈아 볼 수 있습니다.
 

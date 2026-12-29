@@ -31,6 +31,7 @@ on:
           - radio-boundary
           - radio-partition
           - radio-archive
+          - radio-prefix-loss
           - radio-audio-history
           - radio-replay-late
           - radio-reference-size
@@ -2372,6 +2373,64 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: recheck-join-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
+  radio-prefix-loss:
+    if: inputs.target == 'radio-prefix-loss'
+    name: Remove 1 or 47 leading AAC packets and replay the same four-second programme on both revisions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 23
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      AIR_RUN: ${{ inputs.aircheck_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          sparse-checkout: |
+            scripts
+            addons/tests
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 70719f376ed03096986e3cfe39aef14b193b0813
+          path: before
+          sparse-checkout: |
+            scripts
+            addons/tests
+          persist-credentials: false
+      - name: Inspect independent HLS and late transport files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/proof"
+          mkdir "$out"
+          printf '%s\n' "$SOURCE" "$GITHUB_SHA" > "$out/source.txt"
+          sudo timeout 180 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=25 -qq update || true
+          sudo timeout 240 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg
+          ffmpeg -version > "$out/environment.txt"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$AIR_RUN" = "52585531692"
+          gh run download "$AIR_RUN" --repo "$GITHUB_REPOSITORY" --name "radio-output-70719f376ed03096986e3cfe39aef14b193b0813" --dir "$RUNNER_TEMP/data"
+          test "$(head -1 "$RUNNER_TEMP/data/source.txt")" = "70719f376ed03096986e3cfe39aef14b193b0813"
+          python3 -u -B driver/scripts/ci/radio_endurance/prefix_loss.py "$RUNNER_TEMP/data" "$out" 2>&1 | tee "$out/log.txt"
+      - name: Save original and changed clock diagnostics and actual negative media
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: prefix-loss-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error

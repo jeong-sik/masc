@@ -9,6 +9,7 @@ import { type Asset, compose, type Composed, type Cut, face } from './compose.ts
 import { toCss } from './css.ts'
 import { toWoff2 } from './cut.ts'
 import { find, type Found } from './eyes/found.ts'
+import type { Prints } from './eyes/prints.ts'
 import { MARK, type Part } from './expand.ts'
 import { families, type Family } from './faces.ts'
 import {
@@ -60,7 +61,7 @@ export interface Font {
   readonly detail?: string
 }
 
-export interface Shown { readonly seen: Seen; readonly picture: Buffer; readonly glance: Buffer }
+export interface Shown { readonly seen: Seen; readonly prints: Prints; readonly picture: Buffer; readonly glance: Buffer }
 
 export interface Made extends Omit<Composed, 'drawn' | 'leaving' | 'outside'> {
   /** Nobody has written a page yet. Then nothing is held to a promise about one, and nothing is told of the styles of the specimen, which no author can mend. */
@@ -290,7 +291,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         async (drawing, seen): Promise<Shown> => {
           const fine = fineness(seen), picture = await drawing.picture(undefined, fine), { width, height } = seen.whole, { columns, scale } = folded(width, height)
           // Only a page that is cut into columns has to be put together again.
-          return { seen, picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale === fine ? picture : await drawing.picture(undefined, scale) }
+          return { seen, prints: await drawing.prints(), picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale === fine ? picture : await drawing.picture(undefined, scale) }
         },
         async (drawing, { drawn: page, leaving, parts, misplaced, vain, stilled, outside, missing }, shown, { cuts, unfetched, lacking, unheld, custom, leads }): Promise<Made> => {
           const all = [...shown.map(s => s.seen), ...glimpsed].sort((a, b) => a.frame.width - b.frame.width), values: Values = job.foundation?.values ?? new Map(), carried = new Set(cuts.map(c => c.family.toLowerCase())), names = written(job).toLowerCase()

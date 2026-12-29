@@ -39,11 +39,22 @@ python3 scripts/review/pr-bundle.py O/R N
 The JSON bundle includes the PR, head, base, files, reviews, review threads,
 comments, checks and full `diff`. It reads earlier pages of PR comments, reviews
 and `reviewEvents` so reviewers can follow the original request and later
-corrections. The events identify the accounts that switched between Draft and
-Ready or added or removed a review request. Use the links and edit times to
+corrections. The events cover Draft and Ready transitions, review requests,
+their removal and [force pushes to the head branch](https://docs.github.com/en/graphql/reference/pulls#headrefforcepushedevent).
+Use the links and edit times to
 check the original conversation. Compare any commit named in a review with
 its GitHub `commit.oid`. A shared account alone cannot identify the person
 who gave an instruction.
+
+After a rebase, GitHub may link an earlier review to the new commit. When the
+latest force push points to the current head, `headForcePush.eventId` identifies
+its entry in `reviewEvents.nodes`. Among reviews currently linked to that head,
+`earlierReviewIds` lists those submitted before the push and `sameTimeReviewIds`
+lists those with indistinguishable timestamps. Match each ID to `reviews.nodes[].id`.
+Read the original review, both commits and the current changes before answering
+a request for another review. A missing commit or a later ordinary push can
+leave `headForcePush` null. The bundle reports timing only. It leaves GitHub's
+review states and the merge decision unchanged.
 
 The diff uses the initial base and head commit IDs. The command stops if
 it detects a change in either ref, PR state, edit or update time, or comment

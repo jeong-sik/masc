@@ -19,6 +19,7 @@ import { readSquare } from './world-board'
 const LEDGER = ['candle_ledger'] as const
 
 export interface LiveWorldProps {
+  readonly lastRead: { readonly at: number; readonly failed: boolean } | null
   readonly scope: MemoryScope
   readonly setScope: (scope: MemoryScope) => void
   readonly limits: MemoryTabWorldMemoryQuery$data['worldMemory']['observerLimits'] | null
@@ -43,7 +44,7 @@ function useSnapshot<T>(fetch: (signal: AbortSignal) => Promise<Result<T, ApiErr
   return [value, read] as const
 }
 
-export function useScene({ memory, current, onRefresh }: LiveWorldProps, scope: MemoryScope) {
+export function useScene({ memory, current, lastRead, onRefresh }: LiveWorldProps, scope: MemoryScope) {
   const { turns, previews } = useRunningTurns()
   useWorkTaskSources(true)
   const execution = resourceCache.observe<ExecutionTasks>(executionKey).value
@@ -64,10 +65,11 @@ export function useScene({ memory, current, onRefresh }: LiveWorldProps, scope: 
     task: useMemo(() => tasks(execution), [execution]),
     goal: useMemo(() => goals(planning), [planning]),
     memory: useMemo<District>(() => {
-      if (scope === 'current') return typeof current === 'string'
-        ? { ...unread(current), memoryScope: scope } : currentMemory(current)
-      return typeof memory === 'string' ? unread(memory) : archive(memory)
-    }, [memory, current, scope]),
+      const snapshot = scope === 'current'
+        ? typeof current === 'string' ? { ...unread(current), memoryScope: scope } : currentMemory(current)
+        : typeof memory === 'string' ? unread(memory) : archive(memory)
+      return lastRead ? { ...snapshot, onlyAdditions: true } : snapshot
+    }, [memory, current, scope, lastRead]),
     board: useMemo(() => board(posts), [posts]),
     candle: useMemo(() => candle(digest, opening), [digest, opening]),
   }

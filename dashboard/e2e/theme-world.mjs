@@ -235,7 +235,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await evidence.locator('summary').click()
   const openReport = await evidence.elementHandle()
   nextShift = true
-  notify({ dataset: 'keeper_turns' })
+  notify({ dataset: 'dashboard_observation', topic: 'keeper_turns' })
   await world.getByRole('button', { name: '근거 2 지도에서 보기' }).waitFor({ state: 'detached' })
   await keeperPin.waitFor()
   assert(await openReport.evaluate(node => node.isConnected && node.open), 'A roster refresh reset the open report')
@@ -369,14 +369,22 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   assert.equal(await world.getByRole('link', { name: /후속 변경 원문/ }).getAttribute('href'), later)
   await hit('최신 기록 따라가기')
   assert.equal(await selectedLink(), worldMemoryReplyHref({ factId: 'lamp-6', revision: 1, updatedSeq: 56 }))
+  assert.equal(await search.inputValue(), '')
   await search.fill('r48')
-  await world.getByRole('button', { name: /r48 · 철회/ }).click()
+  const withdrawn = world.getByRole('button', { name: /r48 · 철회/ })
+  await withdrawn.click()
+  assert(await world.getByRole('button', { name: '← 이전 기록' }).isDisabled())
+  assert(await world.getByRole('button', { name: '다음 기록 →' }).isDisabled())
   await hit('후속 기억 · ' + newRule)
   const record = world.getByRole('region', { name: '장소 기록' }).getByRole('article')
   await record.getByRole('heading', { name: newRule }).waitFor()
   assert.equal(await record.getByText(oldRule, { exact: true }).count(), 1)
   await record.scrollIntoViewIfNeeded()
   await capture(page, size + '-world-search')
+  await hit('r48 검색 결과로 돌아가기')
+  assert.equal(await search.inputValue(), 'r48')
+  assert(await withdrawn.evaluate(el => el === document.activeElement))
+  assert.equal(await withdrawn.getAttribute('aria-pressed'), 'true')
   await hit('전체 장면')
   const words = world.getByRole('textbox')
   const boundary = '🌊'.repeat(exampleObserverLimits.questionChars)
@@ -425,10 +433,42 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   })
   log.changes = [...log.changes, ...arrivals]
   log.observedRev = arrivals.at(-1).seq
-  notify({ dataset: 'world_memory' })
+  const sentence = world.getByRole('heading', { name: '동쪽 등불 7호 점검 완료', exact: true })
+  const paper = await sentence.elementHandle()
+  const retained = await paper.evaluateHandle(node => {
+    const watch = { lost: false, observer: new MutationObserver(records => {
+      for (const change of records) for (const removed of change.removedNodes) {
+        if (removed === node || removed.contains(node)) watch.lost = true
+      }
+    }) }
+    watch.observer.observe(document.body, { childList: true, subtree: true })
+    return watch
+  })
+  heldLog = Promise.withResolvers()
+  try {
+    await notifyAndRead({ dataset: 'world_memory', impact: 'added_only' }, 'WorldReaderQuery')
+    await world.getByText(/마지막 조회 .*갱신 중/).first().waitFor()
+    assert(await paper.evaluate(el => el.isConnected && el.getClientRects().length > 0))
+    assert(await lamp.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), cursor))
+    assert.equal(await words.inputValue(), '이 등불은 점검을 마쳤어?')
+    assert.equal(await world.getByRole('button', { name: '물어보기' }).isEnabled(), false)
+  } finally {
+    heldLog.resolve()
+    heldLog = undefined
+  }
   await world.getByRole('button', { name: /· 월드 메모리 · 21건/ }).waitFor()
+  assert.equal(await retained.evaluate(watch => { watch.observer.disconnect(); return watch.lost }), false)
+  assert(await paper.evaluate(el => el.isConnected && el.getClientRects().length > 0))
   assert(await lamp.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), cursor),
     'A newer memory displaced the record under the pointer')
+  assert.equal(await queue.getByRole('button', { name: /r66 ·/ }).count(), 0)
+  await hit('새 변경 10건 보기')
+  assert(await queue.getByRole('button', { name: /r66 ·/ }).evaluate(el => {
+    const list = el.closest('ol').parentElement
+    return el.getBoundingClientRect().top >= list.getBoundingClientRect().top
+      && el.getBoundingClientRect().bottom <= list.getBoundingClientRect().bottom
+  }))
+  assert.equal(await words.inputValue(), '이 등불은 점검을 마쳤어?')
   console.info(size, 'World kept r54 under the pointer across ten new changes')
   assert.equal(await selectedLink(), worldMemoryReplyHref({ factId: 'lamp-6', revision: 1, updatedSeq: 56 }))
   await hit('물어보기')

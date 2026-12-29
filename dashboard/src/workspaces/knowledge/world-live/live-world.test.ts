@@ -66,6 +66,7 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
     holdWorld: null as Promise<void> | null,
     holdCurator: null as Promise<void> | null,
     holdHistory: null as Promise<void> | null,
+    historyOffline: false,
     maps: [] as unknown[],
     ledger,
     balance: '9007199254740993000',
@@ -83,7 +84,7 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
     if (log.asks(input, init)) {
       const response = log.answer(input, init)
       if (host.holdHistory) await host.holdHistory
-      return response
+      return host.historyOffline ? Response.json({ message: 'offline' }, { status: 503 }) : response
     }
     switch (graphqlOperation(input, init)) {
       case 'WorldProposalQuery':
@@ -513,6 +514,142 @@ it.each([
   }
 })
 
+it('keeps the same document and draft through a confirmed addition and blocks questions until the read completes', async () => {
+  const { notify, close } = liveUpdates()
+  let finish!: () => void
+  try {
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    const { host, view, log, click } = openWorld()
+    fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+    const heading = view.getByRole('heading', { name: '부두 개방' })
+    const input = view.getByRole('textbox')
+    input.focus()
+    fireEvent.change(input, { target: { value: '지금도 열려 있어?' } })
+    host.holdHistory = new Promise<void>(resolve => { finish = resolve })
+    log.changes = [...log.changes, claimChange({ seq: 3, at: '2026-12-02T09:04:00Z',
+      kind: 'ADDED', claimId: 'another', claim: '다른 항구 공사' })]
+    log.observedRev = 3
+    notify(1, { dataset: 'world_memory', impact: 'added_only' })
+    await view.findByText(/마지막 조회 .*갱신 중/)
+    await waitFor(() => expect(log.operations).toHaveLength(2))
+    expect(view.getByRole('heading', { name: '부두 개방' })).toBe(heading)
+    expect(document.activeElement).toBe(input)
+    expect(view.getByRole('button', { name: '물어보기' })).toHaveProperty('disabled', true)
+    fireEvent.submit(input.closest('form')!)
+    expect(host.requests).toEqual([])
+    finish()
+    await view.findByRole('button', { name: /· 월드 메모리 · 3건/ })
+    expect(view.getByRole('heading', { name: '부두 개방' })).toBe(heading)
+    expect(document.activeElement).toBe(input)
+    expect(input).toHaveProperty('value', '지금도 열려 있어?')
+    const queue = within(view.getByRole('list', { name: '기록 목록' }))
+    expect(queue.queryByRole('button', { name: /다른 항구 공사/ })).toBeNull()
+    const search = view.getByRole('searchbox')
+    fireEvent.change(search, { target: { value: '개방' } })
+    expect(view.queryByRole('button', { name: /새 결과/ })).toBeNull()
+    fireEvent.change(search, { target: { value: '공사' } })
+    expect(view.getByRole('button', { name: '새 결과 1건 보기' })).toBeTruthy()
+    fireEvent.change(search, { target: { value: '' } })
+    click('새 변경 1건 보기')
+    expect(queue.getAllByRole('button')[0]?.textContent).toContain('다른 항구 공사')
+    expect(view.getByRole('heading', { name: '부두 개방' })).toBe(heading)
+    expect(view.getByRole('textbox')).toBe(input)
+    click('물어보기')
+    await view.findByText('사관의 답변')
+    expect(host.requests[0]?.evidence).toEqual([{ kind: 'memory', seq: 2 }])
+    // Retention can remove a visible change without an edit to the shared fact.
+    log.changes = log.changes.filter(change => change.seq !== 2)
+    notify(2, { dataset: 'world_memory', impact: 'added_only' })
+    await waitFor(() => expect(heading.isConnected).toBe(false))
+    expect(view.queryByText('사관의 답변')).toBeNull()
+    expect(view.getByRole('button', { name: '물어보기' })).toHaveProperty('disabled', true)
+  } finally {
+    finish?.()
+    await close()
+  }
+})
+
+it('reveals only confirmed additions during a retry and admits the new row when opened from the map', async () => {
+  const { notify, close } = liveUpdates()
+  let finish!: () => void
+  try {
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    const { host, view, log, click } = openWorld()
+    const room = /· 월드 메모리 · /
+    fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+    const heading = view.getByRole('heading', { name: '부두 개방' })
+    const add = (seq: number, claim: string) => {
+      log.changes = [...log.changes, claimChange({ seq, claim, kind: 'ADDED', claimId: 'new-' + seq,
+        at: `2026-12-02T09:0${seq}:00Z` })]
+      log.observedRev = seq
+      notify(seq - 2, { dataset: 'world_memory', impact: 'added_only' })
+    }
+    add(3, '북쪽 항구')
+    await view.findByRole('button', { name: '새 변경 1건 보기' })
+    host.historyOffline = true
+    add(4, '남쪽 항구')
+    await view.findByText(/마지막 조회 .*갱신 실패/)
+    host.historyOffline = false
+    host.holdHistory = new Promise<void>(resolve => { finish = resolve })
+    click('다시 읽기')
+    await view.findByText(/마지막 조회 .*갱신 중/)
+    click('새 변경 1건 보기')
+    const queue = within(view.getByRole('list', { name: '기록 목록' }))
+    expect(queue.getAllByRole('button')[0]?.textContent).toContain('북쪽 항구')
+    finish()
+    await view.findByRole('button', { name: /· 월드 메모리 · 4건/ })
+    expect(view.getByRole('heading', { name: '부두 개방' })).toBe(heading)
+    expect(view.getByRole('button', { name: '새 변경 1건 보기' })).toBeTruthy()
+    expect(queue.queryByText('남쪽 항구')).toBeNull()
+    click(room)
+    expect(view.getByRole('heading', { name: '남쪽 항구' })).toBeTruthy()
+    expect(queue.getByRole('button', { name: /남쪽 항구/ }).getAttribute('aria-pressed')).toBe('true')
+    expect(view.getByRole('button', { name: '← 이전 기록' })).toHaveProperty('disabled', false)
+    expect(host.requests).toEqual([])
+  } finally {
+    finish?.()
+    await close()
+  }
+})
+
+it.each([
+  ['ordinary update', { dataset: 'world_memory' }],
+  ['unknown impact', { dataset: 'world_memory', impact: 'other' }],
+  ['unknown dataset', { dataset: 'unrecognized-source' }],
+  ['changed permission', { dataset: 'dashboard_observation', topic: 'personal_keepers', scope: 'workspace' }],
+] as const)('does not let an addition conceal a %s, even while the earlier read is in flight', async (_, change) => {
+  const { notify, close } = liveUpdates()
+  let finish!: () => void
+  try {
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    const { host, view, log } = openWorld()
+    fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+    const heading = view.getByRole('heading', { name: '부두 개방' })
+    const search = view.getByRole('searchbox')
+    search.focus()
+    host.holdHistory = new Promise<void>(resolve => { finish = resolve })
+    const addition = { dataset: 'world_memory', impact: 'added_only' }
+    notify(1, addition)
+    await waitFor(() => expect(log.operations).toHaveLength(2))
+    expect(heading.isConnected).toBe(true)
+    log.changes = []
+    notify(2, change)
+    notify(3, addition)
+    await waitFor(() => expect(observerLastEventId.value).toBe('3'))
+    await waitFor(() => expect(heading.isConnected).toBe(false))
+    expect(view.queryByText('부두 개방')).toBeNull()
+    expect(document.activeElement).toBe(search)
+    finish()
+    await view.findByRole('button', { name: /· 월드 메모리 · 0건/ })
+    expect(view.queryByText('부두 개방')).toBeNull()
+    expect(document.activeElement).toBe(search)
+    expect(host.requests).toEqual([])
+  } finally {
+    finish?.()
+    await close()
+  }
+})
+
 it('keeps the draft, pending request and answer when the reader selects the same record again', async () => {
   const { view, host, click } = openWorld()
   await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })
@@ -653,6 +790,26 @@ it('compares two revisions of one memory, holds both across arrivals and refuses
   expect(log.faults).toEqual([])
 })
 
+it('steps through matches, skips intervening records and clears the filter on explicit follow', async () => {
+  const { view, log, click } = openWorld()
+  fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+  log.changes = [...log.changes, change(3, '부두 공사 종료'), change(4, '배 도착')]
+  log.observedRev = 4
+  click('다시 읽기')
+  await view.findByRole('button', { name: /· 월드 메모리 · 4건/ })
+  const search = view.getByRole('searchbox')
+  fireEvent.change(search, { target: { value: '공사' } })
+  click(/부두 공사 종료.*r3/)
+  click('← 이전 기록')
+  expect(view.getByRole('heading', { name: '부두 공사' })).toBeTruthy()
+  expect(view.getByRole('button', { name: '← 이전 기록' })).toHaveProperty('disabled', true)
+  click('다음 기록 →')
+  expect(view.getByRole('heading', { name: '부두 공사 종료' })).toBeTruthy()
+  click('최신 기록 따라가기')
+  expect(search).toHaveProperty('value', '')
+  expect(view.getByRole('heading', { name: '배 도착' })).toBeTruthy()
+})
+
 it('finds a change beyond the first page and crosses claim ids only for a recorded replacement', async () => {
   const { view, host, log, click } = openWorld()
   fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
@@ -680,8 +837,22 @@ it('finds a change beyond the first page and crosses claim ids only for a record
   expect(first).toHaveLength(1)
   expect(first[0]?.textContent).toContain('부두 공사')
   find('정비반'.normalize('NFD'))
-  click(/부두 폐쇄.*r3/)
+  const origin = view.getByRole('button', { name: /부두 폐쇄.*r3/ })
+  search.focus()
+  fireEvent.keyDown(search, { key: 'ArrowDown', isComposing: true })
+  expect(document.activeElement).toBe(search)
+  fireEvent.keyDown(search, { key: 'ArrowDown' })
+  expect(document.activeElement).toBe(origin)
+  fireEvent.click(origin)
+  expect(view.getByRole('button', { name: '← 이전 기록' })).toHaveProperty('disabled', true)
+  expect(view.getByRole('button', { name: '다음 기록 →' })).toHaveProperty('disabled', true)
   expect(view.queryByRole('button', { name: /후속 기억 · 다른 항구/ })).toBeNull()
+  click('후속 기억 · 동쪽 문 개방')
+  expect(view.getByRole('heading', { name: '동쪽 문 개방' })).toBeTruthy()
+  click('r3 검색 결과로 돌아가기')
+  expect(document.activeElement).toBe(origin)
+  expect(search).toHaveProperty('value', '정비반'.normalize('NFD'))
+  expect(view.getByRole('heading', { name: '부두 폐쇄' })).toBeTruthy()
   find('외부로 나가지 않을 검색어')
   expect(view.queryByRole('list', { name: '기록 목록' })).toBeNull()
   expect(view.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href'))

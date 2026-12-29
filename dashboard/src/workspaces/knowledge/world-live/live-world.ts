@@ -78,6 +78,7 @@ export function LiveWorld(props: LiveWorldProps) {
   const connected = observerConnected.value && viewProvenance.value === 'LIVE SSE'
   const lost = observerStreamLost.value
   const title = PICTURE_NAMES[picture].ko
+  const { lastRead } = props
   const view = { scene: readingScene(scene), picture, pick: shown, select }
   function jumpTo(element: HTMLElement | null) {
     element?.focus({ preventScroll: true })
@@ -89,9 +90,13 @@ export function LiveWorld(props: LiveWorldProps) {
       <div className="wl-actions">
         <a href=${`#${ROUTE.knowledgeMemory}`}>← 월드 메모리</a>
         <h1>세계 보기</h1>
-        <span className="wl-live" data-connected=${connected} role="status">
-          ${connected ? '실시간' : lost ? '연결 끊김 · 마지막 관측' : '최근 조회'}
+        <span className="wl-live" data-connected=${connected && !lastRead}>
+          ${lost ? '연결 끊김 · 마지막 관측' : lastRead
+            ? `마지막 조회 ${new Date(lastRead.at).toLocaleTimeString('ko-KR', { hour12: false })} · ${lastRead.failed ? '갱신 실패' : '갱신 중'}`
+            : connected ? '실시간' : '최근 조회'}
         </span>
+        <span className="sr-only" role="status">${lost ? '관측 연결이 끊겼습니다.'
+          : lastRead?.failed ? '기억을 다시 읽지 못했습니다.' : ''}</span>
       </div>
       <div className="wl-actions">
         <select aria-label="세계 테마" value=${picture}
@@ -129,7 +134,7 @@ export function LiveWorld(props: LiveWorldProps) {
       ${reading && html`<div tabIndex=${-1} ref=${conflicts} className="wl-conflicts"><${CuratorConflicts} /></div>`}
       ${canAsk ? html`<${Guide} key=${JSON.stringify([picture, selection, pick?.collection ? memoryRange(scene)
         : !pick || pick.place === 'memory' ? memoryScope : null])}
-          scene=${scene} pick=${pick} anchor=${guide} limits=${props.limits}
+          scene=${scene} pick=${pick} anchor=${guide} limits=${props.limits} lastRead=${lastRead}
           draft=${draft} compose=${compose}
           theme=${`${title} · ${legendFor(picture)}`} speaker=${VOICES[picture]} connected=${connected} lost=${lost} point=${point} />`
         : html`<aside><h2>${VOICES[picture]}</h2>

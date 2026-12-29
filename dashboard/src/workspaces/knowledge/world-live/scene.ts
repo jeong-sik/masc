@@ -81,6 +81,7 @@ export function observedChanges(period: MemoryPeriod) {
 }
 
 export interface District {
+  readonly onlyAdditions?: boolean
   readonly memoryScope?: MemoryScope
   /** The interval belongs to the diff, the observed times to this reader's retained rows. */
   readonly memoryPeriod?: MemoryPeriod

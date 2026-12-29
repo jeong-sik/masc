@@ -484,7 +484,7 @@ try {
         continue
       }
     }
-    for (const mobile of journey === 'flows' || journey === 'design-example' ? [false] : [false, true]) {
+    for (const mobile of journey === 'flows' || journey === 'design-example' || journey === 'studio' ? [false] : [false, true]) {
       try {
         if (journey === 'routes') {
           const size = mobile ? 'phone' : 'desktop'

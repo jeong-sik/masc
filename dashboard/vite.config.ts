@@ -219,6 +219,14 @@ export default defineConfig(({ command }) => {
 
   return {
     plugins: [
+      {
+        name: 'observe-gp-in-browser-fixture',
+        enforce: 'pre',
+        transform(code, id) {
+          if (!id.endsWith('/alphaTab.core.mjs')) return
+          return code + '\nglobalThis.__measureGP?.({Inflater,XmlDocument,GpifParser,ScoreLoader,ScoreRenderer});\n'
+        },
+      },
       sourceContextPlugin(),
       dashboardRelayPlugin(),
       remoteMcpPlugin(),

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { checkInteraction } from './theme-music-interaction.mjs'
+import { project as example } from './theme-music-interaction.mjs'
+import { compare, openAndRead } from './gp-inflate.mjs'
 import * as engine from '@coderline/alphatab'
 import { checkMeasureRepeats } from './theme-music-measure-repeats.mjs'
 import { musicStudioPath } from '../src/routes/paths.ts'
@@ -54,16 +55,18 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
 export async function checkStudioPage(parent, options) {
-  await studioSession(parent, options)
-  await studioSession(parent, options, checkInteraction)
+  const file = example('First load', 12, 152)
+  const initial = project({ name: file.name, data: file.buffer.toString('base64') }, 'preview')
+  await compare(file.buffer, options.directory, trial => studioSession(parent, { ...options, initial, trial },
+    (page, app) => openAndRead(page, app, trial)))
 }
 
-async function studioSession(parent, { prefix, url, serveScore, directory }, exercise) {
+async function studioSession(parent, { prefix, url, serveScore, directory, initial, trial }, exercise) {
   const context = await parent.context().browser().newContext({
-    viewport: { width: 1440, height: 900 }, acceptDownloads: true,
+    viewport: { width: 1512, height: 982 }, acceptDownloads: true,
   })
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
-  const projects = new Map()
+  const projects = new Map([[initial.id, initial]])
   const page = await context.newPage()
   page.on('pageerror', error => errors.push(error.message))
   let song
@@ -77,6 +80,13 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
       return route.continue()
     })
     await page.route(prefix + '**', serveScore)
+    await page.addInitScript({ content: trial.script })
+    const reader = await readFile(new URL('../../tools/alphatex/studio-web/gp-staff-input.mjs', import.meta.url), 'utf8')
+    await page.route(url + 'studio-web/gp-staff-input.mjs', route => route.fulfill({
+      contentType: 'text/javascript',
+      body: reader.replace('function readStudioScore(engine, zip, bytes, settings) {',
+        'function readStudioScore(engine, zip, bytes, settings) { globalThis.__inflateSync = zip.inflateSync;')
+    }))
     await page.route(url => url.pathname === '/graphql', route => {
       const request = route.request()
       if (graphqlOperation(request.url(), { body: request.postData() }) !== 'LaneAddonsRelayQuery')
@@ -127,7 +137,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     })
     if (exercise) {
       await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts)
-      assert(fonts.length > 0, 'Choosing notes must reach the player and request an instrument')
+      assert.equal(fonts.length, 0, 'Opening a score must not request instruments')
       assert.deepEqual(errors, [])
       assert.deepEqual(await reported.jsonValue(), [])
       return

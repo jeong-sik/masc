@@ -1116,10 +1116,17 @@ let check_tools_list_surface ~with_identity_surface =
         Yojson.Safe.Util.(row |> member "matched_name" |> to_string),
         Yojson.Safe.Util.(row |> member "invocation_name")) in
     let services = search_names "bundle-capability-service" (`Assoc ["query", `String "atlassian"]) in
+    let has_schema name =
+      List.exists (fun (tool : Agent_core.Tool.t) -> String.equal tool.schema.name name) tools
+    in
+    check bool "the fixed bundle has no schema loader" false
+      (has_schema Keeper_identity_tool_search.tool_name);
     List.iter
       (fun (t : Keeper_identity_tools.offered_tool) ->
         check bool "only this bundle's attached names are discoverable" with_identity_surface
-          (List.mem (t.schema.name, `String t.schema.name) services))
+          (List.mem (t.schema.name, `String t.schema.name) services);
+        check bool "a fixed bundle already carries each discovered service schema"
+          with_identity_surface (has_schema t.schema.name))
       (identity_tools ());
     let literal = search_names "bundle-capability-literal-skill"
         (`Assoc ["query",`String "gate-instruction"]) in

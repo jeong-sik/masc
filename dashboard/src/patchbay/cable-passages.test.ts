@@ -45,7 +45,7 @@ describe('decodeCablePassages', () => {
 
   it('keeps earlier failures when the exact submission is running again', () => {
     const turnHistory = {
-      boundary: 'READ_ERROR', before: null, overlaps: [],
+      boundary: 'READ_ERROR', waitCoverage: 'NOT_MEASURED', before: null, overlaps: [],
       runningSince: 30,
       runningRef: 't3',
       attempts: [
@@ -59,7 +59,7 @@ describe('decodeCablePassages', () => {
     const event = result.value.newest[0]?.event
     expect(event?.verificationId).toBe('vrf-one')
     expect(event?.history).toMatchObject({
-      keeper: 'alpha', running: { ref: 't3', start: 30 }, boundary: 'READ_ERROR',
+      keeper: 'alpha', running: { ref: 't3', start: 30 }, boundary: 'READ_ERROR', waitCoverage: 'NOT_MEASURED',
       attempts: [{ ref: 't1', outcome: 'ERRORED' }, { ref: 't2', outcome: 'CANCELLED' }],
     })
     expect(decodeCablePassages(linesWith({ ...line, inQueue: false })).ok).toBe(false)
@@ -67,6 +67,9 @@ describe('decodeCablePassages', () => {
     expect(decodeCablePassages(linesWith({ ...line, turnHistory: { ...turnHistory, runningRef: 't1' } })).ok).toBe(false)
     expect(decodeCablePassages(linesWith({ ...line, outcome: 'ALREADY_HELD' })).ok).toBe(false)
     expect(decodeCablePassages(linesWith({ ...line, keeperName: null })).ok).toBe(false)
+    expect(decodeCablePassages(linesWith({ ...line, turnHistory: {
+      ...turnHistory, waitCoverage: '%future added value',
+    } })).ok).toBe(false)
     const outsideClock = { ...turnHistory, runningSince: Number.MAX_VALUE }
     expect(decodeCablePassages(linesWith({ ...line, turnHistory: outsideClock })).ok).toBe(false)
     const invalid = { ...turnHistory.attempts[0], callsUntil: 11 }

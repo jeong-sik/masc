@@ -108,6 +108,15 @@ let make_turn_history_typ (type ctx)
         ; Schema.enum_value "READ_ERROR" ~value:Turns.Read_error
         ]
   in
+  let coverage_typ =
+    Schema.enum "PatchbayCableWaitCoverage"
+      ~values:
+        [ Schema.enum_value "REACHED_DELIVERY" ~value:Turns.Reached_delivery
+        ; Schema.enum_value "EARLIER_NEEDED" ~value:Turns.Earlier_needed
+        ; Schema.enum_value "CLOCK_CONFLICT" ~value:Turns.Clock_conflict
+        ; Schema.enum_value "NOT_MEASURED" ~value:Turns.Not_measured
+        ]
+  in
   let history_typ =
     Schema.obj "PatchbayCableTurnHistory"
       ~fields:
@@ -119,6 +128,10 @@ let make_turn_history_typ (type ctx)
             ~doc:"Where the reverse scan stopped. WINDOW_LIMIT means the scan read its full window, even if there are no older turns."
             ~typ:(Schema.non_null boundary_typ) ~args:Arg.[]
             ~resolve:(fun _ (history : Turns.history) -> history.boundary)
+        ; Schema.field "waitCoverage"
+            ~doc:"Whether the scanned turns reach delivery in clock order. Independent of the cursor for earlier attempts."
+            ~typ:(Schema.non_null coverage_typ) ~args:Arg.[]
+            ~resolve:(fun _ (history : Turns.history) -> history.wait_coverage)
         ; Schema.field "before" ~typ:Schema.string ~args:Arg.[]
             ~resolve:(fun _ (history : Turns.history) -> history.before)
         ; Schema.field "overlaps"

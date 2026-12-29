@@ -273,14 +273,14 @@ let scan_from reader ~from ~require_row ~init ~f =
     ~rows_per_read:scan_window_rows ~decode:scanned ~init ~f
 ;;
 
-let before reader ~at ~matches =
+let before reader ~at ~anchor =
   let module Scan = Private_jsonl_scan in
   if at < String.length reader.prefix || at >= reader.rows_end then Error Scan.Moved
   else
     match scan_from reader ~from:at ~require_row:true ~init:()
-            ~f:(fun () row -> Scan.Stop (matches row)) with
-    | Ok (Scan.Stopped true) -> Ok { reader with rows_end = at }
-    | Ok (Scan.Stopped false | Scan.Reached_end ()) | Error (Scan.Not_a_row_start _) ->
+            ~f:(fun () row -> Scan.Stop (anchor row)) with
+    | Ok (Scan.Stopped (Some value)) -> Ok ({ reader with rows_end = at }, value)
+    | Ok (Scan.Stopped None | Scan.Reached_end ()) | Error (Scan.Not_a_row_start _) ->
         Error Scan.Moved
     | Error (Scan.Scan_failed error) -> Error error
 ;;

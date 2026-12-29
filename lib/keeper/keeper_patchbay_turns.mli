@@ -9,6 +9,7 @@ type attempt = {
 }
 
 type boundary = Log_start | Window_limit | Read_error
+type wait_coverage = Reached_delivery | Earlier_needed | Clock_conflict | Not_measured
 type running = { running_ref : Ids.Turn_ref.t; started_at : float }
 type activity =
   | Scheduled | Tool_result | Approval | Connector | Patchbay | Collaboration
@@ -26,6 +27,8 @@ type selection =
 type history = {
   attempts : attempt list; (** Oldest first in log order, once per turn. *)
   boundary : boundary;
+  wait_coverage : wait_coverage;
+  (** Coverage of the wait for the selected delivery, independent of older log pages. *)
   before : string option;
   overlaps : overlap list;
   (** Other turns intersecting the interval from delivery to a receiving

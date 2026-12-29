@@ -90,6 +90,7 @@ export interface WaitOverlap {
 export interface PassageTurnHistory {
   readonly before?: string | null
   readonly overlaps?: readonly WaitOverlap[]
+  readonly waitCoverage?: Exclude<NonNullable<WireLine['turnHistory']>['waitCoverage'], '%future added value'>
   readonly keeper: string
   readonly running: { readonly ref: string; readonly start: number } | null
   readonly attempts: readonly PassageAttempt[]
@@ -109,7 +110,8 @@ function decodeHistory(line: WireLine): Result<PassageTurnHistory | null, string
 }
 
 type WireHistory = NonNullable<WireLine['turnHistory']>
-type TurnHistoryFields = Omit<WireHistory, 'overlaps' | 'before'> & Partial<Pick<WireHistory, 'overlaps' | 'before'>>
+type WaitFields = 'overlaps' | 'before' | 'waitCoverage'
+type TurnHistoryFields = Omit<WireHistory, WaitFields> & Partial<Pick<WireHistory, WaitFields>>
 
 function attemptOf(raw: WireHistory['attempts'][number], seen: Set<string>): PassageAttempt | null {
   const { turnRef: ref, openedAt: start, closedAt: end, callsUntil: until, outcome } = raw
@@ -122,7 +124,9 @@ function attemptOf(raw: WireHistory['attempts'][number], seen: Set<string>): Pas
 export function decodeTurnHistory(keeper: string, queued: boolean, history: TurnHistoryFields):
   Result<PassageTurnHistory, string> {
   const malformed = '신호를 받은 턴의 상태를 확인할 수 없습니다.'
-  const { runningSince, runningRef, boundary, attempts } = history
+  const { runningSince, runningRef, boundary, attempts, waitCoverage } = history
+  if (waitCoverage !== undefined && waitCoverage !== 'REACHED_DELIVERY' && waitCoverage !== 'EARLIER_NEEDED'
+    && waitCoverage !== 'CLOCK_CONFLICT' && waitCoverage !== 'NOT_MEASURED') return err(malformed)
   if (boundary !== 'LOG_START' && boundary !== 'WINDOW_LIMIT' && boundary !== 'READ_ERROR') return err(malformed)
   if (runningSince === undefined || runningRef === undefined || (runningSince === null) !== (runningRef === null)) {
     return err(malformed)
@@ -144,7 +148,7 @@ export function decodeTurnHistory(keeper: string, queued: boolean, history: Turn
   }
   const before = history.before ?? null
   if (before !== null && (!before.trim() || boundary !== 'WINDOW_LIMIT')) return err(malformed)
-  return ok({ keeper, running, boundary, attempts: turns, before, overlaps })
+  return ok({ keeper, running, boundary, attempts: turns, before, overlaps, waitCoverage })
 }
 
 function undeliveredReason(raw: WireLine['undelivered']): Result<CableUndeliveredReason, string> {
@@ -222,7 +226,13 @@ export function withEarlier(
   const refs = [...attempts.map(a => a.ref), ...overlaps.map(o => o.turn.ref)]
   if (recent.running) refs.push(recent.running.ref)
   if (new Set(refs).size !== refs.length) return lost
-  const history = { ...previous, attempts, overlaps, running: recent.running }
+  // A later successful page cannot remove a known clock conflict or
+  // read failure. Only a page that reaches delivery can close the gap.
+  const scopes = [previous.waitCoverage, recent.waitCoverage]
+  const waitCoverage: PassageTurnHistory['waitCoverage'] = scopes.includes('CLOCK_CONFLICT') ? 'CLOCK_CONFLICT'
+    : scopes.includes('NOT_MEASURED') || recent.boundary === 'READ_ERROR' ? 'NOT_MEASURED'
+    : scopes.includes('REACHED_DELIVERY') ? 'REACHED_DELIVERY' : previous.waitCoverage
+  const history = { ...previous, attempts, overlaps, waitCoverage, running: recent.running }
   const updated = { ...line, event: { ...line.event, history } }
   return { ...lines, newest: lines.newest.map(item => item === line ? updated : item) }
 }

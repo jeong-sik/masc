@@ -6,12 +6,15 @@ import { html } from '../../lib/html'
 import { undeliveredText } from '../../lib/patchbay-delivery'
 import type { CablePassageLine } from '../../patchbay/cable-passages'
 import type { PassageEvidence } from '../../patchbay/passage-evidence'
+import type { PinBoard } from '../../patchbay/run-comparison'
+import { bringsOwnerMentions } from '../../patchbay/patchbay-model'
 import { channelText, type ChannelNames } from '../../patchbay/patchbay-channel-filter'
 import { turnOutcomeLabel } from '../keepers/turn-outcome'
 import { timeAfterDelivery } from './patchbay-passage-turn'
 import { WaitBreakdown } from './patchbay-wait'
 import { RunOrder, runInput } from './patchbay-run-order'
-import { approvalSummary, callSummary, TurnEvents, useTurnCalls, type Turn } from './patchbay-turn-events'
+import { approvalSummary, TurnEvents, type Turn } from './patchbay-turn-events'
+import { callSummary, useTurnCalls } from './patchbay-turn-calls'
 
 const queueReads = ['gate_queue'] as const
 const turnReads = ['connector_turns'] as const
@@ -28,6 +31,7 @@ type PassageChoice = NonNullable<ReturnType<typeof passageChoice>>
 interface TraceProps {
   readonly lines: readonly CablePassageLine[]
   readonly live: boolean
+  readonly board?: PinBoard
   readonly earlier?: (line: CablePassageLine) => void
   readonly choice: PassageChoice
   readonly choose: (choice: PassageChoice | null) => void
@@ -103,7 +107,7 @@ function Recipient(props: RecipientProps) {
   `
 }
 
-function RunAttempt({ line, from, label, names, read, turn, choice, choose, live }: RecipientProps & { readonly turn?: Turn }) {
+function RunAttempt({ line, from, label, names, read, turn, choice, choose, live, board }: RecipientProps & { readonly turn?: Turn }) {
   const [gate, setGate] = useState<TurnApprovals | null>()
   const [version, refresh] = useReducer((v: number) => v + 1, 0)
   const keeper = line.keeperName
@@ -152,10 +156,14 @@ function RunAttempt({ line, from, label, names, read, turn, choice, choose, live
         : { value: '진행 중', tone: 'wait' },
     }} />
     ${turn && line.event?.history && html`
-      <${WaitBreakdown} received=${line.at} turn=${turn} history=${line.event.history} />
+      <${WaitBreakdown} read=${read} received=${line.at} turn=${turn} history=${line.event.history} />
     `}
     ${turn && keeper && html`
       <${TurnEvents} keeper=${keeper} turn=${turn} gate=${gate} calls=${calls} read=${read}
+        comparison=${closed && board && line.event?.history && delivered ? {
+          board, run: { turn: closed, keeper, history: line.event.history, event: line.event.ref, delivered: line.at,
+            gate, calls, mention: bringsOwnerMentions({ fromJack: from }) },
+        } : undefined}
         selected=${choice.followUp} onSelect=${(ref: string) => choose(passageChoice(line, turn.ref, ref))} />
     `}
   `

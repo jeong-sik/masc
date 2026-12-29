@@ -37,11 +37,12 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   const eventRef = 'a'.repeat(64)
   const approvalRef = 'c'.repeat(64)
   const turnRef = 'sample#7'
+  const other = { event: 'b'.repeat(64), ref: 'sample#12', delivered: 1782522140, opened: 1782522145, closed: 1782522154 }
   const follow = { turnRef: 'sample#9', openedAt: 1782522115, closedAt: 1782522119,
     callsUntil: 1782522120, outcome: 'COMPLETED' }
   const callReads = []
   const fork = await forkIntakeFixture(page, origin, keeper, turnRef)
-  const context = await contextFixture(page, origin, keeper, turnRef)
+  const context = await contextFixture(page, origin, keeper, turnRef, other.ref)
   const rule = { keeper, writers: ['stranger', 'linked_person'], ask: ['answers_here', 'posts_elsewhere'] }
   const passage = { waiting: null, undelivered: [], recentDeliveries: [] }
   const patch = {
@@ -89,6 +90,16 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
     if (!ref) return route.fallback()
     assert.equal(new URL(route.request().url()).searchParams.get('projection'), 'patchbay')
     callReads.push(ref)
+    if (ref === 'sample#5') return route.fulfill({ json: {
+      keeper, count: 1, health: 'ok',
+      window: { scope: 'turn', from: 1782522077, until: 1782522084, truncated: false, clock_reversed: false },
+      entries: [{ keeper, record_kind: 'tool_call', tool: 'reference_lookup', outcome: 'unsettled',
+        duration_ms: 4800, ts: 1782522082 }],
+    } })
+    if (ref === other.ref) return route.fulfill({ json: {
+      keeper, count: 0, entries: [], health: 'ok',
+      window: { scope: 'turn', from: other.opened, until: other.closed + 1, truncated: false, clock_reversed: false },
+    } })
     const later = ref === follow.turnRef
     return route.fulfill({ json: {
       keeper, count: 1, health: 'ok',
@@ -122,6 +133,19 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
       assert.equal(req.method(), 'POST', 'Search terms and event references stay out of the URL')
       const older = vars.page?.cursor === 'older'
       const found = vars.page?.search === channel.mappingId
+      if (!older && found) return answer({ patchbayCablePassages: {
+        __typename: 'PatchbayCablePassageLines', total: 12, waiting: null, currentCursor: 'recent', nextCursor: 'older',
+        unreadQueues: [], newest: [{
+          at: other.delivered, subjectKey: 'second-run', channelId: channel.mappingId, keeperName: keeper,
+          outcome: 'DELIVERED', undelivered: null, refusalDetail: null, inQueue: false,
+          eventRef: other.event, verificationId: null, turnHistory: vars.historyForEvent !== other.event ? null : {
+            boundary: 'WINDOW_LIMIT', waitCoverage: 'REACHED_DELIVERY', runningSince: null,
+            runningRef: null, before: 'outside-delivery', overlaps: [],
+            attempts: [{ turnRef: other.ref, openedAt: other.opened, closedAt: other.closed, callsUntil: other.closed + 1,
+              outcome: 'COMPLETED' }],
+          },
+        }],
+      } })
       return answer({ patchbayCablePassages: { __typename: 'PatchbayCablePassageLines', total: 12, waiting: null,
         currentCursor: older ? 'older' : 'recent', nextCursor: older ? null : 'older',
         unreadQueues: [], newest: [{ at: 1782522080, subjectKey: 'channel-review-sample',
@@ -129,7 +153,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
           outcome: 'DELIVERED', undelivered: null, refusalDetail: null, inQueue: false, eventRef,
           verificationId: null,
           turnHistory: vars.historyForEvent !== eventRef ? null : {
-            boundary: 'LOG_START', runningSince: null, runningRef: null, before: null,
+            boundary: 'LOG_START', waitCoverage: 'REACHED_DELIVERY', runningSince: null, runningRef: null, before: null,
             overlaps: [
               { activity: 'TOOL_RESULT', turn: { turnRef: 'sample#5', openedAt: 1782522077, closedAt: 1782522083,
                 callsUntil: 1782522084, outcome: 'COMPLETED' } },
@@ -142,6 +166,11 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
         }] } })
     }
     if (op === 'PatchbayTurnApprovalsQuery') {
+      if (vars.turn.turnRef === other.ref) return answer({ dashboardGate: {
+        approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: [] },
+        recentResolved: { __typename: 'DashboardGateRecentResolvedReady', items: [],
+          page: { windowMinutes: 10080, truncated: false, scanExhausted: false } },
+      } })
       assert.deepEqual(vars.turn, { keeperName: keeper, turnRef })
       const decision = { keeperName: keeper, toolName: 'outside_text_auto', heldTool: 'keeper_surface_post',
         decisionSource: 'AUTO_JUDGE', decisionKind: 'APPROVE', approvalId: 'checked', turnRef, resolvedAt: 1782522114,
@@ -343,6 +372,18 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   assert.deepEqual([read.patchId, read.cableId, read.fromJack, read.toJack], [patch.id, 'called', fromJack, toJack])
   await reveal(page.getByTestId('pb-cable-passages'))
   await capture(page, size + '-cable-trace')
+  const prior = wait.getByRole('button', { name: /도구 결과 #5/ })
+  await prior.click()
+  const observed = wait.getByRole('region', { name: '겹친 턴의 근거' })
+  await observed.getByText('reference_lookup').waitFor()
+  await observed.getByText('직접 요청 턴', { exact: true }).waitFor()
+  await observed.getByText(/가장 긴 호출.*4.8초.*결과 미확정/).waitFor()
+  assert.ok(await trace.evaluate(root => root.scrollWidth <= root.clientWidth))
+  await reveal(wait)
+  await capture(page, size + '-run-predecessor')
+  await prior.click()
+  await context.checkComparison({ trace, capture, size, reveal, log })
+  assert.deepEqual(callReads.toSorted(), [turnRef, follow.turnRef, other.ref, 'sample#5'].toSorted())
   await page.getByRole('button', { name: '신호 추적', exact: true }).click()
 
   const wire = page.getByTestId('patchbay-cable-called').getByRole('button')

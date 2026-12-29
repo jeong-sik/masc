@@ -6,20 +6,24 @@ import { readFileSync } from 'node:fs'
 const sample = JSON.parse(readFileSync(new URL('../src/api/fixtures/turn-record-writer.jsonl', import.meta.url), 'utf8')
   .split('\n')[0])
 
-export async function contextFixture(page, origin, keeper, turnRef) {
+export async function contextFixture(page, origin, keeper, turnRef, otherRef) {
   const reads = []
   const base = `/api/v1/keepers/${keeper}/`
   await page.route(url => url.origin === origin && url.pathname.startsWith(base)
     && ['turn-records', 'provider-input', 'provider-input/part'].includes(url.pathname.slice(base.length)), route => {
     const url = new URL(route.request().url())
     const name = url.pathname.slice(base.length)
-    reads.push([name, url.searchParams.get('turn_ref')])
+    const selected = url.searchParams.get('turn_ref')
+    const second = selected === otherRef
+    const prior = selected === 'sample#5'
+    reads.push([name, selected])
+    assert.ok(selected === turnRef || second || (prior && name === 'turn-records'))
     if (name === 'turn-records') {
-      const record = { ...sample, keeper, trace_id: 'sample', absolute_turn: 7, turn_ref: turnRef,
+      const record = { ...sample, keeper, trace_id: 'sample', absolute_turn: prior ? 5 : second ? 12 : 7, turn_ref: selected,
         selected_model: 'example-model', usage_scope: 'per_request', input_provenance: 'measured_request',
-        input_tokens: 1280, output_tokens: 90, cache_read_input_tokens: 576,
+        input_tokens: second ? 1030 : 1280, output_tokens: 90, cache_read_input_tokens: 576,
         blocks: sample.blocks.map((row, i) => ({ ...row, bytes: [1536, 2048, 512][i] })) }
-      return route.fulfill({ json: { keeper, turn_ref: turnRef, count: 1, skipped_rows: 0,
+      return route.fulfill({ json: { keeper, turn_ref: selected, count: 1, skipped_rows: 0,
         source: 'turn_record', entries: [{ record, diff_vs_prev: null }] } })
     }
     if (name !== 'provider-input' || url.searchParams.get('reply_evidence') !== '1') {
@@ -27,10 +31,10 @@ export async function contextFixture(page, origin, keeper, turnRef) {
     }
     return route.fulfill({ json: {
       dashboard_surface: '/api/v1/keepers/:name/provider-input', schema: 'masc.provider-input-manifest.v1',
-      keeper, trace_id: 'sample', absolute_turn: 7, turn_ref: turnRef, runtime_profile: 'local',
+      keeper, trace_id: 'sample', absolute_turn: second ? 12 : 7, turn_ref: selected, runtime_profile: 'local',
       captured_at: 1782522104, reply_request: { node_id: 'request-3' },
       wire: { phase: 'Pre_dispatch_serialization', capture_id: 'capture-7', provider: 'openai-compatible',
-        model: 'example-model', http_codec: 'responses', stream: true, body_bytes: 8192, body_sha256: 'a'.repeat(64) },
+        model: 'example-model', http_codec: 'responses', stream: true, body_bytes: 8192, body_sha256: (second ? '9' : 'a').repeat(64) },
       parts: [
         { index: 0, kind: 'system_prompt', bytes: 4096, sha256: 'b'.repeat(64) },
         { index: 1, kind: 'message', role: 'user', bytes: 512, sha256: 'c'.repeat(64) },
@@ -38,12 +42,13 @@ export async function contextFixture(page, origin, keeper, turnRef) {
       ],
       automatic_memory_digest: { part_index: 1, snapshot_revision: 42,
         facts: [{ memory_id: 'sha256:' + 'e'.repeat(64), fact_version: 'sha256:' + 'f'.repeat(64) }] },
-      automatic_world_recall: { part_index: 2, facts: [{ fact_id: 'wf-' + 'a'.repeat(24), revision: 3, updated_seq: 89 }] },
+      automatic_world_recall: { part_index: 2, facts: [{ fact_id: 'wf-' + 'a'.repeat(24), revision: second ? 4 : 3, updated_seq: second ? 90 : 89 }] },
     } })
   })
   const collaboration = vars => {
     reads.push(['delegations', vars.turn])
     assert.equal(vars.keeper, keeper)
+    if (vars.turn === otherRef) return { keeperTurnCollaboration: { partial: false, branches: [] } }
     const peer = (name, id, openedAt, closedAt) => ({
       relation: 'DISPATCHED', peer: name, operationRef: id.repeat(64), state: 'SUCCEEDED',
       createdAt: 1782522104, startedAt: null, settledAt: closedAt,
@@ -80,5 +85,39 @@ export async function contextFixture(page, origin, keeper, turnRef) {
     assert.equal(reads.length, 3, 'Showing attribution does not retrieve prompts or memory bodies')
     await trace.getByRole('button', { name: /협업 접기/ }).click()
   }
-  return { collaboration, verify }
+  async function checkComparison({ trace, capture, size, reveal, log }) {
+    const open = trace.getByRole('button', { name: /격리 모의 보기/ })
+    await open.click()
+    const panel = trace.getByRole('region', { name: '격리 모의', exact: true })
+    const queue = panel.getByRole('figure', { name: /멘션을 예약/ })
+    await queue.getByText('5초', { exact: true }).waitFor()
+    await queue.getByText('22초', { exact: true }).waitFor()
+    const tracks = await queue.locator('.pb-simulation-track').evaluateAll(items => items.map(track =>
+      [...track.children].map(item => [item.dataset.kind, Math.round(item.getBoundingClientRect().width * 30 / track.clientWidth)])))
+    assert.deepEqual(tracks, [[['wait', 5], ['scheduled', 17], ['run', 8]], [['wait', 5], ['run', 8], ['scheduled', 17]]])
+    const swarm = panel.getByRole('figure', { name: '위임 순서 비교' })
+    await swarm.getByText('21초', { exact: true }).waitFor()
+    await swarm.getByText('11초', { exact: true }).waitFor()
+    assert.ok(await trace.evaluate(root => root.scrollWidth <= root.clientWidth), 'Modeled work fits its rack')
+    await reveal(panel)
+    await capture(page, size + '-run-replay')
+    const total = reads.length
+    await trace.getByRole('button', { name: '이 실행을 기준으로 고정' }).click()
+    assert.equal(reads.length, total, 'Pinning is local')
+    await log.getByRole('button', { name: '전체 기록 보기' }).click()
+    await log.getByRole('button', { name: '이전 페이지' }).click()
+    await log.getByRole('button', { name: '#sandbox' }).click()
+    await open.click()
+    const comparison = trace.getByRole('region', { name: '두 실행의 관측값' })
+    await comparison.getByText('직렬화된 모델 요청 본문 다름').waitFor()
+    await comparison.getByText('−250', { exact: true }).waitFor()
+    await comparison.getByRole('row', { name: /시작 대기/ }).getByText('−17초').waitFor()
+    assert.ok(await trace.evaluate(root => root.scrollWidth <= root.clientWidth), 'Both measurements fit their rack')
+    await reveal(comparison)
+    await capture(page, size + '-run-comparison')
+    await log.getByRole('button', { name: '기준 해제' }).click()
+    await comparison.waitFor({ state: 'hidden' })
+    assert.equal(reads.length, total + 3, 'Only the selected attempt reads its evidence')
+  }
+  return { collaboration, verify, checkComparison }
 }

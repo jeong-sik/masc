@@ -30,6 +30,8 @@ val fold :
 type page = {
   turns : t list; (** Oldest first in log order. *)
   before : string option; (** Present only at the display window limit. *)
+  following_start : float option;
+  (** Start of the verified next page, if following a cursor. *)
   problem : string option;
 }
 

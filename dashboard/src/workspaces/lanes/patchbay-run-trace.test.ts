@@ -52,6 +52,7 @@ describe('following a saved Keeper input to its own turn', () => {
       at: 0, subjectKey: 'event', channelId: null, keeperName: keeper, inQueue: false, outcome: { kind: 'delivered' },
       event: { ref: event, verificationId: null, history: {
         keeper, running: null, before: first ? 'earlier' : null, boundary: first ? 'WINDOW_LIMIT' : 'LOG_START',
+        waitCoverage: first ? 'EARLIER_NEEDED' : 'REACHED_DELIVERY',
         attempts: first ? [last] : retry ? [prior] : [],
         overlaps: first ? [{ activity: 'BOARD', turn: make('board', 11, 17) }]
           : [{ activity: 'TOOL_RESULT', turn: make('result', -2, 1) },
@@ -63,12 +64,18 @@ describe('following a saved Keeper input to its own turn', () => {
     const joined = withEarlier(page, latest, { ...page, newest: [line(false)] })
     if (joined.kind !== 'lines') throw new Error('Anchored pages must join')
     const history = joined.newest[0]!.event!.history!
+    expect(history.waitCoverage).toBe('REACHED_DELIVERY')
+    const bad = { ...latest, event: { ...latest.event!, history: {
+      ...latest.event!.history!, waitCoverage: 'CLOCK_CONFLICT' as const,
+    } } }
+    const joinedBad = withEarlier({ ...page, newest: [bad] }, bad, { ...page, newest: [line(false)] })
+    expect(joinedBad.kind === 'lines' && joinedBad.newest[0]?.event?.history?.waitCoverage).toBe('CLOCK_CONFLICT')
     const span = waitBreakdown(history.attempts.at(-2)?.end ?? 0, last.start, history.overlaps!)
     expect([history.boundary, span?.occupied, span?.other]).toEqual(retry ? ['LOG_START', 10, 5] : ['LOG_START', 11, 9])
     expect(withEarlier(page, latest, { ...page, currentCursor: 'moved', newest: [line(false)] }).kind).toBe('unreadable')
   })
 
-  it('holds the selected anchor on a network error, catches a notice during selection and drops revoked data', async () => {
+  it.each(['cable', 'keeper'])('holds the anchor on network errors and drops the pin on %s access loss', async scope => {
     const queued: CablePassageLine = { at, subjectKey: 'selected', keeperName: keeper, channelId: null, inQueue: true,
       outcome: { kind: 'delivered' }, event: { ref: event, verificationId: null,
         history: { keeper, running: null, attempts: [attempt], boundary: 'LOG_START' } } }
@@ -81,12 +88,15 @@ describe('following a saved Keeper input to its own turn', () => {
       .mockImplementationOnce(async () => { await paused; return ok(page) })
       .mockResolvedValueOnce(err({ kind: 'network', status: 0, code: null, message: 'interrupted', retryable: true }))
       .mockResolvedValueOnce(ok({ ...page, newest: [structuredClone(queued)] }))
-      .mockResolvedValueOnce(err({ kind: 'forbidden', status: 403, code: null, message: 'denied', retryable: false }))
+      .mockResolvedValueOnce(scope === 'keeper'
+        ? ok({ ...page, newest: [{ ...queued, event: { ...queued.event!, history: null } }] })
+        : err({ kind: 'forbidden', status: 403, code: null, message: 'denied', retryable: false }))
+      .mockResolvedValueOnce(ok(page))
     const base = snapshot()
     const calls = vi.fn<PassageEvidence['calls']>().mockResolvedValue({ entries: [], gap: false, reversed: false, truncated: false })
     const approvals = vi.fn<PassageEvidence['approvals']>().mockResolvedValue({ rows: [], partial: false, queueRead: true, windowMinutes: 10 })
     const { reconnect } = await mountListening(base, { current: base }, undefined,
-      { cablePassages: read, passageEvidence: { calls, approvals } })
+      { cablePassages: read, passageEvidence: { calls, approvals, context: async () => null } })
     const rack = within(container)
     await press(rack.getByRole('button', { name: '기록으로 따라가기' }))
     await press(await rack.findByRole('button', { name: 'selected' }))
@@ -101,9 +111,16 @@ describe('following a saved Keeper input to its own turn', () => {
     await reconnect()
     await waitFor(() => expect(log.queryByRole('alert')).toBeNull())
     expect(calls).toHaveBeenCalledTimes(1)
+    await press(log.getByRole('button', { name: /격리 모의 보기/ }))
+    await press(await log.findByRole('button', { name: '이 실행을 기준으로 고정' }))
+    expect(log.getByRole('button', { name: '기준 해제' })).toBeTruthy()
     await reconnect()
-    await waitFor(() => expect(log.queryByRole('region', { name: '실행 기록' })).toBeNull())
+    await waitFor(() => expect(log.queryByRole('button', { name: '기준 해제' })).toBeNull())
+    if (scope === 'cable') expect(log.queryByRole('region', { name: '실행 기록' })).toBeNull()
     expect(read.mock.calls.slice(1).map(c => c[7]?.page?.cursor)).toEqual(Array(5).fill('pinned'))
+    await press(log.getByTestId('pb-cable-passages-reread'))
+    await log.findByRole('region', { name: '실행 기록' })
+    expect(log.queryByRole('button', { name: '기준 해제' })).toBeNull()
   })
 
   it('pages a filtered log and continues only the selected event across the turn window', async () => {
@@ -232,7 +249,7 @@ describe('following a saved Keeper input to its own turn', () => {
           __typename: 'PatchbayCablePassageLines', total: 1, waiting: null, unreadQueues: [], currentCursor: 'here', nextCursor: null,
           newest: [{ at, subjectKey: 'message', channelId: 'C1234', keeperName: keeper, outcome: 'DELIVERED',
             undelivered: null, refusalDetail: null, inQueue: true, eventRef: event, verificationId: null,
-            turnHistory: selected === event ? { before: null, overlaps: [], runningRef: waits.origin.turnRef, runningSince: at + 12, boundary: 'LOG_START',
+            turnHistory: selected === event ? { before: null, overlaps: [], waitCoverage: 'REACHED_DELIVERY', runningRef: waits.origin.turnRef, runningSince: at + 12, boundary: 'LOG_START',
               attempts: retained ? [{ turnRef: attempt.ref, openedAt: attempt.start, closedAt: attempt.end,
                 callsUntil: attempt.until, outcome: attempt.outcome }] : [] } : null }],
         } })

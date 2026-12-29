@@ -84,7 +84,12 @@ let fold ~path ~keeper_name ~init ~f =
     ~unclosed:(fun acc ~turn_ref:_ ~stimuli:_ -> Scan.Continue acc)
 ;;
 
-type page = { turns : t list; before : string option; problem : string option }
+type page = {
+  turns : t list;
+  before : string option;
+  following_start : float option;
+  problem : string option;
+}
 
 let position (reader : Store.reader) ~keeper_name ~scope at turn_ref =
   let key =
@@ -102,31 +107,34 @@ let resume reader ~keeper_name ~scope key =
     (match int_of_string_opt offset with
      | None -> Error Scan.Moved
      | Some at ->
-       Store.before reader ~at ~matches:(fun (row : Store.scanned) ->
+       Store.before reader ~at ~anchor:(fun (row : Store.scanned) ->
          match row.line with
-         | Ok (Turn_log.Opened { turn_ref; _ }) ->
-           String.equal key (position reader ~keeper_name ~scope at turn_ref)
+         | Ok (Turn_log.Opened { turn_ref; at = opened_at; _ }) ->
+           if String.equal key (position reader ~keeper_name ~scope at turn_ref)
+           then Some opened_at else None
          | Ok (Turn_log.Log_started _ | Turn_log.Closed _ | Turn_log.Reset _) | Error _ ->
-           false))
+           None))
   | _ -> Error Scan.Moved
 ;;
 
 let page ~path ~keeper_name ~scope ~before =
-  let failed message = { turns = []; before = None; problem = Some message } in
+  let failed message = { turns = []; before = None; following_start = None; problem = Some message } in
   match Store.read_for_scan path with
   | Error error -> failed (log_unread ~keeper_name error)
   | Ok None ->
     if Option.is_some before then failed (Scan.error_to_string Scan.Moved)
-    else { turns = []; before = None; problem = None }
+    else { turns = []; before = None; following_start = None; problem = None }
   | Ok (Some log) ->
     let start =
       match before with
-      | None -> Ok log
-      | Some key -> resume log ~keeper_name ~scope key
+      | None -> Ok (log, None)
+      | Some key ->
+        resume log ~keeper_name ~scope key
+        |> Result.map (fun (reader, time) -> reader, Some time)
     in
     (match start with
      | Error error -> failed (Scan.error_to_string error)
-     | Ok reader ->
+     | Ok (reader, following_start) ->
        let (left, turns), problem =
          scan ~stop_at_restart:false ~reader:(Ok (Some reader)) ~keeper_name
            ~init:(page_size, [])
@@ -141,7 +149,7 @@ let page ~path ~keeper_name ~scope ~before =
            Some (position reader ~keeper_name ~scope oldest.opened oldest.turn_ref)
          | [], _ | _ :: _, _ -> None
        in
-       { turns; before; problem })
+       { turns; before; following_start; problem })
 ;;
 
 let fold_recent_admissions ~path ~keeper_name ~init ~f =

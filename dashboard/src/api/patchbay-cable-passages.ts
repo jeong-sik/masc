@@ -43,6 +43,7 @@ const patchbayCablePassagesQuery = graphql`
             runningSince
             runningRef
             boundary
+            waitCoverage
             before
             overlaps {
               activity

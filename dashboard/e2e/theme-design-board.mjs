@@ -269,6 +269,35 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
       assert(await thumbnail.evaluate(img => img.checkVisibility({ contentVisibilityAuto: true })),
         'The restored picture must render immediately')
     }
+    // The oldest card just got a new note. Use its unchanged neighbour
+    // to exercise a retained link that already has keyboard focus.
+    const next = table.locator('.db-drawn > a').nth(count - 2)
+    await next.focus()
+    assert(await next.evaluate(a => document.activeElement === a))
+    await next.click()
+    await board.locator('figure[data-draft="2"] img.db-page[src]').first().evaluate(image => image.decode())
+    assert(await table.evaluate(root => {
+      const link = root.querySelector('.db-drawn > a')
+      link.focus({ preventScroll: true })
+      return root.hidden && !root.contains(document.activeElement)
+    }), 'A hidden history must not take focus from the opened draft')
+    await page.goBack()
+    await next.waitFor()
+    console.info('DESIGN_REOPEN Focused thumbnail opened and returned')
+    if (!await page.evaluate(() => CSS.supports('overflow-clip-margin', '8px'))) {
+      const previousScroll = await table.evaluate(root => root.scrollTop)
+      await page.keyboard.press('Tab')
+      await next.focus()
+      assert(await next.evaluate(link => {
+        const leaf = link.querySelector('.db-leaf')
+        if (!leaf || !link.matches(':focus-visible') || !link.closest('.db-drawn[data-measured]')) return false
+        const ring = getComputedStyle(leaf, '::after')
+        return ring.content !== 'none' && ring.borderTopStyle === 'solid'
+          && ring.borderTopWidth === '3px' && ring.boxShadow !== 'none'
+      }), 'A retained thumbnail must paint its keyboard ring above the picture')
+      await capture(page, 'desktop-design-history-keyboard-focus')
+      await table.evaluate((root, top) => { root.scrollTop = top }, previousScroll)
+    }
     const step = 36
     const short = await table.evaluate(scroll, step)
     assert(Math.abs(await table.evaluate(root => root.scrollTop) - step * short.length) < 1)
@@ -400,7 +429,9 @@ async function carryToEdge({ page, picture, heading, shot, hold }) {
   await waitForPiece(page, { x: 0, y: room })
 }
 
-export async function checkDesignBoard({ page, origin, size, capture }) {
+export async function checkDesignBoard({ page, origin, size, capture, delay }) {
+  const blocked=Promise.withResolvers()
+  if(!delay)blocked.resolve()
   const installation = 'studio', design = 'neighbourhood', owner = 'dawn'
   const cards = [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
   const reference = await card(page, '#713d24', '토요일 오후 2시')
@@ -448,6 +479,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     // The fixture worker checks their draft, frame and picture together.
     if (action.kind === 'elements' && action.design === design) {
       readings.push(action.picture)
+      await blocked.promise
       const card = cards[action.draft - 1]
       assert.equal(action.picture, card.shot.picture)
       assert.equal(action.frame, card.shot.frame)
@@ -474,6 +506,68 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const decoded = locator => locator.locator('img.db-page[src]').evaluate(image => image.decode())
   const primary = board.locator('figure[data-draft="1"]')
   await decoded(primary)
+  if(delay){
+    try{
+      await press('확대 50%')
+      const image=primary.locator('img.db-page')
+      await image.scrollIntoViewIfNeeded()
+      const {heading,shot}=cards[0]
+      const bounds=await image.boundingBox()
+      const scale=bounds.width/shot.width
+      assert(Math.abs(scale-.5)<.001)
+      const x=Math.round(bounds.x+(heading.x+heading.w/2)*scale)
+      const y=Math.round(bounds.y+(heading.y+heading.h/2)*scale)
+      const dx=delay==='edge'?25:6
+      await page.mouse.move(x,y)
+      await page.mouse.down()
+      await page.mouse.move(x+dx,y+8,{steps:5})
+      await page.mouse.up()
+      const cancel=board.getByRole('button',{name:'이동 취소'})
+      await cancel.waitFor({timeout:5000})
+      const input=board.getByLabel('직접 쓰기')
+      await input.fill('아래 두 칸')
+      await input.evaluate(el=>el.setSelectionRange(1,1))
+      await input.press('Enter')
+      const sends=()=>studio.calls.filter(a=>a.kind==='pin').length
+      assert.equal(sends(),0)
+      if(delay==='write')await capture(page,'desktop-design-pending')
+      if(delay==='cancel')await cancel.click()
+      if(delay==='replace')await page.keyboard.press('Escape')
+      blocked.resolve()
+      const handle=board.getByRole('button',{name:'선택한 요소 이동'})
+      const location=async()=>board.locator('.db-geometry data').evaluateAll(list=>list.map(t=>Number(t.innerText)))
+      if(delay==='replace'){
+        await board.locator('.db-hand').waitFor({state:'detached'})
+        await image.click({position:{x:35,y:15}})
+        await board.getByRole('button',{name:'본문',pressed:true}).waitFor()
+        assert.equal(await handle.count(),0)
+        assert.deepEqual(await location(),[0,0])
+      }else if(delay==='cancel'){
+        await board.getByRole('button',{name:heading.reads,pressed:true}).waitFor()
+        assert.equal(await handle.count(),0)
+        assert.deepEqual(await location(),[heading.x,heading.y])
+        assert.equal(await input.inputValue(),'아래 두 칸')
+      }else{
+        await handle.waitFor({timeout:5000})
+        const before=await input.evaluate(el=>[el===document.activeElement,el.selectionStart,el.value])
+        assert.deepEqual(before,[true,1,'아래 두 칸'])
+        await page.keyboard.press('ArrowRight')
+        assert.equal(await input.evaluate(el=>el.selectionStart),2)
+        await page.keyboard.insertText('로')
+        assert.equal(await input.inputValue(),'아래로 두 칸')
+        const right=Math.min(shot.width-heading.w,heading.x+dx/scale)
+        assert.deepEqual(await location(),[right,heading.y+8/scale])
+        await waitForPiece(page,{x:(right-heading.x)*scale,y:8})
+        if(delay==='write')await capture(page,'desktop-design-caret')
+      }
+      const actual=await location()
+      const state=await input.evaluate(el=>[el===document.activeElement,el.selectionStart])
+      assert.equal(readings.length,1)
+      assert.equal(sends(),0)
+      console.info('DESIGN_DELAY '+JSON.stringify({delay,actual,scale,state,readings:readings.length,sends:sends()}))
+      return
+    }finally{blocked.resolve()}
+  }
   await press('구현 링크 추가')
   const built = 'https://league.example.org/games'
   await board.getByLabel('구현 화면 주소').fill(built)
@@ -537,11 +631,43 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   if (size === 'phone') await press('시안 1 보기')
   const { heading, shot } = cards[0]
   const picture = primary.locator('img.db-page')
+  const properties = board.getByRole('region', { name: '요소 속성' })
+  const coordinates = async (dx = 0, dy = 0) => {
+    const position = properties.locator('.db-geometry')
+    const result = await position.evaluate(panel => {
+      const visible = [...panel.querySelectorAll('data')].map(value => {
+        const rect = value.getBoundingClientRect()
+        const area = value.closest('.db-hand').getBoundingClientRect()
+        if (!rect.width || rect.left < area.left || rect.right > area.right
+          || rect.top < area.top || rect.bottom > area.bottom) throw Error('An element coordinate was clipped')
+        return Number(value.innerText)
+      })
+      return visible
+    })
+    assert.deepEqual(result, [heading.x + dx, heading.y + dy],
+      'Show the original element position plus the move, independent of the pin and zoom')
+  }
+  // Choosing from the list and clicking the picture must inspect the same
+  // box, even with an unrelated imported reference in the other pane.
+  await press('요소 속성')
+  const picker = board.getByRole('region', { name: '요소 선택' })
+  const chooseElement = picker.getByRole('combobox', { name: '시안 1 요소 선택' })
+  await chooseElement.locator('option[value="' + heading.mark + '"]').waitFor({ state: 'attached' })
+  assert.equal(await picker.getByRole('combobox').count(), 1)
+  await capture(page, size + '-design-picker')
+  await chooseElement.selectOption(heading.mark)
+  await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+  await coordinates()
+  assert.equal(studio.calls.filter(action => action.kind === 'pin').length, 0)
+  await press('그만두기')
+  await picker.waitFor()
+  await press('요소 속성')
+  await picker.waitFor({ state: 'detached' })
   const scale = (await picture.boundingBox()).width / shot.width
   const point = { x: (heading.x + heading.w / 2) * scale, y: (heading.y + heading.h / 2) * scale }
   await picture.click({ position: point })
-  const properties = board.getByRole('region', { name: '요소 속성' })
   await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+  await coordinates()
   assert((await properties.innerText()).includes(heading.size + 'px'))
   assert.equal(await properties.locator('.db-contrast dd').innerText(), '14.71∶1')
   assert(await properties.locator('dd').evaluateAll(fields =>
@@ -682,16 +808,24 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     }
     await proposal.getByRole('status').getByText(heading.reads).waitFor()
     await waitForPiece(page, shift)
+    await coordinates(Math.round(shift.x / zoom), Math.round(shift.y / zoom))
     await press('그만두기')
     await properties.waitFor({ state: 'detached' })
   }
   await picture.click({ position: point })
   await press('배치·부품 제안')
   const grip = primary.getByRole('button', { name: '선택한 요소 이동' })
+  // Send arrows to the actual focus owner, without focusing the handle in the test.
+  await grip.and(page.locator(':focus')).waitFor()
+  await page.keyboard.press('ArrowRight')
+  await coordinates(1, 0)
+  await page.keyboard.press('ArrowLeft')
+  await coordinates()
   const proposed = board.getByRole('button', { name: '제안 남기기' })
   assert(await proposed.isDisabled())
   await dragProposal(page, size, grip, shift)
   await waitForPiece(page, shift)
+  await coordinates(Math.round(shift.x / zoom), Math.round(shift.y / zoom))
   assert.equal(readings.filter(picture => picture === shot.picture).length, 1,
     'One answer of the studio serves every press, pin and move on a picture')
   await board.getByRole('combobox', { name: '그룹과 겹치는 순서' }).selectOption('front')

@@ -1,7 +1,6 @@
 """Offline contract tests for the panel conversation renderers."""
 
 import asyncio
-import base64
 import http.client
 import io
 import json
@@ -11,18 +10,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 import voice
 from models import LiveConfig, SpeechProfile, VoiceRoute
 from voice import DialogueModel, DialogueVoices, VoiceSynthesizer
-
-try:
-    import aiohttp
-except ModuleNotFoundError:
-    aiohttp = None
 
 # Complete silent MPEG-1 Layer III frames, mono at 44.1 kHz and 128 kb/s.
 MP3 = (b"\xff\xfb\x90\xc0" + bytes(413)) * 3
@@ -34,19 +28,6 @@ def response(data=MP3, *, length=None):
     stream = io.BytesIO(data)
     stream.headers = {} if length is None else {"Content-Length": str(length)}
     return stream
-
-
-def chunk(data):
-    return {"audio": base64.b64encode(data).decode("ascii")}
-
-
-def dialogue_socket(connect, frames):
-    ws = connect.return_value.__aenter__.return_value
-    ws.send_json = AsyncMock()
-    ws.__aiter__.return_value = [
-        aiohttp.WSMessage(aiohttp.WSMsgType.TEXT, json.dumps(frame), "") for frame in frames
-    ]
-    return ws
 
 
 class StationChimeTests(unittest.TestCase):
@@ -334,7 +315,7 @@ dialect = "경남"
                 SpeechProfile.parse(item)
 
 
-class DialogueTests(unittest.IsolatedAsyncioTestCase):
+class DialogueCase(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -350,6 +331,8 @@ class DialogueTests(unittest.IsolatedAsyncioTestCase):
         synth.ffmpeg = synth.ffprobe = None
         return synth
 
+
+class DialogueTests(DialogueCase):
     async def test_flash_uses_speakers_voice_and_its_own_cache(self):
         with patch("voice.urllib.request.urlopen", side_effect=[response(), response()]) as post:
             default, _ = await self.renderer().synthesize("guest", LINE)
@@ -458,32 +441,6 @@ class DialogueTests(unittest.IsolatedAsyncioTestCase):
                 self.assertGreater(synth._cooldown_until, 0.0)
                 self.fallback.assert_called_once()
 
-    @unittest.skipUnless(aiohttp, "aiohttp unavailable")
-    async def test_turbo_local_mastering_or_write_failure_does_not_cool_down(self):
-        for mode in ("timeout", "decode", "write"):
-            with self.subTest(mode=mode), patch.object(aiohttp.ClientSession, "ws_connect") as connect:
-                dialogue_socket(connect, [{**chunk(MP3), "is_final": True}])
-                synth = self.renderer(DialogueModel.TURBO)
-                self.fallback.reset_mock()
-                if mode == "timeout":
-                    synth.ffmpeg = "ffmpeg"
-                    cm = patch("voice.subprocess.run", side_effect=subprocess.TimeoutExpired("ffmpeg", 20))
-                    expected = "TimeoutExpired"
-                elif mode == "decode":
-                    synth.ffmpeg = "ffmpeg"
-                    cm = patch("voice.subprocess.run", return_value=MagicMock(returncode=1))
-                    expected = "ValueError"
-                else:
-                    cm = patch("voice._atomic_write_mp3", side_effect=OSError("Disk full"))
-                    expected = "OSError"
-                with cm, self.assertLogs("radio.voice", "WARNING") as logs:
-                    filename, _ = await synth.synthesize("guest", LINE)
-                self.assertIsNone(filename)
-                self.assertEqual(synth._cooldown_until, 0.0)
-                self.fallback.assert_called_once()
-                self.assertTrue(any("local mastering/write failed" in msg and expected in msg for msg in logs.output))
-                self.assertEqual(list(self.audio.iterdir()), [])
-
     async def test_flash_cools_down_after_empty_or_oversized_audio(self):
         for data in (b"", MP3 + b"x"):
             synth = self.renderer(DialogueModel.FLASH)
@@ -564,59 +521,6 @@ class DialogueTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(voice._mp3_frame_duration(sample), 2 * 1152 / 44100)
         with self.assertRaises(ValueError):
             voice._mp3_frame_duration(sample[:-417])
-
-    @unittest.skipUnless(aiohttp, "aiohttp unavailable")
-    async def test_turbo_one_utterance_commits_audio_only_after_final(self):
-        with patch.object(aiohttp.ClientSession, "ws_connect") as connect:
-            ws = dialogue_socket(connect, [chunk(MP3[:8]), {**chunk(MP3[8:]), "is_final": True}])
-            filename, _ = await self.renderer("eleven_v4_turbo").synthesize("guest", LINE)
-        self.assertEqual((self.audio / filename).read_bytes(), MP3)
-        url = connect.call_args.args[0]
-        self.assertIn("/text-to-dialogue/stream-input?model_id=eleven_v4_turbo", url)
-        self.assertNotIn("fake", url)
-        self.assertEqual(connect.call_args.kwargs["headers"]["xi-api-key"], "fake")
-        self.assertEqual([call.args[0] for call in ws.send_json.await_args_list], [
-            {"voices": [VOICE]},
-            {"inputs": [{"voice_id": VOICE, "text": LINE, "new_turn": False}]},
-            {"close_socket": True},
-        ])
-        self.fallback.assert_not_called()
-
-    @unittest.skipUnless(aiohttp, "aiohttp unavailable")
-    async def test_turbo_cannot_keep_a_turn_waiting_with_empty_frames(self):
-        async def stalled():
-            yield aiohttp.WSMessage(aiohttp.WSMsgType.TEXT, '{"audio":""}', "")
-            await asyncio.Event().wait()
-
-        with patch.object(aiohttp.ClientSession, "ws_connect") as connect:
-            ws = dialogue_socket(connect, [])
-            ws.__aiter__.side_effect = stalled
-            with patch.object(voice, "DIALOGUE_FIRST_AUDIO_TIMEOUT", 0.05):
-                async with asyncio.timeout(2):
-                    filename, _ = await self.renderer(DialogueModel.TURBO).synthesize("guest", LINE)
-        self.assertIsNone(filename)
-        self.fallback.assert_called_once()
-
-    @unittest.skipUnless(aiohttp, "aiohttp unavailable")
-    async def test_turbo_bad_or_interrupted_stream_never_publishes_partial_voice(self):
-        final = {"is_final": True}
-        for frames in (
-            [chunk(MP3)], [final], [chunk(MP3), {"error": "voice unavailable"}, final],
-            [{"audio": "%", **final}], [chunk(MP3), chunk(MP3), final],
-            [chunk(b"not audio" * 14), final], [chunk(MP3[:-1]), final],
-            [chunk(MP3), {"is_final": "true"}],
-        ):
-            with self.subTest(frames=frames), patch.object(aiohttp.ClientSession, "ws_connect") as connect:
-                dialogue_socket(connect, frames)
-                synth = self.renderer(DialogueModel.TURBO)
-                self.fallback.reset_mock()
-                with patch.object(voice, "MAX_MP3_BYTES", len(MP3)):
-                    for attempt in range(2):
-                        filename, _ = await synth.synthesize("guest", LINE, key=str(attempt))
-                        self.assertIsNone(filename)
-                connect.assert_called_once()
-                self.assertEqual(self.fallback.call_count, 2)
-                self.assertEqual(list(self.audio.iterdir()), [])
 
 
 if __name__ == "__main__":

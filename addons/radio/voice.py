@@ -186,6 +186,30 @@ def _mp3_frame_duration(audio: bytes, *, fixed: bool = True) -> float:
     return seconds
 
 
+class DialogueIssue(StrEnum):
+    CLIENT_UNAVAILABLE = "client_unavailable"
+    CLIENT_ERROR = "client_error"
+    HANDSHAKE = "websocket_handshake"
+    CONNECTION = "connection"
+    FIRST_AUDIO_TIMEOUT = "first_audio_timeout"
+    TIMEOUT = "timeout"
+    INVALID_EVENT = "invalid_event"
+    PROVIDER_ERROR = "provider_error"
+    INVALID_CHUNK = "invalid_chunk"
+    AUDIO_LIMIT = "audio_too_large"
+    MISSING_FINAL = "missing_final"
+    EMPTY_AUDIO = "empty_audio"
+    INVALID_MP3 = "invalid_mp3"
+
+
+@dataclass(frozen=True)
+class DialogueFailure:
+    """Only local categories and HTTP status may reach the station log."""
+
+    reason: DialogueIssue
+    http_status: int | None = None
+
+
 async def _turbo_dialogue(
     api_key: str,
     voice_id: str,
@@ -193,19 +217,23 @@ async def _turbo_dialogue(
     *,
     http_timeout: float | None = None,
     first_audio_timeout: float | None = None,
-) -> bytes:
+) -> bytes | DialogueFailure:
     """One consented utterance per connection, with its own voice and end marker."""
-    import aiohttp
+    try:
+        import aiohttp
+    except ImportError:
+        return DialogueFailure(DialogueIssue.CLIENT_UNAVAILABLE)
 
     overall_timeout = TTS_HTTP_TIMEOUT if http_timeout is None else http_timeout
     first_timeout = DIALOGUE_FIRST_AUDIO_TIMEOUT if first_audio_timeout is None else first_audio_timeout
     url = ("wss://api.elevenlabs.io/v1/text-to-dialogue/stream-input"
            f"?model_id={DialogueModel.TURBO}&output_format=mp3_44100_128")
     audio = bytearray()
+    first_audio = asyncio.timeout(first_timeout)
     try:
         async with (
             asyncio.timeout(overall_timeout),
-            asyncio.timeout(first_timeout) as first_audio,
+            first_audio,
             aiohttp.ClientSession() as client,
         ):
             async with client.ws_connect(url, headers={"xi-api-key": api_key}) as ws:
@@ -213,28 +241,50 @@ async def _turbo_dialogue(
                 await ws.send_json({"inputs": [{"voice_id": voice_id, "text": words, "new_turn": False}]})
                 await ws.send_json({"close_socket": True})
                 async for message in ws:
+                    if message.type == aiohttp.WSMsgType.ERROR:
+                        return DialogueFailure(DialogueIssue.CONNECTION)
+                    if message.type == aiohttp.WSMsgType.BINARY:
+                        return DialogueFailure(DialogueIssue.INVALID_EVENT)
                     if message.type != aiohttp.WSMsgType.TEXT:
                         break
-                    frame = message.json()
-                    if not isinstance(frame, dict) or frame.get("error"):
-                        raise ValueError("Dialogue generation failed")
+                    try:
+                        frame = message.json()
+                    except ValueError:
+                        return DialogueFailure(DialogueIssue.INVALID_EVENT)
+                    if not isinstance(frame, dict):
+                        return DialogueFailure(DialogueIssue.INVALID_EVENT)
+                    if frame.get("error"):
+                        return DialogueFailure(DialogueIssue.PROVIDER_ERROR)
                     chunk = frame.get("audio")
                     if chunk is not None:
                         if not isinstance(chunk, str):
-                            raise ValueError("Invalid dialogue audio")
-                        data = base64.b64decode(chunk, validate=True)
+                            return DialogueFailure(DialogueIssue.INVALID_CHUNK)
+                        try:
+                            data = base64.b64decode(chunk, validate=True)
+                        except ValueError:
+                            return DialogueFailure(DialogueIssue.INVALID_CHUNK)
                         if data and not audio:
                             first_audio.reschedule(None)
                         audio.extend(data)
                         if len(audio) > MAX_MP3_BYTES:
-                            raise ValueError("Oversized dialogue audio")
+                            return DialogueFailure(DialogueIssue.AUDIO_LIMIT)
                     if frame.get("is_final") is True:
+                        if not audio:
+                            return DialogueFailure(DialogueIssue.EMPTY_AUDIO)
                         result = bytes(audio)
-                        _mp3_frame_duration(result)
+                        try:
+                            _mp3_frame_duration(result)
+                        except ValueError:
+                            return DialogueFailure(DialogueIssue.INVALID_MP3)
                         return result
-    except aiohttp.ClientError as exc:
-        raise OSError("Dialogue connection failed") from exc
-    raise ValueError("Incomplete dialogue audio")
+    except aiohttp.WSServerHandshakeError as exc:
+        status = exc.status if isinstance(exc.status, int) and 100 <= exc.status < 600 else None
+        return DialogueFailure(DialogueIssue.HANDSHAKE, status)
+    except TimeoutError:
+        return DialogueFailure(DialogueIssue.FIRST_AUDIO_TIMEOUT if first_audio.expired() else DialogueIssue.TIMEOUT)
+    except (aiohttp.ClientError, OSError):
+        return DialogueFailure(DialogueIssue.CONNECTION)
+    return DialogueFailure(DialogueIssue.MISSING_FINAL)
 
 
 def _say_voice(listing: str, language: str) -> str | None:
@@ -700,9 +750,17 @@ class VoiceSynthesizer:
                     http_timeout=http_timeout,
                     first_audio_timeout=first_audio_timeout,
                 ))
-            except (ImportError, OSError, ValueError) as exc:
-                self._cooldown_until = time.time() + _parse_retry_after(None)
-                LOG.warning("Dialogue synthesis unavailable (%s)", type(exc).__name__)
+            except (ImportError, OSError, ValueError):
+                data = DialogueFailure(DialogueIssue.CLIENT_ERROR)
+            if isinstance(data, DialogueFailure):
+                delay = _parse_retry_after(None)
+                self._cooldown_until = time.time() + delay
+                status = f" http_status={data.http_status}" if data.http_status is not None else ""
+                LOG.warning(
+                    "Dialogue synthesis unavailable reason=%s%s cooldown_seconds=%.0f",
+                    data.reason.value, status, delay,
+                    extra={"dialogue_issue": data.reason, "http_status": data.http_status},
+                )
                 return False
             try:
                 mastered = self._master_audio_bytes(

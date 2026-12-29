@@ -79,7 +79,7 @@ def slot_for(store: Path, volume: Volume) -> Path:
     return private(workspace / key(volume.volume_owner))
 
 
-def load_guest(slot: Path) -> Guest | None:
+def load_guest(slot: Path, *, expected: Volume | None = None) -> Guest | None:
     try:
         source = owned_file(slot / CURRENT)
     except FileNotFoundError:
@@ -98,6 +98,8 @@ def load_guest(slot: Path) -> Guest | None:
             or not re.fullmatch("[0-9a-f]+", guest.generation)
             or int(guest.labels[_OWNER]) != guest.owner.pid):
         raise Refusal("guest record does not match its work volume or server")
+    if expected is not None and guest.volume != expected:
+        raise Refusal("guest record does not match the requested Keeper")
     return guest
 
 
@@ -108,8 +110,9 @@ def next_guest(plan: BootPlan) -> Guest:
                  owner, None)
 
 
-def records(store: Path, workspace: str | None, name: str | None,
-            *, keeper: str | None = None) -> Iterator[tuple[Path, Guest]]:
+def guest_slots(store: Path, workspace: str | None,
+                *, keeper: str | None) -> Iterator[tuple[Path, Volume | None]]:
+    """Find candidate directories without assuming which generation will be there."""
     private(store / "r")
     if keeper is not None:
         if workspace is None:
@@ -120,22 +123,13 @@ def records(store: Path, workspace: str | None, name: str | None,
             slot = directory(root / key(volume.volume_owner))
         except FileNotFoundError:
             return
-        guest = load_guest(slot)
-        if guest is not None and guest.volume != volume:
-            raise Refusal("guest record does not match the requested Keeper")
-        if guest is not None and (name is None or guest.name == name):
-            yield slot, guest
+        yield slot, volume
         return
     for root in sorted(private(store / "guests").iterdir()):
         if workspace is not None and root.name != workspace:
             continue
         for slot in sorted(directory(root).iterdir()):
-            # Records are published atomically. Only the selected guest is
-            # locked and reread by the caller. An unrelated Keeper may still
-            # be formatting its disk and cannot delay this name lookup.
-            guest = load_guest(directory(slot))
-            if guest is not None and (name is None or guest.name == name):
-                yield slot, guest
+            yield directory(slot), None
 
 
 def orphan_candidates(store: Path, workspace: str) -> list[dict[str, str]]:
@@ -166,7 +160,13 @@ def orphan_candidates(store: Path, workspace: str) -> list[dict[str, str]]:
 
 def select_guest(store: Path, workspace: str | None, name: str,
                  *, keeper: str | None = None) -> tuple[Path, Guest] | None:
-    matches = tuple(records(store, workspace, name, keeper=keeper))
-    if len(matches) > 1:
-        raise Refusal("ambiguous guest name, specify --workspace")
-    return matches[0] if matches else None
+    # Name lookups never wait for an unrelated Keeper's lock. The caller
+    # must compare the selected record again under its own slot lock.
+    match = None
+    for slot, volume in guest_slots(store, workspace, keeper=keeper):
+        guest = load_guest(slot, expected=volume)
+        if guest is not None and guest.name == name:
+            if match is not None:
+                raise Refusal("ambiguous guest name, specify --workspace")
+            match = slot, guest
+    return match

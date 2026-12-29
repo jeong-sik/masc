@@ -246,12 +246,12 @@ def prepare(base, root, source, expected_port, resume):
                 capture("limactl", "shell", name, "--", "sudo", "-n", "/usr/bin/python3", "-I", "-c",
                         resources.read("workspace-linux.py").decode(), data=payload, timeout=900)
         host_key(name, port, root / "known_hosts", installed)
-        if not installed:
-            record(state, json.dumps({**saved, "installed": True}).encode())
         if resume:
             capture("limactl", "shell", name, "--", "systemctl", "is-active", "--quiet", "masc-pool.service")
         else:
             check_guest(root, port)
+            if not installed:
+                record(state, json.dumps({**saved, "installed": True}).encode())
         return dict(name=name, port=port)
     except BaseException:
         if was_stopped and not installed:

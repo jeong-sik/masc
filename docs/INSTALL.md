@@ -234,6 +234,8 @@ inside the dedicated VM. No Mac directory or SSH agent is shared.
 failed guest check leaves the existing selection alone and reports the
 problem. Use `--workspace-pool firecracker` to require success or
 `--workspace-pool off` to skip provisioning and turn off automatic assignment.
+If no managed pool exists yet, pass `off` on each run where you want to skip
+provisioning.
 `--no-seed` and `--no-guest-shim` skip automatic provisioning.
 
 ```sh
@@ -250,7 +252,8 @@ endpoint through the running workspace server or, when stopped, the locked
 runtime configuration writer. On an upgrade, an older running server can
 decline the new configuration. Restart with the installed version and repeat
 the setup command. The server resumes a previously installed Linux worker
-on startup without starting any Keeper VM.
+after its listeners are ready, without starting any Keeper VM. For removal
+and disk backup, see [the Mac worker removal guide](guides/FIRECRACKER.md#mac에서-관리-워커-제거).
 
 The default gives each new Keeper a persistent **offline** work disk. It
 cannot access the internet. Use an explicit sandbox for work requiring

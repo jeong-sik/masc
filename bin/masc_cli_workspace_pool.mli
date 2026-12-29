@@ -1,7 +1,7 @@
 (** Manage the local Linux worker separately from a native microVM backend. *)
 type mode = Auto | Firecracker | Off | Status
 
-val resume_installed : base_path:string -> unit
+val resume_installed : mgr:[> 'tag Eio.Process.mgr_ty ] Eio.Resource.t -> base_path:string -> unit
 (** On server startup, bring back only an already installed Linux worker.
     No provisioning, configuration edit or inner guest boot. *)
 

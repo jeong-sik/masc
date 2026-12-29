@@ -969,6 +969,9 @@ let test_workspace_registration () =
   let success = function Ok value -> value | Error message -> fail message in
   let initial = {|
 # a manually managed connection
+[exec]
+[exec.ssh]
+[exec.ssh.endpoints]
 [exec.ssh.endpoints.old]
 host = "lab.example"
 user = "lab"
@@ -984,6 +987,19 @@ remote_root = "/srv/lab"
   let disabled = success (Pool.set_workspace_pool enabled ~expected:selected ~port:52022 ~selected:false) in
   check bool "disable retains existing Keeper routes" true
     (success (Pool.workspace_pool disabled) = Managed_pool { port = 52022; selected = false });
+  let operator_default = disabled ^ {|
+
+[exec.ssh.endpoints.operator-pool]
+host = "pool.example"
+user = "pool"
+remote_root = "/masc-work"
+workspace_pool = "firecracker"
+default_for_new_keepers = true
+|} in
+  check bool "the operator pool remains the creation default" true
+    (success (Pool.workspace_pool operator_default) = Operator_pool "operator-pool");
+  check (option int) "the managed endpoint remains available to existing Keepers" (Some 52022)
+    (success (Pool.managed_workspace_pool_port operator_default));
   (match Runtime_toml.parse_string disabled with
    | Error _ -> fail "the edited runtime is unreadable"
    | Ok cfg ->

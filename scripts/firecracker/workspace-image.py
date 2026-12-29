@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 PROGRAMS = """
@@ -54,7 +55,7 @@ def populate(tree):
             copy_program(Path(library), tree / library[1:])
 
 
-def install():
+def install(reference):
     if os.geteuid() == 0:
         raise ValueError("the worker image must be built without root")
     os.umask(0o077)
@@ -62,14 +63,15 @@ def install():
     command = ["/usr/bin/python3", "-I", files / "worker.pyz"]
     subprocess.run([*command, "check"], check=True)
     shim = Path.home() / "masc-exec-shim"
-    if shim.exists():
-        if shim.is_symlink() or shim.read_bytes() != (files / "shim").read_bytes():
-            raise ValueError("unexpected existing guest shim")
-    else:
-        with shim.open("xb") as stream:
-            stream.write((files / "shim").read_bytes())
-        shim.chmod(0o700)
-    reference = "masc-workspace:arm64-v1"
+    # Only a worker whose installation has yet to pass the guest check runs this.
+    if shim.is_symlink() or (shim.exists() and (
+            not shim.is_file() or shim.stat().st_uid != os.geteuid() or shim.stat().st_nlink != 1)):
+        raise ValueError("unexpected existing guest shim")
+    with tempfile.TemporaryDirectory(dir=shim.parent) as directory:
+        candidate = Path(directory) / shim.name
+        candidate.write_bytes((files / "shim").read_bytes())
+        candidate.chmod(0o700)
+        candidate.replace(shim)
     if subprocess.run([*command, "image", "inspect", reference]).returncode == 0:
         return
     with tempfile.TemporaryDirectory() as directory:
@@ -82,4 +84,4 @@ def install():
 
 
 if __name__ == "__main__":
-    install()
+    install(sys.argv[1])

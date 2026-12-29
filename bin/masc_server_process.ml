@@ -394,7 +394,6 @@ let run ?schema_observation ?(record_default = false)
   start_file_log ~base_path;
   Server_thread_priority.log_outcome thread_priority;
   let judged = judge_account_mode ~lease ~base_path in
-  Masc_cli_workspace_pool.resume_installed ~base_path;
   (* With fd 2 on a pty, a full pty buffer blocks write(2) outside the
      scheduler and halts every Keeper (#20684), so the console is written from
      its own thread before any Keeper boots. It starts after the judgment: the
@@ -408,8 +407,16 @@ let run ?schema_observation ?(record_default = false)
      is a tenth of the one the OCaml manual reports as having no visible
      effect. GET /api/v1/diagnostics/memprof reads the tables. *)
   Alloc_profile.start ~sampling_rate:Alloc_profile.default_sampling_rate;
-  let on_ready () = if record_default then record_as_default workspace ~base_path in
   let serve ~env ~sw ~runtime_sw =
+    let ready, ready_resolver = Eio.Promise.create () in
+    Eio.Fiber.fork_daemon ~sw:runtime_sw (fun () ->
+      Eio.Promise.await ready;
+      Masc_cli_workspace_pool.resume_installed ~mgr:(Eio.Stdenv.process_mgr env) ~base_path;
+      `Stop_daemon);
+    let on_ready () =
+      if record_default then record_as_default workspace ~base_path;
+      Eio.Promise.resolve ready_resolver ()
+    in
     Bootstrap.run ~sw ~runtime_sw ~env ~address ~port ~judged
       ~input_base_path:workspace.requested ~on_ready ~accept_store_quarantine ()
   in

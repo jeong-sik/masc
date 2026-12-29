@@ -35,13 +35,32 @@ masc keeper-create --base-path "$base" --name review-local --instructions '로�
 제안받는다. `network_mode = "inherit"`은 이 연결의 네트워크를 따른다.
 게스트는 인터넷을 사용할 수 없다. 다른 환경이 필요한 Keeper는 생성할 때
 명시적으로 선택한다. `masc setup --base-path "$base" --workspace-pool off`는
-이후 자동 배정만 끄고 기존 선언과 디스크를 보존한다.
+이후 자동 배정만 끄고 기존 선언과 디스크를 보존한다. 아직 관리 풀이 없으면
+생략하려는 설치나 설정 실행마다 `--workspace-pool off`를 지정한다.
 
-서버가 시작되면 이미 설치된 Linux 워커를 다시 켠다. 내부 게스트는 작업이
+서버가 요청을 받을 준비를 마치면 이미 설치된 Linux 워커를 다시 켠다.
+설치가 끝난 워커의 패키지와 shim은 이 재개 과정에서 갱신되지 않는다.
+내부 게스트는 작업이
 들어오면 시작하며 두 자리가 모두 사용 중이면 새 요청을 거절한다. 유휴
 게스트는 30초 뒤 또는 다른 요청을 처리해야 할 때 먼저 회수한다.
 Linux 워커 자체는 계속 켜져 있다. 아래 섹션들은 Linux에서 MASC가 직접
 Firecracker를 실행하는 경우에 해당한다.
+
+### Mac에서 관리 워커 제거
+
+MASC 서버와 이 워커를 사용하는 Keeper 세션을 중지하고 필요한 작업
+데이터를 백업한다. `.masc/ssh/firecracker/worker.json`에서 이 작업 공간의
+`base`와 `name`을 확인한다. `limactl list`에서 해당 `masc-fc-…`
+인스턴스를 대조한 후, 정확한 이름을 넣어 `limactl stop NAME`과
+`limactl delete NAME`을 실행한다. 삭제하면 VM에 있는 Keeper 작업 디스크와
+백업하지 않은 데이터도 사라진다.
+
+작업 공간을 계속 쓸 경우 `runtime.toml`의
+`[exec.ssh.endpoints.masc-firecracker]`를 제거하기 전에 이 연결을 쓰는
+Keeper를 다른 작업 공간으로 옮긴다. 워커 삭제 뒤
+`.masc/ssh/firecracker`의 설치 기록, 전용 키, 호스트 핀을 제거할 수 있다.
+`--uninstall --purge-data`는 작업 공간의 설치 기록을 지우지만 Lima
+인스턴스는 남긴다. 기록을 지우기 전에 인스턴스 이름을 보관한다.
 
 ## 호스트 준비
 

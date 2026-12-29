@@ -5,7 +5,7 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 HOST = Path(__file__).resolve().parents[1] / "firecracker/workspace-host.py"
 
@@ -56,6 +56,33 @@ class Installation(unittest.TestCase):
         self.prepare(self.base, self.root, "", self.port, False)
         self.guest.assert_called_once_with(self.root, self.port)
         self.assertEqual(sum("start" in argv for argv in self.calls), 1)
+
+    def test_guest_failure_keeps_provisioning_retryable(self):
+        self.record.write_text(json.dumps({**self.saved, "installed": False}))
+        self.row["status"] = "Running"
+        capture = self.prepare.__globals__["capture"]
+
+        def capture_provisioning(*args, **kwargs):
+            if args[0] == "/usr/bin/ssh-keygen":
+                return b"ssh-ed25519 AAAA fixture"
+            if "sudo" in args:
+                self.calls.append(args)
+                return b""
+            return capture(*args, **kwargs)
+
+        archive = MagicMock()
+        archive.__enter__.return_value.read.return_value = b"provision"
+        with patch.dict(self.prepare.__globals__, capture=capture_provisioning,
+                        guest_shim=Mock(return_value=b"shim"), bundle=Mock(return_value=b"bundle"),
+                        ZipFile=Mock(return_value=archive)):
+            self.guest.side_effect = ValueError("guest not ready")
+            with self.assertRaisesRegex(ValueError, "guest not ready"):
+                self.prepare(self.base, self.root, "old", 0, False)
+            self.assertFalse(json.loads(self.record.read_text())["installed"])
+            self.guest.side_effect = None
+            self.prepare(self.base, self.root, "new", 0, False)
+        self.assertTrue(json.loads(self.record.read_text())["installed"])
+        self.assertEqual(sum("sudo" in args for args in self.calls), 2)
 
     def test_host_key_change_is_never_enrolled(self):
         altered = "different host key\n"

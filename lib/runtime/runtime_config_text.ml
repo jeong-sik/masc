@@ -207,25 +207,39 @@ let workspace_pool_name = "masc-firecracker"
 let pool_key = ".masc/ssh/firecracker/id_ed25519"
 let pool_hosts = ".masc/ssh/firecracker/known_hosts"
 
+let other_pool_endpoint (endpoint : Exec_ssh_endpoint.t) =
+  not (String.equal endpoint.name workspace_pool_name)
+;;
+
+let managed_workspace_pool cfg =
+  let endpoints = cfg.Runtime_schema.exec_ssh_endpoints in
+  if List.exists (fun (ep : Exec_ssh_endpoint.t) -> other_pool_endpoint ep &&
+    (String.equal ep.identity_file pool_key || String.equal ep.known_hosts_file pool_hosts)) endpoints
+  then Error "another SSH endpoint uses the managed workspace key or host pin"
+  else
+    match Runtime_schema.exec_ssh_endpoint cfg workspace_pool_name with
+    | None -> Ok No_pool
+    | Some { channel = Firecracker_pool { default_for_new_keepers = selected }
+           ; host = "127.0.0.1"; user = "masc-pool"; port; identity_file; known_hosts_file; _ }
+      when String.equal identity_file pool_key && String.equal known_hosts_file pool_hosts ->
+      Ok (Managed_pool { port; selected })
+    | Some _ -> Error "the masc-firecracker endpoint is already in use"
+;;
+
+let managed_workspace_pool_port text =
+  let* cfg = Runtime_toml.parse_string text |> Result.map_error parse_errors_text in
+  let* pool = managed_workspace_pool cfg in
+  match pool with
+  | Managed_pool { port; _ } -> Ok (Some port)
+  | No_pool | Operator_pool _ -> Ok None
+;;
+
 let workspace_pool text =
   let* cfg = Runtime_toml.parse_string text |> Result.map_error parse_errors_text in
-  let endpoints = cfg.Runtime_schema.exec_ssh_endpoints in
-  let* preferred = Exec_ssh_endpoint.creation_default endpoints in
-  let other (endpoint : Exec_ssh_endpoint.t) = not (String.equal endpoint.name workspace_pool_name) in
+  let* preferred = Exec_ssh_endpoint.creation_default cfg.Runtime_schema.exec_ssh_endpoints in
   match preferred with
-  | Some endpoint when other endpoint -> Ok (Operator_pool endpoint.name)
-  | None | Some _ ->
-    if List.exists (fun (ep : Exec_ssh_endpoint.t) -> other ep &&
-      (String.equal ep.identity_file pool_key || String.equal ep.known_hosts_file pool_hosts)) endpoints
-    then Error "another SSH endpoint uses the managed workspace key or host pin"
-    else
-      match Runtime_schema.exec_ssh_endpoint cfg workspace_pool_name with
-      | None -> Ok No_pool
-      | Some { channel = Firecracker_pool { default_for_new_keepers = selected }
-             ; host = "127.0.0.1"; user = "masc-pool"; port; identity_file; known_hosts_file; _ }
-        when String.equal identity_file pool_key && String.equal known_hosts_file pool_hosts ->
-        Ok (Managed_pool { port; selected })
-      | Some _ -> Error "the masc-firecracker endpoint is already in use"
+  | Some endpoint when other_pool_endpoint endpoint -> Ok (Operator_pool endpoint.name)
+  | None | Some _ -> managed_workspace_pool cfg
 ;;
 
 let set_workspace_pool text ~expected ~port ~selected =
@@ -249,7 +263,8 @@ let set_workspace_pool text ~expected ~port ~selected =
           ; env_allowlist = []; private_home = false; allowed_paths = []
           }
         in
-        Ok (text ^ "\n" ^ Exec_ssh_endpoint.to_toml endpoint ^ "\n")
+        let body = Otoml.Printer.to_string (Exec_ssh_endpoint.toml_of_endpoint endpoint) in
+        Ok (Printf.sprintf "%s\n[%s.%s]\n%s\n" text exec_ssh_endpoints_table workspace_pool_name body)
       | Managed_pool existing ->
         if existing.port <> port then Error "refusing to redirect an installed worker"
         else

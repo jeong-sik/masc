@@ -586,6 +586,23 @@ uninstall_masc() {
           ;;
       esac
     done
+    local worker_record="$uninstall_base/.masc/ssh/firecracker/worker.json" worker_name
+    if [ ! -L "$uninstall_base/.masc" ] && { [ -f "$worker_record" ] || [ -L "$worker_record" ]; }; then
+      warn "Purging this workspace leaves its Lima worker and Keeper disks intact. Save the worker name before removing the record."
+      if [ ! -L "$worker_record" ] && command -v python3 >/dev/null 2>&1 &&
+        worker_name=$(python3 -I -c '
+import json, os, re, sys
+try:
+    with open(sys.argv[1]) as stream:
+        record = json.load(stream)
+    if record["base"] == os.path.realpath(sys.argv[2]) and re.fullmatch(r"masc-fc-[0-9a-f]{12}", record["name"]):
+        print(record["name"])
+except (OSError, ValueError, KeyError, TypeError):
+    pass
+' "$worker_record" "$uninstall_base") && [ -n "$worker_name" ]; then
+        warn "Lima worker: $worker_name. After backing up its disks and stopping it, limactl delete $worker_name permanently removes it. See the Firecracker guide."
+      fi
+    fi
     targets+=("$uninstall_base/.masc")
     # Like masc, read XDG_CONFIG_HOME only when it is an absolute path.
     case "${XDG_CONFIG_HOME:-}" in /*) config_dir="$XDG_CONFIG_HOME/masc" ;; *) config_dir="$HOME/.config/masc" ;; esac
@@ -1405,22 +1422,6 @@ fi
 python3 "$BUNDLE_HELPER" commit --prefix "$PREFIX"
 BUNDLE_TRANSACTION_ACTIVE=0
 publish_guest_shim
-if [ "$SEED_CONFIG" -eq 1 ]; then
-  case "$WORKSPACE_POOL" in
-    auto)
-      if [ "$PLATFORM_SUFFIX" = macos-arm64 ] && [ "$GUEST_SHIM" -eq 1 ]; then
-        if command -v limactl >/dev/null 2>&1; then
-          "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" --workspace-pool auto ||
-            warn "Linux worker setup incomplete. Retry with masc setup --workspace-pool firecracker --base-path \"$BASE_PATH\""
-        else
-          log "No Lima installation found. To use a Firecracker workspace pool, install Lima 2 and run masc setup --workspace-pool firecracker."
-        fi
-      fi ;;
-    firecracker|off)
-      "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" --workspace-pool "$WORKSPACE_POOL" ||
-        die "binary installed, workspace pool setup failed. Check the messages above before retrying." ;;
-  esac
-fi
 # --- committed builtin Skill refresh ----------------------------------------
 # A later package error must not restore an older executable underneath newer
 # instructions. The complete previous package remains in its own backup.
@@ -1452,4 +1453,20 @@ fi
 # Setup can start a runtime and write workspace state. Run it only after the
 # installed bundle is committed, so cancelling setup cannot roll the binary back.
 finish_model_step
+if [ "$SEED_CONFIG" -eq 1 ]; then
+  case "${WORKSPACE_POOL:-auto}" in
+    auto)
+      if [ "${PLATFORM_SUFFIX:-}" = macos-arm64 ] && [ "${GUEST_SHIM:-0}" -eq 1 ]; then
+        if command -v limactl >/dev/null 2>&1; then
+          "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" --workspace-pool auto ||
+            warn "Linux worker setup incomplete. Retry with masc setup --workspace-pool firecracker --base-path \"$BASE_PATH\""
+        else
+          log "No Lima installation found. To use a Firecracker workspace pool, install Lima 2 and run masc setup --workspace-pool firecracker."
+        fi
+      fi ;;
+    firecracker|off)
+      "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" --workspace-pool "$WORKSPACE_POOL" ||
+        die "binary installed, workspace pool setup failed. Check the messages above before retrying." ;;
+  esac
+fi
 print_install_summary

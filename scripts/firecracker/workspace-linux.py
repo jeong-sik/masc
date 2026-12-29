@@ -8,6 +8,7 @@ import pwd
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from zipfile import ZipFile
 
@@ -24,14 +25,24 @@ def run(*argv):
     subprocess.run(argv, check=True, stdin=subprocess.DEVNULL)
 
 
-def write_new(path, data, mode):
+def write_new(path, data, mode, *, refresh=False):
+    if path.is_symlink() or (path.exists() and (
+            not path.is_file() or path.stat().st_uid != 0 or path.stat().st_nlink != 1
+            or path.stat().st_mode & 0o022)):
+        raise ValueError(f"unsafe {path.name}")
     if path.exists():
-        if path.is_symlink() or not path.is_file() or path.read_bytes() != data:
+        if path.read_bytes() == data:
+            return
+        if not refresh:
             raise ValueError(f"refusing to replace {path.name}")
-        return
-    with path.open("xb") as output:
-        output.write(data)
-        os.fchmod(output.fileno(), mode)
+    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        staged = Path(directory) / path.name
+        with staged.open("xb") as output:
+            output.write(data)
+            os.fchmod(output.fileno(), mode)
+            output.flush()
+            os.fsync(output.fileno())
+        staged.replace(path)
 
 
 def prepare(bundle):
@@ -58,7 +69,8 @@ def prepare(bundle):
     # Keep this VM's own first-boot keys. Never put keys in a shared image.
     write_new(Path("/etc/cloud/cloud.cfg.d/99_masc_keep_host_keys.cfg"), b"ssh_deletekeys: false\n", 0o644)
     for name in ASSETS:
-        write_new(ROOT / name, bundle.read(name), 0o755 if name == "firecracker" else 0o644)
+        write_new(ROOT / name, bundle.read(name), 0o755 if name == "firecracker" else 0o644,
+                  refresh=True)
     # Only this dedicated Debian VM is modified. Use signed Debian packages.
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
     packages = ["git", "ripgrep", "iproute2", "e2fsprogs", "curl", "python3", "kmod"]
@@ -73,7 +85,9 @@ def prepare(bundle):
     if (account.pw_uid == 0 or account.pw_gid == 0 or Path(account.pw_dir) != HOME
             or account.pw_shell != "/bin/sh" or HOME.lstat().st_uid != account.pw_uid):
         raise ValueError("unexpected worker account")
-    run("runuser", "-u", USER, "--", "env", f"PATH={PATH}", "/usr/bin/python3", "-I", ROOT / "workspace-image.py")
+    reference = f"masc-workspace:arm64-{source.split('/')[0]}"
+    run("runuser", "-u", USER, "--", "env", f"PATH={PATH}", "/usr/bin/python3", "-I",
+        ROOT / "workspace-image.py", reference)
     write_new(ROOT / "compute.toml", f"""worker_id = "masc-workspace"
 keepers = []
 state_dir = "{STATE}"
@@ -83,7 +97,7 @@ max_cpus = 2
 max_memory_mib = 1024
 max_queued = 4
 [profiles.offline]
-image = "masc-workspace:arm64-v1"
+image = "{reference}"
 cpus = 1
 memory_mib = 512
 work_size = "2g"
@@ -92,7 +106,7 @@ timeout_sec = 120
 profile = "offline"
 work_size = "2g"
 idle_sec = 30
-""".encode(), 0o644)
+""".encode(), 0o644, refresh=True)
     write_new(SERVICE, f"""[Unit]
 Description=MASC Keeper workspace pool
 After=local-fs.target
@@ -132,7 +146,8 @@ else:
         out.write(sys.argv[1])
 """, authorized)
     run("systemctl", "daemon-reload")
-    run("systemctl", "enable", "--now", SERVICE.name)
+    run("systemctl", "enable", SERVICE.name)
+    run("systemctl", "restart", SERVICE.name)
 
 
 def main():

@@ -14,9 +14,7 @@ let receipt text =
   | exception Yojson.Json_error _ -> Error "the worker installer returned no receipt"
 ;;
 
-(* Synchronous terminal entry point, before entering Eio. Every byte sent to
-   Linux comes from this executable, the matching guest shim or pinned assets. *)
-let prepare ~base_path ~expected_port ~resume =
+let with_command ~base_path ~expected_port ~resume run =
   let* python =
     Masc_cli_onboarding.python (Unix.realpath Sys.executable_name)
     |> Option.to_result ~none:"workspace setup needs Python 3"
@@ -33,11 +31,15 @@ let prepare ~base_path ~expected_port ~resume =
     try Sys.remove path with Sys_error _ -> ()) (fun () ->
     output_string out Embedded_workspace_pool.script;
     close_out out;
-    let argv = Array.of_list
-        ([ python; "-I"; "-B"; path; "--base-path"; base_path; "--source"; source
+    run ([ python; "-I"; "-B"; path; "--base-path"; base_path; "--source"; source
          ; "--expected-port"; string_of_int expected_port ]
-         @ (if resume then [ "--resume" ] else [])) in
-    let channel = Unix.open_process_args_in python argv in
+         @ (if resume then [ "--resume" ] else [])))
+;;
+
+(* The terminal entry point runs before entering Eio. *)
+let prepare ~base_path ~expected_port =
+  with_command ~base_path ~expected_port ~resume:false (fun argv ->
+    let channel = Unix.open_process_args_in (List.hd argv) (Array.of_list argv) in
     let status = ref None in
     let output = Fun.protect
         ~finally:(fun () -> status := Some (Unix.close_process_in channel))
@@ -48,25 +50,40 @@ let prepare ~base_path ~expected_port ~resume =
       Error "worker verification did not finish. The sandbox selection was preserved.")
 ;;
 
-let resume_installed ~base_path =
-  if Sys.file_exists (Filename.concat base_path ".masc/ssh/firecracker/worker.json")
-  then (
-    let resume () =
+let run_resume ~mgr argv =
+  let stdout = Buffer.create 128 in
+  let stderr = Buffer.create 256 in
+  match Eio.Process.run mgr ~stdin:(Eio.Flow.string_source "")
+          ~stdout:(Eio.Flow.buffer_sink stdout) ~stderr:(Eio.Flow.buffer_sink stderr) argv with
+  | () -> receipt (Buffer.contents stdout)
+  | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+  | exception error ->
+    let detail = String.trim (Buffer.contents stderr) in
+    Error (if detail = "" then Printexc.to_string error else detail)
+;;
+
+let resume_installed ~mgr ~base_path =
+  let resume () =
+    if not (Sys.file_exists (Filename.concat base_path ".masc/ssh/firecracker/worker.json"))
+    then Ok ()
+    else
       let* text = Runtime_config_file.load_file_result
           (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path) in
-      let* pool = Config.workspace_pool text in
-      match pool with
-      | Managed_pool { port; _ } ->
-        let* actual = prepare ~base_path ~expected_port:port ~resume:true in
+      let* port = Config.managed_workspace_pool_port text in
+      match port with
+      | None -> Ok ()
+      | Some port ->
+        Log.Server.info "Resuming the managed Linux workspace worker on port %d" port;
+        let* actual = with_command ~base_path ~expected_port:port ~resume:true (run_resume ~mgr) in
         if actual = port then Ok () else Error "unexpected Linux worker port"
-      | No_pool | Operator_pool _ -> Ok ()
-    in
-    let warn detail = Printf.eprintf "MASC Linux worker did not resume. %s\n%!" detail in
-    match resume () with
-    | Ok () -> ()
-    | Error detail -> warn detail
-    | exception Sys_error detail -> warn detail
-    | exception Unix.Unix_error (code, _, _) -> warn (Unix.error_message code))
+  in
+  let warn detail = Log.Server.warn "MASC Linux worker did not resume. %s" detail in
+  match resume () with
+  | Ok () -> ()
+  | Error detail -> warn detail
+  | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+  | exception error -> warn (Printexc.to_string error)
+;;
 ;;
 
 let publish ~base_path ~port ~runtime_config_path ~expected ~worker_port ~selected =
@@ -108,7 +125,9 @@ let configure ~base_path ~port mode =
     Ok (print_endline "Preserved the configured workspace pool preference.")
   | (Firecracker | Off), Operator_pool name ->
     Error ("preserved the operator's default workspace pool " ^ name)
-  | Off, No_pool -> Ok (print_endline "No managed workspace pool is configured.")
+  | Off, No_pool ->
+    Ok (print_endline
+      "Skipped workspace pool setup for this run. Pass --workspace-pool off on subsequent installs or setup runs to skip again.")
   | Off, Managed_pool { port = worker_port; _ } ->
     let* () = save ~worker_port ~selected:false in
     Ok (print_endline "New Keepers require an explicit sandbox. Existing workspaces are unchanged.")
@@ -116,7 +135,7 @@ let configure ~base_path ~port mode =
     let expected_port =
       match expected with Managed_pool pool -> pool.port | No_pool | Operator_pool _ -> 0
     in
-    let* worker_port = prepare ~base_path ~expected_port ~resume:false in
+    let* worker_port = prepare ~base_path ~expected_port in
     let* () = save ~worker_port ~selected:true in
     Ok (Printf.printf
       "Verified Firecracker workspace pool %s on port %d. New Keepers get an offline guest on demand.\n"

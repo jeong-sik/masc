@@ -7,8 +7,18 @@ import { html } from '../../../lib/html'
 import { useLatestRead } from '../../../lib/use-request'
 import { description, endedTurns, evidence, materials, narrate, sameRecord, sameScene, type Mode, type Selection, type Story } from './narration'
 import { observedChanges, PLACES, PLACES_IN_ORDER, type Place, type RecordView, type Scene } from './scene'
+import type { LiveWorldProps } from './use-scene'
 
 const MINUTE = 60_000
+
+// HTML maxlength counts UTF-16 code units. Match String_util.utf8_length
+// without creating an array the size of a pasted document.
+function exceedsQuestionLimit(text: string, maximum: number) {
+  if (text.length <= maximum) return false
+  let count = 0
+  for (const _point of text) if (++count > maximum) return true
+  return false
+}
 
 interface Edition {
   readonly story: Story
@@ -151,6 +161,7 @@ function Report({ edition, point, ended, scene }: Pointer & { edition: Edition; 
 }
 
 interface Props extends Pointer {
+  readonly limits: LiveWorldProps['limits']
   readonly anchor?: Ref<HTMLElement>
   readonly scene: Scene
   readonly pick: Selection | null
@@ -162,7 +173,7 @@ interface Props extends Pointer {
   readonly lost: boolean
 }
 
-export function Guide({ scene, pick: requested, draft, compose, theme, speaker, connected, lost, point, anchor }: Props) {
+export function Guide({ scene, pick: requested, draft, compose, theme, speaker, connected, lost, point, anchor, limits }: Props) {
   const [reader] = useState(currentSessionEpoch)
   const [mode, setMode] = useState<Mode>('observe')
   const words = draft?.words ?? ''
@@ -186,7 +197,10 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
   const settling = PLACES_IN_ORDER.some(place => ['loading', 'stale'].includes(scene[place].state))
   const canFollow = connected && ready && !settling && visible
   const pending = automatic && canFollow && !loading && (!last?.reported || !sameScene(last.reported, scene))
-  const blank = words.trim() === ''
+  const question = words.trim()
+  const blank = !question
+  const tooLong = !!limits && exceedsQuestionLimit(question, limits.questionChars)
+  const excerpt = limits ? `각각 최대 ${limits.excerptChars}자까지 발췌합니다. ` : '서버에서 발췌합니다. '
 
   useEffect(() => {
     const change = () => setVisible(!document.hidden)
@@ -272,10 +286,10 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
     </div>
     <form onSubmit=${(event: SubmitEvent<HTMLFormElement>) => {
       event.preventDefault()
-      if (loading || !ready || (blank && mode === 'imagine')) return
+      if (loading || !ready || tooLong || (blank && mode === 'imagine')) return
       setAutomatic(false)
       setEdition(null)
-      ask(words.trim() || null)
+      ask(question || null)
     }}>
       <div className="wl-flex">
         <label htmlFor="wl-question">${pick?.collection ? collectionName : pick ? PLACES[pick.place] : '세계 전체'}에 관해</label>
@@ -302,29 +316,36 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
             setProblem(null)
           }}>질문 대상 변경 · ${requested?.collection ? collectionName : `${fresh[0].title} · ${fresh[0].line}`}</button>`}
       <textarea ref=${questionRef} id="wl-question" aria-describedby=${moved || (pick && rows[0]) ? 'wl-subject' : undefined}
-        rows="2" maxLength=${2048} value=${words} disabled=${pick && !rows[0] && !words}
+        rows="2" value=${words} disabled=${pick && !rows[0] && !words}
+        aria-invalid=${tooLong ? true : undefined} aria-errormessage=${tooLong ? 'wl-question-limit' : undefined}
         placeholder=${mode === 'imagine' ? '이 규칙이 바뀐다면 어떤 일이 생길까?'
           : pick?.compareTo ? '그 뒤로 어떻게 달라졌어?' : '여기서 지금 무슨 일이 일어나고 있어?'}
         onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => {
           const value = event.currentTarget.value
           compose({ words: value, target: value.trim() ? target ?? bind(scene, pick, rows) : null })
         }} />
+      ${limits && tooLong && html`<small role="alert" className="wl-warning" id="wl-question-limit">
+        질문을 ${limits.questionChars}자 이내로 줄여 주세요. 입력한 내용은 그대로 두었습니다.
+      </small>`}
       <${Scope} gaps=${gaps} />
       <div className="wl-flex">
         ${!moved && html`<${Preview} rows=${rows} focused=${Boolean(pick)} />`}
-        <button type="submit" className="btn-primary" disabled=${!ready || loading || (blank && mode === 'imagine')} aria-busy=${loading}>
+        <button type="submit" className="btn-primary" disabled=${!ready || loading || tooLong || (blank && mode === 'imagine')} aria-busy=${loading}>
           ${mode === 'imagine' ? '가상 장면 보기' : !blank ? '물어보기' : pick?.compareTo ? '변화 해설' : '지금 해설'}
         </button>
       </div>
     </form>
-    <small>${(!pick || pick.place === 'memory') && (scene.memory.memoryScope === 'current'
+    <small>${limits && `질문은 ${limits.questionChars}자까지 보낼 수 있습니다. `}
+      ${(!pick || pick.place === 'memory') && (scene.memory.memoryScope === 'current'
       ? '서버가 현재 공유 중인 기억과 판, 제안한 Keeper, 연결을 원장에서 확인합니다. '
       : '서버가 변경 번호로 당시 기록을 원장에서 확인합니다. ')}
       ${(!pick || pick.collection) && '기본 모델이 조회한 전체 목록의 제목, 상태, 작성자·담당자, 시각과 연결을 보고 자료를 고릅니다. '}
-      ${(!pick || pick.place === 'memory') && '기억 문장은 비밀값을 가린 뒤 끝까지 읽습니다. 저장된 변경 요약과 관계 사유는 각각 최대 720자까지 발췌합니다. '}
-      ${(!pick || pick.place !== 'memory') && '다른 장소의 제목과 발췌는 각각 720자 이내입니다. '}
+      ${(!pick || pick.place === 'memory') && '기억 문장은 비밀값을 가린 뒤 끝까지 읽습니다. 저장된 변경 요약과 관계 사유는 ' + excerpt}
+      ${(!pick || pick.place !== 'memory') && '다른 장소의 제목과 세부 내용은 ' + excerpt}
       ${pick && !pick.collection ? '선택한 기록과 연결 자료' : '선별한 기록'}로 해설과 근거 검토를 따로 요청합니다.${' '}
-      ${(!pick || pick.place === 'memory') && '선별한 기억은 인용에서 빠져도 검토에 보냅니다. '}
+      ${(!pick || pick.place === 'memory') && (pick && !pick.collection
+        ? '선택한 기록과 함께 읽은 기억은 인용에서 빠져도 검토에 보냅니다. '
+        : '선별한 기억은 인용에서 빠져도 검토에 보냅니다. ')}
       ${!pick && '실시간 해설은 변경 시 분당 최대 한 번 요청합니다. '}외부 모델에 자료가 전송될 수 있고 여러 번의 호출로 비용이 발생할 수 있습니다.</small>
   </section>`
 }

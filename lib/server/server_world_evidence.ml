@@ -81,7 +81,9 @@ let nonblank json name =
 ;;
 
 (* A protected value can cross the cut. Always mask a complete field first. *)
-let excerpt text = String_util.utf8_truncate ~max_chars:720 ~suffix:"…" text
+let excerpt text =
+  String_util.utf8_truncate ~max_chars:World_observer_limits.excerpt_chars ~suffix:"…" text
+;;
 
 let provider_field name part =
   let value = name, `String (String_util.to_string part) in
@@ -265,7 +267,9 @@ let read body =
   if Array.length rows = 0
   then Error "expected a nonempty scene with valid paths"
   else if String_util.utf8_length theme > 128
-          || Option.exists (fun text -> not (String.is_valid_utf_8 text) || String_util.utf8_length text > 2048) words
+          || Option.exists (fun text ->
+            not (String.is_valid_utf_8 text)
+            || String_util.utf8_length text > World_observer_limits.question_chars) words
   then Error "expected a short title and question"
   else (
     let+ task =

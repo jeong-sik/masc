@@ -83,7 +83,7 @@ export function LiveWorld(props: LiveWorldProps) {
       <${Inspector} key=${pick?.place ?? 'all'} ...${view} />
       ${canAsk ? html`<${Guide} key=${JSON.stringify([picture, pick, pick?.collection ? memoryRange(scene)
         : !pick || pick.place === 'memory' ? memoryScope : null])}
-          scene=${scene} pick=${pick} anchor=${guide}
+          scene=${scene} pick=${pick} anchor=${guide} limits=${props.limits}
           draft=${draft} compose=${compose}
           theme=${`${title} · ${legendFor(picture)}`} speaker=${VOICES[picture]} connected=${connected} lost=${lost} point=${point} />`
         : html`<aside><h2>${VOICES[picture]}</h2>

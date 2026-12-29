@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { MemoryTabWorldMemoryQuery$data } from '../../../__generated__/MemoryTabWorldMemoryQuery.graphql'
 import { fetchPulseCandleDigest } from '../../../api/candle-relay'
 import { useFollowedReads } from '../../../core/followed-reads'
 import { subscribeObserverResync } from '../../../core/observer'
@@ -18,6 +19,7 @@ import { readSquare } from './world-board'
 const LEDGER = ['candle_ledger'] as const
 
 export interface LiveWorldProps {
+  readonly limits: MemoryTabWorldMemoryQuery$data['worldMemory']['observerLimits'] | null
   readonly memory: WorldMemoryChronology | 'loading' | 'unavailable' | 'stale'
   readonly current: WorldMemoryNow | 'loading' | 'unavailable' | 'stale'
   readonly onRefresh: () => void

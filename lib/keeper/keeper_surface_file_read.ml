@@ -127,14 +127,22 @@ let read ~config ~(meta : Keeper_meta_contract.keeper_meta) ~continuation_channe
            Call.discord_tool_error ~code:Tool_args.Not_found "No such message in that Slack thread"
          | Error File_not_on_message ->
            Call.discord_tool_error ~code:Tool_args.Not_found "No such upload on that Slack message"
-         | Ok (message, file) ->
-           let identity = Keeper_surface_slack_read.message_writer ~base_dir:base_path
-               ~token ~authorize message in
+         | Ok (_, listed_file) ->
+           let file =
+             match listed_file.Slack_file_object.if_creator, listed_file.if_access with
+             | Some _, (None | Some Slack_file_object.Visible) -> listed_file
+             | _ ->
+               (match Slack_rest_client.files_info ~clock ~token ~authorize ~file_id () with
+                | Ok file -> file
+                | Error _ -> { listed_file with if_creator = None })
+           in
+           let identity = Keeper_surface_slack_read.file_writer ~base_dir:base_path
+               ~token ~authorize file in
            let download ~authorize_writer =
              let permitted () = authorize () && authorize_writer () in
-             match message.user_id with
-             | None -> Error (Tool_args.Permission_denied, "The Slack message has no author")
-             | Some created_by ->
+             match file.if_creator with
+             | None -> Error (Tool_args.Permission_denied, "The Slack file has no verified creator")
+             | Some (created_by, _) ->
                Slack.read_file ~base_path ~clock ~keeper_name ~token ~authorize:permitted ~created_by file
                |> Result.map_error slack_failure
            in

@@ -14,6 +14,7 @@ type access =
     scope. Everything else is therefore optional rather than required. *)
 type t =
   { if_id : string
+  ; if_creator : (string * string option) option
   ; if_name : string option
   ; if_mimetype : string option
   ; if_size : int option  (** Bytes. *)

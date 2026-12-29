@@ -45,6 +45,10 @@ val with_writer_teams :
     workspace of its own. A message that names one keeps it, and a writer
     that is a bot or unknown leaves the message without one. *)
 
+val file_writer :
+  kind_of:(user_id:string -> Slack_user_kind.t) ->
+  Slack_file_object.t -> Outside_text_writer.identity
+
 val message_writer :
   kind_of:(user_id:string -> Slack_user_kind.t) ->
   Slack_rest_client.history_message ->

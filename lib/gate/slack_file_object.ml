@@ -5,6 +5,7 @@ type access =
 
 type t =
   { if_id : string
+  ; if_creator : (string * string option) option
   ; if_name : string option
   ; if_mimetype : string option
   ; if_size : int option
@@ -48,6 +49,9 @@ let decode item =
   if not (valid_id if_id) then None
   else Some
        { if_id
+       ; if_creator =
+           Option.map (fun id -> id, Connector_choice.Wire.string "user_team" item)
+             (Connector_choice.Wire.string "user" item)
        ; if_name = Option.bind (string_field "name" item) Connector_file_metadata.display_name
        ; if_mimetype = non_blank_string_field "mimetype" item
        ; if_size =

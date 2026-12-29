@@ -103,6 +103,15 @@ let user_writer ~user_id kind =
   Outside_text_writer.slack_writer ~team_id ~user_id:(Some user_id) ~bot_id
 ;;
 
+let file_writer ~kind_of (file : Slack_file_object.t) =
+  match file.if_creator with
+  | Some (user_id, Some team_id) when Keeper_surface_post.valid_slack_user_id user_id ->
+    Outside_text_writer.slack_writer ~team_id:(Some team_id) ~user_id:(Some user_id) ~bot_id:None
+  | Some (user_id, None) when Keeper_surface_post.valid_slack_user_id user_id ->
+    user_writer ~user_id (kind_of ~user_id)
+  | Some _ | None -> Outside_text_laws.Unknown_writer
+;;
+
 let message_writer ~kind_of (message : Rest.history_message) =
   match message.Rest.user_id, message.Rest.bot_id, message.Rest.team_id with
   | Some user_id, None, None when not (String.equal (String.trim user_id) "") ->

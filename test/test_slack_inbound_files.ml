@@ -81,6 +81,7 @@ let described ?name ?mimetype ?size ?url ?preview if_id : Slack_file_object.t =
   ; if_access = Some Slack_file_object.Visible
   ; if_url_private = url
   ; if_url_private_download = None
+  ; if_creator = None
   ; if_preview_url = preview
   }
 

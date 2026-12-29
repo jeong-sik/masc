@@ -521,7 +521,7 @@ let thread_result_json ~body =
 
 let test_upload_belongs_to_the_exact_live_message () =
   let body = Printf.sprintf {|{"ok":true,"has_more":false,"messages":[
-    {"ts":"1.000001","user":"U1","files":[{"id":"F1"}]},
+    {"ts":"1.000001","user":"U1","files":[{"id":"F1","user":"U2","user_team":"T2"}]},
     {"ts":"1.000002","user":"U2","thread_ts":"1.000001",
      "blocks":[{"type":"image","slack_file":{"id":"F2"},"alt_text":"draft"}]},
     {"ts":"1.000003","user":"U1","thread_ts":"1.000001",
@@ -532,10 +532,19 @@ let test_upload_belongs_to_the_exact_live_message () =
     TR.file_on_message ~thread_ts:(ts root) ~message_ts:(ts id) ~file_id page in
   (match find "1.000002" "F2" with
    | Ok (message, file) ->
-     check (option string) "the reply writer is authoritative" (Some "U2") message.user_id;
-     check string "the reply's file" "F2" file.if_id
+     check (option string) "the reply has a sender" (Some "U2") message.user_id;
+     check string "the reply's file" "F2" file.if_id;
+     check bool "an inline reference alone has no file creator" true
+       (TR.file_writer ~kind_of:(fun ~user_id:_ -> Masc.Slack_user_kind.Unknown) file
+        = Masc.Outside_text_laws.Unknown_writer)
    | Error _ -> fail "expected an inline upload");
-  check bool "a root can be unthreaded" true (Result.is_ok (find "1.000001" "F1"));
+  (match find "1.000001" "F1" with
+   | Ok (message, file) ->
+     check (option string) "the message sharer" (Some "U1") message.user_id;
+     check bool "the file writer is its creator in the creator's workspace" true
+       (TR.file_writer ~kind_of:(fun ~user_id:_ -> Masc.Slack_user_kind.Unknown) file
+        = Masc.Outside_text_laws.Slack_account (Some "T2", "U2"))
+   | Error _ -> fail "expected an unthreaded root upload");
   check bool "the parent cannot lend its upload to a reply" true
     (find "1.000002" "F1" = Error TR.File_not_on_message);
   check bool "the wrong thread cannot authorize a file" true

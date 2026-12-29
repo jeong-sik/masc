@@ -9,13 +9,18 @@ let validate_connection m ~run_id ~configuration_id ~binding =
   let graph = Lane_addon_instance.entries m |> List.filter_map (fun e -> match e.Lane_addon_instance.configuration with
     | Some o when not e.Lane_addon_instance.stopping && e.Lane_addon_instance.run_id = run_id -> Some (o.Lane_addon_retained_binding.id, e.Lane_addon_instance.input_installations)
     | _ -> None) in
-  let graph = (configuration_id, input_installations) :: List.remove_assoc configuration_id graph in
+  let graph = List.to_seq graph |> Hashtbl.of_seq in
+  Hashtbl.replace graph configuration_id input_installations;
+  let complete = Hashtbl.create (Hashtbl.length graph) in
   let rec visit trail id =
-    if List.mem id trail then Error ("cyclic lane_output connection: " ^ String.concat " -> " (List.rev (id :: trail)))
-    else match List.assoc_opt id graph with
+    if Hashtbl.mem complete id then Ok ()
+    else if List.mem id trail then Error ("cyclic lane_output connection: " ^ String.concat " -> " (List.rev (id :: trail)))
+    else match Hashtbl.find_opt graph id with
       | None -> Ok () (* An unavailable upstream has no active dependency edges. *)
-      | Some dependencies -> List.fold_left (fun result dependency ->
-          let* () = result in visit (id :: trail) dependency) (Ok ()) dependencies in
+      | Some dependencies ->
+          let* () = Masc_result_list.iter (visit (id :: trail)) dependencies in
+          Hashtbl.add complete id ();
+          Ok () in
   let* () = visit [] configuration_id in
   Ok input_installations
 

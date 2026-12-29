@@ -1665,7 +1665,7 @@ let shipped_theme_studio_package () = with_directory (fun _root packages directo
   check (list string) "one Exact output under the installation"
     ["palette"] (List.map (fun (output : Lane_addon_types.exact_output) -> output.name) installed.package.exact_outputs);
   check bool "operator declaration" true (installed.authority = Config.Operator_marked);
-  let visibility = unwrap (Lane_addon_binding_visibility.declaration_desired_visibility [installed] [] installed) in
+  let visibility = unwrap (Lane_addon_binding_visibility.declaration_desired_visibility [installed] installed.id) in
   check bool "a shared reader cannot spend the model order" true (visibility = Lane_addon_visibility.Operator_only);
   check int "no records granted" 0
     (List.length (unwrap (Lane_addon_records.grants ~operator_owned:true installed.binding)));

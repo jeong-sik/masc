@@ -51,9 +51,11 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
   let m = Lane_addon_instance.manager config in
   let* (changed,notices_changed),removal=Eio.Mutex.use_ro m.Lane_addon_instance.configuration_mutex (fun () ->
     let snapshot = Lane_addon_instance.offload (fun () -> Lane_addon_config.load ~packages:(Lane_addon_instance.carried_packages m) ~workspace:m.Lane_addon_instance.base_path ~directory) in
-    let desired_visibility visiting d =
-      Lane_addon_binding_visibility.declaration_desired_visibility snapshot.declarations visiting d in
-    m.Lane_addon_instance.configuration_visibility <- Lane_addon_binding_visibility.declaration_visibilities snapshot.declarations;
+    let desired_visibility = Lane_addon_binding_visibility.declaration_desired_visibility snapshot.declarations in
+    m.Lane_addon_instance.configuration_visibility <- List.filter_map
+      (fun (d : Lane_addon_config.declaration) -> match desired_visibility d.id with
+        | Ok visibility -> Some (d.id, visibility)
+        | Error _ -> None) snapshot.declarations;
     let issues = ref snapshot.issues in
     let cleanup_failed = ref [] in
     let add_issue ?id source_path message =
@@ -336,12 +338,12 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
              | [visibility] ->
                  let* () =
                    if d.package.shared_storage then
-                     desired_visibility [] d |> Result.map (Fun.const ())
+                     desired_visibility d.id |> Result.map (Fun.const ())
                      |> Result.map_error (fun message -> Connection_unresolved message)
                    else Ok ()
                  in
                  Ok visibility
-             | [] -> desired_visibility [] d
+             | [] -> desired_visibility d.id
                  |> Result.map_error (fun message -> Connection_unresolved message)
              | _ -> Error (Records_unsettled "declaration has ambiguous retained ownership") in
            let document_owner =

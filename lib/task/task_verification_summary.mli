@@ -7,8 +7,10 @@ val related : verification_id:string -> Yojson.Safe.t -> bool
 type t
 
 val of_rows : task_id:string -> verification_id:string -> Yojson.Safe.t list -> t
-(** Inspect the selected rows together. Contradictory records cannot establish
-    a decision. A replacement is distinct from a correction after rejection. *)
+(** Inspect the selected rows together. A successor can arrive before the
+    original. A replacement establishes supersession, while a correction link
+    alone cannot establish the missing verdict. Contradictory records never
+    establish a decision. *)
 
 val matching_changes : t -> int
 (** Count only the requested verification's own rows, including replays. *)

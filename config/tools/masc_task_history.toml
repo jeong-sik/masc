@@ -3,13 +3,13 @@ name = "masc_task_history"
 domain = "work"
 title = "Task Event History"
 description = """
-Read Task claims, transitions, links and verdicts with notes, newest first. \
-With both receipt IDs, limit=0 gives verification.state and links. \
-submission_only records no verdict. Use limit=1 for verdict details once decided. \
-To read a rejection, use follows_rejected_verification_id as verification_id \
-on that Task. A submission after release and reclaim omits this link. \
-supersedes_verification_id names a replaced pending version. \
-older_changes counts omitted rows."""
+Read what happened to a task, newest first: claims, transitions, links and \
+completion verdicts, with their notes. Use task_id and verification_id from \
+the submission receipt. To read a retained rejection, use the same task_id \
+with follows_rejected_verification_id as verification_id. A new submission \
+after release and reclaim omits the old rejection link. \
+supersedes_verification_id identifies a replaced pending version. \
+older_changes says how many more the limit left out."""
 
 [[params]]
 name = "task_id"
@@ -20,10 +20,17 @@ description = "Task ID (e.g., 'task-001')"
 [[params]]
 name = "verification_id"
 type = "string"
-description = "Select this submission and its verdict before limiting rows."
+description = "Filter to this exact submission and its verdict before applying the limit."
 
 [[params]]
 name = "limit"
 type = "integer"
-description = "Max rows (default 50). Use 0 with both IDs for a summary."
+description = "Most changes to return (default: 50)"
 default = 50
+
+[help]
+when_to_use = """
+Use task_id and verification_id together. For just the decision, use limit=0 \
+and inspect verification.state. submission_only leaves the verdict unknown. \
+For the reason after a decision, use limit=1. For the handoff, request both rows."""
+doc_refs = ["docs/guides/KEEPER-TASK-QUERIES.md#follow-one-submission-across-turns"]

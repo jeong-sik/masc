@@ -103,6 +103,7 @@ let read ?verification_id config ~task_id =
 
 let page ?verification_id config ~task_id ~limit =
   let open Result.Syntax in
+  let limit = max 0 limit in
   let response fields changes older unreadable =
     `Assoc
       (fields @

@@ -381,7 +381,7 @@ let handle_tasks ~tool_name ~start_time ctx args =
 
 let handle_task_history ~tool_name ~start_time ctx args =
   let task_id = get_string args "task_id" "" in
-  let limit = max 0 (get_int args "limit" 50) in
+  let limit = get_int args "limit" 50 in
   let verification_id =
     match args with
     | `Assoc fields -> List.assoc_opt "verification_id" fields

@@ -962,6 +962,30 @@ let test_verification_read_after_replay () =
     "indeterminate" (state (ask "v3"));
   Alcotest.(check string) "a correction cannot name an approval as a rejection"
     "indeterminate" (state (ask "v4"));
+  (* After an interruption either successor can be visible first. Neither
+     link supplies the unobserved submission time or a judge's decision. *)
+  link ~id:"v5" ~origin:"awaiting_verification" ~kind:"supersedes_verification_id";
+  link ~id:"v6" ~origin:"in_progress" ~kind:"follows_rejected_verification_id";
+  let linked id expected key =
+    let page = ask id in
+    let info = member "verification" page in
+    Alcotest.(check (pair string string)) "the known edge outlives its predecessor's body"
+      (expected, "next-" ^ id) (state page, member key info |> to_string);
+    Alcotest.(check int) "the successor never contributes an original change" 0
+      (member "older_changes" page |> to_int);
+    Alcotest.(check bool) "the link supplies neither timestamp nor authority" true
+      (List.for_all (fun k -> member k info = `Null)
+         ["submitted_at"; "decided_at"; "authority_actor"])
+  in
+  linked "v5" "superseded" "superseded_by_verification_id";
+  linked "v6" "indeterminate" "followed_by_verification_id";
+  List.iter (append_line path)
+    [submit "v5"; submit "v6";
+     decide ~id:"v6" ~verdict:"rejected" ~after:"in_progress" ~details:{|"reason":"revise"|}];
+  Alcotest.(check string) "late original stays superseded" "superseded" (state (ask "v5"));
+  let corrected = ask_history ~config ~task_id ~verification_id:"v6" (-1) in
+  Alcotest.(check (pair string int)) "only the delayed verdict confirms rejection"
+    ("rejected", 2) (state corrected, member "older_changes" corrected |> to_int);
   Alcotest.(check bool) "a Task-only read never guesses which submission to inspect" true
     (ask_history ~config ~task_id 0 |> member "verification" = `Null)
 ;;

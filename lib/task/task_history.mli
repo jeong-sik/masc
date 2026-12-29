@@ -24,7 +24,8 @@ val read :
 val page :
   ?verification_id:string -> Workspace_core.config -> task_id:string -> limit:int ->
   (Yojson.Safe.t, Dated_jsonl.read_error) result
-(** The history tool's page. With an exact verification and zero rows,
+(** The history tool's page. The minimum limit is zero. With an exact
+    verification and zero rows,
     [verification] describes the matching ledger evidence without returning
     notes, reasons or handoff bodies. A successor is identified only by a
     recorded link on the same Task. It never contributes a verdict or a row

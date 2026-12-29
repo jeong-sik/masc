@@ -34,6 +34,7 @@ type facts =
 type observation =
   | Not_observed
   | Indeterminate
+  | Correction_only of string
   | Observed of facts
 
 type t =
@@ -114,11 +115,13 @@ let observe ~task_id ~verification_id progress row =
         (* Only the edge points back to the requested verification. Never
            inherit the successor's submission body or its later decision. *)
         let* edge = previous in
-        let next = match edge with
-          | Replacement _ -> Replacement id
-          | Correction _ -> Correction id
+        let* next = match edge with
+          | Replacement parent when String.equal parent verification_id ->
+              record facts.next (Replacement id)
+          | Correction parent when String.equal parent verification_id ->
+              record facts.next (Correction id)
+          | Replacement _ | Correction _ -> None
         in
-        let* next = record facts.next next in
         Some { facts with next })
   | Event (Verdict { task_id = task; verdict; _ })
     when String.equal task task_id && String.equal id verification_id ->
@@ -129,12 +132,16 @@ let observe ~task_id ~verification_id progress row =
 ;;
 
 let classify facts =
-  match facts.decision, facts.next with
-  | None, _ ->
-      (match facts.submission with None -> Not_observed | Some _ -> Observed facts)
-  | Some _, None -> Observed facts
-  | Some _, Some (Replacement _) -> Indeterminate
-  | Some { verdict; _ }, Some (Correction _) ->
+  (* Even the predecessor's own rows may be missing during outbox replay.
+     Keep the successor's explicit edge but never supply a missing verdict. *)
+  match facts.submission, facts.decision, facts.next with
+  | None, None, None -> Not_observed
+  | None, None, Some (Correction id) -> Correction_only id
+  | None, None, Some (Replacement _)
+  | Some _, None, _
+  | _, Some _, None -> Observed facts
+  | _, Some _, Some (Replacement _) -> Indeterminate
+  | _, Some { verdict; _ }, Some (Correction _) ->
       (match verdict with
        | Verdict.Approved -> Indeterminate
        | Verdict.Rejected -> Observed facts)
@@ -157,6 +164,7 @@ let to_yojson t =
     match t.observation with
     | Not_observed -> "not_observed", []
     | Indeterminate -> "indeterminate", []
+    | Correction_only id -> "indeterminate", [ "followed_by_verification_id", `String id ]
     | Observed { submission; decision; next } ->
         let submitted = match submission with
           | None -> []

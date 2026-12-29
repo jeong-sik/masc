@@ -12,6 +12,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-screen'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { KeeperSlackBotSection } from './keeper-slack-bot-section'
+import { resolveRoute } from '../../routes/router'
 import { KeeperSlackCards } from './keeper-slack-cards'
 import { SLACK_REQUIRED_BOT_SCOPES } from '../runtime/slack-agent-manifest'
 
@@ -350,13 +351,13 @@ describe('KeeperSlackBotSection', () => {
   it('tells an Admin who may not manage the people that the owner does it, once there is a bot', async () => {
     const words = '주인 등록과 초대는 이 Keeper의 소유자가 합니다.'
     answerConnector(slackRow([keeperApp('mina')]))
-    const others = render(html`<${KeeperSlackCards} keeperName="mina" canManagePeople=${false} />`)
+    const others = render(html`<${KeeperSlackCards} route=${resolveRoute('/keepers/mina/config')} keeperName="mina" canManagePeople=${false} />`)
     expect(await others.findByText(words)).toBeTruthy()
     others.unmount()
     resourceCache.clearAll()
 
     answerConnector(slackRow([]))
-    const none = render(html`<${KeeperSlackCards} keeperName="mina" canManagePeople=${false} />`)
+    const none = render(html`<${KeeperSlackCards} route=${resolveRoute('/keepers/mina/config')} keeperName="mina" canManagePeople=${false} />`)
     expect(await none.findByTestId('keeper-slack-bot-none')).toBeTruthy()
     expect(none.queryByText(words)).toBeNull()
   })

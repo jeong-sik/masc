@@ -35,7 +35,14 @@ export interface RefusedPatchFile {
 
 /** Whether the patches let an invited guest's request reach the Keeper. */
 export type SlackGuestPath =
-  | { readonly state: 'open' | 'not_wired' }
+  | {
+    readonly state: 'open'
+    /** The kinds of call that wait for a person because of a guest. Null when the server could not read the rules. */
+    readonly asks: readonly string[] | null
+    /** Whether each answer to a guest is reviewed before it goes. */
+    readonly reviewed: boolean
+  }
+  | { readonly state: 'not_wired' }
   | { readonly state: 'off' | 'writer_filtered' | 'not_vouched'; readonly patchId: string }
   | { readonly state: 'unreadable'; readonly files: readonly RefusedPatchFile[] }
 
@@ -112,10 +119,22 @@ function decodeInvitation(row: Record<string, unknown>): SlackInvitation {
   return { invitationId, issuedAtMs, expiresAtMs }
 }
 
+function decodeAsks(raw: unknown): readonly string[] | null {
+  if (raw === null) return null
+  if (!Array.isArray(raw)) throw new Error('Missing approval rules of the guest path')
+  return raw.map((kind: unknown) => {
+    const name = nonEmptyString(kind)
+    if (!name) throw new Error('Invalid approval rule of the guest path')
+    return name
+  })
+}
+
 function decodeGuestPath(raw: unknown): SlackGuestPath {
   if (!isRecord(raw)) throw new Error('Invalid guest path')
   switch (raw.state) {
     case 'open':
+      if (typeof raw.reviewed !== 'boolean') throw new Error('Missing answer review of the guest path')
+      return { state: raw.state, asks: decodeAsks(raw.asks), reviewed: raw.reviewed }
     case 'not_wired':
       return { state: raw.state }
     case 'off':

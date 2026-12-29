@@ -29,4 +29,6 @@ val path_state
   -> Slack_guest_routes.path_state
 (** How the Keeper's guest path stands by the patches on disk and the accounts
     now. A file that was refused is named when it may hold the path, or when
-    it would keep {!open_path} from saving one. *)
+    it would keep {!open_path} from saving one. An open path also says what
+    its Keeper's rules hold for a person because of a guest, read as a turn
+    reads them, and whether the answer cable names a reviewer. *)

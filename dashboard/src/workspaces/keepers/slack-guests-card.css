@@ -23,7 +23,31 @@
   background: var(--color-status-ok);
 }
 
+.sg-status[data-tone="neutral"] .sg-now::before { background: currentColor; }
 .sg-status[data-tone="warn"] .sg-now::before { background: var(--color-status-warn); }
+
+.sg-checks {
+  display: grid;
+  gap: var(--sp-3);
+  margin: 0;
+}
+
+.sg-checks > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+}
+
+.sg-checks dt { font-weight: 600; }
+
+.sg-checks dd { margin: 0; }
+
+.sg-check-hint {
+  grid-column: 1 / -1;
+  color: var(--color-fg-muted);
+  font-size: var(--fs-12);
+}
 
 .sg-team { color: var(--color-fg-muted); }
 

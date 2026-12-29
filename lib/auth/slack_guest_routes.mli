@@ -18,9 +18,20 @@ type refused_file =
   ; reason : string
   }
 
+(** What the approval rules of the patches hold for a person when a guest's
+    words are in the conversation. *)
+type guest_asks =
+  | Asks of Outside_text_laws.effect_kind list  (** [[]] when no rule names guests. *)
+  | Asks_unread
+      (** The rules could not be read. Every call that leaves the conversation
+          is held then ({!Outside_text_laws.decide}). *)
+
 (** Whether a guest's request can reach the Keeper through the patches now. *)
 type path_state =
-  | Path_open
+  | Path_open of
+      { asks : guest_asks
+      ; reviewed : bool  (** A walk reviews each answer to a guest before it goes. *)
+      }
   | Path_not_wired  (** Issuing a code opens one. *)
   | Path_off of { patch_id : string }
   | Path_writer_filtered of { patch_id : string }
@@ -82,7 +93,9 @@ val withdraw :
     the server could not read them. No Slack IDs or invitation data are
     disclosed to another manager.
 
-    The owner also reads [guest_path] ({!path_state}) and [former_guests]: the
+    The owner also reads [guest_path] ({!path_state}), where an open path says
+    what waits for a person in [asks] ([null] for {!Asks_unread}) and whether
+    answers are [reviewed], and [former_guests]: the
     accounts let in before this registration, which nothing admits until they
     are invited again. An unregistered or suspended owner reads their number
     as [former_guest_count]. *)

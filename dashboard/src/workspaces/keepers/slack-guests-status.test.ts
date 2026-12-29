@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { slackGuestStatus } from './slack-guests-status'
+import { heldGuestStatus, slackGuestStatus } from './slack-guests-status'
 import type { SlackGuests } from './slack-guests-wire'
 
 const account = { teamId: 'T0', slackUserId: 'U0' }
 const grant = { ...account, grantId: 'g', displayName: null, revocationPending: false }
 const base: SlackGuests = {
-  owner: { state: 'active', ...account }, guestPath: { state: 'open' },
+  owner: { state: 'active', ...account }, guestPath: { state: 'open', asks: [], reviewed: true },
   formerGuests: [], formerGuestCount: 0, grants: [], invitations: [],
 }
 
@@ -62,5 +62,27 @@ describe('slackGuestStatus', () => {
     expect(withGrants.next).not.toBeNull()
     expect(withoutGrants.next).not.toBeNull()
     expect(withGrants.next).not.toBe(withoutGrants.next)
+  })
+})
+
+describe('heldGuestStatus', () => {
+  const invited: SlackGuests = { ...base, grants: [grant] }
+
+  it('takes the place of a working status while approvals wait', () => {
+    expect(slackGuestStatus(invited).tone).toBe('ok')
+    const status = heldGuestStatus(invited, 2)
+    expect(status?.tone).toBe('warn')
+    expect(status?.now).toContain('2건')
+    expect(status?.next).toContain('1명')
+  })
+
+  it.each<[string, SlackGuests, number]>([
+    ['nothing waits', invited, 0],
+    ['nobody is invited', base, 1],
+    ['the only guest is being removed', { ...base, grants: [{ ...grant, revocationPending: true }] }, 1],
+    ['the path is shut, which is the first thing to fix', { ...invited, guestPath: { state: 'off', patchId: 'guests' } }, 1],
+    ['the owner has to register again', { ...invited, owner: { state: 'suspended' }, guestPath: null }, 1],
+  ])('leaves the ordinary status when %s', (_when, guests, waiting) => {
+    expect(heldGuestStatus(guests, waiting)).toBeNull()
   })
 })

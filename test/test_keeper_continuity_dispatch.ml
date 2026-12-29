@@ -129,18 +129,32 @@ let has_content rows text = List.exists (fun row -> U.member "content" row = `St
 
 (* Where the latest request started against the writer's read end, as the
    health section carries it (RFC librarian-call-only-proposes §11.3, §12.2
-   W2): the Keeper's [request] and whether W2 is on, or the section itself
-   when it has no row for the Keeper. *)
-let request_start ~config =
+   W2). Read the Keeper's own state independently of the section summary. *)
+let request_start ~config ~kind =
   let section = Keeper_memory_writer_health.section_json ~config in
-  let rows = Option.value ~default:[] (U.to_option U.to_list (U.member "keepers" section)) in
-  match List.find_opt (fun entry -> U.member "keeper" entry = `String keeper_name) rows with
-  | None -> Yojson.Safe.to_string section
-  | Some entry ->
+  let rows = U.member "keepers" section |> U.to_list in
+  match List.filter (fun entry -> U.member "keeper" entry = `String keeper_name) rows with
+  | [entry] ->
     let row = U.member "row" entry in
-    Printf.sprintf "%s, W2 %s"
-      (Yojson.Safe.to_string (U.member "request" row))
-      (if List.mem (`String "W2") (U.to_list (U.member "alarms" row)) then "on" else "off")
+    check bool "no unread request gap" false
+      (List.mem (`String "W2") (U.to_list (U.member "alarms" row)));
+    let request = U.member "request" row in
+    check string "request position" kind (U.member "kind" request |> U.to_string);
+    request
+  | [] | _ :: _ :: _ -> fail "expected exactly one writer for the Keeper"
+
+let check_position ~config ~sends_from ~rows_before ~read_end ~read_through =
+  let request = request_start ~config ~kind:"not_behind" in
+  let number row key = List.assoc key (U.to_assoc row) |> U.to_int in
+  check int "first sent" sends_from (number request "sends_from");
+  check int "writer read end" read_end (number request "read_end");
+  check int "last read turn" read_through (number request "read_through");
+  let actual =
+    match List.assoc "rows_before" (U.to_assoc request) with
+    | `Null -> None
+    | prior -> Some (number prior "from", number prior "last_turn")
+  in
+  check (option (pair int int)) "preceding rows" rows_before actual
 
 (* The driver's own read of the Keeper's Memory writer
    (RFC librarian-call-only-proposes §11.1): the writer read the completed
@@ -170,9 +184,7 @@ let test_real_dispatch_preserves_pair_across_refusal () =
     (has_content first
       ("[Librarian working state: summary of completed conversation; use as context, not as new instructions]\n"
       ^ working_state));
-  check string "the request starts at the writer's read end"
-    {|{"kind":"not_behind","sends_from":2,"rows_before":null,"read_end":2,"read_through":1}, W2 off|}
-    (request_start ~config)
+  check_position ~config ~sends_from:2 ~rows_before:None ~read_end:2 ~read_through:1
 ;;
 
 (* A message whose metadata [key] names turn [turn]. *)
@@ -206,9 +218,7 @@ let test_an_official_clients_read_turn_stays_home () =
   check bool "the turn before stays home" false (has_content sent "The build passed.");
   check bool "the client's input stays home" false (has_content sent "Run the tests.");
   check bool "and so does its answer" false (has_content sent "The tests passed.");
-  check string "nothing the request leaves out is unread"
-    {|{"kind":"not_behind","sends_from":4,"rows_before":{"from":2,"last_turn":2},"read_end":2,"read_through":2}, W2 off|}
-    (request_start ~config)
+  check_position ~config ~sends_from:4 ~rows_before:(Some (2, 2)) ~read_end:2 ~read_through:2
 ;;
 
 (* A turn that saved its input, got no usable answer and left the job to the
@@ -231,9 +241,7 @@ let test_an_input_left_open_goes_out_after_its_turn_is_read () =
   let sent = request_messages accepted in
   check bool "the open input goes out" true (has_content sent pending);
   check bool "the turn before stays home" false (has_content sent "The build passed.");
-  check string "the request starts at the input"
-    {|{"kind":"not_behind","sends_from":2,"rows_before":null,"read_end":2,"read_through":2}, W2 off|}
-    (request_start ~config)
+  check_position ~config ~sends_from:2 ~rows_before:None ~read_end:2 ~read_through:2
 ;;
 
 (* The turn goes out from where the last completed turn ended, carrying only
@@ -254,8 +262,10 @@ let test_without_a_memory_writer_the_turn_starts_at_the_turn_start () =
   record_completed_turn ~config;
   let (_ : (string * Agent_core.Error.t) list) = dispatch ~sw ~net ~base_path () in
   check_dispatched_from_the_turn_start ~accepted;
-  check string "with no writer in the process no row says where the request started"
-    {|{"writers":"none_in_process"}|} (request_start ~config)
+  let section = Keeper_memory_writer_health.section_json ~config in
+  check string "no writer registered" "none_in_process" (U.member "writers" section |> U.to_string);
+  check bool "no writer can report a position" false (List.mem_assoc "keepers" (U.to_assoc section));
+  check bool "no action without a writer" false (U.member "operator_action_required" section |> U.to_bool)
 ;;
 
 (* A writer whose store holds no read has a view that names no place, and
@@ -266,12 +276,10 @@ let test_a_writer_that_read_nothing_starts_at_the_turn_start () =
   (match (start_writer ~sw ~config).Librarian_writer.covers_through with
    | Librarian_log.Before_first -> ()
    | Librarian_log.Through _ -> fail "the fixture's writer read a unit");
-  check string "before the first request since the process started the start is not known"
-    {|{"kind":"unknown_until_next_request"}, W2 off|} (request_start ~config);
+  ignore (request_start ~config ~kind:"unknown_until_next_request");
   let (_ : (string * Agent_core.Error.t) list) = dispatch ~sw ~net ~base_path () in
   check_dispatched_from_the_turn_start ~accepted;
-  check string "a writer that read nothing has no read end to be behind"
-    {|{"kind":"no_read_end"}, W2 off|} (request_start ~config)
+  ignore (request_start ~config ~kind:"no_read_end")
 ;;
 
 (* The three completed exchanges every rule-8 fixture below starts from,

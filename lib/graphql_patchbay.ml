@@ -2215,10 +2215,6 @@ let make_fields (type ctx)
           | Ok { config; caller; reader; actor } ->
               let create_only = Option.value create_only ~default:false in
               let outcome =
-                Patchbay_patch_audit.change ~config ~actor
-                  ~action:Audit_log.Save_patch ~patch_id:id
-                  ~refusal:Graphql_patch_edits.save_refusal
-                @@ fun () ->
                 match
                   Result.map
                     (fun expected_revision ->
@@ -2230,16 +2226,24 @@ let make_fields (type ctx)
                     Graphql_patch_edits.Save_patch_validation_failure
                       "Use either createOnly or expectedRevision for a save."
                 | Ok (Some replaces) ->
+                    (* The row follows the write, before the answer is drawn. *)
+                    let stored =
+                      Patchbay_patch_audit.change ~config ~actor
+                        ~action:Audit_log.Save_patch ~patch_id:id
+                        ~refusal:Patchbay_patch_audit.save_refusal
+                        (fun () ->
+                          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                            (fun () -> Patch_store.save ~config ~caller ~replaces ~id ~toml))
+                    in
                     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                      (fun () -> Graphql_patch_edits.save_patch ~config ~caller ~reader ~replaces ~id ~toml)
+                      (fun () -> Graphql_patch_edits.save_answer ~config ~reader stored)
               in
               Ok
                 (match outcome with
                 | Graphql_patch_edits.Save_patch_ok patch ->
                     announce_stored ();
                     save_patch_as_success patch
-                | Graphql_patch_edits.Save_patch_validation_failure reason
-                | Graphql_patch_edits.Save_patch_revision_conflict reason ->
+                | Graphql_patch_edits.Save_patch_validation_failure reason ->
                     save_patch_as_validation_failure reason
                 | Graphql_patch_edits.Save_patch_walk_law_failure refusals ->
                     save_patch_as_walk_law_failure refusals
@@ -2259,15 +2263,16 @@ let make_fields (type ctx)
           | Error msg -> Error msg
           | Ok { config; caller; actor; reader = (_ : Lane_addon_visibility.reader) } ->
               let outcome =
-                Patchbay_patch_audit.change ~config ~actor
-                  ~action:Audit_log.Delete_patch ~patch_id:id
-                  ~refusal:Graphql_patch_edits.delete_refusal
-                @@ fun () ->
                 match revision_read expected_revision with
                 | Error reason -> Graphql_patch_edits.Delete_patch_validation_failure reason
                 | Ok expected_revision ->
-                    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                      (fun () -> Graphql_patch_edits.delete_patch ~config ~caller ~id ~expected_revision)
+                    Patchbay_patch_audit.change ~config ~actor
+                      ~action:Audit_log.Delete_patch ~patch_id:id
+                      ~refusal:Patchbay_patch_audit.delete_refusal
+                      (fun () ->
+                        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                          (fun () -> Patch_store.delete ~config ~caller ~id ~expected_revision))
+                    |> Graphql_patch_edits.delete_answer
               in
               Ok
                 (match outcome with
@@ -2278,8 +2283,7 @@ let make_fields (type ctx)
                     delete_patch_as_not_found missing_id
                 | Graphql_patch_edits.Delete_patch_authority_denied reason ->
                     delete_patch_as_authority_denied reason
-                | Graphql_patch_edits.Delete_patch_validation_failure reason
-                | Graphql_patch_edits.Delete_patch_revision_conflict reason ->
+                | Graphql_patch_edits.Delete_patch_validation_failure reason ->
                     delete_patch_as_validation_failure reason
                 | Graphql_patch_edits.Delete_patch_storage_failure failure ->
                     delete_patch_as_storage_failure

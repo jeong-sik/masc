@@ -41,8 +41,6 @@ type save_patch_outcome =
   | Save_patch_walk_law_failure of Patchbay_wiring.refusal list
   | Save_patch_authority_denied of string
   | Save_patch_already_exists of string
-  | Save_patch_revision_conflict of string
-      (** Carries the sentence the editor reads. *)
   | Save_patch_storage_failure of Patchbay_patch_store.storage_failure
 
 type delete_patch_outcome =
@@ -50,16 +48,11 @@ type delete_patch_outcome =
   | Delete_patch_not_found of string
   | Delete_patch_authority_denied of string
   | Delete_patch_validation_failure of string
-  | Delete_patch_revision_conflict of string
-      (** Carries the sentence the editor reads. *)
   | Delete_patch_storage_failure of Patchbay_patch_store.storage_failure
 
-(** What the audit row of the mutation says, for {!Patchbay_patch_audit.change}. *)
-
-val save_refusal : save_patch_outcome -> Patchbay_patch_audit.refusal option
-val delete_refusal : delete_patch_outcome -> Patchbay_patch_audit.refusal option
-
-val save_patch : config:Workspace_utils.config -> caller:Patchbay_toml.caller -> reader:Lane_addon_visibility.reader -> replaces:Patchbay_patch_store.replaces -> id:string -> toml:string -> save_patch_outcome
+val save_answer : config:Workspace_utils.config -> reader:Lane_addon_visibility.reader -> Patchbay_patch_store.save_outcome -> save_patch_outcome
+(** What the mutation answers for a save the store has settled. A stored patch
+    is drawn from the files as they are now. *)
 
 val view_draft : config:Workspace_utils.config -> reader:Lane_addon_visibility.reader -> caller:Patchbay_toml.caller option -> Graphql_patchbay_dock.draft -> (Graphql_patch_view.patch_view, string) result
 
@@ -69,4 +62,4 @@ val dock_patch : config:Workspace_utils.config -> reader:Lane_addon_visibility.r
 
 val dock_targets : config:Workspace_utils.config -> reader:Lane_addon_visibility.reader -> caller:Patchbay_toml.caller -> Graphql_patchbay_dock.drag -> Graphql_patchbay_dock.drag_outcome
 
-val delete_patch : config:Workspace_utils.config -> caller:Patchbay_toml.caller -> id:string -> expected_revision:Agent_core_sha256.t option -> delete_patch_outcome
+val delete_answer : Patchbay_patch_store.delete_outcome -> delete_patch_outcome

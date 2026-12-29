@@ -36,6 +36,6 @@ export function guestPathKeepers(patch: Pick<PatchbayPatch, 'enabled' | 'cables'
 export function guestsLostWarning(stored: PatchbayPatch | null): string | null {
   const keepers = stored === null ? [] : guestPathKeepers(stored)
   if (keepers.length === 0) return null
-  return `삭제하면 ${keepers.join(', ')}의 Slack 손님이 답을 받지 못합니다. `
+  return `${keepers.join(', ')}에 초대한 Slack 손님이 있으면, 삭제한 뒤에는 답을 받지 못합니다. `
     + '패치를 끄면 설정은 남지만, 꺼 둔 동안에는 손님이 답을 받지 못합니다.'
 }

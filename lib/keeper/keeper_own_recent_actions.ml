@@ -383,10 +383,13 @@ let digest_failures ?(limit = 8) (turns : turn list) : failure_digest list =
 
 let with_notices ~config ~conversation ~keeper_name turns =
   let source (turn : turn) (call : call) =
-    match call.outcome, call.provenance.trace_id with
-    | Delegate_call (Receipt { admission = `New; _ } as receipt), Some trace_id ->
-      Some (Ids.Turn_ref.make ~trace_id ~absolute_turn:turn.turn_id, receipt)
-    | _ -> None
+    match call.outcome with
+    | Delegate_call (Receipt { admission = `New; _ } as receipt) ->
+      Option.map (fun trace_id ->
+        Ids.Turn_ref.make ~trace_id ~absolute_turn:turn.turn_id, receipt)
+        call.provenance.trace_id
+    | Delegate_call (Receipt { admission = `Existing; _ } | No_receipt)
+    | Ok_call | Posted_call _ | Failed_call _ | Deferred_call | Unrecorded_call -> None
   in
   let requests = List.concat_map (fun turn -> List.filter_map (source turn) turn.calls) turns in
   match requests with

@@ -1708,7 +1708,7 @@ let test_direct_delegation_receipts () =
   check bool "the prompt receives the operation id" true (contains ~needle:"op-b" rendered);
   log 1 "exec-a" "conflict";
   check identities "duplicate execution cannot select either operation" ["peer", "op-b"] (keys ());
-  let chat_end = match Chat.open_transcript ~base_dir:base_path ~keeper_name with
+  let chat_end = match Chat.open_transcript ~base_dir:base_path ~keeper_name:meta.name with
     | Ok (Some transcript) -> transcript.rows_end
     | Ok None -> fail "no transcript" | Error detail -> fail detail in
   Masc_test_deps.clear_session_record record ~next_turn:(turn 6) ~chat_end;

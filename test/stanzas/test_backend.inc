@@ -15,6 +15,7 @@
   fd_read_exact
   masc.masc_backend
   masc.masc_workspace
+  masc.monotonic_deadline
   masc.masc_process
   masc.storage_locking
   masc.config_dir_resolver

@@ -147,7 +147,9 @@ module FileSystem : sig
       do not participate in this read-modify-write protocol. *)
   val atomic_update : t -> string -> f:(string option -> string) -> string result
 
-  (** Health check *)
+  (** Create an exclusive, per-call probe and remove it. A write failure is
+      an [Error]. A removal failure returns [is_healthy = false] with the
+      elapsed time through that attempt. *)
   val health_check : t -> health_result result
 end
 

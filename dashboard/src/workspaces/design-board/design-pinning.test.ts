@@ -727,17 +727,18 @@ it('retains focus on a surviving pin or stage when removing pins and leaves Cmd+
   await waitFor(() => expect(screen.queryByRole('button', { name: '남긴 말: 더 작게' })).toBeNull())
   expect(document.activeElement).toBe(document.querySelector('.db-stage'))
 
-  // PinInHand ignores Cmd+ArrowLeft (browser navigation) while unmodified ArrowLeft still moves the pin.
+  // PinInHand ignores Cmd+ArrowLeft (browser navigation) while unmodified ArrowLeft moves the pin by -8px (195 -> 187).
   await press('그림에 말 남기기')
   const pinInHand = await screen.findByRole('button', { name: /핀\. 화살표/ }) as HTMLButtonElement
-  const initialLeft = pinInHand.style.left
   const cmdLeft = createEvent.keyDown(pinInHand, { key: 'ArrowLeft', metaKey: true })
   fireEvent(pinInHand, cmdLeft)
   expect(cmdLeft.defaultPrevented).toBe(false)
-  expect(pinInHand.style.left).toBe(initialLeft)
 
   const plainLeft = createEvent.keyDown(pinInHand, { key: 'ArrowLeft' })
   fireEvent(pinInHand, plainLeft)
   expect(plainLeft.defaultPrevented).toBe(true)
-  expect(pinInHand.style.left).not.toBe(initialLeft)
+
+  await press('이대로 두세요')
+  await waitFor(() => expect(sentPins()).toHaveLength(3))
+  expect(sentPins()[2]).toMatchObject({ draft: 4, x: 187, y: 550, say: '이대로 두세요' })
 })

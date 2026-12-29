@@ -168,8 +168,9 @@ workflows run no builds or tests.
 The request workflow skips events that cannot change what the worker does: a
 review or push on a draft, any event on a pull request that closed without
 merging, a review on a closed pull request, a title or body edit, a review
-edit, and a comment that leaves the formal review decision unchanged.
-A comment cannot cancel a pending approval in the same stack.
+edit, a comment that leaves the formal review decision unchanged, and a push
+or change request on a pull request without an Auto-merge reservation.
+None of these can cancel a pending approval in the same stack.
 A skipped request starts no runner and no worker job. Marking a draft
 Ready reads its reviews again, so nothing submitted while it was a draft is
 lost.

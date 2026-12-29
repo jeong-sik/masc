@@ -497,11 +497,12 @@ class OutputExercise:
             sys.executable, "-B", path, "--port", str(station.port), "--channel", "main",
             "--seconds", "24", "--out", recording, stdout=asyncio.subprocess.PIPE,
         )
-        if self.links:
-            self.receivers = asyncio.create_task(exercise(path, station.port, self.folder))
         # Durations of the calibration programme, independent of browser timers.
         for duration, name in ((3, "refused"), (4, "master"), (3, "replace"), (2, "announcer")):
             await asyncio.sleep(duration)
+            if self.links and name == "refused":
+                # Start after the HLS recorder so relay clients join a later segment.
+                self.receivers = asyncio.create_task(exercise(path, station.port, self.folder))
             if name == "replace":
                 self.master.write_bytes((self.home / "test_refused.mp3").read_bytes())
                 self.changes.append({"source": name, "at": station.air.clock()})
@@ -531,6 +532,7 @@ class OutputExercise:
             if self.receivers:
                 receipts = await self.receivers
                 await asyncio.to_thread(compare, self.folder, FORMATS[self.format][1], receipts)
+                assert any(row["source_aac_index"] > 0 for row in receipts), "No late receiver"
                 await asyncio.to_thread(reject_short_capture, path, self.folder, self.format, self.channels)
                 await reject_different_audio(path, self.folder)
 

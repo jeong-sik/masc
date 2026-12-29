@@ -158,7 +158,8 @@ let run ?deadline_s env ~case ~trial ~new_candidate_id ~worker ~record ~blind =
         | Independent_forks -> staged Independent [] case.stages
       with
       | Eio.Time.Timeout -> Timed_out
-      | (Failure _ | Unix.Unix_error _ | Sys_error _ | Eio.Io _) as error ->
+      | (Failure _ | Unix.Unix_error _ | Sys_error _ | Eio.Io _
+        | Fun.Finally_raised (Failure _ | Unix.Unix_error _ | Sys_error _ | Eio.Io _)) as error ->
         Harness_error (Printexc.to_string error) in
     let last_parent_ms = match !observed with
       | [] -> None | (_, ms, _) :: _ -> Some ms in

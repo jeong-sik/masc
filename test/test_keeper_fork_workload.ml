@@ -87,10 +87,15 @@ let compared_batches () =
    | _ -> Alcotest.fail "the trial did not record all three configurations in order")
 ;;
 
-type fixture_mode = Healthy | Refusal | Harness_failure
+type fixture_mode = Healthy | Refusal | Harness_failure | Request_timeout
 
 let evidence_case mode =
   Eio_main.run @@ fun env ->
+  let prior_fs = Fs_compat.get_fs_opt () in
+  Fs_compat.set_fs env#fs;
+  Fun.protect ~finally:(fun () -> match prior_fs with
+    | None -> Fs_compat.clear_fs ()
+    | Some fs -> Fs_compat.set_fs fs) @@ fun () ->
   let fail_branch = mode = Refusal in
   let case = Yojson.Safe.from_string {|
     {"case_id":"revision","goal":"Report the corrected count.","stages":[
@@ -137,9 +142,18 @@ let evidence_case mode =
        | _ -> Alcotest.fail "unexpected source")
     | _ -> Alcotest.fail "single request changed the stage layout" in
   let waves = ref 0 in
+  let no_answer, _ = Eio.Promise.create () in
+  let stalled_workspace = ref None in
   let worker question =
     incr waves;
     if mode = Harness_failure && !waves = 2 then failwith "fixture setup failed";
+    let stall_second_source = mode = Request_timeout && !waves = 2 in
+    let compute ~base_path (row : S.row) =
+      match row.input.source with
+      | Thought {call="two";_} when stall_second_source ->
+        stalled_workspace := Some base_path;
+        Eio.Promise.await no_answer
+      | _ -> compute ~base_path row in
     {source=`Fixture; question; compute; correct=None} in
   let ids = ref ["opaque-z"; "opaque-b"; "opaque-a"] in
   let new_candidate_id () =
@@ -155,7 +169,10 @@ let evidence_case mode =
        then Alcotest.fail "an observation names a candidate absent from the grader file"
      | _ -> Alcotest.fail "unexpected candidate ID");
     records := row :: !records in
-  Keeper_fork_evidence_trial.run env ~case ~trial:1 ~new_candidate_id ~worker
+  let deadline_s = match mode with
+    | Request_timeout -> Some 1.5
+    | Healthy | Refusal | Harness_failure -> None in
+  Keeper_fork_evidence_trial.run ?deadline_s env ~case ~trial:1 ~new_candidate_id ~worker
     ~record ~blind:(fun row -> blind := row :: !blind);
   let records = List.rev !records and blind = List.rev !blind in
   let deliveries = List.concat_map (fun row -> elements row "deliveries") records in
@@ -164,6 +181,8 @@ let evidence_case mode =
     | Healthy -> 7, List.init 3 (fun _ -> "awaiting-blind-score"), ["opaque-a"; "opaque-b"; "opaque-z"]
     | Refusal -> 5, ["awaiting-blind-score"; "failed"; "failed"], ["opaque-z"]
     | Harness_failure -> 4, ["awaiting-blind-score"; "harness-error"; "awaiting-blind-score"],
+      ["opaque-a"; "opaque-z"]
+    | Request_timeout -> 5, ["awaiting-blind-score"; "timed-out"; "awaiting-blind-score"],
       ["opaque-a"; "opaque-z"] in
   Alcotest.(check int) "every finished request reached the parent queue" count (List.length receipts);
   Alcotest.(check int) "different requests have different receipts" count
@@ -173,6 +192,13 @@ let evidence_case mode =
   sample "failed arms are absent and opaque order hides arm position"
     candidate_ids
     (List.map (fun row -> string row "candidate_id") blind);
+  if mode = Request_timeout then (
+    let timed_out = List.find (fun row -> string row "status" = "timed-out") records in
+    sample "the timed-out arm preserves the answer admitted before the timeout" ["one"]
+      (List.map (fun row -> string row "call_id") (elements timed_out "deliveries"));
+    match !stalled_workspace with
+    | None -> Alcotest.fail "the stalled request never started"
+    | Some path -> Alcotest.(check bool) "the timed-out workspace is removed" false (Sys.file_exists path));
   List.iter (fun row ->
     text "the final answer alone is available for review" "13" (string row "text");
     sample "blind review exposes only case, candidate and content"
@@ -187,5 +213,7 @@ let () =
     Alcotest.test_case "correction sees committed prior answers" `Quick (fun () -> evidence_case Healthy);
     Alcotest.test_case "failed branch cannot advance or enter blind scoring" `Quick (fun () -> evidence_case Refusal);
     Alcotest.test_case "harness failure preserves other arms and their candidates" `Quick
-      (fun () -> evidence_case Harness_failure)]]
+      (fun () -> evidence_case Harness_failure);
+    Alcotest.test_case "a timed-out arm preserves receipts and other candidates" `Quick
+      (fun () -> evidence_case Request_timeout)]]
 ;;

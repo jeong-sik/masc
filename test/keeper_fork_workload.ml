@@ -104,8 +104,10 @@ let run_deadline_s ~jobs ~delay ~spacing ~uses_model =
 
 let run ?(emit=print_endline) ?(observe_delivery=ignore) ?model ?deadline_s env
     ~jobs ~delay ~spacing ~varied ~trial dependencies =
+  (* A caller's remaining budget includes the next workspace setup. *)
+  let started = Mtime_clock.counter () in
   let dir = Filename.temp_dir "bench-forks-" ".workspace" in
-  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Eio.Cancel.protect (fun () -> Fs_compat.remove_tree dir)) (fun () ->
     let directory = Filename.concat dir ".masc" in
     Unix.mkdir directory 0o700;
     let db = ok (S.open_store ~directory) in
@@ -196,8 +198,10 @@ let run ?(emit=print_endline) ?(observe_delivery=ignore) ?model ?deadline_s env
       match model with None -> original | Some m -> m.question i original) in
     let start = elapsed () in
     let cpu = Sys.time () in
-    let timeout = Option.value deadline_s
-        ~default:(run_deadline_s ~jobs ~delay ~spacing ~uses_model:(Option.is_some model)) in
+    let timeout = match deadline_s with
+      | None -> run_deadline_s ~jobs ~delay ~spacing ~uses_model:(Option.is_some model)
+      | Some budget -> budget -. Mtime.Span.to_float_ns (Mtime_clock.count started) /. 1e9 in
+    if timeout <= 0. then raise Eio.Time.Timeout;
     Eio.Time.with_timeout_exn clock timeout (fun () ->
       Eio.Switch.run (fun sw ->
         (if spacing = 0. then (

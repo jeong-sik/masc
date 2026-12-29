@@ -8,6 +8,7 @@ type t
 val of_json : Yojson.Safe.t -> (t, string) result
 
 val run :
+  ?deadline_s:float ->
   Eio_unix.Stdenv.base ->
   case:t ->
   trial:int ->
@@ -16,7 +17,8 @@ val run :
   record:(Yojson.Safe.t -> unit) ->
   blind:(Yojson.Safe.t -> unit) ->
   unit
-(** After all arms finish, [blind] receives complete candidates ordered by their
+(** [deadline_s] bounds the time available to admit and run requests per arm.
+    After all arms finish, [blind] receives complete candidates ordered by their
     opaque IDs. Then [record] receives one observation per arm, including
     incomplete arms. Use unrelated random IDs. A failed output write leaves a
     partial group that callers can detect by its missing observation rows. *)

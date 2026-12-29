@@ -92,7 +92,7 @@
 (test
  (name test_keeper_fork_workload)
  (modules test_keeper_fork_workload)
- (libraries keeper_fork_workload keeper_fork_evidence_trial masc.keeper_fork masc.keeper_scheduling_laws eio eio_main alcotest yojson))
+ (libraries keeper_fork_workload keeper_fork_evidence_trial masc.keeper_fork masc.keeper_scheduling_laws masc.fs_compat eio eio_main alcotest yojson))
 
 (test
  (name test_keeper_fork_reply)

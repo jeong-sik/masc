@@ -94,10 +94,11 @@ let status = function
   | Harness_error _ -> "harness-error"
 ;;
 
-let run env ~case ~trial ~new_candidate_id ~worker ~record ~blind =
+let run ?deadline_s env ~case ~trial ~new_candidate_id ~worker ~record ~blind =
   if trial < 1 then invalid_arg "invalid trial number";
   let fork_jobs = List.fold_left (fun n stage -> n + List.length stage.sources) 0 case.stages in
-  let deadline = run_deadline_s ~jobs:fork_jobs ~delay:0. ~spacing:0. ~uses_model:true in
+  let default_deadline = run_deadline_s ~jobs:fork_jobs ~delay:0. ~spacing:0. ~uses_model:true in
+  let deadline = Option.value deadline_s ~default:default_deadline in
   let candidate position mode =
     let id = new_candidate_id () in
     let timer = Mtime_clock.counter () in
@@ -150,11 +151,11 @@ let run env ~case ~trial ~new_candidate_id ~worker ~record ~blind =
       | Some answers -> Complete answers
     in
     let outcome =
-      try Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) deadline (fun () ->
+      try
         match mode with
         | Single_request -> single ()
         | Serial_forks -> staged Serial [] case.stages
-        | Independent_forks -> staged Independent [] case.stages)
+        | Independent_forks -> staged Independent [] case.stages
       with
       | Eio.Time.Timeout -> Timed_out
       | (Failure _ | Unix.Unix_error _ | Sys_error _ | Eio.Io _) as error ->

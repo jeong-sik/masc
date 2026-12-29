@@ -423,19 +423,19 @@ let package : Wire_lane_addon_packages.addon_package_preview =
     execution_revision = String.make 64 'a'; command = []; directory = None;
     impact = { items = []; complete = true } }
 
-let read_catalog fields =
+let read_catalog ?(entry = package) fields =
   let row = `Assoc (["kind", `String "package"; "manifest_path", `String package.manifest_path;
-                     "id", `String package.id; "title", `String package.title;
-                     "revision", `String package.revision; "description", `Null] @ fields) in
+                     "id", `String entry.id; "title", `String entry.title;
+                     "revision", `String entry.revision; "description", `Null] @ fields) in
   Wire_lane_addon_packages.decode_addon_package_catalog
     (`Assoc ["root", `String "/addons"; "entries", `List [row]])
   |> Result.map_error (fun detail -> Msg.Decode_error detail)
 
-let catalog ?(declarations = [disabled]) ?(extra = []) carried =
+let catalog ?entry ?(declarations = [disabled]) ?(extra = []) carried =
   let loaded, _ = load (initial Rbac.admin_session) declarations in
   let browsing, _ = press loaded "p" in
   let fields = List.map (fun name -> "carried", `String name) (Option.to_list carried) in
-  let listed, cmds = reply browsing (Reply_addon_package_catalog (read_catalog (fields @ extra))) in
+  let listed, cmds = reply browsing (Reply_addon_package_catalog (read_catalog ?entry (fields @ extra))) in
   Alcotest.(check bool) "preview requested for the selected path" true
     (has listed (Get_addon_package_preview { manifest_path = package.manifest_path }) cmds);
   listed
@@ -608,6 +608,55 @@ let test_image_verdict () =
     Alcotest.(check bool) "open only after successful inspection" true
       (Option.is_none rejected.inline_modal && Option.is_some opened.inline_modal)) ["n"; "e"]
 
+let submitted_declaration commands =
+  let text = List.find_map (function
+    | Cmd.Http_post {req = Post_lane_addon_declaration_save {mode = `Create; source_text; _}; _} ->
+        Some source_text
+    | _ -> None) commands in
+  match text with
+  | None -> Alcotest.fail "missing registration"
+  | Some value ->
+      match Otoml.Parser.from_string_result value with
+      | Ok doc -> doc | Error reason -> Alcotest.fail reason
+
+let test_package_bindings () =
+  let draft id =
+    let entry = {package with id} in
+    fst (press (preview (catalog ~entry (Some id)) entry) "e")
+  in
+  let submit m = Update_nav_submit.submit_inline_modal ~now m in
+  let theme = submit (draft "theme-studio") |> snd |> submitted_declaration in
+  List.iter (fun key ->
+    Alcotest.(check bool) ("no " ^ key ^ " granted") true
+      (Otoml.find_opt theme Fun.id ["binding"; key] = Some (Otoml.TomlArray [])))
+    ["sources"; "records"];
+  let vst = draft "vst-phrase" in
+  let change m key value =
+    let form = modal m in
+    let fields = List.map (fun (field : Model.modal_form_field) ->
+      if field.key = key then {field with value} else field) form.fields in
+    {m with inline_modal = Some {form with fields}}
+  in
+  let reject m =
+    let blocked, cmds = submit m in
+    Alcotest.(check bool) "no registration with invalid snapshot or header" true
+      (not (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds)
+       && not (modal blocked).submitting)
+  in
+  reject vst;
+  reject (change vst "addon_snapshot_path" "  ");
+  let path = {|data/my "vst"/snapshot.json|} in
+  let ready = change vst "addon_snapshot_path" path in
+  reject (change ready "source_text" {|package = "theme-studio"|});
+  reject (change ready "source_text" "package = \"vst-phrase\"\n[binding]\nsources = []");
+  let doc = submit ready |> snd |> submitted_declaration in
+  match Otoml.find_opt doc Fun.id ["binding"; "sources"] with
+  | Some (Otoml.TomlTableArray [source]) ->
+      List.iter (fun (key, expected) ->
+        Alcotest.(check (option string)) key (Some expected) (Otoml.find_opt source Otoml.get_string [key]))
+        ["source_id", "vst-phrase"; "kind", "snapshot_file"; "path", path]
+  | _ -> Alcotest.fail "missing VST snapshot source"
+
 let test_registration_address () =
   let suggestion args = "registration", `Assoc ["run_id", `String "concert"; "arguments", `List args] in
   let args = ["--project-root"; "/home/operator/\"my songs\"/projects"] in
@@ -625,15 +674,7 @@ let test_registration_address () =
   let source declarations arguments =
     let draft, _ = press (open_package declarations arguments) "e" in
     let _, commands = Update_nav_submit.submit_inline_modal ~now draft in
-    let text = List.find_map (function
-      | Cmd.Http_post {req = Post_lane_addon_declaration_save {mode = `Create; source_text; _}; _} ->
-          Some source_text
-      | _ -> None) commands in
-    match text with
-    | None -> Alcotest.fail "missing registration"
-    | Some value ->
-        match Otoml.Parser.from_string_result value with
-        | Ok doc -> doc | Error reason -> Alcotest.fail reason
+    submitted_declaration commands
   in
   let main = source [] args and second = source [disabled] args and plain = source [] [] in
   List.iter (fun doc -> Alcotest.(check (option string)) "preset group" (Some "concert")
@@ -655,6 +696,7 @@ let () =
   Alcotest.run "Add-on inspector"
     [ "catalog", [ Alcotest.test_case "reviewed execution" `Quick test_reviewed_attach;
                    Alcotest.test_case "image verdict" `Quick test_image_verdict;
+                   Alcotest.test_case "carried input requirements" `Quick test_package_bindings;
                    Alcotest.test_case "registration address and folder" `Quick test_registration_address;
                    Alcotest.test_case "editable declaration" `Quick test_declaration_draft ];
       "detach", [ Alcotest.test_case "declaration receipt" `Quick test_detach;

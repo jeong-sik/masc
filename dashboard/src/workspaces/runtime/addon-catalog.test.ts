@@ -399,6 +399,34 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     })
   })
 
+  it('requires a host path for VST Phrase and submits one literal snapshot source', async () => {
+    const { writes } = serveCatalogPackages({
+      id: 'vst-phrase', title: 'VST Phrase', revision: '1', carried: 'vst-phrase',
+      manifest_path: '/pkg/vst-phrase/lane.toml',
+    })
+    const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    fireEvent.click(await view.findByRole('button', { name: '패키지 탐색' }))
+    fireEvent.click(await view.findByRole('button', { name: '미리보기' }))
+    fireEvent.click(await view.findByTestId('addon-preview-create-declaration'))
+    const path = view.getByLabelText('VST 스냅샷 파일 경로')
+    const submit = view.getByTestId('addon-create-declaration-submit') as HTMLButtonElement
+    expect(submit.disabled).toBe(true)
+    fireEvent.input(path, { target: { value: '  ' } })
+    expect(submit.disabled).toBe(true)
+    expect(writes).toEqual([])
+    fireEvent.input(path, { target: { value: 'local/snapshot.json' } })
+    expect(submit.disabled).toBe(false)
+    const file = '/data/my "vst"/snapshot.json'
+    fireEvent.input(path, { target: { value: file } })
+    expect(submit.disabled).toBe(false)
+    fireEvent.click(submit)
+    await view.findByTestId('addon-create-declaration-error')
+    expect(parseToml(writes[0]!)).toMatchObject({
+      package: 'vst-phrase', operator_authority: true,
+      binding: { sources: [{ source_id: 'vst-phrase', kind: 'snapshot_file', path: file }] },
+    })
+  })
+
   const quizPackage = {
     manifest_path: '/pkg/quiz/lane.toml', id: 'operator-quiz',
     title: 'Operator quiz', revision: '0.8.0', carried: 'operator-quiz',

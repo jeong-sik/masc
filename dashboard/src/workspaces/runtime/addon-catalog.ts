@@ -11,6 +11,8 @@ import { THEME_STUDIO_PACKAGE } from './theme-studio-contract'
 import type { MachineStreamSource } from './machine-spectator'
 import type { LaneAddonAskRow } from './types'
 
+export const VST_PHRASE_PACKAGE = 'vst-phrase'
+
 export interface CatalogPackage {
   readonly manifest_path: string
   readonly id: string
@@ -140,7 +142,7 @@ export interface PackageRegistration {
 /** `runsOnHost`: the operator allowed this file to run directly on this computer. It holds for the named path only. */
 export type DeclarationPackageRef =
   | { readonly kind: 'manifest_path'; readonly manifestPath: string; readonly runsOnHost: boolean }
-  | { readonly kind: 'package'; readonly packageName: string; readonly arguments?: readonly string[] }
+  | { readonly kind: 'package'; readonly packageName: string; readonly arguments?: readonly string[]; readonly snapshotPath?: string }
 
 export interface InitialDeclarationInput {
   readonly id: string
@@ -219,7 +221,8 @@ export function declarationFileNameOf(id: string): string {
 }
 
 /**
- * Build a minimal valid declaration TOML for `POST /api/v1/lane-addons/declaration` (`mode: 'create'`).
+ * Build the declaration draft for `POST /api/v1/lane-addons/declaration` (`mode: 'create'`).
+ * VST Phrase needs the operator's snapshot path before submission.
  * Emits either `manifest_path` or carried `package` (never both). The server runs a program directly on this
  * computer only with `operator_authority`: a carried package always has the line, a manifest path has it when
  * the operator allowed that file to run here.
@@ -236,6 +239,10 @@ export function buildInitialDeclarationToml(input: InitialDeclarationInput): str
   const study = input.source.kind === 'package' && input.source.packageName === QUIZ_PACKAGE ? input.study : undefined
   // Empty grants make both the model action and its results operator-only.
   const privateStudio = input.source.kind === 'package' && input.source.packageName === THEME_STUDIO_PACKAGE
+  const sources = input.source.kind === 'package' && input.source.packageName === VST_PHRASE_PACKAGE
+    ? ['[[binding.sources]]', `source_id = "${VST_PHRASE_PACKAGE}"`, 'kind = "snapshot_file"',
+      `path = ${tomlBasicString(input.source.snapshotPath?.trim() ?? '')}`]
+    : ['sources = []']
   const binding = study ? [
     `language = ${tomlBasicString(study.language.trim())}`,
     `timezone = ${tomlBasicString(studyZoneOf(study.timezone) ?? study.timezone.trim())}`,
@@ -253,7 +260,7 @@ export function buildInitialDeclarationToml(input: InitialDeclarationInput): str
     ...(args?.length ? [`arguments = [${args.map(tomlBasicString).join(', ')}]`] : []),
     '',
     '[binding]',
-    'sources = []',
+    ...sources,
     ...(privateStudio ? ['records = []'] : []),
     ...binding,
     '',

@@ -114,7 +114,7 @@ let save_declaration form ~file_name ~mode ~expected_source_revision =
            declaration)"
   in
   let* source_text =
-    Study_registration.source_text ~lang:form.m.lang ~fields:form.modal.fields
+    Addon_declaration_draft.source_text ~lang:form.m.lang ~fields:form.modal.fields
       ~read:(Form.text form) (Form.raw_text form "source_text")
   in
   Form.post form

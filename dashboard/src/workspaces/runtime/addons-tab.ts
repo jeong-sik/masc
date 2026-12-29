@@ -89,6 +89,7 @@ import {
   scopeAsksForModule,
   suggestedInstallationId,
   visibleMachineStreamSources,
+  VST_PHRASE_PACKAGE,
   type DeclarationChoices,
   type DeclarationPackageRef,
   type CatalogPackage,
@@ -1172,6 +1173,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const creatingQuiz = createDraft?.source.kind === 'package' && createDraft.source.packageName === QUIZ_PACKAGE
+  const vstSource = createDraft?.source.kind === 'package' && createDraft.source.packageName === VST_PHRASE_PACKAGE
+    ? createDraft.source : null
   const createBlockedReason = (() => {
     if (createDraft === null) return null
     if (createBusy) return '선언을 생성하는 중입니다.'
@@ -1185,6 +1188,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
       && createDraft.source.manifestPath.trim() === ''
     ) {
       return 'Add-on 설명 파일(lane.toml)의 경로를 입력하세요.'
+    }
+    if (vstSource && !createDraft.tomlEditedByHand && !vstSource.snapshotPath?.trim()) {
+      return 'VST 스냅샷 파일(snapshot.json) 경로를 입력하세요.'
     }
     if (creatingQuiz && !createDraft.tomlEditedByHand) return installationProblem(createDraft.study)
     if (createDraft.sourceText.trim() === '') return '선언 TOML 원문이 비어 있습니다.'
@@ -1953,6 +1959,19 @@ export function AddonsTab(props: WorkspaceViewProps) {
             </label>
           </div>
           ${draftSource && html`<${RegistrationPreview} epoch=${epoch} source=${draftSource} entry=${draftPackage} preview=${preview} />`}
+          ${vstSource && !createDraft.tomlEditedByHand && html`
+            <label>
+              VST 스냅샷 파일 경로
+              <input className="mono" type="text" placeholder="/…/snapshot.json" required
+                value=${vstSource.snapshotPath ?? ''} disabled=${createBusy}
+                onInput=${(e: SyntheticEvent) => {
+                  const snapshotPath = (e.currentTarget as HTMLInputElement).value
+                  updateCreateDraft(prev => ({ ...prev, source: { ...vstSource, snapshotPath } }))
+                }}
+              />
+            </label>
+            <small>상대 경로는 선언 파일이 있는 폴더에서 시작합니다. ~는 홈 폴더로 바뀌지 않습니다.</small>
+          `}
           ${creatingQuiz && !createDraft.tomlEditedByHand && html`
             <${StudyInstallFields} settings=${createDraft.study} disabled=${createBusy}
               onChange=${(study: StudyInstall) => updateCreateDraft((prev) => ({ ...prev, study }))} />

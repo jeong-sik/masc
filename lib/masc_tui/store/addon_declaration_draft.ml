@@ -1,5 +1,44 @@
 open Masc_tui_core
 open Masc_tui_protocol
+open Result.Syntax
+
+let vst = "vst-phrase"
+let snapshot_key = "addon_snapshot_path"
+
+let snapshot_binding ~lang ~read =
+  let path = String.trim (read snapshot_key) in
+  if path = "" then
+    Error (Say.resolve lang (Say.make ~ko:"VST 스냅샷 파일 경로를 입력하세요."
+      ~en:"Enter the path to the VST snapshot file."))
+  else
+    let source = Otoml.TomlTable [
+      "source_id", Otoml.TomlString vst; "kind", Otoml.TomlString "snapshot_file";
+      "path", Otoml.TomlString path;
+    ] in
+    Ok (Otoml.TomlTable ["sources", Otoml.TomlTableArray [source]])
+
+let source_text ~lang ~fields ~read header =
+  let has matches = List.exists (fun (f : Model.modal_form_field) -> matches f.key) fields in
+  let guided =
+    if has Study_registration.is_source then Some (Study_registration.package, Study_registration.binding)
+    else if has (String.equal snapshot_key) then Some (vst, snapshot_binding)
+    else None
+  in
+  match guided with
+  | None -> Ok header
+  | Some (package, build) ->
+      let* binding = build ~lang ~read in
+      let* doc =
+        (try Otoml.Parser.from_string_result header with Otoml.Duplicate_key msg -> Error msg)
+        |> Result.map_error Chat_secrets.scrub_secrets_in_text
+      in
+      let get field = Otoml.find_opt doc Fun.id [field] in
+      if get "package" <> Some (Otoml.TomlString package)
+         || Option.is_some (get "manifest_path") || Option.is_some (get "binding")
+      then Error (Say.resolve lang (Say.make
+        ~ko:("내장 " ^ package ^ "의 설치 정보만 적으세요. 입력 자료는 위에서 지정합니다.")
+        ~en:("Keep the built-in " ^ package ^ " header. Set its sources above.")))
+      else Ok (header ^ "\n" ^ Otoml.Printer.to_string (Otoml.TomlTable ["binding", binding]))
 
 let suggested_id (rt : Runtime_state.t) stem =
   let taken =
@@ -47,10 +86,22 @@ let create (m : Model.t) (preview : Wire_lane_addon_packages.addon_package_previ
     | Host_process -> ["operator_authority", Otoml.TomlBoolean true]
     | Container _ -> []
   in
-  let study = Study_registration.offered ~carried preview in
+  let builtin = match carried, preview.execution with
+    | Some {name; _}, Host_process when String.equal preview.id name -> Some name
+    | _ -> None
+  in
+  let inputs =
+    if builtin = Some Study_registration.package then Study_registration.fields ~lang:m.lang
+    else if builtin = Some vst then
+      [{ Model.key = snapshot_key; value = ""; required = true; secret = false;
+         label = Say.make ~ko:"VST 스냅샷 경로 (선언 폴더 기준, ~ 그대로)" ~en:"VST snapshot.json path (relative to declaration, literal ~)" }]
+    else []
+  in
   let binding =
-    if study then []
-    else ["binding", Otoml.TomlTable ["sources", Otoml.TomlArray []]]
+    if inputs <> [] then []
+    else
+      let records = if builtin = Some "theme-studio" then ["records", Otoml.TomlArray []] else [] in
+      ["binding", Otoml.TomlTable (("sources", Otoml.TomlArray []) :: records)]
   in
   let value = Otoml.Printer.to_string (Otoml.TomlTable
     (["id", Otoml.TomlString id; "run_id", Otoml.TomlString run_id; source]
@@ -65,9 +116,9 @@ let create (m : Model.t) (preview : Wire_lane_addon_packages.addon_package_previ
       let fields = List.concat_map
         (fun (field : Model.modal_form_field) ->
           if not (String.equal field.key "source_text") then [field]
-          else if study then
+          else if inputs <> [] then
             let label = Say.make ~ko:"설치 정보 (TOML)" ~en:"Installation header (TOML)" in
-            Study_registration.fields ~lang:m.lang @ [{field with value; label}]
+            inputs @ [{field with value; label}]
           else [{field with value}])
         modal.fields
       in

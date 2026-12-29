@@ -1,11 +1,10 @@
 import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { isCount } from '../../lib/type-guards'
-import type { PromptCapture } from './prompt-capture-wire'
+import type { PromptCacheReading, PromptCapture, PromptCaptureIndexEntry } from './prompt-capture-wire'
 import { cacheInputCounts, cacheReadPercent, computeTurnCacheHit } from './turn-cache-hit'
 
-type Reading = PromptCapture['client_cache']
-type Settled = Extract<Reading, { state: 'measured' }>
+type Settled = Extract<PromptCacheReading, { state: 'measured' }>
 type Counts = NonNullable<ReturnType<typeof cacheInputCounts>>
 export type CachePoint = Counts & { hitPct: number; label: string }
 
@@ -26,7 +25,7 @@ function scope(reading: Settled): string {
         case undefined: return '세션 증가분'
       }
     case 'client_turn': return '클라이언트 턴 합계'
-    case 'request_series': return `요청 ${reading.request_count.toLocaleString('ko-KR')}건 합계`
+    case 'request_series': return `응답 ${reading.request_count.toLocaleString('ko-KR')}건 합계`
   }
 }
 
@@ -51,7 +50,7 @@ export function describeCachePoint(p: CachePoint): string {
 
 /** Both the card and the open panel use this choice. A missing or invalid
  * total can only fall back to a separately labelled, measured request. */
-export function promptCacheReading(record: TurnRecordEntry, reading: Reading) {
+export function promptCacheReading(record: TurnRecordEntry, reading: PromptCacheReading) {
   const measured = computeTurnCacheHit(record)
   const fallback = measured && {
     ...measured, label: measured.scope === 'per_request' ? '마지막 요청' : '클라이언트 턴 합계',
@@ -86,4 +85,17 @@ export function promptCacheReading(record: TurnRecordEntry, reading: Reading) {
     last: oneRequest ? null : last,
     note: exclusions.length ? `이번 집계에서 ${exclusions.join(', ')} 제외` : undefined,
   }
+}
+
+/** The body can arrive after a pending index entry has settled. A retry
+ * has a new capture time even when its turn reference is unchanged. */
+export function captureReading(
+  index: PromptCaptureIndexEntry | null | undefined,
+  body?: PromptCapture | null,
+): PromptCacheReading {
+  const listed = index?.request_cache ?? index?.client_cache
+  if (!body || (index && (body.turn_ref !== index.turn_ref || body.captured_at < index.captured_at))) return listed
+  const hydrated = body.request_cache ?? body.client_cache
+  if (!index || body.captured_at > index.captured_at) return hydrated
+  return listed === undefined || listed.state === 'unreported' ? hydrated ?? listed : listed
 }

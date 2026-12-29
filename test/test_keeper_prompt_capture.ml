@@ -320,8 +320,10 @@ let test_captured_client_cache () =
      | Ok () -> ()
      | Error detail -> Alcotest.fail detail);
     let damaged = Client_cache.read ~store ~keeper ~turn_ref ~captured_at in
-    Alcotest.(check bool) "a damaged ledger is not cached as a missing measurement"
-      false (Client_cache.readable damaged);
+    Alcotest.(check string) "an invalid row remains visible as damaged"
+      "unreadable" (Client_cache.to_json damaged |> member "state" |> to_string);
+    Alcotest.(check bool) "unchanged damage can be kept until the file changes"
+      true (Client_cache.cacheable damaged);
     append ~cursor basis total;
     Alcotest.(check int) "a later valid row restores the same turn's measurement"
       75 (read () |> member "cache_read_input_tokens" |> to_int))
@@ -404,6 +406,10 @@ let test_timeline_cache_windows () =
     let page = Client_cache.read_page ~store ~keeper
         (List.init 7 (fun i -> ref_of (i + 1), now -. 1.)) in
     let read n = Client_cache.find page (ref_of n) |> Client_cache.to_json in
+    let field n = Client_cache.find page (ref_of n) |> Client_cache.response_field |> fst in
+    Alcotest.(check string) "response sums do not change client usage decoding" "request_cache" (field 1);
+    Alcotest.(check string) "incomplete series use the same separate field" "request_cache" (field 2);
+    Alcotest.(check string) "session increases belong to the client" "client_cache" (field 4);
     let open Yojson.Safe.Util in
     let check label expected row field =
       Alcotest.(check int) label expected (row |> member field |> to_int)
@@ -427,7 +433,17 @@ let test_timeline_cache_windows () =
       Alcotest.(check bool) "replay or skipped updates cannot supply the first request" true
         (read n |> member "first_request" = `Null)) [ 5; 6 ];
     Alcotest.(check string) "a missing turn stays unknown" "unreported"
-      (read 7 |> member "state" |> to_string))
+      (read 7 |> member "state" |> to_string);
+    let path = latest_store_file store in
+    let saved = path ^ ".kept" in
+    let fetch () = Client_cache.read_page ~store ~keeper [ ref_of 1, now -. 1. ] in
+    Unix.rename path saved;
+    Unix.mkdir path 0o700;
+    let failed = Fun.protect ~finally:(fun () -> Unix.rmdir path; Unix.rename saved path) fetch in
+    Alcotest.(check bool) "failed store access must be retried on the next read"
+      false (Client_cache.page_cacheable failed);
+    let restored = Client_cache.find (fetch ()) (ref_of 1) |> Client_cache.to_json in
+    check "restored access to the same measurements" 578 restored "cache_read_input_tokens")
 ;;
 
 (* [None] is a turn that assembled no blocks. An empty string would be a block

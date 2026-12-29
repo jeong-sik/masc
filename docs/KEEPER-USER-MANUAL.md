@@ -1438,8 +1438,9 @@ absolute turn together — rather than joining nearby timestamps.
   of 187,087 input tokens gives 99.74% on the last request. The same session
   can read 3,049,233 of 3,077,585 new input tokens over the turn (99.08%).
   The timeline and bar give priority to the resolved increase for a new or
-  resumed session, a client turn total, or the sum of all reported requests
-  on the answering attempt. A missing baseline, counter regression or gap in
+  resumed session, a client turn total, or the sum of measured responses
+  on the answering attempt. A transport retry can serialize a request twice
+  before a response supplies one set of counts. A missing baseline, counter regression or gap in
   request counts leaves only a separately measured last request, if available.
   Only a measured zero read with positive input gives 0%. The panel identifies
   excluded attempts and earlier client readings when recorded.

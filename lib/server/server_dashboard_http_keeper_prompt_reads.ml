@@ -175,10 +175,10 @@ let read_prompt_index ~config ~keeper ~limit =
     Read_cache.read prompt_index_usage_cache ~key
       ~stamp:(fun () ->
         Option.map (fun latest -> latest ^ "\000" ^ version) (latest_store_file_stamp metrics))
-      ~settled:Usage.page_readable
+      ~settled:Usage.page_cacheable
       (fun () -> Ok (Usage.read_page ~store:metrics ~keeper captures))
   in
-  Capture.index_page_to_json ~client_cache:(fun ref -> Usage.to_json (Usage.find readings ref)) page
+  Capture.index_page_to_json ~cache_field:(fun ref -> Usage.response_field (Usage.find readings ref)) page
 ;;
 
 let handle_prompt_captures_get state req reqd name =
@@ -234,10 +234,11 @@ let read_capture_with_usage ~config ~keeper ~turn_ref () =
   let+ usage =
     Read_cache.read prompt_client_cache ~key:(Printf.sprintf "%s\000%h" key captured_at)
       ~stamp:(fun () -> latest_store_file_stamp metrics)
-      ~settled:Keeper_prompt_client_cache.readable
+      ~settled:Keeper_prompt_client_cache.cacheable
       (fun () -> Ok (Keeper_prompt_client_cache.read ~store:metrics ~keeper ~turn_ref ~captured_at))
   in
-  with_response_field "client_cache" (Keeper_prompt_client_cache.to_json usage) body
+  let key, value = Keeper_prompt_client_cache.response_field usage in
+  with_response_field key value body
 ;;
 
 let handle_prompt_capture_get state req reqd name =

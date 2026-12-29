@@ -9,6 +9,7 @@ type basis =
 type t =
   | Unreported
   | Unreadable
+  | Retry_read
   | Unresolved of Resolution.status
   | Incomplete_series
   | Measured of
@@ -85,9 +86,9 @@ let of_turn row =
          else Unreadable)
 ;;
 
-let readable = function
-  | Unreadable -> false
-  | Unreported | Unresolved _ | Incomplete_series | Measured _ -> true
+let cacheable = function
+  | Retry_read -> false
+  | Unreported | Unreadable | Unresolved _ | Incomplete_series | Measured _ -> true
 ;;
 
 module Turns = Map.Make (Int)
@@ -99,7 +100,7 @@ let find page ref =
   Option.value (Hashtbl.find_opt page key) ~default:Unreported
 ;;
 
-let page_readable page = Hashtbl.to_seq_values page |> Seq.for_all readable
+let page_cacheable page = Hashtbl.to_seq_values page |> Seq.for_all cacheable
 
 let read_page ~store ~keeper captures =
   let now = Time_compat.now () in
@@ -110,7 +111,7 @@ let read_page ~store ~keeper captures =
       (fun since (ref, at) ->
          let trace = Ids.Turn_ref.trace_id ref and turn = Ids.Turn_ref.absolute_turn ref in
          if not (Float.is_finite at) || at < 0. || at > now then (
-           Hashtbl.replace page (trace, turn) Unreadable;
+           Hashtbl.replace page (trace, turn) (if at > now then Retry_read else Unreadable);
            since)
          else (
            let turns = Option.value (Hashtbl.find_opt pending trace) ~default:Turns.empty in
@@ -159,14 +160,14 @@ let read_page ~store ~keeper captures =
       (match Dated_jsonl.find_latest_entry_in_file_result path select with
        | Ok (Some ()) -> ()
        | Ok None -> visit older
-       | Error _ -> gap := Unreadable)
+       | Error _ -> gap := Retry_read)
   in
   if Hashtbl.length pending > 0 then (
     match Dated_jsonl.range_day_file_paths_result store
             ~since:(Jsonl_writer.day_key ~ts:since) ~until:(Jsonl_writer.day_key ~ts:now)
     with
     | Ok paths -> visit (List.rev paths)
-    | Error _ -> gap := Unreadable);
+    | Error _ -> gap := Retry_read);
   Hashtbl.iter
     (fun trace turns -> Turns.iter (fun turn _ -> Hashtbl.replace page (trace, turn) !gap) turns)
     pending;
@@ -179,7 +180,7 @@ let read ~store ~keeper ~turn_ref ~captured_at =
 
 let to_json = function
   | Unreported -> `Assoc [ "state", `String "unreported" ]
-  | Unreadable -> `Assoc [ "state", `String "unreadable" ]
+  | Unreadable | Retry_read -> `Assoc [ "state", `String "unreadable" ]
   | Unresolved status ->
     `Assoc [ "state", `String "unresolved"; "reason", `String (Resolution.status_to_string status) ]
   | Incomplete_series ->
@@ -208,4 +209,14 @@ let to_json = function
        ; "cache_creation_input_tokens", Json_encode.int_opt counts.write
        ; "first_request", (match first with None -> `Null | Some c -> Window.counts_to_json c)
        ] @ fields @ exclusions)
+;;
+
+let response_field value =
+  let key =
+    match value with
+    | Measured { basis = Request_series _; _ } | Incomplete_series -> "request_cache"
+    | Measured { basis = (Client_turn | Conversation_delta _); _ }
+    | Unreported | Unreadable | Retry_read | Unresolved _ -> "client_cache"
+  in
+  key, to_json value
 ;;

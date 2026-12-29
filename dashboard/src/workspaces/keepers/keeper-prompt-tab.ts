@@ -55,7 +55,7 @@ import {
 } from '../../api/dashboard-turn-records'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { TurnCachePanel } from './turn-cache-panel'
-import { describeCachePoint, promptCacheReading } from './prompt-cache-reading'
+import { captureReading, describeCachePoint, promptCacheReading } from './prompt-cache-reading'
 import {
   keeperTurnRecordsCacheKey,
   turnCacheHitPromptBadgeTone,
@@ -246,12 +246,28 @@ function buildTimeline(
 }
 
 function matchesCapture(entry: PromptCaptureIndexEntry, body: PromptCapture): boolean {
-  return entry.captured_at === body.captured_at && entry.blocks.length === body.blocks.length
+  return entry.turn_ref === body.turn_ref && entry.captured_at === body.captured_at
+    && entry.blocks.length === body.blocks.length
     && entry.blocks.every((block, position) => {
       const actual = body.blocks[position]
       return actual?.id === block.id && actual.bytes === block.bytes
         && actual.sha256 === block.sha256 && actual.destination === block.destination
     })
+}
+
+// The active body is observed by the tab. Reuse it even after switching
+// turns, without opening any body that the operator has not requested.
+function timelineUsage(keeper: string, turn: TimelineTurn) {
+  const record = turn.turnRow?.record ?? null
+  const index = turn.indexEntry
+  if (!record || !index) return { record, reading: undefined }
+  const result = resourceCache.peek<PromptCapture>(captureKey(keeper, index))
+  const body = result?.kind === 'value' ? result.data : null
+  if (body && !matchesCapture(index, body)) {
+    // A new preparation may already have superseded the record as well.
+    return { record: record.ts < body.captured_at ? null : record, reading: undefined }
+  }
+  return { record, reading: captureReading(index, body) }
 }
 
 function formatShortTime(tsSec: number): string {
@@ -287,6 +303,7 @@ function providerSummary(obs: Observed<ProviderInputSnapshot>): string {
 function TurnTimeline({
   turns,
   selectedTurnRef,
+  keeper,
   compareBaseRef,
   compareBaseMode,
   capturedTurns,
@@ -299,6 +316,7 @@ function TurnTimeline({
 }: {
   readonly turns: readonly TimelineTurn[]
   readonly selectedTurnRef: string | null
+  readonly keeper: string
   readonly compareBaseRef: string | null
   readonly compareBaseMode: 'auto' | string
   readonly capturedTurns: readonly TimelineTurn[]
@@ -385,10 +403,11 @@ function TurnTimeline({
         ${turns.map((t) => {
           const isSelected = t.turnRef === selectedTurnRef
           const isBase = t.turnRef === compareBaseRef && !isSelected
-          const fill = t.turnRow ? turnContextWindow(t.turnRow.record).percent : null
-          const cache = t.turnRow && promptCacheReading(t.turnRow.record, t.indexEntry?.client_cache)
+          const { record, reading } = timelineUsage(keeper, t)
+          const fill = record ? turnContextWindow(record).percent : null
+          const cache = record && promptCacheReading(record, reading)
           const cacheHit = cache?.main ?? null
-          const latency = t.turnRow?.record.request_latency_ms
+          const latency = record?.request_latency_ms
           const delta = t.turnDiffCounts
           const hasChanges = delta !== null && (delta.added > 0 || delta.removed > 0 || delta.changed > 0 || delta.reordered)
           return html`
@@ -409,14 +428,15 @@ function TurnTimeline({
               <div className="kpt-turn-meta">
                 ${fill !== null && html`<span className="kpt-badge" data-tone="info">Ctx ${formatSharePercent(fill)}</span>`}
                 ${cacheHit !== null && html`
-                  <span
+                  <data
                     className="kpt-badge"
                     data-testid="keeper-prompt-turn-cache-hit"
+                    value=${cacheHit.hitPct}
                     data-tone=${turnCacheHitPromptBadgeTone(cacheHit.hitPct)}
                     title=${describeCachePoint(cacheHit)}
                   >
                     Cache ${formatSharePercent(cacheHit.hitPct)} · ${cacheHit.label}
-                  </span>
+                  </data>
                 `}
                 ${latency !== undefined && html`<span>${Math.round(latency)}ms</span>`}
                 ${known && t.indexEntry === null && html`<span className="kpt-badge" data-tone="unchanged">목록에 캡처 없음</span>`}
@@ -466,12 +486,12 @@ function AssemblyComparison({ leading }: { readonly leading: IndexDiffSummary['l
   `
 }
 
-function TurnContextStrip({ turn, capture, comparison }: {
+function TurnContextStrip({ turn, keeper, comparison }: {
   readonly turn: TimelineTurn
-  readonly capture: PromptCapture | null
+  readonly keeper: string
   readonly comparison: IndexDiffSummary | null
 }) {
-  const record = turn.turnRow?.record ?? null
+  const { record, reading } = timelineUsage(keeper, turn)
   const ctx = record ? turnContextWindow(record) : null
   // The index describes the first-round assembly even while its body loads.
   // A final tool round can legitimately have a different set of blocks.
@@ -504,7 +524,7 @@ function TurnContextStrip({ turn, capture, comparison }: {
             ${record.selected_model && html`<span className="mono">${record.selected_model}</span>`}
           </div>
         </div>
-        <${TurnCachePanel} record=${record} clientCache=${turn.indexEntry?.client_cache ?? capture?.client_cache} />
+        <${TurnCachePanel} record=${record} reading=${reading} />
       `}
       <div className="kpt-ctx-box">
         <div className="kpt-ctx-head">
@@ -1422,6 +1442,7 @@ export function KeeperPromptView({
           <${TurnTimeline}
             turns=${timeline}
             selectedTurnRef=${activeTurn.turnRef}
+            keeper=${keeperName}
             compareBaseRef=${compareBaseRef}
             compareBaseMode=${compareBaseMode}
             capturedTurns=${capturedTurns}
@@ -1445,7 +1466,7 @@ export function KeeperPromptView({
             `}
           </div>
 
-          <${TurnContextStrip} turn=${activeTurn} capture=${capture} comparison=${activeIndexDelta} />
+          <${TurnContextStrip} turn=${activeTurn} keeper=${keeperName} comparison=${activeIndexDelta} />
 
           ${activeTurn.indexEntry !== null && captureObs.kind === 'loading' && html`<div className="kp-empty">선택한 턴(#${activeTurn.absoluteTurn}) 프롬프트를 불러오는 중…</div>`}
           ${(captureChanged || diffChanged) && html`

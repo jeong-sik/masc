@@ -205,6 +205,22 @@ describe('prompt capture wire decoders', () => {
     expect(() => decodePromptCapture({ error: 'not captured' })).toThrow()
   })
 
+  it('isolates unusable cache reports from the captured prompt and unrelated turns', () => {
+    const direct = { state: 'unresolved', reason: 'incomplete_requests' }
+    const unknown = { state: 'measured', scope: 'unfamiliar', runtime_id: 'r', input_tokens: 8, cache_read_input_tokens: 1 }
+    const body = decodePromptCapture(capture({ client_cache: unknown }))
+    expect(body.client_cache?.state).toBe('unreadable')
+    expect(body.blocks[0]?.text).toBe(capture().blocks[0]!.text)
+    const [first, last] = indexPayload().entries
+    const page = decodePromptCaptureIndex(indexPayload({ entries: [
+      { ...first, request_cache: direct },
+      { ...last, request_cache: direct, client_cache: unknown },
+    ] }))
+    expect(page.entries[0]?.request_cache).toEqual(direct)
+    expect(page.entries[1]?.client_cache?.state).toBe('unreadable')
+    expect(page.entries[1]?.request_cache).toBeUndefined()
+  })
+
   it('decodes prompt-capture-index.v1 strictly and compares entries by sha256', () => {
     const page = decodePromptCaptureIndex(indexPayload())
     expect(page.entries).toHaveLength(2)

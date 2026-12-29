@@ -215,10 +215,15 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     const recent = row(10, 80)
     const lookups: string[] = []
     let windowFailed = false
+    let preparedAgain = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost')
       const captured = windowFailed ? 11 : 9
-      if (url.pathname.endsWith('/prompt-captures')) return jsonResponse(makeIndex([captured]))
+      if (url.pathname.endsWith('/prompt-captures')) {
+        const page = makeIndex([captured])
+        if (preparedAgain && !windowFailed) page.entries[0]!.captured_at = recent.record.ts + 1
+        return jsonResponse(page)
+      }
       if (url.pathname.endsWith('/prompt-capture')) return jsonResponse(makeCapture(captured, 'context'))
       if (url.pathname.endsWith('/provider-input')) return jsonResponse(makeProviderManifest(captured))
       if (url.pathname.endsWith('/turn-records')) {
@@ -243,9 +248,21 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     const view = render(html`<${KeeperDebugCompanion} keeperName="albini" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
     fireEvent.click(view.getByRole('tab', { name: '컨텍스트' }))
     await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #9'))
-    expect(view.container.textContent).not.toContain('Hit 80%')
-    await view.findByText('Hit 35%')
+    await waitFor(() => {
+      const panel = view.getByTestId('keeper-cache-panel')
+      expect(panel.dataset.turnRef).toBe('trace-cmp#9')
+      const meter = panel.querySelector<SVGSVGElement>('[role="meter"]')
+      expect(Number(meter?.getAttribute('aria-valuenow'))).toBe(35)
+      expect(Number(meter?.getAttribute('aria-valuemax'))).toBe(100)
+      expect(Number(meter?.querySelector('rect')?.getAttribute('width'))).toBe(35)
+    })
     expect(lookups).toEqual(['trace-cmp#9'])
+
+    fireEvent.click(view.getByRole('tab', { name: '실행 추적' }))
+    preparedAgain = true
+    fireEvent.click(view.getByRole('tab', { name: '컨텍스트' }))
+    await waitFor(() => expect(lookups).toEqual(['trace-cmp#9', 'trace-cmp#9']))
+    await waitFor(() => expect(view.queryByTestId('keeper-cache-panel')).toBeNull())
 
     fireEvent.click(view.getByRole('tab', { name: '실행 추적' }))
     windowFailed = true
@@ -253,9 +270,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #11'))
     await waitFor(() => expect(lookups).toContain('trace-cmp#11'))
     expect(view.queryByTestId('keeper-cache-panel')).toBeNull()
-    expect(lookups).toEqual(['trace-cmp#9', 'trace-cmp#11'])
-    expect(view.container.textContent).not.toContain('Hit 35%')
-    expect(view.container.textContent).not.toContain('Hit 80%')
+    expect(lookups).toEqual(['trace-cmp#9', 'trace-cmp#9', 'trace-cmp#11'])
     view.unmount()
   })
 

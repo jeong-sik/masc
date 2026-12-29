@@ -330,7 +330,10 @@ describe('Keeper → Prompt Time-Machine', () => {
     expect(rects.reduce((sum, part) => sum + Number(part.getAttribute('width')), 0)).toBe(187_087)
     expect(container.querySelector('[data-testid="keeper-prompt-turn-uncaptured"]')).toBeNull()
     expect(server.count(CAPTURE_7)).toBe(0)
-    sendIndex(jsonResponse(indexTwoTurns()))
+    const unreported = indexTwoTurns()
+    sendIndex(jsonResponse({ ...unreported, entries: unreported.entries.map(entry => ({
+      ...entry, client_cache: { state: 'unreported' },
+    })) }))
     await waitFor(() => expect(textOf('keeper-prompt-context-strip')).toContain('14 B'))
     expect(client()).toBeNull()
     complete(jsonResponse(capture7({
@@ -342,11 +345,17 @@ describe('Keeper → Prompt Time-Machine', () => {
     await waitFor(() => expect(Number(client()?.value)).toBeCloseTo(99.078758, 5))
     expect(meter()?.getAttribute('aria-valuenow')).toBe('3049233')
     expect(meter()?.getAttribute('aria-valuemax')).toBe('3077585')
+    expect(Number(container.querySelector<HTMLDataElement>(
+      '[data-turn-ref="trace-one#7"] [data-testid="keeper-prompt-turn-cache-hit"]',
+    )?.value)).toBeCloseTo(99.078758, 5)
     expect(Number(container.querySelector<HTMLDataElement>('[data-request="last"] data')?.value)).toBeCloseTo(99.740228, 5)
 
     click('[data-turn-ref="trace-one#6"]')
     await waitFor(() => expect(meter()?.getAttribute('aria-valuenow')).toBe('0'))
     expect(client()).toBeNull()
+    expect(Number(container.querySelector<HTMLDataElement>(
+      '[data-turn-ref="trace-one#7"] [data-testid="keeper-prompt-turn-cache-hit"]',
+    )?.value)).toBeCloseTo(99.078758, 5)
     expect(textOf('keeper-prompt-context-strip')).not.toContain('14 B')
     click('[data-turn-ref="trace-one#7"]')
     await waitFor(() => expect(Number(client()?.value)).toBeCloseTo(99.078758, 5))
@@ -406,7 +415,8 @@ describe('Keeper → Prompt Time-Machine', () => {
     const pending = new Promise<Response>(resolve => { complete = resolve })
     const server = serve({
       index: () => jsonResponse({
-        ...index, entries: index.entries.map((entry, i) => ({ ...entry, client_cache: i === 0 ? series : client })),
+        ...index, entries: index.entries.map((entry, i) =>
+          i === 0 ? { ...entry, request_cache: series } : { ...entry, client_cache: client }),
       }),
       turnRecords: () => jsonResponse({ ...turns, entries: [turns.entries[0], {
         ...old, record: { ...old.record, input_provenance: 'agent_held_context',
@@ -424,7 +434,7 @@ describe('Keeper → Prompt Time-Machine', () => {
     await waitFor(() => expect(meter()?.getAttribute('aria-valuemax')).toBe('344110'))
     expect(meter()?.getAttribute('aria-valuenow')).toBe('184552')
     expect(container.querySelector('[data-request]')).toBeNull()
-    complete(jsonResponse(capture7({ client_cache: series })))
+    complete(jsonResponse(capture7({ request_cache: series })))
     await waitFor(() => expect(server.count(CAPTURE_6)).toBe(1))
     expect(meter()?.getAttribute('aria-valuemax')).toBe('344110')
   })
@@ -436,6 +446,22 @@ describe('Keeper → Prompt Time-Machine', () => {
     mount()
     await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-block"]')).not.toBeNull())
     expect(container.querySelector('[data-testid="keeper-cache-panel"]')).toBeNull()
+    expect(container.querySelector('[data-turn-ref="trace-one#7"] [data-testid="keeper-prompt-turn-cache-hit"]')).toBeNull()
+  })
+
+  it('retires the old cache reading if the new preparation arrives only in the body', async () => {
+    const turns = measuredTurns()
+    const older = turns.entries[0]!.record
+    serve({
+      turnRecords: () => jsonResponse(turns),
+      capture7: () => jsonResponse(capture7({ captured_at: older.ts + 1 })),
+    })
+    mount()
+    await waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
+    expect(container.querySelector('[data-testid="keeper-cache-panel"]')).toBeNull()
+    expect(container.querySelector('[data-turn-ref="trace-one#7"] [data-testid="keeper-prompt-turn-cache-hit"]')).toBeNull()
+    click('[data-turn-ref="trace-one#6"]')
+    await waitFor(() => expect(container.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('0'))
     expect(container.querySelector('[data-turn-ref="trace-one#7"] [data-testid="keeper-prompt-turn-cache-hit"]')).toBeNull()
   })
 

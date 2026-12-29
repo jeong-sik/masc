@@ -44,7 +44,11 @@ const captures = turns.entries.map(({ record }) => {
     id: latest ? 'memory_os_recall' : 'dynamic_context', destination: 'extra_context',
     bytes, sha256: createHash('sha256').update(text).digest('hex'),
   }
-  const identity = { trace_id, turn_ref, absolute_turn, captured_at: ts - 1, client_cache: readings.get(absolute_turn) }
+  const cache = readings.get(absolute_turn)
+  const identity = {
+    trace_id, turn_ref, absolute_turn, captured_at: ts - 1,
+    ...(cache.scope === 'request_series' ? { request_cache: cache } : { client_cache: cache }),
+  }
   return {
     index: {
       ...identity, block_count: 1, total_block_bytes: bytes, blocks: [block],

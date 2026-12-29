@@ -1,7 +1,7 @@
 import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { html } from '../../lib/html'
-import type { PromptCapture } from './prompt-capture-wire'
+import type { PromptCacheReading } from './prompt-capture-wire'
 import { type CachePoint, describeCachePoint, promptCacheReading } from './prompt-cache-reading'
 import { turnCacheHitPromptBadgeTone } from './turn-cache-hit'
 
@@ -49,11 +49,11 @@ function unknownReason(record: TurnRecordEntry): string {
   }
 }
 
-export function TurnCachePanel({ record, clientCache }: {
+export function TurnCachePanel({ record, reading }: {
   readonly record: TurnRecordEntry
-  readonly clientCache?: PromptCapture['client_cache']
+  readonly reading?: PromptCacheReading
 }) {
-  const { main, aggregate, first, last, note } = promptCacheReading(record, clientCache)
+  const { main, aggregate, first, last, note } = promptCacheReading(record, reading)
   return html`
     <div className="kpt-ctx-box" data-testid="keeper-cache-panel" data-turn-ref=${record.turn_ref}>
       <div className="kpt-ctx-head">

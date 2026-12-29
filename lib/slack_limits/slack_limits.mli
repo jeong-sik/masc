@@ -12,6 +12,30 @@
     took, and must not turn one of them away for the larger number. Button
     values are counted in bytes. *)
 
+val message_blocks : int
+val block_id_chars : int
+val heading_chars : int
+val section_fields : int
+val section_field_chars : int
+val context_elements : int
+val image_title_chars : int
+val card_body_chars : int
+val card_actions : int
+val carousel_cards : int
+val plan_tasks : int
+val actions : int
+val context_actions : int
+(** Message and text object limits.
+    https://docs.slack.dev/reference/block-kit/blocks/
+    https://docs.slack.dev/reference/block-kit/blocks/section-block/
+    https://docs.slack.dev/reference/block-kit/blocks/header-block/
+    https://docs.slack.dev/reference/block-kit/blocks/context-block/
+    https://docs.slack.dev/reference/block-kit/blocks/card-block/
+    https://docs.slack.dev/reference/block-kit/blocks/carousel-block/
+    https://docs.slack.dev/reference/block-kit/blocks/plan-block/
+    https://docs.slack.dev/reference/block-kit/blocks/actions-block/
+    https://docs.slack.dev/reference/block-kit/blocks/context-actions-block/ *)
+
 val session_title_chars : int
 (** Shared by initial titles and explicit renames.
     https://docs.slack.dev/reference/methods/agents.sessions.setStatus/
@@ -41,6 +65,7 @@ val charts_per_message : int
 val max_columns : int
 val table_rows : int
 val table_chars : int
+val data_table_min_rows : int
 val data_table_rows : int
 val data_table_chars : int
 val data_table_page_size : int

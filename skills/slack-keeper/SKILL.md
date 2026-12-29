@@ -100,8 +100,10 @@ Slack에 보낸 본문과 선택지는 그 대화를 읽는 사람 모두에게 
 | 보여 줄 것 | 블록 | 한도 |
 |---|---|---|
 | 큰 제목 | `header`, `text` 는 `plain_text` | 150자 |
+| 짧은 본문과 나란한 항목 | `section` | 본문 3,000자, `fields` 10개까지, 항목당 2,000자 |
+| 문단·목록·인용·코드 | `rich_text` | `references/blocks.md`의 구조를 따른다 |
 | 본문, 작은 표 | `markdown` | 메시지 안 모든 `markdown` 블록 글자 합 12,000자 |
-| 짧은 설명·출처·꼬리말 | `context`, 요소는 `mrkdwn` 글 | 요소 10개, 요소마다 3,000자. 작은 회색 글씨로 보인다 |
+| 짧은 설명·출처·꼬리말 | `context`, 요소는 `plain_text`, `mrkdwn` 또는 이미지 | 요소 10개, 요소마다 3,000자. 작은 회색 글씨로 보인다 |
 | 정렬·검색이 필요 없는 작은 표 | `table` | 100줄, 20칸. 메시지 안 모든 `table` 칸 글자 합 10,000자 |
 | 줄이 많거나 정렬·검색할 표 | `data_table` | 머리줄 포함 2~201줄, 20칸, `caption` 필수, `page_size` 1~100. 메시지 안 칸 글자 합 20,000자 |
 | 추이·비교·비율 | `data_visualization` 의 `bar`·`line`·`area`·`pie` | 메시지에 2개. 제목 50자, 계열·조각 12개, 점 20개, 이름 20자 |
@@ -118,11 +120,11 @@ Slack에 보낸 본문과 선택지는 그 대화를 읽는 사람 모두에게 
 `raw_number` 의 `value` 는 정렬에, `text` 는 화면에 쓰인다. 빈 글자 칸은 받지 않으니 `-` 를 쓴다.
 첫 줄은 머리줄이다.
 
-`alert`와 `auth_provider`는 모달과 홈 탭에서만 쓸 수 있다.
+`alert`와 `auth_provider`는 메시지에 쓸 수 없다. `file` 블록은 Slack이 표시하는 원격 파일이다. 파일을 게시하려면 `attachment_ids`를 쓴다.
 
 Slack 은 Keeper 가 쓴 링크를 펼치지 않는다. 미리보기가 필요한 링크는 `card` 로 그린다.
 
-`blocks` 를 직접 쓰기 전에 `references/blocks.md` 를 읽는다. 표·차트·카드·`layout` 의 받아들여지는 JSON 예시가 있다.
+`blocks` 를 직접 쓰기 전에 `references/blocks.md` 를 읽는다. 문단·목록·인용·코드, 표·차트·카드·`layout`, 이미지와 작업 출처의 JSON 예시가 있다.
 파일·음성을 보내거나 세션 제목을 바꾸고 닫을 때는 `references/files-and-sessions.md` 를 읽는다.
 둘 다 `keeper_skill` 을 이 스킬과 같은 `identity` 에 `file` 을 더해 부르면 온다.
 
@@ -158,4 +160,4 @@ Slack 이 거절한 것은 `Slack API error: invalid_blocks` 로 시작하고 `[
 - 표를 코드 블록 안에 넣으면 원문 코드로 보인다. 긴 표는 [`data_table` 제한](https://docs.slack.dev/reference/block-kit/blocks/data-table-block/)에 맞춰 나눈다.
 - 블록 메시지를 보내기 전에 글로 길게 설명하지 않는다. 그 글은 도구를 부를 때 지워진다.
 - 숫자 칸 `text` 에는 읽는 모양(`1,250`, `12.5%`)을 쓰고 `value` 에는 숫자만 넣는다.
-- [카드](https://docs.slack.dev/reference/block-kit/blocks/card-block/)의 `icon`과 `hero_image`는 Slack이 가져갈 수 있는 공개 이미지에만 쓴다. 접근 토큰이 들어간 주소나 개인 파일은 제외한다.
+- [카드](https://docs.slack.dev/reference/block-kit/blocks/card-block/)의 `icon`과 `hero_image`에는 공개 이미지 또는 대화 참여자에게 공개할 수 있는 Slack 이미지 ID를 쓴다. 접근 토큰과 비공개 주소는 제외한다.

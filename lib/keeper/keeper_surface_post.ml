@@ -51,30 +51,52 @@ let max_user_mentions = 100
 (* Count the whole Block Kit tree against the shared message limit. *)
 let max_rich_blocks = Tool_shard_types.max_rich_blocks
 
-let is_ascii_upper_or_digit = function
-  | 'A' .. 'Z' | '0' .. '9' -> true
-  | _ -> false
-
-let valid_slack_user_id value =
-  let length = String.length value in
-  length >= 2
-  && (value.[0] = 'U' || value.[0] = 'W')
-  && String.for_all is_ascii_upper_or_digit value
-
-let valid_slack_subteam_id value =
-  let length = String.length value in
-  length >= 2
-  && value.[0] = 'S'
-  && String.for_all is_ascii_upper_or_digit value
-
-let valid_slack_channel_id value =
-  let value = String.trim value in
-  let length = String.length value in
-  length >= 2
-  && (value.[0] = 'C' || value.[0] = 'D' || value.[0] = 'G')
-  && String.for_all is_ascii_upper_or_digit value
+let valid_slack_user_id = Slack_wire_text.valid_user_id
+let valid_slack_subteam_id = Slack_wire_text.valid_subteam_id
+let valid_slack_channel_id value = Slack_wire_text.valid_channel_id (String.trim value)
 
 let valid_discord_user_id = Discord_wire.Snowflake.is_valid
+
+let validated_mentions ~surface values =
+  let values = List.sort_uniq String.compare values in
+  if List.length values > max_user_mentions then
+    Error
+      (Printf.sprintf
+         "mention_user_ids supports at most %d users"
+         max_user_mentions)
+  else if values = [] then Ok []
+  else (
+    match Keeper_continuation_channel.kind_of_channel_word surface with
+    | Keeper_continuation_channel.Kind_slack ->
+      (match
+         List.find_opt
+           (fun value ->
+              not (valid_slack_user_id value || valid_slack_subteam_id value))
+           values
+       with
+       | None -> Ok values
+       | Some value ->
+         Error
+           (Printf.sprintf
+              "Slack mention_user_ids must be stable U.../W... user ids of the channel's participants or members, or S... user-group ids; invalid id %S"
+              value))
+    | Keeper_continuation_channel.Kind_discord ->
+      (match List.find_opt (fun value -> not (valid_discord_user_id value)) values with
+       | None -> Ok values
+       | Some value ->
+         Error
+           (Printf.sprintf
+              "Discord mention_user_ids must be decimal user snowflakes from the participant roster; invalid id %S"
+              value))
+    | Keeper_continuation_channel.Kind_dashboard
+    | Kind_telegram
+    | Kind_imessage
+    | Kind_keeper
+    | Kind_gate_label _
+    | Kind_blank ->
+      Error
+        "mention_user_ids is supported only for Slack and Discord posts")
+;;
 
 let user_mentions_of_args ~surface args =
   let values =
@@ -95,45 +117,14 @@ let user_mentions_of_args ~surface args =
        | _ -> Error "mention_user_ids must not be repeated")
     | _ -> Error "keeper_surface_post arguments must be an object"
   in
-  Result.bind values (fun values ->
-    let values = List.sort_uniq String.compare values in
-    if List.length values > max_user_mentions then
-      Error
-        (Printf.sprintf
-           "mention_user_ids supports at most %d users"
-           max_user_mentions)
-    else if values = [] then Ok []
-    else (
-      match Keeper_continuation_channel.kind_of_channel_word surface with
-      | Keeper_continuation_channel.Kind_slack ->
-        (match
-           List.find_opt
-             (fun value ->
-                not (valid_slack_user_id value || valid_slack_subteam_id value))
-             values
-         with
-         | None -> Ok values
-         | Some value ->
-           Error
-             (Printf.sprintf
-                "Slack mention_user_ids must be stable U.../W... user ids of the channel's participants or members, or S... user-group ids; invalid id %S"
-                value))
-      | Keeper_continuation_channel.Kind_discord ->
-        (match List.find_opt (fun value -> not (valid_discord_user_id value)) values with
-         | None -> Ok values
-         | Some value ->
-           Error
-             (Printf.sprintf
-                "Discord mention_user_ids must be decimal user snowflakes from the participant roster; invalid id %S"
-                value))
-      | Keeper_continuation_channel.Kind_dashboard
-      | Kind_telegram
-      | Kind_imessage
-      | Kind_keeper
-      | Kind_gate_label _
-      | Kind_blank ->
-        Error
-          "mention_user_ids is supported only for Slack and Discord posts"))
+  Result.bind values (validated_mentions ~surface)
+;;
+
+let slack_mention_targets ~mention_user_ids blocks =
+  let open Result.Syntax in
+  let* recipients = Slack_block_text.notification_targets blocks in
+  validated_mentions ~surface:"slack" (List.rev_append recipients mention_user_ids)
+;;
 
 let thread_ts_of_args ~surface args =
   match args with
@@ -308,11 +299,7 @@ let slack_files_of_args ~surface args =
 
 let validate_slack_blocks ~question blocks =
   let open Result.Syntax in
-  let* count = Slack_block_structure.message_block_count blocks in
-  if count > max_rich_blocks then
-    Error (Printf.sprintf "blocks carries %d blocks including nested children, Slack takes at most %d"
-             count max_rich_blocks)
-  else
+  let* () =
     let reserved action =
       String.equal action Slack_feedback.action_id
       || Option.is_some (Slack_tool_approval.button_kind_of_action_id action)
@@ -326,6 +313,13 @@ let validate_slack_blocks ~question blocks =
           (Slack_ask_choice.first_action_id block)) blocks with
     | None -> Ok ()
     | Some reason -> Error reason
+  in
+  let* count = Slack_block_structure.message_block_count blocks in
+  if count > max_rich_blocks then
+    Error (Printf.sprintf "blocks carries %d blocks including nested children, Slack takes at most %d"
+             count max_rich_blocks)
+  else
+    Ok ()
 
 let slack_files_to_fields = function
   | Slack_text_only -> []

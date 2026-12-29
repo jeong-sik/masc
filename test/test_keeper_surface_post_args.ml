@@ -6,7 +6,8 @@ module SP = Masc.Keeper_surface_post
 (* ── thread_ts / blocks tool args ───────────────────────────────── *)
 
 let block ?(block_type = "section") () =
-  `Assoc [ ("type", `String block_type); ("text", `String "t") ]
+  `Assoc [ ("type", `String block_type)
+         ; ("text", `Assoc ["type", `String "plain_text"; "text", `String "t"]) ]
 
 let test_thread_ts_args_decode () =
   check (result (option string) string) "absent decodes to None" (Ok None)
@@ -707,15 +708,30 @@ let test_template_args_become_blocks () =
 let test_nested_block_limits_and_replay () =
   let module R = Masc.Keeper_connector_post_replay in
   let direct = posted_blocks in
-  let replay ?ask_id blocks =
+  let replay ?ask_id ?(mention_user_ids = []) blocks =
     R.connector_post_gate_input ~connector:"slack" ~channel_id:"CFILES" ~content:"분기 매출"
-      ~mention_user_ids:[] ?ask_id ~blocks ()
+      ~mention_user_ids ?ask_id ~blocks ()
     |> R.connector_post_replay_of_gate_input in
   let container children =
     `Assoc ["type", `String "container";
             "title", `Assoc ["type", `String "plain_text"; "text", `String "결과"];
             "child_blocks", `List children] in
   let divider = block ~block_type:"divider" () in
+  let rich = Yojson.Safe.from_string {|{"type":"rich_text","elements":[
+    {"type":"rich_text_section","elements":[{"type":"user","user_id":"U1"},
+     {"type":"text","text":"example <@U3>"},{"type":"usergroup","usergroup_id":"S1"}]}]}|} in
+  let calls = [container [rich; Yojson.Safe.from_string {|{"type":"section","text":
+     {"type":"mrkdwn","text":"<@U1> linked <@W2>"}}|}]] in
+  let targets = SP.slack_mention_targets ~mention_user_ids:["U1"] calls in
+  check (result (list string) string) "one recipient set for approval"
+    (Ok ["S1"; "U1"; "W2"]) targets;
+  check bool "approved recipients must include every called account" true
+    (Result.is_error (replay ~mention_user_ids:["U1"] calls));
+  check bool "exact recipients replay" true
+    (Result.is_ok (replay ~mention_user_ids:(Result.get_ok targets) calls));
+  let members = List.init SP.max_user_mentions (fun i -> "U" ^ string_of_int (100 + i)) in
+  check bool "the recipient cap spans content and blocks" true
+    (Result.is_error (SP.slack_mention_targets ~mention_user_ids:members calls));
   let full = List.init (SP.max_rich_blocks - 2) (fun _ -> divider) @ [container [divider]] in
   let over = divider :: full in
   let same name expected blocks =

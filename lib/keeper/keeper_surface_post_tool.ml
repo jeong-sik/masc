@@ -120,7 +120,7 @@ let with_surface_post
         = Keeper_continuation_channel.Kind_slack
       then
         let* slack_files = Keeper_surface_post.slack_files_of_args ~surface args in
-        let+ slack_blocks =
+        let* slack_blocks =
           match ask with
           (* A question's blocks come from its record, once the app is known. *)
           | Some (_ : Keeper_ask.ask) -> Ok []
@@ -128,10 +128,11 @@ let with_surface_post
             Keeper_surface_slack_post.slack_post_blocks ~mention_user_ids
               ~content:safe_content slack_files requested_blocks
         in
-        Keeper_surface_post.Text_only, slack_files, slack_blocks
+        let+ targets = Keeper_surface_post.slack_mention_targets ~mention_user_ids slack_blocks in
+        Keeper_surface_post.Text_only, slack_files, slack_blocks, targets
       else
         let+ discord_files = Keeper_surface_post.discord_files_of_args ~surface args in
-        discord_files, Keeper_surface_post.Slack_text_only, []
+        discord_files, Keeper_surface_post.Slack_text_only, [], mention_user_ids
     in
     match files_result with
     | Error message ->
@@ -139,7 +140,7 @@ let with_surface_post
         ~class_:Tool_result.Policy_rejection
         ~effect_disposition:Tool_result.Proven_pre_effect
         (Keeper_surface_post.error_json message)
-    | Ok (discord_files, slack_files, slack_blocks) ->
+    | Ok (discord_files, slack_files, slack_blocks, mention_user_ids) ->
     match Keeper_surface_post.reply_to_message_id_of_args ~surface args with
     | Error message ->
       fail

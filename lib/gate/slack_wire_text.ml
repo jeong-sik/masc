@@ -93,6 +93,10 @@ let without_mentions s =
 
 let is_id_char c = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 let is_id s = (not (String.equal s "")) && String.for_all is_id_char s
+let prefixed_id prefixes s = String.length s >= 2 && String.contains prefixes s.[0] && is_id s
+let valid_user_id = prefixed_id "UW"
+let valid_subteam_id = prefixed_id "S"
+let valid_channel_id = prefixed_id "CDG"
 let is_space = function ' ' | '\t' | '\n' | '\r' -> true | _ -> false
 
 let non_blank = function
@@ -109,13 +113,10 @@ let decoded_label label = Option.map decode_entities (non_blank label)
 
 let user_mention ~raw rest =
   let user_id, label = split_label rest in
-  let well_formed_id =
-    String.length user_id >= 2 && (user_id.[0] = 'U' || user_id.[0] = 'W') && is_id user_id
-  in
   match label with
   | Some written when String.equal (String.trim written) "" -> None
   | Some _ | None ->
-    if well_formed_id then
+    if valid_user_id user_id then
       Some (User_mention { user_id; label = Option.map decode_entities label; raw })
     else None
 

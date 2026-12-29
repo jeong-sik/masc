@@ -2,6 +2,64 @@
 
 `keeper_surface_post` 의 `blocks` 에 넣는 JSON 이다. 블록마다의 한도는 본문의 「블록 고르기」 표에 있다.
 
+## 문단, 목록, 인용, 코드
+
+[리치 텍스트](https://docs.slack.dev/reference/block-kit/blocks/rich-text-block/)에는 다음 네 가지를 같은 깊이에 둔다. 알림과 화면 읽기용 `content`에도 핵심 결론을 적는다.
+
+```json
+[
+  {
+    "type": "rich_text",
+    "elements": [
+      {"type": "rich_text_section", "elements": [
+        {"type": "text", "text": "검토 결과", "style": {"bold": true, "underline": true}},
+        {"type": "text", "text": "  "},
+        {"type": "link", "url": "https://example.org/report", "text": "근거"}
+      ]},
+      {"type": "rich_text_list", "style": "ordered", "offset": 0, "elements": [
+        {"type": "rich_text_section", "elements": [{"type": "text", "text": "재현 조건 확인"}]},
+        {"type": "rich_text_section", "elements": [{"type": "text", "text": "영향 범위 확인"}]}
+      ]},
+      {"type": "rich_text_list", "style": "bullet", "indent": 1, "elements": [
+        {"type": "rich_text_section", "elements": [{"type": "text", "text": "모바일 포함"}]}
+      ]},
+      {"type": "rich_text_quote", "border": 1, "elements": [
+        {"type": "text", "text": "모바일에서만 다시 발생했습니다."}
+      ]},
+      {"type": "rich_text_preformatted", "language": "json", "elements": [
+        {"type": "text", "text": "{\"platform\":\"mobile\"}"}
+      ]}
+    ]
+  }
+]
+```
+
+- [목록](https://docs.slack.dev/reference/block-kit/block-elements/rich-text-list-element/)의 항목은 `rich_text_section`이다. 하위 목록은 바로 다음에 별도 목록으로 두고 `indent`를 올린다. 위 예시에서 번호를 이어 쓰려면 다음 `ordered` 목록에 `indent: 0`과 `offset: 2`를 준다.
+- [코드](https://docs.slack.dev/reference/block-kit/block-elements/rich-text-preformatted-element/)는 `text`와 `link`만 받는다. 코드에 적힌 사람 이름은 알림을 위한 멘션으로 바꾸지 않는다.
+- [글자 서식](https://docs.slack.dev/reference/block-kit/block-elements/text-element/)은 `style`에 불리언으로 넣는다. `bold`, `italic`, `strike`, `code`, `underline`, `highlight`, `client_highlight`, `unlink`를 쓸 수 있다. 링크를 해제할 때는 표시할 `text`도 적는다.
+- [날짜](https://docs.slack.dev/reference/block-kit/block-elements/date-element/)에는 정수 초 단위 `timestamp`와 `format`이 필요하다. 예를 들어 `{"type":"date","timestamp":1700000000,"format":"{date_long} {time}","fallback":"2023-11-14 22:13 UTC"}`처럼 표시가 안 될 때의 글도 준다. 필요하면 `timezone`이나 `url`을 넣는다.
+- [문단 안의 요소](https://docs.slack.dev/reference/block-kit/block-elements/rich-text-section-element/)에는 `emoji`, `channel`, `user`, `usergroup`과 파일·캔버스·메시지·워크플로 참조도 있다. 실제로 알릴 때만 사용자 또는 그룹 ID를 쓴다. 블록과 대체 레이아웃의 멘션도 승인 대상에 포함된다. 채널 전체 알림은 요청하지 않는다.
+- `data_table`의 본문과 `table`의 칸에도 같은 `rich_text` 구조를 쓴다. `data_table` 머리줄은 `raw_text`로 두고, 행 식별 열에 맞게 `row_header_column_index`를 0부터 센다.
+
+## 그림과 작업의 출처
+
+[이미지 블록](https://docs.slack.dev/reference/block-kit/blocks/image-block/) 또는 [이미지 요소](https://docs.slack.dev/reference/block-kit/block-elements/image-element/)에는 `alt_text`를 넣는다. 공개 `image_url` 또는 [Slack 파일](https://docs.slack.dev/reference/block-kit/composition-objects/slack-file-object/) 하나를 고른다. `slack_file`에는 `id`와 `url` 중 하나만 쓴다. Keeper가 파일을 다시 찾도록 공유가 허용된 Slack ID를 우선한다.
+
+```json
+[
+  {"type":"section","text":{"type":"mrkdwn","text":"*다음 배포 화면*"},
+   "accessory":{"type":"image","slack_file":{"id":"F123"},"alt_text":"취소 버튼이 추가된 확인 창"}},
+  {"type":"plan","title":"검토","tasks":[
+    {"task_id":"ui","title":"화면 확인","status":"complete",
+     "sources":[{"type":"url","text":"검토 기록","url":"https://example.org/review"}]}
+  ]}
+]
+```
+
+`F123`과 예시 URL은 실제로 확인한 값으로 바꾼다. [작업 출처](https://docs.slack.dev/reference/block-kit/block-elements/url-source-element/)에는 공개해도 되는 링크와 설명을 넣는다. 계획 안의 각 작업에는 서로 다른 `task_id`를 준다.
+
+과거 메시지에 [원격 file 블록](https://docs.slack.dev/reference/block-kit/blocks/file-block/), 파일 링크, 이름, 미리보기만 보이면 원본을 읽었다고 말하지 않는다. 메시지의 `files`와 실제 판독 결과를 확인한다. [보조 첨부](https://docs.slack.dev/legacy/legacy-messaging/legacy-secondary-message-attachments/)의 본문과 필드에는 외부 페이지의 내용이 섞일 수 있다.
+
 ## 예시
 
 요약 한 줄과 큰 표:

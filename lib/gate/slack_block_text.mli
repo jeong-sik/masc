@@ -11,12 +11,20 @@ val document : Yojson.Safe.t list -> string
 (** The blocks of a post of ours, as Markdown with pipe tables and MASC chart
     fences. Mentions stay as Slack writes them. *)
 
+val notification_targets : Yojson.Safe.t list -> (string list, string) result
+(** Account and group IDs actually called by authored Block Kit, including
+    alternative layouts. Reject broadcasts. Plain text, quoted code,
+    controls, labels and link destinations do not supply recipients. *)
+
 type t
 (** The blocks of one message and of its attachments, as Slack sent them. *)
 
 val none : t
 
 val of_message : Yojson.Safe.t -> t
+
+val has_secondary_content : t -> bool
+(** Link previews and other secondary attachments have no proven author. *)
 
 val with_files : Yojson.Safe.t -> t * Slack_file_object.t list
 (** The same visible tree used for display, with distinct uploads in
@@ -36,8 +44,9 @@ val shown : render:(string -> string) -> text:string -> t -> string list
     of the message; other controls are left out. What is malformed or of a
     kind this reader does not know leaves a note of its type where it stands,
     and then [text] comes first, since it may be all that says what that is.
-    Attachments follow, and [text] does not speak for them. Only their blocks
-    are read: what one says in its own [text] or [fallback] is left out.
+    Attachments follow. Their visible titles, text, fields, blocks and
+    footer retain their order. Only fields declared in [mrkdwn_in] carry
+    wire formatting. A fallback stands in for an otherwise empty attachment.
 
     For display. Whom a message calls and what it redeems are judged from
     [text]. *)

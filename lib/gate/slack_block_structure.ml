@@ -1,6 +1,6 @@
 type t =
   | Leaf of { path : string; block : Yojson.Safe.t }
-  | Layout of { label : string option; children : t list }
+  | Layout of { label : string option; children : t list; fallback : t list }
   | Container of { title : Yojson.Safe.t; subtitle : Yojson.Safe.t option;
                    icon : Yojson.Safe.t option; children : t list }
 
@@ -50,7 +50,7 @@ let array ~min ~max path key item =
   | Some _ | None ->
     error (path ^ "." ^ key) (Printf.sprintf "requires %d to %d items" min max)
 
-let heading_limit = 150
+let heading_limit = Slack_limits.heading_chars
 
 let heading ~allow_mrkdwn path item =
   let* () =
@@ -84,18 +84,19 @@ let container_title path block =
 
 (* Older clients substitute these stable blocks for the grid. Validate
    their types but keep this alternative out of the visible tree. *)
-let layout_fallback path block =
+let layout_fallback ~posting path block =
   let path = path ^ ".fallback" in
   let check path item =
     let* kind = name path item in
     match kind with
     | "context" | "divider" | "header" | "image" | "rich_text" | "section" | "table" | "video" ->
-      Ok ()
+      let+ () = if posting then Slack_block_fields.validate ~path item else Ok () in
+      Leaf {path; block = item}
     | _ -> error (path ^ ".type") (Printf.sprintf "%S is not a layout fallback block" kind)
   in
   match field "fallback" block with
-  | None -> Ok ()
-  | Some (`List items) -> Result.map ignore (map_at path check items)
+  | None -> Ok []
+  | Some (`List items) -> map_at path check items
   | Some _ -> error path "must be an array of blocks"
 
 let width path item =
@@ -129,7 +130,8 @@ let layout_row parse_child path row =
     error path "must give a chart more than half of the row width"
   | [] | [ _ ] -> Ok (List.map (fun (_, _, node) -> node) parsed)
 
-let rec parse position path kind block =
+let rec parse ~posting position path kind block =
+  let* () = if posting then Slack_block_fields.validate ~path block else Ok () in
   let next parent = if position = Root then Child parent else Grandchild parent in
   match position, kind with
   | Grandchild _, ("layout" | "container") -> error path "exceeds two levels of layout and container"
@@ -143,11 +145,11 @@ let rec parse position path kind block =
       | Some _ | None ->
         error (path ^ ".label") (Printf.sprintf "needs 1 to %d characters" heading_limit)
     in
-    let* () = layout_fallback path block in
+    let* fallback = layout_fallback ~posting path block in
     let* rows = array ~min:1 ~max:5 path "rows" block in
-    let child = parse (next Grid) in
+    let child = parse ~posting (next Grid) in
     let* tree = map_at (path ^ ".rows") (layout_row child) rows in
-    Ok (Layout { label; children = List.concat tree })
+    Ok (Layout { label; children = List.concat tree; fallback })
   | (Root | Child _), "container" ->
     let* title = container_title path block in
     let* subtitle =
@@ -158,16 +160,16 @@ let rec parse position path kind block =
     let* blocks = array ~min:1 ~max:10 path "child_blocks" block in
     let child path item =
       let* kind = name path item in
-      parse (next Panel) path kind item in
+      parse ~posting (next Panel) path kind item in
     let* children = map_at (path ^ ".child_blocks") child blocks in
     Ok (Container { title; subtitle; icon = Connector_choice.Wire.field "icon" block; children })
   | (Root | Child _ | Grandchild _), _ -> Ok (Leaf { path; block })
 
-let top path block =
+let top ~posting path block =
   let* kind = name path block in
-  parse Root path kind block
+  parse ~posting Root path kind block
 
-let read block = top "block" block
+let read block = top ~posting:false "block" block
 
 type usage = { blocks : int; charts : int; markdown : int; table : int; data_table : int }
 
@@ -179,16 +181,6 @@ let required_text path cell =
   match field "text" cell with
   | Some (`String text) when text <> "" -> Ok text
   | Some _ | None -> error (path ^ ".text") "requires non-empty text"
-
-(* Only text nodes, never action values, control IDs or link destinations
-   under a displayed label, contribute to the table text budget. *)
-let rec rich_chars cell =
-  match field "elements" cell, field "text" cell with
-  | Some (`List elements), _ ->
-    List.fold_left (fun sum element -> sum + rich_chars element) 0 elements
-  | _, Some (`String s) -> Slack_limits.utf_16_units s
-  | _, Some nested -> rich_chars nested
-  | _, None -> 0
 
 type table_kind = Plain | Data
 
@@ -211,7 +203,7 @@ let cell_chars ~kind ~header path cell =
         | None -> error path "needs a button label")
      | Some _ | None -> error path "needs a button element")
   | Data, "rich_text" when header -> error path "cannot be rich_text in a data_table header"
-  | (Plain | Data), "rich_text" -> Ok (rich_chars cell)
+  | (Plain | Data), "rich_text" -> Slack_rich_text.measure ~path cell
   | (Plain | Data), _ -> error path "has an unsupported table cell type"
 
 let measure_rows kind path block =
@@ -229,8 +221,13 @@ let measure_rows kind path block =
         | Some (`Int n) when n >= 1 && n <= Slack_limits.data_table_page_size -> Ok ()
         | Some _ -> error (path ^ ".page_size")
             (Printf.sprintf "must be 1 to %d" Slack_limits.data_table_page_size) in
-      array ~min:2 ~max:Slack_limits.data_table_rows path "rows" block in
+      array ~min:Slack_limits.data_table_min_rows ~max:Slack_limits.data_table_rows path "rows" block in
   let width = match rows with `List head :: _ -> List.length head | _ -> 0 in
+  let* () =
+    match kind, field "row_header_column_index" block with
+    | Data, Some (`Int index) when index >= 0 && index < width -> Ok ()
+    | Data, Some _ -> error (path ^ ".row_header_column_index") "must name a column in the header"
+    | Data, None | Plain, _ -> Ok () in
   let rec sum i total = function
     | [] -> Ok total
     | row :: rest ->
@@ -280,7 +277,7 @@ let message_block_count blocks =
     | [] -> Ok usage.blocks
     | block :: rest ->
       let path = index "blocks" i in
-      let* node = top path block in
+      let* node = top ~posting:true path block in
       let* usage = count usage node in
       check (i+1) usage rest
   in

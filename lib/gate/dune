@@ -40,10 +40,11 @@
   slack_apps
   slack_gateway_state
   slack_file_object
-  slack_limits
+  slack_rich_text
   slack_web_method
   slack_ts
   slack_wire_text
+  slack_block_fields
   slack_block_structure
   slack_block_text
   slack_socket_client
@@ -70,6 +71,7 @@
  (flags
   (:standard -open Masc_sqlite3))
  (libraries
+  (re_export masc.slack_limits)
   masc.build_version
   yojson
   unix

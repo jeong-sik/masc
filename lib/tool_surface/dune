@@ -18,6 +18,7 @@
  (libraries
   masc_types
   masc.string_util
+  masc.slack_limits
   masc_core
   masc_log
   masc.subscriber_list

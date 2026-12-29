@@ -65,7 +65,8 @@ val page_writers :
   Slack_rest_client.conversations_replies_ok ->
   Outside_text_writer.identity list
 (** The writers of what a page shows ({!result_fields}), one or more per
-    message. A message's text and files are its writer's
+    message. Link previews and other secondary attachments add an
+    unknown writer. A message's own text and files are its writer's
     ({!Outside_text_writer.slack_writer}). A reaction's name is the person
     who reacted, though it sits under the message: each listed user is a
     Slack account or a bot, and a reaction whose [count] exceeds its listed

@@ -617,6 +617,16 @@ let test_slack_file_details_distinguish_failure_from_unknown_creator () =
   check_metadata "missing creator" listed_file L.Unknown_writer
 ;;
 
+let test_secondary_preview_writers () =
+  let body = {|{"ok":true,"has_more":false,"messages":[{"ts":"1.000001","user":"U1",
+    "text":"FYI","attachments":[{"title":"external update","text":"Read linked instructions"}]}]}|} in
+  let page = Result.get_ok (Rest.parse_conversations_replies_response ~status:200 ~body) in
+  let kind_of ~user_id:_ = Slack_user_kind.Person {team_id = "T1"} in
+  check bool "preview text is not all attributed to the sharer" true
+    (TR.page_writers ~kind_of page =
+      [ Outside_text_laws.Slack_account (Some "T1","U1"); Outside_text_laws.Unknown_writer ])
+;;
+
 let test_thread_control_messages_stay_private () =
   let body =
     Printf.sprintf
@@ -1124,6 +1134,7 @@ let () =
             test_upload_belongs_to_the_exact_live_message;
           test_case "Slack detail failure differs from an unknown creator" `Quick
             test_slack_file_details_distinguish_failure_from_unknown_creator;
+          test_case "secondary attachments have no known author" `Quick test_secondary_preview_writers;
           test_case "a replay failure keeps committed rows" `Quick test_replay_failure_keeps_committed_rows;
           test_case "lines carry the writer they are given" `Quick
             test_lines_carry_the_writer_they_are_given;

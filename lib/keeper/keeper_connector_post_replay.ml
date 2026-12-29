@@ -371,6 +371,11 @@ let connector_post_replay_of_gate_input input =
           Keeper_surface_post.validate_slack_blocks ~question:(Option.is_some ask_id) blocks
           |> Result.map_error (fun detail -> "approved connector_post " ^ detail)
         in
+        let* targets = Keeper_surface_post.slack_mention_targets ~mention_user_ids blocks in
+        let* () =
+          if targets = mention_user_ids then Ok ()
+          else Error "approved connector_post blocks call recipients missing from the approved list"
+        in
         let* () =
           match ask_id, files, mention_user_ids with
           | None, _, _ | Some _, Keeper_surface_post.Slack_text_only, [] -> Ok ()

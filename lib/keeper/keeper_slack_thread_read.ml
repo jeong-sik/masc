@@ -134,7 +134,10 @@ let page_writers ~kind_of (page : Rest.conversations_replies_ok) =
   in
   List.concat_map
     (fun ({ Rest.message; reactions; files = (_ : Slack_file_object.t list) } : Rest.thread_message) ->
-       message_writer ~kind_of message :: List.concat_map reactors reactions)
+       let others = List.concat_map reactors reactions in
+       let others = if Slack_block_text.has_secondary_content message.blocks
+         then Outside_text_laws.Unknown_writer :: others else others in
+       message_writer ~kind_of message :: others)
     messages
 ;;
 

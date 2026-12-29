@@ -105,7 +105,7 @@ val authorize_keeper_subpath
 
 (** Multi-account Keeper subpath wrapper: authenticates via {!Auth_gate.decide}
     with {!Route_access.Read_auth} (or [CanAdmin] for [Operator_admin]), checks
-    {!Server_auth_context.check_keeper_access} for [keeper], enforces PAT
+    {!Keeper_access.checked} for [keeper], enforces PAT
     [Manage_own_keeper] on unsafe methods, checks that server state is
     initialized and enforces rate limit, binds {!Server_auth_context}, and runs
     the handler with the canonical verified actor id. Fails closed with 503 if

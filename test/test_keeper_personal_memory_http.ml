@@ -377,7 +377,34 @@ let test_a_read_refused_to_a_pat_names_the_missing_effect () =
   refused "an Admin's PAT on a person's Keeper" admin_pat person Keeper_access.Denied_access;
   refused "an Admin's PAT on an unregistered name" admin_pat "nobody-keeper"
     Keeper_access.Denied_access;
-  refused "a member's PAT on an Operator Keeper" worker keeper_name Keeper_access.Denied_access
+  refused "a member's PAT on an Operator Keeper" worker keeper_name Keeper_access.Denied_access;
+  let pat_naming effects =
+    Authz_pat.issue fx.zone ~user_id:fx.admin_user_id
+      ~draw:(fun () -> Random_id.hex ~bytes:16)
+      ~scope:
+        { Authz_types.Authorization_scope.all with
+          Authz_types.Authorization_scope.allowed_effects =
+            Authz_types.Effect_scope.only (Authz_types.Effect.Set.of_list effects)
+        }
+      ~expires_at_ms:None
+    |> require_ok Authz_write.error_to_string
+    |> Masc_test_rbac_fixture.pat_headers
+  in
+  let refused_change label effects denial =
+    let status, raw =
+      request ~router ~headers:(pat_naming effects) ~body:"{}" "POST"
+        ("/api/v1/keepers/" ^ keeper_name ^ "/memory-scenes/chapel")
+    in
+    check int (label ^ " is refused") 403 status;
+    check string (label ^ " is told why") (Keeper_access.denial_to_string denial)
+      Yojson.Safe.Util.(json_body raw |> member "error" |> to_string)
+  in
+  refused_change "a change without manage_own_keeper"
+    Authz_types.Effect.[ Read_state; Manage_operator_keeper ]
+    Keeper_access.Denied_pat_lacks_own_keeper;
+  refused_change "a change without either effect"
+    Authz_types.Effect.[ Read_state; Use_tool ]
+    Keeper_access.Denied_pat_lacks_operator_and_own_keeper
 ;;
 
 let test_the_ordinary_read_does_not_carry_it () =

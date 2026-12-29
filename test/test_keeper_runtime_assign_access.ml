@@ -234,6 +234,11 @@ let test_every_other_caller_is_refused_and_nothing_is_written () =
     ~bearer:(admin (pat_naming Authz_types.Effect.[ Use_tool; Manage_operator_keeper ]))
     (args operator_keeper);
   denied
+    "a PAT without either"
+    Keeper_access.Denied_pat_lacks_operator_and_own_keeper
+    ~bearer:(admin (pat_naming Authz_types.Effect.[ Read_state; Use_tool ]))
+    (args operator_keeper);
+  denied
     "a PAT whose owner is not an Admin"
     Keeper_access.Denied_access
     ~bearer:(bearer ~role:Masc_domain.Worker (pat_naming operator_effects))
@@ -253,12 +258,18 @@ let test_every_other_caller_is_refused_and_nothing_is_written () =
     Keeper_access.Denied_access
     ~bearer:(admin (pat_naming Authz_types.Effect.[ Use_tool; Manage_own_keeper ]))
     (args person_keeper);
-  let (_ : string) =
-    refused
-      "a PAT without use_tool"
-      ~bearer:(admin (pat_naming Authz_types.Effect.[ Manage_operator_keeper; Manage_own_keeper ]))
-      (args operator_keeper)
+  (* The tool's own permission is asked before the Keeper, so this one is told of
+     [use_tool] whichever Keeper it names. *)
+  let without_use_tool =
+    admin (pat_naming Authz_types.Effect.[ Manage_operator_keeper; Manage_own_keeper ])
   in
+  Alcotest.(check string)
+    "a PAT without use_tool hears the same on a person's Keeper"
+    (refused "a PAT without use_tool" ~bearer:without_use_tool (args operator_keeper))
+    (refused
+       "a PAT without use_tool, on a person's Keeper"
+       ~bearer:without_use_tool
+       (args person_keeper));
   let (_ : string) =
     refused
       "a call without a name"

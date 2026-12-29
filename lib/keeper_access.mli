@@ -159,11 +159,14 @@ type denial =
   | Denied_pat_lacks_own_keeper
       (** The PAT would reach the Keeper, its owner's own or an Operator
           Keeper, but its scope does not carry [Manage_own_keeper]. *)
+  | Denied_pat_lacks_operator_and_own_keeper
+      (** As {!Denied_pat_lacks_operator_keeper}, and the call needs
+          [Manage_own_keeper] too, which the scope does not carry either. *)
 
 (** The sentence every surface answers a denial with. *)
 val denial_to_string : denial -> string
 
-(** {!check}, with why it refuses. *)
+(** {!check} is whether this is [Ok]; here with why it refuses. *)
 val checked
   :  state:Authz_state.t
   -> caller:caller

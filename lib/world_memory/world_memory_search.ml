@@ -145,7 +145,10 @@ let statement (words : Fts5_query.words) =
 
 let compare_hits (a : search_hit) (b : search_hit) =
   match Float.compare a.score b.score with
-  | 0 -> String.compare a.target_id b.target_id
+  | 0 ->
+    (match String.compare a.target_id b.target_id with
+     | 0 -> Stdlib.compare a.entry_type b.entry_type
+     | order -> order)
   | order -> order
 ;;
 
@@ -172,7 +175,7 @@ let visible_subject ~reads_keeper db =
     | Fts_indexed _ -> Map.find_opt id entries |> Option.map (fun entry -> Resource entry)
 ;;
 
-let observe_row ~visible ~terms scan stmt =
+let observe_row ~visible ~terms ~seen scan stmt =
   let* entry_type, target_id = row_key stmt in
   match visible entry_type target_id with
   | None -> Ok ()
@@ -180,8 +183,10 @@ let observe_row ~visible ~terms scan stmt =
     let ({kind = expected; id = _; title; body; facets} as row) = document subject in
     if expected <> entry_type || not (matches row stmt) then
       Error (World_memory_db.Invalid_state "World search row disagrees with the current record")
+    else if Hashtbl.mem seen (entry_type, target_id) then Ok ()
     else
       let+ full_text = Fts5_query.full_text_score stmt 5 |> World_memory_db.invalid in
+      Hashtbl.add seen (entry_type, target_id) ();
       let searchable = title ^ " " ^ body ^ " " ^ facets in
       Fts5_query.observe scan ~full_text ~text:searchable (fun () ->
         let covers = List.for_all (String_util.contains_query_term_ci searchable) terms in
@@ -211,10 +216,14 @@ let find ~reads_keeper ~base_path ~query ~limit =
       let+ hits =
         World_memory_db.read ~base_path (fun db ->
           let* visible = visible_subject ~reads_keeper db in
+          (* Check every visible copy, then contribute one document per key
+             to both short-term frequency and pagination, including misses
+             in the frequency denominator. *)
+          let seen = Hashtbl.create default_limit in
           let scan = Fts5_query.scan words in
           let+ () =
             Sql.fold db ~operation:"search" sql values ~init:()
-              (fun () stmt -> observe_row ~visible ~terms scan stmt)
+              (fun () stmt -> observe_row ~visible ~terms ~seen scan stmt)
           in
           Fts5_query.scored scan ~make:(fun finish ~score -> finish ~score))
       in

@@ -152,11 +152,14 @@ let test_same_id_new_kind_and_stale_index () =
     | _ -> failf "expected exactly one result for %s" term in
   ignore (Index.put ~base_path ~now:2. ~actor:keeper_name entry |> world);
   check string "the resource is indexed" "wiki_page" (field "entry_type" (only "Obsolete"));
-  let changed = {entry with kind = Artifact; summary = "Revised timetable"; facets = ["sunset"]} in
+  let changed = {entry with kind = Artifact; summary = "Revised harbour timetable"; facets = ["sunset"]} in
   ignore (Index.sync ~base_path ~now:3. ~actor:keeper_name ~unread:[] [changed] |> world);
   check bool "the earlier body and facet are gone" true
     (matches "Obsolete" = [] && matches "sunrise" = []);
   check string "only the new resource kind remains" "artifact" (field "entry_type" (only "timetable"));
+  check (list string) "matching IDs in separate namespaces still yield two documents"
+    ["artifact"; "world_fact"]
+    (matches "harbour" |> List.map (field "entry_type") |> List.sort String.compare);
   ignore (Index.sync ~base_path ~now:4. ~actor:keeper_name ~unread:[] [] |> world);
   check bool "pruning the resource removes its body" true (matches "timetable" = []);
   let hit = only "beacon" in
@@ -179,13 +182,28 @@ let test_same_id_new_kind_and_stale_index () =
       let rc = Sqlite.exec db sql in
       if not (Sqlite.Rc.is_success rc) then fail (Sqlite.errmsg db))
   in
+  let guide_copies () =
+    Masc.World_memory_db.read ~base_path (fun db ->
+      Masc.World_memory_db.Sql.rows db ~operation:"read guide copies"
+        "SELECT rowid FROM world_memory_fts WHERE entry_type = 'wiki_page' AND target_id = ?1"
+        [Sqlite.Data.TEXT guide.entry_id] (fun stmt -> Ok (Sqlite.column_int stmt 0)))
+    |> world |> Option.get |> List.length
+  in
   alter_index
-    "UPDATE world_memory_fts SET body = 'Misdirected beacon' WHERE entry_type = 'world_fact'; \
+    "INSERT INTO world_memory_fts(entry_type,target_id,title,body,facets) \
+         SELECT entry_type,target_id,title,'Misdirected beacon',facets \
+         FROM world_memory_fts WHERE entry_type = 'world_fact'; \
          DELETE FROM world_memory_fts WHERE entry_type = 'artifact'; \
          INSERT INTO world_memory_fts(entry_type,target_id,title,body,facets) \
          SELECT entry_type,target_id,title,body,facets FROM world_memory_fts WHERE entry_type = 'wiki_page'";
+  let page = read base_path (lookup "Tugboat") in
+  check (list string) "one place before the index refresh" [guide.entry_id]
+    (List.map (field "target_id") (items "matches" page));
+  check int "one document in the total" 1 Json.(page |> member "total_matches" |> to_int);
+  check int "one document covers the query" 1 Json.(page |> member "all_terms_count" |> to_int);
+  check int "the read did not repair the index" 2 (guide_copies ());
   let refused = Reader.handle ~keeper_name ~base_path ~args:(lookup "beacon") in
-  check bool "a different body cannot borrow the visible revision" true
+  check bool "a valid copy cannot hide a stale copy carrying the same revision" true
     (refused.disposition = Tool_result.Failed Tool_result.Dependency_unavailable
      && not (String_util.contains_substring refused.raw_output "Misdirected"));
   let hidden = world (Masc.World_memory_search.find ~reads_keeper:(Fun.const false)
@@ -202,6 +220,7 @@ let test_same_id_new_kind_and_stale_index () =
     check string "restored from the fact" "Harbour beacon lit" (field "body" (only "beacon"));
     check bool "stale words have no match" true (matches "Misdirected" = []);
     check string "restored the distinct resource" "artifact" (field "entry_type" (only "timetable"));
+    check int "the refresh retired the extra search row" 1 (guide_copies ());
     check string "one copy of the unread guide" guide.entry_id (field "target_id" (only "Tugboat"))
   in
   repaired 6.;

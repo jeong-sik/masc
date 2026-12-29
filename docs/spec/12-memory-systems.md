@@ -663,13 +663,16 @@ Before returning, it checks the consulted permissions again. If it cannot
 confirm them, the read fails without returning the page or its counts.
 This does not freeze the source stores or confer authority to act.
 
-A World search hit names its `target_id`, `revision` and `updated_seq`.
+A World search hit names its `target_id`. A fact hit also includes
+`revision` and `updated_seq`.
 The rank orders results within the search engine. The response omits
 the raw corpus score. The search index and its visible records are read
 in one transaction. If the kind, title, body or facets of a visible search
 row disagree with the record, the read fails. A resource replacing an
 earlier kind under one ID retires the previous search row. A World fact
-with the same ID occupies a separate namespace.
+with the same ID occupies a separate namespace. Before the next refresh,
+identical copies of a document count once and take one place in the page.
+Each matching copy still has to agree with the visible record.
 
 The Curator index refresh, queued at server startup, reconciles the FTS
 table inside its write transaction. It uses the complete shared inventory

@@ -40,7 +40,8 @@ type page =
   ; total_matches : int
   ; all_terms_count : int option
   }
-(** Counts precede the page limit and follow reader visibility. [None] means
+(** Counts precede the page limit and follow reader visibility. Each visible
+    document counts once even before the next index refresh. [None] means
     the search bound shortened the query, so full coverage is unknown. *)
 
 val find

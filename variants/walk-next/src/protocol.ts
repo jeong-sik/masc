@@ -147,8 +147,8 @@ export interface Differ {
 export interface Place { readonly ask: 'place'; readonly facts: Sha; readonly x: number; readonly y: number }
 /** An element of a drawing that somebody picked, by its mark. */
 export interface Named { readonly ask: 'named'; readonly facts: Sha; readonly mark: string }
-/** The same point as a pin, without leaving one. */
-export interface Inspect { readonly ask: 'inspect'; readonly facts: Sha; readonly x: number; readonly y: number }
+/** All that was measured in a drawing, once, so that whoever points at it is answered on the spot. */
+export interface Measured { readonly ask: 'measured'; readonly facts: Sha }
 
 /** What a page looks like while something happens to one of its elements. */
 export type State = 'hover' | 'focus' | 'pressed' | 'open' | 'checked' | 'disabled' | 'wrong'
@@ -211,7 +211,7 @@ export interface Lift {
   readonly lang: string
 }
 
-export type Question = Hello | ReadFoundation | ReadChanges | ReadFrames | ReadElement | EditSheet | FetchFonts | DrawDraft | Differ | Place | Named | Inspect | Look | Beside | Carry | Lift
+export type Question = Hello | ReadFoundation | ReadChanges | ReadFrames | ReadElement | EditSheet | FetchFonts | DrawDraft | Differ | Place | Named | Measured | Look | Beside | Carry | Lift
 export type Ask = Question['ask']
 
 // -- Answers. --
@@ -290,6 +290,8 @@ export interface MeasuredElement {
   readonly tag: string
   readonly label: string
   readonly part?: string
+  /** The closest measured box that the markup puts it into, by its place in the list. That one always stands before it. */
+  readonly around?: number
   readonly x: number
   readonly y: number
   readonly width: number
@@ -334,8 +336,8 @@ export interface Answers {
   readonly place: { readonly mark?: string; readonly say: string }
   /** What to say of it, as `place` does, and where it lies, in CSS pixels of the page. */
   readonly named: { readonly say: string; readonly x: number; readonly y: number; readonly width: number; readonly height: number }
-  /** From the outermost measured box to the element under the pointer, empty off the page content. */
-  readonly inspect: { readonly path: readonly MeasuredElement[] }
+  /** In the order of the page: an element comes after what it lies in. */
+  readonly measured: { readonly elements: readonly MeasuredElement[] }
   readonly look: { readonly picture: Sha; readonly width: number; readonly height: number; /** What is on the picture, a line each. */ readonly say: readonly string[] }
   readonly beside: { readonly picture: Sha; readonly width: number; readonly height: number }
   readonly carry: { readonly tar: Sha; readonly bytes: number; readonly files: readonly { readonly name: string; readonly bytes: number }[]; readonly lost: readonly Loss[] }

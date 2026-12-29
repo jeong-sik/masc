@@ -150,6 +150,15 @@ class LocalPlayback:
                 self.spotify_sync.sync(sync_key, uri)
             except Exception as exc:
                 LOG.warning("Spotify Soloist sync failed: %s", exc)
+                try:
+                    # A lost reply could still have started the device. The
+                    # controller decides whether the request still needs a stop.
+                    self.spotify_sync.stop(only_unconfirmed=True)
+                except Exception as stop_error:
+                    LOG.warning("Spotify Soloist cleanup failed: %s", stop_error)
+                with self._state_lock:
+                    if self._gen == gen:
+                        self._playing_channel = None
                 return
             # If stop_async() or another segment superseded us while soloist ran, stop immediately
             if gen != self._current_gen():

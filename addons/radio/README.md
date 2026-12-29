@@ -142,6 +142,17 @@ participating Keepers through Patchbay cables.
   does not restart that recording. Select Spotify again or stop and tune
   back in to retry. The public site cannot control the host's player.
 
+  A host using the wrapper layout (`bin/soloist`) must return exit code 0
+  and one UTF-8 JSON object with `"ok": true` on stdout for each
+  `play <uri>` or `pause`. Write diagnostic text to stderr. Return
+  `{"ok":false}` for a refusal. If present, `command` and the play
+  `uri` must match the request. A non-null `error`, repeated keys,
+  silence or an invalid reply leave the command unconfirmed. Update
+  exit-code-only wrappers before enabling this version. The loopback reply
+  identifies an acknowledged wrapper command or a native process launch.
+  Neither verifies sound at the speaker. A failed pause can be retried
+  through the explicit Stop control.
+
   To check continuous playback, use the receiver's configured origin. For a
   standalone local test this can be `http://localhost:<port>`. Select **Tune In**
   once and let the station change sources. Check that playback time advances

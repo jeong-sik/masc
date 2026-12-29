@@ -6,13 +6,14 @@ import type { GateConnectorRow, SlackAppRow } from '../../api/schemas/gate-conne
 import { fetchGateConnectorsGql } from '../../api/gate-connectors-read'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
+import { copyToClipboard } from '../../components/common/copyable-code'
 import { html } from '../../lib/html'
 import { err, ok } from '../../lib/result'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-screen'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { KeeperSlackBotSection } from './keeper-slack-bot-section'
-import { resolveRoute } from '../../routes/router'
+import { navigate, resolveRoute } from '../../routes/router'
 import { KeeperSlackCards } from './keeper-slack-cards'
 import { SLACK_REQUIRED_BOT_SCOPES } from '../runtime/slack-agent-manifest'
 
@@ -25,7 +26,13 @@ vi.mock(import('../../api/gate-connectors-read'), async (importOriginal) => ({
   fetchGateConnectorsGql: vi.fn(),
 }))
 
-vi.mock('../../shell/shell-state', () => ({
+vi.mock(import('../../components/common/copyable-code'), async importOriginal => ({
+  ...await importOriginal(),
+  copyToClipboard: vi.fn(async () => true),
+}))
+
+vi.mock(import('../../shell/shell-state'), async importOriginal => ({
+  ...await importOriginal(),
   pushShellToast: mockPushShellToast,
 }))
 
@@ -330,6 +337,45 @@ describe('KeeperSlackBotSection', () => {
     expect(view.container.innerHTML).not.toContain(APP_TOKEN)
   })
 
+  it('opens service setup from an operator bot and copies the declared example and callback without saving or authorizing', async () => {
+    answerConnector(slackRow([keeperApp('sangsu')]))
+    const example = 'search:read.users users:read'
+    const callback = 'https://masc.test/api/v1/keepers/oauth/callback'
+    const sent = recordRequests(({ url }) => {
+      if (url.includes('/oauth/attached-tools')) return jsonResponse({ providers: [{
+        provider: 'slack', provider_label: 'Slack', login_kept_here: true, attached: false,
+        app_required: true, client_secret_required: true,
+        apps: [{ account: 'default', app_state: { kind: 'none' } }],
+        callback: { kind: 'https', url: callback },
+        client_setup: {
+          url: 'https://api.slack.com/apps',
+          steps: [
+            { look: 'type_in', field: 'OAuth Scopes', value: example, say: '사용자 조회' },
+            { look: 'type_in', field: 'Redirect URLs', value_from: 'callback_url', say: '주소 등록' },
+          ],
+          limits: [],
+        },
+      }] })
+      if (url.endsWith('/webhooks')) return jsonResponse({ keeper: 'sangsu', complete: true, connections: [] })
+      if (url.includes('/graphql')) return jsonResponse({ data: { gateConnectors: [] } })
+      return jsonResponse({})
+    })
+    const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu"
+      ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
+    openKeeperSettings('sangsu', 'connections')
+    const link = await view.findByRole<HTMLAnchorElement>('link', { name: 'Slack MCP 설정 열기' })
+    expect(link.hash).toBe('#/keepers/sangsu/config?section=oauth&provider=slack')
+    act(() => { navigate(link.hash.slice(1)) })
+    fireEvent.click(await view.findByRole('button', { name: 'Slack 앱 설정' }))
+    const form = within(view.getByRole('form', { name: 'Slack 앱 설정' }))
+    await act(async () => { fireEvent.click(form.getByRole('button', { name: 'OAuth Scopes 복사' })) })
+    expect(copyToClipboard).toHaveBeenLastCalledWith(example)
+    await act(async () => { fireEvent.click(form.getByRole('button', { name: 'Redirect URLs 복사' })) })
+    expect(copyToClipboard).toHaveBeenLastCalledWith(callback)
+    expect(form.getByLabelText<HTMLInputElement>('OAuth Scopes').value).toBe('')
+    expect(sent.filter(req => req.method === 'POST' && /\/(oauth-login|oauth\/client|slack\/apps)/.test(req.url))).toEqual([])
+  })
+
   it('shows the bot card on a Person Keeper config tab to an Admin only', async () => {
     answerConnector(slackRow([keeperApp('mina')]))
     const ownership = { kind: 'person', ownerAccountId: 'acct-owner-9' } as const
@@ -337,6 +383,7 @@ describe('KeeperSlackBotSection', () => {
     openKeeperSettings('mina', 'connections')
 
     await admin.findByTestId('keeper-slack-bot-app')
+    expect(admin.queryByRole('link', { name: 'Slack MCP 설정 열기' })).toBeNull()
     expect(admin.getByRole('link', { name: 'Slack 활동 보기' }).getAttribute('href'))
       .toBe('#/keepers?view=connectors&service=slack&keeper=mina')
     admin.unmount()

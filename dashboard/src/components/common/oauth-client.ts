@@ -152,7 +152,7 @@ interface SetupGuideProps {
 function StepShot({ step, callbackUrl, onCopy }: {
   readonly step: OAuthSetupStep
   readonly callbackUrl: string | null
-  readonly onCopy: (url: string) => void
+  readonly onCopy: (value: string) => void
 }) {
   switch (step.look) {
     case 'type_in': {
@@ -165,8 +165,9 @@ function StepShot({ step, callbackUrl, onCopy }: {
             <span className="ap-oauth-shot-input" dir="auto">
               ${value ?? 'Callback URL을 아직 알 수 없습니다.'}
             </span>
-            ${step.entry.kind === 'callback_url' && callbackUrl && html`
-              <button type="button" className="btn-ghost" onClick=${() => onCopy(callbackUrl)}>복사</button>
+            ${value && html`
+              <button type="button" className="btn-ghost" aria-label=${`${step.field} 복사`}
+                onClick=${() => onCopy(value)}>복사</button>
             `}
           </span>
         </div>
@@ -205,8 +206,8 @@ function OAuthClientSetupGuide({ providerLabel, setup, callbackUrl, compact = fa
   const [expanded, setExpanded] = useState(false)
   const detailed = !compact || expanded
   const guideId = useId()
-  const copy = async (url: string) => {
-    setCopyResult(await copyToClipboard(url) ? 'Callback URL을 복사했습니다.' : 'Callback URL을 복사할 수 없습니다. 직접 선택해 복사하세요.')
+  const copy = async (value: string) => {
+    setCopyResult(await copyToClipboard(value) ? '복사했습니다.' : '복사할 수 없습니다. 직접 선택해 복사하세요.')
   }
   const pastesBack = setup.steps.some(step => step.look === 'copy_back')
   return html`
@@ -215,14 +216,14 @@ function OAuthClientSetupGuide({ providerLabel, setup, callbackUrl, compact = fa
         <li>
           <span className="ap-oauth-say">
             <a href=${setup.url} target="_blank" rel="noopener noreferrer">
-              ${providerLabel} 앱 만들기 페이지 열기 ↗
+              ${providerLabel} 앱 관리 페이지 열기 ↗
             </a>
           </span>
         </li>
         ${setup.steps.map((step, index) => detailed || (step.look === 'type_in' && step.entry.kind === 'callback_url') ? html`
           <li key=${index}>
             <span className="ap-oauth-say">${step.say}</span>
-            <${StepShot} step=${step} callbackUrl=${callbackUrl} onCopy=${(url: string) => void copy(url)} />
+            <${StepShot} step=${step} callbackUrl=${callbackUrl} onCopy=${copy} />
           </li>
         ` : null)}
         ${detailed && !pastesBack && html`<li><span className="ap-oauth-say">만든 Client ID와 Client Secret을 아래에 붙여 넣고 저장하세요.</span></li>`}
@@ -296,6 +297,10 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
     }
     if (key === 'scopes') {
       onEdit({ ...draft, scopes: value.trim() ? value : undefined })
+      return
+    }
+    if (key === 'clientSecret' && !value.trim()) {
+      onEdit({ ...draft, clientSecret: '' })
       return
     }
     onEdit({ ...draft, [key]: value })

@@ -289,8 +289,9 @@ Keeper's tool permissions.
    **Keeper → 설정 → 메신저 · 서비스 · 시크릿 → 서비스 로그인 → 서비스 추가 → Slack**.
    If the default app is ready, choose **Keeper 연결** and authorize the
    intended Slack account. If an app is missing or needs repair, open
-   **앱 설정**. A separate app under a named account is accessible through
-   **계정 추가** even without a default app. The flags `app_required` and
+   **앱 설정**. When only named apps are ready, choose the **Keeper 연결**
+   button for the intended account. With both a default and named apps,
+   use **다른 계정·공유** for a named login. The flags `app_required` and
    `client_secret_required` describe the provider's requirements. The Keeper
    does not inspect credentials. Missing app credentials stop the login before
    discovery and consent.
@@ -298,10 +299,13 @@ Keeper's tool permissions.
    Follow [Slack's harness setup](https://docs.slack.dev/ai/slack-mcp-server/connect-to-harnesses/)
    and enable **Agents → Slack Model Context Protocol (MCP) Server**.
 3. In **OAuth & Permissions**, add the needed **User Token Scopes** and
-   paste the exact callback in **Redirect URLs**. For public message search,
+   paste the exact callback in **Redirect URLs**. Press **Save URLs** and
+   reload the settings for the app shown on Slack's consent screen. Keep
+   any owner-link callback already in use. For public message search,
    public threads, file search and file reads, the corresponding starting set
    is `search:read.public channels:history search:read.files files:read`.
-   Leave out capabilities you do not need. Private channels, DMs, user lookup
+   Add `search:read.users` for people search and `users:read` for profiles.
+   Leave out capabilities you do not need. Private channels, DMs, email
    and writes have separate [scope requirements](https://docs.slack.dev/ai/slack-mcp-server/#oauth-scopes-needed-on-user-token-for-different-tools).
 4. Copy the Client ID and Client Secret from **Basic Information** into the
    **앱 설정** form. Enter the selected scopes, space separated, and press

@@ -12,9 +12,10 @@ import { html } from '../../lib/html'
 import { OAuthRegistrationChoice, useRegistrationChoice } from '../../components/common/oauth-client'
 import { formatTimestampKo } from '../../lib/format-time'
 import { DEFAULT_ACCOUNT, accountNameProblem } from '../../lib/oauth-account'
-import { loginApp, type OAuthProviderApp } from '../../lib/oauth-provider-apps'
+import { appSetupNeeded, loginApp, type OAuthProviderApp } from '../../lib/oauth-provider-apps'
 import { KeeperSharePicker, chosenForLogin, useShareChoices } from './keeper-share-picker'
-import type { KeeperAttachedAccount } from './types'
+import { heldUnderAnyAccount } from '../../components/common/oauth-service-list'
+import type { KeeperAttachedAccount, KeeperAttachedProvider } from './types'
 import './keeper-identity-accounts.css'
 
 /** Which app a login would use: its own, `default`'s, or one to check first. */
@@ -213,6 +214,33 @@ export function readiedAccountsOf(held: readonly string[], apps: readonly OAuthP
   return apps
     .filter(app => app.state === 'on_file' && app.account !== DEFAULT_ACCOUNT && !held.includes(app.account))
     .map(app => app.account)
+}
+
+/**
+ * A saved app still needs a login. Offer named apps directly when the
+ * default cannot sign in. An incomplete account list could hide a login
+ * that the new consent would replace, so keep the form's warning then.
+ */
+export function keeperLoginOptions(provider: KeeperAttachedProvider) {
+  const held = heldUnderAnyAccount(provider)
+  const setup = held ? undefined : appSetupNeeded(provider)
+  const named = !held && provider.several_accounts ? readiedAccountsOf([], provider.apps) : []
+  const known = provider.login_kept_here && provider.accounts_problem === undefined
+  const readied = known && setup ? named : []
+  const editAccount = setup?.state === 'none' && readied.length === 1 && !provider.apps_problem
+    ? readied[0] : DEFAULT_ACCOUNT
+  const promptSetup = setup?.state === 'problem' || (setup?.state === 'none' && !readied.length)
+  const consentNeeded = !held && known && provider.app_requirement !== undefined
+    && loginApp(provider.apps, DEFAULT_ACCOUNT)?.state === 'on_file'
+
+  let form: { label: string; startWith?: string } | undefined
+  if (provider.several_accounts) {
+    if (held) form = { label: '계정 추가' }
+    else if (known && named.length) form = { label: '다른 계정·공유' }
+    else if (provider.login_kept_here && !setup) form = { label: '여러 Keeper로 로그인', startWith: DEFAULT_ACCOUNT }
+    else if ((provider.login_kept_here && provider.apps_problem) || named.length) form = { label: '계정 추가' }
+  }
+  return { held, setup, readied, editAccount, promptSetup, consentNeeded, form }
 }
 
 export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps = [], appsProblem, registrationNames = [], sharedBy, sharing, onLogin, onCancel }: AddIdentityAccountProps): ReactElement {

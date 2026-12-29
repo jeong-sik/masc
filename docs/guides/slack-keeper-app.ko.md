@@ -130,8 +130,41 @@ bot_token = "xoxb-..."
 ```
 
 이 앱이 받는 모든 이벤트는 그 Keeper에게 갑니다. 채널을 따로 묶지 않습니다.
-Keeper 하나는 자기 앱 하나로만 Slack에 닿습니다. 앱이 없는 Keeper는 Slack에 닿지 않습니다.
+Slack에서 멘션을 받고 답하려면 Keeper마다 전용 봇 하나를 연결합니다.
 채널에서 쓰려면 그 채널에 앱을 초대하세요(`/invite @앱이름`).
+
+### 기존 앱으로 다른 채널의 메시지와 파일 검색하기
+
+MASC 도구를 쓰는 운영 Keeper라면 관리자가 **Slack 전용 봇 → Slack MCP 설정 열기**에서
+사용자 계정을 연결할 수 있습니다. **서비스 로그인 → 서비스 추가 → Slack**에서도 같은 설정을 엽니다.
+기본 앱이 있으면 **Keeper 연결**을 누르세요. 이름을 지정한 앱만 있으면
+**해당 계정으로 Keeper 연결**을 누릅니다. 앱은 한 번만 저장하면 되고, 동의 화면에서
+사용할 워크스페이스와 사용자 계정을 확인합니다.
+
+처음이라면 **앱 설정**을 열고 [Slack 앱 관리](https://api.slack.com/apps)에서 직접 만든
+내부 앱을 선택하세요. 기존 봇 토큰은 유지합니다. [Slack 공식 안내](https://docs.slack.dev/ai/slack-mcp-server/connect-to-harnesses/)에 따라
+**Agents**에서 MCP를 켜고 필요한 **User Token Scopes**를 추가합니다.
+**Redirect URLs**에서 주인 확인용 `/auth/slack/link/callback`을 유지하고
+대시보드의 `/api/v1/keepers/oauth/callback` 주소도 등록한 뒤 **Save URLs**를 누르세요.
+대시보드에 같은 앱의 Client ID, Client Secret, 선택한 권한을 입력하고
+**공용 앱 저장 → Keeper 연결**을 누릅니다. 사용자 동의 후 다음 턴부터
+[Slack MCP 조회 도구](../KEEPER-IDENTITY-MANUAL.md#in-order)를 확인하세요.
+
+공개 채널과 스레드, 파일, 사람 조회를 모두 쓰려면 아래 여섯 권한을 Slack에 하나씩
+추가하고 MASC의 **OAuth Scopes**에는 공백으로 구분해 넣습니다. 필요한 기능만 선택해도 됩니다.
+
+```text
+search:read.public channels:history search:read.files files:read search:read.users users:read
+```
+
+이름 검색은 `search:read.users`, 프로필 확인은 `users:read`를 씁니다.
+동명이인은 워크스페이스와 Slack 사용자 ID로 구분합니다.
+[도구별 권한](https://docs.slack.dev/ai/slack-mcp-server/#oauth-scopes-needed-on-user-token-for-different-tools)을 확인하세요.
+
+로그인 중 `redirect_uri did not match`가 보이면 오류에 나온 앱의 **Redirect URLs**에
+표시된 주소가 저장됐는지 새로고침해 확인합니다. 콜백을 저장한 앱과 MASC에 등록한 앱의
+Client ID가 같은지 확인하고 다시 로그인합니다. `connect timeout`은 서버 연결 단계의 오류입니다.
+기존 설정을 유지한 채 MASC 서버에서 Slack으로 나가는 연결을 확인합니다.
 
 ## 4. 주인 인증에 사용할 Slack 앱 설정
 

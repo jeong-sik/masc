@@ -14,12 +14,15 @@
 
 1. 이번 턴의 도구 목록에서 Slack 검색·조회 도구를 찾는다. 이름만 보이면 `keeper_tool_search`의 `names`로 필요한 이름을 불러온 뒤 반환된 스키마를 읽는다.
 2. 도구가 보이지 않으면 `keeper_identity_link`에 `{"provider":"slack"}`을 준다. `catalog.status`가 `not_attached`이면 연결을 요청한 사람에게 `dashboard_url` 또는 `dashboard_path`를 전달한다. `app_required`와 `client_secret_required`는 앱 등록 조건이다. 저장 여부는 관리자가 **서비스 로그인 → Slack**에서 확인한다. 비밀값이나 로그인 중 받은 승인 주소는 대화에 넣지 않는다.
-   - 공용 앱이 준비됐으면 **Keeper 연결**을 누르고 동의할 워크스페이스와 계정을 확인한다. 계정별 앱만 등록한 경우 **계정 추가**에서 등록한 이름을 고른다.
+   - 기본 앱이 준비됐으면 **Keeper 연결**을 누르고 동의할 워크스페이스와 계정을 확인한다. 이름을 붙인 앱만 있으면 해당 이름의 연결 버튼을 쓴다. 두 종류가 모두 있으면 **다른 계정·공유**에서 이름을 고를 수 있다. 이미 저장한 앱을 다시 등록하라고 안내하지 않는다.
+   - `redirect_uri did not match`가 뜨면 동의 화면에 나온 앱의 **OAuth & Permissions → Redirect URLs**에 MASC가 표시한 주소를 넣고 **Save URLs**를 누른 뒤 새로고침해 확인한다. `connect timeout`이면 MASC의 Slack 서버 연결을 확인한다.
    - 처음이면 **앱 설정**에서 안내하는 [Slack 앱의 MCP 설정](https://docs.slack.dev/ai/slack-mcp-server/connect-to-harnesses/)을 켜고 필요한 **User Token Scopes**와 콜백을 등록한다. 대시보드에 Client ID, Client Secret과 선택한 권한을 입력하고 **공용 앱 저장 → Keeper 연결** 순서로 진행한다.
 3. `disabled`는 운영자 설정, `filtered`는 프로필의 `keeper.tools.attached_allow` 선택이다. `profile_unavailable`은 프로필, `catalog_unavailable`은 저장된 도구 목록을 확인한다. `empty`이면 앱 설정과 권한을 확인하고 도구 목록을 갱신한다. 상태에 맞는 조치만 요청한다.
 4. `offered`이면 `catalog.read_tools`에서 조회 이름을 확인한다. `partial`이면 일부 계정이나 도구가 빠졌다. 연결을 바꾸면 다음 턴의 목록을 쓴다. 이 상태만으로 자료를 읽었다고 보고하지 않는다.
 
 ## 검색에서 근거까지
+
+사람은 `slack_search_users`(`search:read.users`)로 찾고 `slack_read_user_profile`(`users:read`)로 확인한다. 동명이인은 워크스페이스와 사용자 ID로 구분한다. 표시 이름만 같으면 동일인으로 단정하지 않는다.
 
 예를 들어 “어제 공개 채널에서 논의한 배포 장애와 첨부 로그를 확인해 줘”라면 다음 순서로 확인한다. 아래는 서버가 해당 이름을 제공할 때의 예다. MASC는 서비스 이름을 앞에 붙이므로 `slack_`이 두 번 나올 수 있다.
 

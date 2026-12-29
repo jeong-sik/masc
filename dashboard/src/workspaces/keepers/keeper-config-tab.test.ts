@@ -798,7 +798,10 @@ describe('Keeper connections', () => {
     const form = view.getByRole('form', { name: 'Slack 앱 설정' })
     const ui = within(form)
     fireEvent.input(ui.getByLabelText('OAuth Client ID'), { target: { value: 'existing' } })
+    fireEvent.input(ui.getByLabelText('OAuth Client Secret'), { target: { value: '   ' } })
     expect(ui.getByLabelText<HTMLInputElement>('OAuth Client Secret').checkValidity()).toBe(false)
+    fireEvent.click(ui.getByRole('button', { name: '공용 앱 저장' }))
+    expect(writes).toEqual([])
     fireEvent.input(ui.getByLabelText('OAuth Client Secret'), { target: { value: 'recovered' } })
     fireEvent.click(ui.getByRole('button', { name: '공용 앱 저장' }))
     await waitFor(() => expect(form.isConnected).toBe(false))
@@ -889,7 +892,7 @@ describe('Keeper connections', () => {
     expect(view.queryByRole('button', { name: 'Slack 계정 추가' })).toBeNull()
   })
 
-  it('logs in to a service under a readied account before any account of it is held', async () => {
+  it('edits and connects the saved named app without requiring a default app or retyping the name', async () => {
     const popup = { closed: false, close: vi.fn(), location: { href: '' } }
     vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
     const { view, writes } = setupAccounts(() => [
@@ -901,12 +904,55 @@ describe('Keeper connections', () => {
     ])
     fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
     expect(view.queryByRole('button', { name: 'Linear 계정 추가' })).toBeNull()
-    fireEvent.click(view.getByRole('button', { name: 'Slack 계정 추가' }))
+    expect(view.queryByText(/기본 계정으로 연결하려면/)).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: 'Slack 앱 설정' }))
+    const form = within(view.getByRole('form', { name: 'Slack 앱 설정' }))
+    expect(form.getByLabelText<HTMLInputElement>('계정').value).toBe('work')
+    fireEvent.click(form.getByRole('button', { name: '닫기' }))
+    expect(writes).toEqual([])
+    fireEvent.click(view.getByRole('button', { name: 'Slack work 계정으로 Keeper 연결' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]).toMatchObject({ path: '/api/v1/keepers/alpha/oauth-login', body: { provider: 'slack', account: 'work' } })
+  })
+
+  it('shows one primary connection when a default app is also ready and lets an operator choose a named login', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    const { view, writes } = setupAccounts(() => [{
+      ...slack, login_kept_here: true, app_required: true, mcp_url: 'https://mcp.slack.com/mcp',
+      apps: ['default', 'work'].map(account => ({ account, app_state: { kind: 'on_file' } })),
+    }])
+    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
+    expect(view.getByRole('button', { name: 'Slack Keeper 연결' })).toBeTruthy()
+    expect(view.queryByRole('button', { name: 'Slack work 계정으로 Keeper 연결' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: 'Slack 다른 계정·공유' }))
     const form = within(view.getByRole('form', { name: 'Slack 계정 추가' }))
     fireEvent.input(form.getByLabelText('계정 이름'), { target: { value: 'work' } })
     fireEvent.click(form.getByRole('button', { name: '로그인' }))
     await waitFor(() => expect(writes).toHaveLength(1))
-    expect(writes[0]).toMatchObject({ path: '/api/v1/keepers/alpha/oauth-login', body: { provider: 'slack', account: 'work' } })
+    expect(writes[0]).toEqual({ path: '/api/v1/keepers/alpha/oauth-login', body: { provider: 'slack', account: 'work' } })
+  })
+
+  it('keeps named app logins explicit and does not offer one over an unreadable account list', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    const provider = {
+      ...slack, login_kept_here: true, app_required: true, client_secret_required: true,
+      apps: [
+        { account: 'default', app_state: { kind: 'none' } },
+        { account: 'work', app_state: { kind: 'on_file' } },
+        { account: 'home', app_state: { kind: 'on_file' } },
+      ],
+    }
+    const { view, writes } = setupAccounts(() => [
+      provider,
+      { ...provider, provider: 'unreadable', provider_label: 'Other', accounts_problem: 'Permission denied' },
+    ])
+    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
+    expect(view.queryByRole('button', { name: /Other .*계정으로 Keeper 연결/ })).toBeNull()
+    expect(view.getByRole('button', { name: 'Other 계정 추가' })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Slack work 계정으로 Keeper 연결' })).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: 'Slack home 계정으로 Keeper 연결' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]).toMatchObject({ path: '/api/v1/keepers/alpha/oauth-login', body: { provider: 'slack', account: 'home' } })
   })
 
   it('lists a service held only under another account as connected, not as one to connect', async () => {

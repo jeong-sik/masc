@@ -1,0 +1,117 @@
+{
+  "base": "2215bf10bf69d33779b3b931fb645db0bde9830f",
+  "head": "a1b9ee4132649feb2df3e633b4b8f320c8da7918",
+  "files": {
+    "midi-source.mjs": {
+      "base": "0b99633a431f58e1b1e70f954c85adcf7d30089f",
+      "change": "de10d141c9483fd356fb8905b43dc315d036ce4f",
+      "table": [
+        [
+          628,
+          4,
+          "  finish(); exportMidiSource(next)",
+          "  const pairs = new Map(midiSourcePattern(next, { pattern }).notes.map(note => [note.id, note]))"
+        ],
+        [
+          567,
+          1,
+          "  const performance = midiSourcePattern(source, { pattern }), info = midiSourceInfo(source)"
+        ],
+        [
+          435,
+          4,
+          "export function exportMidiSource(source, { additionalTracks = [], fallbackTrackNames } = {}) {",
+          "  const parsed = materialize(source)"
+        ],
+        [
+          343,
+          1
+        ],
+        [
+          339,
+          2,
+          "      event.port = port",
+          "      if (event.kind === 'channel' && event.port !== baselinePorts.get(event.id)) throw new Error('MIDI event order changes its source port')",
+          "      if (event.kind === 'channel' && changed.has(event.id) && event.port !== byID.get(event.id).port) {"
+        ],
+        [
+          333,
+          2,
+          "    const baselinePorts = new Map(); let baselinePort = 0",
+          "    for (const event of track) {",
+          "      if (event.kind === 'meta' && event.type === 0x21) baselinePort = event.data[0]",
+          "      baselinePorts.set(event.id, baselinePort)",
+          "    }",
+          "    const ordered = []",
+          "    for (let start = 0; start < track.length;) {",
+          "      let finish = start + 1",
+          "      while (finish < track.length && track[finish].tick === track[start].tick) finish++",
+          "      const group = track.slice(start, finish), key = `${trackIndex}:${track[start].tick}`, order = orderedGroups.get(key)",
+          "      if (order) {",
+          "        const movable = group.filter(event => event !== end), byID = new Map(movable.map(event => [event.id, event]))",
+          "        if (order.events.length !== movable.length || order.events.some(id => !byID.has(id))) throw new Error('MIDI order must name every non-end event at its track and tick')",
+          "        const reordered = order.events.map(id => byID.get(id))",
+          "        const protectedIDs = values => values.filter(event => !expressionEvent(event)).map(event => event.id)",
+          "        const expected = protectedIDs(movable), actual = protectedIDs(reordered)",
+          "        if (expected.length !== actual.length || expected.some((id, index) => id !== actual[index])) throw new Error('MIDI expression order cannot reorder notes, metadata or SysEx')",
+          "        for (const event of reordered) ordered.push(event)",
+          "        if (group.includes(end)) ordered.push(end)",
+          "        orderedGroups.delete(key)",
+          "      } else for (const event of group) ordered.push(event)",
+          "      start = finish",
+          "    }",
+          "    if (!asStored && (changed.size || source.insertions.length)) releaseFirst(ordered, event => changed.has(event.id) || !byID.has(event.id))"
+        ],
+        [
+          323,
+          4
+        ],
+        [
+          316,
+          1
+        ],
+        [
+          314,
+          1,
+          "    ids.add(event.id)"
+        ],
+        [
+          312,
+          1,
+          "    if (typeof event?.id !== 'string' || !event.id.startsWith('new:') || ids.has(event.id)"
+        ],
+        [
+          299,
+          11,
+          "  const tracks = parsed.tracks.map(track => track.flatMap(event => changed.has(event.id) ? changed.get(event.id) === null ? [] : [changed.get(event.id)] : [event]))",
+          "  const ids = new Set(byID.keys())"
+        ],
+        [
+          282,
+          7,
+          "    const event = byID.get(patch?.id)",
+          "    if (!event || !(event.kind === 'channel' || event.kind === 'meta' && [0x51, 0x58].includes(event.type)) || changed.has(patch.id)) throw new Error('Invalid or duplicate MIDI source edit')"
+        ],
+        [
+          280,
+          1,
+          "  const byID = new Map(parsed.tracks.flat().map(event => [event.id, event]))",
+          "  const changed = new Map()"
+        ],
+        [
+          278,
+          1
+        ],
+        [
+          268,
+          1,
+          "  const orderedGroups = new Map()"
+        ],
+        [
+          232,
+          29
+        ]
+      ]
+    }
+  }
+}

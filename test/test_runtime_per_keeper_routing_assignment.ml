@@ -964,12 +964,70 @@ let test_undeclared_keeper_falls_to_default () =
         (KMC.runtime_route_of_keeper_name "nobody")))
 ;;
 
+let test_workspace_registration () =
+  let module Pool = Runtime_config_text in
+  let success = function Ok value -> value | Error message -> fail message in
+  let initial = {|
+# a manually managed connection
+[exec]
+[exec.ssh]
+[exec.ssh.endpoints]
+[exec.ssh.endpoints.old]
+host = "lab.example"
+user = "lab"
+remote_root = "/srv/lab"
+|} in
+  let install text = Pool.set_workspace_pool text ~expected:Pool.No_pool ~port:52022 ~selected:true in
+  let enabled = success (install initial) in
+  let selected = success (Pool.workspace_pool enabled) in
+  check bool "a verified pool becomes the creation default" true
+    (selected = Managed_pool { port = 52022; selected = true });
+  check string "reinstall keeps the original file" enabled
+    (success (Pool.set_workspace_pool enabled ~expected:selected ~port:52022 ~selected:true));
+  let disabled = success (Pool.set_workspace_pool enabled ~expected:selected ~port:52022 ~selected:false) in
+  check bool "disable retains existing Keeper routes" true
+    (success (Pool.workspace_pool disabled) = Managed_pool { port = 52022; selected = false });
+  let operator_default = disabled ^ {|
+
+[exec.ssh.endpoints.operator-pool]
+host = "pool.example"
+user = "pool"
+remote_root = "/masc-work"
+workspace_pool = "firecracker"
+default_for_new_keepers = true
+|} in
+  check bool "the operator pool remains the creation default" true
+    (success (Pool.workspace_pool operator_default) = Operator_pool "operator-pool");
+  check (option int) "the managed endpoint remains available to existing Keepers" (Some 52022)
+    (success (Pool.managed_workspace_pool_port operator_default));
+  (match Runtime_toml.parse_string disabled with
+   | Error _ -> fail "the edited runtime is unreadable"
+   | Ok cfg ->
+     check int "both endpoints still exist" 2 (List.length cfg.exec_ssh_endpoints);
+     check bool "unrelated endpoint still resolves" true
+       (Option.is_some (Runtime_schema.exec_ssh_endpoint cfg "old")));
+  check bool "a concurrent opt-out wins" true
+    (Result.is_error (Pool.set_workspace_pool disabled ~expected:selected ~port:52022 ~selected:true));
+  check bool "port changes cannot redirect existing workspaces" true
+    (Result.is_error (Pool.set_workspace_pool enabled ~expected:selected ~port:52100 ~selected:true));
+  check bool "reserved name collision" true (Result.is_error (install {|
+[exec.ssh.endpoints.masc-firecracker]
+host = "lab.example"
+user = "other"
+remote_root = "/srv/lab"
+|}));
+  check bool "no borrowing a managed key" true
+    (Result.is_error (install (initial ^ "identity_file = \".masc/ssh/firecracker/id_ed25519\"\n")))
+;;
+
 let suites =
   [ ( "runtime-assignment routing"
     , [ Alcotest.test_case
             "[runtime.assignments] drives the Keeper's route"
             `Quick
             test_assignment_drives_the_route
+      ; Alcotest.test_case "installation binds a pool without changing existing routes"
+            `Quick test_workspace_registration
       ; Alcotest.test_case
             "unassigned keeper falls to [runtime].default"
             `Quick

@@ -27,6 +27,10 @@
 #   --no-guest-shim    Do not place the guest exec shim (masc-exec-shim) and its
 #                      sha256 sidecar under <base-path>/.masc/microvm/shim; a
 #                      host that boots no microvm keeper needs neither
+#   --workspace-pool MODE  auto (default) prepares an offline Firecracker worker
+#                      on a supported Apple Silicon Mac with Lima 2 installed.
+#                      firecracker requires success. off remembers your choice
+#                      across upgrades and preserves existing workspaces.
 #   --provider SERVICE Connect this model service without a screen, with the
 #                      login or key this computer has, also in an existing
 #                      workspace (e.g. claude-code, deepseek; incompatible
@@ -76,6 +80,7 @@ PURGE_DATA=0
 BASE_PATH_EXPLICIT=0
 INSTALL_ACTION_FLAGS=()
 GUEST_SHIM=1
+WORKSPACE_POOL=auto
 ALLOW_UNVERIFIED="${MASC_ALLOW_UNVERIFIED:-0}"
 WIZARD="${MASC_WIZARD:-auto}"
 WIZARD_PROVIDER=""
@@ -423,6 +428,7 @@ while [ $# -gt 0 ]; do
       case "$2" in zsh|bash|none) SHELL_PATH_MODE="$2" ;; *) die "--shell-path must be zsh, bash, or none" ;; esac
       shift 2 ;;
     --no-guest-shim) GUEST_SHIM=0; shift ;;
+    --workspace-pool) require_flag_value "$1" "${2-}"; WORKSPACE_POOL="$2"; shift 2 ;;
     --provider)    require_flag_value "$1" "${2-}"; WIZARD_PROVIDER="$2"; shift 2 ;;
     --team)        require_flag_value "$1" "${2-}"; TEAM="$2"; shift 2 ;;
     --sandbox)     require_flag_value "$1" "${2-}"; WIZARD_SANDBOX="$2"; shift 2 ;;
@@ -581,6 +587,23 @@ uninstall_masc() {
           ;;
       esac
     done
+    local worker_record="$uninstall_base/.masc/ssh/firecracker/worker.json" worker_name
+    if [ ! -L "$uninstall_base/.masc" ] && { [ -f "$worker_record" ] || [ -L "$worker_record" ]; }; then
+      warn "Purging this workspace leaves its Lima worker and Keeper disks intact. Save the worker name before removing the record."
+      if [ ! -L "$worker_record" ] && command -v python3 >/dev/null 2>&1 &&
+        worker_name=$(python3 -I -c '
+import json, os, re, sys
+try:
+    with open(sys.argv[1]) as stream:
+        record = json.load(stream)
+    if record["base"] == os.path.realpath(sys.argv[2]) and re.fullmatch(r"masc-fc-[0-9a-f]{12}", record["name"]):
+        print(record["name"])
+except (OSError, ValueError, KeyError, TypeError):
+    pass
+' "$worker_record" "$uninstall_base") && [ -n "$worker_name" ]; then
+        warn "After backing up Keeper disks, run limactl stop $worker_name. Running limactl delete $worker_name permanently removes the worker and all its disks. See the Firecracker guide."
+      fi
+    fi
     targets+=("$uninstall_base/.masc")
     # Like masc, read XDG_CONFIG_HOME only when it is an absolute path.
     case "${XDG_CONFIG_HOME:-}" in /*) config_dir="$XDG_CONFIG_HOME/masc" ;; *) config_dir="$HOME/.config/masc" ;; esac
@@ -674,6 +697,13 @@ case "$WIZARD" in
   *) die "MASC_WIZARD must be auto, 0, or 1" ;;
 esac
 
+case "$WORKSPACE_POOL" in
+  auto|off) ;;
+  firecracker)
+    [ "$GUEST_SHIM" -eq 1 ] && [ "$SEED_CONFIG" -eq 1 ] ||
+      die "--workspace-pool firecracker requires config seeding and the guest shim" ;;
+  *) die "--workspace-pool must be auto, firecracker or off" ;;
+esac
 # Only the three real per-keeper profiles can be written. "local" is a
 # flag-gated in-process lane, not a loadable sandbox_profile value, so it is
 # rejected here rather than seeded into a keeper that would then fail to load.
@@ -1386,6 +1416,9 @@ fi
 # --- 6. New-terminal PATH integration ----------------------------------------
 if [ "$DRY_RUN" -eq 1 ]; then
   case "$SHELL_PATH_MODE" in zsh|bash) configure_shell_path ;; esac
+  if [ "$SEED_CONFIG" -eq 1 ] && [ "$PLATFORM_SUFFIX" = macos-arm64 ] && [ "$GUEST_SHIM" -eq 1 ] && [ "$WORKSPACE_POOL" != off ]; then
+    log "[dry-run] on supported Macs with Lima, workspace pool $WORKSPACE_POOL may start a persistent 2 CPU, 3 GiB Linux VM with a 16 GiB disk. Use --workspace-pool off to opt out."
+  fi
   printf '\n%s[dry-run] no files written.%s\n\n' "$c_yel" "$c_off"
   exit 0
 fi
@@ -1421,7 +1454,27 @@ if [ "$DRY_RUN" -eq 0 ] && [ "$SEED_CONFIG" -eq 1 ]; then
   "$DEST" carried-addon-setup --declared --base-path "$BASE_PATH" ||
     warn "a carried Add-on package of $BASE_PATH is not installed; the lines above say which, and masc carried-addon-setup --declared --base-path $BASE_PATH tries again"
 fi
-# Setup can start a runtime and write workspace state. Run it only after the
-# installed bundle is committed, so cancelling setup cannot roll the binary back.
+# Prepare the workspace pool before model setup, which can start the server
+# and offer the default sandbox on its first screen.
+pool_setup_failed=0
+if [ "$SEED_CONFIG" -eq 1 ]; then
+  case "${WORKSPACE_POOL:-auto}" in
+    auto)
+      if [ "${PLATFORM_SUFFIX:-}" = macos-arm64 ] && [ "${GUEST_SHIM:-0}" -eq 1 ]; then
+        if command -v limactl >/dev/null 2>&1; then
+          "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" --workspace-pool auto ||
+            warn "Linux worker setup incomplete. Retry with masc setup --workspace-pool firecracker --base-path \"$BASE_PATH\""
+        else
+          log "No Lima installation found. To use a Firecracker workspace pool, install Lima 2 and run masc setup --workspace-pool firecracker."
+        fi
+      fi ;;
+    firecracker|off)
+      if ! "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" --workspace-pool "$WORKSPACE_POOL"; then
+        pool_setup_failed=1
+        warn "workspace pool setup failed. See the messages above before retrying."
+      fi ;;
+  esac
+fi
 finish_model_step
+[ "$pool_setup_failed" -eq 0 ] || die "MASC is installed, but the requested workspace pool setup failed."
 print_install_summary

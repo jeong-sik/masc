@@ -164,7 +164,9 @@ source or rebuild it. A later successful sync cannot restore lost bytes.
 
 ### One workspace pool for new Keepers
 
-For a dedicated Linux worker, replace the individual `[workspaces.*]`
+On a supported Mac, the [installer](../../docs/INSTALL.md#firecracker-workspaces-on-apple-silicon)
+can prepare this configuration. For a dedicated Linux worker, use a guest
+image with GNU `/usr/bin/sync -f` support. Replace the individual `[workspaces.*]`
 entries with one template. Keep the profile and resource limits. A worker
 offering only workspaces can set `keepers = []` to admit no compute jobs.
 
@@ -192,10 +194,12 @@ can select neither the profile nor the worker's launch command.
 
 With a default, `masc keeper-create --name builder --instructions 'Review local files.'`
 uses create-only admission. The dashboard offers the same selection. The
-saved declaration names the SSH endpoint and inherits its offline guest
-network. Explicit sandbox choices and existing declarations stay in place.
+saved declaration names the SSH endpoint. The guest cannot reach the
+internet. Explicit sandbox choices and existing declarations stay in place.
 To stop assigning this pool automatically, set `default_for_new_keepers = false`.
 Keep the endpoint, key and worker available to its existing Keepers.
+
+### Workspace limits and recovery
 
 The command holds its normal Keeper timeout. The worker reserves the same
 CPU and memory for a workspace as for a job of that profile, once per VM.

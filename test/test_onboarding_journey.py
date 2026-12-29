@@ -1001,7 +1001,7 @@ class Journey(StepByStep):
                 contextlib.redirect_stderr(io.StringIO()) as printed:
             self.assertEqual(SETUP.journey('/bin/masc', None, None), 0)
         self.assertEqual([call.args for call in doctor.call_args_list], [('/bin/masc', None), ('/bin/masc', default)])
-        plan.assert_called_once_with('/bin/masc')
+        plan.assert_called_once_with('/bin/masc', default)
         self.assertEqual(picker.call_args.args[1][0], 'Use ' + default)
         self.assertIn('Welcome', printed.getvalue())
 
@@ -1749,6 +1749,23 @@ class QuickSetup(unittest.TestCase):
     The plan is offered only where it has a sandbox to go to, and every step
     that cannot decide on its own hands back to the screen that step already has.
     """
+
+    def test_an_installed_pool_skips_native_image_setup(self):
+        response = completed(json.dumps(dict(default_endpoint='masc-firecracker', managed=True, guest_checked=False)))
+        with patch.object(SETUP.subprocess, 'run', return_value=response) as run, \
+                patch.object(SETUP, 'sandbox_catalog', side_effect=AssertionError('unexpected image preparation')):
+            plan = SETUP.quick_plan('masc', '/workspace')
+            self.assertEqual(plan['sandbox'], 'workspace_pool')
+            self.assertEqual(SETUP.quick_sandbox('masc', plan['sandbox']), ['--sandbox-profile', 'remote_ssh'])
+            run.assert_called_once()
+            self.assertFalse(plan['sandbox_ready'])
+
+    def test_a_disabled_pool_falls_through_to_the_catalog(self):
+        response = completed(json.dumps(dict(default_endpoint=None, managed=True, guest_checked=False)))
+        with patch.object(SETUP.subprocess, 'run', return_value=response), \
+                patch.object(SETUP, 'sandbox_catalog', return_value=sandbox_catalog_of(
+                    sandbox_row('apple_container', 'service_ready'))):
+            self.assertEqual(SETUP.quick_plan('masc', '/workspace')['sandbox'], 'apple_container')
 
     def test_the_plan_goes_to_apple_container_wherever_the_host_supports_it(self):
         catalog = sandbox_catalog_of(sandbox_row('apple_container', 'missing_prerequisite'))

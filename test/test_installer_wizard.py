@@ -264,6 +264,50 @@ print('init complete')
         self.assertIn('journey=setup --base-path /fixture --port 9876', terminal)
 
 
+    def test_pool_setup_precedes_the_model_journey_even_on_failure(self):
+        tail = SCRIPT.rsplit("\nconfigure_shell_path\n", 1)[1]
+        for mode, shim, pool_status, model_status, expected_status in (
+            ("auto", 1, 0, 0, 0),
+            ("auto", 1, 1, 0, 0),
+            ("auto", 0, 1, 0, 0),
+            ("firecracker", 1, 1, 0, 1),
+            ("off", 0, 0, 1, 1),
+        ):
+            with self.subTest(mode=mode, pool_status=pool_status, model_status=model_status):
+                fixture = f"""
+DRY_RUN=0
+SEED_CONFIG=1
+PLATFORM_SUFFIX=macos-arm64
+GUEST_SHIM={shim}
+WORKSPACE_POOL={mode}
+MASC_HTTP_PORT=9876
+DEST=fixture_masc
+limactl() {{ :; }}
+fixture_masc() {{
+  case "$1" in
+    carried-addon-setup) echo addons ;;
+    setup) [ "$6" = --workspace-pool ] || return 9
+           echo "pool:$7"
+           return {pool_status} ;;
+  esac
+}}
+finish_model_step() {{ echo model; return {model_status}; }}
+print_install_summary() {{ echo summary; }}
+"""
+                result, _ = run_shell(fixture + tail)
+                self.assertEqual(result.returncode, expected_status, result.stderr)
+                expected = ["addons"]
+                if mode != "auto" or shim:
+                    expected.append(f"pool:{mode}")
+                expected.append("model")
+                if expected_status == 0:
+                    expected.append("summary")
+                self.assertEqual(result.stdout.splitlines(), expected)
+                if pool_status and mode == "firecracker":
+                    self.assertIn("requested workspace pool setup failed", result.stderr)
+                if pool_status and shim and mode == "auto":
+                    self.assertIn("workspace-pool firecracker", result.stderr)
+
     def test_new_workspace_prompts_and_defaults_to_masc_under_home(self):
         with tempfile.TemporaryDirectory() as directory:
             result, terminal = run_shell(

@@ -30,6 +30,22 @@ val remove_egress_allow_text :
 (** runtime.toml text without [keeper_name]'s egress table. The keeper then
     has no allowlist, which admits nothing rather than everything. Pure. *)
 
+type workspace_pool =
+  | No_pool
+  | Managed_pool of { port : int; selected : bool }
+  | Operator_pool of string
+
+val workspace_pool_name : string
+val workspace_pool : string -> (workspace_pool, string) result
+val managed_workspace_pool_port : string -> (int option, string) result
+(** Read the installed pool or the operator's preferred pool. A collision
+    with an unrelated endpoint or key refuses automatic installation. *)
+
+val set_workspace_pool :
+  string -> expected:workspace_pool -> port:int -> selected:bool -> (string, string) result
+(** Recheck ownership at commit. Disabling a pool retains the endpoint for
+    existing declarations. Enabling requires a port proved by the installer. *)
+
 (** A place in runtime.toml that names an order. *)
 type route_reference =
   | Keeper_assignment of string  (** [\[runtime.assignments\].<keeper>] *)

@@ -3,7 +3,7 @@
 (library
  (name embedded_config)
  (public_name masc.embedded_config)
- (modules embedded_config embedded_skills embedded_setup)
+ (modules embedded_config embedded_skills embedded_setup embedded_workspace_pool)
  (wrapped false))
 
 ; Generate embedded_config.ml from the repo's config/ tree at build time.
@@ -21,6 +21,25 @@
   (with-stdout-to %{target}
    (run python3 %{dep:../../scripts/embed-setup.py}
     %{dep:../../scripts/install-runtime-setup.py}))))
+
+(rule
+ (target workspace-pool.pyz)
+ (deps ../../scripts/firecracker/package-workspace.py
+       ../../scripts/firecracker/workspace-host.py
+       ../../scripts/firecracker/workspace-linux.py
+       ../../scripts/firecracker/workspace-image.py
+       ../../scripts/firecracker/build-rootfs.sh
+       ../../scripts/firecracker/masc-init
+       (glob_files ../../tools/firecracker/*.py))
+ (action
+  (run python3 %{dep:../../scripts/firecracker/package-workspace.py} %{target})))
+
+(rule
+ (target embedded_workspace_pool.ml)
+ (deps ../../scripts/embed-setup.py workspace-pool.pyz)
+ (action
+  (with-stdout-to %{target}
+   (run python3 %{dep:../../scripts/embed-setup.py} %{dep:workspace-pool.pyz}))))
 
 (rule
  (target embedded_config.ml)

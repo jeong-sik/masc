@@ -124,6 +124,7 @@ val same_account : t -> t -> bool
 val toml_lines_of_tenant : tenant -> string
 (** The lines of an endpoint's table that declare its tenant. *)
 
+val toml_of_endpoint : t -> Otoml.t
 val to_toml : t -> string
 (** Serialize one endpoint as the standard TOML text of its
     [exec.ssh.endpoints.<name>] table, ready to be a section of runtime.toml.

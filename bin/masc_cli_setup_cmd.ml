@@ -88,7 +88,20 @@ let cmd =
     in
     Arg.(value & opt (some string) None & info [ "microvm-backend" ] ~docv:"BACKEND" ~doc)
   in
-  let run base_path requested_port no_browser models_later connect sandbox_profile microvm_backend =
+  let workspace_pool =
+    let open Masc_cli_workspace_pool in
+    let modes = [ "auto", Auto; "firecracker", Firecracker; "off", Off; "status", Status ] in
+    let doc = "Prepare an offline Firecracker pool on a Mac with nested virtualization and Lima 2. \
+               auto preserves a disabled or operator-configured pool. firecracker enables the \
+               managed pool. off keeps existing workspaces. status shows the default without \
+               starting a guest. Runs only this setup step." in
+    Arg.(value & opt (some (enum modes)) None & info ["workspace-pool"] ~docv:"MODE" ~doc)
+  in
+  let run base_path requested_port no_browser models_later connect sandbox_profile microvm_backend pool =
+    if Option.is_some pool &&
+       (Option.is_some connect || models_later || Option.is_some sandbox_profile || Option.is_some microvm_backend)
+    then `Error (false, "--workspace-pool runs separately from model and native sandbox setup")
+    else
     match connect, sandbox_selection sandbox_profile microvm_backend with
     | (Some _ | None), (`Error _ as error) -> error
     | Some _, `Ok (Some _) ->
@@ -96,7 +109,7 @@ let cmd =
     | Some _, `Ok None when models_later ->
       `Error (false, "--connect connects a model now: leave --models-later out")
     | (Some _ | None), `Ok sandbox ->
-      if Option.is_none connect && not no_browser && not models_later && Option.is_none sandbox
+      if Option.is_none pool && Option.is_none connect && not no_browser && not models_later && Option.is_none sandbox
          && Masc_cli_workspace.stdio_is_a_terminal ()
       then
         `Ok (Masc_cli_onboarding.run ~base_path ~port:requested_port (Journey { resume = false }))
@@ -105,14 +118,16 @@ let cmd =
         | Ok workspace | Error (Workspace_root.Not_created workspace) ->
           Workspace_root.adopt workspace;
           let path = workspace.Workspace_root.root in
-          (match Masc_cli_workspace.resolve_connection_port (Some path) requested_port, connect with
-           | Ok port, None ->
+          (match Masc_cli_workspace.resolve_connection_port (Some path) requested_port, pool, connect with
+           | Ok port, Some mode, _ ->
+             `Ok (Masc_cli_workspace_pool.run ~base_path:path ~port:(Workspace_connection.to_int port) mode)
+           | Ok port, None, None ->
              `Ok (run_every_step path (Workspace_connection.to_int port)
                     ~open_browser:(not no_browser) ~models_later sandbox)
-           | Ok port, Some service ->
+           | Ok port, None, Some service ->
              `Ok (Masc_cli_onboarding.run ~base_path:(Some path)
                     ~port:(Some (Workspace_connection.to_int port)) (Connect service))
-           | Error error, (Some _ | None) -> `Error (false, Workspace_connection.error_message error))
+           | Error error, _, _ -> `Error (false, Workspace_connection.error_message error))
         | Error (Workspace_root.No_workspace _ | Workspace_root.Unanchored _ as error) ->
           `Error (false, Workspace_root.error_message error
                          ^ "\nOr run masc setup in a terminal to choose one.")
@@ -121,7 +136,7 @@ let cmd =
     (Cmd.info "setup"
        ~doc:"Verify the workspace's model, prepare a sandbox image when asked, and open the dashboard.")
     Term.(ret (const run $ Masc_cli_workspace.requested_base_path $ Masc_cli_workspace.port_argument $ no_browser $ models_later $ connect $ sandbox_profile
-               $ microvm_backend))
+               $ microvm_backend $ workspace_pool))
 
 let preflight_cmd =
   let info = Cmd.info "setup-preflight"

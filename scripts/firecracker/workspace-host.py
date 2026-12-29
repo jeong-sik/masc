@@ -1,0 +1,321 @@
+"""Prepare and prove one MASC-owned Lima worker. Only the CLI publishes runtime.toml."""
+
+import argparse
+import base64
+import ctypes
+import fcntl
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import secrets
+import shutil
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import uuid
+from zipfile import ZipFile
+
+DEBIAN = {
+    "location": "https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-arm64-20261217-2695.qcow2",
+    "arch": "aarch64",
+    "digest": "sha512:d9edec26f04bb196caa6d49e351be5b2b1e34db01cfb954b4a70da605b4c64e2128b7520c8ca25e226da2c504ca56c35df186c3ee62368aa62b5a615c283135c",
+}
+FIRECRACKER = (
+    "https://github.com/firecracker-microvm/firecracker/releases/download/v1.19.0/firecracker-v1.19.0-aarch64.tgz",
+    "73ff6d342a3a318c8c233325dbcbc422ee40713ea174d53c190bf76cd2f6d19d",
+)
+KERNEL = (
+    "https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/20261223-b7cee793f541-0/aarch64/vmlinux-6.18.65",
+    "9eb3a710ba2a82a51049c0fd0493b0178fb4073c3d8996fb01cbf1efc193a6dc",
+)
+HOST = "127.0.0.1"
+KEY = "id_ed25519"
+
+
+class Refused(ValueError):
+    pass
+
+
+def require(ok, message):
+    if not ok:
+        raise Refused(message)
+
+
+def supports_nested():
+    if sys.platform != "darwin" or platform.machine() != "arm64" or int(platform.mac_ver()[0].split(".")[0]) < 15:
+        return False
+    # Ask Virtualization.framework. A processor brand string is not a capability test.
+    ctypes.CDLL("/System/Library/Frameworks/Virtualization.framework/Virtualization")
+    objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+    objc.objc_getClass.restype = objc.sel_registerName.restype = ctypes.c_void_p
+    objc.objc_msgSend.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+    objc.objc_msgSend.restype = ctypes.c_bool
+    return objc.objc_msgSend(objc.objc_getClass(b"VZGenericPlatformConfiguration"),
+                             objc.sel_registerName(b"isNestedVirtualizationSupported"))
+
+
+def capture(*argv, data=None, timeout=60):
+    return subprocess.run(argv, input=data or b"", stdout=subprocess.PIPE, timeout=timeout, check=True).stdout
+
+
+def verified(url, digest):
+    data = capture("/usr/bin/curl", "-fsSL", "--proto", "=https", "--retry", "2",
+                   "--max-time", "120", "--max-filesize", "40000000", url, timeout=380)
+    require(hashlib.sha256(data).hexdigest() == digest, "worker asset checksum mismatch")
+    return data
+
+
+def owned(path, private=False):
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
+            and not info.st_mode & (0o077 if private else 0o022), f"unsafe {path.name}")
+    return path.read_bytes()
+
+
+def guest_shim(base, source):
+    path = base / ".masc/microvm/shim/masc-exec-shim"
+    data = owned(path)
+    require(data[:6] == b"\x7fELF\x02\x01" and data[18:20] == b"\xb7\x00", "expected a Linux arm64 guest shim")
+    ids = set(re.findall(rb"MASC_SOURCE_IDENTITY=([^;]{1,160});", data))
+    require(re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})/clean", source) and ids == {source.encode()},
+            "install the Linux arm64 guest shim from the same clean build")
+    sidecar = path.with_suffix(".sha256")
+    if sidecar.exists():
+        require(owned(sidecar).split()[:1] == [hashlib.sha256(data).hexdigest().encode()],
+                "guest shim checksum mismatch")
+    return data
+
+
+def bundle(resources, shim, source, key):
+    release = verified(*FIRECRACKER)
+    with tarfile.open(fileobj=io.BytesIO(release), mode="r:gz") as tar:
+        entry = tar.getmember("release-v1.19.0-aarch64/firecracker-v1.19.0-aarch64")
+        require(entry.isfile(), "missing Firecracker executable")
+        binary = tar.extractfile(entry).read()
+    buf = io.BytesIO()
+    with ZipFile(buf, "w") as out:
+        for name in ("worker.pyz", "workspace-image.py", "build-rootfs.sh", "masc-init"):
+            out.writestr(name, resources.read(name))
+        for name, data in (("kernel", verified(*KERNEL)), ("firecracker", binary), ("shim", shim),
+                           ("source", source), ("key", key)):
+            out.writestr(name, data)
+    return buf.getvalue()
+
+
+def directory(path, *, create=True):
+    if create:
+        path.mkdir(exist_ok=True, mode=0o700)
+    info = path.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o022,
+            "worker setup requires owned directories without writable links")
+    return path
+
+
+def record(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        out.write(data)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(out.name, path)
+
+
+def instances():
+    return [json.loads(line) for line in capture("limactl", "list", "--format", "json").splitlines()]
+
+
+def instance(name):
+    return next((row for row in instances() if row["name"] == name), None)
+
+
+def worker_port():
+    # Stopped instances have no listener but will need the same port again.
+    # Pick below the Mac's usual ephemeral range, never move a recorded port.
+    used = {(row.get("config") or {}).get("ssh", {}).get("localPort") for row in instances()}
+    for _ in range(64):
+        port = 20000 + secrets.randbelow(10000)
+        if port not in used:
+            with socket.socket() as listener:
+                try:
+                    listener.bind((HOST, port))
+                except OSError:
+                    continue
+                return port
+    raise ValueError("no available local port for a Linux worker")
+
+
+def ensure_key(root, *, new):
+    key = root / KEY
+    if not key.exists() and not key.is_symlink() and new:
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            staged = Path(tmp) / KEY
+            capture("/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-f", staged, "-N", "", "-C", "masc-pool")
+            staged.replace(key)
+            staged.with_suffix(".pub").replace(key.with_suffix(".pub"))
+    owned(key, private=True)
+
+
+def plan(port):
+    return dict(minimumLimaVersion="2.0.0", vmType="vz", arch="aarch64", nestedVirtualization=True,
+                cpus=2, memory="3GiB", disk="16GiB", images=[DEBIAN], mounts=[], plain=True,
+                ssh=dict(localPort=port, forwardAgent=False, loadDotSSHPubKeys=False))
+
+
+def check_instance(row, port):
+    cfg = row["config"]
+    ssh = cfg["ssh"]
+    require(row["vmType"] == "vz" and row["arch"] == "aarch64" and cfg["nestedVirtualization"]
+            and cfg["plain"] and not cfg.get("mounts") and not cfg.get("provision")
+            and not ssh["loadDotSSHPubKeys"] and not ssh["forwardAgent"] and ssh["localPort"] == port
+            and cfg["images"][0]["digest"] == DEBIAN["digest"],
+            "unexpected Lima worker configuration")
+
+
+def host_key(name, port, pin, installed):
+    raw = capture("limactl", "shell", name, "--", "cat", "/etc/ssh/ssh_host_ed25519_key.pub")
+    public = b" ".join(raw.split()[:2])
+    require(re.fullmatch(rb"ssh-ed25519 [A-Za-z0-9+/=]+", public), "invalid worker host key")
+    expected = f"[{HOST}]:{port} ".encode() + public + b"\n"
+    if installed or pin.exists():
+        require(owned(pin, private=True) == expected, "worker host key changed")
+    else:
+        record(pin, expected)
+
+
+def check_guest(root, port):
+    # The leading dot makes this an installation-only disk, outside Keeper names.
+    args = ["/usr/bin/ssh", "-T", "-F", "none", "-i", str(root / KEY), "-p", str(port)]
+    for option in ("IdentitiesOnly=yes", "IdentityAgent=none", "BatchMode=yes", "ForwardAgent=no",
+                   "ClearAllForwardings=yes", "StrictHostKeyChecking=yes", "ConnectTimeout=10",
+                   "GlobalKnownHostsFile=none", "UserKnownHostsFile=" + str(root / "known_hosts")):
+        args.extend(["-o", option])
+    args.extend(["masc-pool@" + HOST, "masc-workspace .install run"])
+
+    def encoded(s):
+        return base64.b64encode(s.encode()).decode()
+
+    cwd = encoded("/masc-work/.install")
+    command = 'git --version >/dev/null && rg --version >/dev/null && python3 -I -B -c "print(6*7)"'
+    frame = json.dumps(dict(v=3, mode="guest_local", argv=list(map(encoded, ["/bin/sh", "-ec", command])),
+                            env=[], cwd=cwd, remote_root=cwd, stdin_len=0, timeout_sec=15)).encode()
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as err:
+        # Keep stdin open until the shim settles. Never replay an uncertain command.
+        with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=output, stderr=err) as proc:
+            try:
+                proc.stdin.write(struct.pack(">Q", len(frame)) + frame)
+                proc.stdin.flush()
+                proc.wait(timeout=65)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+            output.seek(0)
+            err.seek(0)
+            require(proc.returncode == 0 and output.read() == b"ready\n42\n", "worker guest command did not answer")
+            parts = err.read().rsplit(b"\x1e", 2)
+            require(len(parts) == 3 and not parts[-1], "missing guest receipt")
+            result = json.loads(parts[1])["masc_exec_result"]
+            require(result["v"] == 3 and result["exit"] == 0 and not result["timed_out"]
+                    and result["shim_error"] is None and result["signal"] is None, "failed guest receipt")
+
+
+def prepare(base, root, source, expected_port, resume):
+    state = root / "worker.json"
+    shim = None
+    if state.exists():
+        saved = json.loads(owned(state, private=True))
+        name, port = saved["name"], saved["port"]
+        require(saved["base"] == str(base) and re.fullmatch("masc-fc-[0-9a-f]{12}", name)
+                and type(port) is int and 1024 <= port <= 65535, "invalid workspace worker record")
+        require(not expected_port or port == expected_port, "configured worker port changed")
+    else:
+        require(not expected_port and not any(root.iterdir()), "missing managed worker record, preserved endpoint")
+        shim = guest_shim(base, source)
+        name = "masc-fc-" + uuid.uuid4().hex[:12]
+        require(instance(name) is None, "another instance owns this name")
+        port = worker_port()
+        saved = dict(base=str(base), name=name, port=port, installed=False)
+        record(state, json.dumps(saved).encode())
+    row = instance(name)
+    installed = saved["installed"]
+    require(type(installed) is bool, "invalid installation state")
+    if resume or expected_port:
+        require(installed and row is not None, "managed worker missing, preserved configuration")
+    ensure_key(root, new=not installed and row is None)
+    if not installed and shim is None:
+        shim = guest_shim(base, source)
+    if not row:
+        require(not installed and not expected_port, "existing worker missing, preserved disks and endpoint")
+        print(f"Creating {name}. The Linux worker stays on (2 CPUs, 3 GiB RAM, 16 GiB disk). "
+              "Guests stop when idle. Use --workspace-pool off to skip automatic setup.", file=sys.stderr)
+        capture("limactl", "create", "--tty=false", "--name=" + name, "-",
+                data=json.dumps(plan(port)).encode(), timeout=900)
+        row = instance(name)
+    check_instance(row, port)
+    was_stopped = row["status"] == "Stopped"
+    require(was_stopped or row["status"] == "Running", "Lima worker is not ready to start")
+    print("MASC Linux worker", name, file=sys.stderr)
+    try:
+        if was_stopped:
+            capture("limactl", "start", "--tty=false", name, timeout=90 if resume else 900)
+        live = instance(name)
+        require(live["sshLocalPort"] == port and live["sshAddress"] == HOST, "unexpected Lima SSH address")
+        if shim is not None:
+            public = b" ".join(capture("/usr/bin/ssh-keygen", "-y", "-f", root / KEY).split()[:2])
+            with ZipFile(sys.argv[0]) as resources:
+                payload = bundle(resources, shim, source, public)
+                capture("limactl", "shell", name, "--", "sudo", "-n", "/usr/bin/python3", "-I", "-c",
+                        resources.read("workspace-linux.py").decode(), data=payload, timeout=900)
+        host_key(name, port, root / "known_hosts", installed)
+        if resume:
+            capture("limactl", "shell", name, "--", "systemctl", "is-active", "--quiet", "masc-pool.service")
+        else:
+            check_guest(root, port)
+            if not installed:
+                record(state, json.dumps({**saved, "installed": True}).encode())
+        return dict(name=name, port=port)
+    except BaseException:
+        if was_stopped and not installed:
+            subprocess.run(["limactl", "stop", name], stdin=subprocess.DEVNULL,
+                           stdout=sys.stderr, check=False, timeout=90)
+        raise
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--base-path", type=Path, required=True)
+    parser.add_argument("--source", required=True)
+    parser.add_argument("--expected-port", type=int, default=0)
+    parser.add_argument("--resume", action="store_true")
+    args = parser.parse_args()
+    os.umask(0o077)
+    require(supports_nested(), "this Mac does not support nested Apple virtualization")
+    require(shutil.which("limactl"), "install Lima 2 or later to prepare a Linux worker")
+    base = args.base_path.resolve(strict=True)
+    require(not args.resume or 1024 <= args.expected_port <= 65535, "resume requires an installed port")
+    home = directory(base / ".masc", create=False)
+    ssh = directory(home / "ssh", create=not args.resume)
+    root = directory(ssh / "firecracker", create=not args.resume)
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        print(json.dumps(prepare(base, root, args.source, args.expected_port, args.resume)))
+    finally:
+        os.close(fd)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(f"worker setup failed at {Path(error.cmd[0]).name} (exit {error.returncode})")
+    except subprocess.TimeoutExpired as error:
+        sys.exit(f"worker setup timed out at {Path(error.cmd[0]).name}")
+    except (OSError, ValueError, KeyError, TypeError, tarfile.TarError) as error:
+        sys.exit(f"worker setup failed: {error}")

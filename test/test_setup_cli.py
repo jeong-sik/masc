@@ -377,6 +377,115 @@ steps = [{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }
                 self.assertEqual(resolved.returncode, 0, resolved.stderr)
                 self.assertEqual(json.loads(resolved.stdout)['base_path'], str(expected))
 
+    def test_workspace_pool_configuration_is_create_only_and_preserves_an_opt_out(self):
+        assert BINARY is not None
+        with tempfile.TemporaryDirectory(prefix='masc-pool-') as tmp:
+            base = Path(tmp).resolve()
+            env = {'PATH': '/usr/bin:/bin', 'HOME': tmp, 'XDG_CONFIG_HOME': str(base / 'config')}
+
+            def cli(*args, success=True):
+                process = subprocess.run([BINARY, *args, '--base-path', str(base)], env=env,
+                                         stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+                self.assertEqual(process.returncode == 0, success, process.stdout + process.stderr)
+                return process.stdout
+
+            def pool(mode, **kwargs):
+                return cli('setup', '--workspace-pool', mode, **kwargs)
+
+            cli('init', '--config-only')
+            config = base / '.masc/config'
+            runtime = config / 'runtime.toml'
+            old = runtime.read_bytes()
+            self.assertIsNone(json.loads(pool('status'))['default_endpoint'])
+            pool('off')
+            pool('auto')
+            self.assertTrue(json.loads(pool('status'))['automatic_disabled'])
+            pool('firecracker', success=False)
+            self.assertTrue(json.loads(pool('status'))['automatic_disabled'])
+            self.assertEqual(runtime.read_bytes(), old)
+            with runtime.open('a') as out:
+                out.write("""
+[exec.ssh.endpoints.masc-firecracker]
+host = "127.0.0.1"
+port = 52022
+user = "masc-pool"
+remote_root = "/masc-work"
+identity_file = ".masc/ssh/firecracker/id_ed25519"
+known_hosts_file = ".masc/ssh/firecracker/known_hosts"
+workspace_pool = "firecracker"
+default_for_new_keepers = true
+""")
+            existing = config / 'keepers/existing.toml'
+            existing.parent.mkdir(exist_ok=True)
+            existing.write_text('[keeper]\nsandbox_profile = "microvm"\nmicrovm_backend = "apple_container"\n'
+                                'sandbox_image = "base"\nnetwork_mode = "none"\ninstructions = "Review files."\n')
+            unchanged = existing.read_bytes()
+            self.assertEqual(json.loads(pool('status'))['default_endpoint'], 'masc-firecracker')
+            # This worker predates the workspace-level opt-out marker.
+            (base / '.masc/workspace-pool.disabled').unlink()
+            pool('off')
+            disabled = runtime.read_bytes()
+            pool('auto')
+            result = json.loads(pool('status'))
+            self.assertIsNone(result['default_endpoint'])
+            self.assertTrue(result['managed'])
+            self.assertTrue(result['automatic_disabled'])
+            self.assertEqual(runtime.read_bytes(), disabled)
+            runtime.write_bytes(old)
+            pool('auto')
+            result = json.loads(pool('status'))
+            self.assertFalse(result['managed'])
+            self.assertTrue(result['automatic_disabled'])
+            self.assertEqual(runtime.read_bytes(), old)
+            self.assertEqual(existing.read_bytes(), unchanged)
+            self.assertFalse((base / '.masc/ssh/firecracker/worker.json').exists())
+
+    def test_pool_setup_preserves_a_later_opt_out_during_the_guest_check(self):
+        assert BINARY is not None
+        with tempfile.TemporaryDirectory(prefix='masc-pool-race-') as tmp:
+            base = Path(tmp).resolve()
+            env = {'PATH': '/usr/bin:/bin', 'HOME': str(base), 'XDG_CONFIG_HOME': str(base / 'config'),
+                   'TEST_MASC': BINARY}
+
+            def cli(*args):
+                return subprocess.run([BINARY, *args, '--base-path', str(base)], env=env,
+                                      stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+
+            cli('init', '--config-only').check_returncode()
+            runtime = base / '.masc/config/runtime.toml'
+            original = runtime.read_bytes()
+            # Stand in only for the slow VM provisioner. While it is running,
+            # a second real CLI turns provisioning off. No sleeps or Lima.
+            guest_check = base / 'python3'
+            guest_check.write_text("""#!/bin/sh
+set -eu
+if [ "$TEST_CHOICE" = off ]; then
+  "$TEST_MASC" setup --base-path "$HOME" --workspace-pool off >/dev/null
+fi
+printf '%s\\n' '{"port":22565}'
+""")
+            guest_check.chmod(0o755)
+            env.update(PATH=str(base) + ':' + env['PATH'], TEST_CHOICE='off')
+            for mode in ('auto', 'firecracker'):
+                with self.subTest(mode=mode):
+                    result = cli('setup', '--workspace-pool', mode)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn('preference changed', result.stderr)
+                    self.assertEqual(runtime.read_bytes(), original)
+                    self.assertTrue(json.loads(cli('setup', '--workspace-pool', 'status').stdout)['automatic_disabled'])
+            env['TEST_CHOICE'] = 'unchanged'
+            result = cli('setup', '--workspace-pool', 'firecracker')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse((base / '.masc/workspace-pool.disabled').exists())
+            self.assertEqual(json.loads(cli('setup', '--workspace-pool', 'status').stdout)['default_endpoint'],
+                             'masc-firecracker')
+            foreign = base / '.masc/workspace-pool.disabled'
+            foreign.write_text('reserved by another tool\n')
+            before = runtime.read_bytes()
+            self.assertNotEqual(cli('setup', '--workspace-pool', 'off').returncode, 0)
+            self.assertEqual(runtime.read_bytes(), before)
+            self.assertEqual(foreign.read_text(), 'reserved by another tool\n')
+
     def test_scripted_setup_initializes_without_recording_the_default(self):
         # A scripted `setup --no-browser` (no terminal) prepares the workspace but
         # leaves the machine's default alone; only a person on a terminal

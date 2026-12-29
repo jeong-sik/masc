@@ -365,6 +365,11 @@ def check_instance(row, port):
             "unexpected Lima worker configuration")
 
 
+def has_lima_disk(folder):
+    # Lima 2.1 renamed the downloaded image and disk for new instances.
+    return any(os.path.lexists(folder / name) for name in ("image", "disk", "basedisk", "diffdisk"))
+
+
 def prepare_disk(row, cache, name, port):
     if row is None:
         image = debian_image(cache)
@@ -379,7 +384,7 @@ def prepare_disk(row, cache, name, port):
     folder = Path(row["dir"])
     require(folder.is_absolute() and folder.name == name, "unexpected Lima instance directory")
     directory(folder, create=False)
-    if any(os.path.lexists(folder / f) for f in ("basedisk", "diffdisk")):
+    if has_lima_disk(folder):
         return row
     images = row["config"]["images"]
     require(len(images) == 1 and images[0].get("arch") == DEBIAN["arch"], "unexpected worker disk source")
@@ -390,7 +395,7 @@ def prepare_disk(row, cache, name, port):
         current = instance(name)
         require(current is not None and current["status"] == "Stopped"
                 and current["dir"] == row["dir"] and current["config"] == row["config"]
-                and not any(os.path.lexists(folder / f) for f in ("basedisk", "diffdisk")),
+                and not has_lima_disk(folder),
                 "the incomplete worker changed during download, left it alone")
         progress(f"[2/4] Resuming the interrupted Debian image setup for {name}")
         capture("limactl", "edit", "--tty=false", "--set",

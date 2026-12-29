@@ -309,23 +309,33 @@ class Installation(unittest.TestCase):
             self.row["status"] = "Running"
             prepare(self.row, self.root, self.name, self.port)
             self.row["status"] = "Stopped"
-            for filename in ("basedisk", "diffdisk"):
-                existing = folder / filename
-                existing.touch()
-                prepare(self.row, self.root, self.name, self.port)
-                existing.unlink()
-            disk.assert_not_called()
-            mutate.assert_not_called()
+            filenames = ("basedisk", "diffdisk", "image", "disk")
+            for filename in filenames:
+                with self.subTest(existing=filename):
+                    existing = folder / filename
+                    existing.touch()
+                    try:
+                        prepare(self.row, self.root, self.name, self.port)
+                        disk.assert_not_called()
+                        mutate.assert_not_called()
+                    finally:
+                        existing.unlink()
 
-            def disk_appears(_cache):
-                (folder / "basedisk").touch()
-                return path
+            for filename in filenames:
+                with self.subTest(appeared=filename):
+                    existing = folder / filename
 
-            disk.side_effect = disk_appears
-            with self.assertRaisesRegex(ValueError, "changed during download"):
-                prepare(self.row, self.root, self.name, self.port)
-            mutate.assert_not_called()
-            (folder / "basedisk").unlink()
+                    def disk_appears(_cache, existing=existing):
+                        existing.touch()
+                        return path
+
+                    disk.side_effect = disk_appears
+                    try:
+                        with self.assertRaisesRegex(ValueError, "changed during download"):
+                            prepare(self.row, self.root, self.name, self.port)
+                        mutate.assert_not_called()
+                    finally:
+                        existing.unlink(missing_ok=True)
             disk.side_effect = None
             result = prepare(self.row, self.root, self.name, self.port)
             self.assertEqual(result["config"]["images"][0]["location"], str(path))

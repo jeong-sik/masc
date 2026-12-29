@@ -340,14 +340,13 @@ module Producers = struct
       Option.iter (fun key -> Hashtbl.add index.installations key instance) address;
       Ok ()) reading.readable in
     let* () = Masc_result_list.iter (fun (issue : Store.unreadable_binding) ->
-      (* Isolate a bad sequence only when the record unambiguously names
-         both its own file and its installation. *)
+      (* The store keeps contents only for a matching file. The declaration
+         must also be identifiable before we can isolate a bad sequence. *)
       let located =
         let* value = Option.to_result ~none:issue.detail issue.contents in
         let* id, address = identify value in
         let* key = Option.to_result ~none:issue.detail address in
-        if String.equal issue.path (Filename.concat (Store.root store) (Store.binding_path id))
-        then Ok (key, id, value) else Error issue.detail in
+        Ok (key, id, value) in
       match located with
       | Error _ -> Error unattributed
       | Ok (key, id, value) ->

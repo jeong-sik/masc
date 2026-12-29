@@ -351,8 +351,9 @@ val load_broadcast : t -> instance_id:string -> request_id:string -> (Yojson.Saf
 (** Retain the exact published evidence before sending its idempotent Broadcast.
     Repeated sends read that original artifact, not a changing live binding. *)
 (** One binding file that could not be read as a retained binding. [contents]
-    is the parsed JSON when the file was JSON, so the caller can still say whose
-    record it is. *)
+    retains parsed JSON only when a unique instance id matches the filename.
+    A failed sequence can still be attributed to its owner. A conflicting
+    identity cannot be used to decide which instance folders to remove. *)
 type unreadable_binding = { path : string; detail : string; contents : Yojson.Safe.t option }
 type binding_reading = { readable : Yojson.Safe.t list; unreadable : unreadable_binding list }
 val read_bindings : t -> (binding_reading, string) result

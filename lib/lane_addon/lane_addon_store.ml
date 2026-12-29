@@ -1487,6 +1487,14 @@ let binding_reply_limit fields =
   match List.assoc_opt "package" fields |> inner "resources" |> inner "max_reply_bytes" with
   | Some (`Int bytes) when bytes > 0 -> Ok bytes
   | Some _ | None -> Error "retained binding names no reply limit (package.resources.max_reply_bytes)"
+let binding_matches_file path = function
+  | `Assoc fields ->
+      (match List.filter_map (function "instance_id", v -> Some v | _ -> None) fields with
+       | [`String id] ->
+           String.trim id <> "" && Filename.basename path = Filename.basename (binding_path id)
+       | _ -> false)
+  | _ -> false
+
 (* One binding file, classified the same way for the whole and the
    single-instance reading. A binding removed between a listing and this read
    is absent, the same as one never listed. *)
@@ -1499,10 +1507,13 @@ let read_binding_file path =
     | Ok (Some bytes) ->
         (match Yojson.Safe.from_string bytes with
          | exception Yojson.Json_error detail -> unreadable detail
+         | json when not (binding_matches_file path json) ->
+             (* A conflicting name makes both the instance and the owner
+                uncertain, even if the sequence is also damaged. *)
+             unreadable "retained binding needs a unique instance id matching its filename"
          | json ->
              (match binding_sequence json with
-              | Ok (id, _, _) when Filename.basename path = Filename.basename (binding_path id) -> Ok json
-              | Ok _ -> unreadable ~contents:json "binding filename does not match its instance identity"
+              | Ok _ -> Ok json
               | Error detail -> unreadable ~contents:json detail))) with
   | Ok json -> Some (Ok json)
   | Error None -> None

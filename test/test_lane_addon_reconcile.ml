@@ -2391,6 +2391,28 @@ let test_record_without_sequence_is_a_fault_of_its_owner () =
       (List.length (issues_of "dos-counter" result) >= 2);
     detach clock config observer)
 
+let test_uncertain_binding_protects_instance_folders () =
+  with_fixture (fun _env _ config _directory _packages _state ->
+    let m = Lane_addon_instance.manager config in
+    let store = m.Lane_addon_instance.store in
+    let id = "saved-worker" in
+    let key = Store.instance_key id in
+    let folders = [Store.Observation_folder key; Store.Action_folder key;
+      Store.Observation_folder (Store.instance_key "different")] in
+    let planned () =
+      let _, records = unwrap (Lane_addon_pass_records.read m ~folders) in
+      records.removal.folders in
+    let save fields = unwrap (Store.save_binding store ~instance_id:id (`Assoc fields)) in
+    check bool "unclaimed folders are eligible" true (planned () = folders);
+    List.iter (fun fields ->
+      save fields;
+      check bool "uncertain ownership protects both workers' folders" true (planned () = []))
+      [["instance_id",`String "different"; "observation_seq",`Int 1];
+       ["instance_id",`String "different"];
+       ["instance_id",`String id; "instance_id",`String "different"; "observation_seq",`Int 1]];
+    unwrap (Store.remove_binding store ~instance_id:id);
+    check bool "a fresh reading can plan cleanup again" true (planned () = folders))
+
 let test_unparsable_file_holds_every_declaration_but_not_inspect () =
   with_fixture (fun env _ config directory packages state ->
     let clock = Eio.Stdenv.clock env in
@@ -3041,6 +3063,8 @@ let () = run "Lane Add-on TOML reconciliation" [
     test_record_with_unreadable_owner_holds_every_declaration;
   test_case "a record without a sequence is a fault of its owner" `Quick
     test_record_without_sequence_is_a_fault_of_its_owner;
+  test_case "a conflicting binding protects observation and action folders" `Quick
+    test_uncertain_binding_protects_instance_folders;
   test_case "a file that is not JSON holds every declaration but not Inspect" `Quick
     test_unparsable_file_holds_every_declaration_but_not_inspect;
   test_case "a live inspection leaves out retained instances" `Quick

@@ -119,7 +119,7 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
   let background = Int.equal submission_id Runtime_state.action_refresh_id in
   let foreground = match m.runtime.addon_action_visit with
     | Some (_, Runtime_state.Repeat_action { previous; _ }) -> matches previous
-    | Some (_, (Submit_action | Recover_action | Check_action)) | None -> false in
+    | Some (_, (Submit_action | Check_action)) | None -> false in
   (* A foreground submission needs its own read to decide whether to post. *)
   if background && foreground then m, [] else
   let pending = List.find_opt matches m.runtime.addon_pending_actions in
@@ -141,10 +141,11 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
   let status = match result with
     | Error (Msg.Http_error { status; _ }) -> Some status
     | Error (Msg.Decode_error _ | Msg.Transport _ | Msg.Workspace_mismatch _) | Ok _ -> None in
-  let refused = match intent with
-    | Some Runtime_state.Submit_action ->
-        operation = `Post && Option.exists (fun code -> List.mem code [400;401;403;404;409;422]) status
-    | Some (Recover_action | Check_action | Repeat_action _) | None -> false in
+  let refused = match pending with
+    | Some { progress = Awaiting_receipt (Some first); _ } ->
+        operation = `Post && Int.equal first submission_id &&
+        Option.exists (fun code -> List.mem code [400;401;403;404;409;422]) status
+    | Some { progress = (Awaiting_receipt None | Acknowledged | Uncertain_result); _ } | None -> false in
   let settle (item : Runtime_state.pending_action) =
     if not (matches item) then Some item else
     match result with
@@ -152,7 +153,7 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
     | Ok { state = Outcome_unknown; _ } -> Some { item with progress = Uncertain_result }
     | Ok { state = (Queued | Running); _ } ->
         (match item.progress with
-         | Awaiting_receipt -> Some { item with progress = Acknowledged }
+         | Awaiting_receipt _ -> Some { item with progress = Acknowledged }
          | Acknowledged | Uncertain_result -> Some item)
     | Error _ -> if refused then None else Some item in
   let runtime = { runtime with addon_pending_actions = List.filter_map settle runtime.addon_pending_actions } in
@@ -169,11 +170,11 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
              (match result with
               | Ok { state = (Confirmed | Failed_before_effect); _ } -> post `New
               | Ok { state = (Queued | Running | Outcome_unknown); _ } | Error _ -> None)
-         | Awaiting_receipt when item.progress = Awaiting_receipt && status = Some 400 ->
+         | Awaiting_receipt _ when item.progress = previous.progress && status = Some 400 ->
              (* A 400 does not prove absence. Let admission check the same ID. *)
              post (`Recover item)
-         | Acknowledged | Awaiting_receipt | Uncertain_result -> None)
-    | (Some (Repeat_action _ | Submit_action | Recover_action | Check_action) | None), _, _ -> None in
+         | Acknowledged | Awaiting_receipt _ | Uncertain_result -> None)
+    | (Some (Repeat_action _ | Submit_action | Check_action) | None), _, _ -> None in
   let finish m error =
     if not own_form then m else
     match error, m.Model.inline_modal with
@@ -212,13 +213,13 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
         | Queued | Running ->
             (match intent with
              | Some (Runtime_state.Repeat_action _) -> Model.Toast_info, Some label
-             | Some (Submit_action | Check_action | Recover_action) | None -> Model.Toast_info, None)
+             | Some (Submit_action | Check_action) | None -> Model.Toast_info, None)
         | Failed_before_effect -> Model.Toast_error, Some label
         | Outcome_unknown -> Model.Toast_warning, Some label in
       let message = match intent with
         | Some (Runtime_state.Repeat_action _) ->
             Say.make ~ko:("이전 요청 조회 · " ^ label) ~en:("Checked previous request · " ^ label)
-        | Some (Submit_action | Recover_action | Check_action) | None -> Say.literal label in
+        | Some (Submit_action | Check_action) | None -> Say.literal label in
       let next = finish { m with runtime } issue in
       let next = if current then Model.with_toast ~now ~level message next else next in
       let cmds = match operation with

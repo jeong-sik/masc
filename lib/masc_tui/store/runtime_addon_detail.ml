@@ -144,6 +144,21 @@ let observed ~width ~lang render slot =
   | Checking -> line ~width (word lang "읽는 중" "Loading")
   | Not_read -> line ~width (word lang "[r] 다시 읽기" "[r] Reload")
 
+let request_lines ~width ~lang (item : Runtime_state.pending_action) =
+  let say = word lang in
+  let row label value = line ~width (label ^ "  " ^ value) in
+  row (say "결과 조회" "Check result") (Printf.sprintf "/addon status %s %s" item.worker item.request)
+  @ row (say "추적 종료 · 재실행 시 중복 위험" "Stop tracking · risk of duplicate execution")
+      (Printf.sprintf "/addon forget %s %s --allow-duplicate" item.worker item.request)
+
+let unlisted_lines ~width (m : Model.t) =
+  match Runtime_addons_store.unlisted_actions ~session:m.auth_session m.runtime with
+  | [] -> []
+  | items ->
+      line ~width ~tone:Line_warn (word m.lang "현재 목록에 없는 워커의 요청 · 수동 조회"
+        "Requests for workers outside the live list · check manually")
+      @ List.concat_map (request_lines ~width ~lang:m.lang) items
+
 let worker_lines ~width (m : Model.t) (inst : Wire_lane_addons.addon_instance) =
   let say = word m.lang in
   let row label value = line ~width (label ^ "  " ^ value) in
@@ -181,12 +196,10 @@ let worker_lines ~width (m : Model.t) (inst : Wire_lane_addons.addon_instance) =
            (String.concat " · " ([receipt.request_id; Wire_lane_addons.action_state_name receipt.state]
              @ List.map Chat_secrets.scrub_secrets_in_text (Option.to_list receipt.detail)))
      | Some _ | None -> [])
-  @ List.concat_map (fun (item : Runtime_state.pending_action) ->
-      if not (String.equal item.worker inst.instance_id) then [] else
-      row (say "결과 조회" "Check result") (Printf.sprintf "/addon status %s %s" item.worker item.request)
-      @ row (say "추적 종료 · 재실행 시 중복 위험" "Stop tracking · risk of duplicate execution")
-          (Printf.sprintf "/addon forget %s %s --allow-duplicate" item.worker item.request))
-      m.runtime.addon_pending_actions
+  @ (if not (Rbac.is_allowed m.auth_session Rbac.Workspace_write) then [] else
+       List.concat_map (fun (item : Runtime_state.pending_action) ->
+         if String.equal item.worker inst.instance_id then request_lines ~width ~lang:m.lang item else [])
+         m.runtime.addon_pending_actions)
 
 let installation_lines ~width (m : Model.t) (d : Wire_lane_addons.addon_declaration) instance =
   let lang = m.lang in
@@ -279,10 +292,12 @@ let lines ~width (m : Model.t) =
                   line ~width (word lang "[Enter] 미리보기" "[Enter] Preview"))
   | Logs _ -> journal_lines ~width m
   | Installations | History ->
-      match Runtime_addon_rows.selected rt with
-      | None -> []
-      | Some (Issue issue) ->
-          line ~width ~tone:Line_error issue.message @ line ~width issue.source_path
-      | Some (Installation (d, instance)) -> installation_lines ~width m d instance
-      | Some (Worker instance | Record instance) ->
-          line ~width ~tone:Line_accent instance.title @ worker_lines ~width m instance
+      let selected = match Runtime_addon_rows.selected rt with
+        | None -> []
+        | Some (Issue issue) ->
+            line ~width ~tone:Line_error issue.message @ line ~width issue.source_path
+        | Some (Installation (d, instance)) -> installation_lines ~width m d instance
+        | Some (Worker instance | Record instance) ->
+            line ~width ~tone:Line_accent instance.title @ worker_lines ~width m instance
+      in
+      if rt.addon_view = Installations then selected @ unlisted_lines ~width m else selected

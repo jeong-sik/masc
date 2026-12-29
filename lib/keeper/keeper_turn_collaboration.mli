@@ -23,8 +23,9 @@ type branch = {
 }
 type t = { branches : branch list; partial : bool }
 
-(** Reads at most one recent turn window per participating Keeper in
-    addition to the selected turn's exact call lookup. Missing evidence
+(** Follow the caller's log back to the selected closed turn, collecting
+    only returns for the exact operations it launched. Search each peer
+    once until its referenced executions have been found. Missing evidence
     stays unknown. An invalid, unreadable or unclosed selection has no
     view. Read access is required on both sides before accessing a peer. *)
 val read :

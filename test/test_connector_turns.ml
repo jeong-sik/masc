@@ -1169,6 +1169,35 @@ let test_approval_continuations () =
      |> List.map (fun row -> member "turnRef" row |> Yojson.Safe.Util.to_string))
 ;;
 
+let test_turn_collaboration_retention () =
+  with_workspace @@ fun ws ->
+  attach ws "alpha";
+  let store =
+    Dated_jsonl.open_store
+      (Dated_jsonl.Store.at (Workspace.dated_store_root ws.config) Dated_jsonl.Store.Root.Tool_calls)
+  in
+  let opened = open_turn ws "alpha" ~at:1. 1 in
+  close_turn_at ws "alpha" ~opened 2.;
+  let read () =
+    query ws ~reads_keeper:(String.equal "alpha")
+      {|{ keeperTurnCollaboration(keeperName: "alpha", turnRef: "trace-alpha#1") {
+        partial branches { relation }
+      } }|} |> answered "coverage" |> member "keeperTurnCollaboration"
+  in
+  let check name expected =
+    let result = read () in
+    Alcotest.(check bool) name true
+      (member "partial" result = `Bool expected && member "branches" result = `List [])
+  in
+  check "no ledger cannot exclude a dispatch" true;
+  Dated_jsonl.append_at store ~ts:0.
+    (`Assoc ["keeper", `String "alpha"; "tool", `String "Read"; "ts", `Float 0.]);
+  log_calls "alpha" 2 [own_call];
+  check "a retained window covers a turn without a dispatch" false;
+  Alcotest.(check int) "expire only the old day" 1 (Dated_jsonl.prune store ~days:1);
+  check "an older turn loses coverage when the day expires" true
+;;
+
 let test_turn_collaboration ~long () =
   with_workspace @@ fun ws ->
   List.iter (attach ws) ["alpha"; "beta"; "private"];
@@ -1200,7 +1229,10 @@ let test_turn_collaboration ~long () =
       submit "masc_keeper_delegate_status" "beta" "lookup"
     done);
   Ledger.flush_now ();
-  close_turn ws "alpha" ~opened:open_selected ~closes:1 ();
+  (* Ledger publication can lag closure. The selected turn's identity, not
+     its time range, must still include the dispatch. *)
+  if long then close_turn_at ws "alpha" ~opened:open_selected (ws.now -. 30.)
+  else close_turn ws "alpha" ~opened:open_selected ~closes:1 ();
   let finish number stimuli =
     let opened = open_turn ws "alpha" ~stimuli number in
     close_turn ws "alpha" ~opened ~closes:number ()
@@ -1208,12 +1240,11 @@ let test_turn_collaboration ~long () =
   finish 2 [returned "beta" "another"; returned "private" "delegated"];
   finish 3 [returned "beta" "delegated"; returned "beta" "delegated"];
   finish 4 [Turn_log.Hitl {approval = "delegated"}];
-  let rows =
-    match Turns.read_calls_for_tool ~config:ws.config ~keeper_name:"alpha" ~turn_ref:(turn_ref "alpha" 1)
-            ~tool:"masc_keeper_delegate" ~limit:Keeper_tool_call_view.default_limit |> ok "call window" with
-    | None -> Alcotest.fail "the dispatching turn must exist"
-    | Some page -> page.entries
+  let window =
+    Turns.tool_entries_for_turn ~config:ws.config ~keeper_name:"alpha" ~turn_ref:(turn_ref "alpha" 1)
+      ~tool:"masc_keeper_delegate" |> ok "dispatches"
   in
+  let rows = window.entries in
   Alcotest.(check int) "later lookups never displace the four delegation calls" 4 (List.length rows);
   let first = List.hd rows in
   (match long, member "input" first with
@@ -1291,7 +1322,31 @@ let test_turn_collaboration ~long () =
     |> List.find (fun row -> member "relation" row = `String "DISPATCHED") in
   Alcotest.(check bool) "the settled peer operation names the turn that actually did the work" true
     (member "state" dispatch = `String "SUCCEEDED"
-     && path ["execution"; "turnRef"] dispatch = `String "trace-beta#8")
+     && path ["execution"; "turnRef"] dispatch = `String "trace-beta#8");
+  if long then (
+    let page_after keeper after =
+      append_page ws keeper (fun write ->
+        for number = after + 1 to after + Keeper_turn_log_finished.page_size do
+          let opened = open_turn ws keeper ~write number in
+          close_turn_at ws keeper ~write ~opened ws.now
+        done)
+    in
+    page_after "alpha" 4;
+    page_after "beta" 9;
+    let later = 5 + Keeper_turn_log_finished.page_size in
+    finish later [returned "beta" "delegated"; returned "beta" "another"];
+    let after = read (fun keeper -> not (String.equal keeper "private")) in
+    let sent = Yojson.Safe.Util.to_list (member "branches" after)
+      |> List.find (fun row -> member "relation" row = `String "DISPATCHED") in
+    Alcotest.(check bool) "the original execution outlives the peer's display window" true
+      (member "execution" sent = member "execution" dispatch);
+    Alcotest.(check (list string)) "every matching return in log order, once per receiving turn"
+      ["trace-alpha#3"; Ids.Turn_ref.to_string (turn_ref "alpha" later)]
+      (member "returns" sent |> Yojson.Safe.Util.to_list
+       |> List.map (fun span -> member "turnRef" span |> Yojson.Safe.Util.to_string));
+    let denied = read (String.equal "alpha") in
+    Alcotest.(check bool) "access revoked on both previously readable branches" true
+      (member "partial" denied = `Bool true && member "branches" denied = `List []))
 ;;
 
 let cable_input ~at : Patchbay_passage.t =
@@ -2151,7 +2206,8 @@ let () =
         ] )
     ; ( "GraphQL"
       , [ case "delegations join only their peer and operation" (test_turn_collaboration ~long:false)
-        ; case "a long delegation still joins its peer and operation" (test_turn_collaboration ~long:true)
+        ; case "a pruned ledger cannot prove there was no dispatch" test_turn_collaboration_retention
+        ; case "a long delegation and its returns outlive both timeline pages" (test_turn_collaboration ~long:true)
         ; case "a cable joins only its recipient's exact event" test_cable_event_turn
         ; case "sample queued, unrelated and receiving work without crossing recipients" test_cable_queue_sample
         ; case "intersect only this recipient's wait" test_cable_wait_overlap

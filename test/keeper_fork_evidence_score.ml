@@ -344,6 +344,7 @@ let details trial mode row =
         "peak_active", optional (fun n -> `Int n) r.arm.peak;
         "last_parent_intake_ms", optional float_json clock.last_parent_ms;
         "run_elapsed_ms", `Float clock.duration_ms; "run_wall_ms", `Float (run_wall clock);
+        "wall_minus_monotonic_ms", `Float (run_wall clock -. clock.duration_ms);
         "batch_wait_ms", `Float (batch_wait clock);
         "release_to_decision_ms", decided (fun d -> d.after_release_ms);
         "decision_excluding_batch_wait_ms", decided (fun d -> d.excluding_wait_ms);

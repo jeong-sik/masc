@@ -447,8 +447,15 @@ intervals together to see where a difference comes from.
 | `decision_ms` | Input preparation to verdict. This is the sum of the three wall-clock intervals. |
 | `decision_excluding_batch_wait_ms` | Run plus time from publication to verdict. Use this to check sensitivity to the shared release. |
 | `run_elapsed_ms` | Monotonic duration of this run, measured independently of the wall clock. |
+| `wall_minus_monotonic_ms` | Signed difference between wall and monotonic run durations. |
 | `last_parent_intake_ms` | Monotonic time to the latest recorded queue entry. Null until an entry exists. An interrupted run may have delivered only part of its work. |
 | `peak_active` | Maximum overlapping worker preparations in any one stage. A peak of one is possible with independent forks. An interruption leaves this unknown. |
+
+Check the signed difference before comparing times. The timers start and
+stop a few instructions apart. If the gap could change the conclusion,
+withhold the time comparison and investigate clock adjustments. This check
+covers the run itself. Clock changes after the run can still affect the
+release or review interval.
 
 Use the observations from the same runner version for all arms. The scorer
 requires `run_finished_at` and `peak_active`. Keep the original wall timestamps.

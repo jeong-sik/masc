@@ -168,8 +168,9 @@ let audit_orders ~case ~expected_text ~requests_per_trial ~run_trial ~records ~b
       (time row "run_wall_ms" +. time row "batch_wait_ms" +. time row "release_to_decision_ms");
     near "last parent receipt survives scoring" (time original "last_parent_intake_ms")
       (time row "last_parent_intake_ms");
-    if string original "mode" = "serial-forks" then
-      count "serial work never overlaps" 1 (int row "peak_active")) observations;
+    let expected_peak = if string original "mode" = "independent-forks" then 2 else 1 in
+    count "independent sources overlap only within their stage" expected_peak
+      (int row "peak_active")) observations;
   let rates_absent mode =
     List.iter (fun key -> if field mode key <> `Null then Alcotest.fail key)
       ["ms_per_accepted"; "tokens_per_accepted"; "run_wall_ms_per_accepted";
@@ -192,17 +193,25 @@ let audit_orders ~case ~expected_text ~requests_per_trial ~run_trial ~records ~b
   let first_arm = List.hd records in
   let finished = time first_arm "run_finished_at" in
   let released = J.to_float (field first_arm "batch_released_at") in
-  let wrong_first key value =
-    let observations = List.map (fun row ->
-      if string row "arm_id" = string first_arm "arm_id" then change row key value
+  let alter target key value =
+    List.map (fun row ->
+      if string row "arm_id" = string target "arm_id" then change row key value
       else row) observations in
-    evaluate ~observations ~reviews ~usage in
+  let wrong_first key value = evaluate ~observations:(alter first_arm key value) ~reviews ~usage in
+  let jumped = require (wrong_first "input_ready_at" (`Float (time first_arm "input_ready_at" -. 30.))) in
+  let initial report = arm report (string first_arm "arm_id") in
+  let difference key = time (initial jumped) key -. time (initial full) key in
+  near "clock step leaves the monotonic duration intact" 0. (difference "run_elapsed_ms");
+  near "a forward jump appears in the wall clock" 30000. (difference "wall_minus_monotonic_ms");
   reject "finish after blind release" (wrong_first "run_finished_at" (`Float (released +. 1.)));
   reject "first run overlaps the second" (wrong_first "run_finished_at" (`Float released));
   reject "last receipt disappeared" (wrong_first "last_parent_intake_ms" `Null);
   reject "intake time contradicts its receipt"
     (wrong_first "last_parent_intake_ms" (`Float (time first_arm "last_parent_intake_ms" +. 1.)));
   reject "one worker cannot be concurrent with itself" (wrong_first "peak_active" (`Int 2));
+  let independent = List.find (fun r -> string r "mode" = "independent-forks") records in
+  reject "workers from successive stages cannot be counted together"
+    (evaluate ~observations:(alter independent "peak_active" (`Int 3)) ~reviews ~usage);
   let premature_stage row =
     let adjust start =
       if field start "stage_id" = `String "handoff"
@@ -294,7 +303,6 @@ let evidence_case mode =
        | "one" ->
          sample "first source has no previous stage" [] previous;
          text "first frozen source" "count 10" (string source "text");
-         Eio.Time.sleep env#clock 0.02;
          draft "10"
        | "two" ->
          sample "second source has no previous stage" [] previous;
@@ -319,11 +327,22 @@ let evidence_case mode =
     if mode = Harness_failure && !waves = 3 then
       Fun.protect ~finally:(fun () -> raise (Sys_error "fixture cleanup failed")) (fun () -> ());
     let stall_second_source = mode = Request_timeout && !waves = 2 in
+    (* A rendezvous produces an observed peak of two regardless of which
+       source starts first. Never hold a serial or interrupted request. *)
+    let ready, release = Eio.Promise.create () in
+    let waiting = ref false in
     let compute ~base_path (row : S.row) =
       match row.input.source with
       | Thought {call="two";_} when stall_second_source ->
         stalled_workspace := Some base_path;
         Eio.Promise.await no_answer
+      | Thought {resource=None;call=("one"|"two");_}
+        when mode = Separate_sources || mode = Corrected_handoff ->
+        (if !waiting then Eio.Promise.resolve release ()
+         else (
+           waiting := true;
+           Eio.Time.with_timeout_exn env#clock 5. (fun () -> Eio.Promise.await ready)));
+        compute ~base_path row
       | _ -> compute ~base_path row in
     {source=`Fixture; question; compute; correct=None} in
   let ids = ref ["opaque-z"; "opaque-b"; "opaque-a"] in

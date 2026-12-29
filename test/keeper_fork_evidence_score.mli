@@ -16,5 +16,6 @@ val evaluate :
     The report separates each run from the wait for blind release and the
     time from release to a verdict. The original decision clock includes
     both intervals. The clock excluding release wait is a diagnostic, not
-    a measurement of a live Keeper. Observations must respect the trial
+    a measurement of a live Keeper. The signed wall minus monotonic duration
+    exposes clock changes on each run. Observations must respect the trial
     order and identify the last recorded parent queue admission. *)

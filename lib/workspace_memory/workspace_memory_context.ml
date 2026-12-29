@@ -162,50 +162,104 @@ let departures ~complete (left : Keeper_memory_left.t) =
   Available { molted; absorbed; extent }
 ;;
 
-let read_ordinary ~base_path ~keepers_dir ~keeper_id ~had_journal =
-  let watch = Keeper_memory_observation.watch ~base_path ~keeper_id in
+(* What a Keeper's snapshot, journal and archive say, without asking its
+   Memory writer. *)
+type files =
+  { ordinary : Current.t observation
+  ; file : (int * Agent_core.Checkpoint_objects.digest) option
+  ; departures : departures observation
+  ; unreadable : int
+  ; journal : Librarian_archive.journal
+  }
+
+type unread =
+  | Snapshot_unread of string
+  | History_unread of
+      { ordinary : Current.t observation
+      ; file : (int * Agent_core.Checkpoint_objects.digest) option
+      ; detail : string
+      }
+
+let read_files ~keepers_dir ~keeper_id =
   let read current file ordinary =
     match Keeper_memory_left.read_for_ledger ~keepers_dir ~keeper_id ~current with
-    | Error detail ->
-      let current =
-        if Keeper_memory_observation.confirms_snapshot watch file then ordinary
-        else Unavailable "The Memory writer could not confirm the snapshot."
-      in
-      current, Unavailable detail
-    | Ok (_, journal) when not (Keeper_memory_observation.confirms watch journal) ->
-      let detail = "The Memory writer could not confirm the scanned journal." in
-      Unavailable detail, Unavailable detail
+    | Error detail -> Error (History_unread { ordinary; file; detail })
     | Ok (left, journal) ->
-      let named =
-        Option.map (fun (_, (line : Librarian_log.line)) ->
-          let revision =
-            match line with Started { revision; _ } -> revision | Committed c -> c.revision
-          in
-          revision, Librarian_log.snapshot_after line) journal.live
-      in
-      let continuous = journal.suffix_covered && (not had_journal || Option.is_some named) in
-      let same (a : Agent_core.Checkpoint_objects.digest) (b : Agent_core.Checkpoint_objects.digest) =
-        String.equal (a :> string) (b :> string)
-      in
-      match Laws.inventory_read same file named continuous left.unreadable with
-      | Joined -> ordinary, departures ~complete:journal.continuous left
-      | Current_only when not had_journal && Option.is_none named && left.unreadable = 0 ->
-        (* A standalone snapshot is a valid source for current facts.
-           It cannot authorize retirement of absent claims. *)
-        ordinary, Available { molted = []; absorbed = []; extent = Since_start [] }
-      | Current_only ->
-        ordinary, Unavailable "Memory history is incomplete. Earlier support remains unresolved."
-      | Split_store ->
-        let detail = "Memory and its journal disagree. Recheck after recovery." in
-        Unavailable detail, Unavailable detail
+      Ok
+        { ordinary
+        ; file
+        ; departures = departures ~complete:journal.continuous left
+        ; unreadable = left.unreadable
+        ; journal
+        }
   in
   match read_snapshot (Current.path_for_keepers_dir ~keepers_dir ~keeper_id)
           (fun () -> Current.read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id) with
-  | Unavailable detail -> Unavailable detail, Unavailable detail
+  | Unavailable detail -> Error (Snapshot_unread detail)
   | Missing -> read [] None Missing
   | Available (snapshot, digest) ->
     let hash = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ digest in
     read snapshot.facts (Some (snapshot.revision, hash)) (Available snapshot)
+;;
+
+(* One commit of one Keeper collects the inventory of all of them, and an
+   archive holds every fact its Keeper ever lost. The files of the others did
+   not change, so they are not decoded again. *)
+let kept_files : (string * string, files) File_version_cache.Strict.Paths.t =
+  File_version_cache.Strict.Paths.create ()
+;;
+
+let files ~keepers_dir ~keeper_id =
+  File_version_cache.Strict.Paths.load
+    kept_files
+    (keepers_dir, keeper_id)
+    ~paths:(fun () ->
+      Some
+        [ Current.path_for_keepers_dir ~keepers_dir ~keeper_id
+        ; Journal.path_for_keepers_dir ~keepers_dir ~keeper_id
+        ; Journal.archive_path_for_keepers_dir ~keepers_dir ~keeper_id
+        ])
+    ~decode:(fun () -> read_files ~keepers_dir ~keeper_id)
+;;
+
+(* The writer is asked on every read: it can stop vouching for files that did
+   not change. *)
+let read_ordinary ~base_path ~keepers_dir ~keeper_id ~had_journal =
+  let watch = Keeper_memory_observation.watch ~base_path ~keeper_id in
+  match files ~keepers_dir ~keeper_id with
+  | Error (Snapshot_unread detail) -> Unavailable detail, Unavailable detail
+  | Error (History_unread { ordinary; file; detail }) ->
+    let current =
+      if Keeper_memory_observation.confirms_snapshot watch file then ordinary
+      else Unavailable "The Memory writer could not confirm the snapshot."
+    in
+    current, Unavailable detail
+  | Ok { journal; _ } when not (Keeper_memory_observation.confirms watch journal) ->
+    let detail = "The Memory writer could not confirm the scanned journal." in
+    Unavailable detail, Unavailable detail
+  | Ok { ordinary; file; departures; unreadable; journal } ->
+    let named =
+      Option.map (fun (_, (line : Librarian_log.line)) ->
+        let revision =
+          match line with Started { revision; _ } -> revision | Committed c -> c.revision
+        in
+        revision, Librarian_log.snapshot_after line) journal.live
+    in
+    let continuous = journal.suffix_covered && (not had_journal || Option.is_some named) in
+    let same (a : Agent_core.Checkpoint_objects.digest) (b : Agent_core.Checkpoint_objects.digest) =
+      String.equal (a :> string) (b :> string)
+    in
+    match Laws.inventory_read same file named continuous unreadable with
+    | Joined -> ordinary, departures
+    | Current_only when not had_journal && Option.is_none named && unreadable = 0 ->
+      (* A standalone snapshot is a valid source for current facts.
+         It cannot authorize retirement of absent claims. *)
+      ordinary, Available { molted = []; absorbed = []; extent = Since_start [] }
+    | Current_only ->
+      ordinary, Unavailable "Memory history is incomplete. Earlier support remains unresolved."
+    | Split_store ->
+      let detail = "Memory and its journal disagree. Recheck after recovery." in
+      Unavailable detail, Unavailable detail
 ;;
 
 let read_keeper ~base_path ~keepers_dir ~journals keeper_id =

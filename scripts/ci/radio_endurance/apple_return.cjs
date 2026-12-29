@@ -70,7 +70,10 @@ async function perform(){
            el.requestVideoFrameCallback(frame)
          }
          for(const type of ["playing","waiting","error","stalled","pause","emptied","seeked"]){
-           el.addEventListener(type,()=>send("event",[type,el.currentTime,el.error?.message]);row.events.push({type,at:Date.now(),time:el.currentTime,code:el.error?.code,message:el.error?.message}))
+           el.addEventListener(type,()=>{
+             send("event",[type,el.currentTime,el.error?.message])
+             row.events.push({type,at:Date.now(),time:el.currentTime,code:el.error?.code,message:el.error?.message})
+           })
          }
        }
        active.forEach((m,i)=>{if(!m.isConnected&&!received[i].closed)received[i].closed=Date.now()})

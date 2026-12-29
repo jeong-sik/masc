@@ -17,8 +17,9 @@ type stream_projection =
   { on_acp_event : Runtime_acp_protocol.stream_event -> unit
   ; on_tool_started :
       call_id:string -> tool_name:string -> arguments:Yojson.Safe.t -> bool
-        (** [false] when the turn is over or a call of that id is running: the
-            call must not run. *)
+        (** [false] when the turn is over or a call of that id is running.
+            In an ACP tool fiber reporting receipts, [true] means the stream
+            has seen the call and arguments before the tool may commit. *)
   ; on_tool_finished : call_id:string -> unit
   ; finish :
       stop_reason:Agent_core.Types.stop_reason

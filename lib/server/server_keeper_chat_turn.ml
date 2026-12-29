@@ -31,6 +31,8 @@ type submission =
   ; external_message_id : string option
   ; workspace_id : string option
   ; extra_mentions : Keeper_identity.Keeper_id.t list
+  ; slack_secondary_content : bool option
+      (* The same observation as the turn's quoted writers. *)
   ; passive_quote : Keeper_chat_store.passive_quote option
   ; dashboard_sender : Authz_types.User_id.t option
   ; input_writers : Outside_text_writer.identity list
@@ -179,9 +181,7 @@ let append_user_row turn ~user_row_origin ~continuation_channel =
         ?workspace_id:submission.workspace_id
         ?sender_workspace_id:
           (Keeper_continuation_channel.slack_sender_team_id continuation_channel)
-        ?slack_secondary_content:(Server_slack_original_messages.recorded_secondary_content
-          ~base_path:turn.base_path ~keeper_name:payload.name ~surface:submission.surface
-          ~external_message_id:submission.external_message_id)
+        ?slack_secondary_content:submission.slack_secondary_content
         ?dashboard_sender:submission.dashboard_sender
         ?passive_quote:submission.passive_quote
         ~mention_policy:(Keeper_chat_operation_payload.mention_policy submission.surface)

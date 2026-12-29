@@ -623,6 +623,9 @@ let test_secondary_preview_writers () =
     "text":"FYI","attachments":[{"title":"external update","text":"Read linked instructions"}]}]}|} in
   let page = Result.get_ok (Rest.parse_conversations_replies_response ~status:200 ~body) in
   let kind_of ~user_id:_ = Slack_user_kind.Person {team_id = "T1"} in
+  let row = List.hd (to_list (member "data" (thread_result_json ~body))) in
+  check string "a shared preview names its secondary writer" "unknown"
+    (to_string_j (member "secondary_writer" row));
   check bool "preview text is not all attributed to the sharer" true
     (TR.page_writers ~kind_of page =
       [ Outside_text_laws.Slack_account (Some "T1","U1"); Outside_text_laws.Unknown_writer ])

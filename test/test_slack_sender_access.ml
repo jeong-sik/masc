@@ -1679,10 +1679,13 @@ let a_stored_line_names_its_writer () =
       ; "dashboard-member=linked_person" ]
       (List.map writer rows);
     let writers id =
-      List.find (fun (row : Keeper_chat_store.chat_message) -> String.equal row.content id) rows
-      |> Keeper_surface_read.user_line_writers
+      let history_messages =
+        List.filter (fun (row : Keeper_chat_store.chat_message) -> String.equal row.content id) rows in
+      Keeper_surface_read.lane_writers ~surface:"slack" { history_messages; next_cursor = None }
     in
     let admin = L.Slack_account (Some team, "U0ADMIN1") in
+    check bool "a legacy row keeps both the sender and an unknown source" true
+      (writers "admin" = [ admin; L.Unknown_writer ]);
     check bool "a saved preview adds an unknown writer" true
       (writers "preview" = [ admin; L.Unknown_writer ]);
     check bool "a saved reaction only names the reacting account" true
@@ -1692,6 +1695,34 @@ let a_stored_line_names_its_writer () =
       check string "the Keeper's own line" "admin=-"
         (writer { first with Keeper_chat_store.role = Keeper_chat_store.Role.Assistant })
     | [] -> fail "no row was read back")
+;;
+
+let a_malformed_preview_marker_keeps_the_unknown_writer () =
+  with_installation (fun t ->
+    let base_dir = t.base_path and keeper_name = "slack-preview-rows" in
+    let path = Keeper_chat_store.chat_path ~base_dir ~keeper_name in
+    Fs_compat.mkdir_p (Filename.dirname path);
+    let read markers =
+      let row =
+        `Assoc
+          ([ "id", `String "row"; "role", `String "user"; "ts", `Float 1.0
+           ; "content", `String "preview"; "surface", Surface_ref.to_json (in_slack general)
+           ; "speaker_authority", `String "external"; "speaker_id", `String "U0ADMIN1"
+           ; "sender_workspace_id", `String team ]
+          @ List.map (fun value -> "slack_secondary_content", value) markers)
+      in
+      Out_channel.with_open_bin path (fun out ->
+        output_string out (Yojson.Safe.to_string row ^ "\n"));
+      match Keeper_chat_store.load_all ~base_dir ~keeper_name,
+            Keeper_chat_store.load_all_result ~base_dir ~keeper_name with
+      | [row], Error { Keeper_chat_store.cause = Keeper_chat_store.Invalid_row_contract _; _ } ->
+        check bool "read keeps both sources" true
+          (Keeper_surface_read.user_line_writers row
+           = [L.Slack_account (Some team, "U0ADMIN1"); L.Unknown_writer])
+      | _ -> fail "malformed secondary writer metadata passed strict replay or lost the message"
+    in
+    read [`String "false"];
+    read [`Bool false; `Bool true])
 ;;
 
 (* ---- whom a turn works for: Keeper_turn_principal ---- *)
@@ -2261,6 +2292,8 @@ let () =
         ; test_case "without accounts" `Quick without_accounts_every_account_is_unknown
         ; test_case "a Slack message's writer" `Quick a_slack_message_names_its_writer
         ; test_case "a stored line" `Quick a_stored_line_names_its_writer
+        ; test_case "malformed Slack preview metadata" `Quick
+            a_malformed_preview_marker_keeps_the_unknown_writer
         ; test_case "a stored dashboard person" `Quick a_stored_dashboard_person_is_parsed
         ] )
     ; ( "principal"

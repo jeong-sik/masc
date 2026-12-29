@@ -483,11 +483,6 @@ let test_people_named_in_a_message_keep_their_ids () =
     (snd (context "1710000030.000004"));
   check (option bool) "a preview remains attributed separately" (Some true)
     (snd (context "1710000030.000005"));
-  let surface = Surface_ref.Slack
-      { team_id = None; channel_id = "C123"; channel_name = None; thread_ts = None } in
-  check (option bool) "a reaction has no secondary content" (Some false)
-    (Server_slack_original_messages.recorded_secondary_content
-       ~base_path:base ~keeper_name:"luna" ~surface ~external_message_id:None);
   let people ts =
     fst (context ts)
     |> List.map (fun (mention : Keeper_external_attention.named_mention) -> mention.user_id, mention.name)
@@ -829,6 +824,15 @@ let test_inbound_slack_files_ride_the_operation () =
   replay ~ts [ replacement ];
   check bool "the extra file never becomes input" true (!observed = Some ([], "original"));
   check bool "the original fork remains available" true (Option.is_some !fork_candidate);
+  let ts = "1765400100.000103" in
+  let blocks = Slack_block_text.of_message
+      (Yojson.Safe.from_string {|{"attachments":[{"text":"preview"}]}|}) in
+  expect_ingress
+    (submit (slack_message ~ts ~conversation:(Some Gw.Public_channel) ~text:"link" ~blocks ()));
+  check bool "a preview requires the route that credits both authors" true
+    (Option.is_none !fork_candidate);
+  replay ~ts [];
+  check bool "a retry cannot lose the preview's writer" true (Option.is_none !fork_candidate);
   let ts = "1765400100.000102" in
   replay ~ts [ replacement; replacement ];
   match !observed with

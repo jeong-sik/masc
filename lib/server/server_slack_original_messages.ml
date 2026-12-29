@@ -243,15 +243,6 @@ let recorded_message_context ~base_path ~keeper_name ~channel_id ~ts =
       (Keeper_external_attention.read_error_to_string error);
     Error error
 
-let recorded_secondary_content ~base_path ~keeper_name ~surface ~external_message_id =
-  match surface, external_message_id with
-  | Surface_ref.Slack { channel_id; _ }, Some ts ->
-    (match recorded_message_context ~base_path ~keeper_name ~channel_id ~ts with
-     | Ok (_, present) -> present
-     | Error _ -> None)
-  | Surface_ref.Slack _, None -> Some false
-  | _ -> None
-
 (* A person's emoji on a message of this app's bot. It is no message, so
    [external_message] is [None]: the message it names is the Keeper's own,
    and nobody else is to be cited for it. The thread to answer in is kept on

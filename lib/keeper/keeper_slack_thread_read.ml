@@ -135,9 +135,9 @@ let page_writers ~kind_of (page : Rest.conversations_replies_ok) =
   List.concat_map
     (fun ({ Rest.message; reactions; files = (_ : Slack_file_object.t list) } : Rest.thread_message) ->
        let others = List.concat_map reactors reactions in
-       let others = if Slack_block_text.has_secondary_content message.blocks
-         then Outside_text_laws.Unknown_writer :: others else others in
-       message_writer ~kind_of message :: others)
+       Slack_message_admission.content_writers ~sender:(message_writer ~kind_of message)
+         ~secondary:(Some (Slack_block_text.has_secondary_content message.blocks))
+       @ others)
     messages
 ;;
 
@@ -182,6 +182,14 @@ let string_list_field name = function
   | values -> [ name, `List (List.map (fun value -> `String value) values) ]
 ;;
 
+let secondary_writer_fields secondary =
+  match Slack_message_admission.secondary_writers secondary with
+  | [] -> []
+  | _ :: _ ->
+    let unknown = Outside_text_writer.Standing Outside_text_laws.Unknown in
+    [ "secondary_writer", `String (Outside_text_writer.writer_label unknown) ]
+;;
+
 let message_json ~writer ~user_name ~channel ~usergroup { Rest.message; files; reactions }
   : Yojson.Safe.t =
   let author_name =
@@ -210,6 +218,7 @@ let message_json ~writer ~user_name ~channel ~usergroup { Rest.message; files; r
      @ author_name
      @ optional "team_id" message.Rest.team_id
      @ [ "writer", `String (writer message) ]
+     @ secondary_writer_fields (Some (Slack_block_text.has_secondary_content message.blocks))
      @ optional "bot_id" message.Rest.bot_id
      @ optional "subtype" message.Rest.subtype
      @ optional "thread_ts" message.Rest.thread_ts

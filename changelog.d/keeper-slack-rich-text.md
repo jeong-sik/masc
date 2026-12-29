@@ -17,3 +17,6 @@
 - A pending task can appear in a plan. Empty paragraphs in received
   messages keep their spacing. Slack preview text carries an unknown
   writer alongside the author of the original message.
+- Local history and live Slack reads keep the sender label separate from
+  preview authorship. An older row without a preview marker retains its
+  sender and adds an unknown writer. A reaction carries only its sender.

@@ -21,6 +21,10 @@ val error_code_of_rest_error : Slack_rest_client.error -> Tool_args.error_code
     [Internal_error]. Slack's error string is never inspected; it is shown to
     the Keeper as it came. *)
 
+val secondary_writer_fields : bool option -> (string * Yojson.Safe.t) list
+(** A Slack preview belongs to an unknown writer. Preserve the primary
+    sender on both live messages and local transcript rows. *)
+
 val file_json : Slack_file_object.t -> Yojson.Safe.t
 (** Share the history view of an upload without any Slack download URL. *)
 

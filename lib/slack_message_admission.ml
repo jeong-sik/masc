@@ -77,10 +77,13 @@ let secondary_writers = function
   | Some true | None -> [ Outside_text_laws.Unknown_writer ]
 ;;
 
+let content_writers ~sender ~secondary =
+  if sender = Outside_text_laws.Unknown_writer then [ sender ]
+  else sender :: secondary_writers secondary
+;;
+
 let writers item =
-  match writer item with
-  | Outside_text_laws.Unknown_writer as unknown -> [ unknown ]
-  | sender -> sender :: secondary_writers (secondary_content item.metadata)
+  content_writers ~sender:(writer item) ~secondary:(secondary_content item.metadata)
 ;;
 
 let owner_mention_channel (item : Keeper_external_attention.item) =

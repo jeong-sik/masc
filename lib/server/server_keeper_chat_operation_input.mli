@@ -54,6 +54,8 @@ type operation_payload =
          ({!Keeper_input_entry.writers}). *)
   ; input_marker : Keeper_input_marker.t
       (* The mark the rendered input's host lines open with. *)
+  ; slack_secondary_content : bool option
+      (* The same observation as the turn's quoted writers. *)
   ; passive_quote : Keeper_chat_store.passive_quote option
       (* What the prompt quotes from the conversation's passive rows; the
          turn's user row records it. *)

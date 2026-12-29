@@ -54,6 +54,19 @@ let surface_of row =
   |> Result.map_error (fun detail -> Invalid_surface detail)
 ;;
 
+(* Only a single, explicit false can rule out another writer. A
+   permissive read of a malformed marker keeps the text unverified. *)
+let slack_secondary_content_of row fields =
+  let name = "slack_secondary_content" in
+  match Fields.json name row with
+  | None -> Ok None
+  | Some (`Bool present) ->
+    (match List.filter (fun (key, _) -> String.equal key name) fields with
+     | [_] -> Ok (Some present)
+     | [] | _ :: _ :: _ -> Error (Invalid_row_contract "duplicate slack_secondary_content"))
+  | Some _ -> Error (Invalid_row_contract "slack_secondary_content requires a boolean")
+;;
+
 (* An unknown authority is not guessed, and an id or a name without one never
    comes from our writer. Either way the row stays, without its speaker. *)
 let speaker_of row =
@@ -189,6 +202,7 @@ let decode_row ~drop fields =
   let surface = checked (surface_of row) in
   let speaker = checked (speaker_of row) in
   let dashboard_sender = checked (dashboard_sender_of ~speaker row) in
+  let slack_secondary_content = checked (slack_secondary_content_of row fields) in
   let audio = kept_field (Fields.audio row) in
   let attachments = Fields.attachments row in
   let mentions = List.filter_map kept (Fields.mentions row) in
@@ -233,6 +247,7 @@ let decode_row ~drop fields =
       ; cause surface
       ; cause speaker
       ; cause dashboard_sender
+      ; cause slack_secondary_content
       ; cause (row_contract kind)
       ; cause reply_capture
       ]
@@ -297,10 +312,7 @@ let decode_row ~drop fields =
       ; external_message_id = Fields.nonblank "external_message_id" row
       ; workspace_id = Fields.nonblank "workspace_id" row
       ; sender_workspace_id = Fields.nonblank "sender_workspace_id" row
-      ; slack_secondary_content =
-          (match Fields.json "slack_secondary_content" row with
-           | Some (`Bool present) -> Some present
-           | _ -> None)
+      ; slack_secondary_content = Option.join (Result.to_option slack_secondary_content)
       ; dashboard_sender = Option.join (Result.to_option dashboard_sender)
       ; speaker = Option.join (Result.to_option speaker)
       ; audio

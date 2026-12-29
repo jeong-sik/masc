@@ -42,10 +42,10 @@ let user_line_writer (m : Store.chat_message) =
 
 let user_line_writers (m : Store.chat_message) =
   let writer = user_line_writer m in
-  match m.surface, writer with
-  | Some (Surface_ref.Slack _), Outside_text_laws.Slack_account _ ->
-    writer :: Slack_message_admission.secondary_writers m.slack_secondary_content
-  | _ -> [ writer ]
+  match m.surface with
+  | Some (Surface_ref.Slack _) ->
+    Slack_message_admission.content_writers ~sender:writer ~secondary:m.slack_secondary_content
+  | Some (Dashboard _ | Discord _ | Webhook _ | Agent | Broadcast | Gate _) | None -> [ writer ]
 ;;
 
 let sending_keeper (m : Store.chat_message) =
@@ -123,10 +123,11 @@ let message_json ~writer (m : Store.chat_message) : Yojson.Safe.t =
     @ opt_string_field "tool_call_name" m.tool_call_name
     @ speaker_fields
     @ writer_field
-    @ (match m.role, m.surface, m.slack_secondary_content with
-       | Store.Role.User, Some (Surface_ref.Slack _), (Some true | None) ->
-         [ "secondary_writer", `String "unknown" ]
-       | _ -> []))
+    @ (match m.role, m.surface with
+       | Store.Role.User, Some (Surface_ref.Slack _) ->
+         Keeper_slack_thread_read.secondary_writer_fields m.slack_secondary_content
+       | Store.Role.User, (Some (Dashboard _ | Discord _ | Webhook _ | Agent | Broadcast | Gate _) | None)
+       | (Store.Role.Assistant | System | Request_failure | Tool), (Some _ | None) -> []))
 
 let participant_json (p : participant) : Yojson.Safe.t =
   `Assoc

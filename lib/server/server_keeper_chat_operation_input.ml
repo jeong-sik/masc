@@ -7,6 +7,8 @@ type operation_payload =
          ({!Keeper_input_entry.writers}). *)
   ; input_marker : Keeper_input_marker.t
       (* The mark the rendered input's host lines open with. *)
+  ; slack_secondary_content : bool option
+      (* The same observation as the turn's quoted writers. *)
   ; passive_quote : Keeper_chat_store.passive_quote option
       (* What the prompt quotes from the conversation's passive rows; the
          turn's user row records it. *)
@@ -287,39 +289,44 @@ let undelivered_replies ~base_path ~keeper_name =
     []
 ;;
 
-(* A Slack body names the people it mentions, and answering them takes their
-   ids. Every message of a batch says its own. *)
-let slack_mention_lines ~base_path ~keeper_name (source : Keeper_chat_operation_payload.decoded_source) =
+(* Read each Slack observation once. A batch member, the prompt and the
+   saved user line must agree even if the attention log changes later. *)
+let slack_context ~base_path ~keeper_name (source : Keeper_chat_operation_payload.decoded_source) =
   match source.surface with
-  | Surface_ref.Slack { channel_id; team_id = _; channel_name = _; thread_ts = _ } ->
-    (match source.external_message_id with
-     | None -> []
-     | Some message_id ->
-       let mentions, has_secondary_content =
-         match Server_slack_original_messages.recorded_message_context
-                 ~base_path ~keeper_name ~channel_id ~ts:message_id with
+  | Surface_ref.Slack { channel_id; _ } ->
+    let mentions, secondary =
+      match base_path, source.external_message_id with
+      | Some base_path, Some ts ->
+        (match Server_slack_original_messages.recorded_message_context
+                 ~base_path ~keeper_name ~channel_id ~ts with
          | Ok context -> context
-         | Error _ -> [], None
-       in
-       let mentioned =
-         mentions |> List.map (fun ({ user_id; name } : Keeper_external_attention.named_mention) ->
-              { Server_discord_turn_context.kind = Discord_gateway_state.User_mention
-              ; id = user_id
-              ; name = Some name
-              })
-       in
-       Server_discord_turn_context.message_lines ~message_id
-         { Server_discord_turn_context.reply = Not_a_reply; mentioned }
-       @ List.map
-           (fun writer -> Keeper_input_entry.Written_by (writer,
-               "> Secondary Slack attachment provenance is unverified."))
-           (Slack_message_admission.secondary_writers has_secondary_content))
-  | Surface_ref.Dashboard _
-  | Surface_ref.Discord _
-  | Surface_ref.Webhook _
-  | Surface_ref.Agent
-  | Surface_ref.Broadcast
-  | Surface_ref.Gate _ -> []
+         | Error _ -> [], None)
+      | None, Some _ -> [], None
+      (* A reaction names the Keeper's reply thread and carries no
+         external message of its own (Server_slack_reaction_intake). *)
+      | (None | Some _), None -> [], Some false
+    in
+    let mention_lines =
+      match source.external_message_id with
+      | None -> []
+      | Some message_id ->
+        let mentioned =
+          List.map (fun ({ user_id; name } : Keeper_external_attention.named_mention) ->
+            { Server_discord_turn_context.kind = Discord_gateway_state.User_mention
+            ; id = user_id
+            ; name = Some name
+            }) mentions
+        in
+        Server_discord_turn_context.message_lines ~message_id
+          { Server_discord_turn_context.reply = Not_a_reply; mentioned }
+    in
+    let other_sources =
+      Slack_message_admission.secondary_writers secondary
+      |> List.map (fun writer -> Keeper_input_entry.Written_by (writer,
+           "> Secondary Slack attachment provenance is unverified."))
+    in
+    mention_lines @ other_sources, secondary
+  | Surface_ref.Dashboard _ | Discord _ | Webhook _ | Agent | Broadcast | Gate _ -> [], None
 ;;
 
 let operation_payload_of_json ?base_path ?connector_source ?batch
@@ -427,6 +434,8 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
       ~turn_instructions:input.turn_instructions
       ~surface_context:input.surface_context
   in
+  let slack_lines, slack_secondary_content =
+    slack_context ~base_path:resolved_base_path ~keeper_name source in
   let speaker = Keeper_request_speaker.person_of_source ~chat_writer source in
   let entry =
     { Keeper_input_entry.speaker = Keeper_input_speaker.Person speaker
@@ -443,9 +452,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
     ; quoted =
         Option.fold ~none:[] ~some:Keeper_input_entry.earlier_run_cut_off after_cut_run
         @ undelivered_replies
-        @ Option.fold ~none:[]
-            ~some:(fun base_path -> slack_mention_lines ~base_path ~keeper_name source)
-            resolved_base_path
+        @ slack_lines
         @ Option.fold ~none:[] ~some:(fun (c : Gate_keeper_backend.connector_turn_context) -> c.quoted)
             connector
     ; blocks =
@@ -545,6 +552,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
     ; entry
     ; input_writers = Keeper_input_entry.writers entries
     ; input_marker
+    ; slack_secondary_content
     ; passive_quote = Server_discord_turn_context.passive_quote passive
     ; chat_writer
     }
@@ -603,9 +611,7 @@ let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer me
           ?workspace_id:source.workspace_id
           ?sender_workspace_id:
             (Keeper_continuation_channel.slack_sender_team_id source.continuation_channel)
-          ?slack_secondary_content:(Server_slack_original_messages.recorded_secondary_content
-            ~base_path:base_dir ~keeper_name ~surface:source.surface
-            ~external_message_id:source.external_message_id)
+          ?slack_secondary_content:decoded.slack_secondary_content
           ?dashboard_sender:(Keeper_chat_operation_payload.dashboard_writer source)
           ~mention_policy:(Keeper_chat_operation_payload.mention_policy source.surface)
           ~extra_mentions:source.extra_mentions ()

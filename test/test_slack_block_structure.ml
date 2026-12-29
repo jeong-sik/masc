@@ -543,6 +543,12 @@ let test_invalid_rich_text_and_message_fields () =
     (Ok 1) (Tree.message_block_count [pending]);
   check string "pending status survives reading" "Review\n\nPrepare · pending\n\nCheck · pending"
     (Text.document [pending]);
+  invalid "a plan task with explicit null has a malformed discriminator"
+    (json {|{"type":"plan","title":"Review","tasks":[
+      {"type":null,"task_id":"run","title":"Prepare","status":"pending"}]}|});
+  invalid "a plan task type cannot be declared twice"
+    (json {|{"type":"plan","title":"Review","tasks":[
+      {"type":"task_card","type":"task_card","task_id":"run","title":"Prepare","status":"pending"}]}|});
   invalid "a standalone task card still requires a supported status"
     (json {|{"type":"task_card","task_id":"run","title":"Prepare","status":"pending"}|});
   let task = json {|{"type":"task_card","title":"검토","task_id":"check","status":"complete",

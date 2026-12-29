@@ -36,6 +36,8 @@ type submission =
   ; external_message_id : string option
   ; workspace_id : string option
   ; extra_mentions : Keeper_identity.Keeper_id.t list
+  ; slack_secondary_content : bool option
+      (* The same observation as the turn's quoted writers. *)
   ; passive_quote : Keeper_chat_store.passive_quote option
       (** What the turn quoted from its conversation's passive rows; its
           user row records it. *)

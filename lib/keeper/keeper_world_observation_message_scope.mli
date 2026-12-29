@@ -26,7 +26,7 @@ type pending_kind =
 type pending_message = {
   message_id : string;
   writers : Outside_text_writer.identity list;
-      (** Who wrote the row ({!Keeper_surface_read.user_line_writer}). *)
+      (** Who wrote the row ({!Keeper_surface_read.user_line_writers}). *)
   sent_by : Keeper_identity.Keeper_id.t option;
       (** The Keeper that sent it ({!Keeper_surface_read.sending_keeper}). *)
   speaker : string;
@@ -65,7 +65,7 @@ type assistant_line =
 
 type direct_line_role =
   | User of Outside_text_writer.identity list
-      (** Who wrote the line ({!Keeper_surface_read.user_line_writer}). *)
+      (** Who wrote the line ({!Keeper_surface_read.user_line_writers}). *)
   | Assistant of assistant_line
   | Tool_call
 (** closed-sum role for a direct-conversation line, replacing the
@@ -125,7 +125,7 @@ val render_recent_direct_conversation_context
 
 val writers : recent_direct_line list -> Outside_text_writer.identity list
 (** Whose words the lines put in front of the model, through
-    {!Outside_text_laws.entry_writers}: each user line's writer and each
+    {!Outside_text_laws.entry_writers}: each user line's writers and each
     operator reply's writer ([Embedded]). The Keeper's own lines and tool names
     add none: what this conversation wrote holds only writers the record
     has, and {!collect_recent_direct_conversation} gives no line of an earlier
@@ -146,7 +146,7 @@ val pending_messages_of_messages
 
 val pending_writers : pending_message list -> Outside_text_writer.identity list
 (** Whose words the lines put in front of the model, through
-    {!Outside_text_laws.entry_writers}: each line's writer ([Embedded]),
+    {!Outside_text_laws.entry_writers}: each line's writers ([Embedded]),
     {!Outside_text_laws.Unknown_writer} for one whose row names nobody. *)
 
 (** Whether the Keeper of [meta] still owes the stored row [message_id] an

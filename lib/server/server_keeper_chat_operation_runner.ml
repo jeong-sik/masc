@@ -769,6 +769,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
                   ; external_message_id = operation_payload.source.external_message_id
                   ; workspace_id = operation_payload.source.workspace_id
                   ; extra_mentions = operation_payload.source.extra_mentions
+                  ; slack_secondary_content = operation_payload.slack_secondary_content
                   ; passive_quote = operation_payload.passive_quote
                   ; dashboard_sender =
                       Keeper_chat_operation_payload.dashboard_writer operation_payload.source

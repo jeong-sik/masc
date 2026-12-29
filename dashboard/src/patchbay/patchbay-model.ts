@@ -2095,7 +2095,7 @@ export function shortPortLabel(port: string): string {
     case 'dispatch_one':
       return '구성원 1명'
     case 'route_owner':
-      return '원 작성자'
+      return '담당자 우선'
     case 'broadcast':
       return '그룹 전체'
     case 'trigger':
@@ -2194,7 +2194,14 @@ export function shortJackLabel(
   if (inp !== null) {
     const mod = humanModuleTitle(inp.target, groupNameById, utilById)
     const port = portLabelOn(inp.target.kind, inp.portName)
-    if (inp.target.kind === 'group') return `${mod} (${port})`
+    if (inp.target.kind === 'group') {
+      // A delivery instruction is not a headcount. This label can appear
+      // right next to a server decision saying the group has no members.
+      const delivery = inp.port.kind === 'group_dispatch_one' ? '구성원 1명에게 배정'
+        : inp.port.kind === 'group_quorum' ? `${inp.port.required}명에게 배정`
+        : port
+      return `${mod} (${delivery})`
+    }
     if (inp.target.kind === 'utility' && inp.port.kind === 'utility_trigger') return mod
     return `${mod} · ${port}`
   }
@@ -2277,13 +2284,7 @@ export function buildFlowSummaryChips(
     const inp = parseInJack(jack)
     if (inp === null) return jack
     const port = portLabelOn(inp.target.kind, inp.portName)
-    if (inp.target.kind === 'group') {
-      const name = groupNameById.get(inp.target.id) ?? inp.target.id
-      if (inp.port.kind === 'group_route_owner') return `${name} (원 작성자)`
-      if (inp.port.kind === 'group_quorum') return `${name} (${inp.port.required}명 합동)`
-      if (inp.port.kind === 'group_broadcast') return `${name} (그룹 전체)`
-      return `${name} (구성원 1명)`
-    }
+    if (inp.target.kind === 'group') return shortJackLabel(jack, groupNameById)
     if (inp.target.kind === 'utility') {
       const util = utilById.get(inp.target.id)
       return util ? utilityKindLabel(util.kind) : inp.target.id

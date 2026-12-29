@@ -170,7 +170,7 @@ describe('patchDiagram', () => {
     expect(text).toContain(`subgraph b2["${mermaidLabel('3단')}"]`)
     expect(edges[0]!.label).toBe(mermaidLabel('작업 생성 → 구성원 1명'))
     expect(edges[1]!.label).toBe(mermaidLabel('작업 제출 → 입력 · 코드 리뷰에 쉬는 Keeper 있을 때'))
-    expect(edges[3]!.label).toBe(mermaidLabel('검증 반려 → 원 작성자 · 반려 판정만'))
+    expect(edges[3]!.label).toBe(mermaidLabel('검증 반려 → 담당자 우선 · 반려 판정만'))
   })
 
   it('keeps the gate condition on the card and the cable condition on its own line', () => {

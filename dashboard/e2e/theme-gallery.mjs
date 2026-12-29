@@ -150,7 +150,7 @@ function recordFailure(journey, stage, error) {
   errors.push(failure)
 }
 
-async function scenario(origin, mobile, journey, { route, sheets, example } = {}) {
+async function scenario(origin, mobile, journey, { route, sheets, example, trial } = {}) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
   const deviceScaleFactor = journey === 'design-near-twice' ? 2 : 1
@@ -199,7 +199,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     if (journey === 'world') return await checkWorld({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
-    if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
+    if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture, trial })
     if (journey === 'design-flow') return await checkDesignFlow({ page, origin, size, capture })
     if (journey === 'design-example') return await checkFlowExample({ page, directory, capture })
     if (journey === 'patchbay-example') return await checkPatchbayExample({ page, example, size, capture })
@@ -440,6 +440,11 @@ try {
     'editor',
     'routes',
   ]) {
+    if(journey!=='design')continue
+    for(let number=0;number<16;number++){
+      const trial={number,zoom:[50,100,100,50][number%4],first:number%2?'handle':'direct'}
+      try{await scenario(origin,false,journey,{trial})}catch(error){recordFailure(journey,JSON.stringify(trial),error);break}
+    }
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     let example
@@ -474,6 +479,7 @@ try {
           await withView('connector-issues', page => checkIssueTargets({ page, origin, mobile, capture }))
         } else {
           await scenario(origin, mobile, journey, { sheets, example })
+          console.info('BOARD_PASS '+(mobile?'phone':'desktop'))
         }
       } catch (error) {
         recordFailure(journey, mobile ? 'phone' : 'desktop', error)

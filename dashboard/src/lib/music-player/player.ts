@@ -467,6 +467,9 @@ export class MusicPlayer {
 
   private finish(): void {
     if (this.visual?.silent) rest(this)
+    // Invalidate a change still making a replacement when the song ended.
+    // Its late answer must not refill the reader or fetch instruments.
+    this.songs += 1
     this.midi.clear()
     this.quiet()
     this.listener.ended()

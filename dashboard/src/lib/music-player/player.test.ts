@@ -737,6 +737,36 @@ describe('the player of a page', () => {
     expect(heard.failures).toEqual([])
   })
 
+  it.each(['end', 'stop'])('releases the file on %s and ignores a late replacement even before decoding', async how => {
+    const smf = await import('./smf')
+    const reader = smf.playingMidi()
+    const factory = vi.spyOn(smf, 'playingMidi').mockReturnValueOnce(reader)
+    const { heard, player: one } = player()
+    factory.mockRestore()
+    const read = vi.spyOn(reader, 'read')
+    one.play(as(scale), plain, 1440)
+    await begun(heard)
+    await speakers.pass(SECOND / 4)
+    const first = read.mock.results[0]!.value
+    let release = (_file: Uint8Array): void => undefined
+    const pending = new Promise<Uint8Array>(resolve => { release = resolve })
+    const changing = vi.fn(() => pending)
+    one.change(changing, plain)
+    await vi.waitFor(() => expect(changing).toHaveBeenCalledOnce(), PATIENCE)
+    if (how === 'stop') one.stop()
+    await speakers.pass(SECOND)
+    expect(heard.ends).toBe(how === 'stop' ? 0 : 1)
+    release(song([said(0, 0xc0, 7)], note(0, 480, 72)))
+    await speakers.pass(SECOND / 4)
+    expect(read).toHaveBeenCalledOnce()
+    one.play(as(scale), plain, 960)
+    await begun(heard, 2)
+    expect(read.mock.results[1]!.value).not.toBe(first)
+    await speakers.pass(SECOND / 4)
+    expect(keys()).toEqual([65, 64])
+    expect(heard.failures).toEqual([])
+  })
+
   it('does not begin to play when a song is changed or moved that does not play', async () => {
     const make = vi.fn(as(scale))
     const { heard, player: one } = player()

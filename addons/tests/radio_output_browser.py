@@ -15,6 +15,7 @@ from array import array
 from itertools import pairwise
 from pathlib import Path
 
+from aiohttp import web
 from aiohttp.test_utils import TestServer, unused_port
 from hub import BroadcastHub
 from models import SegmentKind, SegmentStatus, TrackSource
@@ -53,6 +54,7 @@ def inspect_capture(folder: Path, profile: str, channels: int) -> dict:
     audio = pcm(tv)
     radio = pcm(folder / "radio.m4a")
     report = json.loads((folder / "measurement.json").read_text())
+    assert report["audio_match"] is True
     counters = report["while_recording"]
     assert counters["frames"] > 0 and counters["slate_frames"] == 0, counters
     picture = next(row for row in report["tv"]["streams"] if row["codec_type"] == "video")
@@ -64,10 +66,8 @@ def inspect_capture(folder: Path, profile: str, channels: int) -> dict:
         assert (int(sound["sample_rate"]), sound["channels"]) == (48000, channels)
         samples = audio if output == "tv" else radio
         assert int(sound["nb_read_frames"]) * 1024 * channels == len(samples)
-    # Compare both decoders sample by sample up to the last complete AAC
-    # block in common. This also catches a silent audio-only output.
-    common = min(len(audio), len(radio))
-    assert audio[:common] == radio[:common], "Different decoded audio in the two outputs"
+        assert report[output]["pcm_s16le_sha256"] == pcm_hash(samples)
+    assert audio == radio, "Different decoded audio in the two outputs"
     # The two colour references come from *received* frames. Crop out all
     # text so a caption-only update cannot masquerade as a scene transition.
     raw = subprocess.check_output([
@@ -146,7 +146,7 @@ def inspect_capture(folder: Path, profile: str, channels: int) -> dict:
     # The camera is quantised to frames and AAC to 1024-sample packets.
     measurement = {
         "profile": profile, "channel_peaks_before_after": peaks,
-        "identical_pcm_samples": common, "frames": len(frames), "unique_frame_crops": len(set(frames)),
+        "identical_pcm_samples": len(audio), "frames": len(frames), "unique_frame_crops": len(set(frames)),
         "max_frame_interval_ms": round(max(gaps) * 1000, 2),
         "denied_silence_s": [start, end], "replaced_master_silence_s": changed,
         "decoded_picture_edges_s": [times[first], times[last]],
@@ -172,6 +172,101 @@ def reject_short_capture(script: Path, folder: Path, profile: str, channels: int
         (folder / "short-capture.log").write_text(str(exc) + "\n")
     else:
         raise AssertionError("Accepted a partial recording")
+
+
+def pcm_hash(samples: array) -> str:
+    if sys.byteorder != "little":
+        samples = samples[:]
+        samples.byteswap()
+    return hashlib.sha256(samples.tobytes()).hexdigest()
+
+
+async def check_rolling(script: Path, port: int, folder: Path) -> None:
+    """Start again after the live playlists have evicted their opening segments."""
+    target = folder / "rolling"
+    recorder = await asyncio.create_subprocess_exec(
+        sys.executable, "-B", script, "--port", str(port), "--channel", "main",
+        "--seconds", "8", "--out", target, stdout=asyncio.subprocess.PIPE,
+    )
+    result, _ = await recorder.communicate()
+    assert recorder.returncode == 0, result
+    report = json.loads(result)
+    check = report["audio_comparison"]
+    assert report["audio_match"] and check["method"] == "aac_overlap", check
+    assert check["start_samples"]["radio"] >= 96000 and check["tv_minus_radio_samples"] == 1024
+    assert check["radio_prefix_packets"] == 1 and check["tv_tail_packets"] in (0, 1)
+    assert not check["pcm_equal"] and report["tv"]["integrated_lufs"] is not None
+    # Read individual packet payloads independently of the recorder's comparison.
+    packets = []
+    for name in ("tv.mp4", "radio.m4a"):
+        data = await asyncio.to_thread(subprocess.check_output, [
+            *ANALYSIS, "ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "packet=data_hash",
+            "-show_data_hash", "sha256", "-of", "json", str(target / name),
+        ])
+        packets.append([p["data_hash"] for p in json.loads(data)["packets"]])
+    tv, radio = packets
+    common = check["common_packets"]
+    assert common == len(radio) - 1 == len(tv) - check["tv_tail_packets"]
+    assert tv[:common] == radio[1:] and tv != radio
+
+
+async def reject_different_audio(script: Path, folder: Path) -> None:
+    """Exercise the real recorder against a wrong feed of the right duration and format."""
+    media = folder / "mixed-input"
+    media.mkdir()
+    await asyncio.to_thread(subprocess.run, [
+        *ANALYSIS, "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror",
+        "-f", "lavfi", "-i", "color=blue:s=960x540:r=12:d=6",
+        "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=6",
+        "-f", "lavfi", "-i", "sine=frequency=1500:sample_rate=48000:duration=6",
+        "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-threads:v", "1",
+        "-preset", "ultrafast", "-g", "24", "-c:a", "aac", "-f", "hls", "-hls_time", "2",
+        "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init_%v.mp4",
+        "-var_stream_map", "v:0,a:0,name:tv a:1,name:radio", "%v.m3u8",
+    ], cwd=media, check=True)
+    base = "/studio/output/main/" + "a" * 32 + "/"
+
+    async def status(_request: web.Request) -> web.Response:
+        output = {
+            "playlists": {k: base + k + ".m3u8" for k in ("tv", "radio")},
+            "state": "live", "width": 960, "height": 540, "fps": 12, "channels": 1,
+            "frames": 72, "held_frames": 0, "slate_frames": 0, "silent_blocks": 0,
+        }
+        return web.json_response({"simulcast": "available", "transmission": {"output": output},
+                                  "programme": {"channel": "main"}})
+
+    app = web.Application()
+    app.router.add_get("/studio/status", status)
+    app.router.add_static(base, media)
+
+    async def reject(port: int, target: Path, method: str) -> None:
+        recorder = await asyncio.create_subprocess_exec(
+            sys.executable, "-B", script, "--port", str(port), "--channel", "main",
+            "--seconds", "2", "--out", target, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        result, errors = await recorder.communicate()
+        (target / "recorder-error.log").write_bytes(errors)
+        assert recorder.returncode == 1 and b"Traceback" not in errors, errors
+        report = json.loads((target / "measurement.json").read_text())
+        assert json.loads(result) == report and report["audio_match"] is False
+        assert report["audio_comparison"]["method"] == method
+        assert (target / "index.html").is_file()
+        tv, radio = pcm(target / "tv.mp4"), pcm(target / "radio.m4a")
+        assert len(tv) == len(radio) and tv != radio
+        assert report["tv"]["pcm_s16le_sha256"] == pcm_hash(tv)
+        assert report["radio"]["pcm_s16le_sha256"] == pcm_hash(radio)
+
+    async with TestServer(app) as server:
+        assert server.port
+        await reject(server.port, folder / "mixed-output", "pcm")
+        for key, method in (("tv", "unverified"), ("radio", "aac_overlap")):
+            # Advance one playlist first and then the other. Even the
+            # expected one-block offset cannot excuse different content.
+            playlist = media / (key + ".m3u8")
+            head, _, items = playlist.read_text().partition("#EXTINF:")
+            playlist.write_text(head.replace("MEDIA-SEQUENCE:0", "MEDIA-SEQUENCE:1")
+                                + "#EXTINF:" + items.split("#EXTINF:", 1)[1])
+            await reject(server.port, folder / ("mixed-after-" + key), method)
 
 
 class OutputExercise:
@@ -311,6 +406,7 @@ class OutputExercise:
         stdout, _ = await self.recorder.communicate()
         assert self.recorder.returncode == 0, "The aircheck recorder failed"
         print(stdout.decode(), flush=True)
+        await check_rolling(path, station.port, self.folder)
         if self.links:
             # Point this recorder alone at an empty executable search path.
             # Both rendition jobs fail. Neither may publish a success report.
@@ -331,6 +427,7 @@ class OutputExercise:
                 receipts = await self.receivers
                 await asyncio.to_thread(compare, self.folder, FORMATS[self.format][1], receipts)
                 await asyncio.to_thread(reject_short_capture, path, self.folder, self.format, self.channels)
+                await reject_different_audio(path, self.folder)
 
     async def close(self) -> None:
         if self.receivers:

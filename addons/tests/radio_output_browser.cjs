@@ -429,11 +429,65 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
         video.pause();
         return video.currentTime;
       });
+      await review.waitForFunction(() => {
+        const audio = document.getElementById("radio");
+        return audio.readyState > 0 || !!audio.error;
+      });
+      if (await review.locator("#radio").evaluate(audio => !audio.error)) {
+        for (const [from, to, time] of [["tv", "radio", 3.75], ["radio", "tv", 10.25]]) {
+          await review.locator("#" + from).evaluate(async (player, at) => {
+            player.muted = true;
+            player.currentTime = at;
+            await player.play();
+          }, time);
+          await review.waitForFunction(([id, at]) => document.getElementById(id).currentTime > at + .1, [from, time]);
+          await review.click("#to-" + to);
+          await review.waitForFunction(() => {
+            const [a, b] = [document.getElementById("tv"), document.getElementById("radio")];
+            return a.paused && b.paused && !a.seeking && !b.seeking && Math.abs(a.currentTime - b.currentTime) < .1;
+          });
+          report.offline[to] = await review.locator("#" + to).evaluate(player => player.currentTime);
+          assert(report.offline[to] > time);
+        }
+      }
       await marks.nth(1).click();
     }
     await capture(review, "offline");
     await review.setViewportSize({ width: 320, height: 640 });
     await capture(review, "offline-mobile");
+    await review.goto(pathToFileURL(path.resolve(screens, "rolling/index.html")).href);
+    const later = JSON.parse(await fs.readFile(path.join(screens, "rolling/measurement.json"), "utf8"));
+    assert.equal(later.audio_comparison.method, "aac_overlap");
+    const tvStart = Number(later.tv.streams.find(s => s.codec_type === "audio").start_time);
+    const radioStart = 1024 / 48000 + Number(later.radio.streams[0].start_time);
+    const shift = radioStart - tvStart;
+    await review.waitForFunction(() => ["tv", "radio"].every(id => {
+      const player = document.getElementById(id);
+      return player.readyState > 0 || !!player.error;
+    }));
+    report.offline.rolling = [];
+    if (await review.isEnabled("#to-radio")) {
+      const last = (later.audio_comparison.common_packets * 1024 - 1) / 48000;
+      const moves = [
+        ["tv", "radio", 2, 2, 2 + shift],
+        ["radio", "tv", 3, 3, 3 - shift],
+        ["radio", "tv", 0, radioStart, tvStart],
+      ];
+      if (later.audio_comparison.tv_tail_packets) {
+        moves.push(["tv", "radio", tvStart + 7.99, tvStart + last, radioStart + last]);
+      }
+      for (const [from, to, at, source, target] of moves) {
+        await review.locator("#" + from).evaluate((el, time) => { el.currentTime = time; }, at);
+        await review.waitForFunction(id => !document.getElementById(id).seeking, from);
+        await review.click("#to-" + to);
+        await review.waitForFunction(() => [...document.querySelectorAll("video, audio")].every(el => !el.seeking && el.paused));
+        const [position, observed] = await review.evaluate(ids => ids.map(id => document.getElementById(id).currentTime), [from, to]);
+        const receipt = { from, at, source, position, target, observed };
+        report.offline.rolling.push(receipt);
+        assert(Math.abs(position - source) < .003 && Math.abs(observed - target) < .003, JSON.stringify(receipt));
+      }
+    }
+    await capture(review, "rolling-mobile");
     report.offline.network = network;
     assert.deepEqual(network, []);
     assert.deepEqual(report.errors, []);

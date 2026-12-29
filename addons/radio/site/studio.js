@@ -7,7 +7,9 @@ import { outputMonitor } from "./monitor.mjs";
   const $ = id => document.getElementById(id);
   const channel = $("channel");
   const preview = $("preview").getContext("2d", { alpha: false });
-  const output = $("output").getContext("2d", { alpha: false });
+  // Only the sender exports every picture to a JPEG. Let the browser
+  // optimize those reads independently of the operator's preview.
+  const output = $("output").getContext("2d", { alpha: false, willReadFrequently: true });
   const previewPeriod = 1000 / 24;
   const jpegQuality = 0.83;
   const requested = new URLSearchParams(location.search).get("ch");

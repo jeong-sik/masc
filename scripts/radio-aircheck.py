@@ -228,24 +228,29 @@ async def transmit(port: int, channel: str, seconds: int | None, protocol: str, 
     return out_us
 
 
-async def record(base: str, name: str, file: Path, seconds: int) -> float:
+async def record(base: str, name: str, file: Path, seconds: int) -> tuple[float, str]:
     started = time.monotonic()
+    # Limit the input by duration. Preserve the first audio PTS for the
+    # framehash output only. The player's copy must still start at zero.
     process = await asyncio.create_subprocess_exec(
-        "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-n",
+        "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-n", "-copyts",
         "-protocol_whitelist", "http,tcp", "-f", "hls", "-live_start_index", "0",
-        "-i", base + name + ".m3u8", "-t", str(seconds), "-map", "0", "-c", "copy",
-        "-movflags", "+faststart", str(file),
+        "-t", str(seconds), "-i", base + name + ".m3u8", "-map", "0", "-c", "copy",
+        "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", str(file),
+        "-map", "0:a:0", "-c:a", "copy", "-frames:a", "1", "-f", "framehash", "-hash", "sha256", "pipe:1",
+        stdout=asyncio.subprocess.PIPE,
     )
     try:
         # A missing segment must not leave a recorder blocked indefinitely.
         async with asyncio.timeout(seconds + 30):
-            if await process.wait():
+            first, _ = await process.communicate()
+            if process.returncode:
                 raise RuntimeError(f"Could not record {name}")
     except TimeoutError as exc:
         raise TimeoutError(f"Timed out recording {name}") from exc
     finally:
         await stop(process)
-    return round(time.monotonic() - started, 3)
+    return round(time.monotonic() - started, 3), first.decode("ascii", errors="replace")
 
 
 def intervals(log: str, tracks: dict) -> dict[str, list[list[float]]]:
@@ -276,7 +281,8 @@ _ANALYSIS = ("nice", "-n", "10") if shutil.which("nice") else ()
 def probe(file: Path, *options: str) -> list[dict]:
     return json.loads(subprocess.check_output([
         *_ANALYSIS, "ffprobe", "-loglevel", "error", "-threads", "1", *options, "-show_entries",
-        "stream=codec_type,codec_name,width,height,sample_rate,channels,start_time,duration,avg_frame_rate,nb_read_frames",
+        ("stream=codec_type,codec_name,width,height,sample_rate,channels,time_base,start_time,duration,"
+         "avg_frame_rate,nb_read_frames"),
         "-of", "json", str(file),
     ]))["streams"]
 
@@ -292,18 +298,22 @@ def measure(file: Path, seconds: int, source: dict, *, video: bool) -> dict:
         # pass below instead of decoding the full HD stream twice.
         sound, = probe(file, "-select_streams", "a:0", "-count_frames")
         tracks["audio"].update(sound)
-    # Read the unmodified AAC through the R128 meter. The filter's output
-    # is discarded. No gain changes are written to either recording.
+    # Decode once for both the meter and the audio comparison. Hash a
+    # separate, unfiltered output. Loudness processing changes the samples.
     visual = ["-map", "0:v:0", "-vf", "blackdetect=d=1:pic_th=0.98:pix_th=0.1,freezedetect=n=-60dB:d=2",
               "-fps_mode:v", "passthrough"]
     meter = subprocess.run([
         *_ANALYSIS, "ffmpeg", "-nostdin", "-nostats", "-xerror", "-progress", "pipe:1",
         "-threads", "1", "-filter_threads", "1", "-i", str(file), *(visual if video else []),
         "-map", "0:a:0", "-af", "silencedetect=n=-60dB:d=0.5,loudnorm=print_format=json", "-f", "null", "-",
+        "-map", "0:a:0", "-c:a", "pcm_s16le", "-threads:a", "1", "-f", "hash", "-hash", "sha256", "pipe:1",
     ], check=True, capture_output=True, text=True)
+    digests = re.findall(r"^SHA256=([0-9a-f]{64})$", meter.stdout, re.MULTILINE)
+    if len(digests) != 1 or "progress=end" not in meter.stdout.splitlines():
+        raise ValueError(f"Missing final decoded audio measurement in {file.name}")
     if video:
         counts = re.findall(r"^frame=[ \t]*(\d+)$", meter.stdout, re.MULTILINE)
-        if not counts or not meter.stdout.rstrip().endswith("progress=end"):
+        if not counts:
             raise ValueError("Missing final decoded video count")
         picture = tracks["video"]
         picture["nb_read_frames"] = counts[-1]
@@ -320,7 +330,8 @@ def measure(file: Path, seconds: int, source: dict, *, video: bool) -> dict:
             or float(audio["duration"]) < seconds - 1024 / 48000):
         raise ValueError(f"Unexpected or incomplete audio in {file.name}")
     stats, _ = json.JSONDecoder().raw_decode(meter.stderr[meter.stderr.rindex("{"):])
-    result = {"bytes": file.stat().st_size, "streams": streams, "intervals_s": intervals(meter.stderr, tracks)}
+    result = {"bytes": file.stat().st_size, "streams": streams, "intervals_s": intervals(meter.stderr, tracks),
+              "pcm_s16le_sha256": digests[0]}
     with file.open("rb") as stream:
         result["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
     for field, unit in (("input_i", "integrated_lufs"), ("input_tp", "true_peak_dbtp")):
@@ -333,6 +344,82 @@ def measure(file: Path, seconds: int, source: dict, *, video: bool) -> dict:
             "start": round(start * 1000, 3),
             "end": round((start + float(picture["duration"]) - float(audio["duration"])) * 1000, 3),
         }
+    return result
+
+
+def first_audio(log: str) -> tuple[int, str, str]:
+    """Read the PTS, payload and decoder configuration of the first source packet."""
+    lines = log.splitlines()
+    if "#tb 0: 1/48000" not in lines or "#codec_id 0: aac" not in lines:
+        raise ValueError("Missing source AAC timestamps")
+    config, = (row.split(",")[-1].strip() for row in lines if row.startswith("#extradata 0,"))
+    first, = (row for row in lines if row and not row.startswith("#"))
+    _, _, pts, _, _, digest = (item.strip() for item in first.split(","))
+    if not all(re.fullmatch("[0-9a-f]{64}", value) for value in (digest, config)):
+        raise ValueError("Missing source AAC hashes")
+    return int(pts), digest, config
+
+
+def overlap_hash(
+    file: Path, audio: dict, first_hash: str, *, skip: int, length: int,
+) -> str:
+    """Hash a fixed number of consecutive AAC packet hashes in order, with bounded memory."""
+    if audio["time_base"] != "1/48000":
+        raise ValueError("Unexpected AAC time base")
+    digest = hashlib.sha256()
+    count = start = 0
+    with subprocess.Popen([
+        *_ANALYSIS, "ffprobe", "-v", "error", "-select_streams", "a:0", "-show_data_hash", "sha256",
+        "-show_entries", "packet=pts,data_hash", "-of", "compact=p=0:nk=1", str(file),
+    ], stdout=subprocess.PIPE, text=True) as reader:
+        assert reader.stdout is not None
+        for line in reader.stdout:
+            pts, packet = line.strip().split("|SHA256:")
+            if not re.fullmatch("[0-9a-f]{64}", packet):
+                raise ValueError("Invalid AAC packet hash")
+            if count == 0:
+                start = int(pts)
+                if first_hash != packet:
+                    raise ValueError("First AAC packet differs from the source")
+            if int(pts) != start + count * 1024:
+                raise ValueError("Discontinuous AAC timestamps")
+            if skip <= count < skip + length:
+                digest.update(bytes.fromhex(packet))
+            count += 1
+        if reader.wait() or count != int(audio["nb_read_frames"]) or count < skip + length:
+            raise ValueError("Incomplete AAC packet measurement")
+    return digest.hexdigest()
+
+
+def compare_audio(paths: dict[str, Path], report: dict, origins: dict[str, str]) -> dict:
+    pcm_equal = report["tv"]["pcm_s16le_sha256"] == report["radio"]["pcm_s16le_sha256"]
+    result: dict = {"match": False, "method": "pcm", "pcm_equal": pcm_equal}
+    try:
+        first = {key: first_audio(log) for key, log in origins.items()}
+        starts = {key: row[0] for key, row in first.items()}
+        offset = starts["tv"] - starts["radio"]
+        result.update(start_samples=starts, tv_minus_radio_samples=offset)
+        if offset == 0:
+            result["match"] = pcm_equal
+            return result
+        # After the initial HLS segment rolls out, a picture boundary can
+        # leave one extra AAC block at the front of the audio-only window.
+        # Never search for a better offset in the recorded content.
+        if offset != 1024:
+            raise ValueError("The HLS windows are out of step. Retry the recording in a new directory.")
+        if first["tv"][2] != first["radio"][2]:
+            raise ValueError("Different AAC decoder configurations")
+        audio = {key: next(s for s in report[key]["streams"] if s["codec_type"] == "audio") for key in paths}
+        common = int(audio["radio"]["nb_read_frames"]) - 1
+        tail = int(audio["tv"]["nb_read_frames"]) - common
+        if common <= 0 or tail not in (0, 1):
+            raise ValueError("Unexpected number of unpaired AAC blocks")
+        result.update(method="aac_overlap", common_packets=common, radio_prefix_packets=1, tv_tail_packets=tail)
+        hashes = {key: overlap_hash(path, audio[key], first[key][1], skip=int(key == "radio"), length=common)
+                  for key, path in paths.items()}
+        result.update(packet_sequence_sha256=hashes, match=hashes["tv"] == hashes["radio"])
+    except (OSError, ValueError) as exc:
+        result.update(method="unverified", error=str(exc))
     return result
 
 
@@ -362,9 +449,12 @@ async def capture(port: int, channel: str, seconds: int, directory: Path) -> Non
         "while_recording": {
             key: after[key] - before[key] for key in ("frames", "held_frames", "slate_frames", "silent_blocks")
         },
-        "capture_seconds": {name: job.result() for name, job in jobs.items()},
+        "capture_seconds": {name: job.result()[0] for name, job in jobs.items()},
         **{name: measure(path, seconds, before, video=name == "tv") for name, path in paths.items()},
     }
+    comparison = compare_audio(paths, report, {name: job.result()[1] for name, job in jobs.items()})
+    report["audio_comparison"] = comparison
+    report["audio_match"] = comparison["match"]
     report["measurement_seconds"] = round(time.monotonic() - measured_at, 3)
     summary = json.dumps(report, indent=2, allow_nan=False)
     (directory / "measurement.json").write_text(summary + "\n")
@@ -372,6 +462,8 @@ async def capture(port: int, channel: str, seconds: int, directory: Path) -> Non
     page = page.replace("/*MEASUREMENT*/", summary.replace("<", "\\u003c"))
     (directory / "index.html").write_text(page, encoding="utf-8")
     print(summary)
+    if not report["audio_match"]:
+        raise RuntimeError(comparison.get("error", "TV and radio audio differs. Check both recordings."))
 
 
 if __name__ == "__main__":
@@ -396,4 +488,5 @@ if __name__ == "__main__":
             kind, receiver = ("srt", args.srt_port) if args.srt_port is not None else ("rtmp", args.rtmp_port)
             asyncio.run(relay(args.port, args.channel, args.seconds, kind, receiver))
     except (OSError, ValueError, RuntimeError, HTTPException, subprocess.SubprocessError) as exc:
-        cli.exit(1, f"Radio output stopped. {exc}\n")
+        action = "Recording check failed" if args.out else "Radio output stopped"
+        cli.exit(1, f"{action}. {exc}\n")

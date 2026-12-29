@@ -72,9 +72,10 @@ function boardOf(epoch: number, installationId: string): OpenBoard {
     if (answer === null) return null
     if (answer.ok) met.value = 'worker'
     else if (answer.error.kind === 'conflict_cas') {
-      // Nobody runs there, or the worker went down over this call. The list says what became of it.
+      // Nobody runs there, or the worker went down over this call. The list says what became of it. It is long, so one that
+      // is on its way is not begun anew: what changes after it has a notice of its own.
       if (met.peek() === 'nothing_yet') met.value = 'nobody'
-      void readLaneAddons('manual')
+      void readLaneAddons(resourceCache.isFetching(LANE_ADDONS_CACHE_KEY) ? 'mount' : 'manual')
     }
     return answer
   })
@@ -191,6 +192,8 @@ export function DesignBoard({ route, installationId }: DesignBoardProps) {
   // The studio is read again when it says that something changed, when another worker took over, and when a notice may have
   // been missed.
   useEffect(() => {
+    // Whoever comes back to the board gets another try at the pictures that failed.
+    board.shelf.retry()
     const stops = [
       // A word that brings the worker down would do so again at every notice. So words go once more only when this
       // browser was away.
@@ -199,17 +202,19 @@ export function DesignBoard({ route, installationId }: DesignBoardProps) {
     ]
     return () => stops.forEach(stop => stop())
   }, [board])
+  // A list that could not be read again may name a worker that is gone.
+  const isNamed = addons.kind === 'value' && addons.refreshError === undefined
   useEffect(() => {
     if (instance !== undefined) {
       if (board.instance !== undefined && board.instance !== instance) board.refresh()
       board.instance = instance
     }
-    const { instance: known } = board
+    const known = isNamed ? board.instance : undefined
     return subscribeObserverFrames(({ data }) => {
       // Until the list has named the worker, any of them may be it.
       if (isRecord(data) && data.dataset === 'lane_addons' && (known === undefined || data.instance_id === known)) board.refresh()
     })
-  }, [board, instance])
+  }, [board, instance, isNamed])
 
   // The first question goes out before the list is here: its answer, too, says that a worker runs. A worker that is only
   // starting again keeps the board on display.

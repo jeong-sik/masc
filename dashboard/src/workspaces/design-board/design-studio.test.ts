@@ -129,6 +129,7 @@ it('says why there is no board as soon as the list of plugins is here', async ()
   list()
   expect((await screen.findByRole('alert')).textContent).toBe('디자인 스튜디오가 켜져 있지 않습니다.')
   expect(readings).toBe(1)
+  expect(lists).toBe(1)
 })
 
 it('reads the list of plugins again when a worker began, and not whenever a plugin writes something down', async () => {
@@ -211,12 +212,41 @@ it('hands in nothing once the installation is taken away, and keeps what was mar
 })
 
 it('goes on following the studio when the list of plugins cannot be read for a while', async () => {
-  openBoard()
-  await screen.findByText('어느 쪽이 가게 앞 같으세요?')
-  unlisted = true
-  await listAgain()
+  const { notice, close } = studyEvents()
+  try {
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    openBoard()
+    await screen.findByText('어느 쪽이 가게 앞 같으세요?')
+    unlisted = true
+    await listAgain()
 
-  bread.rounds = [asked(2, '글자는 어느 쪽이 편하세요?'), ...bread.rounds]
-  act(rereadMountedViews)
-  await screen.findByText('글자는 어느 쪽이 편하세요?')
+    bread.rounds = [asked(2, '글자는 어느 쪽이 편하세요?'), ...bread.rounds]
+    act(rereadMountedViews)
+    await screen.findByText('글자는 어느 쪽이 편하세요?')
+
+    // Another worker takes over, and the list still names the one before.
+    studio.restart()
+    bread.rounds = [asked(3, '간판은 어느 쪽이 좋으세요?'), ...bread.rounds]
+    await notice({ dataset: 'lane_addons', instance_id: 'studio-2' })
+    await screen.findByText('간판은 어느 쪽이 좋으세요?')
+  } finally {
+    await close()
+  }
+})
+
+it('asks for a picture that failed once more when somebody comes back to it', async () => {
+  const { shots } = drafts.at(-1)!
+  const sha = shots[0]!.picture
+  studio = designStudio({
+    designs: [{ ...bread, drafts: drafts.slice(-1), rounds: [aRound('slow-bread', 1, { 1: shots }, [1])] }], installation: board,
+  })
+  const times = () => studio.calls.filter(call => JSON.stringify(call).includes(sha)).length
+  const question = designQuestionLink(board, { design: 'slow-bread', round: 1 })
+  openBoard(question)
+  await screen.findAllByText(/그런 그림이 없습니다/)
+  cleanup()
+  const before = times()
+
+  openBoard(question)
+  await waitFor(() => expect(times()).toBeGreaterThan(before))
 })

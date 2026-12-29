@@ -30,7 +30,7 @@ export interface Shelf {
    * screen on top is served before the one below it.
    */
   want(files: readonly (string | DraftPage)[]): () => void
-  /** Fetches the wanted pictures that failed once more. */
+  /** Forgets which pictures failed. Those that are wanted are fetched once more, now or as soon as somebody wants them. */
   retry(): void
   close(): void
 }
@@ -176,7 +176,8 @@ export function openShelf(line: Line, decode: (file: Blob) => Promise<Opened> = 
       return () => { wants.delete(list) }
     },
     retry() {
-      for (const sha of [...wants].flat()) if (pictureOf(sha).peek().kind === 'failed') fetch(sha)
+      for (const picture of pictures.values()) if (picture.peek().kind === 'failed') picture.value = { kind: 'coming', share: 0 }
+      for (const sha of [...wants].flat()) fetch(sha)
       line.wake()
     },
     close() {

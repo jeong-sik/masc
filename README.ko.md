@@ -256,6 +256,13 @@ masc dashboard --base-path /path/to/your/workspace
 같은 활동을 그림으로 볼 수 있습니다. 창이 좁아지면 목록으로 표시하고, 다시 넓히면
 저장한 그림을 보여 줍니다.
 
+그림 옆의 **필터**에서 흐름이나 Goal을 선택해 숨기거나 선택한 항목만 보세요.
+Keeper와 그룹을 고르고 작업 중인 Keeper만 남길 수도 있습니다. 흐름 카드를 열면
+**이것만 보기**와 **숨기기**를 바로 쓸 수 있습니다. 여러 Goal이 공유하는 연결은
+관련 Goal을 모두 숨길 때 사라집니다. 전달 건수는 보이는 연결 기준입니다.
+브라우저는 계정과 워크스페이스별로 선택을 기억합니다. 필터는 실행에 영향을 주지 않습니다.
+그림에서 배선을 편집하려면 **필터** 옆의 **×**로 초기화하세요.
+
 <p align="center">
   <img src="docs/assets/workflows-quiet.png" width="49%" alt="여백에서 album 흐름의 수신처를 설정한 순서대로 표시합니다. moon이 첫 번째입니다.">
   <img src="docs/assets/workflows-lodge.png" width="49%" alt="심야극장에서는 같은 기록 중 전달을 거절한 tide가 맨 위에 보입니다.">

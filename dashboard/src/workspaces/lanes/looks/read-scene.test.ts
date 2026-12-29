@@ -375,6 +375,18 @@ describe('filtered pictures', () => {
     expect(flowIds(hide('a', 'b'))).toEqual(['other'])
   })
 
+  it('includes only the matching switch output and keeps the common input and other branches on hide', () => {
+    const via = (port: string, count: number) => busy(count, { fromJack: `utility:split.out.branch:${port}` })
+    const snapshot = patches([patch('studio', [
+      busy(8, { toJack: 'utility:split.in.trigger' }), via('draft', 3), via('other', 5),
+    ], { utilities: [{ id: 'split', kind: 'SWITCH', gate: null, branches: ['draft=goal:book', 'other=any'] }] })])
+    const show = (mode: 'only' | 'hide') => onlyFlow({ patches: snapshot, filters: { ...ALL_VISIBLE, goals: { mode, ids: ['book'] } } })
+    expect(show('only').receivers).toMatchObject([{ delivered: 3, end: { key: 'keeper:ember' } }])
+    expect(show('hide').receivers).toMatchObject([
+      { delivered: 8, end: { key: 'utility:split' } }, { delivered: 5, end: { key: 'keeper:ember' } },
+    ])
+  })
+
   it('keeps questions, limits group membership and never reports a filtered peer as absent', () => {
     const keepers = [keeper('ash', { group: 'team', active_turn: runningTurn(null) }), keeper('ember', { group: 'team' }), keeper('other')]
     const filters = { ...ALL_VISIBLE, groups: ['team'], working: true }

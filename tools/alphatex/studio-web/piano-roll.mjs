@@ -412,7 +412,7 @@ export function pianoRoll(container, palette, actions) {
   canvas.tabIndex = 0
   canvas.setAttribute(
     'aria-label',
-    '피아노롤. 클릭으로 입력, 빈 곳을 끌거나 Shift+클릭으로 여러 음 선택, 방향키로 이동, Enter로 음표 입력 후 진행, R로 쉼표, T로 붙임줄, Q로 격자 맞춤. 아래 Velocity 레인에서 세기를 바꿀 수 있습니다.',
+    '피아노롤. 클릭으로 입력, 빈 곳을 끌거나 Shift+클릭으로 여러 음 선택, 방향키로 이동, Shift와 좌우로 길이, 상하로 옥타브 조절. Page Up과 Page Down으로 구간 이동, 더하기와 빼기로 확대·축소, F로 선택 위치 보기. Enter로 음표 입력 후 진행, R로 쉼표, T로 붙임줄, Q로 격자 맞춤. 아래 Velocity 레인에서 세기를 바꿀 수 있습니다.',
   )
   const head = overlay('ms-roll-head')
   const cursor = overlay('ms-entry-cursor')
@@ -509,11 +509,14 @@ export function pianoRoll(container, palette, actions) {
     for (let t = first; t <= last;) {
       const pos = state.meter(t), boundary = t === pos.barStart
       const x = Math.round(gutter + ((t - first) / ppq) * beat)
-      ctx.fillStyle = boundary ? colors.bar : colors.beat
-      ctx.fillRect(x, RULER, 1, height - RULER)
-      if (boundary || beat >= 65) {
-        ctx.fillStyle = boundary ? colors.ink : colors.muted
-        ctx.fillText(boundary ? String(pos.bar) : pos.label, x + 4, 16)
+      // Panning and zooming can put the left edge between two beats.
+      if ((t - pos.meterStart) % pos.beatTicks === 0) {
+        ctx.fillStyle = boundary ? colors.bar : colors.beat
+        ctx.fillRect(x, RULER, 1, height - RULER)
+        if (boundary || beat >= 65) {
+          ctx.fillStyle = boundary ? colors.ink : colors.muted
+          ctx.fillText(boundary ? String(pos.bar) : pos.label, x + 4, 16)
+        }
       }
       const minTicks = (4 / beat) * ppq
       const spacing = pos.beatTicks >= minTicks ? pos.beatTicks
@@ -660,13 +663,15 @@ export function pianoRoll(container, palette, actions) {
     }
     // A picked note takes the others along, and any other note is picked alone.
     if (note) actions.pick(state.picked.has(note.id) ? [...picked.filter(id => id !== note.id), note.id] : [note.id], !strength)
-    drag = { ...p, note, more, kind: !note ? 'frame' : strength ? 'velocity' : atEnd(note, p, grid) ? 'length' : 'note', id: e.pointerId }
+    const kind = !note ? 'frame' : strength ? 'velocity' : atEnd(note, p, grid) ? 'length' : 'note'
+    drag = { ...p, rect: grid.rect, note, more, kind, id: e.pointerId }
     showSelection()
     canvas.setPointerCapture(e.pointerId)
   }
   canvas.onpointermove = (e) => {
     if (!state || drag && drag.id !== e.pointerId) return
     const grid = metrics(), p = point(e, grid)
+    if (drag && resized(grid.rect)) return interrupt()
     if (!drag) {
       const inside = p.y >= RULER && p.y < grid.bottom && p.x >= grid.gutter
       const note = inside && noteAt(p)
@@ -713,10 +718,19 @@ export function pianoRoll(container, palette, actions) {
     }
     return ended
   }
+  function resized(rect) {
+    return drag.rect.width !== rect.width || drag.rect.height !== rect.height
+  }
+  function interrupt(restore = true) {
+    const interrupted = endDrag(restore)
+    if (canvas.hasPointerCapture?.(interrupted.id)) canvas.releasePointerCapture(interrupted.id)
+    if (interrupted.moved) actions.interrupted()
+  }
   canvas.onpointerup = (e) => {
     if (!drag || drag.id !== e.pointerId || !state) return
-    const grid = metrics(), p = point(e, grid),
-      start = endDrag(false),
+    const grid = metrics()
+    if (resized(grid.rect)) return interrupt()
+    const p = point(e, grid), start = endDrag(false),
       moved = start.moved || movedPointer(start.x, start.y, p.x, p.y)
     if (start.kind === 'frame') {
       const picked = [...state.picked]
@@ -739,8 +753,30 @@ export function pianoRoll(container, palette, actions) {
   canvas.onpointercancel = canvas.onlostpointercapture = (e) => {
     if (drag?.id === e.pointerId) endDrag()
   }
+  // Ordinary scroll and browser zoom belong to the surrounding page.
+  // A trackpad can deliver many small deltas for a single zoom step.
+  const zoomStepPixels = 60
+  let zoomPixels = 0
+  canvas.onwheel = e => {
+    if (!state || drag || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey === e.shiftKey) return
+    const delta = e.deltaY || e.deltaX
+    const grid = metrics()
+    if (!delta || grid.beat <= 0) return
+    e.preventDefault()
+    if (e.shiftKey) {
+      zoomPixels = 0
+      actions.pan(e.deltaMode === 2 ? delta * state.beats : e.deltaMode === 1 ? delta : delta / grid.beat)
+    } else {
+      if (Math.sign(zoomPixels) !== Math.sign(delta)) zoomPixels = 0
+      zoomPixels += delta
+      if (e.deltaMode === 0 && Math.abs(zoomPixels) < zoomStepPixels) return
+      zoomPixels = 0
+      const x = e.clientX - grid.rect.left - grid.gutter
+      actions.zoom(Math.sign(delta), limit(x / (grid.beat * state.beats), 0, 1))
+    }
+  }
   canvas.onkeydown = (e) => {
-    if (!state || e.altKey) return
+    if (!state || e.altKey || e.isComposing || e.defaultPrevented) return
     const name = keyName(e)
     if (e.ctrlKey || e.metaKey) {
       const action = !e.shiftKey && { a: actions.pickAll, c: actions.copy, x: actions.cut, v: actions.paste, d: actions.repeat }[name]
@@ -750,14 +786,17 @@ export function pianoRoll(container, palette, actions) {
       }
       return
     }
+    const axis = e.shiftKey && state.picked.size ? 'duration' : 'tick'
     const moves = {
-      ArrowLeft: { tick: -state.step },
-      ArrowRight: { tick: state.step },
-      ArrowUp: { pitch: 1 },
-      ArrowDown: { pitch: -1 },
+      ArrowLeft: { [axis]: -state.step },
+      ArrowRight: { [axis]: state.step },
+      ArrowUp: { pitch: e.shiftKey ? 12 : 1 },
+      ArrowDown: { pitch: e.shiftKey ? -12 : -1 },
     }
     const action = moves[name] ? () => actions.move(moves[name])
       : { Enter: actions.enter, r: actions.rest, t: actions.tie, q: actions.quantize, Delete: actions.remove, Backspace: actions.remove,
+        PageUp: () => actions.page(-1), PageDown: () => actions.page(1), f: actions.reveal,
+        '+': () => actions.zoom(-1), '=': () => actions.zoom(-1), '-': () => actions.zoom(1),
         Escape: () => { if (!endDrag()?.moved) actions.pick([], false) } }[name]
     if (action) {
       e.preventDefault()
@@ -776,15 +815,18 @@ export function pianoRoll(container, palette, actions) {
   observer.observe(canvas)
   return {
     repaint: redraw,
+    focus: () => canvas.focus({ preventScroll: true }),
+    beats: () => state?.beats,
+    viewport(first, high, beats) {
+      if (state) this.draw({ ...state, first, high, beats })
+    },
     draw(next) {
-      if (!state || next.notes !== state.notes || next.first !== state.first || next.beats !== state.beats || next.ppq !== state.ppq) {
-        windowNotes = undefined
-        if (drag) {
-          const interrupted = endDrag(false)
-          if (canvas.hasPointerCapture?.(interrupted.id)) canvas.releasePointerCapture(interrupted.id)
-          if (interrupted.moved) actions.interrupted()
-        }
-      }
+      const newWindow = !state || next.notes !== state.notes || next.first !== state.first ||
+        next.beats !== state.beats || next.ppq !== state.ppq
+      if (newWindow) windowNotes = undefined
+      if (drag && (newWindow || next.step !== state.step || next.high !== state.high ||
+          next.drum !== state.drum || next.writable !== state.writable || next.picked.size !== state.picked.size ||
+          [...state.picked].some(id => !next.picked.has(id)))) interrupt(false)
       state = next
       redraw()
       if (!container.hidden) {

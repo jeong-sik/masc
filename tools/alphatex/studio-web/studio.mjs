@@ -652,7 +652,16 @@ export function mountStudio(host, bridge) {
   })
   const panel = trackPanel(ui, arrangement)
   const sourceViewport = originalViewport(ui.score)
+  ui.zoom.title = 'Alt + 휠 확대·축소 · Shift + 휠 가로 이동 · F 선택 위치 · Shift + 방향키 길이·옥타브'
   const roll = pianoRoll(ui.roll, palette, {
+    zoom: zoomRoll,
+    page: direction => panRoll(direction * span()),
+    pan: panRoll,
+    reveal() {
+      const at = lead() ?? entry
+      show(at?.tick ?? tick, at?.pitch ?? high)
+      roll.viewport(first, high, span())
+    },
     interrupted: () => message(notices('편집할 음표나 구간이 바뀌어 끌기를 취소했습니다.')),
     add: note => editFromRoll(() => addNote(note)),
     pick(ids, audition) {
@@ -939,13 +948,22 @@ export function mountStudio(host, bridge) {
     fn(next)
     commit(next)
   }
+  // Follow the note across a page or octave boundary on both edit and undo.
+  // A mixer or notation change should leave a manually scrolled view alone.
+  function applyDraft(next) {
+    const before = !next.audioEdit && view === 'roll' && lead()
+    draft = next
+    const after = before && lead()
+    if (after && (before.tick !== after.tick || before.pitch !== after.pitch))
+      show(after.tick, after.pitch)
+    render()
+  }
   function commit(next) {
     const state = next.audioEdit ? next : keptNotation(next)
     stopTake()
     past.push(stepTo(draft))
     future = []
-    draft = state
-    render()
+    applyDraft(state)
     if (song.kind !== 'audio') refreshSound()
   }
   function sourceOnly() {
@@ -2356,26 +2374,31 @@ export function mountStudio(host, bridge) {
   function changeView(next) {
     if (view === 'source' && next !== view) sourceViewport.leave()
     view = next
+    if (view === 'roll') {
+      const at = lead() ?? entry
+      if (at) show(at.tick, at.pitch)
+    }
     showView()
     if (view === 'source') drawNotation()
     else drawRoll()
     updateTime(tick)
     if (view === 'score') ui.paper.focus({ preventScroll: true })
     else if (view === 'source') drawScore()
+    else roll.focus()
   }
   listen(ui.scoreView, () => changeView('score'))
   listen(ui.sourceView, () => changeView('source'))
   listen(ui.rollView, () => changeView('roll'))
   ui.profile.onchange = () => { drawScore(); drawNotation() }
   ui.paperZoom.onchange = () => { drawNotation(); ui.paper.focus({ preventScroll: true }) }
-  listen(ui.prev, () => {
-    first = Math.max(0, first - song.ppq * span())
-    drawRoll()
-  })
-  listen(ui.next, () => {
-    first += song.ppq * span()
-    drawRoll()
-  })
+  function panRoll(beats) {
+    const next = Math.max(0, first + Math.round(song.ppq * beats))
+    if (next === first || !Number.isSafeInteger(next + song.ppq * span())) return
+    first = next
+    roll.viewport(first, high, span())
+  }
+  listen(ui.prev, () => panRoll(-span()))
+  listen(ui.next, () => panRoll(span()))
   listen(ui.up, () => {
     high = Math.min(127, high + 12)
     drawRoll()
@@ -2388,10 +2411,24 @@ export function mountStudio(host, bridge) {
     configureRhythm()
     drawRoll()
   }
-  ui.zoom.onchange = () => {
-    first = Math.floor(tick / (song.ppq * span())) * song.ppq * span()
-    drawRoll()
+  function zoomRoll(direction, fraction) {
+    if (direction) {
+      const index = ui.zoom.selectedIndex + direction
+      if (!ui.zoom.options[index]) return
+      ui.zoom.selectedIndex = index
+    }
+    const width = (roll.beats() ?? span()) * song.ppq
+    // Keep the pointer or the visible edit at the same place on the ruler.
+    // When exploring another section neither the selection nor playback
+    // should pull the viewport back to a page the musician already left.
+    if (fraction === undefined) {
+      const at = [lead()?.tick, entry?.tick, tick].find(t => t >= first && t < first + width)
+      fraction = at === undefined ? 0 : (at - first) / width
+    }
+    first = Math.max(0, first + Math.ceil((width - span() * song.ppq) * fraction))
+    roll.viewport(first, high, span())
   }
+  ui.zoom.onchange = () => zoomRoll(0)
   listen(ui.insert, () => addNote(values(), true, view === 'score' ? entry?.string : undefined))
   listen(ui.rest, enterRest)
   listen(ui.tie, tieNotes)
@@ -2406,8 +2443,7 @@ export function mountStudio(host, bridge) {
     if (!busy && from.length) {
       stopTake()
       to.push(stepTo(draft))
-      draft = from.pop()()
-      render()
+      applyDraft(from.pop()())
       // A save that waits comes in once the edit that it did not go together with is undone.
       const taken = refused?.saved && takeIn(refused.saved)
       if (taken) return tellTaken(taken)

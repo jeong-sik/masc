@@ -952,6 +952,91 @@ it('says why nothing is heard, and that a new instrument is on its way', async (
   expect([field('play').textContent, field('seek').value]).toEqual(['재생', '0'])
 })
 
+it('keeps the inspected passage under the mouse and preserves unapplied properties when navigating', async () => {
+  const kept = savedSong(midiSourceFromTracks([[...track(0, 'Keys', 60).slice(0, -1),
+    { kind: 'channel', tick: 2880, bytes: [0x90, 60, 90] },
+    { kind: 'channel', tick: 3120, bytes: [0x80, 60, 0] },
+    { kind: 'meta', tick: 5760, type: 0x2f, data: [] },
+  ]], { ppq: 480 }))
+  const { field, files } = await studio(kept.open(), 'Keys', kept.reply)
+  const { roll, pointer } = notesOf(field)
+  const key = (key: string) => roll.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  const wheel = (options: WheelEventInit) => roll.dispatchEvent(new WheelEvent('wheel', {
+    clientX: 262, clientY: 150, deltaY: 100, cancelable: true, ...options,
+  }))
+  const click = (x: number, y = 150) => {
+    pointer('pointerdown', x, y)
+    pointer('pointerup', x, y)
+  }
+  field('scoreView').click()
+  field('rollView').click()
+  expect(document.activeElement).toBe(roll)
+  key('PageDown')
+  key('-')
+  // The playhead is back at zero. The view must still start at beat four.
+  click(270)
+  expect(field('tick').valueAsNumber).toBe(6)
+  expect(field('undo').disabled).toBe(true)
+  field('velocity').value = '73'
+  key('+')
+  expect(wheel({})).toBe(true)
+  expect(wheel({ ctrlKey: true, altKey: true })).toBe(true)
+  expect(wheel({ altKey: true })).toBe(false)
+  expect(wheel({ shiftKey: true })).toBe(false)
+  expect(field('velocity').valueAsNumber).toBe(73)
+  field('apply').click()
+  // The note stayed under the pointer through both zooms, then shifted by one beat.
+  click(170)
+  expect(field('delete').disabled).toBe(false)
+  click(162, 10)
+  field('play').click()
+  await vi.waitFor(() => expect(files.at(-1)?.notes).toMatchObject([
+    { start: 0, velocity: 90 }, { start: 2880, velocity: 73 },
+  ]))
+  expect(field('seek').valueAsNumber).toBe(2880)
+})
+
+it('follows edits and undo across pages and octaves without dropping a drag on a changed grid', async () => {
+  const kept = savedSong(midiSourceFromTracks([track(0, 'Keys', 60)], { ppq: 480 }))
+  const { field, files } = await studio(kept.open(), 'Keys', kept.reply)
+  const { roll, pointer } = notesOf(field)
+  const key = (key: string, shiftKey = false) => roll.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true }))
+  const click = (x: number) => {
+    pointer('pointerdown', x, 150)
+    pointer('pointerup', x, 150)
+    expect(field('delete').disabled).toBe(false)
+  }
+  click(70)
+  pointer('pointerdown', 70, 150)
+  pointer('pointermove', 270, 130)
+  field('snap').value = '8'
+  field('snap').dispatchEvent(new Event('change'))
+  field('snap').value = '16'
+  field('snap').dispatchEvent(new Event('change'))
+  pointer('pointerup', 270, 130)
+  expect(field('undo').disabled).toBe(true)
+  field('pitch').value = '84'
+  field('tick').value = '6'
+  field('apply').click()
+  click(470)
+  field('undo').click()
+  click(70)
+  field('redo').click()
+  key('PageDown')
+  key('f')
+  click(470)
+  key('ArrowUp', true)
+  key('ArrowRight', true)
+  key('ArrowLeft')
+  field('play').click()
+  await vi.waitFor(() => expect(files.at(-1)?.notes).toMatchObject([
+    { start: 2760, pitch: 96, duration: 360 },
+  ]))
+  field('stop').click()
+  field('save').click()
+  await vi.waitFor(() => expect(kept.notes()).toEqual([[[2760, 96]]]))
+})
+
 it('turns the page of a playing song only after a drag, which would carry the notes along', async () => {
   const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
   const { field, heard, command, moveTo } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,

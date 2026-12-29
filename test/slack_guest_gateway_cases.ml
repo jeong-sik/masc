@@ -393,7 +393,7 @@ let channels_are_not_group_messages () =
   in
   Rig.with_rig ~read_mention_channel @@ fun rig ->
   let enable () = mention_patch rig ~enabled:true
-    ~selection:"writer:guest;slack_mention:GPRIVATE,GGROUP,GUNKNOWN,GOTHER,GLATE:U0ROBOT" in
+    ~selection:"writer:guest;slack_mention:GPRIVATE,GGROUP,GUNKNOWN,GOTHER,GLATE:U0ROBOT,U0NEW" in
   enable ();
   let ask ?user ?channel_type channel ts =
     Rig.receipt_label (rig.with_bot (bot_mention ~channel ~channel_type ?user ts))
@@ -416,13 +416,22 @@ let channels_are_not_group_messages () =
   enable ();
   check string "old private channel with the same prefix" "durable"
     (ask "GPRIVATE" "1710000000.000746");
+  let person channel_id ts =
+    Rig.receipt_label (rig.with_bot
+      (Rig.message ~user_id:"U0NEW" ~channel_id ~conversation:None ~thread_ts:None
+         ~mentions_bot:true ~ts ()))
+  in
+  check string "a person's message without channel_type also needs a channel" "sender_not_allowed"
+    (person "GGROUP" "1710000000.000747");
+  check string "the same check accepts a person's channel mention" "durable"
+    (person "GPRIVATE" "1710000000.000748");
   rig.drain ();
-  check int "only the private channel is recorded" 1 (fst (rig.kept ()))
+  check int "only the private channel is recorded" 2 (fst (rig.kept ()))
 ;;
 
 let direct_mentions_do_not_change_invitations () =
   Rig.with_rig @@ fun rig ->
-  let (_ : string) = Rig.grant_guest rig guest_subject in
+  let invitation = Rig.grant_guest rig guest_subject in
   let person = "U0NEW" in
   let root = "1710000000.000720" in
   let send ?(channel_id = Rig.channel) ?(mentions_bot = true)
@@ -445,9 +454,23 @@ let direct_mentions_do_not_change_invitations () =
     (send ~channel_id:Rig.other_channel guest "1710000000.000726");
   rig.drain ();
   check (list string) "roles" [ "guest"; "allowed"; "guest" ] (judged_at_turn_start rig);
-  mention_patch rig ~enabled:true ~selection:"writer:guest;slack_mention:C456:U0NEW";
+  mention_patch rig ~enabled:true ~selection:("writer:guest;slack_mention:C456:U0NEW," ^ guest);
   check (list string) "moving the channel affects only the channel grant"
-    [ "refused"; "allowed"; "guest" ] (judged_at_turn_start rig)
+    [ "refused"; "allowed"; "guest" ] (judged_at_turn_start rig);
+  Authz_slack_guest.revoke rig.fixture.zone ~author:rig.fixture.admin_user_id
+    (ok_or_fail (Authz_types.Slack_guest_grant_id.of_string invitation)) |> Result.get_ok;
+  check (list string) "the list cannot revive an invitation's queued turn"
+    [ "refused"; "allowed"; "refused" ] (judged_at_turn_start rig);
+  let ask = send ~channel_id:Rig.other_channel in
+  check string "the separate list permits a new direct mention" "durable"
+    (ask guest "1710000000.000727");
+  check string "the invitation no longer opens other channels" "sender_not_linked"
+    (send guest "1710000000.000728");
+  rig.drain ();
+  check (list string) "only the new guest turn can still answer"
+    [ "refused"; "allowed"; "refused"; "guest" ] (judged_at_turn_start rig);
+  mention_patch rig ~enabled:true ~selection:"writer:guest";
+  check string "both routes closed" "sender_not_linked" (ask guest "1710000000.000729")
 ;;
 
 let cases =

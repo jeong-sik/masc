@@ -1,5 +1,6 @@
 import type { ApiError } from '../../core/transport'
 import { SERVER_BOOTING_CODE } from '../../core/server-boot'
+import { SLACK_GUEST_MEMORY_NOTICE, SLACK_GUEST_REVOKE_NOTICE } from '../../lib/slack-guest-access'
 import { SLACK_SIGN_IN_SETUP } from '../runtime/slack-app-meta'
 
 export const SLACK_GUEST_WORDS = Object.freeze({
@@ -36,7 +37,7 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   reviewOff: '꺼짐',
   reviewOffHint: '검토 단계가 없습니다.',
   personalRules: '개인 Keeper는 초대만으로 승인 규칙이 생기지 않습니다. 승인이 필요하면 운영자에게 Patchbay에서 대상 작업을 고르고 패치를 켜서 저장해 달라고 요청하세요.',
-  sharedMemory: '이 Keeper의 대화와 기억은 다른 대화에도 쓰일 수 있습니다.',
+  sharedMemory: SLACK_GUEST_MEMORY_NOTICE,
   guestMore: '초대하는 방법과 승인 규칙',
   ownerPill: '주인',
   ownerForGood: '처음 등록한 MASC 계정과 Slack 계정이 이 Keeper의 주인으로 고정됩니다.',
@@ -66,11 +67,11 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   slackUser: 'Slack 사용자 ID',
   reload: '새로고침',
   loading: '허락한 손님을 불러오는 중…',
-  empty: '허락한 손님이 없습니다.',
+  empty: '코드로 등록한 손님이 없습니다.',
   pending: '취소 보류',
   pendingHint: '취소 기록이 보류되어 응대가 중지되었습니다. 다시 취소하세요.',
   revoke: '허락 취소',
-  revokeWarning: '허락을 취소하면 이 손님이 말을 걸어도 Keeper가 답하지 않습니다.',
+  revokeWarning: SLACK_GUEST_REVOKE_NOTICE,
   revokeConfirm: '취소 확인',
   revoking: '취소하는 중…',
   revoked: 'Slack 손님 허락을 취소했습니다.',

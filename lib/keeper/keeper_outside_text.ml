@@ -135,11 +135,16 @@ let create ~config ~config_root ~(meta : Keeper_meta_contract.keeper_meta) ~stim
   { config; config_root; meta; continuation; principal; asked_for; sender; scheduled_results; chat_writer }
 ;;
 
+let mention_guest = function
+  | Guest (Channel_mention, _) -> true
+  | Guest (Invitation _, _) | Manager _ | Other_channel | Observation
+  | Refused | Unverified _ -> false
+;;
+
 let reply_only turn =
   match turn.sender with
-  | Guest (Channel_mention, _) -> true
-  | Guest (Invitation _, _) | Manager _ | Other_channel | Observation -> false
   | Refused | Unverified _ -> Lazy.force turn.chat_writer = Slack_turn_admission_laws.Guest
+  | (Guest _ | Manager _ | Other_channel | Observation) as sender -> mention_guest sender
 ;;
 
 type sender_status = Current of t | Changed | Pending of Registry.verification
@@ -183,6 +188,9 @@ let verify_app turn clock () =
 ;;
 
 let prepare_for_tools ?clock turn =
+  (* Only the app's hello has a bounded readiness signal. An unreadable
+     authority snapshot cannot establish the kind of guest. Keep tools
+     off for this turn and read a fresh snapshot on the next request. *)
   match turn.sender, clock with
   | Unverified Registry.Slack_verification, Some clock when reply_only turn ->
     (match verify_app turn clock () with
@@ -314,6 +322,7 @@ let answers_past_unread_rules turn ~rules (kind : Law.effect_kind) =
 
 let rec check ?before_review ?(approval_requested = false) turn
     ~identity_tool_index ~tool_name ~input =
+  let answer_only = Reject "This Slack guest may receive an answer only. The tool did not run." in
   (* The ordinary tool policy may already have asked. Bind that question
      to this Slack request without introducing any new prompts. *)
   let bind_slack =
@@ -327,8 +336,8 @@ let rec check ?before_review ?(approval_requested = false) turn
   let with_sender ~review proceed =
     let snapshot = lazy (facts turn) in
     match sender_status turn snapshot, before_review with
-    | Current turn, _ when reply_only turn ->
-      Reject "This Slack guest may receive an answer only. The tool did not run."
+    (* A guest who was unverified at setup can now be a known mention. *)
+    | Current turn, _ when mention_guest turn.sender -> answer_only
     | Current turn, _ -> proceed turn snapshot
     | (Changed | Pending _), _
       when not (Connector_laws.recheck_sender (tool_origin turn snapshot) review) -> Run
@@ -342,7 +351,10 @@ let rec check ?before_review ?(approval_requested = false) turn
       Reject "Cannot verify this Slack request. Check the app connection and the original \
               registration or invitation. The tool did not run."
   in
-  if schedule_missing_registration turn then
+  (* An already identified mention never resolves a tool target or waits
+     for the app, even when the connection or the list has since changed. *)
+  if mention_guest turn.sender then answer_only
+  else if schedule_missing_registration turn then
     Reject "This Slack schedule has no saved registration. Cancel it and create it again \
             in the original Slack conversation. The tool did not run."
   else match rules_and_effect turn ~asked:bind_slack ~identity_tool_index ~tool_name ~input with

@@ -803,6 +803,10 @@ review = ""
   in
   check_closed turn;
   let pending = restart ~before_create:(fun _ -> verifying ()) () in
+  (match Outside.check turn ~identity_tool_index ~tool_name ~input
+           ~before_review:(fun () -> fail "a known mention must not wait for a tool") with
+   | Reject _ -> ()
+   | Run | Ask _ -> fail "reconnecting cannot reopen an existing mention");
   check_closed (tools_across_hello ~clock pending);
   (* A call that was already waiting during setup rechecks the same route. *)
   check_closed pending

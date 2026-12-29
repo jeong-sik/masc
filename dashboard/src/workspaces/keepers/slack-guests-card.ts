@@ -425,8 +425,9 @@ function OwnerPanel({ keeperName, noBot = false, route }: SlackGuestsCardProps):
   const approvalsUnread = checkingApprovals && (approvals.kind === 'unread' || gate.kind === 'unread')
   const tone = approvalsFailed ? 'warn' : approvalsUnread ? 'neutral' : status?.tone
   const pathShut = path !== undefined && path !== 'open' && path !== 'not_wired'
+  const admin = canAccessAdmin(authSession.value)
   const requestPatch = guestPath && 'patchId' in guestPath ? guestPath.patchId : undefined
-  const showMentions = guestPath?.state === 'open' && guestPath.patchId && canAccessAdmin(authSession.value)
+  const showMentions = guestPath?.state === 'open' && guestPath.patchId && admin
   const patchbayLink = html`
     <a className="btn-ghost btn-sm" href=${`#${patchbayPath(requestPatch)}`} target="_blank" rel="noopener noreferrer">${words.reviewTools}</a>
   `
@@ -447,6 +448,10 @@ function OwnerPanel({ keeperName, noBot = false, route }: SlackGuestsCardProps):
             <div>
               <a href=${`#${ROUTE.accountProfile}`} target="_blank" rel="noopener noreferrer">${words.reviewAccount}</a>
             </div>
+            ${admin && html`
+              <p className="kp-wrap-text">운영 Keeper의 멘션 허용 목록은 관리자도 설정할 수 있습니다. Patchbay에서 ${keeperName}의 채널 메시지 케이블을 선택하세요.</p>
+              ${patchbayLink}
+            `}
           `}
           ${approvalsFailed && html`<p className="kp-wrap-text">${words.approvalsUnavailable}</p>`}
           ${held && heldSince !== null && html`<${HeldFor} since=${heldSince} />`}
@@ -528,7 +533,7 @@ function OwnerPanel({ keeperName, noBot = false, route }: SlackGuestsCardProps):
             onClick=${() => { void takeCode() }}>
             ${busy?.kind === 'taking-code' ? words.takingCode : code ? words.takeAnotherCode : words.takeCode}
           </button>
-          <span className="kp-roster-sub kp-wrap-text">${words.sharedMemory}</span>
+          ${!showMentions && html`<span className="kp-roster-sub kp-wrap-text">${words.sharedMemory}</span>`}
         </div>
         ${code && html`
           <div className="ap-inline-panel ap-inline-panel--col kp-wrap-text" data-testid="slack-guest-code">

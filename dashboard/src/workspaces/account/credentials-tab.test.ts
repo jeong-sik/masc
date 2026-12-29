@@ -191,6 +191,7 @@ describe('Account → 로그인과 토큰 (CredentialsTab)', () => {
     })
     await press(endButton('data-guest-id', 'g-1'))
     expect(writes(sent)).toEqual([])
+    expect(container.textContent).toContain('멘션 허용 목록')
     await press(confirmButton())
     await waitFor(() => expect(container.querySelector('[data-guest-id="g-1"]')).toBeNull())
     expect(writes(sent)).toEqual([END_GUEST])

@@ -1,5 +1,6 @@
 import { html } from '../../lib/html'
 import { channelWriterLabels, isChannelWriter } from '../../lib/patchbay-channel-writers'
+import { SLACK_GUEST_MEMORY_NOTICE } from '../../lib/slack-guest-access'
 import { NO_CHANNEL_YET, normalizeSlackIdList } from '../../patchbay/patchbay-channel-filter'
 import { joinWriterFilter, writerDraft, writerFilterLabel } from '../../patchbay/patchbay-writer-filter'
 import { SlackChannelPicker } from './patchbay-channel-picker'
@@ -62,7 +63,7 @@ export function ConnectorFilter({ value, writers, disabled, onChange, allowMenti
         </div>
         <p>${!guests ? '먼저 작성자 조건에 손님을 포함하세요.'
           : '기존 초대는 유지됩니다. 같은 워크스페이스의 지정한 멤버가 선택한 모든 채널에서 이 앱을 직접 부를 수 있습니다.'}</p>
-        <p>도구 없이 답하며, 이 Keeper의 대화와 기억은 다른 대화에도 쓰일 수 있습니다.</p>
+        <p>이 목록으로 들어온 요청에는 도구 없이 답합니다. ${SLACK_GUEST_MEMORY_NOTICE}</p>
         ${mentions && html`
           <${SlackChannelPicker} purpose="guest" value=${mentions.channelFilter}
             channels=${channels} disabled=${disabled || !allowMentions}

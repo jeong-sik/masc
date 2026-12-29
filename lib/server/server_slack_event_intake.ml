@@ -109,12 +109,15 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
       Server_slack_controls.tell_sender ~ingress ~post_ephemeral:(ephemeral authorize) ~keeper_name ~channel_id
         ~thread_ts ~event_id ~user_id ~after_notice (Server_slack_sender_gate.notice_text notice)
     in
+    let is_app_mention, direct_mention =
+      match source with
+      | `Message mentions -> false, mentions
+      | `App_mention _ -> true, true
+    in
     let place =
-      (* Only message.im can carry a DM code. *)
-      let place_kind = match source with
-        | `Message _ -> conversation
-        | `App_mention _ -> None
-      in
+      (* Only message.im can carry a DM code. The list checks the actual
+         channel kind in [mention_in_channel] for both event types. *)
+      let place_kind = if is_app_mention then None else conversation in
       Server_slack_original_dispatch.guest_place ~app ~conversation:place_kind ~event_team_id ~channel_id
     in
     let listed registration =
@@ -136,7 +139,7 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
                  not reserve this thread or retain the message. *)
               Server_slack_original_dispatch.admission_current ~app ~writer
                 ~user_id ~channel_id ~event_team_id
-                { conversation; registration; is_app_mention = true
+                { conversation; registration; is_app_mention
                 ; sender_team_id; viewing_context = None }
         in
         if current then
@@ -148,7 +151,7 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
       (* Only Slack's app_mention event may start a bot handoff. Never
          redeem codes, send access notices, or let a bot speak as a linked
          owner or using a person's invitation. *)
-      (match Slack_sender_access.decide_with_registration ~direct_mention:true
+      (match Slack_sender_access.decide_with_registration ~direct_mention
                (Runtime_account_access.keeper_access_environment ())
                ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place with
        | Guest { grant = Channel_mention; _ }, (Some _ as registration)
@@ -158,12 +161,7 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
        | (Guest { grant = (Channel_mention | Invitation _); _ }
          | Linked_and_allowed _ | Guest_refused _ | Not_linked | Linked_not_allowed _
          | Wrong_installation | Test_operator | No_access_environment), _ -> ignore_bot ())
-    | (`Message _ | `App_mention None) as human ->
-      let direct_mention = match human, conversation with
-        | `App_mention _, _ -> true
-        | `Message mentions, Some (Gw.Public_channel | Gw.Private_channel) -> mentions
-        | `Message _, (Some (Gw.Group_direct_message | Gw.Direct_message | Gw.App_home_messages) | None) -> false
-      in
+    | `Message _ | `App_mention None ->
       match
         Server_slack_sender_gate.gate ~direct_mention ~base_path:base_dir
           ~path:Server_slack_sender_gate.Turn ~tell ~keeper_name

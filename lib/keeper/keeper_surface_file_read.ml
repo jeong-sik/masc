@@ -92,6 +92,17 @@ let coordinates { location; channel_id; message_id; file_id } =
       ["surface", `String "slack"; "thread_ts", `String (Slack_ts.to_string thread_ts)]
 ;;
 
+let with_slack_file_details ~describe ~respond (file : Slack_file_object.t) =
+  let details =
+    match file.if_creator, file.if_access with
+    | Some _, (None | Some Slack_file_object.Visible) -> Ok file
+    | _ -> describe ()
+  in
+  match details with
+  | Ok file -> respond file
+  | Error error -> Keeper_surface_slack_read.slack_read_error ~what:"file" error
+;;
+
 let read ~config ~(meta : Keeper_meta_contract.keeper_meta) ~continuation_channel
       ~principal ~clock ({ location; channel_id; message_id; file_id } as selection) =
   let base_path = config.Workspace.base_path and keeper_name = meta.name in
@@ -128,25 +139,21 @@ let read ~config ~(meta : Keeper_meta_contract.keeper_meta) ~continuation_channe
          | Error File_not_on_message ->
            Call.discord_tool_error ~code:Tool_args.Not_found "No such upload on that Slack message"
          | Ok (_, listed_file) ->
-           let file =
-             match listed_file.Slack_file_object.if_creator, listed_file.if_access with
-             | Some _, (None | Some Slack_file_object.Visible) -> listed_file
-             | _ ->
-               (match Slack_rest_client.files_info ~clock ~token ~authorize ~file_id () with
-                | Ok file -> file
-                | Error _ -> { listed_file with if_creator = None })
+           let describe () =
+             Slack_rest_client.files_info ~clock ~token ~authorize ~file_id ()
            in
-           let identity = Keeper_surface_slack_read.file_writer ~base_dir:base_path
-               ~token ~authorize file in
-           let download ~authorize_writer =
-             let permitted () = authorize () && authorize_writer () in
-             match file.if_creator with
-             | None -> Error (Tool_args.Permission_denied, "The Slack file has no verified creator")
-             | Some (created_by, _) ->
-               Slack.read_file ~base_path ~clock ~keeper_name ~token ~authorize:permitted ~created_by file
-               |> Result.map_error slack_failure
-           in
-           respond ~source:Slack ~bound:authorize ~identity ~metadata:(Thread.file_json file) ~download)
+           with_slack_file_details listed_file ~describe ~respond:(fun file ->
+             let identity = Keeper_surface_slack_read.file_writer ~base_dir:base_path
+                 ~token ~authorize file in
+             let download ~authorize_writer =
+               let permitted () = authorize () && authorize_writer () in
+               match file.if_creator with
+               | None -> Error (Tool_args.Permission_denied, "The Slack file has no verified creator")
+               | Some (created_by, _) ->
+                 Slack.read_file ~base_path ~clock ~keeper_name ~token ~authorize:permitted ~created_by file
+                 |> Result.map_error slack_failure
+             in
+             respond ~source:Slack ~bound:authorize ~identity ~metadata:(Thread.file_json file) ~download))
   | Discord_message ->
     match Channel.discord_read ~base_path ~meta ~continuation_channel ~requested:(Some channel_id),
           Call.discord_token () with

@@ -558,6 +558,44 @@ let test_upload_belongs_to_the_exact_live_message () =
     (find ~page:ambiguous "1.000002" "F2" = Error TR.Message_not_in_thread)
 ;;
 
+let test_slack_file_details_distinguish_failure_from_unknown_creator () =
+  let module L = Masc.Outside_text_laws in
+  let listed_file = Option.get (Slack_file_object.decode (`Assoc ["id", `String "F1"])) in
+  let run detail =
+    Masc.Keeper_surface_file_read.with_slack_file_details listed_file
+      ~describe:(fun () -> detail)
+      ~respond:(fun file ->
+        let identity = TR.file_writer ~kind_of:(fun ~user_id:_ -> Masc.Slack_user_kind.Unknown) file in
+        let standing () =
+          match identity with
+          | L.Unknown_writer -> Masc.Outside_text_writer.Standing L.Unknown
+          | _ -> Masc.Outside_text_writer.Standing L.Guest
+        in
+        Masc.Keeper_surface_file_content.respond ~source:Slack ~base_path:"." ~keeper_name:"fixture"
+          ~observe:(fun _ -> fail "metadata should not start a reader")
+          ~resolve:(fun ~kind:_ ~media_type:_ -> fail "metadata should not resolve a reader")
+          ~standing ~bound:(fun () -> true) ~identity ~coordinates:[] ~metadata:(TR.file_json file)
+          ~download:(fun ~authorize_writer:_ -> fail "metadata should not download"))
+  in
+  let output (result : Masc.Keeper_tool_execution.t) =
+    Yojson.Safe.from_string result.raw_output
+  in
+  let failed = run (Error (Rest.Http_status { code = 503; body = "unavailable" })) in
+  check string "a failed Slack lookup returns a tool error" "error"
+    (to_string_j (member "status" (output failed)));
+  check bool "a failed lookup names no writer" true (Option.is_none failed.read_writers);
+  let check_metadata label detail expected =
+    let result = run (Ok detail) in
+    check string label "metadata_only"
+      (to_string_j (member "status" (member "reading" (output result))));
+    check bool "successful lookup records the resolved writer" true
+      (result.read_writers = Some [ expected ])
+  in
+  check_metadata "known creator" { listed_file with if_creator = Some ("U2", Some "T2") }
+    (L.Slack_account (Some "T2", "U2"));
+  check_metadata "missing creator" listed_file L.Unknown_writer
+;;
+
 let test_thread_control_messages_stay_private () =
   let body =
     Printf.sprintf
@@ -1061,6 +1099,8 @@ let () =
             test_thread_sees_the_same_visible_uploads_as_an_event;
           test_case "a selected upload belongs to the exact live message" `Quick
             test_upload_belongs_to_the_exact_live_message;
+          test_case "Slack detail failure differs from an unknown creator" `Quick
+            test_slack_file_details_distinguish_failure_from_unknown_creator;
           test_case "a replay failure keeps committed rows" `Quick test_replay_failure_keeps_committed_rows;
           test_case "lines carry the writer they are given" `Quick
             test_lines_carry_the_writer_they_are_given;

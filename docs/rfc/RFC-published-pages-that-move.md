@@ -54,19 +54,20 @@ related: ["keepers-draw-designs-and-people-choose-them"]
 
 | 겹 | 하는 일 |
 |---|---|
-| 바깥 | 서버가 주는 고정된 문서. CSP 는 `sandbox allow-scripts; default-src 'none'; connect-src 'none'; frame-src 'none'; form-action 'none'; webrtc 'block'` 이고, 응답에 `Connection-Allowlist: ()` 를 함께 보낸다 |
+| 바깥 | 서버가 주는 고정된 문서. CSP 는 `sandbox allow-scripts; default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; frame-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; webrtc 'block'` 이다. 대시보드가 여는 틀에는 `frame-ancestors 'self'` 가 더 붙는다. 응답에 `Connection-Allowlist: ()` 를 함께 보낸다 |
 | 안쪽 | 산출물. `sandbox="allow-scripts"` 인 `srcdoc`. 바깥의 정책을 물려받는다 |
 
 - `allow-same-origin` 을 주지 않는다. 페이지는 이름 없는 출처에서 돈다. 쿠키와 저장소를 읽지 못하고, 대시보드의 문서와 API 에 닿지 못한다.
 - 안쪽 페이지가 다른 주소로 옮겨 가며 정보를 내보내는 길은 바깥의 `frame-src 'none'` 이 막는다.
 - 새 창, 내려받기, 알림창, 맨 위 창 옮기기는 허용하지 않는다. 바깥 링크도 틀 안에서는 열리지 않는다.
-- 그림, 글꼴, 소리는 파일 안에 든 것(`data:`)만 쓴다. 지금 틀의 정책에는 `media-src` 가 없어 소리가 막히므로 `media-src data:` 를 더한다.
+- 그림, 글꼴, 소리는 파일 안에 든 것(`data:`)만 쓴다. 지금 틀의 정책에는 `media-src` 가 없어 소리가 막힌다. 위 정책은 `media-src data:` 를 더했다.
 
 **공유 링크.** 공유 화면은 맨 위 창이라 페이지를 넘겨 줄 부모가 없다. 그래서 공유 화면 자체가 바깥 겹이 된다.
 
-- 서버가 같은 정책과 헤더로 고정된 문서를 답하고, 산출물의 본문을 그 문서에 글자로 담는다. 부모와 통로는 쓰지 않는다.
+- 서버가 같은 정책과 헤더로 고정된 문서를 답한다. 산출물의 본문은 `<iframe sandbox="" srcdoc="…">` 의 속성 값으로 이스케이프해 담는다. 부모와 통로는 쓰지 않는다. 읽는 사람의 브라우저가 스크립트를 꺼 두어도 멈춘 모습은 보인다.
+- 본문에 `</script>` 나 따옴표가 있어도 속성 밖으로 나오지 않아야 한다. 이 경계를 시험으로 확인한다.
 - 「움직이기」 단추와 안내는 이 고정된 문서가 그린다. 정책의 `sandbox` 때문에 이 문서도 이름 없는 출처에서 돈다. 대시보드와 출처가 같지 않다.
-- 누르기 전에는 산출물을 `sandbox=""` 인 안쪽 틀에 넣어 스크립트 없이 보여 준다. 누르면 그 틀을 버리고 `sandbox="allow-scripts"` 인 틀을 새로 만든다.
+- 누르면 처음의 안쪽 틀을 버리고, 같은 본문으로 `sandbox="allow-scripts"` 인 틀을 새로 만든다.
 - `html` 산출물의 공유 화면은 바뀌지 않는다. 주소와 권한도 그대로다.
 
 대시보드에서 `message` 를 받는 곳은 둘이다(`dashboard/src/core/keeper-oauth-flow.ts`, `dashboard/src/workspaces/runtime/addon-workshop-preview.ts`). 둘 다 보낸 창과 출처를 확인한다. 틀 안의 페이지가 보낸 말은 버려진다.
@@ -88,9 +89,9 @@ related: ["keepers-draw-designs-and-people-choose-them"]
 
 PDF 와 문서로 내보낼 때는 스크립트를 돌리지 않는다. 터미널 화면과 누르기 전의 화면도 같다. 그래서 글, 숫자, 그림의 첫 모습은 HTML 에 들어 있어야 한다. 스크립트는 거기에 움직임을 더한다.
 
-**내보내기**는 HTML 산출물을 여는 변환기(PR #64623)가 스크립트를 끈 채 연다. 새 형식도 같은 길을 쓴다.
+**내보내기**는 PR #64623 의 변환기를 쓴다. 이 PR 이 먼저 병합되어야 한다. PDF, 문서, Markdown 은 스크립트를 끈 브라우저가 연 모습에서 만든다. HTML 은 브라우저로 열지 않고 원문에 그림만 넣으므로 스크립트가 남는다. 그래서 새 형식에서는 HTML 내보내기를 빼고, HTML 파일은 다운로드 한 길로만 받는다. 메뉴에 보이지 않게 하고 서버도 이 조합을 거절한다.
 
-**다운로드**로 받는 `.html` 은 틀 밖에서 열린다. 그 파일에서 스크립트가 돌면 외부 접속을 막을 것이 없다. 그래서 `<head>` 맨 앞에 `script-src 'none'` 정책을 `<meta>` 로 넣는다. 파일을 열면 스크립트 없는 모습이 보인다. 「본문 복사」는 지금처럼 게시한 원문을 준다.
+**다운로드**로 받는 `.html` 은 틀 밖에서 열린다. 그 파일에서 스크립트가 돌면 외부 접속을 막을 것이 없다. 그래서 `<head>` 맨 앞에 `script-src 'none'` 정책을 `<meta>` 로 넣는다. `data-masc-foundation="off"` 인 문서도 원문을 그대로 주지 않고 이 줄을 넣는다. 파일을 열면 스크립트 없는 모습이 보인다. 「본문 복사」는 지금처럼 게시한 원문을 준다.
 
 이 규칙은 `skills/html-artifact-design` 과 게시 도구의 설명에 적는다. 서버가 검사해 거절하지는 않는다. 스크립트가 만드는 글과 이미 있는 글을 서버가 가려낼 방법이 없다.
 
@@ -148,13 +149,19 @@ Firefox 와 Safari 에서 이 헤더를 구현한 기록은 찾지 못했다. Fi
 - 같은 페이지를 가두지 않고 연 대조군에서는 시도한 길이 모두 보여야 한다.
 - 끝나지 않는 계산을 돌리는 페이지에서 「멈추기」가 실제로 멈추는지 본다.
 
-이 확인은 브라우저가 든 이미지를 만드는 수동 Test workflow 에서 돌린다.
+합격 조건은 셋이다.
+
+- §3 에서 막힌다고 적은 길로 나간 것이 하나도 없다. 표에 없는 연결이 하나라도 나가면 병합하지 않고 §6 의 첫 질문을 다시 묻는다.
+- 대조군에서 보이지 않은 길은 「막힘」이 아니라 「미확인」으로 적는다. 시험용 WebKit 에 없는 기능은 막힌 것처럼 보일 수 있다.
+- 시험용 WebKit 의 결과를 Safari 의 결과라고 적지 않는다.
+
+세 브라우저를 고르는 `linux-x64-probe.yml` 에서 수동으로 돌린다. 지금 `test.yml` 은 Firefox 와 WebKit 을 설치하지 않는다.
 
 ## 6. 운영자가 정할 일
 
 | 정할 것 | 이 문서가 쓴 안 |
 |---|---|
-| 요청은 「외부 접속을 막은 채」다. Firefox 와 Safari 에서 WebRTC 가 남는 것을 받아들일지 | 누르기 전에 안내하고 받아들인다 |
+| 요청은 「외부 접속을 막은 채」다. Firefox 와 Safari 에서 WebRTC 가 남는 것을 받아들일지. 잰 결과에서 다른 길이 나오면 다시 묻는다 | 누르기 전에 안내하고 받아들인다 |
 | 사람의 승인 없이 Keeper 가 이 형식을 바로 게시해도 되는지 | 된다. 누르기 전에는 돌지 않는다 |
 | 로그인하지 않은 사람이 공유 링크에서 스크립트를 돌려도 되는지 | 된다. 같은 안내를 보고 직접 누른다 |
 

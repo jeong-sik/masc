@@ -191,6 +191,13 @@ it.each(['held', 'released', 'dismissed', 'replaced'])('preserves the first pres
   if (phase !== 'held') release(page, mouse(215, 610))
   if (phase === 'dismissed') fireEvent.keyDown(document.body, { key: 'Escape' })
   if (phase === 'replaced') fireEvent.click(page, mouse(210, 700))
+  const note = phase === 'released'
+    ? screen.getByRole<HTMLTextAreaElement>('textbox', { name: '직접 쓰기' })
+    : null
+  if (note) {
+    note.focus()
+    fireEvent.input(note, { target: { value: '작성 중인 메모' } })
+  }
   await act(async () => finish(measured()))
   if (phase === 'held') {
     fireEvent.pointerMove(page, mouse(215, 604, 1))
@@ -199,6 +206,10 @@ it.each(['held', 'released', 'dismissed', 'replaced'])('preserves the first pres
   }
   if (phase === 'held' || phase === 'released') {
     await proposal()
+    if (note) {
+      expect(document.activeElement).toBe(note)
+      expect(note.value).toBe('작성 중인 메모')
+    }
     expect(position()).toEqual([title!.x + 20, title!.y + 60])
     expect(sentPins()).toHaveLength(0)
     await press('제안 남기기')

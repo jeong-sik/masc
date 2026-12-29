@@ -161,8 +161,11 @@ export function MoveHandle({ shelf, arrangement, shot, at, scale }: {
     delete piece.current?.dataset.lifted
   }
   useEffect(() => {
-    piece.current?.focus({ preventScroll: true })
-    grip.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    // A late measurement can open the proposal while the author is typing.
+    if (!piece.current?.ownerDocument.activeElement?.closest('.db-hand')) {
+      piece.current?.focus({ preventScroll: true })
+      grip.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
     return release
   }, [arrangement])
   const current = edit.value

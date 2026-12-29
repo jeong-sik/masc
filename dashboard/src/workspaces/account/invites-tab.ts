@@ -20,7 +20,7 @@ import { authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '
 import { useUnnamedReads } from '../../core/followed-reads'
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
-import { EntrySetBadge, NoSignInYet, PermissionSetField, nobodyCanComeIn } from './way-in'
+import { EntryForm, EntrySetBadge, NoSignInYet, nobodyCanComeIn } from './way-in'
 import { LOCAL_OPERATOR_WORDS, consumedBy, inviteRoleWords, inviteStatusWords } from './words'
 import {
   issueInvite,
@@ -202,24 +202,25 @@ export function InvitesTab(): ReactElement {
         </header>
 
         ${nobodyCanComeIn(authSession.value) ? html`<${NoSignInYet} />` : html`
-          <form className="ap-form-row" onSubmit=${(e: SyntheticEvent) => { void handleIssue(e) }}>
+          <${EntryForm} role=${role} value=${permissionSetId} onChange=${setPermissionSetId} busy=${issuing}
+            onSubmit=${(e: SyntheticEvent) => { void handleIssue(e) }}
+            submit=${html`<button ref=${submitRef} type="submit" className="btn-primary" disabled=${issuing} aria-busy=${issuing}>
+              ${issuing ? '만드는 중…' : '초대 링크 만들기'}
+            </button>`}>
             <label className="ap-field">
               <span>역할</span>
               <select
                 className="ap-input"
                 name="role"
                 value=${role}
+                disabled=${issuing}
                 onChange=${(e: SyntheticEvent) => setRole((e.currentTarget as HTMLSelectElement).value as InviteRole)}
               >
                 <option value="member">구성원</option>
                 <option value="admin">관리자</option>
               </select>
             </label>
-            ${role === 'member' && html`<${PermissionSetField} value=${permissionSetId} onChange=${setPermissionSetId} />`}
-            <button ref=${submitRef} type="submit" className="btn-primary" disabled=${issuing} aria-busy=${issuing}>
-              ${issuing ? '만드는 중…' : '초대 링크 만들기'}
-            </button>
-          </form>
+          <//>
         `}
 
         ${issued && html`

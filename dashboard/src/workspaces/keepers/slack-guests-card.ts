@@ -2,7 +2,7 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { registerSlackOwner, takeSlackOwnerCode, type SlackLinkCode } from '../account/slack-links-wire'
 import { html } from '../../lib/html'
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
-import { authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { followReads } from '../../core/observer-notice'
 import type { ApiError } from '../../core/transport'
 import { formatDuration } from '../../lib/format-time'
@@ -534,6 +534,13 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
       `}
 
       ${owner?.state === 'active' && html`
+        <div className="kp-roster-sub kp-wrap-text" data-testid="slack-guest-dashboard">
+          손님 코드는 이 Keeper와의 Slack 대화를 엽니다. 대시보드는 별도 MASC 계정으로 로그인합니다.${' '}
+          ${canAccessAdmin(authSession.value) ? html`
+            <a href=${'#' + ROUTE.accountMembers} target="_blank" rel="noopener noreferrer">구성원 권한 확인 (새 탭)</a>
+            · <a href=${'#' + ROUTE.accountInvites} target="_blank" rel="noopener noreferrer">대시보드 초대 검토 (새 탭)</a>
+          ` : '대시보드 접근이 필요하면 관리자에게 계정 초대를 요청하세요.'}
+        </div>
         <div className="ap-acct-actions">
           <button type="button" className="btn-primary" data-action="take-code" disabled=${busy !== null}
             onClick=${() => { void takeCode() }}>

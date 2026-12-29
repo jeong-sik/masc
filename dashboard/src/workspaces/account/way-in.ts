@@ -4,12 +4,16 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactElement, useEffect, useState, type SyntheticEvent } from 'react'
+import { type ReactElement, type ReactNode, useCallback, useEffect, useState, type SyntheticEvent } from 'react'
 import type { AuthSession } from '../../core/auth'
+import { useUnnamedReads } from '../../core/followed-reads'
 import type { ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
 import { useLatestRead } from '../../lib/use-request'
-import { listPermissionSets, type EntryPermissionSet, type PermissionSetList } from './wire'
+import { ROUTE } from '../../routes/paths'
+import { listPermissionSets, type EntryPermissionSet, type InviteRole, type PermissionSetList } from './wire'
+import { WorldAccessSummary } from './world-access'
+import './account-ux.css'
 
 /** Whether nobody can take up an invitation or an allowlist entry: both wait for a GitHub or a Google account. */
 export function nobodyCanComeIn(session: AuthSession): boolean {
@@ -26,44 +30,78 @@ export function NoSignInYet(): ReactElement {
   `
 }
 
-/** The choice of the set a new person comes in with. Without the list of sets the first choice still stands, and so
- *  does one made before: what the form shows is what it sends. */
-export function PermissionSetField({ value, onChange }: {
+/** The selector and its preview share one read. Preserve the selected id
+ * across a failed read or a deletion. Only the operator can clear it. */
+export function EntryForm({ role, value, onChange, onSubmit, busy, submit, children }: {
+  readonly role: InviteRole
   /** `null` is the whole Member role. */
   readonly value: string | null
   readonly onChange: (permissionSetId: string | null) => void
+  readonly onSubmit: (event: SyntheticEvent) => void
+  readonly busy: boolean
+  readonly submit: ReactNode
+  readonly children: ReactNode
 }): ReactElement {
   const [list, setList] = useState<Result<PermissionSetList, ApiError> | null>(null)
-  const { run: read } = useLatestRead()
+  const { run: read, loading } = useLatestRead()
 
-  useEffect(() => {
+  const reload = useCallback(() => {
+    setList(null)
     void read(async (signal, wanted) => {
       const res = await listPermissionSets(undefined, signal)
       if (wanted()) setList(res)
     })
   }, [read])
+  useEffect(reload, [reload])
+  useUnnamedReads(reload)
 
-  const sets = list?.ok ? list.value.sets : []
+  const catalog = list?.ok ? list.value : null
+  const sets = catalog?.sets ?? []
+  const selected = role === 'member' && value !== null
+  const set = selected ? sets.find(item => item.id === value) : undefined
+  const preview = selected ? set?.worldAccess : catalog?.worldAccess[role]
   return html`
-    <label className="ap-field">
-      <span>권한 묶음</span>
-      <select
-        className="ap-input"
-        name="permission_set_id"
-        value=${value ?? ''}
-        onChange=${(e: SyntheticEvent) => {
-          const id = (e.currentTarget as HTMLSelectElement).value
-          onChange(id === '' ? null : id)
-        }}
-      >
-        <option value="">묶음 없음 (구성원 권한 전부)</option>
-        ${value !== null && !sets.some((set) => set.id === value) && html`<option value=${value}>${value}</option>`}
-        ${sets.map((set) => html`<option key=${set.id} value=${set.id}>${set.name}</option>`)}
-      </select>
-      ${list !== null && !list.ok && html`
-        <span className="ap-field-error" role="alert">묶음 목록을 읽지 못했습니다: ${list.error.message}</span>
-      `}
-    </label>
+    <form className="ap-entry-form" onSubmit=${onSubmit}>
+      <div className="ap-form-row">
+        ${children}
+        ${role === 'member' && html`
+          <label className="ap-field">
+            <span>권한 묶음</span>
+            <select className="ap-input" name="permission_set_id" value=${value ?? ''} disabled=${busy}
+              onChange=${(e: SyntheticEvent) => {
+                const id = (e.currentTarget as HTMLSelectElement).value
+                onChange(id === '' ? null : id)
+              }}>
+              <option value="">묶음 없음 (구성원 권한 전부)</option>
+              ${selected && !set && html`<option value=${value}>${value}</option>`}
+              ${sets.map(item => html`<option key=${item.id} value=${item.id}>${item.name}</option>`)}
+            </select>
+          </label>
+        `}
+      </div>
+      <section className="ap-entry-scope" aria-label="월드 권한 미리보기">
+        <header>
+          <strong>월드 권한 미리보기</strong>
+          <button type="button" className="btn-ghost btn-sm" onClick=${reload} disabled=${loading || busy}>
+            권한 다시 확인
+          </button>
+        </header>
+        <div role="status" aria-atomic="true">
+          ${list === null ? '권한을 확인하는 중…'
+            : !list.ok ? html`<span className="ap-field-error">묶음 목록을 읽지 못했습니다. ${list.error.message}</span>`
+            : selected && !set ? '현재 목록에 없는 묶음입니다. 적용할 묶음을 다시 선택해 주세요.'
+            : preview ? html`<${WorldAccessSummary} access=${preview} />`
+            : '서버에서 월드 권한을 확인할 수 없습니다.'}
+          ${set?.revocationPending && html`<p className="ap-field-error">변경이 보류된 묶음입니다. 다시 저장할 때까지 권한을 사용할 수 없습니다.</p>`}
+        </div>
+        <p className="ap-muted">${role === 'admin'
+          ? '관리자는 구성원과 모델 설정도 변경할 수 있습니다.'
+          : html`상태 읽기에는 작업과 목표도 포함됩니다. ${selected ? '가입할 때의 묶음 설정을 따릅니다.' : '현재 선택은 구성원 권한 전부를 줍니다.'}${' '}
+              <a href=${'#' + ROUTE.accountPermissionSets} target="_blank" rel="noopener noreferrer">권한 묶음 관리 (새 탭)</a>`}
+        </p>
+      </section>
+      ${submit}
+    </form>
   `
 }
 

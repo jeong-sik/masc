@@ -700,6 +700,28 @@ export function removeAllowlist(id: string, fetchImpl?: typeof fetch): Promise<R
 
 export const SAFE_AUTHZ_ID_RE = /^[A-Za-z0-9._:-]{1,255}$/
 
+/** The server checks the same permissions as the World query and model
+ * request. A set name, its raw permission list or a Slack guest code
+ * cannot stand in for that decision. */
+export type WorldDecision = 'allowed' | 'outside_role' | 'outside_permission_set' | 'not_acting' | 'unrecognised'
+export interface WorldAccess {
+  readonly readMemory: WorldDecision
+  readonly askObserver: WorldDecision
+}
+
+function worldDecision(value: unknown): WorldDecision {
+  switch (value) {
+    case 'allowed': case 'outside_role': case 'outside_permission_set': case 'not_acting': return value
+    default: return 'unrecognised'
+  }
+}
+
+export function decodeWorldAccess(value: unknown): WorldAccess | null {
+  return isRecord(value)
+    ? { readMemory: worldDecision(value.read_memory), askObserver: worldDecision(value.ask_observer) }
+    : null
+}
+
 export interface PermissionSetScope {
   readonly runtimes: PatReach
   readonly allowedEffects: PatReach
@@ -708,6 +730,7 @@ export interface PermissionSetScope {
 export interface PermissionSetRecord {
   readonly id: string
   readonly name: string
+  readonly worldAccess: WorldAccess | null
   readonly permissions: readonly string[]
   readonly scope: PermissionSetScope
   readonly holders: readonly string[]
@@ -724,6 +747,7 @@ export interface PermissionSetRecord {
 /** `GET /api/v1/auth/permission-sets`: the sets, and the names a set can be made of. */
 export interface PermissionSetList {
   readonly sets: readonly PermissionSetRecord[]
+  readonly worldAccess: Readonly<Record<InviteRole, WorldAccess | null>>
   /** Every permission the Member role holds. */
   readonly memberPermissions: readonly string[]
   /** Every effect a scope can name. */
@@ -839,6 +863,7 @@ export function decodePermissionSetsList(raw: unknown): PermissionSetList {
     out.push({
       id,
       name,
+      worldAccess: decodeWorldAccess(row.world_access),
       permissions: decodeStringList(row.permissions, 'permissions'),
       scope: {
         runtimes: decodeReach(row.scope.runtimes),
@@ -852,8 +877,10 @@ export function decodePermissionSetsList(raw: unknown): PermissionSetList {
       revocationPending: row.revocation_pending,
     })
   }
+  const previews = isRecord(raw.world_access) ? raw.world_access : null
   return {
     sets: out,
+    worldAccess: { member: decodeWorldAccess(previews?.member), admin: decodeWorldAccess(previews?.admin) },
     memberPermissions: decodeStringList(raw.member_permissions, 'member_permissions'),
     effects: decodeStringList(raw.effects, 'effects'),
   }
@@ -873,6 +900,7 @@ export function listPermissionSets(
   return apiGet<PermissionSetList>('/api/v1/auth/permission-sets', {
     fetchImpl,
     signal,
+    cache: 'no-store',
     decode: decodePermissionSetsList,
   })
 }

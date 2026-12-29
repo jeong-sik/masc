@@ -5,6 +5,7 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetShellStateForTests, viewportWidth } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { WORLD_LIVE_PATH } from '../../routes/paths'
 import { routed } from '../../test-support/routed-screen'
 import { answer, answering } from './credentials.test-fixture'
 import { AccountWorkspace } from './index'
@@ -23,6 +24,7 @@ function jsonResp(body: unknown, status = 200): Response {
 
 const MEMBER_ACCESS = wireAccess({
   user_id: 'u-member-3',
+  world_access: { read_memory: 'allowed', ask_observer: 'outside_role' },
   permissions: [
     { name: 'CanReadState', held: true, tools: ['masc_status', 'masc_tasks'] },
     { name: 'CanAdmin', held: false, tools: ['masc_keeper_down'] },
@@ -183,9 +185,15 @@ describe('Members tab shows one person access', () => {
       if (url === '/api/v1/auth/members/u-member-3/access?tool=masc_keeper_down') {
         return jsonResp({
           ...MEMBER_ACCESS,
+          world_access: { read_memory: 'outside_permission_set', ask_observer: 'outside_role' },
+          permissions: [{ name: 'CanReadState', held: false, tools: ['masc_status'] }],
           tool: { name: 'masc_keeper_down', answer: 'outside_role', permission: 'CanAdmin', keeper: 'none' },
         })
       }
+      if (url === '/api/v1/auth/members/u-member-3/access?tool=masc_status') return jsonResp({
+        ...MEMBER_ACCESS, user_id: 'someone-else',
+        tool: { name: 'masc_status', answer: 'allowed', permission: 'CanReadState', keeper: 'none' },
+      })
       return jsonResp({}, 404)
     })
 
@@ -219,6 +227,7 @@ describe('Members tab shows one person access', () => {
     expect(row.querySelector('[data-testid="member-access-runtimes"]')?.textContent).toContain('rt-1')
     expect(row.querySelector('[data-testid="member-access-keepers"]')?.textContent).toContain('grimja')
     expect(row.querySelector('[data-testid="member-access-pats"]')?.textContent).toContain('2')
+    expect(row.querySelector('[data-testid="world-access"] dd')?.getAttribute('data-decision')).toBe('allowed')
 
     const form = row.querySelector('[data-testid="member-access-tool-form"]')!
     const input = form.querySelector('input') as HTMLInputElement
@@ -234,6 +243,14 @@ describe('Members tab shows one person access', () => {
     const answer = row.querySelector('[data-testid="member-access-tool-answer"]')!
     expect(answer.getAttribute('data-answer')).toBe('outside_role')
     expect(answer.textContent).toContain('CanAdmin')
+    expect(row.querySelector('[data-permission="CanReadState"]')?.getAttribute('data-held')).toBe('no')
+    expect(row.querySelector('[data-testid="world-access"] dd')?.getAttribute('data-decision')).toBe('outside_permission_set')
+    fireEvent.input(input, { target: { value: 'masc_status' } })
+    expect(row.querySelector('[data-testid="member-access-tool-answer"]')).toBeNull()
+    await act(async () => { fireEvent.submit(form) })
+    await waitFor(() => expect(row.querySelector('[data-testid="member-access"] [role="alert"]')).not.toBeNull())
+    expect(row.querySelector('[data-testid="world-access"]')).toBeNull()
+    expect(row.querySelector('[data-testid="member-access-tool-answer"]')).toBeNull()
 
     // The same button closes it again.
     await act(async () => {
@@ -348,13 +365,26 @@ describe('프로필 tells a person how far they are narrowed', () => {
 
   const open = async (role: 'admin' | 'worker', access: () => Response) => {
     const sent = answering({ [`GET ${OWN_ACCESS_PATH}`]: access })
-    authSession.value = makeSignedInSession({ role })
+    authSession.value = makeSignedInSession({ role, accountId: 'u-member' })
     await act(async () => {
       render(routed(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
     return sent
   }
   const shown = () => container.querySelector('[data-testid="profile-permission-set"]')
+
+  it.each([
+    ['allowed', '#' + WORLD_LIVE_PATH],
+    ['outside_permission_set', null],
+    ['unknown_to_the_dashboard', null],
+  ])('offers the current reader a way to the World only for a positive decision (%s)', async (decision, href) => {
+    const sent = await open('worker', () => answer(wireAccess({
+      world_access: { read_memory: decision, ask_observer: 'outside_role' },
+    })))
+    await waitFor(() => expect(container.querySelector('[data-testid="world-access"]')).not.toBeNull())
+    expect(container.querySelector('[data-testid="world-access"] a')?.getAttribute('href') ?? null).toBe(href)
+    expect(sent.filter(({ route }) => route === 'GET ' + OWN_ACCESS_PATH)).toHaveLength(1)
+  })
 
   it('names the set of a Member and what it closes', async () => {
     await open('worker', () => answer(wireAccess({

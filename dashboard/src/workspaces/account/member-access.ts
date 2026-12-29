@@ -9,20 +9,22 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactElement, type ReactNode, useEffect, useState, type SyntheticEvent } from 'react'
+import { type ReactElement, type ReactNode, useCallback, useEffect, useState, type SyntheticEvent } from 'react'
 import { ShortId } from '../../components/common/short-id'
-import { apiGet, type ApiError } from '../../core/transport'
+import { apiGet } from '../../core/transport'
 import { asCount } from '../../lib/json-coerce'
-import type { Result } from '../../lib/result'
 import { useLatestRead } from '../../lib/use-request'
+import { WorldAccessSummary } from './world-access'
 import {
   decodeHeld,
   decodeMemberRole,
   decodeMemberStatus,
+  decodeWorldAccess,
   safeTimestampMs,
   type HeldChange,
   type MemberRole,
   type MemberStatus,
+  type WorldAccess,
 } from './wire'
 import { isRecord } from '../../lib/type-guards'
 import { formatUtcTime } from './words'
@@ -130,6 +132,7 @@ export interface MemberAccess {
   readonly held: readonly HeldChange[]
   /** Active and holding no reduction: the only state in which the person acts at all. */
   readonly acts: boolean
+  readonly worldAccess: WorldAccess | null
   readonly permissionSet: MemberPermissionSet | null
   readonly permissions: readonly PermissionRow[]
   readonly runtimes: readonly OwnedRuntime[]
@@ -290,6 +293,7 @@ export function decodeMemberAccess(raw: unknown): MemberAccess {
     status: decodeMemberStatus(raw.status),
     held: decodeHeld(raw.held),
     acts: raw.acts,
+    worldAccess: decodeWorldAccess(raw.world_access),
     permissionSet,
     permissions,
     runtimes,
@@ -317,28 +321,31 @@ export function accessPath(userId: string, tool?: string): string {
   return tool === undefined ? base : `${base}?tool=${encodeURIComponent(tool)}`
 }
 
-function fetchAccess(path: string, signal: AbortSignal): Promise<Result<MemberAccess, ApiError>> {
-  return apiGet<MemberAccess>(path, { signal, decode: decodeMemberAccess })
-}
-
 export type AccessRead =
   | { readonly kind: 'reading' }
   | { readonly kind: 'failed'; readonly message: string }
   | { readonly kind: 'read'; readonly access: MemberAccess }
 
-/** Reads the access at `path` when the component opens. */
-export function useAccessRead(path: string): AccessRead {
+/** A tool query returns the complete current access record. Publish the
+ * two together, or neither if the subject or the request has changed. */
+export function useAccessRead(userId: string, subject: 'self' | 'member' = 'member') {
   const [shown, setShown] = useState<AccessRead>({ kind: 'reading' })
   const { run: read } = useLatestRead()
-  useEffect(() => {
+  const lookup = useCallback((tool?: string) => {
+    const path = subject === 'self' ? OWN_ACCESS_PATH : accessPath(userId, tool)
     setShown({ kind: 'reading' })
     void read(async (signal, wanted) => {
-      const res = await fetchAccess(path, signal)
+      const res = await apiGet<MemberAccess>(path, { signal, cache: 'no-store', decode: decodeMemberAccess })
       if (!wanted()) return
+      if (res.ok && (res.value.userId !== userId || res.value.tool?.name !== tool)) {
+        setShown({ kind: 'failed', message: '요청한 계정이나 도구의 권한을 확인할 수 없습니다.' })
+        return
+      }
       setShown(res.ok ? { kind: 'read', access: res.value } : { kind: 'failed', message: res.error.message })
     })
-  }, [path, read])
-  return shown
+  }, [subject, userId, read])
+  useEffect(() => { lookup() }, [lookup])
+  return { shown, lookup }
 }
 
 // ── words ───────────────────────────────────────────────────────────────
@@ -476,38 +483,62 @@ function accountRow(account: OwnedAccount): ReactElement {
 }
 
 export function MemberAccessPanel({ userId }: { readonly userId: string }): ReactElement {
-  const shown = useAccessRead(accessPath(userId))
+  const { shown, lookup } = useAccessRead(userId)
   const [toolName, setToolName] = useState('')
-  const [check, setCheck] = useState<ToolCheck | null>(null)
-  const [checkError, setCheckError] = useState<string | null>(null)
-  const { loading: checking, run: ask } = useLatestRead()
+  const checking = shown.kind === 'reading'
+  const access = shown.kind === 'read' ? shown.access : null
+  const check = access?.tool
 
   const askTool = () => {
     const name = toolName.trim()
-    if (name === '') return
-    setCheckError(null)
-    void ask(async (signal, wanted) => {
-      const res = await fetchAccess(accessPath(userId, name), signal)
-      if (!wanted()) return
-      setCheck(res.ok ? res.value.tool : null)
-      setCheckError(res.ok ? null : res.error.message)
-    })
+    if (name && !checking) lookup(name)
   }
 
-  if (shown.kind === 'reading') {
-    return html`<div className="ap-inline-panel" data-testid="member-access"><p className="ap-muted">권한을 읽는 중…</p></div>`
-  }
-  if (shown.kind === 'failed') {
-    return html`<div className="ap-inline-panel ap-inline-panel--err" data-testid="member-access" role="alert">${shown.message}</div>`
-  }
-  const { access } = shown
   return html`
-    <div className="ap-inline-panel ap-inline-panel--col" data-testid="member-access">
+    <div className="ap-inline-panel ap-inline-panel--col" data-testid="member-access" aria-busy=${checking}>
+      ${checking && html`<p className="ap-muted" role="status">권한을 읽는 중…</p>`}
+      ${shown.kind === 'failed' && html`
+        <p className="ap-field-error" role="alert">${shown.message}</p>
+        <button type="button" className="btn-ghost" onClick=${() => lookup()}>권한 다시 확인</button>
+      `}
+      ${access && html`<${AccessDetails} access=${access} />`}
+      <form
+        className="ap-form-row"
+        data-testid="member-access-tool-form"
+        onSubmit=${(e: SyntheticEvent) => { e.preventDefault(); askTool() }}
+      >
+        <label className="ap-field ap-field--grow">
+          <span>도구 사용 가능 여부 확인</span>
+          <input
+            className="ap-input mono"
+            name="tool"
+            placeholder="masc_status"
+            autoComplete="off"
+            value=${toolName}
+            onInput=${(e: SyntheticEvent) => setToolName((e.currentTarget as HTMLInputElement).value)}
+          />
+        </label>
+        <button type="submit" className="btn-ghost" disabled=${checking || toolName.trim() === ''}>확인</button>
+      </form>
+      ${check && check.name === toolName.trim() && html`
+        <p data-testid="member-access-tool-answer" data-answer=${check.answer}>
+          <span className="mono">${check.name}</span> · ${toolAnswerWords(check)}
+        </p>
+      `}
+      <p className="ap-muted">토큰(PAT)으로 접속하면 해당 토큰의 범위만큼 추가로 제한됩니다.</p>
+    </div>
+  `
+}
+
+function AccessDetails({ access }: { readonly access: MemberAccess }): ReactElement {
+  return html`
+    <div className="ap-acct-stack">
       <p data-testid="member-access-acts">
         ${access.acts
           ? '현재 아래 권한으로 행동할 수 있습니다.'
           : '현재 아무 작업도 수행할 수 없습니다. 비활성이거나 보류 중인 변경이 있습니다.'}
       </p>
+      ${access.worldAccess && html`<${WorldAccessSummary} access=${access.worldAccess} />`}
       ${access.permissionSet !== null && html`
         <p
           data-testid="member-access-permission-set"
@@ -577,31 +608,6 @@ export function MemberAccessPanel({ userId }: { readonly userId: string }): Reac
           <dd data-testid="member-access-registrations">${access.openRegistrations}개</dd>
         </div>
       </dl>
-      <form
-        className="ap-form-row"
-        data-testid="member-access-tool-form"
-        onSubmit=${(e: SyntheticEvent) => { e.preventDefault(); askTool() }}
-      >
-        <label className="ap-field ap-field--grow">
-          <span>도구 사용 가능 여부 확인</span>
-          <input
-            className="ap-input mono"
-            name="tool"
-            placeholder="masc_status"
-            autoComplete="off"
-            value=${toolName}
-            onInput=${(e: SyntheticEvent) => setToolName((e.currentTarget as HTMLInputElement).value)}
-          />
-        </label>
-        <button type="submit" className="btn-ghost" disabled=${checking || toolName.trim() === ''}>확인</button>
-      </form>
-      ${checkError !== null && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${checkError}</div>`}
-      ${check !== null && html`
-        <p data-testid="member-access-tool-answer" data-answer=${check.answer}>
-          <span className="mono">${check.name}</span>: ${toolAnswerWords(check)}
-        </p>
-      `}
-      <p className="ap-muted">토큰(PAT)으로 접속하면 해당 토큰의 범위만큼 추가로 제한됩니다.</p>
     </div>
   `
 }

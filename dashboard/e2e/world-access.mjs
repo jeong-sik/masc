@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict'
+import { ROUTE } from '../src/routes/paths.ts'
+
+// Visit both ends of an invitation without issuing one. The same set
+// changes while the form is open. Its name and id stay the same.
+export async function checkWorldAccess({ page, origin, size, capture }) {
+  const on = path => url => url.origin === origin && url.pathname === path
+  const visit = path => page.goto(origin + '/dashboard/#' + path)
+  const writes = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.pathname.startsWith('/api/v1/auth/') && request.method() !== 'GET') {
+      writes.push([request.method(), url.pathname])
+    }
+  })
+  await page.route(on('/health'), async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...await response.json(), auth_methods: { github: true } } })
+  })
+  const member = { read_memory: 'allowed', ask_observer: 'outside_role' }
+  const admin = { ...member, ask_observer: 'allowed' }
+  const closed = { ...member, read_memory: 'outside_permission_set' }
+  const set = 'guest-team'
+  const name = '항만 운영팀'
+  const start = Date.now()
+  let restricted = true
+  const catalog = []
+  await page.route(on('/api/v1/auth/permission-sets'), async route => {
+    catalog.push(restricted)
+    await route.fulfill({ json: {
+      world_access: { admin, member },
+      permission_sets: [{
+        permission_set_id: set, name, permissions: restricted ? [] : ['CanReadState'],
+        scope: { runtimes: [], allowed_effects: [] }, holders: [], open_invitations: 0, open_registrations: 0,
+        revocation_pending: false, created_at_ms: start, revised_at_ms: restricted ? start : Date.now(),
+        world_access: restricted ? closed : member,
+      }],
+      member_permissions: ['CanReadState', 'CanAddTask'], effects: ['read_state'],
+    } })
+  })
+  const visits = []
+  const describe = async (scope, access, label) => {
+    const card = scope.getByTestId('world-access')
+    await card.locator('dd').first().and(page.locator('[data-decision="' + access.read_memory + '"]')).waitFor()
+    await card.locator('dd').last().and(page.locator('[data-decision="' + access.ask_observer + '"]')).waitFor()
+    await card.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    assert(await card.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth))
+    visits.push([label, access.read_memory, access.ask_observer])
+    await capture(page, size + '-world-access-' + label)
+  }
+  await visit(ROUTE.accountInvites)
+  const invites = page.getByTestId('account-invites-tab')
+  const chooser = invites.locator('select[name=permission_set_id]')
+  await chooser.selectOption(set)
+  await describe(invites, closed, 'restricted')
+  await invites.locator('select[name=role]').selectOption('admin')
+  await describe(invites, admin, 'admin')
+  await invites.locator('select[name=role]').selectOption('member')
+  assert.equal(await chooser.inputValue(), set)
+  restricted = false
+  await invites.getByRole('button', { name: '권한 다시 확인' }).click()
+  await describe(invites, member, 'revised')
+  assert.equal(await chooser.inputValue(), set)
+  assert.equal(catalog.at(0), true)
+  assert.equal(catalog.at(-1), false)
+
+  await visit(ROUTE.accountAllowlist)
+  const allowed = page.getByTestId('account-allowlist-tab')
+  await allowed.locator('select[name=permission_set_id]').selectOption(set)
+  await describe(allowed, member, 'allowlist')
+  assert.deepEqual(writes, [])
+  console.info(size, 'World access', { visits, catalog, writes })
+}

@@ -101,7 +101,7 @@ export function mountStudio(host, bridge) {
       <button data-el="import">파일 열기</button><input data-el="file" type="file" accept=".wav,.wave,.mid,.midi,.rmi,.rmid,${scoreExtensions.join(',')},.cpr,.dawproject" hidden>
       <details class="ms-popover ms-import-details" data-el="warnings" hidden><summary>가져오기 정보</summary><div><ul data-el="warningList"></ul></div></details>
       <button data-el="cprShow" hidden>Cubase 편곡 보기</button>
-      <button class="ms-primary" data-el="save">저장</button>
+      <button class="ms-primary" data-el="save" aria-keyshortcuts="Control+S Meta+S" title="프로젝트 저장 (⌘S · Ctrl+S)">저장</button>
       <details class="ms-popover ms-keeper" data-el="keeperMenu" hidden></details>
       <details class="ms-popover ms-files" data-el="fileMenu"><summary aria-label="프로젝트 파일 작업" title="파일 작업">···</summary><div>
         <button data-el="copy">다른 이름으로 저장</button><button data-el="reload">저장본 다시 열기</button>
@@ -185,17 +185,17 @@ export function mountStudio(host, bridge) {
           <div data-el="paper" hidden></div>
           <p data-el="unavailable" role="status" hidden></p>
           <div class="ms-roll" data-el="roll"></div>
-          <div class="ms-inspector"><span class="ms-note-name" data-el="noteName"></span>
-            <label>음높이 <input data-el="pitch" type="number" min="0" max="127"></label>
-            <label>시작 박 <input data-el="tick" type="number" min="0" step="any"></label>
-            <label>길이(박) <input data-el="duration" type="number" min="0" step="any"></label>
-            <label>세기 <input data-el="velocity" type="number" min="1" max="127"></label>
+          <div class="ms-inspector" data-el="properties" role="group" aria-label="음표 속성"><span class="ms-note-name" data-el="noteName"></span>
+            <label title="MIDI 음높이 0–127">음높이 <input data-el="pitch" type="number" min="0" max="127"></label>
+            <label title="곡 처음이 0박입니다. 4분음표를 한 박으로 셉니다.">시작 박 <input data-el="tick" type="number" min="0" step="any"></label>
+            <label title="4분음표 길이는 1박입니다.">길이(박) <input data-el="duration" type="number" min="0" step="any"></label>
+            <label title="MIDI 세기 1–127">세기 <input data-el="velocity" type="number" min="1" max="127"></label>
             <button data-el="insert" title="입력 후 다음 위치로 진행 (피아노롤에서 Enter)">음표 입력 ↵</button>
             <button data-el="rest" title="선택한 음표를 쉼표로 바꾸거나 커서를 한 음가만큼 진행 (피아노롤에서 R)">쉼표 R</button>
             <button data-el="tie" title="같은 높이의 바로 다음 음표와 연결 (피아노롤에서 T)">붙임줄 T</button>
             <button data-el="setLength" title="선택한 음표에 현재 음가와 리듬 적용">음가 적용</button>
             <button data-el="quantize" title="선택한 음표의 시작을 격자에 맞춤 (피아노롤에서 Q)">격자 맞춤</button>
-            <button data-el="apply">적용</button><button data-el="delete">삭제</button>
+            <button data-el="apply" title="선택한 음표에 적용 (입력 칸에서 Enter · Esc 취소)">적용</button><button data-el="delete">삭제</button>
             <div class="ms-group"><button data-el="copyNotes" title="선택한 음표 복사 (피아노롤에서 ⌘C·Ctrl+C)">복사</button>
               <button data-el="pasteNotes" title="복사한 음표를 커서나 재생 위치의 박에 붙여넣기 (피아노롤에서 ⌘V·Ctrl+V)">붙여넣기</button>
               <button data-el="repeatNotes" title="선택한 음표를 바로 뒤 박부터 한 번 더 (피아노롤에서 ⌘D·Ctrl+D)">반복</button></div>
@@ -382,7 +382,7 @@ export function mountStudio(host, bridge) {
     }
   }
   function beforeUnload(e) {
-    if (song && dirty() || gpEditor?.dirty()) {
+    if (song && (dirty() || pendingValues()) || gpEditor?.dirty()) {
       e.preventDefault()
       e.returnValue = ''
     }
@@ -425,7 +425,10 @@ export function mountStudio(host, bridge) {
     if (follow && !roll.dragging() && (tick < first || tick >= first + song.ppq * span())) {
       first = Math.floor(tick / (song.ppq * span())) * song.ppq * span()
       // Paging the hidden roll would cancel an in-progress staff drag.
-      if (view === 'roll') drawRoll()
+      if (view === 'roll') {
+        if (pendingValues()) roll.viewport(first, high, span())
+        else drawRoll()
+      }
     } else roll.position(tick)
   }
   const notePlayer = bridge.createPlayer({ began() {}, place() {}, ended() {}, loading() {}, failed: fail })
@@ -670,6 +673,7 @@ export function mountStudio(host, bridge) {
   ui.zoom.title = 'Alt + 휠 확대·축소 · Shift + 휠 가로 이동 · F 선택 위치 · Shift + 방향키 길이·옥타브'
   const roll = pianoRoll(ui.roll, palette, {
     zoom: zoomRoll,
+    inspect: inspectNote,
     zoomKeys() {
       const pitch = lead()?.pitch ?? entry?.pitch ?? high - octaves * 6
       octaves = octaves === 2 ? 1 : 2
@@ -750,6 +754,7 @@ export function mountStudio(host, bridge) {
   })
   const notation = scoreWorkspace(ui, { ...bridge, arrangements, active }, {
     message,
+    inspect: inspectNote,
     command(name) { ui[name].click() },
     openRange: proposals && (at => openRangeMenu(selectedTrack, at)),
     extend: direction => rangeKey(selectedTrack, direction, true),
@@ -1202,7 +1207,30 @@ export function mountStudio(host, bridge) {
     // Notes keep their places to each other. A length or velocity is typed for all.
     const move = shifted(pickedNotes(), { tick: to.tick - from.tick, pitch: to.pitch - from.pitch }, step())
     const typed = Object.fromEntries(['duration', 'velocity'].filter((f) => ui[f].value !== '').map((f) => [f, to[f]]))
-    changeNotes((n) => ({ ...move(n), ...typed }))
+    return changeNotes((n) => ({ ...move(n), ...typed }))
+  }
+  function inspectNote() {
+    if (busy || ui.apply.disabled || !lead()) return
+    ui.pitch.focus({ preventScroll: true })
+    ui.pitch.select()
+    ui.properties.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+  function commitProperties() {
+    const result = editFromRoll(applyValues)
+    if (result === 'unchanged') drawRoll()
+    return result === 'draft_changed' || result === 'unchanged'
+  }
+  function commitPending() {
+    return !pendingValues() || commitProperties()
+  }
+  function finishProperties(cancel) {
+    if (cancel) drawRoll()
+    else if (!commitProperties()) return
+    if (view === 'score') ui.paper.focus()
+    else {
+      roll.focus()
+      roll.reveal()
+    }
   }
   function quantizeNotes() {
     if (busy || !picked.length || sourceOnly()) return
@@ -1267,7 +1295,7 @@ export function mountStudio(host, bridge) {
       tick: Math.round(ui.tick.valueAsNumber * song.ppq),
       duration: Math.round(ui.duration.valueAsNumber * song.ppq),
     }
-    for (const field of mixed) if (ui[field].value === '') n[field] = lead()[field]
+    for (const field of mixed) if (ui[field].value === '' && !ui[field].validity.badInput) n[field] = lead()[field]
     if (
       !fields.every((k) => Number.isSafeInteger(n[k])) ||
       n.pitch < 0 ||
@@ -1281,6 +1309,16 @@ export function mountStudio(host, bridge) {
     }
     return n
   }
+  // A partially entered number stays out of the draft until Apply or Save.
+  const shownValues = () => fields.map(name => ui[name].value)
+  let drawnValues = []
+  const pendingValues = () => song?.kind !== 'audio' && !ui.editor.hidden && !ui.apply.disabled &&
+    fields.some((name, i) => ui[name].value !== drawnValues[i] || ui[name].validity.badInput)
+  function showSaveState(pending = false) {
+    updateControl(ui.save, { disabled: !song || inspecting || busy || !(dirty() || pending) })
+    writeLabel(ui.saved, pending ? '속성 입력 중' : dirty() ? '편집 중' : '저장됨')
+  }
+  ui.properties.oninput = () => showSaveState(pendingValues())
   function drawRoll() {
     if (!song || !track()) return
     const t = track(),
@@ -1315,6 +1353,9 @@ export function mountStudio(host, bridge) {
     ui.tick.value = at.tick / song.ppq
     ui.velocity.value = mixed.includes('velocity') ? '' : at.velocity
     ui.duration.value = mixed.includes('duration') ? '' : (n?.duration ?? step()) / song.ppq
+    drawnValues = shownValues()
+    const readOnly = !editable
+    for (const field of fields) if (ui[field].readOnly !== readOnly) ui[field].readOnly = readOnly
     const locked = busy || !editable
     const disabled = locked || !n
     for (const button of [ui.apply, ui.delete, ui.quantize, ui.repeatNotes]) updateControl(button, { disabled })
@@ -1324,6 +1365,7 @@ export function mountStudio(host, bridge) {
     updateControl(ui.pasteNotes, { disabled: locked || !phrase })
     updateControl(ui.insert, { disabled: locked })
     updateControl(ui.rest, { disabled: locked })
+    showSaveState()
     drawNotation()
   }
   function drawScore(updateCursor = true) {
@@ -1499,7 +1541,7 @@ export function mountStudio(host, bridge) {
     ui.audio.hidden = !audio || inspecting
     ui.start.hidden = !!song || inspecting
     ui.inspect.hidden = !inspecting
-    ui.save.disabled = !song || inspecting || busy || !dirty()
+    showSaveState()
     ui.fileMenu.hidden = !song || inspecting
     selectAccess?.(inspecting || busy ? undefined : song)
     ui.warnings.hidden = inspecting || !song?.warnings?.length
@@ -1517,7 +1559,6 @@ export function mountStudio(host, bridge) {
     }
     if (!song) return
     writeLabel(ui.name, song.title)
-    writeLabel(ui.saved, dirty() ? '편집 중' : '저장됨')
     ui.original.hidden = !audio && !song.source
     ui.gpTextCopy.hidden = !bridge.notationEngine || song.kind !== 'gp' || !song.source || !gpBinaryFile(song.source.name)
     ui.exportGp.hidden = song.id.startsWith('native-') || (!song.gpSource && !['phrase', 'midi', 'dawproject'].includes(song.kind))
@@ -1774,7 +1815,7 @@ export function mountStudio(host, bridge) {
     }
   }
   function discard() {
-    return !song || !dirty() || window.confirm('저장하지 않은 편집을 버리고 여시겠습니까?')
+    return !song || !(dirty() || pendingValues()) || window.confirm('저장하지 않은 편집을 버리고 여시겠습니까?')
   }
   function libraryStatus(text, failed = false) {
     for (const el of [ui.libraryStatus, ui.recentStatus]) {
@@ -1870,15 +1911,16 @@ export function mountStudio(host, bridge) {
     }
     ;({ past, future } = stepsOnTop({ past: [...past, stepTo(here)], future }, saved, before, theirs))
     // Values that are typed and not applied yet stay in their fields.
-    const shown = () => fields.map((name) => ui[name].value), typed = shown()
+    const typed = shownValues()
     if (!audio) drawRoll()
-    const drawn = shown()
+    const drawn = shownValues()
     refused = undefined
     song = saved
     baseline = theirs
     draft = next
     render()
     fields.forEach((name, i) => { if (typed[i] !== drawn[i]) ui[name].value = typed[i] })
+    if (!audio) showSaveState(pendingValues())
     if (!audio) refreshSound()
     remember()
     return { reimported, changed: audio ? [] : changedTracks(here, next) }
@@ -2271,8 +2313,10 @@ export function mountStudio(host, bridge) {
   listen(ui.reload, () => {
     if (discard()) return operation(() => open({ op: 'open', id: song.id }, { reload: true }))
   })
-  listen(ui.save, () =>
-    operation(async () => {
+  function save() {
+    // Don't send an older draft when an unfinished edit cannot be applied.
+    if (!commitPending() || ui.save.disabled) return
+    return operation(async () => {
       let result
       try {
         result = await saveProject({ op: 'save', ...body() })
@@ -2302,23 +2346,23 @@ export function mountStudio(host, bridge) {
         remember()
         message('저장했습니다.')
       }
-    }),
-  )
-  listen(ui.copy, () =>
-    operation(async () => {
-      const title = window.prompt('새 프로젝트 제목', song.title + ' (편집본)')?.trim()
-      if (title) await open({ op: 'save-as', ...body(), title })
-    }),
-  )
-  listen(ui.export, () =>
-    operation(async () => {
+    })
+  }
+  listen(ui.save, save)
+  listen(ui.copy, () => {
+    const title = window.prompt('새 프로젝트 제목', song.title + ' (편집본)')?.trim()
+    if (title && commitPending()) return operation(() => open({ op: 'save-as', ...body(), title }))
+  })
+  listen(ui.export, () => {
+    if (!commitPending()) return
+    return operation(async () => {
       const audio = song.kind === 'audio'
       const f = await bridge.command({ op: 'export', format: audio ? 'wav' : 'midi', ...body() })
       if (active()) download(f, audio ? 'audio/wav' : 'audio/midi')
-    }),
-  )
+    })
+  })
   listen(ui.exportWave, () => {
-    if (waveExport || busy || !song || song.kind === 'audio') return
+    if (waveExport || busy || !song || song.kind === 'audio' || !commitPending()) return
     stop(false)
     notePlayer.stop()
     const original = draft
@@ -2337,7 +2381,7 @@ export function mountStudio(host, bridge) {
       closed() { waveExport = null; if (active()) ui.fileMenu.querySelector('summary').focus() },
     })
   })
-  listen(ui.exportGp, () => operation(async () => {
+  listen(ui.exportGp, () => commitPending() && operation(async () => {
     const file = await bridge.command({ op: 'export', format: 'gp', ...body() })
     if (active()) {
       download(file, 'application/octet-stream')
@@ -2514,18 +2558,46 @@ export function mountStudio(host, bridge) {
   let byKeyboard = false
   const focused = (e) => { byKeyboard = e.target.matches(':focus-visible') }
   host.addEventListener('focusin', focused)
+  async function saveByKey(target) {
+    const id = song.id
+    await save()
+    // Making the editor inert while saving can move focus back to the page.
+    if (active() && !busy && song?.id === id && document.activeElement === document.body &&
+        host.contains(target)) target.focus({ preventScroll: true })
+  }
   function keys(e) {
     // After most clicks nothing here holds the focus. Then something around the Studio gets the keys:
     // the part of the page that it is in, or the page itself.
     if (e.defaultPrevented || !(host.contains(e.target) || e.target.contains(host))) return
     if (e.isComposing || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return
-    // Fields that take text keep these keys for it. A slider does not.
-    if (!song || inspecting || e.target.matches('textarea, input:not([type=range])')) return
+    if (!song || inspecting) return
     const alone = !(e.shiftKey || e.ctrlKey || e.altKey || e.metaKey)
-    if (song.kind !== 'audio' && !e.ctrlKey && !e.metaKey && !e.altKey && keyName(e) === 'l' &&
-        (e.target === ui.paper || ui.roll.contains(e.target) || ui.tracks.contains(e.target) && e.target.matches('canvas[data-range]'))) {
+    const property = fields.some(name => e.target === ui[name])
+    const editor = e.target === ui.paper || ui.roll.contains(e.target)
+    const free = !busy && !e.repeat && !held.size && !roll.dragging()
+    const typing = e.target.matches('textarea, input:not([type=range])') || e.target.isContentEditable
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && keyName(e) === 's' &&
+        host.contains(e.target) && (!typing || property)) {
       e.preventDefault()
-      if (!busy && !e.repeat && !held.size && !roll.dragging()) {
+      if (free) void saveByKey(e.target).catch(fail)
+      return
+    }
+    if (property && alone && !ui.apply.disabled && (e.key === 'Enter' || e.key === 'Escape')) {
+      e.preventDefault()
+      if (free) finishProperties(e.key === 'Escape')
+      return
+    }
+    // Fields that take text keep these keys for it. A slider does not.
+    if (typing) return
+    if (editor && alone && keyName(e) === 'i' && !ui.apply.disabled) {
+      e.preventDefault()
+      if (free) inspectNote()
+      return
+    }
+    if (song.kind !== 'audio' && !e.ctrlKey && !e.metaKey && !e.altKey && keyName(e) === 'l' &&
+        (editor || ui.tracks.contains(e.target) && e.target.matches('canvas[data-range]'))) {
+      e.preventDefault()
+      if (free) {
         if (e.shiftKey) repeatSelection()
         else ui.loop.click()
       }

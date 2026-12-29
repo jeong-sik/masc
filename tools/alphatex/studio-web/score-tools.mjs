@@ -31,6 +31,7 @@ export function scoreTools(host, actions) {
     <button data-tool="loop" aria-pressed="false" aria-keyshortcuts="Shift+L" title="선택한 마디를 처음부터 반복 재생 (Shift+L)">↻ 선택 반복</button>
     <button data-tool="pick">구간 음표 선택</button>
     <button data-tool="clear" aria-keyshortcuts="Escape" title="음표와 마디 선택 해제 (Esc)">선택 해제</button>
+    <button data-tool="properties" aria-keyshortcuts="I" title="선택한 음표의 속성 편집 (I)">음표 속성 I</button>
     <details data-tool="barMenu" class="ms-popover">
       <summary>마디</summary>
       <div>
@@ -174,6 +175,7 @@ export function scoreTools(host, actions) {
   on('loop', actions.loop)
   on('pick', actions.pick)
   on('clear', actions.clearSelection)
+  on('properties', actions.inspect)
   on('convert', actions.convert)
   on('insertForm', submit => actions.bars({ kind: 'insert', count: ui.count.valueAsNumber, after: submit === ui.after }))
   on('duplicate', () => actions.bars({ kind: 'duplicate' }))
@@ -227,6 +229,7 @@ export function scoreTools(host, actions) {
       pressed: !!range && loop?.startTick === range.startTick && loop?.endTick === range.endTick })
     updateControl(ui.pick, { disabled: !range })
     updateControl(ui.clear, { disabled: !range && !next.picked.size && !next.entry })
+    updateControl(ui.properties, { hidden: next.view !== 'score' || !writable, disabled: !next.picked.size })
     updateControl(ui.prev, { disabled: !range || !range.startTick })
     updateControl(ui.next, { disabled: !range || range.endTick >= horizon })
     updateControl(ui.barMenu, { hidden: !canStructure || !range })

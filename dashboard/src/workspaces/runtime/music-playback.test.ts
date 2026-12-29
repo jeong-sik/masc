@@ -1218,6 +1218,109 @@ it('keeps a stationary entry at its pressed key but cancels an actual drag when 
   await vi.waitFor(() => expect(kept.notes()).toEqual([[[0, 60], [720, 60]]]))
 })
 
+it('takes a selected note to the inspector, rejects invalid edits and returns to the same editor', async () => {
+  const kept = savedSong(midiSourceFromTracks([[
+    ...track(0, 'Keys', 60).slice(0, 3),
+    { kind: 'channel', tick: 480, bytes: [0x90, 62, 80] },
+    { kind: 'channel', tick: 960, bytes: [0x80, 62, 0] },
+    { kind: 'meta', tick: 5760, type: 0x2f, data: [] },
+  ]], { ppq: 480 }))
+  const { host, field, command, moveTo } = await studio(kept.open(), 'Keys', kept.reply)
+  const { roll, pointer } = notesOf(field)
+  const key = (target: Element, key: string, options: KeyboardEventInit = {}) =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }))
+  const type = (name: string, value: string) => {
+    field(name).value = value
+    field(name).dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  const save = () => command.mock.calls.filter(([request]) => request.op === 'save')
+  const properties = host.querySelector<HTMLButtonElement>('.ms-roll-properties')!
+  expect(properties.hidden).toBe(true)
+  expect(key(roll, 'i')).toBe(true)
+  pointer('pointerdown', 80, 150)
+  pointer('pointerup', 80, 150)
+  expect(properties.hidden).toBe(false)
+  properties.click()
+  expect(document.activeElement).toBe(field('pitch'))
+  type('pitch', '128')
+  expect(key(field('pitch'), 'Enter')).toBe(false)
+  expect(document.activeElement).toBe(field('pitch'))
+  expect(field('undo').disabled).toBe(true)
+  type('pitch', '62')
+  type('tick', '1')
+  expect(field('save').disabled).toBe(false)
+  field('save').click()
+  expect(save()).toHaveLength(0)
+  expect(field('undo').disabled).toBe(true)
+  expect(key(field('tick'), 'Escape')).toBe(false)
+  expect([field('pitch').value, field('tick').value]).toEqual(['60', '0'])
+  expect(field('save').disabled).toBe(true)
+  expect(document.activeElement).toBe(roll)
+  expect(key(roll, 'ㅑ', { code: 'KeyI' })).toBe(false)
+  expect(document.activeElement).toBe(field('pitch'))
+  type('pitch', '65')
+  moveTo(2400)
+  expect(field('pitch').value).toBe('65')
+  key(field('pitch'), 'Enter')
+  expect(document.activeElement).toBe(roll)
+  expect(field('undo').disabled).toBe(false)
+  field('scoreView').click()
+  field('scoreTools').querySelector<HTMLButtonElement>('[data-tool=properties]')!.click()
+  expect(document.activeElement).toBe(field('pitch'))
+  type('velocity', '73')
+  key(field('velocity'), 'Enter')
+  expect(document.activeElement).toBe(field('paper'))
+  key(field('paper'), 'i')
+  expect(document.activeElement).toBe(field('pitch'))
+  type('velocity', '0')
+  expect(key(field('velocity'), 's', { metaKey: true })).toBe(false)
+  expect(save()).toHaveLength(0)
+  expect(field('velocity').value).toBe('0')
+  type('velocity', '75')
+  expect(key(field('velocity'), 's', { ctrlKey: true })).toBe(false)
+  await vi.waitFor(() => expect(field('save').disabled && !field('editor').inert).toBe(true))
+  expect(save()).toHaveLength(1)
+  expect(kept.open().tracks[0]!.notes).toMatchObject([
+    { tick: 0, pitch: 65, velocity: 75 }, { tick: 480, pitch: 62, velocity: 80 },
+  ])
+  field('undo').click()
+  expect(field('velocity').value).toBe('73')
+  field('redo').click()
+  expect(field('velocity').value).toBe('75')
+})
+
+it('saves a group edit without filling mixed values or taking shortcuts outside the focused editor', async () => {
+  const kept = savedSong(midiSourceFromTracks([[
+    ...track(0, 'Keys', 60).slice(0, 3),
+    { kind: 'channel', tick: 480, bytes: [0x90, 62, 70] },
+    { kind: 'channel', tick: 960, bytes: [0x80, 62, 0] },
+    { kind: 'meta', tick: 1920, type: 0x2f, data: [] },
+  ]], { ppq: 480 }))
+  const { field, command } = await studio(kept.open(), 'Keys', kept.reply)
+  const { roll } = notesOf(field)
+  const save = (target: Element, options: KeyboardEventInit = {}) => target.dispatchEvent(new KeyboardEvent('keydown',
+    { key: 'ㄴ', code: 'KeyS', metaKey: true, bubbles: true, cancelable: true, ...options }))
+  roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true }))
+  expect([field('velocity').value, field('duration').value]).toEqual(['', ''])
+  field('pitch').value = '64'
+  field('pitch').dispatchEvent(new Event('input', { bubbles: true }))
+  expect(save(document.body)).toBe(true)
+  expect(save(field('title'))).toBe(true)
+  expect(save(roll, { shiftKey: true })).toBe(true)
+  expect(save(roll, { isComposing: true })).toBe(true)
+  expect(save(roll, { repeat: true })).toBe(false)
+  const dialog = document.createElement('dialog')
+  dialog.open = true
+  document.body.append(dialog)
+  expect(save(roll)).toBe(true)
+  dialog.remove()
+  expect(command.mock.calls.some(([req]) => req.op === 'save')).toBe(false)
+  expect(save(roll)).toBe(false)
+  await vi.waitFor(() => expect(kept.open().tracks[0]!.notes).toMatchObject([
+    { tick: 0, pitch: 62, velocity: 90, duration: 240 }, { tick: 480, pitch: 64, velocity: 70, duration: 480 },
+  ]))
+})
+
 it('turns the page of a playing song only after a drag, which would carry the notes along', async () => {
   const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
   const { field, heard, command, moveTo } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,

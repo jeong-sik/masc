@@ -437,6 +437,49 @@ type chat_line = {
   cl_conversation_id : string option;
 }
 
+type chat_failure =
+  | Invalid_cursor
+  | Stale_cursor
+  | Invalid_row
+  | Row_exceeds_window
+  | Io_error
+
+type chat_stop = Exhausted | More_history | Read_failed of chat_failure
+
+type chat_observation =
+  | Out_of_scope
+  | Read of { lines : chat_line list; pages : int; stop : chat_stop }
+
+type chat_reader = since:float -> until:float -> limit:int -> chat_observation
+
+let chat_failure_code = function
+  | Invalid_cursor -> "invalid_cursor"
+  | Stale_cursor -> "stale_cursor"
+  | Invalid_row -> "invalid_row"
+  | Row_exceeds_window -> "row_exceeds_window"
+  | Io_error -> "io_error"
+;;
+
+let observed_chat = function
+  | Out_of_scope -> [], `Assoc [ "status", `String "out_of_scope" ]
+  | Read { lines; pages; stop } ->
+    let status, failure =
+      match stop with
+      | Exhausted -> "complete", None
+      | More_history -> "limited", None
+      | Read_failed reason ->
+        (if pages = 0 then "unreadable" else "partial"), Some (chat_failure_code reason)
+    in
+    lines,
+    `Assoc
+      [ "status", `String status
+      ; "order", `String "append"
+      ; "pages_read", `Int pages
+      ; "matched_lines", `Int (List.length lines)
+      ; "read_failure", Json_encode.string_opt failure
+      ]
+;;
+
 (* Map keeper chat lines into timeline events. Granularity mirrors
    [message_events]: one event per user/assistant line. That store is the
    sole record of keeper<->operator conversation turns — the activity-event
@@ -504,23 +547,31 @@ let add_to_summary summary event =
 (* Build the full timeline. [load_chat] is the keeper-aware chat reader
    injected by the caller (see [chat_line]); it defaults to producing no
    chat events so this module never depends on the keeper subsystem. *)
-let build_timeline ?(load_chat = fun ~agent_name:_ -> ([] : chat_line list))
+let build_timeline ?load_chat
     (config : Workspace.config) ~agent_name ~since_hours ~limit
     ~include_tasks ~include_tool_calls =
   let open Result.Syntax in
   let now = Time_compat.now () in
   let cutoff = now -. (since_hours *. Masc_time_constants.hour) in
+  let limit = max 0 limit in
+  let lookahead = if limit = max_int then limit else limit + 1 in
   let+ activity_evts, unreadable_activity_rows =
-    activity_events config ~agent_name ~cutoff ~limit ~include_tool_calls
+    activity_events config ~agent_name ~cutoff ~limit:lookahead ~include_tool_calls
   in
+  let chat =
+    match load_chat with
+    | None -> Out_of_scope
+    | Some read -> read ~agent_name ~since:cutoff ~until:now ~limit:(max 1 limit)
+  in
+  let lines, chat_observation = observed_chat chat in
   let agent_evts, session_observation = agent_events config ~agent_name in
   let all_events =
     let task_evts =
       if include_tasks then task_events config ~agent_name
       else []
     in
-    let msg_evts = message_events config ~agent_name ~limit in
-    let chat_evts = chat_events (load_chat ~agent_name) in
+    let msg_evts = message_events config ~agent_name ~limit:lookahead in
+    let chat_evts = chat_events lines in
     agent_evts @ task_evts @ msg_evts @ activity_evts @ chat_evts
   in
   (* Filter by time cutoff and sort chronologically. [stable_sort] (not
@@ -547,6 +598,13 @@ let build_timeline ?(load_chat = fun ~agent_name:_ -> ([] : chat_line list))
       skip drop filtered
     else filtered
   in
+  let limit_exceeded =
+    if List.length filtered > limit then `Bool true
+    else
+      match chat with
+      | Read { stop = (More_history | Read_failed _); _ } -> `Null
+      | Read { stop = Exhausted; _ } | Out_of_scope -> `Bool false
+  in
   let summary = List.fold_left add_to_summary empty_summary events in
   (* Active duration: time between first and last event *)
   let active_duration_minutes =
@@ -570,6 +628,8 @@ let build_timeline ?(load_chat = fun ~agent_name:_ -> ([] : chat_line list))
       ("events", `List (List.map event_to_json events));
       ("unreadable_activity_rows", `Int unreadable_activity_rows);
       ("session_observation", session_observation);
+      ("chat_observation", chat_observation);
+      ("limit_exceeded", limit_exceeded);
       ( "summary",
         `Assoc
           ([
@@ -591,7 +651,7 @@ let schemas : Masc_domain.tool_schema list = Tool_schemas_agent_timeline.schemas
 type target =
   | Keeper of
       { keeper_name : Keeper_id.Keeper_name.t
-      ; load_chat : Keeper_id.Keeper_name.t -> chat_line list
+      ; load_chat : Keeper_id.Keeper_name.t -> chat_reader
       }
   | Agent of string
 

@@ -118,8 +118,14 @@ let test_unusable_readings () =
       check int "fractional output never truncated" 1 (count "output_tokens" "invalid_turns");
       check int "negative and untrusted tokens" 2 (count "input_tokens" "invalid_turns");
       check int "missing report can't assert zero price" 1 (count "cost_usd" "missing_turns");
-      check int "malformed and untrusted charges" 2 (count "cost_usd" "invalid_turns");
-      check bool "no usable sum" true (measure summary "cost_usd" |> member "observed_sum" = `Null));
+      check int "malformed charge" 1 (count "cost_usd" "invalid_turns");
+      check int "reported independently of tokens" 1 (count "cost_usd" "reported_turns");
+      check (float 0.) "known charge preserved" 2.
+        (measure summary "cost_usd" |> member "observed_sum" |> to_number);
+      check bool "sum still incomplete" true (member "total_cost_usd" summary = `Null);
+      let latest = build ~limit:1 config ~agent_name:"testkeeper" |> member "summary" in
+      check (float 0.) "complete charge" 2. (member "total_cost_usd" latest |> to_number);
+      check bool "unknown input" true (member "total_input_tokens" latest = `Null));
   with_config (fun config ->
       let open Yojson.Safe.Util in
       for _ = 1 to 2 do
@@ -222,12 +228,12 @@ let append_chat_for dir ~keeper_name ~user ~assistant =
    production dispatch sites do. Exercises the tool -> keeper boundary
    inversion end to end: [build_timeline] takes only neutral chat lines,
    [Keeper_chat_timeline_source] supplies them from the chat store. *)
-let build_with_chat dir config ~agent_name =
+let build_with_chat ?(limit = 50) dir config ~agent_name =
   Lib.Tool_agent_timeline.build_timeline
     ~load_chat:(fun ~agent_name ->
       Lib.Keeper_chat_timeline_source.lines_for ~base_dir:dir
         ~keeper_name:agent_name)
-    config ~agent_name ~since_hours:24.0 ~limit:50 ~include_tasks:true
+    config ~agent_name ~since_hours:24.0 ~limit ~include_tasks:true
     ~include_tool_calls:true
   |> read
 
@@ -247,6 +253,57 @@ let test_chat_turn_surfaces () =
         (chat_field "content" json);
       check int "summary counts both chat lines" 2
         (summary_int json "chat_messages"))
+
+let chat_observation json key =
+  Yojson.Safe.Util.(json |> member "chat_observation" |> member key)
+;;
+
+let test_chat_physical_pages () =
+  with_dir_config (fun dir config ->
+    let open Yojson.Safe.Util in
+    let agent_name = "testkeeper" in
+    let path = Lib.Keeper_chat_store.chat_path ~base_dir:dir ~keeper_name:agent_name in
+    let read limit = build_with_chat ~limit dir config ~agent_name in
+    let status json = chat_observation json "status" |> to_string in
+    check string "missing file is a successful empty history" "complete" (status (read 8));
+    Fs_compat.mkdir_p (Filename.dirname path);
+    let stamp = Time_compat.now () -. 30. in
+    let row ?(role = "user") ?(ts = stamp) n =
+      Yojson.Safe.to_string
+        (`Assoc [ "id", `String ("id-" ^ string_of_int n); "role", `String role
+                ; "content", `String (string_of_int n); "ts", `Float ts ]) ^ "\n"
+    in
+    let many = List.init 402 (fun n -> row n) |> String.concat "" in
+    Fs_compat.save_file path many;
+    let all = read 500 in
+    check string "strict pages exhausted" "complete" (status all);
+    check bool "more than one physical page" true (to_int (chat_observation all "pages_read") > 1);
+    check (list string) "ties across a page boundary keep append order"
+      (List.init 402 string_of_int) (chat_field "content" all);
+    let limited = read 3 in
+    check (list string) "latest three tied rows" [ "399"; "400"; "401" ] (chat_field "content" limited);
+    check string "uninspected prefix" "limited" (status limited);
+    check bool "earlier rows may be outside the period" true (member "limit_exceeded" limited = `Null);
+    Fs_compat.save_file path
+      (row 1 ^ row 2 ^ row ~ts:(stamp -. 100000.) 3 ^ row ~role:"system" 4);
+    let filtered = read 2 in
+    check (list string) "an earlier timestamp and a system row cannot hide older matches"
+      [ "1"; "2" ] (chat_field "content" filtered);
+    check string "filtered rows still advance the cursor" "complete" (status filtered);
+    Fs_compat.save_file path ("not-json\n" ^ many);
+    let partial = read 500 in
+    check string "an older page failed" "partial" (status partial);
+    check string "safe error tag" "invalid_row" (chat_observation partial "read_failure" |> to_string);
+    check int "only the confirmed newer page" 400 (summary_int partial "chat_messages");
+    check (list string) "a short read does not touch old corruption" [ "400"; "401" ]
+      (chat_field "content" (read 2));
+    Fs_compat.save_file path (row 1 ^ "{");
+    usage_turn config [ "input_tokens", `Int 5 ];
+    let broken = read 5 in
+    check string "torn newest row distinguished from absence" "unreadable" (status broken);
+    check int "turns stay available" 1 (summary_int broken "turns_completed");
+    check int "no messages made up" 0 (summary_int broken "chat_messages"))
+;;
 
 (* Two turns keep their append order and their intra-turn order; nothing is
    re-sorted by timestamp in a way that scrambles the trace. *)
@@ -318,8 +375,12 @@ let test_self_scoped_chat_reader_blocks_cross_keeper () =
       check (list string) "own chat remains visible with surrounding whitespace"
         [ "own-q"; "own-a" ]
         (chat_field "content" (build_for "  testkeeper\t"));
+      let other = build_for "keeper-testkeeper-agent" in
       check (list string) "the other keeper's decorated name stays distinct" []
-        (chat_field "content" (build_for "keeper-testkeeper-agent")))
+        (chat_field "content" other);
+      check bool "a denied reader reveals no file status or counts" true
+        (Yojson.Safe.Util.member "chat_observation" other =
+           `Assoc [ "status", `String "out_of_scope" ]))
 
 (* [limit] counts this agent's events of every kind together, newest first,
    behind any number of another agent's. *)
@@ -350,6 +411,8 @@ let test_limit_keeps_the_agents_newest () =
             | other -> other)
           (events_list (build config ~limit:3 ~agent_name:"testkeeper"))
       in
+      check bool "the extra matching event is reported" true
+        Yojson.Safe.Util.(build config ~limit:3 ~agent_name:"testkeeper" |> member "limit_exceeded" |> to_bool);
       check (list string) "the newest three, oldest first"
         [ "turn-1"; "tool-2"; "turn-2" ] shown)
 
@@ -527,6 +590,7 @@ let () =
       ( "keeper-chat-source",
         [
           test_case "chat turn surfaces" `Quick test_chat_turn_surfaces;
+          test_case "chat pages, cutoff and failed reads" `Quick test_chat_physical_pages;
           test_case "chat ordering across turns" `Quick
             test_chat_ordering_across_turns;
           test_case "chat interleaves with autonomous" `Quick

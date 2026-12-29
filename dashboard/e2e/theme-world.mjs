@@ -11,7 +11,7 @@ import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { makeKeepersTurnsGqlEnvelope } from '../src/test-support/keepers-graphql.ts'
 import { addedEdge, claimChange, fakeWorldLog } from '../src/test-support/world-log-graphql.ts'
 import { exampleObserverLimits, worldMemoryGraphqlBody } from '../src/test-support/world-memory-graphql.ts'
-import { checkLongRead } from './theme-world-read-position.mjs'
+import { checkLongRead, checkReadingTools } from './theme-world-read-position.mjs'
 
 // Aim once. Neither a pending network request nor its answer should move
 // the active control away from the pointer or replace the focused node.
@@ -214,6 +214,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify }
   await page.locator('html[data-dashboard-look="glass"]').waitFor()
   await capture(page, size + '-memory-glass')
   await searchNow.fill('mist')
+  await checkReadingTools({ page, desk, size, capture, search: searchNow })
   await tide.click()
   await headline.waitFor()
   const paperNow = desk.getByRole('region', { name: '기억 본문' })
@@ -324,6 +325,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify }
   assert.equal(new URL(page.url()).hash, worldMemoryEventHref(46))
   assert.equal(await desk.getByRole('searchbox').count(), 0)
   assert.equal(await desk.getByRole('radio', { name: '24시간' }).count(), 0)
+  assert(await desk.getByText(/r46 · 조회 기간과 관계없이/).isVisible())
   await capture(page, size + '-memory-one-change')
   await page.goBack()
   await work.waitFor()
@@ -366,6 +368,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify }
     await page.getByTestId('lanes-look-city').click()
     await page.getByTestId('lanes-look').locator('.lk-stage canvas').first().waitFor()
   }
+  if (size === 'phone') await desk.getByRole('button', { name: '안내·도구' }).click()
   await page.getByRole('link', { name: '세계 보기', exact: true }).click()
   const world = page.getByRole('region', { name: '세계 보기', exact: true })
   const hit = name => world.getByRole('button', { name, exact: true }).click()

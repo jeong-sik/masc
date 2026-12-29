@@ -5,7 +5,7 @@ import { chordMidi, noteMidi, plainly, scaleMidi } from './note-midi.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
 import { applySourceEdits, fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, performanceMidi, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { instrumentName, instrumentOptions } from './instruments.mjs'
-import { pianoRoll, pitchName, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks } from './piano-roll.mjs'
+import { pianoRoll, pitchName, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks, keyName } from './piano-roll.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
 import { trackPanel } from './track-panel.mjs'
 import { editOverlaps, phraseOf, placed, portAt, quantized, shifted, stepOccupancy, stepPortProblem, tieTarget } from './note-edits.mjs'
@@ -498,8 +498,8 @@ export function mountStudio(host, bridge) {
     enter('idle')
   }
   function bounds() {
-    const a = Math.round(Number(ui.loopA.value) * song.ppq),
-      b = Math.round(Number(ui.loopB.value) * song.ppq)
+    const a = Math.round(ui.loopA.valueAsNumber * song.ppq),
+      b = Math.round(ui.loopB.valueAsNumber * song.ppq)
     if (!(a >= 0 && a < b && b <= maxTick))
       throw new Error('반복 범위는 곡 안에서 A보다 B가 뒤에 있어야 합니다.')
     return { startTick: a, endTick: b }
@@ -518,10 +518,8 @@ export function mountStudio(host, bridge) {
       const { startTick, endTick } = loop ?? range ?? played()
       if (endTick <= startTick) throw new Error('연습할 마디를 선택하세요.')
       stop(false)
-      ui.loopA.value = startTick / song.ppq
-      ui.loopB.value = endTick / song.ppq
-      setLoop({ startTick, endTick })
-      seek(startTick)
+      writeBounds({ startTick, endTick })
+      setLoop({ startTick, endTick }, true)
       play()
     },
   })
@@ -540,7 +538,11 @@ export function mountStudio(host, bridge) {
     ui.loopA.value = 0
     ui.loopB.value = song.meters[0].numerator * 4 / song.meters[0].denominator
   }
-  function setLoop(range) {
+  function writeBounds({ startTick, endTick }) {
+    ui.loopA.value = startTick / song.ppq
+    ui.loopB.value = endTick / song.ppq
+  }
+  function setLoop(range, fromStart = false) {
     pausedTick = null
     const previous = loop?.endTick
     loop = range
@@ -549,10 +551,20 @@ export function mountStudio(host, bridge) {
       made = null
       render()
     }
-    adjust()
+    if (fromStart && range) seek(range.startTick)
+    else adjust()
+    roll.repeat(range)
     ui.loop.setAttribute('aria-pressed', String(!!range))
     updateArrangement()
     drawNotation()
+  }
+  function repeatSelection() {
+    if (!range || busy) return
+    const { startTick, endTick } = range
+    if (loop?.startTick === startTick && loop.endTick === endTick) return setLoop(null)
+    writeBounds(range)
+    setLoop({ startTick, endTick }, true)
+    if (mode === 'idle') play()
   }
   function sourceEdits() {
     return sourceEditsFor(song, draft)
@@ -679,6 +691,7 @@ export function mountStudio(host, bridge) {
       if (!ids.length) return clearSelection()
       picked = ids
       entry = null
+      markPickedBars()
       drawRoll()
       if (audition) previewNote(lead())
     },
@@ -686,9 +699,22 @@ export function mountStudio(host, bridge) {
       if (busy || !track()) return
       picked = track().notes.map((n) => n.id)
       entry = null
+      markPickedBars()
       drawRoll()
     },
-    seek: value => { picked = []; seek(value) },
+    seek(value) {
+      if (busy) return
+      picked = []
+      const at = Math.min(value, Math.max(0, maxTick - 1))
+      markRange(selectedTrack, at, at)
+      seek(value)
+    },
+    loop(next) {
+      if (busy) return
+      if (!next) return message('곡 안에서 눈금자를 한 칸 이상 끌어 주세요.')
+      writeBounds(next)
+      setLoop(next, true)
+    },
     move(by) {
       if (busy || !track() || !writable()) return
       if (picked.length) return changeBy(by)
@@ -813,19 +839,7 @@ export function mountStudio(host, bridge) {
       seek(to.startTick)
       if (view === 'score') ui.paper.focus({ preventScroll: true })
     },
-    loop() {
-      if (!range) return
-      const { startTick, endTick } = range
-      if (loop?.startTick === startTick && loop.endTick === endTick) {
-        setLoop(null)
-        return
-      }
-      ui.loopA.value = startTick / song.ppq
-      ui.loopB.value = endTick / song.ppq
-      setLoop({ startTick, endTick })
-      seek(startTick)
-      if (mode === 'idle') play()
-    },
+    loop: repeatSelection,
     pick() {
       if (!range) return
       picked = notesIn(track(), range).map(n => n.id)
@@ -961,11 +975,20 @@ export function mountStudio(host, bridge) {
   // Follow the note across a page or octave boundary on both edit and undo.
   // A mixer or notation change should leave a manually scrolled view alone.
   function applyDraft(next) {
-    const before = !next.audioEdit && view === 'roll' && lead()
+    const editingRoll = !next.audioEdit && view === 'roll' && picked.length > 0
+    const before = editingRoll && lead()
+    const notes = editingRoll && track()?.notes
     draft = next
-    const after = before && lead()
-    if (after && (before.tick !== after.tick || before.pitch !== after.pitch))
+    const after = editingRoll && lead()
+    if (after && (before?.tick !== after.tick || before?.pitch !== after.pitch))
       show(after.tick, after.pitch)
+    if (after && notes !== track()?.notes) {
+      // render() will derive the new bars from these ticks after recalculating
+      // the length of the song. A move can extend the song beyond its old end.
+      const { start, last } = pickedSpan()
+      rangeAnchor = start
+      rangeFocus = last
+    }
     render()
   }
   function commit(next) {
@@ -1268,6 +1291,7 @@ export function mountStudio(host, bridge) {
       first,
       high,
       rows: rows(),
+      loop, maxTick,
       notes: t.notes,
       drum: t.channel === 9,
       picked: new Set(picked),
@@ -1327,6 +1351,18 @@ export function mountStudio(host, bridge) {
   // A step that leaves the last written bar can stand on the blank bar
   // beyond it. Merely placing the cursor there does not lengthen the song.
   const horizon = () => Math.max(maxTick, entry ? entry.tick + 1 : 0)
+  function pickedSpan() {
+    let start = Infinity, last = 0
+    for (const note of pickedNotes()) {
+      start = Math.min(start, note.tick)
+      last = Math.max(last, note.tick + Math.max(1, note.duration) - 1)
+    }
+    return start === Infinity ? null : { start, last }
+  }
+  function markPickedBars() {
+    const extent = pickedSpan()
+    if (extent) markRange(selectedTrack, extent.start, extent.last)
+  }
   function clearSelection() {
     if (busy || !song || inspecting || song.kind === 'audio' || !track()) return
     if (!range && !picked.length && !entry && !anchor) return
@@ -2342,6 +2378,8 @@ export function mountStudio(host, bridge) {
   listen(ui.play, play)
   listen(ui.stop, () => stop())
   ui.seek.oninput = () => seek(Number(ui.seek.value))
+  ui.loop.title = 'A–B 반복 켜기·끄기 (L) · 피아노 롤 눈금자를 끌어 구간 지정'
+  ui.loop.setAttribute('aria-keyshortcuts', 'L')
   listen(ui.loop, () => setLoop(loop ? null : bounds()))
   for (const name of ['metronome', 'countIn']) {
     listen(ui[name], () => {
@@ -2355,7 +2393,7 @@ export function mountStudio(host, bridge) {
       try {
         setLoop(bounds())
       } catch (e) {
-        setLoop(null)
+        writeBounds(loop)
         fail(e)
       }
     }
@@ -2482,6 +2520,15 @@ export function mountStudio(host, bridge) {
     // Fields that take text keep these keys for it. A slider does not.
     if (!song || inspecting || e.target.matches('textarea, input:not([type=range])')) return
     const alone = !(e.shiftKey || e.ctrlKey || e.altKey || e.metaKey)
+    if (song.kind !== 'audio' && !e.ctrlKey && !e.metaKey && !e.altKey && keyName(e) === 'l' &&
+        (e.target === ui.paper || ui.roll.contains(e.target) || ui.tracks.contains(e.target) && e.target.matches('canvas[data-range]'))) {
+      e.preventDefault()
+      if (!busy && !e.repeat && !held.size && !roll.dragging()) {
+        if (e.shiftKey) repeatSelection()
+        else ui.loop.click()
+      }
+      return
+    }
     if (e.key === 'Escape' && alone && song.kind !== 'audio' && !busy &&
         !e.target.closest('select, [contenteditable="true"], details[open]') && (range || picked.length || entry)) {
       e.preventDefault()

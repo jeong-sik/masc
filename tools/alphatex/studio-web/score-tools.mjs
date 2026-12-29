@@ -28,7 +28,7 @@ export function scoreTools(host, actions) {
       </details>
       <button data-tool="next" aria-label="다음 마디">›</button>
     </div>
-    <button data-tool="loop" aria-pressed="false" title="선택한 마디를 처음부터 반복 재생">↻ 선택 반복</button>
+    <button data-tool="loop" aria-pressed="false" aria-keyshortcuts="Shift+L" title="선택한 마디를 처음부터 반복 재생 (Shift+L)">↻ 선택 반복</button>
     <button data-tool="pick">구간 음표 선택</button>
     <button data-tool="clear" aria-keyshortcuts="Escape" title="음표와 마디 선택 해제 (Esc)">선택 해제</button>
     <details data-tool="barMenu" class="ms-popover">

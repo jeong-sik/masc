@@ -1075,6 +1075,90 @@ it('respects a hidden group member at each limit and drags the enlarged keys thr
   await vi.waitFor(() => expect(kept.notes()).toEqual([[[120, 58], [2400, 60], [2760, 125]]]))
 })
 
+it('previews a backward ruler drag, then sends just the released loop to the player and keeps it through mistakes', async () => {
+  const kept = savedSong(midiSourceFromTracks([track(0, 'Keys', 60)], { ppq: 480 }))
+  const { field, host, asked } = await studio(kept.open(), 'Keys', kept.reply)
+  const { pointer, roll } = notesOf(field)
+  field('snap').value = '16'
+  field('feel').value = 'straight'
+  field('snap').dispatchEvent(new Event('change'))
+  const key = (key: string, options: KeyboardEventInit = {}) =>
+    roll.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }))
+  const drag = (from: number, to: number) => {
+    pointer('pointerdown', from, 12)
+    pointer('pointermove', to, 12)
+  }
+  const values = () => [field('loopA').valueAsNumber, field('loopB').valueAsNumber]
+  drag(564, 164)
+  expect(host.querySelector('.ms-roll-pitch')?.textContent).toContain('1마디 1박 +240틱')
+  expect(values()).toEqual([0, 4])
+  expect(field('seek').valueAsNumber).toBe(0)
+  pointer('pointerup', 164, 12)
+  expect(values()).toEqual([0.5, 2.5])
+  expect(asked).toEqual([])
+  field('play').click()
+  const repeat = { startTick: 240, endTick: 1200 }
+  await vi.waitFor(() => expect(asked).toMatchObject([{ how: 'play', tick: 240, wish: { repeat } }]))
+  drag(212, 712)
+  key('Escape')
+  pointer('pointerup', 712, 12)
+  drag(212, 712)
+  pointer('pointercancel', 712, 12)
+  drag(110, 122)
+  pointer('pointerup', 122, 12)
+  field('loopA').value = ''
+  field('loopA').dispatchEvent(new Event('change'))
+  field('loopB').value = '0.25'
+  field('loopB').dispatchEvent(new Event('change'))
+  expect(values()).toEqual([0.5, 2.5])
+  expect(key('l', { ctrlKey: true })).toBe(true)
+  key('l', { repeat: true })
+  key('l', { isComposing: true })
+  expect(asked).toHaveLength(1)
+  // Changing a running loop issues a single move, not a restart between its two endpoints.
+  drag(262, 640)
+  pointer('pointerup', 1100, 12)
+  expect(asked.slice(1)).toMatchObject([{ how: 'move', tick: 480, wish: { repeat: { startTick: 480, endTick: 1920 } } }])
+  expect(values()).toEqual([1, 4])
+  expect(key('ㅣ', { code: 'KeyL' })).toBe(false)
+  expect(asked.at(-1)).toMatchObject({ how: 'change', wish: { repeat: null } })
+  key('l')
+  expect(asked.at(-1)).toMatchObject({ how: 'change', wish: { repeat: { startTick: 480, endTick: 1920 } } })
+  expect(field('undo').disabled).toBe(true)
+  expect(field('save').disabled).toBe(true)
+})
+
+it('repeats the actual bars picked on the roll, after moving a note and after undoing it', async () => {
+  const kept = savedSong(midiSourceFromTracks([[...track(0, 'Keys', 60).slice(0, -1),
+    { tick: 1920, kind: 'channel', bytes: [0x90, 60, 90] },
+    { tick: 2160, kind: 'channel', bytes: [0x80, 60, 0] },
+    { tick: 5760, kind: 'meta', type: 0x2f, data: [] },
+  ]], { ppq: 480 }))
+  const { host, field, asked } = await studio(kept.open(), 'Keys', kept.reply)
+  const { pointer, roll } = notesOf(field)
+  const selectedLoop = () => roll.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'L', shiftKey: true, bubbles: true, cancelable: true,
+  }))
+  field('next').click()
+  pointer('pointerdown', 70, 150)
+  pointer('pointerup', 70, 150)
+  selectedLoop()
+  expect(asked.at(-1)).toMatchObject({ how: 'play', tick: 1920, wish: { repeat: { startTick: 1920, endTick: 3840 } } })
+  field('stop').click()
+  field('tick').value = '8'
+  field('apply').click()
+  host.querySelector<HTMLButtonElement>('[data-tool=loop]')!.click()
+  expect(asked.at(-1)).toMatchObject({ how: 'play', tick: 3840, wish: { repeat: { startTick: 3840, endTick: 5760 } } })
+  field('stop').click()
+  field('undo').click()
+  selectedLoop()
+  expect(asked.at(-1)).toMatchObject({ how: 'play', tick: 1920, wish: { repeat: { startTick: 1920, endTick: 3840 } } })
+  field('stop').click()
+  roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true }))
+  selectedLoop()
+  expect(asked.at(-1)).toMatchObject({ how: 'play', tick: 0, wish: { repeat: { startTick: 0, endTick: 3840 } } })
+})
+
 it('turns the page of a playing song only after a drag, which would carry the notes along', async () => {
   const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
   const { field, heard, command, moveTo } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,

@@ -414,12 +414,13 @@ export function pianoRoll(container, palette, actions) {
     '피아노롤. 클릭으로 입력, 빈 곳을 끌거나 Shift+클릭으로 여러 음 선택, 방향키로 이동, Shift와 좌우로 길이, 상하로 옥타브 조절. Page Up과 Page Down으로 구간 이동, 더하기와 빼기로 확대·축소, F로 선택 위치 보기. Enter로 음표 입력 후 진행, R로 쉼표, T로 붙임줄, Q로 격자 맞춤. 아래 Velocity 레인에서 세기를 바꿀 수 있습니다.',
   )
   const head = overlay('ms-roll-head')
+  const band = overlay('ms-roll-loop')
   const cursor = overlay('ms-entry-cursor')
   const frame = overlay('ms-roll-frame')
   const zoomKeys = button('건반 +', '건반 확대 (Z)', () => actions.zoomKeys())
   zoomKeys.className = 'ms-key-zoom'
-  cursor.hidden = frame.hidden = true
-  container.append(canvas, cursor, frame, head, zoomKeys)
+  cursor.hidden = frame.hidden = band.hidden = true
+  container.append(canvas, cursor, frame, head, band, zoomKeys)
   const readout = rollReadout(container, pitchName, drumNames)
   let state,
     drag,
@@ -583,6 +584,24 @@ export function pianoRoll(container, palette, actions) {
       }
     }
     position(tick)
+    drawLoop()
+  }
+  // A ruler click seeks. A drag chooses two grid boundaries without
+  // seeking or changing the active loop until the pointer is released.
+  function rulerRange(from, to) {
+    const snap = time => limit(Math.round(time / state.step) * state.step, 0, state.maxTick)
+    const startTick = snap(Math.min(from, to)), endTick = snap(Math.max(from, to))
+    return startTick < endTick ? { startTick, endTick } : null
+  }
+  function drawLoop() {
+    const loop = drag?.kind === 'loop' && drag.moved ? drag.preview : state.loop
+    const end = state.first + state.beats * state.ppq
+    band.hidden = !painted || !loop || loop.endTick <= state.first || loop.startTick >= end
+    if (band.hidden) return
+    const startTick = Math.max(loop.startTick, state.first)
+    const width = Math.min(end, loop.endTick) - startTick
+    band.style.left = painted.gutter + (startTick - state.first) / state.ppq * painted.beat + 'px'
+    band.style.width = width / state.ppq * painted.beat + 'px'
   }
   function point(event, grid) {
     return pointAt(event.clientX - grid.rect.left, event.clientY - grid.rect.top, grid)
@@ -651,7 +670,8 @@ export function pianoRoll(container, palette, actions) {
       return
     }
     if (p.y < RULER) {
-      actions.seek(Math.round(p.time))
+      drag = { ...p, kind: 'loop', rect: grid.rect, id: e.pointerId }
+      canvas.setPointerCapture(e.pointerId)
       return
     }
     const more = e.shiftKey || e.ctrlKey || e.metaKey, picked = [...state.picked]
@@ -674,6 +694,11 @@ export function pianoRoll(container, palette, actions) {
     const grid = metrics(), p = point(e, grid)
     if (drag && resized(grid.rect)) return interrupt()
     if (!drag) {
+      if (p.x >= grid.gutter && p.y < RULER) {
+        if (canvas.style.cursor !== 'crosshair') canvas.style.cursor = 'crosshair'
+        readout.loop(state, state.loop, false)
+        return
+      }
       const inside = p.y >= RULER && p.y < grid.bottom && p.x >= grid.gutter
       const note = inside && noteAt(p)
       const cursor = !state.writable || !note ? '' : atEnd(note, p, grid) ? 'ew-resize' : 'grab'
@@ -684,7 +709,13 @@ export function pianoRoll(container, palette, actions) {
     }
     drag.moved ||= movedPointer(drag.x, drag.y, p.x, p.y)
     if (!drag.moved) return
-    if (drag.kind === 'frame') {
+    if (drag.kind === 'loop') {
+      const next = rulerRange(drag.time, onView(p, grid).time)
+      if (drag.preview !== undefined && next?.startTick === drag.preview?.startTick && next?.endTick === drag.preview?.endTick) return
+      drag.preview = next
+      drawLoop()
+      readout.loop(state, next, true)
+    } else if (drag.kind === 'frame') {
       const { x, y } = onView(p, grid)
       Object.assign(frame.style, { left: Math.min(drag.x, x) + 'px', top: Math.min(drag.y, y) + 'px',
         width: Math.abs(drag.x - x) + 'px', height: Math.abs(drag.y - y) + 'px' })
@@ -713,6 +744,10 @@ export function pianoRoll(container, palette, actions) {
     drag = undefined
     if (ended?.frame !== undefined) cancelAnimationFrame(ended.frame)
     if (!frame.hidden) frame.hidden = true
+    if (ended?.kind === 'loop') {
+      drawLoop()
+      showSelection()
+    }
     if (ended?.change) {
       if (restore) redraw()
       showSelection()
@@ -733,6 +768,11 @@ export function pianoRoll(container, palette, actions) {
     if (resized(grid.rect)) return interrupt()
     const p = point(e, grid), start = endDrag(false),
       moved = start.moved || movedPointer(start.x, start.y, p.x, p.y)
+    if (start.kind === 'loop') {
+      if (!moved) actions.seek(Math.round(start.time))
+      else actions.loop(rulerRange(start.time, onView(p, grid).time))
+      return
+    }
     if (start.kind === 'frame') {
       const picked = [...state.picked]
       if (moved) actions.pick([...new Set([...(start.more ? picked : []), ...framed(start, onView(p, grid))])], false)
@@ -799,7 +839,10 @@ export function pianoRoll(container, palette, actions) {
         PageUp: () => actions.page(-1), PageDown: () => actions.page(1), f: actions.reveal,
         z: () => { if (!e.repeat) actions.zoomKeys() },
         '+': () => actions.zoom(-1), '=': () => actions.zoom(-1), '-': () => actions.zoom(1),
-        Escape: () => { if (!endDrag()?.moved) actions.pick([], false) } }[name]
+        Escape: () => {
+          const pending = endDrag()
+          if (!pending?.moved && pending?.kind !== 'loop') actions.pick([], false)
+        } }[name]
     if (action) {
       e.preventDefault()
       action()
@@ -819,6 +862,12 @@ export function pianoRoll(container, palette, actions) {
     repaint: redraw,
     focus: () => canvas.focus({ preventScroll: true }),
     beats: () => state?.beats,
+    repeat(loop) {
+      if (!state) return
+      if (drag?.kind === 'loop') interrupt(false)
+      state = { ...state, loop }
+      drawLoop()
+    },
     viewport(first, high, beats, rows = state?.rows) {
       if (state) this.draw({ ...state, first, high, beats, rows })
     },
@@ -827,6 +876,7 @@ export function pianoRoll(container, palette, actions) {
         next.beats !== state.beats || next.ppq !== state.ppq
       if (newWindow) windowNotes = undefined
       if (drag && (newWindow || next.step !== state.step || next.high !== state.high || next.rows !== state.rows ||
+          drag.kind === 'loop' && (next.maxTick !== state.maxTick || next.loop !== state.loop) ||
           next.drum !== state.drum || next.writable !== state.writable || next.picked.size !== state.picked.size ||
           [...state.picked].some(id => !next.picked.has(id)))) interrupt(false)
       if (next.rows !== state?.rows) {
@@ -838,7 +888,8 @@ export function pianoRoll(container, palette, actions) {
       state = next
       redraw()
       if (!container.hidden) {
-        if (drag?.change) readout.preview(state, drag.kind, drag.change(drag.note))
+        if (drag?.kind === 'loop' && drag.moved) readout.loop(state, drag.preview, true)
+        else if (drag?.change) readout.preview(state, drag.kind, drag.change(drag.note))
         else showSelection()
       }
     },

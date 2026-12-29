@@ -11,7 +11,9 @@ import { useKeeperRead } from './keeper-read'
 import type { ChatTranscriptEntry } from './types'
 
 /** Select reads, never infer a dispatch. The tool row and the eventual
- * assistant row can have different delivery keys across an approval. */
+ * assistant row can have different delivery keys across an approval.
+ * An autonomous turn exists only on the optional internal transcript.
+ * Its canonical tool steps already carry execution identities. */
 export function delegationAnchors(
   direct: readonly ChatTranscriptEntry[], visible: readonly ParsedTranscriptEntry[], canRead: boolean,
 ): ReadonlySet<string> {
@@ -19,15 +21,18 @@ export function delegationAnchors(
   if (!canRead) return ids
   const turns = new Set<string>()
   for (const row of direct) {
-    if (!row.turnRef || row.autonomousTurn) continue
-    if ((row.role === 'tool' && row.toolName === 'masc_keeper_delegate')
-      || (row.role === 'assistant' && row.toolCalls?.some(call => !call.inferredName && call.name === 'masc_keeper_delegate'))) {
+    if (row.turnRef && !row.autonomousTurn && row.role === 'tool' && row.toolName === 'masc_keeper_delegate') {
       turns.add(row.turnRef)
     }
   }
+  const anchored = new Set<string>()
   for (const entry of visible) {
     const { msg } = entry
-    if (msg.turnRef && !msg.autonomousTurn && canShowEvidence(entry, canRead) && turns.delete(msg.turnRef)) {
+    if (!msg.turnRef || msg.role !== 'assistant' || anchored.has(msg.turnRef)) continue
+    const inline = msg.toolCalls?.some(call => !call.inferredName && call.name === 'masc_keeper_delegate'
+      && (!msg.autonomousTurn || !!call.executionId))
+    if (msg.autonomousTurn ? inline : canShowEvidence(entry, canRead) && (inline || turns.has(msg.turnRef))) {
+      anchored.add(msg.turnRef)
       ids.add(msg.id)
     }
   }

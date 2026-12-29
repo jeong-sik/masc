@@ -7,6 +7,7 @@ import { currentSessionEpoch } from '../../core/auth'
 import { observerConnected, startObserverStream } from '../../core/observer'
 import { html } from '../../lib/html'
 import { parseChatMessageBlocks } from './chat-blocks'
+import { decodeHistoryRow } from './chat-history-api'
 import { delegationAnchors, KeeperChatDelegations } from './keeper-chat-delegations'
 import { KeeperChatTab } from './keeper-chat-tab'
 import { finishObserver, makeRosterKeeper, queuedOperations, setUpKeeperScreens } from './keeper-screens.test-fixture'
@@ -45,8 +46,24 @@ describe('following a delegation at the original reply', () => {
       { ...tool, turnRef: 'other#41' }, { ...tool, toolName: 'masc_keeper_delegate_status' },
       { ...assistant, content: 'masc_keeper_delegate', toolCalls: [{ name: 'masc_keeper_delegate', inferredName: true }] },
     ], visible, true).size).toBe(0)
-    expect([...delegationAnchors([{ ...assistant, toolCalls: [{ name: 'masc_keeper_delegate' }] }], visible, true)])
+    const inline = { ...assistant, toolCalls: [{ name: 'masc_keeper_delegate' }] }
+    expect([...delegationAnchors([inline], [{ msg: inline, blocks: parseChatMessageBlocks(inline) }], true)])
       .toEqual(['answer'])
+  })
+
+  it('joins only visible, execution-backed autonomous steps without needing an assistant body', () => {
+    const autonomous = (id: string, execution?: string) => {
+      const msg = decodeHistoryRow({
+        id, role: 'assistant', ts: 5, content: null, turn_ref: id, autonomous_turn: { turn_id: id },
+        blocks: [{ t: 'trace', trace: [{ kind: 'tool', name: 'masc_keeper_delegate', execution_id: execution }] }],
+      })
+      if (!msg) throw new Error('missing autonomous turn')
+      return { msg, blocks: parseChatMessageBlocks(msg) }
+    }
+    const rows = [autonomous('trace#10'), autonomous('trace#11', 'exec-2')]
+    expect([...delegationAnchors([], rows, true)]).toEqual(['trace#11'])
+    expect(delegationAnchors([], rows, false).size).toBe(0)
+    expect(delegationAnchors([], [], true).size).toBe(0)
   })
 
   it('loads once on sight, follows both sides and sends only the selected identity for private text', async () => {

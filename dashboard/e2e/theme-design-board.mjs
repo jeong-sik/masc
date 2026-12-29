@@ -344,8 +344,46 @@ export async function checkDesignBoard({ page, origin, size, capture, cycle }) {
   await choose.click()
   await entry.locator('img').first().evaluate(i=>i.decode())
   assert.equal(await page.locator('.db-story .db-drawn').count(),11)
-  await sweep(page.locator('.db-table'),'history')
-  await entry.click()
-  await picture.evaluate(i=>i.decode())
-  await sweep(page.locator('.db-stage'),'draft')
+  const table=page.locator('.db-table')
+  const choices=[['normal','tiny','absent'],['absent','normal','tiny'],['tiny','absent','normal'],['normal','absent','tiny'],['tiny','normal','absent'],['absent','tiny','normal']][cycle]
+  await sweep(table,'start-'+cycle)
+  const details=await table.evaluate(async node=>{
+    const forms=[...node.querySelectorAll('.db-story .db-leaf img')]
+    const copies=new Map()
+    for(const img of forms){
+      await img.decode()
+      const full=img.src
+      if(!copies.has(full)){
+        const canvas=document.createElement('canvas')
+        canvas.width=360
+        canvas.height=Math.round(img.naturalHeight*360/img.naturalWidth)
+        canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height)
+        const small=await new Promise(done=>canvas.toBlob(done,'image/png'))
+        copies.set(full,URL.createObjectURL(small))
+      }
+      img.__normal=full
+      img.__tiny=copies.get(full)
+      img.style.aspectRatio=img.naturalWidth+' / '+img.naturalHeight
+    }
+    return {n:forms.length,distinct:copies.size,heights:[...new Set(forms.map(o=>o.naturalHeight))],css:[...new Set(forms.map(o=>o.clientWidth))],extent:node.scrollHeight}
+  })
+  console.info('THUMBS '+JSON.stringify({cycle,choices,details}))
+  assert(details.n>=11&&details.distinct===2)
+  for(const mode of choices){
+    const sample=await table.evaluate(async (node,mode)=>{
+      const forms=[...node.querySelectorAll('.db-story .db-leaf img')]
+      for(const img of forms){
+        const src=mode==='tiny'?img.__tiny:img.__normal
+        if(src!==img.src)img.src=src
+        img.style.visibility=mode==='absent'?'hidden':'visible'
+      }
+      await Promise.all(forms.map(i=>i.decode()))
+      return {extent:node.scrollHeight,widths:[...new Set(forms.map(o=>o.naturalWidth))],display:[...new Set(forms.map(o=>getComputedStyle(o).visibility))]}
+    },mode)
+    console.info('THUMB_STATE '+JSON.stringify({cycle,mode,sample}))
+    assert.deepEqual(sample.widths,mode==='tiny'?[360]:[1440])
+    assert.deepEqual(sample.display,mode==='absent'?['hidden']:['visible'])
+    assert(Math.abs(sample.extent-details.extent)<=2)
+    await sweep(table,mode+'-'+cycle)
+  }
 }

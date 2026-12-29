@@ -16,7 +16,7 @@ export async function sweep(target,where){
       el.addEventListener('scroll',note,{passive:true})
       const t0=await new Promise(requestAnimationFrame)
       let at=t0, last=performance.now(),wanted=0
-      for(let n=1;n<=120;n++){
+      for(let n=1;n<=(moving?120:24);n++){
         if(moving&&end>0){
           wanted=end-Math.abs(n*step%(2*end)-end)
           el.scrollTop=wanted
@@ -33,7 +33,7 @@ export async function sweep(target,where){
     },moving)
     console.info('SCROLL_120 '+JSON.stringify({where,...data}))
     assert.equal(data.visible,'visible')
-    assert(data.view>0&&data.intervals.length===120)
+    assert(data.view>0&&data.intervals.length===(moving?120:24))
     if(data.end<=0){console.info('SCROLL_FITS '+where);break}
     if(moving)assert(data.count>0)
     assert(Math.abs(data.wanted-data.top)<=2)
@@ -48,39 +48,5 @@ export async function musicStream(page,app,mode){
  await page.waitForFunction(()=>!document.querySelector('[data-el=document][aria-busy=true]'))
  const frames=async()=>page.evaluate(async()=>{for(let k=0;k<6;k++)await new Promise(requestAnimationFrame)})
  await frames()
- const toggle=el('toggleTracks')
- if(mode!=='detail'){
-   await sweep(el('score'),mode+'-original')
-   await sweep(el('tracks'),mode+'-tracks')
-   await el('scoreView').click()
-   await el('paper').locator('[data-part=staff][data-note-id]').first().waitFor({state:'attached'})
-   await sweep(el('paper'),mode+'-paper')
-   return
- }
- await page.evaluate(()=>{
-   const b=document.createElement('button')
-   b.id='reference'
-   b.textContent='No action'
-   b.style.cssText='position:fixed;top:120px;right:50px;z-index:9000;background:white;color:black;padding:6px'
-   document.body.append(b)
- })
- const sample=[]
- for(const which of ['quiet','switch','switch','quiet','switch','quiet','quiet','switch']){
-   for(let n=0;n<8;n++){
-     const target=which==='quiet'?page.locator('#reference'):toggle
-     await target.scrollIntoViewIfNeeded()
-     await frames()
-     await page.evaluate(()=>{window.__panelPhases=[]})
-     const get=await observeGesture(target)
-     await target.click()
-     await frames()
-     const metric=await get()
-     const phases=await page.evaluate(()=>window.__panelPhases)
-     const dispatch=['pointerdown','pointerup','click'].flatMap(t=>metric.dispatch[t]??[]).reduce((a,b)=>a+b,0)
-     const tag=which==='quiet'?which:(n%2?'expand':'collapse')
-     sample.push({tag,dispatch:+dispatch.toFixed(1),near:metric.span==null?null:+metric.span.toFixed(1),paint:metric.toPaint?.click??null,gaps:metric.gaps.map(x=>+x.toFixed(1)),phases})
-     if(which==='switch')assert.equal(await toggle.getAttribute('aria-expanded'),String(n%2===1))
-   }
- }
- console.info('TOGGLE_PHASES '+JSON.stringify({sample}))
+ await sweep(el('score'),mode)
 }

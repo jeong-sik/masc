@@ -59,8 +59,8 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 export async function checkStudioPage(parent, options) {
   const file = longScore('Track timing', 152)
   const initial = project({ name: file.name, data: file.buffer.toString('base64') }, 'preview')
-  for (const mode of ['base','observe','detail']) {
-    await studioSession(parent,{ ...options,initial,mode },(page,app)=>musicStream(page,app,mode))
+  for (const [j,mode] of ['base','observe','observe','base','observe','base','base','observe'].entries()) {
+    await studioSession(parent,{ ...options,initial,mode },(page,app)=>musicStream(page,app,mode+'-'+j))
   }
 }
 

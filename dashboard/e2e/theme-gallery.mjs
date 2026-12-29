@@ -441,7 +441,7 @@ try {
           await checkRoutes({ withView, size, directory, capture, errors })
           await withView('connector-issues', page => checkIssueTargets({ page, origin, mobile, capture }))
         } else {
-          await scenario(origin, mobile, journey, { sheets, cycle:0 })
+          for(let cycle=0;cycle<(journey==='design'?6:1);cycle++)await scenario(origin, mobile, journey, { sheets, cycle })
         }
       } catch (error) {
         recordFailure(journey, mobile ? 'phone' : 'desktop', error)

@@ -72,6 +72,12 @@ function Reply({ selection }: { readonly selection: DelegatedReply }) {
   }
 }
 
+// Cancelling a queued operation closes it without a delegation completion
+// notice. A failed execution, in contrast, can still wake the caller.
+function awaitingReturn({ state, returns }: CollaborationBranch) {
+  return state !== 'CANCELLED' && returns.length === 0
+}
+
 function Dispatch({ source, branch }: { readonly source: DelegationSource; readonly branch: CollaborationBranch }) {
   const [expanded, expand] = useState(false)
   const [label, tone] = phases[branch.state]
@@ -84,7 +90,7 @@ function Dispatch({ source, branch }: { readonly source: DelegationSource; reado
       <div className="kp-delegation-row">
         <strong>${peer}</strong>
         <span className="kp-pill" data-tone=${tone}>${label}</span>
-        ${returns.length === 0 ? html`<span>요청자 수신 미확인</span>` : returns.map(hit => html`
+        ${awaitingReturn(branch) ? html`<span>요청자 수신 미확인</span>` : returns.map(hit => html`
           <button key=${hit.turnRef} type="button" className="btn-ghost kp-toggle-btn"
             title=${hit.turnRef} onClick=${() => source.openTurn(hit.turnRef)}>
             ${source.keeper} 수신 턴 보기
@@ -107,7 +113,7 @@ function Evidence({ source }: { readonly source: DelegationSource }) {
   const { data, refresh } = read
   useEffect(() => {
     const outstanding = data?.branches.filter(b => b.relation === 'DISPATCHED'
-      && (b.returns.length === 0 || b.state === 'QUEUED' || b.state === 'RUNNING'
+      && (awaitingReturn(b) || b.state === 'QUEUED' || b.state === 'RUNNING'
         || b.state === 'UNKNOWN' || (b.state === 'SUCCEEDED' && !b.execution)))
     const request = () => { void refresh() }
     const frames = subscribeObserverFrames(({ data: raw }) => {

@@ -19,11 +19,17 @@ const stillWorking = {
   ...sent, peer: 'product-mobile-web-integration-reviewer', operationRef: 'b'.repeat(64),
   state: 'RUNNING', settledAt: null, execution: null, returns: [],
 }
+const queued = {
+  ...stillWorking, peer: 'product-design', operationRef: 'c'.repeat(64),
+  state: 'QUEUED', startedAt: null,
+}
 const messages = [
   { id: 'question', role: 'user', speaker_authority: 'owner', ts: 1, content: '다음 업데이트 준비는 어디까지 됐어?' },
-  { id: 'call', role: 'tool', ts: 2, turn_ref: turn, tool_call_name: 'masc_keeper_delegate',
-    content: JSON.stringify({ target: peer }), execution_id: 'demo-call' },
-  { id: 'answer', role: 'assistant', ts: 3, turn_ref: turn, content: '개발과 검수 담당자에게 각각 확인을 요청했습니다.' },
+  ...[sent, stillWorking, queued].map(({ peer: target }, index) => ({
+    id: 'call-' + index, role: 'tool', ts: 2, turn_ref: turn, tool_call_name: 'masc_keeper_delegate',
+    content: JSON.stringify({ target }), execution_id: 'demo-call-' + index,
+  })),
+  { id: 'answer', role: 'assistant', ts: 3, turn_ref: turn, content: '개발과 검수, 디자인 담당자에게 각각 확인을 요청했습니다.' },
 ]
 const text = '구현과 코드 검토를 마쳤습니다. 모바일 검증이 끝나면 적용할 수 있습니다.'
 
@@ -32,6 +38,7 @@ export async function checkDelegatedReplies({ page, origin, size, capture }) {
   const requests = []
   const replies = []
   let allowed = true
+  let design = queued
   await page.route(url => url.origin === origin && url.pathname.startsWith(base), route => {
     const path = new URL(route.request().url()).pathname.slice(base.length)
     if (path === 'turn-records') return route.fulfill({ json: emptyTurnRecords(keeper) })
@@ -45,7 +52,7 @@ export async function checkDelegatedReplies({ page, origin, size, capture }) {
     const send = data => route.fulfill({ json: { data: { keeperTurnCollaboration: data } } })
     if (operationName === 'KeeperTurnCollaborationQuery') {
       requests.push(variables)
-      return send({ partial: !allowed, branches: allowed ? [sent, stillWorking] : [] })
+      return send({ partial: !allowed, branches: allowed ? [sent, stillWorking, design] : [] })
     }
     if (operationName === 'KeeperChatDelegationReplyQuery') {
       replies.push(variables)
@@ -56,13 +63,23 @@ export async function checkDelegatedReplies({ page, origin, size, capture }) {
   await page.goto(origin + '/dashboard/#' + keeperPath(keeper, 'chat'))
   const list = page.getByRole('list', { name: '위임한 작업' })
   await list.waitFor()
-  const summary = page.getByTestId('chat-delegate-card').locator('summary').first()
-  await summary.waitFor()
-  assert.equal(await summary.locator('.kp-block-preview').count(), 0)
+  // The activity group is closed initially. Opening it exposes the three
+  // tool summaries without requesting any of the delegates' answers.
+  const group = page.getByTestId('chat-tool-group')
+  const toggle = group.locator('summary.kp-activity-group-summary')
+  const summaries = group.getByTestId('chat-delegate-card').locator('summary.kp-block-summary')
+  await toggle.click()
+  await summaries.last().waitFor()
+  assert.equal(await summaries.count(), 3)
+  assert.equal(await summaries.locator('.kp-block-preview').count(), 0)
+  await toggle.click()
+  await summaries.first().waitFor({ state: 'hidden' })
   assert.deepEqual(requests, [{ keeper, turn }])
   assert.deepEqual(replies, [])
   assert.deepEqual(await list.getByRole('listitem').evaluateAll(rows => rows.map(row => row.dataset.state)),
-    ['SUCCEEDED', 'RUNNING'])
+    ['SUCCEEDED', 'RUNNING', 'QUEUED'])
+  const designRow = list.getByRole('listitem').filter({ hasText: queued.peer })
+  assert.equal(await designRow.getByText('요청자 수신 미확인').count(), 1)
   await list.getByRole('button', { name: '동료 답변 보기' }).click()
   const answer = list.getByRole('region', { name: peer + '의 답변' })
   await answer.waitFor()
@@ -94,9 +111,13 @@ export async function checkDelegatedReplies({ page, origin, size, capture }) {
   assert.equal(await page.getByText(text).count(), 0)
   assert.deepEqual(replies, [{ keeper, turn, peer, operation, execution }])
   // Access can also change between the metadata read and opening a reply.
+  design = { ...queued, state: 'CANCELLED', settledAt: 44 }
   allowed = true
   await refresh.click()
   await list.waitFor()
+  assert.equal(await designRow.getAttribute('data-state'), 'CANCELLED')
+  assert.equal(await designRow.getByText('요청자 수신 미확인').count(), 0)
+  assert.equal(await list.getByText('요청자 수신 미확인').count(), 1)
   assert.deepEqual(requests, [{ keeper, turn }, { keeper, turn }, { keeper, turn }])
   assert.equal(replies.length, 1)
   allowed = false

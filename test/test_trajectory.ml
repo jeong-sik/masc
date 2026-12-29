@@ -255,6 +255,29 @@ let test_execution_receipts_and_missing_observations () =
     Alcotest.(check bool) "a conflict prevents a complete answer" true (read ()).partial_read)
 ;;
 
+let test_conflicts_ignore_arrival_order () =
+  with_tmpdir (fun masc_root ->
+    let path = prepare_path ~masc_root "order" in
+    let emit id ts tool disposition =
+      row (call tool ~ts ~execution_id:id ~disposition)
+    in
+    write path (lines
+      [ emit "a" 1. "send" Completed; emit "a" 9. "send" Deferred; emit "a" 4. "send" Failed
+      ; emit "b" 4. "send" Failed; emit "b" 1. "send" Completed; emit "b" 9. "send" Deferred
+      ; emit "c" 4. "send" Failed; emit "c" 8. "read" Completed; emit "c" 9. "read" Completed ]);
+    let read since = Activity.read ~masc_root ~keeper_name ~since ~retain_since:0. in
+    let at = read 9. in
+    Alcotest.(check int) "conflicts at the latest observed time" 3 at.conflicting_executions;
+    Alcotest.(check int) "no arbitrary tool attribution" 1 (List.length at.tools);
+    Alcotest.(check int) "each named conflict counted once" 2 (tool "send" at).unknown_count;
+    (match at.timeline with
+     | [hour] -> Alcotest.(check int) "all three executions in the hour" 3 hour.unknown_count
+     | _ -> Alcotest.fail "expected one observed hour");
+    let expired = read 10. in
+    Alcotest.(check bool) "all conflict markers leave the window" false expired.partial_read;
+    Alcotest.(check int) "no later calls" 0 (List.length expired.timeline))
+;;
+
 let test_resolution_precedes_the_window () =
   with_tmpdir (fun masc_root ->
     let path = prepare_path ~masc_root "boundary" in
@@ -505,6 +528,7 @@ let () =
     ; ( "tool counts"
       , [ case "counts and durations" test_counts_and_durations
         ; case "the same execution settles at most once" test_execution_receipts_and_missing_observations
+        ; case "conflict order and tool ownership" test_conflicts_ignore_arrival_order
         ; case "settlement and conflicts cross the cutoff" test_resolution_precedes_the_window
         ; case "trace damage survives a cache hit and append" test_damage_survives_append_and_clears_on_repair
         ; case "unreadable listing" test_unreadable_listing

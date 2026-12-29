@@ -2524,6 +2524,79 @@ let test_handle_request_tools_list_include_usage_metadata () =
      | _ -> false);
   cleanup_dir base_path
 
+let test_tools_list_resolves_execution_receipts () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let base_path = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  let state = Mcp_eio.For_testing.create_state ~base_path () in
+  let config = Masc.Mcp_server.workspace_config state in
+  let observe () =
+    let request = {|{"jsonrpc":"2.0","id":41,"method":"tools/list","params":{"include_usage":true}}|} in
+    let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal
+      ~clock ~sw state (Mcp_request_body.parse request) in
+    let meta json = Yojson.Safe.Util.(json |> member "_meta"
+      |> member Masc.Mcp_server.tool_usage_meta_key) in
+    let first = match tools_from_response response with
+      | tool :: _ -> tool
+      | [] -> Alcotest.fail "empty tools list"
+    in
+    Yojson.Safe.Util.(first |> member "name" |> to_string),
+    meta (`Assoc (result_fields_exn response)), meta first
+  in
+  let name, _, _ = observe () in
+  let emit ?(agent_id="keeper-a") ?(tool_name=name) ?execution_id disposition =
+    Masc.Telemetry_eio.track_tool_called config ~tool_name ~duration_ms:1
+      ~agent_id ?execution_id ~disposition ()
+  in
+  let counts ~coverage ~total ~conflicts ~unattributed expected =
+    let actual, all, tool = observe () in
+    Alcotest.(check string) "same first tool" name actual;
+    let number json key = Yojson.Safe.Util.(json |> member key |> to_int) in
+    Alcotest.(check string) "global coverage" coverage
+      Yojson.Safe.Util.(all |> member "usageCoverage" |> to_string);
+    Alcotest.(check bool) "availability tracks gaps" (coverage = "complete")
+      Yojson.Safe.Util.(all |> member "usageTelemetryAvailable" |> to_bool);
+    Alcotest.(check (list int)) "total, conflicts, unattributed"
+      [total; conflicts; unattributed]
+      (List.map (number all) ["usageTotalCalls"; "usageConflictingExecutions"; "usageUnattributedCalls"]);
+    Alcotest.(check (list int)) "calls, completed, deferred, failed, unknown" expected
+      (List.map (number tool)
+        ["usageCount"; "usageSuccessCount"; "usageDeferredCount"; "usageFailureCount"; "usageUnknownCount"])
+  in
+  emit ~execution_id:"done" Completed;
+  emit ~execution_id:"later" Deferred;
+  emit ~execution_id:"error" Failed;
+  counts ~coverage:"complete" ~total:3 ~conflicts:0 ~unattributed:0 [3;1;1;1;0];
+  emit ~execution_id:"later" Completed;
+  emit ~execution_id:"done" Completed;
+  emit ~execution_id:"later" Deferred;
+  counts ~coverage:"complete" ~total:3 ~conflicts:0 ~unattributed:0 [3;2;0;1;0];
+  emit ~agent_id:"keeper-b" ~execution_id:"done" Failed;
+  emit Deferred;
+  emit Deferred;
+  counts ~coverage:"complete" ~total:6 ~conflicts:0 ~unattributed:0 [6;2;2;2;0];
+  emit ~execution_id:"error" Completed;
+  emit ~execution_id:"error" Failed;
+  counts ~coverage:"partial" ~total:6 ~conflicts:1 ~unattributed:0 [6;2;2;1;1];
+  emit ~execution_id:"later" ~tool_name:(name ^ "_other") Completed;
+  emit ~execution_id:"later" Completed;
+  counts ~coverage:"partial" ~total:6 ~conflicts:2 ~unattributed:1 [5;1;2;1;1];
+  emit ~execution_id:"  " Completed;
+  let _, all, _ = observe () in
+  Alcotest.(check int) "blank IDs are damaged records" 1
+    Yojson.Safe.Util.(all |> member "usageSkippedRows" |> to_int);
+  let open Masc.Telemetry_eio in
+  let calls = List.filter (fun record ->
+    match record.event with
+    | Tool_called _ -> true
+    | Task_completed _ | Task_started _ | Agent_session_bound _ | Error_occurred _ -> false)
+    (read_all_events config) in
+  Alcotest.(check int) "all readable receipts remain in the raw log" 13 (List.length calls)
+;;
+
 let test_execute_tool_explicit_agent_name_not_overridden () =
   let base_path = temp_dir () in
   let config = Masc.Workspace.default_config base_path in
@@ -5450,6 +5523,8 @@ let eio_tests = [
     test_handle_request_tools_list_include_hidden_metadata;
   "handle tools/list include usage metadata", `Quick,
     test_handle_request_tools_list_include_usage_metadata;
+  "tools/list reconciles repeated receipts by agent and execution", `Quick,
+    test_tools_list_resolves_execution_receipts;
   "handle tools/list paginates", `Quick, test_handle_request_tools_list_paginates;
   "handle batch request rejected", `Quick, test_handle_request_batch_rejected;
   "handle jsonrpc response returns null", `Quick,

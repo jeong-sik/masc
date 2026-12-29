@@ -74,7 +74,7 @@ let hourly_bucket_to_json (b : hourly_bucket) : Yojson.Safe.t =
 type call = {
   ts : float;
   ts_iso : string;
-  tool_name : string;
+  tool_name : string option;
   duration_ms : int;
   disposition : Tool_measurement.disposition option;
   execution_id : string option;
@@ -83,7 +83,7 @@ type call = {
 let call_of_entry (entry : Trajectory.tool_call_entry) =
   { ts = entry.ts
   ; ts_iso = entry.ts_iso
-  ; tool_name = entry.tool_name
+  ; tool_name = Some entry.tool_name
   ; duration_ms = entry.duration_ms
   ; disposition = Trajectory.observed_disposition entry
   ; execution_id = entry.execution_id
@@ -92,42 +92,31 @@ let call_of_entry (entry : Trajectory.tool_call_entry) =
 (* IDs come from dispatch and are shared by a deferred receipt and its
    settlement. Never join on a tool name, timestamp or arguments. Conflicting
    terminal receipts leave one unresolved call and an explicit gap. *)
-type resolution = Consistent of call | Conflict of call
-
-let reconcile previous call =
-  let later a b = if a.ts > b.ts then a else b in
-  match previous with
-  | Conflict prior -> Conflict (later prior call)
-  | Consistent prior when not (String.equal prior.tool_name call.tool_name) ->
-    Conflict (later prior call)
-  | Consistent prior ->
-    let open Tool_measurement in
-    match prior.disposition, call.disposition with
-    | Some Completed, Some Failed | Some Failed, Some Completed -> Conflict (later prior call)
-    | None, None | Some Deferred, Some Deferred
-    | Some Completed, Some Completed | Some Failed, Some Failed -> Consistent (later prior call)
-    | Some _, None | Some (Completed | Failed), Some Deferred -> previous
-    | None, Some _ | Some Deferred, Some (Completed | Failed) -> Consistent call
-;;
-
 let coalesce ~since calls =
+  let module Receipts = Tool_measurement.Receipts in
   let add (known, separate) call =
     match call.execution_id with
     | None -> known, call :: separate
     | Some id ->
       let update = function
-        | None -> Some (Consistent call)
-        | Some prior -> Some (reconcile prior call)
+        | None -> Some (Receipts.first call)
+        | Some prior ->
+          Some (Receipts.add prior call ~timestamp:(fun c -> c.ts)
+            ~same_tool:(fun a b -> Option.equal String.equal a.tool_name b.tool_name)
+            ~disposition:(fun c -> c.disposition))
       in
       String_map.update id update known, separate
   in
   let known, separate = List.fold_left add (String_map.empty, []) calls in
-  String_map.fold (fun _ identity (calls, conflicts) ->
-    match identity with
-    | Consistent call -> call :: calls, conflicts
-    | Conflict call ->
-      { call with disposition = None } :: calls,
-      (if call.ts >= since then conflicts + 1 else conflicts))
+  String_map.fold (fun _ (identity : call Receipts.t) (calls, conflicts) ->
+    let unknown tool_name =
+      let call = { identity.latest with tool_name; disposition = None } in
+      call :: calls, (if call.ts >= since then conflicts + 1 else conflicts)
+    in
+    match identity.decision with
+    | Resolved call -> call :: calls, conflicts
+    | Outcome_conflict -> unknown identity.latest.tool_name
+    | Tool_conflict -> unknown None)
     known (separate, 0)
 ;;
 
@@ -161,7 +150,9 @@ let tools_of_calls calls =
         ; counts = count tally.counts call
         ; newest = (if call.ts > tally.newest.ts then call else tally.newest) }
     in
-    String_map.update call.tool_name update tallies
+    match call.tool_name with
+    | Some name -> String_map.update name update tallies
+    | None -> tallies
   in
   let stat name tally =
     let durations = Array.of_list tally.durations in

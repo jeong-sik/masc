@@ -35,6 +35,31 @@ let terminal_outcome = function
   | Deferred -> Tool_result.Unknown
   | Failed -> Tool_result.Error
 
+module Receipts = struct
+  type 'a decision = Resolved of 'a | Outcome_conflict | Tool_conflict
+  type 'a t = { latest : 'a; decision : 'a decision }
+
+  let first row = { latest = row; decision = Resolved row }
+
+  let add ~timestamp ~same_tool ~disposition previous row =
+    let later a b = if timestamp a > timestamp b then a else b in
+    let latest = later previous.latest row in
+    let decision =
+      if not (same_tool previous.latest row) then Tool_conflict
+      else match previous.decision with
+      | Tool_conflict -> Tool_conflict
+      | Outcome_conflict -> Outcome_conflict
+      | Resolved prior ->
+        match disposition prior, disposition row with
+        | Some Completed, Some Failed | Some Failed, Some Completed -> Outcome_conflict
+        | None, None | Some Deferred, Some Deferred
+        | Some Completed, Some Completed | Some Failed, Some Failed -> Resolved (later prior row)
+        | Some _, None | Some (Completed | Failed), Some Deferred -> previous.decision
+        | None, Some _ | Some Deferred, Some (Completed | Failed) -> Resolved row
+    in
+    { latest; decision }
+end
+
 let valid_duration = Measured_samples.valid
 
 let rank percentile ~count = Tool_rank_laws.rank percentile count

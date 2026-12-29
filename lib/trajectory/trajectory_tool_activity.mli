@@ -49,7 +49,9 @@ val read :
     Coalesce the retained observations before applying [since]. A settlement
     belongs to the hour of the most recent terminal receipt. In the absence of
     a settlement use the latest deferral, then the latest unknown observation.
-    Conflicting terminal receipts count once as unknown at the latest observation. [p95_duration_ms] is the sample at {!Tool_rank_laws.rank}, as in
+    Conflicting receipts count once as unknown at the latest observation. A
+    conflict between tool names contributes to the hour but to neither tool.
+    [p95_duration_ms] is the sample at {!Tool_rank_laws.rank}, as in
     the server-wide tool metrics.
 
     Calls from [retain_since] on are kept between reads, without their arguments

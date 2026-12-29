@@ -1,0 +1,159 @@
+import type { Observed } from '../../../core/resource-cache'
+import { TASK_STATUS_COPY } from '../../../lib/copy'
+import { readInstantMs } from '../../../lib/format-time'
+import { entityPath, keeperPath, ROUTE } from '../../../routes/paths'
+import { worldMemoryReplyHref } from '../../../routes/world-memory-link'
+import { observedTurn } from '../../keepers/fleet-turn-previews'
+import { TURN_RUNNING_PHRASE, turnDoing } from '../../keepers/turn-doing'
+import type { PulseCandleDigest } from '../../pulse/types'
+import type { RunningTurnsRead } from '../../runtime/use-running-turns'
+import type { ExecutionTasks, PlanningTasks } from '../../work/task-sources'
+import { formatMilliCandles, goalPhaseLabel } from '../../work/types'
+import { labelForWorldEdgeKind } from '../memory-graph-model'
+import { WORLD_MEMORY_CHANGE_LABELS, type WorldMemoryChronicleEvent, type WorldMemoryChronology } from '../world-memory-chronology-model'
+import { worldMemoryHash } from '../world-memory-location'
+import type { Square } from './world-board'
+
+export const PLACES = {
+  turn: 'Keeper', board: 'Board', memory: '월드 메모리', task: 'Task', goal: 'Goal', candle: 'Candle',
+} as const
+export type Place = keyof typeof PLACES
+export const PLACES_IN_ORDER = Object.keys(PLACES) as Place[]
+
+/** The screen and its narrator share these fields. Identity and links stay in the browser. */
+export interface RecordView {
+  readonly key: string
+  readonly place: Place
+  readonly title: string
+  readonly line: string
+  readonly before?: string | null
+  readonly detail?: string | null
+  readonly at: number | null
+  readonly href: string
+  readonly next?: string
+}
+
+export interface District {
+  readonly records: readonly RecordView[]
+  readonly note: string | null
+  readonly state: 'loading' | 'unavailable' | 'ready' | 'stale'
+}
+export type Scene = Readonly<Record<Place, District>>
+
+const ready = (records: readonly RecordView[], note: string | null = null): District => ({ records, note, state: 'ready' })
+export function unread(state: Exclude<District['state'], 'ready'>): District {
+  return { records: [], note: null, state }
+}
+
+function district<T>(obs: Observed<T>, build: (data: T) => District): District {
+  if (obs.kind !== 'value') return unread(obs.kind === 'loading' ? 'loading' : 'unavailable')
+  if (obs.stale || obs.refreshError) return unread('stale')
+  return build(obs.data)
+}
+
+function recent(a: RecordView, b: RecordView) {
+  return (b.at ?? 0) - (a.at ?? 0) || a.key.localeCompare(b.key)
+}
+
+export function keepers({ turns, previews }: RunningTurnsRead): District {
+  return district(turns, rows => {
+    const records: RecordView[] = []
+    let missing = 0
+    for (const [name, row] of rows) {
+      if (row.status === 'unavailable') { missing++; continue }
+      if (!row.active) continue
+      const turn = observedTurn(row.active, previews.get(name))
+      const preview = turn.preview
+      const task = preview?.work_context?.task_id
+      records.push({
+        key: JSON.stringify(['turn', name, turn.turn_ref ?? turn.started_at_unix]),
+        place: 'turn', title: name, line: preview ? turnDoing(preview).phrase : TURN_RUNNING_PHRASE,
+        at: (preview?.updated_at_unix ?? turn.started_at_unix) * 1000,
+        href: `#${keeperPath(name, 'chat')}`,
+        ...(task && { next: `task:${task}`, detail: `턴 시작 시 Task · ${task}` }),
+      })
+    }
+    return ready(records.sort(recent), missing ? `Keeper ${missing}명의 활동은 확인하지 못했습니다.` : null)
+  })
+}
+
+export function tasks(obs: Observed<ExecutionTasks>): District {
+  return district(obs, data => {
+    if (data.retained) return unread('stale')
+    const records = data.tasks.map((task): RecordView => ({
+      key: `task:${task.id}`, place: 'task', title: task.title,
+      line: [task.id, TASK_STATUS_COPY[task.status].ko, task.assignee].filter(Boolean).join(' · '),
+      at: readInstantMs(task.updatedAt ?? task.createdAt),
+      href: `#${entityPath(ROUTE.workTasks, task.id)}`,
+      ...(task.goalId && { next: `goal:${task.goalId}`, detail: `Goal · ${task.goalId}` }),
+    }))
+    return ready(records.sort(recent), data.omitted ? `목록에 없는 Task ${data.omitted}건이 있습니다.` : null)
+  })
+}
+
+export function goals(obs: Observed<PlanningTasks>): District {
+  return district(obs, data => ready(data.goals.map(goal => ({
+    key: `goal:${goal.id}`, place: 'goal', title: goal.title,
+    line: `${goal.id} · ${goalPhaseLabel(goal.phase)}`, at: null,
+    href: `#${entityPath(ROUTE.workGoals, goal.id)}`,
+  }))))
+}
+
+export function excerpt(text: string) {
+  const chars = Array.from(text.trim())
+  return chars.length > 240 ? chars.slice(0, 240).join('') + '…' : text.trim()
+}
+
+export function board(obs: Observed<Square>): District {
+  return district(obs, ({ posts, note }) => ready(posts.map((post): RecordView => ({
+    key: `board:${post.id}`, place: 'board', title: post.title,
+    line: `${post.author} · 댓글 ${post.replies}개`,
+    detail: post.reply && `${post.reply.author}의 댓글 · ${excerpt(post.reply.text)}`,
+    at: post.updated * 1000, href: `#${entityPath(ROUTE.knowledgeBoard, post.id)}`,
+  })).sort(recent), note))
+}
+
+export function candle(obs: Observed<PulseCandleDigest>): District {
+  return district(obs, data => {
+    if (data.ledger_state === 'missing') return ready([], '아직 Candle 원장이 없습니다.')
+    const policy = { off: '설정 없음', disabled: '중지', enabled: '사용 중' }[data.policy_configuration]
+    return ready([{
+      key: 'candle', place: 'candle', title: `유통 ${formatMilliCandles(data.circulating_milli)} Candle`,
+      line: `발행 ${formatMilliCandles(data.issued_milli)} · 소각 ${formatMilliCandles(data.burned_milli)}`,
+      detail: `정책 ${policy} · 원장 기록 ${data.total_events}건`,
+      at: null, href: `#${ROUTE.workCandle}`,
+    }])
+  })
+}
+
+function change(event: WorldMemoryChronicleEvent): RecordView {
+  const { factId, revision, seq, relation, currentClaimId } = event
+  const label = relation ? labelForWorldEdgeKind(relation.kind) : WORLD_MEMORY_CHANGE_LABELS[event.kind]
+  return {
+    key: `memory:${seq}`, place: 'memory',
+    title: relation?.resultTitle ?? event.claimLabel ?? event.summary ?? label,
+    line: [`r${seq}`, label, event.authorKeeper].filter(Boolean).join(' · '),
+    before: relation?.sourceTitle ?? event.previousClaimText,
+    detail: relation?.reason ?? (event.claimLabel && event.summary !== event.claimLabel ? event.summary : null),
+    at: event.timestampSec * 1000,
+    href: revision !== null ? worldMemoryReplyHref({ factId, revision, updatedSeq: seq })
+      : currentClaimId ? worldMemoryHash({ kind: 'claim', id: currentClaimId }) : `#${ROUTE.knowledgeMemory}`,
+  }
+}
+
+export function archive(history: WorldMemoryChronology): District {
+  const { events, missingEvidence } = history
+  return ready(events.map(change), missingEvidence ? `이 기간에 근거가 남지 않은 변경 ${missingEvidence}건이 있습니다.` : null)
+}
+
+/** Follow only the explicit turn → Task → Goal references. No title or author matching. */
+export function trail(scene: Scene, start: RecordView): RecordView[] {
+  const links = [start]
+  for (const place of ['task', 'goal'] as const) {
+    const next = links.at(-1)?.next
+    if (!next) break
+    const linked = scene[place].records.find(row => row.key === next)
+    if (linked) links.push(linked)
+  }
+  return links
+}

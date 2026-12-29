@@ -72,6 +72,7 @@ export const MEMORY_SECTION_QUERY = 'section'
 
 /** How the job that picks what a Keeper remembers stands for each Keeper. */
 export const MEMORY_JOB_PATH = `${ROUTE.knowledgeMemory}?${MEMORY_SECTION_QUERY}=writers`
+export const WORLD_LIVE_PATH = `${ROUTE.knowledgeMemory}?${MEMORY_SECTION_QUERY}=live`
 
 /** The settings that hold the words, whatever page they stand on. */
 export function settingsSearchPath(words: string): string {

@@ -94,7 +94,7 @@ let claude_config ~base_dir ~system_prompt ~output_schema
   }
 ;;
 
-let codex_config ~runtime ~system_prompt ~output_schema
+let codex_config ~codex_tools ~runtime ~system_prompt ~output_schema
   (execution : Runtime_execution.codex_app_server)
   : Runtime_codex_config.config
   =
@@ -103,7 +103,10 @@ let codex_config ~runtime ~system_prompt ~output_schema
   ; model = execution.model
   ; speed = execution.speed
   ; context_window = Some (Runtime_instance.max_context_of_runtime runtime)
-  ; native = Runtime_native_tools.codex_default
+  ; native =
+      (match codex_tools with
+       | `Default -> Runtime_native_tools.codex_default
+       | `None -> Runtime_native_tools.Native_none)
   ; developer_instructions = system_prompt
   ; admission_timeout_s = execution.timeout_s
   ; output_schema
@@ -495,6 +498,7 @@ let acp_standing_of_error ~now :
 ;;
 
 let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool)
+    ?(codex_tools = `Default)
     ~caller ~images ~base_dir ~(runtime : Runtime_instance.t) ~system_prompt ?timeout_s ?output_schema ~prompt () =
   let open Result.Syntax in
   (* The Codex and Claude adapters take the system prompt as an option and
@@ -771,7 +775,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool)
      | Error refusal -> Error (Setup_failure (Runtime_account_access.refusal_to_string refusal))
      | Ok account ->
     let config =
-      codex_config ~runtime ~system_prompt ~output_schema execution
+      codex_config ~codex_tools ~runtime ~system_prompt ~output_schema execution
     in
     (* Fresh-thread totals are snapshots. A window fill replaces the vendor
        counter, so retain the last observed spend and ignore later reset totals. *)

@@ -12,7 +12,8 @@
 
 import { graphql, useFragment } from 'react-relay'
 import { recycleNodesInto } from 'relay-runtime'
-import type { MemoryTabDiff_query$key } from '../../__generated__/MemoryTabDiff_query.graphql'
+import { createPreloadableLazy } from '../../lib/lazy-component'
+import type { LiveWorldProps } from './world-live/use-scene'
 import type {
   MemoryTabWorldMemoryQuery,
   MemoryTabWorldMemoryQuery$data,
@@ -24,6 +25,7 @@ import { isDismissEscape } from '../../lib/keyboard'
 import { err, ok, type Result } from '../../lib/result'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import {
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -125,6 +127,7 @@ const EMPTY_MEMORY_SELECTION: WorldMemorySelection = { claimId: null, change: nu
 const EMPTY_WORLD_EDGES: readonly WorldMemoryEdge[] = []
 
 const WORLD_KEY = 'kn:memory:world'
+const liveWorld = createPreloadableLazy<LiveWorldProps>(async () => (await import('./world-live/live-world')).LiveWorld)
 
 const diffFragment = graphql`
   fragment MemoryTabDiff_query on Query {
@@ -520,7 +523,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const worldEdges = worldObs.kind === 'value' ? worldObs.data.edges : EMPTY_WORLD_EDGES
   const diffRead = worldMemoryDiffReads[activeWin]
   const diffOpening = useStoreRead(diffRead)
-  const diffRoot: MemoryTabDiff_query$key | null = answerRoot(diffRead, diffOpening)
+  const diffRoot = answerRoot(diffRead, diffOpening)
   const diff = useFragment(diffFragment, diffRoot)?.worldMemoryDiff.diff ?? null
   const historyStatus = worldMemoryHistoryStatus(diffOpening)
   const diffObs = resourceCache.observeKeepingLastValue<StoreReadReceipt>(diffRead.key).value
@@ -540,8 +543,10 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const memoryQuery = route.workspace === 'knowledge' && route.subroute === 'memory' ? route.query : undefined
   /** The job has the screen to itself: below the map and the charts nobody who came for it would see it. */
   const showsMemoryJob = canReadMember && memoryQuery?.[MEMORY_SECTION_QUERY] === 'writers'
+  const showsLive = canReadMember && memoryQuery?.[MEMORY_SECTION_QUERY] === 'live'
+    && !memoryQuery.claim && !memoryQuery.keeper
   const [diveEpoch, setDiveEpoch] = useState<number | null>(null)
-  const diving = canReadMember && diveEpoch === epoch && !showsMemoryJob
+  const diving = canReadMember && diveEpoch === epoch && !showsMemoryJob && !showsLive
   const opener = useRef<HTMLButtonElement | null>(null)
   const returnButton = useRef<HTMLButtonElement>(null)
   const linkClaim = memoryQuery?.keeper ? undefined : memoryQuery?.claim
@@ -1020,6 +1025,20 @@ export function MemoryTab(props: WorkspaceViewProps) {
     const firstSearch = root.querySelector<HTMLInputElement>('input[type="search"]')
     firstSearch?.setAttribute('data-shortcut-search', 'true')
   }, [diving, visibleSection])
+
+  if (showsLive) {
+    const log = diffRoot?.worldMemoryDiff
+    // An older log can still name a memory which is now private.
+    const memory: LiveWorldProps['memory'] = historyStatus === 'loading' || worldObs.kind === 'loading' ? 'loading'
+      : world?.ledgerState !== 'available' || !chronology || log?.__typename !== 'WorldMemoryDiff' ? 'unavailable'
+      : !hasFreshDiff || !hasFreshWorld || worldObs.refreshError || diffObs.refreshError
+        || log.observedRev !== freshWorldRevision ? 'stale' : chronology
+    return html`<div ref=${memoryRootRef} className="kn-scroll-body">
+      <${Suspense} fallback=${html`<p role="status">세계 지도를 펼치는 중…</p>`}>
+        <${liveWorld.Component} key=${epoch} memory=${memory} onRefresh=${() => void reread('manual')} />
+      <//>
+    </div>`
+  }
 
   const failingJobs = world?.writers?.errorCount ?? 0
   // On the way down: a press on the linked change itself comes after this, and is waited for. The map tells of

@@ -218,6 +218,7 @@ val failure_effect : failure -> Tool_result.failure_effect_disposition
 val run_with_images
   :  ?on_usage:(Fusion_types.usage -> unit)
   -> ?host_tools:host_tool_grant
+  -> ?codex_tools:[ `Default | `None ]
   -> caller:caller
   -> images:image_input list
   -> base_dir:string
@@ -228,7 +229,11 @@ val run_with_images
   -> prompt:string
   -> unit
   -> (response, failure) result
-(** Stateless official-client turn using the same admission, quota accounting,
+(** [codex_tools] defaults to the normal client posture. [`None] asks for an
+    isolated ephemeral Codex thread with no built-in tools, for questions
+    that must be answered from the supplied excerpts alone.
+
+    Stateless official-client turn using the same admission, quota accounting,
     deadlines and output-schema channels as [run_panelist]. Candidate and quota
     observations belong to the supplied runtime object, including across
     catalog reloads. Codex and Claude publish the typed protocol result

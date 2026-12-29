@@ -82,8 +82,10 @@ const seconds = (iso: string) => Date.parse(iso) / 1000
 
 /** The rows after `after`, which is the key of a row. */
 function connection<T>(rows: readonly T[], key: (row: T) => string, node: (row: T) => Fields, asked: Fields): Fields {
-  const start = typeof asked.after === 'string' ? rows.findIndex((row) => key(row) === asked.after) + 1 : 0
-  const shown = rows.slice(start, start + Number(asked.first))
+  const after = typeof asked.after === 'string' ? rows.findIndex((row) => key(row) === asked.after) + 1 : 0
+  const end = typeof asked.first === 'number' ? Math.min(after + asked.first, rows.length) : rows.length
+  const start = typeof asked.last === 'number' ? Math.max(after, end - asked.last) : after
+  const shown = rows.slice(start, end)
   const keys = shown.map(key)
   return {
     edges: shown.map((row) => ({ cursor: key(row), node: node(row) })),

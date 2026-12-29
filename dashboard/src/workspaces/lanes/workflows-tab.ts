@@ -48,6 +48,7 @@ import {
   type PatchbayPractice,
   type PatchbayTriggersRequest,
   ROUTE,
+  WORLD_LIVE_PATH,
 } from '../../routes/paths'
 import { currentRoute, navigate } from '../../routes/router'
 import {
@@ -958,6 +959,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             </div>
           </div>
           <div className="ln-hero-actions">
+            ${viewMode === 'look' && html`<a className="ln-view-btn" href=${`#${WORLD_LIVE_PATH}`}>세계 보기</a>`}
             ${practice === null && html`
               <a
                 className="ln-view-btn"

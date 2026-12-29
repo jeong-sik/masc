@@ -1,0 +1,155 @@
+import { useEffect, useEffectEvent, useRef, useState, type ChangeEvent, type SubmitEvent } from 'react'
+import { formatTimeHmMs } from '../../../lib/format-time'
+import { html } from '../../../lib/html'
+import { useLatestRead } from '../../../lib/use-request'
+import { description, evidence, narrate, newsKey, type Mode, type Selection, type Story } from './narration'
+import { PLACES, PLACES_IN_ORDER, type RecordView, type Scene } from './scene'
+
+const MINUTE = 60_000
+
+interface Edition {
+  readonly story: Story
+  readonly mode: Mode
+  readonly question: string | null
+  readonly started: number
+  readonly rows: readonly RecordView[]
+}
+
+// Re-read on every render. An older answer may quote any input, including
+// one outside its citations. A withdrawn post must take that answer with it.
+function stillShared(scene: Scene, edition: Edition) {
+  return edition.rows.every(row => {
+    if (row.place !== 'memory' && row.place !== 'board') return true
+    const visible = scene[row.place].records.find(current => current.key === row.key)
+    return visible && description(visible) === description(row)
+  })
+}
+
+function Report({ edition }: { edition: Edition }) {
+  const { story, mode, question, started } = edition
+  return html`<article className="wl-report" data-imagined=${mode === 'imagine'}>
+    <small>${mode === 'imagine' ? '가상 장면 · 기록에는 반영되지 않음' : 'AI 해설'} · ${formatTimeHmMs(started)} 장면 · ${story.model}</small>
+    ${question && html`<b>${question}</b>`}
+    <p>${story.text}</p>
+    <ol aria-label="해설의 근거">
+      ${story.sources.map(row => html`<li key=${row.key}>
+        <a href=${row.href}>${PLACES[row.place]} · ${row.title}</a> <small>${row.line}</small>
+      </li>`)}
+    </ol>
+  </article>`
+}
+
+interface Props {
+  readonly scene: Scene
+  readonly pick: Selection | null
+  readonly theme: string
+  readonly speaker: string
+  readonly connected: boolean
+  readonly lost: boolean
+}
+
+export function Guide({ scene, pick, theme, speaker, connected, lost }: Props) {
+  const [mode, setMode] = useState<Mode>('observe')
+  const [words, setWords] = useState('')
+  const [automatic, setAutomatic] = useState(false)
+  const [edition, setEdition] = useState<Edition | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [visible, setVisible] = useState(!document.hidden)
+  const { run, loading, drop } = useLatestRead()
+  const last = useRef<{ key: string; at: number } | null>(null)
+  const rows = evidence(scene, pick)
+  const ready = !lost && rows.length > 0
+  const key = newsKey(scene)
+  const settling = PLACES_IN_ORDER.some(place => ['loading', 'stale'].includes(scene[place].state))
+  const canFollow = connected && ready && !settling && visible
+  const blank = words.trim() === ''
+
+  useEffect(() => {
+    const change = () => setVisible(!document.hidden)
+    document.addEventListener('visibilitychange', change)
+    return () => document.removeEventListener('visibilitychange', change)
+  }, [])
+
+  function ask(question: string | null) {
+    if (!ready || loading) return
+    const started = Date.now()
+    last.current = { key, at: started }
+    setProblem(null)
+    void run(async (signal, wanted) => {
+      const result = await narrate(rows, pick !== null, `${theme} · ${speaker}`, mode, question, signal)
+      if (!wanted()) return
+      if (result.ok) setEdition({ story: result.value, rows, mode, started, question })
+      else {
+        setAutomatic(false)
+        setProblem(result.error.kind === 'decode' ? result.error.message : '해설을 받지 못했습니다. 기록과 원문은 계속 볼 수 있습니다.')
+      }
+    })
+  }
+
+  // At most one in flight and one pending edition. The timer reads the
+  // latest scene even when many changes arrived during the previous call.
+  const follow = useEffectEvent(() => {
+    if (canFollow && automatic && !document.hidden && last.current?.key !== key) ask(null)
+  })
+  useEffect(() => {
+    if (!automatic || !canFollow || loading || last.current?.key === key) return
+    const delay = last.current ? Math.max(0, last.current.at + MINUTE - Date.now()) : 0
+    const timer = window.setTimeout(follow, delay)
+    return () => window.clearTimeout(timer)
+  }, [automatic, canFollow, loading, key])
+
+  function stop() {
+    setAutomatic(false)
+    drop()
+  }
+
+  return html`<section className="wl-guide" aria-label="세계 해설">
+    <div className="wl-flex">
+      <h2>${speaker}</h2>
+      ${!pick && mode === 'observe' && html`<button type="button" className="btn-ghost btn-sm"
+        aria-pressed=${automatic} disabled=${!automatic && (!canFollow || loading)}
+        onClick=${() => automatic ? stop() : setAutomatic(true)}>
+        ${automatic ? '실시간 해설 끄기' : '실시간 해설 켜기'}
+      </button>`}
+    </div>
+    ${automatic && !canFollow && html`<p role="status">새 기록을 확인할 때까지 자동 해설을 쉽니다.</p>`}
+    <div aria-live="polite">
+      ${edition && (stillShared(scene, edition)
+        ? html`<${Report} edition=${edition} />`
+        : html`<p>발췌한 기록이 달라졌거나 확인되지 않아 이전 해설을 숨겼습니다.</p>`)}
+      ${problem && html`<p className="wl-warning">${problem}</p>`}
+      ${loading && html`<p>근거를 읽고 있습니다… <button type="button" className="btn-ghost btn-sm" onClick=${stop}>중단</button></p>`}
+    </div>
+    <form onSubmit=${(event: SubmitEvent<HTMLFormElement>) => {
+      event.preventDefault()
+      if (loading || !ready || (blank && mode === 'imagine')) return
+      setAutomatic(false)
+      setEdition(null)
+      ask(words.trim() || null)
+    }}>
+      <div className="wl-flex">
+        <label htmlFor="wl-question">${pick ? PLACES[pick.place] : '세계 전체'}에 관해</label>
+        <label><input type="checkbox" checked=${mode === 'imagine'} disabled=${loading}
+          onChange=${(event: ChangeEvent<HTMLInputElement>) => {
+            setAutomatic(false)
+            setMode(event.currentTarget.checked ? 'imagine' : 'observe')
+            setEdition(null)
+            setProblem(null)
+          }} /> 가정해 보기</label>
+      </div>
+      <textarea id="wl-question" rows="2" value=${words}
+        placeholder=${mode === 'imagine' ? '이 규칙이 바뀐다면 어떤 일이 생길까?' : '여기서 지금 무슨 일이 일어나고 있어?'}
+        onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => setWords(event.currentTarget.value)} />
+      <div className="wl-flex">
+        <details>
+          <summary>모델에 보낼 발췌 ${rows.length}건</summary>
+          <ol>${rows.map(row => html`<li key=${row.key}>${PLACES[row.place]} · ${description(row)}</li>`)}</ol>
+        </details>
+        <button type="submit" className="btn-primary" disabled=${!ready || loading || (blank && mode === 'imagine')}>
+          ${mode === 'imagine' ? '가상 장면 보기' : blank ? '지금 해설' : '물어보기'}
+        </button>
+      </div>
+    </form>
+    <small>기본 모델에 위 발췌와 질문을 보냅니다. ${!pick && '실시간 해설은 켜 둔 동안 변화가 생기면 분당 최대 한 번 요청합니다. ' }모델 사용료가 들 수 있습니다.</small>
+  </section>`
+}

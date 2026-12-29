@@ -395,7 +395,15 @@ let test_cost_parser_keeps_an_unreported_cost_unknown () =
   check (option (float 0.)) "reported as zero" (Some 0.0)
     (cost ~source:"reported_zero" ~reason:"agent_core_reported_cost" 0.0);
   check (option (float 0.)) "reported" (Some 0.02)
-    (cost ~source:"computed" ~reason:"agent_core_reported_cost" 0.02)
+    (cost ~source:"computed" ~reason:"agent_core_reported_cost" 0.02);
+  List.iter (fun (source, reason, amount) ->
+    check (option (float 0.)) "inconsistent cost evidence stays unknown" None
+      (cost ~source ~reason amount))
+    [ "computed", "agent_core_reported_cost", -1.
+    ; "computed", "agent_core_cost_unreported", 8.
+    ; "reported_zero", "agent_core_reported_cost", 1.
+    ; "reported_zero", "no_billable_tokens", 0.
+    ; "missing_usage", "agent_core_reported_cost", 1. ]
 
 let test_cost_parser_requires_usage_missing () =
   let ts = now_unix () in

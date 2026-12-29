@@ -297,27 +297,50 @@ type cost_reporting =
   | Cost_complete
   | Cost_incomplete
 
+(* This predicate also reads earlier ledger rows. A label describes the
+   amount on that row. It cannot turn a rejected amount into a charge. *)
 let cost_reporting_of_json json =
-  let field name =
-    match json with
-    | `Assoc fields -> List.assoc_opt name fields
+  let fields = match json with `Assoc fields -> fields | _ -> [] in
+  let field key =
+    List.filter_map (fun (name, value) ->
+      if String.equal key name then Some value else None) fields
+  in
+  let amount =
+    match field "cost_usd" with
+    | [`Float n] when n >= 0. && Float.is_finite n -> Some n
+    | [`Int n] when n >= 0 -> Some (Float.of_int n)
     | _ -> None
   in
-  match field "cost_usd_source" with
-  | Some (`String "computed") -> Cost_complete
-  | Some _ | None ->
+  match amount, field "usage_missing" with
+  | Some cost, [`Bool false] ->
+    let source = field "cost_usd_source" in
+    let status = field "cost_status" in
+    let complete condition = if condition then Cost_complete else Cost_incomplete in
     (match field "cost_status_reason" with
-     | Some (`String "agent_core_reported_cost") -> Cost_complete
-     | Some (`String "no_billable_tokens") ->
-       (match field "pricing_issues" with
-        | None | Some (`List []) -> Cost_complete
-        | Some _ -> Cost_incomplete)
-     | Some _ -> Cost_incomplete
-     | None ->
-       (match field "cost_usd" with
-        | Some (`Float amount) when amount <> 0.0 -> Cost_complete
-        | Some (`Int amount) when amount <> 0 -> Cost_complete
-        | Some _ | None -> Cost_incomplete))
+     | [`String "no_billable_tokens"] ->
+       let zero key = match field key with [`Int 0] -> true | _ -> false in
+       let no_cache key =
+         match field key with [] | [`Null] | [`Int 0] -> true | _ -> false
+       in
+       complete
+         (cost = 0. && zero "input_tokens" && zero "output_tokens"
+          && no_cache "cache_read_tokens" && no_cache "cache_creation_tokens"
+          && (match source with
+              | [] | [`String "reported_zero"] | [`String "agent_core_cost_unreported"] -> true
+              | _ -> false)
+          && (match status with [] | [`String "no_tokens"] -> true | _ -> false)
+          && (match field "pricing_issues" with [] | [`List []] -> true | _ -> false))
+     | ([] | [`String "agent_core_reported_cost"]) as reason ->
+       let reported =
+         match source with
+         | [`String "computed"] -> cost > 0.
+         | [`String "reported_zero"] -> cost = 0.
+         | [] -> cost > 0. || reason <> []
+         | _ -> false
+       in
+       complete (reported && (match status with [] | [`String "reported"] -> true | _ -> false))
+     | _ -> Cost_incomplete)
+  | _ -> Cost_incomplete
 ;;
 
 let reserved_fields =

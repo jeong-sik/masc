@@ -217,6 +217,53 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
       assert(focused, 'Leave the keyboard focus ring unobstructed by the thumbnail hover outline')
     }
     await capture(page, 'desktop-design-history')
+    const variants={
+      current:'',
+      cardLayout:'.db-drawn{contain:layout style}',
+      cardPaint:'.db-drawn{contain:content;overflow-clip-margin:12px}',
+      viewport:'.db-table{contain:content}',
+      scroll:'.db-table{will-change:scroll-position}',
+      compositor:'.db-table{transform:translateZ(0)}',
+      story:'.db-story{transform:translateZ(0)}',
+      skipped:'.db-drawn{content-visibility:auto;contain-intrinsic-block-size:auto 188px;overflow-clip-margin:12px}',
+      noPretty:'.db-drawn,.db-drawn *{text-wrap:wrap!important}',
+      noImages:'.db-story .db-leaf img{visibility:hidden}',
+      hidden:'.db-story{visibility:hidden}',
+      idle:'',
+    }
+    const names=Object.keys(variants)
+    const orders=[names,names.slice().reverse(),names.slice(6).concat(names.slice(0,6))]
+    orders.push(orders[2].slice().reverse())
+    for(const [round,order] of orders.entries()){
+      for(const name of order) {
+        const measurements=await table.evaluate(async(root,{css,noop,reverse})=>{
+          const style=document.createElement('style')
+          style.textContent=css
+          document.head.append(style)
+          const raf=()=>new Promise(requestAnimationFrame)
+          const run=async stride=>{
+            root.scrollTop=0
+            await raf();await raf();await raf()
+            const total=root.scrollHeight, values=[]
+            let last=await raf()
+            for(let step=0;step<24;step++){
+              if(!noop)root.scrollTop=(step+1)*stride
+              const now=await raf()
+              values.push(now-last)
+              last=now
+            }
+            return {values,total,final:root.scrollHeight,scroll:root.scrollTop}
+          }
+          try{
+            const height=root.clientHeight
+            const first=await run(reverse?height:36)
+            const second=await run(reverse?36:height)
+            return {height,small:reverse?second:first,full:reverse?first:second}
+          }finally{style.remove()}
+        },{css:variants[name],noop:name==='idle',reverse:round%2===1})
+        console.info('HISTORY_RENDER',JSON.stringify({round,name,...measurements}))
+      }
+    }
   } finally {
     designs.pop()
   }

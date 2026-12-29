@@ -47,6 +47,17 @@ export function useSnapshotLanding(input: SnapshotLandingInput): SnapshotLanding
     store.setLoadError(null)
   }
 
+  // An unfinished form routes the initial refresh through onAnnounced.
+  // Either path must consume the first read, without replacing the draft
+  // or leaving its original URL request for a later refresh.
+  const fillsRestoredRack = (next: PatchbaySnapshot) => {
+    if (!awaitsFirstLoadRef.current) return false
+    awaitsFirstLoadRef.current = false
+    askedPatchIdRef.current = null
+    take(next)
+    return true
+  }
+
   return {
     onRefreshed: (next, discard) => {
       // A lost first-save response leaves a new draft even if this id is now on disk.
@@ -55,12 +66,7 @@ export function useSnapshotLanding(input: SnapshotLandingInput): SnapshotLanding
       if (discard) {
         forgetUnsavedPatch()
         awaitsFirstLoadRef.current = false
-      }
-      if (awaitsFirstLoadRef.current) {
-        awaitsFirstLoadRef.current = false
-        take(next)
-        return
-      }
+      } else if (fillsRestoredRack(next)) return
       if (!discard && input.editsOnRack) {
         take(next)
         pushShellToast(REFRESH_KEPT_EDITS_NOTICE, 'info')
@@ -99,11 +105,12 @@ export function useSnapshotLanding(input: SnapshotLandingInput): SnapshotLanding
     // patch on the rack takes the stored copy, so its cables show what the
     // engine did last. A patch removed elsewhere gives way to the first one left.
     onAnnounced: (next) => {
+      if (fillsRestoredRack(next)) return
       take(next)
       // A draft the stored copy must not replace: unsaved edits, a patch never
       // saved, a preset preview or a walkthrough.
       const held = input.editsOnRack || desk.isNew || sandbox.preset !== null || sandbox.walkthrough !== null
-      if (awaitsFirstLoadRef.current || held || writes.inFlightRef.current) return
+      if (held || writes.inFlightRef.current) return
       const stored = desk.patchId !== null ? next.patches.find((p) => p.id === desk.patchId) : undefined
       if (stored !== undefined) {
         desk.follow(stored)

@@ -1742,7 +1742,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
             ${judgeEntry.pending && (!canEditJudges || (judgeEntry.pending.wiring && !toolPolicy)) && html`
               <div className="pb-approval pb-approval-row" role="status" data-testid="pb-judge-held">
-                <p>작성 중인 심판을 보관하고 있습니다. 편집 권한과 작업 목록을 다시 확인하면 계속 쓸 수 있습니다.</p>
+                <p>작성 중인 심판을 보관하고 있습니다. ${rights.unlisted && snapshot && !loading && loadError === null
+                  ? '원본 패치가 현재 목록에 없습니다. 다른 패치로 옮기려면 심판 작성을 취소하세요.'
+                  : '편집 권한과 작업 목록을 다시 확인하면 계속 쓸 수 있습니다.'}</p>
                 <button type="button" ref=${judgeEntry.opener} onClick=${judgeEntry.clear}>심판 작성 취소</button>
               </div>
             `}

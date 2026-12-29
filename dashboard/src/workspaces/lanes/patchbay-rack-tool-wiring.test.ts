@@ -1,6 +1,6 @@
 import { act, fireEvent, waitFor, within } from '@testing-library/react'
 import { parse as parseToml } from 'smol-toml'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ok } from '../../lib/result'
 import { bumpSessionEpoch } from '../../core/auth'
 import { newCable, type PatchbayPatch, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
@@ -150,6 +150,41 @@ describe('connecting a Keeper to a patch judge', () => {
     })
   })
 
+  it('follows the next external change after restoring and saving a patch edit with unfinished instructions', async () => {
+    const data = snapshot()
+    const original = data.patches[0]!
+    await mountRack(data)
+    await click(powerButton())
+    const panel = await open()
+    await select(panel.getByRole('combobox', { name: '검토할 작업' }), 'runs_code')
+    await click(panel.getByRole('button', { name: '새 심판 만들기' }))
+    await input(panel.getByTestId('pb-judge-id'), 'code')
+    await input(panel.getByTestId('pb-judge-instructions'), 'Check the command.')
+    await leaveRack()
+
+    const saved = {
+      ...original, revision: 'mine', enabled: false,
+      judges: [{ id: 'code', instructions: 'Check the command.', order: null }],
+      cables: [{ ...newCable([], from, to), judge: 'code', whenFilter: 'effect:runs_code' }],
+    }
+    const external = { ...saved, revision: 'next', enabled: true }
+    const { send, transport } = await mountListening(data, { current: { ...data, patches: [external] } })
+    expect(powerButton().getAttribute('aria-checked')).toBe('false')
+    expect(q('pb-judge-instructions')).toHaveProperty('value', 'Check the command.')
+    vi.mocked(transport.savePatch).mockResolvedValueOnce(ok({ kind: 'saved', patch: saved }))
+    await click(q('pb-judge-add')!)
+    await click(saveButton())
+    expect(transport.savePatch).toHaveBeenCalledWith(original.id, expect.any(String), false, original.revision)
+    expect(parseToml(vi.mocked(transport.savePatch).mock.calls[0]![1])).toMatchObject({
+      judges: [{ id: 'code', instructions: 'Check the command.' }], cables: [{ judge: 'code', when: 'effect:runs_code' }],
+    })
+    expect(leavePage()).toBe(false)
+    expect(powerButton().getAttribute('aria-checked')).toBe('false')
+    await send(patchbayChanged())
+    await waitFor(() => expect(powerButton().getAttribute('aria-checked')).toBe('true'))
+    expect(transport.savePatch).toHaveBeenCalledOnce()
+  })
+
   it('parks instructions while a read removes the editor and never puts them on the replacement patch', async () => {
     const first = snapshot()
     const original = first.patches[0]!
@@ -168,6 +203,7 @@ describe('connecting a Keeper to a patch judge', () => {
       await send(patchbayChanged())
       await waitFor(() => expect(q('pb-judge-held')).not.toBeNull())
       expect(q('pb-judge-instructions')).toBeNull()
+      if (change.patches?.[0]?.id === 'replacement') expect(q('pb-judge-held')?.textContent).toContain('원본 패치')
       expect(leavePage()).toBe(true)
       next.current = first
       await send(patchbayChanged())

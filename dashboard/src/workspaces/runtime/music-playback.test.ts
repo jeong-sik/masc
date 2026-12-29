@@ -72,8 +72,14 @@ const soundOf = ({ events }: Performance) => {
   return { program: last(0xc)[1], level: last(0xb, 7)[2], pan: last(0xb, 10)[2] }
 }
 
+interface SourceView {
+  score(): unknown
+  drawScore(host: HTMLElement, score: unknown, index: number, profile: string): Map<number, unknown>
+}
+
 /** The page with one opened song, the songs it played and the pitches of each. */
-async function studio(song: { id: string }, firstTrack: string, reply?: (request: { op: string }) => unknown, drafts = new Map<string, unknown>()) {
+async function studio(song: { id: string }, firstTrack: string, reply?: (request: { op: string }) => unknown,
+  drafts = new Map<string, unknown>(), notation?: SourceView) {
   const heard: number[][] = [], files: Performance[] = [], previews: unknown[] = [], players: ReturnType<typeof quietPlayer>[] = []
   let announce = () => {}
   const host = document.createElement('main')
@@ -89,6 +95,7 @@ async function studio(song: { id: string }, firstTrack: string, reply?: (request
     }
   })
   close = mountStudio(host, {
+    ...notation,
     command, recordDiagnostic: async () => {}, signal: new AbortController().signal, project: song.id,
     remember: (id: string, state: unknown) => { drafts.set(id, state) }, recall: (id: string) => drafts.get(id), follow: (changed: () => void) => { announce = changed },
     createPlayer(listener: Listener) {
@@ -1454,6 +1461,49 @@ it('leaves the song alone when a save here met one that is taken back since', as
   await saveSays('하던 일을 마치지 못했습니다')
   expect(trackNames(host)).toEqual(['Pads', 'Bass'])
   await saveSays('저장했습니다.')
+})
+
+it('engraves only the restored part and profile, falling back when the saved track is gone', async () => {
+  const drafts = new Map<string, unknown>()
+  const tracks = [track(0, 'Bass', 60), track(1, 'Keys', 72)]
+  const engraved: [number, string][] = []
+  const open = async (selected: string) => {
+    engraved.length = 0
+    const midi = midiSourceFromTracks(tracks, { ppq: 480 })
+    const song = { id: 'parts', title: 'Parts', kind: 'gp', source: { name: 'parts.gp', data: 'AA==' },
+      revision: 'r' + tracks.length, parts: [], midi, ...describePerformance({ kind: 'gp' }, midi) }
+    return studio(song, selected, undefined, drafts, {
+      score: () => ({ tracks, stylesheet: {} }),
+      drawScore(host, _score, index, profile) {
+        engraved.push([index, profile])
+        host.replaceChildren()
+        return new Map()
+      },
+    })
+  }
+  const leave = (host: HTMLElement) => { close?.(); close = undefined; host.remove() }
+  const first = await open('Bass')
+  first.host.querySelectorAll<HTMLButtonElement>('.ms-track-info button[aria-current]')[1]!.click()
+  expect(first.field('trackName').textContent).toBe('Keys')
+  first.field('profile').value = 'tab'
+  first.field('profile').dispatchEvent(new Event('change'))
+  leave(first.host)
+
+  const second = await open('Keys')
+  expect(engraved).toEqual([[1, 'tab']])
+  second.field('rollView').click()
+  leave(second.host)
+
+  const roll = await open('Keys')
+  expect(roll.field('roll').hidden).toBe(false)
+  expect(engraved).toEqual([])
+  roll.field('sourceView').click()
+  expect(engraved).toEqual([[1, 'tab']])
+  leave(roll.host)
+
+  tracks.pop()
+  await open('Bass')
+  expect(engraved).toEqual([[0, 'tab']])
 })
 
 it('goes on waiting for a save after an export was refused and the page was closed', async () => {

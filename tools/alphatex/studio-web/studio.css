@@ -199,6 +199,8 @@
 .ms-note-name {min-width:3rem;font-size:12px;color:var(--brass-1);border-right:1px solid var(--line-1);margin-right:2px}
 .ms-inspector [data-el=insert] {margin-left:auto}
 .ms-score {flex:1 0 15rem;contain:size;min-height:0;overflow:auto;background:var(--bg-1);position:relative}
+/* The original has a fixed viewport. A new staff changes only its contents. */
+.ms-score[data-el=score] {contain:strict}
 /* The score bridge reads these roles for staff lines and measure numbers. */
 .ms-score {--line-2:var(--fg-3);--accent-brass-bright:var(--brass-1)}
 .ms-score svg {display:block}

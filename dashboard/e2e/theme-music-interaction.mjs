@@ -174,6 +174,15 @@ export async function checkInteraction(page, app, directory, fonts) {
   }
   const last = rows.locator('.ms-track-row').last()
   assert(position.source[0] > 0 && position.down[0] > 0)
+  await wheel(page, source, 100000)
+  assert(await source.evaluate(host => {
+    const view = host.getBoundingClientRect()
+    const visible = [...host.querySelectorAll(':scope > svg')].filter(node => {
+      const box = node.getBoundingClientRect()
+      return box.bottom > view.top + 1 && box.top < view.bottom - 1
+    })
+    return visible.some(svg => svg.querySelector('text, path')) && visible.every(svg => svg.hasChildNodes())
+  }), 'A wheel jump must reveal the last systems, including the notes, before a track change')
   const track = await last.locator('.ms-track-info button').first().evaluate(button => {
     const box = button.getBoundingClientRect()
     const x = box.left + box.width / 2, y = box.top + box.height / 2
@@ -182,6 +191,7 @@ export async function checkInteraction(page, app, directory, fonts) {
   assert(track.visible, 'The wheel must bring the last track under the pointer')
   await page.mouse.click(track.x, track.y)
   assert.equal(await el('trackName').innerText(), 'Part ' + tracks)
+  assert.equal(await source.evaluate(host => host.scrollTop), 0)
   position.afterTrack = await rows.evaluate(element => element.scrollTop)
   assert.equal(position.afterTrack, position.down[0])
   const lane = lanes.last()
@@ -254,6 +264,8 @@ export async function checkInteraction(page, app, directory, fonts) {
   await page.keyboard.press('Escape')
   assert.equal(await source.locator('.ms-bar-highlight').isVisible(), false)
   assert.equal(await rows.locator('.ms-lane-selection:visible').count(), 0)
+  const desktopWidth = await source.evaluate(node => Math.max(
+    ...[...node.querySelectorAll(':scope > svg')].map(svg => svg.getBoundingClientRect().width)))
   await el('scoreView').click()
   const paper = el('paper')
   await paper.press('Home')
@@ -356,6 +368,13 @@ export async function checkInteraction(page, app, directory, fonts) {
   assert.equal(await paper.locator('.is-picked[data-part=staff]').first().getAttribute('data-note-id'), firstId)
   await page.setViewportSize({ width: 390, height: 844 })
   await el('sourceView').click()
+  // The original was hidden throughout the resize. Its staff must reflow
+  // to the phone layout even though the part and profile stayed the same.
+  await page.waitForFunction(wide => {
+    const systems = document.querySelectorAll('.rt-music-studio [data-el=score] > svg')
+    const width = Math.max(...[...systems].map(svg => svg.getBoundingClientRect().width))
+    return width > 0 && width < wide
+  }, desktopWidth)
   assert((await wheel(page, source, 670))[0] > 0)
   assert((await wheel(page, rows, 1200))[0] > 0)
   await showTracks(false)

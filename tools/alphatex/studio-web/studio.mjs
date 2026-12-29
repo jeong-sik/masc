@@ -294,10 +294,7 @@ export function mountStudio(host, bridge) {
         stopTake()
         const applied = await arrangements.action('apply_arrangement', { project_id: row.project_id, request_id: row.request_id })
         if (applied.state !== 'applied') throw new Error('편곡의 적용 결과를 다시 확인하세요.')
-        if (active()) {
-          await open({ op: 'open', id: row.project_id }, { reload: true })
-          if (active()) { restoreView(state); remember() }
-        }
+        if (active()) await open({ op: 'open', id: row.project_id }, { reload: true, restore: state })
         return applied
       }, true)
     },
@@ -1272,20 +1269,21 @@ export function mountStudio(host, bridge) {
     updateControl(ui.rest, { disabled: locked })
     drawNotation()
   }
-  let scoreWidth
   function drawScore() {
     if (inspecting || view !== 'source' || !score || !song) return
     const i = song.tracks.findIndex((t) => t.id === selectedTrack)
     const index = song.tracks[i]?.index
+    // Showing a hidden original invalidates layout. Let the width observer
+    // decide whether it needs new line breaks after the controls settle.
     if (written?.score === score && written.index === index && written.profile === ui.profile.value &&
-        written.colors === colors && scoreWidth === ui.score.clientWidth && scoreCursor?.parentNode === ui.score) return
+        written.colors === colors && scoreCursor?.parentNode === ui.score) return
     if (score.tracks[index]) {
-      scoreWidth = ui.score.clientWidth
+      const width = ui.score.clientWidth
       barBoxes = drawOriginalPart(ui.score, bridge, score, index, ui.profile.value)
       scoreCursor = document.createElement('span')
       scoreCursor.className = 'ms-bar-highlight'
       ui.score.append(scoreCursor)
-      written = { score, index, profile: ui.profile.value, colors }
+      written = { score, index, profile: ui.profile.value, colors, width }
       lastBar = null
       updateTime(tick)
     }
@@ -1336,7 +1334,7 @@ export function mountStudio(host, bridge) {
     diagnostic('context_menu', 'ok', 'arrangement_selection')
     return true
   }
-  function chooseTrack(id, at = tick) {
+  function selectTrack(id, at = tick) {
     if (selectedTrack !== id) {
       anchor = null
       rangeAnchor = rangeFocus = at
@@ -1350,6 +1348,9 @@ export function mountStudio(host, bridge) {
     const n = track()?.notes[0]
     if (track()?.channel === 9) high = 55
     else if (n) high = clamp(n.pitch + 12, 24, 127)
+  }
+  function chooseTrack(id, at) {
+    selectTrack(id, at)
     render()
     drawScore()
   }
@@ -1535,7 +1536,6 @@ export function mountStudio(host, bridge) {
     written = undefined
     if (s.kind === 'audio') {
       waveEditor.open(s.audio)
-      render()
       return
     }
     notePlayer.prepare?.()
@@ -1583,7 +1583,9 @@ export function mountStudio(host, bridge) {
     )
     const staff = s.sheet?.staves[0]
     view = score ? 'source' : staff ? 'score' : 'roll'
-    chooseTrack(view === 'score' ? staff.id : all()[0]?.id)
+    // Keep a valid fallback if the remembered track disappeared. Engrave
+    // only after the draft, selected track, view and profile agree.
+    selectTrack(view === 'score' ? staff.id : all()[0]?.id)
   }
   function viewport() {
     if (song.kind === 'audio') return waveEditor.viewport()
@@ -1611,7 +1613,7 @@ export function mountStudio(host, bridge) {
       return
     }
     if (all().some((t) => t.id === state.selectedTrack)) {
-      chooseTrack(state.selectedTrack)
+      selectTrack(state.selectedTrack)
       rangeAnchor = state.rangeAnchor
       rangeFocus = state.rangeFocus
     }
@@ -1859,7 +1861,7 @@ export function mountStudio(host, bridge) {
     if (unsaved) Object.assign(state, { song, baseline, draft, past, future, refused: refused && { draft: refused.draft } })
     bridge.remember(song.id, state, unsaved)
   }
-  async function open(command, { reload = false, signal } = {}) {
+  async function open(command, { reload = false, signal, restore } = {}) {
     const prior = command.op === 'open' && !reload ? bridge.recall(command.id) : null
     const result = prior?.song ?? (command.op === 'save-as' ? await saveProject(command) : await bridge.command(command, signal))
     if (!active() || signal?.aborted) return
@@ -1899,7 +1901,12 @@ export function mountStudio(host, bridge) {
       future = prior.future
       refused = prior.refused
     }
-    if (prior) restoreView(prior.viewport)
+    const state = restore ?? prior?.viewport
+    if (state) restoreView(state)
+    else {
+      render()
+      drawScore()
+    }
     remember()
     if (command.op !== 'open' || reload) void library()
     // Unsaved edits are kept with the song they were made on, which can have been saved elsewhere since.
@@ -2410,7 +2417,10 @@ export function mountStudio(host, bridge) {
     }
   }
   document.addEventListener('keydown', keys)
-  const stopWatchingWidth = watchScoreWidth(ui.score, () => scoreWidth, drawScore)
+  const stopWatchingWidth = watchScoreWidth(ui.score, () => written?.width, () => {
+    written = undefined
+    drawScore()
+  })
   function repaintTheme() {
     if (!active()) return
     // One preference update can set the palette ID and all its inline

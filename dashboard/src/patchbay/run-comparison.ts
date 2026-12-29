@@ -2,7 +2,7 @@ import type { TurnApprovals } from '../api/patchbay-turn-approvals'
 import type { PassageAttempt, PassageTurnHistory } from './cable-passages'
 import type { TurnCalls } from './passage-evidence'
 import { overlapOfDelegates, type RunContext, type TurnComposition } from './run-context'
-import { waitBreakdown } from './run-replay'
+import { coversDelivery, waitBreakdown } from './run-replay'
 
 export interface RecordedRun {
   readonly keeper: string
@@ -56,18 +56,19 @@ export function summarizeRun(source: RecordedRun, context: RunContext | null) {
   const index = history.attempts.findIndex(attempt => attempt.ref === turn.ref)
   const prior = history.attempts[index - 1]
   const start = prior?.end ?? delivered
-  const known = index > 0 || (index === 0 && !history.before && history.boundary === 'LOG_START')
+  const covered = coversDelivery(history, delivered)
   const valid = history.keeper === keeper && start >= delivered && turn.end >= turn.start
-    && (!prior || prior.end >= prior.start) && known
+    && (!prior || prior.end >= prior.start) && index >= 0
   const timing = valid ? waitBreakdown(start, turn.start, history.overlaps ?? []) : null
   const memory = body?.memory?.facts.map(item => [item.memoryId, item.factVersion] as const) ?? null
   const world = body?.world?.facts.map(item => [item.factId, item.revision + '/' + item.updatedSeq] as const) ?? null
   const launches = swarm?.branches.filter(row => row.relation === 'DISPATCHED')
   return {
-    event, keeper, delivered, ref: turn.ref, outcome: turn.outcome, attempt: known ? index + 1 : null,
+    event, keeper, delivered, ref: turn.ref, outcome: turn.outcome, attempt: covered && index >= 0 ? index + 1 : null,
     runtime: turn.end >= turn.start ? turn.end - turn.start : null,
     wait: timing?.total ?? null,
-    occupied: history.overlaps && history.boundary === 'LOG_START' ? timing?.occupied ?? null : null,
+    waitPartial: !prior && !covered,
+    occupied: history.overlaps && covered ? timing?.occupied ?? null : null,
     tools: tools(source.calls), gate: approvals(source.gate),
     usage: record && {
       scope: record.usage_scope, provenance: record.input_provenance, model: record.selected_model,

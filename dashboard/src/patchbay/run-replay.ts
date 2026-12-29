@@ -20,6 +20,14 @@ export function waitBreakdown(start: number, end: number, items: readonly WaitOv
   return { total, rows, occupied: Math.min(total, occupied), other: Math.max(0, total - occupied) }
 }
 
+// A completed turn spanning delivery anchors the append-ordered page even
+// when there are older pages. A read error cannot establish that coverage.
+export function coversDelivery(history: PassageTurnHistory, delivered: number): boolean {
+  if (history.boundary === 'LOG_START') return !history.before
+  return history.boundary === 'WINDOW_LIMIT' && Number.isFinite(delivered)
+    && (history.overlaps?.some(({ turn }) => turn.start <= delivered && delivered < turn.end) ?? false)
+}
+
 export type QueueReplay =
   | { readonly kind: 'unavailable'; readonly reason: 'missing' | 'retry' | 'clock' | 'ambiguous' }
   | { readonly kind: 'modeled'; readonly delivered: number; readonly observed: number
@@ -31,7 +39,7 @@ export type QueueReplay =
 // waiting time ahead of the selected first attempt. Moving a later job ahead
 // would otherwise also jump over non-scheduled work, or preempt a running job.
 export function replayQueue(delivered: number, turn: PassageAttempt, history: PassageTurnHistory): QueueReplay {
-  if (history.boundary !== 'LOG_START' || history.before || !history.overlaps) {
+  if (!coversDelivery(history, delivered) || !history.overlaps) {
     return { kind: 'unavailable', reason: 'missing' }
   }
   const first = history.attempts[0]

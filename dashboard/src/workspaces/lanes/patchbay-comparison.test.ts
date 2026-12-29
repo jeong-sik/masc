@@ -54,7 +54,12 @@ describe('isolated policy comparisons on recorded work', () => {
     expect(trial([job('1', 100, 112)])).toMatchObject({ alternate: 22, moved: [] })
     expect(trial([job('1', 101, 102), job('2', 109, 113)])).toMatchObject({ alternate: 17, lastFinish: 130 })
     expect(trial([job('1', 110, 107)])).toMatchObject({ reason: 'clock' })
-    expect(replayQueue(100, turn, { ...history, boundary: 'WINDOW_LIMIT' })).toMatchObject({ reason: 'missing' })
+    const windowed = { ...history, boundary: 'WINDOW_LIMIT', before: 'older' } as const
+    expect(replayQueue(100, turn, windowed)).toEqual(plan)
+    expect(replayQueue(100, turn, { ...windowed, overlaps: history.overlaps!.slice(1) }))
+      .toMatchObject({ reason: 'missing' })
+    expect(replayQueue(100, turn, { ...windowed, boundary: 'READ_ERROR' }))
+      .toMatchObject({ reason: 'missing' })
     expect(replayQueue(100, turn, { ...history, attempts: [attempt('first', 100, 102), turn] }))
       .toMatchObject({ reason: 'retry' })
   })
@@ -88,8 +93,12 @@ describe('isolated policy comparisons on recorded work', () => {
     expect(matchingBlocks(original, [{ ...original[0]!, digest: 'other' }])?.bytes).toBe(0)
     expect(matchingMemory(base.memory, [['one', '2'], ['two', '1']])).toEqual({ same: 0, changed: 1, added: 1, absent: 0 })
     expect(matchingMemory(null, base.memory)).toBeNull()
-    const missing = summarizeRun({ ...source, calls: null, gate: null, history: { ...history, boundary: 'WINDOW_LIMIT' } }, null)
-    expect([missing.tools, missing.gate, missing.wait, missing.occupied]).toEqual([null, null, null, null])
+    const windowed = { ...history, boundary: 'WINDOW_LIMIT', before: 'older' } as const
+    expect(summarizeRun({ ...source, history: windowed }, null))
+      .toMatchObject({ attempt: 1, wait: 22, waitPartial: false, occupied: 20 })
+    const missing = summarizeRun({ ...source, calls: null, gate: null,
+      history: { ...windowed, overlaps: history.overlaps!.slice(1) } }, null)
+    expect(missing).toMatchObject({ tools: null, gate: null, attempt: null, wait: 22, waitPartial: true, occupied: null })
   })
 
   it('opens only the selected overlapping turn, shows uncertain calls, and cancels a superseded read', async () => {

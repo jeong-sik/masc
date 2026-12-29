@@ -66,7 +66,9 @@ function ComparisonTable({ from, to }: { readonly from: RunSample; readonly to: 
           ${row('수신 턴', s => s.ref)}
           ${row('종료', s => turnOutcomeLabel(s.outcome))}
           ${row('시도', s => s.attempt === null ? null : s.attempt === 1 ? '최초' : s.attempt + '번째')}
-          ${measure('시작 대기', s => s.wait, seconds, retries)}
+          ${from.waitPartial || to.waitPartial
+            ? row('시작 대기', s => s.wait === null ? null : seconds(s.wait) + (s.waitPartial ? ' · 전달 기준' : ''))
+            : measure('시작 대기', s => s.wait, seconds, retries)}
           ${measure('다른 턴과 겹침', s => s.occupied, seconds, retries)}
           ${measure('턴 처리', s => s.runtime, seconds)}
           ${row('승인 기록', approvals)}
@@ -86,6 +88,7 @@ function ComparisonTable({ from, to }: { readonly from: RunSample; readonly to: 
       </table>
       <p>대기는 전달 또는 앞선 시도 종료부터 잽니다. 도구와 접수는 수신 턴에서 확인된 건수이며 후속 턴은 제외합니다.
         판정 시간은 요청과 결정이 모두 남은 승인만 집계합니다.</p>
+      ${(from.waitPartial || to.waitPartial) && html`<p role="note">조회 범위가 전달 시점까지 닿았는지 확인되지 않으면 전달부터 선택한 턴까지의 시간만 표시합니다. 이전 시도와 겹친 턴이 빠질 수 있습니다.</p>`}
       ${!comparable && html`<p role="note">모델·집계 범위가 같고 입력이 실측된 개별 요청 또는 턴 전체일 때만 토큰 차이를 계산합니다.</p>`}
       <p>본문은 요청 명세의 바이트 수와 해시로 대조합니다. 두 기록의 차이만으로 정책 효과를 판단할 수 없습니다.</p>
       <strong>반복된 구성과 기억</strong>

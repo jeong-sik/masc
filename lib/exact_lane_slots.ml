@@ -24,15 +24,18 @@ let id = function
   | Cli_slot { runtime_id; runtime = _ } -> runtime_id
 ;;
 
-(* The input window a request to the slot is admitted against: the window
-   the registry froze with an HTTP slot's target, and a CLI runtime's
-   resolved max-context. [None] when the slot declares none. *)
-let window = function
+(* The lane has already applied its output limit to the admitted HTTP
+   target. The registry observation holds the whole context and can be
+   absent for a catalog target. Neither is the HTTP request's input budget. *)
+let input_budget = function
   | Http_slot (slot : Registry.selected_slot) ->
-    Option.bind slot.runtime_observation (fun (observation : Registry.runtime_observation) ->
-      observation.window)
-  | Cli_slot { runtime = Some runtime; runtime_id = _ } ->
-    Option.map fst (Runtime_instance.resolve_max_context_of_runtime runtime)
+    Llm_provider.Input_budget.of_provider_config (Exact.projection_target slot.admitted_target).config
+    |> Result.to_option
+  | Cli_slot { runtime = Some runtime; runtime_id } ->
+    Option.bind (Runtime_instance.resolve_max_context_of_runtime runtime)
+      (fun (max_context_tokens, _) ->
+         Llm_provider.Input_budget.of_agent_window ~model_id:runtime_id ~max_context_tokens
+         |> Result.to_option)
   | Cli_slot { runtime = None; runtime_id = _ } -> None
 ;;
 

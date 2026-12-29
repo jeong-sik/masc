@@ -60,13 +60,11 @@ type runtime_observation =
   { candidate : Runtime_candidate_backpressure.candidate
   ; quota_scope : Runtime_quota_window.scope
   ; window : int option
-      (** For a CLI binding, its declared input context. For an HTTP
-          target, the window the runtime's exact requests are admitted against:
-          {!Llm_provider.Input_budget.resolve_context_limit} of its provider
-          configuration when the target was frozen. A reader keys a slot by
-          the window of the same publication its target came from. [None]
-          when that configuration has no positive window, so every request
-          to it is refused before it is sent. *)
+      (** The context at publication, used to detect binding changes.
+          For an HTTP runtime this comes from
+          {!Llm_provider.Input_budget.resolve_context_limit}. It precedes
+          the lane's output reservation. Derive a request's input budget
+          from the admitted target returned by [resolve_lane]. *)
   }
 (** Frozen for live CLI bindings and HTTP targets derived from their
     materialized runtime. *)

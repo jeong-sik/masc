@@ -369,8 +369,12 @@ The classifier sees the stored statements and their ledger memberships.
 `omitted_neighbors` counts retrieved sources left out to fit the frame.
 Zero does not imply complete recall.
 
-The largest declared lane window guides how many subjects and optional
-neighbors to pack. The host stops adding context at that target in
+The largest input budget among the slots eligible for this request
+guides how many subjects and optional neighbors to pack. A slot that
+already refused the fact alone cannot enlarge the next request. HTTP
+uses the admitted target's budget after the codec's output reservation,
+including for a catalog target without a runtime observation. A client
+reserves its own output. The host stops adding context at that target in
 rendered UTF-8 bytes. A byte count cannot decide token admission. When
 one subject with no neighbors exceeds this target, both planning and
 classification can still submit the full subject to Exact. Prior claim

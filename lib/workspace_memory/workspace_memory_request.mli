@@ -134,7 +134,7 @@ val next
     A subject already included in the classification cannot take a place
     in another subject's results. A shorter prefix makes the facts outside
     that prefix eligible again. Both decisions use source identities.
-    Use the largest declared token window as a conservative byte target
+    Use the largest eligible input budget as a conservative byte target
     when packing multiple subjects or optional neighbors. A single subject
     can exceed that target. Only the lane judges its token capacity.
     A missing search template still permits an original-only classification.

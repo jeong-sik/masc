@@ -42,6 +42,28 @@ let admitted_target () =
 
 let rests_on failure = Slots.rests (Slots.Cli_failed { runtime_id = "cli.a"; failure })
 
+let test_slot_input_budget () =
+  let module Budget = Llm_provider.Input_budget in
+  let slot_id = "openrouter.probe" in
+  let target = admitted_target () in
+  let context = Result.get_ok (Budget.resolve_context_limit (Exact.projection_target target).config) in
+  let observation : Runtime_exact_output_registry.runtime_observation =
+    { candidate = Runtime_candidate_backpressure.create_candidate ~binding:(Http_binding_unavailable slot_id)
+    ; quota_scope = Runtime_quota_window.scope_of_credential ~provider_id:slot_id None
+    ; window = Some context }
+  in
+  let limit output =
+    let admitted_target = Exact.admitted_target_with_max_tokens target output in
+    match Slots.input_budget (Http_slot { slot_id; admitted_target; runtime_observation = Some observation }) with
+    | Some budget -> Budget.to_int budget
+    | None -> fail "expected an input budget for the admitted target"
+  in
+  check int "one token left for generation" (context - 1) (limit 1);
+  check int "the same published runtime on a second lane" (context - 2) (limit 2);
+  check bool "an absent client contributes no capacity" true
+    (Option.is_none (Slots.input_budget (unknown_runtime "ghost.a")))
+;;
+
 let test_a_cli_refusal_rests_only_on_its_account_standing () =
   check bool "a slot its provider holds rests" true
     (rests_on (Keeper_lane_cli_oneshot.Held { runtime_id = "cli.a"; until = 0. }));
@@ -240,6 +262,10 @@ let () =
             "a cli refusal rests only on the account's standing"
             `Quick
             test_a_cli_refusal_rests_only_on_its_account_standing
+        ; test_case
+            "each HTTP lane reserves its own output from the shared runtime"
+            `Quick
+            test_slot_input_budget
         ; test_case
             "the registry lists slots of either kind in declared order"
             `Quick

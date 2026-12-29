@@ -1030,28 +1030,64 @@ let test_narrowed_halves_wait_as_they_are () =
       check int "nothing is set aside" 0 (set_aside base_path)))
 ;;
 
-(* Two slots: the first refuses with a 400, the second meets a 503 and later
-   answers. The fact is not set aside; the tick asks only the second slot, and
-   its answer classifies the fact. *)
+(* The wide slot refuses and the other is unavailable. The next pass
+   still has the same neighbor to compare with, but only the second
+   slot's input budget can guide the request for that one fact. *)
 let test_fact_waits_for_the_slot_that_did_not_refuse () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let peer = "Harbor lamp status yesterday" and fact = "Harbor lamp status today" in
     let busy = Atomic.make true in
-    let refusing, refused = scene_server ~sw ~net ~clock (fun _ _ -> bad_request) in
+    let refusing, refused = scene_server ~sw ~net ~clock (fun claims body ->
+      if claims = [peer] then answered body else bad_request) in
+    let references body =
+      let open Yojson.Safe.Util in
+      let row = classification_input (user_content body) |> member "new_facts" |> to_list |> List.hd in
+      List.length (to_list (member "neighbors" row)), to_int (member "omitted_neighbors" row)
+    in
     let waiting, waited =
       scene_server ~sw ~net ~clock (fun _ body ->
-        if Atomic.get busy then overloaded else answered body)
+        if Atomic.get busy then overloaded
+        else if fst (references body) > 0 then too_large
+        else answered body)
     in
     publish_lane base_path [ refusing.base_url; waiting.base_url ];
-    commit_facts ~base_path ~keeper_id:"writer" [ "Fact one" ];
+    commit_facts ~base_path ~keeper_id:"reviewer" [peer];
     run_scene ~sw ~clock ~base_path ~config (fun () ->
+      after_pass ~clock base_path (fun () ->
+        commit_facts ~base_path ~keeper_id:"writer" [fact]);
+      (* Calibrate the fixture from the real rendered request. Without
+         reserving output, even the narrow slot would keep the neighbor.
+         Both targets are catalog-only, with no runtime observation. *)
+      let full = match F.request_bodies waiting with
+        | [body] when references body = (1, 0) -> String.length (user_content body)
+        | _ -> fail "expected one classification with the peer as evidence"
+      in
+      let wide = "wide" and narrow = "narrow" in
+      let catalog = F.resolver_snapshot ~source:base_path
+          ~context_windows:[wide, 2 * full; narrow, full]
+          [{ F.id = wide; base_url = refusing.base_url }; { F.id = narrow; base_url = waiting.base_url }]
+      in
+      after_pass ~clock base_path (fun () ->
+        ignore (F.publish_registry ~max_output_tokens:(Some (full / 2)) ~lane_id:curator_lane_id
+          ~slot_ids:[wide; narrow] catalog));
+      let evidence () = List.map references (F.request_bodies waiting) in
+      check (list (pair int int)) "the wide slot still admits the neighbor before its veto"
+        [1, 0; 1, 0] (evidence ());
       check int "not set aside" 0 (set_aside base_path);
       tick ~clock base_path;
-      check int "the refusing slot is asked once" 1 (List.length (refused ()));
-      check int "the other slot is asked again" 2 (List.length (waited ()));
+      check (list (list string)) "one refusal in each generation" [[peer]; [fact]; [fact]] (refused ());
+      check (list (list string)) "the other slot is asked again" [[fact]; [fact]; [fact]] (waited ());
       Atomic.set busy false;
       tick ~clock base_path;
-      check int "the refusing slot is still asked once" 1 (List.length (refused ()));
-      check int "the answer classifies the fact" 1 (claim_count base_path)))
+      check (list (list string)) "the veto still holds" [[peer]; [fact]; [fact]] (refused ());
+      check (list (pair int int)) "only the eligible input budget guides the retries"
+        [1, 0; 1, 0; 0, 1; 0, 1] (evidence ());
+      check int "the answer classifies the fact" 2 (claim_count base_path);
+      check int "the optional neighbor did not cause a permanent refusal" 0 (set_aside base_path);
+      match Curator.Status.read ~base_path with
+      | Ok (Some { last_pass = Some pass; _ }) ->
+        check int "only the committed omission counts" 1 pass.coverage.omitted_neighbors
+      | Ok (Some { last_pass = None; _ } | None) | Error _ -> fail "no completed pass"))
 ;;
 
 (* The answer to every request that holds one fact is not JSON. The other

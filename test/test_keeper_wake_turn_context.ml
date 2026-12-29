@@ -1750,8 +1750,9 @@ let test_delegation_notices () =
     |> List.sort Stdlib.compare
   in
   let read_both expected =
+    let lines = shown () in
     let direct =
-      shown () |> List.filter_map (fun (line : Keeper_world_observation_message_scope.recent_direct_line) ->
+      lines |> List.filter_map (fun (line : Keeper_world_observation_message_scope.recent_direct_line) ->
         match String.index_opt line.content '{' with
         | None -> None
         | Some at ->
@@ -1776,11 +1777,19 @@ let test_delegation_notices () =
     in
     let ids = list (pair string (option string)) in
     check ids "direct receipt and actual notification turn" expected (notices direct);
-    check ids "the same evidence reaches the autonomous input" expected (notices autonomous)
+    check ids "the same evidence reaches the autonomous input" expected (notices autonomous);
+    let note = prompt_fragment Prompt_names.keeper_world_delegation_receipt_note in
+    let expected_notes = if List.is_empty expected then 0 else 1 in
+    let direct_input = Keeper_world_observation_message_scope.render_recent_direct_conversation_context lines in
+    List.iter (fun context ->
+        check int "only a section with verified receipts carries their shared note"
+          expected_notes (count_occurrences ~needle:note context))
+      [direct_input; input]
   in
   let event keeper operation = Log.Delegate { keeper; operation } in
   let a = event "peer" "op-a" and b = event "peer" "op-b" in
   add 1 ["exec-a"; "exec-b"];
+  read_both [];
   log 1 "exec-b" "op-b";
   log 1 "exec-a" "op-a";
   let neither = ["op-a", None; "op-b", None] in

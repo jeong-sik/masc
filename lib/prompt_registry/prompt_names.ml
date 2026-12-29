@@ -447,6 +447,7 @@ let keeper_world_webhooks_received_intro = "keeper.world.webhooks_received.intro
 let keeper_world_own_recent_actions_omitted = "keeper.world.own_recent_actions.omitted"
 let keeper_world_own_recent_actions_heading = "keeper.world.own_recent_actions.heading"
 let keeper_world_own_recent_actions_intro = "keeper.world.own_recent_actions.intro"
+let keeper_world_delegation_receipt_note = "keeper.world.delegation_receipt_note"
 
 let keeper_world_own_recent_actions_turn_ok_row =
   "keeper.world.own_recent_actions.turn_ok_row"

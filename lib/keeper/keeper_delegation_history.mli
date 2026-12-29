@@ -17,7 +17,10 @@ type notices
 (** One reverse read of this conversation's turn log for all visible
     launches. No read without a unique new admission. Evidence needs both
     the actual source turn and a later completed turn carrying this peer
-    and operation. A missing notice does not mean the peer is still busy. *)
+    and operation. A missing notice does not mean the peer is still busy.
+    The scan ends when all launches are accounted for, at a reset that
+    drops history, or at the beginning of the log. An old chat can still
+    span many autonomous turns. *)
 val read_notices :
   config:Workspace.config ->
   conversation:Keeper_session_record.conversation ->

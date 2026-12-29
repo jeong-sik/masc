@@ -71,10 +71,8 @@ let has_kind kind messages =
   List.exists (fun message -> kind_equal kind message.kind) messages
 ;;
 
-(* The direct-line role is a closed sum, not a string label.
-   The projection has exactly three shapes (a tool row is shown as its call
-   name); [to_label] is the single place the display vocabulary lives, so the
-   renderer never re-derives semantics from a free string. *)
+(* Both tool variants have the same display role. A verified receipt
+   carries a note in the header without parsing any transcript text. *)
 type assistant_line =
   | Own_line
   | Operator_reply of Outside_text_writer.identity
@@ -83,11 +81,12 @@ type direct_line_role =
   | User of Outside_text_writer.identity list
   | Assistant of assistant_line
   | Tool_call
+  | Delegation_receipt
 
 let direct_line_role_to_label = function
   | User (_ : Outside_text_writer.identity list) -> "user"
   | Assistant (Own_line | Operator_reply _) -> "assistant"
-  | Tool_call -> "tool_call"
+  | Tool_call | Delegation_receipt -> "tool_call"
 
 (* An operator's reply is an assistant row the Discord reply route writes: the
    Keeper's account posted it and the operator wrote it, so its writer is on
@@ -306,7 +305,8 @@ let with_delegation_receipts ~config ~keeper_name ~conversation selected =
       let identity = `Assoc
           [ "delegation_receipt", receipt
           ; "status_tool", `String (Keeper_tool_name.to_string Keeper_delegate_status) ] in
-      { line with content = line.content ^ " " ^ Yojson.Safe.to_string identity }
+      { line with role = Delegation_receipt
+                ; content = line.content ^ " " ^ Yojson.Safe.to_string identity }
   in
   match execution_ids with
   | [] -> List.map fst selected
@@ -375,7 +375,7 @@ let writers lines =
       | User writers -> Outside_text_laws.entry_writers (Outside_text_laws.Embedded writers)
       | Assistant (Operator_reply writer) ->
         Outside_text_laws.entry_writers (Outside_text_laws.Embedded [ writer ])
-      | Assistant Own_line | Tool_call -> [])
+      | Assistant Own_line | Tool_call | Delegation_receipt -> [])
     lines
 ;;
 
@@ -415,7 +415,13 @@ let render_recent_direct_conversation_context
         ( render Prompt_names.keeper_world_transcript_header
         , render Prompt_names.keeper_world_transcript_intro )
       with
-      | Some header, Some intro -> [ header; intro ]
+      | Some header, Some intro ->
+        let note =
+          if List.exists (fun line -> line.role = Delegation_receipt) lines then
+            Option.to_list (render Prompt_names.keeper_world_delegation_receipt_note)
+          else []
+        in
+        header :: intro :: note
       | _ -> []
     in
     String.concat "\n" (header_lines @ List.map render_line lines)

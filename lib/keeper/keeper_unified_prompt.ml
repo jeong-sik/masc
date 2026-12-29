@@ -204,6 +204,7 @@ type own_recent_actions_rows =
   { finished_newest_first : string list
   ; open_run : own_recent_actions_ok_run option
   ; details_visible : bool
+  ; has_delegation_receipt : bool
   }
 
 let same_provenance
@@ -274,7 +275,8 @@ let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_re
     match call.outcome, call.input with
     | Delegate_call delegation, (Arguments _ | Artifact_reference | Unstated_input) ->
       let fields = [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool ] in
-      let row = match Keeper_delegation_history.to_json delegation with
+      let receipt = Keeper_delegation_history.to_json delegation in
+      let row = match receipt with
         | None ->
           render_fragment Prompt_names.keeper_world_own_recent_actions_turn_delegate_unconfirmed_row fields
         | Some receipt ->
@@ -282,7 +284,9 @@ let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_re
             (fields @ [ "lookup", Keeper_tool_name.to_string Keeper_delegate_status
                       ; "receipt", Yojson.Safe.to_string receipt ])
       in
-      add_own_row rows row
+      add_own_row
+        { rows with has_delegation_receipt = rows.has_delegation_receipt || Option.is_some receipt }
+        row
     | Posted_call { post; recorded_at }, (Arguments _ | Artifact_reference | Unstated_input) ->
       let observation =
         `Assoc
@@ -365,7 +369,10 @@ let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_re
            Prompt_names.keeper_world_own_recent_actions_turn_unrecorded_row
            [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool ])
   in
-  let initial = { finished_newest_first = []; open_run = None; details_visible = true } in
+  let initial =
+    { finished_newest_first = []; open_run = None
+    ; details_visible = true; has_delegation_receipt = false }
+  in
   let add rows = function
     | Keeper_own_recent_actions.Detail call -> add_call rows call
     | Keeper_own_recent_actions.Omitted {first; last; count} ->
@@ -377,7 +384,7 @@ let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_re
       add_own_row {rows with details_visible=false} omitted
   in
   let rows = List.fold_left add initial (Keeper_own_recent_actions.display_calls ~limit turn) in
-  (close_run rows |> List.rev |> String.concat "\n"), rows.details_visible
+  (close_run rows |> List.rev |> String.concat "\n"), (rows.details_visible, rows.has_delegation_receipt)
 ;;
 
 
@@ -1954,12 +1961,13 @@ let format_recent_actions_section ~current_task_id own_recent_actions
   | Ok turns ->
     let failures = Keeper_own_recent_actions.digest_failures turns in
     let limit = File_setting.(read own_calls_per_turn) in
-    let rows, visible =
+    let rows, visibility =
       List.map (format_own_recent_actions_turn ~limit ~current_task_id) turns |> List.split
     in
     (* The digest points to the latest turn. Each row is sent with it or
        already held by the resumed session under that row's exact digest. *)
-    let details_in_rows = List.for_all Fun.id visible in
+    let details_in_rows = List.for_all (fun (details, _) -> details) visibility in
+    let has_receipt = List.exists (fun (_, receipt) -> receipt) visibility in
     let ubuf = Buffer.create 1024 in
     Buffer.add_string ubuf
       (render_fragment
@@ -1968,6 +1976,9 @@ let format_recent_actions_section ~current_task_id own_recent_actions
        ^ "\n");
     Buffer.add_string ubuf
       (render_fragment Prompt_names.keeper_world_own_recent_actions_intro [] ^ "\n");
+    if has_receipt then
+      Buffer.add_string ubuf
+        (render_fragment Prompt_names.keeper_world_delegation_receipt_note [] ^ "\n");
     (* The digest is the section's reason to exist: refusals buried in a
        hundred one-line rows below are the calls the keeper repeats
        (2026-08-28: same nonexistent paths re-read every turn while the

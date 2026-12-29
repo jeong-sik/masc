@@ -98,8 +98,9 @@ let read_notices ~config ~conversation ~keeper_name requests =
     match outcome with
     | None -> Private_jsonl_scan.Continue acc
     | Some outcome ->
-      (* Once past a gap, older turns of that trace cannot fill it.
-         Never walk the rest of the file looking for a missing launch. *)
+      (* Older numbers of this trace cannot fill a gap we passed. A
+         missing trace may still require a read back to the last reset
+         or the beginning of the log. *)
       let trace = Ref.trace_id turn_ref in
       let left, here =
         match Traces.find_opt trace left with

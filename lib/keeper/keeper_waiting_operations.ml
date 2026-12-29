@@ -25,9 +25,12 @@ let render = function
          "\n"
          [ "--- Chat Requests Waiting ---"
          ; Printf.sprintf
-             "%d chat request(s) are queued for you; at least one is ready and starts after \
-              this turn ends."
+             "%d chat request(s) are queued for you. At least one is eligible and needs \
+              this turn to release the slot."
              queued
+         ; "At a safe stopping point, record progress and the next check. If only an \
+            external wait remains, use a permitted wake or handoff and finish this turn \
+            when the assignment allows. Keep outstanding work open."
          ])
 ;;
 
@@ -60,10 +63,18 @@ let confirm tracker =
   tracker.awaiting_answer <- None
 ;;
 
-let block tracker ~read ~on_unavailable =
-  match read () with
-  | Error detail ->
-    on_unavailable detail;
-    None
-  | Ok waiting -> Option.bind (next tracker waiting) render
+let block tracker ~checkpoint_owner ~request_only_context ~read ~on_unavailable =
+  (* Only the observation on the request being prepared can be confirmed
+     by its answer. A retry can follow an unanswered request. *)
+  tracker.awaiting_answer <- None;
+  match checkpoint_owner with
+  | Runtime_execution.Official_client -> None
+  | Runtime_execution.Masc_agent_core ->
+    (match read () with
+     | Error detail ->
+       on_unavailable detail;
+       None
+     | Ok waiting ->
+       if request_only_context then render waiting
+       else Option.bind (next tracker waiting) render)
 ;;

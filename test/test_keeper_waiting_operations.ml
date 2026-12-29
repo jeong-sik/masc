@@ -1,11 +1,7 @@
-(* Chat requests queued behind a Keeper's running turn.
+(* A turn sees eligible chat work through the carrier its provider actually
+   retains. Queue observations never take a message out of the owner store. *)
 
-   The owner's queue of chat requests is not in the prompt of the turn that
-   runs, so a request waits for the turn to end however long that takes.
-   [Keeper_waiting_operations] says how many are queued. What matters is that
-   it never reports a count the owner did not hold, that it says nothing when
-   no request waits for this turn, that a count is told once, and that a
-   request that never reached the model tells it again. *)
+open Masc
 
 module Waiting = Masc.Keeper_waiting_operations
 
@@ -140,7 +136,8 @@ let test_an_unreadable_queue_gives_no_block_and_forgets_no_count () =
   let tracker = Waiting.create_tracker () in
   let reasons = ref [] in
   let block read =
-    Waiting.block tracker ~read ~on_unavailable:(fun reason -> reasons := reason :: !reasons)
+    Waiting.block tracker ~checkpoint_owner:Runtime_execution.Masc_agent_core
+      ~request_only_context:false ~read ~on_unavailable:(fun reason -> reasons := reason :: !reasons)
   in
   (match block (fun () -> Ok (waiting 2)) with
    | None -> Alcotest.fail "round 1 tells the count"
@@ -157,16 +154,111 @@ let test_an_unreadable_first_round_tells_the_count_on_the_next () =
   Alcotest.(check (option string))
     "unreadable"
     None
-    (Waiting.block tracker ~read:(fun () -> Error "owner unavailable") ~on_unavailable:ignore);
-  match Waiting.block tracker ~read:(fun () -> Ok (waiting 2)) ~on_unavailable:unexpected with
+    (Waiting.block tracker ~checkpoint_owner:Runtime_execution.Masc_agent_core
+      ~request_only_context:false ~read:(fun () -> Error "owner unavailable") ~on_unavailable:ignore);
+  match Waiting.block tracker ~checkpoint_owner:Runtime_execution.Masc_agent_core
+      ~request_only_context:false ~read:(fun () -> Ok (waiting 2)) ~on_unavailable:unexpected with
   | None -> Alcotest.fail "the next readable round tells the count"
   | Some _ -> ()
+;;
+
+let test_request_carriers () =
+  let system =
+    match Keeper_turn_system.issue ~held:None ~lane:Keeper_turn_system.Without_basis
+        ~render:(fun _ -> "base") ~current:[] ~status:World_constitution_store.Resolved
+        ~at:{ World_constitution_store.end_offset = 0; digest = "" }
+        ~articles_at:(fun _ -> Ok None) with
+    | Ok (system, _) -> system
+    | Error () -> Alcotest.fail "unexpected ledger read"
+  in
+  let tracker = Waiting.create_tracker () in
+  let previous = ref None in
+  let round ~request_only_context ~queued ~ready =
+    let post_tool_round = Option.is_some !previous in
+    let checkpoint_owner = Runtime_execution.Masc_agent_core in
+    let block =
+      Keeper_run_tools_hooks.request_readings tracker ~checkpoint_owner ~usage_line:None
+        ~request_only_context ~post_tool_round
+        ~arrived:(fun () ->
+          if not post_tool_round then Alcotest.fail "the first intake already read events";
+          None)
+        ~read:(fun () -> projection ~has_claimable_queued:ready queued)
+        ~on_unavailable:unexpected
+    in
+    let request =
+      Keeper_run_prompt.request_context ~checkpoint_owner ~system ~post_tool_round
+        ~previous_assembly:!previous ~dynamic_context_partition:None
+        ~existing_extra_system_context:None ~memory_block:None
+        ~blocks:block
+    in
+    previous := Some request.assembly;
+    Waiting.confirm tracker;
+    Alcotest.(check bool) "a count introduces no outside writer" true
+      (List.is_empty request.input_writers);
+    Alcotest.(check (option string)) "no message body is exposed" None request.extra_outside_context;
+    request.extra_system_context
+  in
+  let check_notice label expected observed =
+    Alcotest.(check (option string)) label (Waiting.render expected) observed
+  in
+  let fresh = round ~request_only_context:true in
+  check_notice "already queued when this turn begins" (waiting 17) (fresh ~queued:17 ~ready:true);
+  check_notice "the new request cannot read the last request's tail"
+    (waiting 17) (fresh ~queued:17 ~ready:true);
+  check_notice "a decrease replaces the previous reading" (waiting 3) (fresh ~queued:3 ~ready:true);
+  check_notice "gated work cannot start even if we release the slot"
+    Waiting.Not_waiting (fresh ~queued:3 ~ready:false);
+  let retained = round ~request_only_context:false in
+  check_notice "failover to a retained carrier" (waiting 3) (retained ~queued:3 ~ready:true);
+  check_notice "no duplicate in retained history" Waiting.Not_waiting (retained ~queued:3 ~ready:true);
+  check_notice "nothing is left behind" Waiting.Not_waiting (fresh ~queued:0 ~ready:false);
+  let blocks =
+    Keeper_run_tools_hooks.request_readings tracker ~usage_line:None
+      ~checkpoint_owner:Runtime_execution.Masc_agent_core ~request_only_context:true
+      ~post_tool_round:true ~arrived:(fun () -> Some "arrival-673")
+      ~read:(fun () -> projection 7) ~on_unavailable:unexpected
+  in
+  let mixed = Keeper_run_prompt.request_context
+      ~checkpoint_owner:Runtime_execution.Masc_agent_core ~system ~post_tool_round:true
+      ~previous_assembly:!previous ~dynamic_context_partition:None
+      ~existing_extra_system_context:None ~memory_block:None ~blocks in
+  check_notice "only the count is host state" (waiting 7) mixed.extra_system_context;
+  Alcotest.(check (option string)) "the event stays outside" (Some "arrival-673")
+    mixed.extra_outside_context;
+  Alcotest.(check bool) "the event still records its writer" false
+    (List.is_empty mixed.input_writers)
+;;
+
+let test_unreadable_retry_confirms_no_count () =
+  let tracker = Waiting.create_tracker () in
+  let block read = Waiting.block tracker ~checkpoint_owner:Runtime_execution.Masc_agent_core
+      ~request_only_context:false ~read ~on_unavailable:ignore in
+  let ready () = projection 4 in
+  ignore (block ready);
+  ignore (block (fun () -> Error "temporarily unreadable"));
+  Waiting.confirm tracker;
+  Alcotest.(check (option string)) "the retry carried no count"
+    (Waiting.render (waiting 4)) (block ready)
+;;
+
+let test_client_seed_does_not_read_the_queue () =
+  let block = Keeper_run_tools_hooks.request_readings (Waiting.create_tracker ()) ~usage_line:None
+      ~checkpoint_owner:Runtime_execution.Official_client ~request_only_context:false
+      ~post_tool_round:false ~arrived:(fun () -> Alcotest.fail "no arrived rows")
+      ~read:(fun () -> Alcotest.fail "no frozen chat count")
+      ~on_unavailable:unexpected in
+  Alcotest.(check bool) "no stale notice" true (List.is_empty block)
 ;;
 
 let () =
   Alcotest.run
     "keeper_waiting_operations"
-    [ ( "projection"
+    [ ( "requests"
+      , [ Alcotest.test_case "queue at opening and after tools" `Quick test_request_carriers
+        ; Alcotest.test_case "unreadable retry" `Quick test_unreadable_retry_confirms_no_count
+        ; Alcotest.test_case "official client" `Quick test_client_seed_does_not_read_the_queue
+        ] )
+    ; ( "projection"
       , [ Alcotest.test_case "ready request" `Quick test_a_ready_request_is_waiting_for_the_turn
         ; Alcotest.test_case "blocked requests" `Quick test_requests_that_wait_for_something_else_do_not_wait_for_the_turn
         ; Alcotest.test_case "empty queue" `Quick test_an_empty_queue_is_not_waiting

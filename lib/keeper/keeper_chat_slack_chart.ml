@@ -80,7 +80,7 @@ let row_chars =
 
 (* A data table shows [<@U1>] as written. Markdown shows the name. *)
 let calls_nobody text =
-  List.for_all
+  not (String.contains text '<') || List.for_all
     (function
       | Slack_wire_text.Text _ -> true
       | User_mention _ | Channel_mention _ | Usergroup_mention _ | Broadcast _ | Date _ | Link _

@@ -358,12 +358,12 @@ let document blocks =
 let notification_targets blocks =
   let called = ref [] and broadcast = ref false in
   let render wire =
-    List.iter (function
+    Slack_wire_text.iter_escapes (function
       | Slack_wire_text.User_mention {user_id; _} -> called := user_id :: !called
       | Usergroup_mention {usergroup_id; _} -> called := usergroup_id :: !called
       | Broadcast _ -> broadcast := true
       | Channel_mention _ | Text _ | Unknown_special _ | Date _ | Link _ -> ())
-      (Slack_wire_text.pieces wire);
+      wire;
     wire
   in
   let (_ : reading list) = read ~render Notifications (parse blocks) in
@@ -466,9 +466,10 @@ let with_files item =
 (* Slack writes the name of what a message mentions in its [text] alone. The
    same mention in a block is an id. *)
 let as_named_in text =
+  if not (String.contains text '|') then Fun.id else
   let named = Hashtbl.create 8 in
   let add key raw = if not (Hashtbl.mem named key) then Hashtbl.add named key raw in
-  List.iter (function
+  Slack_wire_text.iter_escapes (function
     | Slack_wire_text.User_mention { user_id; label = Some _; raw } ->
       add ("<@" ^ user_id ^ ">") raw
     | Channel_mention { channel_id; label = Some _; raw } -> add ("<#" ^ channel_id ^ ">") raw
@@ -476,7 +477,7 @@ let as_named_in text =
     | User_mention { label = None; _ } | Channel_mention { label = None; _ }
     | Usergroup_mention { label = None; _ } | Text _ | Broadcast _ | Date _ | Link _
     | Unknown_special _ -> ())
-    (Slack_wire_text.pieces text);
+    text;
   fun wire -> Option.value (Hashtbl.find_opt named wire) ~default:wire
 
 let shown ~render ~text { blocks; attached } =

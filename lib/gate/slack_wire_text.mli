@@ -75,6 +75,14 @@ val pieces : string -> piece list
     label if it has one; a link needs a non-empty target without whitespace.
     Linear in the length of the text. *)
 
+val iter_escapes : (piece -> unit) -> string -> unit
+(** Visit the wire escapes in order without copying or decoding plain runs.
+    Equivalent to iterating {!pieces} with [Text] runs omitted. *)
+
+val mentioned_ids : string -> string list * string list
+(** User IDs and well-formed group IDs in one pass. Each list keeps the
+    first occurrence of each ID. This does not look up any names. *)
+
 val user_ids : string -> string list
 (** The user ids the text mentions, in first-mention order, each once. *)
 

@@ -31,6 +31,7 @@ type PassageChoice = NonNullable<ReturnType<typeof passageChoice>>
 interface TraceProps {
   readonly lines: readonly CablePassageLine[]
   readonly live: boolean
+  readonly checkingRecipient: boolean
   readonly board?: PinBoard
   readonly earlier?: (line: CablePassageLine) => void
   readonly choice: PassageChoice
@@ -68,7 +69,7 @@ export function RunTrace(props: TraceProps) {
           </label>
         `}
       </header>
-      ${line && html`<${Recipient} key=${JSON.stringify([choice.keeper, choice.at, choice.kind])} ...${props} line=${line} />`}
+      ${line && !props.checkingRecipient && html`<${Recipient} key=${JSON.stringify([choice.keeper, choice.at, choice.kind])} ...${props} line=${line} />`}
     </section>
   `
 }

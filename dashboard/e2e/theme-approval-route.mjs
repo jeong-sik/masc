@@ -362,7 +362,9 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
   await log.getByRole('status').filter({ hasText: '대기열 상태만 자동 갱신' }).waitFor()
   assert.equal(passageReads.at(-1).historyForEvent, eventRef)
   stage = 'departed'
-  changed('keeper_queue')
+  // A reader without this Keeper's history only gets the shared patchbay
+  // notification from the cable watch, not the private queue topic.
+  notify({ dataset: 'patchbay', ts_unix: Date.now() / 1000 })
   await trace.locator('[data-stage="start"]').getByText('대기열에 없음 · 턴 미확인').waitFor()
   assert.ok(await fit(), 'The public receipt fits without access to a turn')
   assert.equal(passageReads.at(-1).page.cursor, 'older')

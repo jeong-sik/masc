@@ -135,7 +135,7 @@ function queuedNotes(outcome: CablePassageLines): readonly string[] {
 type LogState =
   | { readonly kind: 'closed' }
   | { readonly kind: 'reading' }
-  | { readonly kind: 'read'; readonly outcome: CablePassagesOutcome; readonly stale?: string; readonly membershipPage?: boolean }
+  | { readonly kind: 'read'; readonly outcome: CablePassagesOutcome; readonly stale?: string; readonly checkingRecipient?: boolean }
   | { readonly kind: 'failed'; readonly error: ApiError }
 
 export interface CablePassageLogProps {
@@ -166,7 +166,7 @@ type Selection = ReturnType<typeof passageChoice>
 
 type Load =
   | { readonly kind: 'open'; readonly cursor?: string | null }
-  | { readonly kind: 'follow'; readonly cursor: string; readonly scope: 'membership' | 'history' }
+  | { readonly kind: 'follow' | 'recipient'; readonly cursor: string; readonly scope: 'membership' | 'history' }
   | { readonly kind: 'older'; readonly lines: CablePassageLines; readonly line: CablePassageLine }
 
 // A Gate request may be the first notice after receipt. Recheck the
@@ -216,7 +216,12 @@ export function CablePassageLog(props: CablePassageLogProps) {
     const checked = baseline.current
     const page = cursor || earlier || Object.keys(target.filters).length ? { ...target.filters, cursor } : undefined
     const request = page || checked ? { page, earlier, pinnedKeeper: checked?.keeper } : undefined
-    if (load.kind !== 'follow') {
+    if (load.kind === 'recipient') {
+      // Keep the recipient picker mounted, including its keyboard focus.
+      // Selecting a peer does not change whether the reader follows updates.
+      choose(selection)
+      setState(old => old.kind === 'read' ? { ...old, checkingRecipient: true } : old)
+    } else if (load.kind !== 'follow') {
       choose(selection)
       // Keep the first page's anchor across both selection and follow-up
       // failures. Only an explicit return to newest should let it move.
@@ -231,7 +236,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
     const args = [patchId, cableId, fromJack, toJack, CABLE_PASSAGES_SHOWN, controller.signal] as const
     // A cable can be visible without this recipient's turn history.
     // Omitting historyForEvent makes the server skip every turn log.
-    const receipt = load.kind === 'follow' && load.scope === 'membership' ? undefined : selection?.event
+    const receipt = 'scope' in load && load.scope === 'membership' ? undefined : selection?.event
     const reading = request ? read(...args, receipt, request)
       : receipt ? read(...args, receipt) : read(...args)
     void reading.then(res => {
@@ -261,14 +266,15 @@ export function CablePassageLog(props: CablePassageLogProps) {
       }
       const stale = load.kind === 'older' && outcome === load.lines
         ? '이전 턴을 읽지 못했습니다. 확인된 구간은 유지했습니다. 이전 턴 더 찾기로 다시 시도할 수 있습니다.' : undefined
-      setState({ kind: 'read', outcome, stale, membershipPage: load.kind === 'follow' && load.scope === 'membership' })
+      setState({ kind: 'read', outcome, stale })
     })
   }, [read, patchId, cableId, fromJack, toJack, pin])
   useEffect(() => { if (startOpen) readNow() }, [startOpen, readNow])
   const current = state.kind === 'read' && state.outcome.kind === 'lines' ? state.outcome : null
   const anchor = page.cursors.at(-1) ?? current?.currentCursor
-  const selected = choice && current?.newest.find(line => line.event?.ref === choice.event
-    && line.keeperName === choice.keeper && line.at === choice.at && line.outcome.kind === choice.kind)
+  const checkingRecipient = state.kind === 'read' && state.checkingRecipient === true
+  const selected = choice && !checkingRecipient ? current?.newest.find(line => line.event?.ref === choice.event
+    && line.keeperName === choice.keeper && line.at === choice.at && line.outcome.kind === choice.kind) : null
   const waiting = selected?.inQueue === true
   const membershipOnly = selected?.keeperName != null && selected.outcome.kind === 'delivered' && !selected.event?.history
   // Keep the page pinned across appends. A burst during an in-flight read
@@ -290,12 +296,11 @@ export function CablePassageLog(props: CablePassageLogProps) {
   }, [follow, state])
 
   const selectReceipt = (next: Selection) => {
-    // A membership-only page has no histories, including for readable
-    // peers. A deliberate recipient switch can ask for them again and
-    // cancels any public page still arriving for the previous recipient.
-    if (next && choice && (next.keeper !== choice.keeper || next.at !== choice.at || next.kind !== choice.kind)
-      && ((state.kind === 'read' && state.membershipPage) || (membershipOnly && pending.current))) {
-      readNow(next, page, { kind: 'open', cursor: anchor })
+    // Notices follow only the selected Keeper. Even a visible peer may
+    // have finished while we were looking at a different recipient.
+    if (next && choice && anchor && (next.keeper !== choice.keeper || next.at !== choice.at || next.kind !== choice.kind)) {
+      readNow(next, page, { kind: 'recipient', cursor: anchor,
+        scope: next.kind === 'delivered' && next.keeper ? 'history' : 'membership' })
     } else choose(next)
   }
   const openPage = (next: PassagePage) => readNow(null, next)
@@ -369,10 +374,11 @@ export function CablePassageLog(props: CablePassageLogProps) {
                 pending.current?.abort()
                 pending.current = null
                 dirty.current = false
+                if (checkingRecipient) setState({ kind: 'read', outcome, stale: state.stale })
                 choose(null)
               }}>전체 기록 보기</button>
               ${anchor && html`
-                <button type="button" className="pb-btn" aria-pressed=${live} onClick=${() => {
+                <button type="button" className="pb-btn" aria-pressed=${live} disabled=${checkingRecipient} onClick=${() => {
                   if (!live) { reload(); return }
                   pending.current?.abort()
                   pending.current = null
@@ -383,6 +389,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
               ${reread}
               ${visible.length === 0
                 ? html`<span role="status">이 사건이 최근 통과 기록 목록을 벗어났습니다.</span>`
+                : checkingRecipient ? html`<span role="status">선택한 수신자의 기록을 읽는 중…</span>`
                 : membershipOnly ? html`<span role="status">${waiting && live && anchor
                   ? '대기열 상태만 자동 갱신합니다. 턴 이력은 ‘다시 불러오기’로 확인하세요.'
                   : '턴 이력을 확인할 수 없습니다. 대기열 상태만으로 처리 결과를 알 수 없습니다.'}</span>`
@@ -395,7 +402,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
           `}
           ${props.evidence && choice && visible.length > 0 && html`
             <${RunTrace} key=${choice.event} read=${props.evidence} lines=${visible} from=${fromJack}
-              choice=${choice} choose=${selectReceipt} live=${live} board=${{ pinned, pin }}
+              choice=${choice} choose=${selectReceipt} checkingRecipient=${checkingRecipient} live=${live} board=${{ pinned, pin }}
               earlier=${anchor ? (line: CablePassageLine) => readNow(choice, page, { kind: 'older', lines: outcome, line }) : undefined}
               label=${props.fromLabel ?? fromJack} names=${props.channelNames} />
           `}

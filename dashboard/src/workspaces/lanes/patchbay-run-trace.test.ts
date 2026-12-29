@@ -173,6 +173,8 @@ describe('following a saved Keeper input to its own turn', () => {
     const page = { kind: 'lines' as const, total: 2, currentCursor: 'anchor', waiting: null, unreadQueues: [] }
     let release!: () => void
     const held = new Promise<void>(resolve => { release = resolve })
+    let returnPeer!: () => void
+    const checking = new Promise<void>(resolve => { returnPeer = resolve })
     const read = vi.fn<NonNullable<PatchbayTransport['cablePassages']>>()
       .mockResolvedValueOnce(ok({ ...page, newest: [waiting, peer] }))
       .mockResolvedValueOnce(ok({ ...page, newest: [waiting, peer] }))
@@ -180,9 +182,12 @@ describe('following a saved Keeper input to its own turn', () => {
         if (midRead) await held
         return ok({ ...page, newest: [{ ...waiting, inQueue: false }, peer] })
       })
-      .mockResolvedValueOnce(ok({ ...page, newest: [waiting, { ...peer, event: { ...peer.event!, history: {
-        keeper: 'peer', boundary: 'LOG_START', running: null, attempts: [attempt],
-      } } }] }))
+      .mockImplementationOnce(async () => {
+        await checking
+        return ok({ ...page, newest: [waiting, { ...peer, event: { ...peer.event!, history: {
+          keeper: 'peer', boundary: 'LOG_START', running: null, attempts: [attempt],
+        } } }] })
+      })
     const source = snapshot('group:builders.in.broadcast')
     const patch = source.patches[0]!
     const base = { ...source, patches: [{ ...patch, cables: [{ ...patch.cables[0]!,
@@ -208,8 +213,11 @@ describe('following a saved Keeper input to its own turn', () => {
       await notify('gate_queue')
       await drain()
       expect(read).toHaveBeenCalledTimes(2)
-      await notify('keeper_queue')
-      await notify('keeper_queue')
+      // Without access to this Keeper, only the cable watch reports the
+      // change. Cover a queued Keeper notice already in flight as well.
+      const changed = midRead ? () => notify('keeper_queue') : () => send(patchbayChanged())
+      await changed()
+      await changed()
       await drain()
     } finally { vi.useRealTimers() }
     expect(read.mock.calls.map(args => args[6])).toEqual([undefined, event, undefined])
@@ -217,11 +225,24 @@ describe('following a saved Keeper input to its own turn', () => {
     expect(calls).not.toHaveBeenCalled()
     expect(approvals).not.toHaveBeenCalled()
     expect(rack.getAllByTestId('pb-cable-passage')[0]?.dataset.queued).toBe(String(midRead))
-    await act(async () => { fireEvent.change(trace.getByRole('combobox'), { target: { value: '1' } }) })
-    await waitFor(() => expect(approvals.mock.calls.map(args => args.slice(0, 2))).toEqual([['peer', attempt.ref]]))
+    if (!midRead) await press(rack.getByRole('button', { name: '자동 갱신 켜짐' }))
+    const picker = trace.getByRole('combobox')
+    await act(async () => {
+      picker.focus()
+      fireEvent.change(picker, { target: { value: '1' } })
+    })
+    expect(document.activeElement).toBe(picker)
     expect(read.mock.calls.at(-1)?.[6]).toBe(event)
+    expect(read.mock.calls.at(-1)?.[7]?.page?.cursor).toBe('anchor')
+    expect(approvals).not.toHaveBeenCalled()
     if (midRead) expect(read.mock.calls[2]?.[5].aborted).toBe(true)
+    await act(async () => returnPeer())
+    await waitFor(() => expect(approvals.mock.calls.map(args => args.slice(0, 2))).toEqual([['peer', attempt.ref]]))
     await act(async () => release())
+    expect(document.activeElement).toBe(picker)
+    const auto = rack.getByRole('button', { name: midRead ? '자동 갱신 켜짐' : '최신 턴부터 다시 추적' })
+    expect(auto.getAttribute('aria-pressed')).toBe(String(midRead))
+    expect(auto).toHaveProperty('disabled', false)
     expect(calls.mock.calls.map(args => args[0])).toEqual(['peer'])
     expect(rack.getByRole('list', { name: '승인과 도구의 시간순 기록' })).toBeTruthy()
   })
@@ -582,9 +603,12 @@ describe('following a saved Keeper input to its own turn', () => {
       event: { ref: event, verificationId: null, history: readable
         ? { keeper: name, running: null, boundary: 'LOG_START', attempts: [attempt] } : null },
     })
-    let newest = [delivery('bob', true), delivery('alice', true), delivery('chris', false)]
+    const bob = delivery('bob', true)
+    const pending = { ...bob, inQueue: true, event: { ...bob.event!,
+      history: { ...bob.event!.history!, attempts: [], running: { ref: 'pending#4', start: at + 1 } } } }
+    let newest: CablePassageLine[] = [pending, delivery('alice', true), delivery('chris', false)]
     const read: PatchbayTransport['cablePassages'] = async () => ok({
-      kind: 'lines', newest, total: newest.length, unreadQueues: [], waiting: null,
+      kind: 'lines', newest, total: newest.length, unreadQueues: [], waiting: null, currentCursor: 'pinned',
     })
     let resolveLate!: (value: TurnCalls | null) => void
     const late = new Promise<TurnCalls | null>(resolve => { resolveLate = resolve })
@@ -604,7 +628,11 @@ describe('following a saved Keeper input to its own turn', () => {
       await act(async () => { fireEvent.change(trace.getByRole('combobox'), { target: { value: String(value) } }) })
     }
     expect(calls.mock.calls.map(args => args[0])).toEqual(['alice'])
+    // The selected recipient has already finished. A peer can finish
+    // while it isn't being followed, without any further notifications.
+    newest = [bob, ...newest.slice(1)]
     await pick(0)
+    expect(approvals.mock.calls.map(args => args[1])).toEqual([attempt.ref, attempt.ref])
     expect(calls.mock.calls[0]![2].aborted).toBe(true)
     await act(async () => {
       resolveLate({ truncated: false, gap: false, reversed: false, entries: [{ at, tool: 'alice-only', outcome: 'succeeded' }] })

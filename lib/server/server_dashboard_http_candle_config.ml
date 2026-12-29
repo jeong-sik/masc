@@ -1085,9 +1085,13 @@ let apply_config_patch ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_
                  Printf.sprintf "[keeper]\nname = \"%s\"\n" (Toml_line_editor.escape_string name)
                in
                Ok ("", template)
-             | (Target_keeper _ | Target_group _), false -> missing_target ()
+             | Target_group id, _ ->
+               (match Config_schema_projection.read_group_text ~base_path ~id with
+                | Ok (_, content) -> Ok (content, content)
+                | Error error -> projection_error_result error)
+             | Target_keeper _, false -> missing_target ()
              | Target_runtime, false -> Ok ("", "")
-             | _, true ->
+             | (Target_keeper _ | Target_keeper_create | Target_runtime), true ->
                (match Fs_compat.load_file target_path with
                 | content -> Ok (content, content)
                 | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn

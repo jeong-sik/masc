@@ -1398,6 +1398,63 @@ let test_delete_keeper_group_waits_for_config_recovery () =
   Alcotest.(check bool) "the group file is gone" false
     (Sys.file_exists group_path)
 
+(* 18d. A settings patch of a group reads the file as the group's members do.
+        They refuse a link, so the patch refuses it too: a write would put a
+        regular file where the link was. *)
+let test_settings_patch_refuses_a_linked_group_file () =
+  with_workspace @@ fun ~base_path ~config ->
+  let groups_dir =
+    Filename.concat
+      (Config_dir_resolver.config_root_path_for_base_path ~base_path)
+      "groups"
+  in
+  mkdir_p groups_dir;
+  let group_path id = Filename.concat groups_dir (id ^ ".toml") in
+  let text = "# kept\n[group]\nname = \"Builders\"\n" in
+  let rename ~dry_run id =
+    Server_dashboard_http_candle_config.config_patch_json ~config
+      ~actor:"group-link-test" ~caller:None
+      ~body_str:
+        (Yojson.Safe.to_string
+           (`Assoc
+             [ ("target", `String ("group:" ^ id));
+               ("dry_run", `Bool dry_run);
+               ( "expected_sha256",
+                 `String (Server_dashboard_http_v2_envelope.sha256_hex text) );
+               ( "changes",
+                 `List
+                   [ `Assoc
+                       [ ("op", `String "set_scalar");
+                         ("table", `String "group");
+                         ("key", `String "name");
+                         ("value", `String "Makers") ] ] ) ]))
+      ()
+  in
+  write_raw (group_path "builders") text;
+  (match rename ~dry_run:false "builders" with
+   | Ok _ -> ()
+   | Error (_, body) ->
+       Alcotest.failf "the patch of a regular file was refused: %s"
+         (Yojson.Safe.to_string body));
+  Alcotest.(check string) "a regular group file takes the new name"
+    "# kept\n[group]\nname = \"Makers\"\n"
+    (Fs_compat.load_file (group_path "builders"));
+  let shared = Filename.concat base_path "shared-group.toml" in
+  write_raw shared text;
+  Unix.symlink shared (group_path "linked");
+  List.iter
+    (fun dry_run ->
+      match rename ~dry_run "linked" with
+      | Ok _ -> Alcotest.failf "a linked group file was patched (dry_run=%b)" dry_run
+      | Error (_, body) ->
+          Alcotest.(check string) "the group file does not read" "store_unavailable"
+            (gql_string (gql_member "code" (gql_member "error" body))))
+    [ true; false ];
+  Alcotest.(check bool) "the link is still a link" true
+    ((Unix.lstat (group_path "linked")).Unix.st_kind = Unix.S_LNK);
+  Alcotest.(check string) "the file it points to is unchanged" text
+    (Fs_compat.load_file shared)
+
 let suites =
   let open Alcotest in
   [ ( "patchbay groups"
@@ -1421,5 +1478,7 @@ let suites =
             `Quick test_patchbay_group_membership_waits_for_locks
       ; test_case "deleteKeeperGroup refuses while a config journal awaits recovery"
             `Quick test_delete_keeper_group_waits_for_config_recovery
+      ; test_case "a settings patch refuses a linked group file"
+            `Quick test_settings_patch_refuses_a_linked_group_file
       ] )
   ]

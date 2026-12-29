@@ -230,6 +230,35 @@ function releaseFirst(track, edited) {
     sounding.set(lane, strikes(track[index].bytes) ? held + 1 : Math.max(0, held - 1))
   }
 }
+// Explicit permutations can move controllers across a port event. Record
+// their routes before applying that track's orders, without indexing others.
+function orderTrack(track, trackIndex, end, orderedGroups) {
+  const baselinePorts = new Map()
+  let baselinePort = 0
+  for (const event of track) {
+    if (event.kind === 'meta' && event.type === 0x21) baselinePort = event.data[0]
+    baselinePorts.set(event.id, baselinePort)
+  }
+  const ordered = []
+  for (let start = 0; start < track.length;) {
+    let finish = start + 1
+    while (finish < track.length && track[finish].tick === track[start].tick) finish++
+    const group = track.slice(start, finish), key = `${trackIndex}:${track[start].tick}`, order = orderedGroups.get(key)
+    if (order) {
+      const movable = group.filter(event => event !== end), byID = new Map(movable.map(event => [event.id, event]))
+      if (order.events.length !== movable.length || order.events.some(id => !byID.has(id))) throw new Error('MIDI order must name every non-end event at its track and tick')
+      const reordered = order.events.map(id => byID.get(id))
+      const protectedIDs = values => values.filter(event => !expressionEvent(event)).map(event => event.id)
+      const expected = protectedIDs(movable), actual = protectedIDs(reordered)
+      if (expected.length !== actual.length || expected.some((id, index) => id !== actual[index])) throw new Error('MIDI expression order cannot reorder notes, metadata or SysEx')
+      for (const event of reordered) ordered.push(event)
+      if (group.includes(end)) ordered.push(end)
+      orderedGroups.delete(key)
+    } else for (const event of group) ordered.push(event)
+    start = finish
+  }
+  return { ordered, baselinePorts }
+}
 // `asStored` leaves the events of a tick in the order a document stores.
 function materialize(source, { asStored = false, tickOf } = {}, parsed = original(source)) {
   const orders = source.orders === undefined ? [] : source.orders
@@ -237,7 +266,7 @@ function materialize(source, { asStored = false, tickOf } = {}, parsed = origina
   // trackEvents already checked the deltas, port changes and final end
   // marker. With no edits or clock remapping the file is in playing order.
   if (!tickOf && !orders.length && !source.changes.length && !source.insertions.length) return parsed
-  const orderedGroups = new Map()
+  const orderedGroups = new Map(), orderedTracks = new Set()
   for (const order of orders) {
     integer(order?.track, 'ordered MIDI track', 0, parsed.tracks.length - 1); integer(order.tick, 'ordered MIDI tick')
     if (Object.keys(order).some(key => !['track', 'tick', 'events'].includes(key)) || !Array.isArray(order.events)
@@ -247,12 +276,17 @@ function materialize(source, { asStored = false, tickOf } = {}, parsed = origina
     const key = `${order.track}:${order.tick}`
     if (orderedGroups.has(key)) throw new Error('Duplicate MIDI event order')
     orderedGroups.set(key, order)
+    orderedTracks.add(order.track)
   }
-  const byID = new Map(parsed.tracks.flat().map(event => [event.id, event]))
-  const changed = new Map()
+  const changed = new Map(), touched = new Set()
   for (const patch of source.changes) {
-    const event = byID.get(patch?.id)
-    if (!event || !(event.kind === 'channel' || event.kind === 'meta' && [0x51, 0x58].includes(event.type)) || changed.has(patch.id)) throw new Error('Invalid or duplicate MIDI source edit')
+    // trackEvents assigns the original track and ordinal as the event ID.
+    // Check the full ID too: "00:1" and "0:1:2" are not aliases of "0:1".
+    const id = patch?.id
+    const [track, ordinal] = typeof id === 'string' ? id.split(':', 2) : []
+    const event = parsed.tracks[Number(track)]?.[Number(ordinal)]
+    if (!event || event.id !== id || !(event.kind === 'channel' || event.kind === 'meta' && [0x51, 0x58].includes(event.type)) || changed.has(id)) throw new Error('Invalid or duplicate MIDI source edit')
+    touched.add(event.track)
     if (patch.removed === true) {
       if (Object.keys(patch).some(key => !['id', 'removed'].includes(key))) throw new Error('Removed MIDI event cannot also change')
       changed.set(patch.id, null)
@@ -263,59 +297,51 @@ function materialize(source, { asStored = false, tickOf } = {}, parsed = origina
       changed.set(patch.id, { ...event, tick: integer(patch.tick, 'edited MIDI tick'), [field]: [...payload] })
     }
   }
-  const tracks = parsed.tracks.map(track => track.flatMap(event => changed.has(event.id) ? changed.get(event.id) === null ? [] : [changed.get(event.id)] : [event]))
-  const ids = new Set(byID.keys())
+  const tracks = parsed.tracks.slice()
+  for (const index of touched) {
+    const track = []
+    for (const event of tracks[index]) {
+      const replacement = changed.get(event.id)
+      if (replacement !== null) track.push(replacement ?? event)
+    }
+    tracks[index] = track
+  }
+  // Original IDs are numeric pairs, inserted IDs are in their own namespace.
+  const inserted = new Set()
   for (const event of source.insertions) {
     const meta = event?.kind === 'meta'
-    if (typeof event?.id !== 'string' || !event.id.startsWith('new:') || ids.has(event.id)
+    if (typeof event?.id !== 'string' || !event.id.startsWith('new:') || inserted.has(event.id)
         || Object.keys(event).some(key => !(meta ? ['id', 'track', 'tick', 'kind', 'type', 'data'] : ['id', 'track', 'tick', 'bytes']).includes(key))) throw new Error('Invalid inserted MIDI event')
-    ids.add(event.id)
+    inserted.add(event.id)
     integer(event.track, 'inserted MIDI track', 0, tracks.length - 1)
+    touched.add(event.track)
     const payload = meta ? { kind: 'meta', data: [...editableMetadata(event.type, event.data)] } : { kind: 'channel', bytes: [...channelBytes(event.bytes)] }
     tracks[event.track].push({ ...event, ...payload, tick: integer(event.tick, 'inserted MIDI tick'), port: 0 })
   }
   // Stable ordering retains original same-tick controller/note order. Inserted
   // events follow existing events at that tick and precede the end marker.
   for (const [trackIndex, track] of tracks.entries()) {
+    // Original events already have their stable order, port and end marker.
+    // A timing transform, unlike a local edit, can affect any track.
+    const reorder = orderedTracks.has(trackIndex)
+    if (!tickOf && !reorder && !touched.has(trackIndex)) continue
     // Apply Studio's non-note clock before the stable sort. Sorting keys
     // and controllers separately would lose their order at the same tick.
     if (tickOf) for (const event of track) event.tick = integer(tickOf(event), 'MIDI event tick')
     const end = track.find(event => event.kind === 'meta' && event.type === 0x2f)
     for (const event of track) end.tick = Math.max(end.tick, event.tick)
     track.sort((a, b) => a.tick - b.tick || Number(a === end) - Number(b === end))
-    const baselinePorts = new Map(); let baselinePort = 0
-    for (const event of track) {
-      if (event.kind === 'meta' && event.type === 0x21) baselinePort = event.data[0]
-      baselinePorts.set(event.id, baselinePort)
-    }
-    const ordered = []
-    for (let start = 0; start < track.length;) {
-      let finish = start + 1
-      while (finish < track.length && track[finish].tick === track[start].tick) finish++
-      const group = track.slice(start, finish), key = `${trackIndex}:${track[start].tick}`, order = orderedGroups.get(key)
-      if (order) {
-        const movable = group.filter(event => event !== end), byID = new Map(movable.map(event => [event.id, event]))
-        if (order.events.length !== movable.length || order.events.some(id => !byID.has(id))) throw new Error('MIDI order must name every non-end event at its track and tick')
-        const reordered = order.events.map(id => byID.get(id))
-        const protectedIDs = values => values.filter(event => !expressionEvent(event)).map(event => event.id)
-        const expected = protectedIDs(movable), actual = protectedIDs(reordered)
-        if (expected.length !== actual.length || expected.some((id, index) => id !== actual[index])) throw new Error('MIDI expression order cannot reorder notes, metadata or SysEx')
-        for (const event of reordered) ordered.push(event)
-        if (group.includes(end)) ordered.push(end)
-        orderedGroups.delete(key)
-      } else for (const event of group) ordered.push(event)
-      start = finish
-    }
-    if (!asStored && (changed.size || source.insertions.length)) releaseFirst(ordered, event => changed.has(event.id) || !byID.has(event.id))
+    const { ordered, baselinePorts } = reorder ? orderTrack(track, trackIndex, end, orderedGroups) : { ordered: track }
+    if (!asStored && touched.has(trackIndex)) releaseFirst(ordered, event => changed.has(event.id) || inserted.has(event.id))
     tracks[trackIndex] = ordered
     let port = 0
     for (const event of ordered) {
       if (event.kind === 'meta' && event.type === 0x21) port = event.data[0]
-      event.port = port
-      if (event.kind === 'channel' && event.port !== baselinePorts.get(event.id)) throw new Error('MIDI event order changes its source port')
-      if (event.kind === 'channel' && changed.has(event.id) && event.port !== byID.get(event.id).port) {
+      if (event.kind === 'channel' && baselinePorts && port !== baselinePorts.get(event.id)) throw new Error('MIDI event order changes its source port')
+      if (event.kind === 'channel' && changed.has(event.id) && port !== event.port) {
         throw new Error('MIDI edit changes the original source port; explicit route edits are not supported')
       }
+      event.port = port
     }
   }
   if (orderedGroups.size) throw new Error('MIDI order has no matching source events')
@@ -407,8 +433,10 @@ export async function encodeMidiFile({ division, tracks, extraChunks = [], fallb
   }
   return join([...parts, ...extraChunks.map(value => chunk(value.type, value.data))])
 }
-export function exportMidiSource(source, { additionalTracks = [], fallbackTrackNames } = {}) {
-  const parsed = materialize(source)
+export function exportMidiSource(source, options) {
+  return encodeSource(source, materialize(source), options)
+}
+function encodeSource(source, parsed, { additionalTracks = [], fallbackTrackNames } = {}) {
   if (!fallbackTrackNames?.length && !additionalTracks.length && !source.changes.length && !source.insertions.length && !source.orders?.length) return Uint8Array.from(parsed.bytes)
   const touched = new Set([...source.insertions.map(event => event.track), ...(source.orders ?? []).map(order => order.track)])
   for (const patch of source.changes) touched.add(Number(patch.id.split(':')[0]))
@@ -537,7 +565,7 @@ export function removedSourceNotes(source, pattern) {
 }
 
 export function editMidiSourceNotes(source, edits, { pattern } = {}) {
-  const performance = midiSourcePattern(source, { pattern }), info = midiSourceInfo(source)
+  const info = materialize(source), performance = patternOf(info, pattern)
   const notes = new Map(performance.notes.map(note => [note.id, note]))
   const { next, insert, place, finish } = sourcePatch(source)
   const events = new Map(performance.events.map(event => [event.id, event])), ports = performance.events.filter(isPort)
@@ -598,8 +626,10 @@ export function editMidiSourceNotes(source, edits, { pattern } = {}) {
   }
   // Reject unrepresentable deltas and edits that would silently pair the changed
   // key with a different source note-off or move it across a source port change.
-  finish(); exportMidiSource(next)
-  const pairs = new Map(midiSourcePattern(next, { pattern }).notes.map(note => [note.id, note]))
+  finish()
+  const checked = materialize(next)
+  encodeSource(next, checked)
+  const pairs = new Map(patternOf(checked, pattern).notes.map(note => [note.id, note]))
   for (const [on, expected] of targets) {
     if (expected !== null && (pairs.get(on)?.off !== expected.off || pairs.get(on)?.port !== expected.port)) {
       throw new Error('MIDI edit changes note-off pairing or source port')

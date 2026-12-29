@@ -151,6 +151,38 @@ test('editing notes does not cap a large vendor payload or normalize an untouche
   assert.equal(after.notes[0].pitch,62)
 })
 
+test('a local edit keeps the release on its own track and respects other tracks with orders or a new clock', () => {
+  const source = importMidiSource(smf([
+    [0, 0x90, 60, 80, 120, 255, 47, 0],
+    [72, 0x80, 60, 23, ...end],
+    [0, 0xb0, 1, 9, 0, 0xb0, 11, 81, 0, 255, 33, 1, 3, ...end],
+    [0, 255, 33, 1, 4, 24, 0xc0, 7, ...end],
+  ]))
+  const ordered = { ...source, orders: [{ track: 2, tick: 0, events: ['2:1', '2:0', '2:2'] }] }
+  const edited = editMidiSourceNote(ordered, { id: '0:0', start: 60, duration: 90, pitch: 63 })
+  const bytes = exportMidiSource(edited)
+  const played = midiSourcePattern(importMidiSource(bytes))
+  assert.deepEqual(played.notes.map(n => [n.track, n.start, n.duration, n.pitch]), [[0, 60, 90, 63]])
+  assert.deepEqual(played.events.filter(e => e.track === 1 && e.bytes).map(e => e.bytes), [[0x80, 63, 23]])
+  assert.deepEqual(played.events.filter(e => e.track === 2 && e.bytes).map(e => e.bytes[1]), [11, 1])
+  const moved = midiSourcePattern(edited, { tickOf: e => e.id === '3:1' ? 190 : e.tick })
+  assert.deepEqual(moved.events.filter(e => e.track === 3).map(e => [e.port, e.tick]), [[4, 0], [4, 190], [4, 190]])
+  assert.equal(midiSourcePattern(edited).ticks, 150)
+  const crossing = [{ track: 2, tick: 0, events: ['2:0', '2:2', '2:1'] }]
+  assert.throws(() => exportMidiSource({ ...edited, orders: crossing }), /source port/)
+})
+
+test('only the original event ID can address a change, and two inserts cannot share an ID', () => {
+  const source = importMidiSource(smf([[0, 0x90, 60, 80, 72, 0x80, 60, 0, ...end]]))
+  const patch = { tick: 0, bytes: [0x90, 60, 72] }
+  for (const id of ['00:0', '0:0:', '0:0:1', ':0', '0:', 'new:1', 0, null, '1:0', '0:9']) {
+    assert.throws(() => exportMidiSource({ ...source, changes: [{ ...patch, id }] }), /Invalid or duplicate/)
+  }
+  const insert = { ...patch, id: 'new:1', track: 0 }
+  assert.throws(() => midiSourcePattern({ ...source, insertions: [insert, insert] }), /Invalid inserted/)
+  assert.equal(midiSourcePattern(source).notes[0].velocity, 80)
+})
+
 test('note edits retain each original port and refuse implicit rerouting transactionally', () => {
   const source = importMidiSource(smf([[0,255,33,1,1, 0,0x90,60,100, 10,0x80,60,0,
     10,255,33,1,2, 80,255,47,0]]))

@@ -142,13 +142,14 @@ export interface PackageRegistration {
 /** `runsOnHost`: the operator allowed this file to run directly on this computer. It holds for the named path only. */
 export type DeclarationPackageRef =
   | { readonly kind: 'manifest_path'; readonly manifestPath: string; readonly runsOnHost: boolean }
-  | { readonly kind: 'package'; readonly packageName: string; readonly arguments?: readonly string[]; readonly snapshotPath?: string }
+  | { readonly kind: 'package'; readonly packageName: string; readonly arguments?: readonly string[] }
 
 export interface InitialDeclarationInput {
   readonly id: string
   readonly runId: string
   readonly source: DeclarationPackageRef
   readonly study?: StudyInstall
+  readonly vstSnapshotPath?: string
 }
 
 export interface DeclarationChoices {
@@ -164,21 +165,21 @@ export interface DeclarationChoices {
 // A second worker must not inherit the first worker's song folder. Bind
 // suggested arguments to the same address the consumer checks.
 export function declarationInput(choices: DeclarationChoices): InitialDeclarationInput & { readonly otherAddress?: PackageRegistration } {
-  const { id, study, runId, inheritedRunId, packages } = choices
-  // Keep the path with this draft while switching packages. No other
-  // package or file-based installation inherits the VST source.
-  const source = choices.source.kind === 'package' && choices.source.packageName === VST_PHRASE_PACKAGE
-    ? { ...choices.source, snapshotPath: choices.vstSnapshotPath } : choices.source
+  const { id, source, study, runId, inheritedRunId, packages } = choices
   const registration = source.kind === 'package'
     ? packages.find(entry => entry.carried === source.packageName)?.registration : undefined
-  if (source.kind === 'package' && registration) {
-    const group = runId ?? registration.run_id
-    if (id.trim() !== source.packageName || group.trim() !== registration.run_id) {
-      return { id, study, runId: group, source, otherAddress: registration }
-    }
-    return { id, study, runId: group, source: { ...source, arguments: registration.arguments } }
+  const group = runId ?? registration?.run_id ?? inheritedRunId
+  const input = {
+    id, study, source, runId: group,
+    // The draft remembers the path across package changes. Only VST uses it.
+    ...(source.kind === 'package' && source.packageName === VST_PHRASE_PACKAGE
+      ? { vstSnapshotPath: choices.vstSnapshotPath } : {}),
   }
-  return { id, study, runId: runId ?? inheritedRunId, source }
+  if (source.kind !== 'package' || !registration) return input
+  if (id.trim() !== source.packageName || group.trim() !== registration.run_id) {
+    return { ...input, otherAddress: registration }
+  }
+  return { ...input, source: { ...source, arguments: registration.arguments } }
 }
 
 const TOML_SUFFIX = '.toml'
@@ -246,7 +247,7 @@ export function buildInitialDeclarationToml(input: InitialDeclarationInput): str
   const privateStudio = input.source.kind === 'package' && input.source.packageName === THEME_STUDIO_PACKAGE
   const sources = input.source.kind === 'package' && input.source.packageName === VST_PHRASE_PACKAGE
     ? ['[[binding.sources]]', `source_id = "${VST_PHRASE_PACKAGE}"`, 'kind = "snapshot_file"',
-      `path = ${tomlBasicString(input.source.snapshotPath?.trim() ?? '')}`]
+      `path = ${tomlBasicString(input.vstSnapshotPath?.trim() ?? '')}`]
     : ['sources = []']
   const binding = study ? [
     `language = ${tomlBasicString(study.language.trim())}`,

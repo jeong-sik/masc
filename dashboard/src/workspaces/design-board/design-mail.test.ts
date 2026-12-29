@@ -165,6 +165,26 @@ it.each([
   expect(sent()).toHaveLength(1)
 })
 
+it('holds the answer back while nobody can say whether the message of a word still goes', async () => {
+  openDraft()
+  await leave('더 크게')
+  await waitFor(() => expect(sent()).toHaveLength(1))
+  const round = aRound('slow-bread', 3, { 4: shots }, [4], { at: bread.pins![0]!.at })
+  bread.rounds = [round]
+  // Somebody took it out of the queue meanwhile, and this page last saw it wait there.
+  sent()[0]!.state = 'Cancelled'
+  way = (url, init) => (url.includes('/chat/operations/')
+    ? Response.json({ error: 'unavailable' }, { status: 503 }) : chats.fetch(url, init))
+
+  cleanup()
+  openAt(designQuestionLink(board, round))
+  await press('이대로 좋습니다')
+  await press('맡기기')
+
+  await screen.findByText(/miller에게 보낸 말을 확인하지 못했습니다/)
+  expect(studio.answers).toEqual([])
+})
+
 it('goes only with the answer when nothing had said here that the studio has it', async () => {
   const round = aRound('slow-bread', 3, { 4: shots }, [4])
   bread.rounds = [round]

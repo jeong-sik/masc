@@ -64,13 +64,13 @@ function isHeard(state: KeeperOperationState): boolean {
   }
 }
 
-/** Whether the message of a word brings it to the Keeper, by what its queue says now and what was known here before. */
+/** Whether the message of a word brings it to the Keeper. What was seen here before counts only for whoever may not ask any more. */
 function brings(found: Awaited<ReturnType<typeof readChatOperation>>, before: Delivery): boolean | 'unsure' {
   if (found.ok) return isHeard(found.value.state)
   if (found.error.kind === 'not_found') return false
-  if (before.kind === 'sent') return isHeard(before.state)
+  if (found.error.kind !== 'forbidden') return 'unsure'
   // Giving an answer and reading a Keeper's conversation have separate permissions.
-  return found.error.kind === 'forbidden' ? false : 'unsure'
+  return before.kind === 'sent' && isHeard(before.state)
 }
 
 function saysOf(keeper: string, delivery: Delivery): string | null {
@@ -141,7 +141,7 @@ export function openMail(store: DesignStore, counter: Counter, available: () => 
       if (found.ok) delivery.value = { kind: 'sent', state: found.value.state }
       else if (found.error.kind === 'not_found') {
         if (before.kind !== 'unsent') delivery.value = { kind: 'unsent' }
-      // Whoever may not read this conversation has sent nothing there.
+      // Whoever may not read this conversation may not send to it either. What went before that is not known here.
       } else if (before.kind === 'unread') delivery.value = { kind: found.error.kind === 'forbidden' ? 'unsent' : 'unsure' }
     },
     async tell(name, pin) {

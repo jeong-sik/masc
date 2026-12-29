@@ -3,8 +3,8 @@
     ({!make}) or the question that makes room ({!make_room}).
 
     A question is a function of the lane's question side, Memory, the commit
-    line reading starts from, and the units read. It carries no clock and no
-    counter, so the same inputs give the same bytes. All it reads is already
+    line reading starts from, the optional World index, and the units read.
+    It carries no clock and no counter, so the same inputs give the same bytes. All it reads is already
     on disk, so nothing is stored before it is sent.
 
     {b The text.} The lane's prompt, then these lines, each ending in a line
@@ -14,12 +14,13 @@
     question: <front half>
     memory: <JSON array, one object per fact>
     working_state: <JSON string, or null>
+    world_index: <optional JSON string of untrusted notes>
     units: <JSON array, one object per unit>
     question-end: <back half>
     v}
 
     A question that shows the head item alone ({!Item_alone}) has no
-    [memory:] line and no [working_state:] line (§7.4). The question that
+    [memory:], [working_state:] or [world_index:] line. The question that
     makes room has a [make_room:] line in place of [units:]: one JSON string
     that says the item just read did not fit any slot with this Memory and
     was read alone. It names no target, neither a count nor a size.
@@ -68,8 +69,8 @@
 
     {b The id.} [front] is half the SHA-256 of the question side (prompt,
     the answer schema of the question's kind, output reserve) and
-    the memory and working state lines. [back] is half the SHA-256 of the
-    units line, or of the [make_room:] line. A change to
+    the memory, working state and optional World index lines. [back] is
+    half the SHA-256 of the units, [make_room:] or [molt_trigger:] line. A change to
     Memory alone changes [front] only, and other units under the same Memory
     change [back] only. A question of the item alone has no memory line, so
     a change to Memory leaves its id as it was: a slot's size fact about it
@@ -108,7 +109,7 @@ type shows =
     unchanged. [from] is the commit line reading starts from; the question's
     [basis] is the snapshot it names. *)
 val make
-  :  ?world_index:string
+  :  ?world_index:World_memory_librarian_index.t
   -> lane:Librarian_memory_lane.question_side
   -> from:Librarian_log.line
   -> shows:shows
@@ -134,7 +135,7 @@ type room =
     Like a reading question, it is a function of its inputs and carries no
     clock. *)
 val make_room
-  :  ?world_index:string
+  :  ?world_index:World_memory_librarian_index.t
   -> ?molt_trigger:Librarian_lifecycle.molt_trigger
   -> ?category_filter:Keeper_memory_os_types.category
   -> lane:Librarian_memory_lane.question_side

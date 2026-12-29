@@ -274,7 +274,7 @@ let test_briefing_and_librarian_bounds () =
       (String_util.contains_substring body (claim 5)
        && not (String_util.contains_substring body (claim 1))))
     [ field "rendered" briefing, Masc.World_memory_digest.max_rendered_bytes
-    ; librarian, Librarian.max_bytes ];
+    ; librarian.question_line, Librarian.max_bytes ];
   let limit = Masc.World_memory_digest.max_rendered_bytes in
   let tag = "unabridged-" ^ String.make limit 'z' in
   let oversize, _ = sync 9. tag in

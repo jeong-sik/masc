@@ -401,9 +401,20 @@ World proposals are never counted as Curator classifications. Its briefing body
 is available on demand via `view=briefing`. World Memory lists visible
 facts by lifecycle and latest write within a lifecycle. A `Canonical`
 label can come from a joint Keeper proposal. It does not prove the
-underlying claim. The Librarian can separately receive a 4 KiB index
-of readable canonical facts and resource counts as untrusted notes
-when its question includes memory. An isolated item lacks that index.
+underlying claim. When a Librarian question includes memory, it may
+also include a preview of readable canonical facts and resource counts.
+It pairs each claim with its scope, the two inputs that identify a
+possible duplicate. A promotion cites local memory names.
+The 4 KiB limit covers the entire `world_index:` line, including the
+untrusted notice, JSON escaping and final newline. The exact line is
+part of the question ID. An isolated item lacks that index. Omission
+from this preview cannot establish novelty or corroborate a proposal.
+
+The next Keeper turn may receive all, part or none of its ordinary
+memory. The Librarian carries forward the scope, timing and evidence
+needed for pending decisions in `working_state`. A name such as `m3`
+only identifies a fact in its own question. Valid user and safety
+constraints remain in ordinary memory as well.
 
 `view=conflicts` returns only visible conflict pairs or Curator groups.
 Open World endpoints individually by `id`. `view=index` also includes

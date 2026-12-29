@@ -26,9 +26,16 @@ val max_rendered_bytes : int
     A resource tag that does not fit the World facet contract stays searchable
     but is omitted from the summary. *)
 
-val within : bytes:int -> rest:string -> render:('a -> string) -> 'a list -> string list
-(** The longest ranked prefix that fits with its omission count. Each line
-    includes a leading newline in the budget. [rest] names the omitted rows.
+val within
+  :  ?size:(string -> int)
+  -> bytes:int
+  -> rest:string
+  -> render:('a -> string)
+  -> 'a list
+  -> string list
+(** The longest ranked prefix that fits with its omission count. [size]
+    charges for one more rendered line, including its separator. It defaults
+    to raw bytes with a leading newline. [rest] names the omitted rows.
     Only rows up to the first overflow are formatted. *)
 
 val of_visible : World_memory_snapshot.visible -> world_digest option

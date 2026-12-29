@@ -146,9 +146,9 @@ let units () : Read_unit.t list =
   ]
 ;;
 
-let made ~shows units =
+let made ?world_index ~shows units =
   match
-    Question.make ~lane ~from ~shows ~reach ~trace:"trace-1" ~offered:{ units = 1; head_items = 3 }
+    Question.make ?world_index ~lane ~from ~shows ~reach ~trace:"trace-1" ~offered:{ units = 1; head_items = 3 }
       units
   with
   | Question.Made { question; text; schema = (_ : Yojson.Safe.t) } -> question, text
@@ -611,6 +611,54 @@ let a_cleared_conversation_is_not_shown () =
   check string "up to a clear" held (working_state_line Ended)
 ;;
 
+let world_index ?(scope = Masc.World_memory_types.Shared "workspace") claims =
+  let module W = Masc.World_memory_types in
+  let canonical i claim : W.world_fact =
+    { fact_id = W.fact_id_of_claim ~scope ~claim
+    ; claim; category = Fact; facets = []; scope
+    ; provenance = Proposed_by { keeper_id = "writer"; source_fact_ids = [ "original" ] }
+    ; lifecycle = Canonical; revision = 1; created_seq = i + 1; updated_seq = i + 1
+    }
+  in
+  Masc.World_memory_snapshot.visible ~reads_keeper:(Fun.const true)
+    ~facts:(List.mapi canonical claims) ~entries:[]
+  |> Masc.World_memory_librarian_index.of_visible |> Option.get
+;;
+
+let world_preview_bounds_and_identity () =
+  let module Answer = Masc.Librarian_answer in
+  let module Index = Masc.World_memory_librarian_index in
+  let answer (question : Read_result.question) =
+    Answer.to_json { question = question.id; ops = []; working_state = Keep }
+  in
+  let older = "Older " ^ String.make 1_750 'a' in
+  let latest = "최신 " ^ String.make 1_100 '"' in
+  let small = world_index [ older ] and changed = world_index [ older; latest ] in
+  let shows = Question.With_memory (memory (facts ())) in
+  let before, _ = made ~world_index:small ~shows (units ()) in
+  let after, text = made ~world_index:changed ~shows (units ()) in
+  let prefix = "world_index: " in
+  let line = List.find (String.starts_with ~prefix) (String.split_on_char '\n' text) in
+  let decoded =
+    String.sub line (String.length prefix) (String.length line - String.length prefix)
+    |> Yojson.Safe.from_string |> Yojson.Safe.Util.to_string
+  in
+  check bool "the final line fits with escaping and its terminating newline" true
+    (String.length line + 1 <= Index.max_bytes
+     && String_util.contains_substring decoded latest
+     && not (String_util.contains_substring decoded older));
+  check bool "a reply for the earlier World view is rejected" true
+    (Answer.of_json ~asked:after.id (answer before) = Error Answer.Echo_mismatch);
+  let other = world_index ~scope:(Masc.World_memory_types.Shared "release") [ older ] in
+  let other_scope, _ = made ~world_index:other ~shows (units ()) in
+  check bool "identical claims from a different scope cannot reuse an answer" true
+    (Answer.of_json ~asked:other_scope.id (answer before) = Error Answer.Echo_mismatch);
+  let alone, _ = made ~shows:Item_alone (units ()) in
+  let isolated, _ = made ~world_index:changed ~shows:Item_alone (units ()) in
+  check bool "World updates cannot invalidate an isolated item's reply" true
+    (Option.is_none isolated.shown_memory && Result.is_ok (Answer.of_json ~asked:isolated.id (answer alone)))
+;;
+
 (* §7.4: the item alone shows neither Memory nor the working state, so its
    id is the same under every Memory version. *)
 let the_item_alone_shows_no_memory () =
@@ -661,7 +709,7 @@ let molt_room_question_carries_trigger_and_world_index () =
   in
   let room =
     Question.make_room
-      ~world_index:"[world] sqlite WAL busy_timeout=5000"
+      ~world_index:(world_index [ "sqlite WAL busy_timeout=5000" ])
       ~molt_trigger:trigger
       ~lane
       ~from
@@ -748,6 +796,7 @@ let () =
             external_person_observation_keeps_its_scope
         ; test_case "a cleared conversation's working state is not shown" `Quick
             a_cleared_conversation_is_not_shown
+        ; test_case "the World preview fits and binds the reply" `Quick world_preview_bounds_and_identity
         ; test_case "the item alone shows no Memory" `Quick the_item_alone_shows_no_memory
         ; test_case "the room question reads no unit" `Quick the_room_question_reads_no_unit
         ; test_case

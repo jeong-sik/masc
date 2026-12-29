@@ -683,7 +683,7 @@ let test_full_living_memory_circulation () =
    | None -> ()
    | Some s ->
      check bool "a Working fact is NOT injected into sibling index snapshot" false
-       (String_util.contains_substring s alpha_world_fact.claim));
+       (String_util.contains_substring s.text alpha_world_fact.claim));
   (match
      Masc.World_memory_facts.transition ~base_path:root ~now:211.0 ~actor:"world_curator"
        ~fact_id:alpha_world_fact.fact_id ~to_lifecycle:Canonical
@@ -693,7 +693,7 @@ let test_full_living_memory_circulation () =
    | Error err -> fail (Masc.World_memory_db.error_to_string err));
   let world_snapshot_for_librarian =
     match WM.read_index_snapshot_for_librarian ~reads_keeper:(Fun.const true) ~base_path:root with
-    | Some s -> s
+    | Some s -> s.text
     | None -> fail "expected read-only world index snapshot for Librarian after Canonical promotion"
   in
   check bool "world index snapshot mentions the Canonical fact" true
@@ -1020,7 +1020,7 @@ let test_world_memory_red_team_security_hardening () =
   check int "a shared facet adds no edge" 0 (List.length unrelated_b_report.edges_added);
   let snap_text =
     match Masc.World_memory_librarian_index.read ~reads_keeper ~base_path:root with
-    | Ok (Some s) -> s
+    | Ok (Some s) -> s.text
     | Ok None -> fail "expected Canonical corroborated fact in index snapshot"
     | Error err -> fail (Masc.World_memory_db.error_to_string err)
   in
@@ -1754,7 +1754,8 @@ let test_a_turn_reads_what_its_keeper_may_read () =
     WM.read_index_snapshot_for_librarian
       ~reads_keeper:(Masc.Keeper_access.reads_in_turn_of keeper_name)
       ~base_path
-    |> Option.fold ~none:false ~some:(fun index -> String_util.contains_substring index sentence)
+    |> Option.fold ~none:false ~some:(fun (index : Masc.World_memory_librarian_index.t) ->
+      String_util.contains_substring index.text sentence)
   in
   check (list (pair bool bool)) "a Librarian learns what its Keeper may read"
     [ true, false; false, true ]
@@ -1890,7 +1891,8 @@ let test_unreadable_records_leave_keeper_memory_read_unchanged () =
     , read_raw ~keeper_name:"personal" [ "view", `String "briefing" ]
     , WM.read_index_snapshot_for_librarian
         ~reads_keeper:(Masc.Keeper_access.reads_in_turn_of "personal")
-        ~base_path )
+        ~base_path
+      |> Option.map (fun (index : Masc.World_memory_librarian_index.t) -> index.question_line) )
   in
   let inv_before, idx_before, brief_before, lib_before = capture_personal () in
   let open Yojson.Safe.Util in

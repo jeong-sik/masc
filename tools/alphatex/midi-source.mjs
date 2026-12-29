@@ -231,10 +231,12 @@ function releaseFirst(track, edited) {
   }
 }
 // `asStored` leaves the events of a tick in the order a document stores.
-function materialize(source, { asStored = false, tickOf } = {}) {
-  const parsed = original(source)
+function materialize(source, { asStored = false, tickOf } = {}, parsed = original(source)) {
   const orders = source.orders === undefined ? [] : source.orders
   if (!Array.isArray(orders)) throw new Error('Invalid MIDI event orders')
+  // trackEvents already checked the deltas, port changes and final end
+  // marker. With no edits or clock remapping the file is in playing order.
+  if (!tickOf && !orders.length && !source.changes.length && !source.insertions.length) return parsed
   const orderedGroups = new Map()
   for (const order of orders) {
     integer(order?.track, 'ordered MIDI track', 0, parsed.tracks.length - 1); integer(order.tick, 'ordered MIDI tick')
@@ -451,7 +453,9 @@ export function exportMidiSourcePattern(source, options = {}) {
   return join([headerChunk(tracks.length === 1 ? 0 : 1, tracks.length, division), ...tracks.map(encodeTrack)])
 }
 export function midiSourcePattern(source, { pattern, tickOf } = {}) {
-  const parsed = materialize(source, { tickOf })
+  return patternOf(materialize(source, { tickOf }), pattern)
+}
+function patternOf(parsed, pattern) {
   if (parsed.format === 2 && parsed.tracks.length > 1 && pattern === undefined) throw new Error('Select a format-2 MIDI pattern explicitly')
   const selected = pattern ?? 0
   integer(selected, 'MIDI pattern', 0, parsed.format === 2 ? parsed.tracks.length - 1 : 0)
@@ -486,7 +490,10 @@ const trackName = new TextDecoder('utf-8', { ignoreBOM: true })
 // Each track and channel the file came with events on, in the order they play,
 // whatever has been edited since.
 export function midiSourceLanes(source) {
-  const events = original(source).tracks.flat().filter(({ kind }) => kind === 'channel')
+  return lanesOf(original(source))
+}
+function lanesOf(parsed) {
+  const events = parsed.tracks.flat().filter(({ kind }) => kind === 'channel')
   const lanes = new Map()
   for (const { track, bytes } of events.sort((a, b) => a.tick - b.tick || a.track - b.track)) {
     const lane = { track, channel: bytes[0] & 15 }
@@ -495,10 +502,21 @@ export function midiSourceLanes(source) {
   return [...lanes.values()]
 }
 export function midiSourceInfo(source) {
-  const parsed = materialize(source)
+  return infoOf(materialize(source))
+}
+function infoOf(parsed) {
   return { format: parsed.format, timing: parsed.timing, patterns: parsed.format === 2 ? parsed.tracks.length : 1,
     tracks: parsed.tracks.map((events, index) => ({ index,
       name: trackName.decode(Uint8Array.from(events.find(event => event.kind === 'meta' && event.type === 3)?.data ?? [])) || `Track ${index + 1}` })) }
+}
+// Read the original lanes before applying removals. The editor needs them
+// even for an emptied track. Each read owns its events, including the
+// computed playback times. Nothing is cached on a mutable source document.
+export function midiSourceProjection(source) {
+  const file = original(source)
+  const lanes = lanesOf(file)
+  const parsed = materialize(source, {}, file)
+  return { lanes, info: infoOf(parsed), performance: patternOf(parsed) }
 }
 export function editMidiSourceNote(source, edit = {}) { return editMidiSourceNotes(source, [edit], { pattern: edit.pattern }) }
 

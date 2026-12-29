@@ -1,6 +1,6 @@
 // What a Studio project plays. The page makes its sound from these functions and
 // the host exports the same MIDI from them, so nothing here needs Node or a package.
-import { editMidiSourceNotes, encodeMidiFile, exportMidiSource, meterEvent, midiSourceInfo, midiSourceLanes, tempoEvent } from './midi-source.mjs'
+import { editMidiSourceNotes, encodeMidiFile, exportMidiSource, meterEvent, midiSourceInfo, midiSourceLanes, midiSourceProjection, tempoEvent } from './midi-source.mjs'
 import { scoredPerformance } from './studio-clock.mjs'
 
 const endTrack = tick => ({ tick, kind: 'meta', type: 0x2f, data: [] })
@@ -94,7 +94,9 @@ function trackId(kind, index, channel) {
 }
 
 export function describePerformance(doc, source, sounds = {}) {
-  const info = midiSourceInfo(source), performance = scoredPerformance(source, doc.sheet)
+  const { info, performance, lanes } = doc.sheet?.clock
+    ? { info: midiSourceInfo(source), performance: scoredPerformance(source, doc.sheet), lanes: midiSourceLanes(source) }
+    : midiSourceProjection(source)
   const releases = new Map(), channelSettings = {}
   const tracks = new Map(), tempos = [], meters = [], ports = new Map(), programs = new Map(), started = new Set()
   const addTrack = (index, channel) => {
@@ -106,7 +108,7 @@ export function describePerformance(doc, source, sounds = {}) {
     return track
   }
   // A track of the file stays, with its sound, when an edit takes its last note.
-  for (const { track, channel } of midiSourceLanes(source)) addTrack(track, channel)
+  for (const { track, channel } of lanes) addTrack(track, channel)
   for (const event of performance.events) {
     const tempo = tempoEvent(event), meter = meterEvent(event)
     if (tempo) tempos.push({ tick: event.tick, bpm: tempo.value })

@@ -1815,7 +1815,9 @@ let format_workspace_memory_observation ?access = function
       [ "ledger_sha256", descriptor.ledger_sha256;
         "claim_count", string_of_int descriptor.claim_count;
         "conflict_count", string_of_int descriptor.conflict_count;
-        "classified_count", string_of_int descriptor.classified_count;
+        "source", (match descriptor.source with
+          | World_database -> "World Memory"
+          | Curator_ledger -> "Curator");
         "briefing_status", briefing_status;
         "retrieval_route", render_fragment route [] ] ^ "\n\n")
 

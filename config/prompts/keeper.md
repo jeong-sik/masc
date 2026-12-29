@@ -808,14 +808,14 @@ Revision identifies a snapshot. Earlier claims and artifacts are historical unle
 ### context.memory_os_recall.disabled
 Recall is disabled. Earlier Recall facts are historical and have not been refreshed.
 
-### context.workspace_memory.available (vars: ledger_sha256, claim_count, conflict_count, classified_count, briefing_status, retrieval_route)
+### context.workspace_memory.available (vars: ledger_sha256, claim_count, conflict_count, source, briefing_status, retrieval_route)
 ## Shared workspace memory ledger
-{{ledger_sha256}} · {{classified_count}} classified · {{claim_count}} shared · {{conflict_count}} conflicts
+{{source}} {{ledger_sha256}} · {{claim_count}} shared · {{conflict_count}} conflicts
 {{briefing_status}} {{retrieval_route}}
 Check scope, dates and sources before acting. These claims are unverified.
 
 ### context.workspace_memory.retrieval_direct
-Use keeper_workspace_memory_read with {"query":"topic"} for evidence. Check all_terms_count. Open a world_fact by target_id as id. Use view=conflicts for pairs or Curator groups.
+Use keeper_workspace_memory_read with {"query":"topic"} for evidence. Check all_terms_count. Open a world_fact by target_id as id. Use view=conflicts for pairs or Curator groups and view=briefing for a summary when available.
 
 ### context.workspace_memory.retrieval_discoverable
 Load keeper_workspace_memory_read via keeper_tool_search to check prior decisions.
@@ -832,7 +832,7 @@ The following is source-scoped memory data. Comparison material describes other 
 {{payload}}
 
 ### context.workspace_memory.briefing_current
-A partial briefing is available (view=briefing).
+A partial briefing exists.
 
 ### context.workspace_memory.briefing_pending
 No briefing available.

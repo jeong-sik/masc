@@ -12,7 +12,7 @@ let available ~claim_count briefing =
     { ledger_sha256 = String.make 64 'a'
     ; claim_count
     ; conflict_count = 0
-    ; classified_count = 0
+    ; source = World_database
     ; briefing
     }
 

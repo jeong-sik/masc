@@ -60,11 +60,22 @@ let has_table page =
   Markup_document.(first_element_named "table" (parse_html_text page)) |> Option.is_some
 ;;
 
+let is_workbook = function
+  | Page_export_format.Document Export_format.Xlsx -> true
+  | Page_export_format.Html
+  | Page_export_format.Markdown
+  | Page_export_format.Document
+      ( Export_format.Docx
+      | Export_format.Pptx
+      | Export_format.Pdf
+      | Export_format.Hwpx
+      | Export_format.Hwp ) -> false
+;;
+
 let input_tar ~base_path ~format ~page ~media_refs =
-  match format with
-  | Page_export_format.Document Export_format.Xlsx when not (has_table page) ->
-    Error No_table
-  | Page_export_format.Html | Page_export_format.Markdown | Page_export_format.Document _ ->
+  if is_workbook format && not (has_table page)
+  then Error No_table
+  else
     let* pictures = picture_entries ~base_path media_refs in
     Document_renderer_tar.create_export_tar (("page.html", page) :: pictures)
     |> Result.map_error input_unavailable

@@ -58,14 +58,24 @@ def secret(path: Path) -> bytes:
         return source.read(4096)
 
 
-def deliver(route: Route, completion: dict):
-    job = completion["job_id"]
-    if not isinstance(job, str) or not re.fullmatch("[0-9a-f]{32}", job):
-        raise InvalidInput("Invalid compute completion job ID")
-    delivery = "compute-" + job
+def deliver(forward, route: Route, completion: dict):
+    if not isinstance(completion, dict):
+        raise InvalidInput("Invalid compute completion")
+    if set(completion) == {"group_id", "request_id", "outcome"}:
+        field, kind, operation = "group_id", "compute_group_finished", "group_acknowledge"
+    elif set(completion) == {"job_id", "request_id", "outcome"}:
+        field, kind, operation = "job_id", "compute_finished", "acknowledge"
+    else:
+        raise InvalidInput("Invalid compute completion fields")
+    identifier = completion[field]
+    if (not isinstance(identifier, str) or not re.fullmatch("[0-9a-f]{32}", identifier)
+            or not isinstance(completion["request_id"], str)
+            or completion["outcome"] not in ("succeeded", "cancelled", "failed", "outcome_unknown")):
+        raise InvalidInput("Invalid compute completion receipt")
+    delivery = "compute-" + identifier
     body = json.dumps({
         "delivery_id": delivery, "payload": {
-            "kind": "compute_finished", "job_id": job, "request_id": completion["request_id"],
+            "kind": kind, field: identifier, "request_id": completion["request_id"],
             "outcome": completion["outcome"],
         },
     }, separators=(",", ":"), ensure_ascii=True).encode()
@@ -82,47 +92,31 @@ def deliver(route: Route, completion: dict):
             raise InvalidInput("Patchbay did not confirm retention of the compute event")
     finally:
         conn.close()
+    receipt = forward.call(route.keeper, operation, {field: identifier})
+    if receipt.get("retained") is not True:
+        raise InvalidInput("Compute worker did not confirm the acknowledgement")
 
 
-def deliver_pending(forward, route: Route, completion: dict | None) -> bool:
-    if completion is None:
-        return False
-    deliver(route, completion)
-    forward.call(route.keeper, "acknowledge", {"job_id": completion["job_id"]})
-    return True
-
-
-def deliver_one(forward, route: Route) -> bool:
-    completion = forward.call(route.keeper, "completion", {})["completion"]
-    return deliver_pending(forward, route, completion)
-
-
-def watch(forward, routes: list[Route], stopped: Event, *, operator=None):
+def watch(forward, routes: list[Route], stopped: Event, *, operator):
     keepers = [route.keeper for route in routes]
     while not stopped.is_set():
-        pending = None
-        if operator is not None and len(routes) > 1:
-            try:
-                reply = operator.call("", "completions", {"keepers": keepers})["completions"]
-                if not isinstance(reply, dict):
-                    raise InvalidInput("Invalid compute completion batch")
-                pending = reply
-            except (InvalidInput, KeyError) as error:
-                if str(error) == "unknown compute operator operation":
-                    # Older Linux workers support only the per-Keeper read.
-                    operator = None
-                else:
-                    logging.warning("Compute batch completion read failed; using Keeper requests")
+        try:
+            pending = operator.call("", "completions", {"keepers": keepers}).get("completions")
+            if not isinstance(pending, dict):
+                raise InvalidInput("Invalid compute completion batch")
+        except InvalidInput:
+            logging.warning("Compute batch read failed. Check the worker and operator connection.")
+            stopped.wait(5)
+            continue
         delivered = False
         for route in routes:
             if stopped.is_set():
                 return
+            if route.keeper not in pending:
+                continue
             try:
-                if pending is None:
-                    sent = deliver_one(forward, route)
-                else:
-                    sent = deliver_pending(forward, route, pending.get(route.keeper))
-                delivered = sent or delivered
+                deliver(forward, route, pending[route.keeper])
+                delivered = True
             except (InvalidInput, OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
                 logging.warning("Compute completion remains pending for the configured route")
         if not delivered:

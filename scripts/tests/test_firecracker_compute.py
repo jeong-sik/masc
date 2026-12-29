@@ -30,7 +30,7 @@ from boot_plan import Refusal  # noqa: E402
 from compute_guest import Cancellation, Cancelled, GuestTransportError, Profile, run_on_guest  # noqa: E402
 from compute_jobs import Jobs  # noqa: E402
 from compute_rpc import Server, dispatch, frame, operator_dispatch, packet  # noqa: E402
-from completion import Route, deliver_one, watch  # noqa: E402
+from completion import Route, watch  # noqa: E402
 from protocol import webhook_event_id  # noqa: E402
 
 SPEC = spec_from_file_location("compute_lane", ROOT / "addons/compute/worker.py")
@@ -59,6 +59,7 @@ class Fixture:
         self.completed = {}
         self.released = {}
         self.refuse_release_once: set[str] = set()
+        self.release_gates: dict[str, Event] = {}
         self.attempts: dict[str, int] = {}
 
     def boot(self, job, _profile):
@@ -81,7 +82,16 @@ class Fixture:
             if job in self.refuse_release_once:
                 self.refuse_release_once.remove(job)
                 raise Refusal("fixture refuses the first release")
+        if job in self.release_gates:
+            self.release_gates[job].wait()
+        with self.changed:
             self.released[job] = preserve_work
+
+
+class StopWhenIdle(Event):
+    def wait(self, timeout=None):
+        self.set()
+        return True
 
 
 class ComputeJobsTest(unittest.TestCase):
@@ -96,6 +106,17 @@ class ComputeJobsTest(unittest.TestCase):
 
     def phase(self, job, phase, owner="keeper-a"):
         return until(lambda: (view if (view := self.jobs.status(owner, job))["phase"] == phase else None))
+
+    def call(self, owner, operation, arguments):
+        return dispatch(self.jobs, "test-worker", OWNERS, {
+            "worker": "test-worker", "keeper": owner, "operation": operation, "arguments": arguments,
+        })
+
+    def tool(self, name, arguments, *, files=None, owner="keeper-a"):
+        return LANE.answer(self, {"name": "lane_call", "arguments": {
+            "caller": {"kind": "keeper", "name": owner}, "tool": name, "arguments": arguments,
+            "files": files or {},
+        }}, wake_keepers={"keeper-a"})
 
     def test_parallel_jobs_queue_idempotency_isolation_and_retained_files(self):
         self.assertFalse(self.backend.booted)
@@ -209,46 +230,143 @@ class ComputeJobsTest(unittest.TestCase):
             self.assertEqual((refused["phase"], refused["outcome"], refused["guest"]),
                              ("finished", "failed", None))
             self.assertEqual(jobs.submit("keeper-a", large_request), refused)
-            self.assertEqual(jobs.completion("keeper-a")["completion"]["job_id"], large_id)
+            self.assertEqual(jobs.completions(OWNERS)["completions"]["keeper-a"]["job_id"], large_id)
             jobs.acknowledge("keeper-a", large_id)
             until(lambda: small_id in after.entered)
             after.completed[small_id] = True
-            small_receipt = until(lambda: jobs.completion("keeper-a")["completion"])
+            small_receipt = until(lambda: jobs.completions(OWNERS)["completions"].get("keeper-a"))
             self.assertEqual((small_receipt["job_id"], small_receipt["outcome"]), (small_id, "succeeded"))
             self.assertEqual(set(after.booted), {small_id})
 
     def test_authorized_lane_tool_stages_only_host_granted_artifacts(self):
-        outer = self
-
-        class Client:
-            def call(self, owner, operation, args):
-                return dispatch(outer.jobs, "test-worker", OWNERS, {
-                    "worker": "test-worker", "keeper": owner, "operation": operation, "arguments": args,
-                })
-
-        context = {
-            "caller": {"kind": "keeper", "name": "keeper-a"}, "tool": "compute_submit",
-            "arguments": {"request_id": "stage", "profile": "small", "argv": ["hello"], "inputs": [
-                {"path": "in.txt", "artifact": "authorized"},
-            ]},
-        }
-        client = Client()
+        arguments = {"request_id": "stage", "profile": "small", "argv": ["hello"], "inputs": [
+            {"path": "in.txt", "artifact": "authorized"},
+        ]}
         with self.assertRaises(LANE.InvalidInput):
-            LANE.answer(client, {"name": "lane_call", "arguments": context})
-        context["files"] = {"authorized": {"mime_type": "text/plain", "data": "YQ=="}}
-        response = LANE.answer(client, {"name": "lane_call", "arguments": context})
+            self.tool("compute_submit", arguments)
+        files = {"authorized": {"mime_type": "text/plain", "data": "YQ=="}}
+        response = self.tool("compute_submit", arguments, files=files)
         job = response["structuredContent"]["job_id"]
         until(lambda: job in self.backend.entered)
         self.assertEqual(self.backend.entered[job]["inputs"], [{"path": "in.txt", "data": "YQ=="}])
         self.backend.completed[job] = True
         self.phase(job, "finished")
-        context = {"caller": context["caller"], "tool": "compute_result_file",
-                   "arguments": {"job_id": job, "name": "files/report"}}
-        result = LANE.answer(client, {"name": "lane_call", "arguments": context})
+        result = self.tool("compute_result_file", {"job_id": job, "name": "files/report"})
         self.assertEqual(base64.b64decode(result["content"][1]["resource"]["blob"]), b"hello")
-        context["arguments"]["name"] = "report"
-        result = LANE.answer(client, {"name": "lane_call", "arguments": context})
+        result = self.tool("compute_result_file", {"job_id": job, "name": "report"})
         self.assertEqual(result["structuredContent"]["name"], "files/report")
+
+    def test_keeper_group_runs_in_waves_and_wakes_once_after_the_last_release(self):
+        request = {"request_id": "measure", "jobs": [
+            {"name": name, "profile": "small", "argv": [name],
+             "inputs": [{"path": "in", "artifact": "sample"}]} for name in ("a", "b", "c")
+        ]}
+        files = {"sample": {"mime_type": "text/plain", "data": "YQ=="}}
+        with self.assertRaises(LANE.InvalidInput):
+            self.tool("compute_group_submit", request)
+        self.assertFalse(self.jobs.list_jobs(None)["jobs"])
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            submissions = [pool.submit(self.tool, "compute_group_submit", request, files=files) for _ in range(2)]
+            first, second = [task.result()["structuredContent"] for task in submissions]
+        self.assertTrue(first["wake_on_finish"])
+        self.assertEqual(first["group_id"], second["group_id"])
+        group = {"group_id": first["group_id"]}
+        a, b, c = [member["job_id"] for member in first["jobs"]]
+        until(lambda: len(self.backend.entered) == 2)
+        self.assertEqual(set(self.backend.booted), {a, b})
+        self.assertEqual(self.backend.entered[a]["inputs"], [{"path": "in", "data": "YQ=="}])
+        capacity = self.tool("compute_profiles", {})["structuredContent"]["capacity"]
+        self.assertEqual((capacity["available_cpus"], capacity["available_memory_mib"], capacity["queue_slots"]),
+                         (0, 0, self.jobs.max_queued - 1))
+        for name in ("compute_group_status", "compute_group_cancel"):
+            with self.assertRaises(Refusal):
+                self.tool(name, group, owner="keeper-b")
+        self.backend.completed[b] = True
+        until(lambda: c in self.backend.entered)
+        self.assertIn(b, self.backend.released)
+        self.assertFalse(self.jobs.completions(OWNERS)["completions"])
+        with self.assertRaises(Refusal):
+            self.call("keeper-a", "group_acknowledge", group)
+        with self.assertRaises(Refusal):
+            self.call("keeper-a", "acknowledge", {"job_id": b})
+        self.backend.completed[a] = self.backend.completed[c] = True
+        until(lambda: self.tool("compute_group_status", group)["structuredContent"]["finished"])
+        self.assertEqual(set(self.backend.released), {a, b, c})
+        result = self.tool("compute_result_file", {"job_id": c, "name": "report"})
+        self.assertEqual(base64.b64decode(result["content"][1]["resource"]["blob"]), b"c")
+        self.assertEqual(self.jobs.completions(OWNERS)["completions"], {
+            "keeper-a": {**group, "request_id": "measure", "outcome": "succeeded"},
+        })
+        with self.assertRaises(Refusal):
+            self.call("keeper-b", "group_acknowledge", group)
+        self.call("keeper-a", "group_acknowledge", group)
+        self.assertFalse(self.jobs.completions(OWNERS)["completions"])
+        settled = self.tool("compute_group_submit", request, files=files)["structuredContent"]
+        self.assertTrue(settled["completion_retained"])
+        self.assertEqual(len(self.jobs.list_jobs(None)["jobs"]), 3)
+
+    def test_group_admission_is_atomic_and_cancellation_survives_restart(self):
+        first = {"name": "first", "profile": "small", "argv": ["sample"]}
+        second = {**first, "name": "second"}
+        request = {"request_id": "compare", "jobs": [first, second]}
+        settings = self.jobs.settings()
+        limited = self.jobs.save_settings(settings["revision"], {**settings["settings"], "max_queued": 1})
+        with self.assertRaises(Refusal):
+            self.tool("compute_group_submit", request)
+        self.jobs.save_settings(limited["revision"], settings["settings"])
+        for invalid in (first, {**second, "profile": "missing"}):
+            with self.assertRaises(Refusal):
+                self.tool("compute_group_submit", {**request, "jobs": [first, invalid]})
+        self.assertFalse(self.jobs.list_jobs(None)["jobs"])
+        unrelated = self.submit("other", owner="keeper-b")
+        until(lambda: unrelated in self.backend.entered)
+        receipt = self.tool("compute_group_submit", request)["structuredContent"]
+        group = {"group_id": receipt["group_id"]}
+        a, b = [item["job_id"] for item in receipt["jobs"]]
+        until(lambda: a in self.backend.entered)
+        with self.assertRaises(Refusal):
+            self.tool("compute_group_submit", {**request, "jobs": [second]})
+        with self.assertRaises(Refusal):
+            self.submit("compare")
+        self.tool("compute_group_cancel", group)
+        self.phase(a, "finished")
+        self.assertNotIn(b, self.backend.booted)
+        self.assertIn(a, self.backend.released)
+        self.assertNotIn(unrelated, self.backend.released)
+        self.backend.completed[unrelated] = True
+        self.phase(unrelated, "finished", owner="keeper-b")
+        self.jobs.close()
+        self.backend = Fixture()
+        self.jobs = Jobs(self.state, self.backend, {"small": PROFILE}, 2, 1024, 16)
+        replay = self.tool("compute_group_submit", request)["structuredContent"]
+        self.assertEqual(replay["group_id"], group["group_id"])
+        self.assertTrue(replay["finished"])
+        self.assertEqual([row["outcome"] for row in replay["jobs"]], ["cancelled", "cancelled"])
+        self.assertEqual(self.jobs.completions(OWNERS)["completions"]["keeper-a"]["outcome"], "cancelled")
+        self.assertFalse(self.backend.booted)
+
+    def test_unconfirmed_release_keeps_capacity_and_does_not_block_other_completions(self):
+        request = {"request_id": "trial", "jobs": [
+            {"name": "part", "profile": "small", "argv": ["part"]},
+        ]}
+        group = self.tool("compute_group_submit", request)["structuredContent"]
+        job = group["jobs"][0]["job_id"]
+        until(lambda: job in self.backend.entered)
+        release = self.backend.release_gates[job] = Event()
+        self.addCleanup(release.set)
+        self.backend.refuse_release_once.add(job)
+        self.backend.completed[job] = True
+        until(lambda: self.jobs.status("keeper-a", job)["cleanup_error"])
+        self.assertEqual(self.tool("compute_profiles", {})["structuredContent"]["capacity"]["available_cpus"], 1)
+        self.assertFalse(self.jobs.completions(OWNERS)["completions"])
+        single = self.submit("separate")
+        self.backend.completed[single] = True
+        self.phase(single, "finished")
+        self.assertEqual(self.jobs.completions(OWNERS)["completions"]["keeper-a"]["job_id"], single)
+        self.jobs.acknowledge("keeper-a", single)
+        release.set()
+        self.phase(job, "finished")
+        self.assertEqual(self.jobs.completions(OWNERS)["completions"]["keeper-a"]["group_id"], group["group_id"])
 
     def test_operator_can_inspect_cancel_and_configure_with_its_own_forced_command(self):
         job = self.submit("owner-b", owner="keeper-b")
@@ -269,14 +387,14 @@ class ComputeJobsTest(unittest.TestCase):
               ThreadPoolExecutor() as pool):
             futures = [pool.submit(server.serve_forever) for server in (keeper, operator)]
             try:
-                denied = send("compute-request", "jobs", {}, marker="masc-compute-v1")
+                denied = send("compute-request", "jobs", {}, marker="masc-compute-v2")
                 self.assertFalse(json.loads(denied.stdout)["ok"])
-                wrong_key = send("compute-request", "jobs", {}, marker="masc-compute-operator-v1")
+                wrong_key = send("compute-request", "jobs", {}, marker="masc-compute-operator-v2")
                 self.assertNotEqual(wrong_key.returncode, 0)
 
                 def admin(operation, args=None):
                     return json.loads(send("compute-operator", operation, args or {},
-                                           marker="masc-compute-operator-v1").stdout)
+                                           marker="masc-compute-operator-v2").stdout)
 
                 listed = admin("jobs")["result"]["jobs"]
                 self.assertEqual([(item["owner"], item["job_id"]) for item in listed], [("keeper-b", job)])
@@ -290,7 +408,7 @@ class ComputeJobsTest(unittest.TestCase):
                 self.assertEqual(batch, {
                     "keeper-b": {"job_id": job, "request_id": "owner-b", "outcome": "cancelled"},
                 })
-                denied = send("compute-request", "completions", arguments, marker="masc-compute-v1")
+                denied = send("compute-request", "completions", arguments, marker="masc-compute-v2")
                 self.assertFalse(json.loads(denied.stdout)["ok"])
                 config = admin("settings")["result"]
                 patch = {**config["settings"], "max_cpus": 1, "max_queued": 4}
@@ -335,7 +453,7 @@ class ComputeJobsTest(unittest.TestCase):
                                   "operation": "profiles", "arguments": {}})
                 command = [sys.executable, str(ROOT / "tools/firecracker"),
                            "compute-request", str(self.state)]
-                env = {**os.environ, "SSH_ORIGINAL_COMMAND": "masc-compute-v1"}
+                env = {**os.environ, "SSH_ORIGINAL_COMMAND": "masc-compute-v2"}
                 result = subprocess.run(command, input=request, capture_output=True,
                                         timeout=10, env=env, check=True)
                 self.assertEqual(json.loads(result.stdout)["result"]["profiles"][0]["name"], "small")
@@ -348,10 +466,13 @@ class ComputeJobsTest(unittest.TestCase):
                 serving.result(timeout=5)
         self.assertFalse(self.backend.booted)
 
-    def test_completion_is_acknowledged_only_for_the_matching_retained_event(self):
-        job = self.submit("notify")
-        self.backend.completed[job] = True
-        self.phase(job, "finished")
+    def test_group_notification_retries_the_batch_and_requires_the_matching_retained_event(self):
+        group = self.tool("compute_group_submit", {"request_id": "notify", "jobs": [
+            {"name": name, "profile": "small", "argv": ["private", name]} for name in ("a", "b")
+        ]})["structuredContent"]
+        for member in group["jobs"]:
+            self.backend.completed[member["job_id"]] = True
+            self.phase(member["job_id"], "finished")
         keyfile = self.state / "signing"
         keyfile.write_bytes(b"fixture-key")
         keyfile.chmod(0o600)
@@ -364,17 +485,23 @@ class ComputeJobsTest(unittest.TestCase):
                 outer.assertEqual(self.headers["X-MASC-Signature"],
                                   "sha256=" + hmac.digest(b"fixture-key", body, "sha256").hex())
                 requests.append(body)
-                expected = webhook_event_id("compute-ready", "builder", "compute-" + job)
+                expected = webhook_event_id("compute-ready", "builder", "compute-" + group["group_id"])
                 self.send_response(202)
                 self.end_headers()
                 self.wfile.write(json.dumps({
                     "state": "already_retained", "event_id": expected if len(requests) > 1 else "other",
                 }).encode())
 
-        class Client:
-            def call(self, owner, operation, args):
-                return dispatch(outer.jobs, "test-worker", OWNERS, {
-                    "worker": "test-worker", "keeper": owner, "operation": operation, "arguments": args,
+        class Operator:
+            def __init__(self):
+                self.calls = 0
+
+            def call(self, _owner, operation, args):
+                self.calls += 1
+                if self.calls == 1:
+                    raise LANE.InvalidInput("batch read refused")
+                return operator_dispatch(outer.jobs, "test-worker", OWNERS, {
+                    "worker": "test-worker", "operation": operation, "arguments": args,
                 })
 
         with HTTPServer(("127.0.0.1", 0), Handler) as server:
@@ -382,11 +509,19 @@ class ComputeJobsTest(unittest.TestCase):
             thread.start()
             try:
                 route = Route("keeper-a", server.server_port, "compute-ready", "builder", keyfile)
-                with self.assertRaises(LANE.InvalidInput):
-                    deliver_one(Client(), route)
-                self.assertEqual(self.jobs.completion("keeper-a")["completion"]["job_id"], job)
-                self.assertTrue(deliver_one(Client(), route))
-                self.assertFalse(deliver_one(Client(), route))
+                operator = Operator()
+                with self.assertLogs(level="WARNING"):
+                    watch(self, [route], StopWhenIdle(), operator=operator)
+                    self.assertFalse(requests)
+                    watch(self, [route], StopWhenIdle(), operator=operator)
+                self.assertEqual(self.jobs.completions(OWNERS)["completions"]["keeper-a"]["group_id"],
+                                 group["group_id"])
+                watch(self, [route], StopWhenIdle(), operator=operator)
+                self.assertFalse(self.jobs.completions(OWNERS)["completions"])
+                self.assertEqual(json.loads(requests[0])["payload"], {
+                    "kind": "compute_group_finished", "group_id": group["group_id"],
+                    "request_id": "notify", "outcome": "succeeded",
+                })
                 self.assertEqual(requests[0], requests[1])
             finally:
                 server.shutdown()
@@ -431,11 +566,6 @@ class ComputeJobsTest(unittest.TestCase):
                     "worker": "test-worker", "keeper": owner, "operation": operation, "arguments": args,
                 })
 
-        class StopWhenIdle(Event):
-            def wait(self, timeout=None):
-                self.set()
-                return True
-
         with HTTPServer(("127.0.0.1", 0), Handler) as server:
             thread = Thread(target=server.serve_forever)
             thread.start()
@@ -449,8 +579,9 @@ class ComputeJobsTest(unittest.TestCase):
                     watch(KeeperConnection(), routes, StopWhenIdle(), operator=Operator())
                 self.assertEqual(deliveries, [("keeper-b", jobs["keeper-b"])])
                 self.assertEqual(calls, [sweep, ("acknowledge", {"job_id": jobs["keeper-b"]}), sweep])
-                self.assertIsNone(self.jobs.completion("keeper-b")["completion"])
-                self.assertEqual(self.jobs.completion("keeper-a")["completion"]["job_id"], jobs["keeper-a"])
+                pending = self.jobs.completions(OWNERS)["completions"]
+                self.assertNotIn("keeper-b", pending)
+                self.assertEqual(pending["keeper-a"]["job_id"], jobs["keeper-a"])
 
                 self.jobs.acknowledge("keeper-a", jobs["keeper-a"])
                 calls.clear()

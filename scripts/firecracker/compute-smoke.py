@@ -170,17 +170,19 @@ UsePAM yes
 
         mcp("initialize", {})
         tools = mcp("tools/list", {})["tools"]
-        assert "compute_submit" in {tool["name"] for tool in tools}
-        call("compute_profiles", {})
+        assert "compute_group_submit" in {tool["name"] for tool in tools}
+        capacity = call("compute_profiles", {})["structuredContent"]["capacity"]
+        assert capacity["available_cpus"] == 2 and capacity["available_memory_mib"] == 1024, capacity
         assert not inventory()
-        jobs = []
-        for letter in "ab":
-            submission = call("compute_submit", {
-                "request_id": letter, "profile": "linux",
-                "argv": ["/bin/sh", "-c", "cat input > report && sleep 8"],
-                "inputs": [{"path": "input", "artifact": "fixture-" + letter}], "outputs": ["report"],
-            }, {"fixture-" + letter: {"mime_type": "text/plain", "data": base64.b64encode(letter.encode()).decode()}})
-            jobs.append(submission["structuredContent"]["job_id"])
+        group = call("compute_group_submit", {"request_id": "compare", "jobs": [
+            {"name": letter, "profile": "linux", "argv": ["/bin/sh", "-c", "cat input > report && sleep 8"],
+             "inputs": [{"path": "input", "artifact": "fixture-" + letter}], "outputs": ["report"]}
+            for letter in "ab"
+        ]}, {
+            "fixture-" + letter: {"mime_type": "text/plain", "data": base64.b64encode(letter.encode()).decode()}
+            for letter in "ab"
+        })["structuredContent"]
+        jobs = [member["job_id"] for member in group["jobs"]]
 
         def status(job):
             return call("compute_status", {"job_id": job})["structuredContent"]
@@ -197,6 +199,11 @@ UsePAM yes
             result = call("compute_result_file", {"job_id": job, "name": "files/report"})
             assert base64.b64decode(result["content"][1]["resource"]["blob"]) == letter.encode(), result
         assert not inventory(), "compute VMs are still allocated"
+        final = call("compute_group_status", {"group_id": group["group_id"]})["structuredContent"]
+        assert final["finished"] and final["outcome"] == "succeeded", final
+        assert {row["guest"] for row in final["jobs"]} == {row["generation"] for row in guests}, final
+        free = call("compute_profiles", {})["structuredContent"]["capacity"]
+        assert free == capacity, free
         listed = operator_call("jobs", {})["jobs"]
         assert {row["job_id"] for row in listed if row["owner"] == "smoke-keeper"} == set(jobs), listed
         report = operator_call("file", {"job_id": jobs[0], "name": "files/report"})
@@ -206,7 +213,7 @@ UsePAM yes
                                                   "settings": {**configured["settings"], "max_queued": 4}})
         assert updated["settings"]["max_queued"] == 4
         assert operator_call("settings", {})["settings"] == updated["settings"]
-        print("Compute PASS: one Keeper, two isolated Firecracker jobs, forced SSH, retained output and release.")
+        print("Compute PASS: one Keeper group, two concurrent Firecracker guests, retained output and full release.")
         print("Compute operator PASS: separate forced SSH identity listed jobs, retrieved output and saved limits.")
 
 

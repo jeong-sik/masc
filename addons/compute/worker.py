@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, decode_json, serve_tools
 from completion import routes_from, watch
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 MAX_WIRE_BYTES = 4 * 1024 * 1024
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_FILES = 16
@@ -35,6 +35,16 @@ def tool(name, description, arguments, *, read_only=False):
 
 
 JOB_ID = {"job_id": TEXT}
+GROUP_ID = {"group_id": TEXT}
+JOB_FIELDS = {
+    "profile": TEXT,
+    "argv": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+    "inputs": {"type": "array", "maxItems": MAX_FILES, "items": schema({
+        "path": TEXT,
+        "artifact": {**TEXT, "x-io.github.jeong-sik/masc.stored-file": {"max_bytes": MAX_FILE_BYTES}},
+    }, ("path", "artifact"))},
+    "outputs": {"type": "array", "maxItems": MAX_FILES, "items": TEXT},
+}
 OPERATOR_OPERATIONS = frozenset({"jobs", "status", "file", "settings", "cancel", "save_settings"})
 OPERATOR_TOOL = tool("lane_operator", "Manage the attached compute worker as an operator.",
                      schema({"tool": {"type": "string", "enum": sorted(OPERATOR_OPERATIONS)},
@@ -47,7 +57,8 @@ class UncertainReply(InvalidInput):
 
 
 TOOLS = [
-    tool("compute_profiles", "List approved compute profiles. Does not boot a VM.",
+    tool("compute_profiles", """Check approved Linux VM profiles, free resources, queue slots and completion wake.
+Use compute_group_submit for independent jobs on several machines.""",
          schema({}), read_only=True),
     tool("compute_submit", """Submit an isolated Linux job. Choose a profile from compute_profiles.
 Supply a request_id unique to this Keeper and reuse that ID with identical inputs if delivery is uncertain.
@@ -55,16 +66,21 @@ Each input artifact is staged as a regular file at its relative guest path. The 
 work directory. Pass argv and any expected output file paths relative to that directory.
 The response gives a job_id immediately. Use compute_status for the result and compute_result_file
 to bring retained files into your workspace. The worker releases the VM when the job settles.""",
-         schema({
-             "request_id": TEXT,
-             "profile": TEXT,
-             "argv": {"type": "array", "minItems": 1, "items": {"type": "string"}},
-             "inputs": {"type": "array", "maxItems": MAX_FILES, "items": schema({
-                 "path": TEXT,
-                 "artifact": {**TEXT, "x-io.github.jeong-sik/masc.stored-file": {"max_bytes": MAX_FILE_BYTES}},
-             }, ("path", "artifact"))},
-             "outputs": {"type": "array", "maxItems": MAX_FILES, "items": TEXT},
-         }, ("request_id", "profile", "argv"))),
+         schema({"request_id": TEXT, **JOB_FIELDS}, ("request_id", "profile", "argv"))),
+    tool("compute_group_submit", """Run independent jobs on separate, on-demand Linux VMs. Name each job.
+Use compute_profiles to check queue slots and choose profiles. Submit one stable request_id for the group.
+The worker queues all members together, runs as many as fit, and releases each VM on settlement.
+Keep the group_id for compute_group_status. Reuse the identical request if the reply is lost.
+When wake_on_finish is true, resume on compute_group_finished after all machines are released.""",
+         schema({"request_id": TEXT, "jobs": {
+             "type": "array", "minItems": 1,
+             "items": schema({"name": TEXT, **JOB_FIELDS}, ("name", "profile", "argv")),
+         }}, ("request_id", "jobs"))),
+    tool("compute_group_status", """Check all jobs in your group, including VM release and individual outcomes.
+Use each job_id with compute_status and compute_result_file to inspect results.""",
+         schema(GROUP_ID, GROUP_ID), read_only=True),
+    tool("compute_group_cancel", """Cancel all queued and running jobs in your group.
+Check compute_group_status for confirmed VM release.""", schema(GROUP_ID, GROUP_ID)),
     tool("compute_status", "Read your job's state, execution receipt, and retained file names. Does not boot a VM.",
          schema(JOB_ID, JOB_ID), read_only=True),
     tool("compute_cancel", "Cancel your compute job and release its VM. Check compute_status for confirmed release.",
@@ -84,6 +100,8 @@ or an output path such as report.txt or files/report.txt. The VM can already be 
 OPERATIONS = {
     "compute_profiles": "profiles", "compute_submit": "submit", "compute_status": "status",
     "compute_cancel": "cancel", "compute_result_file": "file",
+    "compute_group_submit": "group_submit", "compute_group_status": "group_status",
+    "compute_group_cancel": "group_cancel",
 }
 
 
@@ -114,7 +132,7 @@ class Forward:
             "-o", "PreferredAuthentications=publickey", "-o", "ClearAllForwardings=yes",
             "-o", "StrictHostKeyChecking=yes", "-o", "GlobalKnownHostsFile=/dev/null",
             "-o", 'UserKnownHostsFile="' + str(known_hosts) + '"', "-o", "ConnectTimeout=5",
-            "--", host, "masc-compute-operator-v1" if operator else "masc-compute-v1",
+            "--", host, "masc-compute-operator-v2" if operator else "masc-compute-v2",
         ]
 
     def call(self, keeper: str, operation: str, arguments: dict) -> dict:
@@ -168,7 +186,23 @@ def operator_reply(forward: Forward | None, arguments):
 
 
 
-def answer(forward, params):
+def stage_job(value, files, identifier):
+    job = object_fields(value, (identifier, "profile", "argv"), ("inputs", "outputs"))
+    inputs = job.get("inputs", [])
+    if not isinstance(inputs, list) or not isinstance(files, dict):
+        raise InvalidInput("Invalid input files")
+    transfer = []
+    for item in inputs:
+        entry = object_fields(item, ("path", "artifact"))
+        reference = entry["artifact"]
+        if not isinstance(reference, str) or reference not in files:
+            raise InvalidInput("MASC did not grant access to an input artifact")
+        file = object_fields(files[reference], ("mime_type", "data"))
+        transfer.append({"path": entry["path"], "data": file["data"]})
+    return {**job, "inputs": transfer}
+
+
+def answer(forward, params, *, wake_keepers=frozenset()):
     if params.get("name") == "lane_observe":
         return summary({"rows": [], "coverage": []})
     if params.get("name") != "lane_call":
@@ -181,22 +215,17 @@ def answer(forward, params):
     if operation is None or not isinstance(call["arguments"], dict):
         raise InvalidInput("Unknown compute operation")
     args = dict(call["arguments"])
+    files = call.get("files", {})
     if operation == "submit":
-        object_fields(args, ("request_id", "profile", "argv"), ("inputs", "outputs"))
-        files = call.get("files", {})
-        inputs = args.get("inputs", [])
-        if not isinstance(inputs, list) or not isinstance(files, dict):
-            raise InvalidInput("Invalid input files")
-        transfer = []
-        for item in inputs:
-            entry = object_fields(item, ("path", "artifact"))
-            reference = entry["artifact"]
-            if not isinstance(reference, str) or reference not in files:
-                raise InvalidInput("MASC did not grant access to an input artifact")
-            file = object_fields(files[reference], ("mime_type", "data"))
-            transfer.append({"path": entry["path"], "data": file["data"]})
-        args["inputs"] = transfer
+        args = stage_job(args, files, "request_id")
+    elif operation == "group_submit":
+        object_fields(args, ("request_id", "jobs"))
+        if not isinstance(args["jobs"], list) or not args["jobs"]:
+            raise InvalidInput("Provide independent compute jobs")
+        args["jobs"] = [stage_job(item, files, "name") for item in args["jobs"]]
     result = forward.call(caller["name"], operation, args)
+    if operation in ("profiles", "group_submit", "submit"):
+        result = {**result, "wake_on_finish": caller["name"] in wake_keepers}
     if operation == "file":
         resource = {
             "type": "resource",
@@ -222,6 +251,8 @@ def main():
     parser.add_argument("--completion-routes", type=Path)
     parser.add_argument("--max-reply-bytes", type=int, required=True)
     args = parser.parse_args()
+    if args.completion_routes is not None and args.operator_identity is None:
+        parser.error("--completion-routes requires --operator-identity for batch reads")
     forward = Forward(host=args.host, user=args.user, port=args.port, identity=args.identity,
                       known_hosts=args.known_hosts, worker_id=args.worker_id)
     operator = None
@@ -231,17 +262,19 @@ def main():
         operator = Forward(host=args.host, user=args.user, port=args.port, identity=args.operator_identity,
                            known_hosts=args.known_hosts, worker_id=args.worker_id, operator=True)
 
+    routes = routes_from(args.completion_routes) if args.completion_routes is not None else []
+    wake_keepers = frozenset(route.keeper for route in routes)
+
     def dispatch(params, _frame):
         if params.get("name") == "lane_operator":
             return operator_reply(operator, params.get("arguments"))
         try:
-            return answer(forward, params)
+            return answer(forward, params, wake_keepers=wake_keepers)
         except InvalidInput as error:
             return {"isError": True, "content": [{"type": "text", "text": str(error)}]}
 
     stopped = Event()
-    if args.completion_routes is not None:
-        routes = routes_from(args.completion_routes)
+    if routes:
         Thread(target=watch, args=(forward, routes, stopped), kwargs={"operator": operator},
                daemon=True, name="compute-completion").start()
     try:

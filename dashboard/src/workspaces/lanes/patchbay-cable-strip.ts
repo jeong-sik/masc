@@ -1,4 +1,4 @@
-/** The second bar of the rack while a cable is picked: when it delivers, what it lets through, and its record. */
+/** The selected connection, in the rack inspector or in a lesson's inline bar. */
 
 import { useId, useState, type ReactNode, type Ref, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
@@ -6,6 +6,7 @@ import { formatDateTimeKo } from '../../lib/format-time'
 import type { ReadCablePassages } from '../../patchbay/cable-passages'
 import type { PassageEvidence } from '../../patchbay/passage-evidence'
 import { CablePassageLog } from './patchbay-cable-passages'
+import { SaveButton, type SaveButtonProps } from './patchbay-header-buttons'
 import type { SavedPassageRoute } from './patchbay-rack-cables'
 import type { ChannelNames } from '../../patchbay/patchbay-channel-filter'
 import { ConnectorFilter, type ReplySettings } from './patchbay-connector-filter'
@@ -20,6 +21,7 @@ import {
   humanToolName,
   isFusionSeat,
   parseFilterExpr,
+  parseGateExpr,
   parseInJack,
   parseOutJack,
   shortJackLabel,
@@ -44,6 +46,11 @@ import { ToolEffects } from './patchbay-tool-effects'
 import { WALK_CARD_TEXT } from './patchbay-walk-card'
 
 type CableFields = Partial<PatchbayCable>
+
+type CableInspector =
+  | { readonly kind: 'locked'; readonly reason: string | null }
+  | { readonly kind: 'view'; readonly edit: () => void }
+  | { readonly kind: 'edit'; readonly save: SaveButtonProps; readonly enabled: boolean }
 
 /** Where the server keeps the record of the picked cable, and what the last read said of the whole record. */
 export interface PassageRecord extends SavedPassageRoute {
@@ -80,6 +87,7 @@ export function SavedCableLog({ passages, startOpen, channelNames, nowSec, group
 export interface CableStripProps {
   readonly cable: PatchbayCable
   readonly settingsRef?: Ref<HTMLDivElement>
+  readonly inspector?: CableInspector
   /** The patch's shape cannot change. */
   readonly locked: boolean
   readonly walks: readonly PatchbayWalk[]
@@ -165,12 +173,32 @@ function FilterField({ cable, locked, tools, gateChoices, onChange }:
         value=${parsed.value}
         onChange=${setValue}
       >
+        ${parsed.value && !goalFilterIds.includes(parsed.value) && html`
+          <option value=${parsed.value}>${goalTitleById.get(parsed.value) ?? parsed.value}</option>
+        `}
         ${goalFilterIds.map((gid) => html`
           <option key=${gid} value=${gid}>${goalTitleById.get(gid) ?? gid}</option>
         `)}
       </select>
     `}
   </label>`
+}
+
+/** Native selects truncate long names. Show the full choices together before saving. */
+function SelectedGoals({ cable, gateChoices }: Pick<CableStripProps, 'cable' | 'gateChoices'>) {
+  const filter = parseFilterExpr(cable.whenFilter)
+  const filterId = filter.kind === 'goal' ? filter.value : ''
+  const gateId = parseGateExpr(cable.gate).goalId
+  if (!filterId && !gateId) return null
+  const goal = (label: string, id: string) => html`
+    <dt>${label}</dt><dd title=${id}>${gateChoices.goalTitleById.get(id) || id}</dd>
+  `
+  return html`
+    <dl className="pb-cable-goals" aria-label="선택한 목표">
+      ${filterId && goal(filterId === gateId ? '필터와 통과 조건의 목표' : '필터 목표', filterId)}
+      ${gateId && gateId !== filterId && goal('통과 조건 목표', gateId)}
+    </dl>
+  `
 }
 
 interface NamedFieldProps {
@@ -218,7 +246,7 @@ function NamedField({ title, description, label, testId, none, required, value, 
 }
 
 export function CableStrip(props: CableStripProps) {
-  const { cable, locked, walks, judges, groupNameById, utilById, passages, walkthroughTarget, onChange } = props
+  const { cable, inspector, locked, walks, judges, groupNameById, utilById, passages, walkthroughTarget, onChange } = props
   const target = parseInJack(cable.toJack)?.target
   const internalSeat = target?.kind === 'utility' && isFusionSeat(utilById.get(target.id))
   const connector = carriesConnector(cable)
@@ -245,16 +273,35 @@ export function CableStrip(props: CableStripProps) {
   }
   const activityMeta = formatCableRecordKo(cable, props.nowSec)
   const targetAttr = (testId: string) => (walkthroughTarget === testId ? 'true' : undefined)
+  const close = html`<button type="button" className="pb-icon-x" aria-label="설정 닫기" onClick=${props.onClose}>×</button>`
+  const unplug = !locked && html`
+    <button type="button" className="pb-btn pb-btn--sm pb-btn--danger" data-testid="pb-cable-unplug"
+      onClick=${props.onUnplug}>연결 해제</button>
+  `
   return html`
     <div className="pb-bar2 pb-bar2--active pb-cable-strip" data-testid="patchbay-cable-strip" ref=${props.settingsRef}
-      role="region" aria-label="선택한 연결 설정">
-      <span className="pb-route-text pb-route-text--whole" title=${`${cable.fromJack} → ${cable.toJack}`}>
+      role="region" aria-label="선택한 연결 설정" data-editing=${inspector?.kind === 'edit' ? 'true' : undefined}>
+      ${inspector ? html`
+        <div className="pb-cable-heading">
+          <h3>${locked ? '연결 정보' : '연결 설정'}</h3>
+          ${inspector.kind === 'view' && html`
+            <button type="button" className="pb-btn" onClick=${inspector.edit}>이 연결 편집</button>
+          `}
+          ${close}
+        </div>
+        <dl className="pb-cable-ends">
+          <dt>보냄</dt><dd title=${cable.fromJack}>${shortJackLabel(cable.fromJack, groupNameById, utilById)}</dd>
+          <dt>받음</dt><dd title=${cable.toJack}>${shortJackLabel(cable.toJack, groupNameById, utilById)}</dd>
+        </dl>
+        ${inspector.kind === 'locked' && inspector.reason && html`<p className="pb-cable-hint">${inspector.reason}</p>`}
+      ` : html`<span className="pb-route-text pb-route-text--whole" title=${`${cable.fromJack} → ${cable.toJack}`}>
         ${describeCableFlow(cable, groupNameById, utilById)}
-      </span>
+      </span>`}
       ${activityMeta && html`
         <span className="pb-activity-meta" data-testid="pb-cable-activity">${activityMeta}</span>
       `}
-      ${wakesKeeper && html`<div className="pb-seg-group" role="group" aria-label="전달 시점">
+      ${inspector && wakesKeeper && html`<h4>전달 시점</h4>`}
+      ${wakesKeeper && html`<div className="pb-seg-group pb-wake-options" role="group" aria-label="전달 시점">
         ${wakeOptionsFor(cable).map((opt) => html`
           <button
             key=${opt.mode}
@@ -270,6 +317,7 @@ export function CableStrip(props: CableStripProps) {
           </button>
         `)}
       </div>`}
+      ${inspector && !internalSeat && html`<h4>신호 조건</h4>`}
       ${answersChannel && html`
         <${NamedField}
           title=${WALK_CARD_TEXT.reviewer}
@@ -357,37 +405,31 @@ export function CableStrip(props: CableStripProps) {
       >
         작성자 본인 제외
       </button>`}
-      ${passages !== null && html`
-        <${SavedCableLog} passages=${passages}
-          groupNameById=${groupNameById} utilById=${utilById} channelNames=${props.channelNames} nowSec=${props.nowSec} />
+      ${inspector && html`
+        <h4>${inspector.kind === 'edit' ? '확인 및 저장' : '경로 확인'}</h4>
+        ${!internalSeat && html`<${SelectedGoals} cable=${cable} gateChoices=${props.gateChoices} />`}
+        <p className="pb-cable-hint">미리보기는 실제 신호를 보내지 않습니다.</p>
       `}
       <div className="pb-bar2-right">
         <button
           type="button"
-          className="pb-btn pb-btn--sm pb-btn--pulse"
+          className=${inspector ? 'pb-btn pb-try-route' : 'pb-btn pb-btn--sm pb-btn--pulse'}
           data-testid="pb-cable-pulse"
           data-walkthrough-target=${targetAttr('pb-cable-pulse')}
           onClick=${previewCable}
         >
           통과 미리보기
         </button>
-        ${!locked && html`
-          <button
-            type="button"
-            className="pb-btn pb-btn--sm pb-btn--danger"
-            data-testid="pb-cable-unplug"
-            onClick=${props.onUnplug}
-          >
-            연결 해제
-          </button>
-        `}
-        <button
-          type="button"
-          className="pb-icon-x"
-          aria-label="설정 닫기"
-          onClick=${props.onClose}
-        >×</button>
+        ${inspector?.kind === 'edit' && html`<${SaveButton} ...${inspector.save} inInspector=${true} />`}
+        ${!inspector && unplug}
+        ${!inspector && close}
       </div>
+      ${inspector?.kind === 'edit' && html`
+        <p className="pb-cable-hint" aria-live="polite">
+          ${inspector.save.disabled && !inspector.save.saving ? '저장할 변경이 없습니다.' : '다른 연결을 포함해 패치 전체의 변경 사항을 저장합니다.'}
+          ${!inspector.enabled && ' 패치를 켜고 저장해야 신호가 전달됩니다.'}
+        </p>
+      `}
       ${lastPreview !== null && html`
         <div className="pb-cable-trial" role="status" data-result=${lastPreview.result}>
           <span>최근 미리보기 · <time>${formatDateTimeKo(lastPreview.at)}</time></span>
@@ -395,6 +437,11 @@ export function CableStrip(props: CableStripProps) {
           <span>사건별 필터와 실제 전달은 통과 기록에서 확인하세요.</span>
         </div>
       `}
+      ${passages !== null && html`
+        <${SavedCableLog} passages=${passages}
+          groupNameById=${groupNameById} utilById=${utilById} channelNames=${props.channelNames} nowSec=${props.nowSec} />
+      `}
+      ${inspector && unplug}
     </div>
   `
 }

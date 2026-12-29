@@ -1,8 +1,8 @@
-import { useState, type ChangeEvent } from 'react'
+import { useId, useState, type ChangeEvent } from 'react'
 import { html } from '../../lib/html'
 import { SLACK_ID_LIMIT } from '../../lib/slack-identifier'
 import {
-  CHANNEL_FILTER_PREFIX, channelFilterLabel, channelText, chosenChannels, EVERY_CHANNEL, parseChannelFilter,
+  CHANNEL_FILTER_PREFIX, channelFilterLabel, channelSelectionError, channelText, chosenChannels, EVERY_CHANNEL, parseChannelFilter,
   normalizeSlackIdList, toggleChannel, typedChannels,
 } from '../../patchbay/patchbay-channel-filter'
 import type { SlackAppChannels } from './patchbay-slack-channels'
@@ -44,6 +44,7 @@ interface Props {
 }
 
 export function SlackChannelPicker({ value, disabled, channels, onChange, purpose = 'owner' }: Props) {
+  const errorId = useId()
   const label = purpose === 'owner' ? '주인을 부른 글을 받을 채널' : '직접 멘션을 허용할 채널'
   const known = channels?.kind === 'ready' ? channels.channels : []
   const names = new Map(known.map(({ id, name }) => [id, name]))
@@ -65,8 +66,10 @@ export function SlackChannelPicker({ value, disabled, channels, onChange, purpos
   }
   // A chosen channel the app's list does not hold is listed by its id, so it can still be taken out.
   const listed = [...known.map(({ id }) => id), ...unlisted]
+  // Guest channel errors are already presented with the member list.
+  const ownerError = purpose === 'owner' ? channelSelectionError(value, purpose) : null
   return html`
-    <fieldset className="pb-connector-filter" data-testid="pb-cable-channels">
+    <fieldset className="pb-connector-filter" data-testid="pb-cable-channels" aria-describedby=${ownerError ? errorId : undefined}>
       <legend>${label}</legend>
       <div>
         ${purpose === 'owner' && html`<button type="button" className="pb-seg-item" aria-pressed=${filter.kind === 'every'}
@@ -83,6 +86,7 @@ export function SlackChannelPicker({ value, disabled, channels, onChange, purpos
           invalid=${filter.kind === 'unreadable'} value=${typedChannels(value)}
           onChange=${(text: string) => onChange(`${CHANNEL_FILTER_PREFIX}${text}`)} />
       </div>
+      ${ownerError && html`<p id=${errorId}>${ownerError}</p>`}
       ${channels?.kind === 'failed' && html`<p role="status">채널 이름을 읽지 못했습니다. ID로 적어 주세요.</p>`}
       <p>채널 ID는 Slack 채널 세부정보 맨 아래에 있습니다. ID 하나당 최대 ${SLACK_ID_LIMIT}자이며 여러 개는 쉼표로 구분하세요.</p>
       ${notice}

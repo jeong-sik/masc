@@ -4,6 +4,7 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { h } from '../../lib/html'
 import { ok } from '../../lib/result'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { shellToasts } from '../../shell/shell-state'
 import { renderPatchToml, type PatchbayPatch, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { PatchbayRack } from './patchbay-rack'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
@@ -132,6 +133,15 @@ describe('connector paths and walks on the rack', () => {
       render(h(PatchbayRack, { isAdmin: as.isAdmin ?? true, canWrite: true, initialSnapshot: snapshot, transport }), { container })
     })
     return within(container)
+  }
+
+  // The header notice can be far above the panel, especially on a phone.
+  const expectPanelSaveError = async (reason: string) => {
+    const mark = shellToasts.peek().at(-1)?.id ?? 0
+    const panel = within(within(container).getByTestId('patchbay-cable-strip'))
+    await act(async () => { fireEvent.click(panel.getByRole('button', { name: '패치 저장' })) })
+    expect(shellToasts.peek().filter(t => t.id > mark && t.tone === 'error').map(t => t.message))
+      .toContainEqual(expect.stringContaining(reason))
   }
 
   describe('deleting a patch that answers guests', () => {
@@ -316,7 +326,9 @@ describe('connector paths and walks on the rack', () => {
     await waitFor(() => expect(panel().getByRole('button', { name: '#partners' })).toBeTruthy())
     expect(asked).toEqual([{ keeper: 'imp' }])
     expect(panel().queryByRole('button', { name: '모든 채널' })).toBeNull()
-    await save()
+    await select('reply')
+    expect(rack.queryByTestId('pb-slack-mentions')).toBeNull()
+    await expectPanelSaveError('멘션을 받을 Slack 채널')
     expect(saved).toHaveLength(0)
     await act(async () => { fireEvent.click(panel().getByRole('button', { name: '#partners' })) })
     const enter = async (value: string) => {
@@ -462,8 +474,9 @@ describe('connector paths and walks on the rack', () => {
     const saved: Array<{ id: string; toml: string }> = []
     const read = vi.fn<NonNullable<PatchbayTransport['cablePassages']>>(() => new Promise(() => {}))
     const stored = connectorCable('reply', 'keeper:imp.out.connector_answer', 'keeper:imp.in.connector_reply')
+    const { savePatch } = makeMockTransport(saved)
     const rack = await mountConnectorPatch({ walks: [], cables: [stored] }, {
-      saved, cablePassages: read, snapshot: { configuredKeeperNames: ['imp'] },
+      savePatch, cablePassages: read, snapshot: { configuredKeeperNames: ['imp'] },
     })
     await startEditing(container, 'all')
     await act(async () => { fireEvent.click(rack.getByTestId('pb-expand-keepers')) })
@@ -471,6 +484,11 @@ describe('connector paths and walks on the rack', () => {
     await act(async () => { fireEvent.click(rack.getByTestId('pb-jack-keeper:imp.in.inbox')) })
     const every = () => within(rack.getByTestId('pb-cable-channels')).getByRole('button', { name: '모든 채널' })
     expect(every().getAttribute('aria-pressed')).toBe('false')
+    await expectPanelSaveError('주인을 부른 글을 받을 채널을 고르세요')
+    expect(savePatch).not.toHaveBeenCalled()
+    const channelGroup = (description: RegExp) => within(rack.getByTestId('patchbay-cable-strip'))
+      .getByRole('group', { name: '주인을 부른 글을 받을 채널', description })
+    expect(channelGroup(/채널을 고르세요/)).toBe(rack.getByTestId('pb-cable-channels'))
     const trace = rack.getByRole('button', { name: '신호 추적' })
     await act(async () => { fireEvent.click(trace) })
     const picker = rack.getByRole('combobox', { name: '통과 기록을 읽을 저장된 연결' })
@@ -480,9 +498,11 @@ describe('connector paths and walks on the rack', () => {
     expect(saved).toEqual([])
     expect(read.mock.calls[0]![5]?.aborted).toBe(true)
     expect(trace.getAttribute('aria-expanded')).toBe('false')
-    expect(container.textContent).toContain('주인을 부른 글을 받을 채널을 고르세요')
+    expect(rack.getByTestId('patchbay-error').textContent).toContain('주인을 부른 글을 받을 채널을 고르세요')
     await act(async () => { fireEvent.click(every()) })
-    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+    expect(channelGroup(/^$/)).toBe(rack.getByTestId('pb-cable-channels'))
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-cable-save-patch')) })
+    expect(savePatch).toHaveBeenCalledTimes(1)
     expect(saved[0]!.toml).toContain('when = "channel:any"')
   })
 

@@ -782,10 +782,18 @@ export function PatchbayRack(input: PatchbayRackProps) {
     details.open = true
     details.querySelector('summary')?.focus()
   }
+  const focusInspector = useCallback(() => {
+    const panel = cableInspectorRef.current
+    if (!panel) return
+    // On a phone the form can be taller than the screen. Start at the two ends of the cable.
+    panel.scrollTop = 0
+    panel.focus({ preventScroll: true })
+    panel.scrollIntoView?.({ block: 'start', inline: 'nearest', behavior: 'instant' })
+  }, [])
   const showCableInspector = (id: string) => {
     if (rackView === 'diagram') showRackView('shelf')
     dropCable()
-    if (selectedCableId === id && cableInspectorRef.current) cableInspectorRef.current.focus()
+    if (selectedCableId === id && cableInspectorRef.current) focusInspector()
     else inspectorFocus.current = id
     selectCable(id)
   }
@@ -1053,9 +1061,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
       selectCable(null)
     } else if (inspecting && inspectorFocus.current === selected?.id) {
       inspectorFocus.current = null
-      cableInspectorRef.current?.focus()
+      focusInspector()
+    } else if (inspecting && cableInspectorRef.current) {
+      // A newly selected cable does not inherit the previous cable's scroll into its history.
+      cableInspectorRef.current.scrollTop = 0
     }
-  }, [outsideTrace, inspecting, selected?.id, selectCable])
+  }, [outsideTrace, inspecting, selected?.id, selectCable, focusInspector])
 
   const practiceBar = practice === null ? null : html`
     <${PatchbayPracticeBar}
@@ -1308,6 +1319,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
         <${CableStrip}
           cable=${selectedCable}
           settingsRef=${cableSettingsRef}
+          inspector=${!inspecting || !draft || !save ? undefined
+            : rights.readOnly || viewOnly ? { kind: 'locked', reason: rights.blockedReason }
+            : viewing ? { kind: 'view', edit: () => {
+                cableInspectorRef.current?.focus({ preventScroll: true })
+                switchMode('edit')
+              } }
+            : { kind: 'edit', save, enabled: draft.enabled }}
           locked=${rights.shapeLocked}
           walks=${draft?.walks ?? []}
           judges=${draft?.judges ?? []}
@@ -1609,7 +1627,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 }}
                 cable=${selected}
                 onFocusJack=${focusGuideJack}
-                onInspect=${() => cableInspectorRef.current?.focus()}
+                onInspect=${focusInspector}
                 onDrop=${dropCable}
                 onDismiss=${closeGuide}
               />
@@ -1632,6 +1650,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
               </div>
             `}
             ${inspecting ? flowBar() : (!guiding || armedOutJack === null) && secondBar()}
+            ${inspecting && html`
+              <button type="button" className="pb-btn pb-btn--quiet pb-deck-open-inspector"
+                data-pb-cable-settings-opener="true"
+                onClick=${focusInspector}>선택한 연결 보기</button>
+            `}
             ${stored && routes.length > 0 && html`
               <${RunGuide} cable=${guideCable} enabled=${stored.enabled}
                 groups=${groupNameById} utilities=${utilById}
@@ -1716,11 +1739,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
                     id: cable.id, label: describeCableFlow(cable, groupNameById, utilById), stop,
                   }]
                 })} />
-            `}
-            ${inspecting && html`
-              <button type="button" className="pb-btn pb-btn--quiet pb-deck-open-inspector"
-                data-pb-cable-settings-opener="true"
-                onClick=${() => cableInspectorRef.current?.focus()}>선택한 연결 보기</button>
             `}
           </div>
           ${inspecting && html`

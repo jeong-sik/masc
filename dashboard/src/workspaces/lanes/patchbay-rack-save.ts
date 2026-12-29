@@ -109,8 +109,7 @@ export function usePatchSaves(input: {
         : writerDraft(cable.whenFilter).error
       if (error === null) continue
       focus.selectCable(cable.id)
-      setNotice(`저장하지 않았습니다. ${error}`)
-      return false
+      return fail(`저장하지 않았습니다. ${error}`)
     }
     inFlightRef.current = true
     input.closePopover()

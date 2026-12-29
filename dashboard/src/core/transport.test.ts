@@ -80,7 +80,7 @@ describe('core/transport', () => {
         seenCsrfHeaders.push(hdrs['x-masc-csrf-token'])
         postAttempt += 1
         if (postAttempt === 1) {
-          return jsonResponse({ error: { code: 'csrf_invalid', message: 'CSRF expired' } }, 403)
+          return jsonResponse({ error: '이전 세션의 값입니다.', code: 'csrf_invalid' }, 403)
         }
         return jsonResponse({ ok: true, applied: true })
       }
@@ -118,7 +118,7 @@ describe('core/transport', () => {
       }
       if (url === '/api/v1/infra/admin-only') {
         rbacPosts += 1
-        return jsonResponse({ error: { code: 'not_an_admin', message: 'Forbidden' } }, 403)
+        return jsonResponse({ error: { code: 'not_an_admin', message: 'CSRF token management requires an admin' } }, 403)
       }
       if (url === '/api/v1/operator/same-csrf') {
         sameCsrfPosts += 1

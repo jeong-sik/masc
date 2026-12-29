@@ -21,7 +21,7 @@ import {
   resolveWorkspaceUrl,
   sessionEpoch,
 } from '../core/auth'
-import type { ApiError } from '../core/transport'
+import { classifyHttpError, type ApiError } from '../core/transport'
 import {
   appendAttachmentQuery,
   attachmentUrlForId,
@@ -328,35 +328,18 @@ export function buildAttachmentAuthHeaders(
 }
 
 function classifyUploadFailure(status: number, body: unknown): ApiError {
-  let code: string | null = null
-  let message = `HTTP ${status}`
-  if (isRecord(body)) {
-    if (isRecord(body.error)) {
-      if (typeof body.error.code === 'string') code = body.error.code
-      if (typeof body.error.message === 'string') message = body.error.message
-    } else if (typeof body.error === 'string') {
-      message = body.error
-      if (typeof body.code === 'string') code = body.code
-    } else if (typeof body.message === 'string') {
-      message = body.message
-    }
-  } else if (typeof body === 'string' && body.trim()) {
-    message = body.trim()
-  }
+  const failure = classifyHttpError(status, body)
+  const { code, retryable } = failure
+  let message = typeof body === 'string' && body.trim() ? body.trim() : failure.message
   if (code === 'payload_too_large' && isRecord(body) && typeof body.maximum_bytes === 'number') {
     message = tooLargeMessage(body.maximum_bytes)
   }
   if (code === 'encrypted_document') {
     message = '암호가 걸린 문서는 처리할 수 없습니다. 암호를 푼 뒤 다시 올려 주세요.'
   }
-  if (status === 401) return { kind: 'unauthorized', status, code, message, retryable: false }
-  if (status === 403) {
-    const isCsrf = code === 'csrf_invalid' || code === 'csrf_missing' || /\bcsrf\b/i.test(message)
-    return { kind: isCsrf ? 'csrf_rejected' : 'forbidden', status, code, message, retryable: false }
-  }
-  if (status === 404) return { kind: 'not_found', status, code, message, retryable: false }
-  if (status >= 400 && status < 500) return { kind: 'validation', status, code, message, retryable: false }
-  return { kind: 'server', status, code, message, retryable: status >= 500 }
+  // An upload does not use compare-and-swap or return raw failure bodies.
+  const kind = failure.kind === 'conflict_cas' ? 'validation' : failure.kind
+  return { kind, status, code, message, retryable }
 }
 
 interface AttachmentLimits {

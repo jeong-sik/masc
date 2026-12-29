@@ -2,7 +2,7 @@
  * Epoch-fenced HTTP transport client for cookie-authenticated MASC sessions.
  *
  * - Always uses `credentials: 'same-origin'`, zero Bearer headers, auto `x-masc-csrf-token`
- *   on unsafe methods (POST/PUT/PATCH/DELETE), single automatic CSRF refresh & retry on 403.
+ *   on unsafe methods (POST/PUT/PATCH/DELETE), one CSRF refresh and retry on a typed token rejection.
  * - Epoch fence: captures `sessionEpoch` before dispatch; aborts automatically and drops
  *   stale responses (`kind: 'epoch_stale'`) if the Account or Workspace changed mid-flight.
  * - Typed wire envelope unwrappers matching live OCaml serializers (V2, `{ ok, data }`, flat).
@@ -323,7 +323,10 @@ export function classifyHttpError(status: number, body: unknown): ApiError {
     return { kind: 'unauthorized', status, code, message, retryable: false, field, ...bodyField }
   }
   if (status === 403) {
-    const isCsrf = code === 'csrf_invalid' || code === 'csrf_missing' || /\bcsrf\b/i.test(message)
+    // Login_routes.session_refused is emitted before the requested operation.
+    // A sentence, or conflicting codes across envelopes, cannot attest to that.
+    const conflicting = isRecord(body) && isRecord(body.error) && 'code' in body && body.code !== code
+    const isCsrf = !conflicting && (code === 'csrf_invalid' || code === 'csrf_missing')
     return { kind: isCsrf ? 'csrf_rejected' : 'forbidden', status, code, message, retryable: false, field, ...bodyField }
   }
   if (status === 404) {

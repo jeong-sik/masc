@@ -248,6 +248,11 @@ val admin_reading_snapshot
     or a 403 is its [refusal]. *)
 val json : status -> (string * Yojson.Safe.t) list -> answer
 
+(** Shared response for the browser session routes and the main gate.
+    Only a missing or mismatched CSRF token carries a token refresh code.
+    The original [error] and [refusal] remain the same for every reason. *)
+val session_refused : Authz_browser_request.refusal -> answer
+
 (** The 401 of a request that came with no credential, with [text] as its
     [error]. It is no [refusal]: a visitor who is not signed in is no news. *)
 val unsigned : string -> answer

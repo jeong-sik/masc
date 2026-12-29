@@ -235,6 +235,26 @@ let outcome trusted access request =
 
 let add_task = Route_access.Tool { tool_name = "masc_add_task" }
 
+let browser_refusal_codes () =
+  with_credentials (fun trusted c ->
+    let change = request ~method_:Q.Unsafe (Cookie c.member_session) in
+    let check label access request expected =
+      match G.decide trusted ~now_ms:start_ms access request with
+      | Ok _ -> Alcotest.fail (label ^ " should be refused")
+      | Error reason ->
+        let answer = G.answer reason in
+        let body = Yojson.Safe.from_string answer.body in
+        Alcotest.(check int) label 403 (Login_routes.status_code answer.status);
+        Alcotest.(check (option string)) "same readable refusal"
+          (Some (G.reason_to_string reason)) (Json_util.get_string body "error");
+        Alcotest.(check (option string)) "refresh code" expected (Json_util.get_string body "code")
+    in
+    check "missing" add_task change (Some "csrf_missing");
+    check "different" add_task { change with csrf = Some "other" } (Some "csrf_invalid");
+    check "origin" add_task { change with origin = Q.Other_origin } None;
+    check "role" (Route_access.Permission Masc_domain.CanAdmin) (request (Cookie c.member_session)) None)
+;;
+
 let each_kind_of_route_judges_the_request () =
   with_credentials (fun trusted c ->
     let legacy = "Bearer " ^ String.make 64 'f' in
@@ -840,6 +860,7 @@ let () =
             "each kind of route judges the request"
             `Quick
             each_kind_of_route_judges_the_request
+        ; Alcotest.test_case "only token refusals carry a refresh code" `Quick browser_refusal_codes
         ; Alcotest.test_case
             "the preview whoami names the principal"
             `Quick

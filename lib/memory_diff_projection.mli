@@ -77,7 +77,7 @@ type world_added_edge =
   { seq : int
   ; recorded_at : float option
   ; from_fact_id : string
-  ; replacement : World_memory_changes.public_replacement option
+  ; relation : World_memory_changes.relation option
   }
 
 type world_updated_index =

@@ -725,7 +725,7 @@ type world_added_edge =
   { seq : int
   ; recorded_at : float option
   ; from_fact_id : string
-  ; replacement : World_memory_changes.public_replacement option
+  ; relation : World_memory_changes.relation option
   }
 
 type world_updated_index =
@@ -777,8 +777,8 @@ let world_change (event : World_memory_types.change_event)
   | Claim_added current -> claim Added ~previous:None current
   | Claim_updated { previous; current } -> claim Updated ~previous current
   | Claim_retracted { previous; current } -> claim Retracted ~previous current
-  | Shared_edge replacement ->
-    Some (World_edge { seq; recorded_at; from_fact_id = event.target_id; replacement })
+  | Shared_edge relation ->
+    Some (World_edge { seq; recorded_at; from_fact_id = event.target_id; relation })
   | Shared_index -> Some (World_index { seq; recorded_at; target_id = event.target_id })
   | Private_change | Missing_change_evidence -> None
 ;;

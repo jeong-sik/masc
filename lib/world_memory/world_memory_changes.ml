@@ -75,17 +75,34 @@ let history_reader () =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () -> read ~base_path)
 ;;
 
+type relation =
+  { edge : world_edge
+  ; from_claim : string
+  ; to_claim : string
+  ; replaces_retired : bool
+  }
+
 type public_replacement =
   { predecessor_fact_id : string
   ; predecessor_claim : string
   ; successor_claim : string
   }
 
+let replacement relation =
+  if relation.replaces_retired then
+    Some
+      { predecessor_fact_id = relation.edge.to_fact_id
+      ; predecessor_claim = relation.to_claim
+      ; successor_claim = relation.from_claim
+      }
+  else None
+;;
+
 type shared_change =
   | Claim_added of fact_version
   | Claim_updated of { previous : fact_version option; current : fact_version }
   | Claim_retracted of { previous : fact_version option; current : fact_version }
-  | Shared_edge of public_replacement option
+  | Shared_edge of relation option
   | Shared_index
   | Private_change
   | Missing_change_evidence
@@ -98,25 +115,32 @@ let advances_reader = function
 
 module By_seq = Map.Make (Int)
 
-(* The replacement that the edge written at [seq] told, when the edge and both
-   facts still say so. *)
-let public_replacement ~edges ~seq ~(successor : world_fact) ~(predecessor : world_fact) =
-  match By_seq.find_opt seq edges with
-  | Some (edge : world_edge)
-    when edge.kind = Supersedes
-         && String.equal edge.from_fact_id successor.fact_id
-         && String.equal edge.to_fact_id predecessor.fact_id
-         && not (String.equal edge.from_fact_id edge.to_fact_id)
-         && predecessor.lifecycle = Superseded
-         && predecessor.updated_seq < seq
-         && successor.created_seq < seq
-         && (is_active_lifecycle successor.lifecycle || successor.lifecycle = Superseded) ->
-    Some
-      { predecessor_fact_id = predecessor.fact_id
-      ; predecessor_claim = predecessor.claim
-      ; successor_claim = successor.claim
-      }
-  | Some _ | None -> None
+(* A later edit may change the live map. It cannot rewrite the endpoints
+   of an earlier relation. Check both versions against the scopes recorded
+   by the edge and retain the live map's visibility for ordinary relations. *)
+let dated_relation ~history ~edges ~seq ~from_scope ~to_scope
+      (source : world_fact) (target : world_fact) =
+  let open Option.Syntax in
+  let* report = history in
+  let* (edge : world_edge) = By_seq.find_opt seq edges in
+  let at_write = World_memory_history_check.version_before report ~before:seq in
+  let* a = at_write source in
+  let* b = at_write target in
+  let replaces_retired =
+    edge.kind = Supersedes && b.version_lifecycle = Superseded
+    && target.lifecycle = Superseded && target.updated_seq < seq
+    && (is_active_lifecycle source.lifecycle || source.lifecycle = Superseded)
+  in
+  let active_pair =
+    is_active_lifecycle source.lifecycle && is_active_lifecycle target.lifecycle
+    && is_active_lifecycle b.version_lifecycle
+  in
+  if String.equal edge.from_fact_id source.fact_id && String.equal edge.to_fact_id target.fact_id
+     && not (String.equal edge.from_fact_id edge.to_fact_id)
+     && a.version_scope = from_scope && b.version_scope = to_scope
+     && is_active_lifecycle a.version_lifecycle && (replaces_retired || active_pair)
+  then Some { edge; from_claim = a.version_text; to_claim = b.version_text; replaces_retired }
+  else None
 ;;
 
 let is_private_version (version : fact_version) = is_private_scope version.version_scope
@@ -131,17 +155,20 @@ let change_of_fact ~kind ~previous ~current =
   else Claim_retracted { previous; current }
 ;;
 
-let change_for_reader ~reads_keeper (snapshot : World_memory_snapshot.t) =
+let change_for_reader ~reads_keeper ~history (snapshot : World_memory_snapshot.t) =
   let readable = readable ~reads_keeper snapshot in
   let edges =
-    List.fold_left
-      (fun edges (edge : world_edge) -> By_seq.add edge.created_seq edge edges)
-      By_seq.empty snapshot.edges
+    match history with
+    | None -> By_seq.empty
+    | Some _ ->
+      List.fold_left
+        (fun edges (edge : world_edge) -> By_seq.add edge.created_seq edge edges)
+        By_seq.empty snapshot.edges
   in
-  let change_of_edge ~seq ~from_fact_id ~to_fact_id =
+  let change_of_edge ~seq ~from_fact_id ~to_fact_id ~from_scope ~to_scope =
     match By_id.find_opt from_fact_id readable.facts, By_id.find_opt to_fact_id readable.facts with
-    | Some successor, Some predecessor ->
-      Shared_edge (public_replacement ~edges ~seq ~successor ~predecessor)
+    | Some source, Some target ->
+      Shared_edge (dated_relation ~history ~edges ~seq ~from_scope ~to_scope source target)
     | None, _ | _, None -> Private_change
   in
   fun (event : change_event) ->
@@ -155,10 +182,16 @@ let change_for_reader ~reads_keeper (snapshot : World_memory_snapshot.t) =
       when String.equal from_fact_id event.target_id ->
       if is_private_scope from_scope || is_private_scope to_scope
       then Private_change
-      else change_of_edge ~seq:event.seq ~from_fact_id ~to_fact_id
+      else change_of_edge ~seq:event.seq ~from_fact_id ~to_fact_id ~from_scope ~to_scope
     | (Fact_upserted | Fact_lifecycle_changed), (None | Some (Edge_written _))
     | Edge_added, (None | Some (Fact_written _ | Edge_written _))
     | Index_upserted, Some _ -> Missing_change_evidence
+;;
+
+let reader_head ~reads_keeper snapshot events =
+  let change_of = change_for_reader ~reads_keeper ~history:None snapshot in
+  List.filter (fun event -> advances_reader (change_of event)) events
+  |> World_memory_change_log.head
 ;;
 
 type balance_snapshot =
@@ -185,7 +218,7 @@ let balance_on ~reads_keeper db =
   let* inventory = World_memory_snapshot.on_db ~include_inactive:true db in
   let* events = World_memory_change_log.read db in
   let+ report = Check.on_db db ~facts:inventory.facts ~events in
-  let change_of = change_for_reader ~reads_keeper inventory in
+  let change_of = change_for_reader ~reads_keeper ~history:(Some report) inventory in
   let changes =
     List.map
       (fun event ->

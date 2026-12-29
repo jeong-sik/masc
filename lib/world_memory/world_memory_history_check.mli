@@ -20,3 +20,9 @@ val complete : t -> bool
 val disputed : t -> change_event -> bool
 (** Two records of this fact say different things, so its changes cannot be told.
     A time or an actor that differs only stops {!complete}. *)
+
+val version_before : t -> before:int -> world_fact -> fact_version option
+(** The version when a retained edge was added. A later write must name
+    the same previous version as the archive, at a sequence before the edge.
+    [None] if that version is disputed, private or cannot be established.
+    The caller still checks today's reader access and the edge's own scopes. *)

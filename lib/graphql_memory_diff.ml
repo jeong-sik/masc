@@ -183,7 +183,8 @@ let world_change_typ () =
         [ required "seq" Schema.int (fun edge -> edge.seq)
         ; field "recordedAt" Schema.float (fun edge -> edge.recorded_at)
         ; required "fromFactId" Schema.string (fun edge -> edge.from_fact_id)
-        ; field "replacement" replacement (fun edge -> edge.replacement)
+        ; field "replacement" replacement (fun edge ->
+            Option.bind edge.relation World_memory_changes.replacement)
         ]
   in
   let updated_index =

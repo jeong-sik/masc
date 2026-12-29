@@ -165,7 +165,7 @@ export function scoreEditBar(host, actions) {
   function showKeepers(names) {
     const chosen = ui.keeper.value
     ui.keeper.replaceChildren(...names.map(name => new Option(name, name)))
-    if (names.includes(chosen)) ui.keeper.value = chosen
+    ui.keeper.value = names.includes(chosen) ? chosen : names[0] ?? ''
     updateControl(ui.varySend, { disabled: !names.length })
   }
   ui.varyMenu.ontoggle = async () => {

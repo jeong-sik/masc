@@ -14,6 +14,8 @@ Choose a positive integer per_query for how many results to request for
 each search, taking account of ambiguity and likely distractors. The host
 always searches the original statement. Each string in alternatives runs
 as an independent additional search over other Keepers' current statements.
+The classifier already sees all subjects in its final batch. Search depth
+counts only sources outside that batch.
 Follow limits_per_subject for each subject. All alternative strings together
 must fit alternative_words whitespace-separated words and alternative_bytes
 UTF-8 bytes. Count the original when sizing the result set. The product of

@@ -33,22 +33,24 @@ let with_database db f =
    on each query. *)
 let compile_query query = Fts5_query.words (String_util.query_tokens query)
 
-let populate db texts =
+let populate db ~positions texts =
   Sql.run_each db ~operation:"insert memory text"
-    "INSERT INTO memory_search(ordinal, owner, claim) VALUES (?1, ?2, ?3)"
+    "INSERT INTO memory_search(ordinal, owner, claim, subject_position) VALUES (?1, ?2, ?3, ?4)"
     (List.to_seq texts
      |> Seq.mapi (fun ordinal (owner, text) ->
        [ Sqlite3.Data.INT (Int64.of_int ordinal)
        ; Sqlite3.Data.TEXT owner
        ; Sqlite3.Data.TEXT text
+       ; (match positions.(ordinal) with
+          | None -> Sqlite3.Data.NULL
+          | Some position -> Sqlite3.Data.INT (Int64.of_int position))
        ]))
 ;;
 
-(* The rows one query may return. [Excluding] leaves out one owner's rows and
-   keeps the best [limit] of the rest; the owner and the limit come together. *)
+(* Exclusions change the candidates, never the corpus used by BM25. *)
 type row_filter =
   | All_rows
-  | Excluding of { owner : string; limit : int }
+  | Excluding of { owner : string; selected : int; limit : int }
 
 let compare_hit (oa, sa) (ob, sb) =
   match Float.compare sa sb with
@@ -133,12 +135,14 @@ end
 type short_term_rows =
   { claims : string array
   ; owners : string array
+  ; positions : int option array
   ; rows_of_term : (string, int array) Hashtbl.t
   }
 
-let short_term_rows texts =
+let short_term_rows ~subject_position texts =
   { claims = Array.of_list (List.map snd texts)
   ; owners = Array.of_list (List.map fst texts)
+  ; positions = Array.init (List.length texts) subject_position
   ; rows_of_term = Hashtbl.create 1024
   }
 ;;
@@ -222,12 +226,14 @@ let search db ~(memo : short_term_rows) ~filter (words : Fts5_query.words) =
          "SELECT ordinal, bm25(memory_search) FROM memory_search WHERE memory_search MATCH ?1 \
           ORDER BY bm25(memory_search), ordinal"
          [ Sqlite3.Data.TEXT expression ]
-     | Excluding { owner; limit } ->
+     | Excluding { owner; selected; limit } ->
        select_scored db ~count
          "SELECT ordinal, bm25(memory_search) FROM memory_search WHERE memory_search MATCH ?1 \
-          AND owner != ?2 ORDER BY bm25(memory_search), ordinal LIMIT ?3"
+          AND owner != ?2 AND (subject_position IS NULL OR subject_position >= ?3) \
+          ORDER BY bm25(memory_search), ordinal LIMIT ?4"
          [ Sqlite3.Data.TEXT expression
          ; Sqlite3.Data.TEXT owner
+         ; Sqlite3.Data.INT (Int64.of_int selected)
          ; Sqlite3.Data.INT (Int64.of_int limit)
          ])
   | matching, (_ :: _ as short_terms) ->
@@ -252,7 +258,9 @@ let search db ~(memo : short_term_rows) ~filter (words : Fts5_query.words) =
     let kept ordinal =
       match filter with
       | All_rows -> true
-      | Excluding { owner; limit = (_ : int) } -> not (String.equal memo.owners.(ordinal) owner)
+      | Excluding { owner; selected; limit = (_ : int) } ->
+        not (String.equal memo.owners.(ordinal) owner)
+        && (match memo.positions.(ordinal) with None -> true | Some pos -> pos >= selected)
     in
     let hits = ref [] in
     for ordinal = count - 1 downto 0 do
@@ -267,16 +275,16 @@ let search db ~(memo : short_term_rows) ~filter (words : Fts5_query.words) =
     Ok
       (match filter with
        | All_rows -> sorted
-       | Excluding { owner = (_ : string); limit } -> List.take limit sorted)
+       | Excluding { limit; _ } -> List.take limit sorted)
 ;;
 
-let create_table db texts =
+let create_table db ~positions texts =
   let* () =
     Sql.exec db ~operation:"create memory search index"
       "CREATE VIRTUAL TABLE memory_search USING \
-       fts5(ordinal UNINDEXED, owner UNINDEXED, claim, tokenize='trigram')"
+       fts5(ordinal UNINDEXED, owner UNINDEXED, claim, subject_position UNINDEXED, tokenize='trigram')"
   in
-  populate db texts
+  populate db ~positions texts
 ;;
 
 let no_work = { index_builds = 0; indexed_rows = 0; queries_executed = 0 }
@@ -292,10 +300,10 @@ let rank_many_with ~queries ~texts_of rows =
        and logs for tens of seconds (2026-10-07). *)
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
     let texts = texts_of rows in
-    let memo = short_term_rows texts in
+    let memo = short_term_rows ~subject_position:(fun _ -> None) texts in
     (try
        with_database (Sqlite3.db_open ":memory:") (fun db ->
-         let* () = create_table db texts in
+         let* () = create_table db ~positions:memo.positions texts in
          let rec search_all results executed = function
            | [] ->
              Ok
@@ -326,7 +334,7 @@ let rank_many_excluding_owners ~queries ~texts ~max_results =
   else if max_results = 0 then Ok (List.map (fun _ -> []) queries, no_work)
   else
     rank_many_with
-      ~queries:(List.map (fun (owner, query) -> Excluding { owner; limit = max_results }, query) queries)
+      ~queries:(List.map (fun (owner, query) -> Excluding { owner; selected = 0; limit = max_results }, query) queries)
       ~texts_of:Fun.id texts
 ;;
 
@@ -358,8 +366,8 @@ type memory_db_handoff =
 
 type neighbor_query = { owner : string; text : string; limit : int }
 
-let with_excluding_owners ~texts f =
-  let memo = short_term_rows texts in
+let with_excluding_owners ~texts ~subject_position f =
+  let memo = short_term_rows ~subject_position texts in
   let opened = ref None in
   let stats = ref no_work in
   let table () =
@@ -373,7 +381,7 @@ let with_excluding_owners ~texts f =
             match Sqlite3.db_open ":memory:" with
             | exception Sqlite3.Error detail -> Error (Index_unavailable detail)
             | db ->
-              (match create_table db texts with
+              (match create_table db ~positions:memo.positions texts with
                | Ok () ->
                  if Atomic.compare_and_set handoff Handoff_pending (Handoff_ready db)
                  then Ok db
@@ -395,12 +403,13 @@ let with_excluding_owners ~texts f =
                              indexed_rows = !stats.indexed_rows + Array.length memo.claims };
       Ok db
   in
-  let rank ~init ~visit queries =
+  let rank ~selected ~init ~visit queries =
     let compiled =
       List.map (fun (key, { owner; text; limit }) ->
-        key, Excluding { owner; limit }, if limit <= 0 then None else compile_query text) queries
+        key, Excluding { owner; selected; limit }, if limit <= 0 then None else compile_query text) queries
     in
-    if List.exists (fun (_, q) -> q.limit < 0) queries then Error (Index_unavailable "negative result limit")
+    if selected < 0 then Error (Index_unavailable "negative subject count")
+    else if List.exists (fun (_, q) -> q.limit < 0) queries then Error (Index_unavailable "negative result limit")
     else if texts = [] || not (List.exists (fun (_, _, p) -> Option.is_some p) compiled)
     then Ok (List.fold_left (fun acc (key, _) -> visit acc key []) init queries)
     else

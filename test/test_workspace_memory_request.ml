@@ -183,6 +183,60 @@ let test_searches_reach_sources_by_identity () =
   without_expansion (fun _ -> Error "operator template unavailable");
   without_expansion (fun _ -> Ok (String.make (frame + 1) 'x'))
 
+(* Both subjects outrank the old source by input order. If either uses the
+   one available result to rediscover the other, the classifier cannot see
+   the old claim even though all three sources have the same words. *)
+let test_selected_do_not_consume_search_depth () =
+  let run ~ledger ~for_second first second third =
+    let pending = [first; second] in
+    let plans = match decode ["a", first; "b", second] [lookup "a" 1 []; lookup "b" 1 []] with
+      | Ok plans -> plans
+      | Error reason -> Alcotest.fail reason
+    in
+    let classify size frame =
+      let batch, step = get (Request.next ~plans ~render_search:render ~render ~ledger
+          ~current:[first; second; third] ~pending ~size ~frame
+          ~previous_claims:Ledger.Fact_map.empty) in
+      Alcotest.(check bool) "reuses the plan across cuts" true (step = Request.Classify);
+      batch
+    in
+    let both = classify Request.Fill_frame max_int in
+    let neighbors batch = List.map (fun (row : Request.row) -> row.neighbors) batch.Request.rows in
+    Alcotest.(check bool) "same wording at a different source remains eligible" true
+      (neighbors both = [[third]; for_second]);
+    Alcotest.(check int) "one additional source for the classifier" 1 (Request.other_sources both);
+    let smaller = classify (Request.Up_to 1) max_int in
+    Alcotest.(check bool) "the other subject becomes a peer after a lane split" true
+      (smaller.selected = [first] && neighbors smaller = [[second]]);
+    let cut = classify (Request.Up_to 2) (String.length smaller.rendered_prompt) in
+    Alcotest.(check bool) "a frame split restores the excluded peer" true
+      (cut.selected = [first] && neighbors cut = [[second]]);
+    Alcotest.(check int) "the changed prefix reuses the table" 1 cut.index_stats.index_builds;
+    both
+  in
+  let batch = run ~ledger ~for_second:[shared] changed second shared in
+  let target = match Request.claim_ids batch with
+    | [local, "c-release"] -> local
+    | _ -> Alcotest.fail "the claim supported by the third source was not shown"
+  in
+  let join (id, _) =
+    `Assoc ["fact_id", `String id; "kind", `String "join_claim"; "value", `String target]
+  in
+  let reply = `Assoc ["decisions", `List (List.map join (Request.selected_ids batch))] in
+  let plan = match Decision.decode ~batch reply with
+    | Ok plan -> plan
+    | Error reason -> Alcotest.fail reason
+  in
+  (match Ledger.apply_plan ledger plan with
+   | Error error -> Alcotest.fail (Ledger.apply_error_to_string error)
+   | Ok after ->
+     Alcotest.(check bool) "both join the existing group" true
+       (List.for_all (fun (f : Ledger.pending_fact) ->
+          Ledger.disposition after f.fact = Ledger.disposition ledger shared.fact) [changed; second]));
+  let first = pending "scribe" "계류" in
+  ignore (run ~ledger:Ledger.empty ~for_second:[] first (sourced "pilot" "east.md" first.claim)
+            (sourced "pilot" "west.md" first.claim))
+
 let test_model_answer_uses_request_local_ids () =
   let batch = prepare [changed; second] in
   let id_of = local_id batch in
@@ -281,14 +335,42 @@ let test_a_revised_fact_names_its_previous_claims () =
        (List.mem { Ledger.fact = changed.fact; decision = Ledger.Join_claim "c-unrelated" } (Ledger.assignments plan))
    | Error detail -> Alcotest.fail detail)
 
-let test_first_batch_fills_the_frame_with_the_oldest_facts () =
+(* Here the eligible peers stay fixed across every size probe, so each
+   subject needs exactly one lookup. Above we exercise changing peers. *)
+let backlog () =
+  let facts = List.init 40 (fun i -> pending "writer" ("Changed claim number " ^ string_of_int i)) in
+  facts, pending "peer" "Changed claim" :: facts
+
+let test_mixed_backlog_recovers_peers_after_bisection () =
   let facts = List.init 40 (fun i -> pending ("keeper-" ^ string_of_int i)
       ("Changed claim number " ^ string_of_int i)) in
+  let search = originals 1 facts in
+  let within size frame =
+    get (Request.prepare ~previous_claims:Ledger.Fact_map.empty ~search ~render
+           ~ledger:Ledger.empty ~current:facts ~pending:facts ~size ~frame
+           ~measure:(fun (batch : Request.batch) -> Ok (List.length batch.selected)))
+  in
+  (* Growing past five and cutting back must find the same evidence as a
+     direct five-subject request, including queries with short numbers. *)
+  let chosen = List.take 5 facts in
+  let expected = within (Request.Up_to (List.length chosen)) max_int in
+  let peers batch = List.map (fun (row : Request.row) -> row.neighbors) batch.Request.rows in
+  List.iter (fun size ->
+    let batch = within size (List.length chosen) in
+    Alcotest.(check bool) "the oldest subjects survive the cut" true (batch.selected = chosen);
+    Alcotest.(check bool) "the same outside evidence survives the cut" true
+      (peers batch = peers expected &&
+       List.for_all (function [peer] -> not (List.mem peer chosen) | _ -> false) (peers batch));
+    Alcotest.(check int) "one table across all probes" 1 batch.index_stats.index_builds)
+    [Request.Fill_frame; Request.Up_to 6]
+
+let test_first_batch_fills_the_frame_with_the_oldest_facts () =
+  let facts, current = backlog () in
   (* Stands in for the host's measure (the submit it would send) with a fixed
      size per selected fact, so the frame is a number of facts. *)
   let per_fact = 100 in
   let within ?(measure = fun (batch : Request.batch) -> Ok (per_fact * List.length batch.rows)) frame =
-    Request.prepare ~previous_claims:Ledger.Fact_map.empty ~search:(originals 1 facts) ~render ~ledger:Ledger.empty ~current:facts ~pending:facts
+    Request.prepare ~previous_claims:Ledger.Fact_map.empty ~search:(originals 1 facts) ~render ~ledger:Ledger.empty ~current ~pending:facts
       ~size:Request.Fill_frame ~frame ~measure in
   let batch = get (within ((5 * per_fact) + (per_fact / 2))) in
   Alcotest.(check bool) "the five oldest facts fill a five-fact frame" true (batch.selected = List.take 5 facts);
@@ -311,12 +393,11 @@ let test_first_batch_fills_the_frame_with_the_oldest_facts () =
      Alcotest.fail "a failed measure was not reported")
 
 let test_next_batch_takes_at_most_the_answered_size () =
-  let facts = List.init 40 (fun i -> pending ("keeper-" ^ string_of_int i)
-      ("Changed claim number " ^ string_of_int i)) in
+  let facts, current = backlog () in
   let per_fact = 100 in
   let measure (batch : Request.batch) = Ok (per_fact * List.length batch.rows) in
   let within size frame =
-    Request.prepare ~previous_claims:Ledger.Fact_map.empty ~search:(originals 1 facts) ~render ~ledger:Ledger.empty ~current:facts ~pending:facts
+    Request.prepare ~previous_claims:Ledger.Fact_map.empty ~search:(originals 1 facts) ~render ~ledger:Ledger.empty ~current ~pending:facts
       ~size ~frame ~measure in
   let every_fact = 40 * per_fact in
   let batch = get (within (Request.Up_to 3) every_fact) in
@@ -452,6 +533,10 @@ let () =
                          test_no_change_does_not_render_or_search
                        ; Alcotest.test_case "alternate wording finds sources across a frame cut" `Quick
                          test_searches_reach_sources_by_identity
+                       ; Alcotest.test_case "selected sources leave search depth to other evidence" `Quick
+                         test_selected_do_not_consume_search_depth
+                       ; Alcotest.test_case "a mixed backlog restores peers after bisection" `Quick
+                         test_mixed_backlog_recovers_peers_after_bisection
                        ; Alcotest.test_case "model answer uses request-local ids" `Quick
                          test_model_answer_uses_request_local_ids
                        ; Alcotest.test_case "a revised fact names its previous claims" `Quick

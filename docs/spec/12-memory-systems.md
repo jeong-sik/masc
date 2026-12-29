@@ -357,8 +357,11 @@ search returns, without holding all the rankings at once.
 
 The host searches the original statement and each distinct alternative
 independently in one transient index of current ordinary and file-bound
-facts. Personal observations stay outside the index. Each query excludes
-its subject's Keeper before applying its depth. The host takes one result
+facts. Personal observations stay outside the index. Before applying its
+depth, each query excludes its subject's Keeper and all source identities
+already selected for classification. When the frame or a provider refusal
+shortens the batch, a source outside that prefix can be a neighbor again.
+The index keeps the same corpus while measuring the frame. The host takes one result
 from each list in turn, starting with the original query, and keeps each
 source identity once. Different paths can support the same wording.
 The classifier sees the stored statements and their ledger memberships.

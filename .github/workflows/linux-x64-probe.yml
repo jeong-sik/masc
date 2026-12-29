@@ -31,6 +31,8 @@ on:
           - radio-boundary
           - radio-partition
           - radio-archive
+          - radio-skew
+          - radio-relay-read
           - radio-interleave
           - radio-relay-proof
           - radio-pacing
@@ -1844,6 +1846,112 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  radio-relay-read:
+    if: inputs.target == 'radio-relay-read'
+    name: Verify Linux receiver archives against their sender using FFmpeg 8 on Apple silicon
+    runs-on: macos-26
+    timeout-minutes: 23
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      DAMAGED_RUN: "52569053382"
+      AIR_RUN: ${{ inputs.aircheck_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - name: Compare the archived MP4 with the original received signal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/proof"
+          mkdir "$out"
+          printf '%s\n' "$SOURCE" "$GITHUB_SHA" > "$out/source.txt"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          [[ "$AIR_RUN" =~ ^[0-9]+$ ]]
+          meta="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$AIR_RUN")"
+          test "$(jq -r '.head_branch' <<<"$meta")" = 'verify/radio-aircheck-av'
+          test "$(jq -r '.conclusion' <<<"$meta")" = 'success'
+          test "$(jq -r '.display_title' <<<"$meta")" = "radio-relay-proof · $SOURCE"
+          gh run download "$AIR_RUN" --repo "$GITHUB_REPOSITORY" --name "confirmed-$SOURCE" --dir "$RUNNER_TEMP/linux"
+          test "$(head -1 "$RUNNER_TEMP/linux/source.txt")" = "$SOURCE"
+          test "$(tail -1 "$RUNNER_TEMP/linux/source.txt")" = "$(jq -r '.head_sha' <<<"$meta")"
+          gh run download "$DAMAGED_RUN" --repo "$GITHUB_REPOSITORY" --name "netprobe-35f4e8f7e642587fd6f76442afdc0cedc1a5839d" --dir "$RUNNER_TEMP/prior"
+          test "$(head -1 "$RUNNER_TEMP/prior/source.txt")" = "35f4e8f7e642587fd6f76442afdc0cedc1a5839d"
+          brew install ffmpeg@8
+          export PATH="$(brew --prefix ffmpeg@8)/bin:$PATH"
+          py="$(command -v python3.12 || command -v python3.13 || true)"
+          if test -z "$py"; then brew install python@3.12; py="$(brew --prefix python@3.12)/bin/python3.12"; fi
+          { sw_vers; uname -m; "$py" --version; ffmpeg -version; ffprobe -version; } | tee "$out/environment.txt"
+          "$py" -u -B driver/scripts/ci/radio_endurance/relay_read.py "$RUNNER_TEMP/linux" "$RUNNER_TEMP/prior" "$out" 2>&1 | tee "$out/log.txt"
+      - name: Save both sets of playback checks and control observations
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: reception-mac-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
+  radio-skew:
+    if: inputs.target == 'radio-skew'
+    name: Compare chronological receiver packet arrival, first payload time and ordered shutdown
+    runs-on: ubuntu-24.04
+    timeout-minutes: 36
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      AIR_RUN: ${{ inputs.aircheck_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - name: Observe both sides and compare every picture and audio packet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/proof"
+          mkdir "$out"
+          printf '%s\n' "$SOURCE" "$GITHUB_SHA" > "$out/source.txt"
+          sudo timeout 180 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=25 -qq update || true
+          sudo timeout 240 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg
+          ffmpeg -version > "$out/environment.txt"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$AIR_RUN" = "52558219578"
+          gh run download "$AIR_RUN" --repo "$GITHUB_REPOSITORY" --name "radio-output-c35c13486f4e3ebbbbf738589e53cadab8ba8e21" --dir "$RUNNER_TEMP/data"
+          test "$(head -1 "$RUNNER_TEMP/data/source.txt")" = "c35c13486f4e3ebbbbf738589e53cadab8ba8e21"
+          python3 -u -B driver/scripts/ci/radio_endurance/skew.py "$RUNNER_TEMP/data" "$out" 2>&1 | tee "$out/log.txt"
+      - name: Save datagram counts, receive checks and one example per condition
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: skew-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
   radio-archive:
     if: inputs.target == 'radio-archive'
     name: Reopen all original recordings and operate the offline inspection copy
@@ -2660,6 +2768,7 @@ jobs:
             outputs=()
             if [[ "$engine" = "chromium" ]]; then profile="full-hd"; outputs+=(--links --stereo); fi
             if [[ "$engine" = "firefox" ]]; then profile="studio"; fi
+            if [[ -f scripts/radio-check-receiver.py && "$engine" != "chromium" ]]; then outputs+=(--links); fi
             mkdir -p "$OUT/$engine"
             timeout 300 "$PY" -B addons/tests/radio_studio_browser.py --browser "$engine" --screens "$OUT/$engine" --profile "$profile" "${outputs[@]}" --aircheck "$RUNNER_TEMP/voice.mp3" 2>&1 | tee "$OUT/$engine/log.txt" || result=1
           done

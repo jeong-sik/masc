@@ -3,6 +3,8 @@
 import asyncio
 import base64
 import json
+from io import BytesIO
+from urllib.error import HTTPError
 from pathlib import Path
 import sys
 import tempfile
@@ -18,6 +20,7 @@ from radio_mcp import frame_bytes
 from search import TrackSearcher
 from store import RadioStore
 from voice import DialogueVoices, SpeechTiming, VoiceSynthesizer
+from voice_health import Engine, Reason
 from voice_config import edit_profile, replace_station
 
 SOURCE = """# keep this note
@@ -56,14 +59,14 @@ class VoiceDeskTests(unittest.IsolatedAsyncioTestCase):
         self.config = LiveConfig(self.root)
         self.store = RadioStore(self.root / "state")
         self.addCleanup(self.store.close)
-        self.voice = VoiceSynthesizer(self.store.audio_dir)
+        self.voice = VoiceSynthesizer(self.store.audio_dir, voices_path=self.config.voices_path)
         self.voices = DialogueVoices(self.config, "runtime", audio_dir=self.store.audio_dir,
-                                     voices_path=self.config.voices_path)
+                                     voices_path=self.config.voices_path, health=self.voice.health)
         self.air = AirEngine(self.store, self.config, self.voice, local_playback=LocalPlayback(enabled=False),
                              dialogue_voice=self.voices)
         self.addAsyncCleanup(self.air.shutdown)
         self.worker = RadioWorker(self.store, self.config, TrackSearcher(self.store, allow_youtube=False), self.air)
-        self.enterContext(patch.object(VoiceSynthesizer, "_elevenlabs_key", return_value="fake-private-key"))
+        self.key = self.enterContext(patch.object(VoiceSynthesizer, "_elevenlabs_key", return_value="fake-private-key"))
 
     async def invoke(self, action, *, expected="confirmed", **kwargs):
         result = await self.worker.call("lane_operator", {
@@ -72,6 +75,101 @@ class VoiceDeskTests(unittest.IsolatedAsyncioTestCase):
         data = result["structuredContent"]
         self.assertEqual(data["status"], expected, data.get("result", {}).get("message"))
         return data["result"]
+
+    async def test_health_is_an_operator_read_without_an_audition_or_provider_call(self):
+        args = {"tool": "radio_voices", "arguments": {"action": "health"}}
+        denied = await self.worker.call("lane_call", {"caller": {"kind": "keeper", "name": "radio.dj"}, **args})
+        self.assertEqual(denied["structuredContent"]["code"], "operator_only")
+        with patch("voice.urllib.request.urlopen") as provider, patch.object(VoiceSynthesizer, "_synthesize_sync") as synth:
+            reply = (await self.worker.call("lane_operator", args))["structuredContent"]
+            self.assertEqual(reply["io.github.jeong-sik/masc.observation-effect"], "reads_only")
+            self.assertEqual(reply["result"], {"elevenlabs_key": "untested", "latest_render": None, "engines": []})
+            self.key.return_value = None
+            self.assertEqual((await self.invoke("health"))["elevenlabs_key"], "missing")
+            await self.invoke("health", speaker="radio.dj", expected="failed_before_effect")
+            provider.assert_not_called()
+            synth.assert_not_called()
+
+    async def test_invalid_key_stops_other_station_voices_and_rotation_recovers_without_restarting(self):
+        self.config.voices_path.write_text('{"collector":"privateVoiceId1","default":"privateVoiceId2"}')
+        self.path.write_text(SOURCE.replace('models = ["runtime"]', 'models = ["eleven_flash_v2_5", "runtime"]'))
+        self.config.reload_strict()
+        private = "sensitive provider response"
+        body = json.dumps({"detail": {"status": "invalid_api_key", "message": private}}).encode()
+        denied = HTTPError("https://unused.invalid", 401, private, {}, BytesIO(body))
+
+        def runtime(speaker, words, dest, **_):
+            dest.write_bytes(b"runtime")
+            return True
+
+        with (patch("voice.urllib.request.urlopen", side_effect=[denied, BytesIO(b"audio")]) as provider,
+              patch.object(VoiceSynthesizer, "_master_audio_bytes", return_value=b"voice"),
+              patch.object(VoiceSynthesizer, "_synth_runtime_tts_sync", side_effect=runtime),
+              patch("voice._probe_mp3_duration", return_value=1.0)):
+            with self.assertLogs("radio.voice", level="WARNING") as logged:
+                first, _ = await self.voices.synthesize("collector", "first sentence")
+            self.assertIsNotNone(first)
+            observed = await self.invoke("health")
+            self.assertEqual(observed["elevenlabs_key"], "rejected")
+            self.assertEqual(observed["latest_render"]["requested"], "flash")
+            self.assertEqual(observed["latest_render"]["used"], "runtime")
+            self.assertTrue(observed["latest_render"]["fallback"])
+            engines = {entry["engine"]: entry for entry in observed["engines"]}
+            self.assertEqual(engines["flash"]["failure"]["reason"], "invalid_api_key")
+            self.assertEqual(engines["flash"]["failure"]["http_status"], 401)
+            self.assertIsNone(engines["flash"]["last_success_at"])
+            self.assertEqual(engines["runtime"]["last_success_at"], observed["latest_render"]["at"])
+            for secret in ("first sentence", private, "fake-private-key", "privateVoiceId1", "collector", str(self.root)):
+                self.assertNotIn(secret, json.dumps(observed) + str(logged.output))
+            second, _ = await self.voice.synthesize("reporter", "next sentence")
+            self.assertIsNotNone(second)
+            self.assertEqual(provider.call_count, 1)
+            self.key.return_value = "changed-key"
+            self.assertEqual((await self.invoke("health"))["elevenlabs_key"], "untested")
+            final, _ = await self.voice.synthesize("reporter", "new sentence")
+            self.assertIsNotNone(final)
+            self.assertEqual(provider.call_count, 2)
+            recovered = await self.invoke("health")
+            self.assertEqual(recovered["elevenlabs_key"], "accepted")
+            self.assertFalse(recovered["latest_render"]["fallback"])
+            self.assertEqual(recovered["latest_render"]["used"], "elevenlabs")
+            # Reading an earlier cached clip cannot report a new recovery.
+            self.assertEqual((await self.voices.synthesize("collector", "first sentence"))[0], first)
+            self.assertEqual(await self.invoke("health"), recovered)
+            self.assertEqual(provider.call_count, 2)
+
+    async def test_a_bare_401_or_quota_failure_does_not_disable_other_speakers(self):
+        self.config.voices_path.write_text('{"default":"privateVoiceId2"}')
+        for index, (body, reason) in enumerate((
+            (b"not json", "http"),
+            (b'{"detail":{"status":"quota_exceeded"}}', "quota_exceeded"),
+            (b'{"message":"invalid_api_key"}', "http"),
+            (b'{"detail":{"status":"invalid_api_key"}}' + b" " * 4096, "http"),
+        )):
+            with self.subTest(reason=reason):
+                self.key.return_value = f"test-credential-{index}"
+                other = VoiceSynthesizer(self.store.audio_dir, voices_path=self.config.voices_path,
+                                         health=self.voice.health)
+                denied = HTTPError("https://unused.invalid", 401, "refused", {}, BytesIO(body))
+                with (patch("voice.urllib.request.urlopen", side_effect=[denied, BytesIO(b"audio")]) as provider,
+                      patch.object(VoiceSynthesizer, "_master_audio_bytes", return_value=b"voice")):
+                    dest = self.root / "trial.mp3"
+                    self.assertFalse(self.voice._synth_elevenlabs_sync("reporter", "words", dest, "ko"))
+                    snapshot = await self.invoke("health")
+                    self.assertEqual(snapshot["elevenlabs_key"], "unconfirmed")
+                    self.assertEqual(snapshot["engines"][0]["failure"]["reason"], reason)
+                    self.assertTrue(other._synth_elevenlabs_sync("reporter", "other words", dest, "ko"))
+                    self.assertEqual(provider.call_count, 2)
+
+    async def test_a_late_refusal_cannot_disable_the_new_key(self):
+        health = self.voices.health
+        previous = health.begin(self.key.return_value)
+        self.key.return_value = "replacement"
+        health.accepted(health.begin(self.key.return_value))
+        health.failed(Engine.FLASH, Reason.INVALID_KEY, tag=previous, status=401)
+        result = await self.invoke("health")
+        self.assertEqual(result["elevenlabs_key"], "accepted")
+        self.assertIsNotNone(health.begin(self.key.return_value))
 
     async def test_only_the_operator_gets_the_catalog_and_only_aliases_are_returned(self):
         self.config.voices_path.write_text(json.dumps({"studio": "privateVoiceId1"}))
@@ -189,6 +287,8 @@ class VoiceDeskTests(unittest.IsolatedAsyncioTestCase):
         cases = []
 
         def synth(client, speaker, words, key, language, *, timing):
+            self.assertIsNot(client.health, self.voices.health)
+            client.health.rendered(Engine.LOCAL, Engine.LOCAL, alternate=False)
             cases.append((client.route.document(), speaker, words, timing, client.exclusive, client.audio_dir))
             (client.audio_dir / "sample.mp3").write_bytes(b"private" * 30000)
             return "sample.mp3", 8.3
@@ -201,6 +301,7 @@ class VoiceDeskTests(unittest.IsolatedAsyncioTestCase):
             result = await self.worker.call("lane_operator", {"tool": "radio_voices", "arguments": {
                 "action": "preview_result", "preview_id": pending["preview_id"],
             }})
+        self.assertIsNone((await self.invoke("health"))["latest_render"])
         self.assertLess(len(frame_bytes(result)), 524288)
         data = result["structuredContent"]["result"]
         self.assertEqual(base64.b64decode(data["audio_base64"]), b"private" * 30000)

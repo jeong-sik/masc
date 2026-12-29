@@ -50,6 +50,7 @@ from models import (
     identity,
     read_private_file,
 )
+from voice_health import Engine, Reason, VoiceHealth, refusal
 from spot_mix import (elevenlabs_spot_voice_settings, handover_expression, infer_spot_kind, mix_spot_sync,
                       normalize_spot_mood, station_chime_expression)
 
@@ -499,6 +500,7 @@ class VoiceSynthesizer:
         bgm_dirs: tuple[Path, ...] = (),
         config: LiveConfig | None = None,
         timeouts: VoiceTimeouts | None = None,
+        health: VoiceHealth | None = None,
     ):
         self.audio_dir = Path(audio_dir)
         self.voices_path = Path(voices_path) if voices_path else None
@@ -529,11 +531,25 @@ class VoiceSynthesizer:
         self.config = config
         self.timeouts = timeouts
         self.say_live_script = Path(__file__).resolve().parent / "say_live.py"
+        self.health = health or VoiceHealth()
+        self._cooldown_key: bytes | None = None
         self._cooldown_until: float = 0.0
         self._runtime_cooldown_until: float = 0.0
         self._voices_lock = threading.Lock()
         self._voices_mtime: tuple[int, ...] | None = None
         self._voices_map: dict[str, str] = {}
+
+    @property
+    def engine(self) -> Engine:
+        if self.route and self.route.version:
+            return Engine.LOCAL
+        return {
+            None: Engine.RECORDED,
+            DialogueModel.FLASH: Engine.FLASH,
+            DialogueModel.TURBO: Engine.TURBO,
+            DialogueModel.RUNTIME: Engine.RUNTIME,
+            DialogueModel.SUPERTONIC: Engine.PRESET,
+        }[self.dialogue_model]
 
     def _pick_bgm(self, mood: str) -> Path | None:
         """Select a safe regular non-symlink local instrumental bed matching mood if available."""
@@ -739,12 +755,19 @@ class VoiceSynthesizer:
         dialogue = None if spot_kind else self.dialogue_model
         if dialogue is not None and dialogue not in (DialogueModel.FLASH, DialogueModel.TURBO):
             return False
-        now = time.time()
-        if now < self._cooldown_until:
-            return False
+        engine = Engine.RECORDED if spot_kind else self.engine
         api_key = self._elevenlabs_key()
         vid = selected_id if self.exclusive and not spot_kind else self._voice_id_for(speaker, spot_kind=spot_kind)
         if not api_key or not vid:
+            self.health.failed(engine, Reason.NO_VOICE if api_key else Reason.UNAVAILABLE)
+            return False
+        tag = self.health.begin(api_key)
+        if tag is None:
+            return False
+        if tag != self._cooldown_key:
+            self._cooldown_key = tag
+            self._cooldown_until = 0.0
+        if time.time() < self._cooldown_until:
             return False
         http_timeout = (timeouts.tts_http_timeout_seconds
                         if timeouts and timeouts.tts_http_timeout_seconds is not None else TTS_HTTP_TIMEOUT)
@@ -763,6 +786,9 @@ class VoiceSynthesizer:
             except (ImportError, OSError, ValueError):
                 data = DialogueFailure(DialogueIssue.CLIENT_ERROR)
             if isinstance(data, DialogueFailure):
+                reason = (Reason.TIMEOUT if data.reason in (DialogueIssue.FIRST_AUDIO_TIMEOUT, DialogueIssue.TIMEOUT)
+                          else Reason.WEBSOCKET)
+                self.health.failed(engine, reason, tag=tag, status=data.http_status, close_code=data.ws_close_code)
                 delay = _parse_retry_after(None)
                 self._cooldown_until = time.time() + delay
                 status = f" http_status={data.http_status}" if data.http_status is not None else ""
@@ -775,6 +801,7 @@ class VoiceSynthesizer:
                            "ws_close_code": data.ws_close_code},
                 )
                 return False
+            self.health.accepted(tag)
             try:
                 mastered = self._master_audio_bytes(
                     data, ".mp3", timing=timing, encode_timeout_seconds=encode_timeout,
@@ -782,6 +809,7 @@ class VoiceSynthesizer:
                 _atomic_write_mp3(dest, mastered)
                 return True
             except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                self.health.failed(engine, Reason.PROCESSING)
                 LOG.warning("Dialogue local mastering/write failed (%s): %s", type(exc).__name__, exc)
                 return False
         flash = dialogue == DialogueModel.FLASH
@@ -820,11 +848,13 @@ class VoiceSynthesizer:
         try:
             with urllib.request.urlopen(req, timeout=first_audio_timeout if flash else http_timeout) as resp:
                 if getattr(resp, "status", 200) != 200:
+                    self.health.failed(engine, Reason.HTTP, tag=tag, status=resp.status)
                     return False
                 data = resp.read(MAX_MP3_BYTES + 1)
                 if not data or len(data) > MAX_MP3_BYTES:
                     if flash:
                         raise ValueError("Empty or oversized dialogue audio")
+                    self.health.failed(engine, Reason.AUDIO)
                     LOG.warning("ElevenLabs returned empty or oversized audio (%d bytes)", len(data))
                     return False
                 if flash:
@@ -833,7 +863,12 @@ class VoiceSynthesizer:
                         raise ValueError("Incomplete dialogue audio")
                     _mp3_frame_duration(data)
         except urllib.error.HTTPError as exc:
-            if exc.code in (401, 402, 403, 429) or exc.code >= 500:
+            with exc:
+                reason = refusal(exc)
+            self.health.failed(engine, reason, tag=tag, status=exc.code)
+            if reason == Reason.INVALID_KEY:
+                LOG.warning("ElevenLabs HTTP 401 invalid_api_key; waiting for a different key")
+            elif exc.code in (401, 402, 403, 429) or exc.code >= 500:
                 delay = _parse_retry_after(exc.headers)
                 self._cooldown_until = time.time() + delay
                 LOG.warning("ElevenLabs HTTP %s; cooling down %.0fs", exc.code, delay)
@@ -841,8 +876,12 @@ class VoiceSynthesizer:
         except (OSError, http.client.HTTPException, ValueError) as exc:
             if flash:
                 self._cooldown_until = time.time() + _parse_retry_after(None)
+            reason = (Reason.AUDIO if isinstance(exc, (ValueError, http.client.IncompleteRead))
+                      else Reason.TIMEOUT if isinstance(exc, TimeoutError) else Reason.CONNECTION)
+            self.health.failed(engine, reason)
             LOG.warning("ElevenLabs request error (%s)", type(exc).__name__)
             return False
+        self.health.accepted(tag)
         try:
             mastered = self._master_audio_bytes(
                 data, ".mp3", timing=timing, spot_kind=spot_kind, spot_mood=spot_mood,
@@ -851,6 +890,7 @@ class VoiceSynthesizer:
             _atomic_write_mp3(dest, mastered)
             return True
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            self.health.failed(engine, Reason.PROCESSING)
             LOG.warning("ElevenLabs local mastering/write failed (%s): %s", type(exc).__name__, exc)
             return False
 
@@ -1072,6 +1112,8 @@ class VoiceSynthesizer:
         spot_kind: str | None = None,
         spot_mood: str | None = None,
         timeouts: VoiceTimeouts | None = None,
+        requested: Engine | None = None,
+        alternate: bool = False,
     ) -> Iterator[tuple[str | None, float] | None]:
         """Yield control between providers so the owner can revalidate a spoken turn."""
         selected_id = None
@@ -1133,25 +1175,29 @@ class VoiceSynthesizer:
                 words, dest, language=language, encode_timeout_seconds=encode_timeout, **options,
             )
 
-        if self.route and self.route.version and not spot_kind:
-            backends = (
-                lambda: self._synth_local_sync(
-                    words, dest, language, timing, encode_timeout_seconds=encode_timeout,
-                ),
-            )
-        elif self.exclusive and not spot_kind:
-            backends = ({
-                DialogueModel.FLASH: elevenlabs,
-                DialogueModel.TURBO: elevenlabs,
-                DialogueModel.RUNTIME: runtime,
-                DialogueModel.SUPERTONIC: supertonic,
-            }[self.dialogue_model],)
+        def local():
+            return self._synth_local_sync(words, dest, language, timing, encode_timeout_seconds=encode_timeout)
+
+        primary = Engine.RECORDED if spot_kind else self.engine
+        readers = {
+            Engine.RECORDED: elevenlabs, Engine.FLASH: elevenlabs, Engine.TURBO: elevenlabs,
+            Engine.LOCAL: local, Engine.RUNTIME: runtime, Engine.PRESET: supertonic, Engine.SYSTEM: system,
+        }
+        if self.exclusive and not spot_kind:
+            backends = (primary,)
+        elif primary == Engine.RUNTIME:
+            backends = (Engine.RUNTIME, Engine.PRESET, Engine.SYSTEM)
         else:
-            backends = (elevenlabs, runtime, supertonic, system)
-        for backend in backends:
-            if backend():
+            backends = (primary, Engine.RUNTIME, Engine.PRESET, Engine.SYSTEM)
+        for engine in backends:
+            if readers[engine]():
+                self.health.rendered(requested or primary, engine, alternate=alternate)
                 yield filename, _probe_mp3_duration(self.ffprobe, dest)
                 return
+            # ElevenLabs reports the actual HTTP or socket failure. Skipping
+            # a blocked key or cooling renderer is not another provider failure.
+            if engine not in (Engine.RECORDED, Engine.FLASH, Engine.TURBO):
+                self.health.failed(engine, Reason.UNAVAILABLE)
             yield None
         yield None, max(3.0, min(60.0, len(words) / 8.5))
 
@@ -1206,8 +1252,11 @@ class VoiceSynthesizer:
         language: str = "ko",
         timing: SpeechTiming = SpeechTiming.NORMAL,
         eligible: Callable[[], bool] | None = None,
+        requested: Engine | None = None,
+        alternate: bool = False,
     ) -> tuple[str | None, float]:
-        return await self._render(speaker, words, key, language, timing=timing, eligible=eligible)
+        return await self._render(speaker, words, key, language, timing=timing, eligible=eligible,
+                                  requested=requested, alternate=alternate)
 
     async def synthesize_spot(
         self,
@@ -1232,8 +1281,10 @@ class VoiceSynthesizer:
 class DialogueVoices:
     """Choose one Keeper's configured renderers without mutating another concurrent turn."""
 
-    def __init__(self, config: LiveConfig, default: DialogueModel | str | None, **options):
+    def __init__(self, config: LiveConfig, default: DialogueModel | str | None, *,
+                 health: VoiceHealth | None = None, **options):
         self.config = config
+        self.health = health or VoiceHealth()
         self.options = options
         self.default = DialogueModel(default) if default else None
         self.ffmpeg = options.get("ffmpeg") or shutil.which("ffmpeg")
@@ -1255,7 +1306,7 @@ class DialogueVoices:
             if key not in self.clients:
                 self.clients[key] = VoiceSynthesizer(
                     dialogue_model=route if explicit else route.model,
-                    local_data_dir=self.config.data_dir, config=self.config, **self.options,
+                    local_data_dir=self.config.data_dir, config=self.config, health=self.health, **self.options,
                 )
             routes.append(self.clients[key])
         return tuple(routes)
@@ -1278,13 +1329,14 @@ class DialogueVoices:
                     and (eligible is None or eligible()))
 
         routes = self._routes(speaker, original, timing)
-        for renderer in routes:
+        for index, renderer in enumerate(routes):
             # The preceding provider may have waited across the withdrawal,
             # expiry or close of this turn. Query SQLite on the event loop.
             if not current():
                 break
             name, seconds = await renderer.synthesize(speaker, words, key=key, language=language,
-                                                      timing=timing, eligible=current)
+                                                      timing=timing, eligible=current,
+                                                      requested=routes[0].engine, alternate=index > 0)
             if name:
                 return name, seconds
         else:

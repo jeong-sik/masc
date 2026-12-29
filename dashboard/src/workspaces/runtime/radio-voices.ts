@@ -26,6 +26,36 @@ const status = Schema.Struct({
   models: Schema.Array(model),
 })
 
+const engine = Schema.Literal('elevenlabs', 'flash', 'turbo', 'runtime', 'supertonic', 'system', 'local')
+const timestamp = Schema.Finite.pipe(Schema.between(0, 8.64e12))
+const failure = Schema.Struct({
+  at: timestamp,
+  reason: Schema.Literal('invalid_api_key', 'quota_exceeded', 'voice_not_found', 'http', 'websocket',
+    'timeout', 'connection', 'invalid_audio', 'local_processing', 'unavailable'),
+  http_status: Schema.NullOr(Schema.Int.pipe(Schema.between(100, 599))),
+  ws_close_code: Schema.NullOr(Schema.Int.pipe(Schema.between(1000, 4999))),
+})
+const health = Schema.Struct({
+  elevenlabs_key: Schema.Literal('missing', 'untested', 'accepted', 'rejected', 'unconfirmed'),
+  latest_render: Schema.NullOr(Schema.Struct({ at: timestamp, requested: engine, used: engine, fallback: Schema.Boolean })),
+  engines: Schema.Array(Schema.Struct({ engine, last_success_at: Schema.NullOr(timestamp), failure: Schema.NullOr(failure) })),
+})
+export type RadioVoiceHealth = Schema.Schema.Type<typeof health>
+
+function parseHealth(raw: unknown): RadioVoiceHealth {
+  const result = Schema.decodeUnknownResult(health, { onExcessProperty: 'error' })(raw)
+  if (result.ok) {
+    const { engines, latest_render: latest } = result.value
+    const distinct = new Set(engines.map(item => item.engine)).size === engines.length
+    const valid = latest
+      ? (latest.fallback || latest.requested === latest.used)
+        && engines.some(item => item.engine === latest.used && item.last_success_at === latest.at)
+      : engines.every(item => item.last_success_at === null)
+    if (distinct && valid) return result.value
+  }
+  throw new Error('음성 합성 상태의 형식을 확인할 수 없습니다.')
+}
+
 export type RadioVoiceRoute = Schema.Schema.Type<typeof route>
 export type RadioVoiceProfile = Schema.Schema.Type<typeof profile>
 export type RadioVoiceModel = Schema.Schema.Type<typeof model>
@@ -144,6 +174,7 @@ export function bindRadioVoices(instance: LaneAddonInstanceRow, epoch: number, s
   }
   return {
     current, ready,
+    health: async () => parseHealth(await invoke({ action: 'health' })),
     read: async () => parseCatalog(await invoke({ action: 'status' })),
     save: async (revision: string, speaker: string, profile: RadioVoiceProfile) =>
       parseCatalog(await invoke({ action: 'save', revision, speaker, profile })),

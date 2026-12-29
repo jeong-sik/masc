@@ -181,6 +181,13 @@ class DialogueStreamTests(DialogueCase):
         self.assertEqual(logs.records[0].dialogue_issue, DialogueIssue.HANDSHAKE)
         self.assertEqual(logs.records[0].http_status, 401)
         self.assertIsNone(logs.records[0].ws_close_code)
+        report = synth.health.snapshot("fake")
+        self.assertEqual(report["elevenlabs_key"], "unconfirmed")
+        turbo = next(row for row in report["engines"] if row["engine"] == "turbo")
+        self.assertEqual(turbo["failure"]["http_status"], 401)
+        self.assertEqual(turbo["failure"]["reason"], "websocket")
+        for private in ("private response", LINE, VOICE, "fake"):
+            self.assertNotIn(private, json.dumps(report, ensure_ascii=False))
         for private in ("private response", LINE, VOICE, "fake"):
             self.assertNotIn(private, logs.output[0])
         self.assertEqual(list(self.audio.iterdir()), [])

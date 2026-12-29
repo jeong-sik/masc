@@ -323,3 +323,68 @@ it.each(['다시 불러오기', '화자 설정 저장'])('keeps the same speaker
     speaker: 'collector', route: { model: 'custom', voice: 'moon' }, backchannel: true,
   })
 })
+
+const voiceHealth = {
+  elevenlabs_key: 'rejected',
+  latest_render: { at: 1_800_000_000, requested: 'flash', used: 'runtime', fallback: true },
+  engines: [
+    { engine: 'flash', last_success_at: null,
+      failure: { at: 1_799_999_992, reason: 'invalid_api_key', http_status: 401, ws_close_code: null } },
+    { engine: 'runtime', last_success_at: 1_800_000_000, failure: null },
+    { engine: 'turbo', last_success_at: null,
+      failure: { at: 1_799_999_950, reason: 'websocket', http_status: null, ws_close_code: 1008 } },
+  ],
+}
+
+it('reads actual synthesis results without auditioning or resetting the edited speaker', async () => {
+  let answer = voiceHealth
+  const calls = stub(args => args.action === 'health' ? answer : catalog)
+  const screen = await open()
+  fireEvent.change(screen.getByLabelText('말투 · 사투리'), { target: { value: '부산' } })
+  const health = screen.getByRole('button', { name: /음성 합성 상태/ })
+  fireEvent.click(health)
+  await screen.findByText(/키가 거부됐습니다/)
+  expect(screen.getByText(/HTTP 401/)).toBeTruthy()
+  expect(screen.getByText(/WS 1008/)).toBeTruthy()
+  expect(screen.getByText(/ElevenLabs Flash → MASC Runtime/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '화자 설정 저장' })).toBeNull()
+  answer = { ...voiceHealth, elevenlabs_key: 'accepted',
+    latest_render: { ...voiceHealth.latest_render, requested: 'runtime', fallback: false } }
+  fireEvent.click(screen.getByRole('button', { name: '상태 새로고침' }))
+  await screen.findByText(/현재 키로 음성을 받았습니다/)
+  expect(screen.queryByText(/최근 대체 합성/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /목소리 설정/ }))
+  expect((screen.getByLabelText('말투 · 사투리') as HTMLInputElement).value).toBe('부산')
+  expect(calls).toEqual([{ action: 'status' }, { action: 'health' }, { action: 'health' }])
+})
+
+it('refuses unverified or excessive health data without presenting a provider response', async () => {
+  const unexpected = [
+    { ...voiceHealth, private_note: 'private-provider-data' },
+    { ...voiceHealth, engines: [...voiceHealth.engines, voiceHealth.engines[0]] },
+    { ...voiceHealth, latest_render: { ...voiceHealth.latest_render, used: 'system' } },
+    { ...voiceHealth, engines: [{ engine: 'flash', last_success_at: null,
+      failure: { at: 1, reason: 'private-provider-data', http_status: 401, ws_close_code: null } }] },
+  ]
+  const calls = stub(() => unexpected.shift())
+  const screen = mount()
+  fireEvent.click(screen.getByRole('button', { name: /음성 합성 상태/ }))
+  for (let i = 0; i < 4; ++i) {
+    if (i) fireEvent.click(screen.getByRole('button', { name: '상태 새로고침' }))
+    await screen.findByRole('alert')
+    expect(screen.container.textContent).not.toContain('private-provider-data')
+    expect(screen.queryByText(/키가 거부됐습니다/)).toBeNull()
+  }
+  expect(calls.map(call => call.action)).toEqual(['health', 'health', 'health', 'health'])
+})
+
+it('drops a late health result after an account switch', async () => {
+  let answer!: (data: unknown) => void
+  const calls = stub(() => new Promise(resolve => { answer = resolve }))
+  const screen = mount()
+  fireEvent.click(screen.getByRole('button', { name: /음성 합성 상태/ }))
+  await waitFor(() => expect(calls).toEqual([{ action: 'health' }]))
+  await act(async () => { bumpSessionEpoch(); answer(voiceHealth) })
+  expect(screen.queryByRole('region', { name: '방송 음성 합성 기록' })).toBeNull()
+  expect(screen.queryByText(/키가 거부됐습니다/)).toBeNull()
+})

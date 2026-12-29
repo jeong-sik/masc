@@ -117,8 +117,8 @@ function TreeLevel(props: {
         return html`<p className="kp-files-note" data-testid="files-tree-not-yours">${TREE_NOT_YOURS_TEXT}</p>`
       }
       return html`
-        <div className="kp-files-note" role="alert" data-testid="files-tree-absent">
-          <span>${TREE_ABSENT_TEXT}</span>
+        <div className="kp-files-note" data-testid="files-tree-absent">
+          <span role="alert">${TREE_ABSENT_TEXT}</span>
           <button type="button" className="rich-code-btn" onClick=${retry}>다시</button>
         </div>
       `
@@ -131,8 +131,8 @@ function TreeLevel(props: {
       `
     case 'failed':
       return html`
-        <div className="kp-files-note" role="alert" data-testid="files-tree-failed">
-          <span>${treeFailureText(observed.error)}</span>
+        <div className="kp-files-note" data-testid="files-tree-failed">
+          <span role="alert">${treeFailureText(observed.error)}</span>
           <button type="button" className="rich-code-btn" onClick=${retry}>다시</button>
         </div>
       `
@@ -181,8 +181,8 @@ function AnswerPanel(props: {
       return html`<p className="kp-files-note">${observed.reason ?? '답이 없습니다.'}</p>`
     case 'failed':
       return html`
-        <div className="kp-files-note" role="alert" data-testid="files-answer-failed">
-          <span>${answerFailureText(observed.error)}</span>
+        <div className="kp-files-note" data-testid="files-answer-failed">
+          <span role="alert">${answerFailureText(observed.error)}</span>
           <button type="button" className="rich-code-btn" onClick=${props.onRetry}>다시</button>
         </div>
       `
@@ -269,8 +269,8 @@ function SharedStorageLevel(props: {
       `
     case 'failed':
       return html`
-        <div className="kp-files-note kp-shared-note" role="alert" data-testid="shared-tree-failed">
-          <span>${observed.error.message}</span>
+        <div className="kp-files-note kp-shared-note" data-testid="shared-tree-failed">
+          <span role="alert">${observed.error.message}</span>
           <button type="button" className="rich-code-btn" onClick=${retry}>다시</button>
         </div>
       `
@@ -570,8 +570,8 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                 </header>
                 ${sharedFile.kind === 'loading' && html`<p className="kp-files-note" role="status">읽는 중…</p>`}
                 ${sharedFile.kind === 'failed' && html`
-                  <div className="kp-files-note" role="alert" data-testid="files-file-failed">
-                    <span>${sharedFile.error.message}</span>
+                  <div className="kp-files-note" data-testid="files-file-failed">
+                    <span role="alert">${sharedFile.error.message}</span>
                     <button
                       type="button"
                       className="rich-code-btn"
@@ -614,14 +614,14 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
               <header className="kp-files-file-head mono" data-testid="files-open-path">${openPath}</header>
               ${file.kind === 'loading' && html`<p className="kp-files-note" role="status">읽는 중…</p>`}
               ${file.kind === 'failed' && html`
-                <div className="kp-files-note" role="alert" data-testid="files-file-failed">
-                  <span>${fileFailureText(file.error)}</span>
+                <div className="kp-files-note" data-testid="files-file-failed">
+                  <span role="alert">${fileFailureText(file.error)}</span>
                   <button type="button" className="rich-code-btn" onClick=${() => void loadFile(keeperName, openPath!, 'manual')}>다시</button>
                 </div>
               `}
               ${file.kind === 'absent' && html`
-                <div className="kp-files-note" role="alert" data-testid="files-file-absent">
-                  <span>${FILE_ABSENT_TEXT}</span>
+                <div className="kp-files-note" data-testid="files-file-absent">
+                  <span role="alert">${FILE_ABSENT_TEXT}</span>
                   <button type="button" className="rich-code-btn" onClick=${() => void loadFile(keeperName, openPath!, 'manual')}>다시</button>
                 </div>
               `}

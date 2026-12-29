@@ -481,8 +481,8 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
         `}
 
         ${resultState?.status === 'error' && html`
-          <div className="kp-tool-result-error" role="alert">
-            <span>원본 결과 조회 실패 (${resultState.detail ?? 'error'})</span>
+          <div className="kp-tool-result-error">
+            <span role="alert">원본 결과 조회 실패 (${resultState.detail ?? 'error'})</span>
             <button
               type="button"
               className="btn-ghost kp-toggle-btn"
@@ -536,8 +536,8 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
         `}
 
         ${hydratedLoaded && resultState.loadMoreError && html`
-          <div className="kp-tool-result-error" role="alert" data-testid="tool-call-inspector-load-more-error">
-            <span>${resultState.loadMoreError}</span>
+          <div className="kp-tool-result-error" data-testid="tool-call-inspector-load-more-error">
+            <span role="alert">${resultState.loadMoreError}</span>
             <div className="kp-block-subactions">
               ${resultState.loadMoreConflict
                 ? html`

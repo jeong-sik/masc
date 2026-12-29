@@ -474,6 +474,8 @@ describe('<DocumentPageViewerModal> & <DocumentPageViewerHost>', () => {
     `)
 
     const retryBtn = await view.findByRole('button', { name: '다시 시도' })
+    const alert = view.getByRole('alert')
+    expect(alert.contains(retryBtn)).toBe(false)
     fireEvent.click(retryBtn)
 
     const textToggle = await view.findByRole('button', { name: '추출 텍스트' })

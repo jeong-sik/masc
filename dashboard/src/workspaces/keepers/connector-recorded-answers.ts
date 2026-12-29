@@ -64,7 +64,7 @@ export function RecordedAnswers({ ask, personal }: { ask: TimelineAsk; personal:
   return html`<div className="ct-recorded">
     ${ask.context && html`<${MarkdownContent} class="ct-context" text=${ask.context} />`}
     ${answeredAt !== null && (body === null ? html`<span role="status">선택 기록 확인 중…</span>`
-      : !answers && html`<span role="alert">선택 기록을 확인할 수 없습니다.
+      : !answers && html`<span className="ct-recorded-err"><span role="alert">선택 기록을 확인할 수 없습니다.</span>
         <button type="button" onClick=${() => { setBody(null); retry(i => i + 1) }}>다시 확인</button></span>`)}
     ${ask.questions.map(q => {
       const answer = answers?.get(q.questionId)

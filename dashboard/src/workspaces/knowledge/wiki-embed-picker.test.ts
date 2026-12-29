@@ -266,10 +266,16 @@ describe('WikiEmbedPicker', () => {
     await flushUi()
 
     expect(onLoadWikiPages).not.toHaveBeenCalled()
-    expect(container.querySelector('[data-testid="wiki-embed-picker-wiki-error"]')).not.toBeNull()
+    const wikiErr = container.querySelector<HTMLElement>('[data-testid="wiki-embed-picker-wiki-error"]')!
+    expect(wikiErr).not.toBeNull()
+    expect(wikiErr.getAttribute('role')).toBeNull()
+    const wikiErrAlert = wikiErr.querySelector<HTMLElement>('[role="alert"]')!
+    expect(wikiErrAlert.textContent).toContain('wiki index unavailable')
     expect(container.querySelector('[role="list"]')).toBeNull()
 
-    container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-wiki-error-retry"]')!.click()
+    const wikiRetryBtn = container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-wiki-error-retry"]')!
+    expect(wikiErrAlert.contains(wikiRetryBtn)).toBe(false)
+    wikiRetryBtn.click()
     expect(onLoadWikiPages).toHaveBeenLastCalledWith('manual')
   })
 

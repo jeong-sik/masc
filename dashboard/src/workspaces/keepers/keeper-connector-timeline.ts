@@ -102,8 +102,8 @@ function OperatorTimeline(props: KeeperConnectorTimelineProps & { session: Signe
   }
   const unavailable = !!props.error || !!failed
   const resolving = !unavailable && (props.loading || (readers.length > 0 && read.kind !== 'value'))
-  const sourceNotice = unavailable ? html`<span role="alert">
-    ${props.error ?? 'Keeper의 서비스 연결 정보를 읽지 못했습니다.'}
+  const sourceNotice = unavailable ? html`<span>
+    <span role="alert">${props.error ?? 'Keeper의 서비스 연결 정보를 읽지 못했습니다.'}</span>
     <button type="button" onClick=${() => {
       if (props.error) props.retryRoster()
       if (failed) void loadKeeperIdentityConnections('manual')
@@ -141,13 +141,13 @@ function PersonalTimeline({ route, session, back }: { route: ResolvedRoute; sess
   const { read, retry } = usePersonalRoster(session.accountId)
   const key = timelinePreferenceKey(session)
   if (read === 'loading') return html`<div className="kp-empty" role="status">개인 Keeper 확인 중…</div>`
-  if (read === 'failed') return html`<div className="kp-empty" role="alert">
-    개인 Keeper 목록을 읽지 못했습니다. <button type="button" onClick=${retry}>다시 불러오기</button>
+  if (read === 'failed') return html`<div className="kp-empty">
+    <span role="alert">개인 Keeper 목록을 읽지 못했습니다.</span> <button type="button" onClick=${retry}>다시 불러오기</button>
     <button type="button" onClick=${back}>Keeper 목록</button>
   </div>`
   const owners = [...read.names.entries()].sort()
   const scope = read.sources.map(s => [s.name, s.connections.map(c => [c.providerId, c.providerLabel])])
-  const notice = read.connectionFailure ? html`<span role="alert">개인 서비스 연결을 읽지 못했습니다.
+  const notice = read.connectionFailure ? html`<span><span role="alert">개인 서비스 연결을 읽지 못했습니다.</span>
     <button type="button" onClick=${retry}>연결 다시 확인</button></span>` : null
   return html`<${ConnectedTimeline} owners=${JSON.stringify(owners)} route=${route} personal=${true}
     accountLabel=${session.displayName} preferenceKey=${key && key + '.personal'} toolScope=${JSON.stringify(scope)}
@@ -183,7 +183,7 @@ const RECORDS: ConnectorTimelineTarget = { kind: 'records' }
 
 function timelineBody(props: ConnectedProps, target: ConnectorTimelineTarget | undefined) {
   const personal = props.personal === true
-  const malformed = (what: string) => html`<div className="kp-empty" role="alert">${what} 링크가 올바르지 않습니다.
+  const malformed = (what: string) => html`<div className="kp-empty"><span role="alert">${what} 링크가 올바르지 않습니다.</span>
     <a href=${'#' + connectorTimelinePath(RECORDS, personal)}>내 타임라인으로</a>
   </div>`
   switch (target?.kind) {
@@ -208,8 +208,8 @@ function timelineBody(props: ConnectedProps, target: ConnectorTimelineTarget | u
     case 'turn':
       if (!target.turnRef || !Number.isFinite(target.from) || !Number.isFinite(target.until)
         || target.from < 0 || target.from >= target.until) return malformed('턴 기록')
-      if (personal && !props.readers.includes(target.keeper)) return html`<div className="kp-empty" role="alert">
-        현재 계정에서 이 Keeper의 턴을 확인할 수 없습니다.
+      if (personal && !props.readers.includes(target.keeper)) return html`<div className="kp-empty">
+        <span role="alert">현재 계정에서 이 Keeper의 턴을 확인할 수 없습니다.</span>
         <a href=${'#' + connectorTimelinePath(RECORDS, personal)}>내 타임라인으로</a>
       </div>`
       return html`<${TimelineFeed} key=${JSON.stringify(target)} ...${props} requested=${target} />`
@@ -275,8 +275,8 @@ function ReceiptHistory({ target, personal = false, accounts, readers, onKeeper,
     </span>`}
     ${found && html`<span>선택한 기록부터 같은 연결의 이력을 수발신 시각 기준으로 보여줍니다.</span>`}
     ${history.pending ? html`<span role="status">수발신 조회 중…</span>`
-      : history.failed || !found ? html`<span className="ct-partial" role="alert">
-        ${found ? '이전 수발신을 읽지 못했습니다.' : '현재 계정에서 선택한 수발신 기록을 확인할 수 없습니다.'}
+      : history.failed || !found ? html`<span className="ct-partial">
+        <span role="alert">${found ? '이전 수발신을 읽지 못했습니다.' : '현재 계정에서 선택한 수발신 기록을 확인할 수 없습니다.'}</span>
         <button type="button" onClick=${retry}>다시 확인</button>
       </span>`
       : history.next && html`<button type="button" onClick=${history.requestMore}>이전 수발신 더 보기</button>`}
@@ -418,14 +418,14 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
   const scopeSwitch = html`<${ScopeSwitch} personal=${personal} accountLabel=${props.accountLabel}
     target=${target?.kind === 'task' ? target : RECORDS} />`
   const notice = html`
-    ${decisions.feedback && html`<span className="ct-feedback" role=${decisions.feedback.ok ? 'status' : 'alert'}>
-      ${decisions.feedback.message}
+    ${decisions.feedback && html`<span className="ct-feedback" data-tone=${decisions.feedback.ok ? 'ok' : 'warn'}>
+      <span role=${decisions.feedback.ok ? 'status' : 'alert'}>${decisions.feedback.message}</span>
       <button type="button" onClick=${decisions.dismiss} aria-label="처리 알림 닫기"><${X} size=${14} /></button>
     </span>`}
     ${rejections && decisions.gate.page?.coverage && html`
       <span role="status" className=${decisions.gate.page.gateHistory?.partial ? 'ct-partial' : undefined}>${decisions.gate.page.coverage}</span>`}
-    ${decisions.reads.map(read => read.page?.issue && html`<span key=${read.label} role="alert" className="ct-partial">
-      ${read.label} · ${read.page.issue}
+    ${decisions.reads.map(read => read.page?.issue && html`<span key=${read.label} className="ct-partial">
+      <span role="alert">${read.label} · ${read.page.issue}</span>
       <button type="button" disabled=${read.pending} onClick=${() => read.retry.current()}>${read.label} 다시 확인</button>
     </span>`)}
     ${props.partial && html`<span className="ct-partial" role="status">${props.partial}
@@ -455,12 +455,12 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
         <span>패치 · 케이블별 마지막 신호, 대기열에 남은 사건, 전하지 않은 사건</span>`}
     </span>
     ${patchRead.kind === 'loading' && html`<span role="status">패치 조회 중…</span>`}
-    ${patchIssue && html`<span role="alert" className="ct-partial">${patchIssue}
+    ${patchIssue && html`<span className="ct-partial"><span role="alert">${patchIssue}</span>
       <button type="button" onClick=${patches.refresh}>패치 다시 불러오기</button>
     </span>`}
     ${external.pending && html`<span role="status">수발신 조회 중…</span>`}
-    ${external.failed && html`<span role="alert" className="ct-partial">
-      수발신 기록을 읽지 못했습니다.
+    ${external.failed && html`<span className="ct-partial">
+      <span role="alert">수발신 기록을 읽지 못했습니다.</span>
       <button type="button" onClick=${external.requestMore}>수발신 다시 시도</button>
     </span>`}
     ${external.next && !external.failed && html`

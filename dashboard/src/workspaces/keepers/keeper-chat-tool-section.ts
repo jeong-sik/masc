@@ -84,8 +84,8 @@ function OriginalPagerError({ executionId, message, isConflict, results }: {
   readonly results: Pick<ToolResults, 'loadMore' | 'request'>
 }) {
   return html`
-    <div className="kp-tool-result-error" role="alert" data-testid="tool-result-load-more-error">
-      <span>${message}</span>
+    <div className="kp-tool-result-error" data-testid="tool-result-load-more-error">
+      <span role="alert">${message}</span>
       <div className="kp-block-subactions">
         ${!isConflict && html`
           <${SmallButton} onClick=${() => void results.loadMore(executionId, 1)}>다시 시도<//>

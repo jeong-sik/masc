@@ -221,13 +221,16 @@ describe('a chat message the server did not take', () => {
     send('first')
     write('second')
     await act(refuse)
-    const waiting = (await why()).closest<HTMLElement>('[role=alert]')!
+    const alert = (await why()).closest<HTMLElement>('[role=alert]')!
+    const waiting = alert.closest<HTMLElement>('.kp-unsent')!
     expect(box().value).toBe('second')
 
     write('')
     expect(asksBeforeLeaving()).toBe(true)
     write('second')
-    fireEvent.click(within(waiting).getByRole('button', { name: '입력칸으로 되돌리기' }))
+    const restoreBtn = within(waiting).getByRole('button', { name: '입력칸으로 되돌리기' })
+    expect(alert.contains(restoreBtn)).toBe(false)
+    fireEvent.click(restoreBtn)
     expect(box().value).toBe('first\n\nsecond')
     expect(within(document.body).queryByText('first')).toBeNull()
   })
@@ -578,7 +581,11 @@ describe('a waiting message that is cancelled', () => {
     write('second')
     await cancelWaiting()
     expect(box().value).toBe('second')
-    fireEvent.click(within(screen.getByText('first').closest<HTMLElement>('[role=status]')!).getByRole('button', { name: '지우기' }))
+    const status = screen.getByText('first').closest<HTMLElement>('[role=status]')!
+    const waiting = status.closest<HTMLElement>('.kp-unsent')!
+    const discardBtn = within(waiting).getByRole('button', { name: '지우기' })
+    expect(status.contains(discardBtn)).toBe(false)
+    fireEvent.click(discardBtn)
     expect(screen.queryByText('first')).toBeNull()
     expect(box().value).toBe('second')
   })

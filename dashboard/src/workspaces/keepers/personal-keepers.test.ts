@@ -1108,6 +1108,13 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     await waitFor(() => {
       expect(view.getByTestId('ma-conversation-error')).toBeTruthy()
     }, { timeout: 2000 })
+    const convError = view.getByTestId('ma-conversation-error')
+    expect(convError.getAttribute('role')).toBeNull()
+    const convAlert = convError.querySelector('[role="alert"]')
+    const convRetryBtn = convError.querySelector('button')
+    expect(convAlert).not.toBeNull()
+    expect(convRetryBtn).not.toBeNull()
+    expect(convAlert?.contains(convRetryBtn!)).toBe(false)
     expect(conversationReads).toBe(2)
     expect(view.container.textContent).toContain('Shown answer')
 

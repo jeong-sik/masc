@@ -179,8 +179,8 @@ export function OutlinePanel(props: {
       return html`<p className="kp-outline-note">${observed.reason ?? '개요가 없습니다.'}</p>`
     case 'failed':
       return html`
-        <div className="kp-outline-note" role="alert" data-testid="code-outline-failed">
-          <span>${outlineFailureText(observed.error)}</span>
+        <div className="kp-outline-note" data-testid="code-outline-failed">
+          <span role="alert">${outlineFailureText(observed.error)}</span>
           <button type="button" className="rich-code-btn" onClick=${props.onRetry}>다시</button>
         </div>
       `

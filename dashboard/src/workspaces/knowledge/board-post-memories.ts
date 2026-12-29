@@ -105,8 +105,8 @@ export function BoardPostMemories() {
 
   if (read.kind === 'failed') {
     return html`
-      <div className="kn-notice kn-notice--err" role="alert">
-        같은 글에서 나온 기억을 읽지 못했습니다. ${read.error.message}
+      <div className="kn-notice kn-notice--err">
+        <span role="alert">같은 글에서 나온 기억을 읽지 못했습니다. ${read.error.message}</span>
         <button type="button" className="btn-ghost btn-sm" onClick=${() => { void loadBoardPostMemories('manual') }}>다시 불러오기</button>
       </div>
     `

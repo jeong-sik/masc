@@ -108,7 +108,7 @@
 .ct-decision-meta a { color: var(--info-fg); gap: var(--sp-1); white-space: nowrap; min-height: 28px; }
 .ct-decision-meta code { overflow-wrap: anywhere; }
 .ct-feedback { display: flex; gap: var(--sp-2); align-items: center; color: var(--ok-fg); font-size: var(--fs-13); }
-.ct-feedback[role="alert"] { color: var(--warn-fg); }
+.ct-feedback[data-tone="warn"] { color: var(--warn-fg); }
 .ct-feedback button { color: inherit; cursor: pointer; }
 .ct-outcome:is([data-state="approved"], [data-state="answered"]) { color: var(--ok-fg); }
 .ct-outcome[data-state="rejected"] { color: var(--err-fg); }
@@ -126,8 +126,8 @@
   font-weight: 580;
 }
 .ct-recorded-pair .ct-selection svg { flex: none; }
-.ct-recorded span[role="alert"] { color: var(--warn-fg); font-size: var(--fs-13); }
-.ct-recorded span[role="alert"] button { padding: var(--sp-1) var(--sp-2); margin-left: var(--sp-2); }
+.ct-recorded .ct-recorded-err { color: var(--warn-fg); font-size: var(--fs-13); }
+.ct-recorded .ct-recorded-err button { padding: var(--sp-1) var(--sp-2); margin-left: var(--sp-2); }
 .ct-followup {
   display: flex;
   flex-direction: column;

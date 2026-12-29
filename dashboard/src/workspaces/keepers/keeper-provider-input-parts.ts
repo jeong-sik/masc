@@ -22,8 +22,8 @@ function PartReadStatus({ state, onRead }: { readonly state: PartText | undefine
   if (state?.kind === 'loading') return html`<p className="kpt-note" role="status">불러오는 중…</p>`
   if (state?.kind !== 'failed') return null
   return html`
-    <div className="ap-error" role="alert">
-      읽지 못했습니다: ${state.why}
+    <div className="ap-error">
+      <span role="alert">읽지 못했습니다: ${state.why}</span>
       <button className="btn-ghost" type="button" onClick=${onRead}>다시 시도</button>
     </div>
   `

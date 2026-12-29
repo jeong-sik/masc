@@ -472,8 +472,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
         ${!mobile && toolbar}
 
         ${problem && html`
-          <div className="read-state read-state--err" role="alert">
-            <div className="read-state-words"><p>${UNREAD[problem.read].says}: ${problem.message}</p></div>
+          <div className="read-state read-state--err">
+            <div className="read-state-words" role="alert"><p>${UNREAD[problem.read].says}: ${problem.message}</p></div>
             <${RefreshButton}
               label="다시 읽기"
               targetLabel=${UNREAD[problem.read].name}

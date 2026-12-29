@@ -24,8 +24,10 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: newfonts }
-          - { os: ubuntu-24.04, what: oldfonts }
+          - { os: ubuntu-24.04, what: same }
+          - { os: macos-26, what: same }
+          - { os: ubuntu-24.04, what: pace }
+          - { os: macos-26, what: pace }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

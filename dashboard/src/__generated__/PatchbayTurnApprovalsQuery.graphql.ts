@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<e525ebbe9a03f0a0ffb3b2612d4b79f3>>
- * @relayHash 9951cb48778026474a6346a54b1c77a8
+ * @generated SignedSource<<50484f81df08b2b699df89cf3ff6bed9>>
+ * @relayHash 043678bf85dbc3d3a9a481a3d62a11bc
  * @lightSyntaxTransform
  */
 
@@ -8,12 +8,14 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID e2571ff847884b1923d365ee05eb9899e447ad0cce8c94bbda7748826f07d9a6
+// @relayRequestID 18151d3f1c08b5a515bf15568a04316df019efec5e0afa2885f556784b9139c6
 
 import { ConcreteRequest } from 'relay-runtime';
 export type DashboardGateApprovalQueuePhase = "BLOCKED" | "HUMAN_REQUIRED" | "JUDGING" | "QUEUED" | "%future added value";
 export type DashboardGateDecisionKind = "APPROVE" | "REJECT" | "%future added value";
 export type DashboardGateDecisionSource = "ALWAYS_ALLOWED" | "AUTO_JUDGE" | "HUMAN_OPERATOR" | "%future added value";
+export type KeeperTurnOutcome = "CANCELLED" | "CLOSE_MISSING" | "COMPLETED" | "ERRORED" | "PROCESS_EXITED" | "ROLLED_OVER" | "SAVE_FAILED" | "STALE_SAVE" | "%future added value";
+export type PatchbayCableTurnBoundary = "LOG_START" | "READ_ERROR" | "WINDOW_LIMIT" | "%future added value";
 export type DashboardGateTurnInput = {
   keeperName: string;
   turnRef: string;
@@ -46,6 +48,18 @@ export type PatchbayTurnApprovalsQuery$data = {
       readonly __typename: "DashboardGateRecentResolvedReady";
       readonly items: ReadonlyArray<{
         readonly approvalId: string;
+        readonly continuationHistory: {
+          readonly attempts: ReadonlyArray<{
+            readonly callsUntil: number;
+            readonly closedAt: number;
+            readonly openedAt: number;
+            readonly outcome: KeeperTurnOutcome;
+            readonly turnRef: string;
+          }>;
+          readonly boundary: PatchbayCableTurnBoundary;
+          readonly runningRef: string | null | undefined;
+          readonly runningSince: number | null | undefined;
+        } | null | undefined;
         readonly decisionKind: DashboardGateDecisionKind;
         readonly decisionSource: DashboardGateDecisionSource;
         readonly heldTool: string | null | undefined;
@@ -248,6 +262,78 @@ v7 = [
                     "kind": "ScalarField",
                     "name": "decisionSource",
                     "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "concreteType": "PatchbayCableTurnHistory",
+                    "kind": "LinkedField",
+                    "name": "continuationHistory",
+                    "plural": false,
+                    "selections": [
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "boundary",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "runningSince",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "runningRef",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "concreteType": "PatchbayCableTurnAttempt",
+                        "kind": "LinkedField",
+                        "name": "attempts",
+                        "plural": true,
+                        "selections": [
+                          (v4/*:: as any*/),
+                          {
+                            "alias": null,
+                            "args": null,
+                            "kind": "ScalarField",
+                            "name": "openedAt",
+                            "storageKey": null
+                          },
+                          {
+                            "alias": null,
+                            "args": null,
+                            "kind": "ScalarField",
+                            "name": "closedAt",
+                            "storageKey": null
+                          },
+                          {
+                            "alias": null,
+                            "args": null,
+                            "kind": "ScalarField",
+                            "name": "callsUntil",
+                            "storageKey": null
+                          },
+                          {
+                            "alias": null,
+                            "args": null,
+                            "kind": "ScalarField",
+                            "name": "outcome",
+                            "storageKey": null
+                          }
+                        ],
+                        "storageKey": null
+                      }
+                    ],
+                    "storageKey": null
                   }
                 ],
                 "storageKey": null
@@ -313,16 +399,16 @@ return {
     "selections": (v7/*:: as any*/)
   },
   "params": {
-    "cacheID": "9951cb48778026474a6346a54b1c77a8",
-    "id": "e2571ff847884b1923d365ee05eb9899e447ad0cce8c94bbda7748826f07d9a6",
+    "cacheID": "043678bf85dbc3d3a9a481a3d62a11bc",
+    "id": "18151d3f1c08b5a515bf15568a04316df019efec5e0afa2885f556784b9139c6",
     "metadata": {},
     "name": "PatchbayTurnApprovalsQuery",
     "operationKind": "query",
-    "text": "query PatchbayTurnApprovalsQuery(\n  $turn: DashboardGateTurnInput!\n) {\n  dashboardGate(forTurn: $turn) {\n    approvalQueue {\n      __typename\n      ... on DashboardGateApprovalQueueReady {\n        items {\n          approvalId\n          keeperName\n          origin {\n            turnRef\n          }\n          toolName\n          heldTool\n          requestedAt\n          phase\n          waitsForPerson\n        }\n      }\n    }\n    recentResolved {\n      __typename\n      ... on DashboardGateRecentResolvedReady {\n        items {\n          approvalId\n          keeperName\n          turnRef\n          toolName\n          heldTool\n          resolvedAt\n          decisionKind\n          decisionSource\n        }\n        page {\n          windowMinutes\n          truncated\n          scanExhausted\n        }\n      }\n    }\n  }\n}\n"
+    "text": "query PatchbayTurnApprovalsQuery(\n  $turn: DashboardGateTurnInput!\n) {\n  dashboardGate(forTurn: $turn) {\n    approvalQueue {\n      __typename\n      ... on DashboardGateApprovalQueueReady {\n        items {\n          approvalId\n          keeperName\n          origin {\n            turnRef\n          }\n          toolName\n          heldTool\n          requestedAt\n          phase\n          waitsForPerson\n        }\n      }\n    }\n    recentResolved {\n      __typename\n      ... on DashboardGateRecentResolvedReady {\n        items {\n          approvalId\n          keeperName\n          turnRef\n          toolName\n          heldTool\n          resolvedAt\n          decisionKind\n          decisionSource\n          continuationHistory {\n            boundary\n            runningSince\n            runningRef\n            attempts {\n              turnRef\n              openedAt\n              closedAt\n              callsUntil\n              outcome\n            }\n          }\n        }\n        page {\n          windowMinutes\n          truncated\n          scanExhausted\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "ff5d9cac05fac9b42d079b785262c77c";
+(node as any).hash = "a64c163699a66438f2441c9dc5ff3e3b";
 
 export default node;

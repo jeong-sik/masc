@@ -178,6 +178,8 @@ export function saveRequest(config: SubscriptionConfig, subscriptions: readonly 
 
 /** A subscription as the rack draws it: from one output of a module to a Keeper. */
 export interface SubscriptionLink extends SubscriptionEntry {
+  /** A live worker whose predecessor's reading is still in the cache. */
+  readonly replacementId: string | null
   /**
    * The module the subscription names: the one of its installation and run, or the one of its installation whose
    * run no worker record states. null when the rack has neither.
@@ -211,10 +213,14 @@ export function linkSubscriptions(rack: Rack, config: SubscriptionConfig): reado
     const installed = modules.filter((module) => module.installationId === entry.subscription.installationId)
     const inRun = installed.filter((module) => module.runId === entry.subscription.runId)
     const module = inRun.find((candidate) => candidate.live) ?? inRun[0] ?? installed.find((candidate) => candidate.runId === null)
-    if (module === undefined) return { ...entry, moduleId: null, runUnknown: false, keeperMayRead: null }
+    if (module === undefined) return { ...entry, moduleId: null, runUnknown: false, keeperMayRead: null, replacementId: null }
     const visibility = module.wiring !== null && module.wiring.ok ? module.wiring.value.visibility : null
+    const differentWorker = entry.reading?.kind === 'reading' && module.instance !== null
+      && entry.reading.instanceId !== module.instance.instance_id
     return {
       ...entry,
+      reading: differentWorker ? null : entry.reading,
+      replacementId: differentWorker && module.live ? module.instance?.instance_id ?? null : null,
       moduleId: module.id,
       runUnknown: module.runId === null,
       keeperMayRead: visibility === null ? null : keeperMayRead(visibility, entry.subscription.keeperName),
@@ -232,7 +238,7 @@ export type SubscriptionState = 'unread' | 'read' | 'unavailable' | 'keeper_cann
 /**
  * `unread`: the worker left observations the Keeper has not acknowledged. `keeper_cannot_read`: the operator reads
  * the module and the subscribing Keeper may not, so its turn finds the subscription unavailable. `unknown`: the
- * server sent no reader state.
+ * server sent no reader state for this worker.
  */
 export function subscriptionState(link: SubscriptionLink): SubscriptionState {
   if (link.reading !== null && link.reading.kind === 'unavailable') return 'unavailable'
@@ -244,5 +250,5 @@ export function subscriptionState(link: SubscriptionLink): SubscriptionState {
 /** Whether the Keeper finds references to new observations through the subscription in its next turn. */
 export function reachesKeeper(link: SubscriptionLink): boolean {
   const state = subscriptionState(link)
-  return state === 'unread' || state === 'read' || state === 'unknown'
+  return state === 'unread' || state === 'read'
 }

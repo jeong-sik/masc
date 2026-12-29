@@ -6,6 +6,7 @@ import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
+import { readLaneAddons } from './addon-address'
 import { rackOf } from './addon-rack'
 import {
   decodeSubscriptionConfig, reachesKeeper, saveRequest, subscribedKeepers, linkSubscriptions, subscriptionState, withSubscription,
@@ -18,7 +19,7 @@ const subscription = (keeper: string, run: string, installation: string, output 
   ({ keeper_name: keeper, run_id: run, installation_id: installation, output_id: output, wake })
 
 const reading = (over: Record<string, unknown> = {}) =>
-  ({ instance_id: 'w-1', after_sequence: 2, latest_sequence: 5, new_observations: true, replaced: false, ...over })
+  ({ instance_id: 'w-documents', after_sequence: 2, latest_sequence: 5, new_observations: true, replaced: false, ...over })
 
 function inspectAnswer(over: Record<string, unknown> = {}) {
   const read = subscription('sensei', 'study', 'documents')
@@ -39,7 +40,7 @@ describe('decodeSubscriptionConfig', () => {
     expect(config.entries).toEqual([
       {
         subscription: { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'changes', wake: false },
-        reading: { kind: 'reading', instanceId: 'w-1', afterSequence: 2, latestSequence: 5, newObservations: true, replaced: false },
+        reading: { kind: 'reading', instanceId: 'w-documents', afterSequence: 2, latestSequence: 5, newObservations: true, replaced: false },
       },
       {
         subscription: { keeperName: 'deshi', runId: 'study', installationId: 'gone', outputId: 'changes', wake: false },
@@ -122,13 +123,28 @@ describe('linkSubscriptions', () => {
     const names = [subscription('sensei', 'study', 'private'), subscription('sensei', 'study', 'mine'), subscription('deshi', 'study', 'mine')]
     const links = linkSubscriptions(rack, decodeSubscriptionConfig({
       source_path: '/cfg/lane-subscriptions.toml', source_revision: 'd'.repeat(64),
-      subscriptions: names, reader_states: names.map((name) => ({ subscription: name, ...reading() })),
+      subscriptions: names, reader_states: names.map((name) => ({ subscription: name, ...reading({ instance_id: `w-${name.installation_id}` }) })),
     }))
     expect(links.map((link) => [link.subscription.keeperName, link.moduleId, subscriptionState(link), reachesKeeper(link)])).toEqual([
       ['sensei', 'private', 'keeper_cannot_read', false],
       ['sensei', 'mine', 'unread', true],
       ['deshi', 'mine', 'keeper_cannot_read', false],
     ])
+  })
+
+  it('excludes unconfirmed readings from reachable Keepers even when sequence numbers match', () => {
+    const rack = rackOf({
+      configuration: { directory: '/cfg', complete: true, issues: [], declarations: [declaration('documents', 'w-documents')] },
+      instances: [worker('documents', 'study')], rows: [], coverage: [],
+    }, [])
+    const name = subscription('sensei', 'study', 'documents')
+    const previous = reading({ instance_id: 'before', after_sequence: 1, latest_sequence: 1, new_observations: false })
+    const [link] = linkSubscriptions(rack, decodeSubscriptionConfig(inspectAnswer({
+      subscriptions: [name], reader_states: [{ subscription: name, ...previous }],
+    })))
+    expect(subscriptionState(link!)).toBe('unknown')
+    expect(reachesKeeper(link!)).toBe(false)
+    expect(link!.reading).toBeNull()
   })
 
   it('puts a subscription beside a module that has no worker record, whose run it cannot check', () => {
@@ -210,7 +226,7 @@ describe('saving subscriptions', () => {
   })
 })
 
-describe('AddonsTab subscription save token guard', () => {
+describe('AddonsTab subscription reads and saves', () => {
   const originalFetch = globalThis.fetch
 
   beforeEach(() => {
@@ -229,33 +245,80 @@ describe('AddonsTab subscription save token guard', () => {
     resetAuthStateForTests()
   })
 
-  it('prevents a stale subscription save from unlocking or overwriting a newer save after same-epoch access toggle', async () => {
-    const json = (body: unknown, status = 200) =>
-      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
-    const rackPayload = {
-      configuration: {
-        directory: '/cfg', complete: true, issues: [],
-        declarations: [{
-          id: 'documents', source_path: '/cfg/documents.toml', enabled: true, instance_id: 'w-documents',
-          source_revision: 'src-documents', desired_revision: 'rev-documents',
-          application: { kind: 'applied', instance_id: 'w-documents' }, title: null, ui_category: null,
-        }],
-      },
-      instances: [{
-        instance_id: 'w-documents', addon_id: 'documents', title: 'Documents', revision: 'r1', incarnation: 'i1',
-        run_id: 'study', runtime_presence: 'live', phase: { kind: 'attached' }, observation_seq: 1, rows_count: 0,
-        action_schema: null,
-        configuration: { id: 'documents', source_path: '/cfg/documents.toml', revision: 'rev-documents' },
-        binding: { sources: [] }, visibility: { kind: 'shared' },
-        package: { outputs: { changes: {} }, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' },
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+  const rackPayload = (instanceId = 'w-documents') => ({
+    configuration: {
+      directory: '/cfg', complete: true, issues: [],
+      declarations: [{
+        id: 'documents', source_path: '/cfg/documents.toml', enabled: true, instance_id: instanceId,
+        source_revision: 'src-documents', desired_revision: 'rev-documents',
+        application: { kind: 'applied', instance_id: instanceId }, title: null, ui_category: null,
       }],
-      rows: [],
-      coverage: [],
-    }
+    },
+    instances: [{
+      instance_id: instanceId, addon_id: 'documents', title: 'Documents', revision: 'r1', incarnation: 'i1',
+      run_id: 'study', runtime_presence: 'live', phase: { kind: 'attached' }, observation_seq: 1, rows_count: 0,
+      action_schema: null,
+      configuration: { id: 'documents', source_path: '/cfg/documents.toml', revision: 'rev-documents' },
+      binding: { sources: [] }, visibility: { kind: 'shared' },
+      package: { outputs: { changes: {} }, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' },
+    }],
+    rows: [],
+    coverage: [],
+  })
+
+  it('holds back a previous worker’s reading until one inspect of the replacement answers', async () => {
+    const name = subscription('sensei', 'study', 'documents')
+    let worker = 'first'
+    let inspections = 0
+    let answer = () => {}
+    const held = new Promise<void>(resolve => { answer = resolve })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData(rackPayload(worker)))
+      if (url.startsWith('/api/v1/lane-addons/asks')) return json({ asks: [] })
+      if (url.startsWith('/api/v1/lane-addons/subscriptions')) {
+        inspections++
+        const initial = worker === 'first'
+        if (!initial) await held
+        return json(inspectAnswer({
+          subscriptions: [name],
+          reader_states: [{ subscription: name, ...reading({
+            instance_id: worker, after_sequence: initial ? 1 : 0, latest_sequence: 1,
+            new_observations: !initial, replaced: !initial,
+          }) }],
+        }))
+      }
+      return json({})
+    }) as typeof fetch
+    const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const row = () => container.querySelector('[data-testid="addon-module-facts"] [data-subscriber="sensei"]')
+    const state = () => row()?.getAttribute('data-subscription')
+    await waitFor(() => expect(container.querySelector('button[data-module-id="documents"]')).not.toBeNull())
+    fireEvent.click(container.querySelector('button[data-module-id="documents"]')!)
+    await waitFor(() => expect(state()).toBe('read'))
+    expect(inspections).toBe(1)
+    worker = 'replacement'
+    const readRack = () => act(async () => { await readLaneAddons('manual') })
+    await readRack()
+    await waitFor(() => expect(inspections).toBe(2))
+    expect(state()).toBe('unknown')
+    expect(row()?.textContent).not.toContain('1/1')
+    expect(container.querySelector('[data-effect="keeper_reads"]')).toBeNull()
+    await readRack()
+    await act(async () => { answer() })
+    await waitFor(() => expect(state()).toBe('unread'))
+    expect(row()?.textContent).toContain('0/1')
+    await readRack()
+    expect(inspections).toBe(2)
+  })
+
+  it('prevents a stale subscription save from unlocking or overwriting a newer save after same-epoch access toggle', async () => {
     const pendingSaves: Array<(res: Response) => void> = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData(rackPayload))
+      if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData(rackPayload()))
       if (url.startsWith('/api/v1/lane-addons/asks')) return json({ asks: [] })
       if (url.startsWith('/api/v1/lane-addons/subscriptions')) {
         const body = JSON.parse(String(init?.body ?? '{}')) as { readonly operation?: string }

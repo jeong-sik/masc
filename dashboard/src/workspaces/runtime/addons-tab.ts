@@ -166,6 +166,18 @@ function privateStudio(declaration: LaneAddonDeclaration): boolean {
 const WHOLE_RACK_KEY = ''
 const SUBSCRIPTIONS_CACHE_KEY = 'runtime:lane-subscriptions'
 
+function readSubscriptions(reason: 'mount' | 'manual' | 'sse') {
+  if (!canManageWorkspaceContent(authSession.peek())) return Promise.resolve()
+  return resourceCache.fetch<SubscriptionConfig>(
+    SUBSCRIPTIONS_CACHE_KEY,
+    (signal) => apiMutate<SubscriptionConfig>('POST', SUBSCRIPTIONS_PATH, { operation: 'inspect' }, {
+      signal,
+      decode: decodeSubscriptionConfig,
+    }),
+    { ttlMs: 15_000, topics: [], reason },
+  )
+}
+
 interface CreateDeclarationDraft extends DeclarationChoices {
   readonly edited: boolean
   readonly fileName: string
@@ -252,6 +264,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const [kbdModuleId, setKbdModuleId] = useState<string | null>(null)
   const [subscriptionsSaving, setSubscriptionsSaving] = useState(false)
   const subscriptionsSavingRef = useRef<symbol | null>(null)
+  const inspectedReplacements = useRef(new Set<string>())
   const [impactRead, refreshImpact] = useReducer((request: number) => request + 1, 0)
   /** Declaration saves answered after their card was gone: the card that is drawn then reads its file again. */
   const [lateDeclarationSaves, setLateDeclarationSaves] = useState(0)
@@ -357,17 +370,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
       // The whole subscription configuration is the operator's to read. The server answers an inspect on the POST
       // route a save uses, and for each subscription it syncs the reader's cursor to disk under the lock the
       // Keepers' turns take: it is asked for when the tab opens, on a refresh by hand, after a save and when the
-      // stream comes back, and not each time the Lanes change.
-      subscriptionsReason !== null && hasAdminAddonAccess()
-        ? resourceCache.fetch<SubscriptionConfig>(
-            SUBSCRIPTIONS_CACHE_KEY,
-            (signal) => apiMutate<SubscriptionConfig>('POST', SUBSCRIPTIONS_PATH, { operation: 'inspect' }, {
-              signal,
-              decode: decodeSubscriptionConfig,
-            }),
-            { ttlMs: 15_000, topics: [], reason: subscriptionsReason },
-          )
-        : Promise.resolve(),
+      // stream comes back. A replacement worker also needs one fresh reading below.
+      subscriptionsReason !== null ? readSubscriptions(subscriptionsReason) : Promise.resolve(),
     ]).then(() => {
       if (mountedRef.current && isEpochCurrent(startEpoch)) markViewSynced()
     })
@@ -434,6 +438,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     observingRef.current.clear()
     setObservingIds(new Set())
     subscriptionsSavingRef.current = null
+    inspectedReplacements.current.clear()
     setSubscriptionsSaving(false)
     setBanner(null)
     if (!canUseAddons) {
@@ -560,7 +565,21 @@ export function AddonsTab(props: WorkspaceViewProps) {
     : allKnownInstances.filter((i) => i.instance_id === addressedInstanceId)
   const addressedRetained = addressedRows.length > 0 && addressedRows.every((i) => i.runtime_presence !== 'live')
   // null: not read (this session is not the operator's, or the read is out or failed). Not the same as none.
-  const subscriptions = rack !== null && subscriptionsObs.kind === 'value' ? linkSubscriptions(rack, subscriptionsObs.data) : null
+  const subscriptionConfig = canAdminAddons && subscriptionsObs.kind === 'value' ? subscriptionsObs.data : null
+  const subscriptions = useMemo(() => rack && subscriptionConfig ? linkSubscriptions(rack, subscriptionConfig) : null,
+    [rack, subscriptionConfig])
+  useEffect(() => {
+    if (!subscriptions || subscriptionsSaving || subscriptionsObs.kind !== 'value' || subscriptionsObs.stale) return
+    const changed = new Set(subscriptions.flatMap(link => link.replacementId === null ? [] : [link.replacementId]))
+    const needsRead = [...changed].some(id => !inspectedReplacements.current.has(id))
+    // Remember the attempt even if the next inspect still reports the predecessor.
+    // Another observation of this worker must not cause a disk sync per event.
+    inspectedReplacements.current = changed
+    if (needsRead && isEpochCurrent(epoch) && hasAdminAddonAccess()) {
+      resourceCache.invalidateKey(SUBSCRIPTIONS_CACHE_KEY)
+      void readSubscriptions('sse')
+    }
+  }, [epoch, subscriptions, subscriptionsObs, subscriptionsSaving])
   // A save replaces the whole configuration and names the revision this render read. The configuration is read
   // again after it, also when it was refused: a refusal usually means the file moved since.
   const saveSubscriptions = async (config: SubscriptionConfig, next: readonly LaneSubscription[], done: string) => {

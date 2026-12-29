@@ -203,7 +203,6 @@ function effectLine(effect: RackEffect) {
   }
 }
 
-/** Where a Keeper stands in the observations of an output it subscribes to. */
 function moveNote(links: readonly SubscriptionLink[], subscription: LaneSubscription, runId: string): string {
   const target = subscriptionAtDestination(links, subscription, runId)
   return target
@@ -211,11 +210,13 @@ function moveNote(links: readonly SubscriptionLink[], subscription: LaneSubscrip
     : ' · 옮긴 구독은 이 묶음의 관측을 처음부터 읽음'
 }
 
+/** Where a Keeper stands in the observations of an output it subscribes to. */
 function readingText(link: SubscriptionLink): string {
   const { reading } = link
   if (reading !== null && reading.kind === 'unavailable') return `읽지 못함 · ${reading.reason}`
   // What the server sent was read with the operator's access, which says nothing of a Keeper that may not read the module.
   if (link.keeperMayRead === false) return '이 Keeper는 이 모듈을 읽을 수 없음 · 모듈의 읽을 수 있는 사람에 들지 않음'
+  if (link.replacementId !== null) return 'worker가 바뀜 · 읽은 위치 미확인'
   if (reading === null) return '읽는 자리 모름'
   return `${reading.newObservations ? '안 읽은 관측 있음' : '다 읽음'} ${reading.afterSequence}/${reading.latestSequence}${reading.replaced ? ' · worker가 바뀜' : ''}`
 }

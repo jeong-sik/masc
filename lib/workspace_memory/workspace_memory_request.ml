@@ -1,8 +1,8 @@
 module Ledger = Workspace_memory_ledger
 module Index = Keeper_memory_search_index
+module Plan = Workspace_memory_search_plan
 
 type error =
-  | Invalid_limit
   | Render_failed of string
   | Index_unavailable of string
   | Invalid_batch of string
@@ -11,17 +11,20 @@ type error =
   | Invalid_size of int
 
 type size = Fill_frame | Up_to of int
+type search = Selected_only | Planned of Plan.t
 
 type row =
   { fact : Ledger.pending_fact
   ; neighbors : Ledger.pending_fact list
   ; previous_claims : string list
+  ; omitted_neighbors : int
   }
 
 type ids =
   { claim_ids : (string * string) list
   ; conflict_ids : (string * string) list
   ; selected_ids : (string * Ledger.pending_fact) list
+  ; other_sources : int
   }
 
 type batch =
@@ -34,15 +37,14 @@ type batch =
   }
 
 let error_to_string = function
-  | Invalid_limit -> "workspace curator neighbor limit must be nonnegative"
   | Render_failed detail -> "workspace curator prompt render: " ^ detail
   | Index_unavailable detail -> "workspace curator neighbor index: " ^ detail
   | Invalid_batch detail -> "workspace curator inconsistent request: " ^ detail
   | Measure_failed detail -> "workspace curator request size: " ^ detail
   | Exceeds_frame { fact; bytes; frame } ->
     Printf.sprintf
-      "workspace curator: the oldest pending fact %s with its neighbors needs %d request bytes; \
-       the receiving Add-on declares a %d-byte frame"
+      "workspace curator: the oldest pending fact %s alone needs %d request bytes \
+       in a %d-byte input frame"
       (Yojson.Safe.to_string (Ledger.fact_ref_to_json fact)) bytes frame
   | Invalid_size count -> Printf.sprintf "workspace curator batch size must be at least one fact, got %d" count
 
@@ -51,8 +53,7 @@ open Result.Syntax
 module Fact_map = Ledger.Fact_map
 module String_map = Map.Make (String)
 
-let keeper_id = function
-  | Ledger.Ordinary { keeper_id; _ } | Ledger.Source_bound { keeper_id; _ } -> keeper_id
+let keeper_id = Ledger.fact_keeper_id
 
 let path_json = function
   | Ledger.Ordinary _ -> `Null
@@ -131,13 +132,15 @@ let build ~ledger rows =
         | None -> Error "a previous claim is outside the claim table") row.previous_claims in
       Ok ((id, row.fact),
           `Assoc ["id", `String id; "neighbors", `List (List.map (fun id -> `String id) neighbors);
+                  "omitted_neighbors", `Int row.omitted_neighbors;
                   "previous_claims", `List (List.map (fun id -> `String id) previous)]))
       rows in
   Ok (`Assoc ["new_facts", `List (List.map snd new_facts); "facts", `List (List.rev shown);
               "claims", `List claim_rows; "conflicts", `List conflict_rows],
       { claim_ids = List.rev claims.listed
       ; conflict_ids = List.rev conflicts.listed
-      ; selected_ids = List.map fst new_facts })
+      ; selected_ids = List.map fst new_facts
+      ; other_sources = numbering.count - List.length new_facts })
 
 let render_batch ~render ~ledger ~index_stats rows =
   let* input, ids = build ~ledger rows |> Result.map_error (fun detail -> Invalid_batch detail) in
@@ -145,24 +148,86 @@ let render_batch ~render ~ledger ~index_stats rows =
   Ok { rows; selected = List.map (fun (row : row) -> row.fact) rows; input; rendered_prompt; ids; index_stats }
 
 let selected_ids batch = batch.ids.selected_ids
+let other_sources batch = batch.ids.other_sources
 let claim_ids batch = batch.ids.claim_ids
 let conflict_ids batch = batch.ids.conflict_ids
+
+let needs_search ~current batch =
+  match batch.selected with
+  | [] -> false
+  | first :: rest ->
+    let owner = keeper_id first.fact in
+    let other (f : Ledger.pending_fact) = not (String.equal owner (keeper_id f.fact)) in
+    let several_owners = List.exists other rest in
+    let shown =
+      List.fold_left (fun known (f : Ledger.pending_fact) -> Fact_map.add f.fact () known)
+        Fact_map.empty batch.selected
+    in
+    List.exists (fun (f : Ledger.pending_fact) ->
+      (several_owners || other f) && not (Fact_map.mem f.fact shown)) current
+;;
 
 (* Rows ranked so far, newest first, for the first [count] pending facts. *)
 type ranked = { rows_rev : row list; count : int }
 
 let query (fact : Ledger.pending_fact) = keeper_id fact.fact, fact.claim
 
+(* BM25 scores from different queries are not comparable. Visit each rank in
+   turn, original first, so a frame cut can still show a translated hit before
+   a page of weaker matches. Keep identities, never text or generated words. *)
+let combine sources lists =
+  let rec round seen rev lists =
+    let step (seen, rev, later) = function
+      | [] -> seen, rev, later
+      | (ordinal, _) :: tail ->
+        let (item : Ledger.pending_fact) = sources.(ordinal) in
+        let later = if List.is_empty tail then later else tail :: later in
+        if Fact_map.mem item.fact seen then seen, rev, later
+        else Fact_map.add item.fact () seen, item :: rev, later
+    in
+    let seen, rev, later = List.fold_left step (seen, rev, []) lists in
+    match later with [] -> List.rev rev | _ :: _ -> round seen rev (List.rev later)
+  in
+  round Fact_map.empty [] lists
+;;
+
+let retrieve ~search ~rank ~sources fresh =
+  match search with
+  | Selected_only -> Ok (List.map (fun _ -> []) fresh)
+  | Planned plan ->
+    let probes (fact : Ledger.pending_fact) =
+      match Fact_map.find_opt fact.fact plan with
+      | None -> Error (Invalid_batch "missing search plan for a pending fact")
+      | Some (q : Plan.query) ->
+        let owner = keeper_id fact.fact in
+        let probe text : Index.neighbor_query = { owner; text; limit = q.per_query } in
+        Ok (List.map probe (fact.claim :: q.alternatives))
+    in
+    let* groups = Masc_result_list.map probes fresh in
+    let* hits = rank (List.concat groups)
+      |> Result.map_error (fun error -> Index_unavailable (Index.error_to_string error)) in
+    let rec collect rev hits = function
+      | [] -> if List.is_empty hits then Ok (List.rev rev)
+              else Error (Invalid_batch "search returned unexpected results")
+      | queries :: rest ->
+        let count = List.length queries in
+        let lists = List.take count hits in
+        if List.compare_lengths lists queries <> 0 then Error (Invalid_batch "search missed a query")
+        else collect (combine sources lists :: rev) (List.drop count hits) rest
+    in
+    collect [] hits groups
+;;
+
 (* Rank only the pending facts not ranked yet, below [size]. *)
-let rank_through ~rank ~sources ~previous_claims pending ranked size =
+let rank_through ~search ~rank ~sources ~previous_claims pending ranked size =
   if size <= ranked.count then Ok ranked
   else
-    let fresh = List.filteri (fun index _ -> index >= ranked.count && index < size) pending in
-    let* rankings = rank (List.map query fresh)
-      |> Result.map_error (fun error -> Index_unavailable (Index.error_to_string error)) in
-    let rows = List.map2 (fun (fact : Ledger.pending_fact) hits ->
+    let fresh = List.drop ranked.count pending |> List.take (size - ranked.count) in
+    let* rankings = retrieve ~search ~rank ~sources fresh in
+    let rows = List.map2 (fun (fact : Ledger.pending_fact) neighbors ->
       { fact
-      ; neighbors = List.map (fun (ordinal, _) -> sources.(ordinal)) hits
+      ; neighbors
+      ; omitted_neighbors = 0
       ; previous_claims = Option.value ~default:[] (Ledger.Fact_map.find_opt fact.fact previous_claims) })
       fresh rankings in
     Ok { rows_rev = List.rev_append rows ranked.rows_rev; count = size }
@@ -171,19 +236,19 @@ let rank_through ~rank ~sources ~previous_claims pending ranked size =
    whole preparation's work on the batch it keeps. *)
 let unranked = { Index.index_builds = 0; indexed_rows = 0; queries_executed = 0 }
 
-let prepare ~neighbor_limit ~render ~ledger ~current ~previous_claims ~pending ~size ~frame ~measure =
+let prepare ~search ~render ~ledger ~current ~previous_claims ~pending ~size ~frame ~measure =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
-  if neighbor_limit < 0 then Error Invalid_limit
-  else match size, pending with
+  match size, pending with
   | Up_to count, _ when count < 1 -> Error (Invalid_size count)
   | (Fill_frame | Up_to _), [] -> Ok None
   | (Fill_frame | Up_to _), (oldest : Ledger.pending_fact) :: _ ->
-    let sources = Array.of_list current and total = List.length pending in
-    let search ~rank =
+    let inventory = match search with Selected_only -> [] | Planned _ -> current in
+    let sources = Array.of_list inventory and total = List.length pending in
+    let fill ~rank =
       (* The oldest [prefix] facts, ranked and rendered, and the bytes the
          caller would send for them. *)
       let attempt ranked prefix =
-        let* ranked = rank_through ~rank ~sources ~previous_claims pending ranked prefix in
+        let* ranked = rank_through ~search ~rank ~sources ~previous_claims pending ranked prefix in
         let rows = List.take prefix (List.rev ranked.rows_rev) in
         let* batch = render_batch ~render ~ledger ~index_stats:unranked rows in
         let* bytes = measure batch |> Result.map_error (fun detail -> Measure_failed detail) in
@@ -214,7 +279,9 @@ let prepare ~neighbor_limit ~render ~ledger ~current ~previous_claims ~pending ~
         | [] -> exceeds full_bytes
         | neighbors ->
           let attempt_neighbors count =
-            let trimmed = { row with neighbors = List.take count neighbors } in
+            let trimmed =
+              { row with neighbors = List.take count neighbors
+                       ; omitted_neighbors = List.length neighbors - count } in
             let* batch = render_batch ~render ~ledger ~index_stats:unranked [ trimmed ] in
             let* bytes = measure batch |> Result.map_error (fun detail -> Measure_failed detail) in
             Ok (batch, bytes)
@@ -254,7 +321,52 @@ let prepare ~neighbor_limit ~render ~ledger ~current ~previous_claims ~pending ~
           if single_bytes <= frame then search_between ranked (1, single) target
           else single_or_exceeds single single_bytes in
     let result, stats =
-      Index.with_excluding_owners ~texts:(List.map query current) ~max_results:neighbor_limit search in
+      Index.with_excluding_owners ~texts:(List.map query inventory) fill in
     (* Every ranking this preparation ran, kept or not, is the batch's work. *)
     Result.map (Option.map (fun batch -> { batch with index_stats = stats })) result
+
+type step = Plan_search of string | Classify
+
+let next ~plans ~render_search ~render ~ledger ~current ~previous_claims ~pending ~size ~frame =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
+  let prepare = prepare ~ledger ~current ~previous_claims ~render ~size ~frame in
+  let known (fact : Ledger.pending_fact) = Fact_map.mem fact.fact plans in
+  let bytes batch = String.length batch.rendered_prompt in
+  match List.take_while known pending with
+  | _ :: _ as planned ->
+    (* A smaller classification may leave some subjects for the next ask.
+       Never pay for a second plan or search with a different row's words. *)
+    let+ batch = prepare ~search:(Planned plans) ~pending:planned ~measure:(fun b -> Ok (bytes b)) in
+    Option.map (fun b -> b, Classify) batch
+  | [] ->
+    let pending =
+      if Fact_map.is_empty plans then pending
+      else List.take_while (fun f -> not (known f)) pending
+    in
+    let* batch =
+      prepare ~search:Selected_only ~pending ~measure:(fun b -> Ok (bytes b))
+    in
+    match batch with
+    | None -> Ok None
+    | Some batch when not (needs_search ~current batch) -> Ok (Some (batch, Classify))
+    | Some batch ->
+      let search_prompt batch = render_search (Plan.input (selected_ids batch)) in
+      let render_plan batch =
+        search_prompt batch |> Result.map_error (fun detail -> Render_failed detail)
+      in
+      let* prompt = render_plan batch in
+      if String.length prompt <= frame then Ok (Some (batch, Plan_search prompt))
+      else
+        (* An operator may have supplied a longer search template. Only in
+           this case does the subject list need a second frame measurement. *)
+        let measure b =
+          let+ text = search_prompt b in
+          max (bytes b) (String.length text)
+        in
+        let* smaller = prepare ~search:Selected_only ~pending:batch.selected ~measure in
+        match smaller with
+        | None -> Ok None
+        | Some subset ->
+          let+ prompt = render_plan subset in
+          Some (subset, Plan_search prompt)
 

@@ -11,8 +11,16 @@ const PATH = '/api/v1/dashboard/workspace-memory-curator'
 const ActivitySchema = Schema.Union(
   Schema.Struct({ kind: Schema.Literal('waiting', 'reading_stores') }),
   Schema.Struct({
-    kind: Schema.Literal('preparing_request', 'walking_lane', 'recording_answer'),
+    kind: Schema.Literal('preparing_request', 'recording_answer'),
     facts: Schema.NonNegativeInt,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal('walking_lane'),
+    facts: Schema.NonNegativeInt,
+    visit: Schema.optional(Schema.Union(
+      Schema.Struct({ kind: Schema.Literal('search') }),
+      Schema.Struct({ kind: Schema.Literal('classify'), other_sources: Schema.NonNegativeInt }),
+    )),
   }),
 )
 
@@ -47,12 +55,22 @@ type LastPass = NonNullable<Owner['last_pass']>
 
 const decode = Schema.decodeUnknownSync(AnswerSchema)
 
-function doing({ activity, pending }: Owner): string {
+function doing({ activity, pending }: Owner) {
   switch (activity.kind) {
     case 'waiting': return pending ? '곧 시작합니다.' : '새 기억을 기다리고 있습니다.'
     case 'reading_stores': return 'Keeper들의 기억을 읽고 있습니다.'
     case 'preparing_request': return `기억 ${activity.facts}건을 모델에 물을 준비를 하고 있습니다.`
-    case 'walking_lane': return `기억 ${activity.facts}건을 모델이 분류하고 있습니다.`
+    case 'walking_lane': {
+      const { visit, facts } = activity
+      const count = (n: number) => html`<data value=${n}>${n}</data>`
+      if (visit?.kind === 'search') {
+        return html`<span>기억 ${count(facts)}건과 대조할 원문을 찾기 위해 검색어를 고르고 있습니다.</span>`
+      }
+      if (visit?.kind === 'classify') {
+        return html`<span>기억 ${count(facts)}건을 분류하고 있습니다. 함께 보는 다른 원문은 ${count(visit.other_sources)}건입니다.</span>`
+      }
+      return `기억 ${facts}건을 모델이 분류하고 있습니다.`
+    }
     case 'recording_answer': return `기억 ${activity.facts}건의 분류를 적고 있습니다.`
   }
 }

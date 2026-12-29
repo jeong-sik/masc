@@ -3,14 +3,13 @@
     not call a model or change the ledger. *)
 
 type error =
-  | Invalid_limit
   | Render_failed of string
   | Index_unavailable of string
   | Invalid_batch of string
   | Measure_failed of string
   | Exceeds_frame of { fact : Workspace_memory_ledger.fact_ref; bytes : int; frame : int }
-      (** The oldest pending fact with its neighbors alone measures [bytes],
-          over the receiving Add-on's declared [frame]. *)
+      (** The oldest pending fact, even with no neighbors, needs [bytes]
+          for this step. The declared [frame] is smaller. *)
   | Invalid_size of int
 
 (** How many facts a new batch may hold. [Fill_frame] takes as many as the
@@ -29,6 +28,7 @@ type row =
   { fact : Workspace_memory_ledger.pending_fact
   ; neighbors : Workspace_memory_ledger.pending_fact list
   ; previous_claims : string list
+  ; omitted_neighbors : int  (** Retrieved sources that did not fit the frame. *)
   }
 
 (** Request-local ids and the ledger identities they name. *)
@@ -52,14 +52,19 @@ val selected_ids : batch -> (string * Workspace_memory_ledger.pending_fact) list
 (** The request-local id of every selected fact, in row order. The model
     answers with these ids. *)
 
+val other_sources : batch -> int
+(** Distinct source identities shown in addition to the subjects. *)
+
 val claim_ids : batch -> (string * string) list
 (** [(request-local id, claim_id)] for every claim the request shows. *)
 
 val conflict_ids : batch -> (string * string) list
 (** [(request-local id, conflict_id)] for every conflict the request shows. *)
 
+type search = Selected_only | Planned of Workspace_memory_search_plan.t
+
 val prepare
-  :  neighbor_limit:int
+  :  search:search
   -> render:(Yojson.Safe.t -> (string, string) result)
   -> ledger:Workspace_memory_ledger.t
   -> current:Workspace_memory_ledger.pending_fact list
@@ -70,14 +75,16 @@ val prepare
   -> measure:(batch -> (int, string) result)
   -> (batch option, error) result
 (** Prepare a prefix of [pending], at most [size], whose request fits [frame],
-    the receiving Add-on's declared worker frame, as [measure] counts the
+    the receiving lane's declared input frame, as [measure] counts the
     bytes the host would send for a batch. The prefix keeps the given order
     ({!Workspace_memory_ledger.reconcile} gives its new facts oldest first).
     Each fact names its [previous_claims] (as
-    {!Workspace_memory_ledger.reconcile} gives them; absent is none). Each
-    fact gets BM25-ranked facts from other Keepers in [current], bounded
-    by [neighbor_limit] (which may be zero), from one transient index table
-    built once for the whole preparation; each fact is ranked once.
+    {!Workspace_memory_ledger.reconcile} gives them; absent is none).
+    [Selected_only] measures the subjects without indexing the inventory.
+    [Planned] requires a search plan for each subject. Rank the original and
+    each alternate wording separately against the same other-Keeper index.
+    Take the requested depth per query, interleave equal ranks and keep one
+    occurrence of each source identity. Never put search terms into evidence.
     - [Fill_frame]: the size doubles from one fact until it does not fit, then
       bisects. Ranking stops at the first size that does not fit, so at most
       twice the chosen facts are ranked.
@@ -88,10 +95,12 @@ val prepare
     prefix but can shrink a little when renumbering shortens local ids, so the
     bisection returns a prefix that fits, not always the longest one. Ranking
     is bounded by the chosen facts or by [n], never by the backlog.
-    [index_stats] counts the build and every query.
+    [index_stats] counts the build and every query, including alternatives.
     This is the declared protocol frame, not an estimate of provider input
     capacity. No pending facts return [Ok None] without building an index or
     rendering a prompt.
+    When even the first fact with all its neighbors exceeds [frame], measure
+    shorter prefixes of its neighbors. Report the number left out in the row.
 
     Preparation, including [render] and [measure], runs as one CPU-pool job
     from an Eio caller with an installed pool. The callbacks must use captured
@@ -99,3 +108,22 @@ val prepare
     that worker. Without a pool, outside Eio, or already on a pool worker, the
     same computation runs inline. Exceptions propagate without replay; caller
     cancellation joins entered worker cleanup before returning. *)
+
+type step = Plan_search of string | Classify
+
+val next
+  :  plans:Workspace_memory_search_plan.t
+  -> render_search:(Yojson.Safe.t -> (string, string) result)
+  -> render:(Yojson.Safe.t -> (string, string) result)
+  -> ledger:Workspace_memory_ledger.t
+  -> current:Workspace_memory_ledger.pending_fact list
+  -> previous_claims:string list Workspace_memory_ledger.Fact_map.t
+  -> pending:Workspace_memory_ledger.pending_fact list
+  -> size:size
+  -> frame:int
+  -> ((batch * step) option, error) result
+(** Plan for a measured prefix, then classify a prefix of those same facts
+    with the retrieved evidence. Reuse plans only within the current pass,
+    by fact identity, even when numbering changes after a frame cut. When
+    all possible other-Keeper facts are already shown, classify directly.
+    The caller must not persist a search as a classification. *)

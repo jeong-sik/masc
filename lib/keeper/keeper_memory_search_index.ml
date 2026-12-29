@@ -356,7 +356,9 @@ type memory_db_handoff =
   | Handoff_ready of Sqlite3.db
   | Handoff_cancelled
 
-let with_excluding_owners ~texts ~max_results f =
+type neighbor_query = { owner : string; text : string; limit : int }
+
+let with_excluding_owners ~texts f =
   let memo = short_term_rows texts in
   let opened = ref None in
   let stats = ref no_work in
@@ -394,9 +396,12 @@ let with_excluding_owners ~texts ~max_results f =
       Ok db
   in
   let rank queries =
-    let compiled = List.map (fun (owner, query) -> owner, compile_query query) queries in
-    if max_results < 0 then Error (Index_unavailable "negative result limit")
-    else if max_results = 0 || texts = [] || not (List.exists (fun (_, p) -> Option.is_some p) compiled)
+    let compiled =
+      List.map (fun { owner; text; limit } ->
+        Excluding { owner; limit }, if limit = 0 then None else compile_query text) queries
+    in
+    if List.exists (fun q -> q.limit < 0) queries then Error (Index_unavailable "negative result limit")
+    else if texts = [] || not (List.exists (fun (_, p) -> Option.is_some p) compiled)
     then Ok (List.map (fun _ -> []) queries)
     else
       let* db = table () in
@@ -410,14 +415,8 @@ let with_excluding_owners ~texts ~max_results f =
           let rec search_all results executed = function
             | [] -> Ok (List.rev results, executed)
             | (_, None) :: rest -> search_all ([] :: results) executed rest
-            | (owner, Some plan) :: rest ->
-              let* ranked =
-                search
-                  db
-                  ~memo
-                  ~filter:(Excluding { owner; limit = max_results })
-                  plan
-              in
+            | (filter, Some plan) :: rest ->
+              let* ranked = search db ~memo ~filter plan in
               search_all (ranked :: results) (executed + 1) rest
           in
           try search_all [] 0 compiled with Sqlite3.Error detail -> Error (Index_unavailable detail))

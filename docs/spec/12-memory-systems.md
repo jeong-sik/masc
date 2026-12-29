@@ -331,6 +331,31 @@ a model to classify each new fact. World Memory (`<base-path>/.masc/world_memory
 holds the facts Keepers share. It reads the ledger to fold the facts that state
 one claim into one.
 
+When another Keeper has a current fact outside the selected batch, the
+Curator first asks its existing Exact Output lane to plan searches. The
+`workspace_memory_search` prompt receives only request-local IDs and new
+statements. The model chooses alternative expressions, including translations,
+and a positive `per_query` depth for each subject. This adds a model call
+only when there are other sources to search. The two steps can use the same
+model. Changing either prompt resets the pass.
+
+The host searches the original statement and each distinct alternative
+independently in one transient index of current ordinary and file-bound
+facts. Personal observations stay outside the index. Each query excludes
+its subject's Keeper before applying its depth. The host takes one result
+from each list in turn, starting with the original query, and keeps each
+source identity once. Different paths can support the same wording.
+The classifier sees the stored statements and their ledger memberships.
+`omitted_neighbors` counts retrieved sources left out to fit the frame.
+Zero does not imply complete recall.
+
+Only a complete plan for the requested IDs can advance to classification.
+A plan can survive a batch split by source identity within a pass. It
+cannot create a ledger entry or set a fact aside. A commit notification
+for a store used in an outstanding request withdraws the pending answer
+before admission and queues a fresh read. This process only classifies
+pending facts. It leaves older classifications in place.
+
 The Curator assigns each selected source once. To start a group it chooses
 one source to create the claim or conflict. Each additional member points
 directly to that creator's request-local fact ID with `join_new_claim` or

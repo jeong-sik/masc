@@ -47,6 +47,7 @@ const GROUPS: readonly PromptGroupSpec[] = [
       ['librarian.working_context', '밀린 입력 묶기', 'Librarian이 아직 처리하지 않은 입력을 상황별로 묶습니다.'],
       ['keeper.memory.selection', '지금 일에 맞는 기억 고르기', 'Keeper의 기억과 공유 기억에서 지금 일에 쓸 것을 고르는 기준입니다.'],
       ['keeper.memory.selection.candidate', '기억 하나씩 묻기', '고를 기억을 하나씩 물을 때 붙는 줄입니다.'],
+      ['workspace_memory_search', '공유 기억 검색어 고르기', '다른 Keeper가 같은 일을 다르게 표현했을 때 쓸 검색어와 검색어별 조회 건수를 정합니다.'],
       ['workspace_memory_curator', '공유 기억 정리', '여러 Keeper의 기억에서 같은 것과 어긋나는 것을 가려냅니다.'],
     ],
   },

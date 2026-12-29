@@ -104,6 +104,7 @@ let keeper_memory_selection_comparison = "keeper.memory.selection.criteria.compa
 let keeper_memory_selection_inspect_source = "keeper.memory.selection.criteria.inspect_source"
 let keeper_memory_selection_not_needed = "keeper.memory.selection.criteria.not_needed"
 let workspace_memory_curator = "workspace_memory_curator"
+let workspace_memory_search = "workspace_memory_search"
 
 (* Runtime-owned instruction assets.  A caller may supply data to these
    templates, but the instruction wording itself never lives beside the

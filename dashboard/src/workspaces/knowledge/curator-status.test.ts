@@ -33,3 +33,23 @@ it('does not report a job that was never turned on as a failure', async () => {
   expect(view.container.querySelector('.kn-notice--warn')).toBeNull()
   expect(view.container.textContent).not.toContain('the lane is off')
 })
+
+it('refreshes the subject count and only shows retrieved sources during classification', async () => {
+  const walking = (facts: number, visit: unknown) => ({
+    owner: {
+      pending: false, in_flight: true, set_aside: 0, last_pass: null,
+      activity: { kind: 'walking_lane', facts, visit },
+    },
+  })
+  const status = (readAt: number) => html`<${CuratorStatus} readAt=${readAt} />`
+  answer = walking(5, { kind: 'search' })
+  const view = render(status(1))
+  const counts = () => Array.from(view.container.querySelectorAll('data'), n => Number(n.value))
+  await waitFor(() => expect(counts()).toEqual([5]))
+  answer = walking(2, { kind: 'classify', other_sources: 7 })
+  view.rerender(status(2))
+  await waitFor(() => expect(counts()).toEqual([2, 7]))
+  answer = walking(1, { kind: 'search' })
+  view.rerender(status(3))
+  await waitFor(() => expect(counts()).toEqual([1]))
+})

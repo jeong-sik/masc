@@ -15,6 +15,10 @@ belongs to, or null. new_facts lists the facts to classify, oldest first;
 each names its neighbors, related facts from other Keepers, by id in facts.
 Neighbors are context: do not classify or alter a neighbor unless it also
 appears in new_facts.
+Retrieval can find partial matches, exceptions and contradictions. Search
+rank never establishes agreement. Compare the actual statements, including
+the other new facts. omitted_neighbors counts retrieved neighbors that did
+not fit. Even when it is zero a search may miss related observations.
 
 previous_claims lists the claims (in claims) an earlier version of the fact
 supported before its Keeper merged or revised it into this fact. Join one of

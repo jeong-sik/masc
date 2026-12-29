@@ -11,7 +11,7 @@ let get = function Ok value -> value | Error detail -> fail detail
 let member = Yojson.Safe.Util.member
 let () = Mirage_crypto_rng_unix.use_default ()
 
-let commit_facts ~base_path ~keeper_id claims =
+let commit_facts ?(personal = []) ~base_path ~keeper_id claims =
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   Fs_compat.mkdir_p keepers_dir;
   let now = 1_700_000_000. in
@@ -26,16 +26,20 @@ let commit_facts ~base_path ~keeper_id claims =
     | None -> []
     | Some current -> current.facts
   in
-  let facts =
-    List.map
-      (fun claim ->
-         Types.observed
-           ~claim
-           ~category:Types.Fact
-           ~now
-           ~origin:{ kind = Types.Authored; trace_id = "curator-test-fixture" })
-      claims
+  let observed claim =
+    Types.observed ~claim ~category:Types.Fact ~now
+      ~origin:{ kind = Types.Authored; trace_id = "curator-test-fixture" }
   in
+  let private_observation claim =
+    let account = Option.get (Connector_account_ref.discord_user "900000000000000001") in
+    let scope = get (Connector_memory_scope.of_json (`Assoc [
+      "account", Connector_account_ref.to_json account;
+      "destination", `Assoc ["kind", `String "discord"; "channel_id", `String "900000000000000002";
+                             "guild_id", `String "900000000000000003"] ])) in
+    let info = Option.get (Types.personal_observation ~scope ~message_ids:["900000000000000004"]) in
+    { (observed claim) with basis = Types.Observed (Types.Personal info) }
+  in
+  let facts = List.map observed claims @ List.map private_observation personal in
   let prev_ids = List.map Types.memory_id previous_facts in
   let next_ids = List.map Types.memory_id facts in
   let added = List.filter (fun f -> not (List.mem (Types.memory_id f) prev_ids)) facts in
@@ -120,6 +124,7 @@ let with_fixture f =
                   Prompt_registry.set_markdown_dir prompts_dir;
                   Prompt_defaults.init ();
                   Prompt_registry.clear_prompt_override Prompt_names.workspace_memory_curator;
+                  Prompt_registry.clear_prompt_override Prompt_names.workspace_memory_search;
                   let config = Workspace.default_config base_path in
                   f ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) ~base_path ~config))))))
 ;;
@@ -232,10 +237,17 @@ let not_json =
   )
 ;;
 
-(* A provider for the scenes. [reply] answers a request from the claims it
-   selected, sorted. The second value lists the requests received, oldest
-   first, each by its sorted claims. *)
-let scene_server ~sw ~net ~clock reply =
+let search_answer probes subjects =
+  let row subject =
+    `Assoc [ "fact_id", member "id" subject; "per_query", `Int 1;
+             "alternatives", `List (List.map (fun text -> `String text) (probes subject)) ]
+  in
+  `OK, F.openai_response (`Assoc [ "searches", `List (List.rev_map row subjects) ])
+;;
+
+(* Keep search visits separate from assignment attempts. The existing
+   narrowing scenes count the latter, even after a new Keeper joins. *)
+let scene_server ?(search = search_answer (fun _ -> [])) ~sw ~net ~clock reply =
   let asked = Atomic.make [] in
   let rec record claims =
     let seen = Atomic.get asked in
@@ -244,9 +256,13 @@ let scene_server ~sw ~net ~clock reply =
   let server =
     F.start_server ~sw ~net ~clock
       (F.Reply_with (fun _ body ->
-         let claims = List.sort String.compare (selected_claims body) in
-         record claims;
-         reply claims body))
+         match member "subjects" (classification_input (user_content body)) with
+         | `List subjects -> search subjects
+         | `Null ->
+           let claims = List.sort String.compare (selected_claims body) in
+           record claims;
+           reply claims body
+         | _ -> fail "unexpected curator request"))
   in
   server, fun () -> List.rev (Atomic.get asked)
 ;;
@@ -295,6 +311,174 @@ let after_pass ~clock base_path step =
 
 let tick ~clock base_path =
   after_pass ~clock base_path (fun () -> Curator.retry_pending_observations ~base_path)
+;;
+
+(* The first slot answers the wrong subject. The next finds an old claim
+   with different words. An oversized classification then renumbers both
+   subjects, without repeating the searches or applying either plan as data. *)
+let test_cross_language_search_before_classification () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let dock = "야간 계류 허용" and light = "등대 수리" in
+    let berth = "The marina permits overnight berthing" and beacon = "Beacon maintenance" in
+    let fixtures = [dock, (berth, "mooring berthing"); light, (beacon, "beacon")] in
+    let seen = Atomic.make [] and retried = Atomic.make [] in
+    let visit () =
+      match Curator.Status.read ~base_path with
+      | Ok (Some status) -> Curator.Status.to_json status |> member "activity" |> member "visit"
+      | Ok None | Error _ -> fail "missing curator status during a provider call"
+    in
+    let invalid subjects =
+      check string "a search does not report an assignment" "search"
+        Yojson.Safe.Util.(visit () |> member "kind" |> to_string);
+      Atomic.set seen (subjects :: Atomic.get seen);
+      `OK, F.openai_response (`Assoc [ "searches", `List [
+        `Assoc [ "fact_id", `String "not-a-subject"; "per_query", `Int 1; "alternatives", `List [] ]
+      ] ])
+    in
+    let search subjects =
+      Atomic.set retried (subjects :: Atomic.get retried);
+      search_answer (fun subject ->
+        let statement = Yojson.Safe.Util.(member "statement" subject |> to_string) in
+        [snd (List.assoc statement fixtures)]) subjects
+    in
+    let classify claims body =
+      let open Yojson.Safe.Util in
+      let batch = classification_input (user_content body) in
+      match List.filter_map (fun claim -> List.assoc_opt claim fixtures) claims with
+      | [] -> answered body
+      | _ :: _ :: _ -> too_large
+      | [ expected, _ ] ->
+        check int "only distinct additional sources count" 1
+          (visit () |> member "other_sources" |> to_int);
+        let subject = member "new_facts" batch |> to_list |> List.hd in
+        let neighbor = match member "neighbors" subject |> to_list with
+          | [ id ] -> List.find (fun fact -> member "id" fact = id) (member "facts" batch |> to_list)
+          | _ -> fail "the assignment should receive just the matching published source"
+        in
+        check string "the original source reaches the classifier" expected
+          (member "claim" neighbor |> to_string);
+        let decision =
+          `Assoc [ "fact_id", member "id" subject; "kind", `String "join_claim";
+                   "value", member "member_of" neighbor ]
+        in
+        `OK, F.openai_response (`Assoc [ "decisions", `List [decision] ])
+    in
+    let first, assignments = scene_server ~search:invalid ~sw ~net ~clock classify in
+    let second, _ = scene_server ~search ~sw ~net ~clock classify in
+    publish_lane base_path [ first.base_url; second.base_url ];
+    commit_facts ~base_path ~keeper_id:"pilot" ~personal:["mooring berthing"] [ berth; beacon ];
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      check bool "no external peer needs a search yet" true (Atomic.get seen = []);
+      after_pass ~clock base_path (fun () ->
+        commit_facts ~base_path ~keeper_id:"harbor" ~personal:["Private observation"] [ dock; light ]);
+      let inputs = Atomic.get seen in
+      check bool "the fallback gets the same subjects" true (inputs = Atomic.get retried);
+      let subjects = match inputs with
+        | [ subjects ] -> subjects
+        | _ -> fail "classification split should reuse the accepted plan"
+      in
+      let open Yojson.Safe.Util in
+      check (list string) "the planner only sees new statements"
+        (List.sort String.compare [dock; light])
+        (List.map (fun item -> member "statement" item |> to_string) subjects |> List.sort String.compare);
+      List.iter (fun item ->
+        check bool "search carries no file binding or Keeper identity" true
+          (member "keeper" item = `Null && member "path" item = `Null)) subjects;
+      check (list int) "only the classification was split" [2; 2; 1; 1]
+        (List.map List.length (assignments ()));
+      let ledger = get (Ledger.load ~base_path) in
+      check int "no invented replacement claims" 2 (List.length (Ledger.claims ledger));
+      let membership keeper claim =
+        let id = Types.memory_id_of_claim claim in
+        let source (fact, _) = match fact with
+          | Ledger.Ordinary { keeper_id; claim_sha256 } ->
+            String.equal keeper_id keeper && String.equal id (Types.ordinary_memory_id_of_digest claim_sha256)
+          | Source_bound _ -> false
+        in
+        match List.find_opt source (Ledger.dispositions ledger) with
+        | Some (_, Ledger.Claim_member id) -> id
+        | Some (_, (Conflict_member _ | Excluded _)) | None -> fail "expected a recorded claim"
+      in
+      List.iter (fun (subject, (old, _)) ->
+        check string "each new statement joined its own existing claim"
+          (membership "pilot" old) (membership "harbor" subject)) fixtures;
+      let report = Log_store.recover_file ~path:(Log_store.log_path ~base_path)
+          |> Result.map_error Log_store.error_to_string |> get in
+      check int "only the four assignments reached the log" 4 (List.length report.committed_changes)))
+;;
+
+let test_search_reset_and_retry () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let searches = Atomic.make 0 and available = Atomic.make false in
+    let search subjects =
+      if Atomic.fetch_and_add searches 1 = 0 then (
+        let key = Prompt_names.workspace_memory_search in
+        let prompt = Option.get (Prompt_registry.find_prompt key) in
+        (match Prompt_override_write.write ~refresh_curator:Curator.request ~base_path
+                 ~revision:prompt.revision key (Some "Search for evidence.\n\n{{workspace_memory_subjects}}") with
+         | Ok (Prompt_override_write.Written { curator_refresh = Some Curator.Queued }) -> ()
+         | Ok (Written _ | Moved) | Error _ -> fail "saving the search prompt must reset the pass");
+        search_answer (fun _ -> ["obsolete"]) subjects)
+      else if Atomic.get available then search_answer (fun _ -> []) subjects
+      else bad_request
+    in
+    let server, classified = scene_server ~sw ~net ~clock ~search (fun _ -> answered) in
+    publish_lane base_path [server.base_url];
+    commit_facts ~base_path ~keeper_id:"pilot" ["A prior observation"];
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      after_pass ~clock base_path (fun () ->
+        commit_facts ~base_path ~keeper_id:"harbor" ["A new observation"]);
+      check int "the retired search was replaced" 2 (Atomic.get searches);
+      check int "no stale or incomplete search reaches assignment" 1 (List.length (classified ()));
+      check int "search refusal did not dispose the new fact" 1 (claim_count base_path);
+      check int "the slot never refused this classification" 0 (set_aside base_path);
+      check bool "the owner can recover" true (snapshot base_path).observation_retry;
+      Atomic.set available true;
+      tick ~clock base_path;
+      check int "a fresh plan on the tick" 3 (Atomic.get searches);
+      check int "classification resumes once" 2 (List.length (classified ()));
+      check int "both facts are available" 2 (claim_count base_path)))
+;;
+
+let test_search_lane_replaced () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let replacement, assigned = scene_server ~sw ~net ~clock (fun _ -> answered) in
+    let search subjects =
+      publish_lane base_path [replacement.base_url];
+      search_answer (fun _ -> []) subjects
+    in
+    let original, before = scene_server ~sw ~net ~clock ~search (fun _ -> answered) in
+    publish_lane base_path [original.base_url];
+    commit_facts ~base_path ~keeper_id:"alpha" ["prior"];
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      after_pass ~clock base_path (fun () ->
+        commit_facts ~base_path ~keeper_id:"beta" ["pending"]);
+      check (list (list string)) "a retired slot gets no classification" [["prior"]] (before ());
+      check (list (list string)) "the new lane starts with a fresh plan" [["pending"]] (assigned ());
+      check int "the new slot handled both requests" 2 (F.post_count replacement);
+      check int "one decision for each subject" 2 (claim_count base_path)))
+;;
+
+let test_search_loses_its_subject () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let changed = Atomic.make false in
+    let search subjects =
+      if not (Atomic.exchange changed true) then
+        commit_facts ~base_path ~keeper_id:"archivist" ["replacement"];
+      search_answer (fun _ -> []) subjects
+    in
+    let server, classified = scene_server ~sw ~net ~clock ~search (fun _ -> answered) in
+    publish_lane base_path [server.base_url];
+    commit_facts ~base_path ~keeper_id:"author" ["original"];
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      after_pass ~clock base_path (fun () ->
+        commit_facts ~base_path ~keeper_id:"archivist" ["withdrawn"]);
+      check (list (list string)) "only the current subject reaches classification"
+        [["original"]; ["replacement"]] (classified ());
+      let report = Log_store.recover_file ~path:(Log_store.log_path ~base_path)
+          |> Result.map_error Log_store.error_to_string |> get in
+      check int "the obsolete plan never caused an intermediate write" 2
+        (List.length report.committed_changes)))
 ;;
 
 let count_of claims asked = List.length (List.filter (( = ) claims) asked)
@@ -482,7 +666,7 @@ let test_refused_fact_is_set_aside () =
         check bool "while a slot holds a request, the owner walks the lane for it" true
           (List.for_all
              (function
-               | Some (Curator.Walking_lane { facts; since = _ }) -> facts >= 1
+               | Some (Curator.Walking_lane { facts; since = _; visit = _ }) -> facts >= 1
                | Some
                    ( Curator.Waiting | Curator.Reading_stores _ | Curator.Preparing_request _
                    | Curator.Recording_answer _ )
@@ -1119,6 +1303,14 @@ let () =
             "an answer cut at the output budget narrows the classification batch"
             `Quick
             test_output_limit_narrows_classification_batch
+        ; test_case "a search across languages feeds a split classification" `Quick
+            test_cross_language_search_before_classification
+        ; test_case "search reset, refusal and recovery leave classification independent" `Quick
+            test_search_reset_and_retry
+        ; test_case "a source committed during search replaces the old subject before assignment" `Quick
+            test_search_loses_its_subject
+        ; test_case "a lane replacement during search withdraws the old plan" `Quick
+            test_search_lane_replaced
         ; test_case "a conflict needs explicit members before publication" `Quick
             test_explicit_conflict_is_published_once
         ; test_case

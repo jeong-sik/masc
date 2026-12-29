@@ -1,6 +1,7 @@
 module Ledger = Masc.Workspace_memory_ledger
 module Request = Masc.Workspace_memory_request
 module Decision = Masc.Workspace_memory_decision
+module Search = Masc.Workspace_memory_search_plan
 
 let sha claim = Agent_core_sha256.hex claim
 let pending keeper claim : Ledger.pending_fact =
@@ -49,10 +50,26 @@ let ledger = ledger_of (`Assoc [
                   ledger_member disputed "conflict" "conflict_id" "x-release";
                   ledger_member unrelated "claim" "claim_id" "c-unrelated"]])
 let current = [changed; second; shared; disputed; unrelated; third]
+
+let lookup id depth terms =
+  `Assoc [ "fact_id", `String id; "per_query", `Int depth;
+           "alternatives", `List (List.map (fun text -> `String text) terms) ]
+
+let decode selected entries = Search.decode ~selected (`Assoc [ "searches", `List entries ])
+
+let searches selected entries =
+  match decode selected entries with
+  | Ok plan -> Request.Planned plan
+  | Error reason -> Alcotest.fail reason
+
+let originals depth pending =
+  let selected = List.mapi (fun i item -> string_of_int i, item) pending in
+  searches selected (List.map (fun (id, _) -> lookup id depth []) selected)
+
 (* Three other Keepers hold the same claim text, so a limit of three takes
    exactly those; the unrelated fact never becomes a neighbor. *)
 let prepare ?(neighbors = 3) pending =
-  get (Request.prepare ~previous_claims:Ledger.Fact_map.empty ~neighbor_limit:neighbors ~render ~ledger ~current ~pending
+  get (Request.prepare ~previous_claims:Ledger.Fact_map.empty ~search:(originals neighbors pending) ~render ~ledger ~current ~pending
          ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0))
 
 let ids_of field batch = batch.Request.input |> member field |> to_list |> List.map (member "id")
@@ -94,12 +111,58 @@ let test_each_fact_and_entry_is_listed_once () =
 
 let test_no_change_does_not_render_or_search () =
   let render_calls = ref 0 in
-  let result = Request.prepare ~previous_claims:Ledger.Fact_map.empty ~neighbor_limit:2
+  let result = Request.prepare ~previous_claims:Ledger.Fact_map.empty ~search:Request.Selected_only
       ~render:(fun json -> incr render_calls; render json)
       ~ledger:Ledger.empty ~current:[pending "writer" "a fact"] ~pending:[]
       ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0) in
   (match result with Ok None -> () | Ok (Some _) | Error _ -> Alcotest.fail "no change built a request");
   Alcotest.(check int) "render was not called" 0 !render_calls
+
+let test_searches_reach_sources_by_identity () =
+  let dock = pending "port" "야간 계류 허용" and signal = pending "port" "등대 수리" in
+  let local = pending "port" "overnight berthing" in
+  let left = sourced "pilot" "west.md" "Overnight berthing permitted" in
+  let right = sourced "pilot" "east.md" left.claim in
+  let literal = pending "pilot" "야간 운항 현황" in
+  let light = pending "pilot" "Beacon maintenance" in
+  let inventory = [dock; signal; local; literal; left; right; light] in
+  let selected = ["new", dock; "other", signal] in
+  let run ?(pending = [dock; signal]) ?(frame = max_int) search =
+    get (Request.prepare ~search ~render ~ledger:Ledger.empty ~current:inventory ~pending
+           ~previous_claims:Ledger.Fact_map.empty ~size:Request.Fill_frame ~frame
+           ~measure:(fun batch ->
+             Ok (List.fold_left (fun total (row : Request.row) ->
+               total + List.length row.neighbors) 0 batch.rows)))
+  in
+  let baseline = run (originals 2 [dock; signal]) in
+  let neighbors batch = List.map (fun (row : Request.row) -> row.neighbors) batch.Request.rows in
+  Alcotest.(check bool) "the original query misses the paraphrases" true
+    (neighbors baseline = [[literal]; []]);
+  let search = searches selected
+      [lookup "other" 1 ["beacon"]; lookup "new" 2
+         ["overnight berthing"; "berthing"; "overnight   berthing"; dock.claim]] in
+  let batch = run search in
+  Alcotest.(check bool) "both files, original hit and the other subject's own retrieval" true
+    (neighbors batch = [[literal; left; right]; [light]]);
+  Alcotest.(check int) "one index for all searches" 1 batch.index_stats.index_builds;
+  Alcotest.(check int) "repeated probes do not run twice" 5 batch.index_stats.queries_executed;
+  let second_half = run ~pending:[signal] search in
+  Alcotest.(check bool) "renumbering a split request cannot swap its search" true
+    (neighbors second_half = [[light]]);
+  let reduced = run ~pending:[dock] ~frame:2 search in
+  Alcotest.(check bool) "retain both search paths in the measured frame" true
+    (neighbors reduced = [[literal; left]]);
+  let refuse entries =
+    match decode selected entries with
+    | Ok _ -> Alcotest.fail "unusable search became a plan"
+    | Error _ -> ()
+  in
+  let keep = lookup "other" 1 [] in
+  List.iter refuse
+    [[keep]; [keep; keep]; [keep; lookup "unseen" 1 []]; [keep; lookup "new" 0 []];
+     [keep; lookup "new" 1 ["   "]]; [keep; lookup "new" 1 ["a\000b"]];
+     [keep; `Assoc ["fact_id", `String "new"; "per_query", `Int 1;
+                    "alternatives", `List []; "keeper", `String "pilot"]]]
 
 let test_model_answer_uses_request_local_ids () =
   let batch = prepare [changed; second] in
@@ -174,7 +237,7 @@ let test_model_answer_uses_request_local_ids () =
 let test_a_revised_fact_names_its_previous_claims () =
   let previous_claims = Ledger.Fact_map.singleton changed.fact [ "c-unrelated" ] in
   let batch =
-    get (Request.prepare ~previous_claims ~neighbor_limit:3 ~render ~ledger ~current
+    get (Request.prepare ~previous_claims ~search:(originals 3 [changed; second]) ~render ~ledger ~current
            ~pending:[changed; second] ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0)) in
   let local_claim =
     match List.find_opt (fun (_, claim_id) -> String.equal claim_id "c-unrelated") (Request.claim_ids batch) with
@@ -206,7 +269,7 @@ let test_first_batch_fills_the_frame_with_the_oldest_facts () =
      size per selected fact, so the frame is a number of facts. *)
   let per_fact = 100 in
   let within ?(measure = fun (batch : Request.batch) -> Ok (per_fact * List.length batch.rows)) frame =
-    Request.prepare ~previous_claims:Ledger.Fact_map.empty ~neighbor_limit:1 ~render ~ledger:Ledger.empty ~current:facts ~pending:facts
+    Request.prepare ~previous_claims:Ledger.Fact_map.empty ~search:(originals 1 facts) ~render ~ledger:Ledger.empty ~current:facts ~pending:facts
       ~size:Request.Fill_frame ~frame ~measure in
   let batch = get (within ((5 * per_fact) + (per_fact / 2))) in
   Alcotest.(check bool) "the five oldest facts fill a five-fact frame" true (batch.selected = List.take 5 facts);
@@ -219,12 +282,12 @@ let test_first_batch_fills_the_frame_with_the_oldest_facts () =
    | Error (Request.Exceeds_frame { fact; bytes; frame }) ->
      Alcotest.(check bool) "the refusal names the oldest fact" true (fact = (List.hd facts).fact);
      Alcotest.(check (pair int int)) "with its measured size and the frame" (per_fact, per_fact - 1) (bytes, frame)
-   | Ok _ | Error (Request.Invalid_limit | Render_failed _ | Index_unavailable _ | Invalid_batch _
+   | Ok _ | Error (Request.Render_failed _ | Index_unavailable _ | Invalid_batch _
                   | Measure_failed _ | Invalid_size _) ->
      Alcotest.fail "a fact larger than the frame was not refused");
   (match within ~measure:(fun _ -> Error "no request") max_int with
    | Error (Request.Measure_failed _) -> ()
-   | Ok _ | Error (Request.Invalid_limit | Render_failed _ | Index_unavailable _ | Invalid_batch _
+   | Ok _ | Error (Request.Render_failed _ | Index_unavailable _ | Invalid_batch _
                   | Exceeds_frame _ | Invalid_size _) ->
      Alcotest.fail "a failed measure was not reported")
 
@@ -234,7 +297,7 @@ let test_next_batch_takes_at_most_the_answered_size () =
   let per_fact = 100 in
   let measure (batch : Request.batch) = Ok (per_fact * List.length batch.rows) in
   let within size frame =
-    Request.prepare ~previous_claims:Ledger.Fact_map.empty ~neighbor_limit:1 ~render ~ledger:Ledger.empty ~current:facts ~pending:facts
+    Request.prepare ~previous_claims:Ledger.Fact_map.empty ~search:(originals 1 facts) ~render ~ledger:Ledger.empty ~current:facts ~pending:facts
       ~size ~frame ~measure in
   let every_fact = 40 * per_fact in
   let batch = get (within (Request.Up_to 3) every_fact) in
@@ -254,12 +317,12 @@ let test_next_batch_takes_at_most_the_answered_size () =
    | Error (Request.Exceeds_frame { fact; _ }) ->
      Alcotest.(check bool) "the frame still refuses an oldest fact it cannot hold" true
        (fact = (List.hd facts).fact)
-   | Ok _ | Error (Request.Invalid_limit | Render_failed _ | Index_unavailable _ | Invalid_batch _
+   | Ok _ | Error (Request.Render_failed _ | Index_unavailable _ | Invalid_batch _
                   | Measure_failed _ | Invalid_size _) ->
      Alcotest.fail "an answered size bypassed the frame");
   (match within (Request.Up_to 0) every_fact with
    | Error (Request.Invalid_size 0) -> ()
-   | Ok _ | Error (Request.Invalid_limit | Render_failed _ | Index_unavailable _ | Invalid_batch _
+   | Ok _ | Error (Request.Render_failed _ | Index_unavailable _ | Invalid_batch _
                   | Measure_failed _ | Exceeds_frame _ | Invalid_size _) ->
      Alcotest.fail "an empty batch size was accepted")
 
@@ -273,7 +336,7 @@ let test_single_fact_with_oversized_neighbors_trims_neighbor_prefix () =
     | rows -> Ok (1000 * List.length rows)
   in
   let prepare frame =
-    Request.prepare ~previous_claims:Ledger.Fact_map.empty ~neighbor_limit:5 ~render
+    Request.prepare ~previous_claims:Ledger.Fact_map.empty ~search:(originals 5 facts) ~render
       ~ledger:Ledger.empty ~current:facts ~pending:facts
       ~size:Request.Fill_frame ~frame ~measure
   in
@@ -281,7 +344,9 @@ let test_single_fact_with_oversized_neighbors_trims_neighbor_prefix () =
   (match batch.rows with
    | [ row ] ->
      Alcotest.(check bool) "keeps the oldest pending fact" true (row.fact = List.hd facts);
-     Alcotest.(check int) "trims ranked neighbors to fit the frame" 2 (List.length row.neighbors)
+     Alcotest.(check int) "trims ranked neighbors to fit the frame" 2 (List.length row.neighbors);
+     Alcotest.check json "classifier sees that retrieved evidence did not fit" (`Int 3)
+       (member "new_facts" batch.input |> to_list |> List.hd |> member "omitted_neighbors")
    | _ -> Alcotest.fail "expected a single-row trimmed batch");
   (match prepare 90 with
    | Error (Request.Exceeds_frame { fact; bytes; frame }) ->
@@ -289,7 +354,7 @@ let test_single_fact_with_oversized_neighbors_trims_neighbor_prefix () =
        (fact = (List.hd facts).fact);
      Alcotest.(check int) "reports the requested frame" 90 frame;
      Alcotest.(check int) "reports measured zero-neighbor size" 100 bytes
-   | Ok _ | Error (Request.Invalid_limit | Render_failed _ | Index_unavailable _ | Invalid_batch _
+   | Ok _ | Error (Request.Render_failed _ | Index_unavailable _ | Invalid_batch _
                   | Measure_failed _ | Invalid_size _) ->
      Alcotest.fail "expected Exceeds_frame when even zero neighbors exceed the frame")
 
@@ -307,7 +372,7 @@ let with_cpu_pool f =
       f ~sw ~caller:(Domain.self () :> int))))
 
 let prepare_with ~render ~measure =
-  Request.prepare ~previous_claims:Ledger.Fact_map.empty ~neighbor_limit:3 ~render ~ledger ~current ~pending:[changed; second]
+  Request.prepare ~previous_claims:Ledger.Fact_map.empty ~search:(originals 3 [changed; second]) ~render ~ledger ~current ~pending:[changed; second]
     ~size:Request.Fill_frame ~frame:max_int ~measure
 
 let test_preparation_owns_its_cpu_domain () =
@@ -366,6 +431,8 @@ let () =
                          test_each_fact_and_entry_is_listed_once
                        ; Alcotest.test_case "no change is silent" `Quick
                          test_no_change_does_not_render_or_search
+                       ; Alcotest.test_case "alternate wording finds sources across a frame cut" `Quick
+                         test_searches_reach_sources_by_identity
                        ; Alcotest.test_case "model answer uses request-local ids" `Quick
                          test_model_answer_uses_request_local_ids
                        ; Alcotest.test_case "a revised fact names its previous claims" `Quick

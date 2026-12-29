@@ -1444,7 +1444,8 @@ absolute turn together — rather than joining nearby timestamps.
   the capture index and turn records together. A turn you selected remains
   selected while it is in the list. If a retry replaces the preparation,
   its blocks and provider input are read again. A temporary failure marks
-  the previous values on screen. An access refusal withdraws them.
+  the previous values on screen. An access refusal withdraws both lists
+  until the refused read succeeds again.
   You can also use **새로고침** to reload the selected details.
 - **Prompt Cache** divides cache reads by total input tokens. Input already
   includes reads and writes. Output is separate. For example, reading 186,601
@@ -1461,6 +1462,10 @@ absolute turn together — rather than joining nearby timestamps.
   the panel can show the total and any measured first request. The context
   window, latency and last request need the turn record. A repeated session
   counter with no input increase supplies no read percentage for this turn.
+  For direct calls, the first and last requests must fit together in the
+  reported sum and leave room for any intervening requests. If the last
+  request disagrees, the page keeps the verified sum and withholds that
+  request's counts, context fill and latency.
 - **First and last requests** show the scope behind that total. A new turn
   can start cold and finish with a high cache read share after tools run.
   Codex supplies a measured request alongside a running count. Its first

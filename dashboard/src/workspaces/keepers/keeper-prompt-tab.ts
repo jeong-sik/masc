@@ -41,7 +41,6 @@ import {
 } from '../../core'
 import { useFollowedReads } from '../../core/followed-reads'
 import { noticeNamesFor } from '../../core/observer-notice'
-import { accessLost } from '../../core/transport'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { USAGE_SCOPE_LABELS } from '../../components/common/turn-usage-scope'
 import { turnContextWindow } from '../../lib/turn-context-window'
@@ -273,14 +272,14 @@ function matchesCapture(entry: PromptCaptureIndexEntry, body: PromptCapture): bo
 function timelineUsage(keeper: string, turn: TimelineTurn) {
   const record = turn.turnRow?.record ?? null
   const index = turn.indexEntry
-  if (!turn.recordsAvailable || !index) return { record, reading: undefined }
+  if (!turn.recordsAvailable || !index) return promptCacheReading(record, undefined)
   const result = resourceCache.peek<PromptCapture>(captureKey(keeper, index))
   const body = result?.kind === 'value' ? result.data : null
   if (body && !matchesCapture(index, body)) {
     // A new preparation may already have superseded the record as well.
-    return { record: record && record.ts < body.captured_at ? null : record, reading: undefined }
+    return promptCacheReading(record && record.ts < body.captured_at ? null : record, undefined)
   }
-  return { record, reading: captureReading(index, body) }
+  return promptCacheReading(record, captureReading(index, body))
 }
 
 function formatShortTime(tsSec: number): string {
@@ -424,9 +423,9 @@ function TurnTimeline({
         ${turns.map((t) => {
           const isSelected = t.turnRef === selectedTurnRef
           const isBase = t.turnRef === compareBaseRef && !isSelected
-          const { record, reading } = timelineUsage(keeper, t)
+          const cache = timelineUsage(keeper, t)
+          const { record } = cache
           const fill = record ? turnContextWindow(record).percent : null
-          const cache = promptCacheReading(record, reading)
           const cacheHit = cache.main
           const latency = record?.request_latency_ms
           const delta = t.turnDiffCounts
@@ -512,7 +511,8 @@ function TurnContextStrip({ turn, keeper, comparison }: {
   readonly keeper: string
   readonly comparison: IndexDiffSummary | null
 }) {
-  const { record, reading } = timelineUsage(keeper, turn)
+  const cache = timelineUsage(keeper, turn)
+  const { record } = cache
   const ctx = record ? turnContextWindow(record) : null
   // The index describes the first-round assembly even while its body loads.
   // A final tool round can legitimately have a different set of blocks.
@@ -546,8 +546,8 @@ function TurnContextStrip({ turn, keeper, comparison }: {
           </div>
         </div>
       `}
-      <${TurnCachePanel} record=${record} turnRef=${turn.turnRef} reading=${reading} />
-      ${turn.recordsAvailable && !record && reading?.state === 'unreported' && html`
+      <${TurnCachePanel} turnRef=${turn.turnRef} cache=${cache} />
+      ${!record && cache.unreported && html`
         <div className="kpt-ctx-box" data-testid="keeper-prompt-no-usage" role="status">
           <strong>Prompt Cache</strong>
           <div className="kpt-note-muted">이 준비본에 해당하는 사용량이 없습니다. 정산 기록이 도착하면 갱신됩니다.</div>
@@ -1269,10 +1269,13 @@ export function KeeperPromptView({
   const [view, setView] = useState<View>('blocks')
   const [blockFilter, setBlockFilter] = useState<BlockFilter>('all')
 
-  const rawIndexObs = resourceCache.observeKeepingLastValue<PromptCaptureIndexPage>(indexKey(keeperName, limit)).value
-  const rawTurnsObs = resourceCache.observeKeepingLastValue<TurnRecordsResponse>(turnRecordsKey(keeperName, limit)).value
-  const lostAccess = (rawIndexObs.kind === 'failed' && accessLost(rawIndexObs.error))
-    || (allowTokenRead && rawTurnsObs.kind === 'failed' && accessLost(rawTurnsObs.error))
+  const indexId = indexKey(keeperName, limit)
+  const recordsId = turnRecordsKey(keeperName, limit)
+  const rawIndexObs = resourceCache.observeKeepingLastValue<PromptCaptureIndexPage>(indexId).value
+  const rawTurnsObs = resourceCache.observeKeepingLastValue<TurnRecordsResponse>(recordsId).value
+  // The other half can still have a value. Only a fresh successful read
+  // of the refused side can restore the combined view, even after remount.
+  const lostAccess = resourceCache.accessDenied(indexId) || (allowTokenRead && resourceCache.accessDenied(recordsId))
   const prevIndexObs =
     prevLimit !== null
       ? resourceCache.observe<PromptCaptureIndexPage>(indexKey(keeperName, prevLimit)).value
@@ -1286,16 +1289,16 @@ export function KeeperPromptView({
     prevLimit !== null && rawIndexObs.kind === 'failed' && prevIndexObs?.kind === 'value'
   const turnsExpandFailed =
     allowTokenRead && prevLimit !== null && rawTurnsObs.kind === 'failed' && prevTurnsObs?.kind === 'value'
-  const expandFailed = indexExpandFailed || turnsExpandFailed
+  const expandFailed = !lostAccess && (indexExpandFailed || turnsExpandFailed)
 
   const effectiveIndexObs =
-    prevLimit !== null
+    !lostAccess && prevLimit !== null
     && prevIndexObs !== null
     && (rawIndexObs.kind === 'loading' || (rawIndexObs.kind === 'failed' && prevIndexObs.kind === 'value'))
       ? prevIndexObs
       : rawIndexObs
   const effectiveTurnsObs =
-    prevLimit !== null
+    !lostAccess && prevLimit !== null
     && prevTurnsObs !== null
     && (rawTurnsObs.kind === 'loading' || (rawTurnsObs.kind === 'failed' && prevTurnsObs.kind === 'value'))
       ? prevTurnsObs
@@ -1432,26 +1435,26 @@ export function KeeperPromptView({
     }
     // An unknown notice also reaches this view but cannot invalidate a
     // known topic by name. Queue behind a slow read instead of replacing it.
-    resourceCache.invalidateKey(indexKey(keeperName, limit))
+    resourceCache.invalidateKey(indexId)
     void loadIndex(keeperName, limit, 'sse')
     if (allowTokenRead) {
-      resourceCache.invalidateKey(turnRecordsKey(keeperName, limit))
+      resourceCache.invalidateKey(recordsId)
       void loadTurnRecords(keeperName, limit, 'sse')
     }
   }, keeperName)
 
-  const refreshError = (rawIndexObs.kind === 'value' && rawIndexObs.refreshError)
-    || (allowTokenRead && rawTurnsObs.kind === 'value' && rawTurnsObs.refreshError)
+  const refreshError = !lostAccess && ((rawIndexObs.kind === 'value' && rawIndexObs.refreshError)
+    || (allowTokenRead && rawTurnsObs.kind === 'value' && rawTurnsObs.refreshError))
 
   const isInitialLoading =
     timeline.length === 0
     && (effectiveIndexObs.kind === 'loading' || (allowTokenRead && effectiveTurnsObs.kind === 'loading'))
 
   const showTurnsError =
-    allowTokenRead && rawTurnsObs.kind === 'failed' && prevTurnsObs?.kind !== 'value'
+    allowTokenRead && rawTurnsObs.kind === 'failed' && (lostAccess || prevTurnsObs?.kind !== 'value')
 
   const showNotCaptured =
-    timeline.length === 0
+    !lostAccess && timeline.length === 0
     && !(allowTokenRead && (rawTurnsObs.kind === 'loading' || rawTurnsObs.kind === 'failed'))
     && (effectiveIndexObs.kind === 'absent'
       || (effectiveIndexObs.kind === 'value' && effectiveIndexObs.data.entries.length === 0))
@@ -1460,7 +1463,7 @@ export function KeeperPromptView({
     `아직 조립한 턴이 없습니다${effectiveIndexObs.kind === 'absent' && effectiveIndexObs.reason ? `: ${effectiveIndexObs.reason}` : '.'}`
 
   const showUnreported =
-    timeline.length === 0
+    !lostAccess && timeline.length === 0
     && !(allowTokenRead && (rawTurnsObs.kind === 'loading' || rawTurnsObs.kind === 'failed'))
     && effectiveIndexObs.kind === 'unreported'
 
@@ -1481,6 +1484,9 @@ export function KeeperPromptView({
         </div>
 
         ${isInitialLoading && html`<div className="kp-empty">턴 프롬프트 히스토리를 불러오는 중…</div>`}
+        ${lostAccess && !isInitialLoading && effectiveIndexObs.kind !== 'failed' && !showTurnsError && html`
+          <div className="kp-empty" role="status">다시 조회할 권한을 확인할 때까지 기록을 표시하지 않습니다.</div>
+        `}
         ${effectiveIndexObs.kind === 'failed' && html`<div className="ap-error" role="alert">프롬프트 히스토리를 읽지 못했습니다: ${effectiveIndexObs.error.message}</div>`}
         ${refreshError && html`
           <div className="ap-error" role="status" data-testid="keeper-prompt-refresh-error">

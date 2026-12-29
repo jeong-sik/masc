@@ -89,13 +89,13 @@ function ResumeDelivery({ delivery }: { readonly delivery: CodexResume }) {
 
 type TurnCacheSource =
   | { readonly record: TurnRecordEntry; readonly reading?: PromptCacheReading }
-  | { readonly record: null; readonly turnRef: string; readonly reading: PromptCacheReading }
+  | { readonly turnRef: string; readonly cache: ReturnType<typeof promptCacheReading> }
 
 export function TurnCachePanel(source: TurnCacheSource) {
-  const { record, reading } = source
-  const { main, aggregate, first, last, note, start, resume } = promptCacheReading(record, reading)
+  const { record, main, aggregate, first, last, note, start, resume } = 'cache' in source
+    ? source.cache : promptCacheReading(source.record, source.reading)
   if (!record && !main && !note) return null
-  const turnRef = source.record ? source.record.turn_ref : source.turnRef
+  const turnRef = 'turnRef' in source ? source.turnRef : source.record.turn_ref
   return html`
     <div className="kpt-ctx-box" data-testid="keeper-cache-panel" data-turn-ref=${turnRef}>
       <div className="kpt-ctx-head">

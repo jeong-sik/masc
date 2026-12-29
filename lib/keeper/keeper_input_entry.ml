@@ -239,11 +239,18 @@ let join_touching_text blocks =
 let delegate_preface entries =
   let module Id = Keeper_identity.Keeper_id in
   let asker entry =
-    match entry.surface, entry.speaker with
-    | Surface_ref.Agent, Keeper_input_speaker.Person (Keeper_input_speaker.Keeper id)
-      when Channel.is_lane_of ~keeper_name:(Id.to_string id) entry.reply_to ->
-      Some id
-    | _ -> None
+    match entry.surface with
+    | Surface_ref.Agent ->
+      let open Keeper_input_speaker in
+      (match entry.speaker with
+       | Person (Keeper id) ->
+         if Channel.is_lane_of ~keeper_name:(Id.to_string id) entry.reply_to
+         then Some id
+         else None
+       | Person (Owner | Owner_account _ | External _ | Guest _ | Agent_session _)
+       | Host_prompt _ -> None)
+    | Surface_ref.Dashboard _ | Slack _ | Discord _ | Webhook _ | Broadcast | Gate _ ->
+      None
   in
   match entries with
   | [] -> None

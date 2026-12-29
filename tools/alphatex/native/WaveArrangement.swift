@@ -2,9 +2,10 @@
 // of duration/repetition. Disk streaming uses 64 KiB per channel, rounded up to
 // an output render quantum, so refill IO need not finish within one render call.
 import Foundation
+#if canImport(AVFoundation)
 import AVFoundation
 import CoreAudio
-import CryptoKit
+#endif
 
 func futureHost(_ seconds: Double, from origin: UInt64) throws -> UInt64 {
     guard seconds.isFinite, seconds >= 0, seconds < AVAudioTime.seconds(forHostTime: UInt64.max - origin) else {
@@ -13,6 +14,18 @@ func futureHost(_ seconds: Double, from origin: UInt64) throws -> UInt64 {
     let (result, overflow) = origin.addingReportingOverflow(AVAudioTime.hostTime(forSeconds: seconds))
     guard !overflow else { throw AudioFailure("region exceeds the native host timestamp range") }
     return result
+}
+// Reads in fixed blocks: the block is no limit on the source size or duration.
+private func contentDigest(_ path: String) throws -> String {
+    let file = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
+    defer { try? file.close() }
+    var digest = Digest()
+    while try autoreleasepool(invoking: {
+        guard let bytes = try file.read(upToCount: 64 * 1024), !bytes.isEmpty else { return false }
+        digest.update(bytes)
+        return true
+    }) {}
+    return digest.hexadecimal()
 }
 struct Asset: Decodable {
     let id: String
@@ -390,7 +403,7 @@ final class Voice {
             guard let self else { return }
             self.queue.async {
                 guard self.generation == expected else { return }
-                if final { DispatchQueue.main.async(execute: finished) }
+                if final { DispatchQueue.main.async { finished() } }
                 else {
                     do { try self.enqueue(buffer, expected: expected, finished: finished, failed: failed) }
                     catch { DispatchQueue.main.async { failed(error) } }
@@ -441,6 +454,7 @@ final class ArrangementTransport {
     enum State { case prepared, starting, playing, paused, stopped }
     let plan: Plan
     let device: OutputDevice
+    let hostClock: HostClock
     let engine = AVAudioEngine()
     let capacity: AVAudioFrameCount
     let renderQuantum: AVAudioFrameCount
@@ -467,26 +481,17 @@ final class ArrangementTransport {
     var midiEnded = false
     init(plan: Plan, output: String?, loop: Bool = false) throws {
         guard loop == (plan.loop != nil) else { throw AudioFailure("audio loop selection differs from the prepared plan") }
-        try plan.validate(); self.plan = plan; device = try OutputDevice(output)
-        try setDevice(device.object, of: engine.outputNode)
-        bufferFrames = try deviceNumber(device.object, kAudioDevicePropertyBufferFrameSize)
+        guard let hostClock = HostClock() else { throw AudioFailure("audio host clock is unavailable") }
+        try plan.validate(); self.plan = plan; self.hostClock = hostClock; device = try OutputDevice(output)
+        try device.select(for: engine)
+        bufferFrames = try device.bufferFrames()
         guard bufferFrames > 0 else { throw AudioFailure("output hardware buffer size is unavailable") }
         renderQuantum = maximumFramesToRender(engine.outputNode)
         guard renderQuantum > 0 else { throw AudioFailure("output render quantum is unavailable") }
         let block = AVAudioFrameCount(64 * 1024 / MemoryLayout<Float>.size)
         capacity = ((block - 1) / renderQuantum + 1) * renderQuantum
         for asset in plan.assets {
-            let file = try FileHandle(forReadingFrom: URL(fileURLWithPath: asset.path))
-            defer { try? file.close() }
-            var hash = SHA256()
-            // Fixed streaming IO block, not a source-size or duration limit.
-            while try autoreleasepool(invoking: {
-                guard let bytes = try file.read(upToCount: 64 * 1024), !bytes.isEmpty else { return false }
-                hash.update(data: bytes)
-                return true
-            }) {}
-            let digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
-            guard digest == asset.sha256 else { throw AudioFailure("WAV source changed before native admission") }
+            guard try contentDigest(asset.path) == asset.sha256 else { throw AudioFailure("WAV source changed before native admission") }
         }
         let destinationFormat = engine.outputNode.outputFormat(forBus: 0)
         renderChannels = destinationFormat.channelCount
@@ -532,12 +537,12 @@ final class ArrangementTransport {
         if completed { finish(reason: "finished") }
     }
     func checkOutput() throws {
-        let alive = try deviceNumber(device.object, kAudioDevicePropertyDeviceIsAlive)
-        let currentBufferFrames = try deviceNumber(device.object, kAudioDevicePropertyBufferFrameSize)
+        try device.check(engine)
+        let currentBufferFrames = try device.bufferFrames()
         guard currentBufferFrames == bufferFrames else { throw AudioFailure("output hardware buffer size changed during playback; restart or remeasure") }
-        guard alive != 0, try deviceChannels(device.object, kAudioObjectPropertyScopeOutput) >= Int(renderChannels),
-              engine.outputNode.outputFormat(forBus: 0).channelCount == renderChannels, try deviceString(device.object, kAudioDevicePropertyDeviceUID) == device.uid,
-              deviceID(of: engine.outputNode) == device.object else { throw AudioFailure("selected output is unavailable or changed") }
+        guard try device.currentChannels() >= Int(renderChannels), engine.outputNode.outputFormat(forBus: 0).channelCount == renderChannels else {
+            throw AudioFailure("selected output is unavailable or changed")
+        }
         if (state == .playing || state == .starting) && !engine.isRunning { throw AudioFailure("audio engine stopped after output configuration changed") }
         for region in plan.regions {
             try region.calibrationOutput?.validate(deviceUID: device.uid, rate: engine.outputNode.outputFormat(forBus: 0).sampleRate,
@@ -583,15 +588,14 @@ final class ArrangementTransport {
         }
         if let midi { value["bindings"] = midi.snapshot(kind)["bindings"] }
         do {
-            var timebase = mach_timebase_info_data_t(); mach_timebase_info(&timebase)
-            var clock: [String: Any] = ["kind": "mach-host-time", "anchor": String(musicalAnchor), "position": plan.practice?.loop != nil ? loopPosition.backing : max(0, position - (plan.practice?.countInSeconds ?? 0)),
-                "numer": timebase.numer, "denom": timebase.denom,
+            var clock = hostClock.json
+            clock.merge(["anchor": String(musicalAnchor), "position": plan.practice?.loop != nil ? loopPosition.backing : max(0, position - (plan.practice?.countInSeconds ?? 0)),
                 "renderQuantum": renderQuantum, "bufferFrames": bufferFrames, "sampleRate": engine.outputNode.outputFormat(forBus: 0).sampleRate,
-                "presentationLatency": engine.outputNode.presentationLatency]
+                "presentationLatency": engine.outputNode.presentationLatency]) { _, new in new }
             if let loop = plan.loop {
                 clock["cycle"] = ["kind": "project", "start": loop.start, "end": loop.end, "ppq": loop.ppq, "tempo": loop.tempo]
             }
-            if kind == "stopped" { clock["end"] = String(mach_absolute_time()) }
+            if kind == "stopped" { clock["end"] = String(HostClock.now()) }
             if let midi {
                 clock["midiAnchorNanoseconds"] = String(AudioConvertHostTimeToNanos(musicalAnchor))
                 clock["midiPosition"] = max(0, midi.position(at: DispatchTime.now().uptimeNanoseconds)
@@ -649,7 +653,7 @@ final class ArrangementTransport {
         for voice in voices where active.contains(voice.region.id) {
             voice.player.prepare(withFrameCount: voice.capacity)
         }
-        let expected = generation, earliest = mach_absolute_time()
+        let expected = generation, earliest = HostClock.now()
         let source = DispatchSource.makeUserDataAddSource(queue: .main)
         renderStartSource = source
         source.setEventHandler { [weak self] in
@@ -679,7 +683,7 @@ final class ArrangementTransport {
         // A node may already have rendered beyond wall-clock now. Apple defines
         // play(at:) before lastRenderTime as immediate playback, so reserve the
         // common lead beyond every active render frontier, not just wall time.
-        var frontier = mach_absolute_time()
+        var frontier = HostClock.now()
         let renderTimes = voices.filter({ active.contains($0.region.id) }).map({ $0.player.lastRenderTime })
         if !renderTimes.isEmpty {
             for candidate in [engine.outputNode.lastRenderTime] + renderTimes {
@@ -690,10 +694,9 @@ final class ArrangementTransport {
         let lead = Double(renderQuantum) / rate * Double(active.count + 1) + latency
         anchor = try futureHost(lead, from: frontier)
         if let practice = plan.practice, let clock = practice.loop {
-            var timebase = mach_timebase_info_data_t(); mach_timebase_info(&timebase)
             let remaining: UInt64
             switch loopPosition {
-            case .introduction(let retained): remaining = try retained ?? clock.hostTicks(numer: timebase.numer, denom: timebase.denom)
+            case .introduction(let retained): remaining = try retained ?? clock.hostTicks(numer: hostClock.numer, denom: hostClock.denom)
             case .backing: remaining = 0
             }
             let future = anchor.addingReportingOverflow(remaining)
@@ -714,7 +717,7 @@ final class ArrangementTransport {
             try play(voice.player, at: AVAudioTime(hostTime: when))
         }
         if let midi { try midi.runCoordinated(anchorNanoseconds: AudioConvertHostTimeToNanos(plan.practice?.loop == nil ? anchor : musicalAnchor)) }
-        guard mach_absolute_time() < anchor else { throw AudioFailure("audio graph missed its common start deadline") }
+        guard HostClock.now() < anchor else { throw AudioFailure("audio graph missed its common start deadline") }
         state = .playing; try checkOutput()
         if plan.clocked && plan.loop == nil {
             let expected = generation, end = try futureHost(plan.duration - position, from: anchor)
@@ -728,19 +731,12 @@ final class ArrangementTransport {
             timer.resume()
         }
     }
-    func monitor(_ object: AudioObjectID, _ key: AudioObjectPropertyAddress) throws {
-        try listeners.observe(object, key) { [weak self] in
+    func start() throws {
+        try checkOutput()
+        try listeners.observe(device) { [weak self] in
             guard let self, self.state != .stopped else { return }
             do { try self.checkOutput() } catch { self.finish(reason: "output-unavailable", error: error) }
         }
-    }
-    func start() throws {
-        try checkOutput()
-        try monitor(device.object, address(kAudioDevicePropertyDeviceIsAlive))
-        try monitor(device.object, address(kAudioDevicePropertyBufferFrameSize))
-        try monitor(device.object, address(kAudioDevicePropertyNominalSampleRate))
-        try monitor(device.object, address(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput))
-        try monitor(AudioObjectID(kAudioObjectSystemObject), address(kAudioHardwarePropertyDevices))
         configuration = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             guard let self, self.state != .stopped else { return }
             do { try self.checkOutput() } catch { self.finish(reason: "output-configuration-changed", error: error) }
@@ -813,7 +809,7 @@ final class ArrangementTransport {
 // playback. Conversion never opens an audio device or physical MIDI endpoint.
 final class ExportVoice {
     let voice: Voice
-    let converter: AVAudioConverter
+    let converter: SampleConverter
     let start: Int64
     let minimumFrames: Int64
     let end: Int64
@@ -821,14 +817,12 @@ final class ExportVoice {
     var ended = false
     init(region: Region, asset: Asset, format: AVAudioFormat, capacity: AVAudioFrameCount) throws {
         voice = try Voice(region: region, asset: asset, capacity: capacity, outputChannels: format.channelCount)
-        guard let converter = AVAudioConverter(from: voice.format, to: format) else { throw AudioFailure("unsupported WAV export sample conversion") }
-        self.converter = converter
         // Mono occupies every output channel. Wider sources retain discrete
         // channel order; an absent source channel contributes silence.
-        let sourceChannels = voice.format.channelCount
-        converter.channelMap = (0..<Int(format.channelCount)).map { channel in
-            NSNumber(value: sourceChannels == 1 ? 0 : channel < Int(sourceChannels) ? channel : -1)
-        }
+        let sourceChannels = Int(voice.format.channelCount)
+        converter = try SampleConverter(from: voice.format, to: format, channelMap: (0..<Int(format.channelCount)).map { channel in
+            sourceChannels == 1 ? 0 : channel < sourceChannels ? channel : -1
+        })
         guard let origin = region.exportStartFrame, origin >= 0,
               asset.sampleRate.rounded(.down) == asset.sampleRate, asset.sampleRate <= Double(UInt32.max) else {
             throw AudioFailure("WAV export needs exact source-rate and project-frame placement")
@@ -843,27 +837,12 @@ final class ExportVoice {
     func read(_ count: AVAudioFrameCount, format: AVAudioFormat) throws -> AVAudioPCMBuffer {
         guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count) else { throw AudioFailure("cannot allocate WAV conversion buffer") }
         if ended { return output }
-        var conversionError: NSError?, sourceError: Error?
-        let status = converter.convert(to: output, error: &conversionError) { requested, state in
-            do {
-                if try self.voice.fill(self.voice.buffers[0], maximum: requested) {
-                    state.pointee = .haveData; return self.voice.buffers[0]
-                }
-                state.pointee = .endOfStream; return nil
-            } catch { sourceError = error; state.pointee = .endOfStream; return nil }
+        ended = try converter.read(into: output) { requested in
+            try self.voice.fill(self.voice.buffers[0], maximum: requested) ? self.voice.buffers[0] : nil
         }
-        if let sourceError { throw sourceError }
-        if let conversionError { throw conversionError }
         frames += Int64(output.frameLength)
-        switch status {
-        case .haveData: guard output.frameLength > 0 else { throw AudioFailure("WAV conversion did not advance") }
-        case .endOfStream:
-            ended = true
-            guard frames >= minimumFrames else { throw AudioFailure("WAV conversion ended before its source clock") }
-        case .inputRanDry: throw AudioFailure("WAV conversion exhausted its admitted source")
-        case .error: throw AudioFailure("WAV conversion failed")
-        @unknown default: throw AudioFailure("unknown WAV conversion status")
-        }
+        guard ended || output.frameLength > 0 else { throw AudioFailure("WAV conversion did not advance") }
+        guard !ended || frames >= minimumFrames else { throw AudioFailure("WAV conversion ended before its source clock") }
         return output
     }
 }
@@ -881,15 +860,7 @@ func renderWaveArrangement(_ plan: Plan, output path: String) throws {
     let format = AVAudioFormat(standardFormatWithSampleRate: rate, channelLayout: layout)
     let capacity = AVAudioFrameCount(64 * 1024 / MemoryLayout<Float>.size)
     for asset in plan.assets {
-        let file = try FileHandle(forReadingFrom: URL(fileURLWithPath: asset.path)); defer { try? file.close() }
-        var hash = SHA256()
-        while try autoreleasepool(invoking: {
-            guard let bytes = try file.read(upToCount: 64 * 1024), !bytes.isEmpty else { return false }
-            hash.update(data: bytes); return true
-        }) {}
-        guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == asset.sha256 else {
-            throw AudioFailure("WAV source changed before export admission")
-        }
+        guard try contentDigest(asset.path) == asset.sha256 else { throw AudioFailure("WAV source changed before export admission") }
     }
     let voices = try plan.regions.map { region -> ExportVoice in
         guard let asset = plan.assets.first(where: { $0.id == region.asset }) else { throw AudioFailure("missing WAV export source") }
@@ -933,7 +904,7 @@ func renderWaveArrangement(_ plan: Plan, output path: String) throws {
             }
         }
     }
-    guard Darwin.link(stage.path, destination.path) == 0 else { throw AudioFailure("cannot publish WAV export without replacing a file: errno \(errno)") }
+    guard link(stage.path, destination.path) == 0 else { throw AudioFailure("cannot publish WAV export without replacing a file: errno \(errno)") }
     try emit(["kind": "rendered", "path": path, "frames": total, "sampleRate": rate, "channels": channels, "peak": peak])
 }
 

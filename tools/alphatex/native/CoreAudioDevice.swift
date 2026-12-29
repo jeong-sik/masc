@@ -163,6 +163,16 @@ struct OutputDevice {
         channels = try deviceChannels(object, kAudioObjectPropertyScopeOutput)
         guard channels > 0, requested == nil || requested == uid else { throw AudioFailure("selected device has no matching audio output") }
     }
+    func select(for engine: AVAudioEngine) throws { try setDevice(object, of: engine.outputNode) }
+    // The device is still the selected one and `engine` still plays to it.
+    func check(_ engine: AVAudioEngine) throws {
+        guard try deviceNumber(object, kAudioDevicePropertyDeviceIsAlive) != 0, try deviceString(object, kAudioDevicePropertyDeviceUID) == uid else {
+            throw AudioFailure("selected audio output was removed or changed")
+        }
+        guard deviceID(of: engine.outputNode) == object else { throw AudioFailure("audio engine did not retain the selected output") }
+    }
+    func currentChannels() throws -> Int { try deviceChannels(object, kAudioObjectPropertyScopeOutput) }
+    func bufferFrames() throws -> UInt32 { try deviceNumber(object, kAudioDevicePropertyBufferFrameSize) }
 }
 
 // Property listeners of one owner. They run on the main queue and are removed
@@ -175,11 +185,69 @@ final class DeviceListeners {
         try audioChecked(AudioObjectAddPropertyListenerBlock(object, &key, .main, listener), "observe audio device")
         listening.append((object, key, listener))
     }
+    // Everything about an output that can change under its player.
+    func observe(_ device: OutputDevice, _ changed: @escaping () -> Void) throws {
+        for key in [address(kAudioDevicePropertyDeviceIsAlive), address(kAudioDevicePropertyDeviceUID), address(kAudioDevicePropertyBufferFrameSize),
+                    address(kAudioDevicePropertyNominalSampleRate), address(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput)] {
+            try observe(device.object, key, changed)
+        }
+        try observe(AudioObjectID(kAudioObjectSystemObject), address(kAudioHardwarePropertyDevices), changed)
+    }
     func cancel() {
         for (object, address, listener) in listening {
             var key = address
             AudioObjectRemovePropertyListenerBlock(object, &key, .main, listener)
         }
         listening.removeAll()
+    }
+}
+
+// A node that asks `render` for stereo Float32 frames on the audio thread. It
+// gets the host time at which the first of them is heard, when that is known,
+// and returns whether it is silent. `refused` learns of a callback that does
+// not have the stereo format.
+func stereoSource(_ format: AVAudioFormat, refused: @escaping (Int) -> Void,
+                  render: @escaping (Int, UInt64?, UnsafeMutablePointer<Float>, UnsafeMutablePointer<Float>) -> Bool) -> AVAudioSourceNode {
+    AVAudioSourceNode(format: format) { silent, timestamp, count, output in
+        let buffers = UnsafeMutableAudioBufferListPointer(output)
+        guard buffers.count == 2, buffers.allSatisfy({ $0.mNumberChannels == 1 && $0.mDataByteSize >= count * 4 }),
+              let left = buffers[0].mData, let right = buffers[1].mData else {
+            refused(Int(count))
+            return kAudio_ParamError
+        }
+        let host = timestamp.pointee.mFlags.contains(.hostTimeValid) ? timestamp.pointee.mHostTime : nil
+        silent.pointee = ObjCBool(render(Int(count), host, left.assumingMemoryBound(to: Float.self), right.assumingMemoryBound(to: Float.self)))
+        return noErr
+    }
+}
+
+// Pulls source buffers through a sample-rate and channel conversion.
+// `channelMap` names the source channel of each output channel, or -1.
+final class SampleConverter {
+    private let converter: AVAudioConverter
+    init(from source: AVAudioFormat, to target: AVAudioFormat, channelMap: [Int]) throws {
+        guard let converter = AVAudioConverter(from: source, to: target) else { throw AudioFailure("unsupported WAV export sample conversion") }
+        converter.channelMap = channelMap.map { NSNumber(value: $0) }
+        self.converter = converter
+    }
+    // Fills `output` and returns whether the source has ended. `next` supplies
+    // up to the requested frames, or nil after its last.
+    func read(into output: AVAudioPCMBuffer, _ next: @escaping (AVAudioFrameCount) throws -> AVAudioPCMBuffer?) throws -> Bool {
+        var conversionError: NSError?, sourceError: Error?
+        let status = converter.convert(to: output, error: &conversionError) { requested, state in
+            do {
+                if let buffer = try next(requested) { state.pointee = .haveData; return buffer }
+            } catch { sourceError = error }
+            state.pointee = .endOfStream; return nil
+        }
+        if let sourceError { throw sourceError }
+        if let conversionError { throw conversionError }
+        switch status {
+        case .haveData: return false
+        case .endOfStream: return true
+        case .inputRanDry: throw AudioFailure("WAV conversion exhausted its admitted source")
+        case .error: throw AudioFailure("WAV conversion failed")
+        @unknown default: throw AudioFailure("unknown WAV conversion status")
+        }
     }
 }

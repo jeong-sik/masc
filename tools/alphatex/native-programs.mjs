@@ -12,13 +12,16 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 
 const linux = process.platform === 'linux'
 
-// One source holds the MIDI device calls of each system. CoreAudioDevice holds
-// the macOS audio calls.
+// The device calls of each system are in their own sources. Linux also has its
+// edition of the AVFoundation types that the audio programs are written with.
 export const midiDriver = linux ? 'AlsaMidi' : 'CoreMidi'
-const midi = ['Program', 'MidiEndpoints', 'MidiWire', midiDriver, ...(linux ? ['Digest', 'UsbIdentity'] : [])]
+const audioDevice = linux ? ['Digest', 'UsbIdentity', ...['AudioFormat', 'AudioFile', 'Resampler', 'SoundCard', 'AlsaPlayback', 'AudioEngine'].map(name => `linux/${name}`)]
+  : ['CoreAudioDevice']
+const audition = linux ? 'linux/Audition' : 'Audition'
+const midi = ['Program', 'HostClock', 'MidiEndpoints', 'MidiWire', midiDriver, ...(linux ? ['Digest', 'UsbIdentity'] : [])]
 const ump = [...midi, 'MidiTransport', 'UmpTransport', 'UmpOutput', 'UmpState']
 const sourceMidi = [...ump, 'UmpRegions', 'HybridMidiTransport', 'UmpLoopTransport']
-const audio = ['Program', 'AudioFailure', 'CoreAudioDevice']
+const audio = ['Program', 'HostClock', 'AudioFailure', ...audioDevice]
 const clocks = ['AudioFailure', 'WaveLoopClock', 'SourceAudioClock', 'CaptureAudioClock', 'PulseAudioClock', 'PulseLoopClock']
 
 export const sourceGroups = { audio, midi, ump, sourceMidi, clocks }
@@ -30,12 +33,12 @@ export const programs = {
   'music-native': { sources: [...audio, ...midi, 'MusicSession'],
     frameworks: ['AVFoundation', 'CoreAudio', 'CoreMIDI', 'AudioToolbox'], infoPlist: true, macOnly: true },
   'music-cubase': { sources: ['CubaseProject'], frameworks: ['AppKit'], script: true, macOnly: true },
-  'music-transport': { sources: [...audio, 'MusicTransport'], frameworks: ['AVFoundation', 'CoreAudio'], macOnly: true },
-  'music-pcm-output': { sources: [...audio, 'PcmRing', 'PcmOutput'], frameworks: ['AVFoundation', 'CoreAudio'], macOnly: true },
+  'music-transport': { sources: [...audio, audition, 'MusicTransport'], frameworks: ['AVFoundation', 'CoreAudio'] },
+  'music-pcm-output': { sources: [...audio, 'PcmRing', 'PcmOutput'], frameworks: ['AVFoundation', 'CoreAudio'] },
   'music-midi': { sources: [...midi, 'MidiTransport', 'Digest', 'MidiRenderProjection'], frameworks: ['CoreMIDI'] },
   'music-midi-clip': { sources: [...ump, 'MidiClipTransport'], defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'], macOnly: true },
-  'music-arrangement': { sources: [...audio, 'WaveArrangement', ...clocks, ...sourceMidi], defines: ['MIDI_LIBRARY'],
-    frameworks: ['AVFoundation', 'CoreAudio', 'CoreMIDI'], macOnly: true },
+  'music-arrangement': { sources: [...audio, 'Digest', 'WaveArrangement', ...clocks, ...sourceMidi], defines: ['MIDI_LIBRARY'],
+    frameworks: ['AVFoundation', 'CoreAudio', 'CoreMIDI'] },
   'music-midi-input': { sources: [...midi, 'MidiInput'], frameworks: ['CoreMIDI'] },
   'music-midi-live': { sources: [...sourceMidi, 'UmpLiveInput', ...clocks, 'LiveMidiReservations', 'LiveMidiMain'],
     defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'], macOnly: true },

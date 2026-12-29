@@ -76,6 +76,11 @@ export function DecisionCoverage({ controls, rows, filters, sources, onHistory, 
     && (!filters.outcome || filters.outcome === 'answered' || filters.outcome === 'withdrawn')
   const canReject = filters.outcome === 'rejected' || (allowed && !filters.outcome && allowsRejectionService(filters, sources))
   const count = (value: number) => value.toLocaleString() + '건'
+  // Gate and tool refusals share a filter but only Gate has a server window.
+  // A connection failure can leave no mapped rows even when Gate returned some.
+  const gateMatch = scope && counts.gate < scope.returned
+    ? counts.gate ? ' 중 ' + count(counts.gate) + ' 일치' : ' (필터 적용 전)'
+    : ''
   const showHistory = canFindQuestions && (includeEarlier || older > 0 || changingHistory)
   if (!showHistory && !canReject && !Object.values(counts).some(Boolean)) return null
   if (filters.outcome !== 'rejected' && !showHistory && !controls.rows.length && !partial) return null
@@ -97,6 +102,10 @@ export function DecisionCoverage({ controls, rows, filters, sources, onHistory, 
       </details>
       ${canReject && html`
         <button type="button" aria-pressed=${filters.outcome === 'rejected'} onClick=${onReject}>거절만 보기</button>`}
+      ${filters.outcome === 'rejected' && scope?.scope === 'reject' && html`
+        <span role="status" className=${scope.partial ? 'ct-partial' : undefined}>
+          ${gate.page?.coverage}${gateMatch}
+        </span>`}
       ${showHistory && html`<span className="ct-question-window">
         <span>질문 이력 · ${questionScope}</span>
         ${!taskLinked && html`<button type="button" aria-pressed=${includeEarlier} aria-disabled=${asks.pending}

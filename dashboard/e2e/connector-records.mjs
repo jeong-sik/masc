@@ -331,15 +331,31 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   await group.waitFor()
   const provider = services.locator('button[data-provider="github"]')
   await press(provider)
-  const selected = page.getByRole('button', { name: /^github 필터 해제$/i })
+  const selected = page.getByRole('button', { name: 'GitHub 필터 해제', exact: true })
   await selected.waitFor()
   github.state = null
   await page.reload()
   const retry = page.locator('.ct-notice').getByRole('button', { name: '다시 불러오기', exact: true })
   await retry.waitFor()
   await selected.waitFor()
-  await page.getByRole('status').filter({ hasText: '조회가 불완전합니다' }).waitFor()
+  const incomplete = page.getByRole('status').filter({ hasText: '조회가 불완전합니다' })
+  await incomplete.waitFor()
   assert.equal(await refusals.count(), 0)
+  const warning = page.locator('.ct-connection-issue').getByRole('alert')
+  await page.locator('.ct-count').filter({ hasText: '조회 불완전' }).waitFor()
+  const [messageBox, retryBox] = await Promise.all([warning.boundingBox(), retry.boundingBox()])
+  assert(messageBox && retryBox && messageBox.x + messageBox.width < retryBox.x
+    && retryBox.x + retryBox.width <= page.viewportSize().width, 'The retry action should be separate and reachable')
+  if (size === 'phone') {
+    assert(retryBox.height >= 44, 'The retry action needs a phone touch target')
+    assert(await incomplete.evaluate(async el => {
+      await document.fonts.ready
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const last = [...range.getClientRects()].at(-1)
+      return last && el.contains(document.elementFromPoint(last.left + last.width / 2, last.bottom - 1))
+    }), 'The bottom navigation covers the last line of the incomplete result')
+  }
   await capture(page, size + '-connector-service-unavailable')
 
   github.state = 'OFF'
@@ -351,6 +367,7 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   const rejected = list.locator('article[data-outcome="rejected"]')
   await rejected.getByRole('button', { name: 'GitHub만 보기' }).waitFor()
   assert.equal(await rejected.count(), 1, 'Other Gate refusals leaked into the restored service')
+  await coverage.getByRole('status').filter({ hasText: '3건 중 1건 일치' }).waitFor()
   await capture(page, size + '-connector-service-restored')
   await press(refusals)
   await list.locator('.ct-turn-head').waitFor()

@@ -9,6 +9,11 @@
 .ap-shell[data-mobile="true"] .ct-view .ct-picked {
   max-height: none;
 }
+/* The expanded filters and retry action already occupy much of a phone.
+   Keep the empty result explanation close to the action. */
+.ap-shell[data-mobile="true"] .ct-view .ct-empty {
+  padding-block: var(--sp-4);
+}
 
 /* Each control in a feed row is a 44px target too: in its line, the time that opens the
    record, the service, Keeper and scope that filter to it, the settings link and the

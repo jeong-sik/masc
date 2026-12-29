@@ -244,16 +244,25 @@ let reach ~room ~first view choice line =
   warns @ List.map (words Soft) others, List.length hidden
 
 (* Said where the effort is chosen. *)
-let about_efforts line =
-  if Models_choice.leaves_efforts_open line then
-    [
-      Say.make
-        ~ko:"일부 계정은 이 모델이 지원하는 추론 강도를 알 수 없습니다. 선택한 값을 그대로 전달합니다."
-        ~en:
-          "Some accounts do not report supported reasoning effort for this model. The selected \
-           value will be sent as-is.";
-    ]
-  else []
+let about_efforts view choice line =
+  match Models_choice.efforts_to_state view.settings choice line with
+  | Some levels ->
+      let names = String.concat ", " (List.map effort_token levels) in
+      [ Say.make
+          ~ko:(Printf.sprintf "모델 설정에 허용할 강도는 %s입니다. 실제 지원 여부는 미확인입니다." names)
+          ~en:(Printf.sprintf "Allowed efforts to save for this model are %s. Support is unverified." names) ]
+  | None when Models_choice.leaves_efforts_open line ->
+      (match line with
+       | Models_items.Offered { offer = { unverified_efforts = Some stated; _ }; _ } ->
+           let names = String.concat ", " (List.map effort_token stated) in
+           [ Say.make
+               ~ko:(Printf.sprintf "설정에 허용한 강도는 %s입니다. 다른 강도도 미확인 값으로 추가할 수 있습니다." names)
+               ~en:(Printf.sprintf "Local allowance includes %s. New levels remain unverified." names) ]
+       | Offered _ | Listed _ | Written _ ->
+           [ Say.make
+               ~ko:"추론 강도 지원 범위를 확인하지 못했습니다."
+               ~en:"Supported reasoning levels are unverified." ])
+  | None -> []
 
 (* Said where the model has to read images and nobody says whether it does. *)
 let about_images view choice line =
@@ -462,7 +471,7 @@ let window ~rows view (choice : Models_choice.t) : Window.t =
             absent @ Window.sentences view ~most:explanation_lines [ further service listing ], None
         | Some (Line line) ->
             let controls = manners view choice line @ accounts view choice line @ values view choice line in
-            controls, Some (line, about_images view choice line @ about_efforts line)
+            controls, Some (line, about_images view choice line @ about_efforts view choice line)
       in
       let items = Models_choice.items view.settings choice in
       let has_context = function

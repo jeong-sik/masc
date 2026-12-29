@@ -295,8 +295,14 @@ accepted-reasoning-efforts = ["low", "medium", "high"]
 
 You can say all of this on the Models screen. It asks for the window, the tools and
 the images when you pick such a model, and fills in what the server says. When you
-pick a level for it and nobody lists the ones it takes, the screen writes every level
-to the table and sends the one you picked as it is.
+pick a new level and nobody lists the ones it takes, the screen shows which levels
+it will allow in your settings. These are the levels you request and the ones
+already in use by steps the server accepts for that model. A replacement that
+keeps each step's effort carries those levels over. This is a local declaration.
+It does not verify support at the provider. When the provider gives no
+independent list, reopening the editor lets you add another level while
+preserving your existing allowance. Catalog and account restrictions stay
+in effect.
 
 ## From the command line
 

@@ -135,9 +135,9 @@ val leaves_efforts_open : line -> bool
     An official client judges that for itself. *)
 
 val efforts_to_state : Wire_models.t -> t -> line -> effort list option
-(** What a person says with the choice: that the model takes every effort that
-    was offered. [None] when no effort goes out with the line, and where it is said
-    which ones it takes. *)
+(** The levels the edit asks for, plus those used by admitted steps of the
+    target model. [None] when no new level needs a declaration, or when the
+    service already names the supported levels. *)
 
 val said_of_images : line -> bool option
 (** Whether the model reads them, as far as anybody says. *)

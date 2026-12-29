@@ -182,7 +182,7 @@ let query =
       services { name label kind start undecided
         accounts { name label place enabled billing login loginCommand sameLoginAs scopeId maxConcurrent listsModels
           standing { state } accountFactNotedAt usage { window minutes label usedFraction resetsAt observedAt } }
-        offers { model window efforts thinkingSwitch takesTools takesImages makesImages described }
+        offers { model window efforts unverifiedEfforts thinkingSwitch takesTools takesImages makesImages described }
         unknownModelEfforts }
       keepers { name order followsDefault resumesAt
         next { order step account runtimeId }
@@ -851,7 +851,7 @@ let test_what_the_file_says_of_accounts_and_models () =
     json
     "a model only the file knows is offered as the file describes it"
     (parsed
-       {|[{"model":"big/model:1","window":524288,"efforts":null,"thinkingSwitch":false,"takesTools":true,"takesImages":null,"makesImages":null,"described":true}]|})
+       {|[{"model":"big/model:1","window":524288,"efforts":null,"unverifiedEfforts":null,"thinkingSwitch":false,"takesTools":true,"takesImages":null,"makesImages":null,"described":true}]|})
     (member "offers" own_service);
   let of_a_typed_name service =
     service |> member "unknownModelEfforts" |> to_option (fun levels -> List.map to_string (to_list levels))

@@ -5173,6 +5173,7 @@ type ModelOffer {
   model: String!
   window: Int
   efforts: [String!]
+  unverifiedEfforts: [String!]
   thinkingSwitch: Boolean!
   takesTools: Boolean!
   takesImages: Boolean

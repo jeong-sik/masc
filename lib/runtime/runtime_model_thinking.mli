@@ -74,6 +74,16 @@ val beside_levels :
     levels: the service is an official client, an account of it calls an API that
     has no field for every level, or no account has a request for the model. *)
 
+val unverified_efforts :
+  Llm_provider.Catalog_snapshot.t ->
+  Runtime_schema.config ->
+  Runtime_service.t ->
+  model:string ->
+  Llm_provider.Reasoning_effort.t list option
+(** The local allowance a person can extend. Only HTTP models with a declared
+    list for which every participating account has a level field and no
+    independent set of permitted levels can return [Some]. *)
+
 val efforts_of_unknown_model :
   Llm_provider.Catalog_snapshot.t ->
   Runtime_schema.config ->

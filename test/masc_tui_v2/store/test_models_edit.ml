@@ -504,8 +504,7 @@ let mini_is ?efforts ?images_support () =
 let choose_mini settings purpose =
   Models_choice.start settings purpose |> Models_choice.type_text mini.model
 
-(* The server takes only an effort that was written down for the model. All of
-   them were offered, so all are written: the next choice is among them too. *)
+(* The menu is a vocabulary. The allowance names the levels actually used. *)
 let test_an_effort_nobody_knows_of_is_written_down () =
   let settings = Fixture.settings in
   let main last =
@@ -515,19 +514,19 @@ let test_an_effort_nobody_knows_of_is_written_down () =
   let to_high = Models_choice.turn_manner settings 5 in
   Alcotest.check changes "with a model nobody knows"
     [
-      described ~tools:true ~efforts:all_efforts ();
+      described ~tools:true ~efforts:[ Effort_high ] ();
       main { glm_6 with effort = Some Effort_high };
     ]
     (sent_for settings (to_high (unknown settings (Add (In_order "main")))));
   let added = choose_mini settings (Add (In_order "main")) in
   Alcotest.check changes "with one whose window is known"
-    [ mini_is ~efforts:all_efforts (); main { mini with effort = Some Effort_high } ]
+    [ mini_is ~efforts:[ Effort_high ] (); main { mini with effort = Some Effort_high } ]
     (sent_for settings (to_high added));
   Alcotest.check changes "not when the service decides" [ main mini ] (sent_for settings added);
   let service = "claude-code" and model = "claude-opus-5-5" in
   Alcotest.check changes "and what the steps say goes along to the model that takes over"
     [
-      mini_is ~efforts:all_efforts ();
+      mini_is ~efforts:[ Effort_max ] ();
       Replace_model
         {
           service; model;
@@ -538,7 +537,71 @@ let test_an_effort_nobody_knows_of_is_written_down () =
             };
         };
     ]
-    (sent_for settings (choose_mini settings (Everywhere { service; model })))
+    (sent_for settings (choose_mini settings (Everywhere { service; model })));
+  let call effort : Models_edit.call =
+    { spec = { mini with effort = Some effort }
+    ; describe = Some { max_context = 262_144; tools_support = Some true;
+                        efforts = Some [ effort ]; images_support = None }
+    }
+  in
+  let first = call Effort_low and second = call Effort_high in
+  Alcotest.check changes "two calls in one new order share exactly their two levels"
+    [ mini_is ~efforts:[ Effort_low; Effort_high ] ()
+    ; Set_order { order = "two"; steps = [ first.spec; second.spec ]; max_context = None } ]
+    (made settings (New_order { name = "two"; first; next = [ second ]; limit = None;
+                                for_everybody = false }));
+  let mixed =
+    on_order settings "spare" (fun o ->
+        let step = List.hd o.steps in
+        { o with steps =
+            [ { step with spec = first.spec; refusal = None }
+            ; { step with spec = { mini with effort = Some Effort_ultra }; refusal = Some "refused" } ] })
+  in
+  Alcotest.check changes "existing low is retained while a refused ultra is excluded"
+    [ mini_is ~efforts:[ Effort_low; Effort_high ] (); main second.spec ]
+    (sent_for mixed (Models_choice.turn_manner mixed 5 (choose_mini mixed (Add (In_order "main")))))
+
+let test_local_allowance_on_reopen () =
+  let before = Fixture.settings in
+  let only_high local =
+    let amend (s : service) =
+      if not (String.equal s.name mini.service) then s
+      else
+        { s with offers =
+            List.map (fun (o : offer) ->
+              { o with efforts = Some [ Effort_high ]; unverified_efforts = local }) s.offers }
+    in
+    { before with services = List.map amend before.services }
+  in
+  let open_list = only_high (Some [ Effort_high ]) in
+  let medium = { mini with effort = Some Effort_medium } in
+  let adding settings =
+    Models_choice.start settings (Add (In_order "main"))
+    |> Models_choice.type_text (mini.model ^ " medium")
+  in
+  Alcotest.check changes "a re-opened declaration retains high and adds medium"
+    [ mini_is ~efforts:[ Effort_medium; Effort_high ] ()
+    ; Set_order { order = "main"; steps = specs open_list "main" @ [medium]; max_context = None } ]
+    (sent_for open_list (adding open_list));
+  let closed = only_high None in
+  let can_choose settings =
+    let choice = choose_mini settings (Add (In_order "main")) in
+    Models_choice.current settings choice
+    |> Option.exists (fun line -> Models_choice.takes_effort choice line Effort_medium)
+  in
+  Alcotest.(check bool) "an authoritative list stays closed" false (can_choose closed);
+  let service = "workshop" and model = "replace-this" in
+  let shared =
+    saying open_list "main" 0 (fun spec -> { spec with service; model; effort = Some Effort_medium })
+  in
+  let replace = choose_mini shared (Everywhere { service; model }) in
+  Alcotest.check changes "a replacement retaining medium also preserves high"
+    [ mini_is ~efforts:[ Effort_medium; Effort_high ] ()
+    ; Replace_model
+        { service; model
+        ; with_ = { service; model = mini.model; effort = Keep; thinking = Keep; drops_request = false }
+        } ]
+    (sent_for shared replace)
 
 (* The server goes past it until somebody writes down which efforts it takes. *)
 let test_a_refused_step_is_corrected_as_it_stands () =
@@ -557,7 +620,7 @@ let test_a_refused_step_is_corrected_as_it_stands () =
   let refused = last (Some "nothing says that it takes this effort") in
   Alcotest.check changes "saving it as it is writes them down"
     [
-      mini_is ~efforts:all_efforts ();
+      mini_is ~efforts:[ Effort_high ] ();
       Set_order { order = "main"; steps = specs refused "main"; max_context = None };
     ]
     (sent_for refused (opened refused))
@@ -833,6 +896,7 @@ let () =
             test_a_job_asks_whether_the_model_takes_tools;
           Alcotest.test_case "an effort nobody knows of" `Quick
             test_an_effort_nobody_knows_of_is_written_down;
+          Alcotest.test_case "local declarations remain editable" `Quick test_local_allowance_on_reopen;
           Alcotest.test_case "a refused step as it stands" `Quick
             test_a_refused_step_is_corrected_as_it_stands;
           Alcotest.test_case "the efforts of an unknown model" `Quick

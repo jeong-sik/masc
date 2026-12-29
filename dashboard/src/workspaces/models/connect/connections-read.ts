@@ -184,6 +184,7 @@ const connectionsReadQueryNode = graphql`
           model
           window
           efforts
+          unverifiedEfforts
           thinkingSwitch
           takesTools
           takesImages

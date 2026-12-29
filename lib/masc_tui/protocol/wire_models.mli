@@ -160,6 +160,8 @@ type offer = {
   efforts : effort list option;
       (** [Some []] has none to choose. [None] is a service that does not
           say. *)
+  unverified_efforts : effort list option;
+      (** A local allowance that may be extended on explicit selection. *)
   thinking_switch : bool;
   takes_tools : bool;
   takes_images : bool option;

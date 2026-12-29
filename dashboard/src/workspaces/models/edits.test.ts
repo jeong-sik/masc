@@ -7,7 +7,7 @@ import { setJob, setSeat } from './job-edits'
 import { stepsOf, type ModelStep } from './model-types'
 import { placesOfModel } from './parts'
 import { mergedBy, replaceModel } from './replace-edit'
-import { ALL_EFFORTS, alsoChanged, draftOf, isUnfinished, mannerLost, usesTools, withAdded, withDraft, withModel, type StepDraft } from './step-draft'
+import { alsoChanged, draftOf, howItThinks, isUnfinished, mannerLost, takesEffort, usesTools, withAdded, withDraft, withModel, type StepDraft } from './step-draft'
 import { assignKeepers } from './who-uses-edits'
 
 const MAIN = { kind: 'order', name: 'main' } as const
@@ -127,9 +127,9 @@ it('writes the accounts of a service in their new order and leaves the ones set 
 })
 
 it.each<[string, string | null, string | null, string, readonly string[] | undefined]>([
-  ['names every effort with the first one that is chosen for a model whose efforts nobody has named', null, null, 'high', ALL_EFFORTS],
+  ['declares only the level chosen for a model without reported efforts', null, null, 'high', ['high']],
   ['says nothing of them when the step only keeps the one it has', 'high', null, 'high', undefined],
-  ['names them when the server refuses the step for the one it has', 'high', 'as the server wrote it', 'high', ALL_EFFORTS],
+  ['declares the requested level when correcting a refusal', 'high', 'as the server wrote it', 'high', ['high']],
 ])('%s', (_, was, refusal, effort, efforts) => {
   const nova = makeStep('router', 'nova', { effort: was, refusal })
   const before = makeSettings({
@@ -142,7 +142,7 @@ it.each<[string, string | null, string | null, string, readonly string[] | undef
 })
 
 it.each<[string, readonly string[] | null, string | null, readonly string[] | undefined]>([
-  ['sends every effort along for a typed model when nobody knows which ones it takes', null, 'high', ALL_EFFORTS],
+  ['includes just the selected effort for a typed model with unreported support', null, 'high', ['high']],
   ['leaves the efforts out for a typed model of a service that has named them', ['low', 'high'], 'high', undefined],
   ['drops the effort for a typed model of a service that has no place for one', [], null, undefined],
 ])('%s', (_, unknownModelEfforts, effort, efforts) => {
@@ -154,6 +154,56 @@ it.each<[string, readonly string[] | null, string | null, readonly string[] | un
   expect([typed.effort, described]).toEqual([
     effort, { change: 'describe_model', service: 'router', model: 'nova', max_context: 200_000, tools_support: true, ...(efforts && { efforts }) },
   ])
+})
+
+it('reopens a local high allowance for step edits and bulk replacement, keeping provider limits closed', () => {
+  const nova = makeStep('router', 'nova', { effort: 'high' })
+  const current = makeStep('router', 'old', { effort: 'medium' })
+  const settings = (unverifiedEfforts: readonly string[] | null) => makeSettings({
+    services: [makeService('router', [makeAccount('r', 0)], {
+      kind: 'API', offers: [makeOffer('nova', { described: true, efforts: ['high'], unverifiedEfforts })],
+    })],
+    orders: [makeOrder('main', [nova, current])],
+  })
+  const before = settings(['high'])
+  const draft = draftOf(before, nova)
+  expect(takesEffort(howItThinks(before, draft), 'medium')).toBe(true)
+  expect(takesEffort(howItThinks(settings(null), draft), 'medium')).toBe(false)
+  const listed = { model: 'nova', efforts: ['high'], takesTools: true, takesImages: null, thinkingSwitch: false, window: null }
+  expect(takesEffort(howItThinks(before, { ...draft, listed }), 'medium')).toBe(false)
+  for (const edit of [
+    putStep(MAIN, place([nova, current], 0), draft, { ...draft, effort: 'medium' }),
+    replaceModel(before, current, draft, {}),
+  ]) {
+    const drawn = edit.draw(before)
+    expect(drawn && edit.changes(drawn, before)[0]).toMatchObject({
+      change: 'describe_model', model: 'nova', efforts: ['medium', 'high'],
+    })
+  }
+})
+
+it('combines selected levels and existing admitted levels without adopting refused ones', () => {
+  const model = makeOffer('nova', { efforts: null })
+  const using = (effort: string, refusal: string | null = null) => makeStep('router', model.model, { effort, refusal })
+  const before = makeSettings({
+    services: [makeService('router', [], { kind: 'API', offers: [model] })],
+    orders: [makeOrder('main', [using('ultra', 'not accepted')]), makeOrder('other', [using('low')])],
+  })
+  const edit = addSteps(MAIN, ['high', 'medium'].map((level) => draftOf(before, using(level))))
+  const drawn = edit.draw(before)
+  const descriptions = drawn && edit.changes(drawn, before).filter(({ change }) => change === 'describe_model')
+  expect(descriptions).toMatchObject([{ model: 'nova', efforts: ['low', 'medium', 'high'] }])
+})
+
+it('copies just the levels of replaced steps when keeping their efforts', () => {
+  const incoming = makeStep('router', 'nova')
+  const before = makeSettings({
+    services: [makeService('router', [], { kind: 'API', offers: [makeOffer('nova', { efforts: null })] })],
+    orders: [makeOrder('main', [sol]), makeOrder('other', [{ ...sol, effort: 'high' }])],
+  })
+  const edit = replaceModel(before, sol, draftOf(before, incoming), {})
+  const drawn = edit.draw(before)
+  expect(drawn && edit.changes(drawn, before)[0]).toMatchObject({ change: 'describe_model', efforts: ['medium', 'high'] })
 })
 
 it('names what a step had set of how hard to think, when the model chosen for it does not take that', () => {

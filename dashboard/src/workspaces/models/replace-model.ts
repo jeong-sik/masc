@@ -213,6 +213,10 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
               />
             </div>
           `}
+          ${offer?.unverifiedEfforts && html`<p className="mdl-hint">${say(
+            `설정에서 허용한 강도는 ${offer.unverifiedEfforts.join(', ')}입니다. 교체에 필요한 강도도 미확인 값으로 추가할 수 있습니다.`,
+            `Local allowance includes ${offer.unverifiedEfforts.join(', ')}. A replacement can add other unverified levels.`,
+          )}</p>`}
           ${merged > 0 && html`<p className="mdl-hint">${merged === 1
             ? say('똑같아지는 단계 하나가 합쳐집니다.', 'One step comes to be the same as another, so the two are made one.')
             : say(`똑같아지는 단계 ${merged}개가 합쳐집니다.`, `${merged} steps come to be the same as others, so they are made one.`)}</p>`}

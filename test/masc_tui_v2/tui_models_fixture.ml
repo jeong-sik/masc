@@ -78,6 +78,7 @@ let offer ?window ?efforts ?(thinking_switch = false) ?(takes_tools = true) ?tak
     model;
     window;
     efforts;
+    unverified_efforts = None;
     thinking_switch;
     takes_tools;
     takes_images;

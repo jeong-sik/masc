@@ -129,7 +129,12 @@ let own t line =
   | Change _ | Add _ | New_order _ | Everywhere _ | Describe _ -> None
 
 (* The efforts it takes, and whether its thinking can be turned off. *)
+let local_allowance = function
+  | Offered { offer = { unverified_efforts; _ }; _ } -> unverified_efforts
+  | Listed _ | Written _ -> None
+
 let said_of_effort = function
+  | Offered { offer = { unverified_efforts = Some _; _ }; _ } -> (None, false)
   | Offered { offer = { efforts; thinking_switch; _ }; _ }
   | Listed { model = { efforts; thinking_switch; _ }; _ } ->
       (efforts, thinking_switch)
@@ -142,8 +147,14 @@ let leaves_efforts_open line =
 
 (* What the model takes, as far as somebody says. *)
 let taken_manners t line =
+  let levels =
+    match local_allowance line, listed_as t line with
+    | Some _, Some { efforts = Some _ as efforts; thinking_switch; _ } ->
+        efforts, thinking_switch
+    | (Some _ | None), (Some _ | None) -> said_of_effort line
+  in
   let taken =
-    match said_of_effort line with
+    match levels with
     | Some (_ :: _ as efforts), (true | false) ->
         List.map (fun effort -> Reasons effort) efforts
     | (Some [] | None), true -> [ Thinks true; Thinks false ]
@@ -211,16 +222,15 @@ let manner_lost t line =
   | (Add _ | New_order _ | Everywhere _ | Describe _), _ ->
       None
 
-let sends_an_effort settings t line =
+let requested_efforts settings t line =
   match manner t line, t.purpose with
-  | Some (Reasons _), _ -> true
+  | Some (Reasons level), _ -> [ level ]
   | Some As_each_step_says, Everywhere { service; model } ->
-      List.exists
-        (fun (at : Models_edit.at) -> Option.is_some at.was.effort)
-        (Models_edit.steps_calling settings ~service ~model)
+      Models_edit.steps_calling settings ~service ~model
+      |> List.filter_map (fun (at : Models_edit.at) -> at.was.effort)
   | Some As_each_step_says, (Change _ | Add _ | New_order _ | Describe _)
   | (Some (Up_to_service | Thinks _) | None), _ ->
-      false
+      []
 
 let takes_effort t line effort =
   let taken = manners t line in
@@ -233,12 +243,37 @@ let takes_what_was_typed t line =
      || Option.is_some (typed_size t line)
      || Option.is_some (typed_limit t line))
 
-(* All of them were offered. With only the chosen one written down, there would
-   be no other to choose the next time. *)
 let efforts_to_state settings t line =
-  if leaves_efforts_open line && sends_an_effort settings t line then
-    Some all_efforts
-  else None
+  if not (leaves_efforts_open line) then None
+  else
+    match requested_efforts settings t line with
+    | [] -> None
+    | requested ->
+        let service = (service_of line).name and model = model_of line in
+        let existing =
+          Models_edit.every_step settings
+          |> List.filter_map (fun (_, _, (step : step)) ->
+              if Option.is_none step.refusal
+                 && String.equal step.spec.service service
+                 && String.equal step.spec.model model
+              then step.spec.effort
+              else None)
+        in
+        let chosen =
+          match t.purpose with
+          | New_order { chosen; _ } ->
+              List.filter_map
+                (fun ({ call; _ } : chosen) ->
+                  if String.equal call.spec.service service && String.equal call.spec.model model
+                  then call.spec.effort
+                  else None)
+                chosen
+          | Add _ | Change _ | Everywhere _ | Describe _ -> []
+        in
+        let allowed = Option.value ~default:[] (local_allowance line) @ existing in
+        let added = List.filter (fun level -> not (List.mem level allowed)) requested in
+        if added = [] || not (List.for_all (takes_effort t line) added) then None
+        else Some (List.sort_uniq Stdlib.compare (allowed @ chosen @ requested))
 
 (* {1 The list} *)
 

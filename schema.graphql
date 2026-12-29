@@ -9287,6 +9287,7 @@ enum WorkspaceMemoryLedgerStatus {
 
 type WorldMemory {
   state: WorldMemoryState!
+  observerLimits: WorldObserverLimits!
   digest: WorldMemoryDigest
   claims: [WorldMemoryClaim!]!
   edges: [WorldMemoryEdge!]!
@@ -9451,4 +9452,9 @@ type WorldMemoryWriters {
   errorCount: Int!
   warnCount: Int!
   keepers: [WorldMemoryWriter!]!
+}
+
+type WorldObserverLimits {
+  questionChars: Int!
+  excerptChars: Int!
 }

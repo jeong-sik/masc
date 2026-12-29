@@ -9,7 +9,7 @@ import { gqlCandleLedgerReady } from '../src/test-support/candle-graphql.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { makeKeepersTurnsGqlEnvelope } from '../src/test-support/keepers-graphql.ts'
 import { addedEdge, claimChange, fakeWorldLog } from '../src/test-support/world-log-graphql.ts'
-import { worldMemoryGraphqlBody } from '../src/test-support/world-memory-graphql.ts'
+import { exampleObserverLimits, worldMemoryGraphqlBody } from '../src/test-support/world-memory-graphql.ts'
 
 export async function checkWorld({ page, origin, size, capture, notify }) {
   const instant = Date.now()
@@ -250,6 +250,16 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await capture(page, size + '-world-search')
   await hit('전체 장면')
   const words = world.getByRole('textbox')
+  const boundary = '🌊'.repeat(exampleObserverLimits.questionChars)
+  const submit = world.getByRole('button', { name: '물어보기', exact: true })
+  await words.fill(boundary + '?')
+  assert.equal(await words.inputValue(), boundary + '?')
+  assert(await submit.isDisabled())
+  await words.fill(boundary)
+  assert.equal(await words.inputValue(), boundary)
+  assert(await submit.isEnabled())
+  assert.equal(questions.length, 3)
+  console.info(size, 'World kept the overlong draft and accepted the advertised number of Unicode characters')
   await words.fill('tide가 부두에 관해 뭐라고 했어?')
   await hit('물어보기')
   await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor()

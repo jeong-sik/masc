@@ -580,6 +580,15 @@ let make_fields (type ctx)
       | World_memory_view.Missing -> None
       | World_memory_view.Available a -> Some a
 
+    let observer_limits_typ =
+      Schema.obj "WorldObserverLimits"
+        ~fields:
+          [ Schema.field "questionChars" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
+              ~resolve:(fun _ () -> World_observer_limits.question_chars)
+          ; Schema.field "excerptChars" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
+              ~resolve:(fun _ () -> World_observer_limits.excerpt_chars)
+          ]
+
     let world_memory_typ =
       Schema.obj "WorldMemory"
         ~fields:
@@ -590,6 +599,9 @@ let make_fields (type ctx)
                 match r.wm_view with
                 | World_memory_view.Missing -> World_memory_missing
                 | World_memory_view.Available _ -> World_memory_available)
+          ; Schema.field "observerLimits" ~typ:(Schema.non_null observer_limits_typ) ~args:Arg.[]
+              ~doc:"Question and excerpt limits in Unicode scalar values, including any ellipsis."
+              ~resolve:(fun _ _ -> ())
           ; Schema.field "digest"
               ~typ:world_memory_digest_typ
               ~args:Arg.[]

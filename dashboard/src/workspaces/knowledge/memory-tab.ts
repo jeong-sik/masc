@@ -24,6 +24,7 @@ import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { isDismissEscape } from '../../lib/keyboard'
 import { err, ok, type Result } from '../../lib/result'
+import { isCount } from '../../lib/type-guards'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import {
   Suspense,
@@ -155,12 +156,14 @@ interface WorldMemoryViewModel {
 interface WorldMemoryBundle {
   readonly world: WorldMemoryViewModel
   readonly edges: readonly WorldMemoryEdge[]
+  readonly observerLimits: LiveWorldProps['limits']
 }
 
 const memoryTabWorldMemoryQuery = graphql`
   query MemoryTabWorldMemoryQuery {
     worldMemory {
       state
+      observerLimits { questionChars excerptChars }
       digest {
         text
         factCount
@@ -459,7 +462,10 @@ function mapWorldMemoryData(
     }
   }
 
+  const limits = data.observerLimits
   return ok({
+    observerLimits: isCount(limits?.questionChars) && limits.questionChars > 0
+      && isCount(limits?.excerptChars) && limits.excerptChars > 0 ? limits : null,
     world: {
       ledgerState,
       ...(observedRev !== null && { observedRev }),
@@ -1040,7 +1046,9 @@ export function MemoryTab(props: WorkspaceViewProps) {
       : !hasFreshWorld ? 'stale' : worldNow
     return html`<div ref=${memoryRootRef} className="kn-scroll-body">
       <${Suspense} fallback=${html`<p role="status">세계 지도를 펼치는 중…</p>`}>
-        <${liveWorld.Component} key=${epoch} memory=${memory} current=${current} onRefresh=${() => void reread('manual')} />
+        <${liveWorld.Component} key=${epoch} memory=${memory} current=${current}
+          limits=${worldObs.kind === 'value' ? worldObs.data.observerLimits : null}
+          onRefresh=${() => void reread('manual')} />
       <//>
     </div>`
   }

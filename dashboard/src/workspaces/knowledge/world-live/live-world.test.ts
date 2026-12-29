@@ -142,6 +142,27 @@ afterEach(() => {
   resetAuthStateForTests()
 })
 
+it('uses the received scalar limit, keeps the full overlong draft, then sends the corrected question', async () => {
+  const { host, view, click } = openWorld()
+  await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })
+  host.world = { ...host.world, observerLimits: { questionChars: 3, excerptChars: 17 } }
+  click('다시 읽기')
+  await view.findByText(/최대 17자까지 발췌/)
+  const question = view.getByRole('textbox')
+  fireEvent.change(question, { target: { value: '🌊부두?' } })
+  expect(question).toHaveProperty('value', '🌊부두?')
+  expect(question.getAttribute('aria-invalid')).toBe('true')
+  expect(view.getByRole('button', { name: '물어보기' })).toHaveProperty('disabled', true)
+  fireEvent.submit(question.closest('form')!)
+  expect(host.requests).toEqual([])
+  fireEvent.change(question, { target: { value: ' 🌊부두 ' } })
+  expect(question.getAttribute('aria-invalid')).toBeNull()
+  host.answer = async () => reply('입항 기록', [1], [1], ['selector'])
+  click('물어보기')
+  await view.findByText('입항 기록')
+  expect(host.requests.map(row => row.question)).toEqual(['🌊부두'])
+})
+
 it('lets a whole-world question reach a later Keeper and Goal, then sends every participant of a pinned Task', async () => {
   const crew = ['a', 'b', 'c', 'dawn', 'tide']
   const { host, view, click } = openWorld({ crew })

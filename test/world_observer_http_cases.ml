@@ -107,7 +107,6 @@ let run scenario ~base_path ~serve ~configure ~ask =
       ; scene [ row "turn" "completed" "state from another source" ]
       ; scene [ row "candle" "running" "state from another source" ]
       ; scene ~mode:"imagine" [ board ]; compare board 2; compare (memory 7) 1; compare (memory 7) 3
-      ; scene ~question:(`String (String.make 2049 'q')) [ board ]
       ; scene [ row ~next:2 "turn" "waiting" "dawn"; memory 8 ]
       ; scene [ row ~next:2 "task" "done" "work" ]
       ; scene [ row "memory" "updated" "a browser cannot supply a memory" ]
@@ -179,6 +178,30 @@ let run scenario ~base_path ~serve ~configure ~ask =
       Masc_test_deps.with_saved_value limit (string_of_int (String.length pinned - 1)) (fun () ->
         ignore (request 413 pinned [])))
   | Selection ->
+    (* Read the contract the dashboard receives, then send exactly that
+       many Unicode scalar values through the mounted observer. *)
+    let published =
+      Masc_test_graphql.handle_query ~config:(Workspace_utils.default_config base_path)
+        ~caller:(Masc_test_deps.operator_caller ()) ~reads_keeper:(Fun.const true)
+        ~query:"{ worldMemory { observerLimits { questionChars excerptChars } } }" ()
+    in
+    let limits = Yojson.Safe.from_string published.body |> Json.member "data"
+      |> Json.member "worldMemory" |> Json.member "observerLimits" in
+    let limit name = Json.member name limits |> Json.to_int in
+    let repeat n s = String.concat "" (List.init n (fun _ -> s)) in
+    let question = repeat (limit "questionChars") "🌊" in
+    let excerpt = limit "excerptChars" in
+    let observation text = scene ~focus:(`Int 1) ~question:(`String text)
+        [ row ~text:(repeat (excerpt + 1) "항") "board" "public" "항구" ] in
+    ignore (request 400 (observation (question ^ "?")) []);
+    let _, sent = request 200 (observation question) [ narrate "관측 내용" [ 1 ]; supported ] in
+    List.iter (fun input ->
+      check bool "the complete question reached the model" true (String.equal question (field "question" input));
+      let entry = List.hd (entries "evidence" input) in
+      check int "the published excerpt allowance includes the suffix" excerpt
+        (String_util.utf8_length (field "text" entry));
+      check bool "the model sees that data was omitted" true (Json.member "text_truncated" entry = `Bool true))
+      sent;
     let long =
       Yojson.Safe.to_string
         (`Assoc [ "password", `String ("synthetic-private" ^ String.make 800 'x'); "topic", `String "open-topic" ])

@@ -5,6 +5,7 @@ import type { MemoryTabWorldMemoryQuery$data } from '../__generated__/MemoryTabW
 type WorldMemory = MemoryTabWorldMemoryQuery$data['worldMemory']
 type Claim = WorldMemory['claims'][number]
 type Edge = WorldMemory['edges'][number]
+export const exampleObserverLimits = { questionChars: 512, excerptChars: 300 }
 
 /** What a test says of the shared memory. The rest is filled in. */
 export type WorldMemorySaid = Partial<Omit<WorldMemory, 'claims' | 'edges'>> & {
@@ -21,6 +22,7 @@ export function isWorldMemoryGraphql(input: RequestInfo | URL): boolean {
 export function worldMemoryGraphqlBody({ claims = [], edges = [], ...said }: WorldMemorySaid) {
   const worldMemory: WorldMemory = {
     state: 'AVAILABLE',
+    observerLimits: exampleObserverLimits,
     digest: null,
     writers: null,
     log: null,

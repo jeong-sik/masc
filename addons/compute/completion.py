@@ -97,22 +97,18 @@ def deliver_one(forward, route: Route) -> bool:
     return deliver_pending(forward, route, completion)
 
 
-def watch(forward, routes: list[Route], stopped: Event, *, operator=None):
+def watch(forward, routes: list[Route], stopped: Event, *, read_completions=None):
     keepers = [route.keeper for route in routes]
     while not stopped.is_set():
         pending = None
-        if operator is not None and len(routes) > 1:
+        if read_completions is not None and len(routes) > 1:
             try:
-                reply = operator.call("", "completions", {"keepers": keepers})["completions"]
-                if not isinstance(reply, dict):
-                    raise InvalidInput("Invalid compute completion batch")
-                pending = reply
-            except (InvalidInput, KeyError) as error:
-                if str(error) == "unknown compute operator operation":
-                    # Older Linux workers support only the per-Keeper read.
-                    operator = None
-                else:
-                    logging.warning("Compute batch completion read failed; using Keeper requests")
+                pending = read_completions(keepers)
+            except InvalidInput:
+                logging.warning("Compute batch completion read failed; using Keeper requests")
+            else:
+                if pending is None:
+                    read_completions = None
         delivered = False
         for route in routes:
             if stopped.is_set():

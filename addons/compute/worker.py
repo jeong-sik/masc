@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, decode_json, serve_tools
 from completion import routes_from, watch
 
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 MAX_WIRE_BYTES = 4 * 1024 * 1024
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_FILES = 16
@@ -44,6 +44,10 @@ OPERATOR_TOOL = tool("lane_operator", "Manage the attached compute worker as an 
 
 class UncertainReply(InvalidInput):
     """The compute worker may have accepted a request without returning a receipt."""
+
+
+class RefusedReply(InvalidInput):
+    """The Linux worker explicitly refused the request."""
 
 
 TOOLS = [
@@ -138,10 +142,21 @@ class Forward:
         if reply.get("ok") is False:
             if reply.get("uncertain") is True:
                 raise UncertainReply(reply.get("error", uncertain))
-            raise InvalidInput(reply.get("error", uncertain))
+            raise RefusedReply(reply.get("error", uncertain))
         if reply.get("ok") is not True or not isinstance(reply.get("result"), dict):
             raise UncertainReply(uncertain)
         return reply["result"]
+
+    def read_completions(self, keepers: list[str]) -> dict | None:
+        try:
+            reply = self.call("", "completions", {"keepers": keepers})
+        except RefusedReply:
+            # Older Linux workers refuse this operation and still support per-Keeper reads.
+            return None
+        pending = reply.get("completions")
+        if not isinstance(pending, dict):
+            raise InvalidInput("Invalid compute completion batch")
+        return pending
 
 
 def operator_reply(forward: Forward | None, arguments):
@@ -242,7 +257,8 @@ def main():
     stopped = Event()
     if args.completion_routes is not None:
         routes = routes_from(args.completion_routes)
-        Thread(target=watch, args=(forward, routes, stopped), kwargs={"operator": operator},
+        read_completions = operator.read_completions if operator is not None else None
+        Thread(target=watch, args=(forward, routes, stopped), kwargs={"read_completions": read_completions},
                daemon=True, name="compute-completion").start()
     try:
         tools = [*TOOLS, OPERATOR_TOOL] if operator is not None else TOOLS

@@ -20,6 +20,7 @@ from tempfile import TemporaryDirectory
 from threading import Condition, Event, Thread
 import time
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/firecracker"))
@@ -417,12 +418,13 @@ class ComputeJobsTest(unittest.TestCase):
                     "event_id": webhook_event_id("compute-ready", binding, data["delivery_id"]),
                 }).encode())
 
-        class Operator:
-            def call(self, _owner, operation, args):
-                calls.append((operation, args))
-                return operator_dispatch(outer.jobs, "test-worker", OWNERS, {
-                    "worker": "test-worker", "operation": operation, "arguments": args,
-                })
+        def read_completions(keepers):
+            arguments = {"keepers": keepers}
+            calls.append(("completions", arguments))
+            reply = operator_dispatch(self.jobs, "test-worker", OWNERS, {
+                "worker": "test-worker", "operation": "completions", "arguments": arguments,
+            })
+            return reply["completions"]
 
         class KeeperConnection:
             def call(self, owner, operation, args):
@@ -446,7 +448,7 @@ class ComputeJobsTest(unittest.TestCase):
                 ]
                 sweep = ("completions", {"keepers": ["keeper-a", "keeper-b"]})
                 with self.assertLogs(level="WARNING"):
-                    watch(KeeperConnection(), routes, StopWhenIdle(), operator=Operator())
+                    watch(KeeperConnection(), routes, StopWhenIdle(), read_completions=read_completions)
                 self.assertEqual(deliveries, [("keeper-b", jobs["keeper-b"])])
                 self.assertEqual(calls, [sweep, ("acknowledge", {"job_id": jobs["keeper-b"]}), sweep])
                 self.assertIsNone(self.jobs.completion("keeper-b")["completion"])
@@ -454,11 +456,23 @@ class ComputeJobsTest(unittest.TestCase):
 
                 self.jobs.acknowledge("keeper-a", jobs["keeper-a"])
                 calls.clear()
-                watch(KeeperConnection(), routes, StopWhenIdle(), operator=Operator())
+                watch(KeeperConnection(), routes, StopWhenIdle(), read_completions=read_completions)
                 self.assertEqual(calls, [sweep])
             finally:
                 server.shutdown()
                 thread.join()
+
+    def test_batch_read_distinguishes_refusal_from_uncertain_response(self):
+        keyfile = self.state / "identity"
+        keyfile.touch()
+        client = LANE.Forward(host="localhost", user="compute", port=22, identity=keyfile,
+                              known_hosts=keyfile, worker_id="test-worker", operator=True)
+        refused = subprocess.CompletedProcess(client.argv, 0, b'{"ok":false,"error":"unsupported here"}\n')
+        uncertain = subprocess.CompletedProcess(client.argv, 0, b'{"ok":false,"uncertain":true}\n')
+        with patch.object(subprocess, "run", side_effect=[refused, uncertain]):
+            self.assertIsNone(client.read_completions(["keeper-a"]))
+            with self.assertRaises(LANE.UncertainReply):
+                client.read_completions(["keeper-a"])
 
 
 class GuestRelayTest(unittest.TestCase):

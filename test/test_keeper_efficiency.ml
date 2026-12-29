@@ -132,7 +132,7 @@ let month_tests =
             (CL.to_json
                (cost_row ~agent:"polisher" ~turn:2 ~input_tokens:999 ~output_tokens:999
                   ~cost_usd:9.9 Raw_turn_total));
-          (* Malformed rows are skipped, as ledger reads skip them. *)
+          (* The amount of a rejected row is absent, its coverage gap stays. *)
           Dated_jsonl.append costs (`String "not-an-object");
           Dated_jsonl.append costs
             (CL.to_json
@@ -152,6 +152,9 @@ let month_tests =
           check int "polisher input_tokens" 110 polisher.KE.input_tokens;
           check int "polisher output_tokens" 55 polisher.KE.output_tokens;
           near "polisher cost_usd" 0.6 polisher.KE.cost_usd;
+          check int "rejected cost row" 1 view.cost_coverage.rejected;
+          check int "unknown owner" 1 view.cost_coverage.unattributed;
+          check bool "missing source affects the whole period" false polisher.cost_complete;
           check int "polisher calls" 2 polisher.KE.calls;
           check int "polisher failed" 1 polisher.KE.failed;
           check int "polisher deferred" 0 polisher.KE.deferred;
@@ -160,6 +163,7 @@ let month_tests =
           check int "quiet-fixture turns" 1 quiet.KE.turns;
           check int "quiet-fixture calls" 2 quiet.KE.calls;
           check int "quiet-fixture deferred" 1 quiet.KE.deferred;
+          check int "quiet-fixture unsettled" 1 quiet.unsettled;
           check int "fleet turns_total" 3 view.KE.fleet.KE.turns_total;
           near "fleet calls_per_turn" (4.0 /. 3.0) view.KE.fleet.KE.calls_per_turn) )
   ; ( "a cost of zero that the row names as reported is complete; an unreported one is not"
@@ -443,7 +447,58 @@ let counted_once_tests =
     | `Assoc fields ->
       `Assoc (("result", `String (String.make (17 * 1024 * 1024) 'x')) :: fields)
   in
-  [ ( "a full day file that is renamed is not counted again"
+  [ ( "missing and invalid outcomes keep their classification after reload"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun parent ->
+        let root = Filename.concat parent "sources" in
+        Unix.mkdir root 0o755;
+        let cost ~turn = CL.to_json (cost_row ~agent:"polisher" ~turn ~input_tokens:10
+          ~output_tokens:2 ~cost_usd:0.5 Resolved) in
+        let append_cost root row =
+          let store = costs_store root in
+          Fun.protect ~finally:(fun () -> Dated_jsonl.close store)
+            (fun () -> Dated_jsonl.append store row) in
+        append_cost root (cost ~turn:1);
+        Out_channel.with_open_gen [Open_wronly;Open_append;Open_binary] 0o600
+          (cost_file root) (fun out -> output_string out "{broken\n");
+        append_cost root (`Assoc ["agent",`String "hidden"]);
+        append_cost root (`String "invalid cost");
+        append_cost root (cost ~turn:2);
+        let wire fields =
+          let base = Yojson.Safe.Util.to_assoc (tool_row ~disposition:"none" ()) in
+          Dated_jsonl.append (tool_store root) (`Assoc (fields @ base)) in
+        wire ["wire_outcome",`String "error"];
+        wire ["wire_outcome",`String "unknown"];
+        wire ["wire_outcome",`String "error";"disposition",`String "unexpected"];
+        let verify root n =
+          let month = today_month () in
+          let full = KE.read_month ~masc_root:root ~month |> Result.get_ok in
+          check int "all rejected costs" 3 full.cost_coverage.rejected;
+          let scoped = KE.read_month_for_reader ~reads_keeper:(String.equal "polisher")
+              ~masc_root:root ~month |> Result.get_ok in
+          let owner = Option.get (keeper_row scoped "polisher") in
+          check int "decoded" n scoped.cost_coverage.decoded;
+          check int "known hidden owner excluded" 2 scoped.cost_coverage.rejected;
+          check int "unattributable rows" 2 scoped.cost_coverage.unattributed;
+          check bool "every readable cost had a price" true scoped.cost_fields_complete;
+          check bool "incomplete fleet" false scoped.fleet.cost_complete;
+          check bool "incomplete keeper" false owner.cost_complete;
+          near "priced observations preserved" (float_of_int n *. 0.5) owner.cost_usd;
+          check (list int) "failed, pending and malformed are distinct" [1;1;1]
+            [owner.failed;owner.unsettled;owner.malformed] in
+        verify root 2;
+        append_cost root (cost ~turn:3);
+        verify root 3;
+        Dated_jsonl.append (tool_store root) (long_row ());
+        verify root 3;
+        check bool "cache saved" true (Sys.file_exists (saved_file root));
+        let restarted = Filename.concat parent "reload" in
+        Unix.rename root restarted;
+        verify restarted 3;
+        append_cost restarted (cost ~turn:4);
+        verify restarted 4) )
+  ; ( "a full day file that is renamed is not counted again"
     , `Quick
     , fun () ->
       with_masc_root (fun root ->
@@ -688,6 +743,8 @@ let cache_and_window_tests =
           { month = "2026-10"
           ; generated_at = nov_2026_unix
           ; days_covered = 31
+          ; cost_fields_complete = true
+          ; cost_coverage = {decoded=0;rejected=0;unattributed=0}
           ; keepers = []
           ; fleet = empty_fleet
           }

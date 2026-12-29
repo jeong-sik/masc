@@ -20,6 +20,8 @@ type keeper_month = Day.keeper_totals = {
   calls : int;
   failed : int;
   deferred : int;
+  unsettled : int;
+  malformed : int;
   tool_ms : float;
 }
 
@@ -38,6 +40,8 @@ type month_view = {
   month : string;
   generated_at : float;
   days_covered : int;
+  cost_coverage : Keeper_efficiency_day.cost_coverage;
+  cost_fields_complete : bool;
   keepers : keeper_month list;
   fleet : fleet;
 }
@@ -94,11 +98,19 @@ let read_month_for_reader ~reads_keeper ~masc_root ~month =
   in
   let by_day = filled_days visible_keepers days in
   let keepers = Day.sum_keepers (List.concat by_day) in
+  let counts = List.map snd days in
+  let cost_coverage = Day.coverage ~reads_keeper counts in
+  let fleet = fleet_of keepers in
+  let keepers = List.map (fun (row : keeper_month) ->
+    if List.exists (fun day -> Day.cost_gap_for day row.keeper) counts then
+      {row with cost_complete=false} else row) keepers in
   { month
   ; generated_at = Unix.time ()
   ; days_covered = List.length by_day
   ; keepers
-  ; fleet = fleet_of keepers
+  ; cost_coverage
+  ; cost_fields_complete = fleet.cost_complete
+  ; fleet = {fleet with cost_complete=fleet.cost_complete && cost_coverage.rejected = 0}
   }
 ;;
 

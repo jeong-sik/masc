@@ -2853,6 +2853,10 @@ type KeeperEfficiencyMonth {
   windowKind: KeeperEfficiencyWindowKind!
   generatedAt: Float!
   daysCovered: Int!
+  costRowsDecoded: Int!
+  costRowsRejected: Int!
+  costRowsUnattributed: Int!
+  costFieldsComplete: Boolean!
   fleet: KeeperEfficiencyFleet!
   keepers: [KeeperEfficiencyRow!]!
 }
@@ -2872,6 +2876,8 @@ type KeeperEfficiencyRow {
   calls: Int!
   failed: Int!
   deferred: Int!
+  unsettled: Int!
+  malformed: Int!
   toolMs: Float!
 }
 

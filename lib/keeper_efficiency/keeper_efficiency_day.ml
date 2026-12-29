@@ -15,6 +15,8 @@ type keeper_totals = {
   calls : int;
   failed : int;
   deferred : int;
+  unsettled : int;
+  malformed : int;
   tool_ms : float;
 }
 
@@ -46,12 +48,20 @@ type keeper_day = {
   totals : keeper_totals;
 }
 
+type cost_coverage = {
+  decoded : int;
+  rejected : int;
+  unattributed : int;
+}
+
 type t = {
+  cost_rows : cost_coverage Keeper_map.t;
+  unattributed_errors : int;
   by_keeper : keeper_day Keeper_map.t;
   by_label : gateway_row Gateway_map.t;
 }
 
-let empty = { by_keeper = Keeper_map.empty; by_label = Gateway_map.empty }
+let empty = { cost_rows = Keeper_map.empty; unattributed_errors = 0; by_keeper = Keeper_map.empty; by_label = Gateway_map.empty }
 
 (* ------------------------------------------------------------------ *)
 (* Sums. A row, a day, a month and the fleet are all [keeper_totals], and
@@ -72,6 +82,8 @@ let zero keeper : keeper_totals =
   ; calls = 0
   ; failed = 0
   ; deferred = 0
+  ; unsettled = 0
+  ; malformed = 0
   ; tool_ms = 0.0
   }
 ;;
@@ -114,6 +126,8 @@ let add (a : keeper_totals) (b : keeper_totals) : keeper_totals =
   ; calls = add_int a.calls b.calls
   ; failed = add_int a.failed b.failed
   ; deferred = add_int a.deferred b.deferred
+  ; unsettled = add_int a.unsettled b.unsettled
+  ; malformed = add_int a.malformed b.malformed
   ; tool_ms = add_float a.tool_ms b.tool_ms
   }
 ;;
@@ -213,11 +227,41 @@ let reported_tokens json name =
   | Some _ | None -> None
 ;;
 
+let no_cost_rows = { decoded=0; rejected=0; unattributed=0 }
+
+let reject_cost_row day =
+  { day with unattributed_errors = add_int day.unattributed_errors 1 }
+
+let record_cost day keeper ~decoded =
+  let update prior =
+    let rows = Option.value prior ~default:no_cost_rows in
+    if decoded then Some {rows with decoded=add_int rows.decoded 1}
+    else Some {rows with rejected=add_int rows.rejected 1} in
+  { day with cost_rows = Keeper_map.update keeper update day.cost_rows }
+
+let coverage ~reads_keeper days =
+  List.fold_left (fun total day ->
+    let total =
+      { total with rejected=add_int total.rejected day.unattributed_errors
+                 ; unattributed=add_int total.unattributed day.unattributed_errors } in
+    Keeper_map.fold (fun keeper rows acc ->
+      if reads_keeper keeper then
+        { acc with decoded=add_int acc.decoded rows.decoded; rejected=add_int acc.rejected rows.rejected }
+      else acc) day.cost_rows total) no_cost_rows days
+
+let cost_gap_for day keeper =
+  day.unattributed_errors > 0 ||
+  Option.exists (fun rows -> rows.rejected > 0) (Keeper_map.find_opt keeper day.cost_rows)
+
 let add_cost_row day json =
   match Cost_ledger.of_json json with
-  | Error _ -> day
+  | Error _ ->
+    (match Json_util.get_string_nonempty json "agent" with
+     | None -> reject_cost_row day
+     | Some keeper -> record_cost day keeper ~decoded:false)
   | Ok row ->
     let keeper = row.Cost_ledger.agent in
+    let day = record_cost day keeper ~decoded:true in
     let day =
       match Cost_ledger.inference_key row with
       | Some
@@ -278,26 +322,25 @@ let keeper_of_tool_row json =
   | None -> Json_util.get_string json "agent_name"
 ;;
 
-let failed_and_deferred json =
-  match
-    Option.map Tool_result.unit_disposition_of_string
-      (Json_util.get_string json "disposition")
-  with
-  | Some (Ok (Tool_result.Failed ())) -> 1, 0
-  | Some (Ok (Tool_result.Deferred ())) -> 0, 1
-  | Some (Ok (Tool_result.Completed ()) | Error _) | None -> 0, 0
+let counts json =
+  match Tool_result.recorded_call_outcome json with
+  | Recorded_succeeded -> 0, 0, 0, 0
+  | Recorded_failed -> 1, 0, 0, 0
+  | Recorded_deferred -> 0, 1, 0, 0
+  | Recorded_unsettled -> 0, 0, 1, 0
+  | Recorded_malformed -> 0, 0, 0, 1
 ;;
 
 let add_tool_row day json =
   match keeper_of_tool_row json with
   | Some keeper when is_tool_call json ->
-    let failed, deferred = failed_and_deferred json in
+    let failed, deferred, unsettled, malformed = counts json in
     let tool_ms =
       match Json_util.get_float json "duration_ms" with
       | Some ms -> amount ms
       | None -> 0.0
     in
-    add_totals day { (zero keeper) with calls = 1; failed; deferred; tool_ms }
+    add_totals day { (zero keeper) with calls = 1; failed; deferred; unsettled; malformed; tool_ms }
   | Some _ | None -> day
 ;;
 
@@ -319,6 +362,8 @@ let keeper_to_json (_name, { turn_ids; totals }) =
     ; "calls", `Int totals.calls
     ; "failed", `Int totals.failed
     ; "deferred", `Int totals.deferred
+    ; "unsettled", `Int totals.unsettled
+    ; "malformed", `Int totals.malformed
     ; "tool_ms", `Float totals.tool_ms
     ]
 ;;
@@ -334,7 +379,11 @@ let gateway_row_to_json (row : gateway_row) =
 ;;
 
 let to_fields day =
-  [ "keepers", `List (List.map keeper_to_json (Keeper_map.bindings day.by_keeper))
+  let source (keeper, rows) =
+    `Assoc ["keeper", `String keeper; "decoded", `Int rows.decoded; "rejected", `Int rows.rejected] in
+  [ "cost_rows", `List (List.map source (Keeper_map.bindings day.cost_rows))
+  ; "unattributed_errors", `Int day.unattributed_errors
+  ; "keepers", `List (List.map keeper_to_json (Keeper_map.bindings day.by_keeper))
   ; "gateway", `List (List.map gateway_row_to_json (gateway day))
   ]
 ;;
@@ -372,6 +421,11 @@ let keeper_of_json json =
   let* calls = int "calls" in
   let* failed = int "failed" in
   let* deferred = int "deferred" in
+  let* unsettled = int "unsettled" in
+  let* malformed = int "malformed" in
+  let* () =
+    if List.fold_left add_int 0 [failed; deferred; unsettled; malformed] > calls then
+      Error "tool outcome counts exceed recorded calls" else Ok () in
   let* tool_ms = required_amount json "tool_ms" in
   let totals : keeper_totals =
     { keeper
@@ -391,6 +445,8 @@ let keeper_of_json json =
     ; calls
     ; failed
     ; deferred
+    ; unsettled
+    ; malformed
     ; tool_ms
     }
   in
@@ -417,5 +473,14 @@ let of_json json =
   let* keepers = Decode.decode_list "keepers" keeper_of_json keepers in
   let* gateway = Decode.required_list_field json "gateway" in
   let* gateway = Decode.decode_list "gateway" gateway_row_of_json gateway in
-  Ok { by_keeper = Keeper_map.of_list keepers; by_label = Gateway_map.of_list gateway }
+  let decode_rows json =
+    let* keeper = Decode.required_string_field json "keeper" in
+    let* decoded = Decode.required_nonnegative_int_field json "decoded" in
+    let* rejected = Decode.required_nonnegative_int_field json "rejected" in
+    Ok (keeper, {decoded; rejected; unattributed=0}) in
+  let* cost_rows = Decode.required_list_field json "cost_rows" in
+  let* cost_rows = Decode.decode_list "cost_rows" decode_rows cost_rows in
+  let* unattributed_errors = Decode.required_nonnegative_int_field json "unattributed_errors" in
+  Ok { by_keeper = Keeper_map.of_list keepers; by_label = Gateway_map.of_list gateway
+     ; cost_rows = Keeper_map.of_list cost_rows; unattributed_errors }
 ;;

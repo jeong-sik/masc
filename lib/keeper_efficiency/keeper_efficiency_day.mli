@@ -23,6 +23,8 @@ type keeper_totals = {
   calls : int;
   failed : int;
   deferred : int;
+  unsettled : int;
+  malformed : int;
   tool_ms : float;
 }
 
@@ -34,12 +36,28 @@ type gateway_row = {
   allowance_usd : float;
 }
 
+type cost_coverage = {
+  decoded : int;
+  rejected : int;
+  unattributed : int;
+}
+
 type t
 
 val empty : t
 
 val add_cost_row : t -> Yojson.Safe.t -> t
-(** A row the cost ledger's own decoder refuses adds nothing. *)
+(** Each complete row is counted once in coverage. Only decoded rows add spend. *)
+
+val reject_cost_row : t -> t
+(** A complete line without valid JSON has no trusted Keeper attribution. *)
+
+val coverage : reads_keeper:(string -> bool) -> t list -> cost_coverage
+(** Authorized rows and the period's unattributable source errors.
+    [unattributed] is a subset of [rejected]. *)
+
+val cost_gap_for : t -> string -> bool
+(** A rejected row of that Keeper or an unattributable source error. *)
 
 val add_tool_row : t -> Yojson.Safe.t -> t
 (** Only a row whose [record_kind] is [tool_call] and that names its Keeper

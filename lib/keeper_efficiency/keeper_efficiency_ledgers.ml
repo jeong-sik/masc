@@ -3,7 +3,7 @@
 module Day = Keeper_efficiency_day
 
 let saved_dirname = "keeper-efficiency"
-let saved_schema = "masc.keeper-efficiency-cache/v7"
+let saved_schema = "masc.keeper-efficiency-cache/v8"
 
 (* A restart reads at most this much again. The saved month is under 1 MB and
    a busy day adds some 600 MB of rows (2026-12), so this is under 40 writes a
@@ -206,7 +206,8 @@ let count_rows { ledger; path; inode = _; size = _ } ~from count =
     Fs_compat.fold_appended_lines ~path ~from ~init:count ~f:(fun count line ->
         match Yojson.Safe.from_string line with
         | json -> add_row count json
-        | exception Yojson.Json_error _ -> count)
+        | exception Yojson.Json_error _ ->
+          (match ledger with Costs -> Day.reject_cost_row count | Tool_calls -> count))
   with
   | counted -> Ok counted
   | exception Sys_error detail -> store_error ledger detail

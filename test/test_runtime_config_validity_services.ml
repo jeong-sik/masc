@@ -179,6 +179,26 @@ let test_restart_checks_the_model_reader_before_replacing () =
     [ current; "[system_one]\nenabled = false\n" ]
 ;;
 
+let test_system_one_reports_independent_errors () =
+  let input =
+    {|[system_one]
+absorb_gate = false
+enabled = 1
+destinations = [{ endpoint = "http://127.0.0.1:9/decision" }]
+[system_one.routes]
+absorb_gate = []
+|} in
+  match Runtime_toml.parse_string (lsp_probe_config input) with
+  | Ok _ -> fail "unknown switches and incomplete destinations must block startup"
+  | Error errors ->
+    let paths = List.map (fun (error : Runtime_toml.parse_error) -> error.path) errors in
+    List.iter (fun path ->
+      if not (List.mem path paths) then failf "missing %s in %s" path (error_messages errors))
+      [ "system_one.absorb_gate"; "system_one.enabled"
+      ; "system_one.destinations[0].model"; "system_one.destinations[0].api_key_env"
+      ; "system_one.routes.absorb_gate" ]
+;;
+
 let test_system_one_refuses_a_stray_key () =
   system_one_rejects ~what:"a stray [system_one] key"
     "[system_one]\nabsorb_gate = true\n" "unknown [system_one] key \"absorb_gate\"";
@@ -379,6 +399,8 @@ let suites =
       ; test_case "refuses invalid routes at their TOML path" `Quick test_system_one_refuses_invalid_routes
       ; test_case "restart checks the model reader before replacing" `Quick
             test_restart_checks_the_model_reader_before_replacing
+      ; test_case "reports independent table, destination and route errors" `Quick
+            test_system_one_reports_independent_errors
       ; test_case "refuses a stray key" `Quick test_system_one_refuses_a_stray_key
       ; test_case "reads integer confidence floor boundaries" `Quick
             test_system_one_reads_integer_confidence_floor_boundaries

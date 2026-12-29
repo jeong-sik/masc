@@ -340,10 +340,23 @@ let system_one_policy_keys =
 
 let system_one_destination_keys = [ "endpoint"; "model"; "api_key_env" ]
 
-let result_errors = function
-  | Ok _ -> []
-  | Error errors -> errors
-;;
+(* Independent fields report all their errors in declaration order.
+   Each binding consumes its own result, including the failure path. *)
+module System_one_fields = struct
+  let known = function
+    | [] -> Ok ()
+    | _ :: _ as errors -> Error errors
+  ;;
+
+  let ( let+ ) field build = Result.map build field
+
+  let ( and+ ) a b =
+    match a, b with
+    | Ok x, Ok y -> Ok (x, y)
+    | Error errors, Ok _ | Ok _, Error errors -> Error errors
+    | Error left, Error right -> Error (left @ right)
+  ;;
+end
 
 (* The switches, exclusions and confidence floor must have a value in
    either the workspace or the embedded policy. *)
@@ -412,12 +425,12 @@ let parse_system_one_destination ~(path : string) (entry : Otoml.t)
              "api_key_env must name an environment variable without whitespace")
       | (Ok _ | Error _) as other -> other
     in
-    (match unknown, endpoint, model, api_key_env with
-     | [], Ok endpoint, Ok model, Ok api_key_env ->
-       Ok { Runtime_schema.endpoint; model; api_key_env }
-     | ([] | _ :: _), (Ok _ | Error _), (Ok _ | Error _), (Ok _ | Error _) ->
-       Error
-         (unknown @ result_errors endpoint @ result_errors model @ result_errors api_key_env))
+    let open System_one_fields in
+    let+ () = known unknown
+    and+ endpoint = endpoint
+    and+ model = model
+    and+ api_key_env = api_key_env in
+    { Runtime_schema.endpoint; model; api_key_env }
   | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
   | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
   | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ -> Error
@@ -550,7 +563,6 @@ let parse_system_one_entries ~(path : string) (entries : (string * Otoml.t) list
   let unknown =
     unknown_table_keys ~path ~expected:("order" :: "destinations" :: "routes" :: system_one_policy_keys) entries
   in
-  let enabled = system_one_switch ~path tbl "enabled" in
   let default_route =
     match List.assoc_opt "order" entries, List.assoc_opt "destinations" entries with
     | None, None -> Ok None
@@ -558,62 +570,25 @@ let parse_system_one_entries ~(path : string) (entries : (string * Otoml.t) list
     | None, Some servers -> system_one_servers ~path ~key:"destinations" servers |> Result.map Option.some
     | Some _, Some _ -> Error (error (path ^ ".order") "choose either order or destinations")
   in
-  let routes = parse_system_one_routes ~path tbl in
-  let board_attention = system_one_switch ~path tbl "board_attention" in
-  let board_attention_confidence_floor = parse_system_one_confidence_floor ~path tbl in
-  let context_review = system_one_switch ~path tbl "context_review" in
-  let skill_applicability = system_one_switch ~path tbl "skill_applicability" in
-  let excluded_keepers = parse_system_one_excluded_keepers ~path tbl in
-  (match
-     ( unknown
-     , enabled
-     , default_route
-     , routes
-     , board_attention
-     , board_attention_confidence_floor
-     , context_review
-     , skill_applicability
-     , excluded_keepers )
-   with
-   | ( []
-     , Ok lane_enabled
-     , Ok default_route
-     , Ok routes
-     , Ok board_attention
-     , Ok board_attention_confidence_floor
-     , Ok context_review
-     , Ok skill_applicability
-     , Ok excluded_keepers ) ->
-     Ok
-       { Runtime_schema.lane_enabled
-       ; default_route
-       ; routes
-       ; board_attention
-       ; board_attention_confidence_floor
-       ; context_review
-       ; skill_applicability
-       ; excluded_keepers
-       }
-   | ( ([] | _ :: _)
-     , (Ok _ | Error _)
-     , (Ok _ | Error _)
-     , (Ok _ | Error _)
-     , (Ok _ | Error _)
-     , (Ok _ | Error _)
-     , (Ok _ | Error _)
-     , (Ok _ | Error _)
-     , (Ok _ | Error _)
-     , (Ok _ | Error _) ) ->
-     Error
-       (unknown
-        @ result_errors enabled
-        @ result_errors default_route
-        @ result_errors routes
-        @ result_errors board_attention
-        @ result_errors board_attention_confidence_floor
-        @ result_errors context_review
-        @ result_errors skill_applicability
-        @ result_errors excluded_keepers))
+  let open System_one_fields in
+  let+ () = known unknown
+  and+ lane_enabled = system_one_switch ~path tbl "enabled"
+  and+ default_route = default_route
+  and+ routes = parse_system_one_routes ~path tbl
+  and+ board_attention = system_one_switch ~path tbl "board_attention"
+  and+ board_attention_confidence_floor = parse_system_one_confidence_floor ~path tbl
+  and+ context_review = system_one_switch ~path tbl "context_review"
+  and+ skill_applicability = system_one_switch ~path tbl "skill_applicability"
+  and+ excluded_keepers = parse_system_one_excluded_keepers ~path tbl in
+  { Runtime_schema.lane_enabled
+  ; default_route
+  ; routes
+  ; board_attention
+  ; board_attention_confidence_floor
+  ; context_review
+  ; skill_applicability
+  ; excluded_keepers
+  }
 ;;
 
 (* Read recipients only from the workspace. A missing table and an empty

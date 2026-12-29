@@ -47,6 +47,7 @@ export async function compact(page,app,width,height,view){
    assert.equal(added.n,13)
    assert(added.height>0&&added.space>0)
    assert(added.height<=Math.ceil(added.space/2),'Must be clamped')
+   assert.equal(Number(added.aria),added.height)
    assert(added.ok,'Last track was not touchable at its center')
    assert(Math.abs(added.height+added.y-added.total)<=1,'Not at end')
    stage='complete'

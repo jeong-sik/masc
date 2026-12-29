@@ -218,7 +218,8 @@ it('does not overwrite a link another operator just saved', async () => {
   await press('구현 링크 추가')
   enter('구현 화면 주소', 'https://example.org/mine')
   await studio.fetch('/api/v1/lane-addons/operator', { body: JSON.stringify({
-    expected_incarnation: '1', arguments: { action: { kind: 'implementation', design, draft: 2, url: original } },
+    installation_id: install, addon_id: 'design-studio',
+    arguments: { action: { kind: 'implementation', design, draft: 2, url: original } },
   }) })
   await press('링크 저장')
   await screen.findByText(/최신 주소를 확인/)

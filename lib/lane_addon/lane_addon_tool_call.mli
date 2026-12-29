@@ -19,6 +19,17 @@ val call_operator : config:Workspace.config -> access:Lane_addon_sources.access 
     end, also when it still waits behind another one, and its reply is handled
     as usual. The caller gets its cancellation and no answer. *)
 
+val call_installation : config:Workspace.config -> access:Lane_addon_sources.access ->
+  installation_id:string -> addon_id:string -> arguments:Yojson.Safe.t ->
+  (Yojson.Safe.t, Lane_addon_instance.operator_error) result
+(** {!call_operator} for a caller that knows the installation and not its
+    worker: the call goes to the one that serves this installation now, or
+    ends in [Operator_unavailable]. The installation has the id of its
+    declaration, or that of its package when it was attached by hand.
+    [addon_id] is the package that the arguments are for; another one is not
+    called. The worker can be a later one than the last call reached, so this
+    is for a package that keeps on the disk whatever its calls refer to. *)
+
 val retain_tool_request_owner : config:Workspace.config -> access:Lane_addon_sources.access ->
   reserved:string list -> export:Lane_addon_exports.tool_export -> scope:string -> request_id:string -> summary:Yojson.Safe.t ->
   request:Yojson.Safe.t -> (unit, Lane_addon_exports.tool_call_error) result

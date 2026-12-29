@@ -111,7 +111,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
   const answers: { readonly ask_id: string; readonly answers: readonly Submission[] }[] = []
   /** What the host kept and the worker has not read yet. */
   const kept = new Map<string, readonly Submission[]>()
-  let incarnation = 1
+  let started = 1
   let state: 'running' | 'starting' | 'gone' = 'running'
   let called = true
   let lastPin = 0
@@ -252,8 +252,12 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
   const reply = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
+  /** A worker that starts again is another one. */
+  const instance = () => `studio-${started}`
+
   function operate(body: Record<string, unknown>): Response {
-    if (state !== 'running' || body.expected_incarnation !== String(incarnation)) return reply({ error: 'no such worker runs' }, 409)
+    const meant = body.installation_id === installation && body.addon_id === 'design-studio'
+    if (state !== 'running' || !meant) return reply({ error: 'no such worker runs' }, 409)
     const { action } = body.arguments as { readonly action: Readonly<Record<string, unknown>> }
     calls.push(action)
     try {
@@ -284,7 +288,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
     answers,
     hear,
     /** Another worker runs from now on. */
-    restart() { incarnation += 1; state = 'running' },
+    restart() { started += 1; state = 'running' },
     /** The worker stops: it is only starting again, or it is gone and the installation with it. */
     stop(next: 'starting' | 'gone') { state = next },
     /** The host has not seen the Keeper call the plugin, so no answer goes to it. */
@@ -294,13 +298,13 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
       configuration: {
         directory: '/ws/.masc/lane-addons', complete: true, issues: [],
         declarations: state === 'gone' ? [] : [{
-          id: installation, source_path: `/ws/.masc/lane-addons/${installation}.toml`, enabled: true, instance_id: 'studio-1',
+          id: installation, source_path: `/ws/.masc/lane-addons/${installation}.toml`, enabled: true, instance_id: instance(),
           source_revision: 's', desired_revision: 'd', title: 'Design Studio',
-          application: state === 'running' ? { kind: 'applied', instance_id: 'studio-1' } : { kind: 'starting' },
+          application: state === 'running' ? { kind: 'applied', instance_id: instance() } : { kind: 'starting' },
         }],
       },
       instances: state !== 'running' ? [] : [{
-        instance_id: 'studio-1', addon_id: 'design-studio', title: 'Design Studio', revision: 'r', incarnation: String(incarnation),
+        instance_id: instance(), addon_id: 'design-studio', title: 'Design Studio', revision: 'r', incarnation: instance(),
         run_id: 'studio', runtime_presence: 'live', stopping: false, phase: { kind: 'attached' }, observation_seq: 1, rows_count: 0,
         action_schema: null,
       }],

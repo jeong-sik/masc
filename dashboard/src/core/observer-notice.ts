@@ -21,6 +21,8 @@ export type ServerRead =
   | 'gate_policy'
   | 'gate_connectors'
   | 'lane_addon_asks'
+  /** Which installation has which worker. The list of plugins says that among much else. */
+  | 'lane_addon_workers'
   /** The selected installation's wiring and active schedule targets. */
   | 'lane_addon_impact'
   | 'goals'
@@ -158,7 +160,7 @@ export const DATASET_READS: ReadsByName = {
   lane_addons: [],
   // Current installation visibility and the worker that holds a study
   // result can change without a new question.
-  lane_addon_declarations: ['lane_addon_asks'],
+  lane_addon_declarations: ['lane_addon_asks', 'lane_addon_workers'],
   browser_observation: [],
   // The Models screen names the patches that call an order.
   patchbay: ['patchbay', 'lane_addon_impact', 'model_settings'],
@@ -169,6 +171,8 @@ const EVENT_READS: ReadsByName = {
   // runtime.toml was saved, by any writer, and the values hold. `runtime_resolved` also comes each time the standing
   // of an account moves, which no setting shows.
   runtime_config_changed: ['settings'],
+  // The worker of a plugin with tools for Keepers began to serve, or ended.
+  lane_addon_exports_changed: ['lane_addon_workers'],
 }
 
 /**

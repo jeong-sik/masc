@@ -23,6 +23,8 @@ type Notice =
   | { dataset: 'dashboard_observation'; topic: 'installation_asks' }
   | { dataset: 'lane_addon_declarations' }
   | { dataset: 'lane_addons'; instance_id: string }
+  /** A worker began to serve, or ended. This one is no `workspace_dataset_changed`. */
+  | { type: 'lane_addon_exports_changed' }
 
 /** Deliver a real observer frame before allowing the test to finish an
  *  outstanding HTTP lookup. Enqueuing bytes alone does not establish order. */

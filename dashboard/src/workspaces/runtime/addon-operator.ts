@@ -10,6 +10,9 @@ export function currentAdmin(epoch: number) {
 }
 
 export type OperatorAddress = { instance_id: string; expected_incarnation: string }
+/** Whichever worker serves this installation now, as long as it is one of this plugin. It may be another one than answered
+ *  before, so this is for a plugin that keeps on the disk whatever its calls refer to. */
+export type InstallationAddress = { installation_id: string; addon_id: string }
 export async function callOperator(
   epoch: number, signal: AbortSignal, address: OperatorAddress, body: Record<string, unknown>,
 ) {
@@ -31,7 +34,7 @@ export async function operatorResult(
 /** What the server says to a call that reads the plugin, or changes nothing outside it. `null` when this session may not
  *  ask any more. A cancellable read can pass its signal. Calls that can edit the plugin finish once sent. */
 export async function askOperator(
-  epoch: number, address: OperatorAddress, body: Record<string, unknown>, signal?: AbortSignal,
+  epoch: number, address: OperatorAddress | InstallationAddress, body: Record<string, unknown>, signal?: AbortSignal,
 ): Promise<Result<unknown, ApiError> | null> {
   if (signal?.aborted || !currentAdmin(epoch)) return null
   const result = await apiReadOnce<unknown>({ method: 'POST', path: port, body: { ...body, ...address }, cache: 'no-store' }, { signal })

@@ -1,9 +1,9 @@
 import { useState, type ChangeEvent } from 'react'
 import { html } from '../../../lib/html'
-import { WAKE_OPTIONS } from '../../../patchbay/patchbay-model'
+import { skipsActorAtFirst, WAKE_OPTIONS } from '../../../patchbay/patchbay-model'
 import { events, type Signal } from './catalog'
 import type { Choice, Ports, Target } from './ports'
-import type { Route } from './wiring'
+import { destination, type Route } from './wiring'
 
 type Change = ChangeEvent<HTMLSelectElement>
 type Input = ChangeEvent<HTMLInputElement>
@@ -90,6 +90,8 @@ export function RouteEditor({ row, ports, recipients, change, panel, setup }: {
   readonly setup: string | null
 }) {
   const target = ports.targets.get(row.target)
+  const to = destination(row, ports)
+  const excludeActor = row.excludeActor ?? (to !== null && skipsActorAtFirst(to))
   const sources = ports.from.get(row.signal) ?? []
   return html`
     <section className="pb-recipe-route" aria-label=${row.role} data-included=${row.included}>
@@ -130,7 +132,7 @@ export function RouteEditor({ row, ports, recipients, change, panel, setup }: {
         <details>
           <summary>전달 설정 · ${WAKE_OPTIONS.find(opt => opt.mode === row.wake)?.label}
             ${target?.group && ` · ${deliveries.find(d => d.key === row.delivery)?.name}`}
-            ${row.excludeActor && ' · 작성자 제외'}${row.idleOnly && ' · 유휴 조건'}</summary>
+            ${excludeActor && ' · 작성자 제외'}${row.idleOnly && ' · 유휴 조건'}</summary>
           <div className="pb-recipe-controls">
             <label>전달 시점
               <select value=${row.wake} onChange=${(e: Change) => {
@@ -142,9 +144,12 @@ export function RouteEditor({ row, ports, recipients, change, panel, setup }: {
               </select>
             </label>
             <label className="pb-recipe-check">
-              <input type="checkbox" checked=${row.excludeActor} onChange=${(e: Input) => change({ excludeActor: e.currentTarget.checked })} />
+              <input type="checkbox" checked=${excludeActor} onChange=${(e: Input) => change({ excludeActor: e.currentTarget.checked })} />
               사건 작성자 제외
             </label>
+            ${row.excludeActor !== null && html`
+              <button type="button" className="pb-btn" onClick=${() => change({ excludeActor: null })}>작성자 제외 기본값 복원</button>
+            `}
             ${target && groupSettings(row, target, change)}
           </div>
         </details>

@@ -48,12 +48,13 @@ binding_schema = '''{
   }
 }'''
 presentation = '''{
-  "description": "같은 안건의 필수 검토 기록을 대조합니다. 이 출력은 실행 권한을 부여하지 않습니다.",
+  "description": "마지막으로 읽은 원장의 검토 현황입니다. 파일 변경 직후에는 상태 갱신을 누르세요. 집행 전 원장과 권한을 다시 확인하세요.",
   "readings": [
-    {"lane_id": "register", "path": ["total"], "label": "검토 요청", "format": "text"},
+    {"lane_id": "register", "path": ["total"], "label": "최근 관측의 요청", "format": "text"},
     {"lane_id": "register", "path": ["agreed"], "label": "검토 일치", "format": "text"},
     {"lane_id": "register", "path": ["attention"], "label": "추가 확인", "format": "text"},
-    {"lane_id": "reviews", "path": ["state"], "label": "검토 상태", "format": "text"},
+    {"lane_id": "register", "path": ["reference"], "label": "대조한 원장 사본 참조", "format": "text"},
+    {"lane_id": "reviews", "path": ["state"], "label": "관측 당시 검토 상태", "format": "text"},
     {"lane_id": "reviews", "path": ["reason"], "label": "확인할 내용", "format": "text"}
   ]
 }'''

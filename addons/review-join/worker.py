@@ -11,7 +11,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from protocol import InvalidInput, Source, object_value, serve, stable_id, string
+from protocol import InvalidInput, Source, evidence, object_value, serve, stable_id, string
 
 
 class Decision(Enum):
@@ -176,8 +176,16 @@ def observe(binding: dict, sources: tuple[Source, ...]) -> dict:
         raise InvalidInput("bind one complete review register")
     source, = sources
     coverage = source.coverage(set())
+    captured = []
     try:
         results = join(records(binding, source))
+        # The host replaces snapshot_evidence on file input and constructs
+        # the Lane envelope. Never take a reference from an exported record.
+        if binding["sources"][0]["kind"] == "snapshot_file":
+            if source.snapshot_evidence is not None:
+                captured = evidence([source.snapshot_evidence])
+        else:
+            captured = evidence(source.observations[0].get("evidence", []))
     except InvalidInput as error:
         # Replace any earlier 'ready' view when this export is unreadable.
         coverage.update(complete=False, detail=source.detail or str(error))
@@ -195,7 +203,13 @@ def observe(binding: dict, sources: tuple[Source, ...]) -> dict:
 
     # The overview reads one row per metric. Keep the totals separate from
     # the review_state port, which reports changes to individual requests.
-    rows = [row("register", source.source_id, "전체 검토 현황", overview(results, coverage["complete"]))]
+    summary = overview(results, coverage["complete"])
+    summary["reference"] = " · ".join(ref["uri"] for ref in captured) or "보관 참조 없음"
+    register = row("register", source.source_id, "마지막 관측의 전체 검토 현황", summary)
+    # A snapshot can include more than one tenant. Its evidence belongs
+    # to the register, outside the per-request notification output.
+    register["evidence"] = captured
+    rows = [register]
     for fields in results:
         if fields["state"] == State.UNAVAILABLE.value:
             rows.append(row("reviews", source.source_id, "원장 확인 불가", fields))

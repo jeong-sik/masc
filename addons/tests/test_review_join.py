@@ -124,14 +124,32 @@ class JointReview(unittest.TestCase):
                 "installation_id": "erp", "output_id": "register"}
         producer = {"installation_id": "erp", "instance_id": "export", "output_id": "register"}
         rows = [{"fields": item["record"]} for item in REGISTER["observations"]]
+        reference = {"uri": "lane-evidence:" + "a" * 64, "sha256": "a" * 64}
         source = dict(REGISTER, incarnation="export", observations=[{
-            "kind": "lane_output", "producer": producer, "output": {"rows": rows},
+            "kind": "lane_output", "producer": producer, "output": {"rows": rows}, "evidence": [reference],
         }])
         other = deepcopy(source)
         other["observations"][0]["producer"]["output_id"] = "different"
         good, bad = read(source, other, binding={"sources": [spec]})
         self.assertEqual(state(good)["state"], "ready")
+        self.assertEqual([ref for row in good["rows"] for ref in row["evidence"]], [reference])
         self.assertEqual(state(bad)["state"], "unavailable")
+        self.assertFalse(any(row["evidence"] for row in bad["rows"]))
+
+    def test_only_the_register_carries_the_hosts_snapshot_reference(self):
+        reference = {"uri": "lane-evidence:" + "b" * 64, "sha256": "b" * 64}
+        register = deepcopy(REGISTER)
+        register["snapshot_evidence"] = reference
+        register["observations"][0]["evidence"] = [{"uri": "exporter:unverified", "sha256": None}]
+        earlier, current = read(REGISTER, register)
+        overview, = [r for r in current["rows"] if r["lane_id"] == "register"]
+        self.assertEqual(overview["evidence"], [reference])
+        self.assertEqual(overview["fields"]["reference"], reference["uri"])
+        prior, = reviews(earlier)
+        review, = reviews(current)
+        self.assertEqual(review["evidence"], [])
+        self.assertEqual(prior["id"], review["id"])
+        self.assertEqual(prior["fields"], review["fields"])
 
 
 if __name__ == "__main__":

@@ -94,7 +94,20 @@ export interface Recipe {
   readonly wires: readonly (readonly [Signal, string])[]
 }
 
-export const recipes: readonly Recipe[] = [
+// The author names the business capabilities. Every suggested notification
+// also needs its actual source, for both the guide and the module filter.
+const sourceOf: Record<Signal, Part> = {
+  post: 'Board', comment: 'Board', vote: 'Board',
+  create: 'Task', submit: 'Task', done: 'Task', cancel: 'Task',
+  pass: 'Task', reject: 'Task', stalled: 'Task',
+  checked: '그룹 검사', failed: '그룹 검사', stopped: '그룹 검사', invalid: '그룹 검사',
+  criteria: 'Goal', confirm: 'Goal', block: 'Goal', complete: 'Goal',
+  ask: '도구 승인', allow: '도구 승인', deny: '도구 승인',
+  success: '도구', error: '도구',
+  output: 'Add-on', acted: 'Add-on', reviews: 'Add-on', idle: '그룹',
+}
+
+const cases: readonly Recipe[] = [
   {
     id: '01', area: '경영·전략', title: '대형 계약 동시 검토',
     when: '영업이 서명 직전 계약서 7판을 상신',
@@ -1453,3 +1466,8 @@ export const recipes: readonly Recipe[] = [
     wires: [['submit', '존속 법인'], ['submit', '신설 법인'], ['reviews', '분리 총괄']],
   },
 ]
+
+export const recipes: readonly Recipe[] = cases.map(recipe => ({
+  ...recipe,
+  parts: [...new Set([...recipe.parts, ...recipe.wires.map(([signal]) => sourceOf[signal])])],
+}))

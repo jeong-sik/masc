@@ -46,7 +46,8 @@ export interface Route {
   readonly delivery: 'dispatch_one' | 'route_owner' | 'broadcast' | 'quorum'
   readonly count: string
   readonly wake: PatchbayWakeMode
-  readonly excludeActor: boolean
+  /** Until the operator chooses, follow the same receiver default as a cable plugged by hand. */
+  readonly excludeActor: boolean | null
   readonly idleOnly: boolean
 }
 
@@ -56,7 +57,7 @@ export function newRoute(key: number, role: string, signal: Signal, ports: Ports
     key, role, signal, included: true, target: '',
     source: choices?.length === 1 ? choices[0]!.value : '',
     delivery: 'dispatch_one', count: '2', wake: 'NOW', idleOnly: false,
-    excludeActor: signal === 'submit' || signal === 'create',
+    excludeActor: null,
   }
 }
 
@@ -123,7 +124,7 @@ export function compose(options: {
     if (!wakeOptionsFor(fresh).some(opt => opt.mode === rule.wake)) return '이 경로에 맞는 전달 시점을 고르세요.'
     const group = ports.targets.get(rule.target)?.group
     const gate = rule.idleOnly && group ? gateText({ kind: 'group_has_idle', groupId: group.id }) : null
-    cables.push({ ...fresh, wake: rule.wake, excludeActor: rule.excludeActor, gate })
+    cables.push({ ...fresh, wake: rule.wake, excludeActor: rule.excludeActor ?? fresh.excludeActor, gate })
     return null
   }
   for (const row of routes) {

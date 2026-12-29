@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from hashlib import md5
@@ -16,7 +17,7 @@ import subprocess
 import sys
 from threading import Event, Lock
 import time
-from typing import BinaryIO
+from typing import BinaryIO, TypeVar
 
 from boot_plan import Refusal, Volume
 from fc_process import check_host
@@ -139,14 +140,11 @@ def read_trailer(stderr: bytes) -> tuple[int, dict]:
     return len(before), result
 
 
-def run_on_guest(vsock: str, identity: str, cwd: str, argv: list[str], *,
-                 cancellation: Cancellation, timeout: int, stdin: bytes = b"") -> Run:
-    data = json.dumps({
-        "v": 3, "mode": "guest_local", "argv": [encode(arg.encode()) for arg in argv],
-        "env": [], "cwd": encode(cwd.encode()), "remote_root": encode(b"/masc-work"),
-        "stdin_len": len(stdin), "timeout_sec": timeout,
-    }, separators=(",", ":")).encode()
+_T = TypeVar("_T")
 
+
+def with_guest(vsock: str, identity: str, cancellation: Cancellation,
+               request: Callable[[socket.socket, BinaryIO], _T]) -> _T:
     # Readiness retries end before any request byte is sent. A broken
     # connection after submission never triggers a second command.
     deadline = time.monotonic() + 25
@@ -175,10 +173,9 @@ def run_on_guest(vsock: str, identity: str, cwd: str, argv: list[str], *,
                     }:
                         raise GuestTransportError("guest shim or execution identity differs from the profile")
                     cancellation.check()
-                    conn.settimeout(timeout + 10)
+                    conn.settimeout(None)
                     try:
-                        conn.sendall(b"R" + struct.pack(">Q", len(data) + len(stdin)) + data + stdin)
-                        return receive(stream)
+                        return request(conn, stream)
                     except OSError as error:
                         cancellation.check()
                         raise GuestTransportError("guest connection interrupted during execution") from error
@@ -190,6 +187,22 @@ def run_on_guest(vsock: str, identity: str, cwd: str, argv: list[str], *,
                 if time.monotonic() >= deadline:
                     raise GuestTransportError("guest socket did not become available") from error
         cancellation.event.wait(0.25)
+
+
+def run_on_guest(vsock: str, identity: str, cwd: str, argv: list[str], *,
+                 cancellation: Cancellation, timeout: int, stdin: bytes = b"") -> Run:
+    data = json.dumps({
+        "v": 3, "mode": "guest_local", "argv": [encode(arg.encode()) for arg in argv],
+        "env": [], "cwd": encode(cwd.encode()), "remote_root": encode(b"/masc-work"),
+        "stdin_len": len(stdin), "timeout_sec": timeout,
+    }, separators=(",", ":")).encode()
+
+    def request(conn: socket.socket, stream: BinaryIO) -> Run:
+        conn.settimeout(timeout + 10)
+        conn.sendall(b"R" + struct.pack(">Q", len(data) + len(stdin)) + data + stdin)
+        return receive(stream)
+
+    return with_guest(vsock, identity, cancellation, request)
 
 
 def receive(stream: BinaryIO) -> Run:
@@ -248,7 +261,9 @@ class Firecracker:
         self.shim_config.write_text("remote_root=/masc-work\n", encoding="utf-8")
 
     def boot(self, job: str, profile: Profile) -> dict:
-        name = "compute-" + job
+        return self.start_guest("compute-" + job, profile)
+
+    def start_guest(self, name: str, profile: Profile) -> dict:
         labels = {
             "component": "keeper-sandbox", "kind": "keeper-vm", "microvm_backend": "firecracker",
             "base_path_hash": self.workspace, "keeper": name, "network": "none",
@@ -320,6 +335,11 @@ class Firecracker:
 
     def release(self, job: str, guest: dict | None, *, preserve_work: bool):
         name = "compute-" + job
+        self.release_guest(name, guest)
+        if not preserve_work:
+            delete_volume(self.store, Volume(self.workspace, name))
+
+    def release_guest(self, name: str, guest: dict | None):
         rows = inspect_guests(self.store, self.workspace, name, keeper=name)
         if rows:
             current = rows[0]
@@ -332,5 +352,3 @@ class Firecracker:
                  keeper=name, owner_pid=os.getpid(), delete=True)
             if inspect_guests(self.store, self.workspace, name, keeper=name):
                 raise Refusal("compute guest is still present after release")
-        if not preserve_work:
-            delete_volume(self.store, Volume(self.workspace, name))

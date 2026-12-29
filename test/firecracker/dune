@@ -5,5 +5,5 @@
  (package masc)
  (name test_firecracker_smoke)
  (modules test_firecracker_smoke firecracker_smoke_support firecracker_network_smoke)
- (libraries masc_test_deps masc.tool_projection masc.egress_proxy_net
+ (libraries masc_test_deps ssh_stand_in masc.tool_projection masc.egress_proxy_net
    masc.masc_process eio_main exec_ssh_protocol cstruct ipaddr unix))

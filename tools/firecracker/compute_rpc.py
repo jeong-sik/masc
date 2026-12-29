@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import ExitStack, contextmanager
 import json
 import logging
 import os
@@ -20,6 +21,7 @@ from boot_plan import Refusal, positive, volume_bytes
 from compute_guest import Firecracker, MAX_WIRE_BYTES, Profile
 from compute_jobs import Jobs, canonical, fields, label
 from fc_store import decode, locked, private
+import workspace_ssh
 
 
 def dispatch(jobs: Jobs, worker_id: str, keepers: frozenset[str], request: Mapping) -> dict:
@@ -156,6 +158,17 @@ def clear_socket(path: Path):
         path.unlink()
 
 
+@contextmanager
+def serving(server: socketserver.BaseServer, name: str):
+    thread = Thread(target=server.serve_forever, name=name)
+    thread.start()
+    try:
+        yield
+    finally:
+        server.shutdown()
+        thread.join()
+
+
 def serve(config: Path) -> None:
     if os.getuid() == 0 or os.getgid() == 0:
         raise Refusal("compute needs a dedicated non-root account")
@@ -163,7 +176,7 @@ def serve(config: Path) -> None:
     cfg = fields(tomllib.loads(config.read_text()), {
         "worker_id", "state_dir", "shim_path", "shim_source", "keepers", "profiles",
         "max_cpus", "max_memory_mib", "max_queued",
-    })
+    }, {"workspaces"})
     worker_id = label(cfg["worker_id"], "worker ID")
     state = state_path(Path(cfg["state_dir"]))
     shim = Path(cfg["shim_path"])
@@ -192,31 +205,41 @@ def serve(config: Path) -> None:
         profiles[label(name, "profile")] = Profile(
             profile["image"], cpus, memory, profile["work_size"], positive(profile, "timeout_sec"),
         )
+    specs = workspace_ssh.declarations(cfg.get("workspaces", {}), profiles)
+    if specs:
+        logging.basicConfig(level=logging.INFO)
     with locked(state):
         path = state / "compute.sock"
         operator_path = state / "operator.sock"
+        workspace_path = state / "workspace.sock"
         clear_socket(path)
         clear_socket(operator_path)
+        clear_socket(workspace_path)
+        # Never mix durable Keeper volumes with disposable compute job IDs.
+        work_backend = None
+        work_dir = state / "workspaces"
+        if specs or work_dir.exists():
+            work_backend = Firecracker(private(work_dir), shim, cfg["shim_source"])
+            workspace_ssh.recover(work_backend)
         jobs = Jobs(state, Firecracker(state, shim, cfg["shim_source"]),
                     profiles, max_cpus, max_memory, max_queued)
         try:
-            with (Server(path, jobs, worker_id, keepers) as server,
+            with (ExitStack() as services, Server(path, jobs, worker_id, keepers) as server,
                   Server(operator_path, jobs, worker_id, keepers, operator=True) as operator):
                 def shutdown(_signal, _frame):
                     Thread(target=server.shutdown, daemon=True).start()
 
                 signal.signal(signal.SIGTERM, shutdown)
                 signal.signal(signal.SIGINT, shutdown)
-                thread = Thread(target=operator.serve_forever, name="compute-operator")
-                thread.start()
-                try:
+                if specs and work_backend is not None:
+                    work = services.enter_context(workspace_ssh.Server(workspace_path, jobs, work_backend, specs))
+                    services.enter_context(serving(work, "workspace"))
+                with serving(operator, "compute-operator"):
                     server.serve_forever()
-                finally:
-                    operator.shutdown()
-                    thread.join()
         finally:
             path.unlink(missing_ok=True)
             operator_path.unlink(missing_ok=True)
+            workspace_path.unlink(missing_ok=True)
             jobs.close()
 
 

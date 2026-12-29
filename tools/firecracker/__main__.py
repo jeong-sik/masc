@@ -57,6 +57,10 @@ def arguments(argv: Sequence[str]) -> Options:
     for action in ("compute-serve", "compute-request", "compute-operator"):
         compute = commands.add_parser(action, allow_abbrev=False)
         compute.add_argument("compute_path", type=Path)
+    workspace = commands.add_parser("workspace-request", allow_abbrev=False,
+                                    help="serve a Keeper's OpenSSH shim channel on its work disk")
+    workspace.add_argument("compute_path", type=Path)
+    workspace.add_argument("name")
     orphans = commands.add_parser("orphans", allow_abbrev=False)
     orphans.add_argument("--workspace", type=workspace_hash, required=True)
     boot = commands.add_parser("ensure", allow_abbrev=False, help="consume one Keeper boot request on stdin")
@@ -79,6 +83,10 @@ def arguments(argv: Sequence[str]) -> Options:
 
 
 def dispatch(args: Options) -> int:
+    if args.action == "workspace-request":
+        from workspace_ssh import forward
+
+        return forward(args.compute_path, args.name)
     if args.action == "compute-serve":
         from compute_rpc import serve
 

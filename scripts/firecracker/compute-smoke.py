@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify that a Keeper can run three KVM guests through a two-slot worker."""
+"""Exercise jobs and ordinary Keeper tools against one two-slot KVM worker."""
 
 from __future__ import annotations
 
@@ -49,6 +49,62 @@ def await_result(invoke, seconds=30):
     raise AssertionError("compute smoke did not reach its expected state")
 
 
+def exercise_workspace(root, temp, state, launcher, user, port, key, known_hosts, capacity):
+    base = temp / "keeper"
+    env = dict(os.environ, EIO_BACKEND="posix", DUNE_SOURCEROOT=str(root))
+    subprocess.run([root / "_build/default/bin/main_eio.exe", "init", "--base-path", base,
+                    "--config-only"], env=env, check=True)
+    config = base / ".masc/config"
+    (base / ".masc/traces").mkdir(exist_ok=True)
+    (config / "keepers").mkdir(exist_ok=True)
+    (config / "keepers/firecracker-proof.toml").write_text("""
+[keeper]
+activation_mode = "manual"
+sandbox_profile = "remote_ssh"
+remote_endpoint = "workspace"
+network_mode = "inherit"
+instructions = "Work on the assigned files."
+""")
+    with (config / "runtime.toml").open("a") as runtime:
+        runtime.write(f"""
+[exec.ssh.endpoints.workspace]
+host = "127.0.0.1"
+port = {port}
+user = {json.dumps(user)}
+identity_file = {json.dumps(str(key))}
+known_hosts_file = {json.dumps(str(known_hosts))}
+remote_root = "/masc-work"
+""")
+
+    workspace = md5(os.fsencode(state / "workspaces"), usedforsecurity=False).hexdigest()
+
+    def inventory():
+        return json.loads(subprocess.check_output([launcher, "list", "--workspace", workspace]))
+
+    def visit(stage):
+        (base / ".firecracker-smoke").write_text(str(base.resolve()) + "\n")
+        started = time.monotonic()
+        subprocess.run([root / "_build/default/test/firecracker/test_firecracker_smoke.exe",
+                        base, stage], check=True, env=env, timeout=90)
+        elapsed = time.monotonic() - started
+        machines = inventory()
+        assert len(machines) == 1 and machines[0]["status"]["state"] == "running", machines
+        assert machines[0]["id"] == "firecracker-proof", machines
+        free = capacity()
+        assert (free["available_cpus"], free["available_memory_mib"]) == (1, 512), free
+        await_result(lambda: not inventory())
+        assert capacity() == before
+        print(f"Workspace {stage} tools {elapsed:.3f}s, returned by {time.monotonic()-started:.3f}s")
+        return machines[0]["generation"]
+
+    before = capacity()
+    assert not inventory()
+    first = visit("workspace-write")
+    second = visit("workspace-resume")
+    assert first != second
+    print("Workspace PASS: Keeper Write, idle release, Edit on another boot, Read and Execute, full capacity.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kernel", type=Path)
@@ -90,6 +146,10 @@ cpus = 1
 memory_mib = 512
 work_size = "80m"
 timeout_sec = 20
+[workspaces.firecracker-proof]
+profile = "linux"
+idle_sec = 4
+work_size = "2g"
         """)
         server = stack.enter_context(process([launcher, "compute-serve", str(config)]))
         await_result(lambda: (state / "compute.sock").is_socket() or
@@ -98,7 +158,8 @@ timeout_sec = 20
         host_key = temp / "host_key"
         key = temp / "keeper_key"
         operator_key = temp / "operator_key"
-        for path in (host_key, key, operator_key):
+        workspace_key = temp / "workspace_key"
+        for path in (host_key, key, operator_key, workspace_key):
             subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path)], check=True)
         with socket.socket() as candidate:
             candidate.bind(("127.0.0.1", 0))
@@ -107,9 +168,11 @@ timeout_sec = 20
         known_hosts.write_text(f"[127.0.0.1]:{port} " + host_key.with_suffix(".pub").read_text())
         forced = shlex.join([launcher, "compute-request", str(state)])
         forced_operator = shlex.join([launcher, "compute-operator", str(state)])
+        forced_workspace = shlex.join([launcher, "workspace-request", str(state), "firecracker-proof"])
         authorized = temp / "authorized_keys"
         authorized.write_text(f'restrict,command="{forced}" ' + key.with_suffix(".pub").read_text()
-                              + f'restrict,command="{forced_operator}" ' + operator_key.with_suffix(".pub").read_text())
+                              + f'restrict,command="{forced_operator}" ' + operator_key.with_suffix(".pub").read_text()
+                              + f'restrict,command="{forced_workspace}" ' + workspace_key.with_suffix(".pub").read_text())
         authorized.chmod(0o600)
         daemon = temp / "sshd_config"
         daemon.write_text(f"""
@@ -231,6 +294,8 @@ UsePAM yes
         assert operator_call("settings", {})["settings"] == updated["settings"]
         print("Compute PASS: two concurrent guests, one queued then started, three verified files and full release.")
         print("Compute operator PASS: separate forced SSH identity listed jobs, retrieved output and saved limits.")
+        exercise_workspace(root, temp, state, launcher, name, port, workspace_key, known_hosts,
+                           lambda: call("compute_profiles", {})["structuredContent"]["capacity"])
 
 
 def ssh_ready(port: int) -> bool:

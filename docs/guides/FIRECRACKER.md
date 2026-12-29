@@ -6,6 +6,12 @@
 이 구성에는 Docker 데몬, containerd, Kata, SSH 서버가 필요 없다.
 macOS 기본값은 `apple_container`다.
 
+Mac에서 Linux 워커에 작업 공간을 맡길 때는
+[요청 시 열리는 SSH 작업 공간](../../addons/compute/README.md#give-a-keeper-a-persistent-working-directory-on-demand)을
+사용할 수 있다. Keeper의 파일과 명령은 같은 작업 디스크를 쓰고, 마지막 명령이
+끝나면 워커가 유휴 설정과 다른 요청에 따라 VM을 반납한다. 기존 SSH 작업
+공간과 디스크는 서로 독립적이다.
+
 ## 호스트 준비
 
 - x86_64 또는 aarch64 Linux에서 KVM과 pidfd를 쓸 수 있어야 한다.

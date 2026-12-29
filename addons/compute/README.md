@@ -94,6 +94,83 @@ access before passing input artifacts through, and the worker checks the
 authenticated Keeper name against the Linux configuration. Grant the
 worker's SSH key only to the MASC host for this installation.
 
+## Give a Keeper a persistent working directory on demand
+
+The Linux worker can also serve an ordinary MASC `remote_ssh` endpoint.
+Choose this for a Keeper that needs its files across commands and across
+boots. Its Write, Edit, Read and Execute tools keep using the usual Keeper
+permissions and exec shim. Single and grouped Compute jobs still start on
+clean disks and take only their declared inputs.
+
+Add one declaration to the worker TOML per workspace. The table name must
+equal the Keeper's directory name below `/masc-work`. The profile supplies the
+image, CPU and RAM at boot. Choose the disk size once, allowing enough free
+space for the MASC SSH preflight. Changing a disk size does not resize an
+existing disk. Use the synchronous work mount from the
+[Firecracker guest init](../../scripts/firecracker/masc-init).
+
+```toml
+[workspaces.builder]
+profile = "arm64"
+work_size = "2g"
+idle_sec = 300
+```
+
+Restart the worker after draining existing work. Make a **separate key**
+for this workspace. Install its public half under the same Linux account
+as the service with this forced command. Keep the existing job and operator
+keys separate. Only the service needs KVM access.
+
+```text
+restrict,command="/home/compute/bin/masc-firecracker workspace-request /home/compute/.local/state/masc-compute builder" ssh-ed25519 PUBLIC_KEY_FOR_BUILDER
+```
+
+On the MASC host, use the matching private key and pin the SSH host key in
+the endpoint's usual files. In `<base-path>/.masc/config/runtime.toml`:
+
+```toml
+[exec.ssh.endpoints.builder-vm]
+host = "linux.example"
+user = "compute"
+identity_file = ".masc/ssh/builder-vm.key"
+known_hosts_file = ".masc/ssh/known_hosts.d/builder-vm"
+remote_root = "/masc-work"
+```
+
+In `<base-path>/.masc/config/keepers/builder.toml`:
+
+```toml
+[keeper]
+sandbox_profile = "remote_ssh"
+remote_endpoint = "builder-vm"
+network_mode = "inherit"
+```
+
+SSH connects to the Linux host. The guest itself has no network interface
+apart from loopback. Use a dedicated endpoint for each Keeper. The forced
+command accepts only the standard shim protocol, without tenant paths or an
+interactive login shell. The first access, including a real shim probe, boots
+the guest. The SSH master can stay connected across VM stops. Every active
+command holds a lease until its channel closes. Background processes outside
+that channel cannot hold the VM. Keep important files in the work directory.
+Memory, temporary files and running processes disappear on stop.
+
+The command holds its normal Keeper timeout. The worker reserves the same
+CPU and memory for a workspace as for a job of that profile, once per VM.
+Other work can reclaim an idle workspace before its idle interval ends.
+When all capacity is active, a new workspace request can be refused before
+the shim receives input. The job queue remains available. An interrupted
+command with no result must be inspected before repeating it.
+
+Watch the service log and the capacity in `compute_profiles`. On Linux, the
+workspace inventory is keyed by the absolute worker state directory with
+`/workspaces` appended. The job inventory uses the state directory itself.
+To verify a rollout, write a file in the new Keeper, wait for the workspace
+to be returned, then edit that same file and read it on a new generation.
+For a rollback, drain requests, restore the old endpoint declaration and
+remove the workspace entry before restarting the worker. This preserves the
+disk. No files or logins are copied from another endpoint automatically.
+
 ## Manage from the Dashboard
 
 Install a second SSH key on the MASC host for the operator console. Pin

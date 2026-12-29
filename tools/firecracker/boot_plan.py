@@ -68,6 +68,12 @@ def workspace_hash(value: str) -> str:
     return value
 
 
+def keeper_segment(name: str) -> str:
+    if not _SEGMENT.fullmatch(name) or name in (".", ".."):
+        raise Refusal("invalid Keeper segment")
+    return name
+
+
 @dataclass(frozen=True, slots=True)
 class Volume:
     workspace: str
@@ -75,8 +81,7 @@ class Volume:
 
     def __post_init__(self) -> None:
         workspace_hash(self.workspace)
-        if not _SEGMENT.fullmatch(self.keeper) or self.keeper in (".", ".."):
-            raise Refusal("invalid Keeper segment")
+        keeper_segment(self.keeper)
 
     @property
     def volume_owner(self) -> str:

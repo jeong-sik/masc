@@ -137,7 +137,7 @@ it('shares a link on just the named draft without fetching, pinning or sending i
   await press('링크 편집')
   await press('연결 해제')
   await waitFor(() => expect(implementation()).toBeNull())
-  expect(studio.calls.filter(one => !['design', 'picture', 'board'].includes(String(one.kind)))).toEqual([
+  expect(studio.calls.filter(one => !['design', 'pictures', 'board'].includes(String(one.kind)))).toEqual([
     { kind: 'implementation', design, draft: 2, url: original },
     { kind: 'implementation', design, draft: 2, url: changed, previous: original },
     { kind: 'unlink_implementation', design, draft: 2, previous: changed },
@@ -243,7 +243,7 @@ it('compares a local image without an upload or a draft, and keeps the original 
   await press('참고 화면 변경')
   await press('참고 화면 빼기')
   expect(screen.queryByRole('link', { name: /원본 열기/ })).toBeNull()
-  expect(studio.calls.every(action => action.kind === 'design' || action.kind === 'picture')).toBe(true)
+  expect(studio.calls.every(action => action.kind === 'design' || action.kind === 'pictures')).toBe(true)
 })
 
 it('keeps a previous link when a replacement is unsafe or undecodable', async () => {

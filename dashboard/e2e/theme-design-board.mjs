@@ -118,7 +118,8 @@ export function Schedule() {
   const dialog = page.getByRole('dialog', { name: '1.0.0 파일' })
   const select = dialog.getByRole('combobox', { name: '파일 선택' })
   await select.waitFor()
-  assert(!studio.calls.some(action => action.sha === sha))
+  const reads = () => studio.calls.flatMap(action => action.of ?? []).filter(one => one.sha === sha)
+  assert.equal(reads().length, 0)
   for (const [path, source] of sources) {
     await select.selectOption(path)
     const save = dialog.getByRole('link', { name: '이 파일 받기' })
@@ -134,7 +135,7 @@ export function Schedule() {
   }
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
-  assert.equal(studio.calls.filter(action => action.sha === sha).reduce((sum, action) => sum + action.most, 0),
+  assert.equal(reads().reduce((sum, one) => sum + one.most, 0),
     parts.reduce((sum, part) => sum + part.data.length, 0))
   const bundled = page.waitForEvent('download')
   await page.getByRole('button', { name: '전체 내려받기', exact: true }).click()

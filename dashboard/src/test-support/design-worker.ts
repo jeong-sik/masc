@@ -1,6 +1,9 @@
-import type { Answer, Card, Draft, ElementSources, Facet, Piece, Pin, Release, Round, Shot, SourceSnapshot } from '../workspaces/design-board/design-answers'
+import type {
+  Answer, Card, Draft, ElementSources, Facet, Piece, Pin, Release, Round, Shot, SourceSnapshot, Unread,
+} from '../workspaces/design-board/design-answers'
 import { isRecord } from '../lib/type-guards'
 import { readFlowFile, type FlowFile } from '../workspaces/design-board/design-flow'
+import type { Readings } from '../workspaces/design-board/design-line'
 import { laneAddonsRelayData } from './lane-addons-graphql'
 
 /** A design as the stand-in keeps it. Drafts are newest first, as the worker lists them. */
@@ -149,6 +152,25 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
     }
   }
 
+  /** Those that have room together, as the worker gives them. The first always has. */
+  function picturesOf(asked: Readings['pictures']['of']): readonly (Piece | Unread)[] {
+    const given: (Piece | Unread)[] = []
+    let taken = 0
+    for (const { sha, from, most } of asked) {
+      try {
+        const one = pieceOf(sha, from, '그런 그림이 없습니다.', most)
+        const size = (one.next ?? one.bytes) - from
+        if (taken > 0 && taken + size > piece) break
+        taken += size
+        given.push(one)
+      } catch (error) {
+        if (!(error instanceof Refused)) throw error
+        given.push({ sha, say: error.message })
+      }
+    }
+    return given
+  }
+
   function work(action: Readonly<Record<string, unknown>>): unknown {
     switch (action.kind) {
       case 'board':
@@ -239,7 +261,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
         if (!entries) throw new Refused('발행한 파일 목록을 읽지 못했습니다.')
         return { tar: action.tar, files: entries }
       }
-      case 'picture': return pieceOf(action.sha, action.from, '그런 그림이 없습니다.', action.most)
+      case 'pictures': return { pictures: picturesOf(action.of as Readings['pictures']['of']) }
       case 'page': {
         const draft = designOf(action.design).drafts.find(({ n }) => n === action.draft)
         return pieceOf(draft?.page, action.from, '지금은 이 시안의 페이지가 없습니다.')

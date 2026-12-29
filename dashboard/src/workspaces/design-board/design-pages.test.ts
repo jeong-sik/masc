@@ -93,24 +93,35 @@ it('loads only the visible round and drops hidden requests when a search replace
     disconnect() { cards.clear() }
   })
   onTestFinished(() => { vi.unstubAllGlobals() })
-  const reads: string[] = []
+  const reads: string[][] = []
   let respond: (answer: Response) => void
   between = (_, body) => {
-    const action = (body.arguments as { action?: { kind: string; sha: string } } | undefined)?.action
-    if (action?.kind !== 'picture') return undefined
-    reads.push(action.sha)
+    const action = (body.arguments as { action?: { kind: string; of: readonly { sha: string }[] } } | undefined)?.action
+    if (action?.kind !== 'pictures') return undefined
+    reads.push(action.of.map(({ sha }) => sha))
     return new Promise<Response>(resolve => { respond = resolve })
   }
-  openAt(designBoardPath(board))
-  // A question has two pictures. Its second draft also appears on the design card.
-  await waitFor(() => expect(cards.size).toBe(3))
+  const drafts = [1, 2, 3, 4, 5]
+  const crowded: KeptDesign = {
+    ...bread, drafts: [6, 5, 4, 3, 2, 1].map(n => aDraft(n, shot(n))),
+    rounds: [aRound('slow-bread', 1, Object.fromEntries(drafts.map(n => [n, shot(n)])), drafts)],
+  }
+  openAt(designBoardPath(board), crowded)
+  // The question has five pictures, and the card of the design has that of the newest draft.
+  await waitFor(() => expect(cards.size).toBe(6))
   expect(reads).toEqual([])
   act(() => notify([...cards].map(target => ({ target, isIntersecting: true }))))
-  await waitFor(() => expect(reads).toEqual(['2'.repeat(64)]))
+  await waitFor(() => expect(reads).not.toEqual([]))
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '없는 디자인' } })
   await waitFor(() => expect(cards.size).toBe(0))
-  await act(async () => respond(Response.json({ status: 'failed_before_effect' })))
-  expect(reads).toEqual(['2'.repeat(64)])
+  const sent = [...reads]
+  // The answer has room for one of those that it was asked for.
+  const pictures = [{ sha: sent.at(-1)?.[0], say: '그런 그림이 없습니다.' }]
+  await act(async () => respond(Response.json({ status: 'confirmed', result: { pictures } })))
+  // The cards are back, and say what became of it. Nobody has come near to them yet.
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } })
+  await screen.findAllByText('그런 그림이 없습니다.')
+  expect(reads).toEqual(sent)
 })
 
 it('fetches the selected draft first and leaves other screen sizes until chosen', async () => {
@@ -125,8 +136,8 @@ it('fetches the selected draft first and leaves other screen sizes until chosen'
   }
   const reads: unknown[] = []
   between = (_, body) => {
-    const action = (body.arguments as { action?: { kind: string; sha?: string; draft?: number } } | undefined)?.action
-    if (action?.kind === 'picture') reads.push(action.sha)
+    const action = (body.arguments as { action?: { kind: string; of?: readonly { sha: string }[]; draft?: number } } | undefined)?.action
+    if (action?.kind === 'pictures') reads.push(...action.of!.map(({ sha }) => sha))
     if (action?.kind === 'page') reads.push(action.draft)
     return undefined
   }

@@ -265,7 +265,8 @@ it('asks for the page of the picture on display, and not for that of a draft tha
 
   const pages = () => studio.calls.filter(({ kind }) => kind === 'page')
   await waitFor(() => expect(pages()).toHaveLength(1))
-  await waitFor(() => expect(studio.calls.filter(({ kind }) => kind === 'picture')).toHaveLength(2))
+  const pictures = () => studio.calls.filter(({ kind }) => kind === 'pictures').flatMap(({ of }) => of as readonly unknown[])
+  await waitFor(() => expect(pictures()).toHaveLength(2))
   expect(pages()).toEqual([{ kind: 'page', design: 'slow-bread', draft: 2, from: 0 }])
 })
 

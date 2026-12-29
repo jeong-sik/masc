@@ -45,7 +45,7 @@ let the_example_fits () =
   let fits shape kind = match Argument_shape.read shape kind (get kind Board.example) with
     | Ok _ -> ()
     | Error why -> Alcotest.fail why in
-  fits Board.front "board"; fits Board.story "design"; fits Board.piece "picture"; fits Board.pin "pin";
+  fits Board.front "board"; fits Board.story "design"; fits Board.pictures "pictures"; fits Board.pin "pin";
   fits Argument_shape.(closed Board.readers) "reader";
   fits Protocol.inspection "inspect"
 
@@ -195,15 +195,22 @@ let a_long_story_comes_in_pages ~sw folder =
   is "and that is all" true (other.next = None)
 
 (* The bytes of a file, whose name is told with each of its pieces. *)
-let in_pieces run kind asked sha ~says =
+let in_pieces piece_at sha ~says =
   let rec from at =
-    let { Board.sha = named; media; bytes; from = begins; base64; next } =
-      reads run Board.piece kind (("from", `Int at) :: asked) in
+    let { Board.sha = named; media; bytes; from = begins; base64; next } = piece_at at in
     check "each says what it is of" (Printf.sprintf "%s of %s, from %d" says sha at)
       (Printf.sprintf "%s, %d bytes of %s, from %d" media bytes named begins);
     is "one answer has room for it" true (String.length base64 <= 1024 * 1024);
     Base64.decode_exn base64 ^ Option.fold next ~none:"" ~some:from in
   from 0
+
+let wanted ?most sha from : Yojson.Safe.t =
+  `Assoc ([ "sha", string sha; "from", `Int from ]
+          @ Option.fold most ~none:[] ~some:(fun most -> [ "most", `Int most ]))
+let pictures run asked = reads run Board.pictures "pictures" [ "of", `List asked ]
+let picture_at run ?most sha from = match pictures run [ wanted ?most sha from ] with
+  | [ Either.Left piece ] -> piece
+  | _ -> Alcotest.failf "nothing came of %s" sha
 
 let room_for_a_piece = 4 * 1024 * 1024
 
@@ -212,7 +219,31 @@ let a_picture_comes_in_pieces ~sw folder =
   let picture = "RIFF\x00\x00\x00\x00WEBPVP8 " ^ String.init 1_700_000 (fun at -> Char.chr (at * at mod 251)) in
   let sha = ok (Bytes.put run.kit.kept picture) and says = Printf.sprintf "image/webp, %d bytes" (String.length picture) in
   is "together they are the picture" true
-    (String.equal picture (in_pieces run "picture" [ "sha", string sha ] sha ~says))
+    (String.equal picture (in_pieces (picture_at run sha) sha ~says))
+
+(* The board asks for what a screen shows in one go. *)
+let pictures_come_together ~sw folder =
+  let run = start ~sw ~max_reply_bytes:room_for_a_piece folder in
+  let head = "RIFF\x00\x00\x00\x00WEBPVP8 " in
+  let keep size = ok (Bytes.put run.kit.kept (head ^ String.make (size - String.length head) 'a')) in
+  let small = keep 40_000 and middle = keep 400_000 and long = keep 1_000_000 in
+  let words = ok (Bytes.put run.kit.kept page) and lost = String.make 64 'a' in
+  let says = function
+    | Either.Left { Board.sha; media = _; bytes; from; base64; next } ->
+      let here = String.length (Base64.decode_exn base64) in
+      is "it names the next piece" true (next = if from + here < bytes then Some (from + here) else None);
+      sha, Printf.sprintf "%d to %d of %d" from (from + here) bytes
+    | Either.Right (sha, _) -> sha, "unread" in
+  let comes what asked expected =
+    let found = pictures run (List.map (fun (sha, from) -> wanted sha from) asked) in
+    Alcotest.(check (list (pair string string))) what expected (List.map says found) in
+  comes "those that have room together, in the order asked" [ middle, 0; small, 0; long, 0; small, 0 ]
+    [ middle, "0 to 400000 of 400000"; small, "0 to 40000 of 40000" ];
+  comes "the first is given room, if only for a piece" [ long, 0; small, 0 ] [ long, "0 to 786432 of 1000000" ];
+  comes "and goes on from there, with others beside it" [ long, 786_432; small, 0 ]
+    [ long, "786432 to 1000000 of 1000000"; small, "0 to 40000 of 40000" ];
+  comes "one that cannot be read leaves the others alone" [ lost, 0; words, 0; small, 40_000; small, 0 ]
+    [ lost, "unread"; words, "unread"; small, "unread"; small, "0 to 40000 of 40000" ]
 
 (* The board lays it over the pictures that it belongs to. *)
 let a_page_comes_by_its_draft ~sw folder =
@@ -222,7 +253,8 @@ let a_page_comes_by_its_draft ~sw folder =
   let comes n text =
     let sha = Bytes.name text and says = Printf.sprintf "text/html, %d bytes" (String.length text) in
     Alcotest.(check (option string)) "the draft names it" (Some sha) (told n);
-    is "and this is the page" true (String.equal text (in_pieces run "page" (show [ "draft", `Int n ]) sha ~says)) in
+    let piece_at from = reads run Board.piece "page" (show [ "draft", `Int n; "from", `Int from ]) in
+    is "and this is the page" true (String.equal text (in_pieces piece_at sha ~says)) in
   comes 1 page;
   comes 2 "<h1>바쁜빵</h1>";
   let long = String.concat "" (page :: List.init 100_000 (Printf.sprintf "<p>%d</p>")) in
@@ -264,10 +296,11 @@ let what_went_out_comes_with_its_files ~sw folder =
     is "nothing changed" true (does_ = Some Call.Reads_only) in
   let private_page = ok (Bytes.put run.kit.kept page) in
   rejects "release_files" (show [ "tar", string private_page ]);
-  rejects "picture" [ "sha", string private_page; "most", `Int 1 ];
+  is "no bytes of what never went out" true (match pictures run [ wanted ~most:1 private_page 0 ] with
+      | [ Either.Right _ ] -> true
+      | _ -> false);
   List.iter (fun (_, (tar, bytes)) ->
-      let files = in_pieces run "picture" [ "sha", string tar ] tar
-          ~says:(Printf.sprintf "application/x-tar, %d bytes" bytes) in
+      let files = in_pieces (picture_at run tar) tar ~says:(Printf.sprintf "application/x-tar, %d bytes" bytes) in
       is "these are its files" true (String.equal files (ok (Bytes.get run.kit.kept tar)));
       rejects "release_files" [ "design", string "ferry-ticket"; "tar", string tar ];
       let indexed, entries = reads run Board.release_files "release_files" (show [ "tar", string tar ]) in
@@ -278,9 +311,8 @@ let what_went_out_comes_with_its_files ~sw folder =
       check "the whole file at this offset" sha (Bytes.name (String.sub files offset length));
       let start, size, _, text = List.assoc "release.json" entries in
       is "the manifest can be read" true text;
-      let fields most = [ "sha", string tar; "from", `Int start; "most", `Int most ] in
-      rejects "picture" (fields 0);
-      let selected = reads run Board.piece "picture" (fields size) in
+      rejects "pictures" [ "of", `List [ wanted ~most:0 tar start ] ];
+      let selected = picture_at run ~most:size tar start in
       check "no header, padding or next file" (String.sub files start size) (Base64.decode_exn selected.base64);
       is "offsets stay relative to the tar" true (selected.from = start && selected.next = Some (start + size))) releases
 
@@ -704,7 +736,7 @@ let private_flows ~sw folder =
 
 let a_refusal_is_an_answer ~sw folder =
   let run = two_drafts ~sw folder in
-  let narrow = start ~sw ~max_reply_bytes:1_000 folder and text = ok (Bytes.put run.kit.kept page) in
+  let narrow = start ~sw ~max_reply_bytes:1_000 folder in
   let slow_bread = action "design" (show []) in
   let pin key value = action "pin" (show ((key, value) :: List.remove_assoc key (("say", string "더 크게") :: at_a_place))) in
   let reader keeper = action "reader" (show [ "keeper", string keeper; "enabled", `Bool true ]) in
@@ -715,8 +747,7 @@ let a_refusal_is_an_answer ~sw folder =
     "nothing", run, `Assoc [];
     "something else", run, action "dance" [];
     "a design that is not there", run, action "design" [ "design", string "ferry-ticket" ];
-    "a picture that is not there", run, action "picture" [ "sha", string (String.make 64 'a') ];
-    "a page that is asked for as a picture", run, action "picture" [ "sha", string text ];
+    "no pictures at all", run, action "pictures" [ "of", `List [] ];
     "the page of a draft that is not there", run, action "page" (show [ "draft", `Int 9 ]);
     "what comes after the end of a page", run, action "page" (show [ "draft", `Int 1; "from", `Int 1_000 ]);
     "a long answer", narrow, slow_bread;
@@ -744,6 +775,7 @@ let () =
       test "a draft that has no picture" what_has_no_picture_is_drawn_by_itself;
       test "a long story in pages" a_long_story_comes_in_pages;
       test "a picture in pieces" a_picture_comes_in_pieces;
+      test "several pictures at once" pictures_come_together;
       test "a page by its draft" a_page_comes_by_its_draft;
       test "what went out, with its files" what_went_out_comes_with_its_files;
       test "a refusal" a_refusal_is_an_answer ];

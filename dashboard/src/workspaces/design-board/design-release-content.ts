@@ -35,10 +35,13 @@ Promise<Reply<Content> | null> {
   const end = from + file.bytes
   while (from < end && current()) {
     const most = end - from
-    const reply = await line.readIfCurrent('picture', { sha: release.tar, from, most }, current)
+    const reply = await line.readIfCurrent('pictures', { of: [{ sha: release.tar, from, most }] }, current)
     if (!reply || !reply.ok) return reply
-    if (reply.value.type !== 'application/x-tar' || reply.value.bytes !== release.bytes) return err(damaged)
-    const part = pieceAt(reply.value, release.tar, from)
+    const [piece] = reply.value.pictures
+    if (piece === undefined) return err(damaged)
+    if ('say' in piece) return err(piece.say)
+    if (piece.type !== 'application/x-tar' || piece.bytes !== release.bytes) return err(damaged)
+    const part = pieceAt(piece, release.tar, from)
     if (part === null || part.length > most) return err(damaged)
     parts.push(part)
     from += part.length

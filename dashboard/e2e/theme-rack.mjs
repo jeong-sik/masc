@@ -251,9 +251,16 @@ async function checkOfficeSettings(page, size, capture) {
           || (el.tagName !== 'SELECT' && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1))
       })
       return { width: panel.clientWidth, overflow: panel.scrollWidth - panel.clientWidth,
-        outside: outside.map(el => el.dataset.testid ?? el.tagName) }
+        outside: outside.map(el => {
+          const r = el.getBoundingClientRect()
+          return {
+            label: el.dataset.testid ?? el.getAttribute('aria-label') ?? el.tagName,
+            card: [edge.left, edge.right], extent: [r.left, r.right],
+            client: [el.clientWidth, el.clientHeight], contents: [el.scrollWidth, el.scrollHeight],
+          }
+        }) }
     })
-    console.info('Patchbay connection settings', size, layout)
+    console.info('Patchbay connection settings', size, JSON.stringify(layout))
     assert.ok(layout.width > 0 && layout.overflow <= 1)
     assert.deepEqual(layout.outside, [])
   }
@@ -351,6 +358,7 @@ async function checkOfficeSettings(page, size, capture) {
       return range.getClientRects().length > 1 && el.scrollHeight <= el.clientHeight + 1
     }), 'The selected goal must wrap before saving')
     await checkFit()
+    await inspector.getByRole('button', { name: '설정 닫기', exact: true }).click({ trial: true })
     await timing.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
     await capture(page, size + '-rack-connection-large')
     await gate.selectOption('always_closed')

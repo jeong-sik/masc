@@ -537,16 +537,34 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
   await capture(page, size + '-rack-jacks')
   if (phone) {
     const deepWire = page.getByTestId('patchbay-cable-check-post').getByRole('button')
-    await deepWire.press('Enter')
-    const label = page.locator('[data-caption-for="check-post"]')
-    const visible = await label.evaluate(tag => {
-      const frame = tag.closest('.pb-chassis').querySelector('[data-pb-corridor]').getBoundingClientRect()
-      const box = tag.getBoundingClientRect()
-      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
-      return box.top >= frame.top && box.bottom <= frame.bottom && hit?.dataset.pbWire === 'check-post'
+    const pickLastWire = async () => {
+      await deepWire.press('Enter')
+      const label = page.locator('[data-caption-for="check-post"]')
+      const visible = await label.evaluate(tag => {
+        const frame = tag.closest('.pb-chassis').querySelector('[data-pb-corridor]').getBoundingClientRect()
+        const box = tag.getBoundingClientRect()
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+        return box.top >= frame.top && box.bottom <= frame.bottom && hit?.dataset.pbWire === 'check-post'
+          && hit === document.activeElement
+      })
+      assert(visible, 'The last jack row hid the cable name or moved it off the focused wire')
+      await deepWire.press('Enter')
+    }
+    await pickLastWire()
+    // A browser may keep the wire in place on its own when the guide
+    // collapses. Exercise the same keyboard path without that assistance.
+    const deck = page.locator('.pb-deck')
+    const previous = await deck.evaluate(el => {
+      const value = el.style.overflowAnchor
+      el.style.overflowAnchor = 'none'
+      return value
     })
-    assert(visible, 'The last jack row hid the cable name or moved it off the wire')
-    await deepWire.press('Enter')
+    try {
+      await reveal(page.getByTestId('patchbay-chassis'))
+      await pickLastWire()
+    } finally {
+      await deck.evaluate((el, value) => { el.style.overflowAnchor = value }, previous)
+    }
   }
   await page.getByTestId('pb-view-stage').click()
   const stageWire = page.getByTestId('pb-stage-wire-called')

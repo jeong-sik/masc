@@ -109,6 +109,10 @@
   align-items: center;
   gap: var(--sp-1);
 }
+.pb-cable-heading .pb-icon-x {
+  min-width: 1.5em;
+  min-height: 1.5em;
+}
 .pb-cable-heading h3 {
   margin: 0 auto 0 0;
   font-family: var(--look-heading, inherit);

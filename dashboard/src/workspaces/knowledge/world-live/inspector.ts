@@ -11,6 +11,7 @@ import { goalPhaseLabel } from '../../work/types'
 import { choose, namesFor, openPlace, report, type View } from './map'
 import { findFocus, laterChange } from './narration'
 import { relatedMemory } from './current-memory'
+import { ProposalSources } from './world-proposal'
 import { observedChanges, participants, PLACES, PLACES_IN_ORDER, trail, type District, type RecordView } from './scene'
 
 const PAGE = 8
@@ -83,6 +84,8 @@ function Selected({ scene, row, select }: Reading) {
     ${row.opposing && html`<p>${row.opposing}</p><small>↔ 서로 충돌하는 주장</small>`}
     <h3>${row.title}</h3>
     ${row.detail && html`<p>${row.detail}</p>`}
+    ${row.place === 'memory' && 'fact_id' in row.address && html`
+      <${ProposalSources} factId=${row.address.fact_id} revision=${row.address.revision} />`}
     ${row.place === 'memory' && peers.length > 0 && html`<div className="wl-actions">
       <small>직접 연결된 기억</small>
       ${peers.map(peer => {

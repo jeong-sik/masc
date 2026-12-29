@@ -14,7 +14,7 @@ import { worldMemoryReplyHref } from '../../../routes/world-memory-link'
 import { makeSignedInSession } from '../../../test-support/auth-session'
 import { fakeBoard, fakeComment, fakePost } from '../../../test-support/board-graphql'
 import { gqlCandleLedgerReady, gqlCandleLedgerUnavailable } from '../../../test-support/candle-graphql'
-import { graphqlOperation } from '../../../test-support/graphql-request'
+import { graphqlOperation, graphqlVariables } from '../../../test-support/graphql-request'
 import { makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope } from '../../../test-support/keepers-graphql'
 import { renderInShell } from '../../../test-support/relay-shell'
 import { RoutedScreen } from '../../../test-support/routed-screen'
@@ -68,6 +68,8 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
     balance: '9007199254740993000',
     answer: async () => reply('사관의 답변'),
     requests: [] as RequestBody[],
+    compare: async () => new Response(null, { status: 404 }),
+    comparisons: [] as unknown[],
   }
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -77,6 +79,9 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
     }
     if (log.asks(input, init)) return log.answer(input, init)
     switch (graphqlOperation(input, init)) {
+      case 'WorldProposalQuery':
+        host.comparisons.push(graphqlVariables(input, init))
+        return host.compare()
       case 'MemoryTabWorldMemoryQuery':
         if (host.holdWorld) await host.holdWorld
         return Response.json(worldMemoryGraphqlBody({
@@ -629,6 +634,91 @@ it('reads long-standing claims and their actual conflicts outside the period wit
   expect(view.getByRole('heading', { name: '부두 개방' })).toBeTruthy()
   expect(view.getByRole('button', { name: '최신 기록 따라가기' })).toBeTruthy()
   expect(host.requests).toHaveLength(1)
+})
+
+it('traces a current revision on demand, never sends original Keeper statements to the guide and drops stale reads', async () => {
+  const { host, view, click } = openWorld()
+  await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })
+  const choice = { claimId: 'wf-a', claim: '썰물 때 작은 배만 입항', revision: 4, supportingKeepers: ['ivy'] }
+  const other = { claimId: 'wf-b', claim: '다른 항만', revision: 4 }
+  host.world = { claims: [choice, other] }
+  click('다시 읽기')
+  fireEvent.change(view.getByRole('combobox', { name: '기억 범위' }), { target: { value: 'current' } })
+  fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+  await view.findByRole('heading', { name: choice.claim })
+  expect(host.comparisons).toEqual([])
+  const original = '동쪽 부두에서 본 원문'
+  const response = (factId: string, revision: number) => Response.json({ data: { workspaceMemoryLedger: {
+    status: 'AVAILABLE', worldProposal: { factId, revision, commonClaim: null, proposers: [
+      { keeperId: 'ivy', complete: false, members: [
+        { disposition: { kind: 'CLAIM' }, sourceState: 'PRESENT', currentClaim: original },
+        { disposition: { kind: 'EXCLUDED' }, sourceState: 'ABSENT', currentClaim: null },
+        { disposition: { kind: 'CONFLICT' }, sourceState: 'UNAVAILABLE', currentClaim: null },
+      ] },
+    ] },
+  } } })
+  host.compare = async () => response(choice.claimId, choice.revision)
+  click('제안 출처 대조')
+  const sources = within(await view.findByRole('region', { name: '제안 출처' }))
+  expect(host.comparisons).toEqual([{ factId: 'wf-a', revision: 4 }])
+  expect(sources.getByText(original)).toBeTruthy()
+  expect(sources.getByText(/확인할 수 없는 출처/)).toBeTruthy()
+  expect(sources.getByText(/저장소에 이 원문이 없습니다/)).toBeTruthy()
+  expect(sources.getByText(/원문 저장소를 읽지 못했습니다/)).toBeTruthy()
+  expect(host.requests).toHaveLength(0)
+  fireEvent.change(view.getByRole('textbox'), { target: { value: '입항 기준은?' } })
+  click('물어보기')
+  await view.findByText('사관의 답변')
+  expect(host.requests[0]?.evidence).toEqual([{ kind: 'memory', fact_id: 'wf-a', revision: 4 }])
+  expect(JSON.stringify(host.requests)).not.toContain(original)
+  host.compare = async () => response(choice.claimId, 3)
+  click('출처 다시 읽기')
+  await view.findByText(/제안 자료를 확인할 수 없습니다/)
+  expect(view.queryByText(original)).toBeNull()
+  let finish!: (response: Response) => void
+  host.compare = () => new Promise(resolve => { finish = resolve })
+  click('출처 다시 읽기')
+  await waitFor(() => expect(host.comparisons).toHaveLength(3))
+  click(/다른 항만.*4판/)
+  await view.findByRole('heading', { name: other.claim })
+  await act(async () => finish(response(choice.claimId, 4)))
+  expect(view.queryByText(original)).toBeNull()
+  expect(host.requests).toHaveLength(1)
+})
+
+it('clears the last source immediately during a reread and ignores a reply for the previous account', async () => {
+  const { host, view, click } = openWorld()
+  await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })
+  host.world = { claims: [{ claimId: 'wf-one', revision: 1, claim: '입항', supportingKeepers: ['ivy'] }] }
+  click('다시 읽기')
+  fireEvent.change(view.getByRole('combobox', { name: '기억 범위' }), { target: { value: 'current' } })
+  fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 1건/ }))
+  const result = () => Response.json({ data: { workspaceMemoryLedger: {
+    status: 'AVAILABLE', worldProposal: { factId: 'wf-one', revision: 1, commonClaim: '정리한 문장', proposers: [
+      { keeperId: 'ivy', complete: true, members: [
+        { disposition: { kind: 'CLAIM' }, sourceState: 'PRESENT', currentClaim: '보호된 원문' },
+      ] },
+    ] },
+  } } })
+  host.compare = async () => result()
+  click('제안 출처 대조')
+  await view.findByText('정리한 문장')
+  expect(view.getByText('보호된 원문')).toBeTruthy()
+  let finish!: (response: Response) => void
+  host.compare = () => new Promise(resolve => { finish = resolve })
+  click('출처 다시 읽기')
+  await waitFor(() => expect(host.comparisons).toHaveLength(2))
+  expect(view.queryByText('보호된 원문')).toBeNull()
+  act(() => {
+    bumpSessionEpoch()
+    authSession.value = makeSignedInSession({ accountId: 'other', role: 'worker' })
+  })
+  await act(async () => finish(result()))
+  await view.findByRole('button', { name: /· Board · 1건/ })
+  expect(view.queryByText('보호된 원문')).toBeNull()
+  expect(view.queryByText('정리한 문장')).toBeNull()
+  expect(host.comparisons).toHaveLength(2)
+  expect(host.requests).toHaveLength(0)
 })
 
 it('offers the selected memory range alone, keeps search local and confirms a change of range', async () => {

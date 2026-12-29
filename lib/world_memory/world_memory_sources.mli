@@ -17,3 +17,29 @@ val shared_claim : t -> shared_claims
 val proposed_claim : shared_claim:shared_claims -> world_fact -> shared_claim option
 (** Every proposing Keeper must identify the same claim before a
     separate fact can transfer its support. *)
+
+type proposer =
+  { keeper_id : string
+  ; complete : bool
+  ; members : Workspace_memory_ledger_view.fact_row list
+  }
+(** [complete] is about membership in the visible ledger, not whether
+    the Keeper stores still hold the original statements. *)
+
+type comparison =
+  { fact_id : string
+  ; revision : int
+  ; common_claim : string option
+  ; proposers : proposer list
+  }
+
+val read
+  :  reads_keeper:(string -> bool)
+  -> base_path:string
+  -> fact_id:string
+  -> revision:int
+  -> Workspace_memory_ledger_view.view
+  -> (comparison option, World_memory_db.error) result
+(** Use the caller's [Workspace_memory_ledger_view.for_reader] result.
+    A private, stale, absent or unreadable World fact gives [None]. No
+    match in the visible ledger reveals neither an ID nor a reason. *)

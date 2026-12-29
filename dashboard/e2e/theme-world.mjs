@@ -65,6 +65,8 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
     unansweredRejection: null, flawRejections: [], handoff: null,
   }
   let curatorReads = 0
+  const proposalReads = []
+  const source = '인도선이 있는 소형 선박만 썰물에 부두를 썼다.'
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
     const req = route.request()
     const request = parseGraphqlRequest(req.url(), { body: req.postData() })
@@ -81,6 +83,14 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
         const body = JSON.stringify({ operationName: request.op, query: diff.params.text, variables: request.vars })
         return route.fulfill({ json: await log.answer(req.url(), { body }).json() })
       }
+      case 'WorldProposalQuery':
+        proposalReads.push(request.vars)
+        return data({ workspaceMemoryLedger: { status: 'AVAILABLE', worldProposal: {
+          factId: 'west-tide', revision: 4, commonClaim: null,
+          proposers: [{ keeperId: 'mist', complete: false, members: [
+            { disposition: { kind: 'CLAIM' }, sourceState: 'PRESENT', currentClaim: source },
+          ] }],
+        } } })
       case 'CuratorConflictsQuery':
         curatorReads++
         return data({ workspaceMemoryLedger: { status: 'AVAILABLE', conflicts: [
@@ -427,7 +437,18 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   assert(await world.evaluate(el => el.scrollWidth <= el.clientWidth))
   await world.locator('.wl-report').scrollIntoViewIfNeeded()
   await capture(page, size + '-world-current')
+  assert.deepEqual(proposalReads, [])
+  await hit('제안 출처 대조')
+  const proposal = world.getByRole('region', { name: '제안 출처' })
+  await proposal.getByText(source).waitFor()
+  await proposal.getByText(/확인할 수 없는 출처/).waitFor()
+  assert.deepEqual(proposalReads, [{ factId: 'west-tide', revision: 4 }])
+  assert.equal(questions.length, 6)
+  assert(await world.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await proposal.scrollIntoViewIfNeeded()
+  await capture(page, size + '-world-proposal')
   await hit('기억 전체 선택')
+  await proposal.waitFor({ state: 'detached' })
   assert.equal(await words.inputValue(), '썰물에도 서쪽 부두를 쓸 수 있어?')
   await shared.fill('등불')
   assert.equal(questions.length, 6)
@@ -436,6 +457,8 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   assert.equal(questions.length, 7)
   assert.equal(questions[6].focus, null)
   assert.equal(questions[6].memory_range, undefined)
+  assert.equal(JSON.stringify(questions).includes(source), false)
+  console.info(size, 'World traced a proposal on request without sending the Keeper source to the narrator')
   assert.deepEqual(questions[6].evidence, claims.map(({ claimId, revision }) => ({
     kind: 'memory', fact_id: claimId, revision,
   })))

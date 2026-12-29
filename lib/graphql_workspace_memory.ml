@@ -196,6 +196,54 @@ let workspace_memory_ledger_entry_typ =
           ~resolve:(fun _ (e : Workspace_memory_ledger_view.entry) -> e.members)
       ]
 
+module Sources = World_memory_sources
+
+let world_memory_proposer_typ =
+  Schema.obj "WorldMemoryProposer"
+    ~fields:
+      [ Schema.field "keeperId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+          ~resolve:(fun _ (p : Sources.proposer) -> p.keeper_id)
+      ; Schema.field "complete" ~typ:(Schema.non_null Schema.bool) ~args:Arg.[]
+          ~doc:"Every source has a visible ledger entry. A store may still lack the text."
+          ~resolve:(fun _ (p : Sources.proposer) -> p.complete)
+      ; Schema.field "members"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null workspace_memory_ledger_fact_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Sources.proposer) -> p.members)
+      ]
+
+let world_memory_proposal_typ =
+  Schema.obj "WorldMemoryProposal"
+    ~fields:
+      [ Schema.field "factId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+          ~resolve:(fun _ (r : Sources.comparison) -> r.fact_id)
+      ; Schema.field "revision" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
+          ~resolve:(fun _ (r : Sources.comparison) -> r.revision)
+      ; Schema.field "commonClaim" ~typ:Schema.string ~args:Arg.[]
+          ~doc:"The ledger statement when every proposer's sources name the same claim."
+          ~resolve:(fun _ (r : Sources.comparison) -> r.common_claim)
+      ; Schema.field "proposers"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null world_memory_proposer_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Sources.comparison) -> r.proposers)
+      ]
+
+(* The parent supplies the same reader's filtered ledger as the entries
+   above. Only this field also reads the current World revision. *)
+let world_proposal_field =
+  Schema.io_field "worldProposal"
+    ~typ:world_memory_proposal_typ
+    ~args:Arg.[ arg "factId" ~typ:(non_null string); arg "revision" ~typ:(non_null int) ]
+    ~resolve:(fun info view fact_id revision ->
+      match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"worldMemory" with
+      | Error msg -> Error msg
+      | Ok live ->
+        let base_path = live.Graphql_request_context.workspace_config.base_path in
+        let reads_keeper = live.Graphql_request_context.sources.reads_keeper in
+        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+          Sources.read ~reads_keeper ~base_path ~fact_id ~revision view)
+        |> Result.map_error (fun err -> Gql_field_error.Failed (World_memory_db.error_to_string err)))
+
 let workspace_memory_ledger_typ =
   Schema.obj "WorkspaceMemoryLedger"
     ~fields:
@@ -233,6 +281,7 @@ let workspace_memory_ledger_typ =
             match v with
             | Workspace_memory_ledger_view.Ledger_missing -> []
             | Workspace_memory_ledger_view.Ledger_available { facts; _ } -> facts)
+      ; world_proposal_field
       ]
 
 (* What each Keeper's two memory stores hold now, read store by store. A store

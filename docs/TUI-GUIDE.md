@@ -788,9 +788,11 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      whether it already accepted it. If a refusal of the original submission
      arrives while you are checking it, the editor keeps your input and the
      next submission starts a new request. A late refusal or confirmation
-     can also correct a failed lookup on the same open form. After an edit or
-     close, the final result still appears as a notification without changing
-     your draft. Another action or status request takes over the notification.
+     can also correct a failed lookup on the same open form. For queued
+     work, a subsequent Add-on refresh can report the result and clear the
+     old lookup error without closing the editor. After an edit or close,
+     the final result still appears as a notification without changing your
+     draft. Another action or status request takes over the notification.
      Pending IDs and input digests survive a reconnect to the same account,
      credentials and workspace in this process. A change of owner or workspace,
      signing out or closing the TUI clears them. An `outcome_unknown` result

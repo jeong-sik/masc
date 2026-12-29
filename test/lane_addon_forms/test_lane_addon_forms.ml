@@ -276,6 +276,56 @@ let terminal_reply_and_failed_lookup () =
        | [Cmd.Http_post {req=Cmd.Post_lane_addon_action {action=sent;_};_}] -> sent = Yojson.Safe.from_string other
        | _ -> false)) [missing; confirmed]
 
+let refresh_after_failed_lookup () =
+  let sending, commands = slash (initial ()) run in
+  let id, first = post commands in
+  let ack model = reply model id first `Post (read id Queued None) in
+  let lost = Error (Msg.Transport (Health.Other_io "temporary read failure")) in
+  let missed model =
+    let menu = Nav.Addon_invoke_action {instance_id; action_selector=Nav.Json_action} in
+    let checking, commands = submit_form model menu "addon_action_payload" payload in
+    reply checking id (lookup id commands) `Lookup lost in
+  let automatic model result =
+    let refreshed, commands = refresh model [worker] in
+    let number = lookup id commands in
+    Alcotest.(check int) "a rack read" Runtime_state.action_refresh_id number;
+    let after, follow = step refreshed id number `Lookup result in
+    Alcotest.(check bool) "the read cannot resume the failed submission" true (follow = []);
+    after in
+  let confirmed = read id Confirmed (Some (`Assoc ["exported", `Bool true])) in
+  List.iter (fun waiting ->
+    let live = automatic (automatic waiting lost) (read id Running None) in
+    let draft = Option.get live.inline_modal in
+    let changed = Modal_form.modal_update_active_field (Fun.const "{}") draft in
+    let edited = {live with inline_modal=Some changed} in
+    let closed = {live with inline_modal=None} in
+    List.iter (fun (model : Model.t) ->
+      let after = automatic model confirmed in
+      let receipt = Option.get (Observed.to_option after.runtime.addon_last_action_receipt) in
+      Alcotest.(check bool) "a late receipt resolves a missed check while keeping the draft" true
+        (receipt.request_id = id && receipt.state = Confirmed &&
+         after.runtime.addon_pending_actions = [] && after.runtime.addon_action_visit = None &&
+         Option.exists (fun (t : Model.toast) -> t.level = Model.Toast_success) after.toast &&
+         match model.inline_modal, after.inline_modal with
+         | None, None -> true
+         | Some before, Some kept ->
+             kept.fields = before.fields && not kept.submitting && kept.error = None &&
+             kept.addon_check_failed_for = None
+         | _ -> false);
+      let repeated, commands = step after id Runtime_state.action_refresh_id `Lookup confirmed in
+      Alcotest.(check bool) "the same completion is not announced twice" true
+        (commands = [] && repeated.toast == after.toast))
+      [live; edited; closed];
+    let unknown = automatic closed (read id Outcome_unknown None) in
+    Alcotest.(check bool) "the uncertain result is announced and stays tracked" true
+      (Option.exists (fun (t : Model.toast) -> t.level = Model.Toast_warning) unknown.toast &&
+       match unknown.runtime.addon_pending_actions with
+       | [{ progress = Uncertain_result; _ }] -> true
+       | _ -> false);
+    let _, commands = slash unknown run in
+    ignore (lookup id commands))
+    [missed (ack sending); ack (missed sending)]
+
 let retired_worker () =
   let sending, commands = slash (initial ()) run in
   let id, first = post commands in
@@ -375,6 +425,7 @@ let receipt_recovery () =
     (fst (post commands) <> id)
 
 let () = Alcotest.run "Lane action forms" ["submit", [
+  Alcotest.test_case "A refresh reports the result of a missed check" `Quick refresh_after_failed_lookup;
   Alcotest.test_case "Final result and failed check in either order" `Quick terminal_reply_and_failed_lookup;
   Alcotest.test_case "First refusal settles an in-flight repeat" `Quick refusal_during_repeat;
   Alcotest.test_case "Late refusal and overlapping recovery" `Quick late_refusal;

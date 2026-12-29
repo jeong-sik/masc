@@ -1,3 +1,3 @@
 ### Fixed
 
-- An Add-on receipt can correct a failed TUI lookup on the same form. A confirmed action closes its unchanged draft and a refusal leaves it editable. When you edit or close the form, the TUI still reports the late result without changing your input.
+- The TUI reports an Add-on result after a failed lookup, even if you edited or closed the form. A late confirmation from the original submission can close its unchanged draft. A refresh reports the result of queued work without closing the editor.

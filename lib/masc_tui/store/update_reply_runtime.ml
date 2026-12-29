@@ -141,16 +141,18 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
   (* The original POST and a repeat lookup can finish in either order.
      Only a final answer can end a lookup still in flight. After a failed
      lookup the old POST can correct the notice on its own unchanged draft. *)
-  let definitive = match result with
-    | Ok { state = (Confirmed | Failed_before_effect); _ } -> true
-    | Ok { state = (Queued | Running | Outcome_unknown); _ } -> false
-    | Error _ -> refused in
+  let definitive, in_progress = match result with
+    | Ok { state = (Confirmed | Failed_before_effect); _ } -> true, false
+    | Ok { state = (Queued | Running); _ } -> false, true
+    | Ok { state = Outcome_unknown; _ } -> false, false
+    | Error _ -> refused, false in
   let owner =
     if operation = `Post && definitive && Option.is_some pending
     then Option.value ~default:submission_id repeat else submission_id in
   let intent = match m.runtime.addon_action_visit with
     | Some (_, (Runtime_state.Report_checked_action { worker; request } as notice)) ->
-        if operation = `Post && Option.is_some pending && (refused || Result.is_ok result)
+        if Option.is_some pending && (refused || Result.is_ok result)
+           && (operation = `Post || not in_progress)
            && String.equal worker instance_id && String.equal request request_id
         then Some notice else None
     | Some (number, ((Submit_action | Check_action | Repeat_action _) as intent)) ->
@@ -167,7 +169,9 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
     | Some modal -> not reporting && modal.submitting && Int.equal modal.submission_id owner
     | None -> false in
   let current = Option.is_some intent in
-  let runtime = if not current then m.runtime else
+  (* A late acknowledgement still leaves the final result to a future
+     refresh. Progress and read errors must not consume that notification. *)
+  let runtime = if not current || (reporting && in_progress) then m.runtime else
     let addon_action_visit = match operation, result, pending with
       | `Lookup, Error _, Some item ->
           Some (submission_id, Runtime_state.Report_checked_action
@@ -207,10 +211,14 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
   let finish m error =
     if not own_form then m else
     match error, m.Model.inline_modal with
+    | _, Some modal when reporting && operation = `Lookup ->
+        (* Only the old notice belongs to this read, never the draft. *)
+        { m with inline_modal = Some { modal with error; addon_check_failed_for = None } }
     | Some detail, Some modal ->
         let addon_check_failed_for = match operation, result, pending with
           | `Lookup, Error _, Some item -> Some (item.worker, item.request)
-          | (`Lookup | `Post), (Ok _ | Error _), (Some _ | None) -> None in
+          | (`Lookup | `Post), (Ok _ | Error _), (Some _ | None) ->
+              if reporting && in_progress then modal.addon_check_failed_for else None in
         { m with inline_modal = Some { modal with submitting = false; addon_check_failed_for; error = Some detail } }
     | None, Some _ ->
         { m with nav = { m.nav with overlay = m.nav.return_overlay; return_overlay = None }; inline_modal = None }

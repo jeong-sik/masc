@@ -177,6 +177,12 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
 .next-programme .section-id{color:var(--peach)}
 .next-programme #second-open{font-weight:700}
 @media(max-width:760px){.next-programme{grid-template-columns:1fr;padding:22px 0}}
+.title-proof{margin-top:16px}
+#title-example{display:grid;gap:24px;grid-template-columns:1.05fr 1fr;align-items:center;margin-top:18px}
+#received-title{width:100%;height:auto;border:1px solid var(--line);border-radius:8px}
+#cut-number{color:var(--gold);margin-bottom:6px}
+#cut-unknown:empty{display:none}
+@media(max-width:760px){#title-example{grid-template-columns:1fr;gap:15px}}
 </style>
 </head>
 <body>
@@ -271,6 +277,24 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
       <p id="stored" style="margin-top:6px"></p><p id="edge" class="details"></p>
       <div class="links"><a href="data/storage-minutes.json">모든 MP4 대조</a><a href="data/storage-pcm.json">연속 디코딩</a><a href="data/storage-edges.json">전환 시각</a><a href="data/storage-summary.json">보관 검증 원본</a></div>
     </div>
+    <section class="block title-proof" id="title-proof" hidden aria-labelledby="stop-title">
+      <div class="between"><h3 id="stop-title">화면이 바뀔 때 소리도 바뀌었을까?</h3>
+        <button id="first-cut" type="button">첫 전환 보기</button></div>
+      <p id="title-all" class="details"></p>
+      <div id="title-example" hidden>
+        <figure>
+          <img id="received-title" alt="" width="1056" height="288">
+          <figcaption>위는 새 제목이 나타나기 직전, 아래는 새 제목이 나타난 첫 프레임입니다. 녹화 영상에서 제목 뒷부분을 잘라 명암으로 비교했습니다.</figcaption>
+        </figure>
+        <div>
+          <p id="cut-number" class="section-id"></p>
+          <p class="metric" id="audio-time"></p>
+          <p id="cut-timing" class="details"></p>
+        </div>
+      </div>
+      <p class="details" id="cut-unknown"></p>
+      <div class="links" id="title-files"></div>
+    </section>
     <div class="links"><a href="data/minutes.json">분별 수치</a><a href="data/picture-repetitions.json">연속된 같은 그림</a><a href="data/observed.json">송출 입력 기록</a>
       <a href="data/decoded.jsonl">1초별 PCM 해시</a><a href="data/files.json">MP4 원본 목록</a>
       <a href="first/index.html">이전 30분 시험 보기 ↗</a></div>
@@ -519,6 +543,35 @@ function draw(key){
   }
   updateMinute(+seek.value-1)
 }
+function titleEdge(item) {
+  const test=d.storage.decoded_titles
+  if(!test)return
+  if(el("title-proof").hidden){
+    el("title-proof").hidden=false
+    put("title-all","녹화에서 전환 "+fmt(test.total)+"회 중 "+fmt(test.clear)+"회의 경계를 판별했습니다. 영상은 초당 30장, 음성은 10ms 단위로 비교했습니다. 청취 기기까지의 전송 지연은 포함하지 않습니다.")
+    const links=[["title-frames","영상 변화 원본"]]
+    if(d.storage.timeline)links.push(["input-events","인코더 입력"],["clock","시계 비교"])
+    for(const [filename,title] of links){
+      const a=document.createElement("a")
+      a.textContent=title;a.href="data/"+filename+".json";el("title-files").appendChild(a)
+    }
+    el("first-cut").onclick=()=>updateMinute(1)
+  }
+  el("title-example").hidden=!item?.clear
+  if(!item?.clear){
+    put("cut-unknown",item?"이번 경계는 영상만으로 전환 위치를 확정하기 어려워 차이를 표시하지 않았습니다.":"위에서 2분째 이후를 고르면 해당 전환의 실제 제목을 볼 수 있습니다.")
+    el("received-title").removeAttribute("src")
+    return
+  }
+  put("cut-unknown","")
+  const pic=el("received-title")
+  if(pic.getAttribute("src")!==item.show)pic.src=item.show
+  pic.alt="제목 "+fmt(item.before)+"Hz에서 "+fmt(item.after)+"Hz로 전환"
+  put("cut-number",item.minute+"분째　/　"+fmt(item.before)+" → "+fmt(item.after)+" Hz")
+  const diff=t=>t===0?"동시":fmt(Math.abs(t))+"ms "+(t<0?"앞":"뒤")
+  put("audio-time","소리　좌 "+diff(item.intervals[0])+"　·　우 "+diff(item.intervals[1]))
+  put("cut-timing","0부터 센 첫 새 화면은 "+fmt(item.number)+"번입니다. "+fmt(item.pixels)+"개 픽셀을 대조했습니다. "+(item.same===0?"인코더가 배정한 화면 번호와 같습니다.":item.same!=null?"입력에서 "+fmt(item.same)+"프레임 차이가 났습니다.":""))
+}
 function updateMinute(i) {
   i=Math.max(0,Math.min(i,minutes.length-1))
   seek.value=i+1
@@ -537,6 +590,7 @@ function updateMinute(i) {
   put("scene",r.caption+"　/　"+r.scene)
   put("minute-count",focus+"　·　음성 일치 "+r.seconds+" / 60초")
   const when=(v)=>v===0?"경계와 일치":fmt(Math.abs(v))+" ms "+(v<0?"앞":"뒤")
+  titleEdge(r.location)
   put("edge",r.prior.length?"이 분의 새 신호를 검출한 시각은 왼쪽 "+when(r.prior[0].offset_ms)+", 오른쪽 "+when(r.prior[1].offset_ms)+"입니다. 경계 앞뒤 2초에서 −60 dBFS 이하로 이어진 최장 구간은 "+Math.max(...r.prior.map(k=>k.quiet_ms))+" ms였습니다. 10 ms 단위로 측정했습니다.":"첫 1분에는 비교할 이전 신호가 없습니다. 다음 분부터 경계 전후의 신호와 무음 기록을 볼 수 있습니다.")
   put("minute-detail","입력 "+fmt(r.sent)+"회 중 "+fmt(r.held)+"회 반복, 무음 대체 "+fmt(r.quiet)+"회, 색상 막대 "+fmt(r.bars)+"회. 표시 확인 "+r.ack+" ms, 기준음 "+fmt(r.observed_hz)+" Hz.")
   put("what","입력 통계는 방송 시작 "+r.start+"초부터 "+r.end+"초까지의 누적값 차이입니다. 관측 주기 때문에 분 경계와 약간 다릅니다. 표시 확인은 서버가 화면을 받아 수신 브라우저의 표시 응답을 받기까지 걸린 시간의 중앙값입니다. 주파수는 각 분의 처음과 끝 1초를 제외한 58초의 중앙값입니다. 전송 중 동일 화면이 유지되는 경우와 수신 영상의 표시 시각 누락은 따로 집계합니다.")

@@ -138,6 +138,40 @@ async function exercise(browser,name,width,height) {
     assert.equal(log.minutes.length,rows.length)
     log.minutes.forEach(([n,file,w,h,end,start,c],i)=>assert(n===i+1 && file===rows[i].screen && w>0 && h>0 && end===(i===rows.length-1) && start===(i===0) && c))
     await bounds()
+    if(rows.some(r=>r.location)){
+      const lookup=getJson("data/title-frames.json")
+      log.located=await pg.evaluate(async ()=>{
+        const {segments}=JSON.parse(document.getElementById("receipt").textContent)
+        const bar=document.getElementById("seek")
+        const result=[]
+        for(const [i,r] of segments.entries()){
+          bar.value=i+1;bar.dispatchEvent(new Event("input",{bubbles:true}))
+          const pair=document.getElementById("received-title")
+          const sample=document.getElementById("title-example")
+          if(!r.location?.clear){
+            if(!sample.hidden||pair.hasAttribute("src"))throw Error("Old picture at unclassified cut")
+            continue
+          }
+          const until=performance.now()+5000
+          do{
+            await new Promise(resolve=>requestAnimationFrame(resolve))
+            if(performance.now()>until)throw Error("No title "+r.i)
+          }while(!pair.complete||pair.currentSrc!==pair.src||!pair.naturalWidth)
+          await pair.decode()
+          result.push([i+1,pair.getAttribute("src"),pair.naturalWidth,pair.naturalHeight,!sample.hidden,
+            document.getElementById("cut-timing").textContent.includes(r.location.number.toLocaleString("ko-KR"))])
+        }
+        return result
+      })
+      assert.equal(log.located.length,lookup.summary.clear)
+      for(const [i,file,w,h,shown,matched] of log.located){
+        assert(file===rows[i-1].location.show&&w===1056&&h===288&&shown&&matched)
+      }
+      await pg.click("#first-cut")
+      assert.equal(await seek.inputValue(),"2")
+      await shot("titles","#title-proof")
+      await bounds()
+    }
     const native=fs.existsSync(path.join(root,"data","native-pair.json"))
     assert.equal(await pg.locator("#native").isVisible(),native)
     log.original=[]

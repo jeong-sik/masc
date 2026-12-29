@@ -1,5 +1,5 @@
 """Build a portable inspection desk from the actual, independently received streams."""
-import hashlib,json,math,shutil,statistics,subprocess,sys
+import hashlib,json,re,math,shutil,statistics,subprocess,sys
 from pathlib import Path
 root,out=map(Path,sys.argv[1:])
 studio=root/"studio"
@@ -128,6 +128,31 @@ assert longest==report["longest_same_small_image"]
 adjacent=dict(first_index=0,resolution=[64,36],fps=30,video_sha256=hashes["video"]["source"],
     frames=len(baseframes)//32,adjacent_equal=len(same_frames),longest=longest,groups=consecutive)
 save(raw/"picture-repetitions.json",adjacent)
+title_rows=[]
+if "decoded_titles" in storage:
+    title_result=read(root/"storage"/"title-frames.json")
+    assert title_result["summary"]==storage["decoded_titles"] and len(title_result["transitions"])==count-1
+    assert "scale=" not in title_result["filter"] and title_result["minimum_pixels"]==600
+    assert title_result["threshold"]==175 and title_result["window"]==90
+    shutil.copyfile(root/"storage"/"title-frames.json", raw/"title-frames.json")
+    if (root/"storage"/"comparison-clock.json").exists():
+        shutil.copyfile(root/"storage"/"comparison-clock.json",raw/"clock.json")
+        shutil.copyfile(studio/"input-events.json",raw/"input-events.json")
+    for i,edge in enumerate(title_result["transitions"],1):
+        assert edge["minute"]==i+1 and (edge["before"],edge["after"])==(cuts[i-1]["hz"],cuts[i]["hz"])
+        point=dict(clear=edge["clear"],minute=i+1,show=None)
+        if edge["clear"]:
+            assert edge["states"].count("-+") == 1 and not "?" in edge["states"]
+            assert edge["frame"]==1800*i-45+edge["states"].index("+") and edge["discriminating"]>=600
+            assert all(abs(edges[2*i-2+k]["offset_ms"]-edge["title_from_minute_ms"]-edge["audio_after_title_ms"][k])<.001 for k in (0,1))
+            assert re.fullmatch(r"titles/[0-9]{3}\.png",edge["crop"])
+            frame="caption-%03d.png"%i
+            shutil.copyfile(root/"storage"/edge["crop"],images/frame)
+            point.update(show="frames/"+frame,number=edge["frame"],fromMinute=edge["title_from_minute_ms"],
+                intervals=edge["audio_after_title_ms"],before=edge["before"],after=edge["after"],
+                same=edge.get("from_first_input_frames"),pixels=edge["discriminating"],agreement=edge["agreement"])
+        title_rows.append(point)
+    assert sum(t["clear"] for t in title_rows)==storage["decoded_titles"]["clear"]
 periods=[]
 for i in range(count):
     take=seconds[60*i:60*(i+1)]
@@ -141,7 +166,7 @@ for i in range(count):
     png=images/shot
     assert png.stat().st_size==broadcast["history"][i]["received_png_bytes"]
     ack=[times[j]["ack_ms"] for j in obs if times[j]["ack_ms"] is not None]
-    periods.append(dict(i=i,adjacent=sum(1 for t in same_frames if 1800*i<=t<1800*(i+1)),prior=[dict(channel=t["channel"],offset_ms=t["offset_ms"],quiet_ms=t["longest_quiet_ms"]) for t in edges if t["second"]==i*60],screen="frames/"+shot,scene=broadcast["history"][i]["scene"],caption=broadcast["history"][i]["caption"],
+    periods.append(dict(i=i,location=title_rows[i-1] if i and title_rows else None,adjacent=sum(1 for t in same_frames if 1800*i<=t<1800*(i+1)),prior=[dict(channel=t["channel"],offset_ms=t["offset_ms"],quiet_ms=t["longest_quiet_ms"]) for t in edges if t["second"]==i*60],screen="frames/"+shot,scene=broadcast["history"][i]["scene"],caption=broadcast["history"][i]["caption"],
         hz=cuts[i]["hz"],observed_hz=statistics.median(v["hz"] for v in stable),seconds=sum(int(x["identical"]) for x in take),
         start=round(times[obs[0]-1]["at"],3),end=times[obs[-1]]["at"],held=dif("hold"),sent=dif("frames"),
         repeated=round(100*dif("hold")/dif("frames"),3),ack=round(statistics.median(ack),2),quiet=dif("silence"),

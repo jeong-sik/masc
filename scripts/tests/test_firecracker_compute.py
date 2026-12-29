@@ -28,7 +28,9 @@ sys.path.insert(0, str(ROOT / "addons/compute"))
 sys.path.insert(0, str(ROOT / "addons"))
 
 from boot_plan import Refusal  # noqa: E402
-from compute_guest import Cancellation, Cancelled, GuestTransportError, Profile, run_on_guest  # noqa: E402
+from compute_guest import (  # noqa: E402
+    Cancellation, Cancelled, GuestTransportError, Profile, WorkspaceSyncFailed, run_on_guest,
+)
 from compute_jobs import Jobs  # noqa: E402
 from compute_rpc import Server, dispatch, frame, operator_dispatch, packet, serving  # noqa: E402
 import workspace_ssh  # noqa: E402
@@ -805,30 +807,29 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(self.backend.released, {"alpha": True})
         self.assertEqual(self.capacity(), (2, 1024))
 
-    def test_live_sync_error_holds_the_slot_until_the_disk_is_flushed(self):
+    def test_live_sync_error_returns_capacity_without_confirming_writeback(self):
         self.guest()
         self.backend.can_start.set()
         first = self.request("alpha")
         self.borrow(first)
         self.borrow(self.request("beta"))
         original = self.backend.sync_guest
-        refused = Event()
+        release_sync = mock.Mock(side_effect=[WorkspaceSyncFailed("syncfs reported an I/O error"), None])
 
         def sync(guest, *, starting):
-            if not starting and not refused.is_set():
-                refused.set()
-                raise Refusal("syncfs reported an I/O error")
-            original(guest, starting=starting)
+            if starting:
+                return original(guest, starting=True)
+            return release_sync(guest)
 
-        with self.assertLogs(level="ERROR"), mock.patch.object(self.backend, "sync_guest", sync):
+        with self.assertLogs(level="WARNING") as logs, mock.patch.object(self.backend, "sync_guest", sync):
             first.close()
             until(lambda: self.jobs.workspaces.allocations["alpha"].idle is not None)
-            self.assertEqual(self.request("gamma").recv(1), b"")
-            self.assertTrue(refused.is_set())
-            self.assertFalse(self.backend.attempts)
-            self.assertEqual(self.capacity(), (0, 0))
-            until(lambda: self.capacity() == (1, 512))
-        self.assertTrue(self.backend.flush_started.is_set())
+            self.borrow(self.request("gamma"))
+            until(lambda: any("released with writeback unconfirmed" in line for line in logs.output))
+        release_sync.assert_called_once()
+        self.assertTrue(self.backend.released["alpha"])
+        self.assertNotIn("alpha", self.jobs.workspaces.allocations)
+
         self.assertTrue(self.backend.released["alpha"])
 
     def test_an_unconfirmed_workspace_release_holds_capacity_and_prevents_a_second_boot(self):
@@ -978,6 +979,11 @@ class GuestRelayTest(unittest.TestCase):
             listener.settimeout(2)
 
             def relay():
+                slow, _ = listener.accept()
+                with slow, slow.makefile("rb") as incoming:
+                    slow.settimeout(4)
+                    self.assertEqual(frame(incoming), b"CONNECT 1023\n")
+                    self.assertEqual(incoming.read(1), b"")
                 for partial in (b"", b"OK 1073741824\n"):
                     pending, _ = listener.accept()
                     with pending, pending.makefile("rb") as incoming:
@@ -993,7 +999,7 @@ class GuestRelayTest(unittest.TestCase):
             future = pool.submit(relay)
             with self.assertRaises(GuestTransportError):
                 run_on_guest(address, self.identity, "/masc-work/fixture", ["cat"],
-                             cancellation=Cancellation(), timeout=1, stdin=b"file")
+                             cancellation=Cancellation(), timeout=1, stdin=b"file", starting=False)
             future.result(timeout=4)
         self.assertEqual(len(received), 1)
         self.assertEqual(received[0][-4:], b"file")

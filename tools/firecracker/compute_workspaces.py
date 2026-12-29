@@ -13,7 +13,7 @@ import time
 from typing import Protocol
 
 from boot_plan import Refusal
-from compute_guest import GuestTransportError, Profile
+from compute_guest import GuestHandshakeTimeout, GuestTransportError, Profile, WorkspaceSyncFailed
 
 
 @dataclass(frozen=True)
@@ -59,14 +59,19 @@ class Idle:
     since: float
 
 
-def flush_workspace(backend: Backend, name: str, guest: dict):
+def flush_workspace(backend: Backend, name: str, guest: dict) -> bool:
     try:
         backend.sync_guest(guest, starting=False)
-    except GuestTransportError as error:
-        # No live agent to flush. Keep the disk for journal recovery and
-        # explicitly report uncertainty, even if the VM itself is gone.
+    except GuestHandshakeTimeout:
+        # No command was sent. Keep the guest and retry the readiness check.
+        raise
+    except (GuestTransportError, WorkspaceSyncFailed) as error:
+        # Keep the disk for recovery. Another sync can miss an error that the
+        # filesystem already reported, so it cannot confirm this writeback.
         logging.warning("Workspace %s generation %s writeback unconfirmed: %s",
                         name, guest["generation"], error)
+        return False
+    return True
 
 
 @dataclass
@@ -160,13 +165,14 @@ class Workspaces:
             raise Refusal("workspace service is stopping")
 
     def _release(self, name: str, entry: Allocation, backend: Backend, *, flush: bool):
+        writeback_confirmed = None
         while True:
             try:
                 if flush and entry.guest is not None:
-                    flush_workspace(backend, name, entry.guest)
+                    writeback_confirmed = flush_workspace(backend, name, entry.guest)
                     flush = False
                 backend.release_guest(name, entry.guest)
-            except (HTTPException, OSError, ValueError):
+            except (GuestHandshakeTimeout, HTTPException, OSError, ValueError):
                 logging.exception("Workspace %s release unconfirmed, retaining capacity", name)
                 with self.changed:
                     entry.phase = Phase.UNCONFIRMED
@@ -177,7 +183,10 @@ class Workspaces:
                 with self.changed:
                     del self.allocations[name]
                     self.changed.notify_all()
-                logging.info("Workspace %s released, work disk retained", name)
+                if writeback_confirmed is False:
+                    logging.warning("Workspace %s released with writeback unconfirmed, work disk retained", name)
+                else:
+                    logging.info("Workspace %s released, work disk retained", name)
                 return
 
     def _return(self, name: str, spec: Workspace, entry: Allocation, backend: Backend):

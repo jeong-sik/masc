@@ -47,6 +47,14 @@ class GuestUnavailable(GuestTransportError):
     """The existing guest disappeared before a request could be handed over."""
 
 
+class GuestHandshakeTimeout(GuestTransportError):
+    """The relay did not complete a handshake within the readiness window."""
+
+
+class WorkspaceSyncFailed(Refusal):
+    """The guest's sync command exited unsuccessfully."""
+
+
 @dataclass(frozen=True)
 class Profile:
     image: str
@@ -156,7 +164,12 @@ def with_guest(vsock: str, identity: str, cancellation: Cancellation,
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn, cancellation.connected(conn):
             conn.settimeout(2)
             try:
-                conn.connect(vsock)
+                try:
+                    conn.connect(vsock)
+                except (FileNotFoundError, ConnectionRefusedError) as error:
+                    if not starting:
+                        raise GuestUnavailable("existing guest socket is unavailable") from error
+                    raise
                 conn.sendall(b"CONNECT 1023\n")
                 with conn.makefile("rb") as stream:
                     ack = stream.readline(32)
@@ -191,10 +204,8 @@ def with_guest(vsock: str, identity: str, cancellation: Cancellation,
                 raise
             except OSError as error:
                 cancellation.check()
-                if not starting:
-                    raise GuestUnavailable("existing guest did not answer the handshake") from error
                 if time.monotonic() >= deadline:
-                    raise GuestTransportError("guest socket did not become available") from error
+                    raise GuestHandshakeTimeout("guest socket did not become available") from error
         cancellation.event.wait(0.25)
 
 
@@ -354,8 +365,10 @@ class Firecracker:
         result = run_on_guest(guest["vsock"], self.identity, "/masc-work",
                               ["/usr/bin/sync", "-f", "/masc-work"], cancellation=Cancellation(),
                               timeout=15, starting=starting)
+        if result.trailer["timed_out"]:
+            raise Refusal("guest syncfs timed out on /masc-work")
         if not result.ok:
-            raise Refusal("guest did not confirm syncfs on /masc-work")
+            raise WorkspaceSyncFailed("guest syncfs exited unsuccessfully on /masc-work")
 
     def release_guest(self, name: str, guest: dict | None):
         rows = inspect_guests(self.store, self.workspace, name, keeper=name)

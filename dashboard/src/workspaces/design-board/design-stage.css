@@ -16,22 +16,28 @@
   position: relative;
   flex: 1;
   min-height: 0;
-  /* The editor can make a short page scroll. With our WebKit scrollbar,
-     scrollbar-gutter alone lets the centred drawing shift under the pointer. */
-  overflow: hidden scroll;
+  overflow: hidden auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+/* Opening properties can make short drawings scroll. In WebKit the custom
+   scrollbar can still shift a centred pair despite the stable gutter.
+   Keep the native overflow modes for swiping and zoomed previews. */
+.db-stage:not([data-one], [data-zoomed], [data-overlay]) {
+  overflow-y: scroll;
 }
 
 /* One draft at a time: the next one is a swipe away, at the same place of its page. */
 .db-stage[data-one] {
-  overflow: auto;
+  overflow-x: auto;
   scroll-snap-type: x mandatory;
   scrollbar-width: none;
 }
 
 /* Zoomed beyond the available pane width: free 2D scrolling without snap interference. */
 .db-stage[data-zoomed] {
-  overflow-x: auto;
+  overflow: auto;
   scroll-snap-type: none;
 }
 

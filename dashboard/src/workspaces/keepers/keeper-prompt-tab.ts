@@ -55,10 +55,8 @@ import {
 } from '../../api/dashboard-turn-records'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { TurnCachePanel } from './turn-cache-panel'
+import { describeCachePoint, promptCacheReading } from './prompt-cache-reading'
 import {
-  computeTurnCacheHit,
-  formatTurnCacheHitChipLabel,
-  formatTurnCacheHitTooltip,
   keeperTurnRecordsCacheKey,
   turnCacheHitPromptBadgeTone,
 } from './turn-cache-hit'
@@ -122,6 +120,7 @@ interface TurnDiffCounts {
   readonly added: number
   readonly removed: number
   readonly changed: number
+  readonly reordered: boolean
 }
 
 interface TimelineTurn {
@@ -199,8 +198,10 @@ function buildTimeline(
   }
   for (const row of turnRows) {
     const existing = byRef.get(row.record.turn_ref)
-    if (existing) existing.turnRow = row
-    else byRef.set(row.record.turn_ref, { indexEntry: null, turnRow: row })
+    if (existing) {
+      // A retry can prepare the same turn again before its new record arrives.
+      if (existing.indexEntry === null || row.record.ts >= existing.indexEntry.captured_at) existing.turnRow = row
+    } else byRef.set(row.record.turn_ref, { indexEntry: null, turnRow: row })
   }
   const ordered = [...byRef.entries()]
     .map(([turnRef, pair]) => {
@@ -223,12 +224,17 @@ function buildTimeline(
     const recordDiff = item.turnRow?.diff_vs_prev ?? null
     const turnDiffCounts: TurnDiffCounts | null =
       indexDelta !== null
-        ? { added: indexDelta.added, removed: indexDelta.removed, changed: indexDelta.changed }
+        ? {
+            added: indexDelta.added, removed: indexDelta.removed, changed: indexDelta.changed,
+            reordered: indexDelta.added + indexDelta.removed + indexDelta.changed === 0
+              && indexDelta.leading.after !== null,
+          }
         : item.indexEntry === null && recordDiff !== null
           ? {
               added: recordDiff.added.length,
               removed: recordDiff.removed.length,
               changed: recordDiff.changed.length,
+              reordered: false,
             }
           : null
     return {
@@ -380,10 +386,11 @@ function TurnTimeline({
           const isSelected = t.turnRef === selectedTurnRef
           const isBase = t.turnRef === compareBaseRef && !isSelected
           const fill = t.turnRow ? turnContextWindow(t.turnRow.record).percent : null
-          const cacheHit = computeTurnCacheHit(t.turnRow?.record ?? null)
+          const cache = t.turnRow && promptCacheReading(t.turnRow.record, t.indexEntry?.client_cache)
+          const cacheHit = cache?.main ?? null
           const latency = t.turnRow?.record.request_latency_ms
           const delta = t.turnDiffCounts
-          const hasChanges = delta !== null && (delta.added > 0 || delta.removed > 0 || delta.changed > 0)
+          const hasChanges = delta !== null && (delta.added > 0 || delta.removed > 0 || delta.changed > 0 || delta.reordered)
           return html`
             <button
               key=${t.turnRef}
@@ -406,21 +413,27 @@ function TurnTimeline({
                     className="kpt-badge"
                     data-testid="keeper-prompt-turn-cache-hit"
                     data-tone=${turnCacheHitPromptBadgeTone(cacheHit.hitPct)}
-                    title=${formatTurnCacheHitTooltip(cacheHit)}
+                    title=${describeCachePoint(cacheHit)}
                   >
-                    ${formatTurnCacheHitChipLabel(cacheHit)}
+                    Cache ${formatSharePercent(cacheHit.hitPct)} · ${cacheHit.label}
                   </span>
                 `}
                 ${latency !== undefined && html`<span>${Math.round(latency)}ms</span>`}
                 ${known && t.indexEntry === null && html`<span className="kpt-badge" data-tone="unchanged">목록에 캡처 없음</span>`}
               </div>
               <div className="kpt-turn-meta">
+                ${cache?.first && html`
+                  <span className="kpt-badge" title=${describeCachePoint(cache.first)}>
+                    첫 실측 ${formatSharePercent(cache.first.hitPct)}
+                  </span>
+                `}
                 ${isBase && html`<span className="kpt-badge" data-tone="info">비교 기준</span>`}
                 ${delta !== null && (hasChanges
                   ? html`
                       ${delta.added > 0 && html`<span className="kpt-badge" data-tone="added">+${delta.added}</span>`}
                       ${delta.removed > 0 && html`<span className="kpt-badge" data-tone="removed">-${delta.removed}</span>`}
                       ${delta.changed > 0 && html`<span className="kpt-badge" data-tone="changed">~${delta.changed}</span>`}
+                      ${delta.reordered && html`<span className="kpt-badge" data-tone="changed">순서 변경</span>`}
                     `
                   : html`<span className="kpt-badge" data-tone="unchanged">동일</span>`)}
               </div>
@@ -432,7 +445,32 @@ function TurnTimeline({
   `
 }
 
-function TurnContextStrip({ turn, capture }: { readonly turn: TimelineTurn; readonly capture: PromptCapture | null }) {
+function AssemblyComparison({ leading }: { readonly leading: IndexDiffSummary['leading'] }) {
+  const { before, after, count, bytes } = leading
+  const label = (block: typeof before) => block ? BLOCK_NAMES[block.id].label : '끝'
+  return html`
+    <div className="kpt-client-reading" data-testid="keeper-prompt-leading-blocks">
+      <div className="kpt-ctx-sub">
+        <strong>앞에서부터 같은 블록</strong>
+        <span>${count}개 · 본문 ${bytes.toLocaleString('ko-KR')} B</span>
+      </div>
+      ${(before || after) && html`
+        <div className="kpt-ctx-sub">
+          <span>첫 차이 · ${before?.id === after?.id
+            ? label(after)
+            : `${label(before)} → ${label(after)}`}</span>
+        </div>
+      `}
+      <span className="kpt-note-muted">조립 순서 기준입니다. 블록별 캐시 적중 여부는 알 수 없습니다.</span>
+    </div>
+  `
+}
+
+function TurnContextStrip({ turn, capture, comparison }: {
+  readonly turn: TimelineTurn
+  readonly capture: PromptCapture | null
+  readonly comparison: IndexDiffSummary | null
+}) {
   const record = turn.turnRow?.record ?? null
   const ctx = record ? turnContextWindow(record) : null
   // The index describes the first-round assembly even while its body loads.
@@ -466,7 +504,7 @@ function TurnContextStrip({ turn, capture }: { readonly turn: TimelineTurn; read
             ${record.selected_model && html`<span className="mono">${record.selected_model}</span>`}
           </div>
         </div>
-        <${TurnCachePanel} record=${record} clientCache=${capture?.client_cache} />
+        <${TurnCachePanel} record=${record} clientCache=${turn.indexEntry?.client_cache ?? capture?.client_cache} />
       `}
       <div className="kpt-ctx-box">
         <div className="kpt-ctx-head">
@@ -482,6 +520,7 @@ function TurnContextStrip({ turn, capture }: { readonly turn: TimelineTurn; read
                 <span key=${b.id}>${BLOCK_NAMES[b.id].label} (${b.bytes.toLocaleString('en-US')} B)</span>
               `)}
         </div>
+        ${comparison && html`<${AssemblyComparison} leading=${comparison.leading} />`}
       </div>
     </div>
   `
@@ -1406,7 +1445,7 @@ export function KeeperPromptView({
             `}
           </div>
 
-          <${TurnContextStrip} turn=${activeTurn} capture=${capture} />
+          <${TurnContextStrip} turn=${activeTurn} capture=${capture} comparison=${activeIndexDelta} />
 
           ${activeTurn.indexEntry !== null && captureObs.kind === 'loading' && html`<div className="kp-empty">선택한 턴(#${activeTurn.absoluteTurn}) 프롬프트를 불러오는 중…</div>`}
           ${(captureChanged || diffChanged) && html`

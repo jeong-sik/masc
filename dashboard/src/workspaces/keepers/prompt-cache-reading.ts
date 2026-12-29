@@ -1,0 +1,89 @@
+import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
+import { formatSharePercent } from '../../lib/format-metrics'
+import { isCount } from '../../lib/type-guards'
+import type { PromptCapture } from './prompt-capture-wire'
+import { cacheInputCounts, cacheReadPercent, computeTurnCacheHit } from './turn-cache-hit'
+
+type Reading = PromptCapture['client_cache']
+type Settled = Extract<Reading, { state: 'measured' }>
+type Counts = NonNullable<ReturnType<typeof cacheInputCounts>>
+export type CachePoint = Counts & { hitPct: number; label: string }
+
+const unresolvedReasons = {
+  baseline_missing: '세션의 직전 누적값이 없어 증가분을 계산할 수 없습니다.',
+  counter_regressed: '세션 누적값이 줄어 증가분을 계산할 수 없습니다.',
+  invalid_observation: '클라이언트가 보고한 사용량을 검증하지 못했습니다.',
+  scope_unavailable: '클라이언트 사용량의 집계 범위를 알 수 없습니다.',
+  incomplete_requests: '일부 요청에 입력 또는 캐시 읽기 기록이 없어 합계를 계산할 수 없습니다.',
+}
+
+function scope(reading: Settled): string {
+  switch (reading.scope) {
+    case 'conversation_delta':
+      switch (reading.position) {
+        case 'fresh': return '새 세션 증가분'
+        case 'resumed': return '재개 세션 증가분'
+        case undefined: return '세션 증가분'
+      }
+    case 'client_turn': return '클라이언트 턴 합계'
+    case 'request_series': return `요청 ${reading.request_count.toLocaleString('ko-KR')}건 합계`
+  }
+}
+
+function point(label: string, record: Parameters<typeof cacheInputCounts>[0]): CachePoint | null {
+  const counts = cacheInputCounts(record)
+  if (!counts) return null
+  const hitPct = cacheReadPercent(counts.cacheRead, counts.inputTokens)
+  return hitPct === null ? null : { ...counts, hitPct, label }
+}
+
+function fits(sum: Counts, part: Counts) {
+  return part.cacheRead <= sum.cacheRead
+    && part.inputTokens - part.cacheRead <= sum.inputTokens - sum.cacheRead
+    && (part.cacheCreate === null || sum.cacheCreate === null
+      || (part.cacheCreate <= sum.cacheCreate && part.uncachedInput !== null
+        && sum.uncachedInput !== null && part.uncachedInput <= sum.uncachedInput))
+}
+
+export function describeCachePoint(p: CachePoint): string {
+  return `${p.label} · ${formatSharePercent(p.hitPct)} · 읽기 ${p.cacheRead.toLocaleString('ko-KR')} / 입력 ${p.inputTokens.toLocaleString('ko-KR')} tok`
+}
+
+/** Both the card and the open panel use this choice. A missing or invalid
+ * total can only fall back to a separately labelled, measured request. */
+export function promptCacheReading(record: TurnRecordEntry, reading: Reading) {
+  const measured = computeTurnCacheHit(record)
+  const fallback = measured && {
+    ...measured, label: measured.scope === 'per_request' ? '마지막 요청' : '클라이언트 턴 합계',
+  }
+  const requestOnly = (note?: string) => ({
+    main: fallback, aggregate: false, first: null, last: null, note,
+  })
+  if (reading?.state === 'unresolved') return requestOnly(unresolvedReasons[reading.reason])
+  if (reading?.state === 'unreadable') return requestOnly('집계 기록을 확인할 수 없습니다.')
+  if (reading?.state !== 'measured') return requestOnly()
+  if (reading.runtime_id !== record.runtime_profile) return requestOnly('집계와 턴 기록의 런타임이 다릅니다.')
+  const main = point(scope(reading), reading)
+  const first = reading.first_request ? point('첫 실측 요청', reading.first_request) : null
+  const last = fallback?.scope === 'per_request' ? fallback : null
+  const attempts = reading.excluded_attempts ?? 0
+  const previous = reading.excluded_readings ?? 0
+  if (!main || !isCount(attempts) || !isCount(previous)
+    || (reading.first_request && (!first || !fits(main, first)))
+    || (reading.scope === 'request_series'
+      && (!isCount(reading.request_count) || reading.request_count === 0
+        || reading.request_count > main.inputTokens || !first || (last && !fits(main, last))))) {
+    return requestOnly('집계 범위와 입력 수치를 확인할 수 없습니다.')
+  }
+  const exclusions = [
+    attempts > 0 && `이전 시도 ${attempts}건`,
+    previous > 0 && `앞선 사용량 기록 ${previous}건`,
+  ].filter(Boolean)
+  const oneRequest = reading.scope === 'request_series' && reading.request_count === 1
+  return {
+    main, aggregate: true,
+    first: oneRequest ? null : first,
+    last: oneRequest ? null : last,
+    note: exclusions.length ? `이번 집계에서 ${exclusions.join(', ')} 제외` : undefined,
+  }
+}

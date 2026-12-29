@@ -22,6 +22,7 @@ let append_metrics_snapshot ~(config : Workspace.config) ~(meta : keeper_meta)
     ~(keeper_turn_id : int)
     ~(result : Keeper_agent_run.run_result) ~(latency_ms : int)
     ~(usage_resolution : Keeper_usage_resolution.t)
+    ?cache_window
     ~(turn_cost : float)
     ~(channel : Keeper_world_observation.keeper_cycle_channel)
     ~(checkpoint_bytes : int option)
@@ -139,6 +140,10 @@ let append_metrics_snapshot ~(config : Workspace.config) ~(meta : keeper_meta)
         ("ctx_composition", Keeper_agent_run.ctx_composition_to_json result.ctx_composition);
         ("usage", usage_json);
         ("usage_resolution", Keeper_usage_resolution.to_json usage_resolution);
+        ( "cache_window",
+          match cache_window with
+          | None -> `Null
+          | Some window -> Keeper_prompt_cache_window.to_json window );
         ("usage_trust", `String (usage_trust_to_string usage_trust));
         ( "usage_anomaly_reasons",
           `List

@@ -6,6 +6,8 @@ val handle_prompt_captures_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
 (** Answer [GET /api/v1/keepers/<name>/prompt-captures?limit=...] with the
     newest-first lightweight index of captured turns (reads no content blobs).
+    The [client_cache] fields share one reverse scan of the Keeper's metrics.
+    Missing or unreadable usage does not hide the index.
     An invalid keeper name or non-positive/non-numeric [limit] answers 400; a
     store read failure answers 503. The read runs on the CPU pool. *)
 
@@ -13,7 +15,7 @@ val handle_prompt_capture_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
 (** Answer [GET /api/v1/keepers/<name>/prompt-capture?turn_ref=...] with one
     turn's hydrated prompt capture ([masc.prompt-capture.v1]). Its separate
-    [client_cache] reading is the matching resolved client usage. A metrics
+    [client_cache] reading is the matching resolved client or request series. A metrics
     failure is reported there without suppressing the capture. A missing or
     invalid [turn_ref] answers 400, an uncaptured turn 404, and a corrupt row
     or missing blob 503. The read runs on the CPU pool. *)

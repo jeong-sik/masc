@@ -29,6 +29,8 @@ type answer =
   ; usage_scope : Runtime_usage_scope.t  (** What [usage] adds up. *)
   ; request_context : Runtime_observation.request_context option
       (** What the newest request held, which [usage] does not say. *)
+  ; opening_request : Runtime_observation.opening_request option
+      (** First reported root input with its counter when applicable. *)
   ; context_window : int option  (** The window the client reports. *)
   }
 

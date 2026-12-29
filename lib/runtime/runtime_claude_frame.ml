@@ -403,11 +403,17 @@ let request_input_of_fields fields : Runtime_claude_turn.request_input option =
 ;;
 
 let new_assistant_usage () =
-  { Runtime_claude_turn.seen_message_ids = Hashtbl.create 8; newest_input = None }
+  { Runtime_claude_turn.seen_message_ids = Hashtbl.create 8
+  ; first_input = None
+  ; newest_input = None
+  }
 ;;
 
 let observe_assistant_usage acc ~message_id usage =
-  let count usage = acc.Runtime_claude_turn.newest_input <- Some usage in
+  let count usage =
+    if Option.is_none acc.Runtime_claude_turn.first_input then acc.first_input <- Some usage;
+    acc.newest_input <- Some usage
+  in
   match usage with
   | None -> ()
   | Some usage ->

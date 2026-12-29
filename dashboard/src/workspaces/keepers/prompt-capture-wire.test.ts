@@ -218,6 +218,16 @@ describe('prompt capture wire decoders', () => {
     expect(delta.byBlock.get('memory_os_recall')?.status).toBe('added')
     expect(delta.byBlock.get('active_goals')?.status).toBe('removed')
     expect(delta.byBlock.get('dynamic_context')?.status).toBe('changed')
+    expect(delta.leading).toMatchObject({ count: 1, bytes: 12, before: { id: 'active_goals' } })
+    const base = page.entries[1]!
+    const [fixed, goal, dynamic] = base.blocks
+    const swapped = compareIndexEntries(base, { ...base, blocks: [fixed!, dynamic!, goal!] })
+    expect(swapped.leading.count).toBe(1)
+    expect(swapped.leading.before?.id).toBe('active_goals')
+    expect(swapped.leading.after?.id).toBe('dynamic_context')
+    expect(compareIndexEntries(base, base).leading).toEqual({
+      count: base.blocks.length, bytes: base.total_block_bytes, before: null, after: null,
+    })
 
     expect(() => decodePromptCaptureIndex(indexPayload({ schema: 'wrong' }))).toThrow()
     const entry = indexPayload().entries[0]!

@@ -1250,7 +1250,7 @@ let test_official_client_usage_preserves_vendor_cache_conventions () =
   let tokens = { Runtime_codex_turn.input_tokens = 100; cached_input_tokens = 50;
     cache_write_input_tokens = Some 20; output_tokens = 7; reasoning_output_tokens = 3; total_tokens = 107 } in
   let codex = Usage.codex_usage (Runtime_codex_turn.Thread_count
-      {last = Request_usage tokens; thread_total = tokens}) in
+      {last = Request_usage tokens; thread_total = tokens; opening = None}) in
   check int "Codex inclusive input does not double count cache" 100 codex.Fusion_types.input_tokens;
   check int "Codex inclusive output does not double count reasoning" 7 codex.output_tokens;
   check bool "replaced counter is not charged as an observed total" true

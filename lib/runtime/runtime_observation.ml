@@ -19,6 +19,14 @@ type request_context = {
   provenance : input_provenance;
 }
 
+type opening_request =
+  | Client_request of request_context
+  | Counter_request of
+      { request : request_context
+      ; at_input : int
+      ; at_read : int
+      }
+
 type host_acceptance = Accepted | Rejected of string
 type execution_evidence = Captured_execution | Uncaptured_failure of string
 
@@ -37,6 +45,7 @@ type runtime_observation = {
   streaming_inter_chunk_avg_ms : float option;
   usage_scope : Runtime_usage_scope.t;
   request_context : request_context option;
+  opening_request : opening_request option;
   reported_context_window : int option;
 }
 
@@ -64,6 +73,7 @@ let runtime_observation_of_candidates ~observation_id ~runtime_id
     ?(agent_core_internal_runtime_allowed = false)
     ?(usage_scope = Runtime_usage_scope.Usage_scope_unavailable)
     ?request_context
+    ?opening_request
     ?reported_context_window
     () : runtime_observation =
   (* Without [selected_model], success rows lose model attribution at
@@ -87,6 +97,7 @@ let runtime_observation_of_candidates ~observation_id ~runtime_id
     streaming_inter_chunk_avg_ms = None;
     usage_scope;
     request_context;
+    opening_request;
     reported_context_window;
   }
 
@@ -320,6 +331,7 @@ let runtime_observation_of_capture
     ?(agent_core_internal_runtime_allowed = false)
     ?(usage_scope = Runtime_usage_scope.Usage_scope_unavailable)
     ?request_context
+    ?opening_request
     ?reported_context_window
     () =
   runtime_observation_of_candidates ~observation_id:capture.observation_id
@@ -330,5 +342,6 @@ let runtime_observation_of_capture
     ~agent_core_internal_runtime_allowed
     ~usage_scope
     ?request_context
+    ?opening_request
     ?reported_context_window
     ()

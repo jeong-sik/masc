@@ -51,20 +51,38 @@ const PromptBlockSchema = Schema.Struct({
   destination: BlockDestinationSchema,
 })
 
-// The final client's resolved delta is separate from the last request on
-// the turn record. No raw conversation counter is used as a denominator.
+const cacheInput = {
+  input_tokens: Schema.Int,
+  cache_read_input_tokens: Schema.Int,
+  cache_creation_input_tokens: Schema.optional(Schema.NullOr(Schema.Int)),
+}
+const settled = {
+  state: Schema.Literal('measured'),
+  runtime_id: Schema.String,
+  excluded_attempts: Schema.optional(Schema.Int),
+  excluded_readings: Schema.optional(Schema.Int),
+  first_request: Schema.optional(Schema.NullOr(Schema.Struct(cacheInput))),
+  ...cacheInput,
+}
+// A client's resolved delta or a single attempt's complete request sum.
+// No raw conversation counter is used as a denominator.
 const ClientCacheSchema = Schema.Union(
   Schema.Struct({ state: Schema.Literal('unreported', 'unreadable') }),
   Schema.Struct({
     state: Schema.Literal('unresolved'),
-    reason: Schema.Literal('baseline_missing', 'counter_regressed', 'invalid_observation', 'scope_unavailable'),
+    reason: Schema.Literal('baseline_missing', 'counter_regressed', 'invalid_observation', 'scope_unavailable', 'incomplete_requests'),
+  }),
+  Schema.Struct({ ...settled, scope: Schema.Literal('client_turn') }),
+  Schema.Struct({
+    ...settled,
+    scope: Schema.Literal('conversation_delta'),
+    position: Schema.optional(Schema.Literal('fresh', 'resumed')),
   }),
   Schema.Struct({
-    state: Schema.Literal('measured'),
-    scope: Schema.Literal('client_turn', 'conversation_delta'),
-    runtime_id: Schema.String,
-    input_tokens: Schema.Int,
-    cache_read_input_tokens: Schema.Int,
+    ...settled,
+    scope: Schema.Literal('request_series'),
+    request_count: Schema.Int,
+    first_request: Schema.Struct(cacheInput),
   }),
 )
 
@@ -92,6 +110,7 @@ const PromptCaptureIndexBlockSchema = Schema.Struct({
 
 const PromptCaptureIndexEntrySchema = Schema.Struct({
   turn_ref: Schema.String,
+  client_cache: Schema.optional(ClientCacheSchema),
   ordinary_memory_ids: Schema.optional(Schema.NullOr(Schema.Array(Schema.String.pipe(Schema.pattern(/^sha256:[a-f0-9]{64}$/))))),
   trace_id: Schema.String,
   absolute_turn: Schema.Int,
@@ -300,6 +319,14 @@ export interface IndexDiffSummary {
   readonly changed: number
   readonly unchanged: number
   readonly deltaBytes: number
+  /** Whole leading blocks in assembly order. Separators and client-side
+   * projection are not captured as block payload. This is not a cache offset. */
+  readonly leading: {
+    readonly count: number
+    readonly bytes: number
+    readonly before: PromptCaptureIndexBlock | null
+    readonly after: PromptCaptureIndexBlock | null
+  }
   readonly byBlock: ReadonlyMap<PromptBlockId, { readonly status: BlockChangeBadge; readonly deltaBytes: number }>
 }
 
@@ -340,12 +367,20 @@ export function compareIndexEntries(
       byBlock.set(b.id, { status: 'removed', deltaBytes: -b.bytes })
     }
   }
+  let count = 0
+  let bytes = 0
+  for (const block of target.blocks) {
+    if (base.blocks[count]?.id !== block.id || byBlock.get(block.id)?.status !== 'unchanged') break
+    count += 1
+    bytes += block.bytes
+  }
   return {
     added,
     removed,
     changed,
     unchanged,
     deltaBytes: target.total_block_bytes - base.total_block_bytes,
+    leading: { count, bytes, before: base.blocks[count] ?? null, after: target.blocks[count] ?? null },
     byBlock,
   }
 }

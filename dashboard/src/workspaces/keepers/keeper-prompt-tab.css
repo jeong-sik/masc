@@ -276,6 +276,26 @@
   padding-top: var(--sp-1);
 }
 
+.kpt-request-reading {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-2);
+  flex-wrap: wrap;
+  color: var(--fg-2);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpt-request-reading data {
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.kpt-request-reading span:last-child {
+  margin-inline-start: auto;
+  overflow-wrap: anywhere;
+}
+
 .kpt-meter {
   width: 100%;
   height: 8px;

@@ -837,11 +837,18 @@ let test_prompt_capture_after_settlement () =
     check int "capture responds successfully" 200 status;
     body |> member "assembled" |> to_string, body |> member "client_cache"
   in
+  let index_usage () =
+    let status, page = get_keeper_endpoint state ~keeper_name "prompt-captures?limit=60" in
+    check int "timeline responds successfully" 200 status;
+    page |> member "entries" |> index 0 |> member "client_cache"
+  in
   prepare "첫 준비";
   check string "reading before settlement" "unreported"
     (read () |> snd |> member "state" |> to_string);
   prepare "다시 준비";
   check string "a new preparation replaces the same turn" "다시 준비" (fst (read ()));
+  check string "pending timeline measurement" "unreported"
+    (index_usage () |> member "state" |> to_string);
   let body_read () =
     let sha256 = Agent_core_sha256.digest_string "다시 준비" in
     match Tool_blob_store.probe_touch ~sha256 with
@@ -866,9 +873,12 @@ let test_prompt_capture_after_settlement () =
   append
     (`Assoc (Keeper_metrics_record.fields Turn @
       [ "name", `String keeper_name; "trace_id", `String trace_id; "keeper_turn_id", `Int 7
+      ; "ts_unix", `Float (Time_compat.now ())
       ; "runtime", `Assoc [ "runtime_id", `String "test-client" ]
       ; "usage_trust", `String "trusted"; "usage_resolution", R.to_json resolution ]));
   let text, usage = read () in
+  check int "late usage reaches a cached timeline without reopening the body"
+    90 (index_usage () |> member "cache_read_input_tokens" |> to_int);
   check string "settlement preserves the selected preparation" "다시 준비" text;
   check bool "heartbeat and settlement reuse the hydrated body" false (body_read ());
   check string "the new reading is a client turn" "client_turn" (usage |> member "scope" |> to_string);

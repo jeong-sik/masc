@@ -420,7 +420,7 @@ let test_token_usage_of_this_turn_reaches_the_result () =
         (match result.usage with
          | Some
              (Runtime_codex_turn.Thread_count
-               { last = Runtime_codex_turn.Request_usage last; thread_total }) ->
+               { last = Runtime_codex_turn.Request_usage last; thread_total; _ }) ->
            check token_usage "last breakdown" fixture_last_usage last;
            check token_usage "thread total" fixture_thread_total thread_total
          | Some (Runtime_codex_turn.Thread_count { last = Runtime_codex_turn.Context_estimate _; _ })
@@ -454,7 +454,7 @@ let test_cache_write_stays_unreported_unless_the_frame_sends_it () =
               (match result.usage with
                | Some
                    (Runtime_codex_turn.Thread_count
-                     { last = Runtime_codex_turn.Request_usage last; thread_total }) ->
+                     { last = Runtime_codex_turn.Request_usage last; thread_total; _ }) ->
                  check token_usage (label ^ ": last breakdown") expected_last last;
                  check token_usage (label ^ ": thread total") expected_thread_total thread_total
                | Some (Runtime_codex_turn.Thread_count { last = Runtime_codex_turn.Context_estimate _; _ })
@@ -524,7 +524,13 @@ let test_a_compaction_estimate_is_occupancy_not_a_request () =
              (Runtime_codex_turn.Thread_count
                { last = Runtime_codex_turn.Context_estimate { estimated_tokens }
                ; thread_total
+               ; opening
                }) ->
+           (match opening with
+            | Some first ->
+              check token_usage "compaction preserves the measured opening" fixture_last_usage first.request;
+              check token_usage "and that frame's counter" fixture_thread_total first.cumulative
+            | None -> fail "compaction discarded the opening request");
            check int "the estimate is kept" 45000 estimated_tokens;
            check token_usage "the thread count did not move" fixture_thread_total thread_total
          | Some (Runtime_codex_turn.Thread_count { last = Runtime_codex_turn.Request_usage _; _ })

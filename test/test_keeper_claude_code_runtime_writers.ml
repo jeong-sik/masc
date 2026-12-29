@@ -215,7 +215,10 @@ let test_child_tool_metadata_does_not_replace_root_observation () =
             check string "Keeper response model belongs to the root" "claude-fixture"
               turn.response.model;
             (match turn.runtime_observation with
-             | Some {request_context=Some context; _} ->
+             | Some {request_context=Some context; opening_request=Some (Runtime_observation.Client_request first); _} ->
+                 check int "root opening uses inclusive input once" 205 first.input_tokens;
+                 check (option int) "child cache cannot replace the opening"
+                   (Some 5) (Option.bind first.cache (fun c -> c.cache_read_input_tokens));
                  check int "Keeper root occupancy excludes child input and cache" 205
                    context.input_tokens
              | _ -> fail "root request context was dropped")))

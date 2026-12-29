@@ -41,6 +41,18 @@ type request_context = {
     its [last] breakdown) carries the request here, and the spend in the
     response usage under [usage_scope]. *)
 
+type opening_request =
+  | Client_request of request_context
+      (** The first root assistant response that reported its input. *)
+  | Counter_request of
+      { request : request_context
+      ; at_input : int
+      ; at_read : int
+      }
+      (** A directly measured request and the two cumulative counts on
+          that same frame. The Keeper checks these against the conversation
+          cursor before calling it the opening request. *)
+
 type host_acceptance =
   | Accepted
   | Rejected of string
@@ -75,6 +87,8 @@ type runtime_observation = {
   request_context : request_context option;
       (** [None] when the runtime reports no occupancy apart from its
           response usage. *)
+  opening_request : opening_request option;
+      (** Independent of the newest context and of billable spend. *)
   reported_context_window : int option;
       (** The model window the official client reported beside
           [request_context], separate from MASC's effective context ceiling.
@@ -173,6 +187,7 @@ val runtime_observation_of_capture :
   ?agent_core_internal_runtime_allowed:bool ->
   ?usage_scope:Runtime_usage_scope.t ->
   ?request_context:request_context ->
+  ?opening_request:opening_request ->
   ?reported_context_window:int ->
   unit ->
   runtime_observation

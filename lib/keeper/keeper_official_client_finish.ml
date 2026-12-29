@@ -23,6 +23,7 @@ type answer =
   ; cache : Agent_core.Types.reported_cache_usage option
   ; usage_scope : Runtime_usage_scope.t
   ; request_context : Runtime_observation.request_context option
+  ; opening_request : Runtime_observation.opening_request option
   ; context_window : int option
   }
 
@@ -160,6 +161,7 @@ let completed turn ~source ~settle answer =
       ~attempt_details_source:source
       ~usage_scope:answer.usage_scope
       ?request_context:answer.request_context
+      ?opening_request:answer.opening_request
       ?reported_context_window:answer.context_window
       ()
   in

@@ -321,6 +321,7 @@ let rec await_terminal io ~mcp_session ~tools ~turn_tools ~assistant_usage
        occupied, the result frame's total is what the turn spent. *)
     let usage =
       { Runtime_claude_turn.latest_request_input = assistant_usage.Runtime_claude_turn.newest_input
+      ; first_request_input = assistant_usage.first_input
       ; turn_total = usage
       }
     in

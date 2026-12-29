@@ -1052,9 +1052,9 @@ let index_block_to_json ib =
     ]
 ;;
 
-let index_entry_to_json entry =
+let index_entry_to_json ?client_cache entry =
   `Assoc
-    [ "turn_ref", Ids.Turn_ref.to_yojson entry.ie_turn_ref
+    ([ "turn_ref", Ids.Turn_ref.to_yojson entry.ie_turn_ref
     ; "trace_id", `String entry.ie_trace_id
     ; "absolute_turn", `Int entry.ie_absolute_turn
     ; "captured_at", `Float entry.ie_captured_at
@@ -1067,15 +1067,18 @@ let index_entry_to_json entry =
     ; "blocks", `List (List.map index_block_to_json entry.ie_blocks)
     ; "ordinary_memory_ids", ordinary_memory_ids_to_json entry.ie_ordinary_memory_ids
     ]
+    @ match client_cache with
+      | Some reading -> [ "client_cache", reading entry.ie_turn_ref ]
+      | None -> [])
 ;;
 
-let index_page_to_json page =
+let index_page_to_json ?client_cache page =
   `Assoc
     [ "schema", `String index_schema
     ; "keeper", `String page.ip_keeper
     ; "count", `Int (List.length page.ip_entries)
     ; "skipped_rows", `Int page.ip_skipped_rows
-    ; "entries", `List (List.map index_entry_to_json page.ip_entries)
+    ; "entries", `List (List.map (index_entry_to_json ?client_cache) page.ip_entries)
     ]
 ;;
 

@@ -98,6 +98,29 @@ val effects_of_json : listed:string list -> Yojson.Safe.t ->
     [listed] (the worker's own tools/list), a tool named twice or any other
     shape is an [Error]. A tool left out is not in the result. *)
 
+(** {1 Calls that take long}
+
+    The host and a worker exchange one message at a time, so a call that the
+    worker answers late holds up all the others. A worker that advertises
+    [wait_tool] with [wait_marker] may answer a call with {!unfinished} instead
+    and go on with it. The host asks after the ticket until the reply is another
+    one, and lets the calls that wait in before each of these questions. The
+    worker keeps such a question for a moment when the call still goes on, so
+    that the host does not ask without a pause. *)
+
+val wait_tool : string
+val wait_marker : string
+val wait_input_schema : Yojson.Safe.t
+val supports_wait_tool : Yojson.Safe.t -> bool
+(** Whether the input schema contains exactly one supported opt-in marker. *)
+
+val wait_arguments : int -> Yojson.Safe.t
+val ticket_of_arguments : Yojson.Safe.t option -> (int, string) result
+
+val unfinished : int -> Mcp_protocol.Mcp_types.tool_result
+val ticket_of_reply : Mcp_protocol.Mcp_types.tool_result -> (int option, string) result
+(** [None]: the reply ends its call. *)
+
 type invocation_error = Host_refusal of host_refusal | Transport_error of string
 
 (** Host mediation obtains credential admission before any worker RPC mutex.

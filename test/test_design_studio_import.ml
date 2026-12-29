@@ -96,7 +96,7 @@ let a_picture_makes_no_draft ~sw folder =
 let a_slow_one_is_read_once ~sw folder =
   let run = start ~sw folder in
   holding "lift" run;
-  let told = after_ten_seconds ~sw run "design_import" (house [ a_page ]) in
+  let told = as_long_as_it_waits ~sw run "design_import" (house [ a_page ]) in
   is "nobody waits for ever" true told.refused;
   has told.text "Send the same call again";
   numbers "nothing is kept yet" [] (made run);

@@ -92,11 +92,12 @@ A few free families that Google Fonts does not have, such as Pretendard, come
 from the repositories of their makers on GitHub. masc knows each file by its
 SHA-256 and refuses another one.
 
-masc hands one call at a time to an installation, so a call waits ten seconds at
-most for the program that draws. A drawing that takes longer goes on after the
-answer, and `design_look` shows it later. The program starts when a Keeper reads
-how to write a page, or when a call first needs it. It ends, with its Chromium,
-15 to 30 minutes after a Keeper last read that or a call last needed it.
+A call of a Keeper waits thirty seconds at most for the program that draws, and
+one of the board ten. A drawing that takes longer goes on after the answer, and
+`design_look` shows it later. Other calls are answered meanwhile. The program
+starts when a Keeper reads how to write a page, or when a call first needs it. It
+ends, with its Chromium, 15 to 30 minutes after a Keeper last read that or a call
+last needed it.
 
 No Keeper has to look at a draft again for the board to show it. A draft there
 that has no picture is drawn by itself, the newest first and one at a time, as

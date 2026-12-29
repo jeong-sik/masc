@@ -572,6 +572,15 @@ Keeper가 이전 연결로 보낸 요청이 실행 전에 거절되면 현재 �
 이 핸드셰이크로 준비를 확인하는 작업자는 현재 컨트롤러에 응답을 보낸 뒤에 Keeper를 부른다.
 연결이 바뀌면 새 컨트롤러의 핸드셰이크를 기다린다.
 
+호스트와 작업자는 메시지를 한 번에 하나씩 주고받는다. 답이 늦는 호출 하나가 뒤의 호출을
+모두 세운다. 오래 걸리는 일이 있는 작업자는 `tools/list`에 `lane_wait` 도구를 넣고
+`inputSchema`에 `"x-io.github.jeong-sik/masc.unfinished-calls": {"version": 1}`을 선언한다.
+그러면 끝나지 않은 호출에 `_meta`의 `"io.github.jeong-sik/masc.unfinished-call": <번호>`로
+답할 수 있다. 호스트는 기다리던 다른 호출을 먼저 보낸 뒤 `lane_wait`에 `{"ticket": <번호>}`를
+물어, 번호표가 아닌 답이 올 때까지 되풀이한다. 작업자는 그 물음에 끝난 답을 주거나, 잠깐
+기다린 뒤 같은 번호표를 다시 준다. export한 도구와 `lane_operator`의 호출에만 쓴다.
+OCaml 작업자는 `Lane_worker_server.run ~unfinished`로 이것을 켠다.
+
 조회는 새 작업자가 응답한다. 다른 도구는 먼저 `scope`에 지정한 필드만으로 조회한다.
 새 작업자의 `structuredContent` 최상위에 있는 리비전과 요청의 리비전이 다르거나 누락되면
 원래 동작을 실행하지 않고 조회 내용을 돌려준다. Keeper는 대기열을 확인하고 필요할 때만

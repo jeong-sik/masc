@@ -65,7 +65,11 @@ val call_operator : ?on_dispatch:(unit -> unit) -> t ->
     Discovery is optional, exact and atomic with Ready. A lost reply is never
     replayed. Cancellation after dispatch revokes the original connection. [admit] rechecks
     original host authority under the per-worker RPC mutex, just before send;
-    the host must not hold global lifecycle locks while waiting for the reply. *)
+    the host must not hold global lifecycle locks while waiting for the reply.
+    A worker that gives tickets
+    ({!Lane_addon_call_context.unfinished}) answers other calls while one of
+    this port or of {!call_exported_tool} goes on. All other calls hold the
+    mutex until their reply. *)
 val host_requests : ?on_dispatch:(unit -> unit) -> t -> after:string option ->
   (Yojson.Safe.t, error) result
 val host_result : ?on_dispatch:(unit -> unit) -> t -> arguments:Yojson.Safe.t ->
@@ -95,7 +99,8 @@ val call_exported_tool : ?on_result:(Mcp_protocol.Mcp_types.tool_result -> unit)
     revokes the protocol. A mediated call counts as written from its first
     RPC, the controller snapshot included, so one cancelled while its next
     RPC waits for the mutex also revokes: more than needed, never less.
-    [on_result] sees each original RPC reply under the RPC mutex.
+    [on_result] sees each original RPC reply under the RPC mutex, and none
+    that is only the ticket of a call that goes on.
     [stored_files] reads what the marked arguments name before anything is
     written, outside that mutex; its refusal is a [Host_refusal].
     After invocation succeeds, [finalize_result] runs once outside that mutex,

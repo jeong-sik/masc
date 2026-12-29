@@ -137,10 +137,10 @@ let drafts run = ok (Store.read run.kit.store (fun db -> Drafts.of_design db "sl
 let kept run = List.map (fun (draft : Drafts.t) -> draft.n) (drafts run)
 let asks run ask = List.exists (fun asked -> String.equal asked.ask ask) run.played.heard
 
-(* A call that is not answered before its ten seconds are over. *)
-let after_ten_seconds ~sw run ?keeper tool arguments =
+(* A call of a Keeper that is not answered before its time is over. *)
+let as_long_as_it_waits ~sw run ?keeper tool arguments =
   let answer = later ~sw (fun () -> call run ?keeper tool arguments) in
-  pass run.clock 9.;
+  pass run.clock 29.;
   Alcotest.(check bool) "it waits" true (Option.is_none (answer ()));
   pass run.clock 1.;
   match answer () with

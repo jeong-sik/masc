@@ -10,6 +10,11 @@ def obj(properties):
 action = obj({"context":obj({"instance_id":{"type":"string"},"incarnation":{"type":"string"}}),
     "request_id":{"type":"string"},"action":obj({"kind":{"type":"string"}})})
 mode = sys.argv[2] if len(sys.argv)>2 else ""
+# Calls that go on by their tickets, and those of them that may end now.
+goes_on, may_end = {}, set()
+def unfinished(ticket, result):
+    goes_on[ticket] = result
+    return {"content":[],"_meta":{"io.github.jeong-sik/masc.unfinished-call":ticket}}
 for line in sys.stdin:
     request = json.loads(line)
     if "id" not in request: continue
@@ -49,7 +54,11 @@ for line in sys.stdin:
             result["tools"][1]["annotations"] = {"readOnlyHint":True}
         if mode == "output-off":
             action["x-io.github.jeong-sik/masc.requires-exact-output"] = "sample"
-        if mode in ["operator", "operator-duplicate", "output-off"]:
+        if mode.startswith("tickets"):
+            wait_schema = obj({"ticket":{"type":"integer"}})
+            if mode == "tickets": wait_schema["x-io.github.jeong-sik/masc.unfinished-calls"] = {"version":1}
+            result["tools"].append({"name":"lane_wait","inputSchema":wait_schema})
+        if mode in ["operator", "operator-duplicate", "output-off", "tickets"]:
             tool = {"name":"lane_operator","inputSchema":{"type":"object","additionalProperties":False,
                 "properties":{"value":{"type":"string"},"fail":{"type":"boolean"}},"required":["value","fail"]}}
             result["tools"] += [tool] * (2 if sys.argv[2] == "operator-duplicate" else 1)
@@ -69,10 +78,18 @@ for line in sys.stdin:
                 "output":{"rows":[],"coverage":[]}}}
             print(json.dumps({"jsonrpc":"2.0","id":request["id"],"result":result}),flush=True)
             continue
+        if params["name"] == "lane_wait":
+            ticket = params["arguments"]["ticket"]
+            result = goes_on.pop(ticket) if ticket in may_end else unfinished(ticket, goes_on[ticket])
+            print(json.dumps({"jsonrpc":"2.0","id":request["id"],"result":result}),flush=True)
+            continue
         if params["name"] == "lane_operator":
             private = params["arguments"]["value"]
             result = {"content":[{"type":"text","text":private}],"structuredContent":{"private":private},
                 "_meta":{"private":private},"isError":params["arguments"]["fail"]}
+            if mode == "tickets":
+                may_end = {1, 2}
+                result = unfinished(2, result)
             print(json.dumps({"jsonrpc":"2.0","id":request["id"],"result":result}),flush=True)
             continue
         if params["name"] == "lane_observe": value = {"rows":[],"coverage":[]}
@@ -88,6 +105,7 @@ for line in sys.stdin:
                 arguments = arguments["arguments"]
             value = {"value":arguments["value"]+1}
         result = {"content":[],"structuredContent":value}
+        if mode.startswith("tickets"): result = unfinished(1, result)
     else: raise RuntimeError(method)
     print(json.dumps({"jsonrpc":"2.0","id":request["id"],"result":result}),flush=True)
 |}
@@ -374,6 +392,26 @@ let with_finalizer_fixture ?(mode="context") ~hooks ~invocation run = Eio_main.r
       Fun.protect ~finally:(fun () -> Eio.Cancel.protect (fun () -> Protocol.close protocol)) (fun () ->
         require (Protocol.initialize protocol client);
         run protocol (fun () -> In_channel.with_open_bin calls In_channel.input_all))))))
+
+(* Nothing but the second call lets the first one end. *)
+let long_calls_let_others_in () =
+  with_finalizer_fixture ~mode:"tickets" ~hooks:[] ~invocation:Lane_addon_types.Direct (fun protocol _ ->
+    Eio.Switch.run (fun sw ->
+      let seen = ref [] in
+      let first = Eio.Fiber.fork_promise ~sw (fun () ->
+        Protocol.call_exported_tool ~on_result:(fun result -> seen := result :: !seen)
+          protocol ~name:"increment" ~arguments:(`Assoc ["value",`Int 1])) in
+      let second = require (Protocol.call_operator protocol ~admit:(fun () -> Ok ())
+        ~arguments:(`Assoc ["value",`String "from the board";"fail",`Bool false])) in
+      check bool "a call beside a long one is answered" true (second = `Assoc ["private",`String "from the board"]);
+      let result = require (Eio.Promise.await_exn first) in
+      check bool "the long call has its own answer" true (result.structured_content = Some (`Assoc ["value",`Int 2]));
+      check bool "a ticket is no reply of the tool" true (!seen = [result])))
+
+let unannounced_tickets () =
+  with_finalizer_fixture ~mode:"tickets-unmarked" ~hooks:[] ~invocation:Lane_addon_types.Direct (fun protocol calls ->
+    ignore (require (Protocol.call_exported_tool protocol ~name:"increment" ~arguments:(`Assoc ["value",`Int 1])));
+    check string "a worker that announces no tickets is not asked after one" "increment\n" (calls ()))
 
 let private_recipient_context () =
   with_finalizer_fixture ~mode:"recipient" ~hooks:[Lane_addon_types.Validate_input]
@@ -676,6 +714,8 @@ let () = run "Addon engine-independent MCP admission"
     test_case "an export role takes precedence over an effect marker" `Quick (legacy_effect_name "legacy-export-marked");
     test_case "private operator port never enters model exports or error detail" `Quick (private_operator ~output_off:false);
     test_case "an output disabled at installation blocks sends and keeps private reads" `Quick (private_operator ~output_off:true);
+    test_case "a long call of a worker that gives tickets lets others in" `Quick long_calls_let_others_in;
+    test_case "a reply that looks like a ticket is a reply without the marker" `Quick unannounced_tickets;
     test_case "conflicting export names" `Quick conflicting_names;
     test_case "host-directed webhook shares a tool name" `Quick overlapping_webhooks;
     test_case "webhook revoked while waiting to dispatch" `Quick queued_webhook_revocation;

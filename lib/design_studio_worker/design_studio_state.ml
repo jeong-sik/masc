@@ -70,7 +70,7 @@ let answered ?id { questions; guide; max_reply_bytes; _ } (kit : Kit.t) name arg
   else if String.equal name Lane_addon_call_context.tool_name then
     Reply.result ?id ~max_reply_bytes (called kit ~guide ~max_reply_bytes arguments)
   else if String.equal name Operator.tool.name then
-    Operator.answer ?id ~max_reply_bytes kit arguments
+    Operator.answer ?id ~max_reply_bytes (Kit.for_a_person kit) arguments
   else if String.equal name Ports.observe then
     of_the_host Ports.observation (fun () -> Lanes.observation kit.store)
   else if String.equal name Ports.host_requests then

@@ -397,18 +397,8 @@ let handle_task_history ~tool_name ~start_time ctx args =
   | Error message -> workflow_rejection_result ~tool_name ~start_time message
   | Ok verification_id ->
     (match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-       Task_history.read ?verification_id ctx.config ~task_id) with
-     | Ok { changes; unreadable_rows } ->
-       Tool_result.make_ok
-         ~tool_name
-         ~start_time
-         ~data:
-           (`Assoc
-             [ "changes", `List (List.take limit changes)
-             ; "older_changes", `Int (max 0 (List.length changes - limit))
-             ; "unreadable_rows", `Int unreadable_rows
-             ])
-         ()
+       Task_history.page ?verification_id ctx.config ~task_id ~limit) with
+     | Ok data -> Tool_result.make_ok ~tool_name ~start_time ~data ()
      | Error error ->
        error_result_typed
          ~tool_name

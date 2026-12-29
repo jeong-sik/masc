@@ -292,20 +292,42 @@ let decide_task config ~task_id ~verification_id ~verdict =
 
 module FC = Patchbay_first_class
 
-let query_verification_history ~config ~task_id verification_id =
+let query_verification_history ?limit ~config ~task_id verification_id =
+  let page = match limit with None -> [] | Some n -> [ "limit", `Int n ] in
   match
     Masc.Task.Tool.dispatch { config; agent_name = "reviewer"; sw = None }
       ~name:"masc_task_history"
-      ~args:(`Assoc [ "task_id", `String task_id; "verification_id", verification_id ])
+      ~args:(`Assoc (("task_id", `String task_id) :: ("verification_id", verification_id) :: page))
   with
   | Some result -> result
   | None -> Alcotest.fail "task history tool is not routed"
 
+let verification_page ?limit ~config ~task_id verification_id =
+  let result = query_verification_history ?limit ~config ~task_id (`String verification_id) in
+  if not (Tool_result.is_success result) then Alcotest.fail (Tool_result.message result);
+  Tool_result.data result
+
 let exact_verification_history ~config ~task_id verification_id =
   let open Yojson.Safe.Util in
-  let result = query_verification_history ~config ~task_id (`String verification_id) in
-  if not (Tool_result.is_success result) then Alcotest.fail (Tool_result.message result);
-  Tool_result.data result |> member "changes" |> to_list
+  verification_page ~config ~task_id verification_id |> member "changes" |> to_list
+
+let check_verification_summary ~task_id ~expected ~matched verification_id data =
+  let open Yojson.Safe.Util in
+  let summary = member "verification" data in
+  let check key value =
+    Alcotest.(check string) key value (summary |> member key |> to_string)
+  in
+  check "task_id" task_id;
+  check "verification_id" verification_id;
+  check "state" expected;
+  Alcotest.(check bool) "no history body requested" true (member "changes" data = `List []);
+  Alcotest.(check int) "only this version's changes were omitted" matched
+    (member "older_changes" data |> to_int);
+  summary
+
+let verification_summary ~config ~task_id ~expected ~matched verification_id =
+  verification_page ~limit:0 ~config ~task_id verification_id
+  |> check_verification_summary ~task_id ~expected ~matched verification_id
 
 let slug raw =
   match FC.validate_slug raw with

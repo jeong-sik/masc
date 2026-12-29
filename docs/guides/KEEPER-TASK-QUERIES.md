@@ -60,3 +60,37 @@ Check for newer activity, including a submission still awaiting verification.
 If the records are inconclusive, resolve the uncertainty before resubmitting.
 When the rejection still applies to your own in-progress task, correct the
 missing work and submit the result and evidence through `keeper_task_done`.
+
+## Follow one submission across turns
+
+Keep both IDs from each notification, even if a turn receives two versions
+of one Task. For a decision check, call `masc_task_history` with the pair
+and request no change bodies.
+
+```json
+{"task_id":"task-123","verification_id":"vrf-example","limit":0}
+```
+
+Read `verification.state`. The lookup describes the retained ledger at read
+time. A later decision can arrive after the turn closes.
+
+| State | What the records establish |
+| --- | --- |
+| `submission_only` | A submission is visible without its decision. Check the current Task if you need to know whether review is still active. |
+| `approved` or `rejected` | This verification has a decision. Read `decided_at`, `authority_kind` and `authority_actor`. |
+| `superseded` | A replacement explicitly names this pending submission. Use `superseded_by_verification_id` to inspect the replacement separately. |
+| `not_observed` | No matching submission or decision was found. The pair may be wrong or the original may be unavailable. |
+| `indeterminate` | Related records disagree or cannot be interpreted. Inspect the history before relying on the result. |
+
+When a submission is visible, `submitted_at` records its time. A correction
+links back with `follows_rejected_verification_id` and the rejection points
+forward with `followed_by_verification_id`. A replacement links back with
+`supersedes_verification_id`. Only explicit links appear. Never infer a
+revision from the next timestamp or copy its verdict to the earlier version.
+
+`changes` is empty. `older_changes` counts the selected version's retained
+rows, excluding the successor. `unreadable_rows` reports damage across the
+ledger. When it is nonzero, missing history may include this Task.
+For the reason or notes, use the same IDs and `limit=1` after a decision.
+Request both rows when you also need the handoff and evidence references.
+Check the event type and verification ID in each row.

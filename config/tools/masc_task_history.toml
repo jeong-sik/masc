@@ -5,7 +5,10 @@ title = "Task Event History"
 description = """
 Read what happened to a task, newest first: claims, transitions, links and \
 completion verdicts, with their notes. Use task_id and verification_id from \
-the submission receipt. To read a retained rejection, use the same task_id \
+the submission receipt. With both IDs, limit=0 returns verification.state \
+and recorded links without bodies. submission_only means the ledger shows \
+a submission but no decision. Check the current Task before acting. \
+Use limit=1 for the verdict details when decided. To read a retained rejection, use the same task_id \
 with follows_rejected_verification_id as verification_id. A new submission \
 after release and reclaim omits the old rejection link. \
 supersedes_verification_id identifies a replaced pending version. \
@@ -25,5 +28,5 @@ description = "Filter to this exact submission and its verdict before applying t
 [[params]]
 name = "limit"
 type = "integer"
-description = "Most changes to return (default: 50)"
+description = "Most changes to return. With verification_id, 0 returns a compact verification record. The default is 50."
 default = 50

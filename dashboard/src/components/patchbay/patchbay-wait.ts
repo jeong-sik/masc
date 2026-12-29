@@ -3,7 +3,7 @@ import type { PassageAttempt, PassageTurnHistory, WaitOverlap } from '../../patc
 import { coversDelivery, waitBreakdown } from '../../patchbay/run-replay'
 import { formatDateTimeKo, formatTimeHms, unixSecondsToDate } from '../../lib/format-time'
 import { html } from '../../lib/html'
-import { turnOutcomeLabel } from '../keepers/turn-outcome'
+import { turnOutcomeLabel } from '../../workspaces/keepers/turn-outcome'
 import type { PassageEvidence, RunCall } from '../../patchbay/passage-evidence'
 import type { Turn } from './patchbay-turn-events'
 import { callSummary, outcomes, useTurnCalls } from './patchbay-turn-calls'

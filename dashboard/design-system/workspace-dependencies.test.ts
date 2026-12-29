@@ -11,6 +11,7 @@ it('keeps Keepers, Runtime and shared Patchbay independent of the Lanes workspac
     resolve(root, 'keepers/index.ts'),
     resolve(root, 'runtime/index.ts'),
     ...ts.sys.readDirectory(resolve('src/patchbay'), ['.ts', '.tsx']),
+    ...ts.sys.readDirectory(resolve('src/components/patchbay'), ['.ts', '.tsx']),
   ]
   const program = ts.createProgram(entries, {
     module: ts.ModuleKind.ESNext,

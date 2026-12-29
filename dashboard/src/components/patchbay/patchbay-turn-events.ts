@@ -10,7 +10,7 @@ import { connectorTimelinePath, inboxItemPath } from '../../routes/paths'
 import { DeliveryTrail, elapsed, receiptLabel, stepLabel } from './patchbay-delivery'
 import type { ComparisonInput } from './patchbay-comparison'
 import { RunInputDetails } from './patchbay-run-input'
-import { turnOutcomeLabel } from '../keepers/turn-outcome'
+import { turnOutcomeLabel } from '../../workspaces/keepers/turn-outcome'
 
 export type Turn = { ref: string; start: number; closed: PassageAttempt | null }
 

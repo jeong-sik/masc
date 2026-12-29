@@ -5,8 +5,8 @@ import {
   type PinBoard, type RecordedRun, type RunSample,
 } from '../../patchbay/run-comparison'
 import type { RunContext } from '../../patchbay/run-context'
-import { turnOutcomeLabel } from '../keepers/turn-outcome'
-import { BLOCK_NAMES } from '../keepers/keeper-prompt-blocks'
+import { turnOutcomeLabel } from '../../workspaces/keepers/turn-outcome'
+import { BLOCK_NAMES } from '../../workspaces/keepers/keeper-prompt-blocks'
 import { Replay } from './patchbay-replay'
 import { seconds } from './patchbay-wait'
 import './patchbay-comparison.css'

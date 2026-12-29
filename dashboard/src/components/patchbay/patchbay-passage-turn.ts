@@ -2,7 +2,7 @@ import type { PassageAttempt, PassageTurnHistory } from '../../patchbay/cable-pa
 import { formatDateTimeKo, unixSecondsToDate } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { connectorTimelinePath } from '../../routes/paths'
-import { turnOutcomeLabel } from '../keepers/turn-outcome'
+import { turnOutcomeLabel } from '../../workspaces/keepers/turn-outcome'
 
 export function timeAfterDelivery(receivedAt: number, start: number): string | null {
   if (start < receivedAt) return null

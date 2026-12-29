@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CollaborationBranch } from '../../api/keeper-turn-collaboration'
 import { h } from '../../lib/html'
 import { overlapOfDelegates, type RunContext } from '../../patchbay/run-context'
-import { RunInputDetails } from './patchbay-run-input'
+import { RunInputDetails } from '../../components/patchbay/patchbay-run-input'
 
 const origin = { keeper: 'lead', ref: 'first#1' }
 const next = { keeper: 'lead', ref: 'first#4' }

@@ -8,8 +8,8 @@ import { comparableUsage, matchingBlocks, matchingMemory, sameBody, sameRun, sum
 import { replayQueue, replayWorkers } from '../../patchbay/run-replay'
 import type { RunContext } from '../../patchbay/run-context'
 import type { CollaborationBranch } from '../../api/keeper-turn-collaboration'
-import { RunInputDetails } from './patchbay-run-input'
-import { WaitBreakdown } from './patchbay-wait'
+import { RunInputDetails } from '../../components/patchbay/patchbay-run-input'
+import { WaitBreakdown } from '../../components/patchbay/patchbay-wait'
 
 const attempt = (ref: string, start: number, end: number): PassageAttempt =>
   ({ ref, start, end, until: end + 1, outcome: 'COMPLETED' })

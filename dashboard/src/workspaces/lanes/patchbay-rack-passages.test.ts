@@ -7,7 +7,7 @@ import {
   cablePassagesCountText,
   cablePassagesFailedText,
   passageOutcomeLabel,
-} from './patchbay-cable-passages'
+} from '../../components/patchbay/patchbay-cable-passages'
 import {
   renderPatchToml,
   type PatchbayCable,

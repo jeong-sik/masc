@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { html } from '../../lib/html'
 import type { ReadRunContext, RunContext, TurnComposition } from '../../patchbay/run-context'
-import { BLOCK_NAMES, MEMORY_BLOCK_IDS } from '../keepers/keeper-prompt-blocks'
+import { BLOCK_NAMES, MEMORY_BLOCK_IDS } from '../../workspaces/keepers/keeper-prompt-blocks'
 import { Comparison, type ComparisonInput } from './patchbay-comparison'
 import { Swarm } from './patchbay-swarm'
 import './patchbay-run-input.css'

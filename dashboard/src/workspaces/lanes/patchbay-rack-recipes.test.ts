@@ -10,12 +10,12 @@ import { parseInJack, parseOutJack, type PatchbaySnapshot } from '../../patchbay
 import { ROUTE } from '../../routes/paths'
 import { shippedPatchTemplates } from './patchbay-server-presets.test-fixture'
 import {
-  blankRackSnapshot, container, makeMockTransport, mountListening, mountRack,
+  container, makeMockTransport, mountListening, mountRack,
   patchbayChanged, patchSelect, q, saveButton, setUpRack, storedWithCable,
 } from './patchbay-rack.test-fixture'
 import { traceSignalFlow } from './patchbay-signal-flow'
 import { recipes } from './recipes/catalog'
-import { indexPorts } from './recipes/ports'
+import { recipePorts } from './patchbay-recipes.test-fixture'
 import { compose, newRoute } from './recipes/wiring'
 
 const submit = outJack('domain:tasks', 'task_submitted')
@@ -406,24 +406,7 @@ describe('choosing work recipes in the rack', () => {
 
 // Check the selectable routes as graphs. Disabled or unbound input is covered by the live-rack cases.
 it('can wire and trace every suggested route with a populated inventory', () => {
-  const inventory = available()
-  const qa = { ...inventory.groups[0]!, checks: [{ name: 'qa', runner: null, harnessSha256: null,
-    timeoutSec: null, argv: ['check'], steps: ['page'] }] }
-  const offer = (address: string, ...names: string[]) => names.map(port => ({ jack: outJack(address, port), produced: true }))
-  const ports = indexPorts({
-    ...blankRackSnapshot(), groups: [qa], configuredKeeperNames: inventory.configuredKeeperNames,
-    outJacks: [
-      ...inventory.outJacks,
-      ...offer('board:requests', 'upvoted'),
-      ...offer('domain:tasks', 'task_created', 'task_done', 'task_cancelled'),
-      ...offer('domain:verifier', 'verdict_approved', 'verdict_rejected', 'verdict_stopped'),
-      ...offer('goal:pilot', 'blocked', 'completed', 'criterion_reviewed', 'awaiting_confirmation'),
-      ...offer('group:builders', 'all_idle', 'check_passed', 'check_failed', 'check_stopped', 'check_invalid',
-        'approval_requested', 'approval_approved', 'approval_rejected'),
-      ...offer('tool:masc_transition', 'succeeded'),
-      ...offer('addon:work/export', 'received', 'action_completed:report'),
-    ],
-  })
+  const ports = recipePorts(['coordinator', 'auditor'])
   for (const recipe of recipes) {
     const routes = recipe.wires.map(([signal, role], key) => ({
       ...newRoute(key, role, signal, ports), target: ['group:builders', 'keeper:auditor', 'keeper:coordinator'][key % 3]!,

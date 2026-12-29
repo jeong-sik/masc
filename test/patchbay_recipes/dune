@@ -1,0 +1,3 @@
+(executable
+ (name replay)
+ (libraries yojson masc.patchbay masc.patchbay_stage))

@@ -192,7 +192,9 @@ function makeBook(key: string) {
   }
   let preparing = false
   async function send(instance: LaneAddonInstanceRow, action: Input, allowed: () => boolean): Promise<ActionResult> {
-    if (preparing || !current() || !allowed()) return { kind: 'dropped' }
+    if (!current() || !allowed()) return { kind: 'dropped' }
+    const waiting = { kind: 'refused', reason: '이전 요청을 확인하는 중이라 새 요청을 보내지 않았습니다. 작업 요청 기록을 확인하세요.' } as const
+    if (preparing) return waiting
     preparing = true
     try {
       for (const item of entries.peek()) {
@@ -202,6 +204,7 @@ function makeBook(key: string) {
           return { kind: 'refused', reason: '이전 요청과 비교할 수 없습니다. 작업 요청 기록에서 결과를 조회하거나 추적을 종료하세요.' }
         }
         if (item.action ? !sameAction(item.action, action) : item.fingerprint !== digest) continue
+        if (item.busy) return waiting
         if (item.state === 'outcome_unknown') {
           return { kind: 'refused', reason: '이전 실행 결과가 불명확합니다. 중복 실행 위험을 확인한 뒤 작업 요청 기록에서 추적을 종료하세요.' }
         }

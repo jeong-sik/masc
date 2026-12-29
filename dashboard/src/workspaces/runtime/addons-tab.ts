@@ -339,7 +339,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
   const setShowPast = (next: boolean) => setPastOverride(next)
   const [bindingText, setBindingText] = useState(EMPTY_BINDING_TEXT)
-  const [banner, setBanner] = useState<{ kind: 'err'; text: string } | null>(null)
+  const [banner, setBanner] = useState<{ kind: 'err'; text: string; publishedRevision?: string } | null>(null)
 
   const mountedRef = useRef(true)
   const wantRetainedRef = useRef(false)
@@ -603,7 +603,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // A save replaces the whole configuration and names the revision this render read. The configuration is read
   // again after it, also when it was refused: a refusal usually means the file moved since.
   const saveSubscriptions = async (config: SubscriptionConfig, next: readonly LaneSubscription[], done: string) => {
-    if (!hasAdminAddonAccess() || subscriptionsSavingRef.current !== null) return
+    if (!isEpochCurrent(epoch) || !hasAdminAddonAccess() || subscriptionsSavingRef.current !== null) return
     const token = Symbol('subscriptions-save')
     subscriptionsSavingRef.current = token
     const startEpoch = currentSessionEpoch()
@@ -619,13 +619,16 @@ export function AddonsTab(props: WorkspaceViewProps) {
       resourceCache.invalidateKey(KEEPER_ADDON_SUBSCRIPTIONS_KEY)
       if (!mountedRef.current || subscriptionsSavingRef.current !== token || !hasAdminAddonAccess()) return
       refreshImpact()
-      if (res.ok && res.value === 'durable') {
+      if (res.ok && res.value.durability === 'durable') {
         setBanner(null)
         pushShellToast(done, 'success')
       } else if (res.ok) {
-        setBanner({ kind: 'err', text: '구독 변경이 적용됐지만 디스크 반영을 확인하지 못했습니다. 다시 읽은 설정을 확인하세요.' })
+        setBanner({ kind: 'err', publishedRevision: res.value.revision,
+          text: '구독 변경이 적용됐지만 디스크 반영을 확인하지 못했습니다. 다음 저장이 성공하면 그때의 구독 설정이 디스크에 반영됩니다.' })
       } else {
-        setBanner({ kind: 'err', text: `구독 저장을 확인하지 못했습니다. ${res.error.message}` })
+        const refused = ['unauthorized', 'forbidden', 'csrf_rejected', 'validation', 'not_found', 'conflict_cas'].includes(res.error.kind)
+        const summary = refused ? '구독을 저장하지 못했습니다.' : '구독 저장 여부를 확인하지 못했습니다.'
+        setBanner({ kind: 'err', text: `${summary} ${res.error.message}` })
       }
       // The controls stay held until the configuration is read again: a change made from the revision the page
       // still shows would be refused.
@@ -1121,6 +1124,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const handleInvokeAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>) => {
     const result = await sendAction(inst, action, 'form')
     if (result.kind === 'refused') setBanner({ kind: 'err', text: result.reason })
+    if (result.kind === 'unconfirmed') setBanner({ kind: 'err', text: `접수 여부 미확인 · ${result.requestId}. 작업 요청 기록에서 결과를 확인하세요.` })
     if (result.kind === 'accepted') inspectAction(inst.title, result.requestId, result.receipt)
   }
   const handleRowAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>) => {
@@ -2503,6 +2507,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
           style=${{ flexShrink: 0 }}
         >
           ${banner.text}
+          ${banner.publishedRevision && subscriptionConfig?.sourceRevision === banner.publishedRevision
+            && subscriptionsObs.kind === 'value' && !subscriptionsObs.stale && !subscriptionsObs.refreshError
+            && html`<button type="button" className="btn-ghost" disabled=${subscriptionsSaving}
+              onClick=${() => void saveSubscriptions(subscriptionConfig, subscriptionConfig.entries.map(row => row.subscription),
+                '현재 구독을 다시 저장했습니다.')}>현재 구독 다시 저장</button>`}
         </div>
       `}
 

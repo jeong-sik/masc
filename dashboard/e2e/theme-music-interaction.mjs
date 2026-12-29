@@ -207,15 +207,38 @@ export async function checkInteraction(page, app, directory, fonts) {
   await app.screenshot({ path: join(directory, 'desktop-music-scroll.png') })
   const height = () => source.evaluate(element => element.clientHeight)
   const initial = await height()
-  await el('toggleTracks').click()
-  assert.equal(await rows.isVisible(), false)
+  const toggle = el('toggleTracks'), grip = el('trackSize')
+  const afterLayout = () => page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  async function showTracks(open) {
+    const finish = await observeGesture(app)
+    try {
+      await toggle.click()
+      await afterLayout()
+      assert.equal(await toggle.getAttribute('aria-expanded'), String(open))
+      assert.equal(await rows.isVisible(), open)
+      assert.equal(await grip.isVisible(), open)
+    } finally {
+      console.info('MUSIC_TRACK_PANEL', JSON.stringify({ open, ...await finish() }))
+    }
+  }
+  await showTracks(false)
   assert(await height() > initial)
-  await el('toggleTracks').click()
+  await showTracks(true)
   assert.equal(await height(), initial)
+  assert.equal(await rows.evaluate(node => node.scrollTop), position.afterTrack)
+  // A second close can arrive before a pending scroll restoration. End
+  // at the same size and check that the original track remains in view.
+  await toggle.evaluate(button => {
+    for (let cycle = 0; cycle < 2; cycle++) {
+      button.click()
+      button.click()
+    }
+  })
+  await afterLayout()
   assert.equal(await rows.evaluate(node => node.scrollTop), position.afterTrack)
   position.up = await wheel(page, rows, -1200)
   assert.equal(position.up[0], 0)
-  const grip = el('trackSize')
   await grip.press('Home')
   assert(await height() > initial)
   await grip.press('Enter')
@@ -335,8 +358,7 @@ export async function checkInteraction(page, app, directory, fonts) {
   await el('sourceView').click()
   assert((await wheel(page, source, 670))[0] > 0)
   assert((await wheel(page, rows, 1200))[0] > 0)
-  await el('toggleTracks').click()
-  assert.equal(await rows.isVisible(), false)
+  await showTracks(false)
   const compact = await app.locator('.ms-collaboration').evaluate(panel => {
     const items = Array.from(panel.querySelectorAll(':scope > details > summary, :scope > div > details > summary'))
       .filter(el => el.clientHeight)
@@ -359,11 +381,25 @@ export async function checkInteraction(page, app, directory, fonts) {
   await el('name').filter({ hasText: 'Another score' }).waitFor()
   await source.locator('svg').first().waitFor()
   assert.equal(await source.evaluate(node => node.scrollTop), 0)
-  await el('toggleTracks').click()
-  assert.equal(await rows.isVisible(), true)
+  await showTracks(true)
   assert.equal(await rows.evaluate(node => node.scrollTop), 0)
   assert.equal(await el('trackName').innerText(), 'Part 1')
+  // The score changed while the list had no drawable canvases.
+  assert(await lanes.first().evaluate(canvas => {
+    const { width, height } = canvas
+    return width === Math.round(canvas.getBoundingClientRect().width * devicePixelRatio) &&
+      canvas.getContext('2d').getImageData(0, 0, width, height).data.some(value => value !== 0)
+  }), 'The new score must show a painted track at the current width')
   console.info('MUSIC_SCROLL', JSON.stringify({ top, visible, length, initial, measures, tracks, compact }))
   await page.setViewportSize({ width: 1440, height: 900 })
+  await showTracks(false)
+  await el('addMenu').locator('summary').click()
+  await el('addTrack').click()
+  await afterLayout()
+  assert.equal(await lanes.count(), tracks + 1)
+  assert(await rows.evaluate(node => node.scrollTop > 0 && Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop) < 1),
+    'Adding a part to a closed list must reveal it instead of restoring the previous track')
+  await el('undo').click()
+  assert.equal(await lanes.count(), tracks)
   await checkSourceRest(page, app, directory)
 }

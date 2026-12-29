@@ -6,13 +6,15 @@ export function trackPanel(ui, repaint) {
   for (const control of [toggle, grip]) control.setAttribute('aria-controls', tracks.id)
   const direction = () => area.classList.contains('is-scoring') ? -1 : 1
   let drag, requested, offset = 0
+  let gripWasVisible = false, restoring = false
   function sizes() {
     const row = tracks.querySelector('.ms-track-row')?.offsetHeight ?? 0
     return { row, limit: Math.max(row, Math.min(tracks.scrollHeight, Math.floor(area.clientHeight / 2))) }
   }
   function layout() {
+    if (tracks.hidden) return
     const { row, limit } = sizes()
-    grip.hidden = tracks.hidden || !row || limit <= row
+    grip.hidden = !row || limit <= row
     if (grip.hidden) return
     if (requested !== undefined)
       tracks.style.maxHeight = Math.min(Math.max(requested, row), limit) + 'px'
@@ -57,18 +59,31 @@ export function trackPanel(ui, repaint) {
     event.preventDefault()
   }
   function expand(open) {
-    if (!open) offset = tracks.scrollTop
+    if (!open) {
+      // A second collapse can precede the resize that restores the first.
+      if (!restoring) offset = tracks.scrollTop
+      gripWasVisible = !grip.hidden
+      observer.unobserve(tracks)
+    }
+    restoring = open
     tracks.hidden = !open
+    grip.hidden = !open || !gripWasVisible
     toggle.setAttribute('aria-expanded', String(open))
     toggle.title = open ? '트랙 목록 접기' : '트랙 목록 펼치기'
-    layout()
-    if (open) {
-      tracks.scrollTop = offset
-      repaint()
-    }
+    // A close and reopen in one frame can end at the original dimensions.
+    // A new observation still delivers the size for that open.
+    if (open) observer.observe(tracks)
   }
   toggle.onclick = () => expand(tracks.hidden)
-  const observer = new ResizeObserver(layout)
+  // The track list and grip both change the space left for the score.
+  // Wait for layout before restoring scroll and drawing the canvases.
+  const observer = new ResizeObserver(() => {
+    layout()
+    if (!restoring || !tracks.clientHeight) return
+    restoring = false
+    tracks.scrollTop = offset
+    repaint()
+  })
   observer.observe(area)
   observer.observe(tracks)
   return {
@@ -80,6 +95,8 @@ export function trackPanel(ui, repaint) {
     revealLast() {
       if (tracks.hidden) expand(true)
       tracks.scrollTop = tracks.scrollHeight
+      // A new part takes priority over the scroll position saved on close.
+      if (restoring) offset = tracks.scrollTop
     },
     close() { observer.disconnect() },
   }

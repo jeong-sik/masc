@@ -23,6 +23,9 @@ type fact_ref =
       ; claim_sha256 : string
       }
 
+val fact_ref_fields : fact_ref -> (string * Yojson.Safe.t) list
+(** Identity fields for the fact reference in an enriched source row. *)
+
 val fact_ref_to_json : fact_ref -> Yojson.Safe.t
 val fact_ref_of_json : Yojson.Safe.t -> (fact_ref, string) result
 (** Reads back what {!fact_ref_to_json} wrote, such as the fact an entry of the

@@ -134,21 +134,6 @@ let workspace_memory_ledger_disposition_kind_typ =
       ; Schema.enum_value "EXCLUDED" ~value:Ledger_disposition_excluded
       ]
 
-let workspace_memory_ledger_entry_typ =
-  Schema.obj "WorkspaceMemoryLedgerEntry"
-    ~fields:
-      [ Schema.field "id"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~doc:"The claim id or the conflict id."
-          ~resolve:(fun _ ((id, _) : string * string) -> id)
-      ; Schema.field "text"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~doc:"The claim, or the conflict description."
-          ~resolve:(fun _ ((_, text) : string * string) -> text)
-      ]
-
 let workspace_memory_ledger_disposition_typ =
   Schema.obj "WorkspaceMemoryLedgerDisposition"
     ~fields:
@@ -191,6 +176,26 @@ let workspace_memory_ledger_fact_typ =
             f.source_state)
       ]
 
+let workspace_memory_ledger_entry_typ =
+  Schema.obj "WorkspaceMemoryLedgerEntry"
+    ~fields:
+      [ Schema.field "id"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~doc:"The claim id or the conflict id."
+          ~resolve:(fun _ (e : Workspace_memory_ledger_view.entry) -> e.id)
+      ; Schema.field "text"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~doc:"The claim, or the conflict description."
+          ~resolve:(fun _ (e : Workspace_memory_ledger_view.entry) -> e.text)
+      ; Schema.field "members"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null workspace_memory_ledger_fact_typ)))
+          ~args:Arg.[]
+          ~doc:"The member facts of this classification, with the current state of each source."
+          ~resolve:(fun _ (e : Workspace_memory_ledger_view.entry) -> e.members)
+      ]
+
 let workspace_memory_ledger_typ =
   Schema.obj "WorkspaceMemoryLedger"
     ~fields:
@@ -212,21 +217,13 @@ let workspace_memory_ledger_typ =
             (Schema.non_null
                (Schema.list (Schema.non_null workspace_memory_ledger_entry_typ)))
           ~args:Arg.[]
-          ~resolve:(fun _ (v : Workspace_memory_ledger_view.view) ->
-            match v with
-            | Workspace_memory_ledger_view.Ledger_missing -> []
-            | Workspace_memory_ledger_view.Ledger_available { ledger; _ } ->
-                Workspace_memory_ledger.claims ledger)
+          ~resolve:(fun _ view -> Workspace_memory_ledger_view.entries Claim view)
       ; Schema.field "conflicts"
           ~typ:
             (Schema.non_null
                (Schema.list (Schema.non_null workspace_memory_ledger_entry_typ)))
           ~args:Arg.[]
-          ~resolve:(fun _ (v : Workspace_memory_ledger_view.view) ->
-            match v with
-            | Workspace_memory_ledger_view.Ledger_missing -> []
-            | Workspace_memory_ledger_view.Ledger_available { ledger; _ } ->
-                Workspace_memory_ledger.conflicts ledger)
+          ~resolve:(fun _ view -> Workspace_memory_ledger_view.entries Conflict view)
       ; Schema.field "facts"
           ~typ:
             (Schema.non_null

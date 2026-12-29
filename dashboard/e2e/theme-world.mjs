@@ -28,6 +28,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
     lifecycle: { __typename: 'TaskInProgress', assigneeName: 'dawn' },
     unansweredRejection: null, flawRejections: [], handoff: null,
   }
+  let curatorReads = 0
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
     const req = route.request()
     const request = parseGraphqlRequest(req.url(), { body: req.postData() })
@@ -42,6 +43,17 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
         const body = JSON.stringify({ operationName: request.op, query: diff.params.text, variables: request.vars })
         return route.fulfill({ json: await log.answer(req.url(), { body }).json() })
       }
+      case 'CuratorConflictsQuery':
+        curatorReads++
+        return data({ workspaceMemoryLedger: { status: 'AVAILABLE', conflicts: [
+          { id: 'inlet-hours', text: '북쪽 수문의 개방 시각에 관한 기록이 엇갈립니다.', members: [
+            { sourceState: 'PRESENT', currentClaim: '북쪽 수문은 해가 뜨면 연다.' },
+            { sourceState: 'PRESENT', currentClaim: '북쪽 수문은 정오에 연다.' },
+          ] },
+          { id: 'lamp-check', text: '등불 점검 일정을 확인해야 합니다.', members: [
+            { sourceState: 'UNAVAILABLE', currentClaim: null },
+          ] },
+        ] } })
       case 'KeeperTurnsRelayQuery':
         return route.fulfill({ json: makeKeepersTurnsGqlEnvelope({
           observer_instance_id: observerHeaders['x-masc-sse-instance-id'],
@@ -171,6 +183,19 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   assert.equal(await world.getByRole('link', { name: /후속 변경 원문/ }).getAttribute('href'), later)
   await world.getByRole('list', { name: '해설의 근거' }).scrollIntoViewIfNeeded()
   await capture(page, size + '-world-compare')
+  const curated = world.getByRole('region', { name: '정리 모델의 충돌 기록' })
+  assert.equal(curatorReads, 0)
+  await curated.getByRole('button', { name: '분류 읽기' }).click()
+  await curated.getByRole('combobox', { name: '확인 가능한 원문' }).selectOption('compare')
+  await curated.getByText('확인된 원문 2건 보기').click()
+  await curated.getByText('북쪽 수문은 정오에 연다.').waitFor({ state: 'visible' })
+  assert.equal(await curated.getByRole('article').count(), 1)
+  assert.equal(curatorReads, 1)
+  assert.equal(questions.length, 3)
+  assert(await world.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await curated.scrollIntoViewIfNeeded()
+  await capture(page, size + '-world-curator')
+  console.info(size, 'World compared the available Curator sources on demand without a model call')
   // A real notice on the open observer stream must update both reads, yet
   // leave this comparison alone. Nobody clicks refresh or opens a new page.
   const oldRule = '야간 입항을 잠시 멈춘다.'
@@ -200,7 +225,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await search.fill('r48')
   await world.getByRole('button', { name: /r48 · 철회/ }).click()
   await hit('후속 기억 · ' + newRule)
-  const record = world.getByRole('article')
+  const record = world.getByRole('region', { name: '장소 기록' }).getByRole('article')
   await record.getByRole('heading', { name: newRule }).waitFor()
   assert.equal(await record.getByText(oldRule, { exact: true }).count(), 1)
   await record.scrollIntoViewIfNeeded()

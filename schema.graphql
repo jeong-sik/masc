@@ -9218,6 +9218,7 @@ enum WorkspaceMemoryLedgerDispositionKind {
 type WorkspaceMemoryLedgerEntry {
   id: String!
   text: String!
+  members: [WorkspaceMemoryLedgerFact!]!
 }
 
 type WorkspaceMemoryLedgerFact {

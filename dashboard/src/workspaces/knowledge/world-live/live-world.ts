@@ -6,6 +6,7 @@ import { PICTURE_IDS, PICTURE_NAMES, pictureId, type PictureId } from '../../../
 import { pictureChoice, reducedMotion, userPrefs } from '../../../lib/user-prefs'
 import { useDisplayedPicture } from '../../../lib/workspace-picture'
 import { ROUTE } from '../../../routes/paths'
+import { CuratorConflicts } from '../curator-conflicts'
 import { Guide, type Citation, type Draft } from './guide'
 import { Inspector } from './inspector'
 import { legendFor, VOICES, WorldMap } from './map'
@@ -72,5 +73,6 @@ export function LiveWorld(props: LiveWorldProps) {
             <p>장소와 Keeper를 누르면 기록과 원문을 볼 수 있습니다. 모델 해설은 쓰기 권한이 있는 관리자에게 열립니다.</p>
           </aside>`}
     </div>
+    ${view.pick?.place === 'memory' && html`<${CuratorConflicts} />`}
   </section>`
 }

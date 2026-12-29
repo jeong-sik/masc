@@ -303,6 +303,23 @@ let test_a_ledger_read_is_cut_for_its_reader () = with_base (fun base_path ->
     @ List.map (detail reads_keeper) withheld_ids
     |> List.map Yojson.Safe.to_string |> String.concat "\n" in
   let reads_writer = String.equal "writer" in
+  let view = View.observe ~base_path |> require in
+  let visible = View.for_reader ~reads_keeper:reads_writer view in
+  Alcotest.(check bool) "no partial conflict when a Keeper is withheld" true
+    (View.entries Conflict visible = []);
+  let conflict = match View.entries Conflict view with
+    | [ entry ] -> entry
+    | _ -> Alcotest.fail "expected the curator's group" in
+  let summary = View.summary ~reads_keeper:reads_all ~base_path |> require in
+  let refs = List.map (fun (row : View.fact_row) -> Ledger.fact_ref_to_json row.fact) conflict.members in
+  let rows = summary |> member "conflicts" |> to_list |> List.hd |> member "members" |> to_list in
+  Alcotest.(check int) "both assigned facts" 2 (List.length refs);
+  Alcotest.(check bool) "summary carries only references, in the same order" true (rows = refs);
+  let snapshot = View.resolve_snapshot ~reads_keeper:reads_all ~base_path |> require in
+  let detail_rows = View.detail_in_snapshot snapshot ~id:conflict.id |> require |> member "members" |> to_list in
+  let identities = List.map (fun row ->
+      `Assoc (to_assoc row |> List.remove_assoc "source_state" |> List.remove_assoc "current_claim")) detail_rows in
+  Alcotest.(check bool) "detail and grouped reads carry the same members" true (identities = refs);
   let cut = answers reads_writer and whole = answers reads_all in
   List.iter (fun sentence ->
     Alcotest.(check (pair bool bool)) (sentence ^ " is told to a reader of both Keepers alone")

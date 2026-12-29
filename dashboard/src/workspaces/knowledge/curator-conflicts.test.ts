@@ -8,8 +8,10 @@ import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { CuratorConflicts } from './curator-conflicts'
 
-const entry = { id: 'c-1', text: 'The two branches give different opening times.' }
-function respond(status: string, conflicts: readonly (typeof entry)[] = []) {
+const present = (currentClaim: string) => ({ sourceState: 'PRESENT', currentClaim })
+const entry = { id: 'c-1', text: 'The two branches give different opening times.',
+  members: [present('Open at dawn'), present('Open at dusk')] }
+function respond(status: string, conflicts: readonly unknown[] = []) {
   return Response.json({ data: { workspaceMemoryLedger: { status, conflicts } } })
 }
 
@@ -63,6 +65,9 @@ it('refuses an unknown or unavailable result and lets the reader try again', asy
     () => Response.json({ errors: [{ message: 'ledger unavailable' }] }),
     () => respond('UNKNOWN'),
     () => respond('AVAILABLE', [entry, entry]),
+    () => respond('AVAILABLE', [{ ...entry, members: [] }]),
+    () => respond('AVAILABLE', [{ ...entry, members: [{ sourceState: 'ABSENT', currentClaim: 'stale' }] }]),
+    () => respond('AVAILABLE', [{ ...entry, members: [{ sourceState: 'PRESENT', currentClaim: null }] }]),
   ]) {
     answer = failed
     fireEvent.click(button)
@@ -74,6 +79,29 @@ it('refuses an unknown or unavailable result and lets the reader try again', asy
     await screen.findByText(entry.text)
     expect(screen.queryByRole('alert')).toBeNull()
   }
+})
+
+it('separates original classifications from the texts that can still be compared', async () => {
+  answer = () => respond('AVAILABLE', [
+    entry,
+    { id: 'c-2', text: 'The same topic', members: [present('Open at dawn')] },
+    { id: 'c-3', text: 'Some sources are missing', members: [
+      { sourceState: 'ABSENT', currentClaim: null }, { sourceState: 'UNAVAILABLE', currentClaim: null },
+    ] },
+  ])
+  render(html`<${CuratorConflicts} />`)
+  fireEvent.click(screen.getByRole('button'))
+  const filter = await screen.findByRole('combobox', { name: '확인 가능한 원문' })
+  fireEvent.change(filter, { target: { value: 'compare' } })
+  expect(screen.getAllByRole('article')).toHaveLength(1)
+  fireEvent.click(screen.getByText('확인된 원문 2건 보기'))
+  expect(screen.getAllByRole('listitem').map(el => el.textContent)).toEqual(['Open at dawn', 'Open at dusk'])
+  fireEvent.change(filter, { target: { value: 'incomplete' } })
+  expect(screen.queryByText(entry.text)).toBeNull()
+  expect(screen.getAllByRole('article')).toHaveLength(2)
+  expect(screen.getByText('저장소에 없는 원문 1건')).toBeTruthy()
+  expect(screen.getByText('저장소를 읽지 못한 원문 1건')).toBeTruthy()
+  expect(calls).toHaveLength(1)
 })
 
 it('withholds a previous session response and offers no read to a player', async () => {

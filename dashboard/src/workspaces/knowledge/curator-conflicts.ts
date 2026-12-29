@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ChangeEvent } from 'react'
 import { graphql } from 'relay-runtime'
 import type { CuratorConflictsQuery } from '../../__generated__/CuratorConflictsQuery.graphql'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../../core/auth'
@@ -14,14 +14,26 @@ const query = graphql`
       conflicts {
         id
         text
+        members {
+          sourceState
+          currentClaim
+        }
       }
     }
   }
 `
 
+interface Conflict {
+  readonly id: string
+  readonly text: string
+  readonly present: readonly string[]
+  readonly absent: number
+  readonly unavailable: number
+}
+
 type Reading =
   | { readonly kind: 'missing' }
-  | { readonly kind: 'available'; readonly conflicts: readonly { readonly id: string; readonly text: string }[] }
+  | { readonly kind: 'available'; readonly conflicts: readonly Conflict[] }
   | { readonly kind: 'failed'; readonly detail: string }
 
 function readLedger(value: CuratorConflictsQuery['response']['workspaceMemoryLedger']): Reading {
@@ -31,14 +43,75 @@ function readLedger(value: CuratorConflictsQuery['response']['workspaceMemoryLed
     case 'MISSING': return value.conflicts.length === 0 ? { kind: 'missing' } : invalid
     case 'AVAILABLE': {
       const ids = new Set<string>()
+      const conflicts: Conflict[] = []
       for (const entry of value.conflicts) {
         if (!isRecord(entry) || !isNonBlank(entry.id) || ids.has(entry.id) || !isNonBlank(entry.text)) return invalid
+        if (!Array.isArray(entry.members as unknown) || !entry.members.length) return invalid
         ids.add(entry.id)
+        const present: string[] = []
+        let absent = 0
+        let unavailable = 0
+        for (const member of entry.members) {
+          if (!isRecord(member)) return invalid
+          switch (member.sourceState) {
+            case 'PRESENT':
+              if (!isNonBlank(member.currentClaim)) return invalid
+              present.push(member.currentClaim)
+              break
+            case 'ABSENT':
+              if (member.currentClaim !== null) return invalid
+              absent++
+              break
+            case 'UNAVAILABLE':
+              if (member.currentClaim !== null) return invalid
+              unavailable++
+              break
+            default: return invalid
+          }
+        }
+        conflicts.push({ id: entry.id, text: entry.text, present, absent, unavailable })
       }
-      return { kind: 'available', conflicts: value.conflicts }
+      return { kind: 'available', conflicts }
     }
     default: return invalid
   }
+}
+
+function Classifications({ entries }: { entries: readonly Conflict[] }) {
+  const [filter, setFilter] = useState('all')
+  const canCompare = (entry: Conflict) => entry.present.length >= 2
+  const comparable = entries.filter(canCompare).length
+  const shown = filter === 'all' ? entries : entries.filter(entry => canCompare(entry) === (filter === 'compare'))
+  return html`
+    <p role="status">마지막으로 읽은 분류에서 충돌 ${entries.length}건 · 원문을 대조할 수 있는 분류 ${comparable}건</p>
+    ${entries.length > 0 && html`
+      <label className="kn-row-meta">확인 가능한 원문
+        <select value=${filter} onChange=${(event: ChangeEvent<HTMLSelectElement>) => setFilter(event.currentTarget.value)}>
+          <option value="all">모든 분류</option>
+          <option value="compare">원문 2건 이상 · ${comparable}개</option>
+          <option value="incomplete">원문 1건 이하 · ${entries.length - comparable}개</option>
+        </select>
+      </label>
+      ${!shown.length && html`<p>조건에 맞는 분류가 없습니다.</p>`}
+    `}
+    ${shown.map(entry => html`
+      <article className="kn-conflict-card" key=${entry.id}>
+        <div className="kn-row-meta mono">${entry.id}</div>
+        <p className="whitespace-pre-wrap break-keep [overflow-wrap:anywhere]">${entry.text}</p>
+        <div className="kn-row-meta">
+          ${!canCompare(entry) && html`<span>확인된 원문만으로는 두 주장을 대조할 수 없습니다. </span>`}
+          ${entry.absent > 0 && html`<span>저장소에 없는 원문 ${entry.absent}건 </span>`}
+          ${entry.unavailable > 0 && html`<span>저장소를 읽지 못한 원문 ${entry.unavailable}건</span>`}
+        </div>
+        ${entry.present.length > 0 && html`
+          <details>
+            <summary>확인된 원문 ${entry.present.length}건 보기</summary>
+            <ol>${entry.present.map((claim, i) => html`<li key=${i} className="whitespace-pre-wrap [overflow-wrap:anywhere]">${claim}</li>`)}</ol>
+          </details>
+        `}
+      </article>
+    `)}
+  `
 }
 
 // This separate read can open each Keeper's store on the server. Only ask
@@ -65,19 +138,12 @@ export function CuratorConflicts() {
         <button type="button" className="btn-ghost btn-sm" disabled=${read.loading}
           onClick=${load}>${reading ? '분류 다시 읽기' : '분류 읽기'}</button>
       </div>
-      <p className="kn-row-meta">Keeper들의 기억을 모아 분류한 결과입니다. 어떤 내용이 맞는지는 따로 확인해야 합니다.</p>
+      <p className="kn-row-meta">Keeper들의 기억을 정리한 분류와 지금 읽을 수 있는 원문입니다.
+        같은 분류 안의 모든 주장이 서로 모순된다는 뜻은 아닙니다. 이 자료는 세계 해설에 보내지 않습니다.</p>
       ${read.loading ? html`<p role="status">분류를 읽고 있습니다.</p>` : html`
         ${reading?.kind === 'failed' && html`<p className="kn-notice kn-notice--err" role="alert">${reading.detail}</p>`}
         ${reading?.kind === 'missing' && html`<p role="status">저장된 분류 기록이 없습니다.</p>`}
-        ${reading?.kind === 'available' && html`
-          <p role="status">마지막으로 읽은 분류에서 충돌 ${reading.conflicts.length}건</p>
-          ${reading.conflicts.map(entry => html`
-            <article className="kn-conflict-card" key=${entry.id}>
-              <div className="kn-row-meta mono">${entry.id}</div>
-              <p className="whitespace-pre-wrap break-keep [overflow-wrap:anywhere]">${entry.text}</p>
-            </article>
-          `)}
-        `}
+        ${reading?.kind === 'available' && html`<${Classifications} entries=${reading.conflicts} />`}
       `}
     </section>
   `

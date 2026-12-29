@@ -249,6 +249,7 @@ describe('Infra > Sandboxes priority sort and / filter UX', () => {
     warnings?.querySelector('summary')?.click()
     expect(warnings?.open).toBe(true)
     expect(warnings?.querySelector('li')?.textContent).toMatch(/failed-earlier\s*명령 전달 오류/)
+    expect(warnings?.querySelector('li')?.textContent).toContain('원격 대기 시간 초과')
     expect(warnings?.textContent).not.toContain('ran-later')
     expect(primary?.textContent).toContain('마지막 게스트 점검 응답')
     expect(primary?.textContent).toContain('마지막 점검에서 본 빌드 불일치')
@@ -289,6 +290,30 @@ describe('Infra > Sandboxes priority sort and / filter UX', () => {
     const content = container.querySelector('.sbx-fc-row')!.textContent
     expect(content).toContain('워커 SSH')
     expect(content).not.toContain('명령 정상 종료')
+  })
+
+  it('keeps an undated failure on a partial read without claiming the full count or a timestamp', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
+      return jsonResponse(sandboxesFleetFromLegacy({
+        ...SAMPLE_FLEET,
+        unobserved_reasons: [{ scope: 'keeper:unknown', reason: 'cannot read Keeper' }],
+        ssh_pools: [{ ...SAMPLE_FLEET.ssh_pools[0], channel: 'FIRECRACKER_POOL',
+          keeper_sessions: [{ keeper: 'partial', last_dispatch: {
+            __typename: 'SandboxDispatchFailed', atUnix: 0, failure: 'TRANSPORT_FAILED',
+          } }] }],
+      }))
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => expect(container.querySelector('.sbx-fc-row details')).not.toBeNull())
+    const row = container.querySelector('.sbx-fc-row')!
+    expect(row.textContent).toContain('배정 목록 미확인')
+    const warnings = row.querySelector('details')!
+    expect(warnings.querySelector('summary')?.textContent).toContain('확인한 기록 중 1건')
+    warnings.querySelector('summary')!.click()
+    expect(warnings.open).toBe(true)
+    expect(warnings.querySelector('li')?.textContent).toMatch(/partial.*연결 오류.*시각 미확인/s)
+    expect(warnings.querySelector('time')).toBeNull()
   })
 
   it.each(['SHELL', 'FIRECRACKER_POOL'])('avoids zero assignments on incomplete %s inventory', async (channel) => {

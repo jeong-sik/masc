@@ -12,9 +12,22 @@ export function poolChannelLabel(pool: SshPool): string | null {
   }
 }
 
-function dispatchOutcome(event: Extract<SshPool['lastDispatch'], { kind: 'observed' }>['event']): Word {
+type DispatchEvent = SshPool['keeperDispatches'][number]['event']
+
+function failureLabel(event: Extract<DispatchEvent, { __typename: 'SandboxDispatchFailed' }>): string {
+  switch (event.failure) {
+    case 'LOCAL_TIMEOUT': return '로컬 대기 시간 초과'
+    case 'REMOTE_TIMEOUT': return '원격 대기 시간 초과'
+    case 'TRANSPORT_FAILED': return '연결 오류'
+    case 'SHIM_REFUSED': return '게스트 실행 파일이 요청을 거절함'
+    case 'TRAILER_DISAGREEMENT': return '종료 결과 불일치'
+    default: return '원인 확인 필요'
+  }
+}
+
+function dispatchOutcome(event: DispatchEvent): Word {
   if (event.__typename === 'SandboxDispatchFailed') {
-    return { text: '명령 전달 오류', tone: 'warn', raw: event.failure }
+    return { text: `명령 전달 오류 · ${failureLabel(event)}`, tone: 'warn', raw: event.failure }
   }
   const code = event.code ?? '미보고'
   switch (event.processStatus) {
@@ -54,13 +67,13 @@ function KeeperDispatchWarnings({ pool }: { readonly pool: SshPool }) {
   if (warnings.length === 0) return null
   return html`
     <details>
-      <summary>Keeper별 마지막 실패 및 확인 필요 (${warnings.length})</summary>
+      <summary>Keeper별 마지막 실패 및 확인 필요 (확인한 기록 중 ${warnings.length}건)</summary>
       <ul>
-        ${warnings.map(({ keeper, event, outcome }) => html`
-          <li key=${keeper}>
+        ${warnings.map(({ keeper, kind, event, outcome }) => html`
+          <li key=${kind + ':' + keeper}>
             <strong>${keeper}</strong>
             <span className="sbx-word" data-tone=${outcome.tone} title=${outcome.raw ?? undefined}>${outcome.text}</span>
-            <time>${formatUnixTs(event.atUnix)}</time>
+            ${kind === 'observed' ? html`<time>${formatUnixTs(event.atUnix)}</time>` : html`<span>시각 미확인</span>`}
           </li>
         `)}
       </ul>

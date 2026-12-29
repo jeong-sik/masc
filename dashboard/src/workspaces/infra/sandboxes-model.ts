@@ -118,7 +118,7 @@ export interface SshPool {
    *  has no `keeper_sessions`. */
   readonly keepers: readonly string[] | null
   readonly lastDispatch: PoolDispatch
-  readonly keeperDispatches: readonly ObservedDispatch[]
+  readonly keeperDispatches: readonly (ObservedDispatch | UndatedDispatch)[]
 }
 
 /** A machine folder on this host that kept its old shim when the server
@@ -212,6 +212,7 @@ type ObservedDispatch = {
   readonly keeper: string
   readonly event: Exclude<Dispatch, { readonly __typename: '%other' }>
 }
+type UndatedDispatch = Omit<ObservedDispatch, 'kind'> & { readonly kind: 'undated' }
 type PoolDispatch =
   | { readonly kind: 'unseen' }
   | { readonly kind: 'unknown'; readonly raw: string }
@@ -223,6 +224,7 @@ function dispatchEvidence(sessions: RelayPool['keeperSessions']): Pick<SshPool, 
   let latest: ObservedDispatch | undefined
   let unknown: string | undefined
   const byKeeper = new Map<string, ObservedDispatch>()
+  const undated = new Map<string, UndatedDispatch>()
   for (const session of sessions) {
     const event = session.lastDispatch
     if (event == null) continue
@@ -231,8 +233,13 @@ function dispatchEvidence(sessions: RelayPool['keeperSessions']): Pick<SshPool, 
       continue
     }
     const keeper = text(session.keeper)
-    if (!keeper || !Number.isFinite(event.atUnix) || event.atUnix <= 0) {
-      unknown ??= '실행 기록의 Keeper 또는 시각을 확인할 수 없습니다.'
+    if (!keeper) {
+      unknown ??= '실행 기록의 Keeper를 확인할 수 없습니다.'
+      continue
+    }
+    if (!Number.isFinite(event.atUnix) || event.atUnix <= 0) {
+      unknown ??= '실행 기록의 시각을 확인할 수 없습니다.'
+      undated.set(keeper, { kind: 'undated', keeper, event })
       continue
     }
     const observed: ObservedDispatch = { kind: 'observed', keeper, event }
@@ -242,7 +249,7 @@ function dispatchEvidence(sessions: RelayPool['keeperSessions']): Pick<SshPool, 
   }
   return {
     lastDispatch: unknown === undefined ? latest ?? { kind: 'unseen' } : { kind: 'unknown', raw: unknown },
-    keeperDispatches: [...byKeeper.values()],
+    keeperDispatches: [...byKeeper.values(), ...undated.values()],
   }
 }
 

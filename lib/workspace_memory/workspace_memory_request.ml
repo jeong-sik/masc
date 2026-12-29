@@ -154,23 +154,26 @@ let other_sources batch = batch.ids.other_sources
 let claim_ids batch = batch.ids.claim_ids
 let conflict_ids batch = batch.ids.conflict_ids
 
+let positions facts =
+  let add (i, by_id) (f : Ledger.pending_fact) =
+    i + 1, Fact_map.add f.fact i by_id
+  in
+  snd (List.fold_left add (0, Fact_map.empty) facts)
+;;
+
+let other_owner (f : Ledger.pending_fact) (g : Ledger.pending_fact) =
+  not (String.equal (keeper_id f.fact) (keeper_id g.fact))
+;;
+
 let needs_search ~current batch =
   match batch.selected with
   | [] -> false
   | first :: rest ->
-    let owner = keeper_id first.fact in
-    let other (f : Ledger.pending_fact) = not (String.equal owner (keeper_id f.fact)) in
-    let several_owners = List.exists other rest in
-    let shown =
-      List.fold_left (fun known (f : Ledger.pending_fact) -> Fact_map.add f.fact () known)
-        Fact_map.empty batch.selected
-    in
+    let several_owners = List.exists (other_owner first) rest in
+    let shown = positions batch.selected in
     List.exists (fun (f : Ledger.pending_fact) ->
-      (several_owners || other f) && not (Fact_map.mem f.fact shown)) current
+      (several_owners || other_owner first f) && not (Fact_map.mem f.fact shown)) current
 ;;
-
-(* Rows ranked so far, newest first, for the first [count] pending facts. *)
-type ranked = { rows_rev : row list; count : int }
 
 let query (fact : Ledger.pending_fact) = keeper_id fact.fact, fact.claim
 
@@ -224,20 +227,49 @@ let retrieve ~search ~rank ~sources fresh =
     Masc_result_list.map ordered jobs
 ;;
 
-(* Rank only the pending facts not ranked yet, below [size]. *)
-let rank_through ~search ~rank ~sources ~previous_claims pending ranked size =
-  if size <= ranked.count then Ok ranked
-  else
-    let fresh = List.drop ranked.count pending |> List.take (size - ranked.count) in
-    let* rankings = retrieve ~search ~rank ~sources fresh in
-    let rows = List.map2 (fun (fact : Ledger.pending_fact) (neighbors, expansion_unavailable) ->
-      { fact
-      ; neighbors
-      ; expansion_unavailable
-      ; omitted_neighbors = 0
-      ; previous_claims = Option.value ~default:[] (Ledger.Fact_map.find_opt fact.fact previous_claims) })
-      fresh rankings in
-    Ok { rows_rev = List.rev_append rows ranked.rows_rev; count = size }
+(* Within one index, growing a selection can only remove candidates. A
+   ranking stays exact until the first of its hits becomes a subject. When
+   shrinking past the selection at lookup, a hidden peer might return even
+   if the old result was empty. The owner's own sources never qualify. *)
+type ranked = { row : row; since : int; through : int }
+
+let rank_prefix ~search ~rank ~sources ~positions ~previous_claims pending cache size =
+  let subjects = List.take size pending in
+  let reuse (fact : Ledger.pending_fact) =
+    match Fact_map.find_opt fact.fact cache with
+    | Some hit -> hit.since <= size && size <= hit.through
+    | None -> false
+  in
+  let fresh = List.filter (fun fact -> not (reuse fact)) subjects in
+  let* rankings = retrieve ~search ~rank:(rank ~selected:size) ~sources fresh in
+  let since =
+    match search, subjects with
+    | Selected_only, _ | Planned _, [] -> 0
+    | Planned _, first :: rest ->
+      if List.exists (other_owner first) rest then size else 0
+  in
+  let boundary limit (source : Ledger.pending_fact) =
+    match Fact_map.find_opt source.fact positions with
+    | Some index -> min limit index
+    | None -> limit
+  in
+  let remember cache (fact : Ledger.pending_fact) (neighbors, expansion_unavailable) =
+    let row =
+      { fact; neighbors; expansion_unavailable; omitted_neighbors = 0
+      ; previous_claims = Option.value ~default:[] (Fact_map.find_opt fact.fact previous_claims) }
+    in
+    let through = List.fold_left boundary max_int neighbors in
+    Fact_map.add fact.fact { row; since; through } cache
+  in
+  let cache = List.fold_left2 remember cache fresh rankings in
+  let row (f : Ledger.pending_fact) =
+    match Fact_map.find_opt f.fact cache with
+    | Some hit -> Ok hit.row
+    | None -> Error (Invalid_batch "a selected fact was not ranked")
+  in
+  let+ rows = Masc_result_list.map row subjects in
+  cache, rows
+;;
 
 (* A probe batch records no ranking work of its own; [prepare] records the
    whole preparation's work on the batch it keeps. *)
@@ -250,22 +282,25 @@ let prepare ~search ~render ~ledger ~current ~previous_claims ~pending ~size ~fr
   | (Fill_frame | Up_to _), [] -> Ok None
   | (Fill_frame | Up_to _), (oldest : Ledger.pending_fact) :: _ ->
     let inventory = match search with Selected_only -> [] | Planned _ -> current in
-    let sources = Array.of_list inventory and total = List.length pending in
+    let sources : Ledger.pending_fact array = Array.of_list inventory in
+    let total = List.length pending in
+    let positions = match search with
+      | Selected_only -> Fact_map.empty
+      | Planned _ ->
+        positions (match size with Fill_frame -> pending | Up_to n -> List.take n pending)
+    in
+    let subject_position ordinal = Fact_map.find_opt sources.(ordinal).fact positions in
     let fill ~rank =
       (* The oldest [prefix] facts, ranked and rendered, and the bytes the
          caller would send for them. *)
       let attempt ranked prefix =
-        let* ranked = rank_through ~search ~rank ~sources ~previous_claims pending ranked prefix in
-        let rows = List.take prefix (List.rev ranked.rows_rev) in
+        let* ranked, rows =
+          rank_prefix ~search ~rank ~sources ~positions ~previous_claims pending ranked prefix in
         let* batch = render_batch ~render ~ledger ~index_stats:unranked rows in
         let* bytes = measure batch |> Result.map_error (fun detail -> Measure_failed detail) in
         Ok (ranked, batch, bytes) in
-      (* Bytes nearly always grow with the prefix, so doubling then bisecting
-         finds a large prefix that fits. They can shrink a little when a fact
-         many rows name as a neighbor joins the selection and its local id gets
-         shorter, so a slightly longer prefix may also fit. Only a measured
-         size is ever returned. [fits] is the largest size known to fit, with
-         its batch; [over] the smallest size known not to. *)
+      (* A different prefix can change the eligible neighbors and their
+         sizes. Return a measured fit, even if a longer one might also fit. *)
       let rec search_between ranked (fits, batch) over =
         if over - fits <= 1 then Ok (Some batch)
         else
@@ -311,7 +346,7 @@ let prepare ~search ~render ~ledger ~current ~previous_claims ~pending ~size ~fr
         | [ row ] -> shrink_single_row_neighbors row ~full_bytes:bytes
         | [] | _ :: _ :: _ -> exceeds bytes
       in
-      let unranked_prefix = { rows_rev = []; count = 0 } in
+      let unranked_prefix = Fact_map.empty in
       match size with
       | Fill_frame ->
         let* ranked, batch, bytes = attempt unranked_prefix 1 in
@@ -328,7 +363,7 @@ let prepare ~search ~render ~ledger ~current ~previous_claims ~pending ~size ~fr
           if single_bytes <= frame then search_between ranked (1, single) target
           else single_or_exceeds single single_bytes in
     let result, stats =
-      Index.with_excluding_owners ~texts:(List.map query inventory) fill in
+      Index.with_excluding_owners ~subject_position ~texts:(List.map query inventory) fill in
     (* Every ranking this preparation ran, kept or not, is the batch's work. *)
     Result.map (Option.map (fun batch -> { batch with index_stats = stats })) result
 
@@ -381,4 +416,3 @@ let next ~plans ~render_search ~render ~ledger ~current ~previous_claims ~pendin
           match search_prompt subset with
           | Error _ -> originals ()
           | Ok prompt -> Ok (Some (subset, Plan_search prompt))
-

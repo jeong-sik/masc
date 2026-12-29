@@ -63,15 +63,20 @@ type neighbor_query = { owner : string; text : string; limit : int }
 
 val with_excluding_owners
   :  texts:(string * string) list
-  -> (rank:(init:'acc
+  -> subject_position:(int -> int option)
+  -> (rank:(selected:int
+            -> init:'acc
             -> visit:('acc -> 'key -> (int * float) list -> 'acc)
             -> ('key * neighbor_query) list
             -> ('acc, error) result)
       -> 'a)
   -> 'a * batch_stats
-(** One transient table over [texts] for several rankings. [f ~rank] may call
-    [rank ~init ~visit queries] any number of times. Each query answers like
-    {!rank_many_excluding_owners} with its own limit. Fold its hits into the
+(** One transient table over [texts] for several rankings. [subject_position]
+    maps an input ordinal to its zero-based position in the candidate batch,
+    or [None] for an outside source. [f ~rank] may call
+    [rank ~selected ~init ~visit queries] any number of times. Each query
+    excludes both the owner and the first [selected] subjects before its
+    own limit, keeping the same BM25 corpus across frame cuts. Fold its hits into the
     accumulator with [visit acc key hits] before searching the next query.
     Empty searches also visit their key. [visit] must be pure and safe on a
     worker domain. A subsequent failure discards the accumulator.

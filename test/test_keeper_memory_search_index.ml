@@ -3,9 +3,9 @@ module Index = Masc.Keeper_memory_search_index
 let probes limit = List.map (fun (owner, text) -> { Index.owner; text; limit })
 
 let with_rankings ~texts f =
-  Index.with_excluding_owners ~texts (fun ~rank ->
+  Index.with_excluding_owners ~texts ~subject_position:(fun _ -> None) (fun ~rank ->
     let collect queries =
-      rank ~init:[] ~visit:(fun rows () hits -> hits :: rows) (List.map (fun q -> (), q) queries)
+      rank ~selected:0 ~init:[] ~visit:(fun rows () hits -> hits :: rows) (List.map (fun q -> (), q) queries)
       |> Result.map List.rev
     in
     f ~rank:collect)

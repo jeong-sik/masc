@@ -84,19 +84,22 @@ val prepare
     [Selected_only] measures the subjects without indexing the inventory.
     [Planned] requires a search plan for each subject. Rank the original and
     each alternate wording separately against the same other-Keeper index.
+    The selected sources are already supplied, so they are not candidates
+    for the query limit. If a frame cut changes eligibility, refresh affected
+    rankings against the same table.
     Take the requested depth per query, interleave equal ranks and keep one
     occurrence of each source identity. Never put search terms into evidence.
     - [Fill_frame]: the size doubles from one fact until it does not fit, then
-      bisects. Ranking stops at the first size that does not fit, so at most
-      twice the chosen facts are ranked.
+      bisects. At most twice the chosen number of distinct facts are ranked.
     - [Up_to n]: the first [n] facts are ranked and measured; only when the
-      frame does not hold them is a smaller prefix searched, without ranking
-      more. At most [n] facts are ranked, however few the frame then holds.
-    Only a measured size is returned. Bytes nearly always grow with the
-    prefix but can shrink a little when renumbering shortens local ids, so the
-    bisection returns a prefix that fits, not always the longest one. Ranking
+      frame does not hold them is a smaller prefix searched. At most [n]
+      distinct facts are ranked, however few the frame then holds.
+    Renumbering and changes to eligible neighbors can shrink the request as
+    the prefix grows. Return a measured fit, not necessarily the longest. Ranking
     is bounded by the chosen facts or by [n], never by the backlog.
-    [index_stats] counts the build and every query, including alternatives.
+    Each measured prefix runs at most one lookup for each subject and
+    distinct expression. A mixed-owner batch can repeat lookups at each
+    bisection. [index_stats] counts the build and every such lookup.
     This is the declared protocol frame, not an estimate of provider input
     capacity. No pending facts return [Ok None] without building an index or
     rendering a prompt.
@@ -127,6 +130,9 @@ val next
     with the retrieved evidence. Reuse plans only within the current pass,
     by fact identity, even when numbering changes after a frame cut. When
     all possible other-Keeper facts are already shown, classify directly.
+    A subject already included in the classification cannot take a place
+    in another subject's results. A shorter prefix makes the facts outside
+    that prefix eligible again. Both decisions use source identities.
     A missing or oversized search template alone still permits an
     original-only classification. The caller must not persist a search as
     a classification. *)

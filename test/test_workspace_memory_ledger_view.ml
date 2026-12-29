@@ -190,6 +190,10 @@ let test_index_failure_preserves_matching_without_filler () = with_base (fun bas
   Alcotest.(check int) "total matches remains independent of the result limit" 4
     (limited |> member "total_matches" |> to_int);
   let absent = search "Cobalt" 10 in
+  Alcotest.(check bool) "an empty fallback never certifies full ranking coverage" true
+    (absent |> member "ranking_unavailable" |> to_bool);
+  Alcotest.(check bool) "healthy ranking is distinguishable from a partial scan" false
+    (indexed |> member "ranking_unavailable" |> to_bool);
   Alcotest.(check (list string)) "index failure with no lexical matches returns no filler"
     [] (texts absent);
   Alcotest.(check int) "each search exercised actual index failure" 3 !attempts;

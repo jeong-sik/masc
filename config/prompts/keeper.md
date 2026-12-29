@@ -815,7 +815,7 @@ Recall is disabled. Earlier Recall facts are historical and have not been refres
 Check scope, dates and sources before acting. These claims are unverified.
 
 ### context.workspace_memory.retrieval_direct
-Use keeper_workspace_memory_read with {"query":"topic"} for evidence. Check all_terms_count. Open a world_fact by target_id as id. Use view=index for conflict endpoints or a Curator group id.
+Use keeper_workspace_memory_read with {"query":"topic"} for evidence. Check all_terms_count. Open a world_fact by target_id as id. Use view=conflicts for pairs or Curator groups.
 
 ### context.workspace_memory.retrieval_discoverable
 Load keeper_workspace_memory_read via keeper_tool_search to check prior decisions.

@@ -1,5 +1,8 @@
 (** The World Memory text that a Keeper's Librarian is given with its question. *)
 
+val max_bytes : int
+(** Bound including the untrusted-data notice, header and resource summary. *)
+
 val read
   :  reads_keeper:(string -> bool)
   -> base_path:string

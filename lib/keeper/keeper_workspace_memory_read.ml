@@ -2,11 +2,12 @@ let failure ~failure_class detail =
   Keeper_tool_execution.failure_data ~class_:failure_class ~message:detail
     (`Assoc ["ok", `Bool false; "error", `String detail])
 
-type selector = Inventory | Index | Briefing | Search of string | Detail of string
+type selector = Inventory | Index | Conflicts | Briefing | Search of string | Detail of string
 
 let selector = function
   | `Assoc [] -> Some Inventory
   | `Assoc [ "view", `String "index" ] -> Some Index
+  | `Assoc [ "view", `String "conflicts" ] -> Some Conflicts
   | `Assoc [ "view", `String "briefing" ] -> Some Briefing
   | `Assoc [ "query", `String query ] when String.trim query <> "" -> Some (Search query)
   | `Assoc [ "id", `String id ] when String.trim id <> "" -> Some (Detail id)
@@ -15,8 +16,7 @@ let selector = function
 (* Both storage backends implement keeper_workspace_memory_read.toml. *)
 let search_limit = 5
 
-(* The briefing is the World Memory digest. The World store has not rendered
-   one yet, or there is no World store. *)
+(* The Curator has no World Memory briefing. *)
 let no_digest_yet = `Assoc [ "status", `String "pending"; "briefing", `Null ]
 
 let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
@@ -60,7 +60,7 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
           , Option.fold ~none:`Null ~some:World_memory_types.world_digest_to_json
               (World_memory_digest.of_visible visible) )
         ])
-  | Index ->
+  | (Index | Conflicts) as view ->
     with_snapshot (fun visible edges ->
       let facts = visible.visible_facts in
       let conflicts = World_memory_view.contradictions ~facts edges in
@@ -68,14 +68,14 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
         `Assoc
           [ "from_fact_id", `String edge.from_fact_id; "to_fact_id", `String edge.to_fact_id ]
       in
-      `Assoc
-        [ "status", `String "available"
-        ; "claims", `List (List.map fact_json facts)
-        ; "conflicts", `List (List.map endpoints conflicts)
-        ; ( "index"
-          , `List
-              (List.map World_memory_types.index_entry_to_json visible.visible_entries) )
-        ])
+      let index =
+        if view = Index then
+          [ "claims", `List (List.map fact_json facts)
+          ; "index", `List (List.map World_memory_types.index_entry_to_json visible.visible_entries)
+          ]
+        else []
+      in
+      `Assoc ([ "status", `String "available"; "conflicts", `List (List.map endpoints conflicts) ] @ index))
   | Briefing ->
     with_snapshot (fun visible _edges ->
       let status, briefing =
@@ -122,6 +122,7 @@ let handle_curator ~reads_keeper ~base_path selection =
     match selection with
     | Inventory -> View.inventory ~reads_keeper ~base_path ()
     | Index -> View.summary ~reads_keeper ~base_path
+    | Conflicts -> View.conflicts ~reads_keeper ~base_path
     | Briefing -> Ok no_digest_yet
     | Search query -> View.search ~reads_keeper ~base_path ~query ~limit:search_limit
     | Detail id -> View.detail ~reads_keeper ~base_path ~id
@@ -135,7 +136,7 @@ let handle ~keeper_name ~base_path ~args =
   match selector args with
   | None ->
     failure ~failure_class:Tool_result.Policy_rejection
-      "Expected {}, a nonblank query, a nonblank id, or view=index|briefing; use one selector"
+      "Expected {}, a nonblank query, a nonblank id, or view=conflicts|index|briefing. Use one selector"
   | Some selection ->
     let reads_keeper = Keeper_access.reads_in_turn_of keeper_name in
     match Workspace_memory_ledger.read_source ~base_path with

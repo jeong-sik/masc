@@ -36,6 +36,7 @@ let retire base_path now fact_id to_lifecycle =
 
 let inventory = `Assoc []
 let index = `Assoc ["view", `String "index"]
+let conflicts = `Assoc ["view", `String "conflicts"]
 let detail id = `Assoc ["id", `String id]
 
 let read base_path args =
@@ -55,6 +56,11 @@ let check_conflicts base_path expected =
   let counts = read base_path inventory in
   check int "inventory count" (List.length expected) Json.(counts |> member "conflict_count" |> to_int);
   check bool "inventory omits conflict details" false (List.mem_assoc "conflicts" (Json.to_assoc counts));
+  let focused = read base_path conflicts in
+  check bool "the conflict read omits claim and resource bodies" true
+    (Json.member "claims" focused = `Null && Json.member "index" focused = `Null);
+  check pairs "the focused read names exactly the readable endpoints" expected
+    (List.map endpoints (items "conflicts" focused));
   let rows = read base_path index |> items "conflicts" in
   check pairs "the index names both shared, active endpoints" expected (List.map endpoints rows)
 ;;
@@ -130,6 +136,46 @@ let test_complete_terms_precede_partial_evidence () =
      && Json.member "all_terms_count" shortened = `Null)
 ;;
 
+let test_briefing_and_librarian_bounds () =
+  with_workspace @@ fun base_path ->
+  let module Index = Masc.World_memory_index in
+  let module Librarian = Masc.World_memory_librarian_index in
+  let claim i =
+    Printf.sprintf "Evidence %d %s" i (String.make (World.max_claim_bytes - 32) 'q')
+  in
+  for i = 1 to 5 do
+    ignore (publish base_path ~lifecycle:World.Canonical keeper_name (float_of_int i) (claim i))
+  done;
+  let sync now topic =
+    let item : Index.input =
+      { entry_id = "wiki:dock"; kind = World.Wiki_page; title = "Dock guide"
+      ; uri = "masc://wiki/dock"; summary = "Public schedules"; facets = [topic]; sha256 = None }
+    in
+    let _, _, digest, changed =
+      Index.sync ~base_path ~now ~actor:keeper_name ~unread:[] [item] |> world
+    in
+    digest, changed
+  in
+  let first, _ = sync 6. "schedule" in
+  let revised, changed = sync 7. "departure" in
+  check bool "changing only an indexed topic publishes the new briefing" true
+    (changed && first.digest_sha256 <> revised.digest_sha256
+     && String_util.contains_substring revised.rendered "departure");
+  let same, changed = sync 8. "departure" in
+  check bool "an unchanged index keeps the same digest" true
+    (not changed && same.digest_sha256 = revised.digest_sha256);
+  let briefing = read base_path (`Assoc ["view", `String "briefing"]) |> Json.member "briefing" in
+  check string "the reader sees the revised index" revised.digest_sha256 (field "digest_sha256" briefing);
+  let librarian = Librarian.read ~reads_keeper:(String.equal keeper_name) ~base_path |> world |> Option.get in
+  List.iter (fun (body, limit) ->
+    check bool "the whole envelope fits the consumer's budget" true (String.length body <= limit);
+    check bool "the newest claim survives intact and the oldest is omitted" true
+      (String_util.contains_substring body (claim 5)
+       && not (String_util.contains_substring body (claim 1))))
+    [ field "rendered" briefing, Masc.World_memory_digest.max_rendered_bytes
+    ; librarian, Librarian.max_bytes ]
+;;
+
 let test_retired_peers () =
   with_workspace @@ fun base_path ->
   let first = publish base_path keeper_name 1. "Open on Monday" in
@@ -185,6 +231,10 @@ let test_curator_and_corrupt_world () =
     | [group] -> field "id" group
     | _ -> fail "expected the Curator group"
   in
+  let focused = read base_path conflicts in
+  check (list string) "the Curator group is available without reading claims" [curator_id]
+    (List.map (field "id") (items "conflicts" focused));
+  check bool "the Curator conflict view omits claims" true (Json.member "claims" focused = `Null);
   let group = read base_path (detail curator_id) in
   check string "Curator IDs still open a group" "conflict" (field "kind" group);
   check int "both Curator members" 2 (items "members" group |> List.length);
@@ -201,13 +251,15 @@ let test_curator_and_corrupt_world () =
     let result = Reader.handle ~keeper_name ~base_path ~args in
     check bool "a corrupt relation fails the read even with a usable Curator ledger" true
       (result.disposition = Tool_result.Failed Tool_result.Dependency_unavailable))
-    [inventory; index; detail a]
+    [inventory; index; conflicts; detail a]
 ;;
 
 let () =
   run "Keeper shared memory reads"
     [ "conflicts",
       [ test_case "complete terms precede partial evidence" `Quick test_complete_terms_precede_partial_evidence
+      ; test_case "a changed index reaches both bounded memory readers" `Quick
+          test_briefing_and_librarian_bounds
       ; test_case "open both facts from the index" `Quick test_open_both_sides
       ; test_case "retired endpoints leave active reads" `Quick test_retired_peers
       ; test_case "Curator groups and unreadable World edges" `Quick test_curator_and_corrupt_world

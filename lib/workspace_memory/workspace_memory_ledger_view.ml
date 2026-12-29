@@ -180,7 +180,7 @@ let entries kind = function
     List.map (fun (id, text) -> { id; text; members = members by_id id }) (descriptions kind ledger)
 ;;
 
-let summary_projection ~ledger_sha256 ledger =
+let summary_projection ?(include_claims = true) ~ledger_sha256 ledger =
   let facts = Ledger.dispositions ledger in
   let rows kind =
     let by_id = index kind ~disposition:snd facts in
@@ -190,15 +190,18 @@ let summary_projection ~ledger_sha256 ledger =
       `Assoc ["id", `String id; "text", `String text; "members", `List references])
       (descriptions kind ledger)
   in
-  `Assoc ["status", `String "available";
-          "semantic_verification", `String "not_performed";
-          "ledger_sha256", `String ledger_sha256;
-          "claims", `List (rows Claim);
-          "conflicts", `List (rows Conflict);
-          "classified_count", `Int (List.length facts)]
+  `Assoc
+    ([ "status", `String "available"
+     ; "semantic_verification", `String "not_performed"
+     ; "ledger_sha256", `String ledger_sha256
+     ]
+     @ (if include_claims then ["claims", `List (rows Claim)] else [])
+     @ [ "conflicts", `List (rows Conflict)
+       ; "classified_count", `Int (List.length facts)
+       ])
 ;;
 
-let summary_with_load ~load ~reads_keeper ~base_path =
+let summary_read ~include_claims ~load ~reads_keeper ~base_path =
   match Ledger.observe_curator ~base_path with
   | Ledger.Missing -> Ok (`Assoc ["status", `String "missing"])
   | Ledger.Unavailable detail -> Error detail
@@ -206,10 +209,11 @@ let summary_with_load ~load ~reads_keeper ~base_path =
     let* ledger = load_observed ~load ~base_path
         ~ledger_sha256:descriptor.ledger_sha256 in
     let shown = Ledger.for_reader ~reads_keeper ledger in
-    Ok (summary_projection ~ledger_sha256:(Ledger.sha256 shown) shown)
+    Ok (summary_projection ~include_claims ~ledger_sha256:(Ledger.sha256 shown) shown)
 
-let summary ~reads_keeper ~base_path =
-  summary_with_load ~load:Ledger.load ~reads_keeper ~base_path
+let summary_with_load = summary_read ~include_claims:true
+let summary = summary_with_load ~load:Ledger.load
+let conflicts = summary_read ~include_claims:false ~load:Ledger.load
 
 let schema = "workspace.memory.inventory.v1"
 
@@ -268,8 +272,6 @@ let inventory ?(now = Unix.gettimeofday ()) ~reads_keeper ~base_path () =
         ])
 ;;
 
-let ranking_failure_logged = Atomic.make false
-
 let search_with_rank ~rank ~reads_keeper ~base_path ~query ~limit =
   if String.trim query = "" then Error "workspace memory query must be nonblank"
   else if limit <= 0 then Error "workspace memory result limit must be positive"
@@ -280,42 +282,27 @@ let search_with_rank ~rank ~reads_keeper ~base_path ~query ~limit =
       | `List rows -> List.map (fun row -> kind, row) rows
       | _ -> [] in
     let candidates = rows "claims" "claim" @ rows "conflicts" "conflict" in
-    let texts = List.map (fun (_, row) -> row |> member "text" |> to_string) candidates in
-    let ranked = match rank ~query texts with
-      | Ok ranked -> ranked
-      | Error error ->
-        if Atomic.compare_and_set ranking_failure_logged false true then
-          Log.Keeper.warn
-            "workspace memory search answers in store order; the ranking index failed \
-             (logged once per process): %s"
-            (Keeper_memory_search_index.error_to_string error);
-        [] in
-    (* As in personal memory search, literal matches cover short Korean words
-       and short ASCII terms that FTS5's trigram tokenizer cannot index. *)
-    let literal = List.mapi (fun ordinal text -> ordinal, text) texts
-      |> List.filter_map (fun (ordinal, text) ->
-           if String_util.contains_query_term_ci text query then Some ordinal else None) in
-    let fragments = List.map fst ranked in
-    let remaining = List.mapi (fun ordinal text -> ordinal, text) texts
-      |> List.filter_map (fun (ordinal, text) ->
-           if String_util.contains_all_query_terms_ci text query then Some ordinal else None) in
-    let taken = Array.make (List.length candidates) false in
-    let ordered = List.fold_left (fun ordered ordinal ->
-      if taken.(ordinal) then ordered else (taken.(ordinal) <- true; ordinal :: ordered))
-      [] (literal @ fragments @ remaining) |> List.rev in
-    let covered = Array.make (Array.length taken) false in
-    List.iter (fun i -> covered.(i) <- true) (literal @ remaining);
-    let complete, partial = List.partition (Array.get covered) ordered in
-    let selected = complete @ partial in
-    let candidates = Array.of_list candidates in
-    let matches = List.take limit selected |> List.map (fun ordinal ->
-      let kind, row = candidates.(ordinal) in
+    let claim_of (_, row) = row |> member "text" |> to_string in
+    let ranked =
+      Keeper_memory_search_match.select ~query ~claim_of
+        ~rank:(fun () -> rank ~query (List.map claim_of candidates)) candidates
+    in
+    let complete = ranked.whole @ ranked.all_terms in
+    (* A Curator fallback only publishes complete lexical matches. The
+       caller must know that missing fragments could not be ranked. *)
+    let selected, ranking_unavailable =
+      match ranked.coverage with
+      | Complete -> complete @ ranked.fragments, false
+      | Index_unavailable -> complete, true
+    in
+    let matches = List.take limit selected |> List.map (fun (kind, row) ->
       `Assoc ["kind", `String kind; "id", member "id" row; "text", member "text" row]) in
     Ok (`Assoc ["status", member "status" snapshot;
       "semantic_verification", `String "not_performed";
       "ledger_sha256", member "ledger_sha256" snapshot;
       "query", `String query; "total_matches", `Int (List.length selected);
       "all_terms_count", `Int (List.length complete);
+      "ranking_unavailable", `Bool ranking_unavailable;
       "query_truncated", `Bool false;
       "truncated", `Bool (List.length selected > List.length matches);
       "matches", `List matches])

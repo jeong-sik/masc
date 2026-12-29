@@ -235,7 +235,8 @@ let test_the_memory_block_is_bounded () =
   let claim_bytes = 300 in
   let total = 2 * bound / claim_bytes in
   let longer_than_the_block =
-    { (memory_fact (String.make bound 'y')) with
+    (* It would fit before XML escaping, but cannot be sent intact. *)
+    { (memory_fact (String.make (bound / 2) '&')) with
       last_seen = 200.0
     }
   in

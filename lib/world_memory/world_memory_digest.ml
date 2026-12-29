@@ -43,23 +43,29 @@ let newest_seq ~(facts : world_fact list) ~(entries : index_entry list) =
 
 let one_line = String.map (fun c -> if Char.code c < 0x20 || Char.code c = 0x7f then ' ' else c)
 
-(* Room for the line that says how many are left out. *)
-let rest_line_bytes = 96
-
-let within ~bytes ~rest lines =
-  let bytes = max rest_line_bytes bytes in
+(* Keep the lifecycle ordering, including when the omission count needs
+   more space. Do not format the tail of a large workspace for every turn. *)
+let within ~bytes ~rest ~render rows =
+  let size line = 1 + String.length line in
+  let rec finish shown used count =
+    let notice = Printf.sprintf "- ... (+%d more %s)" count rest in
+    if used + size notice <= bytes
+    then List.rev (notice :: shown)
+    else
+      match shown with
+      | [] -> []
+      | line :: earlier -> finish earlier (used - size line) (count + 1)
+  in
   let rec take shown used = function
     | [] -> List.rev shown
-    | line :: later ->
-      let used = used + 1 + String.length line in
-      let reserved = if List.is_empty later then 0 else rest_line_bytes in
-      if used + reserved <= bytes
-      then take (line :: shown) used later
-      else
-        List.rev
-          (Printf.sprintf "- ... (+%d more %s)" (1 + List.length later) rest :: shown)
+    | row :: later ->
+      let line = render row in
+      let next = used + size line in
+      if next <= bytes
+      then take (line :: shown) next later
+      else finish shown used (1 + List.length later)
   in
-  take [] 0 lines
+  take [] 0 rows
 ;;
 
 (* The hash covers what the bounded text leaves out. *)
@@ -69,9 +75,10 @@ let sha256 ~facts ~entries =
       (Printf.sprintf "F|%s|%s|%s|%s|%d\n" fact.fact_id (lifecycle_to_string fact.lifecycle)
          (scope_to_string fact.scope) fact.claim fact.revision)
   and add_entry hash (entry : index_entry) =
+    (* Summaries and facets affect search and the rendered topics even
+       when the URI and the underlying artifact hash are unchanged. *)
     Agent_core_sha256.feed_string hash
-      (Printf.sprintf "I|%s|%s|%s|%s|%s\n" entry.entry_id (index_entry_kind_to_string entry.kind)
-         entry.title entry.uri (Option.value ~default:"" entry.sha256))
+      ("I|" ^ Yojson.Safe.to_string (index_entry_to_json entry) ^ "\n")
   in
   let hash = List.fold_left add_fact (Agent_core_sha256.init ()) facts in
   List.fold_left add_entry hash entries |> Agent_core_sha256.get |> Agent_core_sha256.to_hex
@@ -125,10 +132,10 @@ let digest ~revision ~facts ~entries =
     | _ :: _, _ | _, _ :: _ ->
       let index_line = index_line kinds entries in
       within
-        ~bytes:(max_rendered_bytes - String.length index_line - 256)
+        ~bytes:(max_rendered_bytes - String.length header - 1 - String.length index_line)
         ~rest:
           "active world fact(s); query masc://world-memory/claims or keeper_workspace_memory_read"
-        (List.map fact_line facts)
+        ~render:fact_line facts
       @ [ index_line ]
   in
   ( header

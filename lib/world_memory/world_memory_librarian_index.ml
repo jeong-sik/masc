@@ -33,13 +33,12 @@ let render ~facts ~entries =
       kinds.wiki kinds.artifacts kinds.resources
   in
   let around =
-    String.length header + String.length untrusted_notice + String.length resources + 16
+    String.length header + String.length untrusted_notice + String.length resources + 2
   in
   let facts =
     World_memory_digest.facts_by_rank facts
-    |> List.map fact_line
-    |> World_memory_digest.within
-         ~bytes:(max 256 (max_bytes - around))
+    |> World_memory_digest.within ~render:fact_line
+         ~bytes:(max_bytes - around)
          ~rest:"canonical world fact(s); query keeper_workspace_memory_read"
   in
   String.concat "\n" ((header :: untrusted_notice :: facts) @ [ resources ])

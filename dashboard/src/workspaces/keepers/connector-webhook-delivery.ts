@@ -38,7 +38,7 @@ export function DeliveryHistory({ evidence }: { readonly evidence: Pick<WebhookR
     <summary>수신 이력 · ${attempts.length < delivery.count
       ? `전체 ${delivery.count.toLocaleString()}회 중 최근 ${attempts.length}회`
       : `총 ${delivery.count}회`}</summary>
-    <ol reversed start=${delivery.count} aria-label="수신 시각">
+    <ol reversed start=${delivery.count} tabIndex=${0} aria-label="수신 시각">
       ${attempts.map(a => html`<li key=${a.number} value=${a.number}>
         ${when(a.at)} <small>${a.number === 1 ? '최초 수신' : '재수신'}</small>
       </li>`)}

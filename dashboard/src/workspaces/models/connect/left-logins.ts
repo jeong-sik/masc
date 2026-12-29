@@ -87,24 +87,30 @@ export function LeftLogins({ session, connections, query }: { readonly session: 
   const [read, setRead] = useState<Result<readonly LeftLogin[], ApiError> | null>(null)
   const [isOpen, setIsOpen] = useState(false)
   const reading = useRef<AbortController | null>(null)
+  const mountedRef = useRef(true)
   const look = useCallback(async () => {
+    if (!mountedRef.current) return
     reading.current?.abort()
     const mine = new AbortController()
     reading.current = mine
     const answer = await fetchLeft(mine.signal)
-    if (reading.current === mine) setRead(answer)
+    if (mountedRef.current && reading.current === mine) setRead(answer)
+  }, [])
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      reading.current?.abort()
+      reading.current = null
+    }
   }, [])
   // What is offered above changes with each look, and what is left over with it.
   useEffect(() => { void look() }, [look, connections])
-  useEffect(() => () => {
-    reading.current?.abort()
-    reading.current = null
-  }, [])
   if (read === null) return null
   if (!read.ok) {
     return html`
-      <div className="mdl-note" role="alert">
-        <p className="mdl-note-text">${say('남은 로그인 폴더를 읽지 못했습니다.', 'Could not read the login folders that are left.')} ${read.error.message}</p>
+      <div className="mdl-note">
+        <p className="mdl-note-text" role="alert">${say('남은 로그인 폴더를 읽지 못했습니다.', 'Could not read the login folders that are left.')} ${read.error.message}</p>
         <div className="mdl-note-acts"><${Press} onPress=${() => { void look() }}>${say('다시 불러오기', 'Reload')}<//></div>
       </div>
     `

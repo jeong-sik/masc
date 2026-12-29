@@ -1,6 +1,7 @@
 /** Asks before a login that no account uses is removed, and says how that went. */
 
 import { useEffect, useRef, useState } from 'react'
+import { currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import { html } from '../../../lib/html'
 import { preventRepeatedEnter } from '../../../lib/keyboard'
 import { say } from '../words'
@@ -33,12 +34,17 @@ export function LoginRemoval({ found, id, onRemoved, onLook, onKeep }: {
   const remove = async () => {
     if (removingRef.current) return
     removingRef.current = true
+    const startEpoch = currentSessionEpoch()
     setRemoval({ kind: 'removing' })
     let handled = false
     try {
       const answer = await removeKeptLogin(found.service, id)
       handled = true
-      if (!mountedRef.current) return
+      if (!isEpochCurrent(startEpoch)) return
+      if (!mountedRef.current) {
+        if (answer.kind !== 'failed') onLook()
+        return
+      }
       switch (answer.kind) {
         case 'removed':
         case 'not_there':
@@ -61,7 +67,7 @@ export function LoginRemoval({ found, id, onRemoved, onLook, onKeep }: {
       }
     } finally {
       removingRef.current = false
-      if (!handled && mountedRef.current) setRemoval({ kind: 'unheard' })
+      if (!handled && mountedRef.current && isEpochCurrent(startEpoch)) setRemoval({ kind: 'unheard' })
     }
   }
   const removing = removal.kind === 'removing'

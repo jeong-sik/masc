@@ -37,7 +37,7 @@ import {
 import { MusicOpenButton } from '../common/music-open'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { MidiScorePlayer, formatPlaybackTime } from '../common/alphatab-score'
-import { useCopyFeedback } from '../common/copyable-code'
+import { useCopyFeedback } from '../common/use-copy-feedback'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import { previewTrigger } from '../primitives/chat-preview-modal'
 import { MediaLightbox } from '../common/media-lightbox'

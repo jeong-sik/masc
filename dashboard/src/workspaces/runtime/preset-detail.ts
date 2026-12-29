@@ -529,8 +529,8 @@ export function PresetDetail({ name, catalog, promptDrafts, canEdit, busy, onRes
           </div>
         `}
         ${pending === 'restore' && html`
-          <div className="ap-inline-panel" data-testid="preset-restore-confirm" role="alert">
-            <div style=${noteStyle}>
+          <div className="ap-inline-panel" data-testid="preset-restore-confirm">
+            <div role="alert" style=${noteStyle}>
               지금 상태를 <span className="mono">${AUTOSAVE_PRESET}</span>에 저장하고(이전 <span className="mono">${AUTOSAVE_PRESET}</span>는 덮어씁니다) <span className="mono">${name}</span>을 적용합니다.
               모델 순서, 내부 작업, 공유 프롬프트는 이 프리셋대로 맞추고, Keeper 지시문은 각 Keeper를 다시 켤 때 적용됩니다.
               ${show !== null && html`<${JobsBackToDefault} jobs=${show.jobs_back_to_default} />`}
@@ -540,7 +540,7 @@ export function PresetDetail({ name, catalog, promptDrafts, canEdit, busy, onRes
               `}
             </div>
             <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-              <button type="button" className="btn-primary" data-testid="preset-restore-go" disabled=${busy || !current} onClick=${() => void run('restore')}>복원</button>
+              <button type="button" className="btn-primary" data-testid="preset-restore-go" disabled=${busy || !current} onKeyDown=${preventRepeatedEnter} onClick=${() => void run('restore')}>복원</button>
               <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => setPending(null)}>취소</button>
             </div>
           </div>

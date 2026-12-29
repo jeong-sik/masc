@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as clipboard from '../../components/common/copyable-code'
 import { html } from '../../lib/html'
 import { formatPayloadPreview, WebhookOutput, webhookResult } from './connector-webhook-output'
 import type { WebhookReceiptSource } from './external-activity'
@@ -11,7 +12,11 @@ function show(payload: unknown, source: WebhookReceiptSource = { kind: 'sender',
     className="ct-receipt-json" />`)
 }
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
 
 describe('verified webhook receipt presentations', () => {
   it('names the delivery only when the sender gave one', () => {
@@ -179,5 +184,50 @@ describe('verified webhook receipt presentations', () => {
     expect(own?.kind === 'list' && own.items[0]?.href).toBe('https://github.com/octo/repo/releases/tag/v1.2.0')
     const other = release('https://github.com/elsewhere/repo/releases/tag/v1.2.0')
     expect(other?.kind === 'list' && other.items[0]?.href).toBeNull()
+  })
+
+  it('resets ReceiptHeader copy feedback after the timeout and makes scrollable JSON and delivery history keyboard-focusable', async () => {
+    vi.useFakeTimers()
+    const copySpy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    const view = render(html`<${WebhookOutput}
+      evidence=${{
+        ...slack({ type: 'unknown', text: 'hello' }),
+        eventId: 'evt-1',
+        runId: 'default',
+        installationId: 'inst-1',
+        bindingId: 'bind-1',
+        outputId: 'slack',
+        source: { kind: 'sender', deliveryId: 'd-1' },
+        bodySha256: 'a'.repeat(64),
+        delivery: { count: 2, firstAt: 1700000000, lastAt: 1700000060 },
+        attempts: [{ number: 2, at: 1700000060 }, { number: 1, at: 1700000000 }],
+      }}
+      className="ct-receipt-json"
+    />`)
+
+    // Scrollable <pre> and delivery <ol> are keyboard-focusable without overriding native semantics
+    const pre = view.container.querySelector<HTMLPreElement>('pre.ct-receipt-json')!
+    expect(pre.tabIndex).toBe(0)
+    expect(pre.getAttribute('aria-label')).toBe('수신 JSON')
+    expect(pre.getAttribute('role')).toBeNull()
+
+    const list = view.container.querySelector<HTMLOListElement>('.wh-receipts ol')!
+    expect(list.tabIndex).toBe(0)
+    expect(list.getAttribute('aria-label')).toBe('수신 시각')
+    expect(list.getAttribute('role')).toBeNull()
+
+    // Copy button shows feedback and resets back to 'JSON 복사' after 1500ms
+    const copyBtn = view.getByRole('button', { name: 'JSON 복사' })
+    await act(async () => { fireEvent.click(copyBtn) })
+    expect(copySpy).toHaveBeenCalledTimes(1)
+    expect(copyBtn.textContent).toContain('복사됨')
+    await act(async () => { vi.advanceTimersByTime(1500) })
+    expect(copyBtn.textContent).toContain('JSON 복사')
+
+    // Failure feedback also resets cleanly
+    await act(async () => { fireEvent.click(copyBtn) })
+    expect(copyBtn.textContent).toContain('복사 실패 · 직접 선택해 주세요')
+    await act(async () => { vi.advanceTimersByTime(1500) })
+    expect(copyBtn.textContent).toContain('JSON 복사')
   })
 })

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as images from '../../components/attachments/validation'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
+import { err, ok } from '../../lib/result'
 import { designBoardPath, designDraftLink, designStoryLink } from '../../routes/paths'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -15,14 +16,17 @@ import { chatFrame, chatResponse, runStarted } from '../../test-support/keeper-r
 import { isKeepersRosterGqlUrl, makeKeepersRosterGqlEnvelope } from '../../test-support/keepers-graphql'
 import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
-import type { Card, Pin, Shot } from './design-answers'
+import type { Card, Pin, Release, Shot } from './design-answers'
 import { DesignBoard, type Board } from './design-board'
 import { DesignCases } from './design-cases'
 import { ImplementationEditor } from './design-implementation'
 import { revisionScrollTop, scaleFor, zoomIn, zoomOut } from './design-lie'
+import type { Line } from './design-line'
 import { frameLabel, frameName, zoomLabel } from './design-look'
 import { DesignReaders } from './design-readers'
+import { ReleaseFiles } from './design-release-files'
 import { messageOf as revisionMessageOf, pinContext, pinLabel, revisionRecipients } from './design-revision'
+import { SourceButton } from './design-sources'
 import { stageHotkeyOf } from './design-stand'
 import { messageOf as startMessageOf } from './design-start'
 import type { Design, Known } from './design-store'
@@ -641,5 +645,72 @@ describe('design-board UX interactions', () => {
     })
     await screen.findByText('Keeper 권한을 변경하지 못했습니다.')
     expect(removeButton.disabled).toBe(false)
+  })
+
+  it('scopes role="alert" to error text and keeps retry buttons outside in ReleaseFiles and SourceButton', async () => {
+    const release: Release = {
+      version: '1.0.0', draft: 1, kind: 'web', at: START, who: 'bakery',
+      chosen: null, tar: 'a'.repeat(64), bytes: 100,
+    }
+    let releaseReadCount = 0
+    const releaseLine = {
+      readIfCurrent: vi.fn(async (kind: string) => {
+        if (kind === 'release_files') {
+          releaseReadCount += 1
+          if (releaseReadCount === 1) return err('파일 목록을 읽지 못했습니다.')
+          return ok({
+            tar: release.tar,
+            files: [{ path: 'index.html', from: 0, bytes: 10, sha: 'b'.repeat(64), text: true }],
+          })
+        }
+        return err('파일 본문을 읽지 못했습니다.')
+      }),
+    } as unknown as Line
+
+    render(html`<${ReleaseFiles} line=${releaseLine} design="slow-bread" release=${release} />`)
+    fireEvent.click(screen.getByRole('button', { name: '파일 보기' }))
+    const listAlert = await screen.findByRole('alert')
+    const listRetry = screen.getByRole('button', { name: '다시 읽기' })
+    expect(listAlert.textContent).toBe('파일 목록을 읽지 못했습니다.')
+    expect(listAlert.contains(listRetry)).toBe(false)
+
+    // Retry loads file list; selecting a file whose read fails also keeps retry button outside role="alert".
+    fireEvent.click(listRetry)
+    const picker = await screen.findByRole('combobox', { name: '파일 선택' })
+    fireEvent.change(picker, { target: { value: 'index.html' } })
+    const fileAlert = await screen.findByRole('alert')
+    const fileRetry = screen.getByRole('button', { name: '다시 읽기' })
+    expect(fileAlert.textContent).toBe('파일 본문을 읽지 못했습니다.')
+    expect(fileAlert.contains(fileRetry)).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+
+    let sourceReadCount = 0
+    const sourceLine = {
+      readIfCurrent: vi.fn(async () => {
+        sourceReadCount += 1
+        if (sourceReadCount === 1) return err('연결 정보를 읽지 못했습니다.')
+        return ok({ revision: 1, view: undefined, behavior: undefined })
+      }),
+      act: vi.fn(async () => ({ kind: 'refused' as const, say: '연결 저장에 실패했습니다.' })),
+    } as unknown as Line
+
+    render(html`
+      <${SourceButton} line=${sourceLine} fields=${{ design: 'slow-bread', draft: 1, frame: '390' }} mark="header.hero" name="히어로" />
+    `)
+    fireEvent.click(screen.getByRole('button', { name: '코드 연결' }))
+    const readAlert = await screen.findByRole('alert')
+    const readRetry = screen.getByRole('button', { name: '다시 읽기' })
+    expect(readAlert.textContent).toBe('연결 정보를 읽지 못했습니다.')
+    expect(readAlert.contains(readRetry)).toBe(false)
+
+    // Retry loads editor; a failed save keeps the reload button outside role="alert".
+    fireEvent.click(readRetry)
+    const viewInput = await screen.findByLabelText('화면 코드')
+    fireEvent.input(viewInput, { target: { value: 'https://example.org/view' } })
+    fireEvent.click(screen.getByRole('button', { name: '연결 저장' }))
+    const saveAlert = await screen.findByRole('alert')
+    const reloadButton = screen.getByRole('button', { name: '저장된 주소 다시 읽기' })
+    expect(saveAlert.textContent).toBe('연결 저장에 실패했습니다.')
+    expect(saveAlert.contains(reloadButton)).toBe(false)
   })
 })

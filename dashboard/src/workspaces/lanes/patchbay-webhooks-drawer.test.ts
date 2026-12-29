@@ -899,4 +899,56 @@ describe('the webhook drawer', () => {
     expect(view.getByTestId(`pb-log-row-${idIn}`)).not.toBeNull()
     expect(document.activeElement).toBe(installSelect)
   })
+
+  it('exposes bound signal bridge command pre as keyboard-scrollable with an accessible name', async () => {
+    const signalDecl: WebhookDeclarationInventory = {
+      ...multiPortWebhookDecl,
+      installationId: 'signal-hub',
+      packageId: 'signal-triggers',
+      fileName: 'signal-hub.toml',
+      sourcePath: '/cfg/lane-addons/signal-hub.toml',
+      bindings: [
+        {
+          id: 'audio-freq',
+          identity: { kind: 'installation' },
+          direction: 'inbound',
+          port: 'audio_freq',
+          destination: null,
+          endpointPath: '/api/v1/lane-webhooks/signal-hub/audio-freq',
+          patchbayJack: 'addon:ops/signal-hub.out.audio_freq',
+          protocol: 'masc_v1',
+          secretName: 'audio_freq_key',
+          timestampToleranceSeconds: null,
+          deliverWhen: {},
+          eventKey: [],
+          credentialStatus: 'ready',
+          canProvision: true,
+        },
+      ],
+    }
+
+    const view = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true}
+        declarations=${[signalDecl]}
+        loading=${false}
+        error=${null}
+        selectedInstallationId="signal-hub"
+        onSelectInstallation=${vi.fn()}
+        onClose=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-mode-signals'))
+    })
+
+    const audioCard = view.getByTestId('pb-sig-card-audio_freq')
+    const cmdPre = audioCard.querySelector<HTMLPreElement>('pre.pb-sig-cmd')
+    expect(cmdPre).not.toBeNull()
+    expect(cmdPre?.tabIndex).toBe(0)
+    expect(cmdPre?.getAttribute('role')).toBe('group')
+    expect(cmdPre?.getAttribute('aria-label')).toContain('브리지 실행 명령')
+  })
 })

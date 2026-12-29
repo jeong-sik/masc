@@ -57,8 +57,8 @@ export type MemoryCorrectionAnswer =
   | { readonly kind: 'already_corrected' }
   /** Nothing was written: the fact is no longer in Memory. */
   | { readonly kind: 'not_current' }
-  /** Nothing was written. */
-  | { readonly kind: 'refused'; readonly text: string }
+  /** Nothing was written. `invalidInput` is true only when the typed claim itself was rejected. */
+  | { readonly kind: 'refused'; readonly text: string; readonly invalidInput: boolean }
   | { readonly kind: 'recovery'; readonly receipt: RetractionRecovery }
   /** It is not known whether anything was written. */
   | { readonly kind: 'unanswered' }
@@ -70,6 +70,7 @@ function correctionFailure(error: ApiError): MemoryCorrectionAnswer {
     case 'memory_claim_rests_on_fact':
       return {
         kind: 'refused',
+        invalidInput: true,
         text: '이 기억을 근거로 한 다른 기억과 같은 글입니다. 저장하면 두 기억이 모두 사라지므로 다르게 적어 주세요.',
       }
     case 'memory_unwritable':
@@ -78,6 +79,7 @@ function correctionFailure(error: ApiError): MemoryCorrectionAnswer {
       if (!isRecord(error.body) || 'effect_disposition' in error.body) return { kind: 'unanswered' }
       return {
         kind: 'refused',
+        invalidInput: false,
         text: error.body.unwritable === 'keeper_not_registered'
           ? '실행 중이 아닌 Keeper의 기억은 고칠 수 없습니다. Keeper를 시작한 뒤 다시 저장하세요.'
           : `지금은 이 Keeper의 기억을 저장할 수 없습니다. (${String(error.body.unwritable)})`,
@@ -95,14 +97,19 @@ function correctionFailure(error: ApiError): MemoryCorrectionAnswer {
       // that raised or a proxy in between, and the write may have been made.
       return error.code === null
         ? { kind: 'unanswered' }
-        : { kind: 'refused', text: `저장하지 못했습니다: ${error.message}` }
+        : { kind: 'refused', invalidInput: false, text: `저장하지 못했습니다: ${error.message}` }
     case 'unauthorized':
     case 'forbidden':
     case 'csrf_rejected':
     case 'not_found':
     case 'conflict_cas':
+      return { kind: 'refused', invalidInput: false, text: `저장하지 못했습니다: ${error.message}` }
     case 'validation':
-      return { kind: 'refused', text: `저장하지 못했습니다: ${error.message}` }
+      return {
+        kind: 'refused',
+        invalidInput: error.status === 400 && error.code === 'invalid_request',
+        text: `저장하지 못했습니다: ${error.message}`,
+      }
   }
 }
 

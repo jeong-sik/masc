@@ -104,3 +104,19 @@
   .pb-wait header strong:last-child { margin-inline-start: 0; }
   .pb-wait th span { display: block; }
 }
+@media (forced-colors: active) {
+  .pb-wait-bar {
+    border: 1px solid CanvasText;
+    background-color: Canvas;
+    forced-color-adjust: none;
+  }
+  .pb-wait-bar i,
+  .pb-wait-key span::before {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+    box-sizing: border-box;
+  }
+  .pb-wait [data-part="run"] { --pb-part: Highlight; }
+  .pb-wait [data-part="busy"] { --pb-part: CanvasText; }
+  .pb-wait-key span:not([data-part])::before { background-color: Canvas; }
+}

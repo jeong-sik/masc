@@ -977,7 +977,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                         </label>
                         ${error !== null && html`<span className="ap-error" role="alert">${error}</span>`}
                         ${bridgeCmd !== null && html`
-                          <pre className="pb-sig-cmd"><code>${bridgeCmd}</code></pre>
+                          <pre className="pb-sig-cmd" tabIndex=${0} role="group" aria-label=${`${tr.label} 브리지 실행 명령`}><code>${bridgeCmd}</code></pre>
                         `}
                         <div className="pb-sig-actions">
                           ${canPoke

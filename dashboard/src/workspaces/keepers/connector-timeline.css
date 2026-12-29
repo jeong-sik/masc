@@ -154,7 +154,7 @@
 }
 .ct-webhook-filter button:hover { background: var(--ct-wash); }
 .ct-webhook-filter button:focus-visible { outline: 2px solid var(--focus); }
-.ap-shell[data-mobile="true"] .ct-webhook-filter { min-height: 40px; }
+.ap-shell[data-mobile="true"] .ct-webhook-filter { min-height: var(--mobile-touch-target-min); }
 .ct-coverage, .ct-advanced { display: contents; }
 .ct-controls button.ct-more-filters, .ct-coverage-toggle { display: none; }
 .ct-notice button { color: var(--info-fg); cursor: pointer; }
@@ -477,6 +477,7 @@
 .ct-receipt-body { grid-column: 2; min-width: 0; overflow-wrap: anywhere; margin-bottom: var(--sp-3); padding: var(--sp-3); border-radius: var(--radius-md); background: var(--bg-2); border: 1px solid var(--line-1); font-size: var(--fs-12); }
 .ct-receipt-error { color: var(--err-fg); }
 .ct-receipt-json { margin: 0; padding: var(--sp-2); max-height: 20rem; overflow: auto; border-radius: var(--radius-sm); background: var(--bg-1); border: 1px solid var(--line-1); font-family: var(--font-mono, monospace); font-size: var(--fs-12); line-height: 1.5; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+.ct-receipt-json:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .ct-service svg { flex: none; }
 .ct-flow-short { display: none; }
 

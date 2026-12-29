@@ -250,7 +250,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const [diagram, setDiagram] = useState(false)
   const [kbdModuleId, setKbdModuleId] = useState<string | null>(null)
   const [subscriptionsSaving, setSubscriptionsSaving] = useState(false)
-  const subscriptionsSavingRef = useRef(false)
+  const subscriptionsSavingRef = useRef<symbol | null>(null)
   const [impactRead, refreshImpact] = useReducer((request: number) => request + 1, 0)
   /** Declaration saves answered after their card was gone: the card that is drawn then reads its file again. */
   const [lateDeclarationSaves, setLateDeclarationSaves] = useState(0)
@@ -277,11 +277,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const restoreRestartFocusRef = useRef(false)
   const filterInputRef = useRef<HTMLInputElement>(null)
   // The ref stops a second click before the disabled button renders.
-  const restartSendingRef = useRef<string | null>(null)
+  const restartSendingRef = useRef<symbol | null>(null)
   const [restartSending, setRestartSending] = useState<string | null>(null)
-  const detachSendingRef = useRef<Set<string>>(new Set())
+  const detachSendingRef = useRef<Map<string, symbol>>(new Map())
   const [detachSending, setDetachSending] = useState<ReadonlySet<string>>(() => new Set())
-  const observingRef = useRef<Set<string>>(new Set())
+  const observingRef = useRef<Map<string, symbol>>(new Map())
   const [observingIds, setObservingIds] = useState<ReadonlySet<string>>(() => new Set())
   useEffect(() => {
     if (restartConfirm !== null || !restoreRestartFocusRef.current) return
@@ -432,7 +432,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setDetachSending(new Set())
     observingRef.current.clear()
     setObservingIds(new Set())
-    subscriptionsSavingRef.current = false
+    subscriptionsSavingRef.current = null
     setSubscriptionsSaving(false)
     setBanner(null)
     if (!canUseAddons) {
@@ -563,8 +563,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // A save replaces the whole configuration and names the revision this render read. The configuration is read
   // again after it, also when it was refused: a refusal usually means the file moved since.
   const saveSubscriptions = async (config: SubscriptionConfig, next: readonly LaneSubscription[], done: string) => {
-    if (!hasAdminAddonAccess() || subscriptionsSavingRef.current) return
-    subscriptionsSavingRef.current = true
+    if (!hasAdminAddonAccess() || subscriptionsSavingRef.current !== null) return
+    const token = Symbol('subscriptions-save')
+    subscriptionsSavingRef.current = token
     const startEpoch = currentSessionEpoch()
     setSubscriptionsSaving(true)
     try {
@@ -576,7 +577,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       // refused or whose answer was lost, since the file may have moved either way, and whether or not this
       // tab is still open when the answer comes.
       resourceCache.invalidateKey(KEEPER_ADDON_SUBSCRIPTIONS_KEY)
-      if (!mountedRef.current) return
+      if (!mountedRef.current || subscriptionsSavingRef.current !== token || !hasAdminAddonAccess()) return
       refreshImpact()
       if (res.ok) {
         setBanner(null)
@@ -588,8 +589,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
       // still shows would be refused.
       await loadAddons('manual')
     } finally {
-      if (isEpochCurrent(startEpoch)) {
-        subscriptionsSavingRef.current = false
+      if (isEpochCurrent(startEpoch) && subscriptionsSavingRef.current === token) {
+        subscriptionsSavingRef.current = null
         if (mountedRef.current) setSubscriptionsSaving(false)
       }
     }
@@ -927,12 +928,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const handleDetach = async (instanceId: string) => {
     if (!hasAdminAddonAccess() || !currentWorker(instanceId) || detachSendingRef.current.has(instanceId)) return
-    detachSendingRef.current.add(instanceId)
+    const token = Symbol('detach')
+    detachSendingRef.current.set(instanceId, token)
     setDetachSending((prev) => new Set(prev).add(instanceId))
     const startEpoch = currentSessionEpoch()
     try {
       const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/detach', { instance_id: instanceId })
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || detachSendingRef.current.get(instanceId) !== token || !hasAdminAddonAccess()) return
       if (!res.ok) {
         setBanner({ kind: 'err', text: `실행을 종료하지 못했습니다. ${res.error.message}` })
         return
@@ -941,7 +943,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       pushShellToast(`${instanceId} 연결 해제 요청 완료.`, 'success')
       void loadAddons('manual')
     } finally {
-      if (isEpochCurrent(startEpoch)) {
+      if (isEpochCurrent(startEpoch) && detachSendingRef.current.get(instanceId) === token) {
         detachSendingRef.current.delete(instanceId)
         if (mountedRef.current) {
           setDetachSending((prev) => {
@@ -957,12 +959,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const handleRestart = async (instanceId: string) => {
     if (!hasAdminAddonAccess() || !currentWorker(instanceId) || restartSendingRef.current !== null) return
-    restartSendingRef.current = instanceId
+    const token = Symbol('restart')
+    restartSendingRef.current = token
     setRestartSending(instanceId)
     const startEpoch = currentSessionEpoch()
     try {
       const res = await apiMutate<unknown>('POST', RESTART_PATH, { instance_id: instanceId })
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || restartSendingRef.current !== token || !hasAdminAddonAccess()) return
       if (!res.ok) {
         setBanner({ kind: 'err', text: `다시 시작 실패: ${res.error.message}` })
         return
@@ -973,7 +976,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       pushShellToast(`${instanceId} 다시 시작을 요청했습니다.`, 'success')
       void loadAddons('manual')
     } finally {
-      if (isEpochCurrent(startEpoch) && restartSendingRef.current === instanceId) {
+      if (isEpochCurrent(startEpoch) && restartSendingRef.current === token) {
         restartSendingRef.current = null
         if (mountedRef.current) setRestartSending(null)
       }
@@ -982,19 +985,20 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const handleObserve = async (instanceId: string) => {
     if (!canWriteWorkspaceContent(authSession.peek()) || !currentWorker(instanceId) || observingRef.current.has(instanceId)) return
-    observingRef.current.add(instanceId)
+    const token = Symbol('observe')
+    observingRef.current.set(instanceId, token)
     setObservingIds((prev) => new Set(prev).add(instanceId))
     const startEpoch = currentSessionEpoch()
     try {
       const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/observe', { instance_id: instanceId })
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || observingRef.current.get(instanceId) !== token || !canWriteWorkspaceContent(authSession.peek())) return
       if (!res.ok) {
         setBanner({ kind: 'err', text: `관측 트리거 실패: ${res.error.message}` })
         return
       }
       void loadAddons('manual')
     } finally {
-      if (isEpochCurrent(startEpoch)) {
+      if (isEpochCurrent(startEpoch) && observingRef.current.get(instanceId) === token) {
         observingRef.current.delete(instanceId)
         if (mountedRef.current) {
           setObservingIds((prev) => {

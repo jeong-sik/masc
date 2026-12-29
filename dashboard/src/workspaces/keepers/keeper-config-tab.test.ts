@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-libra
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
-import { makeSignedInSession } from '../../test-support/auth-session'
+import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { sayYes } from '../../test-support/confirm'
 import {
   gqlScheduledAutomationPageData,
@@ -958,6 +958,68 @@ describe('Keeper connections', () => {
     act(() => { bumpSessionEpoch() })
     await waitFor(() => expect(saveClient.getAttribute('aria-disabled')).toBe('false'))
     resolveClient!(json({ ok: true }))
+  })
+
+  it('drops stale named-account refresh settlement after an A->B->A lock toggle within the same epoch', async () => {
+    const accounts = [
+      { account: 'default', tool_count: 1, discovered_at: 1 },
+      { account: 'work', tool_count: 1, discovered_at: 1 },
+    ]
+    const resolvers: Array<(r: Response) => void> = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/config/schema')) return envelope(CONTEXT_AND_ACTIVATION_SCHEMA)
+      if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
+      if (url.endsWith('/webhooks')) return json({ keeper: 'alpha', complete: true, connections: [] })
+      if (url.includes('/slack-guests')) return json({ grants: [], invitations: [], owner: { state: 'unregistered' } })
+      if (url.includes('/graphql')) {
+        return json({ data: {
+          gateConnectors: [],
+          keeperGroups: { __typename: 'KeeperGroupsSnapshot', groups: [], configuredKeeperNames: ['alpha'] },
+        } })
+      }
+      if (url.endsWith('/composite')) return json({ secret_projection: { error: null, saved_env: [] } })
+      if (url.includes('/attached-tools')) {
+        return json({
+          providers: [{ ...slack, attached: true, enabled: true, tools: ['a'], accounts }],
+        })
+      }
+      const path = new URL(url, 'http://localhost').pathname
+      if (path.endsWith('/identity-refresh') && init?.method === 'POST') {
+        return new Promise<Response>((resolve) => { resolvers.push(resolve) })
+      }
+      return json({ ok: true })
+    })
+
+    const { view } = renderAlpha()
+    fireEvent.click(await view.findByRole('button', { name: 'Slack work 계정 도구 갱신' }))
+    await waitFor(() => expect(resolvers).toHaveLength(1))
+
+    // A -> B -> A permission toggle within the same sessionEpoch resets busy state and reloads providers
+    act(() => { authSession.value = makePlayerSession() })
+    act(() => { authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-keeper-admin' }) })
+
+    // Start Request 2 on the restored view
+    fireEvent.click(await view.findByRole('button', { name: 'Slack work 계정 도구 갱신' }))
+    await waitFor(() => expect(resolvers).toHaveLength(2))
+    expect(view.getByRole('button', { name: 'Slack default 계정 연결 해제' }).getAttribute('aria-disabled')).toBe('true')
+
+    // Stale Request 1 failing must neither surface an error alert nor unlock Request 2
+    await act(async () => {
+      resolvers[0]!(json({ error: { message: 'stale refresh error' } }, 400))
+    })
+    expect(within(view.getByTestId('keeper-service-logins')).queryByRole('alert')).toBeNull()
+    expect(view.queryByRole('alert')).toBeNull()
+    expect(view.queryByText(/stale refresh error/)).toBeNull()
+    expect(view.getByRole('button', { name: 'Slack default 계정 연결 해제' }).getAttribute('aria-disabled')).toBe('true')
+
+    // Settling Request 2 unlocks cleanly
+    await act(async () => {
+      resolvers[1]!(json({ ok: true }))
+    })
+    await waitFor(() => {
+      expect(view.getByRole('button', { name: 'Slack default 계정 연결 해제' }).getAttribute('aria-disabled')).toBe('false')
+    })
   })
 
   it('KeeperWebhooksCard marks aria-invalid only for local key format errors and not for server save errors', async () => {

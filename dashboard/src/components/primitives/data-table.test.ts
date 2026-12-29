@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { fireEvent, render } from '@testing-library/react'
+import { act, fireEvent, render } from '@testing-library/react'
+import { setUiLang } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { DataTable, type DataTableColumn } from './data-table'
 
@@ -26,6 +27,8 @@ describe('DataTable polish & empty state', () => {
   afterEach(() => {
     render(null, { container })
     container.remove()
+    setUiLang(null)
+    delete document.documentElement.dataset.lang
   })
 
   it('adds ap-scroll-shadow on scroll wrapper and renders EmptyState when data is empty', () => {
@@ -88,6 +91,20 @@ describe('DataTable polish & empty state', () => {
 
     render(html`<${DataTable} data=${[]} columns=${COLUMNS} />`, { container })
     expect(container.querySelector('.dtable-scroll')?.getAttribute('aria-label')).toBe('데이터 표')
+
+    try {
+      act(() => setUiLang('en'))
+      render(html`<${DataTable} data=${[]} columns=${COLUMNS} caption="Internal Job Runs" />`, { container })
+      expect(container.querySelector('.dtable-scroll')?.getAttribute('aria-label')).toBe('Internal Job Runs table')
+
+      render(html`<${DataTable} data=${[]} columns=${COLUMNS} caption="Metrics Table" />`, { container })
+      expect(container.querySelector('.dtable-scroll')?.getAttribute('aria-label')).toBe('Metrics Table scroll')
+
+      render(html`<${DataTable} data=${[]} columns=${COLUMNS} />`, { container })
+      expect(container.querySelector('.dtable-scroll')?.getAttribute('aria-label')).toBe('Data table')
+    } finally {
+      act(() => setUiLang('ko'))
+    }
   })
 })
 

@@ -168,6 +168,7 @@
 .wl-guide textarea { display: block; width: 100%; margin-block: .65rem; box-sizing: border-box; resize: vertical; }
 .wl-guide details[open] { width: 100%; }
 .wl-guide details ol { max-height: 14rem; overflow: auto; }
+.wl-guide details ol:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .wl-guide ol { padding-inline-start: 1.35rem; font-size: var(--fs-13); }
 .wl-report ol { list-style: decimal; }
 .wl-report li button { margin-inline-start: .25rem; }
@@ -206,7 +207,8 @@
 @keyframes wl-arrive { from { opacity: 0; transform: translateY(.4rem); } }
 
 :where(:root[data-mobile="true"]) {
-  .wl-world :is(button, select, input, summary) {
+  .wl-world :is(button, select, input:not([type="checkbox"]), summary),
+  .wl-guide .wl-imagine {
     min-height: var(--mobile-touch-target-min);
     touch-action: manipulation;
   }

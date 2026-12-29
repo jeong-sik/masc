@@ -19,7 +19,7 @@ import soundFontUrl from '@coderline/alphatab/soundfont/sonivox.sf2?url'
 import { MusicOpenButton } from './music-open'
 import { sessionEpoch } from '../../core/auth'
 import { ChatPreviewModal, previewTrigger } from '../primitives/chat-preview-modal'
-import { useCopyFeedback } from './copyable-code'
+import { useCopyFeedback } from './use-copy-feedback'
 import { sanitizeHtml } from '../../lib/dompurify'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 

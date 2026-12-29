@@ -14,7 +14,6 @@ export interface UseCopyFeedbackOptions {
 export interface UseCopyFeedbackResult<T extends string = 'default'> {
   readonly feedback: CopyFeedbackState<T>
   readonly copy: (key: T, value: string, container?: HTMLElement) => Promise<boolean>
-  readonly reset: () => void
 }
 
 /** Manages transient copy feedback with repeat-click timer reset and unmount cleanup. */
@@ -41,11 +40,6 @@ export function useCopyFeedback<T extends string = 'default'>(
     }
   }, [clearTimer])
 
-  const reset = useCallback(() => {
-    clearTimer()
-    if (mountedRef.current) setFeedback(null)
-  }, [clearTimer])
-
   const copy = useCallback(async (key: T, value: string, container?: HTMLElement): Promise<boolean> => {
     const ok = container === undefined
       ? await copyToClipboard(value)
@@ -61,5 +55,5 @@ export function useCopyFeedback<T extends string = 'default'>(
     return ok
   }, [clearTimer, durationMs, recordFailure])
 
-  return { feedback, copy, reset }
+  return { feedback, copy }
 }

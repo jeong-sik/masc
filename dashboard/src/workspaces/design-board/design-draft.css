@@ -297,3 +297,13 @@
     align-items: start;
   }
 }
+
+@media (forced-colors: active) {
+  .db-pick-element[aria-expanded="true"] {
+    border: 1px solid Highlight;
+  }
+  .db-pick-element[aria-expanded="true"]:not(:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}

@@ -86,7 +86,7 @@ function Preview({ rows, focused }: { rows: readonly RecordView[]; focused: bool
           ${PLACES[kind]} ${rows.filter(row => row.place === kind).length}
         </button>`)}
       </div>`}
-      <ol>${shown.map(row => html`<li key=${row.key}>${PLACES[row.place]} · ${description(row)}</li>`)}</ol>
+      <ol tabIndex=${0} aria-label="해설 서버에 보낼 기록 목록">${shown.map(row => html`<li key=${row.key}>${PLACES[row.place]} · ${description(row)}</li>`)}</ol>
     </div>`}
   </details>`
 }

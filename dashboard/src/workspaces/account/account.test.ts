@@ -11,7 +11,7 @@ import {
   workspaceTargets,
 } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
-import { resetShellStateForTests, viewportWidth } from '../../shell/shell-state'
+import { resetShellStateForTests, shellToasts, viewportWidth } from '../../shell/shell-state'
 import {
   makePlayerSession,
   makeSignedInSession,
@@ -1287,5 +1287,79 @@ describe('Unified /account wire parsers & workspace surface', () => {
       resolvePost!(jsonResp({ registration_id: 'reg-stale', previously_deleted: false }))
     })
     expect(postCount).toBe(1)
+  })
+
+  it('AccountWorkspace remounts AllowlistTab on sessionEpoch advance (key=${epoch}) and drops pre-bump submission', async () => {
+    let resolvePost: ((res: Response) => void) | null = null
+    let postCount = 0
+    let allowlistGetCount = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/permission-sets')) return jsonResp(wirePermissionSets())
+      if (url.endsWith('/allowlist') && method === 'GET') {
+        allowlistGetCount += 1
+        return jsonResp({ registrations: [] })
+      }
+      if (url.endsWith('/allowlist') && method === 'POST') {
+        postCount += 1
+        return new Promise<Response>((resolve) => { resolvePost = resolve })
+      }
+      return jsonResp({})
+    })
+    authSession.value = makeSignedInSession({
+      accountId: 'u-admin-1',
+      displayName: 'Admin One',
+      role: 'admin',
+      csrfToken: 'csrf-admin',
+      authMethods: AUTH_METHODS,
+    })
+
+    await act(async () => {
+      render(
+        routed(AccountWorkspace, { subroute: 'allowlist', onNavigate: vi.fn(), onInspect: vi.fn() }),
+        { container },
+      )
+    })
+    const firstForm = await waitFor(() => {
+      const el = container.querySelector<HTMLFormElement>('form')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    const firstInput = firstForm.querySelector<HTMLInputElement>('input')!
+    const firstSubmit = firstForm.querySelector<HTMLButtonElement>('button[type="submit"]')!
+    fireEvent.input(firstInput, { target: { value: '1234567890' } })
+    fireEvent.submit(firstForm)
+    await waitFor(() => expect(resolvePost).not.toBeNull())
+    expect(postCount).toBe(1)
+    expect(firstSubmit.disabled).toBe(true)
+
+    // Advancing sessionEpoch remounts AllowlistTab via key=${epoch} with clean form state.
+    act(() => { bumpSessionEpoch() })
+    const nextForm = await waitFor(() => {
+      const el = container.querySelector<HTMLFormElement>('form')
+      expect(el).not.toBeNull()
+      expect(el).not.toBe(firstForm)
+      return el!
+    })
+    expect(firstForm.isConnected).toBe(false)
+    expect(firstSubmit.isConnected).toBe(false)
+    const nextInput = nextForm.querySelector<HTMLInputElement>('input')!
+    const nextSubmit = nextForm.querySelector<HTMLButtonElement>('button[type="submit"]')!
+    expect(nextInput.value).toBe('')
+    expect(nextSubmit.disabled).toBe(false)
+    await waitFor(() => expect(allowlistGetCount).toBeGreaterThanOrEqual(2))
+
+    // Late reply from the pre-bump submission is dropped without reloading or toasting the remounted tab.
+    const getsAfterRemount = allowlistGetCount
+    const toastsAfterRemount = shellToasts.value.length
+    await act(async () => {
+      resolvePost!(jsonResp({ registration_id: 'reg-stale', previously_deleted: false }))
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(postCount).toBe(1)
+    expect(allowlistGetCount).toBe(getsAfterRemount)
+    expect(shellToasts.value).toHaveLength(toastsAfterRemount)
+    expect(nextSubmit.disabled).toBe(false)
   })
 })

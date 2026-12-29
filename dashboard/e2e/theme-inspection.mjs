@@ -54,26 +54,16 @@ export async function setContrast(page, contrast) {
     return { query, values, read, observe }
   })
   try {
-    // The Firefox protocol sets the colour scheme first when both values
-    // are sent at once. Apply contrast first so that its value is already
-    // present when the scheme change invalidates existing media queries.
     const light = await page.evaluate(() => matchMedia('(prefers-color-scheme: light)').matches)
-    const paired = page.context().browser().browserType().name() === 'firefox'
-    const targetLight = paired ? !light : light
-    const options = paired ? { contrast, colorScheme: targetLight ? 'light' : 'dark' } : { contrast }
-    if (paired) {
-      await page.emulateMedia({ contrast })
-      assert.equal(await probe.evaluate(({ query }) => matchMedia(query.media).matches), high)
-    }
-    await page.emulateMedia(options)
+    await page.emulateMedia({ contrast })
     // Reading the live query's matches property can update its cached value
     // before the browser dispatches change. Observe the event first.
     const change = await page.waitForFunction(({ values }) => values.length > 1, probe)
     await change.dispose()
     const result = await probe.evaluate(p => p.read())
-    assert.deepEqual(result, { light: targetLight, fresh: high, mounted: high, events: [!high, high] },
+    assert.deepEqual(result, { light, fresh: high, mounted: high, events: [!high, high] },
       'Changing native contrast to ' + contrast + ': ' + JSON.stringify(result))
-    console.info('System display', options, result)
+    console.info('System display', { contrast }, result)
   } catch (error) {
     if (!page.isClosed()) console.error('Contrast transition failed', contrast, await probe.evaluate(p => p.read()))
     throw error

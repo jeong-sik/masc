@@ -156,13 +156,11 @@ stays in the loading state, check the audio context and worklet separately
 from the saved themes and route results. The job still fails in that case.
 
 All three engines reload the saved picture with increased system contrast
-and again without it. For live changes, Chromium and WebKit switch contrast
-alone. In Playwright Firefox 151 the contrast override updated a new media
-query but left a mounted one unchanged. When both overrides arrive together,
-[the Firefox handler](https://github.com/microsoft/playwright/blob/v1.61.1/browser_patches/firefox/juggler/protocol/PageHandler.js#L270-L275)
-sets the colour scheme first. The Firefox run applies contrast, checks the
-new query, then changes the colour scheme. All engines require a native
-contrast event on the original query before the UI checks continue.
+and again without it. For live changes, [the contrast check](e2e/theme-inspection.mjs)
+changes only contrast in Chromium, Firefox and WebKit. It waits for a native
+change event on the original media query before reading its value. That value
+must agree with a fresh query, and the colour scheme must stay unchanged.
+The check covers both entering and leaving high contrast.
 
 Chromium uploads the desktop and phone captures under `dashboard-looks-<commit>`.
 The other runs append `-firefox`, `-webkit` or `-webkit-macos`. Each archive includes

@@ -3,7 +3,7 @@
 type t =
   { exact_values : string list
   ; exact_values_by_first_byte : string list Iarray.t
-  ; value_prefixes : string
+  ; value_blocks : string
   ; max_exact_value_len : int
   ; has_multiline_exact_value : bool
   }
@@ -53,50 +53,57 @@ let group_by_first_byte values =
     (List.rev values);
   Iarray.of_array groups
 
-(* A set of the first [prefix_bytes] bytes of the values, one bit for each
-   slot a prefix hashes to. A search of a text asks it at every byte, and a
-   text rarely has a value's prefix, so most bytes cost one lookup. Prefixes
-   that share a slot only cost a comparison. *)
-let prefix_bytes = 4
-let prefix_slot_bits = 15
+let min_secret_len = 8
+
+(* A search does not look at every byte of a text. A value is at least
+   [min_secret_len] long, so wherever it starts, one of its first
+   [block_stride] blocks of [block_bytes] bytes lies at a multiple of
+   [block_stride]. The search looks at those places only, and asks
+   [value_blocks] whether the block there is one of a value's. *)
+let block_bytes = 4
+let block_stride = min_secret_len - block_bytes + 1
+
+(* [value_blocks] is one bit for each slot a block hashes to. Blocks that share
+   a slot only cost a comparison. *)
+let block_slot_bits = 16
 let bits_per_byte = 8
 
-(* 2^32 divided by the golden ratio: a product with it spreads nearby
-   prefixes over the high bits of its low 32 (Knuth's multiplicative hash). *)
-let prefix_multiplier = 0x9E3779B1
+(* 2^32 divided by the golden ratio: a product with it spreads nearby blocks
+   over the high bits of its low 32 (Knuth's multiplicative hash). *)
+let block_multiplier = 0x9E3779B1
 
-let prefix_slot text index =
-  let prefix = Int32.to_int (String.get_int32_le text index) in
-  (prefix * prefix_multiplier) lsr (32 - prefix_slot_bits) land ((1 lsl prefix_slot_bits) - 1)
+let block_slot text index =
+  let block = Int32.to_int (String.get_int32_le text index) in
+  (block * block_multiplier) lsr (32 - block_slot_bits) land ((1 lsl block_slot_bits) - 1)
 ;;
 
-let prefixes_of values =
-  let bits = Bytes.make ((1 lsl prefix_slot_bits) / bits_per_byte) '\000' in
+let blocks_of values =
+  let bits = Bytes.make ((1 lsl block_slot_bits) / bits_per_byte) '\000' in
   List.iter
     (fun value ->
-       let slot = prefix_slot value 0 in
-       let at = slot / bits_per_byte in
-       let bit = 1 lsl (slot mod bits_per_byte) in
-       Bytes.set bits at (Char.chr (Char.code (Bytes.get bits at) lor bit)))
+       for offset = 0 to block_stride - 1 do
+         let slot = block_slot value offset in
+         let at = slot / bits_per_byte in
+         let bit = 1 lsl (slot mod bits_per_byte) in
+         Bytes.set bits at (Char.chr (Char.code (Bytes.get bits at) lor bit))
+       done)
     values;
   Bytes.to_string bits
 ;;
 
-let has_prefix_at prefixes text index =
-  let slot = prefix_slot text index in
-  Char.code prefixes.[slot / bits_per_byte] land (1 lsl (slot mod bits_per_byte)) <> 0
+let has_block_at blocks text index =
+  let slot = block_slot text index in
+  Char.code blocks.[slot / bits_per_byte] land (1 lsl (slot mod bits_per_byte)) <> 0
 ;;
 
 let empty =
   { exact_values = []
   ; exact_values_by_first_byte = group_by_first_byte []
-  ; value_prefixes = prefixes_of []
+  ; value_blocks = blocks_of []
   ; max_exact_value_len = 0
   ; has_multiline_exact_value = false
   }
 
-(* At least [prefix_bytes]: a value is looked for by its first ones. *)
-let min_secret_len = 8
 let max_secret_file_bytes = 64 * 1024
 let stream_emit_bytes = 4 * 1024
 let structural_pattern_overlap_bytes = 4 * 1024
@@ -419,7 +426,7 @@ let of_exact_values values =
   in
   { exact_values = values
   ; exact_values_by_first_byte = group_by_first_byte values
-  ; value_prefixes = prefixes_of values
+  ; value_blocks = blocks_of values
   ; max_exact_value_len
   ; has_multiline_exact_value
   }
@@ -579,21 +586,30 @@ let exact_values_starting_with redaction byte =
 
 (* The exact values [text] holds, the longest first. *)
 let exact_values_in t text =
-  let last = String.length text - prefix_bytes in
+  let last_block = String.length text - block_bytes in
+  let add_starting_at start found =
+    List.fold_left
+      (fun found value ->
+         if (not (List.memq value found)) && exact_value_starts_at text ~index:start value
+         then value :: found
+         else found)
+      found
+      (exact_values_starting_with t text.[start])
+  in
+  (* A block at [index] can be any of a value's first [block_stride] ones. *)
+  let rec add_around index offset found =
+    if offset = block_stride || offset > index
+    then found
+    else add_around index (offset + 1) (add_starting_at (index - offset) found)
+  in
   let rec scan found index =
-    if index > last then found
-    else if not (has_prefix_at t.value_prefixes text index) then scan found (index + 1)
+    if index > last_block
+    then found
     else (
       let found =
-        List.fold_left
-          (fun found value ->
-             if (not (List.memq value found)) && exact_value_starts_at text ~index value
-             then value :: found
-             else found)
-          found
-          (exact_values_starting_with t text.[index])
+        if has_block_at t.value_blocks text index then add_around index 0 found else found
       in
-      scan found (index + 1))
+      scan found (index + block_stride))
   in
   match scan [] 0 with
   | [] -> []

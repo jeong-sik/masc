@@ -128,6 +128,16 @@ let test_overlapping_values_leave_no_part_of_the_longer_one () =
       "값은 [REDACTED]입니다" (R.redact_values redaction "값은 비밀번호-1234입니다");
     check string "a value cut short at the end of the text is not one"
       "abcdefg" (R.redact_values redaction "abcdefg"));
+  (* A value is found wherever it starts, up to both ends of the text. *)
+  let value = "Qm7-xT2_kR9w" in
+  with_secrets [value] (fun redaction ->
+    for before = 0 to 12 do
+      for after = 0 to 12 do
+        let around mark = String.make before '.' ^ mark ^ String.make after '.' in
+        check string "found at any place" (around "[REDACTED]")
+          (R.redact_values redaction (around value))
+      done
+    done);
   (* Two letters make values that overlap themselves and each other all over. *)
   let random = Random.State.make [| 20261229 |] in
   let word length = String.init length (fun _ -> if Random.State.bool random then 'a' else 'b') in

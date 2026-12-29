@@ -122,7 +122,11 @@ let export_page_in_every_format ~base_path ~picture ~save =
 <p><img src="/api/v1/media/%s"></p>
 <h2>지점별</h2><table><tr><th rowspan="2">지점</th><th colspan="2">건수</th></tr>
 <tr><th>11월</th><th>12월</th></tr><tr><td>서울</td><td>10</td><td>12</td></tr></table>
-<figure data-masc-chart="column"><figcaption>월별 건수</figcaption><table>
+<h2>채널별</h2><style>.n { text-align: right }</style><table><thead><tr><th>채널</th><th class="n">문의</th><th>메모</th></tr></thead>
+<tbody><tr><td>앱</td><td class="n">1,042</td><td>결제 문의가 가장 많았고 업데이트한 날에 몰렸습니다.</td></tr>
+<tr><td>전화</td><td class="n">311</td><td>0215771234</td></tr></tbody>
+<tfoot><tr><td>합계</td><td class="n">1,353</td><td></td></tr></tfoot></table>
+<figure data-masc-chart="bar"><figcaption>월별 건수</figcaption><table>
 <tr><th>달</th><th>건수</th></tr><tr><td>10월</td><td>7</td></tr><tr><td>11월</td><td>9</td></tr></table></figure>
 <details><summary>근거</summary><p>접힌 설명</p></details>
 <script>document.body.textContent = '스크립트'</script></body></html>|}

@@ -35,6 +35,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       pandoc \
       poppler-utils \
       python3 \
+      python3-xlsxwriter \
     && fc-cache -f \
     && rm -rf /var/lib/apt/lists/*
 
@@ -65,9 +66,9 @@ RUN set -eux; \
 
 RUN useradd --create-home --home-dir /tmp --shell /usr/sbin/nologin --uid 10001 renderer
 WORKDIR /opt/masc-document-renderer
-COPY worker.py hwpx_inline.py page_blocks.py page_browser.py page_export.py /opt/masc-document-renderer/
+COPY worker.py hwpx_inline.py page_blocks.py page_browser.py page_export.py word_reference.py workbook.py /opt/masc-document-renderer/
 COPY --from=charts /build/charts.js /opt/masc-document-renderer/
-RUN chmod 0555 /opt/masc-document-renderer/worker.py
+RUN python3 word_reference.py reference.docx && chmod 0555 worker.py
 
 USER 10001:10001
 ENTRYPOINT ["python3", "/opt/masc-document-renderer/worker.py"]

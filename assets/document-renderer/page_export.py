@@ -72,6 +72,52 @@ SEPARATE_LINES = """(() => {
   }
 })()"""
 
+# Pandoc takes a first row of <th> for the head only where <tbody> is left out,
+# and a browser writes every <tbody>.
+MARK_TABLE_HEADS = """(() => {
+  for (const table of document.querySelectorAll('table')) {
+    const body = table.tBodies[0]
+    if (table.tHead !== null || body === undefined) continue
+    const rows = [...body.rows]
+    const count = rows.findIndex((row) => [...row.cells].some((cell) => cell.localName !== 'th'))
+    // A cell that reaches down into the values names them; it is no part of a head.
+    const reaches = rows.slice(0, Math.max(0, count)).some((row, at) =>
+      [...row.cells].some((cell) => cell.rowSpan === 0 || at + cell.rowSpan > count))
+    if (count > 0 && !reaches) table.createTHead().append(...rows.slice(0, count))
+  }
+})()"""
+
+# A page shares out the width of a table by what its cells hold. Without these
+# numbers a document would make every column as wide as the next one.
+KEEP_TABLE_SHAPES = """(() => {
+  for (const table of document.querySelectorAll('table')) {
+    const room = table.parentElement.getBoundingClientRect().width
+    const rows = [...table.rows].map((row) => [...row.cells])
+    const span = (cells) => cells.reduce((sum, cell) => sum + cell.colSpan, 0)
+    const columns = Math.max(0, ...rows.map(span))
+    const whole = rows.find((cells) => cells.length === columns && span(cells) === columns)
+    for (const cell of rows.flat()) {
+      const side = getComputedStyle(cell).textAlign
+      if (side === 'right' || side === 'end') cell.style.textAlign = 'right'
+      else if (side === 'center' || side === '-webkit-center') cell.style.textAlign = 'center'
+      else cell.style.textAlign = 'left'
+    }
+    if (whole === undefined || room === 0) continue
+    const widths = whole.map((cell) => cell.getBoundingClientRect().width)
+    const all = widths.reduce((sum, width) => sum + width, 0)
+    if (widths.includes(0)) continue
+    for (const group of table.querySelectorAll(':scope > colgroup')) group.remove()
+    const group = document.createElement('colgroup')
+    for (const width of widths) {
+      const column = document.createElement('col')
+      column.style.width = `${(100 * width / Math.max(all, room)).toFixed(2)}%`
+      group.append(column)
+    }
+    if (table.caption === null) table.prepend(group)
+    else table.caption.after(group)
+  }
+})()"""
+
 # Mark each drawing with its number and bring it into view, then measure all.
 FIND_DRAWINGS = """((kept) => {
   const drawings = []
@@ -196,6 +242,8 @@ def readable_page(files: dict[str, str], workdir: str) -> tuple[str, dict[str, s
     with open_page(files, workdir) as browser:
         settle(browser)
         browser.run(SEPARATE_LINES)
+        browser.run(MARK_TABLE_HEADS)
+        browser.run(KEEP_TABLE_SHAPES)
         boxes = browser.run(FIND_DRAWINGS % json.dumps(kept))
         if not isinstance(boxes, list):
             raise page_browser.PageError("the page's drawings could not be measured")

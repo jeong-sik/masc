@@ -14,6 +14,9 @@ import zlib
 
 HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
 HH = "{http://www.hancom.co.kr/hwpml/2011/head}"
+SHEET = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+CHART = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
+WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 CHARTS = (("first.png", b"\xd2\x31\x44"), ("second.png", b"\x11\x77\x22"), ("third.png", b"\x14\x55\xc1"))
 
 
@@ -136,9 +139,55 @@ class DraftRoundtrip(unittest.TestCase):
             with zipfile.ZipFile(root / name) as document:
                 pictures = [entry for entry in document.namelist() if entry.startswith(folder)]
             self.assertEqual(len(pictures), 3, f"{name}: {pictures}")
+        self.check_workbook(root / "page.xlsx")
+        self.check_word(root / "page.docx")
         long_page = (root / "long.md").read_text(encoding="utf-8")
         self.assertEqual(long_page.count("data:image/png;base64,"), 40, "a chart of the long page is missing")
         print("Exported one HTML page in every format and read each result back.")
+
+    def check_workbook(self, path: Path) -> None:
+        with zipfile.ZipFile(path) as book:
+            names = [sheet.get("name") for sheet in ET.fromstring(book.read("xl/workbook.xml")).iter(SHEET + "sheet")]
+            self.assertEqual(names, ["지점별", "채널별", "월별 건수"])
+            words = ["".join(item.itertext()) for item in ET.fromstring(book.read("xl/sharedStrings.xml")).iter(SHEET + "si")]
+            channels = ET.fromstring(book.read("xl/worksheets/sheet2.xml"))
+            chart = ET.fromstring(book.read("xl/charts/chart1.xml"))
+        cells = {cell.get("r"): cell for cell in channels.iter(SHEET + "c")}
+        value = {place: cell.findtext(SHEET + "v") for place, cell in cells.items()}
+        self.assertEqual((cells["B2"].get("t"), value["B2"]), (None, "1042"))
+        self.assertEqual((cells["C3"].get("t"), words[int(value["C3"])]), ("s", "0215771234"))
+        # A reader that never calculates still shows the stored result.
+        self.assertEqual((cells["B4"].findtext(SHEET + "f"), float(value["B4"])), ("SUM(B2:B3)", 1353.0))
+        filtered, = channels.iter(SHEET + "autoFilter")
+        self.assertEqual(filtered.get("ref"), "A1:C3")
+        plotted = [formula.text for formula in chart.iter(CHART + "f")]
+        self.assertEqual(plotted, ["'월별 건수'!$B$1", "'월별 건수'!$A$2:$A$3", "'월별 건수'!$B$2:$B$3"])
+        # The first row of the table is the top bar, and every bar starts at the left.
+        directions = [
+            [scale.get("val") for scale in axis.iter(CHART + "orientation")]
+            for name in ("catAx", "valAx") for axis in chart.iter(CHART + name)
+        ]
+        self.assertEqual(directions, [["maxMin"], ["minMax"]])
+
+    def check_word(self, path: Path) -> None:
+        with zipfile.ZipFile(path) as document:
+            body = ET.fromstring(document.read("word/document.xml"))
+            settings = document.read("word/settings.xml").decode("utf-8")
+            footers = [name for name in document.namelist() if re.fullmatch(r"word/footer\d+\.xml", name)]
+        self.assertIn('compatibilityMode', settings)
+        self.assertEqual(len(footers), 1)
+        self.assertEqual(len(list(body.iter(WORD + "footerReference"))), 1)
+        # A cell of a Word table cuts off a picture that is wider than itself.
+        self.assertEqual([len(list(held.iter(WORD + "drawing"))) for held in body.iter(WORD + "tbl")], [0, 0, 0])
+        channels = list(body.iter(WORD + "tbl"))[1]
+        name, count, note = [int(column.get(WORD + "w")) for column in channels.iter(WORD + "gridCol")]
+        self.assertGreater(note, 2 * max(name, count), "the columns lost the widths of the page")
+        sides = [
+            [side.get(WORD + "val") for side in cell.iter(WORD + "jc")]
+            for cell in list(channels.iter(WORD + "tr"))[1].iter(WORD + "tc")
+        ]
+        self.assertIn(sides[1], (["right"], ["end"]))
+        self.assertNotIn(sides[0], (["right"], ["end"]))
 
     def test_draft_export_and_reopen(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

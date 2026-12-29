@@ -1,0 +1,322 @@
+"""Write tables as an Excel workbook, one sheet for each.
+
+A cell becomes a number or a date only when Excel shows it again exactly as it
+was written. Everything else stays text, and text is never read as a formula.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+import re
+import unicodedata
+
+FONT = "맑은 고딕"
+INK = "#1F2937"
+MUTED = "#64748B"
+LINE = "#D5DCE5"
+HEAD_LINE = "#94A3B8"
+HEAD_FILL = "#E8EDF4"
+LABEL_FILL = "#F6F8FB"
+HEAT_LOW, HEAT_HIGH = "#F4F8FE", "#86AEEA"
+SERIES_COLORS = ("#2A78D6", "#EB6834", "#1BAF7A", "#EDA100", "#E87BA4", "#008300", "#4A3AA7", "#E34948")
+
+LONGEST_CELL = 32767  # characters, a limit of Excel
+LONGEST_SHEET_NAME = 31
+# A 64-bit float keeps this many decimal digits.
+EXACT_DIGITS = 15
+FIRST_YEAR = 1901  # Excel counts a February 29 in 1900.
+# Widths are counted in digits of the workbook's font.
+NARROWEST_COLUMN, WIDEST_COLUMN, CELL_PADDING, FILTER_BUTTON = 8, 56, 4, 3
+WIDEST_PORTRAIT_SHEET = 95
+A4 = 9
+WHOLE_WIDTH_ON_ONE_PAGE = (1, 0)
+CHART_SIZE = {"width": 640, "height": 360}
+
+NUMBER = re.compile(r"-?(?P<whole>0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)(?:\.(?P<part>\d+))?(?P<percent>%?)")
+DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+Merge = tuple[int, int, int, int]  # first row, first column, rows, columns
+
+
+@dataclass(frozen=True, slots=True)
+class Sheet:
+    name: str
+    rows: list[list[str]]
+    head: int = 0  # rows that name the columns
+    foot: int = 0  # rows that sum the others up
+    labels: int = 0  # columns that name the rows
+    merged: tuple[Merge, ...] = ()
+    chart: str | None = None  # the data-masc-chart that the page drew from this table
+
+    @property
+    def width(self) -> int:
+        return max((len(row) for row in self.rows), default=0)
+
+    @property
+    def body(self) -> range:
+        return range(self.head, len(self.rows) - self.foot)
+
+
+@dataclass(frozen=True, slots=True)
+class Number:
+    value: Decimal
+    shape: str
+
+
+Value = str | date | Number
+
+
+def read(text: str) -> Value:
+    if DAY.fullmatch(text):
+        try:
+            day = date.fromisoformat(text)
+        except ValueError:
+            return text
+        return day if day.year >= FIRST_YEAR else text
+    match = NUMBER.fullmatch(text)
+    if match is None:
+        return text
+    digits = Decimal(text.rstrip("%").replace(",", ""))
+    if len(digits.as_tuple().digits) > EXACT_DIGITS or (digits == 0 and text.startswith("-")):
+        return text
+    shape = "#,##0" if "," in match["whole"] else "0"
+    if match["part"]:
+        shape += "." + "0" * len(match["part"])
+    return Number(digits / 100 if match["percent"] else digits, shape + match["percent"])
+
+
+def sheet_name(raw: str, index: int, used: set[str]) -> str:
+    cleaned = re.sub(r"[\\/?*\[\]:]", " ", raw).strip(" '")[:LONGEST_SHEET_NAME].rstrip(" '")
+    base = cleaned or f"Sheet {index}"
+    name = base
+    suffix = 2
+    while name.lower() in used:
+        tag = f" ({suffix})"
+        name = base[: LONGEST_SHEET_NAME - len(tag)] + tag
+        suffix += 1
+    used.add(name.lower())
+    return name
+
+
+def shown_width(text: str) -> int:
+    """How many digits wide the longest line is. A Korean letter takes two."""
+    return max(
+        (sum(2 if unicodedata.east_asian_width(letter) in "WF" else 1 for letter in line) for line in text.split("\n")),
+        default=0,
+    )
+
+
+def column_widths(sheet: Sheet, filtered: bool) -> list[int]:
+    covered = {
+        (row + down, column + across)
+        for row, column, rows, columns in sheet.merged if columns > 1
+        for down in range(rows) for across in range(columns)
+    }
+    widths = [NARROWEST_COLUMN] * sheet.width
+    for number, row in enumerate(sheet.rows):
+        button = FILTER_BUTTON if filtered and number < sheet.head else 0
+        for column, text in enumerate(row):
+            if (number, column) not in covered:
+                widths[column] = max(widths[column], shown_width(text) + CELL_PADDING + button)
+    return [min(width, WIDEST_COLUMN) for width in widths]
+
+
+def number_columns(sheet: Sheet, values: list[list[Value]]) -> set[int]:
+    """The columns whose body holds numbers and nothing else."""
+    found = set()
+    for column in range(sheet.width):
+        cells = [values[row][column] for row in sheet.body if values[row][column] != ""]
+        if cells and all(isinstance(cell, Number) for cell in cells):
+            found.add(column)
+    return found
+
+
+def total(sheet: Sheet, values: list[list[Value]], column: int) -> Decimal | None:
+    cells = [values[row][column] for row in sheet.body]
+    numbers = [cell.value for cell in cells if isinstance(cell, Number)]
+    return sum(numbers, Decimal(0)) if numbers and all(isinstance(c, Number) or c == "" for c in cells) else None
+
+
+def plottable(sheet: Sheet, values: list[list[Value]]) -> bool:
+    return (
+        sheet.head == 1 and sheet.width > 1 and len(sheet.body) > 0 and not sheet.merged
+        and all(isinstance(values[row][column], Number) or values[row][column] == ""
+                for row in sheet.body for column in range(1, sheet.width))
+    )
+
+
+class Writer:
+    def __init__(self, book: object, cell_name: Callable[[int, int], str]) -> None:
+        self.book = book
+        self.cell_name = cell_name
+        self.formats: dict[tuple[tuple[str, object], ...], object] = {}
+
+    def format(self, **looks: object) -> object:
+        key = tuple(sorted(looks.items()))
+        if key not in self.formats:
+            self.formats[key] = self.book.add_format({
+                "font_name": FONT, "font_size": 10, "font_color": INK, "text_wrap": True, "valign": "top",
+                "align": "left", "indent": 1,
+                "bottom": 1, "bottom_color": LINE, **looks,
+            })
+        return self.formats[key]
+
+    def looks(self, sheet: Sheet, row: int, column: int, numbers: set[int]) -> dict[str, object]:
+        side: dict[str, object] = {"align": "right"} if column in numbers else {}
+        if row < sheet.head:
+            return {**side, "bold": True, "bg_color": HEAD_FILL, "bottom_color": HEAD_LINE, "valign": "vcenter"}
+        if row not in sheet.body:
+            return {**side, "bold": True, "top": 1, "top_color": HEAD_LINE, "bg_color": LABEL_FILL}
+        if column < sheet.labels:
+            return {"bold": True, "bg_color": LABEL_FILL}
+        return side
+
+    def cell(self, page: object, row: int, column: int, value: Value, looks: dict[str, object], formula: str) -> None:
+        match value:
+            case Number(amount, shape):
+                look = self.format(**{**looks, "align": "right"}, num_format=shape)
+                if formula:
+                    page.write_formula(row, column, formula, look, float(amount))
+                else:
+                    page.write_number(row, column, float(amount), look)
+            case date():
+                page.write_datetime(row, column, value, self.format(**looks, num_format="yyyy-mm-dd"))
+            case "":
+                page.write_blank(row, column, None, self.format(**looks))
+            case str():
+                page.write_string(row, column, value, self.format(**looks))
+
+    def sheet(self, sheet: Sheet, name: str) -> None:
+        for row in sheet.rows:
+            for text in row:
+                if len(text) > LONGEST_CELL:
+                    raise ValueError(f"a cell of {name} is longer than the {LONGEST_CELL} characters Excel holds")
+        page = self.book.add_worksheet(name)
+        rows = [row + [""] * (sheet.width - len(row)) for row in sheet.rows]
+        # What names a column or a row is a word, even when it looks like a number.
+        values: list[list[Value]] = [
+            [text if number < sheet.head else read(text) for text in row] for number, row in enumerate(rows)
+        ]
+        numbers = number_columns(sheet, values)
+        for row, column, down, across in sheet.merged:
+            look = self.format(**self.looks(sheet, row, column, numbers))
+            page.merge_range(row, column, row + down - 1, column + across - 1, "", look)
+        covered = {
+            (row + y, column + x)
+            for row, column, down, across in sheet.merged for y in range(down) for x in range(across) if (y, x) != (0, 0)
+        }
+        first_total = len(rows) - sheet.foot
+        for row, cells in enumerate(values):
+            for column, value in enumerate(cells):
+                if (row, column) in covered:
+                    continue
+                formula = ""
+                if row == first_total and isinstance(value, Number) and value.value == total(sheet, values, column):
+                    reach = [self.cell_name(edge, column) for edge in (sheet.body[0], sheet.body[-1])]
+                    formula = f"=SUM({reach[0]}:{reach[1]})"
+                self.cell(page, row, column, value, self.looks(sheet, row, column, numbers), formula)
+        filtered = sheet.head == 1 and not sheet.merged and len(sheet.body) > 1
+        widths = column_widths(sheet, filtered)
+        for column, width in enumerate(widths):
+            page.set_column(column, column, width)
+        if filtered:
+            page.autofilter(0, 0, sheet.body[-1], sheet.width - 1)
+        if sheet.head and len(sheet.body) > 0:
+            page.freeze_panes(sheet.head, sheet.labels if sheet.labels < sheet.width else 0)
+            page.repeat_rows(0, sheet.head - 1)
+        page.hide_gridlines(2)
+        page.set_paper(A4)
+        page.fit_to_pages(*WHOLE_WIDTH_ON_ONE_PAGE)
+        page.set_footer("&C&P / &N")
+        if sum(widths) > WIDEST_PORTRAIT_SHEET:
+            page.set_landscape()
+        if sheet.chart is not None and plottable(sheet, values):
+            self.chart(page, sheet, name, sheet.chart)
+
+    def chart(self, page: object, sheet: Sheet, name: str, kind: str) -> None:
+        first, last = sheet.body[0], sheet.body[-1]
+        match kind:
+            case "heatmap":
+                page.conditional_format(first, 1, last, sheet.width - 1, {
+                    "type": "2_color_scale", "min_color": HEAT_LOW, "max_color": HEAT_HIGH,
+                })
+                return
+            case "stacked":
+                chart = self.book.add_chart({"type": "column", "subtype": "stacked"})
+            case "column" | "bar" | "line" | "area" | "pie":
+                chart = self.book.add_chart({"type": kind})
+            case _:
+                raise ValueError(f"unknown chart {kind}")
+        words = {"name": FONT, "size": 9, "color": MUTED}
+        for number, column in enumerate(range(1, sheet.width)):
+            color = SERIES_COLORS[number % len(SERIES_COLORS)]
+            series: dict[str, object] = {
+                "name": [name, 0, column],
+                "categories": [name, first, 0, last, 0],
+                "values": [name, first, column, last, column],
+            }
+            match kind:
+                case "line":
+                    series |= {"line": {"color": color, "width": 2.25},
+                               "marker": {"type": "circle", "size": 6, "fill": {"color": color}, "border": {"color": "#FFFFFF"}}}
+                case "pie":
+                    series |= {
+                        "points": [
+                            {"fill": {"color": SERIES_COLORS[place % len(SERIES_COLORS)]}, "border": {"color": "#FFFFFF"}}
+                            for place in range(len(sheet.body))
+                        ],
+                        "data_labels": {"percentage": True, "leader_lines": True, "position": "outside_end", "font": words},
+                    }
+                case _:
+                    series |= {"fill": {"color": color}, "gap": 60}
+            chart.add_series(series)
+        chart.set_title({"name": sheet.name, "overlay": False,
+                         "name_font": {"name": FONT, "size": 12, "bold": True, "color": INK}})
+        if kind == "pie" or sheet.width > 2:
+            chart.set_legend({"position": "bottom", "font": words})
+        else:
+            chart.set_legend({"none": True})
+        if kind != "pie":
+            amounts = {"num_font": words, "line": {"none": True}, "major_gridlines": {"visible": True, "line": {"color": LINE}}}
+            names = {"num_font": words, "line": {"color": HEAD_LINE}, "major_gridlines": {"visible": False}}
+            if kind == "bar":
+                # Its names stand on the Y axis: the first row on top, as in the
+                # table, and the amounts still under the last one.
+                chart.set_y_axis({**names, "reverse": True, "crossing": "max"})
+                chart.set_x_axis(amounts)
+            else:
+                chart.set_x_axis(names)
+                chart.set_y_axis(amounts)
+        chart.show_blanks_as("gap")
+        chart.set_chartarea({"border": {"color": LINE}})
+        chart.set_size(CHART_SIZE)
+        page.insert_chart(0, sheet.width + 1, chart)
+
+
+def draft_sheets(tables: object) -> list[Sheet]:
+    """The tables of a shared draft, whose editor gives each one header row."""
+    match tables:
+        case list():
+            pass
+        case _:
+            raise ValueError("tables.json does not hold a list")
+    sheets = []
+    for table in tables:
+        match table:
+            case {"name": str(name), "rows": list(rows)}:
+                sheets.append(Sheet(name, [[str(cell) for cell in row] for row in rows], head=1))
+            case _:
+                raise ValueError("a table of tables.json has no name or rows")
+    return sheets
+
+
+def write(sheets: list[Sheet], path: str) -> None:
+    import xlsxwriter
+    from xlsxwriter.utility import xl_rowcol_to_cell
+
+    used: set[str] = set()
+    with xlsxwriter.Workbook(path, {"in_memory": True}) as book:
+        writer = Writer(book, xl_rowcol_to_cell)
+        for index, sheet in enumerate(sheets, start=1):
+            writer.sheet(sheet, sheet_name(sheet.name, index, used))

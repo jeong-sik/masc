@@ -9,6 +9,8 @@ from dataclasses import dataclass, replace
 from itertools import takewhile
 import re
 
+import workbook
+
 UNPRINTABLE = re.compile(r"[\x00-\x08\x0b-\x1f\ud800-\udfff\ufffe\uffff]")
 NESTED_LIST_INDENT = "  "
 
@@ -146,8 +148,18 @@ def list_items(block: dict[str, object]) -> Iterator[tuple[str, list[dict[str, o
             raise ValueError("expected a list")
 
 
-def table_rows(table: dict[str, object]) -> list[list[list[dict[str, object]]]]:
+@dataclass(frozen=True, slots=True)
+class Grid:
     """The cells of a table as a full grid. A merged cell fills its first place."""
+
+    rows: list[list[list[dict[str, object]]]]
+    head: int
+    foot: int
+    labels: int
+    merged: tuple[workbook.Merge, ...]
+
+
+def table_grid(table: dict[str, object]) -> Grid:
     match table:
         case {"t": "Table", "c": [_, _, _, [_, list(head)], list(bodies), [_, list(foot)]]}:
             sections = [head]
@@ -157,6 +169,7 @@ def table_rows(table: dict[str, object]) -> list[list[list[dict[str, object]]]]:
         case _:
             raise ValueError("expected a table")
     grid: list[dict[int, list[dict[str, object]]]] = []
+    merged: list[workbook.Merge] = []
     for section in sections:
         first = len(grid)
         grid += [{} for _ in section]
@@ -165,13 +178,27 @@ def table_rows(table: dict[str, object]) -> list[list[list[dict[str, object]]]]:
             for _, _, row_span, column_span, content in cells:
                 while column in grid[first + offset]:
                     column += 1
-                for row in range(offset, min(offset + row_span, len(section))):
-                    for place in range(column, column + column_span):
-                        grid[first + row][place] = []
+                last = min(offset + row_span, len(section))
+                places = [(row, place) for row in range(offset, last) for place in range(column, column + column_span)]
+                # Two spans that cross each other cannot both be one cell.
+                if len(places) > 1 and not any(place in grid[first + row] for row, place in places):
+                    merged.append((first + offset, column, last - offset, column_span))
+                for row, place in places:
+                    grid[first + row][place] = []
                 grid[first + offset][column] = content
                 column += column_span
     width = max((max(row) + 1 for row in grid if row), default=0)
-    return [[row.get(column, []) for column in range(width)] for row in grid] if width else []
+    return Grid(
+        rows=[[row.get(column, []) for column in range(width)] for row in grid] if width else [],
+        head=len(head),
+        foot=len(foot),
+        labels=min((columns for _, columns, _, _ in bodies), default=0),
+        merged=tuple(merged),
+    )
+
+
+def table_rows(table: dict[str, object]) -> list[list[list[dict[str, object]]]]:
+    return table_grid(table).rows
 
 
 def plain(pieces: Iterator[Piece]) -> str:
@@ -314,32 +341,40 @@ def hwpx_spec(document: dict[str, object], can_follow: Callable[[str], bool]) ->
     }
 
 
-def tables(document: dict[str, object]) -> list[dict[str, object]]:
+def tables(document: dict[str, object]) -> list[workbook.Sheet]:
     """Each table, named by its caption or else by the heading above it."""
-    found: list[dict[str, object]] = []
+    found: list[workbook.Sheet] = []
     heading = ""
 
     def text(blocks: list[dict[str, object]]) -> str:
         return plain(Reader(lambda _: False).blocks(blocks))
 
-    def visit(blocks: list[dict[str, object]]) -> None:
+    def line(blocks: list[dict[str, object]]) -> str:
+        return " ".join(text(blocks).split())
+
+    def visit(blocks: list[dict[str, object]], figure: str = "", chart: str | None = None) -> None:
         nonlocal heading
         for block in blocks:
             match block:
                 case {"t": "Header"}:
-                    heading = " ".join(text([block]).split())
+                    heading = line([block])
                 case {"t": "Table", "c": [_, [_, list(caption)], *_]}:
-                    rows = [[text(cell) for cell in row] for row in table_rows(block)]
-                    if rows:
-                        name = " ".join(text(caption).split()) or heading or f"Sheet {len(found) + 1}"
-                        found.append({"name": name, "rows": rows})
+                    grid = table_grid(block)
+                    if grid.rows:
+                        found.append(workbook.Sheet(
+                            name=line(caption) or figure or heading or f"Sheet {len(found) + 1}",
+                            rows=[[text(cell) for cell in row] for row in grid.rows],
+                            head=grid.head, foot=grid.foot, labels=grid.labels, merged=grid.merged, chart=chart,
+                        ))
                 case {"t": "BlockQuote", "c": list(inner)} | {"t": "Div", "c": [_, list(inner)]}:
-                    visit(inner)
-                case {"t": "Figure", "c": [_, _, list(inner)]}:
-                    visit(inner)
+                    visit(inner, figure, chart)
+                case {"t": "Figure", "c": [[_, _, list(attributes)], [_, list(caption)], list(inner)]}:
+                    # The Dashboard leaves a table it cannot plot without a drawing.
+                    drawn = any(pictures_and_words(inner))
+                    visit(inner, line(caption), dict(attributes).get("masc-chart") if drawn else None)
                 case {"t": "BulletList" | "OrderedList" | "DefinitionList"}:
                     for _, inner in list_items(block):
-                        visit(inner)
+                        visit(inner, figure, chart)
 
     match document:
         case {"blocks": list(blocks)}:
@@ -469,6 +504,38 @@ def slides(document: dict[str, object]) -> dict[str, object]:
             return {**document, "blocks": list(slide_blocks(blocks))}
         case _:
             raise ValueError("expected a pandoc document")
+
+
+def is_picture(block: object) -> bool:
+    match block:
+        case {"t": "Para" | "Plain", "c": [{"t": "Image"} | {"t": "Link", "c": [_, [{"t": "Image"}], _]}]}:
+            return True
+        case _:
+            return False
+
+
+def figures_in_a_column(node: object) -> object:
+    """The same document with the parts of each figure one below the other.
+
+    pandoc writes them side by side into a Word table, where a cell cuts off
+    what is wider than itself.
+    """
+    match node:
+        case {"t": "Figure", "c": [shape, [_, list(caption)] as said, list(inner)]}:
+            parts = [figures_in_a_column(part) for part in inner]
+            pictures = [place for place, part in enumerate(parts) if is_picture(part)]
+            if caption and pictures:
+                last = pictures[-1]
+                parts[last] = {"t": "Figure", "c": [shape, said, [parts[last]]]}
+            elif caption:
+                parts.insert(0, {"t": "Div", "c": [["", [], [["custom-style", "Table Caption"]]], caption]})
+            return {"t": "Div", "c": [["", [], []], parts]}
+        case dict():
+            return {key: figures_in_a_column(value) for key, value in node.items()}
+        case list():
+            return [figures_in_a_column(value) for value in node]
+        case _:
+            return node
 
 
 def with_embedded_pictures(node: object, pictures: dict[str, str]) -> object:

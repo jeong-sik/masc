@@ -24,7 +24,8 @@ end
     agent_core:tool_completed rows), so one physical execution
     renders as one logical row regardless of how many stores observed
     it. Journalled calls use their canonical Core invocation-node identifier;
-    non-journalled calls mint [exec-<ms>-<seq>]. Ordering comes from the source
+    non-journalled calls mint [exec-<UUIDv7>]. Retained identifiers, including
+    [exec-<ms>-<seq>], round-trip unchanged. Ordering comes from the source
     journal cursor, never the identifier's spelling. *)
 module Execution_id : sig
   type t

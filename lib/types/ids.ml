@@ -32,19 +32,11 @@ module Agent_id = struct
   let generate () = new_uuid_v4 () |> of_string
 end
 
-(** Tool execution identifier — canonical join key. One mint
-    per tool execution at the dispatch boundary; every store that
-    records the execution carries the same value.
-    [Atomic.fetch_and_add] returns the pre-increment value in one step, so
-    two fibers in the same millisecond cannot read the same counter value and
-    mint the same ID, as an [incr] followed by a [get] would let them. *)
+(** Tool execution identifiers can meet in one workspace after independent
+    worker starts. Their source clocks and local call counts can be equal. *)
 module Execution_id = struct
   include String_id (struct let kind = "Execution_id" end)
-  let counter = Atomic.make 0
-  let generate () =
-    let timestamp = int_of_float (Time_compat.now () *. 1000.0) in
-    let seq = (Atomic.fetch_and_add counter 1 + 1) land 0xFFFF in
-    Printf.sprintf "exec-%d-%04x" timestamp seq
+  let generate () = of_string ("exec-" ^ Random_id.uuid_v7 ())
 end
 
 (** Turn reference. Canonical per-turn join key, derived

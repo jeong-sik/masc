@@ -541,6 +541,17 @@ it('opens the numbers of a picked note in the score for one edit, and folds them
   expect((await saved()).notes).toEqual({ Lead: [[0, 69, 480]] })
 })
 
+it('saves the fret that is being typed, without another key to put it in', async () => {
+  const { host, field, command } = await studio([lead([note('a', 0, 67)])])
+  const saves = () => command.mock.calls.filter(([request]) => request.op === 'save')
+  const ask = (key, more) => field('paper').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }))
+  press(host, 'a')
+  ask('5')
+  ask('s', { metaKey: true })
+  await vi.waitFor(() => expect(saves()).toHaveLength(1))
+  expect(saves()[0][0].parts[0].notes).toMatchObject([{ tick: 0, pitch: 69 }])
+})
+
 it('goes on with the practice score as it was left when another task is tried', async () => {
   onTestFinished(() => window.localStorage.clear())
   const kept = new Map()

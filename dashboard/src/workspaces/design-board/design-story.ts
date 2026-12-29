@@ -314,7 +314,7 @@ export function DesignStory({ board, design: name, shown }: { board: Board; desi
   }, [table])
 
   return html`
-    <div ref=${table} className="db-table" hidden=${!shown} onScroll=${onScroll}>
+    <div ref=${table} className="db-table" hidden=${!shown} inert=${!shown && ['quiet','covered','parked'].includes((window as any).__mode)} onScroll=${onScroll}>
       <header className="db-title">
         <a className="db-sign db-back" href=${`#${designBoardPath(installationId)}`} aria-label="볼 것으로 돌아가기" title="볼 것">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>

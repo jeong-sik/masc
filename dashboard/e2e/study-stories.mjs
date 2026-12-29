@@ -52,7 +52,7 @@ async function card(page, colour, title) {
 async function scrollHistory({ page, board, installation, designs, cards, capture, origin, mode, n }) {
   // Keep the assets identical across revisions to isolate the cost of
   // scrolling the board from the cost of downloading and decoding images.
-  const design = 'season', count = n%24<12?160:11
+  const design = 'season', count = n%32<16?160:11
   const drafts = Array.from({ length: count }, (_, i) => {
     const n = count - i
     return aDraft(n, [cards[i % cards.length].shot], { from: n === 1 ? null : 1, note: i%17===12 ? NOTE : "" })
@@ -121,7 +121,7 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
         card.focus({preventScroll:true})
         const style=getComputedStyle(el)
         const active=el.contains(document.activeElement)
-        return {...window.__move,active,hidden:el.hidden,inert:el.inert||el.getAttribute("aria-hidden")==="true",
+        return {...window.__move,active,hidden:el.hidden,inert:el.inert||el.getAttribute("aria-hidden")==="true",rects:card.getClientRects().length,cv:style.contentVisibility,
           opacity:style.opacity,visibility:style.visibility,display:style.display}
       })
       assert(!moved.active&&(moved.hidden||moved.inert))
@@ -207,7 +207,7 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
        // Select with a real pointer only after the measured returns. The
        // four probes above record geometry and hit-testing separately.
        await link.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
-       if(n>=24)await link.tap()
+       if(n>=32)await link.tap()
        else await link.click()
        const draft=count-index
        const image=board.locator('figure[data-draft="'+draft+'"] img.db-page[src]').first()
@@ -295,7 +295,12 @@ export async function checkDesignBoard({ page, origin, size, capture, mode, n })
       status: answer.status, contentType: answer.headers.get('content-type'), body: Buffer.from(await answer.arrayBuffer()),
     })
   })
-  const styles={}
+  const keep='.db-room .db-table[hidden]{display:block!important;visibility:hidden!important;position:absolute;inset:0;pointer-events:none;}'
+  const styles={
+     quiet:keep+'.db-room .db-table[hidden]{content-visibility:hidden;}',
+     covered:keep,
+     parked:keep+'.db-room .db-table .db-drawn[data-measured]{content-visibility:visible!important}',
+  }
   await page.addInitScript(({mode,style})=>{
     window.__mode=mode
     const scroll=Element.prototype.scrollTo

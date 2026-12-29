@@ -7,7 +7,7 @@ import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import type { Shot, Word } from './design-answers'
-import { arrange, ArrangeOptions, ArrangeToggle, carriedBy, MoveHandle, type Arrangement, type Carried } from './design-arrange'
+import { arrange, ArrangeOptions, ArrangeToggle, carriedBy, MoveHandle, shiftOf, type Arrangement, type Carried } from './design-arrange'
 import type { Board } from './design-board'
 import type { Point } from './design-elements'
 import { shotOf, type Lot } from './design-frames'
@@ -37,6 +37,8 @@ export type Pointed =
       /** Another number for each pin that goes in, and the same one while that is moved. */
       readonly pin: number
       readonly carried?: Carried
+      /** A first drag can end before we know what was picked. */
+      readonly pending?: Point
     }
   | { readonly kind: 'word'; readonly word: Left }
 
@@ -70,8 +72,21 @@ export function usePinning(board: Board, lot: Lot, frame: string): Pinning {
   const word = at?.kind === 'word' ? words.find(({ key }) => key === at.word.key) : undefined
   const pointed = at?.kind !== 'word' ? at : word === undefined ? null : { kind: 'word' as const, word }
   const position = pointed?.kind === 'place' ? pointed.place : pointed?.word
-  const shown = position?.frame === frame ? shotOf(lot, position.draft, frame)?.picture : undefined
-  const reading = useInspection(board, design, position, shown)
+  const shot = position?.frame === frame ? shotOf(lot, position.draft, frame) : undefined
+  const reading = useInspection(board, design, position, shot?.picture)
+  useEffect(() => {
+    if (at?.kind !== 'place' || !at.pending || !shot) return
+    const { pending } = at
+    // Only this still-open pin may take up the delayed movement. A new
+    // press, a moved pin, a new drawing or Escape supersedes it.
+    return reading.subscribe(result => {
+      if (result?.kind === 'reading') return
+      const item = result?.kind === 'found' ? result.item : undefined
+      const by = item && shiftOf(item, shot, pending)
+      const carried = item && by && (by.x || by.y) ? carriedBy(item.mark, by) : undefined
+      point(current => current === at ? { ...at, pending: undefined, carried } : current)
+    })
+  }, [at, reading, shot])
   // A worker reply or a change of ancestor concerns only the selected
   // sheet and the editor. They share one proposal for this element.
   const editable = pointed?.kind === 'place'
@@ -101,7 +116,8 @@ export function usePinning(board: Board, lot: Lot, frame: string): Pinning {
     put(place, by) {
       const { picked } = place
       const went = picked !== undefined && by !== undefined && (by.x !== 0 || by.y !== 0)
-      point({ kind: 'place', place, pin: pin.current += 1, carried: went ? carriedBy(picked, by) : undefined })
+      point({ kind: 'place', place, pin: pin.current += 1, carried: went ? carriedBy(picked, by) : undefined,
+        pending: picked === undefined ? by : undefined })
     },
     leave(say) {
       const inspection = reading.peek()
@@ -221,7 +237,7 @@ function NewWord({ inspection, arrangement, hearer, onSay, onClose }: {
     <div className="db-hand" role="group" aria-label="이 자리에 남길 말">
       ${changed
         ? html`<p className="db-inspect" role="status">그림이 바뀌었습니다. 메모를 남길 위치를 다시 골라 주세요.</p>`
-        : html`<${ElementProperties} inspection=${inspection} compact=${!!change}>
+        : html`<${ElementProperties} inspection=${inspection} move=${change ? arrangement?.edit : undefined}>
             ${arrangement && html`<${ArrangeToggle} arrangement=${arrangement} />`}
           <//>`}
       ${change ? html`<${ArrangeOptions} arrangement=${arrangement} />`

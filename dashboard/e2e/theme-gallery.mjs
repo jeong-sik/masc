@@ -477,7 +477,7 @@ try {
           await withView('connector-issues', page => checkIssueTargets({ page, origin, mobile, capture }))
         } else {
           try{await scenario(origin,mobile,journey,{sheets,example}); console.info('BOARD_PASS '+(mobile?'phone':'desktop'))}catch(e){recordFailure(journey,mobile?'phone':'desktop',e)}
-          const list=["baseline","saved","saved","baseline","baseline","saved","saved","baseline","saved","baseline","baseline","saved","saved","baseline","baseline","saved","baseline","saved","saved","baseline","baseline","saved","saved","baseline"]
+          const list=["saved","quiet","parked","covered","quiet","covered","saved","parked","covered","parked","quiet","saved","parked","saved","covered","quiet","quiet","covered","saved","parked","saved","quiet","parked","covered","parked","saved","covered","quiet","covered","parked","quiet","saved"]
           for(const [index,mode] of list.entries()){
             const n=index+(mobile?list.length:0)
             try{await scenario(origin,mobile,journey,{sheets,example,mode,n})}catch(e){recordFailure(journey,mode+'-'+n,e);if(index===0)break}

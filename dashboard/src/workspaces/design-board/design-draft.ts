@@ -10,6 +10,7 @@ import type { Draft, DraftPromise, MixApplied } from './design-answers'
 import type { Board } from './design-board'
 import { DesignCases } from './design-cases'
 import { DesignDifference } from './design-difference'
+import { ElementPicker } from './design-element-picker'
 import { DesignFlow } from './design-flow-editor'
 import { whyNoPicture } from './design-frames'
 import { ImplementationEditor, ImplementationLink } from './design-implementation'
@@ -21,7 +22,7 @@ import { DesignWord } from './design-pinning'
 import { ReferenceEditor, referenceOf, type Reference, type ReferenceImage } from './design-reference'
 import { RevisionRequest } from './design-revision'
 import { useSheets } from './design-sheets'
-import { DesignStage } from './design-stage'
+import { DesignStage, selectableSheets } from './design-stage'
 import { troubleIn, type Design } from './design-store'
 
 /** In the order in which they stand there. */
@@ -72,7 +73,13 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
   const { sheets, frames, frame, setFrame, tall, stand, pinning } = useSheets(
     board, lot, drafts.length - 1, n => ({ name: `시안 ${n}`, number: n }), image, initialFrame,
   )
-  const [open, setOpen] = useState<'findings' | 'reference' | 'revision' | 'mix' | 'implementation' | null>(null)
+  const [open, setOpen] = useState<'findings' | 'reference' | 'revision' | 'mix' | 'implementation' | 'elements' | null>(null)
+  const inspecting = open === 'elements'
+  const choices = selectableSheets(stand).flatMap(index => {
+    const sheet = sheets[index]
+    return sheet && sheet.draft !== null && sheet.shot
+      ? [{ draft: sheet.draft, name: sheet.name, shot: sheet.shot }] : []
+  })
   const displayed = draft.shots.find(shot => shot.frame === frame)
   const previous = before?.shots.find(shot => shot.frame === frame)
   const missing = whyNoPicture(draft)
@@ -135,6 +142,8 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
     <//>
     <footer className="db-beam">
       <${DesignWord} pinning=${pinning} />
+      ${!pinning.pointed && inspecting && html`
+        <${ElementPicker} pinning=${pinning} choices=${choices} onClose=${() => setOpen(null)} />`}
       ${open === 'implementation' && html`
         <${ImplementationEditor} board=${board} design=${design.design} draft=${draft}
           hidden=${pinning.pointed !== null}
@@ -169,6 +178,9 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
         </a>
         ${sheets.length > 1 && html`<${DesignThumbs} shelf=${shelf} sheets=${sheets} stand=${stand} chosen=${null} />`}
+        ${!pinning.pointed && (inspecting || (open === null && choices.length > 0)) && html`
+          <button type="button" className="db-key db-soft db-pick-element" aria-expanded=${inspecting}
+            onClick=${() => setOpen(inspecting ? null : 'elements')}>요소 속성</button>`}
         <${DesignFrames} frames=${frames} frame=${frame} onFrame=${setFrame} />
         ${open !== 'revision' && open !== 'mix' && html`
           <${DesignAlone} stand=${stand} />

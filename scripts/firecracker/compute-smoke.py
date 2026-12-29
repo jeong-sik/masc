@@ -294,8 +294,11 @@ UsePAM yes
         assert operator_call("settings", {})["settings"] == updated["settings"]
         print("Compute PASS: two concurrent guests, one queued then started, three verified files and full release.")
         print("Compute operator PASS: separate forced SSH identity listed jobs, retrieved output and saved limits.")
-        exercise_workspace(root, temp, state, launcher, name, port, workspace_key, known_hosts,
-                           lambda: call("compute_profiles", {})["structuredContent"]["capacity"])
+        # sshd requires trusted parents for the account's authorized keys.
+        # Keeper writes, including local receipts, belong outside that home.
+        with TemporaryDirectory(prefix="keeper-tools-") as tools:
+            exercise_workspace(root, Path(tools), state, launcher, name, port, workspace_key, known_hosts,
+                               lambda: call("compute_profiles", {})["structuredContent"]["capacity"])
 
 
 def ssh_ready(port: int) -> bool:

@@ -44,13 +44,13 @@ try {
   await writeFile(main, `import Foundation
 for folder in CommandLine.arguments.dropFirst() {
     let found = UsbIdentity(card: 3, sound: folder + "/sound", boot: folder + "/boot")
-    print(String(decoding: try JSONEncoder().encode([found.value, found.label]), as: UTF8.self))
+    print(String(decoding: try JSONEncoder().encode([found.key, found.title("Keys", shared: true)]), as: UTF8.self))
 }
 `)
   const parse = output => output.trim().split('\n').map(line => JSON.parse(line))
   const found = Object.fromEntries(parse(runSwift([main, ...sourcePaths(['UsbIdentity'])], program, folders)).map((line, index) => [Object.keys(cases)[index], line]))
   const value = name => found[name][0], [plain] = folders
-  const read = (folder = plain) => parse(spawnSync(program, [folder], { encoding: 'utf8' }).stdout)[0][0]
+  const read = () => parse(spawnSync(program, [plain], { encoding: 'utf8' }).stdout)[0][0]
   assert.equal(read(), value('no serial'), 'a new process finds the same connection')
   // The next device takes the place and the numbers of the one that left.
   await rename(join(plain, 'devices'), join(plain, 'left'))
@@ -59,13 +59,12 @@ for folder in CommandLine.arguments.dropFirst() {
   assert.notEqual(value('no serial, after a restart').split(' ').at(-1), value('no serial').split(' ').at(-1))
   assert.equal(value('serial A'), value('serial A, connected again'))
   assert.notEqual(value('serial A'), value('serial B'))
-  assert.deepEqual(found['not on USB'], ['', ''])
-  // What cannot be told from the next device is never found again.
-  for (const [index, name] of Object.keys(cases).entries()) {
-    if (!/without|cannot/.test(name)) continue
-    assert.notEqual(value(name), '', name)
-    assert.notEqual(read(folders[index]), value(name), name)
-  }
-  assert.equal(found['no serial'][1], 'USB 1:7')
+  assert.deepEqual(found['not on USB'], ['', 'Keys'])
+  assert.equal(found['no serial'][1], 'Keys (USB 1:7)')
+  // What cannot be told from the next device is neither of the others.
+  const unknown = ['on USB, without its numbers', 'on USB, without a boot ID', 'on a bus that cannot be read'].map(name => found[name])
+  assert.deepEqual(unknown, [unknown[0], unknown[0], unknown[0]])
+  for (const [name, other] of Object.entries(found)) if (!unknown.includes(other)) assert.notEqual(other[0], unknown[0][0], name)
+  assert.notEqual(unknown[0][1], 'Keys')
   console.log('USB_IDENTITY_PASS')
 } finally { await rm(root, { recursive: true, force: true }) }

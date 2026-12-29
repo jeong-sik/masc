@@ -100,7 +100,7 @@ private struct SequencerPort {
     func isTwin(of other: Self) -> Bool { port == other.port && clientName == other.clientName && portName == other.portName && usb == other.usb }
     func uid(_ kind: MidiEndpointKind) -> Int32 {
         var digest = Digest()
-        digest.update(Data([kind == .source ? "source" : "destination", clientName, String(port), portName, usb.value].joined(separator: "\0").utf8))
+        digest.update(Data([kind == .source ? "source" : "destination", clientName, String(port), portName, usb.key].joined(separator: "\0").utf8))
         return Int32(bitPattern: digest.finish().prefix(4).reduce(0) { $0 << 8 | UInt32($1) })
     }
 }
@@ -173,6 +173,7 @@ enum MidiDriver {
         guard found.count == 1, !hasTwin(match.port, in: ports) else {
             throw MidiFailure("the selected MIDI identity names several endpoints; leave just the intended device connected and select it again")
         }
+        guard match.port.usb != .unknown else { throw MidiFailure(UsbIdentity.refusal(match.port.displayName)) }
         let address = try SequencerAddress(kind: match.kind, client: match.port.client, port: match.port.port)
         return (address.endpoint, address.kind)
     }
@@ -183,7 +184,7 @@ enum MidiDriver {
     static func name(_ endpoint: MidiEndpoint) throws -> String {
         let found = try port(endpoint).port
         let shared = try ports().contains { $0.client != found.client && $0.displayName == found.displayName }
-        return shared && !found.usb.label.isEmpty ? "\(found.displayName) (\(found.usb.label))" : found.displayName
+        return found.usb.title(found.displayName, shared: shared)
     }
     static func portName(_ endpoint: MidiEndpoint) throws -> String { try port(endpoint).port.portName }
     // This client speaks MIDI 1.0 and the kernel converts for the rest.

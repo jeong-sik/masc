@@ -1,7 +1,8 @@
 // The installed MIDI programs against the ALSA sequencer of a Linux system:
 // check-alsa-midi.mjs DIRECTORY, where native-programs.mjs installed them.
-// Needs /dev/snd/seq, two "Midi Through" ports (snd-seq-dummy ports=2) and
-// aseqdump, which reports what a program that is not ours received.
+// Needs /dev/snd/seq, two "Midi Through" ports (snd-seq-dummy ports=2), a card
+// that /sys does not describe (snd-virmidi) and aseqdump, which reports what a
+// program that is not ours received.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -66,6 +67,20 @@ try {
   assert.notEqual(destination(names[0]), source(names[0]), 'a port is a different endpoint in each direction')
   assert.equal(destination(names[0]), destination(names[0]), 'an identity survives a new process')
   console.log('PASS listed the ports')
+
+  // A device that nothing tells from the next one is in the lists, and
+  // choosing it there says which one is refused.
+  const hidden = 'VirMIDI 2-0', timeline = join(root, 'refused.json')
+  await writeFile(timeline, JSON.stringify(phrase(1)))
+  for (const [name, args, key, open] of [['music-midi', ['destinations'], 'destinations', id => ['play', '--file', timeline, '--destination', id]],
+    ['music-midi-input', ['--sources'], 'sources', id => ['--source', id]]]) {
+    const found = list(name, args, key).filter(entry => entry.name.includes(hidden))
+    assert.equal(found.length, 1, `${name}: ${JSON.stringify(found)}`)
+    const refused = spawnSync(programs[name], open(found[0].id), { encoding: 'utf8', timeout: 10_000 })
+    assert.equal(refused.status, 1, refused.stdout + refused.stderr)
+    assert.ok((refused.stdout + refused.stderr).includes(hidden), refused.stdout + refused.stderr)
+  }
+  console.log('PASS listed a device that cannot be identified, and refused it by name')
 
   // A phrase that one program plays reaches the other one, on time.
   const input = await record(names[0])

@@ -442,8 +442,8 @@ let test_lane_addon_surface_binds_incarnation_and_deny () =
     [ "machine_screen" ]
     Yojson.Safe.Util.(
       Surface.inventory_to_yojson denied
-      |> member "tools" |> member "denied_by_profile" |> to_list
-      |> List.map (fun row -> row |> member "name" |> to_string));
+      |> member "tools" |> member "denied_by_profile" |> member "names" |> to_list
+      |> List.map to_string);
   let replacement = capability_surface ~lane_addon_exports:[export "replacement"] frozen in
   check bool "replacement changes frozen surface digest" false
     (String.equal (Surface.digest surface) (Surface.digest replacement));
@@ -583,6 +583,22 @@ let test_shadowed_and_invalid_skills_keep_typed_availability () =
   check bool "shadow is not model invocable" true
     (shadow_capability.availability
      = Masc.Keeper_capability_surface.Not_model_invocable);
+  let listed =
+    surface ~skill_names:(Some [ "review"; "broken"; "absent" ]) ()
+    |> Masc.Keeper_capability_surface.inventory_to_yojson
+    |> Yojson.Safe.Util.member "skills"
+  in
+  let names availability kind =
+    Yojson.Safe.Util.(listed |> member availability |> member kind |> to_list |> List.map to_string)
+  in
+  check (list string) "the selected Skill is active" [ "review" ]
+    (names "active" "instruction");
+  check (list string) "the shadowed Skill is still listed" [ "review" ]
+    (names "not_model_invocable" "instruction");
+  check (list string) "invalid definitions are retained" [ "broken" ]
+    (names "invalid_definition" "invalid");
+  check (list string) "only an absent name is missing" [ "absent" ]
+    (names "missing_configured_skill" "missing_configured");
   let broken_capabilities =
     Masc.Keeper_capability_surface.skill_capabilities
       (surface ~skill_names:(Some [ "broken" ]) ())
@@ -896,7 +912,16 @@ let test_open_pull_request_list_needs_a_github_reader () =
          (List.filter (fun name -> not (String.equal name tool)) offered)
          (model_names surface);
        check bool (why ^ ": the row carries what the reader lacks") true
-         (row surface = Surface.Github_reader_not_ready reader))
+         (row surface = Surface.Github_reader_not_ready reader);
+       let details =
+         Yojson.Safe.Util.(Surface.inventory_to_yojson surface |> member "tools"
+           |> member "github_reader_not_ready" |> member "details" |> to_list)
+       in
+       check bool (why ^ ": the inventory identifies the affected tool and reader state") true
+         (List.exists (fun entry ->
+            Yojson.Safe.Util.(member "name" entry = `String tool
+              && Yojson.Safe.equal (member "github_reader" entry) (Pulls.reader_to_yojson reader)))
+            details))
     [ "no token file is declared", Pulls.Reader_not_declared
     ; "the declaration is refused", Pulls.Reader_declaration_invalid "a relative path"
     ];

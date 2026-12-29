@@ -746,73 +746,92 @@ let tool_inventory_name (descriptor : Keeper_tool_descriptor.t) =
   | Keeper_tool_descriptor.Transport_alias _ -> descriptor.Keeper_tool_descriptor.public_name
 ;;
 
-let tool_inventory_row (capability : tool_capability) =
-  `Assoc
-    ([ "name", `String (tool_inventory_name capability.descriptor) ]
-     @ (match capability.descriptor.Keeper_tool_descriptor.keeper_model_projection with
-        | Keeper_tool_descriptor.Transport_alias { projected_by } ->
-          [ "transport_alias_of", `String projected_by ]
-        | Keeper_tool_descriptor.Preferred_public_name
-        | Keeper_tool_descriptor.Internal_name
-        | Keeper_tool_descriptor.Operator_only -> [])
-     @ availability_detail_fields capability.availability)
+let tool_inventory_entry (capability : tool_capability) =
+  let alias =
+    match capability.descriptor.Keeper_tool_descriptor.keeper_model_projection with
+    | Keeper_tool_descriptor.Transport_alias { projected_by } ->
+      [ "transport_alias_of", `String projected_by ]
+    | Keeper_tool_descriptor.Preferred_public_name
+    | Keeper_tool_descriptor.Internal_name
+    | Keeper_tool_descriptor.Operator_only -> []
+  in
+  ( capability.availability
+  , tool_inventory_name capability.descriptor
+  , alias @ availability_detail_fields capability.availability )
 ;;
 
-let skill_inventory_row (capability : skill_capability) =
-  let kind_fields =
-    match capability.identity with
-    | Exact_skill (Keeper_skill_inventory.Valid _) -> [ "kind", `String "instruction" ]
-    | Exact_skill (Keeper_skill_inventory.Invalid _) -> [ "kind", `String "invalid" ]
-    | Missing_configured_skill_name _ -> [ "kind", `String "missing_configured" ]
+let skill_inventory_kind (capability : skill_capability) =
+  match capability.identity with
+  | Exact_skill (Keeper_skill_inventory.Valid _) -> "instruction"
+  | Exact_skill (Keeper_skill_inventory.Invalid _) -> "invalid"
+  | Missing_configured_skill_name _ -> "missing_configured"
+;;
+
+(* Write a shared key once. Keep first occurrence order both between groups
+   and within each group, including shadowed Skills with the same name. *)
+let grouped_inventory ~key ~render entries =
+  let groups =
+    List.fold_left
+      (fun groups entry ->
+         let k = key entry in
+         if List.mem_assoc k groups
+         then
+           List.map
+             (fun (group, members) ->
+                if String.equal group k then group, entry :: members else group, members)
+             groups
+         else groups @ [ k, [ entry ] ])
+      []
+      entries
+  in
+  `Assoc (List.map (fun (k, members) -> k, render (List.rev members)) groups)
+;;
+
+let tool_inventory_group entries =
+  let names = List.map (fun (_, name, _) -> `String name) entries in
+  let details =
+    List.filter_map
+      (function
+        | _, _, [] -> None
+        | _, name, fields -> Some (`Assoc (("name", `String name) :: fields)))
+      entries
   in
   `Assoc
-    ([ "name", `String (skill_name capability.identity) ]
-     @ kind_fields
-     @ availability_detail_fields capability.availability)
+    (("names", `List names)
+     :: (match details with [] -> [] | _ -> [ "details", `List details ]))
 ;;
 
-(* Rows filed under their availability name; groups and rows keep the order
-   in which the surface lists them. *)
-let group_by_availability rows =
-  List.fold_left
-    (fun groups (availability, row) ->
-       let key = capability_availability_to_string availability in
-       if List.mem_assoc key groups
-       then
-         List.map
-           (fun (group, members) ->
-              if String.equal group key then group, row :: members else group, members)
-           groups
-       else groups @ [ key, [ row ] ])
-    []
-    rows
-  |> List.map (fun (key, members) -> key, `List (List.rev members))
+let skill_inventory_group entries =
+  grouped_inventory
+    ~key:skill_inventory_kind
+    ~render:(fun skills ->
+      `List (List.map (fun (s : skill_capability) -> `String (skill_name s.identity)) skills))
+    entries
 ;;
 
 let inventory_to_yojson surface =
   let tools =
-    List.map
-      (fun (capability : tool_capability) ->
-        capability.availability, tool_inventory_row capability)
-      surface.tool_capabilities
+    List.map tool_inventory_entry surface.tool_capabilities
     @ List.map
-        (fun (schema : Agent_core.Types.tool_schema) ->
-          Active, `Assoc [ "name", `String schema.name ])
+        (fun (schema : Agent_core.Types.tool_schema) -> Active, schema.name, [])
         surface.attached_tools
   in
   `Assoc
-    [ "schema", `String "masc.keeper.capability_inventory.v1"
+    [ "schema", `String "masc.keeper.capability_inventory.v2"
     ; ( "skill_snapshot_revision"
       , `String
           (Skill_catalog_snapshot.snapshot_revision_to_string
              surface.skill_snapshot_revision) )
     ; "surface_digest", `String (digest surface)
-    ; "tools", `Assoc (group_by_availability tools)
+    ; ( "tools"
+      , grouped_inventory
+          ~key:(fun (availability, _, _) -> capability_availability_to_string availability)
+          ~render:tool_inventory_group
+          tools )
     ; ( "skills"
-      , `Assoc
-          (surface.skill_capabilities
-           |> List.map (fun (capability : skill_capability) ->
-             capability.availability, skill_inventory_row capability)
-           |> group_by_availability) )
+      , grouped_inventory
+          ~key:(fun (s : skill_capability) -> capability_availability_to_string s.availability)
+          ~render:skill_inventory_group
+          surface.skill_capabilities )
     ]
 ;;

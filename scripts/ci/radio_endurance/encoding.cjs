@@ -19,7 +19,7 @@ async function serve(){
           contexts.push(ctx)
           await ctx.route('**/*',route=>{
             const req=route.request()
-            if(req.url()===q.origin+"/studio/encoder-probe.js")return route.fulfill({status:200,contentType:"application/javascript",body:"let surface\nself.onmessage=async ({data:{bitmap,type,quality}})=>{\n  try{\n    if(!surface||surface.canvas.width!==bitmap.width||surface.canvas.height!==bitmap.height){\n      surface=new OffscreenCanvas(bitmap.width,bitmap.height).getContext(\"2d\",{alpha:false,willReadFrequently:true})\n    }\n    try{surface.drawImage(bitmap,0,0)}finally{bitmap.close()}\n    self.postMessage(await surface.canvas.convertToBlob({type,quality}))\n  }catch(error){self.postMessage({error:error.message})}\n}"})
+            if(req.url()===q.origin+"/studio/encoder-probe.js")return route.fulfill({status:200,contentType:"application/javascript",body:q.method==="bitmap"?"let surface,context\nself.onmessage=async ({data:{bitmap,type,quality}})=>{\n  try{\n    if(!surface||surface.width!==bitmap.width||surface.height!==bitmap.height){\n      surface=new OffscreenCanvas(bitmap.width,bitmap.height)\n      context=surface.getContext(\"bitmaprenderer\",{alpha:false})\n    }\n    try{context.transferFromImageBitmap(bitmap)}finally{bitmap.close()}\n    self.postMessage(await surface.convertToBlob({type,quality}))\n  }catch(e){self.postMessage({error:e.message})}\n}":"let surface\nself.onmessage=async ({data:{bitmap,type,quality}})=>{\n  try{\n    if(!surface||surface.canvas.width!==bitmap.width||surface.canvas.height!==bitmap.height){\n      surface=new OffscreenCanvas(bitmap.width,bitmap.height).getContext(\"2d\",{alpha:false,willReadFrequently:true})\n    }\n    try{surface.drawImage(bitmap,0,0)}finally{bitmap.close()}\n    self.postMessage(await surface.canvas.convertToBlob({type,quality}))\n  }catch(error){self.postMessage({error:error.message})}\n}"})
             return new URL(req.url()).origin===q.origin&&req.method()==='GET'?route.continue():route.abort()
           })
           if(contexts.length===1){
@@ -69,7 +69,7 @@ async function serve(){
                   copied=performance.now()
                   return
                 }
-                if(method!=="worker")throw Error(method)
+                if(!["bitmap","worker"].includes(method))throw Error(method)
                 worker??=new Worker("/studio/encoder-probe.js")
                 worker.onmessage=e=>deliver(e.data)
                 createImageBitmap(this).then(bitmap=>{

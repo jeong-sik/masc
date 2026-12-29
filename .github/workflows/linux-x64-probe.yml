@@ -29,6 +29,7 @@ on:
           - radio-viewer
           - radio-rtmp
           - radio-window
+          - radio-tail
           - radio-stop
           - radio-drained
           - radio-meter
@@ -308,6 +309,49 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: stops-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
+  radio-tail:
+    if: inputs.target == 'radio-tail'
+    name: Measure the final RTMP packet under delayed producer reads
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      AIR_RUN: ${{ inputs.aircheck_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - name: Retrieve both recordings from the candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$AIR_RUN" =~ ^[1-9][0-9]+$ && "$SOURCE" =~ ^[a-f0-9]{40}$ ]]
+          gh run download "$AIR_RUN" --repo "$GITHUB_REPOSITORY" --name "radio-output-$SOURCE" --dir "$RUNNER_TEMP/original"
+          test "$(head -1 "$RUNNER_TEMP/original/source.txt")" = "$SOURCE"
+      - name: Replay the same input with explicit mux and TCP settings
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends ffmpeg
+          out="$RUNNER_TEMP/proof"
+          mkdir "$out"
+          printf '%s\n' "$SOURCE" "$GITHUB_SHA" > "$out/source.txt"
+          ffmpeg -version > "$out/environment.txt"
+          python3 -u -B scripts/ci/radio_endurance/tail.py "$RUNNER_TEMP/original" "$out" | tee "$out/trace.txt"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tail-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error

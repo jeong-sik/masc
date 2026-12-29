@@ -228,6 +228,7 @@ it('compares two revisions of one memory, holds both across arrivals and refuses
   host.answer = async () => reply('공사 기록 뒤에 항로가 바뀌었습니다.', [1, 2])
   click('변화 해설')
   await view.findByText('공사 기록 뒤에 항로가 바뀌었습니다.')
+  expect(host.requests[1]).toMatchObject({ focus: 1, compare_to: 2 })
   expect(host.requests[1]?.evidence).toEqual([
     { kind: 'memory', text: expect.stringContaining('부두 공사') },
     { kind: 'memory', text: expect.stringContaining('항로 변경') },

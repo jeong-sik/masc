@@ -15,7 +15,7 @@ type mode = Observe | Imagine
 type question =
   { message : string
   ; count : int
-  ; focus : int option
+  ; required_sources : int list
   }
 
 let mask text = Secret_key_name.mask_read_text ~redact:Prose_text_mask.redact text
@@ -50,6 +50,7 @@ let question body =
     Fields.object_fields
       ~context:"world observation"
       ~required:[ "mode"; "theme"; "question"; "focus"; "evidence" ]
+      ~optional:[ "compare_to" ]
       json
   in
   let* mode = Fields.required_string_field json "mode" in
@@ -62,14 +63,22 @@ let question body =
   let* theme = nonblank json "theme" in
   let* words = Fields.required_nullable_nonblank_string_field json "question" in
   let* focus = Fields.required_nullable_int_field json "focus" in
+  let* compare_to = Fields.optional_int_field json "compare_to" in
   let* rows = Fields.required_list_field json "evidence" in
   let* rows = Fields.decode_list "evidence" excerpt rows in
   let count = List.length rows in
+  let* required_sources =
+    match focus, compare_to, rows with
+    | None, None, _ -> Ok []
+    | Some n, None, _ when n >= 1 && n <= count -> Ok [ n ]
+    | Some 1, Some 2, [ ("memory", _); ("memory", _) ] -> Ok [ 1; 2 ]
+    | _ -> Error "the focus or comparison does not match the records"
+  in
   (* The front page has at most three Keeper → Task → Goal paths, three
      memory changes, a Board post, a leading Task and its Goal, a leading
      Goal of its own, and a ledger entry. *)
-  if count = 0 || count > 17 || Option.exists (fun n -> n < 1 || n > count) focus
-  then Error "the scene needs evidence and its focus must be in that evidence"
+  if count = 0 || count > 17
+  then Error "a scene needs between one and seventeen records"
   else if String_util.utf8_length theme > 128
           || Option.exists (fun text -> not (String.is_valid_utf_8 text) || String_util.utf8_length text > 2048) words
   then Error "expected a short title and question"
@@ -86,11 +95,12 @@ let question body =
         ; "theme", `String theme
         ; "question", Json_encode.option (fun text -> `String (mask text)) words
         ; "focus", Json_encode.option (fun n -> `Int n) focus
+        ; "compare_to", Json_encode.option (fun n -> `Int n) compare_to
         ; "evidence", `List (List.mapi numbered rows)
         ]
       |> Yojson.Safe.to_string
     in
-    { message; count; focus })
+    { message; count; required_sources })
 ;;
 
 let answer_fields = [ "text"; "sources" ]
@@ -110,7 +120,7 @@ let requirement =
   Exact.make_output_requirement ~schema ~minimum_guarantee:Exact.Json_syntax
 ;;
 
-let decode ~count ~focus json =
+let decode ~count ~required_sources json =
   let* _ = Fields.object_fields ~context:"world answer" ~required:answer_fields json in
   let* text = nonblank json "text" in
   let* rows = Fields.required_list_field json "sources" in
@@ -121,8 +131,8 @@ let decode ~count ~focus json =
   let* sources = Fields.decode_list "sources" position rows in
   if List.is_empty sources
      || List.length (List.sort_uniq Int.compare sources) <> List.length sources
-     || Option.exists (fun n -> not (List.mem n sources)) focus
-  then Error "expected distinct sources including the selected record"
+     || not (List.for_all (fun n -> List.mem n sources) required_sources)
+  then Error "expected distinct sources including every selected record"
   else Ok (text, sources)
 ;;
 
@@ -187,7 +197,7 @@ let log_terminal_failure passed =
 ;;
 
 let answer ~base_path body =
-  let* { message; count; focus } =
+  let* { message; count; required_sources } =
     question body |> Result.map_error (fun _ -> Refusal.make Refusal.Code.Invalid_request "장면과 질문을 확인해 주세요.")
   in
   let* system =
@@ -202,7 +212,7 @@ let answer ~base_path body =
   | [], _, _ -> Error (unavailable "기본 모델 순서에 내부 작업을 받을 모델이 없습니다.")
   | _ :: _, None, _ | _ :: _, _, None -> Error (unavailable "모델 호출을 준비하고 있습니다.")
   | (_ :: _ as slots), Some net, Some clock ->
-    let validate = decode ~count ~focus in
+    let validate = decode ~count ~required_sources in
     let validate_http success =
       match validate (Exact.flow_success_output success).output with
       | Ok answer -> Exact.Accept answer

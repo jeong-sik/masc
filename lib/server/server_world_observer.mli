@@ -8,5 +8,6 @@ val answer
   -> string
   -> (Yojson.Safe.t, Server_refusal.t) result
 (** An answer names its model and cites one or more positions in this
-    request's evidence, numbered from one. Invalid citations reject the
-    candidate before another model is tried. *)
+    request's evidence, numbered from one. A comparison fixes [focus] at
+    the first memory and [compare_to] at the second and requires both.
+    Invalid citations reject the candidate before another model is tried. *)

@@ -258,14 +258,17 @@ let test_observer () =
     let headers = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
     let calls = ref [] in
     let sources = ref [ 2; 1 ] in
+    let once = ref None in
     let endpoint =
       serve (fun _ body ->
         calls := Yojson.Safe.from_string body :: !calls;
+        let cited = Option.value !once ~default:!sources in
+        once := None;
         ( 200
         , Exact_output_fixture.openai_response
             (`Assoc
                [ "text", `String "두 번째 장면"
-               ; "sources", `List (List.map (fun n -> `Int n) !sources)
+               ; "sources", `List (List.map (fun n -> `Int n) cited)
                ]) ))
     in
     let text = Printf.sprintf
@@ -282,8 +285,14 @@ key = "OPENROUTER_API_KEY"
 [runtime.services.openrouter.models."z-ai/glm-5.3-flash"]
 tools-support = true
 max-context = 128000
+[runtime.services.openrouter.models."deepseek/deepseek-v4-flash"]
+tools-support = true
+max-context = 400000
 [runtime.orders.main]
-steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash" }]
+steps = [
+  { service = "openrouter", model = "z-ai/glm-5.3-flash" },
+  { service = "openrouter", model = "deepseek/deepseek-v4-flash" },
+]
 |} endpoint
     in
     write text;
@@ -309,9 +318,16 @@ steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash" }]
                  ] )
            ])
     in
+    let compare first second =
+      Printf.sprintf
+        {|{"mode":"observe","theme":"사관","question":null,"focus":1,"compare_to":%d,
+           "evidence":[{"kind":"%s","text":"r7"},{"kind":"memory","text":"r8"}]}|}
+        second first
+    in
     List.iter
       (fun body -> check int "a malformed scene is refused" 400 (fst (ask body)))
       [ "{}"; scene ~focus:3 (); scene ~kind:"private" (); scene ~mode:"imagine" ()
+      ; compare "board" 2; compare "memory" 1; compare "memory" 3
       ; scene ~question:(`String (String.make 2049 'q')) ()
       ];
     check int "a large scene is rejected at the HTTP reader" 413
@@ -366,6 +382,18 @@ steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash" }]
     check int "a full front page is accepted" 200 status;
     check (list int) "the final record is citable" [ 17 ]
       Json.(member "sources" answer |> to_list |> List.map to_int);
+    let before = List.length !calls in
+    once := Some [ 1 ];
+    sources := [ 1; 2 ];
+    let status, answer = ask (compare "memory" 2) in
+    check int "the next model compared both records" 200 status;
+    check int "one-sided comparison advanced to the next model" (before + 2) (List.length !calls);
+    check (list int) "the comparison includes both changes" [ 1; 2 ]
+      Json.(member "sources" answer |> to_list |> List.map to_int);
+    (match !calls with
+     | second :: first :: _ ->
+       check bool "different model answered" false (Json.member "model" first = Json.member "model" second)
+     | _ -> fail "the comparison did not reach both models");
     check string "observation leaves the model order alone" saved (on_disk ()))
 ;;
 

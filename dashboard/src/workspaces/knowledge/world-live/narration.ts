@@ -112,6 +112,7 @@ export function narrate(rows: readonly RecordView[], pick: Selection | null, the
   mode: Mode, question: string | null, signal: AbortSignal) {
   return apiMutate<Story>('POST', '/api/v1/dashboard/world-observer', {
     mode, theme, question, focus: pick ? 1 : null,
+    ...(pick?.compareTo && { compare_to: 2 }),
     evidence: rows.map((item, i) => ({ kind: item.place, text: description(item, pick?.compareTo ? i : undefined) })),
   }, { signal, decode: raw => readStory(raw, rows, pick) })
 }

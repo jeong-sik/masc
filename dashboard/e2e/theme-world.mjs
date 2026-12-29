@@ -132,6 +132,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await hit('변화 해설')
   await world.getByRole('button', { name: '근거 2 지도에서 보기' }).waitFor()
   assert.deepEqual(questions[2].evidence.map(row => row.kind), ['memory', 'memory'])
+  assert.deepEqual([questions[2].focus, questions[2].compare_to], [1, 2])
   const later = worldMemoryReplyHref({ factId: 'pier', revision: 2, updatedSeq: 47 })
   assert.equal(await world.getByRole('link', { name: /후속 변경 원문/ }).getAttribute('href'), later)
   await world.getByRole('list', { name: '해설의 근거' }).scrollIntoViewIfNeeded()

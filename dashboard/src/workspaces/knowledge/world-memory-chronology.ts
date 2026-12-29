@@ -21,6 +21,7 @@ import {
   chronicleDisplayFactId,
   recordedStatement,
   RELATION_GAP_NOTICE,
+  RELATION_READ_NOTICE,
   type WorldMemoryChronicleEvent,
   type WorldMemoryChronology as WorldMemoryChronologyData,
 } from './world-memory-chronology-model'
@@ -384,7 +385,7 @@ function ChronicleEntry({ event, onOpenEventClaim, focusAction, selected = false
             <div><dt>${relation.retiredPredecessorId ? DATED_SUCCESSOR : relation.kind === 'contradicts' ? '기억 2' : '결과 기억'}</dt><dd>${relation.resultTitle}</dd></div>
           </dl>
           ${relation.reason && html`<p>${relation.reason}</p>`}
-        ` : kind === 'edge_added' ? html`<p>${RELATION_GAP_NOTICE}</p>`
+        ` : kind === 'edge_added' ? html`<p>${event.relationReadMismatch ? RELATION_READ_NOTICE : RELATION_GAP_NOTICE}</p>`
           : !claimLabel && !summary && factId && html`<p className="wc-entry-id">${factId}</p>`}
         ${previousClaimText && html`
           <details className="wc-entry-before">

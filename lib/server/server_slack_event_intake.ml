@@ -545,7 +545,7 @@ let handle_ambient ~(app : Server_slack_gateway_app.gateway_app) ~ingress ~dispa
       let admission =
         { Server_slack_original_messages.conversation; registration; sender_team_id
         ; is_app_mention = false; viewing_context = None } in
-      let* original = Server_slack_original_messages.record_external_attention ~bot_mention:false ~app ~admission ~base_dir ~channel_id
+      let* original = Server_slack_original_messages.record_external_attention ~bot_id:None ~app ~admission ~base_dir ~channel_id
         ~channel_name ~thread_ts ~ts ~user_id ~user_name ~reading ~files
         ~mentions_bot ~route:(Slack_message_admission.route_name route)
         ~urgency:Keeper_external_attention.Ambient

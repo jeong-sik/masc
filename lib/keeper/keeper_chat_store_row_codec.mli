@@ -14,6 +14,16 @@ val mint_message_id : ts:float -> string
 
 val validate_row_fields : (string * 'a) list -> (unit, string) result
 
+val slack_bot_id_of_surface :
+  Yojson.Safe.t -> (Authz_types.Slack_bot_id.t option, string) result
+(** Chat-only provenance on a Slack message. It does not change the
+    location in {!Surface_ref.t} or the speaker's member ID. *)
+
+val check_slack_bot :
+  role:Role.t option -> surface:Surface_ref.t option -> speaker:speaker option ->
+  external_message_id:string option -> Authz_types.Slack_bot_id.t option -> (unit, string) result
+(** Bot evidence belongs only to an external Slack user message. *)
+
 val encode_line :
   role:Role.t ->
   content:string ->
@@ -28,6 +38,7 @@ val encode_line :
   ?external_message_id:string ->
   ?workspace_id:string ->
   ?sender_workspace_id:string ->
+  ?slack_bot_id:Authz_types.Slack_bot_id.t ->
   ?slack_secondary_content:bool ->
   ?dashboard_sender:Authz_types.User_id.t ->
   ?speaker:speaker ->

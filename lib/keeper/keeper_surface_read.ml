@@ -30,7 +30,8 @@ let user_line_writer (m : Store.chat_message) =
   | Some { speaker_authority = Store.External; speaker_id; _ } ->
     (match m.surface, speaker_id with
      | Some (Surface_ref.Slack _), (Some _ | None) ->
-       Outside_text_writer.slack_writer ~team_id:m.sender_workspace_id ~user_id:speaker_id ~bot_id:None
+       Outside_text_writer.slack_writer ~team_id:m.sender_workspace_id ~user_id:speaker_id
+         ~bot_id:(Option.map Authz_types.Slack_bot_id.to_string m.slack_bot_id)
      | Some (Surface_ref.Discord _), Some user -> Outside_text_laws.Discord_account user
      | Some (Surface_ref.Discord _), None
      | ( Some

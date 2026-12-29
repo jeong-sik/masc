@@ -225,6 +225,8 @@ type chat_message = {
           reactor's. Through Slack Connect it differs from [workspace_id],
           the workspace the delivery named. [None] on other surfaces, when
           the gateway found none, and on rows written before this field. *)
+  slack_bot_id : Authz_types.Slack_bot_id.t option;
+      (** Bot that authored a Slack user row. The member stays on [speaker]. *)
   slack_secondary_content : bool option;
       (** Whether a Slack line includes secondary attachment text. [None]
           means its presence was unrecorded or could not be verified. *)

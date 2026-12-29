@@ -255,6 +255,8 @@ type chat_message = Keeper_chat_types.chat_message = {
           reactor's. Through Slack Connect it differs from [workspace_id],
           the workspace the delivery named. [None] on other surfaces, when
           the gateway found none, and on rows written before this field. *)
+  slack_bot_id : Authz_types.Slack_bot_id.t option;
+      (** Authorship in the Slack message envelope. Does not confer access. *)
   slack_secondary_content : bool option;
       (** Whether a Slack line includes secondary attachment text. [None]
           means its presence was unrecorded or could not be verified. *)
@@ -689,6 +691,7 @@ val append_user_message_once :
   ?external_message_id:string ->
   ?workspace_id:string ->
   ?sender_workspace_id:string ->
+  ?slack_bot_id:Authz_types.Slack_bot_id.t ->
   ?slack_secondary_content:bool ->
   ?dashboard_sender:Authz_types.User_id.t ->
   ?speaker:speaker ->

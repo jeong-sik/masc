@@ -7,6 +7,7 @@ type operation_payload =
          ({!Keeper_input_entry.writers}). *)
   ; input_marker : Keeper_input_marker.t
       (* The mark the rendered input's host lines open with. *)
+  ; slack_bot_id : Authz_types.Slack_bot_id.t option
   ; slack_secondary_content : bool option
       (* The same observation as the turn's quoted writers. *)
   ; passive_quote : Keeper_chat_store.passive_quote option
@@ -292,19 +293,24 @@ let undelivered_replies ~base_path ~keeper_name =
 (* Read each Slack observation once. A batch member, the prompt and the
    saved user line must agree even if the attention log changes later. *)
 let slack_context ~base_path ~keeper_name (source : Keeper_chat_operation_payload.decoded_source) =
+  let open Result.Syntax in
   match source.surface with
-  | Surface_ref.Slack { channel_id; _ } ->
-    let mentions, secondary =
+  | Surface_ref.Slack { channel_id; team_id; _ } ->
+    let* mentions, secondary, bot_id =
       match base_path, source.external_message_id with
       | Some base_path, Some ts ->
         (match Server_slack_original_messages.recorded_message_context
-                 ~base_path ~keeper_name ~channel_id ~ts with
-         | Ok context -> context
-         | Error _ -> [], None)
-      | None, Some _ -> [], None
+                 ~base_path ~keeper_name ~channel_id ~ts ~team_id ~user_id:source.channel_user_id with
+         | Ok (Some { mentions; secondary; bot_id }) -> Ok (mentions, secondary, bot_id)
+         | Ok None -> Ok ([], None, None)
+         | Error (Attention_unavailable _) ->
+           Error (Operation_source_unavailable "Slack message authorship could not be read")
+         | Error Inconsistent_origin ->
+           Error (Operation_input_invalid "Slack message authorship conflicts with its original"))
+      | None, Some _ -> Ok ([], None, None)
       (* A reaction names the Keeper's reply thread and carries no
          external message of its own (Server_slack_reaction_intake). *)
-      | (None | Some _), None -> [], Some false
+      | (None | Some _), None -> Ok ([], Some false, None)
     in
     let mention_lines =
       match source.external_message_id with
@@ -325,8 +331,8 @@ let slack_context ~base_path ~keeper_name (source : Keeper_chat_operation_payloa
       |> List.map (fun writer -> Keeper_input_entry.Written_by (writer,
            "> Secondary Slack attachment provenance is unverified."))
     in
-    mention_lines @ other_sources, secondary
-  | Surface_ref.Dashboard _ | Discord _ | Webhook _ | Agent | Broadcast | Gate _ -> [], None
+    Ok (mention_lines @ other_sources, secondary, bot_id)
+  | Surface_ref.Dashboard _ | Discord _ | Webhook _ | Agent | Broadcast | Gate _ -> Ok ([], None, None)
 ;;
 
 let operation_payload_of_json ?base_path ?connector_source ?batch
@@ -434,13 +440,14 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
       ~turn_instructions:input.turn_instructions
       ~surface_context:input.surface_context
   in
-  let slack_lines, slack_secondary_content =
+  let* slack_lines, slack_secondary_content, slack_bot_id =
     slack_context ~base_path:resolved_base_path ~keeper_name source in
   let speaker = Keeper_request_speaker.person_of_source ~chat_writer source in
   let entry =
     { Keeper_input_entry.speaker = Keeper_input_speaker.Person speaker
     ; writer =
         Keeper_input_entry.speaker_writer
+          ?slack_bot_id
           ~accounts_off:Keeper_turn_principal.accounts_off
           ~dashboard_sender:(Keeper_chat_operation_payload.dashboard_writer source)
           ~surface:source.surface
@@ -552,6 +559,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
     ; entry
     ; input_writers = Keeper_input_entry.writers entries
     ; input_marker
+    ; slack_bot_id
     ; slack_secondary_content
     ; passive_quote = Server_discord_turn_context.passive_quote passive
     ; chat_writer
@@ -611,6 +619,7 @@ let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer me
           ?workspace_id:source.workspace_id
           ?sender_workspace_id:
             (Keeper_continuation_channel.slack_sender_team_id source.continuation_channel)
+          ?slack_bot_id:decoded.slack_bot_id
           ?slack_secondary_content:decoded.slack_secondary_content
           ?dashboard_sender:(Keeper_chat_operation_payload.dashboard_writer source)
           ~mention_policy:(Keeper_chat_operation_payload.mention_policy source.surface)

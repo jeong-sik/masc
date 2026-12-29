@@ -50,6 +50,7 @@ type t =
   }
 
 val speaker_writer :
+  ?slack_bot_id:Authz_types.Slack_bot_id.t ->
   accounts_off:(unit -> bool) ->
   dashboard_sender:Authz_types.User_id.t option ->
   surface:Surface_ref.t ->
@@ -61,7 +62,8 @@ val speaker_writer :
       verified ([dashboard_sender]). Without one it is the console's when
       the installation runs without accounts ([accounts_off], asked only
       then) and [Unknown_writer] otherwise.
-    - A Slack speaker is the Slack account in the writer's workspace the
+    - A Slack bot speaks as the app recorded on its message. An ordinary
+      Slack speaker is the Slack account in the writer's workspace the
       gateway judged the sender in
       ({!Keeper_continuation_channel.slack_sender_team_id}). A Discord
       speaker is the Discord account of its user id. A speaker of another

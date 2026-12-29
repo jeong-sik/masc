@@ -1588,7 +1588,8 @@ let a_slack_message_names_its_writer () =
 
 (* ---- who wrote a stored line: Keeper_surface_read.row_writer ---- *)
 
-let append_row (t : F.t) ~id ?sender_workspace_id ?slack_secondary_content ?dashboard_sender ~surface ~speaker () =
+let append_row (t : F.t) ~id ?sender_workspace_id ?external_message_id ?slack_bot_id
+    ?slack_secondary_content ?dashboard_sender ~surface ~speaker () =
   let delivery_key =
     match Keeper_chat_delivery_identity.Request_id.of_string id with
     | Ok request -> Keeper_chat_delivery_identity.Operation request
@@ -1596,7 +1597,8 @@ let append_row (t : F.t) ~id ?sender_workspace_id ?slack_secondary_content ?dash
   in
   match
     Keeper_chat_store.append_user_message_once ~base_dir:t.base_path ~keeper_name:operator_keeper
-      ~delivery_key ~content:id ~surface ~speaker ?sender_workspace_id ?slack_secondary_content ?dashboard_sender ()
+      ~delivery_key ~content:id ~surface ~speaker ?sender_workspace_id ?external_message_id
+      ?slack_bot_id ?slack_secondary_content ?dashboard_sender ()
   with
   | Ok (_ : Keeper_chat_store.append_once_result) -> ()
   | Error detail -> failf "the row %s was not written: %s" id detail
@@ -1632,6 +1634,10 @@ let a_stored_line_names_its_writer () =
     slack ~id:"member" "U0MEMBER1";
     slack ~id:"preview" ~slack_secondary_content:true "U0ADMIN1";
     slack ~id:"reaction" ~slack_secondary_content:false "U0ADMIN1";
+    append_row t ~id:"bot" ~sender_workspace_id:team ~surface:(in_slack general)
+      ~speaker:(connector_speaker "U0ROBOT") ~external_message_id:"1710000000.000771"
+      ~slack_bot_id:(Result.get_ok (Authz_types.Slack_bot_id.of_string "B0PARTNER"))
+      ~slack_secondary_content:true ();
     slack ~id:"guest-here" "U0STRANGER";
     slack ~id:"guest-elsewhere" ~channel:"C0OTHER" "U0STRANGER";
     slack ~id:"admin-no-workspace" ~sender:None "U0ADMIN1";
@@ -1673,7 +1679,7 @@ let a_stored_line_names_its_writer () =
     in
     check (list string) "each line"
       [ "admin=principal"; "member=linked_person"; "preview=principal"; "reaction=principal"
-      ; "guest-here=guest"
+      ; "bot=bot"; "guest-here=guest"
       ; "guest-elsewhere=guest"; "admin-no-workspace=unknown"; "admin-connect=stranger"
       ; "discord=stranger"; "dashboard=unknown"; "dashboard-admin=principal"
       ; "dashboard-member=linked_person" ]
@@ -1690,11 +1696,52 @@ let a_stored_line_names_its_writer () =
       (writers "preview" = [ admin; L.Unknown_writer ]);
     check bool "a saved reaction only names the reacting account" true
       (writers "reaction" = [ admin ]);
+    check bool "the bot and an attachment keep independent provenance" true
+      (writers "bot" = [ L.Bot_app "B0PARTNER"; L.Unknown_writer ]);
+    let bot = List.find (fun (r : Keeper_chat_store.chat_message) -> r.content = "bot") rows in
+    check (option string) "the actual Slack member remains addressable" (Some "U0ROBOT")
+      (Option.bind bot.speaker (fun s -> s.speaker_id));
+    check bool "bot identity does not change channel equality" true (bot.surface = Some (in_slack general));
+    let place = Keeper_session_record.place ~base_path:t.base_path ~keeper_name:operator_keeper in
+    Masc_test_deps.start_session_record place;
+    get (Keeper_session_record.enter place (writers "bot"));
+    let bot_rule = L.Rules_read
+        [{rule_keeper = operator_keeper; rule_writers = [L.Bot]; rule_ask = [L.Hands_off]}] in
+    let fact team user = W.account_fact facts ~team ~user in
+    check bool "a bot-only approval rule still asks on a later read" true
+      (L.decide Authz_types.User_id.equal String.equal (W.managers facts) operator_keeper bot_rule
+         (Keeper_session_record.record place) fact (L.Person t.admin_user_id) L.Hands_off = L.Ask);
     match rows with
     | first :: _ ->
       check string "the Keeper's own line" "admin=-"
         (writer { first with Keeper_chat_store.role = Keeper_chat_store.Role.Assistant })
     | [] -> fail "no row was read back")
+;;
+
+let a_malformed_bot_marker_never_speaks_as_a_person () =
+  with_installation (fun t ->
+    let base_dir = t.base_path and keeper_name = "slack-bot-rows" in
+    let path = Keeper_chat_store.chat_path ~base_dir ~keeper_name in
+    Fs_compat.mkdir_p (Filename.dirname path);
+    let read markers =
+      let surface = `Assoc
+        ([ "kind", `String "slack"; "channel_id", `String general; "team_id", `String team ]
+          @ List.map (fun value -> "bot_id", value) markers) in
+      let row = `Assoc
+        [ "id", `String "row"; "role", `String "user"; "ts", `Float 1.0
+        ; "content", `String "a message"; "surface", surface
+        ; "speaker_authority", `String "external"; "speaker_id", `String "U0ADMIN1"
+        ; "external_message_id", `String "1710000000.000772"; "sender_workspace_id", `String team ] in
+      Out_channel.with_open_bin path (fun out -> output_string out (Yojson.Safe.to_string row ^ "\n"));
+      match Keeper_chat_store.load_all ~base_dir ~keeper_name,
+            Keeper_chat_store.load_all_result ~base_dir ~keeper_name with
+      | [row], Error { Keeper_chat_store.cause = Keeper_chat_store.Invalid_row_contract _; _ } ->
+        check bool "a damaged marker cannot restore a personal account" true
+          (Keeper_surface_read.user_line_writers row = [L.Unknown_writer])
+      | _ -> fail "malformed bot metadata passed strict replay or lost the message"
+    in
+    read [`String "bad id"];
+    read [`String "B1"; `String "B2"])
 ;;
 
 let a_malformed_preview_marker_keeps_the_unknown_writer () =
@@ -2292,6 +2339,8 @@ let () =
         ; test_case "without accounts" `Quick without_accounts_every_account_is_unknown
         ; test_case "a Slack message's writer" `Quick a_slack_message_names_its_writer
         ; test_case "a stored line" `Quick a_stored_line_names_its_writer
+        ; test_case "malformed bot metadata cannot identify a person" `Quick
+            a_malformed_bot_marker_never_speaks_as_a_person
         ; test_case "malformed Slack preview metadata" `Quick
             a_malformed_preview_marker_keeps_the_unknown_writer
         ; test_case "a stored dashboard person" `Quick a_stored_dashboard_person_is_parsed

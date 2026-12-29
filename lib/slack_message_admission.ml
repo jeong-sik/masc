@@ -71,18 +71,36 @@ let bot_thread_operation (item : Keeper_external_attention.item) =
   | Dashboard _ | Discord _ | Webhook _ | Agent | Broadcast | Gate _ -> None
 ;;
 
+let bot_key = "slack.bot_id"
+
+let bot_id_metadata = function
+  | None -> []
+  | Some id -> [bot_key, Authz_types.Slack_bot_id.to_string id]
+;;
+
+let bot_id (item : Keeper_external_attention.item) =
+  match List.filter (fun (key, _) -> String.equal key bot_key) item.metadata with
+  | [] -> Ok None
+  | [_, raw] ->
+    Authz_types.Slack_bot_id.of_string raw
+    |> Result.map Option.some
+    |> Result.map_error Authz_id.error_to_string
+  | _ :: _ :: _ -> Error "duplicate Slack bot ID"
+;;
+
 let writer (item : Keeper_external_attention.item) =
   match item.conversation.surface, item.external_message with
   | Surface_ref.Slack _, Some _ ->
-    (match fields item.metadata with
-     | Ok (fields, _) ->
+    (match fields item.metadata, bot_id item with
+     | Ok (fields, _), Ok bot ->
        let team_id =
          match List.assoc_opt "sender_team_id" fields with
          | Some (`String team_id) -> Some team_id
          | Some _ | None -> None
        in
-       Outside_text_writer.slack_writer ~team_id ~user_id:item.actor.actor_id ~bot_id:None
-     | Error _ -> Outside_text_laws.Unknown_writer)
+       Outside_text_writer.slack_writer ~team_id ~user_id:item.actor.actor_id
+         ~bot_id:(Option.map Authz_types.Slack_bot_id.to_string bot)
+     | Error _, _ | Ok _, Error _ -> Outside_text_laws.Unknown_writer)
   | Surface_ref.Slack _, None
   | ( Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _
     | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _ ), (Some _ | None) ->

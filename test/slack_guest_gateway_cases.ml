@@ -347,14 +347,14 @@ let older_reader_keeps_the_list_and_reply () =
     (Result.is_error (Patchbay_toml.parse_stored ~id ("# masc.slack-mentions {}\n" ^ editable)))
 ;;
 
-let bot_mention ?(channel = Rig.channel) ?(user = Rig.robot) ?(workspace = Rig.team)
+let bot_mention ?(channel = Rig.channel) ?(user = Rig.robot) ?(workspace = Rig.team) ?(bot = "B0PARTNER")
     ?(profile = []) ?(channel_type = Some "channel") ?thread ts =
   let payload =
     `Assoc
       ([ "type", `String "app_mention"; "user", `String user; "channel", `String channel
        ; "text", `String "<@UOWNBOT> please review"; "ts", `String ts
-       ; "bot_id", `String "B0PARTNER"; "username", `String "Same Name"
-       ; "bot_profile", `Assoc [ "id", `String "B0PARTNER"; "team_id", `String workspace ] ]
+       ; "bot_id", `String bot; "username", `String "Same Name"
+       ; "bot_profile", `Assoc [ "id", `String bot; "team_id", `String workspace ] ]
        @ profile
        @ Option.fold ~none:[] ~some:(fun kind -> [ "channel_type", `String kind ]) channel_type
        @ Option.fold ~none:[] ~some:(fun root -> [ "thread_ts", `String root ]) thread)
@@ -558,6 +558,66 @@ let bot_handoff () =
     (List.for_all (String.equal "refused") (judged_at_turn_start rig))
 ;;
 
+let a_listed_bot_keeps_its_authorship () =
+  Rig.with_rig @@ fun rig ->
+  let module Input = Server_keeper_chat_operation_input in
+  let module Payload = Keeper_chat_operation_payload in
+  let module Law = Outside_text_laws in
+  let base_path = Env_config_core.base_path () and keeper_name = Rig.keeper in
+  let ok = function Ok value -> value | Error detail -> fail detail in
+  let submit event = Rig.receipt_label (rig.with_bot event) in
+  let ts = "1710000000.000811" in
+  mention_patch rig ~enabled:true ~selection:"writer:guest;slack_mention:C123:U0ROBOT";
+  check string "malformed bot cannot be admitted as a member" "bot_echo"
+    (submit (bot_mention ~bot:"not an id" ts));
+  check string "the bot called the Keeper" "durable" (submit (bot_mention ts));
+  rig.drain ();
+  let asked : Rig.asked = match !(rig.asked) with
+    | [asked] -> asked
+    | _ -> fail "one accepted bot call"
+  in
+  let delivery = asked.delivery in
+  let item = match Keeper_external_attention.load_events ~base_path ~keeper_name with
+    | [Recorded item] -> item
+    | _ -> fail "one admission"
+  in
+  let expected = [Law.Bot_app "B0PARTNER"] in
+  check bool "an observation keeps the same bot" true
+    (Slack_message_admission.writers item = expected);
+  let source =
+    Payload.source_to_json ~submitted_by:"slack-user" ~thread_id:("keeper:" ^ keeper_name)
+      ~continuation_channel:delivery.continuation_channel ~surface:delivery.surface
+      ~channel:"slack" ~channel_user_id:Rig.robot ~channel_user_name:"Same Name"
+      ~channel_workspace_id:Rig.team ~conversation_id:delivery.conversation_id
+      ~external_message_id:delivery.external_message_id ~workspace_id:delivery.workspace_id
+      ~extra_mentions:[] ~sender_keeper:None ~user_row_origin:Keeper_chat_store.Needs_append
+    |> ok
+  in
+  let chat_writer = Keeper_chat_writer.of_route ~keeper_name (Some delivery.continuation_channel) in
+  check string "the cable still sees a guest" "guest" (writer_label chat_writer);
+  let operation_id = ok (Keeper_chat_operation.Operation_id.of_string asked.operation_id) in
+  let load () =
+    Input.operation_payload_of_json ~base_path ~keeper_name ~operation_id ~chat_writer
+      ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+      ~input_marker:(ok (Input.input_marker_of_operation ~base_path operation_id))
+      ~received_at:1_766_000_000. ~after_cut_run:None ~source
+      ~input:(Payload.input_to_json ~message:asked.content ~user_blocks:[]
+                ~turn_instructions:None ~surface_context:None ~attachments:[]) ()
+  in
+  let decoded = load () |> Result.map_error Input.operation_payload_error_to_string |> ok in
+  check bool "the turn names the same bot" true
+    (decoded.input_writers = expected);
+  check (option string) "the transcript input carries the same identity" (Some "B0PARTNER")
+    (Option.map Authz_types.Slack_bot_id.to_string decoded.slack_bot_id);
+  let path = Keeper_external_attention.attention_path ~base_path ~keeper_name in
+  Out_channel.with_open_gen [Open_wronly; Open_append; Open_binary] 0o600 path
+    (fun file -> output_string file "{");
+  match load () with
+  | Error (Input.Operation_source_unavailable _) -> ()
+  | Error (Input.Operation_input_invalid _) -> fail "a broken original is a store failure"
+  | Ok _ -> fail "the operation lost the bot and kept going"
+;;
+
 let a_held_answer_does_not_reopen_the_bot_thread () =
   Rig.with_rig @@ fun rig ->
   let module A = External_activity in
@@ -745,6 +805,8 @@ let cases =
   ; test_case "one operation per mention" `Quick both_events_of_a_guest_s_mention_are_one_operation
   ; test_case "a channel cannot admit a guest" `Quick channel_membership_never_admits
   ; test_case "one listed bot handoff in a Slack thread" `Quick bot_handoff
+  ; test_case "a listed bot is a guest on the cable and a bot in the turn" `Quick
+      a_listed_bot_keeps_its_authorship
   ; test_case "ACK follows patch read and recovery" `Quick mention_receipts_follow_patch_reads
   ; test_case "older TOML reader keeps the list and reply" `Quick older_reader_keeps_the_list_and_reply
   ; test_case "fresh admission after an unversioned save" `Quick registration_after_an_unversioned_save

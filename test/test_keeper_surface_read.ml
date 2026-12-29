@@ -49,6 +49,7 @@ let msg ~ts ?lane ?speaker ~role content : Store.chat_message =
     external_message_id = None;
     workspace_id = None;
     sender_workspace_id = None;
+    slack_bot_id = None;
     slack_secondary_content = None;
     dashboard_sender = None;
     speaker;

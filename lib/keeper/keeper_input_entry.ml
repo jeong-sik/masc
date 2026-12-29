@@ -30,7 +30,7 @@ type t =
   ; blocks : Input.user_input_block list
   }
 
-let speaker_writer ~accounts_off ~dashboard_sender ~surface ~reply_to = function
+let speaker_writer ?slack_bot_id ~accounts_off ~dashboard_sender ~surface ~reply_to = function
   | Keeper_input_speaker.Owner ->
     (match dashboard_sender with
      | Some person -> Spoken (Laws.Masc_person person)
@@ -49,7 +49,7 @@ let speaker_writer ~accounts_off ~dashboard_sender ~surface ~reply_to = function
          (Outside_text_writer.slack_writer
             ~team_id:(Channel.slack_sender_team_id reply_to)
             ~user_id
-            ~bot_id:None)
+            ~bot_id:(Option.map Authz_types.Slack_bot_id.to_string slack_bot_id))
      | Surface_ref.Discord _, Some user -> Spoken (Laws.Discord_account user)
      | Surface_ref.Discord _, None
      | ( ( Surface_ref.Dashboard _ | Surface_ref.Webhook _ | Surface_ref.Agent

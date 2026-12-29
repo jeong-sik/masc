@@ -472,19 +472,28 @@ let test_people_named_in_a_message_keep_their_ids () =
   let preview = Slack_block_text.of_message
       (Yojson.Safe.from_string {|{"attachments":[{"text":"status from the page"}]}|}) in
   trigger (message ~ts:"1710000030.000005" ~blocks:preview "link");
+  let read ?(user_id = "U123") ?(team = luna_app.team_id) ts =
+    Server_slack_original_messages.recorded_message_context
+      ~base_path:base ~keeper_name:"luna" ~channel_id:"C123" ~ts ~team_id:(Some team) ~user_id
+  in
   let context ts =
-    match Server_slack_original_messages.recorded_message_context
-      ~base_path:base ~keeper_name:"luna" ~channel_id:"C123" ~ts with
+    match read ts with
     | Ok context -> context
-    | Error error ->
+    | Error Inconsistent_origin -> fail "Slack message changed authorship"
+    | Error (Attention_unavailable error) ->
       fail (Keeper_external_attention.read_error_to_string error)
   in
   check (option bool) "no preview in the original" (Some false)
-    (snd (context "1710000030.000004"));
+    (Option.get (context "1710000030.000004")).secondary;
   check (option bool) "a preview remains attributed separately" (Some true)
-    (snd (context "1710000030.000005"));
+    (Option.get (context "1710000030.000005")).secondary;
+  check bool "the same timestamp from another sender supplies no context" true
+    (read ~user_id:"U999" "1710000030.000001" = Error Inconsistent_origin);
+  check bool "the same channel and timestamp in another workspace supply no context" true
+    (read ~team:"TOTHER" "1710000030.000001" = Error Inconsistent_origin);
   let people ts =
-    fst (context ts)
+    Option.fold ~none:[] ~some:(fun (c : Server_slack_original_messages.message_context) -> c.mentions)
+      (context ts)
     |> List.map (fun (mention : Keeper_external_attention.named_mention) -> mention.user_id, mention.name)
   in
   let who = list (pair string string) in

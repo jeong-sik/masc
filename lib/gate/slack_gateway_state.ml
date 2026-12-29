@@ -628,18 +628,33 @@ let message_conversation payload =
   Option.bind (string_field_opt "channel_type" payload) conversation_kind_of_channel_type
 ;;
 
+(* A bot marker of the wrong JSON type, or two markers, cannot become
+   absence of a bot. This is a permanent refusal so the envelope can be
+   acknowledged. Keep even a blank string marked for the bot gate. *)
+let with_message_bot payload decode =
+  let rec read found = function
+    | [] -> decode found
+    | ("bot_id", `String id) :: rest when Option.is_none found -> read (Some id) rest
+    | ("bot_id", _) :: _ -> Ok (Ignored_event "invalid message bot_id")
+    | _ :: rest -> read found rest
+  in
+  match payload with
+  | `Assoc fields -> read None fields
+  | _ -> Error "message event must be an object"
+;;
+
 let decode_event ~bot_user_id ~team_id ~event_type ~payload =
   match event_type with
   | "message" -> (
     match message_authorship (string_field_opt "subtype" payload) with
     | Room_change subtype -> Ok (Ignored_event ("message." ^ subtype))
     | Written_by_person ->
+      with_message_bot payload @@ fun bot_id ->
       let channel_id = string_field "channel" payload in
       let user_id = string_field "user" payload in
       let text = string_field "text" payload in
       let ts = string_field "ts" payload in
       let thread_ts = non_empty_opt (string_field_opt "thread_ts" payload) in
-      let bot_id = string_field_opt "bot_id" payload in
       let user_name = non_empty_opt (string_field_opt "username" payload) in
       let blocks, files = Slack_block_text.with_files payload in
       let parent_user_id = non_empty_opt (string_field_opt "parent_user_id" payload) in
@@ -674,6 +689,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
              ; context_entities
              }))
   | "app_mention" ->
+    with_message_bot payload @@ fun bot_id ->
     let channel_id = string_field "channel" payload in
     let user_id = string_field "user" payload in
     let text = string_field "text" payload in
@@ -693,7 +709,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
            ; text
            ; blocks
            ; ts
-           ; bot_id = string_field_opt "bot_id" payload
+           ; bot_id
            ; files
            ; team_id
            ; sender_team_id = Slack_writer_team.of_message payload

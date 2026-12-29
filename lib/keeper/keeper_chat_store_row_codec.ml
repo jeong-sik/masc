@@ -149,9 +149,49 @@ let check_passive_quote quote =
     (passive_quote_of_json (passive_quote_to_json quote))
 ;;
 
+(* Slack's message envelope can name a bot as well as a member. Keep the
+   bot on that envelope, outside the location used for routing and equality.
+   Readers interested only in Surface_ref still see the same destination. *)
+let bot_field = "bot_id"
+
+let message_surface_json ~slack_bot_id surface =
+  let location = Surface_ref.to_json surface in
+  match slack_bot_id, location with
+  | None, _ -> location
+  | Some id, `Assoc fields ->
+    `Assoc ((bot_field, `String (Authz_types.Slack_bot_id.to_string id)) :: fields)
+  | Some _, _ -> invalid_arg "Slack message location must be an object"
+;;
+
+let slack_bot_id_of_surface json =
+  let open Result.Syntax in
+  match json with
+  | `Assoc fields ->
+    (match List.filter (fun (name, _) -> String.equal name bot_field) fields with
+     | [] -> Ok None
+     | [_, `String raw] ->
+       let+ id = Result.map_error Authz_id.error_to_string (Authz_types.Slack_bot_id.of_string raw) in
+       Some id
+     | [_] | _ :: _ :: _ -> Error "invalid or duplicate Slack bot ID")
+  | _ -> Error "message location must be an object"
+;;
+
+let check_slack_bot ~role ~surface ~speaker ~external_message_id = function
+  | None -> Ok ()
+  | Some _ ->
+    let slack = match surface with
+      | Some (Surface_ref.Slack _) -> true
+      | Some (Dashboard _ | Discord _ | Webhook _ | Agent | Broadcast | Gate _) | None -> false in
+    let identified = Option.exists (fun s -> not (String.equal (String.trim s) "")) in
+    let member = Option.exists (fun s ->
+      s.speaker_authority = External && identified s.speaker_id) speaker in
+    if role = Some Role.User && slack && member && identified external_message_id then Ok ()
+    else Error "Slack bot ID requires a Slack user message with an external sender"
+;;
+
 let encode_line ~(role : Role.t) ~content ~ts ?message_id ?attachments ?tool_call_id
     ?execution_id ?tool_call_name ?surface ?conversation_id ?external_message_id ?workspace_id
-    ?sender_workspace_id ?slack_secondary_content ?dashboard_sender ?speaker
+    ?sender_workspace_id ?slack_bot_id ?slack_secondary_content ?dashboard_sender ?speaker
     ?audio ?blocks ?mentions ?turn_ref ?reply_capture ?failure_kind
     ?stream_lifecycle ?approval_lifecycle ?provenance ?(disposition = Conversation)
     ?passive_quote ()
@@ -159,7 +199,7 @@ let encode_line ~(role : Role.t) ~content ~ts ?message_id ?attachments ?tool_cal
   let surface_field =
     match surface with
     | None -> []
-    | Some s -> [ ("surface", Surface_ref.to_json s) ]
+    | Some s -> [ ("surface", message_surface_json ~slack_bot_id s) ]
   in
   let message_id =
     match message_id with

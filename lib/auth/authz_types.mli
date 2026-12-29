@@ -103,6 +103,10 @@ module Slack_team_id : Authz_id.S
 (** A verified installation's Slack App ID. *)
 module Slack_app_id : Authz_id.S
 
+(** The bot that posted a Slack message. Its member ID is separately used
+    for access checks, and its app ID for installation checks. *)
+module Slack_bot_id : Authz_id.S
+
 (** The id Slack gives a user: [U...] or [W...]. The same alphabet and length
     as {!Slack_team_id}. *)
 module Slack_user_id : Authz_id.S

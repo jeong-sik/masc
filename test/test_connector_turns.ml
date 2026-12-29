@@ -1323,6 +1323,32 @@ let test_turn_collaboration ~long () =
   Alcotest.(check bool) "the settled peer operation names the turn that actually did the work" true
     (member "state" dispatch = `String "SUCCEEDED"
      && path ["execution"; "turnRef"] dispatch = `String "trace-beta#8");
+  let reply ?(peer = "beta") ?(raw = "delegated") ?(turn = "trace-beta#8") reads_keeper =
+    query ws ~reads_keeper
+      (Printf.sprintf
+         {|{ keeperTurnCollaboration(keeperName: "alpha", turnRef: "trace-alpha#1") {
+           replyText(peer: "%s", operationRef: "%s", executionTurnRef: "%s")
+         } }|} peer (Agent_core_sha256.hex raw) turn)
+    |> answered "selected reply" |> member "keeperTurnCollaboration" |> member "replyText"
+  in
+  let append id turn content =
+    let module Delivery = Keeper_chat_delivery_identity in
+    let request = Delivery.Request_id.of_string id |> ok "delivery id" in
+    Keeper_chat_store.append_assistant_message_once ~base_dir:base_path ~keeper_name:"beta"
+      ~delivery_key:(Delivery.Operation request) ~turn_ref:(turn_ref "beta" turn)
+      ~content () |> ok "assistant delivery" |> ignore
+  in
+  let both k = String.equal k "alpha" || String.equal k "beta" in
+  append "other" 8 "unrelated reply on the same turn";
+  append "next" 9 "a more recent reply";
+  Alcotest.(check bool) "no latest or same-turn substitute" true (reply both = `Null);
+  append "delegated" 8 "the answer";
+  Alcotest.(check bool) "the exact terminal reply and only its text" true
+    (reply both = `String "the answer");
+  Alcotest.(check bool) "a different selection or lost access cannot read the reply" true
+    (reply ~raw:"other" both = `Null && reply ~raw:"previous" both = `Null
+     && reply ~turn:"trace-beta#9" both = `Null && reply ~peer:"alpha" both = `Null
+     && reply (String.equal "alpha") = `Null);
   if long then (
     let page_after keeper after =
       append_page ws keeper (fun write ->
@@ -1339,7 +1365,8 @@ let test_turn_collaboration ~long () =
     let sent = Yojson.Safe.Util.to_list (member "branches" after)
       |> List.find (fun row -> member "relation" row = `String "DISPATCHED") in
     Alcotest.(check bool) "the original execution outlives the peer's display window" true
-      (member "execution" sent = member "execution" dispatch);
+      (member "execution" sent = member "execution" dispatch
+       && reply both = `String "the answer");
     Alcotest.(check (list string)) "every matching return in log order, once per receiving turn"
       ["trace-alpha#3"; Ids.Turn_ref.to_string (turn_ref "alpha" later)]
       (member "returns" sent |> Yojson.Safe.Util.to_list

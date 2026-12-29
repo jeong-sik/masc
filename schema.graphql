@@ -4060,6 +4060,7 @@ type KeeperTurnClosingUnavailable {
 type KeeperTurnCollaboration {
   branches: [KeeperTurnCollaborationBranch!]!
   partial: Boolean!
+  replyText(executionTurnRef: String!, operationRef: String!, peer: String!): String
 }
 
 type KeeperTurnCollaborationBranch {

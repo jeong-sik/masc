@@ -382,6 +382,15 @@ let make_bundle ~outcome_typ ~page_info_typ ~authorize ~keeper ~task ~board_post
             ~resolve:(fun _ (c : Coop.t) -> c.branches)
         ; Schema.field "partial" ~typ:(Schema.non_null Schema.bool) ~args:Arg.[]
             ~resolve:(fun _ (c : Coop.t) -> c.partial)
+        ; Schema.io_field "replyText" ~typ:Schema.string
+            ~args:Arg.[arg "peer" ~typ:(non_null string);
+                       arg "operationRef" ~typ:(non_null string);
+                       arg "executionTurnRef" ~typ:(non_null string)]
+            ~resolve:(fun info (c : Coop.t) peer operation_ref execution_turn_ref ->
+              let* auth = authorize info.ctx ~parent:"Query" ~field:"keeperTurnCollaboration" in
+              Ok (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                Coop.reply_text ~config:auth.config ~reads_keeper:auth.reads_keeper c
+                  ~peer ~operation_ref ~execution_turn_ref)))
         ]
   in
   let service_typ =

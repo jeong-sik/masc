@@ -1389,6 +1389,21 @@ let test_turn_collaboration ~long () =
     Alcotest.(check bool) "the full transcript reader remains strict" true
       (Result.is_error (Keeper_chat_store.load_turn_transcript_result ~base_dir:base_path
          ~keeper_name:"beta" ~turn_ref:(turn_ref "beta" 8)));
+    let duplicate_body turn =
+      Printf.sprintf {|{"id":"old","turn_ref":"%s","content":"a","content":"b","ts":1}|} turn
+      ^ "\n" ^ good
+    in
+    write_file file (duplicate_body "trace-beta#7");
+    check_reply "a duplicate body on another proven turn is immaterial" "AVAILABLE" (`String "the answer");
+    Alcotest.(check bool) "the full reader rejects duplicate fields" true
+      (Result.is_error (Keeper_chat_store.load_turn_transcript_result ~base_dir:base_path
+         ~keeper_name:"beta" ~turn_ref:(turn_ref "beta" 8)));
+    write_file file (duplicate_body "trace-beta#8");
+    check_reply "a duplicate body on the target is unreadable" "UNREADABLE" `Null;
+    write_file file ({|{"turn_ref":"trace-beta#7","turn_ref":"trace-beta#8"}|} ^ "\n" ^ good);
+    check_reply "a conflicting identity cannot be discarded as unrelated" "UNREADABLE" `Null;
+    write_file file (broken "trace-beta#07" ^ good);
+    check_reply "a noncanonical identity cannot establish an unrelated turn" "UNREADABLE" `Null;
     write_file file (broken "trace-beta#8" ^ good);
     check_reply "damage in the same turn is not ignored" "UNREADABLE" `Null;
     write_file file ("not-json\n" ^ good);

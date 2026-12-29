@@ -49,21 +49,26 @@ let exact_transcript_row_json ~only_turn line =
   let open Result.Syntax in
   match Yojson.Safe.from_string line with
   | `Assoc fields as json ->
-      let keys = List.map fst fields in
-      let* () =
-        if List.length keys = List.length (List.sort_uniq String.compare keys)
-        then Ok () else Error "duplicate transcript row fields" in
+      let references =
+        List.filter_map (fun (key, value) ->
+          if String.equal key "turn_ref" then Some value else None) fields
+      in
       let* other_turn =
-        match only_turn, List.assoc_opt "turn_ref" fields with
-        | Some wanted, Some value ->
+        match references, only_turn with
+        | _ :: _ :: _, _ -> Error "duplicate transcript turn references"
+        | [value], Some wanted ->
             let* observed = Ids.Turn_ref.of_yojson value in
             if Ids.Turn_ref.to_yojson observed = value then
               Ok (not (Ids.Turn_ref.equal wanted observed))
             else Error "noncanonical transcript turn"
-        | None, Some value -> Result.map (fun _ -> false) (Ids.Turn_ref.of_yojson value)
-        | (Some _ | None), None -> Ok false
+        | [value], None -> Result.map (fun _ -> false) (Ids.Turn_ref.of_yojson value)
+        | [], _ -> Ok false
       in
       if other_turn then Ok None else (
+        let keys = List.map fst fields in
+        let* () =
+          if List.length keys = List.length (List.sort_uniq String.compare keys)
+          then Ok () else Error "duplicate transcript row fields" in
         let* () = match List.assoc_opt "id" fields with
           | Some (`String id) when String.trim id <> "" -> Ok ()
           | _ -> Error "transcript row has no non-blank identity" in

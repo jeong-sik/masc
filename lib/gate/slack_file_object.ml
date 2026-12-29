@@ -37,18 +37,22 @@ let non_blank_string_field key item =
    its longest side. *)
 let preview_fields = [ "thumb_1024"; "thumb_960"; "thumb_720"; "thumb_480"; "thumb_360" ]
 
+let valid_id id =
+  String.length id > 0
+  && String.for_all (function '-' | '_' -> true | c -> Char.Ascii.is_alphanum c) id
+;;
+
 let decode item =
-  Option.map
-    (fun if_id ->
+  let open Option.Syntax in
+  let* if_id = Connector_choice.Wire.string "id" item in
+  if not (valid_id if_id) then None
+  else Some
        { if_id
-       ; if_name =
-           (match string_field "name" item with
-            | Some "" | None -> None
-            | Some name -> Some name)
-       ; if_mimetype = string_field "mimetype" item
+       ; if_name = Option.bind (string_field "name" item) Connector_file_metadata.display_name
+       ; if_mimetype = non_blank_string_field "mimetype" item
        ; if_size =
            (match Json_util.assoc_member_opt "size" item with
-            | Some (`Int bytes) -> Some bytes
+            | Some (`Int bytes) when bytes >= 0 -> Some bytes
             | Some _ | None -> None)
        ; if_permalink = string_field "permalink" item
        ; if_access = Option.map access_of_string (string_field "file_access" item)
@@ -56,8 +60,22 @@ let decode item =
        ; if_url_private_download = non_blank_string_field "url_private_download" item
        ; if_preview_url =
            List.find_map (fun key -> non_blank_string_field key item) preview_fields
-       })
-    (string_field "id" item)
+       }
+;;
+
+let of_image item =
+  let module Wire = Connector_choice.Wire in
+  let absent key = function `Assoc fields -> not (List.mem_assoc key fields) | _ -> false in
+  let open Option.Syntax in
+  let* () =
+    if Wire.string "type" item = Some "image" && absent "image_url" item
+    then Some () else None
+  in
+  let* file = Wire.field "slack_file" item in
+  let* id = Wire.string "id" file in
+  (* A composition object names a file. Only the API's file object may
+     supply its name, content type, size or authenticated download URL. *)
+  if absent "url" file then decode (`Assoc ["id", `String id]) else None
 ;;
 
 let download_url file =

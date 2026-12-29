@@ -99,7 +99,7 @@ let slack_attention_key ~channel_id ~ts =
 let attention_attachments files =
   List.map
     (fun (file : Gw.inbound_file) ->
-       let observed = Server_slack_inbound_files.slack_file_of_object file in
+       let observed = Keeper_slack_inbound_files.slack_file_of_object file in
        Keeper_external_attention.attachment ~name:observed.name ~media_type:observed.mimetype
          ~bytes:observed.size
        |> Keeper_external_attention.with_file_id observed.file_id)

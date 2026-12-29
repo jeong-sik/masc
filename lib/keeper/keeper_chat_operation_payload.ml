@@ -500,14 +500,16 @@ let source_to_json ~submitted_by ~thread_id ~continuation_channel ~surface
 
 let canonical_discord_id = Discord_wire.Snowflake.is_valid
 
+module File_ids = Set.Make (String)
+
 let discord_files ids =
   let rec loop seen acc = function
     | [] -> List.rev acc
     | id :: rest ->
-      if not (canonical_discord_id id) || List.mem id seen then loop seen acc rest
-      else loop (id :: seen) (Discord_file { attachment_id = id } :: acc) rest
+      if not (canonical_discord_id id) || File_ids.mem id seen then loop seen acc rest
+      else loop (File_ids.add id seen) (Discord_file { attachment_id = id } :: acc) rest
   in
-  loop [] [] ids
+  loop File_ids.empty [] ids
 
 let discord_file_kind = "discord_file"
 
@@ -543,11 +545,11 @@ let decode_connector_attachments ~continuation_channel ~external_message_id json
       let* id = string_field ~context:"Connector attachment" fields "attachment_id" in
       if not (String.equal kind discord_file_kind)
       then Error "Unknown Discord attachment kind"
-      else if not (canonical_discord_id id) || List.mem id seen
+      else if not (canonical_discord_id id) || File_ids.mem id seen
       then Error "Connector attachment ID is invalid or duplicated"
-      else loop (id :: seen) (Discord_file { attachment_id = id } :: acc) rest
+      else loop (File_ids.add id seen) (Discord_file { attachment_id = id } :: acc) rest
     in
-    loop [] [] values
+    loop File_ids.empty [] values
   | Keeper_continuation_channel.Slack _, Some original, `List (_ :: _ as values)
     when String.trim original <> "" ->
     let context = "Connector attachment" in
@@ -562,13 +564,13 @@ let decode_connector_attachments ~continuation_channel ~external_message_id json
       let* mimetype = nullable_string ~context fields "mimetype" in
       let* size = nullable_size ~context fields "size" in
       if kind <> slack_file_kind
-         || String.trim file_id = ""
-         || List.mem file_id seen
+         || not (Slack_file_object.valid_id file_id)
+         || File_ids.mem file_id seen
       then Error "Connector attachment kind or ID is invalid or duplicated"
       else
-        loop (file_id :: seen) (Slack_file { file_id; name; mimetype; size } :: acc) rest
+        loop (File_ids.add file_id seen) (Slack_file { file_id; name; mimetype; size } :: acc) rest
     in
-    loop [] [] values
+    loop File_ids.empty [] values
   (* The guards above are runtime checks, so Discord/Slack with another reply
      target, original ID, or attachment shape falls through to the alternatives
      below. Every other connector is named so a new one must decide here

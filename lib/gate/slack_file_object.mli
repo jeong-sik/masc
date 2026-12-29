@@ -27,9 +27,16 @@ type t =
           reads it judges the bytes. *)
   }
 
+val valid_id : string -> bool
+(** An opaque file identifier, never a path, address or Slack markup. *)
+
 val decode : Yojson.Safe.t -> t option
-(** [None] when the object has no [id]. A file is described with whatever
+(** [None] when the object has no unique, nonblank [id]. A file is described with whatever
     came, never dropped for a missing field. *)
+
+val of_image : Yojson.Safe.t -> t option
+(** A Slack image block or element naming a file by id. Neither an
+    external image nor a URL from an authored block is an upload id. *)
 
 val download_url : t -> string option
 (** [if_url_private_download] when present, otherwise [if_url_private]. *)

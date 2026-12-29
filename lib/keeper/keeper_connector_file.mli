@@ -6,23 +6,26 @@ val capped : max_bytes:int -> budget
 
 type kind = Attachment_store.media_kind = Image | Audio | Video | Document
 val left_for : budget -> kind -> int
-val media_type : string -> string
 val expected : string option -> kind option
-val observed : string -> kind option
-(** [None] means the format is unsuitable as model input. The store
-    decides whether unsigned bytes are a readable text document. *)
+(** [None] means the declared format is unsuitable as model input. *)
+
+type source = Original of kind | Preview
+(** A preview must verify as an image. An original of unspecified type
+    downloads within the document limit and spends its actual kind. *)
 
 val store :
   store:Attachment_store.t ->
-  held:kind ->
+  budget:budget ->
+  source:source ->
+  retention:Attachment_store.retention ->
   created_by:string ->
-  max_bytes:int ->
   ?declared_mime:string ->
   ?filename:string ->
   string ->
   (Attachment_store.meta, Attachment_store.put_error) result
-(** A reused sidecar must describe supported media of the observed kind
-    and length. Opaque captures cannot stand in for model input. *)
+(** One store verification for the declared and observed size limits,
+    format, and retained metadata. Opaque captures cannot stand in for
+    model input. *)
 
 val collect :
   budget:budget ->

@@ -13,7 +13,13 @@ type t =
   ; signed_url : string
   ; source : source }
 
-let metadata t = t.meta
+let display_name t = Connector_file_metadata.display_name t.meta.ia_filename
+
+let metadata t =
+  match display_name t with
+  | Some _ -> t.meta
+  | None -> { t.meta with ia_filename = t.meta.ia_id }
+;;
 let description t = match t.source with Listed caption -> caption | Component -> None
 open Option.Syntax
 
@@ -47,10 +53,7 @@ let filename ~channel_id ~attachment_id url =
     | [ ""; "attachments"; channel; id; name ]
       when String.equal channel channel_id && String.equal id attachment_id ->
       let name = Uri.pct_decode name in
-      if String.trim name <> "" && name <> "." && name <> ".."
-         && String_util.is_valid_utf8 name
-         && not (String.exists (fun c -> c < ' ' || c = '\127' || c = '/' || c = '\\') name)
-      then Some name else None
+      if String_util.is_valid_utf8 name then Connector_file_metadata.display_name name else None
     | _ -> None
   else None
 ;;

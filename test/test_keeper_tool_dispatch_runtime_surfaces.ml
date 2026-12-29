@@ -63,6 +63,55 @@ let discord_bindings_file ~base_path =
   Filename.concat dir Common.connector_bindings_filename
 ;;
 
+let test_discord_read_follows_the_recipient () =
+  let module Channel = Masc.Keeper_surface_channel in
+  let module State = Channel_gate_discord_state in
+  let module Binding = Channel_gate_discord_binding in
+  with_exec_fixture "discord_current_reader" @@ fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
+  let base_path = config.Workspace.base_path and token = "fixture-bot" in
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  Masc_test_deps.with_process_env "DISCORD_BOT_TOKEN" (Some token) @@ fun () ->
+  let path = discord_bindings_file ~base_path in
+  let row target keeper_name = { Binding.target; keeper_name; stance = Binding.default_stance } in
+  let guild_id = "6001" and parent = "6002" and thread_id = "6003" in
+  let assign more =
+    write_file path (Yojson.Safe.to_string
+      (Binding.encode (row (Binding.Server guild_id) meta.name :: more)))
+  in
+  let route = Result.get_ok (Keeper_continuation_channel.discord ~guild_id:(Some guild_id)
+      ~channel_id:thread_id ~parent_channel_id:None ~thread_id:None
+      ~reply_to_message_id:"6004" ~user_id:"6005" ()) in
+  assign [];
+  Fun.protect ~finally:(fun () -> State.unregister_thread ~thread_id) @@ fun () ->
+  State.register_channel_guild ~channel_id:parent ~guild_id |> Result.get_ok;
+  State.register_thread ~thread_id ~parent_channel_id:parent;
+  let select continuation_channel id =
+    Channel.discord_read ~base_path ~meta ~continuation_channel ~requested:(Some id) in
+  let target = Result.get_ok (select (Some route) thread_id) in
+  let read = Channel.checked_discord_read target ~token in
+  check bool "a parent learned after ingress is eligible" true
+    (read (fun () -> Ok 42) = Ok 42);
+  let other = row (Binding.Channel parent) "different-reader" in
+  let revoked = read (fun () -> assign [other]; Ok 43) in
+  check bool "reassignment during a call withholds its result" true
+    (revoked = Error Discord_rest_client.Delivery_withdrawn);
+  let rejected = function
+    | Error (Channel.Invalid_channel_request _) -> true
+    | Ok _ | Error _ -> false
+  in
+  check bool "explicit channel binding takes precedence over the server" true
+    (rejected (select None parent) && rejected (select (Some route) thread_id));
+  assign [other; row (Binding.Channel thread_id) meta.name];
+  check bool "explicit thread binding takes precedence over its parent" true
+    (Result.is_ok (select (Some route) thread_id));
+  check bool "an installation change suppresses the request" true
+    (Channel.checked_discord_read target ~token:"old" (fun () -> fail "retired bot used")
+     = Error Discord_rest_client.Delivery_withdrawn);
+  let failed = read (fun () -> write_file path "{"; Ok 44) in
+  check bool "a broken binding file is distinct from a withdrawal" true
+    (failed = Error Discord_rest_client.Delivery_unverified)
+;;
+
 let test_discord_surface_read_remains_available_during_inbox_failure () =
   with_exec_fixture
     "keeper_discord_surface_read_inbox_failure"
@@ -188,6 +237,43 @@ let test_discord_server_lists_join_ids_and_names () =
   match view ~mode:"emojis" (Yojson.Safe.from_string {|[{"name":"no-id"}]|}) with
   | Error _ -> ()
   | Ok _ -> fail "a list item without an id is not a server list"
+
+let test_discord_history_reads_the_visible_body () =
+  let view = Masc.Keeper_surface_discord_read.For_testing.discord_live_read_view in
+  let data = Yojson.Safe.from_string {|[{
+    "id":"101","channel_id":"1","author":{"id":"2","username":"reader"},"flags":32768,
+    "attachments":[],"components":[
+      {"type":10,"content":"read this"},
+      {"type":12,"items":[{"description":"receipt","media":{"attachment_id":"201",
+        "url":"https://cdn.discordapp.com/attachments/1/201/order.png?private=signature"}}]},
+      {"type":13,"spoiler":true,"file":{"attachment_id":"202","url":"private"}},
+      {"type":1,"components":[{"type":2,"custom_id":"private","label":"private"}]}],
+    "message_snapshots":[{"message":{"content":"private"}}],
+    "referenced_message":{"id":"100","content":"quoted","attachments":[
+      {"id":"203","filename":"private","url":"private","flags":8},
+      {"id":"204","filename":"https://private","url":"private","size":8}]}}]|} in
+  match view ~mode:"messages" data with
+  | Error message -> fail message
+  | Ok (`List [row]) ->
+    let open Yojson.Safe.Util in
+    let files message = member "attachments" message |> to_list in
+    let ids message = List.map (fun f -> member "id" f |> to_string) (files message) in
+    check (list string) "gallery upload only" ["201"] (ids row);
+    check string "name from the validated CDN path" "order.png"
+      (member "filename" (List.hd (files row)) |> to_string);
+    let quoted = member "referenced_message" row in
+    check (list string) "covered upload excluded from the quote" ["204"] (ids quoted);
+    check string "unusable display name falls back to id" "204"
+      (member "filename" (List.hd (files quoted)) |> to_string);
+    check bool "component text and description available" true
+      (String.ends_with ~suffix:"receipt" (member "content" row |> to_string));
+    check bool "hidden items disclosed only as notices" true
+      (member "notices" row <> `Null && member "notices" quoted <> `Null);
+    let serialized = Yojson.Safe.to_string row in
+    check bool "no callbacks, hidden names, snapshots or signed parameters" false
+      (String_util.contains_substring serialized "private")
+  | Ok _ -> fail "expected one Discord message"
+;;
 
 (* A live Discord read hands over who wrote what it shows. A preview under an
    account's message, a counted reaction and a forwarded copy come without a
@@ -793,6 +879,8 @@ let suites =
         test_discord_surface_read_remains_available_during_inbox_failure
       ; test_case "Discord surface Read preserves REST failure causes" `Quick
         test_discord_surface_read_rest_failure_causes
+      ; test_case "Discord live reads use the current recipient" `Quick
+        test_discord_read_follows_the_recipient
       ; test_case "Discord surface Read selects typed channel causes" `Quick
         test_discord_surface_read_channel_selection_causes
       ; test_case "Slack thread Read refuses bad input before any I/O" `Quick
@@ -805,6 +893,8 @@ let suites =
         test_slack_thread_read_rest_errors_map_to_codes
       ; test_case "Discord server lists join ids and names" `Quick
         test_discord_server_lists_join_ids_and_names
+      ; test_case "Discord live messages and quotes share visibility" `Quick
+        test_discord_history_reads_the_visible_body
       ; test_case "a live Discord read names its writers" `Quick
         test_discord_live_read_names_its_writers
       ; test_case "invalid surface input stays correction-capable" `Quick

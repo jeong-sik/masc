@@ -62,6 +62,14 @@ let row_writer ~facts ~principal (m : Store.chat_message) =
     Some (Outside_text_writer.writer facts principal identity)
 ;;
 
+let coordinates = function
+  | Some (Surface_ref.Slack { channel_id; thread_ts; _ }) ->
+    ("channel_id", `String channel_id) :: opt_string_field "thread_ts" thread_ts
+  | Some (Surface_ref.Discord { channel_id; thread_id; _ }) ->
+    ("channel_id", `String channel_id) :: opt_string_field "thread_id" thread_id
+  | Some (Dashboard _ | Webhook _ | Agent | Broadcast | Gate _) | None -> []
+;;
+
 let message_json ~writer (m : Store.chat_message) : Yojson.Safe.t =
   let speaker_fields =
     match m.speaker with
@@ -74,10 +82,18 @@ let message_json ~writer (m : Store.chat_message) : Yojson.Safe.t =
               `String (Store.authority_label sp.speaker_authority) );
           ]
   in
+  let writer = writer m in
   let writer_field =
-    match writer m with
+    match writer with
     | None -> []
     | Some writer -> [ ("writer", `String (Outside_text_writer.writer_label writer)) ]
+  in
+  let attachments =
+    match m.attachments with
+    | None | Some [] -> []
+    | Some files ->
+      let describe file = `Assoc (Keeper_chat_attachment.visible_fields ~writer file) in
+      ["attachments", `List (List.map describe files)]
   in
   `Assoc
     ([ ("role", `String (Store.Role.to_label m.role));
@@ -86,6 +102,7 @@ let message_json ~writer (m : Store.chat_message) : Yojson.Safe.t =
     @ opt_string_field "source" (Option.map Surface_ref.lane_label m.surface)
     @ opt_string_field "conversation_id" m.conversation_id
     @ opt_string_field "external_message_id" m.external_message_id
+    @ coordinates m.surface @ attachments
     @ (match m.disposition with
        | Store.Reaction_row reaction ->
          [ ( "reaction"

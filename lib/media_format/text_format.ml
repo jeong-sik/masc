@@ -20,12 +20,16 @@ let wire_mime = function
 
 let of_mime = function
   | "text/plain" -> Some Plain
-  | "text/csv" -> Some Csv
+  | "text/csv" | "application/csv" -> Some Csv
   | "text/tab-separated-values" -> Some Tsv
-  | "text/markdown" -> Some Markdown
+  | "text/markdown" | "text/x-markdown" -> Some Markdown
   | "application/json" -> Some Json
-  | "text/yaml" | "application/yaml" -> Some Yaml
+  | "text/yaml" | "application/yaml" | "text/x-yaml" | "application/x-yaml" -> Some Yaml
   | "application/toml" -> Some Toml
+  (* A JSON Lines stream need not be a single JSON document. Preserve
+     its line boundaries, just as for logs, patches and subtitles. *)
+  | "application/x-ndjson" | "application/jsonl" | "text/x-log"
+  | "text/x-diff" | "text/x-patch" | "text/vtt" | "text/calendar" -> Some Plain
   (* Source code. The names are the ones freedesktop shared-mime-info and
      IANA give these languages; JavaScript is absent because its MIME types
      are refused as active content. *)

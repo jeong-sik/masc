@@ -749,13 +749,6 @@ let message_reaction_of_item item =
   | Some _, (Some _ | None) | None, (Some _ | None) -> None
 ;;
 
-let thread_message_of_item item message =
-  { message
-  ; files = List.filter_map Slack_file_object.decode (yojson_list_field "files" item)
-  ; reactions = List.filter_map message_reaction_of_item (yojson_list_field "reactions" item)
-  }
-;;
-
 (* How a page continues. A Keeper's read of a thread or a channel continues
    only by cursor, so a cursor is never dropped on a time flag, and its page
    is read strictly. *)
@@ -773,7 +766,7 @@ let messages_page fields messages =
   | (None | Some `Null), Some (`Bool false) -> page false None
   | _ -> Error (Other "invalid page continuation")
 
-let parse_messages_page ~decode ~status ~body =
+let parse_messages_page ~status ~body =
   let* json = parse_web_response ~status ~body in
   match Gate_rest_json.to_yojson json with
   | `Assoc fields ->
@@ -785,7 +778,8 @@ let parse_messages_page ~decode ~status ~body =
            | Some ts when String.trim ts = "" ->
              Error (Other "message without ts")
            | Some ts ->
-             let msg =
+             let blocks, files = Slack_block_text.with_files item in
+             let message =
                { ts
                ; user_id = yojson_string_field "user" item
                ; team_id = Slack_writer_team.of_message item
@@ -793,10 +787,11 @@ let parse_messages_page ~decode ~status ~body =
                ; subtype = yojson_string_field "subtype" item
                ; thread_ts = yojson_string_field "thread_ts" item
                ; text = Option.value ~default:"" (yojson_string_field "text" item)
-               ; blocks = Slack_block_text.of_message item
+               ; blocks
                }
              in
-             loop (decode item msg :: acc) rest
+             let reactions = List.filter_map message_reaction_of_item (yojson_list_field "reactions" item) in
+             loop ({message; files; reactions} :: acc) rest
            | None -> Error (Other "message without ts"))
       in
       loop [] items
@@ -814,7 +809,7 @@ let parse_messages_page ~decode ~status ~body =
 type channel_messages_ok = thread_message messages_page
 
 let parse_channel_messages_response ~status ~body =
-  parse_messages_page ~decode:thread_message_of_item ~status ~body
+  parse_messages_page ~status ~body
 
 let channel_messages ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~channel_id
     ?limit ?cursor () =
@@ -846,7 +841,7 @@ let build_conversations_replies_request ~token ~channel_id ~thread_ts ?limit ?cu
   (url, headers, form_encode params)
 
 let parse_conversations_replies_response ~status ~body =
-  parse_messages_page ~decode:thread_message_of_item ~status ~body
+  parse_messages_page ~status ~body
 
 let conversations_replies ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~thread_ts ?limit ?cursor () =

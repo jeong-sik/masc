@@ -1134,7 +1134,7 @@ let all =
       ~env_name:Env_config_slack.download_deadline_store_name
       ~toml_key:Env_config_slack.download_deadline_toml_key
       ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:[ "Server_slack_inbound_files files of an inbound Slack message" ]
+      ~consumers:[ "Keeper_slack_inbound_files files of an inbound Slack message" ]
       ~category:Transport
       "Seconds all the files of one inbound Slack message may take to be described and downloaded"
   ; shipped_file_setting
@@ -1155,7 +1155,7 @@ let all =
       ~env_name:Env_config_discord.download_deadline_store_name
       ~toml_key:Env_config_discord.download_deadline_toml_key
       ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:[ "Server_discord_inbound_media files of an inbound Discord message" ]
+      ~consumers:[ "Keeper_discord_inbound_media files of an inbound Discord message" ]
       ~category:Transport
       "Seconds all the files of one inbound Discord message may take to be found and downloaded"
   ; shipped_file_setting

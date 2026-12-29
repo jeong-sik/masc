@@ -18,6 +18,13 @@ val none : t
 
 val of_message : Yojson.Safe.t -> t
 
+val with_files : Yojson.Safe.t -> t * Slack_file_object.t list
+(** The same visible tree used for display, with distinct uploads in
+    message order. Top-level file objects take precedence over Slack image
+    IDs in visible blocks and secondary attachments. Control data, layout
+    fallbacks and URLs never supply a download target.
+    https://docs.slack.dev/reference/block-kit/composition-objects/slack-file-object/ *)
+
 val shown : render:(string -> string) -> text:string -> t -> string list
 (** What the message shows, block by block. [render] reads Slack's wire text
     ({!Slack_wire_text.render}): [text], a [mrkdwn] text and the mentions of a

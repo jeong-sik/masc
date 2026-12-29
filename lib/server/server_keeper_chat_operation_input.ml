@@ -188,18 +188,18 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
          then ([], [])
          else
            let media =
-             Server_discord_inbound_media.load ~base_path ~clock ~keeper_name source
+             Keeper_discord_inbound_media.load ~base_path ~clock ~keeper_name source
            in
-           let warnings = List.map Server_discord_inbound_media.warning media.failures in
+           let warnings = List.map Keeper_discord_inbound_media.warning media.failures in
            (media.files, warnings)
        in
-       let slack = Server_slack_inbound_files.load ~base_path ~clock ~keeper_name source in
+       let slack = Keeper_slack_inbound_files.load ~base_path ~clock ~keeper_name source in
        let slack_warnings =
          List.map
            (fun ((file : Keeper_chat_operation_payload.slack_file), failure) ->
               Printf.sprintf "[Slack file %s (%s) not read: %s]" file.file_id
                 (Option.value file.name ~default:"unnamed")
-                (Server_slack_inbound_files.reason failure))
+                (Keeper_slack_inbound_files.reason failure))
            slack.failures
        in
        let warnings = discord_warnings @ slack_warnings in
@@ -244,7 +244,7 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
          in
          let att_store = Attachment_store.create ~base_path in
          let attachments = Option.value row.attachments ~default:[] in
-         let* accepted = Server_connector_file.accepted_files
+         let* accepted = Keeper_connector_file.accepted_files
              ~admitted:source.connector_attachments attachments in
          let rec rehydrate acc = function
            | [] -> Ok (List.rev acc)

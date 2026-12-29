@@ -2444,14 +2444,14 @@ let test_gateway_admits_component_uploads () =
   fun () -> check bool "component file reached durable delivery" true !observed
 ;;
 
-let discord_file_failures (loaded : Server_discord_inbound_media.loaded) =
-  List.map (fun ((file : Server_discord_inbound_media.file), reason) -> file.id, reason)
+let discord_file_failures (loaded : Keeper_discord_inbound_media.loaded) =
+  List.map (fun ((file : Keeper_discord_inbound_media.file), reason) -> file.id, reason)
     loaded.failures
 ;;
 
 let test_discord_documents_sound_video_and_replay_scope () =
   with_temp_dir @@ fun base_path ->
-  let module Media = Server_discord_inbound_media in
+  let module Media = Keeper_discord_inbound_media in
   let module Payload = Keeper_chat_operation_payload in
   let channel_id = "100002" and message_id = "100003" and author_id = "100004" in
   let audio = "ID3\x03\x00\x00\x00\x00\x00\x00audio" in
@@ -2498,6 +2498,14 @@ let test_discord_documents_sound_video_and_replay_scope () =
     ; "[Discord file 805 (copy.mp3) unavailable: the same bytes as 803]" ]
     (List.map Media.warning loaded.failures);
   let downloads = ref 0 in
+  let multiple = Media.For_testing.resolve ~base_path ~max_bytes:1024 ~is_bound:(fun () -> true)
+      ~fetch_original:(fun () -> Ok (`Assoc [ "id", `String message_id; "channel_id", `String channel_id;
+        "author", `Assoc ["id", `String author_id];
+        "attachments", `List [attachment (List.hd raw); attachment (List.hd raw)] ]))
+      ~fetch_bytes:(fun ~max_bytes:_ _ -> fail "ambiguous upload fetched")
+      ~channel_id ~message_id ~author_id ~requested:["801"] in
+  check bool "ambiguous upload identity fails before a download" true
+    (multiple.files = [] && discord_file_failures multiple = ["801", Media.Invalid_attachment]);
   let extra =
     [ "flags", `Int Discord_message_body.components_v2
     ; "components", Yojson.Safe.from_string {|[
@@ -2532,7 +2540,7 @@ let test_discord_documents_sound_video_and_replay_scope () =
 
 let test_discord_component_media_read () =
   with_temp_dir @@ fun base_path ->
-  let module Media = Server_discord_inbound_media in
+  let module Media = Keeper_discord_inbound_media in
   let channel_id = "100002" and message_id = "100003" and author_id = "100004" in
   let url id name = "https://cdn.discordapp.com/attachments/" ^ channel_id ^ "/"
                     ^ id ^ "/" ^ name ^ "?hm=refreshed" in
@@ -2605,7 +2613,7 @@ let test_discord_component_media_read () =
 
 let test_discord_image_admission_and_read () =
   with_temp_dir @@ fun base_path ->
-  let module Media = Server_discord_inbound_media in
+  let module Media = Keeper_discord_inbound_media in
   let module Payload = Keeper_chat_operation_payload in
   let channel_id = "100002" and message_id = "100003" and author_id = "100004" in
   let good_id = "100005" and bad_id = "100006" in

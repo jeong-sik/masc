@@ -37,7 +37,8 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~continuation
      | Ok
          (( Discord_channel | Messages | Discord_members | Discord_member
           | Emojis | Discord_roles | Discord_channels ) as mode) ->
-       Keeper_surface_discord_read.handle_discord_surface_read ~meta ~args ~mode
+       Keeper_surface_discord_read.handle_discord_surface_read
+         ~base_path:config.Workspace.base_path ~continuation_channel ~meta ~args ~mode
      | Ok Slack_templates when asks_slack args ->
        Keeper_tool_execution.success
          (Yojson.Safe.to_string (Tool_args.ok_assoc (Keeper_slack_template_read.result_fields ())))

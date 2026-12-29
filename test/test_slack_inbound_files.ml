@@ -4,7 +4,7 @@
 
 open Alcotest
 open Masc
-module Files = Server_slack_inbound_files
+module Files = Keeper_slack_inbound_files
 module Payload = Keeper_chat_operation_payload
 
 let with_store f =
@@ -29,6 +29,9 @@ let failure_name = function
   | Files.Token_unavailable _ -> "Token_unavailable"
   | Files.Details_unavailable _ -> "Details_unavailable"
   | Files.No_download_url -> "No_download_url"
+  | Files.Invalid_file -> "Invalid_file"
+  | Files.Encrypted_document -> "Encrypted_document"
+  | Files.Stored_format_conflict -> "Stored_format_conflict"
   | Files.Unreadable_format -> "Unreadable_format"
   | Files.No_preview_image -> "No_preview_image"
   | Files.Download_failed _ -> "Download_failed"
@@ -87,6 +90,79 @@ let describe_urls ids =
 let resolve ?(token = Ok "xoxb-test") ?(describe = snd (details [])) ~download store files =
   Files.For_testing.resolve ~token:(fun () -> token) ~describe ~download ~store
     ~created_by:"U123" files
+
+let test_inline_files_are_resolved_from_the_visible_message () =
+  with_store @@ fun store ->
+  let module S = Slack_gateway_state in
+  let envelope = Yojson.Safe.from_string
+    {|{"type":"events_api","envelope_id":"E1","payload":{"type":"event_callback",
+       "team_id":"T1","event":{"type":"app_mention","channel":"C1","user":"U1","ts":"1.000100",
+        "files":[{"id":"F1","name":"meeting.md","mimetype":"text/x-markdown"}],
+        "blocks":[
+          {"type":"container","title":{"type":"plain_text","text":"Decisions"},
+           "icon":{"type":"image","slack_file":{"id":"F2","url_private":"not-authority"}},
+           "child_blocks":[{"type":"section","accessory":{"type":"image","slack_file":{"id":"F2"}}}]},
+          {"type":"layout","label":"Compare","rows":[{"items":[{"block":
+             {"type":"context","elements":[{"type":"image","slack_file":{"id":"F3"}}]}}]}],
+           "fallback":[{"type":"image","slack_file":{"id":"F4"}}]},
+          {"type":"actions","elements":[{"type":"button","value":{"type":"image","slack_file":{"id":"F5"}}}]},
+          {"type":"carousel","elements":[{"type":"card","hero_image":{"type":"image","slack_file":{"id":"F2"}}}]},
+          {"type":"image","slack_file":{"id":"F6","url":"https://files.slack.com/private"}},
+          {"type":"image","slack_file":{"id":"F7","id":"F8"}},
+          {"type":"image","slack_file":{"id":"https://example.invalid/file"}}],
+        "attachments":[{"blocks":[{"type":"image","slack_file":{"id":"F9"}}]}]}}}|} in
+  let files =
+    match S.parse_envelope ~bot_user_id:None envelope with
+    | Ok { event = Some (App_mention { files; _ }); _ } -> List.map Files.slack_file_of_object files
+    | Ok _ -> fail "expected an app mention with files"
+    | Error reason -> fail reason
+  in
+  let ids = ["F1"; "F2"; "F3"; "F9"] in
+  check (list string) "only visible ids in source order" ids
+    (List.map (fun (f : Payload.slack_file) -> f.file_id) files);
+  let asked, describe = details (List.map (fun id -> id, described ~url:(url id) id) ids) in
+  let _, download = downloads
+    [ url "F1", ("# notes", Some "text/markdown")
+    ; url "F2", (tiny_png, Some "image/png")
+    ; url "F3", (tiny_png, Some "image/png") ] in
+  let loaded = resolve ~describe ~download store files in
+  check (list string) "each distinct file resolved once via files.info" ids (List.rev_map snd !asked);
+  check (list pair) "original filename and verified MIME"
+    ["meeting.md", "text/markdown"; "F2", "image/png"]
+    (List.map (fun (f : Keeper_chat_store.attachment) -> f.name, f.mime_type) loaded.files);
+  check (list pair) "a duplicate and a missing file leave independent notices"
+    ["F3", "Same_bytes_as F2"; "F9", "Download_failed"] (failures loaded)
+;;
+
+let test_only_verified_text_and_image_previews_are_kept () =
+  with_store @@ fun store ->
+  let inputs =
+    [ "F1", "application/x-yaml; charset=UTF-8", "owner: 리나"
+    ; "F2", "application/x-ndjson", "{\"i\":1}\n{\"i\":2}"
+    ; "F3", "text/x-patch", "diff\000not text"
+    ; "F4", "text/vtt", "<html>login page</html>"
+    ; "F5", "image/heif", "valid text is not a preview"
+    ; "F6", "text/javascript", "alert(1)"
+    ; "F7", "image/png", "not a png" ] in
+  let _, describe = details (List.map (fun (id,_,_) ->
+    id, described ~url:(url id) ~preview:(url id) id) inputs) in
+  let requests, download = downloads (List.map (fun (id,mime,bytes) ->
+    url id, (bytes, Some mime)) inputs) in
+  let loaded = resolve ~describe ~download store
+    (List.map (fun (id,mimetype,_) -> file ~mimetype id) inputs) in
+  check (list string) "text readers use canonical names" ["text/yaml"; "text/plain"]
+    (List.map (fun (f : Keeper_chat_store.attachment) -> f.mime_type) loaded.files);
+  check (list pair) "bad bytes, active content and fake preview refused"
+    ["F3", "Unreadable_format"; "F4", "Unreadable_format"; "F5", "No_preview_image";
+     "F6", "Unreadable_format"; "F7", "Unreadable_format"] (failures loaded);
+  check bool "the active declaration was never fetched" false
+    (List.exists (fun (_, value, _) -> value = url "F6") !requests);
+  List.iter (fun (id, _, bytes) ->
+    let sha256 = Agent_core_sha256.digest_string bytes in
+    check bool ("no stored bytes for " ^ id) true
+      (Attachment_store.get_meta_by_sha256 store ~sha256 = Ok None))
+    (List.drop 2 inputs)
+;;
 
 let test_an_image_and_a_text_file_are_handed_on () =
   with_store @@ fun store ->
@@ -351,13 +427,17 @@ let test_positive_sizes_bind_the_original_download () =
 let test_opaque_sidecar_is_not_model_input () =
   with_store @@ fun store ->
   let bytes = "ordinary text" in
-  (match Attachment_store.put_opaque ~origin:Tool_capture ~created_by:"atlas" ~retention:Durable
+  (match Attachment_store.put_opaque ~origin:Tool_capture ~created_by:"atlas"
+           ~retention:(Ephemeral { keeper = "atlas" })
            store ~bytes with
    | Ok meta -> check bool "capture is opaque" true (Attachment_store.is_opaque_binary meta)
    | Error error -> fail (Attachment_store.put_error_to_string error));
   let _, download = downloads [ url "F1", (bytes, Some "text/plain") ] in
   let loaded = resolve ~describe:(describe_urls [ "F1" ]) ~download store [ file ~mimetype:"text/plain" "F1" ] in
-  check (list pair) "fail only this file" [ "F1", "Not_stored" ] (failures loaded);
+  check (list pair) "conflicting retention is distinct from bad bytes" [ "F1", "Stored_format_conflict" ] (failures loaded);
+  let sha256 = Agent_core_sha256.digest_string bytes in
+  check bool "failed ingestion does not promote a private capture" true
+    (Attachment_store.can_keeper_read store ~keeper:"other" ~sha256 = Ok false);
   check int "opaque sidecar cannot enter a document block" 0 (List.length loaded.files)
 
 let test_files_info_decides_what_a_withheld_file_is () =
@@ -412,7 +492,7 @@ let test_opaque_bytes_are_judged_before_the_store_keeps_them () =
   (match loaded.files with
    | [ text ] -> check bool "UTF-8 text is a document" true (text.att_type = Attachment_store.Document)
    | _ -> fail "expected the text file");
-  check (list pair) "binary bytes are refused by the store" [ "F2", "Not_stored" ]
+  check (list pair) "binary bytes are refused by the store" [ "F2", "Unreadable_format" ]
     (failures loaded)
 
 let test_diagnostics_stay_out_of_file_notices () =
@@ -471,7 +551,11 @@ let test_a_message's_images_share_one_budget () =
 let () =
   run "slack_inbound_files"
     [ ( "resolve"
-      , [ test_case "an image and a text file are handed on" `Quick
+      , [ test_case "visible Slack images share the file loader" `Quick
+            test_inline_files_are_resolved_from_the_visible_message
+        ; test_case "verified text types and preview storage" `Quick
+            test_only_verified_text_and_image_previews_are_kept
+        ; test_case "an image and a text file are handed on" `Quick
             test_an_image_and_a_text_file_are_handed_on
         ; test_case "files the turn does not read are not downloaded" `Quick
             test_files_the_turn_does_not_read_are_not_downloaded

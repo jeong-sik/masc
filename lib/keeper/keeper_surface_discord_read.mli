@@ -1,6 +1,8 @@
 (** Live reads of a bound Discord channel and its server. *)
 
 val handle_discord_surface_read :
+  base_path:string ->
+  continuation_channel:Keeper_continuation_channel.t option ->
   meta:Keeper_meta_contract.keeper_meta ->
   args:Yojson.Safe.t ->
   mode:Keeper_surface_read_mode.surface_read_mode ->

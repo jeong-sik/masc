@@ -150,7 +150,7 @@ let attach ~base_path ~keeper ~name bytes =
       Attachment_store.put_opaque ~filename:name ~origin ~created_by:keeper ~retention store ~bytes
     | Error
         (( Attachment_store.Empty_payload | Payload_too_large _ | Forbidden_mime _ | Mime_mismatch _
-         | Encrypted_document _ | Invalid_keeper_name _ | Store_io_failed _ ) as error) ->
+         | Encrypted_document _ | Stored_format_conflict | Invalid_keeper_name _ | Store_io_failed _ ) as error) ->
       Error error
   in
   match stored with
@@ -161,7 +161,7 @@ let attach ~base_path ~keeper ~name bytes =
     let class_ =
       match error with
       | Attachment_store.Payload_too_large _ | Forbidden_mime _ -> Tool_result.Policy_rejection
-      | Empty_payload | Unsupported_or_unknown_format _ | Mime_mismatch _ | Encrypted_document _ ->
+      | Empty_payload | Unsupported_or_unknown_format _ | Stored_format_conflict | Mime_mismatch _ | Encrypted_document _ ->
         Tool_result.Workflow_rejection
       | Invalid_keeper_name _ | Store_io_failed _ -> Tool_result.Runtime_failure
     in
@@ -169,7 +169,7 @@ let attach ~base_path ~keeper ~name bytes =
       match error with
       | Attachment_store.Store_io_failed _ -> Tool_result.Effect_outcome_unknown
       | Payload_too_large _ | Forbidden_mime _ | Empty_payload | Unsupported_or_unknown_format _
-      | Mime_mismatch _ | Encrypted_document _ | Invalid_keeper_name _ ->
+      | Mime_mismatch _ | Stored_format_conflict | Encrypted_document _ | Invalid_keeper_name _ ->
         Tool_result.Proven_pre_effect
     in
     Keeper_tool_execution.failure ~class_ ~effect_disposition

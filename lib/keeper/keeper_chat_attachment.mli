@@ -5,6 +5,12 @@
 val of_meta :
   name:string option -> Attachment_store.meta -> Keeper_chat_types.attachment
 
+val visible_fields :
+  writer:Outside_text_writer.writer option -> Keeper_chat_types.attachment ->
+  (string * Yojson.Safe.t) list
+(** Public descriptors only. A canonical store handle may be returned
+    for an upload chosen by this turn's principal. Never project [data]. *)
+
 val stored_sha256 : Keeper_chat_types.attachment -> Agent_core_sha256.t option
 (** The stored file a message's attachment names: its own id, or the
     attachment route its data points at. [None] for a payload the message

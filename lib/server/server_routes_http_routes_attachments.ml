@@ -390,7 +390,7 @@ let put_error_http = function
     , Server_refusal.Code.(Attachment Forbidden_mime)
     , Attachment_store.put_error_to_string err
     , [] )
-  | Attachment_store.Unsupported_or_unknown_format _ as err ->
+  | (Attachment_store.Stored_format_conflict | Unsupported_or_unknown_format _) as err ->
     ( `Unsupported_media_type
     , Server_refusal.Code.(Attachment Unsupported_format)
     , Attachment_store.put_error_to_string err

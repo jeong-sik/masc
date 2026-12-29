@@ -282,8 +282,70 @@ let read_quote message =
   in
   let notes =
     notes
-    @ omitted "sticker_items" "[stickers omitted from this quote]"
-    @ omitted "message_snapshots" "[forwarded messages omitted from this quote]"
+    @ omitted "sticker_items" "[stickers omitted]"
+    @ omitted "message_snapshots" "[forwarded messages omitted]"
   in
   display, attachments, notes
+;;
+
+(* Emit only visible fields. Passing the API object through would also
+   hand the model control values, covered uploads, and expiring CDN URLs,
+   including inside quotes and message snapshots. *)
+let scalar_fields keys node =
+  List.filter_map (fun key ->
+    match Wire.field key node with
+    | Some ((`String _ | `Int _ | `Bool _) as value) -> Some (key, value)
+    | Some _ | None -> None) keys
+;;
+
+let object_field key project item =
+  match Wire.field key item with
+  | Some (`Assoc _ as node) -> [key, project node]
+  | Some _ | None -> []
+;;
+
+let array_field key project item =
+  match Wire.items key item with
+  | Some items -> [key, `List (List.map project items)]
+  | None -> []
+;;
+
+let person node = `Assoc (scalar_fields ["id"; "username"; "global_name"; "bot"] node)
+
+let reaction node =
+  `Assoc (scalar_fields ["count"; "me"] node
+    @ object_field "emoji" (fun emoji ->
+        `Assoc (scalar_fields ["id"; "name"; "animated"] emoji)) node)
+;;
+
+let file_metadata file =
+  let meta = Attachment.metadata file in
+  `Assoc (["id", `String meta.ia_id; "filename", `String meta.ia_filename]
+    @ Option.fold ~none:[] ~some:(fun n -> ["size", `Int n]) meta.ia_size
+    @ Option.fold ~none:[] ~some:(fun mime -> ["content_type", `String mime]) meta.ia_content_type)
+;;
+
+let rec history message =
+  let display, files, notices = read_quote message in
+  let content = Option.value (Wire.string "content" message) ~default:"" in
+  let roles =
+    match Wire.items "mention_roles" message with
+    | Some values ->
+      ["mention_roles", `List (List.filter (function `String _ -> true | _ -> false) values)]
+    | None -> []
+  in
+  `Assoc
+    (scalar_fields ["id"; "channel_id"; "guild_id"; "timestamp"; "edited_timestamp";
+                    "type"; "flags"; "webhook_id"; "pinned"; "mention_everyone"] message
+     @ object_field "author" person message
+     @ ["content", `String (append ~content display)
+       ; "attachments", `List (List.map file_metadata files)]
+     @ (match notices with [] -> [] | _ :: _ ->
+          ["notices", `List (List.map (fun text -> `String text) notices)])
+     @ array_field "mentions" person message @ roles
+     @ array_field "reactions" reaction message
+     @ object_field "thread" (fun thread -> `Assoc (scalar_fields ["id"; "name"] thread)) message
+     @ object_field "message_reference" (fun reference ->
+         `Assoc (scalar_fields ["channel_id"; "guild_id"; "message_id"; "type"] reference)) message
+     @ object_field "referenced_message" history message)
 ;;

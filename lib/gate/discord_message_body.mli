@@ -25,5 +25,10 @@ val read_quote : Yojson.Safe.t -> t * Discord_attachment.t list * string list
     report hidden uploads, stickers and forwarded snapshots without
     quoting the omitted items or reading their contents. *)
 
+val history : Yojson.Safe.t -> Yojson.Safe.t
+(** A live history message, including visible rich content, reply and
+    reaction coordinates, and file metadata. Apply the same visibility
+    rules to referenced messages. No raw controls, proxies or downloads. *)
+
 (** Aliases of {!Discord_components} used when decoding messages. *)
 val components_v2 : int

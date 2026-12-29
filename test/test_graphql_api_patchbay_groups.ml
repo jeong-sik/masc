@@ -600,17 +600,24 @@ let test_check_harness_and_cancel_mutations () =
             ~claim:
               (Masc_domain.Completion_evidence { evidence_refs = ("check:" ^ ended) :: artifacts }))
          (fun write_request -> write_request ~task));
+    let query = Printf.sprintf
+      {|{ verificationEvidence(taskId: "%s", verificationId: "%s") { access {
+           __typename
+           ... on VerificationEvidenceAvailable { items {
+             __typename
+             ... on VerificationEvidenceCheck {
+               reference run submittedFiles uncheckedFiles
+               uncomparedFile { reference reason } } } } } } }|}
+      task.id verification_id in
+    let denied = exec_ok ~config ~caller:worker query in
+    Alcotest.(check (list string)) "a worker cannot read the actual submitted evidence"
+      [ "FORBIDDEN" ]
+      (denied |> gql_member "errors" |> gql_list
+       |> List.map (fun error -> error |> gql_member "extensions" |> gql_member "code" |> gql_string));
+    Alcotest.(check bool) "no evidence is returned with the denial" true
+      (gql_member "data" denied = `Null);
     let items =
-      exec_ok ~config ~caller:admin
-        (Printf.sprintf
-           {|{ verificationEvidence(taskId: "%s", verificationId: "%s") { access {
-                __typename
-                ... on VerificationEvidenceAvailable { items {
-                  __typename
-                  ... on VerificationEvidenceCheck {
-                    reference run submittedFiles uncheckedFiles
-                    uncomparedFile { reference reason } } } } } } }|}
-           task.id verification_id)
+      exec_ok ~config ~caller:admin query
       |> gql_member "data" |> gql_member "verificationEvidence" |> gql_member "access"
       |> gql_member "items" |> gql_list
     in

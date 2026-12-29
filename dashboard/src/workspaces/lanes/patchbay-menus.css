@@ -332,7 +332,8 @@
   overflow-wrap: anywhere;
 }
 
-:where(:root[data-mobile="true"]) .pb-root :is(.pb-btn, .pb-seg-item, .pb-pop-item) {
+:root[data-mobile="true"] .pb-root :is(.pb-btn, .pb-btn--sm, .pb-seg-item, .pb-pop-item) {
+  height: auto;
   min-height: var(--mobile-touch-target-min);
 }
 

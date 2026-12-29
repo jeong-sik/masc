@@ -121,6 +121,7 @@ type jev_run =
   ; llm_posts : int
   ; terminal_jev : Yojson.Safe.t list
   ; exact_selected_slot : string option
+  ; exact_input : Yojson.Safe.t
   ; exact_output : Yojson.Safe.t
   }
 
@@ -175,8 +176,10 @@ let execute_behind_jev
             ~on_advance:(fun ~left:_ ~next:_ -> Ok ())
             prepared
         in
+        let run = new_board_attention_run_full ~before in
+        let Exact_lane_run_registry.Exact_input exact_input = run.input in
         let exact_selected_slot, exact_output =
-          match (new_board_attention_run_full ~before).Exact_lane_run_registry.status with
+          match run.status with
           | Exact_lane_run_registry.Completed
               { outcome = Exact_lane_run_registry.Succeeded
               ; selected_slot
@@ -197,6 +200,7 @@ let execute_behind_jev
         ; terminal_jev =
             terminal_jev_entries ~since_seq ~candidate_id:candidate.candidate_id
         ; exact_selected_slot
+        ; exact_input
         ; exact_output
         })))
 ;;
@@ -316,7 +320,7 @@ let check_judged_by_the_llm_lane label run =
   | Error _ -> Alcotest.failf "%s: the LLM lane did not complete the flow" label
 ;;
 
-let discovery_comment name =
+let discovery_comment_with_parent ~parent_id name =
   let c = candidate name in
   let comment_id =
     match Board.Comment_id.of_string "c-1234567890abcdef1234567890abcdef" with
@@ -325,7 +329,7 @@ let discovery_comment name =
   in
   let signal =
     { c.signal with
-      kind = Board_dispatch.Board_comment_added { comment_id; parent_id = None }
+      kind = Board_dispatch.Board_comment_added { comment_id; parent_id }
     ; title = "A different service's release"
     ; content = "The team will check its runtime before the next release."
     }
@@ -341,15 +345,54 @@ let unrelated_comment_output ~candidate_id =
     ; "rationale", `String "Another team is checking its own runtime." ]]]
 ;;
 
+let discovery_comment = discovery_comment_with_parent ~parent_id:None
+
+let other_parent =
+  match Board.Comment_id.of_string "c-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with
+  | Ok id -> id
+  | Error e -> Alcotest.fail (Board.show_board_error e)
+;;
+
+let thread_reply = discovery_comment_with_parent ~parent_id:(Some other_parent)
+
+let jev_signal bodies =
+  match bodies with
+  | [body] -> Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "state" |> member "signal")
+  | _ -> Alcotest.fail "missing or ambiguous Board judgment request"
+;;
+
+let check_other_reply signal =
+  Alcotest.(check (option string)) "the actual parent id reaches the judge"
+    (Some (Board.Comment_id.to_string other_parent)) (json_string_field "parent_id" signal);
+  Alcotest.(check bool) "direct delivery already accounted for the parent author" true
+    (json_field "reply_to_other_author" signal = Some (`Bool true))
+;;
+
+let full_review_signal candidate =
+  match Candidate.singleton_judgment_request candidate with
+  | Error detail -> Alcotest.fail detail
+  | Ok request ->
+    (match Yojson.Safe.Util.member "items" request with
+     | `List [item] -> Yojson.Safe.Util.member "signal" item
+     | _ -> Alcotest.fail "expected the candidate being judged")
+;;
+
 let test_comment_requires_a_confirmed_positive () =
+  let reply = thread_reply "board-comment-review" in
+  check_other_reply (full_review_signal reply);
+  let different_route = { reply with audience = Board.Discoverable } in
+  Alcotest.(check bool) "a parent id alone cannot establish that the reply was for someone else"
+    true (json_field "reply_to_other_author" (full_review_signal different_route) = None);
   let reviewed =
-    execute_behind_jev ~name:"board-comment-review" ~make_candidate:discovery_comment
+    execute_behind_jev ~name:"board-comment-review" ~make_candidate:thread_reply
       ~jev_choice:"relevant" ~jev_confidence:0.35
       ~jev_probabilities:["relevant", 0.57; "not_relevant", 0.41; "uncertain", 0.02]
       ~answer:unrelated_comment_output ()
   in
   check_terminal_jev "discovery" ~answer:"comment_review" ~rejudged:(Some "not_relevant") reviewed;
   check_terminal_provenance "discovery" reviewed (expected_jev_provenance reviewed);
+  check_other_reply (jev_signal reviewed.jev_request_bodies);
+  check_other_reply (Yojson.Safe.Util.member "signal" reviewed.exact_input);
   (match reviewed.result with
    | Ok ({ Candidate.verdict = { decision = Judgment.Not_relevant; _ }
          ; source = Candidate.Exact_attempt _; _ } as result) ->
@@ -357,11 +400,12 @@ let test_comment_requires_a_confirmed_positive () =
        (reviewed.exact_output = Candidate.judgment_to_yojson result)
    | Ok _ | Error _ -> Alcotest.fail "a tentative comment would have woken its reader");
   let confirmed =
-    execute_behind_jev ~name:"board-comment-confirm" ~make_candidate:discovery_comment
+    execute_behind_jev ~name:"board-comment-confirm" ~make_candidate:thread_reply
       ~jev_choice:"relevant" ~jev_confidence:1.
       ~jev_probabilities:["relevant", 1.; "not_relevant", 0.; "uncertain", 0.] ()
   in
   check_judged_by_the_llm_lane "confirmed discovery" confirmed;
+  check_other_reply (Yojson.Safe.Util.member "signal" confirmed.exact_input);
   check_terminal_jev "confirmed discovery" ~answer:"comment_review" ~rejudged:(Some "relevant") confirmed;
   let negative =
     execute_behind_jev ~name:"board-comment-negative" ~make_candidate:discovery_comment
@@ -369,6 +413,8 @@ let test_comment_requires_a_confirmed_positive () =
       ~jev_probabilities:["relevant", 0.; "not_relevant", 1.; "uncertain", 0.] ()
   in
   Alcotest.(check int) "unrelated comments take no full slot" 0 negative.llm_posts;
+  Alcotest.(check bool) "a top-level comment is not a reply to another comment" true
+    (json_field "reply_to_other_author" (jev_signal negative.jev_request_bodies) = None);
   check_terminal_jev "unrelated comment" ~answer:"not_relevant" ~rejudged:None negative
 ;;
 
@@ -1086,7 +1132,7 @@ let test_jev_event_fanout_settles_and_defers () =
 let test_jev_event_fanout_failure_releases_claim () =
   run_eio_with_http_pool (fun ~sw ~net ~clock ->
     with_temp_base "board-event-fanout-failure" @@ fun base_path ->
-    let c = candidate "failed-event" in
+    let c = thread_reply "failed-event" in
     let jev = Fixture.start_server ~sw ~net ~clock (Fixture.Reply "{}") in
     with_jev ~endpoint:jev.base_url (fun () ->
       (match Candidate.record ~base_path c with
@@ -1094,6 +1140,7 @@ let test_jev_event_fanout_failure_releases_claim () =
        | _ -> Alcotest.fail "record failed");
       Eio.Switch.run (fun batch_sw ->
         Keeper_board_attention_fanout.dispatch ~sw:batch_sw ~clock ~base_path [c]);
+      check_other_reply (jev_signal (Fixture.request_bodies jev));
       (match Candidate.load_candidates ~base_path ~keeper_name:c.keeper_name with
        | Ok [{ status = Candidate.Pending _; _ }] -> ()
        | _ -> Alcotest.fail "failed batch changed the pending candidate");

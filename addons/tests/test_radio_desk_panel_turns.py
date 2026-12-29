@@ -2,8 +2,11 @@
 
 import asyncio
 import json
+from pathlib import Path
+import sys
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from radio_fixture import _kst_ts
 from radio_script_desk_case import EDITOR, NOTE, REVISION, STATION, WORDS, ScriptDeskCase
 from models import (AskState, FillSource, RequestStatus, SegmentKind, SegmentStatus, TrackSource)

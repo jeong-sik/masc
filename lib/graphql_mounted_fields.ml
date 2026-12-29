@@ -636,8 +636,7 @@ let memory_diff_query_fields =
             { Graphql_memory_diff.config = live.Graphql_request_context.workspace_config
             ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
             })
-    ~writer_typ:
-      world_memory_and_skills_fields.Graphql_world_memory_and_skills.writer_typ
+    ~world:world_memory_and_skills_fields
 
 (* ------------------------------------------------------------------------- *)
 (* node(id:): the WikiPage record (backed by Graphql_wiki via wiki_bundle),  *)

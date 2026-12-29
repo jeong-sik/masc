@@ -4,6 +4,7 @@ import { buildSchema, graphqlSync } from 'graphql'
 import type { WorldMemoryChronologyModel_diff$data } from '../__generated__/WorldMemoryChronologyModel_diff.graphql'
 import { SECONDS_PER_DAY } from '../lib/format-time'
 import { graphqlText, parseGraphqlRequest } from './graphql-request'
+import { exampleObserverLimits } from './world-memory-graphql'
 
 const schema = buildSchema(readFileSync(resolve(import.meta.dirname, '../../../schema.graphql'), 'utf8'))
 
@@ -20,6 +21,7 @@ export const claimChange = ({ at, ...change }:
   __typename: 'WorldMemoryDiffClaimChange',
   kind: 'UPDATED',
   previousClaim: null,
+  currentRef: null,
   revision: 1,
   actor: 'sangsu',
   summary: 'canonical',
@@ -27,11 +29,16 @@ export const claimChange = ({ at, ...change }:
   ...change,
 })
 
-export const addedEdge = ({ at, ...change }:
-  { readonly at: string } & Partial<AddedEdge> & Pick<AddedEdge, 'seq' | 'fromFactId'>): AddedEdge => ({
+type Endpoints = NonNullable<AddedEdge['endpoints']>
+
+export const addedEdge = ({ at, endpoints, ...change }:
+  { readonly at: string; readonly endpoints?: (Pick<Endpoints, 'toFactId' | 'fromClaim' | 'toClaim'>
+    & Partial<Endpoints>) | null }
+  & Partial<Omit<AddedEdge, 'endpoints'>> & Pick<AddedEdge, 'seq' | 'fromFactId'>): AddedEdge => ({
   __typename: 'WorldMemoryDiffAddedEdge',
   replacement: null,
-  endpoints: null,
+  currentRef: null,
+  endpoints: endpoints ? { kind: 'REFINES', reason: '', ...endpoints } : null,
   recordedAt: unixSeconds(at),
   ...change,
 })
@@ -46,7 +53,7 @@ interface AskedRange {
 const PERIOD_DAYS: Readonly<Record<string, number>> = { WINDOW_24H: 1, WINDOW_7D: 7, WINDOW_30D: 30 }
 
 /** Asks for a period, and asks for one change by its number. */
-const LOG_QUERIES = new Set(['WorldMemoryDiffReadsQuery', 'WorldMemoryDiffReadsChangeQuery'])
+const LOG_QUERIES = new Set(['WorldMemoryDiffReadsQuery', 'WorldMemoryDiffReadsChangeQuery', 'WorldReaderQuery'])
 
 /**
  * A World log in memory, oldest change first. It answers `Query.worldMemoryDiff` for a period or for the changes with
@@ -60,6 +67,8 @@ export function fakeWorldLog(changes: readonly LoggedChange[] = [], now = '2026-
     now,
     /** The log's last change at the time of the read. */
     observedRev: Math.max(0, ...changes.map(({ seq }) => seq)),
+    storeState: 'AVAILABLE' as 'AVAILABLE' | 'MISSING',
+    observerLimits: exampleObserverLimits,
     /** The nullable GraphQL field is projected after selecting events by log time or revision. */
     recordedAt: (change: LoggedChange): number | null => change.recordedAt,
     endTotal: null as number | null,
@@ -70,11 +79,13 @@ export function fakeWorldLog(changes: readonly LoggedChange[] = [], now = '2026-
     unavailable: null as string | null,
     /** The variables of every request, oldest first. */
     asked: [] as Fields[],
+    operations: [] as string[],
     faults: [] as string[],
     asks: (input: RequestInfo | URL, init?: RequestInit) => LOG_QUERIES.has(parseGraphqlRequest(input, init)?.op ?? ''),
     answer: (input: RequestInfo | URL, init?: RequestInit): Response => {
       const variables = parseGraphqlRequest(input, init)?.vars ?? {}
       log.asked.push(variables)
+      log.operations.push(parseGraphqlRequest(input, init)?.op ?? '')
       const said = graphqlSync({ schema, source: graphqlText(input, init) ?? '', rootValue: root, variableValues: variables })
       for (const error of said.errors ?? []) log.faults.push(error.message)
       return Response.json(said)
@@ -92,6 +103,8 @@ export function fakeWorldLog(changes: readonly LoggedChange[] = [], now = '2026-
       return {
         __typename: 'WorldMemoryDiff',
         observedRev: log.observedRev,
+        storeState: log.storeState,
+        observerLimits: log.observerLimits,
         range: {
           endTotal: log.endTotal, fromRev, toRev: toRev ?? log.observedRev,
           fromUnix: start, toUnix: start === null ? null : end,

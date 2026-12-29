@@ -137,27 +137,41 @@ let test_world_memory_diff () =
   let caller = make_worker_caller () in
   assert_forbidden "player on worldMemoryDiff"
     (exec_api ~config ~caller:(make_player_caller ()) "{ worldMemoryDiff { __typename } }");
-  let claim_id = write_world_claim ~base_path "the build is green" in
   let read_by keeper =
     exec_api ~config ~caller ~reads_keeper:(String.equal keeper)
       {|{
           worldMemoryDiff(fromRev: 1) {
             ... on WorldMemoryDiff {
-              totalClaimsNow
-              changes { ... on WorldMemoryDiffClaimChange { kind claimId claim } }
+              storeState totalClaimsNow observerLimits { questionChars excerptChars }
+              changes { ... on WorldMemoryDiffClaimChange {
+                kind claimId claim currentRef { claimId revision category }
+              } }
             }
           }
         }|}
     |> member "data"
     |> member "worldMemoryDiff"
   in
+  Alcotest.(check string) "no database" "MISSING" (read_by "alpha" |> member "storeState" |> to_string);
+  let claim_id = write_world_claim ~base_path "the build is green" in
   let hidden = read_by "beta" in
+  Alcotest.(check string) "empty for this reader, but the store exists" "AVAILABLE"
+    (hidden |> member "storeState" |> to_string);
   Alcotest.(check (pair int int)) "a reader who may not read the writer: no claim, no change"
     (0, 0)
     ( hidden |> member "totalClaimsNow" |> to_int
     , hidden |> member "changes" |> to_list |> List.length );
   let diff = read_by "alpha" in
   Alcotest.(check int) "claims now" 1 (diff |> member "totalClaimsNow" |> to_int);
+  let limits = diff |> member "observerLimits" in
+  Alcotest.(check (pair int int)) "limits without another read"
+    (World_observer_limits.question_chars, World_observer_limits.excerpt_chars)
+    (limits |> member "questionChars" |> to_int, limits |> member "excerptChars" |> to_int);
+  let active = diff |> member "changes" |> to_list |> List.hd |> member "currentRef" in
+  Alcotest.(check (triple string int string)) "the current reference is this reader's"
+    (claim_id, 1, "fact")
+    (active |> member "claimId" |> to_string, active |> member "revision" |> to_int,
+     active |> member "category" |> to_string);
   Alcotest.(check (list (list string))) "the write is the one change"
     [ [ "ADDED"; claim_id; "the build is green" ] ]
     (diff
@@ -188,7 +202,7 @@ let test_world_memory_diff () =
         worldMemoryDiff(fromRev: %d, toRev: %d) {
           ... on WorldMemoryDiff {
             changes { ... on WorldMemoryDiffAddedEdge {
-              fromFactId endpoints { toFactId fromClaim toClaim }
+              fromFactId currentRef { claimId revision } endpoints { toFactId fromClaim toClaim kind reason }
               replacement { predecessorClaim }
             } }
           }
@@ -200,7 +214,13 @@ let test_world_memory_diff () =
    | [ row ] ->
      Alcotest.(check string) "from the same fact" other (member "fromFactId" row |> to_string);
      Alcotest.(check bool) "no replacement" true (member "replacement" row = `Null);
+     let current = member "currentRef" row in
+     Alcotest.(check (pair string int)) "the later revision is linked without changing the historical text"
+       (other, 2) (member "claimId" current |> to_string, member "revision" current |> to_int);
      let pair = member "endpoints" row in
+     Alcotest.(check (pair string string)) "the relation is readable independently of the map"
+       ("CONTRADICTS", "two runs")
+       (member "kind" pair |> to_string, member "reason" pair |> to_string);
      Alcotest.(check (list string)) "the two sentences when linked"
        [ claim_id; "the build is red"; "the build is green" ]
        (List.map (fun name -> member name pair |> to_string) [ "toFactId"; "fromClaim"; "toClaim" ])

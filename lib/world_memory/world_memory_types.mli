@@ -46,6 +46,7 @@ type edge_kind =
   | Supersedes
   | Refines
   | Contradicts
+[@@deriving enumerate]
 
 val edge_kind_to_string : edge_kind -> string
 val edge_kind_of_string : string -> edge_kind option

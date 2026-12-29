@@ -1,0 +1,94 @@
+import { useEffect, useLayoutEffect, useState } from 'react'
+import { graphql } from 'relay-runtime'
+import type { WorldReaderQuery } from '../../__generated__/WorldReaderQuery.graphql'
+import { authSession, canAccessMemberWorkspace } from '../../core/auth'
+import { useFollowedReads } from '../../core/followed-reads'
+import { markViewSynced } from '../../core/observer'
+import { fetchRelaySnapshot } from '../../core/relay-environment'
+import { resourceCache, type FetchReason } from '../../core/resource-cache'
+import { TIME_WINDOWS, timeWindow, type TimeWindow } from '../../core/time-window'
+import { decodeFailed, type ApiError } from '../../core/transport'
+import { err, ok, type Result } from '../../lib/result'
+import type { LiveWorldProps } from './world-live/use-scene'
+import { buildWorldMemoryChronology, type WorldMemoryChronology, type WorldMemoryNow } from './world-memory-chronology-model'
+import { WORLD_MEMORY_READS, WORLD_MEMORY_TOPICS, WORLD_MEMORY_TTL_MS } from './world-memory-diff-reads'
+
+// Charts ask for retrieval heat across the fleet. Reading the actual
+// sentences should not depend on those logs or a second map request.
+const query = graphql`
+  query WorldReaderQuery($window: MemoryDiffWindow!) {
+    worldMemoryDiff(window: $window) {
+      __typename
+      ... on WorldMemoryDiff @alias(as: "diff") {
+        storeState
+        observerLimits { questionChars excerptChars }
+        ...WorldMemoryChronologyModel_diff
+      }
+      ... on MemoryDiffUnavailable { detail }
+    }
+  }
+`
+
+export interface CurrentReading {
+  readonly scope: 'current'
+  readonly limits: LiveWorldProps['limits']
+  readonly current: WorldMemoryNow
+}
+
+interface HistoryReading {
+  readonly scope: 'changes'
+  readonly limits: LiveWorldProps['limits']
+  readonly memory: WorldMemoryChronology
+}
+
+const windows: Record<TimeWindow, WorldReaderQuery['variables']['window']> = {
+  '24h': 'WINDOW_24H', '7d': 'WINDOW_7D', '30d': 'WINDOW_30D',
+}
+
+async function history(period: TimeWindow, signal: AbortSignal): Promise<Result<HistoryReading, ApiError>> {
+  const result = await fetchRelaySnapshot<WorldReaderQuery>(query, { window: windows[period] }, { signal, noStore: true })
+  if (!result.ok) return result
+  const log = result.value.worldMemoryDiff
+  if (log.__typename !== 'WorldMemoryDiff' || log.diff?.storeState !== 'AVAILABLE') {
+    return err(decodeFailed(log.detail ?? '월드 메모리를 확인할 수 없습니다.', 'unavailable_history'))
+  }
+  return ok({ scope: 'changes', limits: log.diff.observerLimits, memory: buildWorldMemoryChronology(log.diff) })
+}
+
+type Reading = CurrentReading | HistoryReading
+const currentKey = 'kn:memory:live'
+const historyKey = (period: TimeWindow) => `kn:memory:history:${period}`
+const keys = [currentKey, ...TIME_WINDOWS.map(historyKey)]
+
+/** A session owns these snapshots for as long as its reader is mounted.
+ * No update to a hidden graph, question or writer panel can publish to them. */
+export function useWorldReader(
+  current: (signal: AbortSignal) => Promise<Result<CurrentReading, ApiError>>,
+): LiveWorldProps {
+  const [scope, setScope] = useState<Reading['scope']>('changes')
+  const period = timeWindow.value
+  const key = scope === 'current' ? currentKey : historyKey(period)
+  const observation = resourceCache.observe<Reading>(key).value
+  function read(reason: FetchReason) {
+    if (!canAccessMemberWorkspace(authSession.peek())) return
+    if (reason === 'manual') {
+      for (const other of keys) if (other !== key) resourceCache.clearKey(other)
+    }
+    void resourceCache.fetch<Reading>(key, scope === 'current' ? current : signal => history(period, signal),
+      { ttlMs: WORLD_MEMORY_TTL_MS, topics: WORLD_MEMORY_TOPICS, reason })
+  }
+  useLayoutEffect(() => () => {
+    for (const entry of keys) resourceCache.clearKey(entry)
+  }, [])
+  useEffect(() => read('mount'), [key])
+  useFollowedReads(WORLD_MEMORY_READS, () => read('sse'))
+  const value = observation.kind === 'value' && !observation.stale ? observation.data : null
+  useEffect(() => { if (value) markViewSynced() }, [value])
+  const pending = observation.kind === 'loading' ? 'loading' : observation.kind === 'value' ? 'stale' : 'unavailable'
+  return {
+    scope, setScope, limits: value?.limits ?? null,
+    memory: value?.scope === 'changes' ? value.memory : pending,
+    current: value?.scope === 'current' ? value.current : pending,
+    onRefresh: () => read('manual'),
+  }
+}

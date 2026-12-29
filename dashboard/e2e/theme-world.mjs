@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { observerHeaders } from '../fixtures/observer/headers.ts'
 import diff from '../src/__generated__/WorldMemoryDiffReadsQuery.graphql.ts'
+import reader from '../src/__generated__/WorldReaderQuery.graphql.ts'
 import { entityPath, ROUTE } from '../src/routes/paths.ts'
 import { worldMemoryReplyHref } from '../src/routes/world-memory-link.ts'
 import { gqlCandleLedgerReady } from '../src/test-support/candle-graphql.ts'
@@ -65,6 +66,8 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
     unansweredRejection: null, flawRejections: [], handoff: null,
   }
   let curatorReads = 0
+  let mapReads = 0
+  let lastMapWriters
   const proposalReads = []
   const proposalText = '인도선이 있는 소형 선박만 썰물에 부두를 썼다.'
   let sourceReadable = true
@@ -74,14 +77,17 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
     const data = fields => route.fulfill({ json: { data: fields } })
     switch (request?.op) {
       case 'MemoryTabWorldMemoryQuery':
+        mapReads++
+        lastMapWriters = request.vars.includeWriters
         return route.fulfill({ json: worldMemoryGraphqlBody({
           claims,
           edges: [{ fromFactId: 'west-tide-limit', toFactId: 'west-tide', kind: 'CONTRADICTS', createdSeq: 45 }],
           log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: log.observedRev },
         }) })
-      case 'WorldMemoryDiffReadsQuery': {
+      case 'WorldMemoryDiffReadsQuery':
+      case 'WorldReaderQuery': {
         if (heldLog) await heldLog.promise
-        const body = JSON.stringify({ operationName: request.op, query: diff.params.text, variables: request.vars })
+        const body = JSON.stringify({ operationName: request.op, query: (request.op === 'WorldReaderQuery' ? reader : diff).params.text, variables: request.vars })
         return route.fulfill({ json: await log.answer(req.url(), { body }).json() })
       }
       case 'WorldProposalQuery':
@@ -311,8 +317,9 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await curated.scrollIntoViewIfNeeded()
   await capture(page, size + '-world-curator')
   console.info(size, 'World compared the available Curator sources on demand without a model call')
-  // A real notice on the open observer stream must update both reads, yet
-  // leave this comparison alone. Nobody clicks refresh or opens a new page.
+  // Only the open history should refresh. Its permission check and
+  // relation text come from the same read.
+  const mapsBeforeHistoryUpdate = mapReads
   const oldRule = '야간 입항을 잠시 멈춘다.'
   const newRule = '등불이 켜진 뒤에는 입항할 수 있다.'
   claims.push({ claimId: 'night', claim: newRule, revision: 1 })
@@ -335,7 +342,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   const source = world.getByRole('link', { name: /월드 메모리에서 열기/ })
   heldLog = Promise.withResolvers()
   try {
-    await notifyAndRead({ dataset: 'world_memory' }, 'WorldMemoryDiffReadsQuery')
+    await notifyAndRead({ dataset: 'world_memory' }, 'WorldReaderQuery')
     await source.waitFor({ state: 'detached' })
     await keepSearch(size + ' archive refresh')
     assert.equal(await world.getByRole('button', { name: '변화 해설' }).isEnabled(), false)
@@ -346,6 +353,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   }
   await world.getByRole('button', { name: /· 월드 메모리 · 11건/ }).waitFor()
   await keepSearch(size + ' archive ready')
+  assert.equal(mapReads, mapsBeforeHistoryUpdate)
   assert.equal(await search.inputValue(), 'r46')
   await curated.getByText('북쪽 수문은 정오에 연다.').waitFor()
   notify({ dataset: 'memory_sources' })
@@ -432,11 +440,14 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   assert.equal(await selectedLink(), worldMemoryReplyHref({ factId: 'west-9', revision: 1, updatedSeq: 66 }))
   assert.equal(questions.length, 5)
   console.info(size, 'World resumed following after a question pinned r56, without another question')
+  const historyReads = log.askedPeriods().length
   await world.getByRole('combobox', { name: '기억 범위' }).selectOption('current')
   const shared = world.getByRole('searchbox', { name: '현재 기억 검색' })
   await shared.fill('썰물')
   await world.getByRole('list', { name: '기록 목록' }).getByRole('button', { name: /썰물 때도/ }).click()
   await world.getByRole('button', { name: /충돌 · 썰물 때 서쪽 부두를 비운다/ }).waitFor()
+  assert.equal(lastMapWriters, false)
+  assert.equal(log.askedPeriods().length, historyReads)
   assert.equal(questions.length, 5)
   await words.fill('썰물에도 서쪽 부두를 쓸 수 있어?')
   await hit('물어보기')

@@ -83,6 +83,7 @@ export interface WorldClaimRow {
   readonly scope: string | null
   readonly facets: readonly string[]
   readonly revision: number | null
+  readonly updatedSeq?: number | null
 }
 
 export type MemoryWriterState = 'booting' | 'retired' | 'idle' | 'asking' | 'resting' | 'refused_at_bottom' | 'stopped'

@@ -1,5 +1,6 @@
 open Result.Syntax
 module Config = Runtime_config_text
+module Paths = Managed_workspace_paths
 
 let receipt text =
   match Yojson.Safe.from_string text with
@@ -32,7 +33,8 @@ let with_command ~base_path ~expected_port purpose run =
     output_string out Embedded_workspace_pool.script;
     close_out out;
     run ([ python; "-I"; "-B"; path; "--base-path"; base_path; "--source"; source
-         ; "--expected-port"; string_of_int expected_port ]
+         ; "--expected-port"; string_of_int expected_port
+         ; "--worker-files"; Paths.worker_record; Paths.identity_file; Paths.known_hosts_file ]
          @ (match purpose with
              | Prepare -> []
              | Resume -> [ "--resume" ]
@@ -67,10 +69,22 @@ type selection =
   ; marker : Fs_compat.owned_regular_file_snapshot option
   }
 
-let preference base_path = Filename.concat base_path ".masc/workspace-pool.disabled"
+let resume_port ~base_path =
+  let path = Filename.concat base_path Paths.worker_record in
+  match Unix.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
+  | exception Unix.Unix_error (error, _, _) ->
+      Error (Printf.sprintf "Cannot inspect worker record %s (%s)" path (Unix.error_message error))
+  | stat when stat.st_kind <> Unix.S_REG ->
+      Error (Printf.sprintf "Worker record %s is not a regular file" path)
+  | _ ->
+      let* text = Runtime_config_file.load_file_result
+          (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path) in
+      Config.managed_workspace_pool_port text
+;;
 
 let read ~base_path =
-  let* marker = opt_out_revision (preference base_path) in
+  let* marker = opt_out_revision (Paths.preference ~base_path) in
   let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   let* text = Runtime_config_file.load_file_result path in
   let* pool = Config.workspace_pool text in
@@ -101,7 +115,7 @@ let expected_port { pool; _ } =
 type change = Enable_verified of int | Disable
 
 let select ~base_path ~expected ~publish action =
-  let disabled = preference base_path in
+  let disabled = Paths.preference ~base_path in
   with_selection_lock disabled (fun () ->
     let* current = read ~base_path in
     let save ~port ~selected =

@@ -20,6 +20,7 @@
   jsonl_row
   safe_ops
   common
+  managed_workspace_paths
   frontmatter
   exec_buffer
   validation

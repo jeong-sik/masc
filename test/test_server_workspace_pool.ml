@@ -61,6 +61,51 @@ let submit controller request =
 
 let no_execution _ ~id:_ ~success:_ = fail "unexpected operation"
 
+let separate_workspaces () = fixture @@ fun ~sw:_ ~base_path ~file ->
+  let module Paths = Managed_workspace_paths in
+  let peer = Filename.temp_dir "second workspace " "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree peer) @@ fun () ->
+  let runtime base_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  let publish base_path ~edit =
+    let path = runtime base_path in
+    edit (In_channel.with_open_bin path In_channel.input_all)
+    |> Result.map (fun next -> Out_channel.with_open_bin path (fun out -> output_string out next))
+  in
+  let write path text =
+    Fs_compat.mkdir_p (Filename.dirname path);
+    Out_channel.with_open_bin path (fun out -> output_string out text)
+  in
+  write (runtime peer) (In_channel.with_open_bin file In_channel.input_all);
+  let enable base_path port =
+    let expected = checked (Selection.read ~base_path) in
+    checked (Selection.change ~base_path ~expected ~publish:(publish base_path) (Enable_verified port))
+  in
+  let resume base_path = checked (Selection.resume_port ~base_path) in
+  let record base_path port =
+    let json = `Assoc [ "base", `String base_path; "port", `Int port;
+                       "name", `String "masc-fc-000000000001"; "installed", `Bool true ] in
+    write (Filename.concat base_path Paths.worker_record) (Yojson.Safe.to_string json)
+  in
+  enable base_path 21453;
+  enable peer 24871;
+  record base_path 21453;
+  check (option int) "the first worker can be checked for resume" (Some 21453) (resume base_path);
+  check (option int) "another workspace's record never starts the helper" None (resume peer);
+  record peer 24871;
+  checked (Selection.disable_current ~base_path ~publish:(publish base_path));
+  check bool "disabled for new Keepers in the first workspace" true
+    (Option.is_some (checked (Selection.read ~base_path)).marker);
+  check bool "no opt-out in the second workspace" true
+    (Option.is_none (checked (Selection.read ~base_path:peer)).marker);
+  check (option int) "existing Keepers keep their assigned endpoint" (Some 21453) (resume base_path);
+  check (option int) "the second worker uses its own port" (Some 24871) (resume peer);
+  let path = Filename.concat peer Paths.worker_record in
+  Sys.remove path;
+  Unix.symlink (Filename.concat base_path Paths.worker_record) path;
+  check bool "refuse a linked record" true (Result.is_error (Selection.resume_port ~base_path:peer));
+  check (option int) "the other endpoint survives" (Some 21453) (resume base_path)
+;;
+
 let opt_out_current () = fixture @@ fun ~sw:_ ~base_path ~file ->
   let publish ~edit =
     edit (In_channel.with_open_bin file In_channel.input_all)
@@ -189,6 +234,7 @@ let concurrent_choice () = fixture @@ fun ~sw ~base_path ~file ->
 let () =
   run "managed workspace console"
     [ "workspace", [ test_case "read, prepare, inspect progress, opt out and verify" `Quick lifecycle
+                   ; test_case "worker records and opt-outs are workspace-local" `Quick separate_workspaces
                    ; test_case "explicit CLI opt-out after a concurrent installation" `Quick opt_out_current
                    ; test_case "explicit update and concurrent lease" `Quick update_shim
                    ; test_case "CLI opt-out during guest check" `Quick concurrent_choice ] ]

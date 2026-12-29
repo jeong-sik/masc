@@ -35,18 +35,13 @@ let run_resume ~mgr argv =
 
 let resume_installed ~mgr ~base_path =
   let resume () =
-    if not (Sys.file_exists (Filename.concat base_path ".masc/ssh/firecracker/worker.json"))
-    then Ok ()
-    else
-      let* text = Runtime_config_file.load_file_result
-          (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path) in
-      let* port = Config.managed_workspace_pool_port text in
-      match port with
-      | None -> Ok ()
-      | Some port ->
-        Log.Server.info "Resuming the managed Linux workspace worker on port %d" port;
-        let* actual = Pool.with_command ~base_path ~expected_port:port Resume (run_resume ~mgr) in
-        if actual = port then Ok () else Error "unexpected Linux worker port"
+    let* port = Pool.resume_port ~base_path in
+    match port with
+    | None -> Ok ()
+    | Some port ->
+      Log.Server.info "Resuming the managed Linux workspace worker on port %d" port;
+      let* actual = Pool.with_command ~base_path ~expected_port:port Resume (run_resume ~mgr) in
+      if actual = port then Ok () else Error "unexpected Linux worker port"
   in
   let warn detail = Log.Server.warn "MASC Linux worker did not resume. %s" detail in
   match resume () with

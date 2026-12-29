@@ -23,6 +23,7 @@ import tarfile
 import tempfile
 import threading
 import time
+from typing import NamedTuple
 import uuid
 from zipfile import ZipFile
 
@@ -43,7 +44,6 @@ KERNEL = (
     19_597_824,
 )
 HOST = "127.0.0.1"
-KEY = "id_ed25519"
 events = False
 
 
@@ -300,8 +300,8 @@ def guest_shim(base, source):
     return data
 
 
-def public_key(root):
-    return b" ".join(capture("/usr/bin/ssh-keygen", "-y", "-f", root / KEY).split()[:2])
+def public_key(key):
+    return b" ".join(capture("/usr/bin/ssh-keygen", "-y", "-f", key).split()[:2])
 
 
 def bundle(resources, shim, source, key, cache):
@@ -327,6 +327,37 @@ def directory(path, *, create=True):
     require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o022,
             f"{path} must be an owned directory without group or public write access or symlinks")
     return path
+
+
+class WorkerFiles(NamedTuple):
+    state: Path
+    identity: Path
+    pin: Path
+
+    @property
+    def root(self):
+        return self.state.parent
+
+
+def worker_files(base, paths):
+    """Use the same base-relative locations as runtime.toml and host resume."""
+    require(all(not p.is_absolute() and ".." not in p.parts and len(p.parts) >= 2 for p in paths),
+            "worker files must be inside the workspace")
+    files = WorkerFiles(*(base / p for p in paths))
+    require(len(set(files)) == 3 and all(p.parent == files.root for p in files)
+            and Path(str(files.identity) + ".pub") not in files, "invalid worker file layout")
+    return files
+
+
+def worker_directory(base, files, *, create, optional=False):
+    # Check each component before inspecting a child. Inspection creates nothing.
+    first, *children = files.root.relative_to(base).parts
+    root = directory(base / first, create=False)
+    for name in children:
+        if optional and not os.path.lexists(root / name):
+            return None
+        root = directory(root / name, create=create)
+    return root
 
 
 def record(path, data):
@@ -361,14 +392,13 @@ def worker_port():
     raise ValueError("no available local port for a Linux worker")
 
 
-def ensure_key(root, *, new):
-    key = root / KEY
+def ensure_key(key, *, new):
     if not key.exists() and not key.is_symlink() and new:
-        with tempfile.TemporaryDirectory(dir=root) as tmp:
-            staged = Path(tmp) / KEY
+        with tempfile.TemporaryDirectory(dir=key.parent) as tmp:
+            staged = Path(tmp) / key.name
             capture("/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-f", staged, "-N", "", "-C", "masc-pool")
             staged.replace(key)
-            staged.with_suffix(".pub").replace(key.with_suffix(".pub"))
+            Path(str(staged) + ".pub").replace(Path(str(key) + ".pub"))
     owned(key, private=True)
 
 
@@ -441,12 +471,12 @@ def host_key(name, port, pin, installed):
         record(pin, expected)
 
 
-def check_guest(root, port):
+def check_guest(files, port):
     # The leading dot makes this an installation-only disk, outside Keeper names.
-    args = ["/usr/bin/ssh", "-T", "-F", "none", "-i", str(root / KEY), "-p", str(port)]
+    args = ["/usr/bin/ssh", "-T", "-F", "none", "-i", str(files.identity), "-p", str(port)]
     for option in ("IdentitiesOnly=yes", "IdentityAgent=none", "BatchMode=yes", "ForwardAgent=no",
                    "ClearAllForwardings=yes", "StrictHostKeyChecking=yes", "ConnectTimeout=10",
-                   "GlobalKnownHostsFile=none", "UserKnownHostsFile=" + str(root / "known_hosts")):
+                   "GlobalKnownHostsFile=none", "UserKnownHostsFile=" + str(files.pin)):
         args.extend(["-o", option])
     args.extend(["masc-pool@" + HOST, "masc-workspace .install run"])
 
@@ -487,8 +517,8 @@ def worker_record(state, base, expected_port):
     return saved
 
 
-def prepare(base, root, source, expected_port, resume):
-    state = root / "worker.json"
+def prepare(base, files, source, expected_port, resume):
+    root, state = files.root, files.state
     shim = None
     if state.exists():
         saved = worker_record(state, base, expected_port)
@@ -505,7 +535,7 @@ def prepare(base, root, source, expected_port, resume):
     installed = saved["installed"]
     if resume or expected_port:
         require(installed and row is not None, "managed worker missing, preserved configuration")
-    ensure_key(root, new=not installed and row is None)
+    ensure_key(files.identity, new=not installed and row is None)
     if not installed and shim is None:
         shim = guest_shim(base, source)
     if row:
@@ -517,7 +547,7 @@ def prepare(base, root, source, expected_port, resume):
         progress("The Linux worker stays on (2 CPUs, 3 GiB RAM, 16 GiB disk). "
                  "Guests stop when idle. Use --workspace-pool off to skip automatic setup.")
         cache = directory(directory(base / ".masc/cache") / "firecracker")
-        public = public_key(root)
+        public = public_key(files.identity)
         with ZipFile(sys.argv[0]) as resources:
             payload = bundle(resources, shim, source, public, cache)
             provision = resources.read("workspace-linux.py").decode()
@@ -546,12 +576,12 @@ def prepare(base, root, source, expected_port, resume):
                         provision, data=payload, timeout=900)
         report("identity")
         with phase("[3/4] Checking the worker identity and service", silent=resume):
-            host_key(name, port, root / "known_hosts", installed)
+            host_key(name, port, files.pin, installed)
             capture("limactl", "shell", name, "--", "systemctl", "is-active", "--quiet", "masc-pool.service")
         if not resume:
             report("guest")
             with phase("[4/4] Running a command inside an offline guest"):
-                check_guest(root, port)
+                check_guest(files, port)
             if not installed:
                 record(state, json.dumps({**saved, "installed": True}).encode())
         return dict(name=name, port=port)
@@ -612,7 +642,7 @@ def sample_worker(name):
     return dict(**result, cpu_percent=cpu, shim_source=identity, guests=guests)
 
 
-def inspect_worker(base, source, expected_port):
+def inspect_worker(base, files, source, expected_port):
     """Inspect only. No key enrollment, setup, service start or guest connection here."""
     if not supports_nested():
         return dict(state="linux" if sys.platform == "linux" else "unsupported")
@@ -622,20 +652,16 @@ def inspect_worker(base, source, expected_port):
     match = re.fullmatch(r"limactl version v?(\d+)\.\d+\.\d+[\w.+-]*\s*", version)
     if not match or int(match[1]) < 2:
         return dict(state="lima_version")
-    home = directory(base / ".masc", create=False)
+    root = worker_directory(base, files, create=False, optional=True)
     try:
         guest_shim(base, source)
         local_shim = True
     except (OSError, Refused):
         local_shim = False
     result = dict(local_shim=local_shim)
-    if not os.path.lexists(home / "ssh"):
+    if root is None:
         return dict(result, state="missing" if expected_port else "empty")
-    ssh = directory(home / "ssh", create=False)
-    if not os.path.lexists(ssh / "firecracker"):
-        return dict(result, state="missing" if expected_port else "empty")
-    root = directory(ssh / "firecracker", create=False)
-    path = root / "worker.json"
+    path = files.state
     if not os.path.lexists(path):
         return dict(result, state="missing" if expected_port or any(root.iterdir()) else "empty")
     saved = worker_record(path, base, expected_port)
@@ -655,27 +681,27 @@ def inspect_worker(base, source, expected_port):
     if row["status"] != "Running":
         return dict(result, state="transition")
     require(row["sshLocalPort"] == port and row["sshAddress"] == HOST, "unexpected Lima SSH address")
-    host_key(name, port, root / "known_hosts", installed=True)
+    host_key(name, port, files.pin, installed=True)
     capture("limactl", "shell", name, "--", "systemctl", "is-active", "--quiet", "masc-pool.service",
             quiet=True, timeout=8)
     return dict(result, state="running", usage=sample_worker(name))
 
 
-def update_shim(base, root, source, expected_port):
+def update_shim(base, files, source, expected_port):
     """Only an existing, pinned and idle worker may change its configured guest binary."""
     require(1024 <= expected_port <= 65535, "select a managed worker before updating")
     report("identity")
-    snapshot = inspect_worker(base, source, expected_port)
+    snapshot = inspect_worker(base, files, source, expected_port)
     require(snapshot["state"] == "running" and snapshot["local_shim"], "worker or matching local shim unavailable")
     name, usage = snapshot["name"], snapshot["usage"]
     previous = usage["shim_source"]
     require(previous != source, "worker already uses this source")
     report("idle")
     require(usage["guests"] == [], "wait for all workspace guests to finish")
-    ensure_key(root, new=False)
+    ensure_key(files.identity, new=False)
     data = io.BytesIO()
     with ZipFile(data, "w") as payload:
-        payload.writestr("key", public_key(root))
+        payload.writestr("key", public_key(files.identity))
         payload.writestr("previous", previous)
         payload.writestr("source", source)
         payload.writestr("shim", guest_shim(base, source))
@@ -687,11 +713,11 @@ def update_shim(base, root, source, expected_port):
     capture("limactl", "shell", name, "--", "sudo", "-n", "systemd-run", "--quiet", "--pipe",
             "--wait", "--collect", "--expand-environment=no", "--unit=masc-pool-shim-update", "/usr/bin/python3", "-I", "-B",
             "-c", program, "--update-shim", data=data.getvalue(), quiet=True, timeout=240)
-    verified = inspect_worker(base, source, expected_port)
+    verified = inspect_worker(base, files, source, expected_port)
     require(verified["state"] == "running" and verified["name"] == name
             and verified["usage"]["shim_source"] == source, "worker update unconfirmed")
     report("guest")
-    check_guest(root, expected_port)
+    check_guest(files, expected_port)
     return dict(name=name, port=expected_port)
 
 
@@ -699,6 +725,7 @@ def main():
     global events
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-path", type=Path, required=True)
+    parser.add_argument("--worker-files", type=Path, nargs=3, required=True, metavar=("RECORD", "KEY", "PIN"))
     parser.add_argument("--source", required=True)
     parser.add_argument("--expected-port", type=int, default=0)
     mode = parser.add_mutually_exclusive_group()
@@ -709,18 +736,16 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     base = args.base_path.resolve(strict=True)
+    files = worker_files(base, args.worker_files)
     if args.inspect:
-        print(json.dumps(inspect_worker(base, args.source, args.expected_port)))
+        print(json.dumps(inspect_worker(base, files, args.source, args.expected_port)))
         return
     events = args.events or args.update_shim
     report("preflight")
     require(supports_nested(), "this Mac does not support nested Apple virtualization")
     require(shutil.which("limactl"), "install Lima 2 or later to prepare a Linux worker")
     require(not args.resume or 1024 <= args.expected_port <= 65535, "resume requires an installed port")
-    home = directory(base / ".masc", create=False)
-    create = not (args.resume or args.update_shim)
-    ssh = directory(home / "ssh", create=create)
-    root = directory(ssh / "firecracker", create=create)
+    root = worker_directory(base, files, create=not (args.resume or args.update_shim))
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         try:
@@ -729,9 +754,9 @@ def main():
             report("busy")
             raise Refused("worker setup or resume is already running") from error
         if args.update_shim:
-            result = update_shim(base, root, args.source, args.expected_port)
+            result = update_shim(base, files, args.source, args.expected_port)
         else:
-            result = prepare(base, root, args.source, args.expected_port, args.resume)
+            result = prepare(base, files, args.source, args.expected_port, args.resume)
         print(json.dumps(result))
     finally:
         os.close(fd)

@@ -867,6 +867,65 @@ Before upgrading to a build that reads `[system_one]`, check the
 [decision settings](#moving-decision-settings-to-system-one) in
 `<base-path>/.masc/config/runtime.toml`.
 
+**Check external clients before switching servers.** A missing monthly
+measurement can invalidate an entire GraphQL response. If the new server
+exposes `KeeperEfficiencyFleet.rates` and `KeeperEfficiencyRow.toolTiming`,
+prepare the clients of `Query.keeperEfficiency` first.
+
+<details>
+<summary>Transition for apps, saved queries and monitoring scripts</summary>
+
+1. First move existing clients to a query that works on **both** servers.
+   Keep the fields they need, for example
+   `{ keeperEfficiency { month fleet { turnsTotal } keepers { keeper turns calls } } }`.
+   Remove `keepers.toolMs` and the five direct `fleet` rates listed below
+   from this query. If a client still needs these values from the old server,
+   request them separately. Check for GraphQL errors before using the result.
+2. Upgrade the server and start its matching TUI. A query for a new field
+   will fail validation against an older server. Once all serving instances
+   provide the new fields, deploy the query below, including its saved query
+   ID where applicable. Before rolling back the server, switch clients back
+   to the common query and stop the newer TUI.
+3. Verify a month without turns and a month with missing durations. Missing
+   rates and `totalMs` can be null. Keep the other values and show missing
+   data separately from a measured zero. `subtotalMs` covers measured calls
+   only.
+
+```graphql
+query KeeperMonthlyMeasurements {
+  keeperEfficiency {
+    month
+    toolRowsRejected
+    fleet {
+      turnsTotal
+      rates {
+        callsPerTurn
+        toolSPerTurn
+        inputTokensPerTurn
+        outputTokensPerTurn
+        costUsdPerTurn
+      }
+    }
+    keepers {
+      keeper
+      turns
+      calls
+      toolTiming { rowsComplete measured missing invalid overflowed subtotalMs totalMs }
+    }
+  }
+}
+```
+
+**An old query can lose the entire response data.** The direct rates and
+`toolMs` still have type `Float!`. A zero denominator or incomplete
+observations can make a requested required value unavailable. Its error
+propagates through the required fleet or Keeper list and the required
+`keeperEfficiency` to the root. Even other Keeper rows and sibling fields in
+the same operation can be lost. Keeping the old fields alongside the new
+ones in a single query still exposes it to this failure.
+
+</details>
+
 Download the `install.sh` attached to the release again, then run it with the
 same prefix/base path as before.
 

@@ -1,5 +1,13 @@
 (** See [.mli]. *)
 
+type tool_timing = {
+  measured : int;
+  missing : int;
+  invalid : int;
+  subtotal_ms : float option;
+  overflowed : bool;
+}
+
 type keeper_totals = {
   keeper : string;
   turns : int;
@@ -17,7 +25,8 @@ type keeper_totals = {
   deferred : int;
   unsettled : int;
   malformed : int;
-  tool_ms : float;
+  tool_timing : tool_timing;
+  tool_rows_complete : bool;
 }
 
 type gateway_row = {
@@ -57,15 +66,31 @@ type cost_coverage = {
 type t = {
   cost_rows : cost_coverage Keeper_map.t;
   unattributed_errors : int;
+  tool_unattributed : int;
+  tool_rejected : int Keeper_map.t;
   by_keeper : keeper_day Keeper_map.t;
   by_label : gateway_row Gateway_map.t;
 }
 
-let empty = { cost_rows = Keeper_map.empty; unattributed_errors = 0; by_keeper = Keeper_map.empty; by_label = Gateway_map.empty }
+let empty =
+  { cost_rows = Keeper_map.empty; unattributed_errors = 0
+  ; tool_unattributed = 0; tool_rejected = Keeper_map.empty
+  ; by_keeper = Keeper_map.empty; by_label = Gateway_map.empty }
 
 (* ------------------------------------------------------------------ *)
 (* Sums. A row, a day, a month and the fleet are all [keeper_totals], and
    [add] is how each is made of the ones below it. *)
+
+let no_timing = { measured=0; missing=0; invalid=0; subtotal_ms=None; overflowed=false }
+
+let tool_ms (row : keeper_totals) =
+  let t = row.tool_timing in
+  if not row.tool_rows_complete || t.overflowed || t.measured <> row.calls
+     || t.missing <> 0 || t.invalid <> 0
+  then None
+  else if row.calls = 0 then Some 0.
+  else t.subtotal_ms
+;;
 
 let zero keeper : keeper_totals =
   { keeper
@@ -84,7 +109,8 @@ let zero keeper : keeper_totals =
   ; deferred = 0
   ; unsettled = 0
   ; malformed = 0
-  ; tool_ms = 0.0
+  ; tool_timing = no_timing
+  ; tool_rows_complete = true
   }
 ;;
 
@@ -92,6 +118,21 @@ let zero keeper : keeper_totals =
    [count] below, or comes from a sum of such. *)
 let add_int a b = if a > max_int - b then max_int else a + b
 let add_float a b = Float.min Float.max_float (a +. b)
+
+let add_timing a b =
+  let observed =
+    match a.subtotal_ms, b.subtotal_ms with
+    | None, value | value, None -> value
+    | Some x, Some y -> Some (x +. y)
+  in
+  let overflowed = a.overflowed || b.overflowed
+    || Option.exists (fun total -> not (Float.is_finite total)) observed in
+  { measured = add_int a.measured b.measured
+  ; missing = add_int a.missing b.missing
+  ; invalid = add_int a.invalid b.invalid
+  ; subtotal_ms = if overflowed then None else observed
+  ; overflowed }
+;;
 
 let add_reported a b =
   match a, b with
@@ -128,7 +169,8 @@ let add (a : keeper_totals) (b : keeper_totals) : keeper_totals =
   ; deferred = add_int a.deferred b.deferred
   ; unsettled = add_int a.unsettled b.unsettled
   ; malformed = add_int a.malformed b.malformed
-  ; tool_ms = add_float a.tool_ms b.tool_ms
+  ; tool_timing = add_timing a.tool_timing b.tool_timing
+  ; tool_rows_complete = a.tool_rows_complete && b.tool_rows_complete
   }
 ;;
 
@@ -310,16 +352,53 @@ let add_cost_row day json =
    {!Keeper_tool_call_row.record_kind_of_string}. *)
 let tool_call_record_kind = "tool_call"
 
-let is_tool_call json =
-  match Json_util.get_string json "record_kind" with
-  | Some kind -> String.equal kind tool_call_record_kind
-  | None -> false
+let reject_tool_row day =
+  { day with tool_unattributed = add_int day.tool_unattributed 1 }
 ;;
 
-let keeper_of_tool_row json =
-  match Json_util.get_string json "keeper" with
-  | Some _ as keeper -> keeper
-  | None -> Json_util.get_string json "agent_name"
+let reject_for day = function
+  | None -> reject_tool_row day
+  | Some keeper ->
+    let increment n = Some (add_int (Option.value ~default:0 n) 1) in
+    { day with tool_rejected = Keeper_map.update keeper increment day.tool_rejected }
+;;
+
+let tool_rows_rejected ~reads_keeper days =
+  List.fold_left (fun total day ->
+    Keeper_map.fold (fun keeper count acc ->
+      if reads_keeper keeper then add_int acc count else acc)
+      day.tool_rejected (add_int total day.tool_unattributed)) 0 days
+;;
+
+let tool_gap_for day keeper =
+  day.tool_unattributed > 0 || Keeper_map.mem keeper day.tool_rejected
+;;
+
+(* [agent_name] names the caller and can differ from the ledger owner.
+   Never infer a missing owner or choose between duplicate declarations. *)
+let unique_text key = function
+  | `Assoc fields ->
+    (match List.filter (fun (field, _) -> String.equal key field) fields with
+     | [_, `String text] when String.trim text <> "" -> Some text
+     | _ -> None)
+  | _ -> None
+;;
+
+let timing json =
+  let invalid = { no_timing with invalid = 1 } in
+  let observed ms =
+    if Tool_measurement.valid_duration ms
+    then { no_timing with measured = 1; subtotal_ms = Some ms }
+    else invalid
+  in
+  match json with
+  | `Assoc fields ->
+    (match List.filter (fun (key, _) -> String.equal key "duration_ms") fields with
+     | [] | [_, `Null] -> { no_timing with missing = 1 }
+     | [_, `Float ms] -> observed ms
+     | [_, `Int ms] -> observed (float_of_int ms)
+     | _ -> invalid)
+  | _ -> invalid
 ;;
 
 let counts json =
@@ -332,16 +411,14 @@ let counts json =
 ;;
 
 let add_tool_row day json =
-  match keeper_of_tool_row json with
-  | Some keeper when is_tool_call json ->
+  let keeper = unique_text "keeper" json in
+  match unique_text "record_kind" json, keeper with
+  | Some "lifecycle_event", _ -> day
+  | Some kind, Some keeper when String.equal kind tool_call_record_kind ->
     let failed, deferred, unsettled, malformed = counts json in
-    let tool_ms =
-      match Json_util.get_float json "duration_ms" with
-      | Some ms -> amount ms
-      | None -> 0.0
-    in
-    add_totals day { (zero keeper) with calls = 1; failed; deferred; unsettled; malformed; tool_ms }
-  | Some _ | None -> day
+    let tool_timing = timing json in
+    add_totals day { (zero keeper) with calls = 1; failed; deferred; unsettled; malformed; tool_timing }
+  | (Some _ | None), _ -> reject_for day keeper
 ;;
 
 (* ------------------------------------------------------------------ *)
@@ -364,7 +441,11 @@ let keeper_to_json (_name, { turn_ids; totals }) =
     ; "deferred", `Int totals.deferred
     ; "unsettled", `Int totals.unsettled
     ; "malformed", `Int totals.malformed
-    ; "tool_ms", `Float totals.tool_ms
+    ; "duration_measured", `Int totals.tool_timing.measured
+    ; "duration_missing", `Int totals.tool_timing.missing
+    ; "duration_invalid", `Int totals.tool_timing.invalid
+    ; "duration_overflowed", `Bool totals.tool_timing.overflowed
+    ; "duration_subtotal_ms", Json_encode.float_opt totals.tool_timing.subtotal_ms
     ]
 ;;
 
@@ -381,7 +462,11 @@ let gateway_row_to_json (row : gateway_row) =
 let to_fields day =
   let source (keeper, rows) =
     `Assoc ["keeper", `String keeper; "decoded", `Int rows.decoded; "rejected", `Int rows.rejected] in
-  [ "cost_rows", `List (List.map source (Keeper_map.bindings day.cost_rows))
+  let rejected (keeper, count) =
+    `Assoc ["keeper", `String keeper; "count", `Int count] in
+  [ "tool_unattributed", `Int day.tool_unattributed
+  ; "tool_rejected", `List (List.map rejected (Keeper_map.bindings day.tool_rejected))
+  ; "cost_rows", `List (List.map source (Keeper_map.bindings day.cost_rows))
   ; "unattributed_errors", `Int day.unattributed_errors
   ; "keepers", `List (List.map keeper_to_json (Keeper_map.bindings day.by_keeper))
   ; "gateway", `List (List.map gateway_row_to_json (gateway day))
@@ -426,7 +511,24 @@ let keeper_of_json json =
   let* () =
     if List.fold_left add_int 0 [failed; deferred; unsettled; malformed] > calls then
       Error "tool outcome counts exceed recorded calls" else Ok () in
-  let* tool_ms = required_amount json "tool_ms" in
+  let* measured = int "duration_measured" in
+  let* missing = int "duration_missing" in
+  let* invalid = int "duration_invalid" in
+  let* overflowed = Decode.required_bool_field json "duration_overflowed" in
+  let* subtotal_ms =
+    match Json_util.assoc_member_opt "duration_subtotal_ms" json with
+    | Some `Null -> Ok None
+    | Some _ -> Result.map Option.some (required_amount json "duration_subtotal_ms")
+    | None -> Error "missing duration subtotal"
+  in
+  let* () =
+    if measured > calls || missing > calls - measured || invalid <> calls - measured - missing
+       || (overflowed && measured < 2)
+       || (Option.is_some subtotal_ms <> (measured > 0 && not overflowed))
+    then Error "duration coverage disagrees with tool calls"
+    else Ok ()
+  in
+  let tool_timing = { measured; missing; invalid; subtotal_ms; overflowed } in
   let totals : keeper_totals =
     { keeper
     ; turns = Int_set.cardinal turn_ids
@@ -447,7 +549,8 @@ let keeper_of_json json =
     ; deferred
     ; unsettled
     ; malformed
-    ; tool_ms
+    ; tool_timing
+    ; tool_rows_complete = true
     }
   in
   Ok (keeper, { turn_ids; totals })
@@ -481,6 +584,18 @@ let of_json json =
   let* cost_rows = Decode.required_list_field json "cost_rows" in
   let* cost_rows = Decode.decode_list "cost_rows" decode_rows cost_rows in
   let* unattributed_errors = Decode.required_nonnegative_int_field json "unattributed_errors" in
+  let* tool_unattributed = Decode.required_nonnegative_int_field json "tool_unattributed" in
+  let* tool_rejected = Decode.required_list_field json "tool_rejected" in
+  let* tool_rejected = Decode.decode_list "tool_rejected" (fun row ->
+    let* keeper = Decode.required_string_field row "keeper" in
+    let* count = Decode.required_nonnegative_int_field row "count" in
+    if count = 0 || String.trim keeper = "" then Error "invalid tool rejection"
+    else Ok (keeper, count)) tool_rejected in
+  let* () =
+    if Keeper_map.cardinal (Keeper_map.of_list tool_rejected) = List.length tool_rejected
+    then Ok () else Error "duplicate keeper tool rejection"
+  in
   Ok { by_keeper = Keeper_map.of_list keepers; by_label = Gateway_map.of_list gateway
+     ; tool_rejected = Keeper_map.of_list tool_rejected; tool_unattributed
      ; cost_rows = Keeper_map.of_list cost_rows; unattributed_errors }
 ;;

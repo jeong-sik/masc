@@ -5,6 +5,16 @@ open Result.Syntax
 
 let keeper_efficiency_path = Keeper_efficiency_graphql_query.get_path
 
+type tool_timing = {
+  measured : int;
+  missing : int;
+  invalid : int;
+  overflowed : bool;
+  subtotal_ms : float option;
+  rows_complete : bool;
+  total_ms : float option;
+}
+
 type keeper_efficiency_row = {
   keeper : string;
   turns : int;
@@ -20,7 +30,7 @@ type keeper_efficiency_row = {
   calls : int;
   failed : int;
   deferred : int;
-  tool_ms : float;
+  tool_timing : tool_timing;
 }
 
 type token_velocity_sample = {
@@ -39,6 +49,8 @@ type efficiency_month = {
   window_kind : efficiency_window_kind option;
   generated_at_unix : float;
   days_covered : int;
+  tool_rows_rejected : int;
+  cost_rows_rejected : int;
   keepers : keeper_efficiency_row list;
   velocity : token_velocity_sample list;
 }
@@ -59,6 +71,27 @@ let efficiency_window_kind_of_wire :
   function
   | Keeper_efficiency_graphql_t.Month_mtd -> Efficiency_month_mtd
   | Keeper_efficiency_graphql_t.Month_complete -> Efficiency_month_complete
+
+let decode_timing ~calls (t : Keeper_efficiency_graphql_t.timing) =
+  let* measured = nonnegative ~what:"toolTiming measured" t.measured in
+  let* missing = nonnegative ~what:"toolTiming missing" t.missing in
+  let* invalid = nonnegative ~what:"toolTiming invalid" t.invalid in
+  let valid ms = Float.is_finite ms && ms >= 0. in
+  let expected =
+    if not t.rows_complete || t.overflowed || missing > 0 || invalid > 0 then None
+    else if calls = 0 then Some 0.
+    else t.subtotal_ms
+  in
+  if measured > calls || missing > calls - measured || invalid <> calls - measured - missing
+     || (t.overflowed && measured < 2)
+     || Option.is_some t.subtotal_ms <> (measured > 0 && not t.overflowed)
+     || not (Option.for_all valid t.subtotal_ms)
+     || not (Option.equal Float.equal expected t.total_ms)
+  then Error "inconsistent Keeper tool timing"
+  else
+    Ok ({ measured; missing; invalid; overflowed = t.overflowed;
+          subtotal_ms = t.subtotal_ms; rows_complete = t.rows_complete;
+          total_ms = t.total_ms } : tool_timing)
 
 let decode_keeper_efficiency_row ~observed_at
     (r : Keeper_efficiency_graphql_t.row) =
@@ -90,7 +123,7 @@ let decode_keeper_efficiency_row ~observed_at
   let* calls = nonnegative ~what:"keeperEfficiency calls" r.calls in
   let* failed = nonnegative ~what:"keeperEfficiency failed" r.failed in
   let* deferred = nonnegative ~what:"keeperEfficiency deferred" r.deferred in
-  let* tool_ms = nonnegative_float ~what:"keeperEfficiency toolMs" r.tool_ms in
+  let* tool_timing = decode_timing ~calls r.tool_timing in
   Ok
     ({
        keeper;
@@ -107,7 +140,7 @@ let decode_keeper_efficiency_row ~observed_at
        calls;
        failed;
        deferred;
-       tool_ms;
+       tool_timing;
      }
       : keeper_efficiency_row)
 
@@ -133,6 +166,8 @@ let decode_efficiency_month ~observed_at json =
   let* days_covered =
     nonnegative ~what:"keeperEfficiency daysCovered" m.days_covered
   in
+  let* tool_rows_rejected = nonnegative ~what:"toolRowsRejected" m.tool_rows_rejected in
+  let* cost_rows_rejected = nonnegative ~what:"costRowsRejected" m.cost_rows_rejected in
   let* keepers =
     decode_list "keepers" (decode_keeper_efficiency_row ~observed_at) m.keepers
   in
@@ -144,6 +179,8 @@ let decode_efficiency_month ~observed_at json =
        window_kind = Some (efficiency_window_kind_of_wire m.window_kind);
        generated_at_unix;
        days_covered;
+       tool_rows_rejected;
+       cost_rows_rejected;
        keepers;
        velocity = [];
      }

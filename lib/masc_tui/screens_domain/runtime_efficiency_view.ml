@@ -181,7 +181,7 @@ let draw_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             (if spend_rows = [] && not (Observed.is_value model.fleet.keepers) then None
              else Some (List.length spend_rows))
         in
-        let cos = List.length (Runtime_spend_store.company_spend_rollups rt) in
+        let cos = List.length (Runtime_spend_store.grouped_keeper_spend_rows rt) in
         ( Printf.sprintf "%s %s · %s %s" models_n
             (Say.resolve lang (Say.make ~ko:"모델" ~en:"mdl"))
             keepers_n
@@ -522,7 +522,7 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
         (Say.make ~ko:"조직 · Keeper별 비용 효율"
            ~en:"Groups & Per-Keeper Cost Efficiency")
   in
-  let monthly_subtitle ~month ~days_covered =
+  let month_scope ~month ~days_covered =
     if active_roster_loaded && retired_in_tbl > 0 then
       Say.resolve lang
         (Say.make
@@ -544,6 +544,23 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
         (Say.make
            ~ko:(Printf.sprintf "%s (%dd) · 조직별 비용" month days_covered)
            ~en:(Printf.sprintf "%s (%dd) · Group Spend" month days_covered))
+  in
+  let monthly_subtitle ~month ~days_covered =
+    let plain = month_scope ~month ~days_covered in
+    match Observed.to_option rt.Runtime_state.efficiency with
+    | None -> plain
+    | Some reading ->
+      let rejected = reading.tool_rows_rejected in
+      let notes =
+        [ (if rejected = 0 then "" else
+             Say.resolve lang (Say.make ~ko:(Printf.sprintf "도구 기록 누락 %d" rejected)
+               ~en:(Printf.sprintf "%d unread tool rows" rejected)))
+        ; (if reading.cost_rows_rejected = 0 then "" else
+             Say.resolve lang (Say.make ~ko:(Printf.sprintf "비용 기록 누락 %d" reading.cost_rows_rejected)
+               ~en:(Printf.sprintf "%d unread cost rows" reading.cost_rows_rejected)))
+        ; plain ]
+      in
+      String.concat " · " (List.filter (fun note -> note <> "") notes)
   in
   let tbl_badge, tbl_subtitle =
     match Runtime_spend_store.keeper_spend_table_window rt with
@@ -573,10 +590,27 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
         (Some badge, groups_subtitle)
     | Runtime_spend_store.Spend_window_none -> (None, groups_subtitle)
   in
+  let footer_hint =
+    Option.bind (Runtime_spend_store.monthly_duration_notice rt) (fun c ->
+      let measurement =
+        if c.missing_durations = 0 && c.invalid_durations = 0 then None
+        else
+          Some (Say.resolve lang
+            (Say.make
+               ~ko:(Printf.sprintf "시간 미보고 %d · 오류 %d · 측정 %d/%d"
+                      c.missing_durations c.invalid_durations c.measured_durations c.recorded_calls)
+               ~en:(Printf.sprintf "Duration missing %d · invalid %d · timed %d/%d"
+                      c.missing_durations c.invalid_durations c.measured_durations c.recorded_calls)))
+      in
+      if c.duration_overflow then
+        let warning = Say.resolve lang (Say.make ~ko:"시간 합계 초과" ~en:"Duration overflow") in
+        Some (match measurement with None -> warning | Some text -> warning ^ " · " ^ text)
+      else measurement)
+  in
   let tbl_inner =
     Card.draw ~cache grid ~rect:bottom_rect ~theme
       (H.card_spec ~focused:(Pane_focus.body_has_focus model) ?badge:tbl_badge
-         ~subtitle:tbl_subtitle
+         ~subtitle:tbl_subtitle ?footer_hint
          (Say.resolve lang
             (Say.make ~ko:"조직 · Keeper별 비용 효율 표"
                ~en:"Company & Keeper Cost Efficiency")))
@@ -592,13 +626,20 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
         ~lang obs_hint
     else
       let display_rows = Runtime_spend_store.keeper_spend_display_rows rt in
-      let total_spend_all =
-        List.fold_left
-          (fun acc (r : Runtime_spend_store.keeper_spend_row) -> acc +. r.cost_usd)
-          0.0 display_rows
+      let missing = Glyph.to_utf8 Glyph.Missing_absent in
+      let usd = function
+        | Some n -> Format_val.format_value Format_val.Usd n
+        | None -> missing
       in
-      let all_cost_complete =
-        List.for_all (fun (r : Runtime_spend_store.keeper_spend_row) -> r.cost_complete) display_rows
+      let per_turn cost_usd turns =
+        Table.text_cell (usd (Runtime_spend_store.cost_per_turn ~cost_usd ~turns))
+      in
+      let counts calls turns =
+        let count = function
+          | Some n -> Format_val.format_value Format_val.Count (float_of_int n)
+          | None -> missing
+        in
+        Table.text_cell (count calls ^ " / " ^ count turns)
       in
       let table_rows =
         List.concat_map
@@ -606,12 +647,6 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
             let comp = grp.company in
             let tot_usd = grp.total_cost_usd in
             let members = grp.members in
-            let tot_calls, tot_turns =
-              List.fold_left
-                (fun (calls, turns) (m : Runtime_spend_store.keeper_spend_row) ->
-                  (calls + m.calls, turns + m.turns))
-                (0, 0) members
-            in
             let comp_cache_cell =
               match Runtime_spend_store.cache_hit_pct_of_spend_rows members with
               | Some pct when Float.is_finite pct ->
@@ -628,17 +663,6 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
                   ~attrs:Attr.italic
                   (Glyph.to_utf8 Glyph.Missing_absent)
             in
-            let share_ratio =
-              if all_cost_complete && total_spend_all > 0.0 then
-                Float.max 0.0 (Float.min 1.0 (tot_usd /. total_spend_all))
-              else 0.0
-            in
-            let comp_per_call =
-              if grp.cost_complete && tot_calls > 0 then
-                Format_val.format_value Format_val.Usd
-                  (tot_usd /. float_of_int tot_calls)
-              else Glyph.to_utf8 Glyph.Missing_absent
-            in
             let comp_row : Table.row =
               {
                 id = "co:" ^ comp;
@@ -653,28 +677,10 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
                     ( "spend"
                     , Table.text_cell ~fg:(Color.of_rgb theme.text_bright)
                         ~attrs:Attr.bold
-                        (if grp.cost_complete then
-                           Format_val.format_value Format_val.Usd tot_usd
-                         else Glyph.to_utf8 Glyph.Missing_absent) );
-                    ( "calls"
-                    , Table.text_cell
-                        (Printf.sprintf "%s / %dt"
-                           (Format_val.format_value Format_val.Count
-                              (float_of_int tot_calls))
-                           tot_turns) );
+                        (usd tot_usd) );
+                    ("calls", counts grp.calls grp.turns);
                     ("cache", comp_cache_cell);
-                    ( "efficiency"
-                    , if all_cost_complete then
-                        Table.Gauge
-                          {
-                            ratio = share_ratio;
-                            gradient = Chart.Gradient.Thermal;
-                            label = Some comp_per_call;
-                          }
-                      else
-                        Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
-                          ~attrs:Attr.italic
-                          (Glyph.to_utf8 Glyph.Missing_absent) );
+                    ("efficiency", per_turn tot_usd grp.turns);
                   ];
               }
             in
@@ -697,22 +703,6 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
                           ~attrs:Attr.italic
                           (Glyph.to_utf8 Glyph.Missing_absent)
                   in
-                  let m_share =
-                    if all_cost_complete && total_spend_all > 0.0 then
-                      Float.max 0.0 (Float.min 1.0 (m.cost_usd /. total_spend_all))
-                    else 0.0
-                  in
-                  let per_lbl =
-                    if not m.cost_complete then Glyph.to_utf8 Glyph.Missing_absent
-                    else
-                      match m.cost_per_turn_usd with
-                      | Some c -> Format_val.format_value Format_val.Usd c
-                      | None ->
-                          if m.calls > 0 then
-                            Format_val.format_value Format_val.Usd
-                              (m.cost_usd /. float_of_int m.calls)
-                          else Glyph.to_utf8 Glyph.Missing_absent
-                  in
                   let is_retired =
                     active_roster_loaded
                     && not (Hashtbl.mem active_roster_tbl m.keeper)
@@ -731,30 +721,10 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
                     cells =
                       [
                         ("entity", entity_cell);
-                        ( "spend"
-                        , Table.text_cell
-                            (if m.cost_complete then
-                               Format_val.format_value Format_val.Usd m.cost_usd
-                             else Glyph.to_utf8 Glyph.Missing_absent) );
-                        ( "calls"
-                        , Table.text_cell
-                            (Printf.sprintf "%s / %dt"
-                               (Format_val.format_value Format_val.Count
-                                  (float_of_int m.calls))
-                               m.turns) );
+                        ("spend", Table.text_cell (usd m.cost_usd));
+                        ("calls", counts m.calls m.turns);
                         ("cache", cache_cell);
-                        ( "efficiency"
-                        , if all_cost_complete then
-                            Table.Gauge
-                              {
-                                ratio = m_share;
-                                gradient = Chart.Gradient.Thermal;
-                                label = Some per_lbl;
-                              }
-                          else
-                            Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
-                              ~attrs:Attr.italic
-                              (Glyph.to_utf8 Glyph.Missing_absent) );
+                        ("efficiency", per_turn m.cost_usd m.turns);
                       ];
                   })
                 members

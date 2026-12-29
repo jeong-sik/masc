@@ -99,6 +99,6 @@ let keeper_spend =
       ~priority:2 ~min_width:10 ~max_width:14 ~weight:1 ~align:Table.Right;
     column "cache" ~header:(Say.make ~ko:"캐시%" ~en:"Cache%")
       ~priority:1 ~min_width:7 ~max_width:10 ~weight:1 ~align:Table.Right;
-    column "efficiency" ~header:(Say.make ~ko:"비용 효율" ~en:"Cost/Call")
+    column "efficiency" ~header:(Say.make ~ko:"턴당 비용" ~en:"Cost/Turn")
       ~priority:1 ~min_width:14 ~max_width:22 ~weight:2;
   ]

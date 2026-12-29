@@ -81,7 +81,9 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
       calls;
       failed = 0;
       deferred = 0;
-      tool_ms = 120.0;
+      tool_timing =
+        { measured = calls; missing = 0; invalid = 0; overflowed = false;
+          subtotal_ms = Some 120.0; rows_complete = true; total_ms = Some 120.0 };
     }
   in
   (* Global USD sort would interleave companies: high-1(10), mid-1(8), tie-1(5), high-2(2), mid-2(1).
@@ -95,6 +97,8 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
       window_kind = Some Wire_keeper_efficiency.Efficiency_month_mtd;
       generated_at_unix = 1_795_200_000.0;
       days_covered = 22;
+      tool_rows_rejected = 0;
+      cost_rows_rejected = 0;
       keepers =
         [
           mk_eff "mid-2" 1.0 10;
@@ -125,6 +129,13 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
         Runtime_state.set_tab Nav.Runtime_efficiency_spend m2.runtime;
     }
   in
+  let first_group = List.hd (Runtime_spend_store.grouped_keeper_spend_rows m_rt.runtime) in
+  Alcotest.(check (option int)) "grouped turns" (Some 20) first_group.turns;
+  Alcotest.(check (option (float 1e-9))) "USD per turn, independent of call counts"
+    (Some 0.6)
+    (Runtime_spend_store.cost_per_turn ~cost_usd:first_group.total_cost_usd ~turns:first_group.turns);
+  Alcotest.(check (option (float 0.))) "calls do not replace a missing denominator"
+    None (Runtime_spend_store.cost_per_turn ~cost_usd:(Some 12.) ~turns:(Some 0));
   let display_names =
     Runtime_spend_store.keeper_spend_display_rows m_rt.runtime
     |> List.map (fun (r : Runtime_spend_store.keeper_spend_row) -> r.keeper)
@@ -167,16 +178,12 @@ let test_company_cache_hit_uses_paired_tokens () =
     {
       keeper = name;
       company = "core";
-      calls;
-      turns = calls;
-      input_tokens = 10_000;
-      output_tokens = 100;
+      calls = Some calls;
+      turns = Some calls;
       cache_paired_input_tokens = paired_input;
       cache_paired_read_tokens = paired_read;
       cache_hit_pct;
-      cost_usd = 0.0;
-      cost_complete = true;
-      cost_per_turn_usd = None;
+      cost_usd = Some 0.;
     }
   in
   let rows =

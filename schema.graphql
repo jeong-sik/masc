@@ -2865,6 +2865,7 @@ type KeeperEfficiencyFleet {
   costUsdPerTurn: Float!
   costComplete: Boolean!
   cacheHitPct: Float
+  rates: KeeperEfficiencyRates!
 }
 
 type KeeperEfficiencyMonth {
@@ -2872,12 +2873,21 @@ type KeeperEfficiencyMonth {
   windowKind: KeeperEfficiencyWindowKind!
   generatedAt: Float!
   daysCovered: Int!
+  toolRowsRejected: Int!
   costRowsDecoded: Int!
   costRowsRejected: Int!
   costRowsUnattributed: Int!
   costFieldsComplete: Boolean!
   fleet: KeeperEfficiencyFleet!
   keepers: [KeeperEfficiencyRow!]!
+}
+
+type KeeperEfficiencyRates {
+  callsPerTurn: Float
+  toolSPerTurn: Float
+  outputTokensPerTurn: Float
+  inputTokensPerTurn: Float
+  costUsdPerTurn: Float
 }
 
 type KeeperEfficiencyRow {
@@ -2898,6 +2908,17 @@ type KeeperEfficiencyRow {
   unsettled: Int!
   malformed: Int!
   toolMs: Float!
+  toolTiming: KeeperEfficiencyToolTiming!
+}
+
+type KeeperEfficiencyToolTiming {
+  measured: Int!
+  missing: Int!
+  invalid: Int!
+  overflowed: Boolean!
+  subtotalMs: Float
+  rowsComplete: Boolean!
+  totalMs: Float
 }
 
 enum KeeperEfficiencyWindowKind {

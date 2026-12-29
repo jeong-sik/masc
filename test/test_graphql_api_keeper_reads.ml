@@ -177,7 +177,7 @@ let test_keeper_costs_filters_by_reads_keeper () =
 let test_keeper_efficiency_filters_by_reads_keeper () =
   with_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
-  let ts = Unix.gettimeofday () -. 30.0 in
+  let ts = Unix.gettimeofday () in
   let tm = Unix.gmtime ts in
   let timestamp =
     Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ"
@@ -208,10 +208,25 @@ let test_keeper_efficiency_filters_by_reads_keeper () =
       Dated_jsonl.append_at store ~ts (resolved_row ~agent:"alpha" ~turn:1 ~cost_usd:0.5);
       Dated_jsonl.append_at store ~ts (resolved_row ~agent:"beta" ~turn:1 ~cost_usd:4.5);
       Dated_jsonl.append_at store ~ts (resolved_row ~agent:"beta" ~turn:2 ~cost_usd:5.5));
+  let tools = Dated_jsonl.open_store
+      Dated_jsonl.Store.(at (root_of_masc_dir (Common.masc_dir_from_base_path ~base_path)) Root.Tool_calls) in
+  let append_tool keeper fields =
+    Dated_jsonl.append_at tools ~ts
+      (`Assoc ([ "keeper", `String keeper; "record_kind", `String "tool_call"
+               ; "tool", `String "Execute"; "disposition", `String "completed" ] @ fields))
+  in
+  Fun.protect ~finally:(fun () -> Dated_jsonl.close tools) (fun () ->
+    append_tool "alpha" [ "duration_ms", `Float 0. ];
+    append_tool "alpha" [];
+    append_tool "alpha" [ "duration_ms", `Int (-1) ];
+    Dated_jsonl.append_at tools ~ts
+      (`Assoc ["keeper", `String "beta"; "record_kind", `String "unrecognized"]));
   let query =
-    "{ keeperEfficiency { daysCovered costRowsDecoded costRowsRejected costRowsUnattributed \
-     costFieldsComplete fleet { turnsTotal costUsdPerTurn costComplete } \
-     keepers { keeper turns costUsd failed unsettled malformed } } }"
+    "{ keeperEfficiency { daysCovered toolRowsRejected costRowsDecoded costRowsRejected costRowsUnattributed \
+     costFieldsComplete fleet { turnsTotal costComplete rates { costUsdPerTurn callsPerTurn \
+     toolSPerTurn inputTokensPerTurn outputTokensPerTurn } } \
+     keepers { keeper turns costUsd failed unsettled malformed \
+     toolTiming { rowsComplete measured missing invalid overflowed subtotalMs totalMs } } } }"
   in
   let run ~caller ~reads_keeper =
     let answered = exec_ok ~config ~caller ~reads_keeper query in
@@ -221,11 +236,26 @@ let test_keeper_efficiency_filters_by_reads_keeper () =
   let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
   let full = run ~caller:admin ~reads_keeper:(Fun.const true) in
+  Alcotest.(check int) "full reader sees tool damage" 1
+    (full |> member "toolRowsRejected" |> to_int);
+  Alcotest.(check bool) "damaged tool rows prevent complete call rate" true
+    ((full |> member "fleet" |> member "rates" |> member "callsPerTurn") = `Null);
   Alcotest.(check int) "full fleet turnsTotal" 3
     (full |> member "fleet" |> member "turnsTotal" |> to_int);
   List.iter
     (fun (label, caller) ->
       let scoped = run ~caller ~reads_keeper:(String.equal "alpha") in
+      Alcotest.(check int) (label ^ " no hidden tool damage") 0
+        (scoped |> member "toolRowsRejected" |> to_int);
+      let duration = scoped |> member "keepers" |> index 0 |> member "toolTiming" in
+      Alcotest.(check (list int)) "timing measurements" [1;1;1]
+        (List.map (fun key -> duration |> member key |> to_int) ["measured"; "missing"; "invalid"]);
+      Alcotest.(check (float 0.)) "reported zero subtotal" 0.
+        (duration |> member "subtotalMs" |> to_float);
+      Alcotest.(check bool) "incomplete time and per-turn time stay null" true
+        (member "totalMs" duration = `Null && (scoped |> member "fleet" |> member "rates" |> member "toolSPerTurn") = `Null);
+      Alcotest.(check (float 0.)) "intact scoped calls per turn" 3.
+        (scoped |> member "fleet" |> member "rates" |> member "callsPerTurn" |> to_float);
       Alcotest.(check int) (label ^ ": source count scoped") 1
         (scoped |> member "costRowsDecoded" |> to_int);
       Alcotest.(check int) (label ^ ": daysCovered") 1
@@ -236,13 +266,41 @@ let test_keeper_efficiency_filters_by_reads_keeper () =
       Alcotest.(check int) (label ^ ": fleet turnsTotal") 1
         (scoped |> member "fleet" |> member "turnsTotal" |> to_int);
       Alcotest.(check (float 1e-9)) (label ^ ": fleet costUsdPerTurn") 0.5
-        (scoped |> member "fleet" |> member "costUsdPerTurn" |> to_float))
+        (scoped |> member "fleet" |> member "rates" |> member "costUsdPerTurn" |> to_float))
     [ ("worker", worker); ("admin with narrow reads_keeper", admin) ];
   let none = run ~caller:worker ~reads_keeper:(Fun.const false) in
   Alcotest.(check int) "denied all: daysCovered is 0" 0
     (none |> member "daysCovered" |> to_int);
   Alcotest.(check int) "denied all: fleet turnsTotal is 0" 0
     (none |> member "fleet" |> member "turnsTotal" |> to_int);
+  Alcotest.(check bool) "no rate for a zero denominator" true
+    ((none |> member "fleet" |> member "rates" |> member "costUsdPerTurn") = `Null);
+  let strict query =
+    let response = Masc_test_graphql.handle_query ~config ~caller:admin
+        ~reads_keeper:(String.equal "alpha") ~query () in
+    Yojson.Safe.from_string response.body
+  in
+  let common = strict
+      "{ keeperEfficiency { month fleet { turnsTotal } keepers { keeper turns calls } } }" in
+  let visible = common |> member "data" |> member "keeperEfficiency" |> member "keepers" in
+  Alcotest.(check int) "common query keeps all scoped calls" 3
+    (visible |> index 0 |> member "calls" |> to_int);
+  List.iter
+    (fun query ->
+      let response = strict query in
+      Alcotest.(check bool) "a required measurement fails explicitly" true
+        (response |> member "errors" |> to_list <> []);
+      Alcotest.(check bool) "a required measurement can invalidate the entire response" true
+        (member "data" response = `Null))
+    [ "{ keeperEfficiency { month keepers { keeper calls toolMs } } }"
+    ; "{ keeperEfficiency { keepers { keeper calls } fleet { turnsTotal toolSPerTurn } } }"
+    ];
+  let intact = strict
+      "{ keeperEfficiency { fleet { callsPerTurn costUsdPerTurn inputTokensPerTurn outputTokensPerTurn } } }" in
+  let observed = intact |> member "data" |> member "keeperEfficiency" |> member "fleet" in
+  Alcotest.(check (list (float 1e-9))) "intact required rates" [3.; 0.5; 100.; 50.]
+    (List.map (fun key -> member key observed |> to_float)
+       ["callsPerTurn"; "costUsdPerTurn"; "inputTokensPerTurn"; "outputTokensPerTurn"]);
   Alcotest.(check int) "denied all: keepers empty" 0
     (none |> member "keepers" |> to_list |> List.length)
 

@@ -788,6 +788,8 @@ let make_rich_model ~lang ~cols ~rows =
       window_kind = Some Wire_keeper_efficiency.Efficiency_month_mtd;
       generated_at_unix = now_unix;
       days_covered = 21;
+      tool_rows_rejected = 0;
+      cost_rows_rejected = 0;
       keepers =
         [
           {
@@ -805,7 +807,9 @@ let make_rich_model ~lang ~cols ~rows =
             calls = 2418;
             failed = 12;
             deferred = 3;
-            tool_ms = 14_200.0;
+            tool_timing =
+              { measured = 2418; missing = 0; invalid = 0; overflowed = false;
+                subtotal_ms = Some 14_200.0; rows_complete = true; total_ms = Some 14_200.0 };
           };
           {
             keeper = "e-masc-the-leader";
@@ -822,7 +826,9 @@ let make_rich_model ~lang ~cols ~rows =
             calls = 1142;
             failed = 4;
             deferred = 1;
-            tool_ms = 9_100.0;
+            tool_timing =
+              { measured = 1142; missing = 0; invalid = 0; overflowed = false;
+                subtotal_ms = Some 9_100.0; rows_complete = true; total_ms = Some 9_100.0 };
           };
         ];
       velocity;
@@ -2052,6 +2058,27 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
     m0.runtime
     |> Runtime_spend_store.apply_keeper_costs ~observed_at:now_mono keeper_costs
   in
+  let spend = List.hd (Runtime_spend_store.keeper_spend_rows rt_kp_only) in
+  Alcotest.(check (option int)) "metrics samples are turns" (Some 40) spend.turns;
+  Alcotest.(check (option int)) "turn samples carry no call count" None spend.calls;
+  let group = List.hd (Runtime_spend_store.grouped_keeper_spend_rows rt_kp_only) in
+  Alcotest.(check (option int)) "group does not invent calls" None group.calls;
+  Alcotest.(check (option (float 1e-9))) "same per-turn denominator for the group"
+    (Some (7.83 /. 40.)) (Runtime_spend_store.cost_per_turn ~cost_usd:group.total_cost_usd ~turns:group.turns);
+  let partial_costs =
+    { keeper_costs with rows = List.map (fun (row : Wire_keeper_costs.keeper_cost_row) ->
+        { row with cost_missing_samples = 1; cost_reported_samples = 39 }) keeper_costs.rows }
+  in
+  let partial = Runtime_spend_store.apply_keeper_costs ~observed_at:now_mono partial_costs rt_kp_only in
+  Alcotest.(check (option (float 0.))) "a subtotal is not a complete KPI" None
+    (Observed.to_option (Runtime_spend_store.spend_24h_breakdown partial).total_usd);
+  Alcotest.(check (option (float 0.))) "missing cost is not free" None
+    (List.hd (Runtime_spend_store.keeper_spend_rows partial)).cost_usd;
+  let other_window =
+    Runtime_spend_store.apply_keeper_costs ~observed_at:now_mono
+      {keeper_costs with window_minutes=30} rt_kp_only in
+  Alcotest.(check (option (float 0.))) "shorter windows do not count as 24h" None
+    (Observed.to_option (Runtime_spend_store.spend_24h_breakdown other_window).total_usd);
   let bd_kp = Runtime_spend_store.spend_24h_breakdown rt_kp_only in
   Alcotest.(check bool) "keeper-only source = Spend_keeper_turns_24h" true
     (bd_kp.source = Runtime_spend_store.Spend_keeper_turns_24h);
@@ -2119,7 +2146,9 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
           calls = 250;
           failed = 1;
           deferred = 0;
-          tool_ms = 5000.0;
+          tool_timing =
+            { measured = 250; missing = 0; invalid = 0; overflowed = false;
+              subtotal_ms = Some 5000.0; rows_complete = true; total_ms = Some 5000.0 };
         })
     @ List.init 8 (fun i ->
         {
@@ -2137,7 +2166,9 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
           calls = 120;
           failed = 0;
           deferred = 0;
-          tool_ms = 2000.0;
+          tool_timing =
+            { measured = 120; missing = 0; invalid = 0; overflowed = false;
+              subtotal_ms = Some 2000.0; rows_complete = true; total_ms = Some 2000.0 };
         })
   in
   let eff_mtd : Wire_keeper_efficiency.efficiency_month =
@@ -2146,6 +2177,8 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
       window_kind = Some Wire_keeper_efficiency.Efficiency_month_mtd;
       generated_at_unix = now_unix;
       days_covered = 22;
+      tool_rows_rejected = 0;
+      cost_rows_rejected = 0;
       keepers = eff_rows;
       velocity = [];
     }
@@ -2156,6 +2189,43 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
     |> Runtime_spend_store.apply_models_metrics ~observed_at:now_mono models_metrics
     |> Runtime_spend_store.apply_efficiency ~observed_at:now_mono eff_mtd
   in
+  let empty = Runtime_spend_store.apply_efficiency ~observed_at:now_mono
+      { eff_mtd with keepers=[]; days_covered=0 } rt_full in
+  Alcotest.(check bool) "a known empty month does not fall through to the rolling window"
+    true (Runtime_spend_store.keeper_spend_rows empty = []);
+  let owner = List.hd eff_rows in
+  let damaged = { owner with tool_timing =
+      {owner.tool_timing with measured=owner.calls - 1; missing=1; total_ms=None; rows_complete=false} } in
+  let gaps = Runtime_spend_store.apply_efficiency ~observed_at:now_mono
+      {eff_mtd with keepers=[damaged]; tool_rows_rejected=1} rt_full in
+  let partial_row = List.hd (Runtime_spend_store.keeper_spend_rows gaps) in
+  Alcotest.(check (option int)) "corrupt tool ledger keeps call count unknown" None partial_row.calls;
+  Alcotest.(check (option int)) "a different ledger still supplies turns" (Some owner.turns) partial_row.turns;
+  let view = render_into ~cols:160 ~rows:46 (fun ~cache ~rect gr ->
+      Screen_runtime.render ~model:{ m0 with freshness; fleet; runtime = gaps } ~cache ~rect gr) in
+  assert_grid_invariants ~label:"RuntimeEfficiency/incomplete" view;
+  Alcotest.(check bool) "an intact month needs no duration warning" true
+    (Option.is_none (Runtime_spend_store.monthly_duration_notice rt_full));
+  let check_durations ~missing ~invalid =
+    let owner =
+      { owner with calls = 2; failed = 0; deferred = 0
+      ; tool_timing = { measured = 1; missing; invalid; subtotal_ms = Some 0.
+                      ; total_ms = None; overflowed = false; rows_complete = true } }
+    in
+    let month = { eff_mtd with keepers = [owner] } in
+    let rt = Runtime_spend_store.apply_efficiency ~observed_at:now_mono month rt_full in
+    let c = Option.get (Runtime_spend_store.monthly_duration_notice rt) in
+    Alcotest.(check (list int)) "zero measured, one distinct reason for absence"
+      [2; 1; missing; invalid]
+      [c.recorded_calls; c.measured_durations; c.missing_durations; c.invalid_durations];
+    Alcotest.(check (option int)) "both calls still count" (Some 2)
+      (List.hd (Runtime_spend_store.keeper_spend_rows rt)).calls;
+    let grid = render_into ~cols:140 ~rows:40
+        (Screen_runtime.render ~model:{ m0 with freshness; fleet; runtime = rt }) in
+    assert_grid_invariants ~label:"RuntimeEfficiency/duration causes" grid
+  in
+  check_durations ~missing:1 ~invalid:0;
+  check_durations ~missing:0 ~invalid:1;
   let bd_full = Runtime_spend_store.spend_24h_breakdown rt_full in
   Alcotest.(check bool) "provider source = Spend_provider_24h" true
     (bd_full.source = Runtime_spend_store.Spend_provider_24h);

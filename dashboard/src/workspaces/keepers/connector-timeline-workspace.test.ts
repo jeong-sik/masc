@@ -1239,10 +1239,14 @@ describe('Keeper workspace connector timeline', () => {
       summary_status: 'not_requested', exact_attempt: { state: 'unbound' },
     })
     const posts: RequestInit[] = []
+    const listeners = new Set<(frame: observer.ObserverFrame) => void>()
+    const frames = vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation(listener => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    })
+    let approvals = [approved('appr-c', 900), approved('appr-a', 800), approved('appr-b', 850)]
     network({ extra(url, init) {
-      if (url.pathname === '/api/v1/external-activity/gate') return Response.json(gateSnapshot([], [
-        approved('appr-c', 900), approved('appr-a', 800), approved('appr-b', 850),
-      ]))
+      if (url.pathname === '/api/v1/external-activity/gate') return Response.json(gateSnapshot([], approvals))
       if (url.pathname !== '/api/v1/keepers/chat/stream') return
       posts.push(init!)
       const operationId = JSON.parse(String(init?.body)).request_id
@@ -1260,6 +1264,9 @@ describe('Keeper workspace connector timeline', () => {
     const middle = run.getByText('appr-b').closest('article')!
     fireEvent.click(within(middle).getByRole('checkbox'))
     expect(all.indeterminate).toBe(true)
+    const pane = view.container.querySelector('.ct-pane')!
+    Object.defineProperty(pane, 'clientWidth', { get: () => 1200 })
+    Object.defineProperty(pane, 'clientHeight', { get: () => 800 })
     fireEvent.click(view.getByRole('button', { name: 'Keeper에게 묻기' }))
     const drawer = within(view.getByRole('dialog', { name: 'Keeper에게 묻기' }))
     const question = drawer.getByRole('textbox') as HTMLTextAreaElement
@@ -1282,6 +1289,22 @@ describe('Keeper workspace connector timeline', () => {
       tool: 'outside_text_auto', decision_source: 'auto_judge', outcome: 'approved', at: new Date(800000).toISOString(),
     })
     expect(request.surface_context.fields[0].v).not.toHaveProperty('actor')
+    fireEvent.click(drawer.getByRole('button', { name: /기록 1 .*원본 보기/ }))
+    const cited = view.container.querySelector('[data-cited]')
+    expect(cited).toBeTruthy()
+    expect(document.activeElement).toBe(cited)
+    question.focus()
+    expect(document.activeElement).toBe(question)
+    approvals = [{ ...approved('appr-new', 950), decision_source: 'human_operator' }, ...approvals]
+    await act(async () => {
+      for (const listener of [...listeners]) {
+        listener({ id: 'approval-refresh', event: 'approval:resolved', data: {}, raw: '{}' })
+      }
+    })
+    await view.findByText('appr-new')
+    expect(document.activeElement).toBe(question)
+    frames.mockRestore()
+    fireEvent.click(view.getByRole('button', { name: '대화로 돌아가기' }))
     fireEvent.change(question, { target: { value: 'follow-up' } })
     fireEvent.click(drawer.getByRole('button', { name: '질문 패널 닫기' }))
     fireEvent.click(view.getByRole('button', { name: '선택 해제' }))

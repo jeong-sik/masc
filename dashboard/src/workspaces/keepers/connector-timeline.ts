@@ -205,12 +205,14 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const [needle, setNeedle] = useState('')
   const [limit, setLimit] = useState(batch)
   const [cursorRow, setCursorRow] = useState<string | null>(null)
-  const [origin, setOrigin] = useState<string | null>(null)
+  const [citation, setCitation] = useState<{ rowId: string } | null>(null)
+  const origin = citation?.rowId ?? null
+  const focusedCitation = useRef<typeof citation>(null)
   const returnScroll = useRef<{ top: number; left: number; columnTop: number } | null>(null)
   const [expanded, toggleRow, setExpanded] = useExpandedRows()
   const toggleGroup = (group: StreamGroup) => {
     const reading = origin !== null && group.rows.some(row => row.id === origin)
-    if (reading) setOrigin(null)
+    if (reading) setCitation(null)
     setExpanded(prev => {
       const next = new Set(prev)
       if (!reading && !groupOpen(prev, group)) return next.add(group.id)
@@ -222,7 +224,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const rowOpen = (row: TimelineRow) => row.id === origin || (row.flow === 'in' ? openReceipts : expanded).has(row.id)
   const toggleDetail = (row: TimelineRow) => {
     if (row.id === origin) {
-      setOrigin(null)
+      setCitation(null)
       if (!(row.flow === 'in' ? openReceipts : expanded).has(row.id)) return
     }
     if (row.flow === 'in') toggleReceipt(row.id)
@@ -243,7 +245,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const start = useRef<HTMLDivElement>(null)
   const pendingScroll = useRef(linked)
   const returnToStart = () => {
-    setOrigin(null)
+    setCitation(null)
     returnScroll.current = null
     pendingScroll.current = true
     setLimit(batch)
@@ -431,7 +433,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     const pane = start.current?.closest('.ct-pane')
     const columns = start.current?.querySelector('.ct-column-scroll')
     returnScroll.current ??= { top: pane?.scrollTop ?? 0, left: columns?.scrollLeft ?? 0, columnTop: columns?.scrollTop ?? 0 }
-    setOrigin(id)
+    setCitation({ rowId: id })
   }
   // Looking up a citation never changes the saved filters, the selection or
   // the original disclosure state. A filtered-out source is shown separately.
@@ -446,10 +448,14 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       if (columns) { columns.scrollLeft = saved.left; columns.scrollTop = saved.columnTop }
       return
     }
+    // An observer refresh can move the row without starting a new visit.
+    if (focusedCitation.current === citation) return
     const source = start.current?.querySelector<HTMLElement>('[data-cited]')
-    source?.focus({ preventScroll: true })
-    source?.scrollIntoView?.({ block: 'center', inline: 'nearest' })
-  }, [origin, sourceGroup, mode])
+    if (!source) return
+    focusedCitation.current = citation
+    source.focus({ preventScroll: true })
+    source.scrollIntoView?.({ block: 'center', inline: 'nearest' })
+  }, [citation, origin, items, outsideSource])
   const repeats = useMemo(() => repeatedCalls(results), [results])
   const folded = useMemo(() => new Set(items.flatMap(item =>
     item.kind === 'turn' && item !== items[sourceGroup] && !groupOpen(expanded, item) ? item.rows.map(row => row.id) : [])), [items, expanded, sourceGroup])
@@ -1039,7 +1045,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       ${origin && !loadedIds.has(origin) && html`<p role="status">원래 기록이 현재 조회 범위에서 벗어났습니다.</p>`}
       ${feed}
       <${QuestionBar} selection=${selection} shown=${shown} returnToChat=${origin ? () => {
-        setOrigin(null)
+        setCitation(null)
         selection.setOpen(true)
       } : undefined} />
     </div>

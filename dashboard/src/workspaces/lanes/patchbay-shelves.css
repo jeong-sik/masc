@@ -134,8 +134,11 @@
   min-width: 0;
 }
 
-/* A bottom card's jacks sit on its top edge, so a short card need not stretch to the tallest one:
-   with one busy Keeper card, every group card below the corridor was 367px tall and mostly empty. */
+/* Keep both banks against the corridor without stretching short cards to the largest jack bank. */
+.pb-zone--top .pb-zone-cards {
+  align-items: flex-end;
+}
+
 .pb-zone--bot .pb-zone-cards {
   align-items: flex-start;
 }

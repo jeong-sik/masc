@@ -147,7 +147,7 @@ export function keepersWiredBy(cables: readonly PatchbayCable[]): readonly strin
   return names
 }
 
-export type OpenPopover = 'head' | 'preset' | 'walkthrough' | 'add' | 'filter' | 'modules' | null
+export type OpenPopover = 'head' | 'preset' | 'walkthrough' | 'add' | 'filter' | 'modules' | 'connect' | null
 
 /** The list summarizes stored activity without any transient pulse. */
 export const NO_PULSE: ReadonlySet<string> = new Set()

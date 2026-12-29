@@ -2,8 +2,8 @@
  * Which modules the rack draws in each of its two modes.
  *
  * In 보기 the rack draws only the modules the patch's cables name at either end: a patch with
- * three cables shows its three ends, not every module the workspace has installed. In 편집 the
- * rack draws every module so a cable can go anywhere, and marks the ones the patch does not use.
+ * three cables shows its ends. In 편집 the reader can work on those connections or open the full
+ * shelves to reach modules the patch does not use yet.
  */
 
 import { parseModuleAddr } from '../../lib/patchbay-address'
@@ -78,7 +78,7 @@ export function defaultRackMode(shown: ShownPatch): RackMode {
   return 'view'
 }
 
-/** The items a shelf draws: all of them in 편집, the ones a cable names in 보기. */
+/** The full shelves offer every module for editing. The connected layout reads cable ends directly. */
 export function onShelf<T>(
   mode: RackMode,
   scope: ReadonlySet<string>,

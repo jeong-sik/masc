@@ -37,7 +37,7 @@ describe('connector paths and walks on the rack', () => {
     await act(async () => {
       render(h(PatchbayRack, { isAdmin: true, canWrite: true, initialSnapshot: snapshot, transport }), { container })
     })
-    await startEditing(container)
+    await startEditing(container, 'all')
     const rack = within(container)
     const scope = rack.getByRole('combobox', { name: /^목표 신호원/ })
     await act(async () => { fireEvent.change(scope, { target: { value: 'goal:release' } }) })
@@ -62,7 +62,7 @@ describe('connector paths and walks on the rack', () => {
     await act(async () => {
       render(h(PatchbayRack, { isAdmin: false, canWrite: true, initialSnapshot: snapshot, transport }), { container })
     })
-    await startEditing(container)
+    await startEditing(container, 'all')
 
     const schedule = within(within(container).getByTestId('pb-mod-schedule:radio-clock'))
     expect(schedule.getByTestId('pb-jack-schedule:radio-clock.out.tick')).toBeTruthy()
@@ -214,7 +214,7 @@ describe('connector paths and walks on the rack', () => {
     await act(async () => { fireEvent.click(rack.getByTestId('pb-direct-keeper-imp')) })
 
     // Any Keeper can be wired. Unused outputs fold away as before.
-    await startEditing(container)
+    await startEditing(container, 'all')
     for (const name of ['imp', 'b-1']) {
       expect(rack.getByTestId(`pb-jack-keeper:${name}.in.connector_turn`)).toBeTruthy()
       expect(rack.getByTestId(`pb-jack-keeper:${name}.in.connector_reply`)).toBeTruthy()
@@ -338,7 +338,7 @@ describe('connector paths and walks on the rack', () => {
     const rack = await mountConnectorPatch({ walks: [], cables: [stored] }, {
       saved, cablePassages: read, snapshot: { configuredKeeperNames: ['imp'] },
     })
-    await startEditing(container)
+    await startEditing(container, 'all')
     await act(async () => { fireEvent.click(rack.getByTestId('pb-expand-keepers')) })
     await act(async () => { fireEvent.click(rack.getByTestId('pb-jack-keeper:imp.out.owner_mention')) })
     await act(async () => { fireEvent.click(rack.getByTestId('pb-jack-keeper:imp.in.inbox')) })
@@ -501,7 +501,7 @@ describe('connector paths and walks on the rack', () => {
       ],
     }))
     const rack = await mountConnectorPatch({}, { savePatch, snapshot: { walkVocabulary } })
-    await startEditing(container)
+    await startEditing(container, 'all')
     const setReviewer = async (value: string) => {
       await act(async () => {
         fireEvent.change(rack.getByTestId('pb-walk-form-imp-guest-review'), { target: { value } })
@@ -534,7 +534,7 @@ describe('connector paths and walks on the rack', () => {
   it('removes a walk with its cables, and the walk it reviewed says the patch no longer declares it', async () => {
     const saved: Array<{ id: string; toml: string }> = []
     const rack = await mountConnectorPatch({}, { saved, snapshot: { walkVocabulary } })
-    await startEditing(container)
+    await startEditing(container, 'all')
 
     // While an operator edits, the reviewer has a strip of its own to be written in.
     await act(async () => { fireEvent.click(rack.getByTestId('pb-walk-remove-imp-guest-check')) })
@@ -585,7 +585,7 @@ describe('connector paths and walks on the rack', () => {
     expect(document.getElementById(scopeId)).toBeNull()
 
     // The reviewer is in use though no cable touches it, and it takes no cable, so its strip offers no jack.
-    await startEditing(container)
+    await startEditing(container, 'all')
     const reviewer = rack.getByTestId('pb-mod-walk:guest-answer-check')
     expect(reviewer.dataset.unused).toBe('false')
     expect(within(reviewer).queryByTestId('pb-jack-walk:guest-answer-check.in.run')).toBeNull()
@@ -651,7 +651,7 @@ describe('connector paths and walks on the rack', () => {
 
   it('shows a writer who is not an operator what a walk declares and offers no form', async () => {
     const rack = await mountConnectorPatch({}, { isAdmin: false, snapshot: { walkVocabulary: { ...walkVocabulary, hostKeepers: [] } } })
-    await startEditing(container)
+    await startEditing(container, 'all')
 
     expect(rack.getByTestId('pb-walk-card-imp-guest')).toBeTruthy()
     expect(rack.queryByTestId('pb-walk-form-imp-guest')).toBeNull()

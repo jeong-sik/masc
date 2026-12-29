@@ -1,5 +1,5 @@
 /**
- * Which modules the two shelves draw for the patch on the rack: every one that can be wired in
+ * Which modules the full shelves offer for the patch on the rack: every one that can be wired in
  * 편집, and the ends of the patch's cables in 보기, less what the reader filtered out.
  */
 

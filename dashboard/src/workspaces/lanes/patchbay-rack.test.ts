@@ -58,7 +58,7 @@ describe('the rack of a patch', () => {
         { container },
       )
     })
-    await startEditing(container)
+    await startEditing(container, 'all')
 
     // Zero nested buttons & strictly 2 compact header bars (Bar 1 + Bar 2).
     expect(container.querySelectorAll('button button')).toHaveLength(0)

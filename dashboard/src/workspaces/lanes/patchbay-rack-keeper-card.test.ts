@@ -292,7 +292,7 @@ describe('Keeper 상태 카드', () => {
 
   it('keeps an armed out jack when a member is pressed, because a member is not empty rack', async () => {
     await mountWithKeeperNow(new Map())
-    await startEditing(container)
+    await startEditing(container, 'all')
     const outJack = container.querySelector('button.pb-sock--out[data-readonly="false"]') as HTMLButtonElement
     expect(outJack).not.toBeNull()
     await click(outJack)

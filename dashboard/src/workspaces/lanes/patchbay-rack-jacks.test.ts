@@ -584,7 +584,7 @@ describe('plugging cables on the rack', () => {
 
   it('gives every jack on the rack its own spoken name, so two group cards never share one', async () => {
     await mountRack(makeFixtureSnapshot())
-    await startEditing(container)
+    await startEditing(container, 'all')
     for (const button of [...container.querySelectorAll<HTMLButtonElement>('[data-testid^="pb-expand-"]')]) {
       await act(async () => {
         fireEvent.click(button)
@@ -600,7 +600,7 @@ describe('plugging cables on the rack', () => {
     const snap = makeFixtureSnapshot()
     const live = 'tool:masc_lane_act.out.called'
     await mountRack({ ...snap, outJacks: [{ jack: live, produced: true }] })
-    await startEditing(container)
+    await startEditing(container, 'all')
     await act(async () => { fireEvent.click(container.querySelector('[data-testid="pb-expand-tools"]')!) })
     expect(jackEl('tool:masc_transition.out.called')).toBeNull()
     expect(jackEl('tool:masc_transition.out.succeeded')).not.toBeNull()

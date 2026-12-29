@@ -85,7 +85,7 @@ export function ModeButton(props: {
       title=${inWalkthrough
         ? '따라해보기는 편집에서 진행합니다'
         : viewing
-          ? '모든 모듈을 펼치고 연결을 바꿉니다'
+          ? '잭을 잇거나 케이블 설정을 바꿉니다'
           : '이 패치가 쓰는 모듈만 봅니다'}
       onClick=${() => props.onSwitch(viewing ? 'edit' : 'view')}
     >

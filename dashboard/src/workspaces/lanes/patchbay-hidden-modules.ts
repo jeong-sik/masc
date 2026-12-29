@@ -5,7 +5,7 @@
  * crowded, so a reader can hide a module there: its card leaves the shelf and its cables go with
  * it, while the 상태 sentence and the chips still count every cable. The choice is how this reader
  * looks at the patch, not part of the patch, so it stays in localStorage and never reaches the
- * server. 편집 always draws every module.
+ * server. These choices never hide the ends of a cable while editing.
  */
 
 import { useMemo } from 'react'
@@ -98,7 +98,7 @@ export function shownScope(wired: ReadonlySet<string>, hidden: ReadonlySet<strin
   return new Set([...wired].filter((key) => !hidden.has(key)))
 }
 
-function kindLabel(addr: ParsedModuleAddr): string {
+export function kindLabel(addr: ParsedModuleAddr): string {
   switch (addr.kind) {
     case 'keeper':
       return 'Keeper'

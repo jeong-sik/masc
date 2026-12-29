@@ -15,6 +15,7 @@ interface Choice {
 // Put the pin at a whole pixel shared by the element and the drawing.
 // Clipped boxes can have their centre outside the drawing.
 function middle(start: number, size: number, extent: number) {
+  if (start + size <= 0 || start >= extent) return undefined
   const first = Math.ceil(Math.max(0, start))
   const last = Math.floor(Math.min(extent - 1, start + size))
   return size > 0 && first <= last ? Math.round((first + last) / 2) : undefined
@@ -37,13 +38,16 @@ function PickOnSheet({ pinning, sheet }: { pinning: Pinning; sheet: Choice }) {
     if (place) pinning.put({ draft, picture, frame, picked, x: place.x, y: place.y })
   }
   return html`
-    <div className="db-pick-sheet">
+    <div className="db-pick-sheet" tabIndex=${-1}>
       <strong>${name} · ${width} × ${height} px</strong>
       ${measured.kind === 'failed' ? html`
         <p role="status">${measured.say}</p>
-        <button type="button" className="db-key db-soft" onClick=${() => elements.read(fields)}>다시 읽기</button>`
+        <button type="button" className="db-key db-soft" onClick=${(event: { currentTarget: HTMLButtonElement }) => {
+          event.currentTarget.parentElement?.focus({ preventScroll: true })
+          elements.read(fields)
+        }}>다시 읽기</button>`
         : measured.kind !== 'here' ? html`<p role="status">요소를 찾고 있습니다.</p>`
-        : !choices.length ? html`<p role="status">이 시안에 측정한 요소가 없습니다.</p>`
+        : !choices.length ? html`<p role="status">시안 안에서 선택할 수 있는 요소가 없습니다.</p>`
         : html`
           <select aria-label=${name + ' 요소 선택'} value="" onChange=${choose}>
             <option value="" disabled>요소 선택</option>

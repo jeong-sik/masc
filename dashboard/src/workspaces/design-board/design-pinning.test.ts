@@ -161,10 +161,12 @@ it('can select a small element by name and keeps its drawing coordinates distinc
   await press('화면')
   expect(position()).toEqual([root!.x, root!.y])
   await press('느린빵')
+  screen.getByRole('button', { name: '배치·부품 제안' }).focus()
   await press('배치·부품 제안')
   const handle = screen.getByRole('button', { name: '선택한 요소 이동' })
-  fireEvent.keyDown(handle, { key: 'ArrowDown', shiftKey: true })
-  fireEvent.keyDown(handle, { key: 'ArrowLeft' })
+  expect(document.activeElement).toBe(handle)
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown', shiftKey: true })
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' })
   expect(position()).toEqual([title!.x - 1, title!.y + 10])
   await press('제안 취소')
   expect(position()).toEqual([title!.x, title!.y])
@@ -174,7 +176,7 @@ it('can select a small element by name and keeps its drawing coordinates distinc
   await waitFor(() => expect(sentPins()).toMatchObject([{ draft: 4, picked: title!.mark, x: 158, y: 559 }]))
 })
 
-it.each(['held', 'released', 'dismissed', 'replaced'])('preserves the first press across a slow read (%s)', async phase => {
+it.each(['held', 'released', 'cancelled', 'dismissed', 'replaced'])('preserves the first press across a slow read (%s)', async phase => {
   const { page } = await unloadedElements()
   let finish!: (reply: Response) => void
   const answer = new Promise<Response>(resolve => { finish = resolve })
@@ -191,14 +193,28 @@ it.each(['held', 'released', 'dismissed', 'replaced'])('preserves the first pres
   if (phase !== 'held') release(page, mouse(215, 610))
   if (phase === 'dismissed') fireEvent.keyDown(document.body, { key: 'Escape' })
   if (phase === 'replaced') fireEvent.click(page, mouse(210, 700))
-  const note = phase === 'released'
+  const note = phase === 'released' || phase === 'cancelled'
     ? screen.getByRole<HTMLTextAreaElement>('textbox', { name: '직접 쓰기' })
     : null
   if (note) {
     note.focus()
     fireEvent.input(note, { target: { value: '작성 중인 메모' } })
+    note.setSelectionRange(2, 2)
+    fireEvent.keyDown(note, { key: 'Enter' })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '남기기' }).disabled).toBe(true)
+    expect(sentPins()).toHaveLength(0)
+    if (phase === 'cancelled') await press('이동 취소')
+    else fireEvent.compositionStart(note)
   }
   await act(async () => finish(measured()))
+  if (phase === 'cancelled') {
+    await screen.findByRole('button', { name: '느린빵', pressed: true })
+    expect(screen.queryByRole('button', { name: '선택한 요소 이동' })).toBeNull()
+    await press('남기기')
+    await waitFor(() => expect(sentPins()).toMatchObject([{ draft: 4, x: 195, y: 550, say: '작성 중인 메모' }]))
+    expect(reads).toBe(1)
+    return
+  }
   if (phase === 'held') {
     fireEvent.pointerMove(page, mouse(215, 604, 1))
     expect(lifted()).toBeTruthy()
@@ -209,6 +225,9 @@ it.each(['held', 'released', 'dismissed', 'replaced'])('preserves the first pres
     if (note) {
       expect(document.activeElement).toBe(note)
       expect(note.value).toBe('작성 중인 메모')
+      expect(note.selectionStart).toBe(2)
+      fireEvent.keyDown(note, { key: 'Enter', isComposing: true, keyCode: 229 })
+      fireEvent.compositionEnd(note)
     }
     expect(position()).toEqual([title!.x + 20, title!.y + 60])
     expect(sentPins()).toHaveLength(0)

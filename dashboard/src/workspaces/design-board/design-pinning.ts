@@ -211,8 +211,9 @@ function Close({ onClose }: { onClose: () => void }) {
     </button>`
 }
 
-function NewWord({ inspection, arrangement, hearer, onSay, onClose }: {
+function NewWord({ inspection, arrangement, cancelPending, hearer, onSay, onClose }: {
   inspection: Inspection; arrangement: Arrangement | null
+  cancelPending?: () => void
   /** The Keeper that gets it at once. */
   hearer: string | null
   onSay: (say: string) => void; onClose: () => void
@@ -229,7 +230,7 @@ function NewWord({ inspection, arrangement, hearer, onSay, onClose }: {
   }, [])
   const change = arrangement && arrangement.open.value
   const changed = inspection?.kind === 'changed'
-  const ready = !changed && (change ? arrangement.ready.value : own.trim() !== '')
+  const ready = !cancelPending && !changed && (change ? arrangement.ready.value : own.trim() !== '')
   const submit = () => {
     if (ready) onSay([arrangement?.words.peek(), own.trim()].filter(Boolean).join('\n'))
   }
@@ -237,13 +238,18 @@ function NewWord({ inspection, arrangement, hearer, onSay, onClose }: {
     <div className="db-hand" role="group" aria-label="이 자리에 남길 말">
       ${changed
         ? html`<p className="db-inspect" role="status">그림이 바뀌었습니다. 메모를 남길 위치를 다시 골라 주세요.</p>`
+        : cancelPending ? html`
+          <div className="db-inspect">
+            <span role="status">옮길 요소를 확인하고 있어요. 메모를 먼저 작성할 수 있어요.</span>
+            <button type="button" className="db-key db-soft" onClick=${cancelPending}>이동 취소</button>
+          </div>`
         : html`<${ElementProperties} inspection=${inspection} move=${change ? arrangement?.edit : undefined}>
             ${arrangement && html`<${ArrangeToggle} arrangement=${arrangement} />`}
           <//>`}
       ${change ? html`<${ArrangeOptions} arrangement=${arrangement} />`
         : html`<div className="db-ready">
         ${READY.map(({ say, glass }) => html`
-          <button key=${say} type="button" disabled=${changed} className="db-ready-word" data-glass=${glass} onClick=${() => onSay(say)}>
+          <button key=${say} type="button" disabled=${changed || !!cancelPending} className="db-ready-word" data-glass=${glass} onClick=${() => onSay(say)}>
             <i aria-hidden="true" />${say}
           </button>`)}
       </div>`}
@@ -331,6 +337,7 @@ export function DesignWord({ pinning }: { pinning: Pinning }) {
   switch (pointed?.kind) {
     case undefined: return null
     case 'place': return html`<${NewWord} inspection=${inspection} arrangement=${arrangement}
+      cancelPending=${pointed.pending && (() => point({ ...pointed, pending: undefined }))}
       hearer=${hearerOf(board, design, pointed.place.draft)} onSay=${leave} onClose=${close} />`
     case 'word': return html`<${LeftWord} key=${pointed.word.key} pinning=${pinning} word=${pointed.word}
       inspection=${inspection} onClose=${close} />`

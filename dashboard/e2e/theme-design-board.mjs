@@ -721,6 +721,12 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await picture.click({ position: point })
   await press('배치·부품 제안')
   const grip = primary.getByRole('button', { name: '선택한 요소 이동' })
+  // Send arrows to the actual focus owner, without focusing the handle in the test.
+  await grip.and(page.locator(':focus')).waitFor()
+  await page.keyboard.press('ArrowRight')
+  await coordinates(1, 0)
+  await page.keyboard.press('ArrowLeft')
+  await coordinates()
   const proposed = board.getByRole('button', { name: '제안 남기기' })
   assert(await proposed.isDisabled())
   await dragProposal(page, size, grip, shift)

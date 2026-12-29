@@ -162,7 +162,9 @@ export function MoveHandle({ shelf, arrangement, shot, at, scale }: {
   }
   useEffect(() => {
     // A late measurement can open the proposal while the author is typing.
-    if (!piece.current?.ownerDocument.activeElement?.closest('.db-hand')) {
+    // The explicit placement button is also in the panel. Activating it
+    // should hand the arrow keys to the selected element.
+    if (!piece.current?.ownerDocument.activeElement?.matches('.db-words')) {
       piece.current?.focus({ preventScroll: true })
       grip.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     }

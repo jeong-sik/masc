@@ -2365,7 +2365,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
 }
 
 .btn-primary.ap-danger-solid:active:not(:disabled, [aria-disabled="true"]) {
-  background: color-mix(in oklch, var(--err) 86%, var(--bg-0));
+  background: color-mix(in oklch, var(--err) 96%, var(--bg-0));
 }
 
 .ap-signin-gate {

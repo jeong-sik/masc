@@ -64,7 +64,8 @@ let save ~config ~caller ?(reads_keeper = Fun.const true) ?(scope = "CURRENT") r
 
 let expect outcome answer =
   let result = member "saveWorldMemoryReview" (data answer) in
-  Alcotest.(check string) "mutation outcome" outcome (member "outcome" result |> to_string);
+  Alcotest.(check (option string)) "saveWorldMemoryReview.outcome is a non-null enum"
+    (Some outcome) (member "outcome" result |> to_string_option);
   let review = member "review" result in
   Alcotest.(check bool) "only a committed decision has a receipt" (outcome = "SAVED") (review <> `Null);
   review
@@ -98,6 +99,9 @@ let decisions ~base_path ~config =
   Alcotest.(check string) "even another administrator has a separate list" "UNREVIEWED" (decision other);
   ignore (save ~config ~caller:(operator ()) later "CHECKED" |> expect "STALE");
   ignore (save ~config ~caller:desk before "CHECKED" |> expect "CONFLICT");
+  let after_refusals = read ~config ~caller:desk () in
+  Alcotest.(check bool) "the two refusals leave the original mark and change id intact" true
+    (entry fact.updated_seq (now after_refusals) = later);
   let checked = save ~config ~caller:phone ~scope:"HISTORY" later "CHECKED" |> expect "SAVED" in
   Alcotest.(check string) "the chosen claim is checked" "CHECKED" (decision checked);
   let cleared = save ~config ~caller:desk checked "UNREVIEWED" |> expect "SAVED" in

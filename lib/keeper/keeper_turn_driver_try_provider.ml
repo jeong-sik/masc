@@ -312,8 +312,10 @@ let observe_outcome (ctx : Keeper_attempt_context.try_provider_ctx) ~captured re
   observation
 ;;
 
-let acknowledge results (run_result : Runtime_agent.run_result) =
-  Keeper_client_tool_outbox.settle_after_turn results ~stop_reason:run_result.stop_reason
+let acknowledge manifest results (run_result : Runtime_agent.run_result) =
+  Keeper_client_tool_outbox.settle_after_turn
+    ?turn_id:(Keeper_dispatch_manifest.keeper_turn_id manifest)
+    results ~stop_reason:run_result.stop_reason
   |> Result.map (fun () -> run_result)
   |> Result.map_error (fun detail -> Agent_core.Error.Internal detail)
 ;;
@@ -387,7 +389,7 @@ let run_try_provider_attempt
       match waiting with
       | Some (results, _)
         when Keeper_attempt_witness.answered_with_retained_results witness returned ->
-        acknowledge results run_result
+        acknowledge ctx.turn.manifest results run_result
       | Some _ | None -> Ok run_result
     in
     if Result.is_ok result

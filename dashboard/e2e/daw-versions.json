@@ -1,0 +1,115 @@
+{
+  "base": "064cb464de7754ead25f04cebc2e81da01f21d6b",
+  "head": "d65c1ad2f8b91131cdf1438393a8cdfcdbd9d612",
+  "files": {
+    "roll-readout.mjs": {
+      "base": "ffe1ede2ed215347e21a55d522cdae98fcbbada4",
+      "change": "417319391fcc4216950a3777ed33caeb1350ae46",
+      "table": [
+        [
+          112,
+          1,
+          "      : at ? '시작 박은 0부터 · 4분음표 = ' + state.ppq + '틱' : '빈 곳을 누르면 입력 · 끌면 여러 음 선택'"
+        ],
+        [
+          86,
+          0,
+          "  function position(state, tick) {",
+          "    const pos = state.meter(tick)",
+          "    const offset = tick - pos.barStart - (pos.beat - 1) * pos.beatTicks",
+          "    return pos.bar + '마디 ' + pos.beat + '박' + (offset ? ' +' + offset + '틱' : '')",
+          "  }"
+        ],
+        [
+          2,
+          59
+        ]
+      ]
+    },
+    "studio.css": {
+      "base": "2f9dcbd5a822559f951adb27063c8136305da3ba",
+      "change": "3156d1c2baa7c22655c8b3a43bf9c478abab4426",
+      "table": [
+        [
+          197,
+          13,
+          ".ms-inspector {gap:10px;padding:5px 9px;flex-wrap:wrap;border-top:1px solid var(--line-1);background:var(--bg-2);min-height:36px}"
+        ]
+      ]
+    },
+    "studio.mjs": {
+      "base": "d1e7b31500f21d231afb370f95335277c3931a84",
+      "change": "380c6c0cc856993890a279bb0a7ccb5e475cdfc6",
+      "table": [
+        [
+          1852,
+          1
+        ],
+        [
+          1825,
+          1
+        ],
+        [
+          1748,
+          1
+        ],
+        [
+          1435,
+          1
+        ],
+        [
+          1426,
+          1,
+          "      duration: mixed.includes('duration') ? '' : String((n?.duration ?? step()) / song.ppq),"
+        ],
+        [
+          1424,
+          1,
+          "      pitch: String(at.pitch), tick: String(at.tick / song.ppq),"
+        ],
+        [
+          1414,
+          2,
+          "    writeLabel(ui.noteName, picked.length > 1 ? picked.length + '개 음' : n || entry ? pitchName(at.pitch) : 'Note')"
+        ],
+        [
+          1378,
+          13
+        ],
+        [
+          1372,
+          2
+        ],
+        [
+          1327,
+          3
+        ],
+        [
+          1324,
+          2,
+          "      tick: Math.round(ui.tick.valueAsNumber * song.ppq),",
+          "      duration: Math.round(ui.duration.valueAsNumber * song.ppq),"
+        ],
+        [
+          1319,
+          1
+        ],
+        [
+          193,
+          2,
+          "            <label title=\"곡 처음이 0박입니다. 4분음표를 한 박으로 셉니다.\">시작 박 <input data-el=\"tick\" type=\"number\" min=\"0\" step=\"any\"></label>",
+          "            <label title=\"4분음표 길이는 1박입니다.\">길이(박) <input data-el=\"duration\" type=\"number\" min=\"0\" step=\"any\"></label>"
+        ],
+        [
+          188,
+          4,
+          "          <div class=\"ms-inspector\" data-el=\"properties\" role=\"group\" aria-label=\"음표 속성\"><span class=\"ms-note-name\" data-el=\"noteName\"></span>"
+        ],
+        [
+          17,
+          1
+        ]
+      ]
+    }
+  }
+}

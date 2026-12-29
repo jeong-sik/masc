@@ -18,6 +18,7 @@ on:
           - installable-runtime-macos-arm64
           - dashboard-looks
           - radio-output
+          - radio-aligned
           - radio-packets
           - radio-cuts
           - radio-srt
@@ -1074,6 +1075,76 @@ jobs:
           name: radio-packets-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/packets
           retention-days: 5
+
+  radio-aligned:
+    if: inputs.target == 'radio-aligned'
+    name: Receive and compare the same 720p stereo profile on three browser engines
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 32
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Pin the merged source
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          OUT="$RUNNER_TEMP/radio-proof"
+          mkdir -p "$OUT"
+          printf '%s\n' "$SOURCE" "$GITHUB_SHA" > "$OUT/source.txt"
+          python3 -m venv "$RUNNER_TEMP/radio"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          echo "PY=$RUNNER_TEMP/radio/bin/python" >> "$GITHUB_ENV"
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
+      - name: Install media tools, Korean speech and fonts on hosted Linux
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk espeak-ng pulseaudio
+          { node --version; "$PY" --version; ffmpeg -version; ffprobe -version; espeak-ng --version; } | tee "$OUT/environment.txt"
+          espeak-ng --stdout -v ko -s 145 "지금 들으시는 방송은 마스크 라디오의 시험 방송입니다. 스튜디오에서 내보낸 영상과 소리를 서로 다른 두 수신기로 확인하고 있습니다. 화면을 닫아도 라디오는 계속됩니다. 지금 들으시는 방송은 마스크 라디오의 시험 방송입니다. 편안한 저녁 보내세요." |
+            ffmpeg -v error -i pipe:0 -af loudnorm=I=-23:TP=-2:LRA=7 -ac 1 -ar 48000 -c:a libmp3lame -b:a 128k "$RUNNER_TEMP/voice.mp3"
+      - name: Install Playwright using the locked version
+        if: ${{ !cancelled() && env.PY != '' }}
+        working-directory: dashboard
+        run: |
+          set -euo pipefail
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium firefox webkit
+          pnpm exec playwright --version >> "$OUT/environment.txt"
+      - name: Exercise one process per engine and independent receivers
+        if: ${{ !cancelled() && env.PY != '' }}
+        run: |
+          set -euo pipefail
+          umask 077
+          result=0
+          pulseaudio --start --exit-idle-time=-1
+          pactl list short sinks
+          for engine in chromium firefox webkit; do
+            mkdir -p "$OUT/$engine"
+            timeout 300 "$PY" -B addons/tests/radio_studio_browser.py --browser "$engine" --screens "$OUT/$engine" --profile hd --stereo --aircheck "$RUNNER_TEMP/voice.mp3" 2>&1 | tee "$OUT/$engine/log.txt" || result=1
+          done
+          for json in "$OUT"/*/recording/{decoded,measurement}.json "$OUT"/*/delivery.json; do
+            if [[ -f "$json" ]]; then echo "$json"; jq -c . "$json"; fi
+          done
+          exit "$result"
+      - name: Save exact source, measurements, decoded clips and screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: radio-aligned-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/radio-proof
+          if-no-files-found: error
+          retention-days: 14
 
   radio-output:
     if: inputs.target == 'radio-output'

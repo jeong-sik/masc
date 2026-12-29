@@ -895,6 +895,10 @@ let () =
     [ ( "memory_diff"
       , [ Alcotest.test_case "World: authz, a written claim, and wrong ranges" `Quick
             test_world_memory_diff
+        ; Alcotest.test_case "Personal marks follow the visible version across views and sessions" `Quick
+            (fun () -> with_workspace Test_graphql_world_reviews.decisions)
+        ; Alcotest.test_case "A personal write can be denied or uncertain without losing the shared text" `Quick
+            (fun () -> with_workspace (Test_graphql_world_reviews.failures ~assert_forbidden))
         ; Alcotest.test_case "Keeper: only who may read the Keeper" `Quick
             test_keeper_memory_diff_is_private
         ] )

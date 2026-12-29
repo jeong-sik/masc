@@ -10,6 +10,7 @@ type authorized =
   }
 
 val make_fields :
+  reviews:'ctx Graphql_world_memory_review.fields ->
   authorize:
     ('ctx ->
     parent:string ->

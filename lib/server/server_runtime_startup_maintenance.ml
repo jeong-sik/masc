@@ -580,6 +580,7 @@ let sweep_atomic_orphans ~base_path =
     ; keepers_dir
     ; Filename.concat masc_root Workspace_init.traces_dirname
     ; Filename.concat masc_root Keeper_gate_path.dirname
+    ; Filename.concat masc_root World_memory_review.dirname
     ]
     @ keeper_subdirs
   in

@@ -95,6 +95,8 @@ val connector_turns_bundle : Graphql_request_context.ctx Graphql_connector_turns
 
 val wiki_bundle : Graphql_request_context.ctx Graphql_wiki.bundle
 
+val save_world_memory_review : (Graphql_request_context.ctx, unit) Gql_field_error.Schema.field
+
 val world_memory_and_skills_fields :
   Graphql_request_context.ctx Graphql_world_memory_and_skills.fields
 

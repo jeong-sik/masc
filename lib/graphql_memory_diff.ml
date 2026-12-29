@@ -232,7 +232,7 @@ let world_change_typ ~edge_kind_typ =
   change, as_change
 ;;
 
-let world_diff_typ ~range ~retrieval_heat ~(world : _ Graphql_world_memory_and_skills.fields) =
+let world_diff_typ ~reviews ~range ~retrieval_heat ~(world : _ Graphql_world_memory_and_skills.fields) =
   let change, as_change = world_change_typ ~edge_kind_typ:world.edge_kind_typ in
   let field name typ (read : Mdp.world_diff -> _) = field name typ read in
   let required name typ read = field name (Schema.non_null typ) read in
@@ -240,6 +240,7 @@ let world_diff_typ ~range ~retrieval_heat ~(world : _ Graphql_world_memory_and_s
     ~fields:
       [ required "storeState" world.store_state_typ (fun diff -> diff.store_state)
       ; required "observerLimits" world.observer_limits_typ (fun _ -> ())
+      ; Graphql_world_memory_review.history_field reviews
       ; required "observedRev" Schema.int (fun diff -> diff.observed_rev)
       ; required "range" range (fun diff -> diff.range)
       ; required "totalClaimsNow" Schema.int (fun diff -> diff.total_claims_now)
@@ -419,7 +420,7 @@ let keeper_diff_typ ~range ~retrieval_heat ~writer_typ =
       ]
 ;;
 
-let make_fields
+let make_fields ~reviews
     ~(authorize :
        _ -> parent:string -> field:string -> (authorized, Gql_field_error.t) result)
     ~(world : _ Graphql_world_memory_and_skills.fields) =
@@ -432,7 +433,7 @@ let make_fields
   in
   let keeper_as_unavailable = Schema.add_type keeper_result unavailable in
   let world_result = Schema.union "WorldMemoryDiffResult" in
-  let world_as_diff = Schema.add_type world_result (world_diff_typ ~range ~retrieval_heat ~world) in
+  let world_as_diff = Schema.add_type world_result (world_diff_typ ~reviews ~range ~retrieval_heat ~world) in
   let world_as_unavailable = Schema.add_type world_result unavailable in
   let open Result.Syntax in
   [ Schema.io_field "keeperMemoryDiff"

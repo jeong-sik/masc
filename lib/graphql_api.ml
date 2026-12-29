@@ -990,6 +990,7 @@ let execution =
     ~mutations:
       (Graphql_mounted_fields.patchbay_mutation_fields @ Graphql_mounted_fields.storage_mutation_fields @ Graphql_mounted_fields.wiki_bundle.mutation_fields
       @ Graphql_mounted_fields.web_push_mutation_fields
+      @ [ Graphql_mounted_fields.save_world_memory_review ]
       @ Graphql_mounted_fields.board_mutation_fields
       @ Graphql_mounted_fields.goal_mutation_fields
       @ Graphql_prompt_writes.mutation_fields)

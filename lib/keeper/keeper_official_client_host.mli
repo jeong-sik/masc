@@ -337,9 +337,10 @@ val transmitted_carrier_receipt :
 type resume_delivery =
   { prompt : string
   ; block_actions : (Prompt_block_id.t * Runtime_prompt_delivery.action) list
-    (** How this prompt represents its individually identified current-turn
-        blocks, including blocks left out because the session holds them.
-        Never labels opaque carriers or private connector memory. *)
+    (** Decisions about individual blocks when building the User prompt.
+        Includes System observations routed here and blocks omitted after
+        earlier delivery. Excludes observations handled by a separate
+        Developer packet, opaque carriers and private connector memory. *)
   ; held_context : Keeper_official_client_session_store.held_context list
   ; unchanged_sections : Keeper_context_layers.source list
     (** World State sections the prompt left out because the session holds

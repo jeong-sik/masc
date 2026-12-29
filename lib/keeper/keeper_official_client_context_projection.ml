@@ -914,14 +914,15 @@ let rec rendered_messages = function
 
 (* Project the very same choices that render the outgoing message. Neither
    an identical digest nor a smaller prompt proves which pieces went out.
-   The System packet has its own delivery path. Private connector sections
-   are removed from the captured World State, so omit that block's action. *)
+   The caller already excludes observations sent via the Developer packet.
+   Others go through this User prompt even when issued as System observations.
+   Private connector sections are removed from the captured World State,
+   so omit that block's action. *)
 let resume_block_action ~private_world (item, delivery) =
-  match item.source, block_id item with
-  | Issued_system_observation _, _ | (Message_context | Turn_observation _), None -> None
-  | (Message_context | Turn_observation _), Some Prompt_block_id.Dynamic_context
-    when private_world -> None
-  | (Message_context | Turn_observation _), Some id ->
+  match block_id item with
+  | None -> None
+  | Some id when private_world && Prompt_block_id.equal id Dynamic_context -> None
+  | Some id ->
     let action : Runtime_prompt_delivery.action =
       match delivery with
       | Already_held -> Held

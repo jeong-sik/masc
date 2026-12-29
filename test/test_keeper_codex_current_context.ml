@@ -760,14 +760,17 @@ let injected_developer_text rows =
 let test_issued_system_updates_do_not_reinject_standing_base () =
   with_fixture @@ fun ~run ~capture ~reports:_ ->
   let instructions = "STANDING_KEEPER_BASE: preserve the host authority." in
-  let send ?(instructions = instructions) ?refresh observations =
+  let send ?(instructions = instructions) ?refresh ?(user_blocks = []) observations =
     let before = List.length (read_requests capture) in
     let attempt = run ~instructions ~system_observations:observations
         ~world:"Current independent world context" () in
     successful attempt;
     let result = Result.get_ok attempt.outcome.result in
     let actual = match (Option.get result.runtime_observation).codex_session with
-      | Some (Codex_resume delivery) -> Some delivery.system_refresh
+      | Some (Codex_resume delivery) ->
+        check bool "only blocks considered for User delivery are recorded" true
+          (delivery.blocks = user_blocks);
+        Some delivery.system_refresh
       | Some (Codex_start _) -> None
       | None -> fail "completed Codex turn lost its session decision"
     in
@@ -795,7 +798,9 @@ let test_issued_system_updates_do_not_reinject_standing_base () =
   let returned = send ~refresh:Observations_only Keeper_context_assembly.[Active_goals "GOAL_NEXT"] in
   check bool "removed then returned Goal is delivered again" true
     (String_util.contains_substring (injected_developer_text returned) "GOAL_NEXT");
-  let unchanged = send ~refresh:No_refresh Keeper_context_assembly.[Active_goals "GOAL_NEXT"] in
+  let unchanged = send ~refresh:No_refresh
+      ~user_blocks:[Prompt_block_id.Active_goals, Runtime_prompt_delivery.Held]
+      Keeper_context_assembly.[Active_goals "GOAL_NEXT"] in
   check string "settled unchanged observations need no injection" ""
     (injected_developer_text unchanged);
   let changed_base = send ~instructions:"REPLACEMENT_STANDING_BASE" ~refresh:Full_system [] in
@@ -806,7 +811,12 @@ let test_issued_system_updates_do_not_reinject_standing_base () =
     (String_util.contains_substring replaced (Prompt_block_id.to_string block)))
     Prompt_block_id.[Constitution_amendments; Active_goals; Direct_input_source];
   check bool "removed Goal is not part of the new snapshot" false
-    (String_util.contains_substring replaced "GOAL_NEXT")
+    (String_util.contains_substring replaced "GOAL_NEXT");
+  let fallback = send ~refresh:Full_system
+      ~user_blocks:[Prompt_block_id.Goals_awaiting_proof, Runtime_prompt_delivery.Whole]
+      Keeper_context_assembly.[Goals_awaiting_proof "PENDING_PROOF"] in
+  check bool "a non-standing observation also reaches the current User prompt" true
+    (String_util.contains_substring (turn_text fallback) "PENDING_PROOF")
 
 let test_native_compaction_keeps_issued_system_components () =
   with_fixture ~compact_resume:true ~compact_item:true @@ fun ~run ~capture ~reports:_ ->

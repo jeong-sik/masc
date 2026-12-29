@@ -1471,7 +1471,10 @@ absolute turn together — rather than joining nearby timestamps.
   see how the host built the input on the completed attempt. The System row
   describes any additional Developer packet for System updates. It separates
   a complete refresh, a snapshot of standing observations and no refresh.
-  The other rows describe individual current-turn blocks in the User input.
+  The other rows describe decisions made while building the User input.
+  An observation originally issued as System can appear here when the
+  host routes it through the User prompt. Observations handled by a
+  separate Developer snapshot have no second entry in the User rows.
   The host can send a whole block, send selected facts or sections with a
   notice, or omit a block already delivered to the session. Some blocks go
   out every turn even when their contents match. Opaque carriers and World

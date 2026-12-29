@@ -82,7 +82,7 @@ function ResumeDelivery({ delivery }: { readonly delivery: CodexResume }) {
         `)}
       </dl>
       ${delivery.blocks.length === 0 && html`<p>블록별 전달 기록이 없습니다.</p>`}
-      <p>System은 기본 설정 외에 보낸 갱신 내역입니다. 추가 맥락은 호스트가 이번 요청에서 구분한 블록만 표시합니다. 블록별 캐시 적중 여부는 알 수 없습니다.</p>
+      <p>System은 별도 Developer 입력으로 보낸 갱신 내역입니다. 다른 행은 호스트가 User 입력을 만들 때 구분한 블록입니다. 블록별 캐시 적중 여부는 알 수 없습니다.</p>
     </details>
   `
 }

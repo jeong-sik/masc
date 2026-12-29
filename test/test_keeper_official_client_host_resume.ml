@@ -206,10 +206,24 @@ let test_a_changed_system_goal_reaches_a_held_official_session () =
   check string "changed Goal is a distinct User observation before the owner request"
     ("USER:\n" ^ Host.encode_history_message (Agent_core.Types.user_msg new_text) ^ "\n\n" ^ owner)
     delivery.prompt;
+  let goal_action (result : Host.resume_delivery) =
+    List.assoc_opt Prompt_block_id.Active_goals result.block_actions
+  in
+  check bool "a changed Goal carried in User has a delivery record" true
+    (goal_action delivery = Some Runtime_prompt_delivery.Whole);
+  let separate =
+    Host.resume_prompt ~turn_observation:None ~goal:owner ~held ~composed_context:second
+      ~system_observations_in_developer:[ A.Active_goals new_text ] second_prepared.messages
+  in
+  check string "a separately delivered Goal has no User copy" owner separate.prompt;
+  check bool "a separately delivered Goal is not recorded as held in User" true
+    (Option.is_none (goal_action separate));
   List.iter (fun marker -> check bool "held non-Goal world state is not rebroadcast" false
     (contains delivery.prompt marker)) ["TASK";"GATE";"LANE";"BASE_INSTRUCTIONS";first_text];
   let repeated = resume second second_prepared delivery.held_context in
   check string "the updated revision is subsequently held" owner repeated.prompt;
+  check bool "the prior User delivery explains the omission" true
+    (goal_action repeated = Some Runtime_prompt_delivery.Held);
   let absent, absent_prepared = prepare None in
   let added = resume second second_prepared
       (Host.start_held_context ~turn_observation:None ~composed_context:absent absent_prepared.messages) in

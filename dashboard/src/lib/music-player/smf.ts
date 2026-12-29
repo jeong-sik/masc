@@ -155,6 +155,29 @@ function meterOf(tick: number, body: Bytes): Meter {
 
 const byTick = (a: { readonly tick: number }, b: { readonly tick: number }) => a.tick - b.tick
 
+function sameBytes(previous: Uint8Array, next: Uint8Array): boolean {
+  if (previous.byteLength !== next.byteLength) return false
+  for (let i = 0; i < previous.byteLength; i++) if (previous[i] !== next[i]) return false
+  return true
+}
+
+/** A player can change speed, seek or move a loop without changing the
+ * file. A maker may also edit its own buffer, so compare with a private
+ * snapshot, even when the same typed array comes back. */
+export function playingMidi() {
+  let last: { bytes: Uint8Array; file: Smf } | undefined
+  return {
+    read(input: Uint8Array): Smf {
+      if (last && sameBytes(last.bytes, input)) return last.file
+      const bytes = new Uint8Array(input)
+      const file = readSmf(bytes)
+      last = { bytes, file }
+      return file
+    },
+    clear(): void { last = undefined },
+  }
+}
+
 export function readSmf(bytes: Uint8Array): Smf {
   const file = new Bytes(bytes, 0, bytes.byteLength)
   if (file.left < 14 || file.name() !== 'MThd') throw new Error('MIDI 파일이 아닙니다.')

@@ -130,6 +130,10 @@ let disk_alert t =
 (* The turns of every company added up. The series end at the same hour, and a
    shorter one starts later. *)
 let fleet_trend t =
+  if List.exists (fun (group : Keeper_companies.company_group) -> not group.turns_complete)
+       t.groups
+  then [||]
+  else
   let series =
     List.map
       (fun (group : Keeper_companies.company_group) ->

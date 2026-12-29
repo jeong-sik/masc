@@ -843,6 +843,7 @@ let make_populated_model ~cols ~rows ~lang =
             verifications_passed_24h = Observed.known ~observed_at:now_mono 31;
             verifications_rejected_24h = Observed.known ~observed_at:now_mono 3;
             board_posts_24h = Observed.known ~observed_at:now_mono 19;
+            turns_coverage = Observed.unreported;
             turns_24h = Observed.known ~observed_at:now_mono 412;
             cost_24h_usd = Observed.known ~observed_at:now_mono 108.78;
           };

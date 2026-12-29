@@ -834,10 +834,13 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                     : html`
                       <div className="pulse-fleet-groups">
                         ${fleetGroups.map((group, groupIndex) => {
-                          const turnFmt = formatCompactCount(group.turnsInWindow)
-                          const okTurns = group.okTurnsInWindow ?? group.turnsInWindow
-                          const restedTurns = group.restedTurnsInWindow ?? 0
-                          const failedTurns = group.failedTurnsInWindow ?? 0
+                          const turnFmt = group.observedTurns === null ? null : formatCompactCount(group.observedTurns)
+                          const partial = group.turnsInWindow === null
+                          const scope = group.group === undefined ? '그룹 미확인'
+                            : `전체 기간 관측 ${group.completeKeepers}/${group.targetKeepers}명`
+                          const okTurns = group.okTurnsInWindow
+                          const restedTurns = group.restedTurnsInWindow
+                          const failedTurns = group.failedTurnsInWindow
                           const restingCount = group.restingCount ?? 0
                           const groupLabel = keeperGroupLabel(group.group)
                           const groupKey = group.group === undefined ? 'unknown'
@@ -866,7 +869,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                       className="pulse-pill pulse-pill-button"
                                       data-tone="bad"
                                       data-testid="pulse-failed-turns-chip"
-                                      title=${`성공 ${okTurns} · 휴식 ${restedTurns} · 실패 ${failedTurns}`}
+                                      title=${`${scope} · 성공 ${okTurns} · 휴식 ${restedTurns} · 실패 ${failedTurns}`}
                                       aria-label=${`${groupLabel} 실패 턴 ${failedTurns}`}
                                       aria-controls=${`pulse-failed-turns-${groupIndex}`}
                                       aria-expanded=${openFailedTurns.has(group.group) ? 'true' : 'false'}
@@ -884,10 +887,10 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                   `}
                                   <span
                                     className="pulse-pill"
-                                    data-tone="brass"
-                                    title=${`24h 턴 총 ${turnFmt.exact} (성공 ${okTurns} · 휴식 ${restedTurns} · 실패 ${failedTurns})`}
+                                    data-tone=${partial ? 'warn' : 'brass'}
+                                    title=${turnFmt ? `${scope} · 관측 ${turnFmt.exact}턴 (성공 ${okTurns} · 실패 ${failedTurns}) · 휴식 ${restedTurns}회 제외` : scope}
                                   >
-                                    24시간 ${turnFmt.short}턴
+                                    ${turnFmt ? `${partial ? '부분 집계' : '24시간'} ${turnFmt.short}턴` : '턴 미보고'}
                                   </span>
                                   <button
                                     type="button"
@@ -976,6 +979,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
 
                               ${openSparklines.has(group.group) && html`
                                 <div className="pulse-spark-wrap">
+                                  ${partial && html`<p>${scope} · 모든 구성원의 기록이 있는 구간만 표시합니다.</p>`}
                                   <${UPlotChart}
                                     id=${`pulse-spark-${groupKey}`}
                                     title=${`${groupLabel} · 24h 턴 추이`}

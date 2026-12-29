@@ -27,6 +27,7 @@ type company_group = {
   ssh_count : int;
   docker_count : int;
   turns_24h : int;
+  turns_complete : bool;
   cost_24h_usd : float;
   sparkline_24h : float list;
 }
@@ -112,6 +113,7 @@ let group_by_company ?(attention = []) ?(sandbox_profiles = [])
         let ssh_count = ref 0 in
         let docker_count = ref 0 in
         let turns_24h = ref 0 in
+        let complete = ref 0 in
         let cost_24h_usd = ref 0.0 in
         let spark_sums = ref None in
         List.iter
@@ -149,6 +151,7 @@ let group_by_company ?(attention = []) ?(sandbox_profiles = [])
             | Some now, Some tbl -> (
                 match Hashtbl.find_opt tbl k.Wire_keepers_roster.name with
                 | Some pulse ->
+                    if Wire_turn_pulse.covers_window ~now_unix:now pulse then incr complete;
                     let counts = Wire_turn_pulse.aligned_24h_slot_counts ~now_unix:now pulse in
                     let out =
                       match !spark_sums with
@@ -176,10 +179,11 @@ let group_by_company ?(attention = []) ?(sandbox_profiles = [])
                 | Some c -> cost_24h_usd := !cost_24h_usd +. c
                 | None -> ())))
           members;
+        let turns_complete = !complete = List.length members in
         let sparkline_24h =
           match !spark_sums with
-          | Some arr -> Array.to_list arr
-          | None -> []
+          | Some arr when turns_complete -> Array.to_list arr
+          | Some _ | None -> []
         in
         {
           company;
@@ -193,6 +197,7 @@ let group_by_company ?(attention = []) ?(sandbox_profiles = [])
           ssh_count = !ssh_count;
           docker_count = !docker_count;
           turns_24h = !turns_24h;
+          turns_complete;
           cost_24h_usd = !cost_24h_usd;
           sparkline_24h;
         }

@@ -1323,7 +1323,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
   Alcotest.(check (pair (option int) (option (float 0.)))) "observed zero survives nonempty model metrics"
     (Some 0, None) (counts (Tool_usage.publish ~observed_at:t1 idle Tool_usage.empty));
   let hero = Pulse_scorecard.pulse_hero_metrics m7 in
-  Alcotest.(check (option int)) "hero turns_24h = 10" (Some 10)
+  Alcotest.(check (option int)) "one hour of roster data cannot measure the full day" None
     (Observed.to_option hero.turns_24h);
   Alcotest.(check (option int)) "hero tool_calls_24h = 120" (Some 120)
     (Observed.to_option hero.tool_calls_24h);
@@ -1493,6 +1493,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
           verifications_passed_24h = Observed.unreported;
           verifications_rejected_24h = Observed.unreported;
           board_posts_24h = Observed.unreported;
+          turns_coverage = Observed.unreported;
           turns_24h = Observed.unreported;
           cost_24h_usd = Observed.unreported;
         };

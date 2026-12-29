@@ -50,11 +50,11 @@ val set_wall_unix : float -> Fleet_state.t -> Fleet_state.t
 
 val sparkline_24h : now_unix:float -> keeper:string -> Fleet_state.t -> float list
 (** 48 half-hour slots ending at the slot holding [now_unix] for [keeper]'s
-    turn pulse, or [[]] when [keeper] has no turn pulse. *)
+    turn pulse, or [[]] when the reading is stale or incomplete. *)
 
 val keeper_turns_24h : now_unix:float -> keeper:string -> Fleet_state.t -> int option
 (** Executed turns ([ok + failed]) in the 24h window ending at [now_unix] for
-    [keeper], or [None] when [keeper] has no turn pulse. *)
+    [keeper], or [None] when the reading is stale or incomplete. *)
 
 val tasks_done_24h_by : Fleet_state.t -> (string -> int) option
 (** How many Tasks a name finished in the last 24 hours, from the count behind

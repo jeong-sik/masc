@@ -584,6 +584,11 @@ let test_v25_data_pipeline_decoders () =
                     "verificationsRejected24h": null,
                     "boardPosts24h": null,
                     "turns24h": 3,
+                    "turns24hCoverage": {
+                      "asOf": 1795252000.0, "windowStart": 1795167000.0,
+                      "targetKeepers": 1, "invalidDeclarations": 0, "observedKeepers": 1,
+                      "completeKeepers": 1, "latestKnownSince": 1795166000.0, "observedTurns": 3
+                    },
                     "cost24hUsd": null
                   },
                   "groups": []

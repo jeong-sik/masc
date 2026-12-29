@@ -79,6 +79,7 @@ import type {
   PulseKeeperRow,
   PulseShellSnapshot,
   PulseTurnFailureStreak,
+  PulseTurnCoverage,
   PulseWorldMemory,
 } from './types'
 import { isRecord } from '../../lib/type-guards'
@@ -116,6 +117,16 @@ const pulseDataShellQuery = graphql`
         unansweredRejections
         oldestUnansweredRejectionAt
         turns24h
+        turns24hCoverage {
+          asOf
+          windowStart
+          targetKeepers
+          invalidDeclarations
+          observedKeepers
+          completeKeepers
+          latestKnownSince
+          observedTurns
+        }
         verificationsPassed24h
         verificationsRejected24h
       }
@@ -127,6 +138,20 @@ const pulseDataShellQuery = graphql`
     }
   }
 `
+
+function validTurnCoverage(total: number | null, coverage: PulseTurnCoverage | null): boolean {
+  if (coverage === null) return total === null
+  if (!isRecord(coverage)) return false
+  const { asOf, windowStart, targetKeepers, invalidDeclarations, observedKeepers, completeKeepers, latestKnownSince, observedTurns } = coverage
+  if (![targetKeepers, invalidDeclarations, observedKeepers, completeKeepers].every((n) => Number.isSafeInteger(n) && n >= 0)
+    || observedKeepers + invalidDeclarations > targetKeepers || completeKeepers > observedKeepers
+    || !Number.isFinite(asOf) || !Number.isFinite(windowStart) || windowStart > asOf) return false
+  if (observedKeepers === 0) return observedTurns === null && latestKnownSince === null && total === null
+  return observedTurns !== null && Number.isSafeInteger(observedTurns) && observedTurns >= 0
+    && latestKnownSince !== null && Number.isFinite(latestKnownSince) && latestKnownSince <= asOf
+    && (latestKnownSince <= windowStart) === (completeKeepers === observedKeepers)
+    && total === (completeKeepers === targetKeepers ? observedTurns : null)
+}
 
 export function mapRelayPulseShell(
   shell: PulseDataShellQuery$data['dashboardShell'] | null | undefined,
@@ -156,6 +181,9 @@ export function mapRelayPulseShell(
     })
   }
   const scorecard = shell.scorecard24h
+  if (!validTurnCoverage(scorecard.turns24h, scorecard.turns24hCoverage)) {
+    return err(decodeFailed('턴 수와 관측 범위가 일치하지 않습니다.', 'invalid_dashboard_shell'))
+  }
   return ok({
     generated_at: asNonEmptyString(shell.generatedAt),
     project: asNonEmptyString(shell.status.project),
@@ -167,7 +195,8 @@ export function mapRelayPulseShell(
       tasks_in_progress: asFiniteNumber(scorecard.tasksInProgress),
       unanswered_rejections: asFiniteNumber(scorecard.unansweredRejections),
       oldest_unanswered_rejection_at: asNonEmptyString(scorecard.oldestUnansweredRejectionAt),
-      turns_24h: asFiniteNumber(scorecard.turns24h),
+      turns_24h: scorecard.turns24h,
+      turns_coverage: scorecard.turns24hCoverage,
       verifications_passed_24h: asFiniteNumber(scorecard.verificationsPassed24h),
       verifications_rejected_24h: asFiniteNumber(scorecard.verificationsRejected24h),
     },

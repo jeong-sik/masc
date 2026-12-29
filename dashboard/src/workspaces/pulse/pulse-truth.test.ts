@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { completeCoverage } from '../../test-support/pulse-graphql'
 import { GoalSourceUnavailableError } from '../../api/dashboard-goals'
 import {
   mapRelayPulseGoals,
@@ -117,6 +118,7 @@ describe('tool approvals', () => {
   })
 })
 
+
 describe('mapRelayPulseShell', () => {
   it('maps full DashboardShell fields including counts, scorecard24h, and groups', () => {
     const res = mapRelayPulseShell({
@@ -130,6 +132,7 @@ describe('mapRelayPulseShell', () => {
         unansweredRejections: 1,
         oldestUnansweredRejectionAt: '2026-12-06T22:00:00Z',
         turns24h: 320,
+        turns24hCoverage: completeCoverage(320, 5),
         verificationsPassed24h: 7,
         verificationsRejected24h: 2,
       },
@@ -152,6 +155,7 @@ describe('mapRelayPulseShell', () => {
           unanswered_rejections: 1,
           oldest_unanswered_rejection_at: '2026-12-06T22:00:00Z',
           turns_24h: 320,
+          turns_coverage: completeCoverage(320, 5),
           verifications_passed_24h: 7,
           verifications_rejected_24h: 2,
         },
@@ -171,6 +175,7 @@ describe('mapRelayPulseShell', () => {
       unansweredRejections: null,
       oldestUnansweredRejectionAt: null,
       turns24h: null,
+      turns24hCoverage: null,
       verificationsPassed24h: null,
       verificationsRejected24h: null,
     }
@@ -187,6 +192,22 @@ describe('mapRelayPulseShell', () => {
       expect(notCounted.value.scorecard.oldest_unanswered_rejection_at).toBeNull()
       expect(notCounted.value.scorecard.turns_24h).toBeNull()
     }
+
+    const readTurns = (turns24h: number | null) => mapRelayPulseShell({
+      generatedAt: '2026-12-07T00:00:00Z',
+      status: { project: 'masc', version: null },
+      counts: { configuredKeepers: 2 },
+      scorecard24h: {
+        ...uncounted, turns24h,
+        turns24hCoverage: { ...completeCoverage(0), targetKeepers: 2 },
+      },
+      groups: [],
+    })
+    expect(readTurns(null)).toMatchObject({
+      ok: true,
+      value: { scorecard: { turns_24h: null, turns_coverage: { observedTurns: 0, observedKeepers: 1 } } },
+    })
+    expect(readTurns(0).ok).toBe(false)
 
     const mismatchedGroup = mapRelayPulseShell({
       generatedAt: '2026-12-07T00:00:00Z',

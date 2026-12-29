@@ -26,6 +26,9 @@ val turn_slot_seconds : int
 val pulse_window_slots_24h : int
 (** 48 half-hour slots covering the last 24 hours. *)
 
+val covers_window : now_unix:float -> turn_pulse -> bool
+(** The history spans the first slot. Otherwise a sum is only a subtotal. *)
+
 val sparkline_24h_of_pulse : now_unix:float -> turn_pulse -> float list
 (** 48 half-hour slots ending at the slot holding [now_unix], oldest first.
     Each slot counts executed turns ([ok + failed]); quiet slots are [0.0],

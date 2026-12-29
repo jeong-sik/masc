@@ -146,6 +146,7 @@ let populated_model ~cols ~rows ~lang =
       verifications_passed_24h = obs 31;
       verifications_rejected_24h = obs 3;
       board_posts_24h = obs 19;
+      turns_coverage = Observed.unreported;
       turns_24h = obs 1420;
       cost_24h_usd = obs 108.78;
     }

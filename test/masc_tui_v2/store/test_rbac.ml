@@ -77,6 +77,7 @@ let sample_shell () : Wire_dashboard_shell.dashboard_shell =
         verifications_passed_24h = Observed.unreported;
         verifications_rejected_24h = Observed.unreported;
         board_posts_24h = Observed.unreported;
+        turns_coverage = Observed.unreported;
         turns_24h = Observed.unreported;
         cost_24h_usd = Observed.unreported;
       };

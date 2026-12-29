@@ -478,7 +478,10 @@ let company_group_header_row ~(model : Model.t) ~(theme : Theme.t) ~collapsed
     else ""
   in
   let turns_s =
-    if grp.turns_24h > 0 then Printf.sprintf "%dt" grp.turns_24h else ""
+    if grp.turns_24h <= 0 then ""
+    else
+      let prefix = if grp.turns_complete then "" else Ops_common.say model ~ko:"부분 " ~en:"partial " in
+      Printf.sprintf "%s%dt" prefix grp.turns_24h
   in
   let summary_parts =
     List.filter

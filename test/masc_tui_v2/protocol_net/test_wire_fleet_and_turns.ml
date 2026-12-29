@@ -27,6 +27,11 @@ let test_wire_fleet () =
               "verificationsRejected24h": null,
               "boardPosts24h": null,
               "turns24h": null,
+              "turns24hCoverage": {
+                "asOf": 1795252000.0, "windowStart": 1795167000.0,
+                "targetKeepers": 4, "invalidDeclarations": 1, "observedKeepers": 2,
+                "completeKeepers": 1, "latestKnownSince": 1795251400.0, "observedTurns": 0
+              },
               "cost24hUsd": null
             },
             "groups": [
@@ -41,6 +46,11 @@ let test_wire_fleet () =
   let shell = expect_ok "dashboard shell" (Wire_dashboard_shell.decode_dashboard_shell ~observed_at:t0 shell_json) in
   Alcotest.(check (option int)) "scorecard tasks_done_24h" (Some 14)
     (Observed.to_option shell.scorecard_24h.tasks_done_24h);
+  let partial = Option.get (Observed.to_option shell.scorecard_24h.turns_coverage) in
+  Alcotest.(check (option int)) "partial zero is measured" (Some 0) partial.observed_turns;
+  Alcotest.(check (option int)) "partial zero is not a total" None
+    (Observed.to_option shell.scorecard_24h.turns_24h);
+  Alcotest.(check int) "a rejected declaration stays visible" 1 partial.invalid_declarations;
   Alcotest.(check (list (option string))) "shell group identities"
     [ Some "review"; Some "wkbl"; None ]
     (List.map (fun (row : Wire_dashboard_shell.shell_group) -> row.group) shell.groups);

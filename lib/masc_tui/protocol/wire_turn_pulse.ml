@@ -30,6 +30,10 @@ let pulse_window_bounds ~now_unix =
   in
   (window_start, current_slot)
 
+let covers_window ~now_unix (pulse : turn_pulse) =
+  let start, _ = pulse_window_bounds ~now_unix in
+  Float.is_finite pulse.known_since && pulse.known_since <= Float.of_int start
+
 let aligned_24h_slot_counts ~now_unix { slots; known_since = _ } =
   let window_start, current_slot = pulse_window_bounds ~now_unix in
   let counts = Array.make pulse_window_slots_24h 0 in

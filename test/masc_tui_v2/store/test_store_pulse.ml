@@ -341,6 +341,7 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
           verifications_passed_24h = Observed.unreported;
           verifications_rejected_24h = Observed.unreported;
           board_posts_24h = Observed.unreported;
+          turns_coverage = Observed.unreported;
           turns_24h = Observed.unreported;
           cost_24h_usd = Observed.unreported;
         };
@@ -386,8 +387,7 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
     Observed.absent
     (Fleet_roster.apply_shell ~observed_at:t0
        (shell_with_turns Observed.absent) m0.fleet);
-  check_turns "known roster count stays useful when shell fails"
-    (Observed.known ~observed_at:Clock.Mono.zero 4)
+  check_turns "roster cannot override a shell failure" failed
     { fleet with shell = failed };
   let reported_zero = Observed.known ~observed_at:t0 0 in
   check_turns "reported zero takes precedence over roster count" reported_zero
@@ -425,9 +425,38 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
   Alcotest.(check int) "no-pulse keeper sparkline is empty" 0
     (List.length
        (Fleet_roster.sparkline_24h ~now_unix ~keeper:"no-pulse-keeper" fleet));
-  (* Fleet total_turns_24h and company_groups sum only in-window turns. *)
-  Alcotest.(check (option int)) "fleet total_turns_24h sums in-window turns only"
-    (Some 4) (Fleet_roster.total_turns_24h ~now_unix fleet);
+  check_turns "roster counts do not measure the fleet" Observed.unreported fleet;
+  let incomplete = { recent_pulse with known_since = now_unix -. 600. } in
+  let partial_fleet =
+    { fleet with turn_pulses = Fleet_state.String_map.add "active-keeper" incomplete fleet.turn_pulses }
+  in
+  Alcotest.(check (option int)) "a ten-minute reading has no daily total" None
+    (Fleet_roster.keeper_turns_24h ~now_unix ~keeper:"active-keeper" partial_fleet);
+  let group =
+    List.find (fun (g : Keeper_companies.company_group) -> String.equal g.company "org-a")
+      (Fleet_roster.company_groups ~now_unix partial_fleet)
+  in
+  Alcotest.(check bool) "short history stays partial" false group.turns_complete;
+  Alcotest.(check bool) "missing slots are not a zero trend" true (group.sparkline_24h = []);
+  let coverage : Wire_dashboard_shell.turn_coverage =
+    { as_of = now_unix; window_start = Float.of_int slot_oldest_included;
+      target_keepers = 3; invalid_declarations = 0; observed_keepers = 2;
+      complete_keepers = 1; latest_known_since = Some (now_unix -. 600.);
+      observed_turns = Some 4 }
+  in
+  let partial_shell =
+    { shell_stub with scorecard_24h =
+        { shell_stub.scorecard_24h with turns_24h = Observed.absent;
+          turns_coverage = Observed.known ~observed_at:t0 coverage } }
+  in
+  let partial = Fleet_roster.apply_shell ~observed_at:t0 partial_shell fleet in
+  check_turns "the subtotal has its own field" Observed.absent partial;
+  let failure = Observed.failure ~reason:"offline" ~retryable:true ~at:t1 in
+  let shell = Observed.settle (Observed.answer_failed failure) partial.shell in
+  let hero = Pulse_scorecard.pulse_hero_metrics { m0 with fleet = { partial with shell } } in
+  Alcotest.(check bool) "retained coverage is stale" true (Observed.is_stale hero.turns_coverage);
+  Alcotest.(check (option int)) "retains the original subtotal" (Some 4)
+    (Option.get (Observed.to_option hero.turns_coverage)).observed_turns;
   let org_a =
     List.find
       (fun (g : Keeper_companies.company_group) -> String.equal g.company "org-a")
@@ -448,8 +477,7 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
     "Fleet_pulse_wall ranks in-window active keeper first"
     [ "active-keeper"; "no-pulse-keeper"; "stale-keeper" ]
     ordered_names;
-  (* Advancing wall clock via Msg.Tick past 24h refreshes BOTH Fleet_roster.total_turns_24h
-     AND the cached scorecard (m.fleet.shell.scorecard_24h.turns_24h). *)
+  (* Wall time cannot turn an absent count into a measured zero. *)
   let m1 =
     { m0 with fleet = f_wall } |> Pulse_scorecard.sync_effective_scorecard
   in
@@ -459,15 +487,12 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
     | None -> None
   in
   Alcotest.(check (option int))
-    "scorecard turns_24h starts at 4 before idle Tick" (Some 4)
+    "no observed total before Tick" None
     (scorecard_turns m1);
   let future_unix = now_unix +. (25.0 *. 3600.0) in
   let m2, _ = Update.step ~now:t1 m1 (Msg.Tick { wall_unix = future_unix }) in
   Alcotest.(check (option int))
-    "Tick advancing >24h drops fleet total_turns_24h to 0" (Some 0)
-    (Fleet_roster.total_turns_24h ~now_unix:m2.freshness.last_wall_unix m2.fleet);
-  Alcotest.(check (option int))
-    "Tick advancing >24h refreshes cached scorecard turns_24h to 0" (Some 0)
+    "no invented total after a day without observations" None
     (scorecard_turns m2)
 
 let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =

@@ -160,6 +160,7 @@ let snapshot m ~(reader : Lane_addon_visibility.reader) shown =
       :: ("lifecycle", Lifecycle.state_to_json state)
       :: ("configuration", Option.fold ~none:`Null ~some:Lane_addon_retained_binding.configuration_owner_json binding.Lane_addon_retained_binding.binding_owner)
       :: (fields |> List.remove_assoc "runtime_presence"
+          |> List.remove_assoc Lane_addon_retained_binding.delivery_origin_field
           |> List.remove_assoc "phase" |> List.remove_assoc "lifecycle"
           |> List.remove_assoc "configuration")) in
   let installation (binding : Lane_addon_retained_binding.retained_binding) =

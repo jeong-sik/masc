@@ -223,6 +223,23 @@ let last_observed bindings =
           | Some _ | None -> Some binding) last
     | (Some _ | None), (Lane_addon_superseded.Minted _ | Lane_addon_superseded.Unminted) -> last)
     Installation_map.empty bindings
+let delivery_origin_field = "host_result_origin"
+let delivery_origin (owner : configuration_owner) records =
+  let latest = List.fold_left (fun best (record : retained_binding) ->
+    match record.binding_owner, record.superseded.Lane_addon_superseded.identity with
+    | Some prior, Lane_addon_superseded.Minted _
+      when prior.id = owner.id && prior.revision = owner.revision ->
+        (match best with
+         | Some (id, _, _) when String.compare id record.instance_id >= 0 -> best
+         | Some _ | None -> Some (record.instance_id, prior.source_path, record.binding_fields))
+    | (None | Some _), (Lane_addon_superseded.Unminted | Minted _) -> best) None records in
+  match latest with
+  | None -> Ok owner.source_path
+  | Some (_, path, fields) ->
+      if List.mem_assoc delivery_origin_field fields
+      then Lane_addon_json.text fields delivery_origin_field
+      else Ok path
+
 let authorize_retained_read ~keeper_caller ~bindings ~access json =
   let* fields = Lane_addon_operation.runtime_result (Lane_addon_json.object_ json) in
   let* id = Lane_addon_operation.runtime_result (Lane_addon_json.text fields "instance_id") in

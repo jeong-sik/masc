@@ -105,8 +105,12 @@ let persist ?(attaching = false) m e =
     let proposed = match held with
       | Some row when not e.Lane_addon_instance.stopping -> row.Lane_addon_instance.settle e.Lane_addon_instance.state
       | Some _ | None -> e.Lane_addon_instance.state in
-    let json = `Assoc (Lane_addon_instance.entry_fields_with ~state:proposed ~seq ~output
-      ~action_schema:(Lane_addon_instance.advertised_action_schema e) e) in
+    let fields = Lane_addon_instance.entry_fields_with ~state:proposed ~seq ~output
+      ~action_schema:(Lane_addon_instance.advertised_action_schema e) e in
+    let json = `Assoc (match e.delivery_origin, e.configuration with
+      | Some path, Some owner when path <> owner.source_path ->
+          (Lane_addon_retained_binding.delivery_origin_field, `String path) :: fields
+      | (None | Some _), (None | Some _) -> fields) in
     let write = match Eio.Fiber.get binding_writer_key with
       | Some write -> write
       | None -> (fun ~store ~instance_id json -> Lane_addon_store.save_binding_staged store ~instance_id json) in

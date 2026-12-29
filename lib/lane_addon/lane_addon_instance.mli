@@ -225,6 +225,9 @@ type entry = {
   cancel_exact : (string, exn -> unit) Hashtbl.t;
   mutable max_exact_in_flight : Lane_addon_config.exact_in_flight;
   mutable configuration : Lane_addon_retained_binding.configuration_owner option;
+  delivery_origin : string option;
+  (** Storage address component pinned across renames. Only a declared worker
+      has one. Current access and binding are checked separately. *)
   mutable restart_request : restart_request option;
   webhook_actions : string list;
   input_installations : string list;

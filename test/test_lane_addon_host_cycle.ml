@@ -1785,6 +1785,19 @@ let rest_of_a_retained_result_after_replacement ~manifest answer =
     let marker = result_of "giant-page" worker in
     check string "the page is larger than the frame" "result_exceeds_frame" (text "status" marker);
     let first = match live () with [id] -> id | [] | _ :: _ :: _ -> fail "one worker" in
+    let original = Filename.concat directory "quiz.toml"
+    and renamed = Filename.concat directory "renamed.toml" in
+    let continue request_id =
+      worker.listing := [Lane_addon_host_request.to_json
+        (Read_result {request_id; original_request_id="giant-page"; source_id=Some "board";
+          sha256=text "retained_sha256" marker; offset=0})];
+      publish_lane_change ();
+      await clock (fun () -> delivered request_id worker);
+      text "status" (result_of request_id worker) in
+    Sys.rename original renamed;
+    ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
+    check (list string) "a rename keeps the worker" [first] (live ());
+    check string "the original worker can resume after the rename" "result_chunk" (continue "after-rename");
     ignore (Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
       ~access:Lane_addon_sources.Operator_configuration ~config
       ~operation:Lane_addon_operation.Restart (`Assoc ["instance_id", `String first])
@@ -1792,12 +1805,8 @@ let rest_of_a_retained_result_after_replacement ~manifest answer =
     await clock (fun () ->
       ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
       match live () with [id] -> id <> first && cycles config >= 1 | [] | _ :: _ :: _ -> false);
-    worker.listing := [Lane_addon_host_request.to_json
-      (Read_result {request_id="rest"; original_request_id="giant-page"; source_id=Some "board";
-        sha256=text "retained_sha256" marker; offset=0})];
-    publish_lane_change ();
-    await clock (fun () -> delivered "rest" worker);
-    check string "the replacement's answer" answer (text "status" (result_of "rest" worker)))
+    check string "the replacement's answer" answer (continue "rest");
+    Sys.rename renamed original)
 
 let test_a_replacement_worker_reads_the_rest_of_a_retained_result () =
   rest_of_a_retained_result_after_replacement "result_chunk"

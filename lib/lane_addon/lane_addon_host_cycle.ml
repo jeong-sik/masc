@@ -142,6 +142,11 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
      across the listings of this cycle. *)
   let ends = ref [] and reached = ref 0 in
   let check_live () = if e.Lane_addon_instance.stopping then raise Host_cycle_stopped in
+  (* Only the address component is stable across a rename. Use the current
+     installation, execution revision, reader and binding on every check. *)
+  let delivery_configuration (owner : Lane_addon_retained_binding.configuration_owner) =
+    let source_path = Option.value e.Lane_addon_instance.delivery_origin ~default:owner.source_path in
+    Lane_addon_retained_binding.configuration_owner_json {owner with source_path} in
   let current_owner () : Lane_addon_host_delivery.owner = {
     holder=(match e.Lane_addon_instance.package.state_storage with
       | Persistent -> Lane_addon_host_delivery.Installation (Lane_addon_instance.installation_id e)
@@ -149,7 +154,7 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
     (* Sorted as the declaration's revision is: reordering [binding] keys
        leaves the declaration as it was. *)
     authority=Yojson.Safe.sort (`Assoc [
-      "configuration", Option.fold ~none:`Null ~some:Lane_addon_retained_binding.configuration_owner_json e.Lane_addon_instance.configuration;
+      "configuration", Option.fold ~none:`Null ~some:delivery_configuration e.Lane_addon_instance.configuration;
       "source_access", Lane_addon_sources.access_to_json e.Lane_addon_instance.source_access; "binding", e.Lane_addon_instance.binding]);
   } in
   let owner = current_owner () in

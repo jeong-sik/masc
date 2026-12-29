@@ -11,6 +11,7 @@ import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { makeKeepersTurnsGqlEnvelope } from '../src/test-support/keepers-graphql.ts'
 import { addedEdge, claimChange, fakeWorldLog } from '../src/test-support/world-log-graphql.ts'
 import { exampleObserverLimits, worldMemoryGraphqlBody } from '../src/test-support/world-memory-graphql.ts'
+import { checkLongRead } from './theme-world-read-position.mjs'
 
 // Aim once. Neither a pending network request nor its answer should move
 // the active control away from the pointer or replace the focused node.
@@ -61,6 +62,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify }
   let heldLog
   let heldMap
   let heldDecision
+  let marksAvailable = true
   const decisions = new Map()
   const writes = []
   const reviewAt = seq => decisions.get(seq) ?? {
@@ -108,8 +110,8 @@ export async function checkWorld({ page, origin, size, capture, choose, notify }
       case 'WorldMemoryDiffReadsQuery':
       case 'WorldReaderQuery': {
         if (heldLog) await heldLog.promise
-        log.myReviews = log.changes.filter(row => request.vars.seq == null || request.vars.seq === row.seq)
-          .map(row => reviewAt(row.seq))
+        log.myReviews = marksAvailable ? log.changes.filter(row => request.vars.seq == null || request.vars.seq === row.seq)
+          .map(row => reviewAt(row.seq)) : null
         const body = JSON.stringify({ operationName: request.op, query: (request.op === 'WorldReaderQuery' ? reader : diff).params.text, variables: request.vars })
         return route.fulfill({ json: await log.answer(req.url(), { body }).json() })
       }
@@ -762,4 +764,22 @@ export async function checkWorld({ page, origin, size, capture, choose, notify }
   assert.deepEqual(log.faults, [])
   console.info(size, 'World sent two conflicting current revisions outside the selected period without browser prose')
   console.info(size, 'World kept the dated report on turn replacement, cited live sources and kept a draft pinned on SSE')
+
+  await choose('glass')
+  await page.locator('html[data-dashboard-look="glass"]').waitFor()
+  await checkLongRead({
+    page, origin, size, capture, desk, log, writes,
+    async refresh({ additions, marks }, during) {
+      marksAvailable = marks
+      heldLog = Promise.withResolvers()
+      try {
+        await notifyAndRead({ dataset: 'world_memory', ...(additions && { impact: 'added_only' }) }, 'WorldReaderQuery')
+        await during()
+      } finally {
+        heldLog.resolve()
+        heldLog = undefined
+      }
+    },
+  })
+  assert.equal(questions.length, 7)
 }

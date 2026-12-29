@@ -448,7 +448,7 @@ let test_antigravity_judge_receives_its_system_prompt () =
      check int "Antigravity judge input" 150 usage.Fusion_types.input_tokens;
      check int "Antigravity judge output" 7 usage.output_tokens;
      check string "the client's synthesis is parsed" "ship B"
-       synthesis.Fusion_types.resolved_answer
+       synthesis.Fusion_attribution.synthesis.resolved_answer
    | Error (failure, _usage) ->
      failf "the Antigravity judge should synthesize, got %s"
        (Fusion_types.judge_failure_text failure));

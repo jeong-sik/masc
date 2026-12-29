@@ -27,7 +27,7 @@ module type Judge_effect = sig
          (Fusion_types.tool_trace_actor * (Fusion_types.tool_trace -> unit))
     -> ?seat_route:(Fusion_types.judge_role * (Fusion_types.seat_route -> unit))
     -> unit
-    -> ( Fusion_types.judge_synthesis * Fusion_types.usage
+    -> ( Fusion_attribution.checked * Fusion_types.usage
        , Fusion_types.judge_failure * Fusion_types.usage )
        result
 
@@ -41,13 +41,13 @@ module type Judge_effect = sig
     -> judge_model:string
     -> question:string
     -> panel:Fusion_types.panel_outcome list
-    -> priors:(string * Fusion_types.judge_synthesis) list
+    -> priors:(string * Fusion_attribution.checked) list
     -> web_tools:bool
     -> ?tool_trace:
          (Fusion_types.tool_trace_actor * (Fusion_types.tool_trace -> unit))
     -> ?seat_route:(Fusion_types.judge_role * (Fusion_types.seat_route -> unit))
     -> unit
-    -> ( Fusion_types.judge_synthesis * Fusion_types.usage
+    -> ( Fusion_attribution.checked * Fusion_types.usage
        , Fusion_types.judge_failure * Fusion_types.usage )
        result
 end
@@ -78,8 +78,8 @@ let compute_for_patch ~base_dir ~sw ~net ~(plan : Fusion_seat_graph.plan)
     let selected = List.map (fun id -> List.assoc id panels_by_id) step.panel_inputs in
     let dependencies = List.map (fun role -> let identity,outcome,_ = List.assoc role prior in identity,outcome) step.judge_inputs in
     let successful = List.filter_map (function
-      | _,T.Judge_failed _ -> None
-      | name,T.Synthesized row -> Some (name,row.synthesis)) dependencies in
+      | _,Error _ -> None
+      | name,Ok (checked, _) -> Some (name, checked)) dependencies in
     (* The preset's quorum covers the run. Once it is met, a judge may use
        only its own connected evidence, which can consist entirely of priors. *)
     let unavailable = match quorum with
@@ -87,8 +87,8 @@ let compute_for_patch ~base_dir ~sw ~net ~(plan : Fusion_seat_graph.plan)
       | None when successful <> [] || T.answered_of selected <> [] -> None
       | None ->
           let failure = List.find_map (function
-            | _, T.Judge_failed row -> Some row.failure
-            | _, T.Synthesized _ -> None) dependencies in
+            | _, Error (failure, _) -> Some failure
+            | _, Ok _ -> None) dependencies in
           Some (Option.value failure ~default:(T.Panels_unavailable
             (T.No_panel_answers {total=List.length selected}))) in
     let spec = step.spec in
@@ -106,19 +106,22 @@ let compute_for_patch ~base_dir ~sw ~net ~(plan : Fusion_seat_graph.plan)
             ~question ~panel:selected ~web_tools:spec.jweb_tools
             ~tool_trace:(T.Judge_actor {role=step.role;identity},record_trace)
             ~seat_route:(step.role,record judge_routes) (),true in
-    let node = match outcome with
-      | Ok (synthesis,usage) -> T.Synthesized {role=step.role;synthesis;usage}
-      | Error (failure,usage) -> T.Judge_failed {failed_role=step.role;failure;usage} in
-    step.role,(identity,node,attempted) in
+    step.role,(identity,outcome,attempted) in
   let finished = List.fold_left (fun prior wave ->
       prior @ Eio.Fiber.List.map (run_step prior) wave) [] plan.judge_waves in
-  let judges = List.filter_map (fun (_,(_,node,attempted)) -> if attempted then Some node else None) finished in
+  let judges = List.filter_map (fun (role,(_,outcome,attempted)) ->
+    if not attempted then None
+    else match outcome with
+      | Ok (checked,usage) ->
+        Some (T.Synthesized {role; synthesis=checked.Fusion_attribution.synthesis; usage})
+      | Error (failure,usage) -> Some (T.Judge_failed {failed_role=role;failure;usage})) finished in
   List.iter Fusion_metrics.record_judge_execution judges;
   let judge_usage = List.fold_left (fun total node ->
       T.add_usage total (match node with T.Synthesized row -> row.usage | T.Judge_failed row -> row.usage)) T.zero_usage judges in
   let _,terminal,_ = List.assoc plan.terminal finished in
   let judge = match terminal with
-    | T.Synthesized row -> Ok row.synthesis | T.Judge_failed row -> Error row.failure in
+    | Ok (checked, _) -> Ok checked.Fusion_attribution.synthesis
+    | Error (failure, _) -> Error failure in
   let seat_routes = !panel_routes @ List.filter_map (fun (role,_) ->
       List.find_opt (fun (route:T.seat_route) -> T.equal_seat route.seat (T.Judge_seat role)) !judge_routes) finished in
   Ok {T.question;panel;judges;judge;judge_usage;tool_trace=T.merge_tool_traces (List.rev !traces);seat_routes}

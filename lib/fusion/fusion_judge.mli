@@ -73,7 +73,7 @@ val run
        (Fusion_types.tool_trace_actor * (Fusion_types.tool_trace -> unit))
   -> ?seat_route:(Fusion_types.judge_role * (Fusion_types.seat_route -> unit))
   -> unit
-  -> ( Fusion_types.judge_synthesis * Fusion_types.usage
+  -> ( Fusion_attribution.checked * Fusion_types.usage
      , Fusion_types.judge_failure * Fusion_types.usage )
      result
 
@@ -81,20 +81,18 @@ val run
     실패 양 분기 모두에 묶는다. 파싱 실패 시 usage를 버리면 실행 합계가 그 비용을
     빠뜨리므로(적대 리뷰 #22087 §1), 이 부착을 단일 지점으로 강제한다. 순수. *)
 val attach_usage
-  :  (Fusion_types.judge_synthesis, string) result
+  :  ('a, string) result
   -> Fusion_types.usage
-  -> ( Fusion_types.judge_synthesis * Fusion_types.usage
+  -> ( 'a * Fusion_types.usage
      , Fusion_types.judge_failure * Fusion_types.usage )
      result
 
-(** JOJ(judge-of-judges) meta 심판 프롬프트를 구성한다. [compose_prompt]의 질문+패널
-    블록에 더해, 앞 심판들의 종합 [priors]((정체성, synthesis) 쌍)를 각각
-    [<judge id="...">] 블록으로 lossless 렌더하고, meta 심판에게 패널 증거에 비추어
-    reconcile하라 지시한다. 순수 — 테스트 가능. *)
+(** 연결한 원문과 앞 심판이 실제로 인용한 패널을 구별해 전달합니다.
+    원문을 받지 못한 심판은 앞 종합문에서 확인된 출처만 인용할 수 있습니다. *)
 val compose_meta_prompt
   :  question:string
   -> panel:Fusion_types.panel_outcome list
-  -> priors:(string * Fusion_types.judge_synthesis) list
+  -> priors:(string * Fusion_attribution.checked) list
   -> string
 
 (** JOJ meta 심판을 실행한다. [run]과 동일한 빌드/실행/usage/파싱 경로이며, 프롬프트만
@@ -112,21 +110,22 @@ val run_meta
   -> judge_model:string
   -> question:string
   -> panel:Fusion_types.panel_outcome list
-  -> priors:(string * Fusion_types.judge_synthesis) list
+  -> priors:(string * Fusion_attribution.checked) list
   -> web_tools:bool
   -> ?tool_trace:
        (Fusion_types.tool_trace_actor * (Fusion_types.tool_trace -> unit))
   -> ?seat_route:(Fusion_types.judge_role * (Fusion_types.seat_route -> unit))
   -> unit
-  -> ( Fusion_types.judge_synthesis * Fusion_types.usage
+  -> ( Fusion_attribution.checked * Fusion_types.usage
      , Fusion_types.judge_failure * Fusion_types.usage )
      result
 
 module For_testing : sig
   val parse_response :
+    scope:Fusion_attribution.scope ->
     record_invalid:(Agent_core.Error.t -> string) ->
     string -> Fusion_types.usage ->
-    ( Fusion_types.judge_synthesis * Fusion_types.usage
+    ( Fusion_attribution.checked * Fusion_types.usage
     , Fusion_types.judge_failure * Fusion_types.usage ) result
 
   val apply_output_contract

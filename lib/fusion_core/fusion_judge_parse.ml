@@ -179,9 +179,10 @@ let get_optional path kvs field =
     Ok (Some value)
 
 let string_array_codec = list_codec string_codec
+let model_ids = list_codec nonblank_string_codec
 
 let claim_text = required wire_field_consensus_text string_codec
-let claim_models = optional ~default:[] wire_field_supporting_models string_array_codec
+let claim_models = optional ~default:[] wire_field_supporting_models model_ids
 
 let claim_codec =
   object_codec [ Field claim_text; Field claim_models ] (fun path kvs ->
@@ -189,7 +190,7 @@ let claim_codec =
     let* supporting_models = get path kvs claim_models in
     Ok { Fusion_types.text; supporting_models })
 
-let position_model = required wire_field_model string_codec
+let position_model = required wire_field_model nonblank_string_codec
 let position_stance = required wire_field_stance string_codec
 
 let position_codec =
@@ -218,7 +219,7 @@ let contradiction_codec =
 
 let coverage_topic = required wire_field_topic string_codec
 let coverage_models =
-  optional ~default:[] wire_field_addressed_by string_array_codec
+  optional ~default:[] wire_field_addressed_by model_ids
 let coverage_missing = optional wire_field_missing string_codec
 
 let coverage_codec =
@@ -231,7 +232,7 @@ let coverage_codec =
       Ok { Fusion_types.gap_topic; addressed_by; missing })
 
 let insight_text = required wire_field_consensus_text string_codec
-let insight_model = required wire_field_model string_codec
+let insight_model = required wire_field_model nonblank_string_codec
 
 let insight_codec =
   object_codec [ Field insight_text; Field insight_model ] (fun path kvs ->

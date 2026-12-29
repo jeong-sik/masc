@@ -254,7 +254,7 @@ let test_mixed_declared () = with_fixture Declared (fun ~work ~sw ~net ~clock ~a
   ignore (Eio.Promise.await first);
   ignore (Eio.Promise.await exact);
   let synthesis, _usage = Eio.Promise.await fusion in
-  check string "actual Fusion parser receives its answer" "controlled endpoint answer" synthesis.resolved_answer;
+  check string "actual Fusion parser receives its answer" "controlled endpoint answer" synthesis.synthesis.resolved_answer;
   check int "ordinary/exact/Fusion share one actual in-flight request" 1 a.primary_peak;
   check int "cancelled waiter never sends an HTTP request" 3 a.primary_posts;
   assert_released config;

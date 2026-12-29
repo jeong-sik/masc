@@ -208,10 +208,55 @@ let test_attach_usage_on_parse_failure () =
       usage
   | Ok _ -> fail "expected Error with usage"
 
+let test_participation_and_attribution () =
+  let module T = Fusion_types in
+  let module A = Fusion_attribution in
+  let panel =
+    [ T.Answered { model="A"; answer="first"; usage=sample_usage }
+    ; T.Failed { failed_model="B"; reason=T.Timeout; usage=T.zero_usage } ]
+  in
+  let scope = A.scope ~panel ~priors:[] in
+  let parse field value =
+    let response =
+      Yojson.Safe.to_string (`Assoc [field, `List [value]; "resolved_answer", `String "x";
+        "decision", `Assoc ["kind", `String "answer"; "answer", `String "x"]])
+    in
+    Fusion_judge.For_testing.parse_response ~scope ~record_invalid:(fun _ -> "rejected")
+      response sample_usage
+  in
+  let ids names = `List (List.map (fun name -> `String name) names) in
+  let reject field value =
+    match parse field value with
+    | Error (T.Parse_error _, usage) -> check usage_t "rejected output retains its usage" sample_usage usage
+    | Error _ | Ok _ -> fail ("accepted unsupported attribution in " ^ field)
+  in
+  let claim names = `Assoc ["text", `String "x"; "supporting_models", ids names] in
+  List.iter (fun names ->
+    reject "consensus" (claim names);
+    reject "partial_coverage" (`Assoc ["topic", `String "x"; "addressed_by", ids names]);
+    let positions = List.map (fun name -> `Assoc ["model", `String name; "stance", `String "x"]) names in
+    reject "contradictions" (`Assoc ["topic", `String "x"; "positions", `List positions]))
+    [["B"]; ["C"]; [""]; ["A"; "A"]; ["A"; "B"]];
+  List.iter (fun model ->
+    reject "unique_insights" (`Assoc ["text", `String "x"; "model", `String model]))
+    ["B"; "C"; " "; "　"];
+  let prior = match parse "consensus" (claim ["A"]) with
+    | Ok (checked, _) -> checked
+    | Error _ -> fail "the answering panel should be citeable"
+  in
+  let final = A.scope ~panel:[] ~priors:["first",prior] in
+  check (list string) "no implied original" [] (A.originals final);
+  check (list string) "only checked prior references" ["A"] (A.inherited final);
+  let mixed = A.scope ~panel:[T.Answered {model="C"; answer="third"; usage=sample_usage}]
+      ~priors:["first",prior] in
+  check (list string) "direct model remains distinct" ["C"] (A.originals mixed);
+  check (list string) "indirect attribution remains explicit" ["A"] (A.inherited mixed)
+
 let () =
   run "fusion_judge_usage"
     [ ( "output_contract"
-      , [ test_case
+      , [ test_case "attribution follows responding, connected panels" `Quick test_participation_and_attribution
+        ; test_case
             "clears wire response format"
             `Quick
             test_output_contract_clears_wire_response_format

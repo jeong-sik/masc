@@ -625,9 +625,9 @@ if [ "$machine_workers" = true ]; then
   done
 fi
 
-# Nothing is replaced or restarted yet, so the running server's editor can
-# still change a value this build refuses. The helper names the workspace the
-# way masc does; this script only reads its answer.
+# A running server can still read runtime.toml on the next SSH call.
+# The incoming helper can preview a separate file for an incompatible
+# change. The install gate always checks the actual workspace file.
 preflight_helper="$build_dir/$preflight_helper_exe"
 for exe in ${core_dune_companion_exes[@]+"${core_dune_companion_exes[@]}"}; do
   if [ "$exe" = "$preflight_helper_exe" ]; then

@@ -115,6 +115,38 @@ let invalid_source_seed () =
   seed ()
   ^ "\n[[skills.sources]]\nid = \"preflight-invalid\"\nanchor = \"base-path\"\npath = \"../escape\"\naccess = \"read-only\"\n"
 
+let test_preview_separate_from_deployment exe () = with_workspace (fun root ->
+  let live = Filename.concat root ".masc/config/runtime.toml" in
+  let old = "[typesafeai]\nenabled = false\n" in
+  write_runtime_config root old;
+  let candidate = Filename.concat root "candidate.toml" in
+  let preview () =
+    run_exe exe root ["preview-runtime-config"; "--base-path"; root; candidate]
+  in
+  let proposed = seed () in
+  write candidate proposed;
+  let (_ : string) = passes "the replacement can check a separate file" (preview ()) in
+  check string "the old reader still has its own table" old (read live);
+  check string "the helper did not publish or edit the copy" proposed (read candidate);
+  let (_ : string) = refuses "the real gate still sees the old table" (run_helper exe root []) in
+  (* A proposed file cannot evade the selected workspace's other checks. *)
+  let retired = Filename.concat root ".masc/runtime_params.json" in
+  write retired {|{"slack.trigger_policy":"mention_only"}|};
+  let (_ : string) = refuses "the workspace still has retired settings" (preview ()) in
+  Sys.remove retired;
+  write_runtime_config root proposed;
+  let rejected = invalid_source_seed () in
+  write candidate rejected;
+  let (_ : string) = refuses "the preview checks the proposed Skill sources" (preview ()) in
+  check string "the failed preview left the new workspace file alone" proposed (read live);
+  check string "the refused source is available for correction" rejected (read candidate);
+  let (_ : string) = passes "only the workspace file can pass the gate" (run_helper exe root []) in
+  let (_ : string) = refuses "the gate takes no candidate argument" (run_helper exe root [candidate]) in
+  Sys.remove candidate;
+  Unix.symlink live candidate;
+  let (_ : string) = refuses "a symlink is not an independent copy" (preview ()) in
+  check string "the symlink target is intact" proposed (read live))
+
 let test_invalid_source_refused exe () = with_workspace (fun root ->
   write_runtime_config root (invalid_source_seed ());
   let output = refuses "an escaping Skill source is refused" (run_helper exe root []) in
@@ -508,6 +540,8 @@ let () =
   run "deployment runtime config"
     ["validate-runtime-config",
      [test_case "the shipped seed passes" `Quick (test_seed_passes exe);
+      test_case "preview a replacement without changing the file checked by deployment" `Quick
+        (test_preview_separate_from_deployment exe);
       test_case "a named default order must exist even in a new workspace" `Quick
         (test_named_order_must_exist exe);
       test_case "an escaping Skill source is refused" `Quick

@@ -16,7 +16,7 @@ let numbers = Alcotest.(check (list int))
 let a_draft_is_kept_before_it_is_drawn ~sw folder =
   let run = start ~sw folder in
   holding "draw" run;
-  let told = after_ten_seconds ~sw run "design_draw" first in
+  let told = as_long_as_it_waits ~sw run "design_draw" first in
   Alcotest.(check bool) "it is kept, and is being drawn" false told.refused;
   has told.text "slow-bread/1";
   let restarted = start ~sw folder in
@@ -187,11 +187,11 @@ let a_page_is_kept_without_the_engine ~sw folder =
 let an_engine_that_is_slow_to_start_loses_nothing ~sw folder =
   let there, comes = Eio.Promise.create () in
   let run = start ~sw folder ~begins:(fun played () -> Eio.Promise.await there; Design_studio_played.start played ()) in
-  let told = after_ten_seconds ~sw run "design_draw" first in
+  let told = as_long_as_it_waits ~sw run "design_draw" first in
   Alcotest.(check bool) "nobody has read its foundation" true told.refused;
   has told.text "still starting";
   numbers "so nothing is kept" [] (kept run);
-  let told = after_ten_seconds ~sw run "design_draw" (List.remove_assoc "foundation" first) in
+  let told = as_long_as_it_waits ~sw run "design_draw" (List.remove_assoc "foundation" first) in
   Alcotest.(check bool) "a page without one is kept" false told.refused;
   numbers "and drawn later" [ 1 ] (kept run);
   Eio.Promise.resolve comes ();
@@ -200,22 +200,39 @@ let an_engine_that_is_slow_to_start_loses_nothing ~sw folder =
   Alcotest.(check bool) "and the same call is taken" false (call run "design_draw" first).refused;
   numbers "for the next draft" [ 2; 1 ] (kept run)
 
-(* -- Together. The host lets in one call at a time. -- *)
+(* -- Together. -- *)
 
-let a_call_waits_for_ten_seconds_in_all ~sw folder =
+let overlapping_first_calls_keep_both_drafts ~sw folder =
+  let run = start ~sw folder in
+  holding "read" run;
+  let pending = later ~sw (fun () -> does run "design_draw" first) in
+  Alcotest.(check bool) "first call is waiting on the engine" true (asks run "read");
+  numbers "nothing is kept yet" [] (kept run);
+  let other = [ "page", string "<h1>다른 빵집 화면</h1>"; "see", `List [] ]
+              @ List.filter (fun (name, _) -> name <> "page" && name <> "foundation") first in
+  let kept_first = does run "design_draw" other in
+  has kept_first.text "slow-bread/1";
+  goes_on ~ask:"read" folder run;
+  let kept_second = match pending () with
+    | Some told -> told
+    | None -> Alcotest.fail "the original call did not finish" in
+  has kept_second.text "slow-bread/2";
+  numbers "both calls kept a draft under the same name" [ 2; 1 ] (kept run)
+
+let a_call_waits_for_half_a_minute_in_all ~sw folder =
   let run = start ~sw folder in
   let knows = run.played.reply in
   run.played.reply <- (fun _ -> Waits);
   let answer = later ~sw (fun () -> call run "design_draw" first) in
-  pass run.clock 6.;
+  pass run.clock 20.;
   let asked = last run.played in
   (match knows asked with
    | Answers what_it_read -> answers run.played asked.id what_it_read; settle ()
    | Refuses _ | Waits -> Alcotest.fail "it is not about the foundation");
-  numbers "six seconds for its foundation" [ 1 ] (kept run);
+  numbers "twenty seconds for its foundation" [ 1 ] (kept run);
   Alcotest.(check bool) "it waits for its drawing" true (Option.is_none (answer ()));
-  pass run.clock 4.;
-  Alcotest.(check bool) "but not for ten more" true (Option.is_some (answer ()))
+  pass run.clock 10.;
+  Alcotest.(check bool) "but not for thirty more" true (Option.is_some (answer ()))
 
 let two_keepers_go_on_from_one_draft ~sw folder =
   let run = start ~sw folder in
@@ -223,7 +240,7 @@ let two_keepers_go_on_from_one_draft ~sw folder =
   ok (Store.write run.kit.store (fun db ->
       Designs.let_in db ~design:"slow-bread" ~keeper:"sign-painter" ~now:1. true));
   holding "draw" run;
-  let edited keeper new_ = (after_ten_seconds ~sw run ~keeper "design_edit" (edit [ swap "느린" new_ ])).text in
+  let edited keeper new_ = (as_long_as_it_waits ~sw run ~keeper "design_edit" (edit [ swap "느린" new_ ])).text in
   let one = edited "bakery" "바쁜" in
   let other = edited "sign-painter" "빠른" in
   texts "both are kept while the first is still being drawn, each with its number"
@@ -492,7 +509,8 @@ let () =
       test "is kept without the engine" a_page_is_kept_without_the_engine;
       test "is not lost while the engine starts" an_engine_that_is_slow_to_start_loses_nothing ];
     "together", [
-      test "a call waits for ten seconds in all" a_call_waits_for_ten_seconds_in_all;
+      test "overlapping first calls keep both drafts" overlapping_first_calls_keep_both_drafts;
+      test "a call waits for half a minute in all" a_call_waits_for_half_a_minute_in_all;
       test "two Keepers go on from one draft" two_keepers_go_on_from_one_draft;
       test "what is left out is as before" what_is_left_out_is_as_before;
       test "an edit takes the foundation along" an_edit_takes_the_foundation_along ];

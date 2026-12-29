@@ -119,14 +119,16 @@ let actor_label = function
 type observation_effect = Reads_only | May_change
 let effects_tool = "lane_tool_effects"
 let effects_marker = "x-io.github.jeong-sik/masc.observation-effects"
+let first_version marker = marker, `Assoc ["version", `Int 1]
 let effects_input_schema = `Assoc ["type", `String "object";
-  "additionalProperties", `Bool false; effects_marker, `Assoc ["version", `Int 1]]
-let supports_effects_tool = function
+  "additionalProperties", `Bool false; first_version effects_marker]
+let has_first_version marker = function
   | `Assoc fields ->
-      (match List.filter (fun (key, _) -> key = effects_marker) fields with
+      (match List.filter (fun (key, _) -> String.equal key marker) fields with
        | [(_, `Assoc ["version", `Int 1])] -> true
        | _ -> false)
   | _ -> false
+let supports_effects_tool = has_first_version effects_marker
 let observation_effect_to_json = function
   | Reads_only -> `String "reads_only"
   | May_change -> `String "may_change"
@@ -171,6 +173,29 @@ let effects_of_json ~listed = function
               read (Effect_names.add name seen) ((name, declared_effect) :: parsed) rest in
       read Effect_names.empty [] declared
   | _ -> Error "invalid observation effect declaration"
+
+let wait_tool = "lane_wait"
+let wait_marker = "x-io.github.jeong-sik/masc.unfinished-calls"
+let wait_input_schema = `Assoc ["type", `String "object"; "additionalProperties", `Bool false;
+  "required", `List [`String "ticket"];
+  "properties", `Assoc ["ticket", `Assoc ["type", `String "integer"]];
+  first_version wait_marker]
+let supports_wait_tool = has_first_version wait_marker
+let wait_arguments ticket = `Assoc ["ticket", `Int ticket]
+let ticket_of_arguments = function
+  | Some (`Assoc ["ticket", `Int ticket]) -> Ok ticket
+  | Some _ | None -> Error "takes the ticket of a call that is not finished"
+
+let ticket_key = "io.github.jeong-sik/masc.unfinished-call"
+let unfinished ticket : Mcp_protocol.Mcp_types.tool_result =
+  {content=[]; structured_content=None; is_error=Some false; _meta=Some (`Assoc [ticket_key, `Int ticket])}
+let ticket_of_reply (reply : Mcp_protocol.Mcp_types.tool_result) = match reply._meta with
+  | Some (`Assoc fields) ->
+      (match List.filter (fun (key, _) -> String.equal key ticket_key) fields with
+       | [] -> Ok None
+       | [_, `Int ticket] -> Ok (Some ticket)
+       | _ -> Error "invalid ticket of a call that is not finished")
+  | Some _ | None -> Ok None
 
 type invocation_error = Host_refusal of host_refusal | Transport_error of string
 

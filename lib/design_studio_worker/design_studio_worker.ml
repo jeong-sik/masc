@@ -87,6 +87,10 @@ let run { state; browser; folder; manifest; guide } env =
       let worker = State.create kit ~guide ~max_reply_bytes in
       Server.run ~name:"masc-design-studio" ~version:manifest.revision ~max_reply_bytes
         ~tools:(Operator.tool :: Ports.all)
+        (* All that waits in these calls waits for the engine. The records are
+           read and written without a pause, each change in one transaction. *)
+        ~unfinished:{ Lane_worker_server.tools = [ Lane_addon_call_context.tool_name; Operator.tool.name ];
+                      sleep = Eio.Time.sleep clock }
         (fun ?id name arguments -> State.answer ?id worker name arguments)
         ~transport:(Mcp_protocol_eio.Stdio_transport.create ~stdin:(Eio.Stdenv.stdin env)
                       ~stdout:(Eio.Stdenv.stdout env) ~max_size:max_int ());

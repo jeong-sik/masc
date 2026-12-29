@@ -57,21 +57,31 @@ let made_before (kit : Kit.t) (design : Designs.t) call ~see =
     let+ see = seen kit (see draft.frames) ~frames:draft.frames in
     Some (Receipt.answer kit design draft ~is_kept:"is kept already" ~see ~remarks:[])
 
-(* A new design and its first draft are kept together or not at all. *)
-let keep (kit : Kit.t) (design : Designs.t) ~is_new call fresh ~see ~remarks =
+(* Recheck the door after engine calls, in the transaction that keeps the draft. *)
+let keep (kit : Kit.t) (design : Designs.t) ~keeper ~is_new call fresh ~see ~remarks =
   let* kept = Kit.down (Store.write kit.store (fun db ->
-      let* made = if is_new then Designs.make db kit.names design else Ok Designs.Made in
-      match made with
-      | Designs.Used_before { draft; version = _ } -> Ok (Error draft)
-      | Made -> Result.map Result.ok (Drafts.keep db kit.names ~design:design.name ~now:(kit.now ()) call fresh))) in
-  let* numbered = Result.map_error (fun last ->
-      Reply.Wrong (Printf.sprintf "%s was the name of a design whose records are gone. Its drafts went up to %d, and a \
-                                   number never means two of them. Take another name." design.name last)) kept in
+      let save (design : Designs.t) =
+        let+ numbered = Drafts.keep db kit.names ~design:design.name ~now:(kit.now ()) call fresh in
+        Ok (design, numbered) in
+      let* door = Designs.door db ~keeper design.name in
+      match door with
+      | Designs.Open current -> save current
+      | Closed current -> Ok (Error (Kit.not_let_in current))
+      | Nothing_there when not is_new ->
+        Ok (wrong (Printf.sprintf "There is no design %s." design.name))
+      | Nothing_there ->
+        let* made = Designs.make db kit.names design in
+        match made with
+        | Designs.Made -> save design
+        | Used_before { draft; version = _ } ->
+          Ok (wrong (Printf.sprintf "%s was the name of a design whose records are gone. Its drafts went up to %d, and a \
+                                     number never means two of them. Take another name." design.name draft)))) in
+  let* design, numbered = kept in
   let n, is_kept = match numbered with
     | Records.Next n -> n, "is kept"
     | Already n -> n, "is kept already" in
   match found kit design n with
-  | Ok draft -> Ok (Receipt.answer kit design draft ~is_kept ~see ~remarks)
+  | Ok draft -> Ok (Receipt.answer kit design draft ~is_kept ~see ~remarks:(remarks design))
   | Error (Wrong why | Down why) -> Ok (Reply.lines [ why ])
 
 let says_it_already draft = wrong (Kit.address draft ^ " says all of this already.")
@@ -182,7 +192,7 @@ let draw_anew kit ~keeper (asked : Tools.draw) call pictures fonts whose ~see ~r
   let came_from = Option.map (fun { draft; words = before } ->
       let edited = page_itself :: Foundation.changed before.foundation foundation in
       draft.n, { Drafts.marks = None; edited; stayed = [] }) base in
-  keep kit design ~is_new call ~see ~remarks:(brief_stays design asked.brief)
+  keep kit design ~keeper ~is_new call ~see ~remarks:(fun current -> brief_stays current asked.brief)
     { Drafts.came_from; took = []; wears; words = name; frames; note = asked.note; read_off }
 
 let draw kit ~keeper ~files ((asked : Tools.draw), sent) =
@@ -318,4 +328,4 @@ let edit kit ~keeper ((asked : Tools.edit), sent) =
   | Some answer -> Ok answer
   | None ->
     let* see, remarks, fresh = Result.map_error nothing_changed (another kit ~keeper asked design parent) in
-    keep kit design ~is_new:false call ~see ~remarks fresh
+    keep kit design ~keeper ~is_new:false call ~see ~remarks:(Fun.const remarks) fresh

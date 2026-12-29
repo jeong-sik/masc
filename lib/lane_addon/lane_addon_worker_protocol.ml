@@ -20,6 +20,7 @@ type ready = {
   action_schema : Yojson.Safe.t option;
   operator_schema : Yojson.Safe.t option;
   observation_effects : (string * Lane_addon_call_context.observation_effect) list;
+  gives_tickets : bool;
 }
 type attachment = Awaiting | Initializing of Agent_core.Mcp.t
   | Ready of ready | Retired of Agent_core.Mcp.t option
@@ -172,14 +173,16 @@ let initialize t client =
              opt-in declares nothing; a malformed reply refuses Ready. *)
           (* An existing package can already use this name as its action or an
              export. Its declared role wins over the new private handshake. *)
-          let effect_name = Lane_addon_call_context.effects_tool in
           let module Export_names = Set.Make (String) in
           let export_names = List.fold_left (fun names name -> Export_names.add name names)
             Export_names.empty t.contract.exported_tools in
-          let* observation_effects = if t.contract.action_tool = Some effect_name
-              || Export_names.mem effect_name export_names then Ok [] else
-            match List.filter (fun (tool:Mcp_protocol.Mcp_types.tool) ->
-              tool.name=effect_name) tools with
+          let private_ports name = if t.contract.action_tool = Some name || Export_names.mem name export_names then []
+            else List.filter (fun (tool:Mcp_protocol.Mcp_types.tool) -> String.equal tool.name name) tools in
+          let gives_tickets = match private_ports Lane_addon_call_context.wait_tool with
+            | [tool] -> Lane_addon_call_context.supports_wait_tool tool.input_schema
+            | [] | _ :: _ :: _ -> false in
+          let* observation_effects =
+            match private_ports Lane_addon_call_context.effects_tool with
             | [tool] when Lane_addon_call_context.supports_effects_tool tool.input_schema ->
                 let* reply=Agent_core.Mcp.call_tool_full client ~name:Lane_addon_call_context.effects_tool
                     ~arguments:(`Assoc [])
@@ -208,7 +211,7 @@ let initialize t client =
                   (tool.name ^ ": a stored file needs invocation = \"host_context\""))
               | Direct, [] | Host_context, ([] | _ :: _) -> Ok () in
             Ok ((tool.name, hooks) :: checks)) (Ok []) exported in
-          Ok {client;tool_hooks;action_schema;operator_schema;observation_effects;
+          Ok {client;tool_hooks;action_schema;operator_schema;observation_effects;gives_tickets;
             exported_tools=List.rev exported}
     with
     | Eio.Cancel.Cancelled _ as exn -> revoke t; raise exn
@@ -226,36 +229,63 @@ let initialize t client =
 let protect_call ?(reached = fun () -> true) t work =
   try work () with Eio.Cancel.Cancelled _ as exn -> if reached () then revoke t; raise exn
 
+(* A call that a worker is at. [Goes_on] has the ticket to ask after it with. *)
+type turn = Ended of Mcp_protocol.Mcp_types.tool_result | Goes_on of int
+
+(* Only under the RPC mutex. *)
+let turn (ready : ready) ~name ~arguments =
+  let* reply = Agent_core.Mcp.call_tool_full ready.client ~name ~arguments
+    |> Result.map_error Agent_core.Error.to_string in
+  if not ready.gives_tickets then Ok (Ended reply)
+  else Lane_addon_call_context.ticket_of_reply reply |> Result.map (function
+    | None -> Ended reply
+    | Some ticket -> Goes_on ticket)
+
+(* The mutex is free before each question after a call that goes on, and it is
+   given to whoever has waited longest. So the calls that came meanwhile are
+   answered first. [seen] is told of each turn under the mutex. *)
+let rec until_ended t ready ~seen = function
+  | Ended result -> Ok result
+  | Goes_on ticket ->
+      let* next = Eio.Mutex.use_ro t.mutex (fun () ->
+        if revoked t then Error "Add-on worker is unavailable"
+        else turn ready ~name:Lane_addon_call_context.wait_tool
+          ~arguments:(Lane_addon_call_context.wait_arguments ticket)
+          |> Result.map (fun next -> seen next; next)) in
+      until_ended t ready ~seen next
+
 let call_operator ?(on_dispatch = fun () -> ()) t ~admit ~arguments =
   let dispatched = ref false in
   let on_dispatch () = dispatched := true; on_dispatch () in
   protect_call ~reached:(fun () -> !dispatched) t (fun () ->
-    Eio.Mutex.use_ro t.mutex (fun () ->
+    (* Raw replies and failures stay on this private path. In particular, do
+       not use exported-tool finalizers, on_result or action receipts here. *)
+    let unknown () = revoke t; Error Operator_outcome_unknown in
+    let after_dispatch work = try work () with
+      | Eio.Cancel.Cancelled _ as exn -> raise exn
+      (* This privacy boundary deliberately erases even unexpected SDK failure
+         text: parser exceptions can embed a worker response containing secrets. *)
+      | _ -> unknown () in
+    let answered reply = Result.map_error (fun (_ : string) -> revoke t; Operator_outcome_unknown) reply in
+    let* ready, first = Eio.Mutex.use_ro t.mutex (fun () ->
       let* ready = ready_for_call t |> Result.map_error (fun _ -> Operator_unavailable) in
       let* schema = Option.to_result ~none:Operator_unavailable ready.operator_schema in
       let* arguments = Lane_addon_action.validate_input ~schema ~name:operator_tool arguments
         |> Result.map_error (fun _ -> Operator_rejected) in
       let* () = admit () in
       let* () = if revoked t then Error Operator_unavailable else Ok () in
-      (* Raw replies and failures stay on this private path. In particular, do
-         not use exported-tool finalizers, on_result or action receipts here. *)
-      let unknown () = revoke t; Error Operator_outcome_unknown in
-      try
+      after_dispatch (fun () ->
         on_dispatch ();
-        let* result = Agent_core.Mcp.call_tool_full ready.client ~name:operator_tool ~arguments
-          |> Result.map_error (fun _ -> revoke t; Operator_outcome_unknown) in
-        let* () = match t.attachment with
-          | Ready current when current == ready -> Ok ()
-          | Awaiting | Initializing _ | Ready _ | Retired _ -> Error Operator_outcome_unknown in
-        match result.Mcp_protocol.Mcp_types.is_error, result.structured_content with
-        | Some true, _ -> unknown ()
-        | (Some false | None), Some (`Assoc _ as value) -> Ok value
-        | (Some false | None), (Some _ | None) -> unknown ()
-      with
-      | Eio.Cancel.Cancelled _ as exn -> raise exn
-      (* This privacy boundary deliberately erases even unexpected SDK failure
-         text: parser exceptions can embed a worker response containing secrets. *)
-      | _ -> unknown ()))
+        turn ready ~name:operator_tool ~arguments |> answered |> Result.map (fun first -> ready, first))) in
+    after_dispatch (fun () ->
+      let* result = until_ended t ready ~seen:ignore first |> answered in
+      let* () = match t.attachment with
+        | Ready current when current == ready -> Ok ()
+        | Awaiting | Initializing _ | Ready _ | Retired _ -> Error Operator_outcome_unknown in
+      match result.Mcp_protocol.Mcp_types.is_error, result.structured_content with
+      | Some true, _ -> unknown ()
+      | (Some false | None), Some (`Assoc _ as value) -> Ok value
+      | (Some false | None), (Some _ | None) -> unknown ()))
 
 let observe ?(on_dispatch = fun () -> ()) t ~binding ~sources =
   let dispatched = ref false in
@@ -362,7 +392,6 @@ let call_exported_tool ?(on_result = fun _ -> ()) ?(on_dispatch = fun () -> ())
       let* () = if List.exists (fun (tool : Mcp_protocol.Mcp_types.tool) ->
           String.equal tool.name name) ready.exported_tools then Ok ()
         else Error (Protocol_failed "tool is not exported by this worker") in
-      let client = ready.client in
       let* hooks = match List.assoc_opt name ready.tool_hooks with
         | Some hooks -> Ok hooks
         | None -> Error (Protocol_failed "exported tool middleware is unavailable") in
@@ -373,7 +402,8 @@ let call_exported_tool ?(on_result = fun _ -> ()) ?(on_dispatch = fun () -> ())
         |> Result.map_error (fun refusal -> Host_refusal refusal) in
       let call ~check ~name ~arguments =
         let module Call = Lane_addon_call_context in
-        Eio.Mutex.use_ro t.mutex (fun () ->
+        let seen = function Ended result -> on_result result | Goes_on _ -> () in
+        let* first = Eio.Mutex.use_ro t.mutex (fun () ->
           (* A station can be occupied by another recording. Admission
              observed before that wait cannot authorize a later write. *)
           let* () = match check with
@@ -389,10 +419,11 @@ let call_exported_tool ?(on_result = fun _ -> ()) ?(on_dispatch = fun () -> ())
             (match check with
              | None -> Error (Call.Transport_error "Add-on worker is unavailable")
              | Some _ -> Error (Call.Host_refusal (Unavailable "Add-on worker is unavailable")))
-          else (on_dispatch ();
-            Agent_core.Mcp.call_tool_full client ~name ~arguments)
-            |> Result.map (fun result -> on_result result; result)
-            |> Result.map_error (fun error -> Call.Transport_error (Agent_core.Error.to_string error))) in
+          else (on_dispatch (); turn ready ~name ~arguments)
+            |> Result.map (fun first -> seen first; first)
+            |> Result.map_error (fun detail -> Call.Transport_error detail)) in
+        until_ended t ready ~seen first
+        |> Result.map_error (fun detail -> Call.Transport_error detail) in
       try
         let* result = Lane_addon_worker_invocation.run ~invocation:t.contract.tool_invocation
           ~authorize ~principal ~files ~name ~arguments ~call

@@ -102,8 +102,8 @@ related: ["keepers-draw-designs-and-people-choose-them", "design-studio-codebase
    - 엔진 `hello` 응답(`protocol.ts:262-265`)에 `slots: number`를 싣는다.
    - `design_studio_engine.ml:49,56,175`의 `browser = Semaphore.make 1`을 `Semaphore.make slots`로 바꾼다.
 3. **호스트 RPC 직렬화 회피 (`lib/lane_addon/lane_addon_worker_protocol.ml:348`)**:
-   - 호스트는 `Eio.Mutex.use_ro t.mutex`로 워커 MCP 호출을 한 번에 하나씩 보낸다. 지금 `design_draw`는 `design_studio_kit.ml:37`의 `seconds_for_a_call = 10.`만큼 기다렸다가 답한다.
-   - 경연 참가자 4명이 동시에 `design_draw`를 부르면 첫 호출이 10초 동안 `t.mutex`를 쥐어 뒤 3명이 30초 밀린다.
+   - 호스트는 `Eio.Mutex.use_ro t.mutex`로 워커 MCP 메시지를 한 번에 하나씩 주고받는다. 오래 걸리는 호출은 번호표를 받고 mutex를 놓으므로 다른 호출을 막지 않는다. `design_draw`는 `design_studio_kit.ml`의 `seconds_for_a_keeper = 30.`까지 기다렸다가 답한다.
+   - 경연 참가자 4명이 동시에 `design_draw`를 부르면 네 호출이 함께 들어가지만, 브라우저 슬롯이 하나면 뒤 3명은 앞의 그림이 끝나기를 기다린다.
    - `design_draw`에 선택 인자 `wait_seconds`(0~10, 경연 모드 기본 `0`)를 두어 시안을 SQLite에 저장하고 백그라운드 `Jobs.begin_`(`design_studio_jobs.ml:9-14`)을 띄운 뒤 수 밀리초 만에 반환한다. 렌더 시작에는 호스트 RPC 직렬화 변경이 필요 없다. N개 시안은 워커에서 `K`개 브라우저 슬롯으로 배정된다. 완료 관측에 필요한 호스트 변경은 B3의 PR 3 범위에 둔다.
 
 ### B3. 보드 라이브 진행 레일 (Zero-Polling SSE)

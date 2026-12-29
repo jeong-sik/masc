@@ -150,7 +150,7 @@ let a_lost_first_commit_never_reuses_its_number ~sw folder =
 let a_slow_one_goes_out_once ~sw folder =
   let run = two_drafts ~sw folder in
   holding "carry" run;
-  let told = after_ten_seconds ~sw run "design_release" (release []) in
+  let told = as_long_as_it_waits ~sw run "design_release" (release []) in
   is "nobody waits for ever" true told.refused;
   has told.text "Send the same call again";
   goes_on folder run;

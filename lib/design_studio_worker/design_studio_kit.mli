@@ -43,7 +43,10 @@ val create :
   sw:Eio.Switch.t -> state:string -> folder:string option -> browser:string option ->
   start:(unit -> (Line_program.t, string) result) -> now:(unit -> float) -> chance:(int -> int) ->
   sleep:(float -> unit) -> unit -> t
-(** One for each call, all of them of the same studio. *)
+(** One for each call of a Keeper, all of them of the same studio. *)
+
+val for_a_person : t -> t
+(** The same for a call of the board, which waits for a shorter time. *)
 
 val records : t -> (Store.db -> ('a, string) result) -> ('a, Reply.refusal) result
 val down : ('a, string) result -> ('a, Reply.refusal) result

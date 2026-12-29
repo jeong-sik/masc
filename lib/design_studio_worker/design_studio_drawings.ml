@@ -208,7 +208,8 @@ let comes_first studio answer =
 
 (* The browser serves whoever comes first, and only one of these is ever with
    it. None begins during a call, which can draw a second time: an edit is held
-   against the draft before it. So a Keeper waits for one of them at most. *)
+   against the draft before it. So a Keeper waits for one of them at most.
+   Overlapping calls can defer this queue until they have all finished. *)
 let rec draw_in_turn studio =
   Eio.Condition.loop_no_mutex studio.answered (fun () -> if studio.calls = 0 then Some () else None);
   match studio.in_turn with

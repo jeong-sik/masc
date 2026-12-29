@@ -36,8 +36,12 @@ type t = {
   until : unit Eio.Promise.t Lazy.t;
 }
 
-(* The host lets in one call at a time, so everybody else waits as long. *)
-let seconds_for_a_call = 10.
+(* A call that waits holds up nobody else. A Keeper that hears less than all has
+   to call again, and each of its calls is a turn of its model, so it gets time
+   for all but the slowest drawings. The board gives up after thirty seconds, the
+   way there and back included, and hears of a drawing that goes on. *)
+let seconds_for_a_keeper = 30.
+let seconds_for_a_person = 10.
 
 let create ~sw ~state ~folder ~browser ~start ~now ~chance ~sleep =
   let inside = Filename.concat state in
@@ -50,7 +54,9 @@ let create ~sw ~state ~folder ~browser ~start ~now ~chance ~sleep =
   let places = Jobs.create ~sw ~is_final:(Fun.const false) in
   fun () ->
     { store; names; kept; engine; drawings; looks; tars; lifts; colours; places; folder; now; chance;
-      until = Engine.after engine seconds_for_a_call }
+      until = Engine.after engine seconds_for_a_keeper }
+
+let for_a_person kit = { kit with until = Engine.after kit.engine seconds_for_a_person }
 
 (* What the disk says names folders of this machine. That is for the log. *)
 let down result = Result.map_error (fun why ->

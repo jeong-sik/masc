@@ -1212,7 +1212,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     } })])
     log.observedRev = worldRev
     serveWorld(() => ({
-      claims: [{ claimId: 'wf-after', claim: 'Independently verified finding', category: 'fact' }],
+      claims: [{ claimId: 'wf-after', claim: 'Revised finding on the current map', category: 'fact', revision: 2 }],
       log: worldLogReadable
         ? { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: worldRev }
         : { __typename: 'WorldMemoryLogUnavailable', error: 'log table locked' },
@@ -1224,16 +1224,19 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(record.querySelector('time')?.dateTime).toBe('2026-12-02T03:04:05.000Z')
     expect(document.activeElement).toBe(record)
     expect(within(record).getByText('Original public assumption')).toBeDefined()
-    expect(within(record).getByText('대체한 기억 · 조회 시점 문장')).toBeDefined()
+    expect(within(record).getByText('대체한 기억 · 대체 당시 문장')).toBeDefined()
+    expect(within(record).getByText('Independently verified finding')).toBeDefined()
+    expect(within(record).queryByText('Revised finding on the current map')).toBeNull()
 
     fireEvent.click(within(record).getByRole('button', { name: '현재 기억을 지도에서 보기' }))
     const route = await view.findByRole('region', { name: '선택한 대체 관계' })
     expect(within(route).getByText('Original public assumption')).toBeDefined()
     const successorInspector = within(view.getByTestId('mg-inspector'))
+    expect(successorInspector.getByRole('heading', { name: 'Revised finding on the current map' })).toBeDefined()
     expect(successorInspector.queryByRole('button', { name: '답변에 쓰인 기억 보기' })).toBeNull()
     expect(successorInspector.getByRole('button', { name: '답변의 원래 기억 보기' })).toBeDefined()
     expect(within(route).queryByRole('button', { name: /이전 기억/ })).toBeNull()
-    expect(within(route).getByRole('button', { name: /대체한 기억.*Independently verified finding/ })
+    expect(within(route).getByRole('button', { name: /대체 당시 문장.*Independently verified finding/ })
       .getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(within(route).getByRole('button', { name: '연대기에서 기록 보기' }))
     expect(document.activeElement).toBe(await view.findByRole('region', { name: '선택한 관계 기록' }))

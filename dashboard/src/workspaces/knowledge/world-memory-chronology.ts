@@ -199,6 +199,8 @@ export function WorldMemorySelectionCaption({ claim, event, linked }: {
   `
 }
 
+const DATED_SUCCESSOR = '대체한 기억 · 대체 당시 문장'
+
 export function WorldMemoryReplacementRoute({
   anchor, event, priorId, successorId, selectedClaimId, onFocusClaim, onShowRecord,
 }: {
@@ -238,7 +240,7 @@ export function WorldMemoryReplacementRoute({
           </div>
         ` : endpoint(priorId, '이전 기억', relation.sourceTitle)}
         <span className="mg-replacement-arrow" aria-hidden="true"></span>
-        ${endpoint(successorId, priorId === null ? '대체한 기억 · 현재 공개 문장' : '대체한 기억', relation.resultTitle)}
+        ${endpoint(successorId, priorId === null ? DATED_SUCCESSOR : '대체한 기억', relation.resultTitle)}
       </div>
       <footer className="mg-replacement-footer">
         ${relation.reason && html`<p dir="auto">${relation.reason}</p>`}
@@ -377,7 +379,7 @@ function ChronicleEntry({ event, onOpenEventClaim, focusAction, selected = false
         ${relation ? html`
           <dl className="wc-entry-relation" aria-label=${relation.retiredPredecessorId ? '공개 대체 관계의 두 기억' : '현재 공유 기억'}>
             <div><dt>${relation.retiredPredecessorId ? '이전 기억 · 대체됨' : relation.kind === 'contradicts' ? '기억 1' : '출처 기억'}</dt><dd>${relation.sourceTitle}</dd></div>
-            <div><dt>${relation.retiredPredecessorId ? '대체한 기억 · 조회 시점 문장' : relation.kind === 'contradicts' ? '기억 2' : '결과 기억'}</dt><dd>${relation.resultTitle}</dd></div>
+            <div><dt>${relation.retiredPredecessorId ? DATED_SUCCESSOR : relation.kind === 'contradicts' ? '기억 2' : '결과 기억'}</dt><dd>${relation.resultTitle}</dd></div>
           </dl>
           ${relation.reason && html`<p>${relation.reason}</p>`}
         ` : !claimLabel && !summary && factId && html`<p className="wc-entry-id">${factId}</p>`}

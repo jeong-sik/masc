@@ -1208,6 +1208,30 @@ let test_replacement_keeps_the_versions_at_the_edge () = with_base @@ fun base_p
   Alcotest.(check bool) "privacy now also withdraws the historical edge" true
     ((world_changes ~base_path range).changes = [])
 
+let test_replacement_chain_keeps_each_hop () = with_base @@ fun base_path ->
+  let replace now (older : World.world_fact) (newer : World.world_fact) =
+    let _ = Masc.World_memory_facts.transition ~base_path ~now ~actor:"writer"
+        ~fact_id:older.fact_id ~to_lifecycle:Superseded ~reason:"replaced" |> require_world in
+    Masc.World_memory_facts.add_edge ~base_path ~now ~actor:"writer"
+      ~from_fact_id:newer.fact_id ~to_fact_id:older.fact_id ~kind:Supersedes
+      ~reason:"correction" |> require_world in
+  let a = publish ~base_path 10. "first" in
+  let b = publish ~base_path 11. "initial successor" in
+  let first = replace 12. a b in
+  let b' = world_write ~base_path ~fact_id:b.fact_id ~scope:"workspace" ~now:13.
+      ~actor:"writer" "updated successor" in
+  let c = publish ~base_path 14. "last" in
+  let second = replace 15. b' c in
+  let diff = world_changes ~base_path (world_range first.created_seq second.created_seq) in
+  let pairs = List.filter_map (function
+      | Diff.World_edge row ->
+        Option.bind row.relation Masc.World_memory_changes.replacement
+        |> Option.map (fun (r : Masc.World_memory_changes.public_replacement) ->
+          r.predecessor_claim, r.successor_claim)
+      | World_claim _ | World_index _ -> None) diff.changes in
+  Alcotest.(check (list (pair string string))) "the middle memory has its own version at each end"
+    [ a.claim, b.claim; b'.claim, c.claim ] pairs
+
 let test_a_promotion_leaves_another_claim_alone () = with_base @@ fun base_path ->
   let scope = "workspace" and claim = "what the Keeper promotes" in
   let fact_id = World.fact_id_of_claim ~scope:(World.scope_of_string scope |> require) ~claim in
@@ -1356,6 +1380,8 @@ let () = Alcotest.run "workspace memory ledger view"
         test_an_edge_row_names_where_it_starts
     ; Alcotest.test_case "a replacement keeps its dated sentences under edits and revocation" `Quick
         test_replacement_keeps_the_versions_at_the_edge
+    ; Alcotest.test_case "an edited successor is later superseded" `Quick
+        test_replacement_chain_keeps_each_hop
     ; Alcotest.test_case "a promotion leaves another claim alone" `Quick
         test_a_promotion_leaves_another_claim_alone
     ; Alcotest.test_case "gaps, retention and dates" `Quick test_world_balance_gaps

@@ -40,7 +40,7 @@ interface Observation {
 }
 
 type PatchRead =
-  | { readonly kind: 'loading' }
+  | { readonly kind: 'loading'; readonly previous?: Observation }
   | { readonly kind: 'ready'; readonly value: Observation }
   | { readonly kind: 'failed' }
 
@@ -115,7 +115,12 @@ function patchActivity(data: Snapshot): Observation {
 export function useConnectorPatchActivity(enabled = true) {
   const initial: PatchRead = enabled ? { kind: 'loading' } : { kind: 'ready', value: { rows: [], issue: null } }
   const [read, setRead] = useState<PatchRead>(initial)
-  const refresh = useCallback(() => { if (enabled) setRead({ kind: 'loading' }) }, [enabled])
+  const refresh = useCallback(() => {
+    // Keep a mounted log's page and selection during a same-session refresh.
+    // A failed read drops it, and a different saved route has a new row ID.
+    if (enabled) setRead(last => last.kind === 'loading' ? last
+      : { kind: 'loading', previous: last.kind === 'ready' ? last.value : undefined })
+  }, [enabled])
   useEffect(() => {
     if (read.kind !== 'loading') return
     const epoch = currentSessionEpoch()

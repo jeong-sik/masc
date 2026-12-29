@@ -2141,11 +2141,14 @@ describe('Keeper workspace connector timeline', () => {
     const fromJack = 'domain:tasks.out.task_done'
     const toJack = 'keeper:art.in.inbox'
     const reads: Record<string, unknown>[] = []
-    const patchbay = () => Response.json({ data: { patchbay: {
+    let finish!: (response: Response) => void
+    const pending = new Promise<Response>(resolve => { finish = resolve })
+    const snapshot = () => Response.json({ data: { patchbay: {
       refusedPatches: [], passageRecord: { readError: null, unreadQueues: [], oldestAt: 100, unreadableLineCount: 2 },
       patches: ['site', 'radio'].map(id => ({ id, name: id,
         cables: [{ id: 'send', fromJack, toJack, lastFiredAt: 375, passage: null }] })),
     } } })
+    const patchbay = vi.fn<() => Response | Promise<Response>>().mockReturnValueOnce(snapshot()).mockReturnValue(pending)
     network({ patchbay, extra: (url, init) => {
       const query = parseGraphqlRequest(url, init)
       if (query?.op !== 'PatchbayCablePassagesQuery') return
@@ -2154,7 +2157,7 @@ describe('Keeper workspace connector timeline', () => {
         __typename: 'PatchbayCablePassageLinesUnreadable', detail: '원장 확인 필요',
       } } })
       return Response.json({ data: { patchbayCablePassages: {
-        __typename: 'PatchbayCablePassageLines', total: 1, unreadQueues: [], waiting: null,
+        __typename: 'PatchbayCablePassageLines', total: 1, unreadQueues: [], waiting: null, pinnedKeeperReadable: false,
         currentCursor: 'first', nextCursor: null,
         newest: [{ at: 375, subjectKey: '완료 알림', keeperName: 'art', outcome: 'DELIVERED',
           channelId: null, undelivered: null, refusalDetail: null, inQueue: true,
@@ -2163,16 +2166,25 @@ describe('Keeper workspace connector timeline', () => {
     } })
     resetRouterForTests(records)
     const view = render(html`<${route} />`)
-    const open = await view.findByRole('button', { name: 'site · send 통과 기록' })
+    const open = await view.findByRole('button', { name: 'site · send · 마지막 신호 · 통과 기록' })
     expect(reads).toHaveLength(0)
     fireEvent.click(open)
     const log = await view.findByRole('region', { name: '이 케이블의 통과 기록' }, { timeout: 5000 })
     await within(log).findByText('완료 알림')
     expect(within(log).getByText(/읽지 못한 줄 2개/)).toBeTruthy()
     expect(reads).toEqual([expect.objectContaining({ patchId: 'site', cableId: 'send', fromJack, toJack })])
+    const refresh = view.getByRole('button', { name: '새로고침' }) as HTMLButtonElement
+    await waitFor(() => expect(refresh.disabled).toBe(false))
+    fireEvent.click(refresh)
+    await waitFor(() => expect(patchbay).toHaveBeenCalledTimes(2))
+    expect(log.isConnected).toBe(true)
+    await act(async () => finish(snapshot()))
+    await waitFor(() => expect(refresh.disabled).toBe(false))
+    expect(view.getByRole('region', { name: '이 케이블의 통과 기록' })).toBe(log)
+    expect(reads).toHaveLength(1)
     fireEvent.click(open)
     expect(view.queryByRole('region', { name: '이 케이블의 통과 기록' })).toBeNull()
-    fireEvent.click(view.getByRole('button', { name: 'radio · send 통과 기록' }))
+    fireEvent.click(view.getByRole('button', { name: 'radio · send · 마지막 신호 · 통과 기록' }))
     await view.findByText(/원장 확인 필요/)
     expect(view.queryByText('완료 알림')).toBeNull()
     expect(reads.at(-1)).toMatchObject({ patchId: 'radio', cableId: 'send', fromJack, toJack })
@@ -2198,6 +2210,8 @@ describe('Keeper workspace connector timeline', () => {
     await view.findByText('받는 쪽이 거절함 · 2건')
     await view.findByText('#1 · studio revision')
     const refusedRow = article('받는 쪽이 거절함 · 2건')
+    expect(view.getByRole('button', { name: '전시 안내 · send · 받는 쪽이 거절함 · 2건 · 통과 기록' }).closest('article')).toBe(refusedRow)
+    expect(view.getByRole('button', { name: '전시 안내 · send · 마지막 신호 · 통과 기록' }).closest('article')).not.toBe(refusedRow)
     expect(refusedRow?.textContent).toContain('전시 안내')
     expect(refusedRow?.textContent).toContain('keeper:art.in.inbox')
     expect(article('keeper:studio.in.inbox')?.textContent).toContain('방송')

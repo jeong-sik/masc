@@ -7,6 +7,8 @@
   --pb-ink: var(--fg-1);
   --pb-ink-soft: var(--fg-2);
   --pb-muted: var(--ct-muted);
+  --pb-chassis-bg: var(--bg-0);
+  --pb-surface: var(--bg-2);
   --pb-surface-subtle: var(--bg-2);
   min-width: 0;
   padding: var(--sp-2) var(--sp-3);
@@ -28,4 +30,4 @@
 .ct-cable-history .pb-btn:disabled { opacity: .55; cursor: default; }
 .ct-cable-history .pb-btn:not(:disabled):hover { background: var(--ct-wash); }
 .ct-cable-history :is(button, input, select):focus-visible { outline: 2px solid var(--focus); }
-.ap-shell[data-mobile="true"] .ct-cable-history :is(.pb-btn, input, select) { min-height: 40px; }
+.ap-shell[data-mobile="true"] .ct-cable-history :is(.pb-btn, input, select) { min-height: var(--mobile-touch-target-min); }

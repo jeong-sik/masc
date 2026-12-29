@@ -240,7 +240,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
           ${row.flow === 'patch' && html`<bdi className="ct-destination">${row.cableId}</bdi>`}
           ${row.flow === 'patch' && !personal && html`
             <button type="button" className="ct-go" aria-expanded=${open}
-              aria-label=${row.patchName + ' · ' + row.cableId + ' 통과 기록'}
+              aria-label=${[row.patchName, row.cableId, row.outcome === 'attention' ? row.status : row.operation, '통과 기록'].join(' · ')}
               onClick=${() => toggle(row.id)}>통과 기록</button>`}
           ${row.flow === 'change' && html`<small className="ct-change-seq" title="이 구독에서 받은 순서">MCP · #${row.seq}</small>`}
           ${row.flow === 'patch' && html`<a className="ct-webhook-link ct-patch-open" href=${'#' + patchbayPath(row.patchId)}

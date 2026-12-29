@@ -235,7 +235,7 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
     reads.push(query.vars)
     return data({ patchbayCablePassages: {
       __typename: 'PatchbayCablePassageLines', total: 2, currentCursor: 'first', nextCursor: null,
-      waiting: null, unreadQueues: [],
+      waiting: null, unreadQueues: [], pinnedKeeperReadable: false,
       newest: ['완료 알림', '신청 확인'].map((subjectKey, i) => ({
         at: at - i * 60, subjectKey, channelId: null, keeperName: 'dawn', outcome: 'DELIVERED',
         eventRef: 'event-' + i, undelivered: null, refusalDetail: null, inQueue: false,
@@ -245,7 +245,7 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   })
   await page.goto(origin + '/dashboard/#' + connectorTimelinePath({ kind: 'patch', id: 'site' }))
   await page.reload()
-  const open = list.getByRole('button', { name: '전시 안내 · send 통과 기록' })
+  const open = list.getByRole('button', { name: '전시 안내 · send · 마지막 신호 · 통과 기록' })
   await open.waitFor()
   assert.equal(reads.length, 0)
   await press(open)

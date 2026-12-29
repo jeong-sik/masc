@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { html } from '../../lib/html'
+import { emptyTurnRecords } from '../../test-support/keeper-prompt-turns'
 import { fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core'
@@ -72,37 +73,6 @@ const makeProviderManifest = (turn: number) => ({
     body_sha256: SHA_A,
   },
   parts: [{ index: 0, kind: 'message', role: 'user', bytes: 40, sha256: SHA_A }],
-})
-
-const emptyTurnRecords = () => ({
-  keeper: 'albini',
-  count: 0,
-  skipped_rows: 0,
-  source: 'turn_record',
-  producer: 'keeper_agent_run.run_turn|keeper_turn_record_writer',
-  durable_store: '.masc/keepers/albini/turn-records',
-  dashboard_surface: '/api/v1/keepers/:name/turn-records',
-  freshness_slo_s: 300,
-  live_turn_in_progress: false,
-  live_turn_started_at_unix: null,
-  live_turn_last_progress_at_unix: null,
-  latest_ts_unix: null,
-  latest_ts_iso: null,
-  latest_age_s: null,
-  health: 'empty',
-  stale_reason: 'no_entries',
-  memory_os: {
-    keeper: 'albini',
-    snapshot_store: '.masc/keepers/albini.memory-current.json',
-    recall_enabled: true,
-    revision: 0,
-    updated_at: null,
-    update_source: null,
-    read_errors: [],
-    facts: { shown: 0, current: 0, items: [] },
-    change: { added: [], removed: [], retained: 0, invalidated: [] },
-  },
-  entries: [],
 })
 
 describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {

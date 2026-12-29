@@ -40,14 +40,17 @@ let with_workspace f =
   f config
 ;;
 
-let latest_day_file config keeper =
-  let store = Masc.Keeper_types_support.keeper_prompt_capture_store config keeper in
+let latest_store_file store =
   match Dated_jsonl.month_dir_paths_newest_first_result store with
   | Ok (month_dir :: _) ->
     (match Dated_jsonl.day_file_paths_newest_first_result month_dir with
      | Ok (day_path :: _) -> day_path
-     | Ok [] | Error _ -> Alcotest.fail "no prompt-captures day file")
-  | Ok [] | Error _ -> Alcotest.fail "no prompt-captures month dir"
+     | Ok [] | Error _ -> Alcotest.fail "no day file")
+  | Ok [] | Error _ -> Alcotest.fail "no month dir"
+;;
+
+let latest_day_file config keeper =
+  latest_store_file (Masc.Keeper_types_support.keeper_prompt_capture_store config keeper)
 ;;
 
 let read_single_row_json config keeper =
@@ -256,13 +259,14 @@ let test_captured_client_cache () =
       { input_tokens; cache_read_input_tokens; output_tokens = 1
       ; cache_creation_input_tokens = None; cost_usd = None }
     in
-    let append ?(name = keeper) ?(trace = trace_id) ?(turn = 7) ?cursor basis observation =
+    let append ?(name = keeper) ?(trace = trace_id) ?(turn = 7)
+        ?(trust = "trusted") ?(runtime = runtime_id) ?cursor basis observation =
       let resolution, _ = R.resolve ~cursor ~basis ~observation:(Some observation) ~observed_at:1. in
       Dated_jsonl.append store
         (`Assoc (Metrics.fields Turn @
           [ "name", `String name; "trace_id", `String trace; "keeper_turn_id", `Int turn
-          ; "runtime", `Assoc [ "runtime_id", `String runtime_id ]
-          ; "usage_trust", `String "trusted"
+          ; "runtime", `Assoc [ "runtime_id", `String runtime ]
+          ; "usage_trust", `String trust
           ; "usage_resolution", R.to_json resolution ]))
     in
     let basis = R.Conversation_counter { runtime_id; conversation_id; position = Resumed } in
@@ -284,6 +288,15 @@ let test_captured_client_cache () =
       100 (reading |> member "input_tokens" |> to_int);
     Alcotest.(check int) "paired reads from the same increment"
       75 (reading |> member "cache_read_input_tokens" |> to_int);
+    append ~cursor ~runtime:"other-client" basis total;
+    Alcotest.(check string) "a cursor from another client cannot supply this reading"
+      "unreadable" (read () |> member "state" |> to_string);
+    append ~cursor ~trust:"untrusted" basis total;
+    Alcotest.(check string) "a rejected sample does not expose an earlier trusted sample"
+      "unreadable" (read () |> member "state" |> to_string);
+    append R.Per_request (sample 50 (Some 48));
+    Alcotest.(check string) "a request cannot stand in for the client total"
+      "unreported" (read () |> member "state" |> to_string);
     append R.Turn_total (sample 50 (Some 0));
     Alcotest.(check int) "explicit zero reads survive"
       0 (read () |> member "cache_read_input_tokens" |> to_int);
@@ -292,7 +305,16 @@ let test_captured_client_cache () =
       "unreported" (read () |> member "state" |> to_string);
     append R.Turn_total (sample 50 (Some 51));
     Alcotest.(check string) "impossible readings cannot become full hits"
-      "unreadable" (read () |> member "state" |> to_string))
+      "unreadable" (read () |> member "state" |> to_string);
+    (match Fs_compat.save_file_atomic (latest_store_file store) "{broken\n" with
+     | Ok () -> ()
+     | Error detail -> Alcotest.fail detail);
+    let damaged = Client_cache.read ~store ~keeper ~turn_ref in
+    Alcotest.(check bool) "a damaged ledger is not cached as a missing measurement"
+      false (Client_cache.readable damaged);
+    append ~cursor basis total;
+    Alcotest.(check int) "a later valid row restores the same turn's measurement"
+      75 (read () |> member "cache_read_input_tokens" |> to_int))
 ;;
 
 (* [None] is a turn that assembled no blocks. An empty string would be a block

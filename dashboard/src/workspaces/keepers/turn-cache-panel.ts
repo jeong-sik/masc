@@ -51,7 +51,7 @@ function ClientReading({ record, reading }: {
 }) {
   if (reading?.state !== 'measured') {
     return reading?.state === 'unreadable'
-      ? html`<span className="kpt-note-muted">클라이언트 사용량을 읽지 못했습니다.</span>`
+      ? html`<span className="kpt-note-muted">클라이언트 사용량을 확인할 수 없습니다.</span>`
       : null
   }
   if (reading.runtime_id !== record.runtime_profile) return html`<span className="kpt-note-muted">클라이언트와 턴 기록의 런타임이 다릅니다.</span>`

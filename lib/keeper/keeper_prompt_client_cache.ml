@@ -31,8 +31,8 @@ let of_turn row =
     Option.bind (Json_util.assoc_object_opt "runtime" row)
       (Json_util.assoc_string_opt "runtime_id")
   in
-  match Json_util.assoc_object_opt "usage_resolution" row with
-  | None -> Unreported
+  match Json_util.assoc_member_opt "usage_resolution" row with
+  | None | Some `Null -> Unreported
   | Some json ->
     (match Resolution.of_json json with
      | Error _ -> Unreadable
@@ -47,27 +47,36 @@ let of_turn row =
             paired ~basis:Conversation_delta ~runtime_id sample
           | Conversation_counter _ -> Unreadable
           | Per_request | Unavailable -> Unreported)
-       | _ -> Unreported)
+       | None, _ | Some _, None -> Unreported
+       | Some _, Some trust ->
+         if String.equal trust (Keeper_usage_trust.to_string Usage_missing)
+         then Unreported
+         else Unreadable)
 ;;
 
 let read ~store ~keeper ~turn_ref =
   let trace = Ids.Turn_ref.trace_id turn_ref in
   let turn = Ids.Turn_ref.absolute_turn turn_ref in
+  (* A damaged line may hide the requested reading. Continue looking for
+     an attributable row, but do not cache a gap as a missing report. *)
+  let gap = ref Unreported in
   let select = function
-    | Dated_jsonl.Malformed_json _ -> None
+    | Dated_jsonl.Malformed_json _ ->
+      gap := Unreadable;
+      None
     | Dated_jsonl.Parsed row ->
       match Keeper_metrics_record.kind_of_json row with
       | Some Turn when Json_util.assoc_string_opt "name" row = Some keeper
                        && Json_util.assoc_string_opt "trace_id" row = Some trace ->
         (match Json_util.assoc_int_opt "keeper_turn_id" row with
          | Some n when n = turn -> Some (of_turn row)
-         | Some n when n < turn -> Some Unreported
+         | Some n when n < turn -> Some !gap
          | Some _ | None -> None)
       | Some (Turn | Heartbeat) | None -> None
   in
   match Dated_jsonl.find_latest_entry_result store select with
   | Ok (Some reading) -> reading
-  | Ok None -> Unreported
+  | Ok None -> !gap
   | Error _ -> Unreadable
 ;;
 

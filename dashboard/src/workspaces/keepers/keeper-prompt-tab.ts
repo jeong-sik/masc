@@ -132,7 +132,6 @@ interface TimelineTurn {
   readonly indexEntry: PromptCaptureIndexEntry | null
   readonly turnRow: TurnRecordRow | null
   readonly prevCapturedRef: string | null
-  readonly indexDelta: IndexDiffSummary | null
   readonly turnDiffCounts: TurnDiffCounts | null
 }
 
@@ -210,16 +209,13 @@ function buildTimeline(
       const ts = pair.indexEntry?.captured_at ?? pair.turnRow!.record.ts
       return { turnRef, traceId, absoluteTurn, ts, ...pair }
     })
-    .sort((a, b) => (b.ts !== a.ts ? b.ts - a.ts : b.absoluteTurn - a.absoluteTurn))
+    .sort((a, b) => (a.ts !== b.ts ? a.ts - b.ts : a.absoluteTurn - b.absoluteTurn))
 
-  const capturedEntries = ordered.filter((t): t is typeof t & { indexEntry: PromptCaptureIndexEntry } => t.indexEntry !== null)
+  // A Keeper can reset its turn counter. Each trace has its own predecessor.
+  const prior = new Map<string, PromptCaptureIndexEntry>()
   return ordered.map((item) => {
-    const capIdx = capturedEntries.findIndex((c) => c.turnRef === item.turnRef)
-    let prevCaptured: PromptCaptureIndexEntry | null = null
-    if (capIdx >= 0) {
-      const sameTraceOlder = capturedEntries.slice(capIdx + 1).find((c) => c.traceId === item.traceId)
-      prevCaptured = sameTraceOlder?.indexEntry ?? null
-    }
+    const prevCaptured = item.indexEntry ? prior.get(item.traceId) ?? null : null
+    if (item.indexEntry) prior.set(item.traceId, item.indexEntry)
     const indexDelta =
       item.indexEntry !== null && prevCaptured !== null
         ? compareIndexEntries(prevCaptured, item.indexEntry)
@@ -238,10 +234,18 @@ function buildTimeline(
     return {
       ...item,
       prevCapturedRef: prevCaptured?.turn_ref ?? null,
-      indexDelta,
       turnDiffCounts,
     }
-  })
+  }).reverse()
+}
+
+function matchesCapture(entry: PromptCaptureIndexEntry, body: PromptCapture): boolean {
+  return entry.captured_at === body.captured_at && entry.blocks.length === body.blocks.length
+    && entry.blocks.every((block, position) => {
+      const actual = body.blocks[position]
+      return actual?.id === block.id && actual.bytes === block.bytes
+        && actual.sha256 === block.sha256 && actual.destination === block.destination
+    })
 }
 
 function formatShortTime(tsSec: number): string {
@@ -280,6 +284,7 @@ function TurnTimeline({
   compareBaseRef,
   compareBaseMode,
   capturedTurns,
+  indexStatus,
   nextLimit,
   loadingMore,
   onLoadMore,
@@ -291,6 +296,7 @@ function TurnTimeline({
   readonly compareBaseRef: string | null
   readonly compareBaseMode: 'auto' | string
   readonly capturedTurns: readonly TimelineTurn[]
+  readonly indexStatus: Observed<PromptCaptureIndexPage>['kind']
   readonly nextLimit: TurnLimit | null
   readonly loadingMore: boolean
   readonly onLoadMore: () => void
@@ -298,6 +304,8 @@ function TurnTimeline({
   readonly onChangeCompareBase: (mode: 'auto' | string) => void
 }) {
   const timelineRef = useRef<HTMLDivElement>(null)
+  const known = indexStatus === 'value' || indexStatus === 'absent'
+  const count = known ? `${capturedTurns.length}건` : indexStatus === 'loading' ? '확인 중' : '미상'
   const handleKeyDown = (e: ReactKeyboardEvent) => {
     if (!isUnmodifiedKeyDown(e) || turns.length === 0) return
     const idx = Math.max(0, turns.findIndex((t) => t.turnRef === selectedTurnRef))
@@ -321,7 +329,7 @@ function TurnTimeline({
     <div className="kpt-timeline-section">
       <div className="kpt-timeline-bar">
         <span className="kpt-timeline-title">
-          턴 타임라인 (${turns.length}턴 · 캡처 ${capturedTurns.length}건)
+          턴 타임라인 (${turns.length}턴 · 캡처 ${count})
           <span className="kpt-note-muted">← 최신 · 이전 턴 →</span>
         </span>
         <div className="kpt-compare-controls">
@@ -404,7 +412,7 @@ function TurnTimeline({
                   </span>
                 `}
                 ${latency !== undefined && html`<span>${Math.round(latency)}ms</span>`}
-                ${t.indexEntry === null && html`<span className="kpt-badge" data-tone="unchanged">목록에 캡처 없음</span>`}
+                ${known && t.indexEntry === null && html`<span className="kpt-badge" data-tone="unchanged">목록에 캡처 없음</span>`}
               </div>
               <div className="kpt-turn-meta">
                 ${isBase && html`<span className="kpt-badge" data-tone="info">비교 기준</span>`}
@@ -883,7 +891,7 @@ function PromptDiffView({
       && fallback.changed.length === 0
     return html`
       <div className="kpt-diff-wrap" data-testid="keeper-prompt-diff-fallback">
-        <p className="kpt-note">현재 캡처 목록에 없어 턴 기록의 다이제스트 변화만 표시합니다.</p>
+        <p className="kpt-note">턴 기록에 남은 블록 다이제스트 변화를 표시합니다.</p>
         ${fallback === null
           ? html`<div className="kp-empty">비교할 직전 Turn Record 차이가 없습니다.</div>`
           : html`
@@ -1279,7 +1287,7 @@ export function KeeperPromptView({
   }, [keeperName, view, baseEntry, currentEntry, epoch])
 
   const captureChanged = currentEntry && captureObs.kind === 'value'
-    && captureObs.data.captured_at !== currentEntry.captured_at
+    && !matchesCapture(currentEntry, captureObs.data)
   const diffChanged = view === 'diff' && currentEntry && baseEntry && diffObs.kind === 'value'
     && (diffObs.data.from_captured_at !== baseEntry.captured_at || diffObs.data.to_captured_at !== currentEntry.captured_at)
   const capture = currentEntry && !captureChanged && captureObs.kind === 'value' ? captureObs.data : null
@@ -1378,6 +1386,7 @@ export function KeeperPromptView({
             compareBaseRef=${compareBaseRef}
             compareBaseMode=${compareBaseMode}
             capturedTurns=${capturedTurns}
+            indexStatus=${effectiveIndexObs.kind}
             nextLimit=${nextLimit}
             loadingMore=${isLoadingMore}
             onLoadMore=${handleLoadMore}
@@ -1406,7 +1415,7 @@ export function KeeperPromptView({
           ${activeTurn.indexEntry !== null && captureObs.kind === 'failed' && html`
             <div className="ap-error" role="alert">프롬프트를 읽지 못했습니다: ${captureObs.error.message}</div>
           `}
-          ${activeTurn.indexEntry === null && html`
+          ${activeTurn.indexEntry === null && (effectiveIndexObs.kind === 'value' || effectiveIndexObs.kind === 'absent') && html`
             <div className="kp-empty" data-testid="keeper-prompt-turn-uncaptured">
               현재 목록에서 #${activeTurn.absoluteTurn}의 캡처를 찾지 못했습니다. 턴 기록과 제공자 요청은 별도로 확인할 수 있습니다.
             </div>

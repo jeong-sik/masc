@@ -13,6 +13,7 @@
 .kpt-head-meta {
   display: flex;
   flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: var(--sp-2);
   font-size: var(--fs-12);
@@ -53,12 +54,14 @@
   font-weight: 600;
   color: var(--fg-2);
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
 }
 
 .kpt-compare-controls {
   display: flex;
+  min-width: 0;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
@@ -67,6 +70,7 @@
 }
 
 .kpt-compare-select {
+  max-width: 100%;
   min-height: 32px;
   padding: 0 var(--sp-2);
   border-radius: var(--radius-sm);
@@ -247,6 +251,7 @@
 
 .kpt-ctx-sub {
   display: flex;
+  overflow-wrap: anywhere;
   flex-wrap: wrap;
   gap: var(--sp-2);
   font-size: var(--fs-11);
@@ -317,7 +322,8 @@
 }
 
 .kpt-flow-box {
-  min-width: 140px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   flex: 1 1 140px;
 }
 

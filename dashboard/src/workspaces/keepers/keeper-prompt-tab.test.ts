@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { emptyTurnRecords, measuredTurns } from '../../test-support/keeper-prompt-turns'
 import { html } from '../../lib/html'
-import { render } from '@testing-library/react'
+import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
@@ -15,7 +14,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 async function flushUi(ms = 25): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms))
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)) })
 }
 
 const SYSTEM_7 = 'write well.\n\n\ngoal-v2.\n'
@@ -246,62 +245,6 @@ const DIFF_6_7 = '/api/v1/keepers/albini/prompt-diff?from=trace-one%236&to=trace
 const PROVIDER_7 = '/api/v1/keepers/albini/provider-input?turn_ref=trace-one%237&reply_evidence=1'
 const PART_ZERO = '/api/v1/keepers/albini/provider-input/part?turn_ref=trace-one%237&index=0'
 
-function emptyTurnRecords() {
-  return {
-    keeper: 'albini',
-    count: 0,
-    skipped_rows: 0,
-    source: 'turn_record',
-    producer: 'keeper_agent_run.run_turn|keeper_turn_record_writer',
-    durable_store: '.masc/keepers/albini/turn-records',
-    dashboard_surface: '/api/v1/keepers/:name/turn-records',
-    freshness_slo_s: 300,
-    live_turn_in_progress: false,
-    live_turn_started_at_unix: null,
-    live_turn_last_progress_at_unix: null,
-    latest_ts_unix: null,
-    latest_ts_iso: null,
-    latest_age_s: null,
-    health: 'empty',
-    stale_reason: 'no_entries',
-    memory_os: {
-      keeper: 'albini',
-      snapshot_store: '.masc/keepers/albini.memory-current.json',
-      recall_enabled: true,
-      revision: 0,
-      updated_at: null,
-      update_source: null,
-      read_errors: [],
-      facts: { shown: 0, current: 0, items: [] },
-      change: { added: [], removed: [], retained: 0, invalidated: [] },
-    },
-    entries: [],
-  }
-}
-
-function measuredTurns() {
-  const writerRow = JSON.parse(readFileSync(
-    resolve(__dirname, '../../api/fixtures/turn-record-writer.jsonl'), 'utf8',
-  ).split('\n')[0]!) as Record<string, unknown>
-  const entries = [7, 6].map(turn => ({
-    diff_vs_prev: null,
-    record: {
-      ...writerRow, keeper: 'albini', trace_id: 'trace-one', absolute_turn: turn,
-      turn_ref: `trace-one#${turn}`, ts: 1_800_000_000 + turn,
-      runtime_profile: 'runtime-a', usage_scope: 'per_request', input_provenance: 'measured_request',
-      input_tokens: 187_087, output_tokens: 294, cache_read_input_tokens: turn === 7 ? 186_601 : 0,
-      cache_creation_input_tokens: turn === 7 ? 0 : undefined,
-      // The last request carried no recall. The first-round capture did.
-      blocks: [],
-    },
-  }))
-  const ts = entries[0]!.record.ts
-  return {
-    ...emptyTurnRecords(), count: entries.length, entries, health: 'ok', stale_reason: null,
-    latest_ts_unix: ts, latest_ts_iso: new Date(ts * 1000).toISOString().replace('.000Z', 'Z'), latest_age_s: 0,
-  }
-}
-
 interface Answers {
   readonly index?: (url: string) => Response | Promise<Response>
   readonly capture7?: () => Response | Promise<Response>
@@ -363,19 +306,21 @@ describe('Keeper → Prompt Time-Machine', () => {
   const click = (selector: string) => {
     const el = container.querySelector<HTMLElement>(selector)
     expect(el).not.toBeNull()
-    el!.click()
+    fireEvent.click(el!)
   }
   const textOf = (testid: string) => container.querySelector(`[data-testid="${testid}"]`)?.textContent ?? ''
 
   it('keeps first-round blocks, the final request and the resolved client delta separate while scrubbing', async () => {
+    let sendIndex!: (value: Response) => void
+    const index = new Promise<Response>(resolve => { sendIndex = resolve })
     let complete!: (value: Response) => void
     const pending = new Promise<Response>(resolve => { complete = resolve })
     const turns = measuredTurns()
-    const server = serve({ turnRecords: () => jsonResponse(turns), capture7: () => pending })
+    const server = serve({ index: () => index, turnRecords: () => jsonResponse(turns), capture7: () => pending })
     mount()
     const meter = () => container.querySelector<SVGSVGElement>('[role="meter"]')
     const client = () => container.querySelector<HTMLDataElement>('[data-testid="keeper-cache-panel"] data')
-    await vi.waitFor(() => expect(meter()?.getAttribute('aria-valuenow')).toBe('186601'))
+    await waitFor(() => expect(meter()?.getAttribute('aria-valuenow')).toBe('186601'))
     expect(meter()?.getAttribute('aria-valuemax')).toBe('187087')
     expect(meter()?.getAttribute('aria-valuetext')).toContain('99.74%')
     expect(textOf('keeper-prompt-turn-cache-hit')).toContain('99.74%')
@@ -383,7 +328,10 @@ describe('Keeper → Prompt Time-Machine', () => {
     // The bar and label must both use the inclusive input count, excluding output.
     const rects = [...meter()!.querySelectorAll('rect')]
     expect(rects.reduce((sum, part) => sum + Number(part.getAttribute('width')), 0)).toBe(187_087)
-    expect(textOf('keeper-prompt-context-strip')).toContain('14 B')
+    expect(container.querySelector('[data-testid="keeper-prompt-turn-uncaptured"]')).toBeNull()
+    expect(server.count(CAPTURE_7)).toBe(0)
+    sendIndex(jsonResponse(indexTwoTurns()))
+    await waitFor(() => expect(textOf('keeper-prompt-context-strip')).toContain('14 B'))
     expect(client()).toBeNull()
     complete(jsonResponse(capture7({
       client_cache: {
@@ -391,25 +339,29 @@ describe('Keeper → Prompt Time-Machine', () => {
         input_tokens: 3_077_585, cache_read_input_tokens: 3_049_233,
       },
     })))
-    await vi.waitFor(() => expect(Number(client()?.value)).toBeCloseTo(99.078758, 5))
+    await waitFor(() => expect(Number(client()?.value)).toBeCloseTo(99.078758, 5))
     expect(meter()?.getAttribute('aria-valuenow')).toBe('186601')
 
     click('[data-turn-ref="trace-one#6"]')
-    await vi.waitFor(() => expect(meter()?.getAttribute('aria-valuenow')).toBe('0'))
+    await waitFor(() => expect(meter()?.getAttribute('aria-valuenow')).toBe('0'))
     expect(client()).toBeNull()
     expect(textOf('keeper-prompt-context-strip')).not.toContain('14 B')
     click('[data-turn-ref="trace-one#7"]')
-    await vi.waitFor(() => expect(Number(client()?.value)).toBeCloseTo(99.078758, 5))
+    await waitFor(() => expect(Number(client()?.value)).toBeCloseTo(99.078758, 5))
     expect(server.count(CAPTURE_7)).toBe(1)
   })
 
-  it('does not combine a superseded capture with a retry', async () => {
+  it.each([
+    ['capture time', { captured_at: capture7().captured_at + 1 }],
+    ['block order', { blocks: capture7().blocks.reverse() }],
+    ['block identity', { blocks: capture7().blocks.map(b => ({ ...b, sha256: 'e'.repeat(64) })) }],
+  ] as const)('does not combine a superseded capture with a retry after a change in %s', async (_, change) => {
     serve({
       turnRecords: () => jsonResponse(measuredTurns()),
-      capture7: () => jsonResponse(capture7({ captured_at: capture7().captured_at + 1 })),
+      capture7: () => jsonResponse(capture7(change)),
     })
     mount()
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(container.querySelector('[role="alert"]')).not.toBeNull()
       expect(container.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('186601')
     })
@@ -428,13 +380,13 @@ describe('Keeper → Prompt Time-Machine', () => {
       diff: () => jsonResponse({ ...diff6To7, to_turn_ref: 'other#7' }),
     })
     mount()
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(container.querySelector('[role="meter"]')).not.toBeNull()
       expect(container.querySelector('[data-testid="keeper-prompt-block"]')).not.toBeNull()
     })
     expect(container.querySelector('[data-testid="keeper-cache-panel"] data')).toBeNull()
     click('[data-view="diff"]')
-    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
+    await waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
     expect(server.count(DIFF_6_7)).toBe(1)
     expect(container.querySelector('[data-testid="keeper-prompt-diff-view"]')).toBeNull()
   })
@@ -442,7 +394,7 @@ describe('Keeper → Prompt Time-Machine', () => {
   it('lists blocks in assembly order, lets operators scrub historical turns, and filters memory blocks', async () => {
     const server = serve()
     mount()
-    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-block"]')).toHaveLength(4))
+    await waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-block"]')).toHaveLength(4))
     const titles = Array.from(container.querySelectorAll('[data-testid="keeper-prompt-block"] strong')).map((n) => n.textContent)
     expect(titles).toEqual(['1. Keeper 지시문', '2. 진행 중 Goal', '3. Memory 회상', '4. 턴 맥락'])
     const destinations = Array.from(container.querySelectorAll('[data-testid="keeper-prompt-block-destination"]')).map((n) => n.textContent?.trim())
@@ -458,7 +410,7 @@ describe('Keeper → Prompt Time-Machine', () => {
 
     // Scrub to historical turn #6 via timeline chip
     click('[data-turn-ref="trace-one#6"]')
-    await vi.waitFor(() => expect(server.reads).toContain(CAPTURE_6))
+    await waitFor(() => expect(server.reads).toContain(CAPTURE_6))
     click('[data-view="assembled"]')
     await flushUi()
     expect(container.querySelector('[data-testid="keeper-prompt-assembled"]')?.textContent).toBe('then.\n')
@@ -467,24 +419,44 @@ describe('Keeper → Prompt Time-Machine', () => {
   it('fetches and renders structural + line-level prompt diff on the diff tab', async () => {
     const server = serve()
     mount()
-    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(2))
+    await waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(2))
     expect(server.reads).not.toContain(DIFF_6_7)
 
     click('[data-view="diff"]')
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-diff-view"]')).not.toBeNull())
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-diff-view"]')).not.toBeNull())
     expect(server.count(DIFF_6_7)).toBe(1)
     expect(textOf('keeper-prompt-diff-view')).toContain('goal-v1.')
     expect(textOf('keeper-prompt-diff-view')).toContain('goal-v2.')
     expect(textOf('keeper-prompt-diff-view')).toContain('recalled fact')
   })
 
+  it('only compares across a Keeper reset when the operator selects that trace', async () => {
+    const index = indexTwoTurns()
+    const prior = index.entries[1]!
+    prior.trace_id = 'before-reset'
+    prior.turn_ref = 'before-reset#6'
+    const server = serve({ index: () => jsonResponse(index) })
+    mount()
+    const base = await waitFor(() => {
+      const select = container.querySelector<HTMLSelectElement>('[data-testid="keeper-prompt-compare-select"]')
+      expect(select).not.toBeNull()
+      return select!
+    })
+    click('[data-view="diff"]')
+    expect(server.reads.some(url => url.includes('/prompt-diff?'))).toBe(false)
+    fireEvent.change(base, { target: { value: prior.turn_ref } })
+    await waitFor(() => expect(server.reads).toContain(
+      '/api/v1/keepers/albini/prompt-diff?from=before-reset%236&to=trace-one%237',
+    ))
+  })
+
   it('supports keyboard arrow scrubbing on the timeline listbox', async () => {
     const server = serve()
     mount()
-    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(2))
+    await waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(2))
     const timeline = container.querySelector<HTMLElement>('[data-testid="keeper-prompt-timeline"]')!
-    timeline.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
-    await vi.waitFor(() => expect(server.reads).toContain(CAPTURE_6))
+    fireEvent.keyDown(timeline, { key: 'ArrowRight' })
+    await waitFor(() => expect(server.reads).toContain(CAPTURE_6))
   })
 
   it('reads provider input parts lazily on open and retries after failure', async () => {
@@ -493,35 +465,35 @@ describe('Keeper → Prompt Time-Machine', () => {
       partZero: () => (fail ? jsonResponse({ error: 'blob store unavailable' }, 503) : jsonResponse(partZeroAnswer)),
     })
     mount()
-    await vi.waitFor(() => expect(server.reads).toContain(PROVIDER_7))
+    await waitFor(() => expect(server.reads).toContain(PROVIDER_7))
     click('[data-view="provider"]')
-    const first = await vi.waitFor(() => {
+    const first = await waitFor(() => {
       const found = container.querySelector<HTMLDetailsElement>('[data-testid="keeper-prompt-part"]')
       expect(found).not.toBeNull()
       return found!
     })
     expect(server.reads).not.toContain(PART_ZERO)
     first.open = true
-    await vi.waitFor(() => expect(first.querySelector('.ap-error')?.textContent).toContain('읽지 못했습니다'))
+    await waitFor(() => expect(first.querySelector('.ap-error')?.textContent).toContain('읽지 못했습니다'))
     expect(server.count(PART_ZERO)).toBe(1)
     fail = false
     first.open = false
     await flushUi()
     first.open = true
-    await vi.waitFor(() => expect(first.querySelector('pre')?.textContent).toBe(SYSTEM_7))
+    await waitFor(() => expect(first.querySelector('pre')?.textContent).toBe(SYSTEM_7))
     expect(server.count(PART_ZERO)).toBe(2)
   })
 
   it('shows empty state when no turns are captured and surfaces decode errors loudly', async () => {
     serve({ index: () => jsonResponse({ schema: PROMPT_CAPTURE_INDEX_SCHEMA, keeper: 'albini', count: 0, skipped_rows: 0, entries: [] }) })
     mount()
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-not-captured"]')).not.toBeNull())
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-not-captured"]')).not.toBeNull())
 
     render(null, { container })
     resourceCache.clearAll()
     serve({ capture7: () => jsonResponse(capture7({ blocks: [{ id: 'unknown_block', bytes: 1, text: 'x' }] })) })
     mount()
-    await vi.waitFor(() => expect(container.querySelector('.ap-error[role="alert"]')?.textContent).toContain('프롬프트를 읽지 못했습니다'))
+    await waitFor(() => expect(container.querySelector('.ap-error[role="alert"]')?.textContent).toContain('프롬프트를 읽지 못했습니다'))
     expect(container.querySelector('[data-testid="keeper-prompt-block"]')).toBeNull()
   })
 
@@ -540,7 +512,7 @@ describe('Keeper → Prompt Time-Machine', () => {
       turnRecords: () => jsonResponse(emptyTurnRecords()),
     })
     mount()
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-not-captured"]')).not.toBeNull())
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-not-captured"]')).not.toBeNull())
     const text = textOf('keeper-prompt-not-captured').trim()
     expect(text).toBe('아직 조립한 턴이 없습니다: not found')
   })
@@ -582,12 +554,12 @@ describe('Keeper → Prompt Time-Machine', () => {
     })
 
     mount()
-    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(60))
+    await waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(60))
     expect(textOf('keeper-prompt-load-more')).toContain('180턴')
 
     // Expanding 60 -> 180 fails with 503: must keep 60 turns, keep nextLimit (180), and show expand error
     click('[data-testid="keeper-prompt-load-more"]')
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-expand-error"]')).not.toBeNull())
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-expand-error"]')).not.toBeNull())
     expect(textOf('keeper-prompt-expand-error')).toContain('180턴')
     expect(textOf('keeper-prompt-expand-error')).toContain('capture store overloaded')
     expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(60)
@@ -596,7 +568,7 @@ describe('Keeper → Prompt Time-Machine', () => {
     // Retrying via Load More after 503 clears expands to 180 and clears expand error
     fail180 = false
     click('[data-testid="keeper-prompt-load-more"]')
-    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(180))
+    await waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(180))
     expect(container.querySelector('[data-testid="keeper-prompt-expand-error"]')).toBeNull()
     expect(textOf('keeper-prompt-load-more')).toContain('500턴')
     expect(server.count('/api/v1/keepers/albini/prompt-captures?limit=180')).toBe(2)
@@ -609,7 +581,7 @@ describe('Keeper → Prompt Time-Machine', () => {
     })
 
     mount()
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-turns-error"]')).not.toBeNull())
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-turns-error"]')).not.toBeNull())
     expect(textOf('keeper-prompt-turns-error')).toContain('턴 기록(/turn-records)을 읽지 못했습니다')
     expect(textOf('keeper-prompt-turns-error')).toContain('turn store crashed')
     expect(container.querySelector('[data-testid="keeper-prompt-not-captured"]')).toBeNull()

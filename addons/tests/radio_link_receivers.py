@@ -45,9 +45,12 @@ def compare(folder: Path, fps: int, receipts: list[dict]) -> None:
     for receipt in receipts:
         interrupted = receipt["name"] == "interrupted"
         assert receipt["receiver_exit"] == 0 and (receipt["sender_exit"] != 0) == interrupted, receipt
-        for kind in ("audio", "video"):
-            # The interrupted input must first carry real, decodable content.
-            assert receipt[kind]["matched_s"] >= (3 if interrupted else 15), receipt
+        # At a clean bounded stop the receiver must keep the last
+        # picture as well as the last complete AAC packet.
+        seconds = 4 if interrupted else 16
+        for kind, rate in (("audio", 48000 / 1024), ("video", fps)):
+            assert receipt[kind]["received"] == round(seconds * rate), receipt
+            assert receipt[kind]["contiguous_matches"] == receipt[kind]["received"], receipt
 
 
 async def receive(script: Path, radio: int, folder: Path, name: str) -> dict:

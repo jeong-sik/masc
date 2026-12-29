@@ -267,7 +267,7 @@ body[data-engaged] #toggle::before { border-radius: 1px; background: currentColo
 #hls-choice { margin-bottom: 12px; border: 1px solid var(--edge); padding: 10px 12px; border-radius: 9px; }
 #hls-choice label { display: flex; gap: 10px; align-items: center; font-weight: 600; cursor: pointer; }
 #hls-enable { accent-color: var(--mint); margin: 0; width: 18px; height: 18px; flex: none; }
-#hls-profile { margin-left: auto; color: var(--mint); font: 500 .78rem var(--digits); }
+#hls-profile { max-width: 45%; text-align: right; margin-left: auto; color: var(--mint); font: 500 .78rem var(--digits); }
 #hls-sound[data-sound] { color: var(--gold); }
 #hls-sound[data-sound=air] { color: var(--mint); }
 #hls-sound, #hls-choice p { margin-top: 4px; }

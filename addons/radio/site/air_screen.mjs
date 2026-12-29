@@ -42,13 +42,33 @@ export function airScreen(canvas, channel, t, visible, failed) {
     }
   }
 
+  // Narrow displays do not need four times the fill work. Keep the
+  // full raster for a high-density display and for full-screen playback.
+  function fit() {
+    const full = document.fullscreenElement === canvas;
+    const width = !full && innerWidth * devicePixelRatio <= 960 ? 960 : 1920;
+    if (canvas.width === width && canvas.height === width * 9 / 16) return false;
+    canvas.width = width;
+    canvas.height = width * 9 / 16;
+    return true;
+  }
+
+  function resize() {
+    if (clock && !document.hidden && fit()) resume();
+  }
+
   function resume() {
     cancelAnimationFrame(pending);
     last = due = -Infinity;
     if (document.hidden || !clock) visible(false);
-    else draw(performance.now());
+    else {
+      fit();
+      draw(performance.now());
+    }
   }
   document.addEventListener("visibilitychange", resume);
+  document.addEventListener("fullscreenchange", resize);
+  window.addEventListener("resize", resize);
   return {
     update(packet) {
       if (!packet) return clear();
@@ -61,6 +81,8 @@ export function airScreen(canvas, channel, t, visible, failed) {
     },
     close() {
       document.removeEventListener("visibilitychange", resume);
+      document.removeEventListener("fullscreenchange", resize);
+      window.removeEventListener("resize", resize);
       clear();
     },
   };

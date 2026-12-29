@@ -36,12 +36,18 @@ class Picture:
 
 STUDIO = Picture(960, 540, 12, 2200)
 HD = Picture(1280, 720, 24, 3600)
+FULL_HD = Picture(1920, 1080, 30, 6000)
 
 
 @dataclass(frozen=True, slots=True)
 class Permission:
     approved: frozenset[str]
     picture: Picture
+    audio_channels: int
+
+    def format(self) -> dict[str, int]:
+        return {"width": self.picture.width, "height": self.picture.height,
+                "fps": self.picture.fps, "channels": self.audio_channels}
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +67,7 @@ def _parse(raw: bytes) -> Mapping[str, Permission]:
     grants = {}
     for name, row in spec["channels"].items():
         slug(name, "channel")
-        if not isinstance(row, dict) or row.keys() - {"approved_sha256", "profile"}:
+        if not isinstance(row, dict) or row.keys() - {"approved_sha256", "profile", "audio"}:
             raise ValueError("Invalid output fields")
         pins = row.get("approved_sha256")
         if not isinstance(pins, list) or not pins or not all(
@@ -73,9 +79,18 @@ def _parse(raw: bytes) -> Mapping[str, Permission]:
                 picture = STUDIO
             case "hd":
                 picture = HD
+            case "full-hd":
+                picture = FULL_HD
             case _:
                 raise ValueError("Unknown output profile")
-        grants[name] = Permission(frozenset(pins), picture)
+        match row.get("audio", "mono"):
+            case "mono":
+                channels = 1
+            case "stereo":
+                channels = 2
+            case _:
+                raise ValueError("Unknown channel layout")
+        grants[name] = Permission(frozenset(pins), picture, channels)
     return MappingProxyType(grants)
 
 

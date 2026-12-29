@@ -79,7 +79,8 @@
   const picture = data.tv.streams.find(s => s.codec_type === "video");
   const sound = data.radio.streams[0];
   id("format").textContent = picture.width + " × " + picture.height + " · " + picture.nb_read_frames + " frames";
-  id("sound").textContent = sound.codec_name.toUpperCase() + " · " + Number(sound.sample_rate)/1000 + " kHz";
+  id("sound").textContent = sound.codec_name.toUpperCase() + " · " + Number(sound.sample_rate)/1000
+    + " kHz · " + (sound.channels === 2 ? "스테레오" : "모노");
   const names = { silence: "무음", freeze: "정지 화면", black: "검은 화면" };
   for (const [key, name] of [["tv", "영상과 소리"], ["radio", "소리 전용"]]) {
     const info = data[key], player = id(key), panel = add(id("meters"), "section");

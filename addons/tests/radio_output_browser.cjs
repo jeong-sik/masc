@@ -39,6 +39,13 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
       // Measure only the receiver's real output node. Never insert a source.
       const connect = AudioNode.prototype.connect;
       const start = AudioBufferSourceNode.prototype.start;
+      const draw = CanvasRenderingContext2D.prototype.drawImage;
+      window.monitorPictures = 0;
+      CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+        const result = draw.apply(this, args);
+        if (this.canvas.id === "studio-screen" && args[0] instanceof ImageBitmap) window.monitorPictures++;
+        return result;
+      };
       window.starts = 0;
       AudioBufferSourceNode.prototype.start = function (...args) {
         if (this.buffer?.duration > 1) window.starts++;
@@ -133,7 +140,23 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await publicPage.waitForSelector("#mix-panel-mute:visible");
     await publicPage.waitForSelector("#inbox-refresh:visible");
     await publicPage.setViewportSize({ width: 390, height: 844 });
+    await publicPage.waitForFunction(() => document.getElementById("studio-screen").width === 960);
+    report.mobileCanvas = await publicPage.locator("#studio-screen").evaluate(el => [el.width, el.height]);
     await capture(publicPage, "visual-mobile-receiver");
+    if (await publicPage.isVisible("#picture-fullscreen")) {
+      await publicPage.click("#picture-fullscreen");
+      await publicPage.waitForFunction(() => document.fullscreenElement === document.getElementById("studio-screen")
+        || !document.getElementById("studio-message").hidden);
+      report.fullscreen = await publicPage.evaluate(() => !!document.fullscreenElement);
+      if (report.fullscreen) {
+        await publicPage.waitForFunction(() => document.getElementById("studio-screen").width === 1920);
+        await publicPage.screenshot({ path: path.join(screens, "visual-fullscreen.png") });
+        await publicPage.evaluate(() => document.exitFullscreen());
+        await publicPage.waitForFunction(() => document.getElementById("studio-screen").width === 960);
+      }
+    }
+    await expectTone(publicPage, 1000);
+    assert.equal((await signal(publicPage)).starts, report.before.starts);
     await publicPage.setViewportSize({ width: 320, height: 640 });
     await capture(publicPage, "visual-narrow-receiver");
     await publicPage.evaluate(() => {
@@ -181,7 +204,8 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     assert.deepEqual(report.receivedCanvas, report.publishedCanvas);
     assert(ready.painted > previous.painted);
     report.tonePeakDbfs = ready.output.pcm_peak_dbfs;
-    assert(report.tonePeakDbfs < -18 && report.tonePeakDbfs > -23, "Missing input peak");
+    const expectedDbfs = ready.output.channels === 2 ? -23.5 : -20.5;
+    assert(Math.abs(report.tonePeakDbfs - expectedDbfs) < 1.5, "Missing input peak");
     const links = ready.output.playlists;
     report.media = {};
     for (const [name, link] of Object.entries(links)) {
@@ -218,6 +242,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await publicPage.setViewportSize({ width: 1440, height: 960 });
     await publicPage.waitForFunction(() => document.getElementById("studio-screen")
       .getAttribute("aria-label")?.includes("지금은 보이는 라디오"));
+    await publicPage.waitForFunction(() => document.getElementById("studio-screen").width === 1920);
     await capture(publicPage, "visual-speech-receiver");
     await desk.setViewportSize({ width: 390, height: 844 });
     await capture(desk, "simulcast-mobile");
@@ -237,7 +262,14 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     assert.equal((await desk.request.get(origin + links.radio)).status(), 404);
     await desk.waitForSelector("#hls-state[data-state=revoked]");
     assert(await monitor.isVisible("#studio-screen"));
-    assert((await readStatus()).transmission.painted > steady.painted);
+    // The revoke response can arrive before the next JPEG even at
+    // 24 fps. Observe two new browser paints and the first one's ACK.
+    const painted = await monitor.evaluate(() => window.monitorPictures);
+    await monitor.waitForFunction(n => window.monitorPictures >= n + 2, painted);
+    const postRevoke = (await readStatus()).transmission;
+    report.acksAfterRevoke = postRevoke.painted - steady.painted;
+    assert(report.acksAfterRevoke > 0);
+    assert.equal(postRevoke.output.state, "revoked");
     await desk.click("#toggle");
     await monitor.waitForSelector("#studio-screen", { state: "hidden" });
     assert.equal(await monitor.getAttribute("#studio-watch", "aria-pressed"), "false");
@@ -256,12 +288,27 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     const offline = await browser.newContext({ locale: "ko-KR", viewport: { width: 1240, height: 1100 } });
     contexts.push(offline);
     offline.setDefaultTimeout(8000);
-    await offline.setOffline(true);
+    // WebKit's offline emulation also refuses file: navigation.
+    // Deny the network at the context boundary while keeping the real
+    // file URLs and the browser's local media decoder.
+    const network = [];
+    await offline.route(/^https?:\/\//, route => {
+      network.push(route.request().url());
+      return route.abort();
+    });
+    await offline.routeWebSocket(/.*/, socket => {
+      network.push(socket.url());
+      return socket.close();
+    });
     const review = await offline.newPage();
     review.on("pageerror", error => report.errors.push(error.message));
     await review.goto(pathToFileURL(path.resolve(screens, "recording/index.html")).href);
     const marks = review.locator(".events").first().getByRole("button", { name: /무음/ });
     await marks.nth(1).waitFor();
+    await review.waitForFunction(() => {
+      const video = document.getElementById("tv");
+      return video.readyState > 0 || !!video.error;
+    });
     report.offline = await review.locator("#tv").evaluate(video => ({ canPlay: video.readyState > 0 }));
     await marks.first().click();
     const saved = JSON.parse(await fs.readFile(path.join(screens, "recording/measurement.json"), "utf8"));
@@ -280,6 +327,8 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await capture(review, "offline");
     await review.setViewportSize({ width: 320, height: 640 });
     await capture(review, "offline-mobile");
+    report.offline.network = network;
+    assert.deepEqual(network, []);
     assert.deepEqual(report.errors, []);
     assert.deepEqual(report.devices, []);
     assert.deepEqual(report.writes, []);

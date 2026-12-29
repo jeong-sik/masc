@@ -25,11 +25,14 @@
   const wide = matchMedia("(min-width: 950px)");
   const stage = $("wide-screen");
   function dock() {
+    // Reparenting the fullscreen element would end fullscreen mode.
+    if (document.fullscreenElement === screen && !screen.hidden) return;
     const target = wide.matches ? stage : tools;
     if (screen.parentElement !== target) target.prepend(screen);
     stage.hidden = !wide.matches || screen.hidden;
   }
   wide.addEventListener("change", dock);
+  document.addEventListener("fullscreenchange", dock);
   dock();
 
   function label() {
@@ -96,8 +99,6 @@
     try {
       const { airScreen } = await import("./air_screen.mjs");
       if (active !== view) return;
-      screen.width = 1920;
-      screen.height = 1080;
       active.renderer = airScreen(screen, channel, t, visible, failed);
       showProgramme();
     } catch {

@@ -4,7 +4,8 @@ export function outputMonitor(t) {
   const $ = id => document.getElementById(id);
   const enable = $("hls-enable");
 
-  const size = p => p.width + " × " + p.height + " · " + p.fps + " fps";
+  const size = p => p.width + " × " + p.height + " · " + p.fps + " fps · "
+    + (p.channels === 2 ? t("Stereo", "스테레오") : t("Mono", "모노"));
 
   function offer(mode, picture) {
     $("hls-profile").textContent = picture ? size(picture) : "";
@@ -82,7 +83,9 @@ export function outputMonitor(t) {
     if (links) audio.dataset.sound = output.sound;
     else delete audio.dataset.sound;
     $("hls-stats").textContent = size(output) + " · " + output.frames + t(" frames", "프레임")
-      + t(" · repeated ", " · 반복 ") + output.held_frames + t(" · colour bars ", " · 컬러바 ") + output.slate_frames
+      + t(" · repeated ", " · 반복 ") + output.held_frames
+      + (output.frames ? " (" + (100 * output.held_frames / output.frames).toFixed(1) + "%)" : "")
+      + t(" · colour bars ", " · 컬러바 ") + output.slate_frames
       + t(" · silent blocks ", " · 무음 블록 ") + output.silent_blocks;
   }
 

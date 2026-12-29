@@ -816,7 +816,9 @@ sound. **Audio only** removes the picture. **Full screen** appears where
 the browser supports it.
 
 The listener paints a 1920 × 1080 picture from the current programme,
-speaker and item already received by the radio player. It follows the
+speaker and item already received by the radio player. For a viewport of
+at most 960 physical pixels across it draws at 960 × 540 until the listener
+enters full screen. The picture follows the
 player's handover, including a deferred change after speech. It clears
 expired credits and suspends painting while hidden or replaying an earlier
 show. The receiver needs neither a live console nor a connection to the
@@ -880,6 +882,7 @@ runs only during an explicitly selected transmission.
    ```toml
    [channels.main]
    profile = "hd"
+   audio = "stereo"
    approved_sha256 = ["<64 lowercase hexadecimal digits>"]
    ```
 
@@ -893,10 +896,19 @@ runs only during an explicitly selected transmission.
    The JPEG feed and ordinary radio player remain independent of encoder
    failures and permission changes. Restart video explicitly to re-enable HLS.
 
-For a smaller stream, omit the profile or set it to `"studio"` (960 × 540
-at 12 fps). The `"hd"` profile asks the browser for native 1280 × 720 at
-24 fps. Each playlist holds six roughly two-second fragmented MP4 segments.
-The video uses H.264. Both outputs use 48 kHz mono AAC. A late frame holds
+The picture and sound settings are independent. Choose the picture
+the sending computer can sustain and check the actual counters.
+
+| Profile | Browser canvas | H.264 frame rate | Video rate cap |
+| --- | --- | --- | --- |
+| `studio` (default) | 960 × 540 | 12 fps | 2.2 Mbit/s |
+| `hd` | 1280 × 720 | 24 fps | 3.6 Mbit/s |
+| `full-hd` | 1920 × 1080 | 30 fps | 6 Mbit/s |
+
+Both playlists use 48 kHz AAC. Choose `audio = "mono"` for 96 kbit/s
+(the default) or `audio = "stereo"` for 192 kbit/s and separate left and
+right channels. Mono sources remain centred. Each playlist holds six
+roughly two-second fragmented MP4 segments. A late frame holds
 the last current picture. On a cut the HLS writer waits up to one segment
 (two seconds) for the new plate before falling back to colour bars and silence. This
 wait does not block the studio screens or the station clock.
@@ -937,7 +949,10 @@ The checks use FFmpeg [silencedetect](https://ffmpeg.org/ffmpeg-filters.html#sil
 
 To measure the actual picture and sound transition, run the disposable station with a cleared test speech MP3 of at least
 15 seconds. Two calibration tones exercise approval, mute, recovery and
-replacement of a local track. Set `--profile studio` for the smaller format.
+replacement of a local track. Set `--profile studio` for the smaller format
+or `--profile full-hd --stereo` to verify an HD master panned hard left
+after centred speech. The rehearsal compares the decoded samples on both
+channels of both outputs.
 
 ```sh
 python3 -B addons/tests/radio_studio_browser.py --screens artifacts/studio --aircheck announcement.mp3
@@ -958,7 +973,10 @@ python3 -B scripts/radio-aircheck.py --port 19425 --channel main --srt-port 9000
 python3 -B scripts/radio-aircheck.py --port 19425 --channel main --rtmp-port 1935
 ```
 
-SRT uses caller mode and sends MPEG-TS. RTMP publishes FLV to
+SRT uses caller mode and sends MPEG-TS. It flushes each packet and allows
+one second for unsent data when closing a timed relay. See the
+[FFmpeg SRT options](https://ffmpeg.org/ffmpeg-protocols.html#srt).
+RTMP publishes FLV to
 `rtmp://127.0.0.1:1935/live/main` in this example. Both copy the H.264
 and AAC tracks at playback speed from the newest complete HLS segment.
 Allow for segmentation and player buffering. Only loopback is supported.

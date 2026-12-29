@@ -59,20 +59,22 @@ async def _slate(encoder: str, picture: Picture) -> bytes:
         await reap(process)
 
 
-async def _start(encoder: str, folder: Path, audio: socket.socket, picture: Picture) -> asyncio.subprocess.Process:
+async def _start(
+    encoder: str, folder: Path, audio: socket.socket, picture: Picture, *, channels: int,
+) -> asyncio.subprocess.Process:
     # Both inputs have a sample-count clock. There is exactly one PCM block
     # per picture, even when a source is muted or a console misses a frame.
     return await asyncio.create_subprocess_exec(
         encoder, "-nostdin", "-loglevel", "error", "-xerror", "-filter_threads", "1",
         "-f", "image2pipe", "-c:v", "mjpeg", "-threads", "1", "-max_pixels", str(picture.width * picture.height),
         "-probesize", "32", "-analyzeduration", "0", "-framerate", str(picture.fps), "-i", "pipe:0",
-        "-f", "s16le", "-ar", str(RATE), "-ac", "1", "-probesize", "32", "-analyzeduration", "0",
+        "-f", "s16le", "-ar", str(RATE), "-ac", str(channels), "-probesize", "32", "-analyzeduration", "0",
         "-i", f"pipe:{audio.fileno()}", "-map", "0:v:0", "-map", "1:a:0", "-map", "1:a:0",
         "-vf", f"scale={picture.width}:{picture.height},setsar=1,format=yuv420p",
-        "-c:v", "libx264", "-threads:v", "1", "-preset", "veryfast", "-tune", "zerolatency",
+        "-c:v", "libx264", "-threads:v", "2" if picture.height >= 1080 else "1", "-preset", "veryfast", "-tune", "zerolatency",
         "-crf", "20", "-maxrate", f"{picture.peak_kbps}k", "-bufsize", f"{picture.peak_kbps * 2}k",
         "-flags:v", "+cgop", "-g", str(SEGMENT_SECONDS * picture.fps), "-sc_threshold", "0",
-        "-c:a", "aac", "-b:a", "96k", "-f", "hls", "-hls_time", str(SEGMENT_SECONDS),
+        "-c:a", "aac", "-b:a", f"{96 * channels}k", "-f", "hls", "-hls_time", str(SEGMENT_SECONDS),
         "-hls_list_size", str(WINDOW), "-hls_delete_threshold", str(WINDOW + 1),
         "-hls_flags", "independent_segments+temp_file+delete_segments+program_date_time",
         "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init_%v.mp4",
@@ -119,7 +121,7 @@ class Simulcast:
     def report(self) -> dict[str, object]:
         return {
             "state": self.state, "sound": self.sound.state, "frames": self.frames,
-            "width": self.picture.width, "height": self.picture.height, "fps": self.picture.fps,
+            **self.permit.channel.format(),
             "held_frames": self.held_frames, "pcm_peak_dbfs": self.peak_dbfs,
             "silent_ms": round(1000 * self.silent_run / self.picture.fps),
             "max_silent_ms": round(1000 * self.max_silent_run / self.picture.fps),
@@ -178,7 +180,9 @@ class Simulcast:
                     sender.setblocking(False)
                     async with asyncio.timeout(self.timeout):
                         bars = await _slate(self.permit.encoder, self.picture)
-                        process = await _start(self.permit.encoder, folder, reader, self.picture)
+                        process = await _start(
+                            self.permit.encoder, folder, reader, self.picture, channels=self.permit.channel.audio_channels,
+                        )
                     reader.close()
                     try:
                         self.folder = folder

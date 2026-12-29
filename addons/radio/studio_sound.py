@@ -22,7 +22,6 @@ from models import TrackSource
 from studio_output import Permit
 
 RATE = 48_000
-SAMPLE_BYTES = 2  # mono signed 16-bit little endian
 
 
 class Sound(StrEnum):
@@ -146,7 +145,8 @@ class Soundtrack:
 
     def __init__(self, permit: Permit, samples: int):
         self.permit = permit
-        self.silence = bytes(samples * SAMPLE_BYTES)
+        self.sample_bytes = 2 * permit.channel.audio_channels  # interleaved signed 16-bit PCM
+        self.silence = bytes(samples * self.sample_bytes)
         self.cue: Cue | None = None
         self.decoder: asyncio.subprocess.Process | None = None
         self.current: Callable[[], bool] | None = None
@@ -176,7 +176,7 @@ class Soundtrack:
         self.decoder = await asyncio.create_subprocess_exec(
             self.permit.encoder, "-nostdin", "-loglevel", "error", "-xerror",
             "-protocol_whitelist", "pipe", "-f", "mp3", "-threads", "1", "-i", "pipe:0",
-            "-ss", str(self.position / RATE), "-vn", "-ac", "1", "-ar", str(RATE),
+            "-ss", str(self.position / RATE), "-vn", "-ac", str(self.permit.channel.audio_channels), "-ar", str(RATE),
             "-f", "s16le", "pipe:1", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
@@ -187,7 +187,7 @@ class Soundtrack:
     async def block(self, cue: Cue | None, at: float) -> bytes:
         # The first picture can arrive during this block. Pad just the
         # samples before the cue, preserving the very start of the MP3.
-        lead = max(0, round((cue.start - at) * RATE)) * SAMPLE_BYTES if cue else 0
+        lead = max(0, round((cue.start - at) * RATE)) * self.sample_bytes if cue else 0
         if cue and (lead >= len(self.silence) or at >= cue.end):
             cue = None
         if cue != self.cue:
@@ -196,14 +196,14 @@ class Soundtrack:
             return self.silence
         # The output clock counts samples, not timer wakeups. Seek afresh on
         # an actual station clock jump, never repeat or cut PCM for jitter.
-        if abs(round((at - cue.start) * RATE) - self.position) * SAMPLE_BYTES > len(self.silence):
+        if abs(round((at - cue.start) * RATE) - self.position) * self.sample_bytes > len(self.silence):
             await self._open(cue, at)
         decoder = self.decoder
         if decoder is None:
             return self.silence
         assert decoder.stdout is not None
         remaining = max(0, round((cue.end - cue.start) * RATE) - self.position)
-        size = min(len(self.silence) - lead, remaining * SAMPLE_BYTES)
+        size = min(len(self.silence) - lead, remaining * self.sample_bytes)
         assert self.current is not None
         current = self.current
         try:
@@ -221,5 +221,5 @@ class Soundtrack:
             self.state = Sound.UNREADABLE
             await self.close()
             return self.silence
-        self.position += size // SAMPLE_BYTES
+        self.position += size // self.sample_bytes
         return (self.silence[:lead] + raw).ljust(len(self.silence), b"\0")

@@ -168,8 +168,7 @@ def install(
             "viewers": room.confirmed if room else 0,
             "auto_scenes": bool(automatic),
             "simulcast": "available" if isinstance(permission, Permit) else permission,
-            "profile": ({"width": permission.channel.picture.width, "height": permission.channel.picture.height,
-                         "fps": permission.channel.picture.fps} if isinstance(permission, Permit) else None),
+            "profile": permission.channel.format() if isinstance(permission, Permit) else None,
             "transmission": room.readings() if room else None,
         })
 

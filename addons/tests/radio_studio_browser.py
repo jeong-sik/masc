@@ -19,7 +19,9 @@ from models import SegmentKind
 from test_radio_web import MultiChannelWebReceiverTests
 
 
-async def exercise(screens: Path | None, browser: str, speech: Path | None, profile: str, links: bool) -> None:
+async def exercise(
+    screens: Path | None, browser: str, speech: Path | None, profile: str, links: bool, stereo: bool,
+) -> None:
     station = MultiChannelWebReceiverTests()
     await station.asyncSetUp()
     try:
@@ -39,7 +41,7 @@ async def exercise(screens: Path | None, browser: str, speech: Path | None, prof
         if speech:
             from radio_output_browser import OutputExercise
             assert screens
-            output = OutputExercise(station, screens, speech, profile, links=links)
+            output = OutputExercise(station, screens, speech, profile, links=links, stereo=stereo)
         player = await asyncio.create_subprocess_exec(
             "node", Path(__file__).with_suffix(".cjs"), station.origin, browser, *([screens] if screens else []),
             *(["aircheck"] if output else []),
@@ -136,11 +138,12 @@ if __name__ == "__main__":
     cli.add_argument("--screens", type=Path)
     cli.add_argument("--browser", choices=("chromium", "firefox", "webkit"), default="chromium")
     cli.add_argument("--aircheck", type=Path, help="Approved test announcement (MP3)")
-    cli.add_argument("--profile", choices=("studio", "hd"), default="hd", help="HLS rehearsal format")
+    cli.add_argument("--profile", choices=("studio", "hd", "full-hd"), default="hd", help="HLS rehearsal format")
+    cli.add_argument("--stereo", action="store_true", help="Check a centred voice followed by a left-only master")
     cli.add_argument("--links", action="store_true", help="Also receive SRT and RTMP in the same rehearsal")
     args = cli.parse_args()
     if args.links and not args.aircheck:
         cli.error("--links needs --aircheck")
     if args.aircheck and not args.screens:
         cli.error("--aircheck needs --screens for the received files")
-    asyncio.run(exercise(args.screens, args.browser, args.aircheck, args.profile, args.links))
+    asyncio.run(exercise(args.screens, args.browser, args.aircheck, args.profile, args.links, args.stereo))

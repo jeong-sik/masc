@@ -57,8 +57,10 @@ async def relay(port: int, channel: str, seconds: int | None, protocol: str, tar
     base, source = current(port, channel)
     match protocol:
         case "srt":
-            url = f"srt://127.0.0.1:{target}?mode=caller&transtype=live&pkt_size=1316&latency=200000"
-            mux = ("-f", "mpegts", "-muxdelay", "0", url)
+            # Live SRT normally drops any queued tail at close. Flush
+            # packets as they arrive and allow an orderly bounded stop.
+            url = f"srt://127.0.0.1:{target}?mode=caller&transtype=live&pkt_size=1316&latency=200000&linger=1"
+            mux = ("-f", "mpegts", "-muxdelay", "0", "-flush_packets", "1", url)
         case "rtmp":
             url = f"rtmp://127.0.0.1:{target}/live/{channel}"
             mux = ("-f", "flv", "-flvflags", "no_duration_filesize", url)

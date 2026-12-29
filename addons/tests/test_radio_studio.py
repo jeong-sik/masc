@@ -300,7 +300,7 @@ class LocalStudio(receiver.StationCase):
         profile.chmod(0o600)
         profile.write_text('[channels.main]\napproved_sha256 = ["*"]\n')
         await refused(SEND + "main&output=hls", 403)
-        for invalid in ('profile = "4K"', "profile = false", 'forward_to = "public"'):
+        for invalid in ('profile = "4K"', "profile = false", 'audio = "auto"', 'forward_to = "public"'):
             profile.write_text(allowed.replace("cinema", "main") + invalid + "\n")
             await refused(SEND + "main&output=hls", 403)
             self.assertEqual((await (await self.local.get(STATUS)).json())["simulcast"], "invalid")

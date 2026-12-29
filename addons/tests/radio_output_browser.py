@@ -20,12 +20,15 @@ from radio_link_receivers import compare, exercise
 from test_radio_web import MultiChannelWebReceiverTests
 from web import build_app
 
+FORMATS = {"studio": ((960, 540), 12), "hd": ((1280, 720), 24), "full-hd": ((1920, 1080), 30)}
 
-def calibration(target: Path, frequency: int) -> None:
+
+def calibration(target: Path, frequency: int, *, left_only: bool = False) -> None:
     subprocess.run([
         "ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi",
         "-i", f"sine=frequency={frequency}:sample_rate=48000:duration=60",
-        "-af", "volume=-2dB", "-c:a", "libmp3lame", "-b:a", "128k", str(target),
+        "-af", "volume=-2dB" + (",pan=stereo|c0=c0|c1=0*c0" if left_only else ""),
+        "-c:a", "libmp3lame", "-b:a", "128k", str(target),
     ], check=True)
 
 
@@ -33,26 +36,26 @@ def pcm(file: Path) -> array:
     samples = array("h")
     samples.frombytes(subprocess.check_output([
         "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-threads", "1", "-i", str(file),
-        "-map", "0:a", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1",
+        "-map", "0:a", "-ar", "48000", "-f", "s16le", "pipe:1",
     ]))
     if sys.byteorder != "little":
         samples.byteswap()
     return samples
 
 
-def inspect_capture(folder: Path, profile: str) -> dict:
+def inspect_capture(folder: Path, profile: str, channels: int) -> dict:
     """Measure actual content cuts independently of stream timestamps and the studio counter."""
     tv = folder / "tv.mp4"
     audio = pcm(tv)
     radio = pcm(folder / "radio.m4a")
     report = json.loads((folder / "measurement.json").read_text())
     picture = next(row for row in report["tv"]["streams"] if row["codec_type"] == "video")
-    size, fps = ((1280, 720), 24) if profile == "hd" else ((960, 540), 12)
+    size, fps = FORMATS[profile]
     assert (picture["width"], picture["height"]) == size
     assert picture["avg_frame_rate"] == f"{fps}/1"
     for output in ("tv", "radio"):
         sound = next(row for row in report[output]["streams"] if row["codec_type"] == "audio")
-        assert (int(sound["sample_rate"]), sound["channels"]) == (48000, 1)
+        assert (int(sound["sample_rate"]), sound["channels"]) == (48000, channels)
     # Compare both decoders sample by sample up to the last complete AAC
     # block in common. This also catches a silent audio-only output.
     common = min(len(audio), len(radio))
@@ -81,7 +84,8 @@ def inspect_capture(folder: Path, profile: str) -> dict:
     # A received -23 dBFS calibration signal is bracketed by a deliberately
     # denied 2 kHz recording and another approved 1 kHz signal. Search for
     # digital silence in 10 ms blocks, allowing for AAC overlap at each cut.
-    levels = [max(map(abs, audio[i:i + 480])) for i in range(0, len(audio), 480)]
+    span = 480 * channels
+    levels = [max(map(abs, audio[i:i + span])) for i in range(0, len(audio), span)]
     quiet = [i for i, peak in enumerate(levels) if peak == 0]
     assert quiet, "The unapproved recording was audible"
     # Isolated slate frames during other cuts need not be silent for a full block.
@@ -96,13 +100,22 @@ def inspect_capture(folder: Path, profile: str) -> dict:
     for stream in ("tv", "radio"):
         silences = report[stream]["intervals_s"]["silence"]
         for target in ((start, end), changed):
-            assert any(max(abs(a-b) for a,b in zip(target, window)) < .1 for window in silences), silences
+            assert any(max(abs(a - b) for a, b in zip(target, window)) < .1 for window in silences), silences
     assert 3.5 < end - start < 5 and start > 1
     assert 2.5 < changed[0] - end < 3.5 and changed[1] - changed[0] >= 1.5
+    peaks = []
     for at in (start - 1, end + 1):
-        chunk = audio[round(at * 48000):round(at * 48000) + 4800]
-        cycles = sum(a <= 0 < b for a, b in pairwise(chunk))
+        offset = round(at * 48000) * channels
+        sample = audio[offset:offset + 4800 * channels]
+        sides = [sample[i::channels] for i in range(channels)]
+        peaks.append([max(map(abs, side)) for side in sides])
+        cycles = sum(a <= 0 < b for a, b in pairwise(sides[0]))
         assert abs(cycles - 100) <= 1, "Approved tone lost or replaced"
+    if channels == 2:
+        # Centred speech must reach both outputs. A test panned hard
+        # left in the track must stay there through both AAC encoders.
+        assert min(peaks[0]) > max(peaks[0]) * .9, peaks
+        assert peaks[1][1] < peaks[1][0] * .01, peaks
     assert max(levels[replaced[-1] + 1:]) > 0, "The station announcement never arrived"
     def closest(at: float) -> int:
         return min(range(len(times)), key=lambda i: abs(times[i] - at))
@@ -122,7 +135,8 @@ def inspect_capture(folder: Path, profile: str) -> dict:
     deltas = [round((times[i] - sec) * 1000, 2) for i, sec in ((first, start), (last, end))]
     # The camera is quantised to frames and AAC to 1024-sample packets.
     measurement = {
-        "profile": profile, "identical_pcm_samples": common, "frames": len(frames), "unique_frame_crops": len(set(frames)),
+        "profile": profile, "channel_peaks_before_after": peaks,
+        "identical_pcm_samples": common, "frames": len(frames), "unique_frame_crops": len(set(frames)),
         "max_frame_interval_ms": round(max(gaps) * 1000, 2),
         "denied_silence_s": [start, end], "replaced_master_silence_s": changed,
         "decoded_picture_edges_s": [times[first], times[last]],
@@ -135,12 +149,16 @@ def inspect_capture(folder: Path, profile: str) -> dict:
 
 
 class OutputExercise:
-    def __init__(self, station: MultiChannelWebReceiverTests, folder: Path, speech: Path, profile: str, *, links: bool):
+    def __init__(
+        self, station: MultiChannelWebReceiverTests, folder: Path, speech: Path, profile: str, *,
+        links: bool, stereo: bool,
+    ):
         self.station = station
         self.folder = folder
         self.speech = speech
         self.format = profile
         self.links = links
+        self.channels = 2 if stereo else 1
         self.receivers: asyncio.Task[list[dict]] | None = None
         self.profile = station.data_dir / "studio-output.toml"
         self.home = station.store.audio_dir
@@ -156,15 +174,22 @@ class OutputExercise:
         (self.home / "test_announcer.mp3").write_bytes(self.speech.read_bytes())
         pins = [hashlib.sha256((self.home / name).read_bytes()).hexdigest()
                 for name in ("test_approved.mp3", "test_announcer.mp3")]
-        self.profile.write_text(f'[channels.main]\nprofile = "{self.format}"\napproved_sha256 = {json.dumps(pins)}\n')
-        self.profile.chmod(0o600)
         # A provider reference has no audio of its own here. Only the declared
         # station master may supply the calibration signal after the break.
         library = station.root / "masters"
         library.mkdir(mode=0o700)
         station.search.music_dir = library
         self.master = library / "reference.mp3"
-        self.master.write_bytes((self.home / "test_approved.mp3").read_bytes())
+        if self.channels == 2:
+            await asyncio.to_thread(calibration, self.master, 1000, left_only=True)
+            master_pin = hashlib.sha256(self.master.read_bytes()).hexdigest()
+            pins.append(master_pin)
+        else:
+            self.master.write_bytes((self.home / "test_approved.mp3").read_bytes())
+            master_pin = pins[0]
+        layout = 'audio = "stereo"\n' if self.channels == 2 else ""
+        self.profile.write_text(f'[channels.main]\nprofile = "{self.format}"\n{layout}approved_sha256 = {json.dumps(pins)}\n')
+        self.profile.chmod(0o600)
         local = "local:" + hashlib.sha256(b"studio test path").hexdigest()
         self.track = "calibrate01"
         for tid, provider, path in ((local, TrackSource.LOCAL, str(self.master)),
@@ -177,7 +202,7 @@ class OutputExercise:
                         .replace("Main Stream", "라디오").replace("Main All Day", "오늘의 스튜디오"))
         cfg.write_text(station_text.replace("[station]", f'[station]\nunavailable_youtube_embeds = ["{self.track}"]')
                        + f'\n[[recordings]]\ntracks = ["{self.track}", "{local}"]\n'
-                       + f'local_sha256 = {{ "{local}" = "{pins[0]}" }}\n')
+                       + f'local_sha256 = {{ "{local}" = "{master_pin}" }}\n')
         station.config.reload_strict()
         self.base = time.monotonic()
         station.air.clock = lambda: station.now + time.monotonic() - self.base
@@ -240,11 +265,11 @@ class OutputExercise:
         assert self.recorder.returncode == 0, "The aircheck recorder failed"
         print(stdout.decode(), flush=True)
         try:
-            return await asyncio.to_thread(inspect_capture, recording, self.format)
+            return await asyncio.to_thread(inspect_capture, recording, self.format, self.channels)
         finally:
             if self.receivers:
                 receipts = await self.receivers
-                await asyncio.to_thread(compare, self.folder, 24 if self.format == "hd" else 12, receipts)
+                await asyncio.to_thread(compare, self.folder, FORMATS[self.format][1], receipts)
 
     async def close(self) -> None:
         if self.receivers:

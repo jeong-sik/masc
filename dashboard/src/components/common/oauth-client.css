@@ -35,11 +35,13 @@
   place-items: center;
   width: 1.25rem;
   height: 1.25rem;
+  border: 1px solid var(--line-2);
   border-radius: var(--radius-circle);
   background: var(--bg-4);
   color: var(--fg-1);
   font-size: var(--fs-11);
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .ap-oauth-guide > li > * {
@@ -57,9 +59,9 @@
   gap: var(--sp-1);
   justify-items: start;
   max-width: 100%;
-  padding: var(--sp-2);
+  padding: var(--sp-3);
   border: 1px dashed var(--line-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-1);
   font-size: var(--fs-11);
   color: var(--fg-2);
@@ -208,4 +210,16 @@
   background: var(--bg-3);
   padding: var(--sp-1) var(--sp-2);
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
+
+.ap-google-import input::file-selector-button:hover {
+  background: var(--bg-4);
+  border-color: var(--line-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ap-google-import input::file-selector-button { transition: none; }
+}
+
+:root[data-reduce-motion="on"] .ap-google-import input::file-selector-button { transition: none; }

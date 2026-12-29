@@ -172,13 +172,12 @@ export function ShortcutHelpModal({ workspace, subroute }: ShortcutHelpModalProp
           ${groups.length === 0
             ? html`
                 <div className="ap-shortcuts-empty">
-                  <p role="status" style=${{ margin: 0 }}>${resolveCopy(MODAL_COPY.empty, lang)}</p>
+                  <p className="ap-shortcuts-empty-msg" role="status">${resolveCopy(MODAL_COPY.empty, lang)}</p>
                   ${query.trim() !== '' && html`
                     <button
                       type="button"
-                      className="btn-ghost btn-compact"
+                      className="btn-ghost btn-compact ap-shortcuts-empty-clear"
                       data-testid="shortcut-help-clear"
-                      style=${{ marginTop: 'var(--sp-2)' }}
                       onClick=${() => {
                         setQuery('')
                         inputRef.current?.focus()

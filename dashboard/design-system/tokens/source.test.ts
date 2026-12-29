@@ -49,15 +49,35 @@ function oklchChannelsToSrgb(L: number, C: number, hue: number): Rgb {
   return [encode(lin[0]), encode(lin[1]), encode(lin[2])]
 }
 
+function resolveOklch(value: string, lookup: (name: string) => string): [number, number, number] {
+  const alias = /^var\(--([a-z0-9-]+)\)$/.exec(value.trim())?.[1]
+  if (alias) return resolveOklch(lookup(alias), lookup)
+  return parseOklch(value.trim())
+}
+
 function resolveColorOverBg(value: string, background: Rgb, lookup: (name: string) => string): Rgb {
-  const alias = /^var\(--([a-z0-9-]+)\)$/.exec(value)?.[1]
+  const trimmed = value.trim()
+  const alias = /^var\(--([a-z0-9-]+)\)$/.exec(trimmed)?.[1]
   if (alias) return resolveColorOverBg(lookup(alias), background, lookup)
-  const tint = /^color-mix\(in oklch,\s*var\(--([a-z0-9-]+)\)\s+([\d.]+)%,\s*transparent\)$/.exec(value)
-  if (!tint?.[1]) return oklchToSrgb(value)
-  const fg = resolveColorOverBg(lookup(tint[1]), background, lookup)
-  const alpha = Number(tint[2]) / 100
-  const blend = (i: 0 | 1 | 2) => fg[i] * alpha + background[i] * (1 - alpha)
-  return [blend(0), blend(1), blend(2)]
+  const tint = /^color-mix\(in oklch,\s*var\(--([a-z0-9-]+)\)\s+([\d.]+)%,\s*transparent\)$/.exec(trimmed)
+  if (tint?.[1]) {
+    const fg = resolveColorOverBg(lookup(tint[1]), background, lookup)
+    const alpha = Number(tint[2]) / 100
+    const blend = (i: 0 | 1 | 2) => fg[i] * alpha + background[i] * (1 - alpha)
+    return [blend(0), blend(1), blend(2)]
+  }
+  const twoColor = /^color-mix\(in oklch,\s*(.+?)\s+([\d.]+)%,\s*(.+)\)$/.exec(trimmed)
+  if (twoColor?.[1] && twoColor[3]) {
+    const [l1, c1, h1] = resolveOklch(twoColor[1], lookup)
+    const [l2, c2, h2] = resolveOklch(twoColor[3], lookup)
+    const secondWeight = 1 - Number(twoColor[2]) / 100
+    const blend = (first: number, second: number) => first + (second - first) * secondWeight
+    // CSS uses the shorter hue arc and borrows the hue of the chromatic color for gray.
+    const hueDelta = ((h2 - h1 + 540) % 360) - 180
+    const hue = c1 === 0 ? h2 : h1 + (c2 === 0 ? 0 : hueDelta * secondWeight)
+    return oklchChannelsToSrgb(blend(l1, l2), blend(c1, c2), hue)
+  }
+  return oklchToSrgb(trimmed)
 }
 
 it('keeps empty inputs and high-contrast controls distinguishable from their panels', () => {
@@ -84,28 +104,26 @@ it('keeps empty inputs and high-contrast controls distinguishable from their pan
   }
 })
 
-it('keeps danger, ok, and warn pressed button states distinct from hover and >= 4.5:1 AA on bg-0..2 across all themes', () => {
+it('keeps primary, danger, ok, and warn pressed button states distinct from rest/hover and >= 4.5:1 AA on bg-0..2 across all themes', () => {
   const minContrast = 4.5 // WCAG 1.4.3 AA
   const buttons = [
-    { tone: 'danger', fg: 'button-danger-fg', hover: 'button-danger-bg-hover', pressed: 'button-danger-bg-pressed' },
-    { tone: 'ok', fg: 'button-ok-fg', hover: 'button-ok-bg-hover', pressed: 'button-ok-bg-pressed' },
-    { tone: 'warn', fg: 'button-warn-fg', hover: 'button-warn-bg-hover', pressed: 'button-warn-bg-pressed' },
+    { tone: 'primary', fg: 'button-primary-fg', rest: 'button-primary-bg', hover: 'button-primary-bg-hover', pressed: 'button-primary-bg-pressed' },
+    { tone: 'danger', fg: 'button-danger-fg', rest: 'button-danger-bg', hover: 'button-danger-bg-hover', pressed: 'button-danger-bg-pressed' },
+    { tone: 'ok', fg: 'button-ok-fg', rest: 'button-ok-bg', hover: 'button-ok-bg-hover', pressed: 'button-ok-bg-pressed' },
+    { tone: 'warn', fg: 'button-warn-fg', rest: 'button-warn-bg', hover: 'button-warn-bg-hover', pressed: 'button-warn-bg-pressed' },
   ] as const
   for (const id of ['dark', 'light', 'high-contrast-dark', 'high-contrast-light'] as const) {
-    const theme = source.themes.find((candidate) => candidate.id === id)
-    if (id !== 'dark' && !theme) throw new Error(`Missing theme ${id}`)
-    const lookup = (name: string) => {
-      const token = theme?.tokens.find((t) => t.name === name) ?? ALL.find((t) => t.name === name)
-      if (!token) throw new Error(`Missing ${name} in ${id}`)
-      return token.value
-    }
-    for (const { tone, fg, hover, pressed } of buttons) {
+    const lookup = makeThemeLookup(id)
+    for (const { tone, fg, rest, hover, pressed } of buttons) {
+      expect(lookup(pressed), `${id} button-${tone}-bg-pressed distinct from rest`).not.toBe(lookup(rest))
       expect(lookup(pressed), `${id} button-${tone}-bg-pressed distinct from hover`).not.toBe(lookup(hover))
       for (const panel of ['bg-0', 'bg-1', 'bg-2']) {
         const bg = oklchToSrgb(lookup(panel))
         const fgRgb = resolveColorOverBg(lookup(fg), bg, lookup)
+        const restBg = resolveColorOverBg(lookup(rest), bg, lookup)
         const hoverBg = resolveColorOverBg(lookup(hover), bg, lookup)
         const pressedBg = resolveColorOverBg(lookup(pressed), bg, lookup)
+        expect(pressedBg, `${id} button-${tone} pressed != rest on ${panel}`).not.toEqual(restBg)
         expect(pressedBg, `${id} button-${tone} pressed != hover on ${panel}`).not.toEqual(hoverBg)
         expect(contrastRatio(fgRgb, pressedBg), `${id} button-${tone} pressed on ${panel}`).toBeGreaterThanOrEqual(minContrast)
       }
@@ -168,7 +186,7 @@ function makeThemeLookup(
   }
 }
 
-function parseUserPrefsPreset(preset: 'paper-sepia' | 'ash'): Record<string, string> {
+function parseUserPrefsPreset(preset: 'paper-sepia' | 'ash' | 'midnight'): Record<string, string> {
   const re = new RegExp(`:root\\[data-theme-preset="${preset}"\\][^{]*\\{([^}]*)\\}`)
   const body = re.exec(userPrefsCss)?.[1]
   if (!body) throw new Error(`Missing ${preset} preset block in user-prefs.css`)
@@ -214,13 +232,21 @@ it('keeps Keeper chips (k-1..k-12) at >= 4.5:1 AA across all 4 core themes, hcDa
   }
 })
 
-it('keeps paper-sepia and ash presets at >= 4.5:1 AA for Keeper chips and pressed buttons, and >= 3:1 for input-edge-border', () => {
-  for (const [preset, base] of [['paper-sepia', 'light'], ['ash', 'dark']] as const) {
+it('keeps paper-sepia, ash, and midnight presets at >= 4.5:1 AA for Keeper chips and pressed buttons (including primary), and >= 3:1 for input-edge-border', () => {
+  for (const [preset, base] of [['paper-sepia', 'light'], ['ash', 'dark'], ['midnight', 'dark']] as const) {
     const lookup = makeThemeLookup(base, parseUserPrefsPreset(preset))
     for (const panel of ['bg-0', 'bg-1', 'bg-2'] as const) {
       const bg = oklchToSrgb(lookup(panel))
       const edge = resolveColorOverBg(lookup('input-edge-border'), bg, lookup)
       expect(contrastRatio(edge, bg), `${preset} input-edge-border on ${panel}`).toBeGreaterThanOrEqual(3)
+
+      const primaryRest = resolveColorOverBg(lookup('button-primary-bg'), bg, lookup)
+      const primaryHover = resolveColorOverBg(lookup('button-primary-bg-hover'), bg, lookup)
+      const primaryPressed = resolveColorOverBg(lookup('button-primary-bg-pressed'), bg, lookup)
+      const primaryFg = resolveColorOverBg(lookup('button-primary-fg'), bg, lookup)
+      expect(primaryPressed, `${preset} primary pressed != rest on ${panel}`).not.toEqual(primaryRest)
+      expect(primaryPressed, `${preset} primary pressed != hover on ${panel}`).not.toEqual(primaryHover)
+      expect(contrastRatio(primaryFg, primaryPressed), `${preset} button-primary-fg on button-primary-bg-pressed (${panel})`).toBeGreaterThanOrEqual(4.5)
 
       for (let i = 1; i <= 12; i++) {
         const chipBg = resolveColorOverBg(lookup(`k-${i}-soft`), bg, lookup)

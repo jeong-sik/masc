@@ -235,8 +235,8 @@ function LightboxBody({
       labelledBy=${labelledBy}
       initialFocusRef=${close}
       onClose=${onClose}
-      overlayClass="media-lightbox-overlay fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/60 backdrop-blur-sm"
-      panelClass="media-lightbox-panel relative flex flex-col overflow-auto rounded-[var(--r-2)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] shadow-[var(--shadow-3)]"
+      overlayClass="media-lightbox-overlay fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-[var(--dialog-overlay-bg)] backdrop-blur-sm"
+      panelClass="media-lightbox-panel relative flex flex-col overflow-auto rounded-[var(--radius-xl)] border border-[var(--dialog-panel-border)] bg-[var(--dialog-panel-bg)] shadow-[var(--shadow-3)]"
     >
       <div className="contents" onKeyDown=${onKeyDown}>
         <div className="media-lightbox-actions" data-expanded=${showDetails}>

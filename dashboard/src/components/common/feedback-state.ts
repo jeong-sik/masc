@@ -73,7 +73,7 @@ export function EmptyState({
       ${icon
         ? html`
             <span
-              className="ap-feedback-mark inline-flex h-6 min-w-6 items-center justify-center rounded-[var(--r-0)] border border-[var(--color-border-subtle)] px-1 font-mono"
+              className="ap-feedback-mark inline-flex h-6 min-w-6 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--color-border-subtle)] bg-[var(--bg-2)] px-1 font-mono"
               aria-hidden="true"
               data-feedback-icon
             >
@@ -103,7 +103,7 @@ export function LoadingState({ class: cx, children }: LoadingStateProps) {
       ...${feedbackStateAttrs(summary)}
     >
       <span
-        className="ap-feedback-mark mb-3 inline-flex h-6 min-w-6 animate-pulse items-center justify-center rounded-[var(--r-0)] border border-[var(--color-border-subtle)] px-1 font-mono text-[var(--color-fg-accent)]"
+        className="ap-feedback-mark mb-3 inline-flex h-6 min-w-6 animate-pulse items-center justify-center rounded-[var(--radius-sm)] border border-[var(--color-border-subtle)] bg-[var(--bg-2)] px-1 font-mono text-[var(--color-fg-accent)]"
         aria-hidden="true"
         data-feedback-icon
       >
@@ -123,11 +123,11 @@ export function ErrorState({ message, class: cx }: ErrorStateProps) {
   const summary = summarizeFeedbackState('error', { icon: true })
   return html`
     <div
-      className="ap-feedback-alert ap-feedback-alert--err flex items-start gap-2 rounded-[var(--r-1)] border border-[var(--err-border)] bg-[var(--err-soft)] px-4 py-3 text-sm text-[var(--err-fg)] ${cx ?? ''}"
+      className="ap-feedback-alert ap-feedback-alert--err flex items-start gap-2 rounded-[var(--radius-md)] border border-[var(--err-border)] bg-[var(--err-soft)] px-4 py-3 text-sm text-[var(--err-fg)] ${cx ?? ''}"
       role="alert"
       ...${feedbackStateAttrs(summary)}
     >
-      <span className="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[var(--r-0)] border border-[var(--err-border)] px-1 font-mono text-(length:--fs-10)" aria-hidden="true" data-feedback-icon>
+      <span className="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--err-border)] px-1 font-mono text-(length:--fs-10)" aria-hidden="true" data-feedback-icon>
         ER
       </span>
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">${message || tCommon('errorOccurred')}</span>

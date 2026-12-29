@@ -24,6 +24,18 @@
     box-sizing: border-box;
   }
 
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-2) transparent;
+  }
+
+  @media (forced-colors: none) {
+    ::selection {
+      background: color-mix(in oklab, var(--focus) 24%, transparent);
+      color: var(--fg-1);
+    }
+  }
+
   html, body, #app {
     height: 100%;
     margin: 0;
@@ -59,8 +71,22 @@
     text-wrap: balance;
   }
 
+  h1 {
+    letter-spacing: var(--track-tight);
+    line-height: var(--lh-tight);
+  }
+
+  h2, h3 {
+    letter-spacing: var(--track-heading);
+    line-height: var(--lh-tight);
+  }
+
   p, figcaption, blockquote {
     text-wrap: pretty;
+  }
+
+  p, li, dd, figcaption, blockquote {
+    line-height: var(--lh-body);
   }
 
   pre, code, kbd, samp, .mono {
@@ -89,6 +115,15 @@
   :where(input, select, textarea)[aria-invalid="true"]:focus-visible {
     border-color: var(--err-fg);
     box-shadow: var(--focus-ring-err);
+  }
+
+  input:is([type="checkbox"], [type="radio"]) {
+    accent-color: var(--focus);
+    cursor: pointer;
+  }
+
+  input:is([type="checkbox"], [type="radio"]):disabled {
+    cursor: not-allowed;
   }
 
   input:is([type="checkbox"], [type="radio"]):focus-visible {

@@ -94,8 +94,20 @@ const searchable = (text: string) => text.normalize().toLowerCase().replace(/[\s
 const index = chapters.map((chapter, i) => {
   const number = String(i + 1).padStart(2, '0')
   const text = searchable([number, chapter.title, chapter.lead, ...chapter.route, chapter.body, chapter.id === 'toml' ? fileIndex : ''].join(' '))
-  return { chapter, number, text }
+  return { chapter, number, title: searchable(chapter.title), text }
 })
+
+// A chapter's own number and title should win over an earlier cross-reference.
+function matchingChapters(term: string, addressed: Topic | undefined) {
+  if (!term) return index
+  const direct: typeof index = []
+  const mentions: typeof index = []
+  for (const item of index) {
+    if (item.chapter.id === addressed || item.title.includes(term)) direct.push(item)
+    else if (item.text.includes(term)) mentions.push(item)
+  }
+  return [...direct, ...mentions]
+}
 
 // A search hit can be far below the interactive example or inside a closed TOML file.
 // Scroll only the page, never the work behind the dialog.
@@ -133,10 +145,12 @@ export function Handbook({ first, onNavigate }: {
   const pos = index.findIndex(item => item.chapter.id === selected)
   const current = index[pos]
   const term = searchable(query)
-  const matches = term ? index.filter(item => item.text.includes(term)) : index
+  const number = /^(\d{1,2})장?$/.exec(term)
+  const addressed = number ? index[Number(number[1]) - 1]?.chapter.id : undefined
+  const matches = matchingChapters(term, addressed)
   const toc = expanded || !!term
   const choose: Choose = id => {
-    requested.current = { id, term }
+    requested.current = { id, term: addressed === id ? '' : term }
     show(false)
     search('')
     if (id === selected) {
@@ -193,7 +207,7 @@ export function Handbook({ first, onNavigate }: {
           <label>
             <${ShellIcon} name="search" size=${16} />
             <input type="search" aria-label="매뉴얼 검색" ref=${input}
-              placeholder="제목·본문 검색" value=${query} onKeyDown=${submit}
+              placeholder="장 번호·제목·본문 검색" value=${query} onKeyDown=${submit}
               onInput=${(event: SyntheticEvent<HTMLInputElement>) => search(event.currentTarget.value)} />
           </label>
           ${query && html`<button className="pb-btn" type="button" onClick=${() => { search(''); show(true); input.current?.focus() }}>지우기</button>`}

@@ -126,5 +126,11 @@ describe('handbook at the rack', () => {
       expect(document.patch).toMatchObject({ enabled: false })
       expect(document.cables).toBeInstanceOf(Array)
     }
+    // Earlier chapters cite chapter 10 and mention judges before the reader reaches them.
+    for (const [term, id] of [['10장', 'save'], ['심판', 'judges']]) {
+      fireEvent.input(search, { target: { value: term } })
+      fireEvent.keyDown(search, { key: 'Enter' })
+      expect(container.querySelector('article')?.dataset.reading).toBe(id)
+    }
   })
 })

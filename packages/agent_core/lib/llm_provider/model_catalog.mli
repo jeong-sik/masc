@@ -170,6 +170,9 @@ val provider_entry_for_reference :
 (** Parse and validate a model catalog from an in-memory TOML value. [source]
     is included in syntax-error diagnostics. This is the typed boundary for
     callers that already own the catalog contents; no global state is changed. *)
+val is_valid_price : float -> bool
+(** Rates, cache multipliers and charges are finite and nonnegative. *)
+
 val of_toml_string : source:string -> string -> (t, string) result
 
 val load_file : string -> (t, string) result

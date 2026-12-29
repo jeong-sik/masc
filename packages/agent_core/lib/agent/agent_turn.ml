@@ -352,12 +352,11 @@ let accumulate_usage ~current_usage ~response_model ~response_usage =
   | Some u ->
     let base = add_usage current_usage u in
     (match u.cost_usd with
-     | Some cost ->
-       let safe_cost =
-         if Float.is_finite cost && cost >= 0.0 then cost else 0.0
-       in
-       { base with estimated_cost_usd = base.estimated_cost_usd +. safe_cost }
-     | None -> with_pricing_gap base response_model)
+     | Some cost when Llm_provider.Model_catalog.is_valid_price cost ->
+       let total = base.estimated_cost_usd +. cost in
+       if Float.is_finite total then { base with estimated_cost_usd = total }
+       else with_pricing_gap base response_model
+     | Some _ | None -> with_pricing_gap base response_model)
   | None -> add_missing_usage current_usage
 ;;
 

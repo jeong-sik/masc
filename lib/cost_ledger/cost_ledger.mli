@@ -113,6 +113,8 @@ type cost_reporting =
   | Cost_incomplete
 
 val cost_reporting_of_json : Yojson.Safe.t -> cost_reporting
+(** A reported amount is independent of token validity. A no-token verdict
+    cannot certify zero when the same row reports an estimation failure. *)
 
 val store_of_masc_root : string -> Dated_jsonl.t
 val store_of_base_path : base_path:string -> Dated_jsonl.t

@@ -205,6 +205,16 @@ let bool_field ~entry_id = optional_field ~entry_id ~expected:"bool" Otoml.get_b
 let int_field ~entry_id = optional_field ~entry_id ~expected:"integer" Otoml.get_integer
 let float_field ~entry_id = optional_field ~entry_id ~expected:"float" Otoml.get_float
 
+let is_valid_price n = Float.is_finite n && n >= 0.
+
+let price_field ~entry_id key toml =
+  let* value = float_field ~entry_id key toml in
+  match value with
+  | Some n when not (is_valid_price n) ->
+    Error (Printf.sprintf "model entry %S field %S must be finite and nonnegative" entry_id key)
+  | None | Some _ -> Ok value
+;;
+
 let string_list_field ~entry_id =
   optional_field ~entry_id ~expected:"string array" (Otoml.get_array Otoml.get_string)
 ;;
@@ -735,22 +745,24 @@ let parse_entry entry_toml =
       entry_toml
   in
   let* input_per_million =
-    float_field ~entry_id "input_per_million" entry_toml
+    price_field ~entry_id "input_per_million" entry_toml
   in
   let* output_per_million =
-    float_field ~entry_id "output_per_million" entry_toml
+    price_field ~entry_id "output_per_million" entry_toml
   in
   let* long_context_threshold_tokens =
     int_field ~entry_id "long_context_threshold_tokens" entry_toml
   in
   let* long_input_per_million =
-    float_field ~entry_id "long_input_per_million" entry_toml
+    price_field ~entry_id "long_input_per_million" entry_toml
   in
   let* long_output_per_million =
-    float_field ~entry_id "long_output_per_million" entry_toml
+    price_field ~entry_id "long_output_per_million" entry_toml
   in
   let* long_context =
     match long_context_threshold_tokens, long_input_per_million, long_output_per_million with
+    | Some threshold_tokens, _, _ when threshold_tokens < 0 ->
+      Error (Printf.sprintf "model entry %S long_context_threshold_tokens must be nonnegative" entry_id)
     | Some threshold_tokens, Some input_per_million, Some output_per_million ->
       Ok (Some { threshold_tokens; input_per_million; output_per_million })
     | None, None, None -> Ok None
@@ -758,16 +770,16 @@ let parse_entry entry_toml =
       Error (Printf.sprintf "model entry %S has incomplete long-context pricing" entry_id)
   in
   let* cache_write_multiplier =
-    float_field ~entry_id "cache_write_multiplier" entry_toml
+    price_field ~entry_id "cache_write_multiplier" entry_toml
   in
   let* cache_write_1h_multiplier =
-    float_field ~entry_id "cache_write_1h_multiplier" entry_toml
+    price_field ~entry_id "cache_write_1h_multiplier" entry_toml
   in
   let* cache_write_12h_multiplier =
-    float_field ~entry_id "cache_write_12h_multiplier" entry_toml
+    price_field ~entry_id "cache_write_12h_multiplier" entry_toml
   in
   let* cache_read_multiplier =
-    float_field ~entry_id "cache_read_multiplier" entry_toml
+    price_field ~entry_id "cache_read_multiplier" entry_toml
   in
   Ok
     { model_id

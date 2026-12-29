@@ -616,6 +616,7 @@ let test_usage_and_inference_telemetry_yojson_roundtrip () =
     ; ttfrc_ms = Some 10.0
     ; prefill_ms = Some 11.0
     ; upstream_provider = Some "Anthropic"
+    ; pricing_issues = [ Types.Unrepresentable_cost ]
     ; total_token_mismatch = None
     ; tool_use_prompt_tokens = None
     }
@@ -629,6 +630,8 @@ let test_usage_and_inference_telemetry_yojson_roundtrip () =
        "upstream provider survives serialization"
        (Some "Anthropic")
        decoded.upstream_provider;
+     Alcotest.(check bool) "pricing issue survives serialization" true
+       (decoded.pricing_issues = [Types.Unrepresentable_cost]);
      Alcotest.(check bool) "reported model evidence survives serialization" true
        (decoded.reported_model = Some (Provider_reported_model "wire-gpt"));
      Alcotest.(check bool) "requested cache lifetime survives serialization" true

@@ -68,10 +68,12 @@ val cost_status_reason : cost_status -> string
 (** Human-readable explanation for an operator log. *)
 
 val cost_status_for_event :
-  usage_missing:bool -> usage:Agent_core.Types.api_usage -> cost_status
+  usage_missing:bool -> pricing_issues:Agent_core.Types.pricing_issue list ->
+  usage:Agent_core.Types.api_usage -> cost_status
 (** Cache creation and cache reads also count as token usage.
     [usage.cost_usd] is the cost the usage record carried: [Some 0.0] is a cost of
-    zero, [None] is no cost field. *)
+    zero, [None] is no cost field. A failed estimate does not establish
+    a zero bill even if all integer counters are zero. *)
 
 (** Internal: cost-status wire labels exposed for keeper_hooks_agent_core's
     [classify_cost_usd_source] which composes a string verdict separately

@@ -874,6 +874,18 @@ type reported_cache_usage =
   }
 [@@deriving show, yojson]
 
+type pricing_issue =
+  | Cache_creation
+  | Cache_read
+  | Invalid_pricing
+  | Inconsistent_token_counts
+  | Unreported_token_counts
+  | Invalid_provider_charge
+  | Unrepresentable_cost
+[@@deriving show, yojson]
+
+val pricing_issue_code : pricing_issue -> string
+
 type inference_telemetry =
   { system_fingerprint : string option
   ; timings : inference_timings option
@@ -927,6 +939,9 @@ type inference_telemetry =
   ; cache_write_breakdown : cache_write_breakdown option [@default None]
     (** Exact per-lifetime write counts reported by the provider. Pricing uses
         this instead of assigning every write to one lifetime. *)
+  ; pricing_issues : pricing_issue list [@default []]
+    (** Reasons this response could not be priced. An empty list supplies
+        no price by itself, e.g. for a response with no catalog entry. *)
   ; provider_internal_action_count : int option
     (** Telemetry-only count of provider-native actions that are not surfaced as AGENT_CORE tool calls. *)
   ; ttfrc_ms : float option

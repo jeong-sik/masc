@@ -79,6 +79,7 @@ let make_telemetry ?canonical_model_id () : Agent_core.Types.inference_telemetry
   ; ttfrc_ms = None
   ; prefill_ms = None
   ; upstream_provider = None
+  ; pricing_issues = []
   ; total_token_mismatch = None
   ; tool_use_prompt_tokens = None
   }

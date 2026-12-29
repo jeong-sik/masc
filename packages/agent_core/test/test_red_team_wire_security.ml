@@ -506,9 +506,9 @@ let test_pricing_metrics_and_agent_turn_clamp_negatives_and_overflow () =
        ~cache_read_input_tokens:(-100)
        ()
    with
-   | Llm_provider.Pricing.Estimated cost ->
-     check bool "pricing cost is non-negative" true (cost >= 0.0 && cost = 0.0)
-   | Llm_provider.Pricing.Incomplete _ -> fail "expected Estimated 0.0");
+   | Llm_provider.Pricing.Incomplete [Inconsistent_token_counts] -> ()
+   | Llm_provider.Pricing.Estimated _ | Llm_provider.Pricing.Incomplete _ ->
+     fail "invalid counters cannot establish a price");
   let next_usage =
     Agent_core.Agent_turn.accumulate_usage
       ~current_usage:Agent_core_base.Types.empty_usage
@@ -524,8 +524,8 @@ let test_pricing_metrics_and_agent_turn_clamp_negatives_and_overflow () =
   in
   check int "agent_turn input clamped" 0 next_usage.total_input_tokens;
   check int "agent_turn output preserved" Int.max_int next_usage.total_output_tokens;
-  check bool "agent_turn negative cost clamped to 0.0" true
-    (next_usage.estimated_cost_usd = 0.0)
+  check bool "agent_turn leaves a gap for a negative cost" true
+    (next_usage.estimated_cost_usd = 0.0 && Option.is_some next_usage.pricing_gap)
 ;;
 
 let () =

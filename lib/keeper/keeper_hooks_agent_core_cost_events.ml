@@ -143,8 +143,18 @@ let assemble_cost_event_payload
           ()
   in
   let provider = runtime_lane_label in
-  (* Cost and token validity are independent observations. *)
-  let cost_status = cost_status_for_event ~usage_missing ~usage:usage_for_trust in
+  (* Request-level failures belong to that observation or attempt. A
+     resolved conversation delta has its own evidence. *)
+  let pricing_issues =
+    match usage_projection, telemetry, cost_usd with
+    | (Cost_ledger.Raw_observation _ | Cost_ledger.Resolved_attempt_delta _),
+      Some t, None when not usage_missing -> t.pricing_issues
+    | (Cost_ledger.Raw_observation _ | Cost_ledger.Resolved_attempt_delta _
+      | Cost_ledger.Resolved_delta), (Some _ | None), (Some _ | None) -> []
+  in
+  let cost_status =
+    cost_status_for_event ~usage_missing ~pricing_issues ~usage:usage_for_trust
+  in
   (* #18460: when the response model is a runtime selector alias (e.g. "auto"),
      prefer the canonical model id from telemetry so downstream cost analysis
      can look up the actual model instead of the unresolved alias. *)
@@ -328,6 +338,13 @@ let assemble_cost_event_payload
     float_field "tokens_per_second"
       (wall_tokens_per_second ~usage_missing ~output_tokens ~telemetry)
   in
+  let pricing_fields =
+    match pricing_issues with
+    | [] -> []
+    | issues ->
+      [ "pricing_issues", `List (List.map
+          (fun issue -> `String (Agent_core.Types.pricing_issue_code issue)) issues) ]
+  in
   let cost_usd_source = classify_cost_usd_source ~usage_missing ~cost_usd in
   let now = Time_compat.now () in
   let usage =
@@ -372,6 +389,7 @@ let assemble_cost_event_payload
          (* Pricing-observation firewall: a usage-missing turn has no
             token or cost observation in the current row. *)
          ]
+         @ pricing_fields
          @ operation_fields
          @ attempt_fields
          @ conversation_fields

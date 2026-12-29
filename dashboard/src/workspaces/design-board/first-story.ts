@@ -1,0 +1,252 @@
+/** 「내력」: how a design came to be, the newest first. */
+
+import { useEffect, useMemo, useRef, useState } from 'react'
+import './design-story.css'
+import { formatRelativeTime } from '../../lib/format-time'
+import { html } from '../../lib/html'
+import { designBoardPath, designDraftLink, designQuestionLink, type DesignDraftLinkOptions } from '../../routes/paths'
+import { formatBytes } from '../settings/settings-number-format'
+import type { Draft, Facet, Release, Round } from './design-answers'
+import type { Board } from './design-board'
+import { faceOf, frameLike, framesOf, shotOf, whyNoPicture } from './first-frames'
+import { FACET_NAMES, personOf, Reasons, saidIn } from './design-hand'
+import { Leaf, useNear, useTable } from './first-leaf'
+import { frameLabel } from './design-look'
+import { sayingOf } from './design-marks'
+import { Note } from './design-note'
+import type { Shelf } from './design-pictures'
+import type { Left } from './first-pins'
+import { glassOf } from './design-pinning'
+import { DesignReaders } from './design-readers'
+import { ReleaseFiles } from './design-release-files'
+import { troubleIn, type Design } from './design-store'
+
+/** What came later stands above. What came in the same second lies as the studio works: a draft, a question, a release. */
+function storyOf({ drafts, rounds, releases }: Design) {
+  return [
+    ...releases.map(release => ({ kind: 'release' as const, at: release.at, release })),
+    ...rounds.map(round => ({ kind: 'round' as const, at: round.at, round })),
+    ...drafts.map(draft => ({ kind: 'draft' as const, at: draft.at, draft })),
+  ].sort((one, other) => other.at - one.at)
+}
+
+function facesIn(round: Round) {
+  const frame = frameLike(framesOf(round), window.innerWidth)?.name
+  return round.order.map(draft => ({ draft, face: frame === undefined ? undefined : shotOf(round, draft, frame) }))
+}
+
+/** A draft or a release by its address. One of the same design goes by its number. */
+const placeOf = (design: string, address: string) =>
+  (address.startsWith(`${design}/`) ? `시안 ${address.slice(design.length + 1)}` : address)
+
+/** A story can contain hundreds of revisions. Build each family and each
+ *  set of notes once. Only the newest sibling other than this draft is shown. */
+function indexStory(drafts: readonly Draft[], words: readonly Left[]) {
+  const byNumber = new Map<number, Draft>()
+  const children = new Map<number, Draft[]>()
+  const notes = new Map<number, Left[]>()
+  for (const draft of drafts) {
+    byNumber.set(draft.n, draft)
+    if (draft.from === null) continue
+    const family = children.get(draft.from)
+    if (family) family.push(draft)
+    else children.set(draft.from, [draft])
+  }
+  for (const word of words) {
+    if (word.way.kind !== 'kept') continue
+    const group = notes.get(word.draft)
+    if (group) group.push(word)
+    else notes.set(word.draft, [word])
+  }
+  return { byNumber, children, notes }
+}
+
+function Drawn({ board, design, draft, index }: {
+  board: Board; design: string; draft: Draft; index: ReturnType<typeof indexStory>
+}) {
+  const { installationId, shelf } = board
+  const from = draft.from === null ? undefined : index.byNumber.get(draft.from)
+  // The store lists drafts in descending number order, including partial pages.
+  const family = draft.from === null ? [] : index.children.get(draft.from) ?? []
+  const latestSibling = family[0] === draft ? family[1] : family[0]
+  const children = index.children.get(draft.n) ?? []
+  const missing = whyNoPicture(draft)
+  const words = index.notes.get(draft.n) ?? []
+  const link = (n: number, options?: DesignDraftLinkOptions) => `#${designDraftLink(installationId, design, n, options)}`
+  return html`
+    <li className="db-drawn">
+      <a className="db-leaves db-loose" href=${link(draft.n)} aria-label=${`시안 ${draft.n} 보기`}>
+        <${Leaf} shelf=${shelf} shot=${faceOf(draft)} />
+      </a>
+      <div>
+        <h2>시안 <b>${draft.n}</b></h2>
+        ${missing !== null && html`<p>${missing}</p>`}
+        ${draft.note !== '' && html`<${Note} text=${draft.note} />`}
+        ${draft.from !== null && html`
+          <div className="db-lineage">
+            <a className="db-from" href=${link(draft.from)}>
+              ${from !== undefined && html`<span className="db-leaves db-loose"><${Leaf} shelf=${shelf} shot=${faceOf(from)} /></span>`}
+              시안 ${draft.from}에서 고침
+            </a>
+            <a className="db-branch-link" href=${link(draft.n, { compare: draft.from })} aria-label=${`시안 ${draft.n} · 시안 ${draft.from} 비교`}>
+              앞 시안과 비교
+            </a>
+          </div>`}
+        ${latestSibling !== undefined && html`
+          <div className="db-lineage db-branch">
+            <span className="db-branch-badge">같은 바탕 갈래 · 형제 ${family.length - 1}개</span>
+            <a className="db-branch-link" href=${link(draft.n, { compare: latestSibling.n })}>
+              형제 시안 ${latestSibling.n} 비교
+            </a>
+          </div>`}
+        ${children.length > 1 && html`
+          <div className="db-lineage db-branch">
+            <span className="db-branch-badge">여기서 갈래 ${children.length}개</span>
+          </div>`}
+        ${draft.wears !== null && html`<p>바탕은 ${placeOf(design, draft.wears)}에서</p>`}
+        ${(Object.entries(draft.took) as [Facet, string][]).map(([facet, address]) => html`
+          <p key=${facet} className="db-from">
+            <i className="db-strap" data-facet=${facet}><span>${FACET_NAMES[facet]}</span></i> ${placeOf(design, address)}에서
+          </p>`)}
+        ${words.length > 0 && html`
+          <ul className="db-remarks" aria-label="그림에 남긴 말">
+            ${words.map(({ key, frame, say, by }) => {
+              const glass = glassOf(say)
+              const label = frameLabel(frame)
+              return html`
+                <li key=${key} className=${glass === undefined ? 'db-remark-quote-item' : undefined}>
+                  <a
+                    className=${`db-remark ${glass === undefined ? 'db-quote' : 'kp-pill'}`}
+                    data-glass=${glass} data-by=${by === undefined ? undefined : 'keeper'}
+                    href=${link(draft.n, { frame })}
+                    aria-label=${`시안 ${draft.n} ${label} 화면 ${by === undefined ? '' : `${by}의 `}메모 보기: ${say}`}
+                  >
+                    <i aria-hidden="true" />
+                    <span>${say}</span>
+                    <small className="db-remark-frame">${by !== undefined && `${by} · `}${label}</small>
+                  </a>
+                </li>`
+            })}
+          </ul>`}
+        <p className="db-quiet">${draft.who} · ${formatRelativeTime(draft.at)}</p>
+      </div>
+    </li>`
+}
+
+function Asked({ board: { installationId, shelf, counter }, round }: { board: Board; round: Round }) {
+  const { answer, withdrawn } = round
+  const link = `#${designQuestionLink(installationId, round)}`
+  const band = (kind: 'this' | 'alike') => html`<i className="db-band"><b>${sayingOf(kind, round)}</b></i>`
+  return html`
+    <li className="db-across db-put">
+      <a className="db-bundle" href=${link}>
+        <span className="db-leaves" data-tied=${answer?.answer}>
+          ${facesIn(round).map(({ draft, face }) => html`
+            <${Leaf} key=${draft} shelf=${shelf} shot=${face}>
+              <b className="db-number">시안 ${draft}</b>
+              ${answer?.answer === 'this' && answer.draft === draft && band('this')}
+            <//>`)}
+          ${answer?.answer === 'alike' && band('alike')}
+        </span>
+        <strong>${round.question}</strong>
+        <span className="db-quiet">${round.who} · ${formatRelativeTime(round.at)}</span>
+      </a>
+      <div>
+        ${answer?.answer === 'none' && html`<p className="db-verdict">${sayingOf('none', round)}</p>`}
+        ${answer !== null && html`<${Reasons} said=${saidIn(answer)} />`}
+        ${withdrawn !== null && html`<p className="db-verdict">거둔 물음입니다</p><p className="db-quote">${withdrawn}</p>`}
+        ${answer === null && withdrawn === null && (counter.waits(round)
+          ? html`<a className="db-key" href=${link}>고르러 가기</a>`
+          : html`<p>${counter.of(round).value.kind === 'recorded' ? '답을 맡겼습니다.' : '이미 닫힌 물음입니다.'}</p>`)}
+      </div>
+    </li>`
+}
+
+/** Fetches a release when it is asked for, and saves it as soon as it is here. */
+function Download({ shelf, tar, name }: { shelf: Shelf; tar: string; name: string }) {
+  const [tries, setTries] = useState(0)
+  const link = useRef<HTMLAnchorElement>(null)
+  const file = shelf.picture(tar).value
+  const here = file.kind === 'here'
+  useEffect(() => {
+    if (tries === 0) return
+    const drop = shelf.want([tar])
+    shelf.retry()
+    return drop
+  }, [shelf, tar, tries])
+  useEffect(() => {
+    if (tries === 0 || !here) return
+    // The button that asked for it is gone, and the focus with it.
+    if (document.activeElement === document.body) link.current?.focus({ preventScroll: true })
+    link.current?.click()
+  }, [tries, here])
+
+  if (here) return html`<a ref=${link} className="db-key db-whole" href=${file.url} download=${name}>전체 내려받기</a>`
+  const coming = tries > 0 && file.kind === 'coming'
+  return html`
+    ${file.kind === 'failed' && html`<p role="alert">${file.say}</p>`}
+    <button type="button" className="db-key db-whole" aria-disabled=${coming} onClick=${() => { if (!coming) setTries(tries + 1) }}>
+      ${coming ? `내려받는 중 ${Math.floor(file.share * 100)}%` : '전체 내려받기'}
+    </button>`
+}
+
+/** It says who chose the draft by the time it went out, and stays so. */
+function Out({ board, design, release }: { board: Board; design: string; release: Release }) {
+  const { installationId, shelf } = board
+  const { version, draft, chosen, who, at, tar, bytes } = release
+  return html`
+    <li className="db-across">
+      <div className="db-swing">
+        <div className="db-version">
+          <h2>${version}</h2>
+          <a href=${`#${designDraftLink(installationId, design, draft)}`}>시안 ${draft} 비교</a>
+        </div>
+        <p>${chosen === null ? '고른 사람 없음' : `고른 사람: ${personOf(chosen.who)} · ${formatRelativeTime(chosen.at)}`}</p>
+        <p className="db-quiet">${who} · ${formatRelativeTime(at)} 내보냄 · ${formatBytes(bytes)}</p>
+        <div className="db-file-actions" key=${tar}>
+          <${ReleaseFiles} line=${board.line} design=${design} release=${release} />
+          <${Download} shelf=${shelf} tar=${tar} name=${`${design}-${version}.tar`} />
+        </div>
+      </div>
+    </li>`
+}
+
+export function DesignStory({ board, design: name }: { board: Board; design: string }) {
+  const { installationId, store, shelf } = board
+  const { table, onScroll } = useTable(`${installationId}/${name}`)
+  const known = store.design(name).value
+  const design = known.kind === 'known' ? known.value : undefined
+  const story = useMemo(() => design === undefined ? [] : storyOf(design), [design])
+  const words = design && board.pins.of(name)
+  const index = useMemo(() => indexStory(design?.drafts ?? [], words ?? []), [design?.drafts, words])
+  const trouble = troubleIn(known)
+  const whole = known.kind === 'known' && known.whole
+
+  useEffect(() => store.watchDesign(name), [store, name])
+  useNear(table, shelf)
+
+  return html`
+    <div ref=${table} className="db-table" onScroll=${onScroll}>
+      <header className="db-title">
+        <a className="db-sign db-back" href=${`#${designBoardPath(installationId)}`} aria-label="볼 것으로 돌아가기" title="볼 것">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
+        </a>
+        <h1>${name}</h1>
+      </header>
+      ${design !== undefined && html`<p>${design.brief}</p><${DesignReaders} board=${board} design=${design} />`}
+      ${trouble !== undefined && html`
+        <p role="alert">${trouble}</p>
+        <button type="button" className="db-key" onClick=${board.refresh}>다시 읽기</button>`}
+      <ol className="db-story" aria-label="내력, 새것부터">
+        ${design !== undefined && story.map((event) => {
+          switch (event.kind) {
+            case 'draft': return html`<${Drawn} key=${`draft-${event.draft.n}`} board=${board} design=${name} draft=${event.draft} index=${index} />`
+            case 'round': return html`<${Asked} key=${`round-${event.round.round}`} board=${board} round=${event.round} />`
+            case 'release': return html`<${Out} key=${`release-${event.release.version}`} board=${board} design=${name} release=${event.release} />`
+          }
+        })}
+      </ol>
+      ${!whole && trouble === undefined && html`<p role="status">내력을 읽고 있습니다.</p>`}
+      ${whole && story.length === 0 && html`<p role="status">아직 시안이 없습니다.</p>`}
+    </div>`
+}

@@ -15,7 +15,9 @@ const studio = createPreloadableLazy<MusicStudioProps>(
 )
 
 const board = createPreloadableLazy<DesignBoardProps>(
-  async () => (await import('../design-board/design-board')).DesignBoard,
+  async () => (globalThis as any).__mode==='base' ? (await import('../design-board/first-board')).DesignBoard :
+    (globalThis as any).__mode==='middle' ? (await import('../design-board/prior-board')).DesignBoard :
+    (await import('../design-board/design-board')).DesignBoard,
 )
 
 type Destination = Pick<WorkspaceViewProps, 'entityId' | 'entityTab'>

@@ -56,6 +56,13 @@ export function h<P extends object>(
   props?: (Attributes & P) | null,
   ...children: ReactNode[]
 ): ReactElement {
+  const counts=(globalThis as any).__counts
+  if(counts&&typeof type==='string'){
+    const css=(props as any)?.className
+    if(css==='db-story')counts.story++
+    if(css==='db-drawn')counts.drawn++
+    if(css==='db-leaf')counts.leaf++
+  }
   const elementType = typeof type === 'function' ? following(type as ComponentType<P>) : type
   return createElement(elementType as ComponentType<P>, props, ...children)
 }

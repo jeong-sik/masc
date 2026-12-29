@@ -408,6 +408,90 @@ let test_a_save_over_a_snapshot_another_save_replaced_is_refused () =
   files_hold ~session_dir taken "the files still hold the turn's save"
 ;;
 
+(* An answer to an input wait goes on from a canonical read: it is named,
+   the read and the answer are retained, and the answer is installed under
+   the name it has. This process confirmed the bytes it stores, so each step
+   encodes the answer only. The measured steps run before the full digest,
+   which would leave every message's encoding in the process's table. *)
+let test_a_value_that_goes_on_from_a_read_is_kept_and_installed_from_its_proof () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun _sw ->
+  let session_dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
+  let sid = "answer-over-read" in
+  save_kept_ok ~keeper_name:kept_keeper ~session_dir
+    (fixture_checkpoint ~session_id:sid ~turn_count:1 (fixture_history ())) "save turn 1";
+  let asking =
+    append
+      (load_for_save_or_fail ~keeper_name:kept_keeper ~session_dir ~session_id:sid "the asking turn's load")
+      ~turn_count:2 "the question"
+  in
+  let (_ : Agent_core_sha256.t) = snapshot_sha256 ~session_id:sid asking "the asking turn's snapshot" in
+  save_kept_ok ~keeper_name:kept_keeper ~session_dir asking "the asking turn's save";
+  let source = snapshot_or_fail ~session_dir ~session_id:sid "the read the answer goes on from" in
+  let source_reference = Keeper_checkpoint_store.exact_snapshot_reference source in
+  let candidate =
+    append (Keeper_checkpoint_store.exact_snapshot_checkpoint source) ~turn_count:2 "the answer"
+  in
+  let document_bytes = float_of_int (String.length (Agent_core.Checkpoint.to_string candidate)) in
+  let measured label step =
+    let before = Gc.allocated_bytes () in
+    let result = step () in
+    let per_document_byte = (Gc.allocated_bytes () -. before) /. document_bytes in
+    check bool
+      (Printf.sprintf "%s allocated %.3f bytes per document byte" label per_document_byte)
+      true
+      (per_document_byte < most_bytes_a_save_onto_the_head_may_allocate_per_document_byte);
+    result
+  in
+  let answer =
+    match
+      measured "naming the answer" (fun () ->
+        Keeper_checkpoint_store.exact_snapshot_of_value ~source
+          ~expected_session_id:source_reference.trace_id candidate)
+    with
+    | Ok answer -> answer
+    | Error error -> fail (Keeper_checkpoint_store.checkpoint_ref_load_error_to_string error)
+  in
+  let reference = Keeper_checkpoint_store.exact_snapshot_reference answer in
+  let same_reference =
+    testable
+      (fun ppf (reference : Keeper_checkpoint_ref.t) ->
+         Format.pp_print_string ppf (Agent_core_sha256.to_hex reference.sha256))
+      Keeper_checkpoint_ref.equal
+  in
+  let retain label snapshot =
+    measured label (fun () -> Keeper_checkpoint_store.retain_exact_snapshot ~session_dir snapshot)
+    |> Keeper_checkpoint_store.require_confirmed_installation
+    |> installed_or_fail label
+  in
+  check same_reference "the read is retained under its own name" source_reference
+    (retain "retaining the read" source);
+  check same_reference "the answer is retained under its name" reference
+    (retain "retaining the answer" answer);
+  check same_reference "the answer is installed under its name" reference
+    (measured "installing the answer" (fun () ->
+       Keeper_checkpoint_store.save_exact_snapshot_if_source ~session_dir
+         ~expected_source_ref:source_reference
+         ~boundary:Agent_core.Checkpoint_objects.Turn_continues answer)
+     |> Keeper_checkpoint_store.require_confirmed_installation
+     |> installed_or_fail "installing the answer");
+  check content_digest "the name is the full digest" (full_content_digest candidate) reference.sha256;
+  files_hold ~session_dir candidate "the files hold the answer";
+  List.iter
+    (fun (reference, (expected : Agent_core.Checkpoint.t)) ->
+       match Keeper_checkpoint_store.load_retained_exact_snapshot ~session_dir ~reference with
+       | Ok retained ->
+         check string "a retained head holds the whole checkpoint"
+           (Agent_core.Checkpoint.to_string expected)
+           (Agent_core.Checkpoint.to_string (Keeper_checkpoint_store.exact_snapshot_checkpoint retained))
+       | Error error -> fail (Keeper_checkpoint_store.checkpoint_cas_error_to_string error))
+    [ source_reference, Keeper_checkpoint_store.exact_snapshot_checkpoint source
+    ; reference, candidate
+    ]
+;;
+
 let test_exact_snapshot_after_reload_uses_decoded_message_encoding () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
@@ -970,6 +1054,8 @@ let suites =
             test_a_save_over_a_snapshot_keeps_what_the_candidate_changed
       ; test_case "a save over a snapshot another save replaced is refused" `Quick
             test_a_save_over_a_snapshot_another_save_replaced_is_refused
+      ; test_case "a value that goes on from a read is kept and installed from its proof" `Quick
+            test_a_value_that_goes_on_from_a_read_is_kept_and_installed_from_its_proof
       ; test_case "an exact snapshot after reload names the decoded messages" `Quick
             test_exact_snapshot_after_reload_uses_decoded_message_encoding
       ; test_case "a save after a load for save encodes only the new messages" `Quick

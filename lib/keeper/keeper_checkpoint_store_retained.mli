@@ -35,12 +35,14 @@ type retained_snapshot = exact_checkpoint_snapshot retained
 
 (** A retained head as the head alone names it: its reference, the number of
     messages it holds, the chain over them
-    ({!Agent_core.Checkpoint_objects.head_chain}) and its pending input. *)
+    ({!Agent_core.Checkpoint_objects.head_chain}), its pending input and its
+    context. *)
 type retained_head =
   { retained_reference : Keeper_checkpoint_ref.t
   ; retained_messages : int
   ; retained_chain : Agent_core.Checkpoint_objects.chain
   ; retained_pending_input : Agent_core.Agent_input_request.pending option
+  ; retained_context : Agent_core.Context.t
   }
 
 val load_retained_snapshot :
@@ -51,12 +53,30 @@ val load_retained_snapshot :
   result
 
 (** {!load_retained_snapshot} without reading the objects the head names: the
-    reference, message count, chain and pending input come from the head.
+    reference, message count, chain, pending input and context come from the
+    head.
     It does not prove the objects are stored or decode; a reader that needs
     the messages loads the snapshot. *)
 val load_retained_head :
   session_dir:string -> reference:Keeper_checkpoint_ref.t ->
   (retained_head retained, checkpoint_cas_error) result
+
+(** {!load_retained_head} for a reader that needs a head of this version: a
+    superseded one is an error, as for {!load_retained_exact_snapshot}. *)
+val load_retained_exact_head :
+  session_dir:string -> reference:Keeper_checkpoint_ref.t ->
+  (retained_head, checkpoint_cas_error) result
+
+(** Whether [current], a read of the canonical in [session_dir], begins with
+    every message of the head retained in [retained_session_dir]. The stored
+    chains answer when they are equal, with no retained message read;
+    otherwise the retained messages are loaded and compared as values. *)
+val continues_retained :
+  session_dir:string ->
+  exact_checkpoint_snapshot ->
+  retained_session_dir:string ->
+  retained_head ->
+  (bool, checkpoint_cas_error) result
 
 val retain_exact_snapshot_with :
   write_checkpoint_bytes:(on_durable_commit:(unit -> unit) ->
@@ -75,9 +95,9 @@ val retain_exact_snapshot :
   exact_checkpoint_snapshot ->
   checkpoint_installation
 
-(** {!retain_exact_snapshot} for a tail: the retained head is planned after
-    the tail's base in the canonical as the session holds it, so it names
-    the whole history. [Candidate_not_after_base] when the canonical no
+(** {!retain_exact_snapshot} for a tail: the retained head is planned over
+    the canonical as the session holds it, which keeps the messages before
+    the tail's base, so it names the whole history. [Candidate_not_after_base] when the canonical no
     longer holds the base; [Candidate_content_mismatch] when the plan is not
     the history the tail's reference names. *)
 val retain_exact_tail_snapshot :

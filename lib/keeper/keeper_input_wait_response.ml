@@ -47,7 +47,7 @@ type authority = { session_dir:string; operation_id:Keeper_chat_operation.Operat
   recorded:Semantic.input_response_intent option }
 type installation_target = Canonical_predecessor of Keeper_checkpoint_ref.t | Branch_retention
 type plan = { authority:authority; intent:Semantic.input_response_intent;
-  target:installation_target; candidate:Agent_core.Checkpoint.t }
+  target:installation_target; candidate:Store.exact_checkpoint_snapshot }
 type receipt = { authority:authority; intent:Semantic.input_response_intent; checkpoint:Keeper_checkpoint_ref.t }
 type installation_error =
   | Invalid_response of string
@@ -123,7 +123,7 @@ let frozen_response ~net authority source response =
   (match Agent_core.Context.get_session context "message_count" with
    | None -> ()
    | Some _ -> Agent_core.Context.set_session context "message_count" (`Int (List.length candidate.messages)));
-  Store.exact_snapshot_of_value ~expected_session_id:waiting.checkpoint.trace_id
+  Store.exact_snapshot_of_value ~source ~expected_session_id:waiting.checkpoint.trace_id
     {candidate with Agent_core.Checkpoint.context}
     |> Result.map_error (fun error -> Canonical_unavailable error)
 let prepare_installation ~net ~(authority:authority) ~response =
@@ -177,22 +177,16 @@ let prepare_installation ~net ~(authority:authority) ~response =
      so restart never has to infer S from C or from an original history prefix. *)
   let* _ = confirmed (Store.retain_exact_snapshot ~session_dir:authority.session_dir source) in
   let* retained_candidate = confirmed (Store.retain_exact_snapshot ~session_dir:authority.session_dir frozen) in
-  (* A private copy: the snapshot's Context is a mutable table. *)
-  let candidate=
-    let frozen=Store.exact_snapshot_checkpoint frozen in
-    {frozen with Agent_core.Checkpoint.context=Agent_core.Context.copy frozen.context} in
-  if Keeper_checkpoint_ref.equal retained_candidate intent.candidate then Ok {authority;intent;target;candidate}
+  if Keeper_checkpoint_ref.equal retained_candidate intent.candidate then Ok {authority;intent;target;candidate=frozen}
   else Error (Installation_mismatch {retained=retained_candidate;canonical=intent.candidate})
 let install (plan:plan) =
   let* installed = match plan.target with
     | Canonical_predecessor predecessor ->
-      confirmed (Store.save_agent_core_if_source ~session_dir:plan.authority.session_dir
+      confirmed (Store.save_exact_snapshot_if_source ~session_dir:plan.authority.session_dir
         ~expected_source_ref:predecessor ~boundary:Agent_core.Checkpoint_objects.Turn_continues
         plan.candidate)
     | Branch_retention ->
-      let* snapshot=Store.exact_snapshot_of_value ~expected_session_id:plan.authority.waiting.checkpoint.trace_id
-          plan.candidate |> Result.map_error (fun error -> Canonical_unavailable error) in
-      confirmed (Store.retain_exact_snapshot ~session_dir:plan.authority.session_dir snapshot) in
+      confirmed (Store.retain_exact_snapshot ~session_dir:plan.authority.session_dir plan.candidate) in
   if Keeper_checkpoint_ref.equal plan.intent.candidate installed then
     Ok {authority=plan.authority;intent=plan.intent;checkpoint=installed}
   else Error (Installation_mismatch {retained=plan.intent.candidate;canonical=installed})

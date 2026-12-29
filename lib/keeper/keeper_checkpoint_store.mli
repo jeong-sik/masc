@@ -574,8 +574,15 @@ val exact_snapshot_messages : exact_checkpoint_snapshot -> Agent_core.Types.mess
     the messages after the proven ones are encoded, once this build has
     confirmed the proof is over its own encoding. The first value an
     unconfirmed proof covers is digested in full and confirms it. Either way
-    the reference is the fresh encoding's. *)
+    the reference is the fresh encoding's.
+
+    [source] is the snapshot the value goes on from. Its read's proof is
+    asked first: {!load_agent_core_exact_snapshot} keeps none for a turn.
+
+    The snapshot holds the proof it was digested from, so retaining,
+    persisting or installing it encodes only those later messages too. *)
 val exact_snapshot_of_value :
+  ?source:exact_checkpoint_snapshot ->
   expected_session_id:Keeper_id.Trace_id.t -> Agent_core.Checkpoint.t ->
   (exact_checkpoint_snapshot, checkpoint_ref_load_error) result
 
@@ -862,9 +869,9 @@ val save_agent_core_if_source :
   checkpoint_installation
 
 (** {!save_agent_core_if_source} with [source]'s reference, for a candidate
-    that goes on from [source]'s checkpoint. The canonical read proved the
-    messages it gave, so those [candidate] still begins with, by identity,
-    are not encoded again. A candidate that changes a closed turn before the
+    that goes on from [source]'s checkpoint. [source]'s proof holds the
+    messages of the head it was read from or digested from, so those
+    [candidate] still begins with, by identity, are not encoded again. A candidate that changes a closed turn before the
     last, or a canonical that moved since the read, is planned in full; the
     second is then refused as [Source_changed].
 
@@ -874,7 +881,7 @@ val save_agent_core_if_source :
     installed reference with one computed from the value, before the save or
     after it, gets the same one only while this build encodes those messages
     to the bytes stored; one that must install a reference it computed
-    beforehand uses {!save_agent_core_if_source}.
+    beforehand uses {!save_exact_snapshot_if_source}.
 
     A [checkpoint_save_over_read] log line names how it was planned
     ({!plan_route_label}) and whether it was installed. *)
@@ -884,6 +891,32 @@ val save_agent_core_over_snapshot :
   source:exact_checkpoint_snapshot ->
   boundary:Agent_core.Checkpoint_objects.boundary ->
   Agent_core.Checkpoint.t ->
+  checkpoint_installation
+
+(** {!save_agent_core_over_snapshot} for a tail: [candidate] holds the
+    messages from the tail's base on, and the canonical keeps those before
+    it. What the tail's proof does not carry is planned after the base in the
+    canonical; [Candidate_not_after_base] when it no longer holds the base. *)
+val save_agent_core_tail_over_snapshot :
+  ?keeper_name:string ->
+  session_dir:string ->
+  source:exact_tail_snapshot ->
+  boundary:Agent_core.Checkpoint_objects.boundary ->
+  Agent_core.Checkpoint.t ->
+  checkpoint_installation
+
+(** {!save_agent_core_if_source} for a snapshot, for a caller that recorded
+    its reference beforehand: the canonical is replaced by a head of that
+    very reference, or not at all. A plan with another content comes back
+    [Not_installed] with [Candidate_content_mismatch] before anything is
+    written. The messages the snapshot's proof holds are not encoded again,
+    and the save logs its route as {!save_agent_core_over_snapshot} does. *)
+val save_exact_snapshot_if_source :
+  ?keeper_name:string ->
+  session_dir:string ->
+  expected_source_ref:Keeper_checkpoint_ref.t ->
+  boundary:Agent_core.Checkpoint_objects.boundary ->
+  exact_checkpoint_snapshot ->
   checkpoint_installation
 
 (** Install only if no canonical checkpoint exists, under the same stable
@@ -935,9 +968,10 @@ val close_open_turn_if_source :
 val retain_exact_snapshot :
   session_dir:string -> exact_checkpoint_snapshot -> checkpoint_installation
 
-(** {!retain_exact_snapshot} for a tail: the retained head is planned after
-    the tail's base in the canonical as the session holds it, so it names
-    the whole history, and its content must be the tail's reference.
+(** {!retain_exact_snapshot} for a tail: the retained head is planned over
+    the canonical as the session holds it, which keeps the messages before
+    the tail's base, so it names the whole history, and its content must be
+    the tail's reference.
     [Candidate_not_after_base] when the canonical no longer holds the base. *)
 val retain_exact_tail_snapshot :
   session_dir:string -> exact_tail_snapshot -> checkpoint_installation
@@ -968,9 +1002,10 @@ val persist_exact_snapshot :
   exact_checkpoint_snapshot ->
   (string, persist_error) result
 
-(** {!persist_exact_snapshot} for a tail: the head is planned after the
-    tail's base in the canonical as the session holds it, so it names the
-    whole history, and its content must be the tail's reference. *)
+(** {!persist_exact_snapshot} for a tail: the head is planned over the
+    canonical as the session holds it, which keeps the messages before the
+    tail's base, so it names the whole history, and its content must be the
+    tail's reference. *)
 val persist_exact_tail_snapshot :
   session_dir:string ->
   exact_tail_snapshot ->
@@ -1072,12 +1107,14 @@ type retained_snapshot = exact_checkpoint_snapshot retained
 
 (** A retained head as the head alone names it: its reference, the number of
     messages it holds, the chain over them
-    ({!Agent_core.Checkpoint_objects.head_chain}) and its pending input. *)
+    ({!Agent_core.Checkpoint_objects.head_chain}), its pending input and its
+    context. *)
 type retained_head =
   { retained_reference : Keeper_checkpoint_ref.t
   ; retained_messages : int
   ; retained_chain : Agent_core.Checkpoint_objects.chain
   ; retained_pending_input : Agent_core.Agent_input_request.pending option
+  ; retained_context : Agent_core.Context.t
   }
 
 val load_retained_snapshot :
@@ -1085,12 +1122,30 @@ val load_retained_snapshot :
   (retained_snapshot, checkpoint_cas_error) result
 
 (** {!load_retained_snapshot} without reading the objects the head names: the
-    reference, message count, chain and pending input come from the head.
+    reference, message count, chain, pending input and context come from the
+    head.
     It does not prove the objects are stored or decode; a reader that needs
     the messages loads the snapshot. *)
 val load_retained_head :
   session_dir:string -> reference:Keeper_checkpoint_ref.t ->
   (retained_head retained, checkpoint_cas_error) result
+
+(** {!load_retained_head} for a reader that needs a head of this version: a
+    superseded one is an error, as for {!load_retained_exact_snapshot}. *)
+val load_retained_exact_head :
+  session_dir:string -> reference:Keeper_checkpoint_ref.t ->
+  (retained_head, checkpoint_cas_error) result
+
+(** Whether [current], a read of the canonical in [session_dir], begins with
+    every message of the head retained in [retained_session_dir]. The stored
+    chains answer when they are equal, with no retained message read;
+    otherwise the retained messages are loaded and compared as values. *)
+val continues_retained :
+  session_dir:string ->
+  exact_checkpoint_snapshot ->
+  retained_session_dir:string ->
+  retained_head ->
+  (bool, checkpoint_cas_error) result
 
 module For_testing : sig
   val save_agent_core_for_keeper_measured :

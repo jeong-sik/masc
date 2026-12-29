@@ -25,8 +25,8 @@ let prepare_official_resume ~(observed : Semantic.official_client_checkpoint) ~e
   |> Result.map (fun turn_id -> { observed with Semantic.turn_id })
   |> Result.map_error (fun why -> why ^ ". Send the request again.")
 let owner result = Result.map_error Owner.command_error_to_string result
-let validate_scope ~operation_id (checkpoint : Agent_core.Checkpoint.t) =
-  let* frame = Keeper_repetition_scope.load checkpoint.context
+let validate_scope ~operation_id context =
+  let* frame = Keeper_repetition_scope.load context
     |> Result.map_error Snapshot.error_to_string in
   match Snapshot.active frame with
   | Some scope when Keeper_execution_scope_id.equal scope
@@ -50,16 +50,18 @@ let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id =
   | Some (Semantic.Agent_core observed) ->
     let original_session_dir = Filename.concat (Filename.dirname session_dir)
       (Keeper_id.Trace_id.to_string observed.trace_id) in
-    let* original = Checkpoint.load_retained_exact_snapshot ~session_dir:original_session_dir ~reference:observed
-      |> Result.map_error (fun _ -> "original cooperative checkpoint is unavailable or invalid") in
-    let original_checkpoint = Checkpoint.exact_snapshot_checkpoint original in
-    let* source = validate_scope ~operation_id original_checkpoint in
+    let unavailable result =
+      Result.map_error (fun _ -> "original cooperative checkpoint is unavailable or invalid") result in
+    let* original = Checkpoint.load_retained_exact_head ~session_dir:original_session_dir ~reference:observed
+      |> unavailable in
+    let* source = validate_scope ~operation_id original.Checkpoint.retained_context in
     let* current = Checkpoint.load_agent_core_exact_snapshot ~session_dir ~session_id
       |> Result.map_error (fun _ -> "current canonical checkpoint is unavailable") in
     let checkpoint = Checkpoint.exact_snapshot_checkpoint current in
+    let* continues = Checkpoint.continues_retained ~session_dir current
+        ~retained_session_dir:original_session_dir original |> unavailable in
     let* () =
-      if List_util.is_prefix ~equal:( = ) original_checkpoint.messages checkpoint.messages
-      then Ok ()
+      if continues then Ok ()
       else Error "current history does not retain the original input and completed effects" in
     let* target = Keeper_repetition_scope.load checkpoint.context |> Result.map_error Snapshot.error_to_string in
     let* frame = Snapshot.restore_scope ~scope:(Keeper_execution_scope_id.direct_operation operation_id)
@@ -91,7 +93,7 @@ let defer ~base_path ~keeper_name ~operation_id ~session_dir ~session_id ~histor
   let* () = if Keeper_checkpoint_ref.equal (Keeper_turn_history.snapshot_reference produced)
       (Checkpoint.exact_snapshot_reference snapshot) then Ok ()
     else Error "canonical checkpoint is not the checkpoint returned by this turn" in
-  let* _ = validate_scope ~operation_id (Checkpoint.exact_snapshot_checkpoint snapshot) in
+  let* _ = validate_scope ~operation_id (Checkpoint.exact_snapshot_checkpoint snapshot).context in
   let* () = Checkpoint.retain_exact_snapshot ~session_dir snapshot
     |> Checkpoint.require_confirmed_installation
     |> Result.map ignore

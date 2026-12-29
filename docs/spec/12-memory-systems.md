@@ -146,9 +146,10 @@ context from the Librarian and shared memory discovery have separate paths.
 | Only an artifact reader | Revalidate file claims and retain a paged snapshot when there are facts to publish |
 | None | Current ordinary digest and an explicit notice of unavailable retrieval |
 
-The registered `keeper_memory_select` handler is offered only to Keepers
-admitted by `Typesafeai_config.workspace_memory_selection_destinations`.
-The call checks policy again. `keeper_tool_search` counts as a route only
+Before offering `keeper_memory_select`, MASC calls `System_one_config.for_keeper`
+for `Workspace_memory_selection`. The job must be enabled, the Keeper must
+have access and its [configured model order or decision servers](../RUNTIME-TOML-REFERENCE.md#61-choosing-decision-models-with-system_one)
+must be available. The call checks policy again. `keeper_tool_search` counts as a route only
 when offered with a live loader and the requested deferred tool.
 A changed file can invalidate stored claims during lookup. Pending
 invalidation receipts retire after the turn settles.

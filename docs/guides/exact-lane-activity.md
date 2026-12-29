@@ -34,10 +34,17 @@ the same immutable registry as the calls of the lane. An off acquisition returns
 `Exact_lane_off`; already acquired snapshots remain usable. A Required lane
 cannot be disabled through a publication exception or replacement transaction.
 
-Librarian acquires its calls before JEV preflight. Off prevents both a new
-JEV judgment and a new full generation; the pending range remains unconsumed.
-A pass already in JEV retains its acquired calls for generation fallback
-and can finish normally. Verifier refuses new implicit reviews, while an accepted
+The [System One switches](../RUNTIME-TOML-REFERENCE.md#61-choosing-decision-models-with-system_one)
+control separate decisions. Setting `board_attention = false` sends candidates
+straight to the required full Board judgment.
+
+Librarian acquires its lane before generating a proposed summary. When the
+lane is off, the pending range stays unconsumed. A pass that already acquired
+its calls can finish. After generation, an enabled context review checks the
+proposal against the source. A failed review or a request for revision
+withholds the new working context.
+
+Verifier refuses new implicit reviews, while an accepted
 review retains its declared CLI execution constraint. An explicit single-runtime
 evaluator override remains independent of the Verifier lane's activity. The
 kind of call an accepted review acquired survives a publication fence and later

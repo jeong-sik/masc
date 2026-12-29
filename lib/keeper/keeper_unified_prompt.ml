@@ -1260,7 +1260,8 @@ let format_task_cancellation_observations
 let work_retry_fields (history : Keeper_work_event_retries.evidence) =
   let omitted = max 0 (List.length history.attempts - wake_redelivery_max_attempts) in
   let describe (attempt : Keeper_work_event_retries.attempt) =
-    Printf.sprintf "%d=%s" attempt.number (Keeper_turn_log_codec.outcome_token attempt.outcome)
+    let label = Option.fold ~none:"none_recorded" ~some:Keeper_turn_log_codec.outcome_token attempt.outcome in
+    Printf.sprintf "%d=%s" attempt.number label
   in
   let shown = List.filteri (fun index _ -> index >= omitted) history.attempts in
   (if shown = [] then [] else ["recent_turns", String.concat " " (List.map describe shown)])

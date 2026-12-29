@@ -749,7 +749,7 @@ let test_work_event_retries () =
    | Ok _ -> ()
    | Error e -> fail (Recorder.not_recorded_to_string e));
   (match earlier (read selections) with
-   | Some {attempts=[{number=1; outcome=Errored}]; read_incomplete=false} -> ()
+   | Some {attempts=[{number=1; outcome=Some Errored}]; read_incomplete=false} -> ()
    | _ -> fail "checkpoint recovery hid the earlier failed attempt");
   closed 2 [];
   check bool "a neighbouring turn alone would miss this retry" true
@@ -767,7 +767,7 @@ let test_work_event_retries () =
        check (list int) "one receipt per admission in append order" [1;3;4;5;6;7;8]
          (List.map (fun (a : R.attempt) -> a.number) attempts);
        check bool "error stays an error" true
-         (List.for_all (fun (a : R.attempt) -> a.outcome = Masc.Keeper_turn_log.Errored) attempts)
+         (List.for_all (fun (a : R.attempt) -> a.outcome = Some Masc.Keeper_turn_log.Errored) attempts)
    | _ -> fail "the earlier turns are missing");
   check bool "a new verification has no such history" true
     (Option.is_none (R.for_post retries ~post_id:revised.post_id));
@@ -791,6 +791,36 @@ let test_work_event_retries () =
    | Error e -> fail (Recorder.not_recorded_to_string e));
   check bool "history clear fences the work context" true (Option.is_none (earlier (read selections)));
   let path = Masc.Keeper_turn_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name in
+  let previous_end = In_channel.with_open_bin path In_channel.length in
+  let stimuli = [T.stimulus first] in
+  let run n body =
+    T.around ~place ~turn_ref:(reference n) ~runtime:"test" ~task:No_task
+      ~stimuli ~succeeded:Result.is_ok body
+  in
+  let (_ : (unit, string) result) = run 9 (fun _ -> Ok ()) in
+  (match Recorder.record ~at:(Time_compat.now ()) ~new_log_id:(Masc.Keeper_turn_log.Log_id.fresh ())
+           place (Admit {turn_ref=reference 10; runtime="test"; task=No_task; stimuli}) with
+   | Ok _ -> ()
+   | Error e -> fail (Recorder.not_recorded_to_string e));
+  (match earlier (read ~current_turn:(reference 11) [first]) with
+   | Some {attempts=[{number=9; outcome=Some Completed}; {number=10; outcome=None}]; read_incomplete=true} -> ()
+   | _ -> fail "the last opening has no close yet when the next prompt is prepared");
+  (match Eio.Cancel.sub (fun context ->
+     run 11 (fun _ ->
+       Eio.Cancel.cancel context (Failure "cancelled test turn");
+       Eio.Fiber.check ();
+       Ok ())) with
+   | (_ : (unit, string) result) -> fail "turn cancellation did not propagate"
+   | exception Eio.Cancel.Cancelled _ -> ());
+  (* Damage the first Opened after the clear. The newer closes and
+     admissions must remain readable without crossing the damaged row. *)
+  Out_channel.with_open_gen [Open_binary; Open_wronly] 0o600 path (fun channel ->
+    Out_channel.seek channel previous_end;
+    Out_channel.output_char channel '!');
+  (match earlier (read ~current_turn:(reference 12) [first]) with
+   | Some {attempts=[{number=10; outcome=Some Close_missing}; {number=11; outcome=Some Cancelled}];
+           read_incomplete=true} -> ()
+   | _ -> fail "a damaged row discarded the repaired close and later cancellation");
   Out_channel.with_open_gen [Open_append; Open_binary; Open_wronly] 0o600 path
     (fun channel -> Out_channel.output_string channel "bad row\n");
   let damaged = read [first] in

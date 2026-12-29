@@ -13,15 +13,17 @@ val read :
   max_turns:int ->
   Keeper_event_queue.stimulus list ->
   t
-(** One reverse scan for the entire batch, limited to [max_turns] closed
-    turns on the current trace since history was last discarded. No scan when
+(** One reverse scan for the entire batch, limited to [max_turns]
+    admissions on the current trace since history was last discarded. No scan when
     the feature is off or the intake contains no Patchbay event. The
     current turn is excluded by identity, independently of wall time. *)
 
-type attempt = { number : int; outcome : Keeper_turn_log.outcome }
+type attempt = { number : int; outcome : Keeper_turn_log.outcome option }
 type evidence = { attempts : attempt list; read_incomplete : bool }
 
 val for_post : t -> post_id:string -> evidence option
-(** Oldest observed first, one entry per turn. [None] means no evidence
-    to include in the prompt. A read failure is reported only for admitted
-    events, with any more recent attempts already seen. *)
+(** Oldest observed first, one entry per turn. An attempt without a
+    matching close has no known outcome. A damaged row leaves newer
+    attempts available. A moved or unreadable file can discard the whole
+    scan. In both cases [read_incomplete] is set for admitted events only.
+    [None] from [for_post] means no evidence to include in the prompt. *)

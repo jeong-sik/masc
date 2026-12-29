@@ -104,7 +104,7 @@ own_board_posts_max = 5
 # Workspace announcements shown to a Keeper each turn, from 0 to 1000; 0 shows
 # none. A person's Keeper is also shown at most this many mentions.
 fleet_messages_max = 10
-# A Keeper's own recent actions and the closed turns searched for an earlier
+# A Keeper's own recent actions and the turn admissions searched for an earlier
 # delivery of a work event, from 0 to 200. Zero disables both reads.
 own_turns_max = 10
 # Seconds between two checkpoint saves inside a turn, from 0 to 600; 0 saves at

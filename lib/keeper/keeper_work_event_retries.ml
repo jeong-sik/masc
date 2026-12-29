@@ -3,7 +3,7 @@ module Turn = Keeper_turn_log_finished
 module Posts = Map.Make (String)
 module Events = Set.Make (String)
 
-type attempt = { number : int; outcome : Keeper_turn_log.outcome }
+type attempt = { number : int; outcome : Keeper_turn_log.outcome option }
 type evidence = { attempts : attempt list; read_incomplete : bool }
 type t = evidence Posts.t
 
@@ -23,10 +23,10 @@ let read ~keepers_dir ~keeper_name ~current_turn ~max_turns stimuli =
   if max_turns <= 0 || Events.is_empty requested then empty
   else
     let trace = Ids.Turn_ref.trace_id current_turn in
-    let visit ((left, seen) as state) (turn : Turn.t) =
-      if not (String.equal trace (Ids.Turn_ref.trace_id turn.turn_ref))
+    let visit ((left, seen) as state) ~turn_ref ~stimuli ~outcome =
+      if not (String.equal trace (Ids.Turn_ref.trace_id turn_ref))
       then Private_jsonl_scan.Stop state
-      else if Ids.Turn_ref.equal turn.turn_ref current_turn
+      else if Ids.Turn_ref.equal turn_ref current_turn
       then Private_jsonl_scan.Continue state
       else
         let matched =
@@ -38,9 +38,9 @@ let read ~keepers_dir ~keeper_name ~current_turn ~max_turns stimuli =
               | Bootstrap | Tool_result _ | Schedule _ | Connector _ | Hitl _ | Ask _
               | Completion_rejected _ | Completion_approved _ | Task_cancelled _
               | Workspace_message _ | Delegate _ | Fork _ | Check_run _ -> events)
-            Events.empty turn.stimuli
+            Events.empty stimuli
         in
-        let attempt = { number = Ids.Turn_ref.absolute_turn turn.turn_ref; outcome = turn.outcome } in
+        let attempt = { number = Ids.Turn_ref.absolute_turn turn_ref; outcome } in
         let record event =
           Posts.update (Queue.patchbay_post_id ~event_id:event)
             (fun attempts -> Some (attempt :: Option.value ~default:[] attempts))
@@ -51,7 +51,7 @@ let read ~keepers_dir ~keeper_name ~current_turn ~max_turns stimuli =
     in
     let path = Keeper_turn_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name in
     let (_, seen), problem =
-      Turn.fold_since_restart ~path ~keeper_name ~init:(max_turns, Posts.empty) ~f:visit
+      Turn.fold_recent_admissions ~path ~keeper_name ~init:(max_turns, Posts.empty) ~f:visit
     in
     let read_incomplete = Option.is_some problem in
     Events.fold
@@ -60,6 +60,8 @@ let read ~keepers_dir ~keeper_name ~current_turn ~max_turns stimuli =
         match Posts.find_opt post_id seen with
         | None when not read_incomplete -> by_post
         | attempts ->
-            Posts.add post_id { attempts = Option.value ~default:[] attempts; read_incomplete } by_post)
+            let attempts = Option.value ~default:[] attempts in
+            let read_incomplete = read_incomplete || List.exists (fun a -> Option.is_none a.outcome) attempts in
+            Posts.add post_id { attempts; read_incomplete } by_post)
       requested empty
 ;;

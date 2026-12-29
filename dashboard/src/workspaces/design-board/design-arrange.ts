@@ -33,6 +33,7 @@ export interface Arrangement {
   /** Only for the coordinates while dragging. Never part of a submitted note. */
   readonly preview: Signal<Point | null>
   readonly open: ReadonlySignal<boolean>
+  readonly displaced: ReadonlySignal<boolean>
   toggle(): void
   readonly words: ReadonlySignal<string>
   readonly ready: ReadonlySignal<boolean>
@@ -56,13 +57,17 @@ export function arrange(
   // The other pins only need to know which handle to show. The submit
   // button only needs to know whether the proposal has anything to say.
   const open = computed(() => edit.value !== null)
+  const displaced = computed(() => {
+    const by = edit.value
+    return by !== null && (by.x !== 0 || by.y !== 0)
+  })
   const words = computed(() => edit.value ? suggested(selection, edit.value) : '')
   const ready = computed(() => words.value !== '')
   function toggle() {
     beforeToggle()
     edit.value = open.peek() ? null : original
   }
-  return { ...selection, edit, open, words, ready, toggle, preview: signal<Point | null>(null) }
+  return { ...selection, edit, open, displaced, words, ready, toggle, preview: signal<Point | null>(null) }
 }
 
 /** Keep an item on the page. An edge already cut off must not jump when the other axis moves. */

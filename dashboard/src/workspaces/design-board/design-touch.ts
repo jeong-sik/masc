@@ -293,7 +293,9 @@ export function Outlines({ hand, pinning, draft, shot, scale }: {
   const { inspection, arrangement } = pinning.details.value
   const chosen = pinning.isOn(draft, shot) && inspection?.kind === 'found' ? inspection.item : undefined
   const isOut = chosen !== undefined && arrangement?.open.value === true
-  const out = now.kind === 'carries' ? now.item : isOut ? chosen : undefined
+  // The handle can be ready before the crop paints. Keep the original
+  // visible until the piece actually leaves its place.
+  const out = now.kind === 'carries' ? now.item : isOut && ((globalThis as any).placeMode==='prior' || arrangement.displaced.value) ? chosen : undefined
   const over = now.kind === 'over' && now.item !== chosen ? now.item : undefined
   // Held first and chosen after that, it is the same box, and closes around the element once.
   const held = now.kind === 'holds' ? now.item : now.kind === 'carries' || isOut ? undefined : chosen

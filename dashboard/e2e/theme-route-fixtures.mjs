@@ -170,6 +170,15 @@ export function routeResponse(url, init, instance) {
     issued_at_ms: now - hourMs, last_used_at_ms: now, expires_at_ms: now + hourMs,
   }
   switch (url.pathname) {
+    case '/api/v1/infra/sandboxes/workspace-pool':
+      return Response.json({
+        schema_version: 1, instance_id: instance, generated_at_unix: now / 1000,
+        data: {
+          selection: 'empty', endpoint: null, revision: 'initial', source: 'example/clean',
+          operation: null, worker: { state: 'empty', local_shim: true },
+          refreshing: false, observed_at: now / 1000,
+        },
+      })
     case '/api/v1/dashboard/workspace-memory-curator':
       return Response.json({ owner: null })
     case '/api/v1/keepers/dawn/gift-windows':

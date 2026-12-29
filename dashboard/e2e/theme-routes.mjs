@@ -37,7 +37,8 @@ const targets = {
   [ROUTE.runtimeUsage]: '[data-testid=runtime-usage-tab] [data-testid=usage-keepers]',
   [ROUTE.jobRuns]: '[data-testid=job-runs-tab] button[role=radio][aria-checked=true]',
   [ROUTE.runtimeTools]: '[data-testid=runtime-tools-tab] .ap-viewseg button.on',
-  [ROUTE.infraSandboxes]: '[data-testid=infra-sandboxes-tab] [data-testid=sandboxes-none]',
+  // The empty fleet can render before the independent worker preflight has resolved.
+  [ROUTE.infraSandboxes]: '[data-testid=infra-sandboxes-tab]:has(.fc-console [role=group]) [data-testid=sandboxes-none]',
   [ROUTE.infraDisk]: '[data-testid=infra-disk-tab] [data-testid=host-storage-status-badge]',
   [ROUTE.infraLogs]: '[data-testid=infra-logs-tab] .ap-viewseg button.on',
   [ROUTE.models]: '[data-testid=models-order][data-order=main]',

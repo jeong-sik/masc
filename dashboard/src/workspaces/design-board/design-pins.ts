@@ -47,6 +47,10 @@ export interface Pins {
   leave(design: string, word: Word): void
   /** Takes a word back. Says why when it is still there. */
   takeBack(design: string, word: Left): Promise<string | null>
+  /** Resolves when no word is on its way from here: each has arrived, or is known not to have. */
+  still(design: string): Promise<void>
+  /** These words went to the Keeper with an answer. No copy here brings them any more. */
+  settle(design: string, pins: readonly Pin[]): void
   /** Sends once more what is not known to be there. */
   send(design: string): Promise<void>
   /** The same for every design that was open. */
@@ -208,6 +212,17 @@ export function openPins(scope: string, line: Line, store: DesignStore, tell: Te
       }
       return null
     },
+    still: design => new Promise((resolve) => {
+      const words = goingOf(design)
+      const isStill = () => words.peek().every(({ way }) => way.kind !== 'sending')
+      if (isStill()) { resolve(); return }
+      const stop = words.subscribe(() => {
+        if (!isStill()) return
+        stop()
+        resolve()
+      })
+    }),
+    settle(design, pins) { for (const pin of pins) drop(design, keyOf(pin)) },
     send,
     sendAll() { for (const design of going.keys()) void send(design) },
   }

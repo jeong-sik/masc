@@ -51,12 +51,17 @@ let told (kit : Kit.t) ~keeper ?(left = []) (round : Rounds.t) ~is_put ~remarks 
 let may_have_an_answer = "If somebody has just answered it, that answer counts."
 
 (* What people leave on the pictures of a question goes to its Keeper with their answer. When a Keeper ends the
-   question first, no message brings it. *)
+   question first, no message brings it. A board that had not read the question yet sent it as a message all the
+   same, and only the Keeper can know that. *)
 let left_on (kit : Kit.t) (design : Designs.t) pins ({ round; lot; at; _ } : Rounds.t) =
   let since_then (pin : Pins.t) = List.mem pin.place.draft lot && pin.at >= at in
-  Said.left_there (Printf.sprintf "the pictures of round %d" round)
-    (Places.of_all kit design (List.filter since_then pins))
-    ~call:(fun (_ : int) -> Tools.to_read design.name ~what:Tools.Pins)
+  match Places.of_all kit design (List.filter since_then pins) with
+  | [] -> []
+  | _ :: _ as left ->
+    Reply.Lines [ "People left words on its pictures meanwhile, and no answer brings them any more. One that came to \
+                   you as a message is the same word." ]
+    :: Said.left_there (Printf.sprintf "the pictures of round %d" round) left
+      ~call:(fun (_ : int) -> Tools.to_read design.name ~what:Tools.Pins)
 
 let all_left (kit : Kit.t) (design : Designs.t) = Kit.records kit (fun db -> Pins.of_design db design.name)
 

@@ -37,8 +37,8 @@ export interface Mail {
   send(keeper: string, design: string, pin: Pin): Promise<Delivery>
   /** Sends a word as soon as it is left, unless it goes along with an answer, and tells the person what came of it. */
   readonly tell: Tell
-  /** Words for which the conversation has no message. */
-  forAnswer(design: Design, name: string, pins: readonly Pin[]): Promise<Result<readonly Pin[], string>>
+  /** Those of these words that no message brings to a Keeper. */
+  unsent(design: Design, pins: readonly Pin[]): Promise<Result<readonly Pin[], string>>
   /** The word is gone from the picture. So is the message, unless the Keeper began to read it. */
   takeBack(design: string, pin: Pin): Promise<void>
 }
@@ -52,6 +52,17 @@ function recipientOf({ owner, readers, drafts }: Design, n: number): string {
 /** The same word is the same message, however often it is sent. */
 const messageId = (design: string, { id, at }: Pin) => `design-word.${design}.${id}.${at}`
 const messageOf = (design: string, pin: Pin) => `Design Studio 시안에 남긴 말입니다. ${placeOf(design, pin)}\n\n${pin.say}`
+
+/** Whether the Keeper has read this message, or will. */
+function isHeard(state: KeeperOperationState): boolean {
+  switch (state) {
+    case 'Queued':
+    case 'Running':
+    case 'Succeeded': return true
+    case 'Failed':
+    case 'Cancelled': return false
+  }
+}
 
 function saysOf(keeper: string, delivery: Delivery): string | null {
   switch (delivery.kind) {
@@ -137,20 +148,19 @@ export function openMail(store: DesignStore, counter: Counter, available: () => 
       }
       return became.kind !== 'unsure'
     },
-    async forAnswer(design, name, pins) {
-      const left: Pin[] = []
-      for (const pin of pins) {
-        if (!available()) return err('이 보드에 더 이상 답할 수 없습니다.')
+    async unsent(design, pins) {
+      const looked = await Promise.all(pins.map(async (pin) => {
         const keeper = recipientOf(design, pin.draft)
-        const pending = underWay.get(deliveryOf(keeper, name, pin))
-        if ((await pending)?.kind === 'sent') continue
-        const found = await readChatOperation(keeper, messageId(name, pin))
-        if (found.ok) continue
+        await underWay.get(deliveryOf(keeper, design.design, pin))
+        return { pin, keeper, found: await readChatOperation(keeper, messageId(design.design, pin)) }
+      }))
+      const left: Pin[] = []
+      for (const { pin, keeper, found } of looked) {
         // Giving an answer and reading a Keeper's conversation have separate permissions.
-        if (found.error.kind !== 'not_found' && found.error.kind !== 'forbidden') {
+        if (!found.ok && found.error.kind !== 'not_found' && found.error.kind !== 'forbidden') {
           return err(`${keeper}에게 보낸 말을 확인하지 못했습니다. 다시 맡겨 주세요.`)
         }
-        left.push(pin)
+        if (!found.ok || !isHeard(found.value.state)) left.push(pin)
       }
       return ok(left)
     },

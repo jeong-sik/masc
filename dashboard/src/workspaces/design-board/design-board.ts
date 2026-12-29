@@ -88,8 +88,13 @@ function boardOf(epoch: number, installationId: string): OpenBoard {
     ? [session.workspaceId, session.accountId, installationId]
     : [epoch, installationId])
   const available = () => board.use !== 'closed' && epoch === currentSessionEpoch()
-  const counter = openCounter(installationId, marksScope, store, available,
-    (design, name, pins) => mail.forAnswer(design, name, pins))
+  const counter = openCounter(installationId, marksScope, store, available, {
+    async unsent(design, left) {
+      await board.pins.still(design.design)
+      return await mail.unsent(design, left)
+    },
+    settle: (design, left) => board.pins.settle(design, left),
+  })
   const mail: Mail = openMail(store, counter, available)
   const board: OpenBoard = {
     epoch, installationId, marksScope, met, use: 'new', line, store, shelf, counter, mail,

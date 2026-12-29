@@ -73,6 +73,16 @@ export function answersFor(
     : err('이 물음은 여기에서 답할 수 없습니다. 플러그인 화면에서 답해 주세요.')
 }
 
+/** The words that people left on the pictures, for an answer that brings them along. */
+export interface LeftWords {
+  /** Those of them that nothing else brings to a Keeper. */
+  unsent(design: Design, pins: readonly Pin[]): Promise<Result<readonly Pin[], string>>
+  /** They went with an answer, and nothing else is to bring them. */
+  settle(design: string, pins: readonly Pin[]): void
+}
+
+interface Answering { readonly answers: AskAnswers; readonly left: readonly Pin[] }
+
 export interface Counter {
   /** How handing in the answer to this question goes. */
   of(round: Round): ReadonlySignal<HandIn>
@@ -93,8 +103,7 @@ export interface Counter {
  * signed in, however long an answer took to leave.
  */
 export function openCounter(
-  installationId: string, marksScope: string, store: DesignStore, available: () => boolean,
-  forAnswer: (design: Design, name: string, pins: readonly Pin[]) => Promise<Result<readonly Pin[], string>>,
+  installationId: string, marksScope: string, store: DesignStore, available: () => boolean, words: LeftWords,
 ): Counter {
   const states = new Map<string, Signal<HandIn>>()
   function stateOf(round: Round): Signal<HandIn> {
@@ -111,31 +120,39 @@ export function openCounter(
       : undefined
   }
 
-  async function send(round: Round, marks: Marks): Promise<HandIn> {
+  /** The whole answer, with the words that it brings along. Nothing has left for the host yet. */
+  async function answering(round: Round, marks: Marks): Promise<Result<Answering, string>> {
     await store.readDesign(round.design)
     const known = store.design(round.design).peek()
     const trouble = troubleIn(known)
     if (known.kind !== 'known' || !known.whole || trouble !== undefined) {
-      return { kind: 'refused', say: trouble ?? '그림에 남긴 말을 모두 읽지 못했습니다. 다시 맡겨 주세요.' }
+      return err(`그림에 남긴 말을 읽지 못해 맡기지 못했습니다. ${trouble ?? '다시 맡겨 주세요.'}`)
     }
-    if (!available()) return { kind: 'refused', say: '이 보드에 더 이상 답할 수 없습니다.' }
-    const left = await forAnswer(known.value, round.design, leftOn(known.value, round))
-    if (!left.ok) return { kind: 'refused', say: left.error }
+    const nobody = err('이 보드에 더 이상 답할 수 없습니다.')
+    if (!available()) return nobody
+    const left = await words.unsent(known.value, leftOn(known.value, round))
+    if (!left.ok) return left
 
     let ask = askedIn(resourceCache.peek<LaneAddonAsksResponse>(LANE_ADDON_ASKS_KEY), round)
     if (ask === undefined) {
       const asks = await readLaneAddonAsks('manual')
-      if (asks.kind !== 'value') return { kind: 'refused', say: '서버와 이어지지 않아 보내지 못했습니다.' }
+      if (asks.kind !== 'value') return err('서버와 이어지지 않아 보내지 못했습니다.')
       ask = askedIn(asks, round)
-      if (ask === undefined) return { kind: 'refused', say: '서버가 모르는 물음이거나 이미 닫힌 물음입니다.' }
+      if (ask === undefined) return err('서버가 모르는 물음이거나 이미 닫힌 물음입니다.')
     }
-    if (!available()) return { kind: 'refused', say: '이 보드에 더 이상 답할 수 없습니다.' }
+    if (!available()) return nobody
     const answers = answersFor(round, ask.questions, marks, left.value)
-    if (!answers.ok) return { kind: 'refused', say: answers.error }
+    return answers.ok ? ok({ answers: answers.value, left: left.value }) : answers
+  }
+
+  async function send(round: Round, marks: Marks, { answers, left }: Answering): Promise<HandIn> {
     const sent = await answerLaneAddonAsk(
-      { declaration_id: installationId, ask_id: round.ask }, answers.value, { timeoutMs: ANSWER_WITHIN_MS },
+      { declaration_id: installationId, ask_id: round.ask }, answers, { timeoutMs: ANSWER_WITHIN_MS },
     )
-    if (sent.ok) return { kind: 'recorded', marks, told: sent.value }
+    if (sent.ok) {
+      words.settle(round.design, left)
+      return { kind: 'recorded', marks, told: sent.value }
+    }
     switch (sent.error.kind) {
       case 'conflict_cas': return { kind: 'closed' }
       case 'validation':
@@ -177,10 +194,14 @@ export function openCounter(
       const state = stateOf(round)
       if (!available()) return
       const marks = marksOn(marksScope, round)
-      if (state.peek().kind === 'sending' || !waits(state.peek()) || !saysSomething(marks)) return
+      const before = state.peek()
+      if (before.kind === 'sending' || !waits(before) || !saysSomething(marks)) return
       // What is left from now on goes by itself.
       state.value = { kind: 'sending' }
-      const became = await send(round, marks)
+      const ready = await answering(round, marks)
+      const became: HandIn = ready.ok ? await send(round, marks, ready.value)
+        // That nothing leaves this time does not say that no earlier answer is there.
+        : before.kind === 'unsure' ? before : { kind: 'refused', say: ready.error }
       state.value = became
       if (became.kind === 'recorded') forgetMarks(marksScope, round)
       // The rounds say what became of the answer.

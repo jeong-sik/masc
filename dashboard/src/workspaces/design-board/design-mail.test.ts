@@ -25,6 +25,10 @@ let studio: ReturnType<typeof designStudio>
 let chats: ReturnType<typeof keeperChats>
 /** What becomes of a request to a Keeper's chat on its way. */
 let way: (url: string, init?: RequestInit) => Response | undefined
+/** What the studio says to a request instead of its own answer. */
+let instead: (body: string) => unknown
+/** The requests that get there, and whose answer does not come back. */
+let loses: (body: string) => boolean
 
 beforeEach(() => {
   // The board stays open while the page is. Each test has a studio of its own.
@@ -36,15 +40,21 @@ beforeEach(() => {
   }
   studio = designStudio({
     designs: [bread], installation: board,
-    between: async (_, body) => (JSON.stringify(body).includes('"kind":"inspect"')
-      ? Response.json({ status: 'confirmed', result: answers.inspect }) : undefined),
+    between: async (_, body) => {
+      const said = instead(JSON.stringify(body))
+      return said === undefined ? undefined : Response.json(said)
+    },
   })
   chats = keeperChats()
   way = (url, init) => chats.fetch(url, init)
+  instead = body => (body.includes('"kind":"inspect"') ? { status: 'confirmed', result: answers.inspect } : undefined)
+  loses = () => false
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (isLaneAddonsRelayUrl(url)) return Response.json(studio.addons())
-    return way(url, init) ?? await studio.fetch(url, init) ?? Response.json({})
+    const said = way(url, init) ?? await studio.fetch(url, init) ?? Response.json({})
+    if (loses(String(init?.body))) throw new TypeError('Failed to fetch')
+    return said
   }))
   authSession.value = makeSignedInSession()
 })
@@ -123,10 +133,15 @@ it.each([404, 403])('goes along with the answer when the conversation lookup ret
   expect(sent()).toEqual([])
 })
 
-it('leaves an already queued word out of an answer when the board learns of the question later', async () => {
+it.each([
+  { state: 'Queued', brings: false },
+  // Nobody has heard of it, and it still lies on the picture.
+  { state: 'Cancelled', brings: true },
+] as const)('asks what became of the message of a word before an answer brings it: $state', async ({ state, brings }) => {
   openDraft()
   await leave('더 크게')
   await waitFor(() => expect(sent()).toHaveLength(1))
+  sent()[0]!.state = state
   const round = aRound('slow-bread', 3, { 4: shots }, [4], { at: bread.pins![0]!.at })
   bread.rounds = [round]
 
@@ -136,8 +151,68 @@ it('leaves an already queued word out of an answer when the board learns of the 
   await press('맡기기')
 
   await waitFor(() => expect(studio.answers).toHaveLength(1))
-  expect(JSON.stringify(studio.answers[0])).not.toContain('더 크게')
+  expect(JSON.stringify(studio.answers[0]).includes('더 크게')).toBe(brings)
   expect(sent()).toHaveLength(1)
+})
+
+it('goes only with the answer when nothing had said here that the studio has it', async () => {
+  const round = aRound('slow-bread', 3, { 4: shots }, [4])
+  bread.rounds = [round]
+  loses = body => body.includes('"kind":"pin"')
+  openAt(designQuestionLink(board, round))
+  await leave('더 크게')
+  await press('남긴 말: 더 크게')
+  await screen.findByText(/아직 남기지 못했습니다/)
+  await press('그만두기')
+  await press('이대로 좋습니다')
+  await press('맡기기')
+
+  await waitFor(() => expect(studio.answers).toHaveLength(1))
+  expect(JSON.stringify(studio.answers[0])).toContain('더 크게')
+  // Nothing is left here that would send it once more when the person comes back.
+  await waitFor(() => expect(pending()).toEqual([]))
+  expect(sent()).toEqual([])
+})
+
+it('holds the answer back until all that was left on the picture is read', async () => {
+  const round = aRound('slow-bread', 3, { 4: shots }, [4])
+  bread.rounds = [round]
+  bread.pins = [{ id: 1, draft: 4, frame: '390', x: 195, y: 40, say: '더 크게', at: round.at + 60 }]
+  const before = instead
+  instead = body => (body.includes('"kind":"design"')
+    ? { status: 'failed_before_effect', result: { code: 'unavailable', message: '기록을 열지 못했습니다.' } } : before(body))
+  openAt(designQuestionLink(board, round))
+  await press('이대로 좋습니다')
+  await press('맡기기')
+  await screen.findByText(/기록을 열지 못했습니다/)
+  expect(studio.answers).toEqual([])
+
+  instead = before
+  await press('맡기기')
+  await waitFor(() => expect(studio.answers).toHaveLength(1))
+  expect(JSON.stringify(studio.answers[0])).toContain('더 크게')
+})
+
+it('goes on saying that an answer may be there when the next try cannot read what was left', async () => {
+  const round = aRound('slow-bread', 3, { 4: shots }, [4])
+  bread.rounds = [round]
+  loses = body => body.includes('"ask_id"')
+  openAt(designQuestionLink(board, round))
+  await press('이대로 좋습니다')
+  await press('맡기기')
+  await screen.findByText(/답이 갔는지 확인하지 못했습니다/)
+
+  const before = instead
+  let reads = 0
+  instead = (body) => {
+    if (!body.includes('"kind":"design"')) return before(body)
+    reads += 1
+    return { status: 'failed_before_effect', result: { code: 'unavailable', message: '기록을 열지 못했습니다.' } }
+  }
+  await press('맡기기')
+  await waitFor(() => expect(reads).toBeGreaterThan(0))
+  await screen.findByText(/답이 갔는지 확인하지 못했습니다/)
+  expect(studio.answers).toHaveLength(1)
 })
 
 it('sends a word that was left before the board did so, when the person asks for it', async () => {

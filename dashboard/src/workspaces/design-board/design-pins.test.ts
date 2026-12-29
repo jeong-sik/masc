@@ -61,6 +61,24 @@ it.each([
   expect(calls).toEqual(['design'])
 })
 
+it('says when no word is on its way any more', async () => {
+  let arrive = () => {}
+  const held = new Promise<void>(resolve => { arrive = resolve })
+  const here = tab(async ({ kind }) => {
+    if (kind === 'design') return page()
+    await held
+    return ok({ status: 'confirmed', result: kept })
+  })
+  here.leave(bakery, remark)
+  const seen: string[] = []
+  const still = here.still(bakery).then(() => { seen.push(...here.of(bakery).map(({ way }) => way.kind)) })
+  await here.still('another-design')
+  expect(seen).toEqual([])
+  arrive()
+  await still
+  expect(seen).toEqual(['kept'])
+})
+
 it('checks each word when its turn comes, even after the studio answered the read', async () => {
   const first = await offlineTab(remark, { ...remark, say: '더 크게' })
   let finish!: () => void

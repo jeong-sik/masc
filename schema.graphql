@@ -5392,12 +5392,6 @@ type PatchbayCablePassageLine {
   refusalDetail: String
   inQueue: Boolean
   eventRef: String!
-  turnOpenedAt: Float
-  turnClosedAt: Float
-  turnCallsUntil: Float
-  turnRef: String
-  turnOutcome: KeeperTurnOutcome
-  turnLogUnreadable: Boolean!
   turnHistory: PatchbayCableTurnHistory
 }
 

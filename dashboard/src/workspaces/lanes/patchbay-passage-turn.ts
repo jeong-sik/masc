@@ -1,5 +1,5 @@
 import type { PassageAttempt, PassageTurnHistory } from '../../patchbay/cable-passages'
-import { formatDateTimeKo, formatTimeHms } from '../../lib/format-time'
+import { formatDateTimeKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { connectorTimelinePath } from '../../routes/paths'
 import { turnOutcomeLabel } from '../keepers/turn-outcome'
@@ -9,11 +9,11 @@ function attemptLink(keeper: string, attempt: PassageAttempt) {
     kind: 'turn', keeper, turnRef: attempt.ref, from: attempt.start, until: attempt.until,
   })
   return html`
-    <li>
-      <time title=${formatDateTimeKo(attempt.start)}>${formatTimeHms(attempt.start)}</time>
+    <li key=${attempt.ref}>
+      <time>${formatDateTimeKo(attempt.start)}</time>
       <span aria-hidden="true">→</span>
-      <time title=${formatDateTimeKo(attempt.end)}>${formatTimeHms(attempt.end)}</time>
-      <a href=${'#' + href} aria-label=${`${turnOutcomeLabel(attempt.outcome)} 턴 기록 ${attempt.ref}`}>
+      <time>${formatDateTimeKo(attempt.end)}</time>
+      <a href=${'#' + href} aria-label=${`${turnOutcomeLabel(attempt.outcome)} 기록 ${attempt.ref}`}>
         ${turnOutcomeLabel(attempt.outcome)} 기록
       </a>
     </li>

@@ -1098,7 +1098,7 @@ let test_cable_event_turn () =
           fromJack: "keeper:alpha.out.owner_mention", toJack: "keeper:alpha.in.inbox", limit: 5, readTurns: $readTurns) {
           ... on PatchbayCablePassageLines {
             newest {
-              subjectKey eventRef turnOpenedAt turnClosedAt turnRef turnOutcome turnCallsUntil turnLogUnreadable
+              subjectKey eventRef
               turnHistory { boundary runningSince attempts { turnRef openedAt closedAt callsUntil outcome } }
             }
           }
@@ -1152,10 +1152,7 @@ let test_cable_event_turn () =
     List.iter
       (fun row ->
         Alcotest.(check bool) (why ^ " keeps the event") true (member "eventRef" row <> `Null);
-        Alcotest.(check bool) (why ^ " reports no log error") true (member "turnLogUnreadable" row = `Bool false);
-        List.iter
-          (fun field -> Alcotest.(check bool) (why ^ " hides " ^ field) true (member field row = `Null))
-          ["turnRef"; "turnOpenedAt"; "turnClosedAt"; "turnOutcome"; "turnCallsUntil"; "turnHistory"])
+        Alcotest.(check bool) (why ^ " hides turn history") true (member "turnHistory" row = `Null))
       rows
   in
   let requested = ["readTurns", `Bool true] in
@@ -1169,11 +1166,15 @@ let test_cable_event_turn () =
        Alcotest.(check bool) "same subject, distinct events" true
          (member "subjectKey" matching = member "subjectKey" different
           && member "eventRef" matching <> member "eventRef" different);
-       Alcotest.(check bool) "no inference from subject" true (member "turnOutcome" different = `Null);
-       Alcotest.(check string) "exact turn, not the latest" (Ids.Turn_ref.to_string (turn_ref "alpha" 1))
-         (Yojson.Safe.Util.to_string (member "turnRef" matching));
-       Alcotest.(check string) "unsuccessful turn after delivery" "ERRORED"
-         (Yojson.Safe.Util.to_string (member "turnOutcome" matching))
+       let attempts row = member "turnHistory" row |> member "attempts" |> Yojson.Safe.Util.to_list in
+       Alcotest.(check int) "no inference from subject" 0 (List.length (attempts different));
+       (match attempts matching with
+        | [attempt] ->
+            Alcotest.(check string) "exact turn, not the latest" (Ids.Turn_ref.to_string (turn_ref "alpha" 1))
+              (Yojson.Safe.Util.to_string (member "turnRef" attempt));
+            Alcotest.(check string) "unsuccessful turn after delivery" "ERRORED"
+              (Yojson.Safe.Util.to_string (member "outcome" attempt))
+        | _ -> Alcotest.fail "expected one receiving turn")
    | _ -> Alcotest.fail "the two events did not come through");
   let duplicate = {line with outcome = P.Already_held {row_id = "queue-row"}} in
   Alcotest.(check bool) "duplicate did not start a turn" true (history P.Row_map.empty duplicate = None);
@@ -1209,8 +1210,6 @@ let test_cable_event_turn () =
     let result = member "turnHistory" matching in
     let attempts = Yojson.Safe.Util.to_list (member "attempts" result) in
     let reference n = Ids.Turn_ref.to_string (turn_ref "alpha" n) in
-    Alcotest.(check string) "current remains the latest turn" (reference (failed + 2))
-      (Yojson.Safe.Util.to_string (member "turnRef" matching));
     Alcotest.(check string) "the log reports where it stopped" boundary
       (Yojson.Safe.Util.to_string (member "boundary" result));
     Alcotest.(check (list (pair string string))) "one row per attempt in append order"

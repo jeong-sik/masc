@@ -1893,7 +1893,7 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null attempt_typ))) ~args:Arg.[]
             ~resolve:(fun _ (history : Turns.history) -> history.attempts)
         ; Schema.field "boundary"
-            ~doc:"Where the reverse scan stopped. Older attempts can be missing at a limit or a read error."
+            ~doc:"Where the reverse scan stopped. WINDOW_LIMIT means the scan read its full window, even if there are no older turns."
             ~typ:(Schema.non_null boundary_typ) ~args:Arg.[]
             ~resolve:(fun _ (history : Turns.history) -> history.boundary)
         ; Schema.field "runningSince" ~typ:Schema.float ~args:Arg.[]
@@ -1903,7 +1903,6 @@ let make_fields (type ctx)
               | Unobserved | Unreadable | Finished _ -> None)
         ]
   in
-  let turn_of (view : Graphql_cable_passages.passage_line_view) = Turns.current view.turn_history in
   let passage_line_typ =
     Schema.obj "PatchbayCablePassageLine"
       ~fields:
@@ -1970,44 +1969,6 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
             ~resolve:(fun _ (view : Graphql_cable_passages.passage_line_view) ->
               Agent_core_sha256.hex view.passage_line.envelope.event_id)
-        ; Schema.field "turnOpenedAt"
-            ~doc:"Start of the active or latest closed turn. For earlier attempts see turnHistory."
-            ~typ:Schema.float ~args:Arg.[]
-            ~resolve:(fun _ view ->
-              match turn_of view with
-              | Running at | Finished { opened_at = at; _ } -> Some at
-              | Unreadable | Unobserved -> None)
-        ; Schema.field "turnClosedAt"
-            ~typ:Schema.float ~args:Arg.[]
-            ~resolve:(fun _ view ->
-              match turn_of view with
-              | Finished { closed_at; _ } -> Some closed_at
-              | Unreadable | Unobserved | Running _ -> None)
-        ; Schema.field "turnCallsUntil"
-            ~typ:Schema.float ~args:Arg.[]
-            ~resolve:(fun _ view ->
-              match turn_of view with
-              | Finished { opened_at; closed_at; _ } ->
-                  Some (Keeper_turn_log_finished.calls_until ~opened_at ~closed_at)
-              | Unreadable | Unobserved | Running _ -> None)
-        ; Schema.field "turnRef"
-            ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ view ->
-              match turn_of view with
-              | Finished { turn_ref; _ } -> Some (Ids.Turn_ref.to_string turn_ref)
-              | Unreadable | Unobserved | Running _ -> None)
-        ; Schema.field "turnOutcome"
-            ~typ:outcome_typ ~args:Arg.[]
-            ~resolve:(fun _ view ->
-              match turn_of view with
-              | Finished { outcome; _ } -> Some outcome
-              | Unreadable | Unobserved | Running _ -> None)
-        ; Schema.field "turnLogUnreadable"
-            ~typ:(Schema.non_null Schema.bool) ~args:Arg.[]
-            ~resolve:(fun _ view ->
-              match turn_of view with
-              | Unreadable -> true
-              | Unobserved | Running _ | Finished _ -> false)
         ; Schema.field "turnHistory" ~typ:history_typ ~args:Arg.[]
             ~resolve:(fun _ (view : Graphql_cable_passages.passage_line_view) -> view.turn_history)
         ]

@@ -86,7 +86,13 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
       return answer({ patchbayCablePassages: { __typename: 'PatchbayCablePassageLines', total: 1, waiting: null,
         unreadQueues: [], newest: [{ at: 1782522101, subjectKey: 'channel-review-sample', channelId: null, keeperName: keeper,
           outcome: 'DELIVERED', undelivered: null, refusalDetail: null, inQueue: false, eventRef: 'event-channel-review-sample',
-          turnOpenedAt: null, turnClosedAt: null, turnCallsUntil: null, turnRef: null, turnOutcome: null, turnLogUnreadable: false }] } })
+          verificationId: null,
+          turnHistory: {
+            boundary: 'LOG_START', runningSince: null,
+            attempts: [{ turnRef: 'turn-channel-review-sample', openedAt: 1782522102, closedAt: 1782522110,
+              callsUntil: 1782522111, outcome: 'ERRORED' }],
+          },
+        }] } })
     }
     if (op === 'DashboardGateQuery') return answer(gqlDashboardGateData({
       hitl: gqlDashboardGateHitl({
@@ -210,6 +216,7 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   await page.getByRole('button', { name: '신호 추적', exact: true }).click()
   await page.getByRole('combobox', { name: '통과 기록을 읽을 저장된 연결' }).selectOption('called')
   await page.getByRole('button', { name: 'channel-review-sample' }).click()
+  await page.getByRole('list', { name: '신호를 받은 턴' }).getByRole('link', { name: /^오류 기록/ }).waitFor()
   const fromJack = patch.cables[0].fromJack
   const toJack = patch.cables[0].toJack
   const read = passageReads.at(-1)

@@ -12,6 +12,7 @@ import { parseGraphqlRequest } from '../../../test-support/graphql-request'
 import { renderInShell } from '../../../test-support/relay-shell'
 import { RoutedScreen } from '../../../test-support/routed-screen'
 import { ConstitutionBook } from './book'
+import { chronicle } from './chronicle'
 
 const postId = `p-${'a'.repeat(32)}`
 const commentId = `c-${'b'.repeat(32)}`
@@ -143,7 +144,8 @@ it('finds a past text by the reason for its withdrawal without turning pages whi
   expect(within(screen.getByRole('region', { name: '조문' })).getByText(second.article.text)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: /초안 614/ }))
   expect(currentRoute.value.query.record).toBe('1')
-  expect(screen.getByText('목차').closest('details')?.open).toBe(false)
+  expect(screen.queryByRole('searchbox')).toBeNull()
+  expect(screen.getByRole('button', { name: '목차' }).getAttribute('aria-expanded')).toBe('false')
   expect(within(screen.getByRole('region', { name: '조문' })).getByText(first.article.text)).toBeTruthy()
   expect(screen.getByText(repeal.reason)).toBeTruthy()
 })
@@ -181,7 +183,9 @@ it('leaves an unavailable Board source unlinked and never follows a free-form ev
   read()
   await screen.findByRole('button', { name: '다시 읽기' })
   fireEvent.change(screen.getByRole('combobox', { name: '근거 선택' }), { target: { value: '1' } })
-  expect(screen.getByText(outside.reference).closest('a')).toBeNull()
+  const notes = screen.getByText('원장 정보')
+  fireEvent.click(notes)
+  expect(within(notes.closest('details')!).getByText(outside.reference).closest('a')).toBeNull()
   expect(screen.queryByRole('link')).toBeNull()
   expect(board.variablesOf('WorldConstitutionDebateQuery').map(q => q.id)).toEqual([nodeId])
 })
@@ -218,6 +222,74 @@ it('separates full ID mentions after registration from the earlier discussion an
   expect(screen.getAllByRole('link', { name: /after/ })).toEqual([later])
   expect(within(thread).queryByRole('link', { name: /scribe/ })).toBeNull()
   expect(board.faults).toEqual([])
+})
+
+it('copies the full ledger coordinates on demand, finds a source by ID and expands a reference in the text', async () => {
+  const { state } = fixture()
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  const ask = 'ask0123456789abcdef'
+  const row = { ...amendment, reason: `승인 ${ask}을 받았습니다.`,
+    article: { ...amendment.article, text: `${articleId}에서 온 조항과 #25를 함께 읽는다.` } }
+  state.book = () => Response.json({ data: { worldConstitution: { ...ledger,
+    records: [first, repeal, second, row, reintroduced] } } })
+  read()
+  await screen.findByRole('link', { name: /dew/ })
+  const law = within(screen.getByRole('region', { name: '조문' }))
+  const token = law.getByRole('button', { name: '조항 원문 표시' })
+  expect(token.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(token)
+  expect(token.textContent).toBe(articleId)
+  expect(token.parentElement?.textContent).toBe(row.article.text)
+  fireEvent.click(token)
+  const decision = screen.getByRole('button', { name: '요청 원문 표시' })
+  fireEvent.click(decision)
+  expect(decision.parentElement?.textContent).toBe(row.reason)
+  const notes = law.getByText('원장 정보')
+  expect(notes.closest('details')?.open).toBe(false)
+  fireEvent.click(notes)
+  fireEvent.click(law.getByRole('button', { name: /조항 ID 복사/ }))
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(nextId))
+  fireEvent.click(law.getByRole('button', { name: /원장 근거 복사/ }))
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(citation.reference))
+  fireEvent.click(screen.getByRole('button', { name: '다음 조항' }))
+  fireEvent.click(screen.getByRole('button', { name: '목차' }))
+  const input = screen.getByRole('searchbox')
+  fireEvent.change(input, { target: { value: commentId } })
+  fireEvent.click(screen.getByRole('button', { name: /#25/ }))
+  expect(currentRoute.value.query.record).toBe('4')
+  expect(screen.getByText('원장 정보').closest('details')?.open).toBe(false)
+  expect(screen.getByRole('button', { name: '조항 원문 표시' }).getAttribute('aria-expanded')).toBe('false')
+})
+
+it('counts days separately from actions and keeps the boundary at local midnight, even across a month change', () => {
+  const when = (day: number, hour = 0) => new Date(2026, 11, day, hour).getTime() / 1000
+  const edit = { ...amendment, kind: 'REPLACED' as const, previous: [1, 3] }
+  const dates = [when(0), when(-1, 23), when(27, 11), when(27, 12), when(29, 23)]
+  const summary = chronicle(dates.map((at, i) => ({ ...edit, sequence: i + 4, at })), when(29, 21))
+  expect(summary.days).toBe(2)
+  expect(summary.recent.map(row => row.sequence)).toEqual([7, 6, 4])
+  expect(summary.buckets[0]).toBe(1)
+  expect(summary.buckets.at(-3)).toBe(2)
+  expect(Array.from(summary.months.values(), rows => rows.map(row => row.sequence))).toEqual([[7, 6], [4, 5]])
+})
+
+it('navigates from a withdrawal to its old text, never to a later adoption under the same ID', async () => {
+  const { state } = fixture()
+  const readAt = Date.now() / 1000 - 120
+  const recent = [first, repeal, second, amendment, reintroduced].map(row => ({ ...row, at: readAt }))
+  state.book = () => Response.json({ data: { worldConstitution: { ...ledger, records: recent } } })
+  read()
+  await screen.findByRole('link', { name: /dew/ })
+  fireEvent.click(screen.getByText('변경 연표'))
+  const history = within(screen.getByRole('region', { name: '변경 연표' }))
+  const period = history.getByRole<HTMLSelectElement>('combobox', { name: '변경 기간' })
+  fireEvent.change(period, { target: { value: period.options[1]?.value } })
+  fireEvent.click(history.getByRole('button', { name: /철회.*초안 614/ }))
+  expect(currentRoute.value.query.record).toBe('1')
+  expect(screen.getByRole('button', { name: /변경 연표/ }).getAttribute('aria-expanded')).toBe('false')
+  expect(within(screen.getByRole('region', { name: '조문' })).getByText(first.article.text)).toBeTruthy()
+  expect(screen.getByText(repeal.reason)).toBeTruthy()
 })
 
 it('connects distinct editions by the selected exact source and keeps unrelated texts out', async () => {

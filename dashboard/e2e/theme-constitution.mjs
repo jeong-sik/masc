@@ -4,23 +4,23 @@ import assert from 'node:assert/strict'
 import { PICTURE_IDS } from '../src/lib/picture-names.ts'
 import { ROUTE } from '../src/routes/paths.ts'
 
-const at = Date.parse('2026-12-24T08:45:00Z') / 1000
+const day = 86400
+const at = Math.floor(Date.now() / 1000) - 5 * day
 const postId = 'p-' + '5'.repeat(32)
 const commentId = 'c-' + '8'.repeat(32)
 const noticeId = 'c-' + '9'.repeat(32)
 const nodeId = btoa('BoardComment:' + commentId)
-function recorded(sequence, author, text) {
+function recorded(sequence, author, text, writtenAt = at + sequence) {
   const articleId = 'a-' + String(sequence).repeat(32)
-  const writtenAt = at + sequence
   return { sequence, kind: 'ADDED', by: author, at: writtenAt, previous: [], reason: null,
     article: { articleId, author, text, writtenAt, evidence: [] } }
 }
-const first = recorded(1, 'mist', '서쪽 부두의 등불은 해가 지기 전에 확인한다.')
+const first = recorded(1, 'mist', '서쪽 부두의 등불은 해가 지기 전에 확인한다.', at - 16 * day)
 const second = recorded(2, 'dawn', '서쪽 부두의 등불을 확인한 사람은 시각과 점검 결과를 게시판에 남겨, 다음 당번이 마지막으로 불을 밝힌 때를 알 수 있게 한다.')
 const amended = { ...second, by: 'tide', kind: 'REPLACED', previous: [1],
   reason: '교대할 때 어느 등불을 이미 점검했는지 알 수 없어 두 사람이 같은 길을 걸었다.',
   article: { ...second.article, evidence: [{ reference: 'board:' + commentId, boardNodeId: nodeId }] } }
-const last = recorded(3, 'moon', '안개가 걷힌 뒤 처음 출항하는 배는 방파제 밖의 시야를 알려 준다.')
+const last = recorded(3, 'moon', '안개가 걷힌 뒤 처음 출항하는 배는 방파제 밖의 시야를 알려 준다.', at + 3 * day)
 
 // The route tour and the reading journey share one example world.
 export function constitutionFixture({ op, vars }) {
@@ -83,6 +83,28 @@ export async function checkConstitution({ page, origin, size, capture, choose })
   await cited.waitFor()
   assert.equal(await cited.getAttribute('href'), `#/knowledge/board/${postId}?comment=${commentId}`)
   const hit = name => reader.getByRole('button', { name, exact: true }).click()
+  const paper = reader.locator('.cb-article')
+  const details = reader.locator('.cb-origin')
+  const notes = reader.getByText('원장 정보', { exact: true })
+  assert(!await details.isVisible())
+  await notes.click()
+  assert.equal(await details.locator('code').first().innerText(), second.article.articleId)
+  assert.equal(await details.locator('code').last().innerText(), amended.article.evidence[0].reference)
+  await notes.click()
+  assert(!await details.isVisible())
+  const history = reader.getByText('변경 연표', { exact: true })
+  await history.click()
+  const entries = reader.getByRole('region', { name: '변경 연표' })
+  await entries.waitFor()
+  assert.equal(await entries.getByRole('button').count(), 3)
+  await capture(page, size + '-constitution-chronicle')
+  await entries.getByRole('button', { name: /추가.*등불/ }).click()
+  await reader.getByRole('link', { name: /후속 문안/ }).waitFor()
+  assert.equal(await paper.innerText(), first.article.text)
+  assert(!await entries.isVisible())
+  await reader.getByRole('link', { name: /후속 문안/ }).click()
+  await cited.waitFor()
+  await page.locator('.cb-root').evaluate(el => { el.scrollTop = 0 })
   const panoramas = new Map()
   for (const id of PICTURE_IDS) {
     await choose(id)
@@ -90,6 +112,8 @@ export async function checkConstitution({ page, origin, size, capture, choose })
     await art.waitFor()
     panoramas.set(id, await readIllustration(art))
     assert(await reader.evaluate(el => el.scrollWidth <= el.clientWidth), `${id} overflows ${size}`)
+    const reading = await reader.innerText()
+    for (const value of [second.article.articleId, commentId]) assert(!reading.includes(value), 'Closed book notes exposed ' + value)
     assert(await cited.isVisible(), 'Changing the dashboard theme lost the open page')
     if (size === 'desktop' || id === 'ink') await capture(page, `${size}-constitution-${id}`)
   }
@@ -119,9 +143,15 @@ export async function checkConstitution({ page, origin, size, capture, choose })
   await reader.getByText(/기록 뒤 이 조항 ID를 언급한 댓글/).click()
   const mention = reader.getByRole('link', { name: /tide/ })
   assert.equal(await mention.getAttribute('href'), `#/knowledge/board/${postId}?comment=${noticeId}`)
+  const token = reader.getByRole('button', { name: '조항 원문 표시' })
+  await token.click()
+  const expanded = reader.getByRole('button', { name: second.article.articleId + ' 접기' })
+  assert.equal(await expanded.innerText(), second.article.articleId)
+  await expanded.click()
+  assert(await token.isVisible())
   await reader.getByText(/기록 뒤 이 조항 ID를 언급한 댓글/).click()
   const seats = reader.getByRole('region', { name: '조항에 참여한 사람들' })
-  await hit('촛불 의석 ↓')
+  await hit('촛불 의석')
   assert(await seats.evaluate(el => el === document.activeElement))
   await seats.getByRole('button', { name: /dawn/ }).click()
   const candle = seats.getByRole('link', { name: /Candle/ })
@@ -132,7 +162,7 @@ export async function checkConstitution({ page, origin, size, capture, choose })
   }), 'Opening a seat should reveal its current Candle record')
   await capture(page, size + '-constitution-seats')
   await hit('다음 조항')
-  await reader.getByText(last.article.text, { exact: true }).first().waitFor()
+  await paper.filter({ hasText: last.article.text }).waitFor()
   assert.equal(new URL(page.url()).hash, `#${ROUTE.knowledgeConstitution}/${last.article.articleId}?record=3`)
   await reader.getByRole('article').press('ArrowLeft')
   await cited.waitFor()
@@ -143,7 +173,7 @@ export async function checkConstitution({ page, origin, size, capture, choose })
   } else assert.equal(returning, null)
   await reader.locator('.cb-changes summary').click()
   await reader.getByRole('link', { name: /mist/ }).click()
-  await reader.getByText(first.article.text, { exact: true }).first().waitFor()
+  await paper.filter({ hasText: first.article.text }).waitFor()
   await reader.getByRole('link', { name: /후속 문안/ }).click()
   await cited.waitFor()
   await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' })

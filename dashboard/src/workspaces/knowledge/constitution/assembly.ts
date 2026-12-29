@@ -6,6 +6,7 @@ import { html } from '../../../lib/html'
 import { keeperPath } from '../../../routes/paths'
 import { boardMemorySourceHref } from '../memory-graph-model'
 import { useSnapshot } from '../use-snapshot'
+import { readingLabel } from './reading'
 import { pagePath, readSeat, type Book, type Discussion, type Edition } from './world-constitution'
 
 interface Seat {
@@ -52,9 +53,9 @@ function Contributions({ name, debate }: { name: string; debate: Discussion }) {
   const href = (commentId: string | null) => boardMemorySourceHref({ kind: 'observed_board', postId: post.postId, commentId })
   const replies = (cited ? [cited, ...comments] : comments).filter(comment => comment.author === name)
   return html`<div className="cb-contributions">
-    ${post.author === name && html`<a href=${href(null)}>근거 글 · ${post.title} ↗</a>`}
+    ${post.author === name && html`<a href=${href(null)}>근거 글 · ${readingLabel(post.title)} ↗</a>`}
     ${replies.map(comment => html`<details key=${comment.commentId}>
-      <summary>${formatDateTimeKo(comment.createdAt)} · ${comment.content}</summary>
+      <summary>${formatDateTimeKo(comment.createdAt)} · ${readingLabel(comment.content)}</summary>
       <a href=${href(comment.commentId)}>해당 댓글로 이동 ↗</a>
     </details>`)}
   </div>`
@@ -87,7 +88,7 @@ function Member({ person, book, page, debate }: { person: Seat; book: Book; page
       <summary>함께 기록한 다른 조항 · ${works.length}</summary>
       <ol className="cb-index">
         ${works.map(row => html`<li key=${row.sequence}>
-          <a href=${`#${pagePath(row)}`}>${book.current.includes(row) ? '현행' : '이전'} · ${row.article.text}</a>
+          <a href=${`#${pagePath(row)}`}>${book.current.includes(row) ? '현행' : '이전'} · ${readingLabel(row.article.text)}</a>
         </li>`)}
       </ol>
     </details>`}
@@ -102,8 +103,7 @@ export function Assembly({ book, page, debate, chamber }: {
   const active = members.find(person => person.name === opened)
   return html`<section className="cb-assembly" ref=${chamber} tabIndex="-1" aria-label="조항에 참여한 사람들">
     <h2>촛불 의석</h2>
-    <p>${book.current.includes(page) ? '모든 Keeper가 읽습니다.' : '지금은 적용되지 않는 문안입니다.'} 이름을 눌러 역할과 기록을 살펴보세요.</p>
-    <p>수신자는 글이나 댓글에서 직접 지목된 사람입니다. 찬반은 추정하지 않습니다.</p>
+    <p>${book.current.includes(page) ? '다음 턴에 모든 Keeper가 읽습니다.' : '지금은 적용되지 않는 문안입니다.'} 이름을 눌러 역할과 기록을 살펴보세요.</p>
     <div className="cb-benches">
       ${members.map(member => html`<button className="cb-seat" type="button" key=${member.name}
           aria-expanded=${active === member} onClick=${() => choose(active === member ? null : member.name)}>
@@ -115,5 +115,6 @@ export function Assembly({ book, page, debate, chamber }: {
       </button>`)}
     </div>
     ${active && html`<${Member} key=${active.name} person=${active} book=${book} page=${page} debate=${debate} />`}
+    <small>수신자는 글이나 댓글에서 지목된 사람입니다. 찬반은 추정하지 않습니다.</small>
   </section>`
 }

@@ -6,6 +6,7 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
+import { ROUTE } from '../../routes/paths'
 import { KeeperPromptTab } from './keeper-prompt-tab'
 import { PROMPT_CAPTURE_INDEX_SCHEMA, PROMPT_CAPTURE_SCHEMA, PROMPT_DIFF_SCHEMA } from './prompt-capture-wire'
 
@@ -575,6 +576,20 @@ describe('Keeper → Prompt Time-Machine', () => {
     click('[data-view="assembled"]')
     await flushUi()
     expect(container.querySelector('[data-testid="keeper-prompt-assembled"]')?.textContent).toBe('then.\n')
+  })
+
+  it('can open the current constitution alongside the unmodified system input of a past turn', async () => {
+    serve()
+    mount()
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-block"]')).not.toBeNull())
+    click('[data-turn-ref="trace-one#6"]')
+    click('[data-view="system"]')
+    await waitFor(() => expect(textOf('keeper-prompt-system')).toBe(SYSTEM_6))
+    const link = container.querySelector(`a[href="#${ROUTE.knowledgeConstitution}"]`)
+    expect(link?.getAttribute('target')).toBe('_blank')
+    expect(container.querySelector('[data-testid="keeper-prompt-system"]')?.contains(link)).toBe(false)
+    click('[data-view="blocks"]')
+    expect(link?.isConnected).toBe(false)
   })
 
   it('fetches and renders structural + line-level prompt diff on the diff tab', async () => {

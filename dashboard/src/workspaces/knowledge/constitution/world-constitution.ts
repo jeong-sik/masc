@@ -118,7 +118,7 @@ function hasText(row: Change): row is Edition {
 
 // The roster-aware server fold owns membership and ordering. A past text
 // with no visible successor was not necessarily repealed.
-function indexBook(ledger: Ledger) {
+function indexBook(ledger: Ledger, readAt: number) {
   const invalid = () => err(decodeFailed('헌법 원장의 조항과 변경 이력이 맞지 않습니다.'))
   const byRecord = new Map<number, Edition>()
   const endedBy = new Map<number, Change>()
@@ -147,7 +147,7 @@ function indexBook(ledger: Ledger) {
     current.push(row)
   }
   const archive = Array.from(byRecord.values()).filter(row => !held.has(row.sequence)).reverse()
-  return ok({ ledger, current, archive, byRecord, endedBy })
+  return ok({ ledger, current, archive, byRecord, endedBy, readAt })
 }
 
 export type Book = Extract<ReturnType<typeof indexBook>, { ok: true }>['value']
@@ -158,7 +158,7 @@ export function pagePath(row: Edition): string {
 
 export async function readBook(signal: AbortSignal) {
   const result = await fetchRelaySnapshot<WorldConstitutionQuery>(constitution, {}, { signal, noStore: true })
-  return result.ok ? indexBook(result.value.worldConstitution) : result
+  return result.ok ? indexBook(result.value.worldConstitution, Date.now() / 1000) : result
 }
 
 type Post = Omit<WorldConstitution_post$data, ' $fragmentType'>

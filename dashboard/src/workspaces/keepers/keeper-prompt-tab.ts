@@ -22,6 +22,7 @@ import './keeper-prompt-tab.css'
 import { KEEPER_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
+import { ROUTE } from '../../routes/paths'
 import {
   useEffect,
   useMemo,
@@ -83,6 +84,13 @@ import {
 } from './prompt-capture-wire'
 
 const BLOCK_TONE_COUNT = 5
+
+function CurrentConstitution() {
+  return html`<p className="kpt-note">
+    <a href=${`#${ROUTE.knowledgeConstitution}`} target="_blank" rel="noopener">현재 세계 헌법 펼치기 ↗</a>
+    이 턴 이후에 바뀐 조항이 있을 수 있습니다.
+  </p>`
+}
 
 function blockToneIndex(id: PromptBlockId): number {
   return PROMPT_BLOCK_IDS.indexOf(id) % BLOCK_TONE_COUNT
@@ -705,6 +713,7 @@ function Blocks({
                         `}
                         <span className="kpt-note-muted">${BLOCK_NAMES[b.id].what}</span>
                       </summary>
+                      ${b.id === 'constitution_amendments' && html`<${CurrentConstitution} />`}
                       ${b.text === ''
                         ? html`<div className="kp-empty">비어 있습니다.</div>`
                         : html`<pre className="mono kpt-pre" tabIndex=${0} role="region" aria-label=${`${BLOCK_NAMES[b.id].label} 본문`}>${b.text}</pre>`}
@@ -1579,6 +1588,7 @@ export function KeeperPromptView({
               `}
             </div>
           `}
+          ${view === 'system' && html`<${CurrentConstitution} />`}
           ${view === 'system' && capture !== null && (capture.system_prompt === null
             ? html`<div className="kp-empty">이 턴은 system prompt를 남기지 않았습니다.</div>`
             : html`<pre className="mono kpt-pre" tabIndex=${0} role="region" aria-label="시스템 프롬프트 원문" data-testid="keeper-prompt-system">${capture.system_prompt}</pre>`)}

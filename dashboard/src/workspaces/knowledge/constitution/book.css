@@ -65,11 +65,6 @@
 .cb-controls nav button { border-color: var(--line-2); font-size: 1.15rem; line-height: 1.25; }
 .cb-controls button[aria-disabled="true"] { color: var(--fg-4); border-color: transparent; cursor: default; }
 .cb-root summary { color: var(--brass-2); font-weight: 600; padding-block: .45rem; }
-.cb-tools { display: flex; gap: var(--sp-2); align-items: start; margin-block: .28rem .65rem; }
-.cb-tools > button { align-self: center; }
-.cb-contents { flex: 1; min-width: 0; }
-.cb-contents[open] + button { display: none; }
-.cb-contents input { width: 100%; }
 .cb-index {
   max-height: 36dvh; overflow: auto;
   margin-block: var(--sp-2); padding: .25rem .5rem .25rem 2rem;
@@ -170,7 +165,7 @@
   text-wrap: pretty;
   white-space: pre-wrap;
 }
-.cb-left footer { max-width: 100%; border-top: 1px solid var(--cb-gilt); padding-block-start: .7rem; }
+.cb-left footer { max-width: 100%; min-width: min(100%, 16rem); border-top: 1px solid var(--cb-gilt); padding-block-start: .7rem; }
 .cb-left footer .cb-line { justify-content: center; margin-block-start: .25rem; }
 .cb-left code { font-size: var(--fs-12); white-space: normal; overflow-wrap: anywhere; }
 .cb-right { grid-area: 1 / 2; }
@@ -207,7 +202,6 @@
 }
 .cb-thread details[open] { max-height: 28rem; }
 .cb-thread details blockquote p { max-height: none; }
-.cb-reference { font-family: var(--font-mono); padding-block-start: .45rem; border-top: 1px solid var(--line-1); }
 .cb-leaf { display: none; }
 
 /* Seats curve toward the open book. Names and roles remain in reading order. */

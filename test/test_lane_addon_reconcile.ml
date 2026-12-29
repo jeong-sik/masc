@@ -499,30 +499,50 @@ let test_detach_reply_names_the_declaration_it_removed () =
     detach clock config second)
 
 let test_detach_preserves_edits_that_keep_worker_inputs () =
-  with_fixture (fun env _ config directory packages state ->
+  let verify edit = with_fixture (fun env _ config directory packages state ->
     let clock = Eio.Stdenv.clock env in
     let manifest = package packages "ready" in
+    write manifest (In_channel.with_open_bin manifest In_channel.input_all ^
+      "\n[world.outputs]\nupdates = { all_lanes = true }\n");
     let path = Filename.concat directory "observer.toml" in
-    let initial = declaration ~id:"observer" ~manifest () in
-    let disabled = declaration ~id:"observer" ~manifest ~enabled:false () in
+    let initial = declaration ~id:"observer" ~manifest ~operator_authority:true () in
+    let changed = match edit with
+      | `Disable -> "enabled = false\n" ^ initial
+      | `Concurrency -> "max_exact_in_flight = 3\n" ^ initial
+      | `Webhook -> initial ^ {|
+[[webhooks]]
+id = "receive"
+direction = "inbound"
+protocol = "masc_v1"
+identity = {kind="installation"}
+secret_name = "signing"
+output_id = "updates"
+|} in
     write path initial;
     ignore (reconcile config directory);
     let id = declared_instance config "observer" |> text "instance_id" in
     await_ready clock config id;
-    write path disabled;
+    write path changed;
     check bool "an edit already visible prevents stopping the worker" true
       (Result.is_error (Runtime.dispatch ~config ~operation:Lane_addon_operation.Detach
         (`Assoc ["instance_id", `String id])));
     check (list string) "the original worker still runs" [] (stops state);
     write path initial;
-    state.during_stop := (fun () -> write path disabled);
+    state.during_stop := (fun () -> write path changed);
     let answer = dispatch config Lane_addon_operation.Detach ["instance_id", `String id] in
     await_detached clock config id;
-    check string "the edit survived cleanup" disabled (In_channel.with_open_bin path In_channel.input_all);
+    check string "the edit survived cleanup" changed (In_channel.with_open_bin path In_channel.input_all);
     check string "the operator can see why the file remains" "changed_during_cleanup"
       (answer |> member "declaration" |> text "reason");
+    state.during_stop := ignore;
     ignore (reconcile config directory);
-    check (list string) "a disabled declaration does not replace the worker" [id] (starts state))
+    match edit with
+    | `Disable -> check (list string) "a disabled declaration does not replace the worker" [id] (starts state)
+    | `Concurrency | `Webhook ->
+        let replacement = text "instance_id" (declared_instance config "observer") in
+        check bool "the edited file can still start its worker" true (replacement <> id);
+        await_ready clock config replacement) in
+  List.iter verify [`Disable; `Concurrency; `Webhook]
 
 let test_changed_binding_retires_before_replacement () =
   with_fixture (fun env _ config directory packages state ->

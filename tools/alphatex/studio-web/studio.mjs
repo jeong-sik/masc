@@ -650,7 +650,7 @@ export function mountStudio(host, bridge) {
       refreshSound()
     },
   })
-  const panel = trackPanel(ui, arrangement.repaint)
+  const panel = trackPanel(ui, arrangement)
   const roll = pianoRoll(ui.roll, palette, {
     interrupted: () => message(notices('편집할 음표나 구간이 바뀌어 끌기를 취소했습니다.')),
     add: (t, p) => editFromRoll(() => addNote({ tick: t, pitch: p, duration: step(), velocity: 96 })),
@@ -1395,7 +1395,6 @@ export function mountStudio(host, bridge) {
       marks,
       loop,
     })
-    panel.layout()
   }
   // An edit, an undo or a save can take picked notes away.
   function keepPicked() {

@@ -266,8 +266,21 @@ export async function checkInteraction(page, app, directory, fonts) {
   assert.equal(await rows.locator('.ms-lane-selection:visible').count(), 0)
   const desktopWidth = await source.evaluate(node => Math.max(
     ...[...node.querySelectorAll(':scope > svg')].map(svg => svg.getBoundingClientRect().width)))
-  await el('scoreView').click()
   const paper = el('paper')
+  const [scrolled] = await wheel(page, source, 100000)
+  assert(scrolled > 0)
+  for (const name of ['scoreView', 'sourceView', 'scoreView']) {
+    const gesture = await sample(app, () => el(name).click())
+    assert.equal(gesture.source, 0, 'Switching editors must keep the original pages')
+    assert.equal(await el(name).getAttribute('aria-pressed'), 'true')
+    if (name === 'scoreView') {
+      assert.equal(await source.isVisible(), false)
+      assert(await paper.evaluate(node => document.activeElement === node))
+    } else {
+      assert.equal(await paper.isVisible(), false)
+      assert.equal(await source.evaluate(node => node.scrollTop), scrolled)
+    }
+  }
   await paper.press('Home')
   const notes = paper.locator('[data-part=staff][data-note-id]')
   assert.equal(fonts.length, 0, 'Opening a score and moving through tracks must not request an instrument')
@@ -445,8 +458,22 @@ export async function checkInteraction(page, app, directory, fonts) {
     const box = node.getBoundingClientRect()
     return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
   }), 'The new track must be under the pointer')
+  // Keep the outer list at one row while undo changes its content height.
+  // In a tall enough window the last available grip stop is the last row.
+  const content = await rows.evaluate(node => node.scrollHeight)
+  await page.setViewportSize({ width: 1440, height: 2 * content + 600 })
+  await afterLayout()
+  await grip.press('Home')
+  await afterLayout()
+  const held = await rows.evaluate(node => node.clientHeight)
+  const limit = () => grip.getAttribute('aria-valuemax').then(Number)
+  assert.equal(await limit(), content)
   await el('undo').click()
+  await afterLayout()
   assert.equal(await lanes.count(), parts)
+  assert.equal(await rows.evaluate(node => node.clientHeight), held)
+  assert.equal(await limit(), await rows.evaluate(node => node.scrollHeight))
+  assert((await limit()) < content)
   await page.setViewportSize({ width: 1440, height: 900 })
   await grip.press('Enter')
   await checkSourceRest(page, app, directory)

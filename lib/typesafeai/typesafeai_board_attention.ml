@@ -17,6 +17,19 @@ type judged =
   ; confidence : float
   }
 
+type review_reason = Low_confidence | Comment_relevance
+type settlement = Settle | Review of review_reason
+
+let settlement ~floor ~confidence ~(signal : Board_dispatch.board_signal) (verdict : Judgment.t) =
+  if Float.compare confidence floor < 0 then Review Low_confidence
+  else
+    match verdict.decision, signal.kind with
+    | Judgment.Relevant, Board_dispatch.Board_comment_added _ -> Review Comment_relevance
+    | Judgment.Not_relevant, _
+    | Judgment.Relevant, (Board_dispatch.Board_post_created | Board_post_updated _
+        | Board_reaction_changed _ | Board_vote_cast _) -> Settle
+;;
+
 open Result.Syntax
 
 (* The explicit uncertainty choice delegates to the full lane. A decided

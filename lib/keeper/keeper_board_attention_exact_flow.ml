@@ -471,8 +471,7 @@ let error_detail = function
 
 (* What TypeSafe AI Jev answered for a candidate before the walk called any
    slot. [Jev_decided] settles the candidate with Jev's decision. A decision
-   below [\[typesafeai\].board_attention_confidence_floor]
-   ([Jev_low_confidence]), an explicit uncertain answer ([Jev_uncertain]) and
+   requiring review ([Jev_review]), an explicit uncertain answer ([Jev_uncertain]) and
    every arm where Jev gave no answer go to the walk.
    The terminal log line carries this value, so what Jev said and what the
    lane then decided are read from one entry. *)
@@ -494,8 +493,9 @@ type jev_first =
       ; confidence : float
       ; judged_at : float
       }
-  | Jev_low_confidence of
-      { provenance : Keeper_board_attention_candidate.system_one_provenance
+  | Jev_review of
+      { reason : Typesafeai_board_attention.review_reason
+      ; provenance : Keeper_board_attention_candidate.system_one_provenance
       ; verdict : Keeper_board_attention_judgment.t
       ; confidence : float
       }
@@ -558,15 +558,13 @@ let ask_jev ~clock prepared =
              | Typesafeai_board_attention.Needs_review rationale ->
                Jev_uncertain { provenance; rationale; confidence }
              | Typesafeai_board_attention.Decided verdict ->
-               if
-                 Float.compare
-                   confidence
-                   (Typesafeai_config.board_attention_confidence_floor ())
-                 >= 0
-               then
+               match Typesafeai_board_attention.settlement
+                       ~floor:(Typesafeai_config.board_attention_confidence_floor ())
+                       ~confidence ~signal:prepared.candidate.signal verdict with
+               | Settle ->
                  Jev_decided
                    { provenance; verdict; confidence; judged_at = Eio.Time.now clock }
-               else Jev_low_confidence { provenance; verdict; confidence })))
+               | Review reason -> Jev_review { reason; provenance; verdict; confidence })))
 ;;
 
 let jev_answer_label = function
@@ -576,12 +574,13 @@ let jev_answer_label = function
   | Jev_decided { verdict; _ } ->
     Keeper_board_attention_judgment.decision_to_string
       verdict.Keeper_board_attention_judgment.decision
-  | Jev_low_confidence _ -> "low_confidence"
+  | Jev_review { reason = Low_confidence; _ } -> "low_confidence"
+  | Jev_review { reason = Comment_relevance; _ } -> "comment_review"
   | Jev_uncertain _ -> "uncertain"
   | Jev_failed _ -> "failed"
 ;;
 
-(* [rejudged] appears after a low-confidence or uncertain answer. It is the
+(* [rejudged] appears when Jev's answer required full review. It is the
    decision the walk over the lane's slots then returned, or [null] when the
    walk returned no judgment. *)
 let jev_first_to_yojson jev_first result =
@@ -606,7 +605,7 @@ let jev_first_to_yojson jev_first result =
   | Jev_decided { provenance; confidence; _ } ->
     with_provenance provenance [ answer; "confidence", `Float confidence ]
   | Jev_failed { reason } -> `Assoc [ answer; "reason", `String reason ]
-  | Jev_low_confidence { provenance; verdict; confidence } ->
+  | Jev_review { reason = _; provenance; verdict; confidence } ->
     with_provenance
       provenance
       [ answer
@@ -760,7 +759,7 @@ let execute
         | Jev_off
         | Jev_cli_only
         | Jev_not_pending
-        | Jev_low_confidence _
+        | Jev_review _
         | Jev_uncertain _
         | Jev_failed _ -> jev_first, walk ()
       with

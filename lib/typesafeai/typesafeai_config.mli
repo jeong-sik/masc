@@ -76,8 +76,9 @@ val is_excluded : keeper_id:string -> bool
 (** The keeper is named in [\[typesafeai\].excluded_keepers]. *)
 
 val board_attention_confidence_floor : unit -> float
-(** [\[typesafeai\].board_attention_confidence_floor]: the confidence at which
-    Jev's Board attention answer settles a candidate without the LLM lane. *)
+(** [\[typesafeai\].board_attention_confidence_floor]: the minimum confidence
+    for a decision eligible to settle without a full judgment. A relevant
+    comment always requires the full lane. *)
 
 val unknown_excluded_keepers : known:string list -> string list
 (** The names in [\[typesafeai\].excluded_keepers] that are not in [known],

@@ -714,8 +714,8 @@ destinations = [
   { endpoint = "https://api.typesafe.ai/v1/systemone", model = "jev-latest", api_key_env = "TYPESAFEAI_API_KEY" },
 ]
 board_attention = true
-# Jev's relevant or not-relevant answer settles a Board attention candidate
-# when its confidence is at least this value (0 to 1); below it the
+# Jev's positive answer on an unaddressed comment always goes to full review.
+# Other Board attention decisions settle at or above this confidence (0 to 1). Below it the
 # board_attention_exact lane judges the candidate. This follows TypeSafe's
 # confidence-gated routing (https://docs.typesafe.ai/confidence.md: act when
 # confidence is high, fall back to a different system when it is low). With

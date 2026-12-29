@@ -277,10 +277,12 @@ let test_fiber_with_a_domain_pool_loads_the_same_record () = with_store (fun roo
     (error (Owner.load ~store ~scope ~request_id))
     (on_fiber_with_pool (fun () -> error (Owner.load ~store ~scope ~request_id))))
 
-(* Decoding the records of a scope is a job of the domain pool: with the pool's
-   one worker held busy the fiber's discover and observe wait for it, and what
-   they return is what a caller outside Eio gets. *)
-let test_fiber_with_a_domain_pool_decodes_records_on_the_pool () = with_store (fun _root store ->
+(* The records of a scope are decoded as they are read, by the thread that holds
+   the scope: with the pool's one worker held busy the fiber's discover and
+   observe still finish, and what they return is what a caller outside Eio
+   gets. *)
+let read_limit_seconds = 10.
+let test_a_fiber_reads_a_scope_beside_a_busy_domain_pool () = with_store (fun _root store ->
   owned (retain store);
   let discovered () = owned (Owner.discover ~store ~scope) in
   let observed () = (owned (Owner.observe ~store ~scope ~keep:(fun _ -> true))).Owner.records in
@@ -298,19 +300,11 @@ let test_fiber_with_a_domain_pool_decodes_records_on_the_pool () = with_store (f
             Eio.Promise.resolve occupied_u ();
             Eio.Promise.await release));
         Eio.Promise.await occupied;
-        let returned = ref None in
-        Eio.Fiber.both
-          (fun () -> returned := Some (read ()))
-          (fun () ->
-            let rec wait polls =
-              if polls > 0 && Option.is_none !returned
-              then (Eio.Time.sleep (Eio.Stdenv.clock env) 0.01; wait (polls - 1)) in
-            wait 30;
-            Alcotest.(check bool) "the read waits for the busy worker" true (Option.is_none !returned);
-            Eio.Promise.resolve release_u ());
-        match !returned with
-        | Some records -> records
-        | None -> Alcotest.fail "the read never finished" in
+        Fun.protect ~finally:(fun () -> Eio.Promise.resolve release_u ()) (fun () ->
+          match Eio.Time.with_timeout (Eio.Stdenv.clock env) read_limit_seconds
+              (fun () -> Ok (read ())) with
+          | Ok records -> records
+          | Error `Timeout -> Alcotest.fail "the read waits for the busy worker") in
       Alcotest.(check bool) "discover returns the same records" true
         (beside_a_busy_worker discovered = outside);
       Alcotest.(check bool) "observe returns the same records" true
@@ -870,8 +864,8 @@ let () = Alcotest.run "Original Add-on request progress" ["owner",[
   Alcotest.test_case "missing original cannot be recreated" `Quick test_missing_original_cannot_be_recreated_by_update;
   Alcotest.test_case "a fiber with a domain pool loads the same record" `Quick
     test_fiber_with_a_domain_pool_loads_the_same_record;
-  Alcotest.test_case "a fiber with a domain pool decodes records on the pool" `Quick
-    test_fiber_with_a_domain_pool_decodes_records_on_the_pool;
+  Alcotest.test_case "a fiber reads a scope beside a busy domain pool" `Quick
+    test_a_fiber_reads_a_scope_beside_a_busy_domain_pool;
   Alcotest.test_case "only explicit capacity permits original admission retry" `Quick
     test_explicit_capacity_preserves_original_admission_without_replaying_unknown;
   Alcotest.test_case "observer intents survive domain completion and restart" `Quick

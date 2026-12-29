@@ -91,10 +91,12 @@ let decode_record ~scope ~request_id json =
    writing them canonical again and hashing them, so it costs CPU in proportion
    to what the record carries. On the server's main domain this was the largest
    allocator (7.1% of the domain's samples, with the canonical walk another
-   5.2%; 2026-11-12, twelve minutes after a start). A fiber hands the decode to
-   the CPU pool and waits; it reads nothing but its arguments. A caller that is
-   not a fiber, a job of the pool itself, or a process with no pool decodes
-   where it is. *)
+   5.2%; 2026-11-12, twelve minutes after a start). A fiber that loads one
+   record hands the decode to the CPU pool and waits; it reads nothing but its
+   arguments. A caller that is not a fiber, a job of the pool itself, or a
+   process with no pool decodes where it is. The reads of a whole scope
+   ([fold], [observe]) decode each record on the thread that holds the scope,
+   before the next one is read. *)
 let decode_job = "lane-addon-original-request-record-decode"
 let decode ~scope ~request_id json =
   Domain_pool_ref.submit_cpu_or_inline ~name:decode_job (fun () ->

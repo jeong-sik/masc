@@ -1664,7 +1664,7 @@ let observe
            (Keeper_session_record.place ~base_path:config.base_path ~keeper_name:meta.name))
         (fun conversation ->
            Keeper_own_recent_actions.collect
-             ~conversation
+             ~config ~conversation
              ~keeper_name:meta.name
              ~max_turns:File_setting.(read own_turns_max))
   }

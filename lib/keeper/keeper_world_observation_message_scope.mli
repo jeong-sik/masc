@@ -113,7 +113,8 @@ val recent_direct_conversation_of_messages
     ({!Keeper_session_record.holds_row}): the chat keeps the rows of the ones
     a clear ended. After selecting those lines, look up their dashboard
     delegate calls by execution id and exact turn in one index read.
-    Missing or ambiguous receipts leave the tool name alone. None when
+    A later completed turn can attest to receipt of a completion notice.
+    Missing or ambiguous admissions leave the tool name alone. None when
     the chat or the session record cannot be read. *)
 val collect_recent_direct_conversation
   :  ?current_input:Keeper_invocation_contract.direct_message

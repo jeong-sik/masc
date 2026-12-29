@@ -1,28 +1,8 @@
-type delegation =
-  | No_receipt
-  | Receipt of { target : string; operation_id : string; admission : [ `New | `Existing ] }
-
-let delegation_of_row row =
-  match Keeper_delegate_receipt.of_ledger row with
-  | None -> No_receipt
-  | Some { target; operation_id; admission } ->
-    let admission = match admission with New -> `New | Existing -> `Existing in
-    Receipt { target; operation_id; admission }
-;;
-
-let delegation_json = function
-  | No_receipt -> None
-  | Receipt { target; operation_id; admission } ->
-    Some (`Assoc
-      [ "admission", `String (match admission with `New -> "new" | `Existing -> "existing")
-      ; "target", `String target
-      ; "operation_id", `String operation_id
-      ])
-;;
+module Delegation = Keeper_delegation_history
 
 type outcome =
   | Ok_call
-  | Delegate_call of delegation
+  | Delegate_call of Delegation.t
   | Posted_call of
       { post : Keeper_surface_post.posted
       ; recorded_at : string option
@@ -145,7 +125,7 @@ let outcome_of_row ~tool json =
   match Tool_result.recorded_call_outcome json with
   | Tool_result.Recorded_succeeded
     when String.equal tool (Keeper_tool_name.to_string Keeper_delegate) ->
-    Delegate_call (delegation_of_row json)
+    Delegate_call (Delegation.of_row json)
   | Tool_result.Recorded_succeeded ->
     (match Keeper_surface_post.recorded_post json with
      | None -> Ok_call
@@ -401,7 +381,28 @@ let digest_failures ?(limit = 8) (turns : turn list) : failure_digest list =
   |> List.map snd
 ;;
 
-let collect ~conversation ~keeper_name ~max_turns =
+let with_notices ~config ~conversation ~keeper_name turns =
+  let source (turn : turn) (call : call) =
+    match call.outcome, call.provenance.trace_id with
+    | Delegate_call (Receipt { admission = `New; _ } as receipt), Some trace_id ->
+      Some (Ids.Turn_ref.make ~trace_id ~absolute_turn:turn.turn_id, receipt)
+    | _ -> None
+  in
+  let requests = List.concat_map (fun turn -> List.filter_map (source turn) turn.calls) turns in
+  match requests with
+  | [] -> turns
+  | _ :: _ ->
+    let notices = Delegation.read_notices ~config ~conversation ~keeper_name requests in
+    let attach turn call =
+      match source turn call with
+      | None -> call
+      | Some (origin, receipt) ->
+        { call with outcome = Delegate_call (Delegation.with_notice notices ~turn:origin receipt) }
+    in
+    List.map (fun turn -> { turn with calls = List.map (attach turn) turn.calls }) turns
+;;
+
+let collect ~config ~conversation ~keeper_name ~max_turns =
   if max_turns <= 0 then Ok []
   else
     let holds ~trace ~turn =
@@ -412,8 +413,9 @@ let collect ~conversation ~keeper_name ~max_turns =
     match Keeper_tool_call_log.read_recent_turn_rows ~keeper_name ~max_turns ~range ~holds with
     | Error (Keeper_tool_call_log.Index_unavailable detail) -> Error detail
     | Ok rows ->
-      Ok (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-        group_rows ~keeper_name ~max_turns rows))
+      let turns = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+        group_rows ~keeper_name ~max_turns rows) in
+      Ok (with_notices ~config ~conversation ~keeper_name turns)
 ;;
 
 let externalize_failures ~base_path ~keeper_name ~tools turns =

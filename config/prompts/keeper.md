@@ -473,7 +473,7 @@ Your own tool-call history could not be read this turn ({{detail}}). Check task 
 - [turn {{turn_id}}] {{tool}} -> posted [provenance: {{provenance}}] {{post}}
 
 ### world.own_recent_actions.turn_delegate_row (vars: provenance, turn_id, tool, lookup, receipt)
-- [turn {{turn_id}}] {{tool}} -> delegation receipt (outcome unknown, lookup: {{lookup}}) [provenance: {{provenance}}] {{receipt}}
+- [turn {{turn_id}}] {{tool}} -> delegation receipt (result lookup via {{lookup}}) [provenance: {{provenance}}] {{receipt}}
 
 ### world.own_recent_actions.turn_delegate_unconfirmed_row (vars: provenance, turn_id, tool)
 - [turn {{turn_id}}] {{tool}} -> admission unconfirmed [provenance: {{provenance}}]

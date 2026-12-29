@@ -274,7 +274,7 @@ let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_re
     match call.outcome, call.input with
     | Delegate_call delegation, (Arguments _ | Artifact_reference | Unstated_input) ->
       let fields = [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool ] in
-      let row = match delegation_json delegation with
+      let row = match Keeper_delegation_history.to_json delegation with
         | None ->
           render_fragment Prompt_names.keeper_world_own_recent_actions_turn_delegate_unconfirmed_row fields
         | Some receipt ->

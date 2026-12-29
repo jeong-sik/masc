@@ -1581,7 +1581,7 @@ let with_call_log f =
     Keeper_tool_call_log.flush_now ();
     match
       Result.bind (Keeper_session_record.conversation record ~trace_id) (fun conversation ->
-        Actions.collect ~conversation ~keeper_name:meta.name ~max_turns)
+        Actions.collect ~config:(Workspace.default_config base_path) ~conversation ~keeper_name:meta.name ~max_turns)
     with
     | Error detail -> fail detail
     | Ok turns ->
@@ -1631,7 +1631,7 @@ let test_a_cleared_conversation_stays_out_of_the_next_turn () =
   check lines "the next one" ([ "asked for after"; "answered after" ], [ "tool_after" ]) (shown ())
 ;;
 
-let test_direct_delegation_receipts () =
+let with_direct_delegations f =
   let open Masc in
   let module Scope = Keeper_world_observation_message_scope in
   let module Chat = Keeper_chat_store in
@@ -1666,6 +1666,14 @@ let test_direct_delegation_receipts () =
     Keeper_tool_call_log.flush_now ()
   in
   let shown () = Scope.collect_recent_direct_conversation ~config ~meta () in
+  f ~config ~base_path ~record ~turn ~add ~log ~shown
+;;
+
+let test_direct_delegation_receipts () =
+  let open Masc in
+  let module Scope = Keeper_world_observation_message_scope in
+  let module Chat = Keeper_chat_store in
+  with_direct_delegations @@ fun ~config:_ ~base_path ~record ~turn ~add ~log ~shown ->
   let keys () =
     shown () |> List.filter_map (fun (line : Scope.recent_direct_line) ->
         match String.index_opt line.content '{' with
@@ -1707,11 +1715,103 @@ let test_direct_delegation_receipts () =
   check identities "a cleared conversation leaves no lookup handles" [] (keys ())
 ;;
 
+let test_delegation_notices () =
+  let open Masc in
+  let module Log = Keeper_turn_log in
+  let module Store = Keeper_turn_log_store in
+  let module Actions = Keeper_own_recent_actions in
+  with_direct_delegations @@ fun ~config ~base_path:_ ~record ~turn ~add ~log ~shown ->
+  let keeper_name = meta.name in
+  let trace_id = meta.runtime.trace_id in
+  let path = Keeper_turn_log_finished.path ~config ~keeper_name in
+  let mark = Masc_test_deps.turn_log_mark ~trace_id:(Keeper_id.Trace_id.to_string trace_id)
+      ~closed_messages:0 in
+  let end_at = ref 0 in
+  let append line =
+    match Store.append ~path ~at_end:!end_at (line, []) with
+    | Ok row -> end_at := row.new_end; row.last_at
+    | Error _ -> fail "could not append turn evidence"
+  in
+  let opened number stimuli =
+    append (Log.Opened
+      { at = float_of_int number; turn_ref = turn number; runtime = "fixture"
+      ; task = Log.No_task; stimuli; baseline = mark })
+  in
+  let close ?(outcome = Log.Completed) number at =
+    ignore (append (Log.Closed
+      { turn = at; at = float_of_int number +. 0.5; outcome; after = mark
+      ; unattributed = []; own = [] }) : int)
+  in
+  let notices receipts =
+    let open Yojson.Safe.Util in
+    List.map (fun receipt ->
+      member "operation_id" receipt |> to_string,
+      member "completion_notice_turn_ref" receipt |> to_string_option) receipts
+    |> List.sort Stdlib.compare
+  in
+  let read_both expected =
+    let direct =
+      shown () |> List.filter_map (fun (line : Keeper_world_observation_message_scope.recent_direct_line) ->
+        match String.index_opt line.content '{' with
+        | None -> None
+        | Some at ->
+          let json = Yojson.Safe.from_string (String.sub line.content at (String.length line.content - at)) in
+          Some (Yojson.Safe.Util.member "delegation_receipt" json))
+    in
+    let own_recent_actions =
+      Result.bind (Keeper_session_record.conversation record ~trace_id)
+        (fun conversation -> Actions.collect ~config ~conversation ~keeper_name ~max_turns:10)
+    in
+    let input = user_message { base_observation with own_recent_actions } in
+    let autonomous =
+      own_recent_actions_section input |> String.split_on_char '\n'
+      |> List.filter_map (fun line ->
+        match String.rindex_opt line '{' with
+        | None -> None
+        | Some at ->
+          (match Yojson.Safe.from_string (String.sub line at (String.length line - at)) with
+           | `Assoc fields as json when List.mem_assoc "admission" fields -> Some json
+           | _ -> None
+           | exception Yojson.Json_error _ -> None))
+    in
+    let ids = list (pair string (option string)) in
+    check ids "direct receipt and actual notification turn" expected (notices direct);
+    check ids "the same evidence reaches the autonomous input" expected (notices autonomous)
+  in
+  let event keeper operation = Log.Delegate { keeper; operation } in
+  let a = event "peer" "op-a" and b = event "peer" "op-b" in
+  add 1 ["exec-a"; "exec-b"];
+  log 1 "exec-b" "op-b";
+  log 1 "exec-a" "op-a";
+  let neither = ["op-a", None; "op-b", None] in
+  read_both neither;
+  ignore (append (Masc_test_deps.turn_log_started_line mark) : int);
+  close 1 (opened 1 [a]);
+  close ~outcome:Log.Cancelled 2 (opened 2 [a]);
+  close 3 (opened 3 [event "other" "op-a"; event "peer" "other"]);
+  let fourth = opened 4 [b; b] in
+  read_both neither;
+  close 4 fourth;
+  close 5 (opened 5 [b]);
+  let observed n = Some (Ids.Turn_ref.to_string (turn n)) in
+  read_both ["op-a", None; "op-b", observed 4];
+  close 6 (opened 6 [a]);
+  read_both ["op-a", observed 6; "op-b", observed 4];
+  add 7 ["exec-c"];
+  log 7 "exec-c" "op-a";
+  close 7 (opened 7 []);
+  close 8 (opened 8 [a]);
+  read_both ["op-a", None; "op-a", None; "op-b", observed 4];
+  Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ] 0o600 path
+    (fun channel -> Out_channel.output_string channel "{broken\n");
+  read_both ["op-a", None; "op-a", None; "op-b", None]
+;;
+
 let test_recent_calls_follow_turn_boundaries () =
   let open Masc in
   let module Actions = Keeper_own_recent_actions in
   with_call_log
-  @@ fun ~base_path:_ ~record ~turn ~refused ~calls ->
+  @@ fun ~base_path ~record ~turn ~refused ~calls ->
   let trace_id = meta.runtime.trace_id in
   let trace = Keeper_id.Trace_id.to_string trace_id in
   let committed () =
@@ -1727,7 +1827,8 @@ let test_recent_calls_follow_turn_boundaries () =
     Keeper_tool_call_log.flush_now ();
     let observations =
       Result.bind (Keeper_session_record.conversation record ~trace_id)
-        (fun conversation -> Actions.collect ~conversation ~keeper_name:meta.name ~max_turns:10)
+        (fun conversation -> Actions.collect ~config:(Workspace.default_config base_path)
+           ~conversation ~keeper_name:meta.name ~max_turns:10)
     in
     match observations with
     | Ok [ ({ calls = first :: _; _ } as one) ] ->
@@ -2013,6 +2114,8 @@ let () =
           test_a_cleared_conversation_stays_out_of_the_next_turn
         ; test_case "direct delegation receipts follow exact executions in this conversation" `Quick
           test_direct_delegation_receipts
+        ; test_case "direct and autonomous receipts retain only confirmed later notices" `Quick
+          test_delegation_notices
         ; test_case "recent actions follow whole turns across a clear" `Quick
           test_recent_calls_follow_turn_boundaries
         ; test_case "untraced occurrences use adjacency in the ledger" `Quick

@@ -260,7 +260,8 @@ let delegation_address (row : Keeper_chat_store.chat_message) =
 (* Resolve one batch after the session boundary and transcript selection.
    Request ids and tool names can repeat. Even a second damaged ledger row
    with the same execution id invalidates the join. *)
-let with_delegation_receipts ~config ~keeper_name selected =
+let with_delegation_receipts ~config ~keeper_name ~conversation selected =
+  let module History = Keeper_delegation_history in
   let execution_ids =
     List.fold_left (fun ids (_, address) ->
         match address with
@@ -276,8 +277,9 @@ let with_delegation_receipts ~config ~keeper_name selected =
       | Some (`Int n) -> Some n | _ -> None in
     let* turn = Keeper_tool_call_log_context.turn_ref_of_ids
         ~trace_id:(Safe_ops.json_string_opt "trace_id" row) ~keeper_turn_id:(Some keeper_turn_id) in
-    let* receipt = Keeper_own_recent_actions.(delegation_json (delegation_of_row row)) in
-    Some (turn, receipt)
+    match History.of_row row with
+    | No_receipt -> None
+    | Receipt _ as receipt -> Some (turn, receipt)
   in
   let collect found row =
     match Safe_ops.json_string_opt "execution_id" row with
@@ -285,17 +287,26 @@ let with_delegation_receipts ~config ~keeper_name selected =
     | Some id ->
       Ok (Executions.update id (function None -> Some (reference row) | Some _ -> Some None) found)
   in
-  let attach found ((line : recent_direct_line), address) =
-    match address with
-    | None -> line
-    | Some (id, turn) ->
+  let resolve found (line, address) =
+    let open Option.Syntax in
+    let selected =
+      let* id, turn = address in
       match Executions.find_opt id found with
-      | Some (Some (observed, receipt)) when Ids.Turn_ref.equal observed turn ->
-        let identity = `Assoc
-            [ "delegation_receipt", receipt
-            ; "status_tool", `String (Keeper_tool_name.to_string Keeper_delegate_status) ] in
-        { line with content = line.content ^ " " ^ Yojson.Safe.to_string identity }
-      | None | Some None | Some (Some _) -> line
+      | Some (Some (observed, _) as pair) when Ids.Turn_ref.equal observed turn -> pair
+      | None | Some None | Some (Some _) -> None
+    in
+    line, selected
+  in
+  let attach notices ((line : recent_direct_line), selected) =
+    let receipt = Option.bind selected (fun (turn, receipt) ->
+      History.to_json (History.with_notice notices ~turn receipt)) in
+    match receipt with
+    | None -> line
+    | Some receipt ->
+      let identity = `Assoc
+          [ "delegation_receipt", receipt
+          ; "status_tool", `String (Keeper_tool_name.to_string Keeper_delegate_status) ] in
+      { line with content = line.content ^ " " ^ Yojson.Safe.to_string identity }
   in
   match execution_ids with
   | [] -> List.map fst selected
@@ -304,7 +315,11 @@ let with_delegation_receipts ~config ~keeper_name selected =
         (Dated_jsonl.Store.at (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Tool_calls) in
     match Keeper_tool_call_index.fold_by_execution_ids ~store ~keeper_name ~execution_ids
             ~init:Executions.empty ~f:collect with
-    | Ok found -> List.map (attach found) selected
+    | Ok found ->
+      let resolved = List.map (resolve found) selected in
+      let notices = History.read_notices ~config ~keeper_name ~conversation
+          (List.filter_map snd resolved) in
+      List.map (attach notices) resolved
     | Error detail ->
       Log.Keeper.warn ~keeper_name "recent conversation: delegation receipts unavailable: %s" detail;
       List.map fst selected
@@ -343,7 +358,7 @@ let collect_recent_direct_conversation
      | Ok (Some transcript) ->
        (match Keeper_chat_store.fold_back transcript ~init:(limit, []) ~f:(take conversation) with
         | Ok (Reached_end (_, lines) | Stopped lines) ->
-          with_delegation_receipts ~config ~keeper_name:meta.name lines
+          with_delegation_receipts ~config ~keeper_name:meta.name ~conversation lines
         (* The dropped read is reported, and the turn goes on without the lines. *)
         | Error (_ : string) -> [])
      | Error (_ : string) -> [])

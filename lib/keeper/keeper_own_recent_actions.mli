@@ -6,18 +6,9 @@
     keeper repeats both. This module reads back the durable tool-call log and
     groups it into turns so the prompt can state it. *)
 
-type delegation =
-  | No_receipt
-  | Receipt of { target : string; operation_id : string; admission : [ `New | `Existing ] }
-
-val delegation_of_row : Yojson.Safe.t -> delegation
-val delegation_json : delegation -> Yojson.Safe.t option
-(** A verified admission's lookup identity, shared by the direct
-    transcript and the autonomous briefing. Never carries the request. *)
-
 type outcome =
   | Ok_call
-  | Delegate_call of delegation
+  | Delegate_call of Keeper_delegation_history.t
       (** A successful invocation says nothing about completion of the
           delegated work. Only a validated receipt supplies a lookup key. *)
   | Posted_call of
@@ -108,7 +99,8 @@ val turns_of_rows
     [max_turns <= 0] returns the empty list. Pure. *)
 
 val collect
-  :  conversation:Keeper_session_record.conversation
+  :  config:Workspace.config
+  -> conversation:Keeper_session_record.conversation
   -> keeper_name:string
   -> max_turns:int
   -> (turn list, string) result
@@ -118,6 +110,8 @@ val collect
     the oldest selected turn, regardless of the number of calls. A log the
     index cannot read is the [Error], with the reason: it is not "no turns",
     and the prompt states it so the keeper knows its own history is missing.
+    A delegation can also carry the first later completed turn that
+    received its notice. A missing turn log leaves the admission intact.
     [max_turns <= 0] is [Ok []] without a read. *)
 
 type failure_digest =

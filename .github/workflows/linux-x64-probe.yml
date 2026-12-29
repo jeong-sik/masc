@@ -18,6 +18,7 @@ on:
           - installable-runtime-macos-arm64
           - dashboard-looks
           - radio-output
+          - radio-packets
 
       radio_base:
         description: Base commit for the radio comparison
@@ -62,6 +63,92 @@ permissions:
   contents: read
 
 jobs:
+  radio-packets:
+    if: inputs.target == 'radio-packets'
+    name: Inspect audio packet times before and after the HLS muxer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - name: Run a fixed 8 s test signal through the production encoder
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends ffmpeg
+          python3 -m venv "$RUNNER_TEMP/radio"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          out="$RUNNER_TEMP/packets"
+          mkdir -p "$out"
+          git rev-parse HEAD > "$out/source.txt"
+          "$RUNNER_TEMP/radio/bin/python" -u - "$out" <<'PY' 2>&1 | tee "$out/result.txt"
+          import asyncio, json, socket, subprocess, sys
+          from pathlib import Path
+          from unittest.mock import patch
+          sys.path[:0]=["addons/radio","addons"]
+          import studio_hls
+
+          async def measure(path, config):
+              path.mkdir()
+              writer,reader=socket.socketpair()
+              writer.setblocking(False)
+              start=asyncio.create_subprocess_exec
+              async def encode(*args, **kwargs):
+                  args=list(args)
+                  args[args.index("-f",args.index("-c:a")):args.index("-f",args.index("-c:a"))]=config
+                  if "fmp4" in config: args[args.index("%v-%09d.ts")]="%v-%09d.m4s"
+                  kwargs.update(stderr=None)
+                  return await start(*args,**kwargs)
+              with patch("asyncio.create_subprocess_exec", encode):
+                  process=await studio_hls._start("ffmpeg",path,reader,12)
+              reader.close()
+              try:
+                  for i in range(12*8):
+                      process.stdin.write(bars)
+                      await process.stdin.drain()
+                      await asyncio.get_running_loop().sock_sendall(writer,pcm[8000*i:8000*(i+1)])
+              finally:
+                  process.stdin.close()
+                  writer.close()
+                  await asyncio.wait_for(process.wait(),10)
+              print(path,process.returncode,flush=True)
+              for name in ["radio","tv"]:
+                  url=name+".m3u8"
+                  if not (path/url).is_file(): continue
+                  p=path/url
+                  print(p.read_text()[:450])
+                  for target in [url]+sorted(i.name for i in path.glob(name+"-*.ts"))[:1]:
+                      f=json.loads(subprocess.check_output(["ffprobe","-loglevel","error","-select_streams","a:0","-show_packets","-show_entries","packet=pts,dts,dts_time,duration,flags,size","-of","json",target],cwd=path))
+                      (path/(target+".json")).write_text(json.dumps(f))
+                      stream=f["packets"]
+                      print(target, "first", stream[:3], "nonmonotonic",sum(b.get("dts",-1)<=a.get("dts",-1) for a,b in zip(stream,stream[1:])))
+                  for opts in [[],["-copyts","-start_at_zero"],["-http_seekable","0"]]:
+                      out=name+str(len(opts))+("-zero" if "-copyts" in opts else "")+(".mp4" if name=="tv" else ".m4a")
+                      job=subprocess.run(["ffmpeg","-loglevel","error","-nostdin","-debug_ts","-xerror","-f","hls","-live_start_index","0",*opts,"-i",url,"-t","6","-map","0","-c","copy","-bsf:a","aac_adtstoasc","-movflags","+faststart",out],capture_output=True,cwd=path)
+                      print("strict",name,opts,job.returncode,job.stderr[:350],flush=True)
+
+          async def run():
+              global bars,pcm
+              bars=await studio_hls._slate("ffmpeg")
+              pcm=subprocess.check_output(["ffmpeg","-loglevel","error","-f","lavfi","-i","sine=frequency=1000:sample_rate=48000:duration=8","-f","s16le","-"])
+              cases={"baseline":[],"positive":["-avoid_negative_ts","make_non_negative"],"pes":["-hls_segment_options","pes_payload_size=1"],"fmp4":["-hls_segment_type","fmp4","-hls_fmp4_init_filename","init_%v.mp4"],"fmp4-positive":["-hls_segment_type","fmp4","-hls_fmp4_init_filename","init_%v.mp4","-avoid_negative_ts","make_non_negative"]}
+              for label,opts in cases.items():
+                  try: await asyncio.wait_for(measure(Path(sys.argv[1])/label,opts),22)
+                  except Exception as exc: print(label,repr(exc))
+          asyncio.run(run())
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: radio-packets-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/packets
+          retention-days: 5
+
   radio-output:
     if: inputs.target == 'radio-output'
     name: Decode private radio and TV outputs and observe the public receiver
@@ -99,7 +186,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get -qq update
-          sudo apt-get -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk espeak-ng
+          sudo apt-get -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk espeak-ng pulseaudio
           { node --version; "$PY" --version; ffmpeg -version; ffprobe -version; espeak-ng --version; } | tee "$OUT/environment.txt"
           espeak-ng --stdout -v ko -s 145 "지금 들으시는 방송은 마스크 라디오의 시험 방송입니다. 스튜디오에서 내보낸 영상과 소리를 서로 다른 두 수신기로 확인하고 있습니다. 화면을 닫아도 라디오는 계속됩니다. 지금 들으시는 방송은 마스크 라디오의 시험 방송입니다. 편안한 저녁 보내세요." |
             ffmpeg -v error -i pipe:0 -af loudnorm=I=-23:TP=-2:LRA=7 -ac 1 -ar 48000 -c:a libmp3lame -b:a 128k "$RUNNER_TEMP/voice.mp3"
@@ -124,6 +211,8 @@ jobs:
           set -euo pipefail
           umask 077
           result=0
+          pulseaudio --start --exit-idle-time=-1
+          pactl list short sinks
           for engine in chromium firefox webkit; do
             mkdir -p "$OUT/$engine"
             timeout 300 "$PY" -B addons/tests/radio_studio_browser.py --browser "$engine" --screens "$OUT/$engine" --aircheck "$RUNNER_TEMP/voice.mp3" 2>&1 | tee "$OUT/$engine/log.txt" || result=1

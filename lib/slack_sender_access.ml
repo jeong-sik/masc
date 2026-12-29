@@ -610,6 +610,7 @@ let authorize check ~keeper ~token route () =
 ;;
 
 let authorize_read = authorize may_reach_writer
+let authorize_mark = authorize may_reach_writer
 let authorize_reply = authorize may_post_reply
 let authorize_action = authorize may_act_from_turn
 

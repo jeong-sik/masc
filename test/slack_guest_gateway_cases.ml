@@ -77,8 +77,8 @@ let offered_to_a_fork (rig : Rig.t) =
 ;;
 
 (* A guest writes to the Keeper's own app in a direct message: the message
-   is a turn of the Keeper's chat queue, kept in its attention record, with
-   no directory lookup, receipt reaction or persisted display name. *)
+   is a turn of the Keeper's chat queue, kept in its attention record and
+   marked as received, with no directory lookup or persisted display name. *)
 let a_guest_s_direct_message_is_a_turn () =
   Rig.with_rig @@ fun rig ->
   let (_ : string) = Rig.grant_guest rig guest_subject in
@@ -91,7 +91,7 @@ let a_guest_s_direct_message_is_a_turn () =
   check (list string) "one turn" [ "D0GUEST | U0GUEST1 | wake the keeper" ] (turns rig);
   check (list string) "a guest at the turn start" [ "guest" ] (judged_at_turn_start rig);
   check int "its attention row is kept" 1 (fst (rig.kept ()));
-  check int "no receipt reaction" 0 !(rig.marked);
+  check int "one receipt reaction" 1 !(rig.marked);
   check (list string) "no lookup" [] !(rig.looked_up);
   check (option string) "no name on disk" None (rig.remembered guest);
   check (list string) "no notice" [] !(rig.ephemerals)

@@ -41,9 +41,9 @@ let fork_conversation ~conversation ~is_app_mention =
   | None, false -> false
 
 (* A guest enters the Keeper's ordinary queue. Forks cannot carry guest
-   authority, and only an owner's message brings what its writer was viewing,
-   gets a receipt reaction, or makes the app ask Slack for a name. A guest's
-   reads by the names on record. *)
+   authority, and only an owner's message brings what its writer was viewing
+   or makes the app ask Slack for a name. A guest's reads by the names on
+   record. *)
 type writer = Owner_message | Guest_message
 
 let slack_delivery ~(app : Server_slack_gateway_app.gateway_app) ~writer ~registration ~bot_user_id ~conversation ~is_app_mention ~channel_id

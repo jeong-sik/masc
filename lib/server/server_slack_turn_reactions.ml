@@ -89,37 +89,43 @@ let record_failure ~keeper_name ~target ~mark detail =
     keeper_name target.channel_id target.message_ts (emoji_name mark) detail
 ;;
 
+type change =
+  | Put_on
+  | Take_off
+
+type react =
+  token:string -> authorize:(unit -> bool) -> target -> change ->
+  Slack_rest_client.reaction_name -> (unit, Slack_rest_client.add_reaction_error) result
+
+let react_on_slack ~clock ~token ~authorize { channel_id; message_ts = timestamp; _ } change name =
+  match change with
+  | Put_on ->
+    Slack_rest_client.add_reaction ~authorize ~clock ~token ~channel_id ~timestamp ~name ()
+    |> Result.map (fun (_ : Slack_rest_client.reaction_outcome) -> ())
+  | Take_off ->
+    Slack_rest_client.remove_reaction ~authorize ~clock ~token ~channel_id ~timestamp ~name ()
+    |> Result.map (fun (_ : Slack_rest_client.removal_outcome) -> ())
+;;
+
 (* The new mark goes on before the old ones come off, so the message is
    never bare between them. When the new mark is refused the old ones stay:
    the message keeps its last shown state, and the next projection tries
    again. *)
-let replace ~clock ~token ~keeper_name target mark =
-  let authorize = Slack_sender_access.authorize_reply ~keeper:keeper_name ~token target.route in
-  let call_with mark call =
+let replace ~(react : react) ~token ~authorize ~keeper_name target mark =
+  let call change mark =
     match reaction mark with
     | Error detail -> Error detail
     | Ok name ->
-      call ~name
+      react ~token ~authorize target change name
       |> Result.map_error (Format.asprintf "%a" Slack_rest_client.pp_add_reaction_error)
   in
-  let put =
-    call_with mark (fun ~name ->
-      Slack_rest_client.add_reaction ~authorize ~clock ~token ~channel_id:target.channel_id
-        ~timestamp:target.message_ts ~name ()
-      |> Result.map (fun (_ : Slack_rest_client.reaction_outcome) -> ()))
-  in
-  match put with
+  match call Put_on mark with
   | Error detail -> record_failure ~keeper_name ~target ~mark detail
   | Ok () ->
     let failures =
       List.filter_map
         (fun old ->
-           match
-             call_with old (fun ~name ->
-               Slack_rest_client.remove_reaction ~authorize ~clock ~token ~channel_id:target.channel_id
-                 ~timestamp:target.message_ts ~name ()
-               |> Result.map (fun (_ : Slack_rest_client.removal_outcome) -> ()))
-           with
+           match call Take_off old with
            | Ok () -> None
            | Error detail -> Some (old, detail))
         (superseded mark)
@@ -213,7 +219,7 @@ type job =
 
 type t = { jobs : job Eio.Stream.t }
 
-let apply ~clock ~(post : post) { keeper_name; work } =
+let apply ~clock ~(post : post) ~react { keeper_name; work } =
   let notify permit conversation text =
     (* Count the final outcome once, including a withdrawal during a
        rate-limit wait. Slack's response and the route stay private. *)
@@ -235,18 +241,21 @@ let apply ~clock ~(post : post) { keeper_name; work } =
      | Error error ->
        record_failure ~keeper_name ~target ~mark (Slack_app.token_error_to_string error)
      | Ok token ->
-       (* Progress is private to owner turns. The transport repeats this
-          check when adding the mark and retiring prior marks. *)
-       if Slack_sender_access.authorize_reply ~keeper:keeper_name ~token target.route () then
-         replace ~clock ~token ~keeper_name target mark
-       else
-         (* A missing owner authorization alone grants no right to post.
-            Verify the exact invitation on every attempt. *)
+       (* Slack may refuse the mark, and a guest cannot see the turn anywhere
+          else, so a guest is told in words too, before the mark as in
+          [tell]. A missing owner authorization alone grants no right to
+          post. Verify the exact invitation on every attempt. *)
+       if not (Slack_sender_access.authorize_reply ~keeper:keeper_name ~token target.route ()) then
          Option.iter
            (fun conversation ->
               notify Slack_sender_access.may_post_guest_reply conversation
                 Keeper_chat_run_signal.answer_not_sent_notice)
-           unmarked)
+           unmarked;
+       (* The owner and an invited guest see where their own message stands.
+          The transport repeats this check when adding the mark and retiring
+          prior marks. *)
+       let authorize = Slack_sender_access.authorize_mark ~keeper:keeper_name ~token target.route in
+       if authorize () then replace ~react ~token ~authorize ~keeper_name target mark)
   | Tell (conversation, text) ->
     notify Slack_sender_access.may_post_notice conversation text
 ;;
@@ -255,12 +264,12 @@ let apply ~clock ~(post : post) { keeper_name; work } =
    which must not wait on Slack. The queue drains at Slack's answer speed,
    and each message adds at most three reactions, takes off two (RFC §3.2)
    and gets one text. *)
-let start_with ~post ~sw ~clock =
+let start_with ~post ~react ~sw ~clock =
   let jobs = Eio.Stream.create max_int in
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec loop () =
       let job = Eio.Stream.take jobs in
-      (try apply ~clock ~post job with
+      (try apply ~clock ~post ~react job with
        | Eio.Cancel.Cancelled _ as exn -> raise exn
        | exn ->
          Log.Server.warn "slack turn state reactions for keeper=%s raised: %s" job.keeper_name
@@ -271,7 +280,9 @@ let start_with ~post ~sw ~clock =
   { jobs }
 ;;
 
-let start ~sw ~clock = start_with ~post:(post_to_slack ~clock) ~sw ~clock
+let start ~sw ~clock =
+  start_with ~post:(post_to_slack ~clock) ~react:(react_on_slack ~clock) ~sw ~clock
+;;
 
 let queue_mark t ~keeper_name target mark unmarked =
   Eio.Stream.add t.jobs { keeper_name; work = Show (target, mark, unmarked) }

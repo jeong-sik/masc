@@ -38,6 +38,8 @@ type keeper =
   ; route : Keeper_continuation_channel.t
   ; notice_authority : (unit -> bool) option ref
   ; told : string list ref  (* What the host posted, newest first. *)
+  ; marks : string list ref  (* Each changed reaction, newest first. *)
+  ; reactions : Reactions.t
   ; ready : bool ref  (* Whether the Owner may start a turn. *)
   ; real_clock : float Eio.Time.clock_ty Eio.Resource.t
   }
@@ -129,7 +131,7 @@ let with_keeper f =
       in
       Keeper_meta_store.replace_snapshot config meta |> require Fun.id;
       let clock = (Eio_mock.Clock.make () :> float Eio.Time.clock_ty Eio.Resource.t) in
-      let told = ref [] and ready = ref false in
+      let told = ref [] and marks = ref [] and ready = ref false in
       let notice_authority = ref None in
       let post ~keeper_name ~token:_ ~authorize { Reactions.channel_id; thread_ts; _ } ~text =
         notice_authority := Some authorize;
@@ -139,9 +141,23 @@ let with_keeper f =
           :: !told;
         Ok ()
       in
+      let react ~token:_ ~authorize (target : Reactions.target) change name =
+        if authorize () then (
+          let sign =
+            match change with
+            | Reactions.Put_on -> "+"
+            | Reactions.Take_off -> "-"
+          in
+          marks :=
+            String.concat "" [ target.message_ts; " "; sign; Slack_rest_client.reaction_name_to_string name ]
+            :: !marks;
+          Ok ())
+        else Error (Slack_rest_client.Transport Slack_rest_client.Delivery_withdrawn)
+      in
+      let reactions = Reactions.start_with ~post ~react ~sw ~clock in
       let runner =
         Server_keeper_chat_operation_runner.operation_runner ~state ~clock
-          ~turn_reactions:(Reactions.start_with ~post ~sw ~clock)
+          ~turn_reactions:reactions
       in
       let (_ : int) =
         Keeper_owner_registry.install_from_store ~sw
@@ -157,6 +173,8 @@ let with_keeper f =
         ; route
         ; notice_authority
         ; told
+        ; marks
+        ; reactions
         ; ready
         ; real_clock = (Eio.Stdenv.clock env :> float Eio.Time.clock_ty Eio.Resource.t)
         })
@@ -168,19 +186,19 @@ let start_turns keeper =
   |> require Keeper_owner_registry.command_error_to_string
 ;;
 
-(* A message of the guest, queued as the Slack gateway queues it. Its id is
-   its Slack [ts], so the same [ts] again is Slack sending it a second time.
-   True when the queue had it already. *)
-let write keeper ts text =
+(* A message, the guest's unless [by] names another account, queued as the
+   Slack gateway queues it. Its id is its Slack [ts], so the same [ts] again is
+   Slack sending it a second time. True when the queue had it already. *)
+let write ?(by = guest) keeper ts text =
   let continuation_channel = keeper.route in
   let source =
-    Keeper_chat_operation_payload.source_to_json ~submitted_by:guest ~thread_id:keeper_name
+    Keeper_chat_operation_payload.source_to_json ~submitted_by:by ~thread_id:keeper_name
       ~continuation_channel
       ~surface:
         (Surface_ref.Slack
            { team_id = Some team; channel_id = direct_message; channel_name = None
            ; thread_ts = Some thread })
-      ~channel:"slack" ~channel_user_id:guest ~channel_user_name:guest ~channel_workspace_id:team
+      ~channel:"slack" ~channel_user_id:by ~channel_user_name:by ~channel_workspace_id:team
       ~conversation_id:(Some direct_message) ~external_message_id:(Some ts)
       ~workspace_id:(Some team) ~extra_mentions:[] ~sender_keeper:None
       ~user_row_origin:Keeper_chat_store.Needs_append
@@ -198,7 +216,17 @@ let write keeper ts text =
   existing
 ;;
 
-let send keeper ts text = check bool "a new message" false (write keeper ts text)
+let send ?by keeper ts text = check bool "a new message" false (write ?by keeper ts text)
+
+let queued_row keeper ts =
+  match
+    Keeper_owner_registry.exact_operation ~base_path:keeper.config.base_path ~keeper_name
+      (get (Op.Operation_id.of_string ts))
+    |> require Keeper_owner_registry.command_error_to_string
+  with
+  | Some operation -> operation
+  | None -> fail "no queued message"
+;;
 
 (* How the turn of one message ended, once it has. *)
 let ending keeper ts =
@@ -230,6 +258,18 @@ let refused = Op.failure_kind_to_string Op.Invalid_input
 let told keeper =
   Eio.Fiber.yield ();
   List.rev !(keeper.told)
+;;
+
+(* The reactions the host changed, oldest first, read as [told] reads. *)
+let marked keeper =
+  Eio.Fiber.yield ();
+  List.rev !(keeper.marks)
+;;
+
+(* What a message goes through when its turn starts and ends with no answer. *)
+let ran_and_failed ts =
+  List.map (fun change -> ts ^ " " ^ change)
+    [ "+hourglass_flowing_sand"; "-eyes"; "+x"; "-eyes"; "-hourglass_flowing_sand" ]
 ;;
 
 let the_notice =
@@ -354,10 +394,12 @@ let without_a_path_the_guest_is_told_once () =
     send keeper ts "hello";
     check string "the turn does not run" refused (ending keeper ts);
     check (list string) "the guest is told" [ the_notice ] (told keeper);
+    check (list string) "the message shows how it ended" (ran_and_failed ts) (marked keeper);
     check (list string) "the conversation does not have the message" [] (written keeper);
     check bool "Slack sends it again: the queue has it" true (write keeper ts "hello");
     check string "it stays as it ended" refused (ending keeper ts);
-    check (list string) "the guest is not told again" [ the_notice ] (told keeper))
+    check (list string) "the guest is not told again" [ the_notice ] (told keeper);
+    check (list string) "nor is the message marked again" (ran_and_failed ts) (marked keeper))
 ;;
 
 let messages_that_share_a_turn_share_the_notice () =
@@ -397,6 +439,35 @@ let with_a_path_the_messages_reach_the_turn () =
       (passages keeper "guests"))
 ;;
 
+(* The same end for either writer: the reactions do not differ, and only the
+   guest is also told in words. *)
+let an_owner_and_a_guest_see_the_same_marks () =
+  let ts = "1710000000.000101" in
+  let turn label ~by ~route ~notices =
+    with_keeper (fun keeper ->
+      let keeper = { keeper with route = route keeper } in
+      send ~by keeper ts "hello";
+      let operation = queued_row keeper ts in
+      let show ?settled state =
+        Reactions.project ?settled keeper.reactions ~keeper_name [ { operation with Op.state } ]
+      in
+      let failure : Op.failure =
+        { kind = Turn_exception; issue = Some (Explain Timeout); detail = "internal"
+        ; outcome_ref = None }
+      in
+      show (Op.Running { started_at = 1. });
+      show ~settled:operation.operation_id (Op.Failed { completed_at = 2.; failure });
+      check (list string) (label ^ ": what they are told") notices (told keeper);
+      check (list string) (label ^ ": what the message shows") (ran_and_failed ts) (marked keeper))
+  in
+  turn "guest" ~by:guest ~route:(fun keeper -> keeper.route)
+    ~notices:
+      [ String.concat " | " [ keeper_name; direct_message; thread; Path.answer_not_sent_notice ] ];
+  turn "owner" ~by:owner
+    ~route:(fun keeper -> registered_route keeper.fx ~user_id:owner ~expected:None)
+    ~notices:[]
+;;
+
 let revoke keeper =
   Authz_slack_guest.revoke keeper.fx.zone ~author:keeper.fx.admin_user_id keeper.let_in
   |> require Authz_write.error_to_string
@@ -414,7 +485,9 @@ let a_queued_batch_needs_current_admission_and_an_open_gate () =
       List.iter (fun ts -> check string "held before the turn" refused (ending keeper ts))
         [ first; second ];
       check (list string) "no input recorded" [] (written keeper);
-      check (list string) "only a current guest can receive the notice" notices (told keeper))
+      check (list string) "only a current guest can receive the notice" notices (told keeper);
+      check bool "only a current guest's messages are marked" (notices <> [])
+        (marked keeper <> []))
   in
   batch revoke [];
   batch (fun keeper ->
@@ -1090,11 +1163,7 @@ let a_late_notice_belongs_to_the_original_invitation () =
   with_keeper (fun keeper ->
     let queued keeper ts =
       send keeper ts "hello";
-      match Keeper_owner_registry.exact_operation ~base_path:keeper.config.base_path ~keeper_name
-              (get (Op.Operation_id.of_string ts))
-            |> require Keeper_owner_registry.command_error_to_string with
-      | Some operation -> operation
-      | None -> fail "no queued message"
+      queued_row keeper ts
     in
     let denied, failed_posts = notice_failures () in
     let old = queued keeper "1710000000.000981" in
@@ -1111,8 +1180,14 @@ let a_late_notice_belongs_to_the_original_invitation () =
         if String.equal text "current" then Eio.Promise.resolve finish ();
         Ok ())
     in
+    let shown = ref [] in
+    let react ~token:_ ~authorize (target : Reactions.target) _ _ =
+      check bool "authorized when marked" true (authorize ());
+      shown := target.message_ts :: !shown;
+      Ok ()
+    in
     Eio.Switch.run @@ fun sw ->
-    let reactions = Reactions.start_with ~post ~sw ~clock:keeper.real_clock in
+    let reactions = Reactions.start_with ~post ~react ~sw ~clock:keeper.real_clock in
     let tell = Reactions.tell reactions ~keeper_name in
     let failed (operation : Op.t) issue =
       let failure : Op.failure =
@@ -1169,6 +1244,8 @@ let a_late_notice_belongs_to_the_original_invitation () =
     await drained;
     check (list string) "only the current settled turn without effects is explained"
       [ "first"; "boundary"; intermediate; Path.answer_not_sent_notice; "current" ] (List.rev !posted);
+    check (list string) "no mark on the message of the earlier invitation"
+      [ "1710000000.000982" ] (List.sort_uniq String.compare !shown);
     check (pair (float 0.) (float 0.)) "the two withdrawn notices and one failed send"
       (denied +. 2., failed_posts +. 1.) (notice_failures ()))
 ;;
@@ -1648,6 +1725,8 @@ let () =
             messages_that_share_a_turn_share_the_notice
         ; test_case "with a path the messages reach the turn" `Quick
             with_a_path_the_messages_reach_the_turn
+        ; test_case "an owner and a guest see the same marks" `Quick
+            an_owner_and_a_guest_see_the_same_marks
         ; test_case "queued messages need current admission and an open gate" `Quick
             a_queued_batch_needs_current_admission_and_an_open_gate
         ] )

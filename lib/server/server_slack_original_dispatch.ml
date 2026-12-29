@@ -80,9 +80,9 @@ let dispatch_original ~(app : Server_slack_gateway_app.gateway_app) ~writer ~bot
     Channel_gate.handle_inbound ~dispatch:(dispatch_for_delivery delivery) msg
     |> Server_slack_inbound.operation_receipt ~keeper_name ~operation_id
   in
-  (match writer, receipt with
-   | _, Gw.Intentionally_ignored _ | Server_slack_keeper_queue_entry.Guest_message, Gw.Durable_accepted -> ()
-   | Server_slack_keeper_queue_entry.Owner_message, Gw.Durable_accepted ->
+  (match receipt with
+   | Gw.Intentionally_ignored _ -> ()
+   | Gw.Durable_accepted ->
      let lane = Connector_ingress_lane.Keeper_lane keeper_name in
      let event_id = Connector_ingress_lane.{ source = "slack_triggered"; opaque_id = ts } in
      let delivery =

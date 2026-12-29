@@ -201,7 +201,7 @@ let signal_kind_to_string = function
   | Board_dispatch.Board_vote_cast _ -> "vote_cast"
 ;;
 
-let signal_to_yojson (signal : Board_dispatch.board_signal) =
+let render_signal ~relation (signal : Board_dispatch.board_signal) =
   let comment_id, parent_id =
     match signal.kind with
     | Board_dispatch.Board_comment_added identity ->
@@ -213,7 +213,8 @@ let signal_to_yojson (signal : Board_dispatch.board_signal) =
     | Board_dispatch.Board_vote_cast _ -> None, None
   in
   `Assoc
-    ([ "kind", `String (signal_kind_to_string signal.kind)
+    (relation @
+     [ "kind", `String (signal_kind_to_string signal.kind)
      ; "post_id", `String signal.post_id
      ; "comment_id", Json_encode.option (fun value -> `String value) comment_id
      ; "parent_id", Json_encode.option (fun value -> `String value) parent_id
@@ -227,7 +228,7 @@ let signal_to_yojson (signal : Board_dispatch.board_signal) =
          | Board_dispatch.Board_reaction_changed reaction ->
            queue_reaction_to_yojson reaction
          | Board_dispatch.Board_post_created
-    | Board_dispatch.Board_post_updated _
+         | Board_dispatch.Board_post_updated _
          | Board_dispatch.Board_comment_added _
          | Board_dispatch.Board_vote_cast _ -> `Null )
      ]
@@ -239,6 +240,28 @@ let signal_to_yojson (signal : Board_dispatch.board_signal) =
      | Board_dispatch.Board_post_created
      | Board_dispatch.Board_comment_added _
      | Board_dispatch.Board_reaction_changed _ -> [])
+;;
+
+let signal_to_yojson signal = render_signal ~relation:[] signal
+
+(* On the thread route, wake_reason sends a reply to the post and parent
+   authors directly. Only an Unaddressed_comment can reach this judgment.
+   A parent id alone says nothing about other routes. Keep this observation
+   out of the stored signal and derive it from the admitted candidate. *)
+let judgment_signal (candidate : candidate) =
+  let relation =
+    match candidate.signal.kind with
+    | Board_dispatch.Board_comment_added { parent_id = Some _; _ } ->
+      (match candidate.audience with
+       | Board.Thread_participants -> [ "reply_to_other_author", `Bool true ]
+       | Board.Targets _ | Board.Broadcast | Board.Discoverable -> [])
+    | Board_dispatch.Board_comment_added { parent_id = None; _ }
+    | Board_dispatch.Board_post_created
+    | Board_dispatch.Board_post_updated _
+    | Board_dispatch.Board_reaction_changed _
+    | Board_dispatch.Board_vote_cast _ -> []
+  in
+  render_signal ~relation candidate.signal
 ;;
 
 let keeper_context_to_yojson (meta : Keeper_meta_contract.keeper_meta) =
@@ -1235,7 +1258,7 @@ let keeper_role candidate =
 let judgment_item candidate =
   `Assoc
     [ "candidate_id", `String candidate.candidate_id
-    ; "signal", signal_to_yojson candidate.signal
+    ; "signal", judgment_signal candidate
     ]
 ;;
 
@@ -1244,7 +1267,7 @@ let judgment_request candidate =
   Ok
     (`Assoc
        [ "candidate_id", `String candidate.candidate_id
-       ; "signal", signal_to_yojson candidate.signal
+       ; "signal", judgment_signal candidate
        ; "keeper_role", role
        ])
 ;;

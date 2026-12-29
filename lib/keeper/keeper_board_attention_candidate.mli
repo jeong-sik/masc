@@ -235,6 +235,14 @@ val validate_visit : context:string -> visit -> (unit, string) result
 (** Every string of a visit is nonblank. [context] prefixes the error. *)
 
 val signal_to_yojson : Board_dispatch.board_signal -> Yojson.Safe.t
+(** The stored signal. Its identity and wire format are independent of the
+    Keeper that reads it. *)
+
+val judgment_signal : candidate -> Yojson.Safe.t
+(** The current signal as both judges see it. A [Thread_participants]
+    reply reaches discovery only after the direct routes for the post and
+    parent authors were handled. Expose that relation without looking up or
+    sending the earlier comment or its author. *)
 
 val candidate_id_of_signal :
   keeper_name:string -> Board_dispatch.board_signal -> string
@@ -254,7 +262,7 @@ val board_interests : candidate -> (string list, string) result
 
 val judgment_request : candidate -> (Yojson.Safe.t, string) result
 (** The judgment request as the run record carries it: the exact current
-    [candidate_id] and [signal], plus a [keeper_role] projection containing
+    [candidate_id] and {!judgment_signal}, plus a [keeper_role] projection containing
     only the Keeper name and normalized Board interests. *)
 
 val singleton_judgment_request : candidate -> (Yojson.Safe.t, string) result

@@ -339,7 +339,7 @@ let enqueue_discoverable_post ~sw ~clock ~(config : Workspace.config) signal =
               | None -> false
               | Some current -> not meta.paused && current.phase <> Keeper_state_machine.Paused) !recorded in
     let groups = List.fold_left (fun groups candidate ->
-      let signal = Candidate.signal_to_yojson candidate.Candidate.signal in
+      let signal = Candidate.judgment_signal candidate in
       let same, other = List.partition (fun (held, _) -> held = signal) groups in
       let members = match same with [] -> [] | (_, members) :: _ -> members in
       (signal, candidate :: members) :: other) [] candidates in

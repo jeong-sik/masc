@@ -103,11 +103,7 @@ let judge_candidate ~clock ~destinations ~candidate () =
   let* interests = Keeper_board_attention_candidate.board_interests candidate in
   let* question = relevance_question ~board_policy ~choices ~interests candidate in
   let state =
-    `Assoc
-      [ ( "signal"
-        , Keeper_board_attention_candidate.signal_to_yojson
-            candidate.Keeper_board_attention_candidate.signal )
-      ]
+    `Assoc [ "signal", Keeper_board_attention_candidate.judgment_signal candidate ]
   in
   let* evaluated =
     System_one_client.evaluate
@@ -153,13 +149,13 @@ let judge_candidates ~clock ~destinations ~(candidates : Keeper_board_attention_
   | [] -> Ok []
   | first :: _ ->
     let* choices, board_policy = relevance_choices () in
-    let signal = Keeper_board_attention_candidate.signal_to_yojson first.signal in
+    let signal = Keeper_board_attention_candidate.judgment_signal first in
     let rec questions seen = function
       | [] -> Ok []
       | candidate :: rest ->
         let id = candidate.Keeper_board_attention_candidate.candidate_id in
         if List.mem id seen then Error "system_one: duplicate candidate identity"
-        else if Keeper_board_attention_candidate.signal_to_yojson candidate.signal <> signal
+        else if Keeper_board_attention_candidate.judgment_signal candidate <> signal
         then Error "system_one: event batch contains different signals"
         else
           let* interests = Keeper_board_attention_candidate.board_interests candidate in

@@ -87,7 +87,8 @@ async function withRecords(page, origin) {
           olderByKeeper: all ? [] : [{ keeperName: 'dawn', count: 1 }], asks: all ? [older] : [] } })
       }
       case 'ConnectorPatchActivityQuery':
-        return data({ patchbay: { refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] }, patches: [] } })
+        return data({ patchbay: { refusedPatches: [], patches: [],
+          passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 } } })
       default: return route.fallback()
     }
   })
@@ -249,4 +250,46 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   await capture(page, size + '-connector-failed-turn')
   await press(page.getByRole('button', { name: '기간의 실패 목록으로' }))
   await context.waitFor()
+
+  const at = Date.parse('2026-12-09T16:45:59+09:00') / 1000
+  const fromJack = 'domain:tasks.out.task_done'
+  const toJack = 'keeper:dawn.in.inbox'
+  const reads = []
+  await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
+    const req = route.request()
+    const query = parseGraphqlRequest(req.url(), { body: req.postData() })
+    const data = value => route.fulfill({ json: { data: value } })
+    if (query?.op === 'ConnectorPatchActivityQuery') return data({ patchbay: {
+      refusedPatches: [], passageRecord: { readError: null, unreadQueues: [], oldestAt: at - 86400, unreadableLineCount: 2 },
+      patches: [{ id: 'site', name: '전시 안내',
+        cables: [{ id: 'send', fromJack, toJack, lastFiredAt: at, passage: null }] }],
+    } })
+    if (query?.op !== 'PatchbayCablePassagesQuery') return route.fallback()
+    reads.push(query.vars)
+    return data({ patchbayCablePassages: {
+      __typename: 'PatchbayCablePassageLines', total: 2, currentCursor: 'first', nextCursor: null,
+      waiting: null, unreadQueues: [], pinnedKeeperReadable: false,
+      newest: ['완료 알림', '신청 확인'].map((subjectKey, i) => ({
+        at: at - i * 60, subjectKey, channelId: null, keeperName: 'dawn', outcome: 'DELIVERED',
+        eventRef: 'event-' + i, undelivered: null, refusalDetail: null, inQueue: false,
+        verificationId: null, turnHistory: null,
+      })),
+    } })
+  })
+  await page.goto(origin + '/dashboard/#' + connectorTimelinePath({ kind: 'patch', id: 'site' }))
+  await page.reload()
+  const open = list.getByRole('button', { name: '전시 안내 · send · 마지막 신호 · 통과 기록' })
+  await open.waitFor()
+  assert.equal(reads.length, 0)
+  await press(open)
+  const log = list.getByRole('region', { name: '이 케이블의 통과 기록' })
+  await log.getByText('완료 알림', { exact: true }).waitFor()
+  await log.getByText('신청 확인', { exact: true }).waitFor()
+  await log.getByText(/읽지 못한 줄 2개/).waitFor()
+  assert.deepEqual(reads.map(({ patchId, cableId, fromJack, toJack }) =>
+    [patchId, cableId, fromJack, toJack]), [['site', 'send', fromJack, toJack]])
+  await log.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await capture(page, size + '-connector-cable-history')
+  await press(open)
+  await log.waitFor({ state: 'detached' })
 }

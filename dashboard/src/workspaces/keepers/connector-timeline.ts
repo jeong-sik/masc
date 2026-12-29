@@ -801,11 +801,12 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             ${choicesByFlow.filter(({ id }) => linked ? id === 'in' || id === 'out'
               : !personal || (id !== 'patch' && id !== 'change')).map(({ id, label, Icon }) => html`
               <button type="button" key=${id} aria-label=${label} aria-pressed=${filters.flow === id}
+                title=${id === 'patch' ? '케이블별 마지막 신호, 대기 및 미전달 상태입니다. 개별 통과는 기록에서 확인하세요.' : undefined}
                 onClick=${() => patch({ flow: filters.flow === id ? undefined : id })}>
                 <${Icon} size=${15} aria-hidden="true" />
                 ${id === 'change' || id === 'tool' ? html`
                   <span className="ct-flow-full">${label}</span><span className="ct-flow-short">${id === 'change' ? '알림' : '도구'}</span>` : label}
-                <small>${directions[id].toLocaleString()}</small>
+                <small>${id === 'patch' && hidePatches ? '숨김' : directions[id].toLocaleString()}</small>
               </button>`)}
           </div>
           <${HourSummary} counts=${hours} selected=${filters.hour} open=${panel === 'date'} panelId=${panelId}

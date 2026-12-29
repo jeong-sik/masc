@@ -388,7 +388,7 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
   const decisionRows = useMemo(() => groupDecisions(decisions.rows, sources), [decisions.rows, sources])
   const rows = useMemo<readonly TimelineRow[]>(() => [
     ...all.flatMap(page => page.rows), ...receipts, ...decisionRows, ...(changes?.rows ?? []),
-    ...(patchRead.kind === 'ready' ? patchRead.value.rows : []),
+    ...(patchRead.kind === 'ready' ? patchRead.value.rows : patchRead.kind === 'loading' ? patchRead.previous?.rows ?? [] : []),
   ], [all, receipts, patchRead, decisionRows, changes?.rows])
   const issues = all.filter(page => page.failed || page.warning)
   const failureLookup = read.period?.kind === 'failures' || read.period?.kind === 'failure-turn'

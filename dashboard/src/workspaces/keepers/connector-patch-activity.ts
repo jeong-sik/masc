@@ -14,7 +14,7 @@ const query = graphql`
   query ConnectorPatchActivityQuery {
     patchbay {
       refusedPatches { idOrFile }
-      passageRecord { readError unreadQueues }
+      passageRecord { readError unreadQueues oldestAt unreadableLineCount }
       patches {
         id
         name
@@ -40,13 +40,13 @@ interface Observation {
 }
 
 type PatchRead =
-  | { readonly kind: 'loading' }
+  | { readonly kind: 'loading'; readonly previous?: Observation }
   | { readonly kind: 'ready'; readonly value: Observation }
   | { readonly kind: 'failed' }
 
 const connection = { providerId: 'patchbay', providerLabel: 'Patchbay' } as const
 
-function observation(input: Pick<TimelinePatch, 'id' | 'patchId' | 'patchName' | 'cableId' | 'ts' | 'from' | 'to' | 'status' | 'outcome'>): TimelinePatch {
+function observation(input: Pick<TimelinePatch, 'id' | 'patchId' | 'patchName' | 'cableId' | 'ts' | 'from' | 'to' | 'status' | 'outcome' | 'retainedFrom' | 'unreadableLines'>): TimelinePatch {
   const { ts, patchId, patchName, cableId, status, from, to } = input
   const operation = PATCH_ACTIVITY[input.outcome]
   // A time the record holds can be zero or beyond the JS Date range. Keep
@@ -72,10 +72,14 @@ function patchActivity(data: Snapshot): Observation {
   const rows: TimelinePatch[] = []
   for (const patch of data.patches) {
     for (const cable of patch.cables) {
-      const base = { patchId: patch.id, patchName: patch.name, cableId: cable.id, from: cable.fromJack, to: cable.toJack }
+      // The log and its open state belong to this saved route. Cable IDs
+      // can be reused in a second patch or with different endpoints.
+      const route = [patch.id, cable.id, cable.fromJack, cable.toJack]
+      const base = { patchId: patch.id, patchName: patch.name, cableId: cable.id, from: cable.fromJack, to: cable.toJack,
+        retainedFrom: data.passageRecord.oldestAt ?? null, unreadableLines: data.passageRecord.unreadableLineCount ?? null }
       if (cable.lastFiredAt != null) {
         rows.push(observation({
-          ...base, id: JSON.stringify(['signal', patch.id, cable.id]), ts: cable.lastFiredAt,
+          ...base, id: JSON.stringify(['signal', ...route]), ts: cable.lastFiredAt,
           outcome: 'signal', status: '현재 배선',
         }))
       }
@@ -84,7 +88,7 @@ function patchActivity(data: Snapshot): Observation {
       const waiting = passage.waiting
       if (waiting != null && waiting.rowCount > 0) {
         rows.push(observation({
-          ...base, id: JSON.stringify(['queued', patch.id, cable.id]), ts: waiting.oldestAt ?? Number.NaN,
+          ...base, id: JSON.stringify(['queued', ...route]), ts: waiting.oldestAt ?? Number.NaN,
           outcome: 'pending', status: queuedCountText(waiting.rowCount),
         }))
       }
@@ -96,7 +100,7 @@ function patchActivity(data: Snapshot): Observation {
         }
         if (!isUndeliveredFault(reason.value)) continue
         rows.push(observation({
-          ...base, id: JSON.stringify(['undelivered', patch.id, cable.id, reason.value]), ts: one.lastAt,
+          ...base, id: JSON.stringify(['undelivered', ...route, reason.value]), ts: one.lastAt,
           outcome: 'attention', status: `${undeliveredText(reason.value)} · ${one.count}건`,
         }))
       }
@@ -111,7 +115,12 @@ function patchActivity(data: Snapshot): Observation {
 export function useConnectorPatchActivity(enabled = true) {
   const initial: PatchRead = enabled ? { kind: 'loading' } : { kind: 'ready', value: { rows: [], issue: null } }
   const [read, setRead] = useState<PatchRead>(initial)
-  const refresh = useCallback(() => { if (enabled) setRead({ kind: 'loading' }) }, [enabled])
+  const refresh = useCallback(() => {
+    // Keep a mounted log's page and selection during a same-session refresh.
+    // A failed read drops it, and a different saved route has a new row ID.
+    if (enabled) setRead(last => last.kind === 'loading' ? last
+      : { kind: 'loading', previous: last.kind === 'ready' ? last.value : undefined })
+  }, [enabled])
   useEffect(() => {
     if (read.kind !== 'loading') return
     const epoch = currentSessionEpoch()

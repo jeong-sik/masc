@@ -1,6 +1,8 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowDownLeft, ArrowUpRight, BellRing, Cable, CircleCheck, CircleDashed, CircleMinus, CircleX, Clock3, FileCode2, FormInput, MessageCircle, MessageCircleQuestion, Paperclip, Settings2, ShieldCheck, Timer, Webhook } from 'lucide-react'
 import { html } from '../../lib/html'
+import { createPreloadableLazy } from '../../lib/lazy-component'
+import { ErrorBoundary } from '../../components/common/error-boundary'
 import { addonSettingsPath, connectorTimelinePath, entityPath, keeperToolsPath, patchbayPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { IdentityMark } from '../../components/common/identity-mark'
@@ -26,6 +28,8 @@ const outcomeIcon = {
   withdrawn: CircleMinus, interrupted: CircleMinus, deferred: Clock3, unsettled: CircleDashed,
   pending: Clock3, attention: CircleMinus, observed: BellRing,
 } satisfies Record<Exclude<TimelineOutcome, 'signal'>, typeof Clock3>
+
+const cableHistory = createPreloadableLazy(() => import('./connector-cable-history').then(m => m.ConnectorCableHistory))
 
 export function ServiceMark({ id, label }: { id: string; label: string }) {
   if (id === 'masc-ask') return html`<${MessageCircleQuestion} size=${18} aria-hidden="true" />`
@@ -234,6 +238,10 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
           ${receipt?.label && receipt.service !== 'webhook' && html`
             <span className="ct-destination"><bdi>#${receipt.label}</bdi></span>`}
           ${row.flow === 'patch' && html`<bdi className="ct-destination">${row.cableId}</bdi>`}
+          ${row.flow === 'patch' && !personal && html`
+            <button type="button" className="ct-go" aria-expanded=${open}
+              aria-label=${[row.patchName, row.cableId, row.outcome === 'attention' ? row.status : row.operation, '통과 기록'].join(' · ')}
+              onClick=${() => toggle(row.id)}>통과 기록</button>`}
           ${row.flow === 'change' && html`<small className="ct-change-seq" title="이 구독에서 받은 순서">MCP · #${row.seq}</small>`}
           ${row.flow === 'patch' && html`<a className="ct-webhook-link ct-patch-open" href=${'#' + patchbayPath(row.patchId)}
             aria-label=${row.patchId + ' 패치 열기'}>패치 열기</a>`}
@@ -278,11 +286,17 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
         <${MessageSource} receipt=${receipt} personal=${personal === true} />`}
       ${row.flow === 'decision' && decisions && (!compact || row.outcome === 'waiting' || open)
         && html`<${DecisionPanel} row=${row.request ?? row} controls=${decisions} />`}
-      ${row.flow === 'patch' && !compact && html`
+      ${row.flow === 'patch' && (!compact || open) && html`
         <div className="ct-content ct-jacks">
           <small>현재 배선</small>
           <code><bdi>${row.from}</bdi></code> → <code><bdi>${row.to}</bdi></code>
         </div>`}
+      ${row.flow === 'patch' && !personal && open && html`
+        <${ErrorBoundary} label="케이블 통과 기록" severity="recoverable">
+          <${Suspense} fallback=${html`<span className="ct-content" role="status">통과 기록을 여는 중…</span>`}>
+            <${cableHistory.Component} key=${row.id} row=${row} />
+          <//>
+        <//>`}
       ${row.flow === 'tool' && !row.summary && (!compact || open) && html`<${TimelineBody} row=${row} renderResult=${renderResult} />`}
       ${receipt?.kind === 'webhook_in' && receipt.receiptId && html`
         <${WebhookReceiptRow} key=${receipt.receiptId} receipt=${receipt} surface="timeline" remember=${remember}

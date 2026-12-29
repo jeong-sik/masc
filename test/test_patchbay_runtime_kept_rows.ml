@@ -779,6 +779,7 @@ let test_history_deferral_reads_frozen_links_on_the_next_task () =
 
 let test_owned_patch_keeps_verification_wakes_with_its_owner () =
   let module F = Masc_test_rbac_fixture in
+  let module Replay = Test_patchbay_runtime_restart in
   with_workspace @@ fun ~base_path ~config_root ~config ->
   F.with_fixture ~base_path @@ fun fx ->
   F.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:"reviewer-id"
@@ -810,7 +811,6 @@ exclude_actor = false
 |} (Authz_types.User_id.to_string fx.worker_user_id));
   let producer = "reviewer" in
   let task_id = create_one config "Verify owned submission delivery" in
-  with_installed_runtime ~config @@ fun () ->
   let check_rows expected =
     let delivered = Replay.deliveries ~config in
     Alcotest.(check (list string)) "the owner's cable carries each exact verification"
@@ -830,11 +830,14 @@ exclude_actor = false
     Alcotest.(check (list string)) "the other cable was withheld for owner mismatch"
       expected withheld
   in
-  let first = submit_for_review config ~producer ~task_id in
+  let first = with_installed_runtime ~config (fun () ->
+    submit_for_review config ~producer ~task_id) in
   check_rows [first];
-  decide_task config ~task_id ~verification_id:first
-    ~verdict:(Masc_domain.Verdict_rejected { reason = "Correct the report"; flaws = None });
-  let corrected = resubmit config ~producer ~task_id in
+  with_installed_runtime ~config (fun () ->
+    decide_task config ~task_id ~verification_id:first
+      ~verdict:(Masc_domain.Verdict_rejected { reason = "Correct the report"; flaws = None }));
+  let corrected = with_installed_runtime ~config (fun () ->
+    resubmit config ~producer ~task_id) in
   Alcotest.(check bool) "the corrected submission has a new verification" true
     (not (String.equal first corrected));
   check_rows [first; corrected]

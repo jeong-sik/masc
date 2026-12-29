@@ -16,11 +16,12 @@ const runningTurn = {
 } satisfies RecordView
 
 function page(seq: number, connected = true, preview = runningTurn.line,
-  turn: RecordView | null = runningTurn, draft: Draft | null = null, keeperObserved = true) {
+  turn: RecordView | null = runningTurn, draft: Draft | null = null, keeperObserved = true,
+  turnDistrict?: District) {
   const empty: District = { state: 'ready', note: null, records: [] }
   const scene: Scene = {
     board: empty, candle: empty, goal: empty, task: empty,
-    turn: {
+    turn: turnDistrict ?? {
       ...empty, records: turn ? [{ ...turn, line: preview }] : [],
       observedKeepers: new Set(keeperObserved ? [runningTurn.title] : []),
     },
@@ -146,6 +147,27 @@ it('shows a dated report when a cited turn ends during the request, if the Keepe
 
   view.rerender(page(1, true, runningTurn.line, null, null, false))
   expect(view.queryByText('도구 이전 관측')).toBeNull()
+})
+
+it('keeps an open report mounted during a turn refresh and hides it on a failed read', async () => {
+  authSession.value = makeSignedInSession()
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => reviewed('관측 유지')))
+  const view = render(page(1))
+  await act(async () => { fireEvent.click(view.getByRole('button', { name: '지금 해설' })) })
+  const report = view.getByText('관측 유지').closest('article')!
+  const details = report.querySelector('details')!
+  details.open = true
+  const stale: District = { state: 'stale', note: null, records: [] }
+  view.rerender(page(1, true, runningTurn.line, runningTurn, null, true, {
+    ...stale, reportRead: { records: [runningTurn], observedKeepers: new Set([runningTurn.title]) },
+  }))
+  expect(view.getByText('관측 유지').closest('article')).toBe(report)
+  expect(details.open).toBe(true)
+
+  view.rerender(page(1))
+  expect(view.getByText('관측 유지').closest('article')).toBe(report)
+  view.rerender(page(1, true, runningTurn.line, runningTurn, null, true, stale))
+  expect(view.queryByText('관측 유지')).toBeNull()
 })
 
 it('keeps a question bound through tool activity and blocks it when its task link changes', () => {

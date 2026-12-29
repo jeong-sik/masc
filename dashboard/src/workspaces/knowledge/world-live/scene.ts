@@ -58,6 +58,8 @@ export interface District {
   readonly state: 'loading' | 'unavailable' | 'ready' | 'stale'
   readonly partial?: boolean
   readonly observedKeepers?: ReadonlySet<string>
+  /** Last successful read, used only for keeping an existing report on screen. */
+  readonly reportRead?: Pick<District, 'records' | 'observedKeepers'>
 }
 export type Scene = Readonly<Record<Place, District>>
 
@@ -73,12 +75,21 @@ function district<T>(obs: Observed<T>, build: (data: T) => District): District {
   return build(obs.data)
 }
 
+function liveDistrict<T>(obs: Observed<T>, build: (data: T) => District): District {
+  if (obs.kind === 'value' && obs.stale && !obs.refreshError) {
+    const prior = build(obs.data)
+    if (prior.state === 'ready') return { ...unread('stale'), reportRead: prior }
+    return prior
+  }
+  return district(obs, build)
+}
+
 function recent(a: RecordView, b: RecordView) {
   return (b.at ?? 0) - (a.at ?? 0) || a.key.localeCompare(b.key)
 }
 
 export function keepers({ turns, previews }: RunningTurnsRead): District {
-  return district(turns, rows => {
+  return liveDistrict(turns, rows => {
     const records: RecordView[] = []
     const observedKeepers = new Set<string>()
     let missing = 0
@@ -110,7 +121,7 @@ export function keepers({ turns, previews }: RunningTurnsRead): District {
 }
 
 export function tasks(obs: Observed<ExecutionTasks>): District {
-  return district(obs, data => {
+  return liveDistrict(obs, data => {
     if (data.retained) return unread('stale')
     const records = data.tasks.map((task): RecordView => ({
       key: `task:${task.id}`, place: 'task', title: task.title,
@@ -126,7 +137,7 @@ export function tasks(obs: Observed<ExecutionTasks>): District {
 }
 
 export function goals(obs: Observed<PlanningTasks>): District {
-  return district(obs, data => ready(data.goals.map(goal => ({
+  return liveDistrict(obs, data => ready(data.goals.map(goal => ({
     key: `goal:${goal.id}`, place: 'goal', title: goal.title,
     state: goal.phase, publicRef: goal.id, version: goal.title,
     line: `${goal.id} · ${goalPhaseLabel(goal.phase)}`, at: null,

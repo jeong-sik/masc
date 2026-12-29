@@ -85,8 +85,8 @@ export function sameRecord(a: RecordView, b: RecordView) {
 
 // The six reads are immutable and refresh independently. Compare changed
 // reads by identity and version, without re-sorting a room on every token.
-const indexes = new WeakMap<District, ReadonlyMap<string, RecordView>>()
-function index(district: District) {
+const indexes = new WeakMap<Pick<District, 'records'>, ReadonlyMap<string, RecordView>>()
+function index(district: Pick<District, 'records'>) {
   let rows = indexes.get(district)
   if (!rows) {
     rows = new Map(district.records.map(row => [row.key, row]))
@@ -116,11 +116,13 @@ export function reportVisibility(scene: Scene, selected: readonly RecordView[]):
   let past = false
   for (const row of selected) {
     const district = scene[row.place]
-    const visible = index(district).get(row.key)
+    const read = district.reportRead ?? (district.state === 'ready' ? district : null)
+    if (!read) return 'hidden'
+    const visible = index(read).get(row.key)
     if (visible && sameRecord(visible, row)) continue
     // A successful read for this Keeper can establish that the prior turn
     // is no longer active. A missing or failed Keeper read cannot.
-    if (!visible && row.place === 'turn' && district.state === 'ready' && district.observedKeepers?.has(row.title)) {
+    if (!visible && row.place === 'turn' && read.observedKeepers?.has(row.title)) {
       past = true
     } else {
       return 'hidden'

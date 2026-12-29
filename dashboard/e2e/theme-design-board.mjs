@@ -120,12 +120,12 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
         window.__counts={story:0,drawn:0,leaf:0,checks:0,updated:0}
         const d=window.__back={at:performance.now(),times:[],counts:[]}
         const obs=new MutationObserver(()=>{
-          if(!document.querySelector('.db-drawn .db-leaf img'))return
+          if(!document.querySelector('.db-drawn .db-leaf img')||document.querySelector('.db-table')?.style.display==='none')return
           d.show=+(performance.now()-d.at).toFixed(1)
           obs.disconnect()
           requestAnimationFrame(()=>requestAnimationFrame(()=>{d.after=+(performance.now()-d.at).toFixed(1)}))
         })
-        obs.observe(document.body,{childList:true,subtree:true})
+        obs.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['style']})
         const tick=()=>{
           d.times.push(+(performance.now()-d.at).toFixed(1))
           d.counts.push([window.__counts.story,window.__counts.drawn,window.__counts.leaf])
@@ -134,7 +134,7 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
         requestAnimationFrame(tick)
         history.back()
       })
-      await last.waitFor({state:'attached'})
+      await last.waitFor({state:'visible'})
       await table.locator('.db-drawn .db-leaf img').first().waitFor({state:'attached'})
       await page.waitForFunction(()=>window.__back?.after!==undefined && window.__back.times.length>=15)
       const returned=await table.evaluate(el=>{

@@ -347,3 +347,8 @@
 .ms-proposal-body [data-k=detail]{margin-bottom:5px;overflow-wrap:anywhere}
 .ms-proposal-body [role=status]:empty{display:none}
 .ms-proposal-actions [aria-pressed=true]{background:var(--selection-bg);border-color:var(--selection-border)}
+/* Temporary measurement applied with the same CSP as the source. */
+.ms-score[data-el=score][data-fold]{flex:0 0 0!important;min-height:0!important;max-height:0!important;height:0!important;pointer-events:none;overflow:hidden!important}
+.ms-score[data-el=score]>svg[data-tonly]>*{display:none!important}
+.ms-score[data-el=score]>svg[data-suspend]{display:none!important}
+.ms-score[data-el=score][data-cv]>svg{content-visibility:auto}

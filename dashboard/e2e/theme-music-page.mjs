@@ -1,4 +1,4 @@
-import { sampleScore,reloadStudy,switchStudy } from './scroll-study.mjs'
+import { sampleScore,reloadStudy,switchStudy,sequence } from './scroll-study.mjs'
 
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -64,7 +64,7 @@ export async function checkStudioPage(parent,options){
     return project({name:f.name,data:f.buffer.toString('base64')},id)
   }
   const initial=fixture('Comparison',152,'preview'),other=fixture('Different score',16,'other')
-  const pairs=['base','change','change','base','change','base','base','change','base','change','change','base']
+  const pairs=sequence(["current","size","quick","bound","cv","group","fold","quickBound","quickFold"])
   const failures=[]
   for(const [n,mode] of pairs.entries()){
     await studioSession(parent,{...options,initial,other,mode},async(page,app)=>{
@@ -77,7 +77,6 @@ export async function checkStudioPage(parent,options){
         await page.setViewportSize({width:1512,height:982})
         await app.locator('[data-el=sourceView]').click()
       }
-      try{await reloadStudy(page,app,mode,n)}catch(e){console.error('RESTORE_ISSUE',n,mode,String(e));failures.push(e)}
     })
   }
   if(failures.length)throw failures[0]

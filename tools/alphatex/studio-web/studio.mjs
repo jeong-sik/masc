@@ -650,7 +650,7 @@ export function mountStudio(host, bridge) {
       refreshSound()
     },
   })
-  const panel = trackPanel(ui, arrangement.repaint)
+  const panel = trackPanel(ui, arrangement)
   const roll = pianoRoll(ui.roll, palette, {
     interrupted: () => message(notices('편집할 음표나 구간이 바뀌어 끌기를 취소했습니다.')),
     add: (t, p) => editFromRoll(() => addNote({ tick: t, pitch: p, duration: step(), velocity: 96 })),
@@ -1395,7 +1395,7 @@ export function mountStudio(host, bridge) {
       marks,
       loop,
     })
-    panel.layout()
+    if(window.__mode==='current')panel.layout()
   }
   // An edit, an undo or a save can take picked notes away.
   function keepPicked() {
@@ -1450,27 +1450,7 @@ export function mountStudio(host, bridge) {
     ui.trackName.style.setProperty('--track', trackColor(Math.max(0, all().indexOf(track()))))
     drawSound()
     writeLabel(ui.count, String(all().length))
-    ui.rollTools.hidden = view === 'source'
-    ui.rollZoom.hidden = ui.rollOctave.hidden = ui.roll.hidden = view !== 'roll'
-    ui.undo.disabled = busy || !past.length
-    ui.redo.disabled = busy || !future.length
-    ui.scoreView.disabled = !track()
-    ui.sourceView.hidden = !score || !song.tracks.some((t) => t.id === selectedTrack)
-    ui.printHost.hidden = !track()
-    ui.printHost.inert = busy
-    for (const option of ui.profile.options) {
-      if (option.value !== 'slash' && option.value !== 'numbered') continue
-      option.disabled = view === 'source'
-      if (option.disabled && option.selected) ui.profile.value = 'score-tab'
-    }
-    ui.score.hidden = view !== 'source'
-    ui.profile.hidden = view === 'roll' || view === 'score' && track()?.channel === 9
-    ui.paperZoom.hidden = view !== 'score'
-    ui.editor.hidden = view === 'source' || !track()
-    ui.document.classList.toggle('is-scoring', view !== 'roll')
-    ui.sourceView.setAttribute('aria-pressed', String(view === 'source'))
-    ui.scoreView.setAttribute('aria-pressed', String(view === 'score'))
-    ui.rollView.setAttribute('aria-pressed', String(view === 'roll'))
+    updateTabVisibility()
     // A range goes on repeating when the last note in it is taken away.
     maxTick = Math.max(writtenEnd(timing, draft), loop?.endTick ?? 0)
     if (track()) {
@@ -2318,14 +2298,71 @@ export function mountStudio(host, bridge) {
     ui[field].oninput = drawSoundText
     ui[field].onchange = () => setSound(field, Number(ui[field].value))
   }
+  const trial=window.__mode
+  const trim=['quick','quickBound','quickFold'].includes(trial)
+  const group=trial==='group'
+  const virtual=group||trial==='bound'||trial==='quickBound'
+  const fold=['fold','quickFold'].includes(trial)
+  if(trial==='cv')ui.score.dataset.cv=''
+  let saved=[]
+  function expose(hold){
+    const root=ui.score
+    if(!virtual||!hold&&!saved.length||root.hidden)return
+    const y=root.scrollTop,h=root.clientHeight
+    if(!h)return
+    const rows=hold?[...root.querySelectorAll(':scope > svg')]:saved
+    saved=[]
+    for(const s of rows){
+      const t=parseFloat(s.style.top),b=t+parseFloat(s.getAttribute('height'))
+      const park=s.parentNode===root&&(b<y-h||t>y+2*h)&&(!group||s!==root.querySelector(':scope > svg:last-of-type'))
+      s.toggleAttribute(group?'data-suspend':'data-tonly',park)
+      if(park)saved.push(s)
+    }
+  }
+  if(virtual)ui.score.addEventListener('scroll',()=>expose(false),{passive:true})
+  function partial(){
+    updateTabVisibility()
+    drawRoll()
+    updateTime(tick)
+  }
+  function updateTabVisibility(){
+    ui.rollTools.hidden = view === 'source'
+    ui.rollZoom.hidden = ui.rollOctave.hidden = ui.roll.hidden = view !== 'roll'
+    ui.undo.disabled = busy || !past.length
+    ui.redo.disabled = busy || !future.length
+    ui.scoreView.disabled = !track()
+    ui.sourceView.hidden = !score || !song.tracks.some((t) => t.id === selectedTrack)
+    ui.printHost.hidden = !track()
+    ui.printHost.inert = busy
+    for (const option of ui.profile.options) {
+      if (option.value !== 'slash' && option.value !== 'numbered') continue
+      option.disabled = view === 'source'
+      if (option.disabled && option.selected) ui.profile.value = 'score-tab'
+    }
+    if(fold && score){
+      ui.score.hidden=false
+      ui.score.inert=view!=='source'
+      ui.score.toggleAttribute('data-fold',view!=='source')
+    }else ui.score.hidden = view !== 'source'
+    ui.profile.hidden = view === 'roll' || view === 'score' && track()?.channel === 9
+    ui.paperZoom.hidden = view !== 'score'
+    ui.editor.hidden = view === 'source' || !track()
+    ui.document.classList.toggle('is-scoring', view !== 'roll')
+    ui.sourceView.setAttribute('aria-pressed', String(view === 'source'))
+    ui.scoreView.setAttribute('aria-pressed', String(view === 'score'))
+    ui.rollView.setAttribute('aria-pressed', String(view === 'roll'))
+  }
   listen(ui.scoreView, () => {
+    expose(true)
     view = 'score'
-    render()
+    if(trim)partial()
+    else render()
     ui.paper.focus({ preventScroll: true })
   })
   listen(ui.sourceView, () => {
     view = 'source'
-    render()
+    if(trim)partial()
+    else render()
     drawScore()
   })
   listen(ui.rollView, () => {

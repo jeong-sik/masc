@@ -3,7 +3,7 @@ import { DesignStory as earlierStory } from './before-story'
 /** The design board of one installation: people compare drafts there and choose. */
 
 import { signal, type Signal } from '@preact/signals-react'
-import { useEffect } from 'react'
+import { Activity, useEffect } from 'react'
 import './design-board.css'
 import { authSession, currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
@@ -161,6 +161,18 @@ function DesignScreen({ board, query }: { board: Board; query: ResolvedRoute['qu
   const round = numberIn(query.round)
   if (round !== undefined) return html`<${DesignChoose} key=${`${design}:${round}`} board=${board} design=${design} round=${round} />`
   const draft = numberIn(query.draft)
+  if ((globalThis as any).__mode==='activity'){
+    const initialCompare = numberIn(query.compare)
+    const initialFrame = query.frame || undefined
+    const opened = draft===undefined ? null : html`<${DesignDraft} key=${design+'/'+draft} board=${board} design=${design} draft=${draft}
+       initialCompare=${initialCompare} initialFrame=${initialFrame} />`
+    return html`
+      <${Activity} mode=${draft===undefined?'visible':'hidden'}>
+        <${DesignStory} key=${design} board=${board} design=${design} />
+      <//>
+      ${opened}
+    `
+  }
   if (draft !== undefined) {
     const initialCompare = numberIn(query.compare)
     const initialFrame = query.frame || undefined

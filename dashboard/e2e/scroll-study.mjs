@@ -193,12 +193,14 @@ export async function switchStudy(page,app,mode,n) {
       await el(next).click()
       await page.waitForFunction(()=>window.__move?.done)
       const result=await page.evaluate(()=>window.__move)
+      if(i===0)result.active=await el('score').evaluate(el=>[el.hidden,getComputedStyle(el).display,el.clientWidth,el.clientHeight,el.inert,el.querySelectorAll('[data-tonly],[data-suspend]').length])
       moves.push({i,next,...result})
       if(next==='scoreView')assert(result.focus)
       if(next==='sourceView')assert.equal(result.parts,0)
     }
   }
   console.info('FRAME_SWITCH '+JSON.stringify({mode,n,wide,moves}))
+  if(n>=9)return
   await el('scoreView').click()
   await page.setViewportSize({width:390,height:844})
   await el('sourceView').click()

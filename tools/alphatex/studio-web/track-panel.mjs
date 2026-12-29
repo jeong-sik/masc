@@ -1,6 +1,6 @@
 // The same track list sits below a score and above the piano roll. Match
 // the direction of the grip to its edge. The list scrolls independently.
-export function trackPanel(ui, repaint) {
+export function trackPanel(ui, {list,repaint}) {
   const { tracks, toggleTracks: toggle, trackSize: grip, document: area } = ui
   tracks.id = 'ms-tracks-' + crypto.randomUUID()
   for (const control of [toggle, grip]) control.setAttribute('aria-controls', tracks.id)
@@ -90,6 +90,7 @@ export function trackPanel(ui, repaint) {
     else tracks.scrollTop = offset
     repaint()
   })
+  if(window.__mode!=='current')observer.observe(list)
   observer.observe(area)
   observer.observe(tracks)
   return {

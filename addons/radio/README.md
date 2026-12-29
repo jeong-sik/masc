@@ -1186,7 +1186,8 @@ failure. Start a new relay explicitly to follow a new sender. One failed
 downstream leaves the other receivers independent. Sender statistics
 cannot confirm reception. Pass `--links` to the disposable browser rehearsal
 to decode both protocols, check a second RTMP reader limited to 0.87×
-and deliberately drop a fourth link.
+and deliberately close an additional SRT and RTMP reader early.
+That rehearsal needs an FFmpeg build with the SRT and RTMP protocols.
 
 ### Check a timed relay at the receiving end
 
@@ -1215,6 +1216,8 @@ python3 -B scripts/radio-aircheck.py --port 19425 --channel main \
 
 This optional output copies the very same input packets into
 `reference.mp4` in the relay process. A slow disk can affect delivery.
+The relay stops both outputs on an FFmpeg error, including when the
+receiver disconnects while the local file is still writable.
 An interrupted relay can leave a partial file. Only a completed relay
 writes `sent.json`. Keep both files private with the receiver recording.
 
@@ -1242,7 +1245,6 @@ a file or whether an audience saw it. Content matching cannot certify
 material upstream of the relay, the wall clock delay or playback after
 a separate distribution step. Keep each receiver's own logs and
 recordings with the measurement.
-That rehearsal needs an FFmpeg build with the SRT and RTMP protocols.
 
 ### Compose a picture
 

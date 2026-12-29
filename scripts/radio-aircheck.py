@@ -15,7 +15,7 @@ import socket
 import struct
 import subprocess
 import time
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, suppress
 from datetime import UTC, datetime
 from fractions import Fraction
 from http.client import HTTPConnection, HTTPException
@@ -151,7 +151,6 @@ async def relay(
         if not seconds:
             raise ValueError("A reference requires a timed relay")
         reference = reference.absolute()
-        reference.mkdir(mode=0o700, parents=True)
     started = time.monotonic()
     started_at = datetime.now(UTC)
     drain = forwarded = None
@@ -193,6 +192,8 @@ async def transmit(
     port: int, channel: str, seconds: int | None, protocol: str, target: int, reference: Path | None,
 ) -> int:
     base, source = current(port, channel)
+    if reference:
+        reference.mkdir(mode=0o700, parents=True)
     match protocol:
         case "srt":
             # Live SRT normally drops any queued tail at close. Flush
@@ -239,11 +240,18 @@ async def transmit(
             "ffmpeg", "-nostdin", "-nostats", "-progress", "pipe:1", "-loglevel", "error", "-xerror", "-n",
             "-readrate", "1", *source_args, *duration, *streams, *mux, *archive,
             stdin=reader, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE if archive else None,
         )
-        cleanup.push_async_callback(stop, process)
-        if reader is not None:
-            reader.close()
-        out_us = await monitor_relay(process, port, channel, base)
+        errors = asyncio.create_task(stop_on_output_error(process))
+        try:
+            if reader is not None:
+                reader.close()
+            out_us = await monitor_relay(process, port, channel, base)
+        finally:
+            await stop(process)
+            error = await errors
+        if error:
+            raise RuntimeError(f"{protocol.upper()} output error. {error}")
         if process.returncode or not seconds or out_us / 1e6 < seconds - 1 / source["fps"]:
             raise RuntimeError(f"{protocol.upper()} ended at output timestamp {out_us / 1e6:.3f} s")
         if interleaver is not None:
@@ -251,6 +259,21 @@ async def transmit(
                 if await interleaver.wait():
                     raise RuntimeError("The SRT interleaver did not finish")
         return out_us
+
+
+async def stop_on_output_error(process: asyncio.subprocess.Process) -> str:
+    # With two outputs, FFmpeg 6.1 can keep writing the reference to the
+    # requested duration after losing the receiver, even with -xerror.
+    # Only errors go to stderr. Do not parse localized diagnostic text.
+    if process.stderr is None:
+        return ""
+    first = await process.stderr.read(4096)
+    if first:
+        with suppress(ProcessLookupError):
+            process.kill()
+        while await process.stderr.read(65536):
+            pass
+    return first.decode(errors="replace").strip()
 
 
 async def monitor_relay(process: asyncio.subprocess.Process, port: int, channel: str, base: str) -> int:

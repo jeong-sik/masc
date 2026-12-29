@@ -13,6 +13,7 @@ from itertools import pairwise
 from pathlib import Path
 
 ANALYSIS = ("nice", "-n", "10") if shutil.which("nice") else ()
+INTERRUPTED = ("interrupted", "srt-interrupted")
 
 
 def fingerprints(path: Path) -> tuple[list[str], list[str]]:
@@ -55,7 +56,7 @@ def compare(folder: Path, fps: int, receipts: list[dict]) -> None:
     (folder / "links.json").write_text(json.dumps(receipts, indent=2) + "\n")
     print(receipts, flush=True)
     for receipt in receipts:
-        interrupted = receipt["name"] == "interrupted"
+        interrupted = receipt["name"] in INTERRUPTED
         assert receipt["receiver_exit"] == 0 and (receipt["sender_exit"] != 0) == interrupted, receipt
         # At a clean bounded stop the receiver must keep the last
         # picture as well as the last complete AAC packet.
@@ -73,7 +74,8 @@ def compare(folder: Path, fps: int, receipts: list[dict]) -> None:
 def check_receiver_files(folder: Path, fps: int) -> None:
     """An orderly sender close by itself is never proof of the receiver's file."""
     script = Path(__file__).resolve().parents[2] / "scripts" / "radio-check-receiver.py"
-    assert not (folder / "reference-interrupted" / "sent.json").exists()
+    for name in INTERRUPTED:
+        assert not (folder / ("reference-" + name) / "sent.json").exists()
     for protocol in ("srt", "rtmp"):
         source = folder / ("reference-" + protocol)
         command = [sys.executable, "-B", script, "--reference", source, "--received", folder / (protocol + ".mp4")]
@@ -96,7 +98,7 @@ def check_receiver_files(folder: Path, fps: int) -> None:
 
 
 async def receive(script: Path, radio: int, folder: Path, name: str) -> dict:
-    srt = name == "srt"
+    srt = name in ("srt", "srt-interrupted")
     with socket.socket(type=socket.SOCK_DGRAM if srt else socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -105,9 +107,11 @@ async def receive(script: Path, radio: int, folder: Path, name: str) -> dict:
     else:
         pace = ["-readrate", "0.87"] if name == "rtmp-slow" else []
         source = ["-listen", "1", "-timeout", "12", *pace, "-i", f"rtmp://127.0.0.1:{port}/live/main"]
-    # Close one established RTMP link after four seconds. Its caller must
-    # fail while the other links and both HLS playlists keep advancing.
-    stop = ["-t", "4"] if name == "interrupted" else []
+    # Close one receiver of each protocol after four seconds. Request
+    # more than the fixture lifetime so a sender that keeps recording
+    # to disk after receiver loss cannot pass by reaching its time limit.
+    stop = ["-t", "4"] if name in INTERRUPTED else []
+    seconds = "60" if name in INTERRUPTED else "16"
     save = [] if name == "rtmp-slow" else ["--save-reference", folder / ("reference-" + name)]
     processes = []
     try:
@@ -118,7 +122,7 @@ async def receive(script: Path, radio: int, folder: Path, name: str) -> dict:
         )
         processes.append(listener)
         sender = await asyncio.create_subprocess_exec(
-            sys.executable, "-B", script, "--port", str(radio), "--channel", "main", "--seconds", "16",
+            sys.executable, "-B", script, "--port", str(radio), "--channel", "main", "--seconds", seconds,
             "--srt-port" if srt else "--rtmp-port", str(port), *save,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
@@ -142,6 +146,19 @@ async def receive(script: Path, radio: int, folder: Path, name: str) -> dict:
 
 async def exercise(script: Path, port: int, folder: Path) -> list[dict]:
     async with asyncio.TaskGroup() as group:
-        names = ("srt", "rtmp", "rtmp-slow", "interrupted")
+        names = ("srt", "rtmp", "rtmp-slow", *INTERRUPTED)
         jobs = [group.create_task(receive(script, port, folder, name)) for name in names]
+    # The other channel has no live studio. The operator must still be
+    # able to reuse the requested path after correcting the channel.
+    absent = folder / "inactive-channel"
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        receiver = sock.getsockname()[1]
+        failed = await asyncio.create_subprocess_exec(
+            sys.executable, "-B", script, "--port", str(port), "--channel", "cinema", "--seconds", "1",
+            "--rtmp-port", str(receiver), "--save-reference", absent,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        output, error = await failed.communicate()
+        assert failed.returncode == 1 and not output and error and not absent.exists(), error
     return [job.result() for job in jobs]

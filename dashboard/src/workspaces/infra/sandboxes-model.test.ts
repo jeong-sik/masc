@@ -133,11 +133,27 @@ describe('decodeSandboxFleetResult', () => {
     const fleet = fleetOf({
       sshPools: [
         makePool({
-          keeperSessions: [{ keeper: ' a ' }, { keeper: 'a' }, { keeper: '  ' }, { keeper: 'b' }],
+          keeperSessions: [' a ', 'a', '  ', 'b'].map(keeper => ({ keeper, lastDispatch: null })),
         }),
       ],
     })
     expect(fleet.pools[0]!.keepers).toEqual(['a', 'b'])
+  })
+
+  it('withholds the latest command if an observation cannot be ordered or decoded', () => {
+    for (const lastDispatch of [
+      { __typename: '%other' },
+      { __typename: 'SandboxDispatchFailed', atUnix: 0, failure: 'TRANSPORT_FAILED' },
+    ] as const) {
+      const pool = makePool({ keeperSessions: [
+        { keeper: 'known', lastDispatch: {
+          __typename: 'SandboxPayloadFinished', atUnix: 1_760_000_222, processStatus: 'EXITED', code: 0,
+        } },
+        { keeper: 'uncertain', lastDispatch },
+      ] })
+      const fleet = fleetOf({ sshPools: [pool] })
+      expect(fleet.pools[0]!.lastDispatch.kind).toBe('unknown')
+    }
   })
 
   it('fails closed on invalid volumeGcReportJson / hostStorageJson or %other result union', () => {
@@ -199,7 +215,8 @@ describe('reachabilityWord', () => {
 describe('poolShimWord', () => {
   type ShimProbe = FleetSnapshot['sshPools'][number]['shimProbe']
   const wordOf = (shimProbe: ShimProbe) => poolShimWord(fleetOf({ sshPools: [makePool({ shimProbe })] }).pools[0]!)
-  const answered = (shimParity: FleetSnapshot['shimParity']): ShimProbe => ({ __typename: 'SandboxShimProbeAnswered', shimParity })
+  const answered = (shimParity: FleetSnapshot['shimParity']): ShimProbe =>
+    ({ __typename: 'SandboxShimProbeAnswered', shimParity, observedAtUnix: 1_760_000_001 })
 
   it('warns of a shim that is not the server\'s own, and names both builds', () => {
     const other = wordOf(answered({ __typename: 'SandboxShimMismatch', shimIdentity: 'old/clean', serverIdentity: 'new/clean' }))

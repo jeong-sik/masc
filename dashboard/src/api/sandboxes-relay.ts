@@ -133,6 +133,7 @@ export const sandboxesRelayFleetQuery = graphql`
           shimProbe {
             __typename
             ... on SandboxShimProbeAnswered {
+              observedAtUnix
               shimParity {
                 __typename
                 ... on SandboxShimMatched {
@@ -159,6 +160,18 @@ export const sandboxesRelayFleetQuery = graphql`
           }
           keeperSessions {
             keeper
+            lastDispatch {
+              __typename
+              ... on SandboxPayloadFinished {
+                atUnix
+                processStatus
+                code
+              }
+              ... on SandboxDispatchFailed {
+                atUnix
+                failure
+              }
+            }
           }
         }
         sshShimsNotPlaced {

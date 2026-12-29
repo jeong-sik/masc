@@ -214,7 +214,21 @@ describe('Infra > Sandboxes priority sort and / filter UX', () => {
         ...SAMPLE_FLEET,
         ssh_pools: [
           { ...pool, pool_name: 'firecracker-in-name', channel: 'SHELL' },
-          { ...pool, pool_name: 'lab', channel: 'FIRECRACKER_DEFAULT' },
+          {
+            ...pool, pool_name: 'lab', channel: 'FIRECRACKER_DEFAULT',
+            shim_probe: {
+              status: 'answered', observed_at_unix: 1_760_000_005,
+              shim_parity: { status: 'mismatch', shim_identity: 'old/clean', server_identity: 'new/clean' },
+            },
+            keeper_sessions: [
+              { keeper: 'ran-later', last_dispatch: {
+                __typename: 'SandboxPayloadFinished', atUnix: 1_760_000_009, processStatus: 'EXITED', code: 0,
+              } },
+              { keeper: 'failed-earlier', last_dispatch: {
+                __typename: 'SandboxDispatchFailed', atUnix: 1_760_000_008, failure: 'REMOTE_TIMEOUT',
+              } },
+            ],
+          },
           { ...pool, pool_name: 'manual-box', channel: 'FIRECRACKER_POOL', keeper_sessions: [] },
         ],
       }))
@@ -225,18 +239,116 @@ describe('Infra > Sandboxes priority sort and / filter UX', () => {
     const [primary, manual] = summary.querySelectorAll('.sbx-fc-row')
     expect(summary.textContent).not.toContain('firecracker-in-name')
     expect(primary?.textContent).toContain('새 Keeper 기본')
-    expect(primary?.textContent).toContain('배정 Keeper 1')
+    expect(primary?.textContent).toContain('배정 Keeper 2')
     expect(primary?.textContent).toContain('동시 요청 한도 8')
+    const latest = primary?.querySelector('.sbx-fc-evidence .sbx-inline')
+    expect(latest?.textContent).toContain('ran-later')
+    expect(latest?.textContent).toContain('명령 정상 종료')
+    expect(latest?.textContent).not.toContain('failed-earlier')
+    const warnings = primary?.querySelector('details')
+    warnings?.querySelector('summary')?.click()
+    expect(warnings?.open).toBe(true)
+    expect(warnings?.querySelector('li')?.textContent).toMatch(/failed-earlier\s*명령 전달 오류/)
+    expect(warnings?.querySelector('li')?.textContent).toContain('원격 대기 시간 초과')
+    expect(warnings?.textContent).not.toContain('ran-later')
+    expect(primary?.textContent).toContain('마지막 게스트 점검 응답')
+    expect(primary?.textContent).toContain('마지막 점검에서 본 빌드 불일치')
     expect(primary?.textContent).not.toContain('실행 중')
     expect(manual?.textContent).toContain('직접 선택')
     expect(manual?.textContent).toContain('배정 Keeper 0')
-    summary.querySelector('summary')!.click()
-    expect(summary.querySelector('details')?.open).toBe(true)
-    expect(summary.textContent).toContain('--workspace-pool status')
+    expect(manual?.textContent).toContain('배정된 Keeper가 없습니다')
+    expect(manual?.querySelector('.sbx-fc-evidence .sbx-word')?.getAttribute('data-tone')).toBe('muted')
+    expect(manual?.textContent).toContain('게스트 응답 확인 전')
+    expect(manual?.querySelector('.sbx-fc-evidence time')).toBeNull()
+    expect(manual?.querySelector('.sbx-fc-evidence')?.textContent).not.toContain('마지막 점검에서 본 빌드')
+    const guide = summary.querySelector<HTMLDetailsElement>('.sbx-fc-guide')!
+    guide.querySelector('summary')!.click()
+    expect(guide.open).toBe(true)
+    expect(warnings?.open).toBe(true)
+    expect(guide.textContent).toContain('--workspace-pool status')
     await setFilter('새 Keeper 기본')
     expect(rowTexts('sandbox-ssh-pools')).toHaveLength(1)
     expect(summary.textContent).not.toContain('manual-box')
     expect(summary.textContent).toContain('lab')
+  })
+
+  it.each([
+    ['exit', { __typename: 'SandboxPayloadFinished', atUnix: 1_760_000_300, processStatus: 'EXITED', code: 12 }, '명령 종료 코드 12'],
+    ['dispatch', { __typename: 'SandboxDispatchFailed', atUnix: 1_760_000_300, failure: 'SHIM_REFUSED' }, '명령 전달 오류'],
+    ['unseen', null, '확인된 명령 기록이 없습니다'],
+  ] as const)('separates %s from a successful worker connection', async (_, last_dispatch, label) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
+      return jsonResponse(sandboxesFleetFromLegacy({
+        ...SAMPLE_FLEET,
+        ssh_pools: [{ ...SAMPLE_FLEET.ssh_pools[0], channel: 'FIRECRACKER_POOL',
+          keeper_sessions: [{ keeper: 'experiment', last_dispatch }] }],
+      }))
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => expect(container.querySelector('.sbx-fc-row')?.textContent).toContain(label))
+    const content = container.querySelector('.sbx-fc-row')!.textContent
+    expect(content).toContain('워커 SSH')
+    expect(content).not.toContain('명령 정상 종료')
+  })
+
+  it('keeps an undated failure on a partial read without claiming the full count or a timestamp', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
+      return jsonResponse(sandboxesFleetFromLegacy({
+        ...SAMPLE_FLEET,
+        unobserved_reasons: [{ scope: 'keeper:unknown', reason: 'cannot read Keeper' }],
+        ssh_pools: [{ ...SAMPLE_FLEET.ssh_pools[0], channel: 'FIRECRACKER_POOL',
+          keeper_sessions: [{ keeper: 'partial', last_dispatch: {
+            __typename: 'SandboxDispatchFailed', atUnix: 0, failure: 'TRANSPORT_FAILED',
+          } }] }],
+      }))
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => expect(container.querySelector('.sbx-fc-row details')).not.toBeNull())
+    const row = container.querySelector('.sbx-fc-row')!
+    expect(row.textContent).toContain('배정 목록 미확인')
+    const warnings = row.querySelector('details')!
+    expect(warnings.querySelector('summary')?.textContent).toContain('확인한 기록 중 1건')
+    warnings.querySelector('summary')!.click()
+    expect(warnings.open).toBe(true)
+    expect(warnings.querySelector('li')?.textContent).toMatch(/partial.*연결 오류.*시각 미확인/s)
+    expect(warnings.querySelector('time')).toBeNull()
+  })
+
+  it.each(['SHELL', 'FIRECRACKER_POOL'])('avoids zero assignments on incomplete %s inventory', async (channel) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
+      return jsonResponse(sandboxesFleetFromLegacy({
+        ...SAMPLE_FLEET,
+        unobserved_reasons: [{ scope: 'keeper:unknown', reason: 'cannot read Keeper' }],
+        ssh_pools: [{ ...SAMPLE_FLEET.ssh_pools[0], channel, keeper_sessions: [] }],
+      }))
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => expect(rowTexts('sandbox-ssh-pools')).toHaveLength(1))
+    const row = container.querySelector('.sbx-fc-row')
+    if (channel === 'SHELL') {
+      expect(row).toBeNull()
+      expect(container.querySelector('.sbx-fc-help')).toBeNull()
+    } else {
+      expect(row?.textContent).toContain('배정 Keeper 확인 필요')
+      expect(row?.textContent).toContain('최근 실행 확인 필요')
+      expect(row?.textContent).not.toContain('배정된 Keeper가 없습니다')
+    }
+  })
+
+  it('offers the setup guide with a complete shell-only inventory, without inventing a pool', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
+      jsonResponse(isSandboxesFleetGqlUrl(String(input)) ? sandboxesFleetFromLegacy(SAMPLE_FLEET) : {}),
+    ) as typeof fetch
+    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => expect(container.querySelector('.sbx-fc-help summary')).not.toBeNull())
+    expect(container.querySelector('.sbx-fc-row')).toBeNull()
+    container.querySelector<HTMLElement>('.sbx-fc-help summary')!.click()
+    expect(container.querySelector('.sbx-fc-help details')?.hasAttribute('open')).toBe(true)
+    await setFilter('tokyo-pool')
+    expect(container.querySelector('.sbx-fc-help')).toBeNull()
   })
 
   it('says which SSH server runs another shim, and which machine folder kept its old one', async () => {

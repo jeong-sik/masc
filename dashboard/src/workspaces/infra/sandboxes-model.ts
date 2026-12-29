@@ -96,7 +96,7 @@ export interface Reachability {
 /** What the shim on an SSH server last said of itself. The server asks when a
  *  Keeper first runs a command there. */
 export type PoolShim =
-  | { readonly kind: 'answered'; readonly parity: ShimParity }
+  | { readonly kind: 'answered'; readonly parity: ShimParity; readonly observedAt: number | null }
   | { readonly kind: 'failed'; readonly detail: string | null }
   | { readonly kind: 'not_asked' }
   | { readonly kind: 'unknown'; readonly raw: string }
@@ -117,6 +117,8 @@ export interface SshPool {
   /** The Keepers bound to the pool's endpoint, each once. Null when the row
    *  has no `keeper_sessions`. */
   readonly keepers: readonly string[] | null
+  readonly lastDispatch: PoolDispatch
+  readonly keeperDispatches: readonly (ObservedDispatch | UndatedDispatch)[]
 }
 
 /** A machine folder on this host that kept its old shim when the server
@@ -204,6 +206,52 @@ type FleetSnapshot = Extract<SandboxFleetRelayResult, { readonly __typename: 'Sa
 type RelayShimParity = FleetSnapshot['shimParity']
 type RelayGuest = FleetSnapshot['microvmGuests'][number]
 type RelayPool = FleetSnapshot['sshPools'][number]
+type Dispatch = NonNullable<RelayPool['keeperSessions'][number]['lastDispatch']>
+type ObservedDispatch = {
+  readonly kind: 'observed'
+  readonly keeper: string
+  readonly event: Exclude<Dispatch, { readonly __typename: '%other' }>
+}
+type UndatedDispatch = Omit<ObservedDispatch, 'kind'> & { readonly kind: 'undated' }
+type PoolDispatch =
+  | { readonly kind: 'unseen' }
+  | { readonly kind: 'unknown'; readonly raw: string }
+  | ObservedDispatch
+
+// The per-Keeper process result is independent of the SSH and shim probes.
+// A missing timestamp cannot be ordered against a known event in the pool.
+function dispatchEvidence(sessions: RelayPool['keeperSessions']): Pick<SshPool, 'lastDispatch' | 'keeperDispatches'> {
+  let latest: ObservedDispatch | undefined
+  let unknown: string | undefined
+  const byKeeper = new Map<string, ObservedDispatch>()
+  const undated = new Map<string, UndatedDispatch>()
+  for (const session of sessions) {
+    const event = session.lastDispatch
+    if (event == null) continue
+    if (event.__typename !== 'SandboxPayloadFinished' && event.__typename !== 'SandboxDispatchFailed') {
+      unknown ??= event.__typename
+      continue
+    }
+    const keeper = text(session.keeper)
+    if (!keeper) {
+      unknown ??= '실행 기록의 Keeper를 확인할 수 없습니다.'
+      continue
+    }
+    if (!Number.isFinite(event.atUnix) || event.atUnix <= 0) {
+      unknown ??= '실행 기록의 시각을 확인할 수 없습니다.'
+      undated.set(keeper, { kind: 'undated', keeper, event })
+      continue
+    }
+    const observed: ObservedDispatch = { kind: 'observed', keeper, event }
+    const previous = byKeeper.get(keeper)
+    if (!previous || event.atUnix > previous.event.atUnix) byKeeper.set(keeper, observed)
+    if (!latest || event.atUnix > latest.event.atUnix) latest = observed
+  }
+  return {
+    lastDispatch: unknown === undefined ? latest ?? { kind: 'unseen' } : { kind: 'unknown', raw: unknown },
+    keeperDispatches: [...byKeeper.values(), ...undated.values()],
+  }
+}
 
 function text(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
@@ -407,7 +455,7 @@ function decodeReachability(reach: RelayPool['reachability']): Reachability {
 function decodePoolShim(probe: RelayPool['shimProbe']): PoolShim {
   switch (probe.__typename) {
     case 'SandboxShimProbeAnswered':
-      return { kind: 'answered', parity: decodeShimParity(probe.shimParity) }
+      return { kind: 'answered', parity: decodeShimParity(probe.shimParity), observedAt: asFiniteNumber(probe.observedAtUnix) }
     case 'SandboxShimProbeFailed':
       return { kind: 'failed', detail: text(probe.detail) }
     case 'SandboxShimProbeNotAsked':
@@ -555,6 +603,7 @@ export function decodeSandboxFleetResult(
             reachability: decodeReachability(pool.reachability),
             shim: decodePoolShim(pool.shimProbe),
             keepers: distinctNames(pool.keeperSessions.map((session) => session.keeper)),
+            ...dispatchEvidence(pool.keeperSessions),
           })),
           shimsNotPlaced: rawShimsNotPlaced.map((row) => ({
             folder: text(row.folder),

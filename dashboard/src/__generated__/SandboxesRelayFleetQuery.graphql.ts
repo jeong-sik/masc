@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<feed06c2caaa66ea7ee206f26cf27b54>>
- * @relayHash 554e226c5071badef9bcb2f228d9c84e
+ * @generated SignedSource<<9286aac492a264445cf0804c3bb03a14>>
+ * @relayHash 2032443424f2394fc07cbffdc4ff81f7
  * @lightSyntaxTransform
  */
 
@@ -8,14 +8,16 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID e16d3ba5f0e87028df1337f03094b0975b40a17d6d809b3434a628f850f42b86
+// @relayRequestID 32cb5a613de04605d721f92c08b831ec503c24abf2253747709d3fe22e75bd9e
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperCleanupOutcome = "DEFERRED" | "FAILED" | "NOT_RUNNING" | "RECLAIMED" | "%future added value";
 export type KeeperCleanupStep = "GUEST_BUILDS" | "REMOTE_WORKSPACE" | "%future added value";
+export type SandboxDispatchFailure = "LOCAL_TIMEOUT" | "REMOTE_TIMEOUT" | "SHIM_REFUSED" | "TRAILER_DISAGREEMENT" | "TRANSPORT_FAILED" | "%future added value";
 export type SandboxGuestPresence = "ABSENT" | "PRESENT" | "PROBE_PENDING" | "RUNNING" | "STOPPED" | "UNAVAILABLE" | "%future added value";
 export type SandboxNetworkMode = "INHERIT" | "NONE" | "POLICY" | "%future added value";
 export type SandboxProbeKind = "ERROR" | "FRESH" | "STALE" | "WARMING" | "%future added value";
+export type SandboxProcessStatus = "EXITED" | "SIGNALED" | "STOPPED" | "%future added value";
 export type SandboxSshBindingState = "CATALOG_UNAVAILABLE" | "ENDPOINT_UNKNOWN" | "UNBOUND" | "%future added value";
 export type SandboxSshChannel = "FIRECRACKER_DEFAULT" | "FIRECRACKER_POOL" | "SHELL" | "%future added value";
 export type SandboxesRelayFleetQuery$variables = Record<PropertyKey, never>;
@@ -135,6 +137,20 @@ export type SandboxesRelayFleetQuery$data = {
       readonly host: string;
       readonly keeperSessions: ReadonlyArray<{
         readonly keeper: string;
+        readonly lastDispatch: {
+          readonly __typename: "SandboxDispatchFailed";
+          readonly atUnix: number;
+          readonly failure: SandboxDispatchFailure;
+        } | {
+          readonly __typename: "SandboxPayloadFinished";
+          readonly atUnix: number;
+          readonly code: number | null | undefined;
+          readonly processStatus: SandboxProcessStatus;
+        } | {
+          // This will never be '%other', but we need some
+          // value in case none of the concrete values match.
+          readonly __typename: "%other";
+        } | null | undefined;
       }>;
       readonly maxSessions: number;
       readonly note: string | null | undefined;
@@ -157,6 +173,7 @@ export type SandboxesRelayFleetQuery$data = {
       readonly remoteRoot: string;
       readonly shimProbe: {
         readonly __typename: "SandboxShimProbeAnswered";
+        readonly observedAtUnix: number;
         readonly shimParity: {
           readonly __typename: "SandboxShimMatched";
           readonly buildIdentity: string;
@@ -336,17 +353,24 @@ v7 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "reason",
+  "name": "atUnix",
   "storageKey": null
 },
 v8 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
+  "name": "reason",
+  "storageKey": null
+},
+v9 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
   "name": "step",
   "storageKey": null
 },
-v9 = [
+v10 = [
   {
     "alias": null,
     "args": null,
@@ -638,6 +662,13 @@ v9 = [
                   {
                     "kind": "InlineFragment",
                     "selections": [
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "observedAtUnix",
+                        "storageKey": null
+                      },
                       (v3/*:: as any*/)
                     ],
                     "type": "SandboxShimProbeAnswered",
@@ -674,7 +705,56 @@ v9 = [
                 "name": "keeperSessions",
                 "plural": true,
                 "selections": [
-                  (v4/*:: as any*/)
+                  (v4/*:: as any*/),
+                  {
+                    "alias": null,
+                    "args": null,
+                    "concreteType": null,
+                    "kind": "LinkedField",
+                    "name": "lastDispatch",
+                    "plural": false,
+                    "selections": [
+                      (v0/*:: as any*/),
+                      {
+                        "kind": "InlineFragment",
+                        "selections": [
+                          (v7/*:: as any*/),
+                          {
+                            "alias": null,
+                            "args": null,
+                            "kind": "ScalarField",
+                            "name": "processStatus",
+                            "storageKey": null
+                          },
+                          {
+                            "alias": null,
+                            "args": null,
+                            "kind": "ScalarField",
+                            "name": "code",
+                            "storageKey": null
+                          }
+                        ],
+                        "type": "SandboxPayloadFinished",
+                        "abstractKey": null
+                      },
+                      {
+                        "kind": "InlineFragment",
+                        "selections": [
+                          (v7/*:: as any*/),
+                          {
+                            "alias": null,
+                            "args": null,
+                            "kind": "ScalarField",
+                            "name": "failure",
+                            "storageKey": null
+                          }
+                        ],
+                        "type": "SandboxDispatchFailed",
+                        "abstractKey": null
+                      }
+                    ],
+                    "storageKey": null
+                  }
                 ],
                 "storageKey": null
               }
@@ -696,7 +776,7 @@ v9 = [
                 "name": "folder",
                 "storageKey": null
               },
-              (v7/*:: as any*/)
+              (v8/*:: as any*/)
             ],
             "storageKey": null
           },
@@ -768,7 +848,7 @@ v9 = [
                 "name": "scope",
                 "storageKey": null
               },
-              (v7/*:: as any*/)
+              (v8/*:: as any*/)
             ],
             "storageKey": null
           }
@@ -832,7 +912,7 @@ v9 = [
             "plural": true,
             "selections": [
               (v4/*:: as any*/),
-              (v7/*:: as any*/)
+              (v8/*:: as any*/)
             ],
             "storageKey": null
           },
@@ -844,7 +924,7 @@ v9 = [
             "name": "steps",
             "plural": true,
             "selections": [
-              (v8/*:: as any*/),
+              (v9/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -874,7 +954,7 @@ v9 = [
         "plural": true,
         "selections": [
           (v4/*:: as any*/),
-          (v8/*:: as any*/),
+          (v9/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -882,7 +962,7 @@ v9 = [
             "name": "outcome",
             "storageKey": null
           },
-          (v7/*:: as any*/),
+          (v8/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -952,7 +1032,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "SandboxesRelayFleetQuery",
-    "selections": (v9/*:: as any*/),
+    "selections": (v10/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -961,19 +1041,19 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "SandboxesRelayFleetQuery",
-    "selections": (v9/*:: as any*/)
+    "selections": (v10/*:: as any*/)
   },
   "params": {
-    "cacheID": "554e226c5071badef9bcb2f228d9c84e",
-    "id": "e16d3ba5f0e87028df1337f03094b0975b40a17d6d809b3434a628f850f42b86",
+    "cacheID": "2032443424f2394fc07cbffdc4ff81f7",
+    "id": "32cb5a613de04605d721f92c08b831ec503c24abf2253747709d3fe22e75bd9e",
     "metadata": {},
     "name": "SandboxesRelayFleetQuery",
     "operationKind": "query",
-    "text": "query SandboxesRelayFleetQuery {\n  sandboxes {\n    __typename\n    ... on SandboxFleetPending {\n      pending\n    }\n    ... on SandboxFleetUnavailable {\n      message\n    }\n    ... on SandboxFleetSnapshot {\n      probeState {\n        kind\n        measuredAtUnix\n        error\n      }\n      shimParity {\n        __typename\n        ... on SandboxShimMatched {\n          buildIdentity\n        }\n        ... on SandboxShimMismatch {\n          shimIdentity\n          serverIdentity\n        }\n        ... on SandboxShimUndeclared {\n          undeclared\n        }\n        ... on SandboxShimUnavailable {\n          detail\n        }\n      }\n      microvmGuests {\n        keeper\n        guestName\n        presence\n        backend\n        networkMode\n        guestSize {\n          cpus\n          memoryMib\n        }\n        agentSocket {\n          __typename\n          ... on SandboxSocketPresent {\n            pathBasename\n          }\n          ... on SandboxSocketAbsent {\n            pathBasename\n          }\n          ... on SandboxSocketNonSocket {\n            fileKind\n          }\n          ... on SandboxSocketUnreadable {\n            unreadable\n          }\n        }\n        shimParity {\n          __typename\n          ... on SandboxShimMatched {\n            buildIdentity\n          }\n          ... on SandboxShimMismatch {\n            shimIdentity\n            serverIdentity\n          }\n          ... on SandboxShimUndeclared {\n            undeclared\n          }\n          ... on SandboxShimUnavailable {\n            detail\n          }\n        }\n      }\n      sshPools {\n        poolName\n        channel\n        host\n        port\n        unixUser\n        remoteRoot\n        note\n        maxSessions\n        reachability {\n          __typename\n          ... on SandboxSshProbePending {\n            pending\n          }\n          ... on SandboxSshReachable {\n            rttMs\n          }\n          ... on SandboxSshUnreachable {\n            detail\n          }\n        }\n        shimProbe {\n          __typename\n          ... on SandboxShimProbeAnswered {\n            shimParity {\n              __typename\n              ... on SandboxShimMatched {\n                buildIdentity\n              }\n              ... on SandboxShimMismatch {\n                shimIdentity\n                serverIdentity\n              }\n              ... on SandboxShimUndeclared {\n                undeclared\n              }\n              ... on SandboxShimUnavailable {\n                detail\n              }\n            }\n          }\n          ... on SandboxShimProbeFailed {\n            detail\n          }\n          ... on SandboxShimProbeNotAsked {\n            notAsked\n          }\n        }\n        keeperSessions {\n          keeper\n        }\n      }\n      sshShimsNotPlaced {\n        folder\n        reason\n      }\n      sshUnboundKeepers {\n        keeper\n        bindingState\n        remoteEndpoint\n      }\n      dockerKeepers {\n        keeper\n        networkMode\n      }\n      volumeGcReportJson\n      hostStorageJson\n      unobservedReasons {\n        scope\n        reason\n      }\n    }\n  }\n  keeperCleanup {\n    pass {\n      startedAt\n      owners\n      scheduled\n      stillRunning\n      unreadable {\n        keeper\n        reason\n      }\n      steps {\n        step\n        enabled\n        selected\n      }\n    }\n    results {\n      keeper\n      step\n      outcome\n      reason\n      needsLook\n      removed\n      notRemoved\n      kept\n      freedBytes\n      availableBytes\n      finishedAt\n      reclaimedAt\n    }\n  }\n}\n"
+    "text": "query SandboxesRelayFleetQuery {\n  sandboxes {\n    __typename\n    ... on SandboxFleetPending {\n      pending\n    }\n    ... on SandboxFleetUnavailable {\n      message\n    }\n    ... on SandboxFleetSnapshot {\n      probeState {\n        kind\n        measuredAtUnix\n        error\n      }\n      shimParity {\n        __typename\n        ... on SandboxShimMatched {\n          buildIdentity\n        }\n        ... on SandboxShimMismatch {\n          shimIdentity\n          serverIdentity\n        }\n        ... on SandboxShimUndeclared {\n          undeclared\n        }\n        ... on SandboxShimUnavailable {\n          detail\n        }\n      }\n      microvmGuests {\n        keeper\n        guestName\n        presence\n        backend\n        networkMode\n        guestSize {\n          cpus\n          memoryMib\n        }\n        agentSocket {\n          __typename\n          ... on SandboxSocketPresent {\n            pathBasename\n          }\n          ... on SandboxSocketAbsent {\n            pathBasename\n          }\n          ... on SandboxSocketNonSocket {\n            fileKind\n          }\n          ... on SandboxSocketUnreadable {\n            unreadable\n          }\n        }\n        shimParity {\n          __typename\n          ... on SandboxShimMatched {\n            buildIdentity\n          }\n          ... on SandboxShimMismatch {\n            shimIdentity\n            serverIdentity\n          }\n          ... on SandboxShimUndeclared {\n            undeclared\n          }\n          ... on SandboxShimUnavailable {\n            detail\n          }\n        }\n      }\n      sshPools {\n        poolName\n        channel\n        host\n        port\n        unixUser\n        remoteRoot\n        note\n        maxSessions\n        reachability {\n          __typename\n          ... on SandboxSshProbePending {\n            pending\n          }\n          ... on SandboxSshReachable {\n            rttMs\n          }\n          ... on SandboxSshUnreachable {\n            detail\n          }\n        }\n        shimProbe {\n          __typename\n          ... on SandboxShimProbeAnswered {\n            observedAtUnix\n            shimParity {\n              __typename\n              ... on SandboxShimMatched {\n                buildIdentity\n              }\n              ... on SandboxShimMismatch {\n                shimIdentity\n                serverIdentity\n              }\n              ... on SandboxShimUndeclared {\n                undeclared\n              }\n              ... on SandboxShimUnavailable {\n                detail\n              }\n            }\n          }\n          ... on SandboxShimProbeFailed {\n            detail\n          }\n          ... on SandboxShimProbeNotAsked {\n            notAsked\n          }\n        }\n        keeperSessions {\n          keeper\n          lastDispatch {\n            __typename\n            ... on SandboxPayloadFinished {\n              atUnix\n              processStatus\n              code\n            }\n            ... on SandboxDispatchFailed {\n              atUnix\n              failure\n            }\n          }\n        }\n      }\n      sshShimsNotPlaced {\n        folder\n        reason\n      }\n      sshUnboundKeepers {\n        keeper\n        bindingState\n        remoteEndpoint\n      }\n      dockerKeepers {\n        keeper\n        networkMode\n      }\n      volumeGcReportJson\n      hostStorageJson\n      unobservedReasons {\n        scope\n        reason\n      }\n    }\n  }\n  keeperCleanup {\n    pass {\n      startedAt\n      owners\n      scheduled\n      stillRunning\n      unreadable {\n        keeper\n        reason\n      }\n      steps {\n        step\n        enabled\n        selected\n      }\n    }\n    results {\n      keeper\n      step\n      outcome\n      reason\n      needsLook\n      removed\n      notRemoved\n      kept\n      freedBytes\n      availableBytes\n      finishedAt\n      reclaimedAt\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "9600efd89d410ebfdea9db492ebc3fb9";
+(node as any).hash = "70ce0e6ab1f71f1294366005cfa3c735";
 
 export default node;

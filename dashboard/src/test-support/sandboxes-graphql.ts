@@ -107,7 +107,8 @@ function shimProbeFromLegacy(raw: unknown): Record<string, unknown> {
   const status = typeof rec?.status === 'string' ? rec.status : 'not_asked'
   switch (status) {
     case 'answered':
-      return { __typename: 'SandboxShimProbeAnswered', shimParity: shimParityFromLegacy(rec?.shim_parity) }
+      return { __typename: 'SandboxShimProbeAnswered', shimParity: shimParityFromLegacy(rec?.shim_parity),
+        observedAtUnix: rec?.observed_at_unix ?? 0 }
     case 'failed':
       return { __typename: 'SandboxShimProbeFailed', detail: typeof rec?.detail === 'string' ? rec.detail : '' }
     case 'not_asked':
@@ -206,7 +207,7 @@ export function sandboxesFleetFromLegacy(
             shimProbe: shimProbeFromLegacy(rec.shim_probe),
             keeperSessions: sessions.map((s) => {
               const sr = asRec(s) ?? {}
-              return { keeper: typeof sr.keeper === 'string' ? sr.keeper : '' }
+              return { keeper: typeof sr.keeper === 'string' ? sr.keeper : '', lastDispatch: sr.last_dispatch ?? null }
             }),
           }
         }),

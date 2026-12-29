@@ -17,7 +17,6 @@ async function run(){
       if(u.origin!==origin||!["GET","HEAD"].includes(req.method()))return r.abort();
       if(u.pathname==="/listen-test")return r.fulfill({contentType:"text/html",body:'<!doctype html><meta charset="utf-8"><title>HLS probe</title><style>body{background:#111;color:white;margin:35px}video{width:1280px}h2{font:22px sans-serif}</style><h2>MASC Radio / HLS</h2><button>재생</button><script src="/read-hls.js"></script>'});
       if(u.pathname==="/read-hls.js")return r.fulfill({path:process.env.HLS_READER,contentType:"application/javascript"});
-      if(u.pathname==="/tones.js")return r.fulfill({path:path.join(__dirname,"tones.js"),contentType:"application/javascript"});
       return r.continue();
     });
     const p=await ctx.newPage();
@@ -47,7 +46,7 @@ async function run(){
           const p=await view(name);
           screens.push({name,tag,p});
           await p.goto(origin+"/listen-test");
-          const info=await p.evaluate(({name,tag,href})=>{
+          const info=await p.evaluate(({name,tag,href,meter})=>{
             window.trace={name,tag,samples:[],errors:[],events:[],frames:[],frags:[]};
             const m=document.createElement(tag);
             window.player=m;
@@ -60,7 +59,8 @@ async function run(){
               trace.opened=when();
               try{
                 await ctx.resume();
-                await ctx.audioWorklet.addModule("/tones.js");
+                const worklet=URL.createObjectURL(new Blob([meter],{type:"application/javascript"}));
+                try{await ctx.audioWorklet.addModule(worklet)}finally{URL.revokeObjectURL(worklet)}
                 const node=window.toneNode=new AudioWorkletNode(ctx,"tones",{numberOfOutputs:1,outputChannelCount:[1]});
                 node.port.onmessage=e=>{trace.samples.push({...e.data,at:when(),playhead:m.currentTime})};
                 window.reader=ctx.createMediaElementSource(m);
@@ -81,7 +81,7 @@ async function run(){
               }catch(e){trace.errors.push({reason:String(e),fatal:true})}
             };
             return {version:Hls.version,supported:Hls.isSupported(),native:m.canPlayType("application/vnd.apple.mpegurl")};
-          },{name,tag,href});
+          },{name,tag,href,meter:await fs.readFile(path.join(__dirname,"tones.js"),"utf8")});
           state.hls=info;
           assert(info.supported&&info.version==="1.7.5");
         }

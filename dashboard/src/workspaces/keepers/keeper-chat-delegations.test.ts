@@ -138,6 +138,8 @@ describe('following a delegation at the original reply', () => {
     allowed = false
     fireEvent.click(screen.getByRole('button', { name: '위임 기록 새로고침' }))
     await waitFor(() => expect(list.isConnected).toBe(false))
+    expect(calls[4]).toEqual(calls[0])
+    expect(screen.getByText('일부 기록을 확인할 수 없습니다.').getAttribute('role')).toBe('status')
     expect(text.isConnected).toBe(false)
     screen.unmount()
     await finishObserver(observer, stream)

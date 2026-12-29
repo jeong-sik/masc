@@ -112,14 +112,13 @@ function DelegateSummary({ info, tool, statusLabel, tone }: {
   const source = info.prompt
     ?? (info.operationCount > 1 ? `대상 ${info.operationCount}건` : null)
     ?? info.operationId
-    ?? status
   return html`
     <summary className="kp-block-summary">
       <span className="kp-pill" data-tone="brass">${delegateTitle(info)}</span>
       <span className="kp-pill" data-tone=${tone}>
         ${status}${tool.duration ? ` · ${tool.duration}` : ''}
       </span>
-      <span className="kp-block-preview">${summarizeCompact(source.slice(0, DELEGATE_SOURCE_CHARS), SUMMARY_CHARS)}</span>
+      ${source && html`<span className="kp-block-preview">${summarizeCompact(source.slice(0, DELEGATE_SOURCE_CHARS), SUMMARY_CHARS)}</span>`}
     </summary>
   `
 }

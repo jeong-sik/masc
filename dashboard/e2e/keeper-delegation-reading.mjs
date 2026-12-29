@@ -49,13 +49,16 @@ export async function checkDelegatedReplies({ page, origin, size, capture }) {
     }
     if (operationName === 'KeeperChatDelegationReplyQuery') {
       replies.push(variables)
-      return send({ reply: { status: 'AVAILABLE', text } })
+      return send({ reply: allowed ? { status: 'AVAILABLE', text } : null })
     }
     return route.fallback()
   })
   await page.goto(origin + '/dashboard/#' + keeperPath(keeper, 'chat'))
   const list = page.getByRole('list', { name: '위임한 작업' })
   await list.waitFor()
+  const summary = page.getByTestId('chat-delegate-card').locator('summary').first()
+  await summary.waitFor()
+  assert.equal(await summary.locator('.kp-block-preview').count(), 0)
   assert.deepEqual(requests, [{ keeper, turn }])
   assert.deepEqual(replies, [])
   assert.deepEqual(await list.getByRole('listitem').evaluateAll(rows => rows.map(row => row.dataset.state)),
@@ -79,10 +82,30 @@ export async function checkDelegatedReplies({ page, origin, size, capture }) {
   })
   await capture(page, size + '-delegated-reply')
   assert.deepEqual(layout, { overflow: 0, outside: 0, overlap: false })
+  const refresh = page.getByRole('button', { name: '위임 기록 새로고침' })
+  const evidence = page.locator('.kp-chat-delegations')
+  // Clearing a failed read would also remove the list. Require the response
+  // that still authorizes the source turn but no longer reveals the peer.
   allowed = false
-  await page.getByRole('button', { name: '위임 기록 새로고침' }).click()
+  await refresh.click()
+  await evidence.getByRole('status').filter({ hasText: '일부 기록을 확인할 수 없습니다.' }).waitFor()
+  assert.deepEqual(requests, [{ keeper, turn }, { keeper, turn }])
   await list.waitFor({ state: 'detached' })
   assert.equal(await page.getByText(text).count(), 0)
   assert.deepEqual(replies, [{ keeper, turn, peer, operation, execution }])
+  // Access can also change between the metadata read and opening a reply.
+  allowed = true
+  await refresh.click()
+  await list.waitFor()
+  assert.deepEqual(requests, [{ keeper, turn }, { keeper, turn }, { keeper, turn }])
+  assert.equal(replies.length, 1)
+  allowed = false
+  await list.getByRole('button', { name: '동료 답변 보기' }).click()
+  await list.getByRole('status').filter({ hasText: '이 위임의 답변을 확인할 수 없습니다.' }).waitFor()
+  assert.deepEqual(replies, Array.from({ length: 2 }, () => ({ keeper, turn, peer, operation, execution })))
+  assert.equal(await answer.count(), 0)
+  assert.equal(await page.getByText(text).count(), 0)
+  assert.equal(await list.getByRole('button', { name: '답변 다시 조회' }).count(), 0)
+  await capture(page, size + '-delegated-reply-revoked')
   console.info('Delegated answer', size, { reads: requests.length, replies: replies.length, layout })
 }

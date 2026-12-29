@@ -125,13 +125,14 @@ function Evidence({ source }: { readonly source: DelegationSource }) {
     return () => { frames(); reconnect(); resync() }
   }, [keeper, data, refresh])
 
-  if (!data && read.loading) return html`<span role="status">위임 기록 확인 중…</span>`
+  if (!data && !read.received && read.error === null) return html`<span role="status">위임 기록 확인 중…</span>`
   const sent = data?.branches.filter(b => b.relation === 'DISPATCHED') ?? []
   if (data && !data.partial && sent.length === 0) return null
   return html`
     <div className="kp-delegation-row">
       <strong>위임 결과</strong>
-      ${!data ? '기록을 확인할 수 없습니다.' : data.partial && '일부 기록을 확인할 수 없습니다.'}
+      ${!data ? html`<span role="alert">기록을 확인할 수 없습니다.</span>`
+        : data.partial && html`<span role="status">일부 기록을 확인할 수 없습니다.</span>`}
       <button type="button" className="btn-ghost kp-toggle-btn" disabled=${read.loading}
         onClick=${refresh}>위임 기록 새로고침</button>
     </div>

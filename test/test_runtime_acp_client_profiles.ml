@@ -2019,9 +2019,78 @@ let test_official_client_environment_strips_live_process_secrets () =
       Runtime_acp_driver.all_drivers)
 ;;
 
+let test_probe_requires_a_delivered_read () =
+  let module P = Runtime_acp_probe in
+  let skills_root = Filename.temp_dir "probe-skills" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree skills_root) @@ fun () ->
+  let install name body =
+    let dir = Filename.concat skills_root name in
+    Unix.mkdir dir 0o700;
+    Out_channel.with_open_text (Filename.concat dir "SKILL.md") (fun out -> output_string out body)
+  in
+  install "selected" "A live skill with no language version";
+  install "other" "A live skill with no language version";
+  install "empty" "";
+  let fresh skill = P.create ~skills_root ~skill in
+  let p = fresh "selected" in
+  let invoke p name call_id fields =
+    match P.call_tool p ~name ~call_id ~arguments:(`Assoc fields) with
+    | Some result -> result
+    | None -> fail "unrecognised probe tool"
+  in
+  let send (result : Runtime_official_client_mcp_http.tool_response) =
+    result.delivery_observer () ();
+    result.outcome.content
+  in
+  let read p name =
+    invoke p "keeper_skill" name ["action", `String "read"; "skill_name", `String name]
+  in
+  let receipt content = String.split_on_char '\n' content |> List.rev |> List.hd in
+  let accepted p turn final_message =
+    P.verified p turn ~stop_reason:Runtime_acp_protocol.End_turn ~final_message
+  in
+  let pong = P.with_turn p Ping (fun () ->
+    ignore (send (read p "selected"));
+    send (invoke p "masc_probe_ping" "first" ["nonce", `String (P.nonce p)])) in
+  check bool "exact, delivered ping" true (accepted p Ping pong);
+  check bool "a quote inside a response does not qualify" false (accepted p Ping ("prefix " ^ pong));
+  let late, verified = P.with_turn p Skill (fun () ->
+    ignore (send (invoke p "keeper_skill" "list" ["action", `String "list"]));
+    check bool "listing and guessing cannot verify a read" false (accepted p Skill "ocaml-coding 5.5");
+    let other = send (read p "other") in
+    check bool "other successful read cannot qualify" false (accepted p Skill other);
+    let missing = invoke p "keeper_skill" "missing" ["action", `String "read"] in
+    check bool "read requires explicit name" false missing.outcome.success;
+    let late = read p "selected" in
+    let call = read p "selected" in
+    let answer = receipt call.outcome.content in
+    check bool "success without HTTP delivery" false (accepted p Skill answer);
+    ignore (send call);
+    late, answer)
+  in
+  check bool "receipt crosses both boundaries" true (accepted p Skill verified);
+  check bool "other probe cannot reuse it" false (accepted (fresh "selected") Skill verified);
+  check bool "cancelled turn does not verify" false
+    (P.verified p Skill ~stop_reason:Runtime_acp_protocol.Cancelled ~final_message:verified);
+  check bool "late delivery belongs to no active turn" false (accepted p Skill (receipt (send late)));
+  List.iter (fun name ->
+      let failed = fresh name in
+      let reply = P.with_turn failed Skill (fun () ->
+        let response = read failed name in
+        check bool "unavailable content fails" false response.outcome.success;
+        send response)
+      in
+      check bool "even a delivered failure is not a verified read" false (accepted failed Skill reply))
+    ["missing";"empty"];
+  check bool "equal replies from the wrong session" false
+    (P.same_session ~opened:"one" ~first:"other" ~second:"other");
+  check bool "one opened session" true (P.same_session ~opened:"one" ~first:"one" ~second:"one")
+;;
+
 let suites =
   [ ( "profiles"
-    , [ test_case "closed driver profiles" `Quick test_driver_profiles
+    , [ test_case "probe requires an exact delivered skill receipt" `Quick test_probe_requires_a_delivered_read
+      ; test_case "closed driver profiles" `Quick test_driver_profiles
       ; test_case "muse profile" `Quick test_muse_profile
       ; test_case "Muse session effort is the one the host started with" `Quick
             test_muse_session_effort_is_the_one_the_host_started_with

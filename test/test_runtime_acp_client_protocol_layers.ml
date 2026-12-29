@@ -215,6 +215,12 @@ for line in sys.stdin:
            failf "expected Protocol_error for unsupported mode, got %s"
              (Runtime_acp_error.error_to_string err)
          | Ok _ -> fail "unsupported mode should have failed closed");
+        (* The probe leaves the current driver model alone unless one was requested. *)
+        let default = Runtime_acp_session.new_session client ~cwd:iso_cwd
+            ~model:(Runtime_acp_probe.model None) ~require_model:true () in
+        (match default with
+         | Ok info -> check (option string) "probe kept the driver's model" (Some "model-a") info.current_model_id
+         | Error error -> fail (Runtime_acp_error.error_to_string error));
         (* Open valid session *)
         let info =
           match
@@ -222,7 +228,7 @@ for line in sys.stdin:
               client
               ~cwd:iso_cwd
               ~mode:"default"
-              ~model:(Runtime_acp_driver.model_selection_of_string "model-a")
+              ~model:(Runtime_acp_probe.model (Some "model-a")) ~require_model:true
               ~effort:Llm_provider.Reasoning_effort.Medium
               ()
           with

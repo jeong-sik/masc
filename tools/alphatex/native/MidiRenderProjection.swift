@@ -1,6 +1,4 @@
 import Foundation
-import CryptoKit
-import Darwin
 
 // Offline render inputs have source ports, not physical MIDI destinations.
 // Each region/port receives an independent plug-in instance. The source clock,
@@ -125,11 +123,11 @@ func exportMidiRenderPlan(path: String, directory: String) throws -> [String: An
             let descriptor = open(file.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
             guard descriptor >= 0 else { throw MidiFailure("cannot create VST MIDI render part: errno \(errno)") }
             let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-            var hash = SHA256(), count = 0
+            var digest = Digest(), count = 0
             let duration = region.end - region.start
             func row(_ value: [String: Any]) throws {
                 var bytes = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]); bytes.append(10)
-                try handle.write(contentsOf: bytes); hash.update(data: bytes)
+                try handle.write(contentsOf: bytes); digest.update(bytes)
             }
             do {
                 try row(["schemaVersion": 1, "kind": "vst-midi-part", "duration": duration])
@@ -140,7 +138,7 @@ func exportMidiRenderPlan(path: String, directory: String) throws -> [String: An
             } catch { try? handle.close(); throw error }
             parts.append(["id": parts.count, "region": region.spec.id, "source": region.spec.source, "port": port,
                           "path": file.path, "startSeconds": region.start, "duration": duration,
-                          "eventCount": count, "sha256": hash.finalize().map { String(format: "%02x", $0) }.joined()])
+                          "eventCount": count, "sha256": digest.hexadecimal()])
         }
     }
     guard !parts.isEmpty else { throw MidiFailure("VST arrangement contains no render parts") }

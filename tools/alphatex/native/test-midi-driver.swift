@@ -40,6 +40,7 @@ enum MidiDriver {
     static func nativeProtocol(_ endpoint: MidiEndpoint) throws -> UmpNativeProtocol { try FakeMidi.declared(endpoint).wire }
     static func activeGroups(_ endpoint: MidiEndpoint) throws -> Int32? { nil }
     static func openOutput(_ changed: @escaping () -> Void) throws -> MidiPort { 1 }
+    static func attach(_ port: MidiPort, to endpoint: MidiEndpoint) throws { _ = try FakeMidi.declared(endpoint) }
     static func send(_ words: [UInt32], wire: UmpNativeProtocol, port: MidiPort, to endpoint: MidiEndpoint) throws {
         FakeMidi.words.append((endpoint, words))
         if FakeMidi.failsNextSend { FakeMidi.failsNextSend = false; throw MidiFailure("scripted uncertain send") }
@@ -48,7 +49,7 @@ enum MidiDriver {
 }
 final class MidiInputPort {
     private(set) var connected = Set<MidiEndpoint>()
-    init(name: String, changed: @escaping () -> Void, receive: @escaping (MidiDelivery) -> Void) throws {}
+    init(name: String, changed: @escaping () -> Void, failed: @escaping (Error) -> Void, receive: @escaping (MidiDelivery) -> Void) throws {}
     func connect(_ source: MidiEndpoint) throws { connected.insert(source) }
     func disconnect(_ source: MidiEndpoint) { connected.remove(source) }
     func close() throws {}

@@ -1,7 +1,7 @@
 import Foundation
 
 // MIDI devices as the programs see them. MidiDriver, in one file per system
-// (CoreMidi.swift), answers questions about one endpoint and moves its bytes;
+// (CoreMidi.swift, AlsaMidi.swift), answers questions about one endpoint and moves its bytes;
 // choosing an endpoint and noticing that it changed are decided here.
 struct MidiFailure: Error, CustomStringConvertible {
     let description: String

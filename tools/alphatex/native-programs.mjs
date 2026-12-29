@@ -10,8 +10,12 @@ import { fileURLToPath } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 
-// CoreMidi and CoreAudioDevice hold the macOS device calls.
-const midi = ['Program', 'MidiEndpoints', 'CoreMidi']
+const linux = process.platform === 'linux'
+
+// One source holds the MIDI device calls of each system. CoreAudioDevice holds
+// the macOS audio calls.
+export const midiDriver = linux ? 'AlsaMidi' : 'CoreMidi'
+const midi = ['Program', 'MidiEndpoints', 'MidiWire', midiDriver, ...(linux ? ['Digest', 'UsbIdentity'] : [])]
 const ump = [...midi, 'MidiTransport', 'UmpTransport', 'UmpOutput', 'UmpState']
 const sourceMidi = [...ump, 'UmpRegions', 'HybridMidiTransport', 'UmpLoopTransport']
 const audio = ['Program', 'AudioFailure', 'CoreAudioDevice']
@@ -20,20 +24,21 @@ const clocks = ['AudioFailure', 'WaveLoopClock', 'SourceAudioClock', 'CaptureAud
 export const sourceGroups = { audio, midi, ump, sourceMidi, clocks }
 
 // `script` marks a program whose first source holds top-level code instead of
-// an `@main` type.
+// an `@main` type. The ones with a `macOnly` mark still call macOS directly, or
+// need MIDI 2.0, which AlsaMidi does not speak.
 export const programs = {
   'music-native': { sources: [...audio, ...midi, 'MusicSession'],
-    frameworks: ['AVFoundation', 'CoreAudio', 'CoreMIDI', 'AudioToolbox'], infoPlist: true },
-  'music-cubase': { sources: ['CubaseProject'], frameworks: ['AppKit'], script: true },
-  'music-transport': { sources: [...audio, 'MusicTransport'], frameworks: ['AVFoundation', 'CoreAudio'] },
-  'music-pcm-output': { sources: [...audio, 'PcmRing', 'PcmOutput'], frameworks: ['AVFoundation', 'CoreAudio'] },
-  'music-midi': { sources: [...midi, 'MidiTransport', 'MidiRenderProjection'], frameworks: ['CoreMIDI'] },
-  'music-midi-clip': { sources: [...ump, 'MidiClipTransport'], defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'] },
+    frameworks: ['AVFoundation', 'CoreAudio', 'CoreMIDI', 'AudioToolbox'], infoPlist: true, macOnly: true },
+  'music-cubase': { sources: ['CubaseProject'], frameworks: ['AppKit'], script: true, macOnly: true },
+  'music-transport': { sources: [...audio, 'MusicTransport'], frameworks: ['AVFoundation', 'CoreAudio'], macOnly: true },
+  'music-pcm-output': { sources: [...audio, 'PcmRing', 'PcmOutput'], frameworks: ['AVFoundation', 'CoreAudio'], macOnly: true },
+  'music-midi': { sources: [...midi, 'MidiTransport', 'Digest', 'MidiRenderProjection'], frameworks: ['CoreMIDI'] },
+  'music-midi-clip': { sources: [...ump, 'MidiClipTransport'], defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'], macOnly: true },
   'music-arrangement': { sources: [...audio, 'WaveArrangement', ...clocks, ...sourceMidi], defines: ['MIDI_LIBRARY'],
-    frameworks: ['AVFoundation', 'CoreAudio', 'CoreMIDI'] },
+    frameworks: ['AVFoundation', 'CoreAudio', 'CoreMIDI'], macOnly: true },
   'music-midi-input': { sources: [...midi, 'MidiInput'], frameworks: ['CoreMIDI'] },
   'music-midi-live': { sources: [...sourceMidi, 'UmpLiveInput', ...clocks, 'LiveMidiReservations', 'LiveMidiMain'],
-    defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'] },
+    defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'], macOnly: true },
 }
 
 function program(name) {
@@ -52,14 +57,17 @@ export const programSources = (name, options) => sourcePaths(program(name).sourc
 export function compileArguments(name, output) {
   const { frameworks, defines = [], script = false, infoPlist = false } = program(name)
   return [...(script ? [] : ['-parse-as-library']), ...defines.flatMap(value => ['-D', value]), '-O',
-    ...programSources(name), '-o', output, ...frameworks.flatMap(value => ['-framework', value]),
+    ...programSources(name), '-o', output,
+    ...(linux ? ['-I', join(here, 'native', 'alsa')] : frameworks.flatMap(value => ['-framework', value])),
     ...(infoPlist ? ['-sectcreate', '__TEXT', '__info_plist', join(here, 'native', 'Info.plist')]
       .flatMap(value => ['-Xlinker', value]) : [])]
 }
 
 export function compileProgram(name, output, { signal } = {}) {
   return new Promise((resolve, reject) => {
-    const compiler = spawn('xcrun', ['swiftc', ...compileArguments(name, output)],
+    if (linux && program(name).macOnly) throw new Error(`${name} has no Linux edition`)
+    const [command, ...first] = linux ? ['swiftc'] : ['xcrun', 'swiftc']
+    const compiler = spawn(command, [...first, ...compileArguments(name, output)],
       { stdio: ['ignore', 'inherit', 'inherit'], signal })
     compiler.once('error', reject)
     compiler.once('close', (code, killed) => code === 0 ? resolve()
@@ -70,7 +78,8 @@ export function compileProgram(name, output, { signal } = {}) {
 // A running program is never overwritten: each one is compiled beside its
 // place and renamed into it, and a program already there is left alone.
 export async function installPrograms(directory, { signal } = {}) {
-  for (const name of Object.keys(programs)) {
+  for (const [name, { macOnly }] of Object.entries(programs)) {
+    if (linux && macOnly) continue
     const place = join(directory, name)
     if (await access(place, constants.X_OK).then(() => true, () => false)) continue
     const scratch = await mkdtemp(join(directory, `.${name}.`))

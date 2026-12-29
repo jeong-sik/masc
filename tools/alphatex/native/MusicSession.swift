@@ -350,7 +350,7 @@ final class Capture {
                 guard let self else { return }
                 do { try self.checkMidiSources() }
                 catch { self.interrupted("selected MIDI input became unavailable: \(error)") }
-            }, receive: { [weak self] in self?.acceptMidi($0) })
+            }, failed: { [weak self] in self?.fail("MIDI input failed: \($0)") }, receive: { [weak self] in self?.acceptMidi($0) })
             midiInput = input
             for recorded in sources { try input.connect(recorded.source.endpoint) }
             try checkMidiSources()

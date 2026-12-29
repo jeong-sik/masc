@@ -1029,9 +1029,14 @@ final class MidiTransport {
         }
         func admit() throws {
             do {
-                destination = try selectedDestination(uid: selectedUID)
+                func opened(_ uid: String) throws -> Destination {
+                    let destination = try selectedDestination(uid: uid)
+                    try MidiDriver.attach(output, to: destination.endpoint)
+                    return destination
+                }
+                destination = try opened(selectedUID)
                 for binding in timeline.bindings {
-                    sourceDestinations[binding.port] = try selectedDestination(uid: binding.destination)
+                    sourceDestinations[binding.port] = try opened(binding.destination)
                     wireStates[binding.port] = WireState()
                 }
                 port = output

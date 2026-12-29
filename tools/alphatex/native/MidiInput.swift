@@ -7,9 +7,8 @@ func inputSources() throws -> [[String: Any]] {
     return try MidiDriver.endpoints(.source).map { endpoint in
         guard endpoint != 0 else { throw MidiFailure("MIDI source catalog changed; refresh it") }
         let uid = try MidiDriver.state(endpoint).uid
-        let input = try MidiInput(source: String(uid))
-        guard input.source.endpoint == endpoint, identities.insert(uid).inserted else { throw MidiFailure("MIDI source catalog identity changed; refresh it") }
-        return ["id": String(uid), "name": input.name]
+        guard identities.insert(uid).inserted else { throw MidiFailure("MIDI source catalog identity changed; refresh it") }
+        return ["id": String(uid), "name": try MidiDriver.portName(endpoint)]
     }
 }
 
@@ -41,6 +40,8 @@ final class MidiInput {
                 guard let self, self.phase == .running else { return }
                 do { try self.source.check() } catch { self.abort(error) }
             }
+        }, failed: { [weak self] error in
+            DispatchQueue.main.async { self?.abort(error) }
         }, receive: { [weak self] in self?.receive($0) })
         self.input = input
         lock.lock(); accepting = true; lock.unlock()

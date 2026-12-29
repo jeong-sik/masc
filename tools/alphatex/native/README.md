@@ -2,7 +2,7 @@
 
 The programs and the sources each one is made of are listed in
 `../native-programs.mjs`. The MIDI programs reach devices through `MidiDriver`:
-`CoreMidi.swift` implements it for macOS, `MidiEndpoints.swift` holds the rules
+`CoreMidi.swift` implements it for macOS and `AlsaMidi.swift` for Linux, `MidiEndpoints.swift` holds the rules
 for choosing an endpoint and noticing that it changed, and harnesses that need
 no device compile `test-midi-driver.swift` in its place and also run on Linux.
 
@@ -10,6 +10,15 @@ no device compile `test-midi-driver.swift` in its place and also run on Linux.
 all channels of the selected audio input and selected MIDI sources concurrently.
 The input is identified by its persistent CoreAudio UID, MIDI sources by their
 CoreMIDI unique IDs. It does not change the system default input or output.
+
+ALSA has no persistent MIDI IDs. On Linux an ID is made from the client name, the
+port number and name, and the serial number of a USB device. A USB device without
+a serial number has its connection in the ID instead, so it gets another ID each
+time that it is plugged in or the computer starts, and has to be selected again.
+Where `/sys` does not tell that much about a device, its name in the lists says
+that it cannot be identified, and it cannot be selected. Ports that share all of
+these are not offered while more than one is connected. A command that is already
+playing or recording stops when its device leaves, whatever takes its place.
 
 Build the standalone helper with the Xcode command-line tools. The sources and
 frameworks of every helper are in `../native-programs.mjs`:

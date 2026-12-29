@@ -159,7 +159,7 @@ let contains ~needle haystack =
    the gate that walks what the model is actually handed, and a later path
    that hands one out without recording its annotation would make every call
    ask with a reason nobody can act on. *)
-let identity_tools () =
+let identity_tools ?(extra_reads = []) () =
   let declaration =
     {|
 id = "atlassian"
@@ -198,6 +198,9 @@ audience = "api.atlassian.com"
         ; { Mcp_client.name = "saidNothing"; output = Mcp_output_contract.empty; description = "unannotated"
           ; input_schema = schema; read_only = None }
         ]
+        @ List.map (fun name ->
+            { Mcp_client.name = name; output = Mcp_output_contract.empty; description = "reads"
+            ; input_schema = schema; read_only = Some true }) extra_reads
     }
   in
   (Keeper_identity_tools.agent_tools ~account:Keeper_oauth_account.default ~provider catalog)
@@ -217,6 +220,7 @@ let with_bundle_tools
       ?(addon_exports = [])
       ?agent_cell
       ?(with_identity_surface = true)
+      ?(extra_reads = [])
       ?attached_tool_allow
       ?(install_eio_context = false)
       ?(check_bundle = fun _config _bundle _net _sw -> ())
@@ -309,7 +313,8 @@ let with_bundle_tools
            ?identity_surface:
              (if with_identity_surface then Some
              { Masc.Keeper_tools_agent_core.offered =
-                 (Masc.Keeper_identity_tool_allow.apply ~allow:attached_tool_allow (identity_tools ())).kept
+                 (Masc.Keeper_identity_tool_allow.apply ~allow:attached_tool_allow
+                    (identity_tools ~extra_reads ())).kept
              ; agent_cell = Option.value ~default:(ref None) agent_cell
              ; history = []
              ; load_receipts
@@ -1014,6 +1019,25 @@ let test_batch_creation_from_the_loaded_tool () =
   reject "too-many" (first :: List.map item titles)
 ;;
 
+let tools_list_inline tools =
+  let tool =
+    match List.find_opt
+            (fun (tool : Agent_core.Tool.t) -> String.equal tool.schema.name "keeper_tools_list")
+            tools with
+    | Some tool -> tool
+    | None -> fail "keeper_tools_list is absent from the supplied surface"
+  in
+  let content = run_tool ~tool_use_id:"bundle-capability-surface" tool (`Assoc []) in
+  (* Fetching the blob here would conceal the model losing the list. *)
+  match Tool_output.decode_from_agent_core content with
+  | Tool_output.Invalid_marker { detail } -> fail detail
+  | Tool_output.Decoded _ -> fail "model received a blob marker instead of the inventory"
+  | Tool_output.Not_marker ->
+    check bool "the inventory fits the smallest lane inline ceiling" true
+      (String.length content <= Common.max_tool_result_wire_bytes);
+    Yojson.Safe.from_string content
+;;
+
 let check_tools_list_surface ~with_identity_surface =
   with_bundle_tools ~with_identity_surface
   @@ fun config _meta _snapshot () capability_surface tools ->
@@ -1025,33 +1049,16 @@ let check_tools_list_surface ~with_identity_surface =
   let capability_surface =
     Keeper_capability_surface.with_attached_tools capability_surface attached
   in
-  let tool =
-    match
-      List.find_opt
-        (fun (tool : Agent_core.Tool.t) ->
-           String.equal tool.schema.name "keeper_tools_list")
-        tools
-    with
-    | Some tool -> tool
-    | None -> fail "keeper_tools_list is absent from the supplied surface"
-  in
-  let observed =
-    run_tool ~tool_use_id:"bundle-capability-surface" tool (`Assoc [])
-    |> decode_tool_json ~base_path:config.base_path
-  in
+  let observed = tools_list_inline tools in
   let expected_text =
     Keeper_tool_shared_runtime.keeper_tools_list_json_for_surface
       ~capability_surface
   in
   check bool "production bundle uses the supplied surface with its attached tools" true
     (Yojson.Safe.equal (Yojson.Safe.from_string expected_text) observed);
-  (* The full descriptor rows of this surface were 292,804 bytes, above every
-     lane's inline ceiling, so the model only ever read a blob marker. *)
-  check bool "the whole inventory fits the smallest lane inline ceiling" true
-    (String.length expected_text <= Common.max_tool_result_wire_bytes);
   let active_tool_names =
-    Yojson.Safe.Util.(observed |> member "tools" |> member "active" |> to_list)
-    |> List.map (fun row -> Yojson.Safe.Util.(row |> member "name" |> to_string))
+    Yojson.Safe.Util.(observed |> member "tools" |> member "active"
+      |> member "names" |> to_list |> List.map to_string)
   in
   List.iter
     (fun (schema : Agent_core.Types.tool_schema) ->
@@ -1123,6 +1130,38 @@ let check_tools_list_surface ~with_identity_surface =
 let test_tools_list_reads_the_supplied_capability_surface () =
   check_tools_list_surface ~with_identity_surface:false;
   check_tools_list_surface ~with_identity_surface:true
+;;
+
+let test_large_tools_list_stays_inline () =
+  (* The observed turn had 96 service tools and 109 Skill documents.
+     The fixture already has three service tools and two documents. *)
+  let extra_reads = List.init (96 - 3) (Printf.sprintf "getProjectIssue%02d") in
+  let extra_inventory_documents =
+    List.init (109 - List.length skill_snapshot_documents) (fun i ->
+      let name = Printf.sprintf "project-release-review-%03d" i in
+      name, Printf.sprintf "---\nname: %s\ndescription: Release review\n---\n\nReview.\n" name)
+  in
+  with_bundle_tools ~extra_reads ~extra_inventory_documents
+  @@ fun _config _meta _snapshot () _surface tools ->
+  let inventory = tools_list_inline tools in
+  let active =
+    Yojson.Safe.Util.(inventory |> member "tools" |> member "active" |> member "names"
+      |> to_list |> List.map to_string)
+  in
+  let service_names =
+    identity_tools ~extra_reads ()
+    |> List.map (fun (t : Keeper_identity_tools.offered_tool) -> t.schema.name)
+  in
+  check int "all fixture services are offered" 96 (List.length service_names);
+  check (list string) "every selected service name reaches the model" service_names
+    (List.filter (fun name -> List.mem name service_names) active);
+  let listed_skills =
+    Yojson.Safe.Util.(inventory |> member "skills" |> values
+      |> List.concat_map values |> List.concat_map to_list |> List.map to_string)
+  in
+  check (list string) "every Skill name survives, including entries outside the catalog"
+    (List.map fst (skill_snapshot_documents @ extra_inventory_documents) |> List.sort String.compare)
+    (List.sort String.compare listed_skills)
 ;;
 
 let test_attached_discovery_does_not_load_or_widen () =
@@ -1617,6 +1656,8 @@ let () =
             test_stored_image_reader_is_callable_with_read_authority
         ; test_case "tools list reads supplied capability surface" `Quick
             test_tools_list_reads_the_supplied_capability_surface
+        ; test_case "large tool and Skill inventory reaches the model inline" `Quick
+            test_large_tools_list_stays_inline
         ; test_case "attached discovery respects selection and deferred loading" `Quick
             test_attached_discovery_does_not_load_or_widen
         ; test_case "restricted discovery has no attached service tools" `Quick

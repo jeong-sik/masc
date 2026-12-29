@@ -170,11 +170,11 @@ val digest : t -> string
     separately exposed Skill snapshot revision is not digest material. *)
 
 val inventory_to_yojson : t -> Yojson.Safe.t
-(** The complete inventory as [keeper_tools_list] returns it: every Tool and
-    Skill row by name, filed under its availability name, with the fields that
-    availability carries ({!availability_detail_fields}), the Tool's
-    [transport_alias_of] and the Skill's [kind]. Attached names are listed
-    under active tools even when loading their schemas is deferred.
+(** The complete v2 inventory for [keeper_tools_list]. Each [tools] availability
+    has [names] and, when needed, [details] for named transport aliases and
+    reader states. Attached names are active even when schema loading is
+    deferred. Each [skills] availability groups names by kind (instruction,
+    invalid, missing_configured). Groups retain duplicate names in input order.
     {!candidate_to_yojson} gives the invocation name and description for
     a search match without exposing the attached service's input schema. *)
 

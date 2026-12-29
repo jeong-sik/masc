@@ -38,8 +38,9 @@ let test_keeper_tools_list_names_the_model_visible_tools () =
       parse_json list_result.KTE.raw_output
       |> member "tools"
       |> member "active"
-      |> to_list)
-    |> List.map (fun row -> Yojson.Safe.Util.(row |> member "name" |> to_string))
+      |> member "names"
+      |> to_list
+      |> List.map to_string)
   in
   let names name = List.mem name active_names in
   let is_model_visible name =
@@ -407,17 +408,23 @@ let test_frozen_surface_lists_and_searches_operator_only_tool () =
   check bool "complete inventory list completes" true
     (list_result.disposition = Tool_result.Completed ());
   let inventory = parse_json list_result.raw_output in
+  let tool_group availability =
+    Yojson.Safe.Util.(inventory |> member "tools" |> member availability)
+  in
   let tool_names_filed_under availability =
-    match Yojson.Safe.Util.(inventory |> member "tools" |> member availability) with
-    | `Null -> []
-    | `List rows ->
-      List.map (fun row -> Yojson.Safe.Util.(row |> member "name" |> to_string)) rows
-    | _ -> fail ("keeper_tools_list filed " ^ availability ^ " as a non-list")
+    Yojson.Safe.Util.(tool_group availability |> member "names" |> to_list |> List.map to_string)
   in
   check bool "operator-only Tool is listed under its availability" true
     (List.mem "masc_keeper_up" (tool_names_filed_under "not_model_invocable"));
   check bool "operator-only Tool is not listed as active" false
     (List.mem "masc_keeper_up" (tool_names_filed_under "active"));
+  let aliases =
+    Yojson.Safe.Util.(tool_group "not_model_invocable" |> member "details" |> to_list)
+  in
+  check bool "a transport alias identifies its callable projection" true
+    (List.exists (fun row ->
+       Yojson.Safe.Util.(member "name" row = `String "masc_transition"
+         && member "transport_alias_of" row = `String "keeper_task_claim")) aliases);
   let search_result =
     Masc.Keeper_tool_in_process_runtime.handle_capability_search
       ~capability_surface

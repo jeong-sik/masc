@@ -1,11 +1,9 @@
 name = "keeper_tools_list"
 domain = "operation"
 description = """
-List every name in the Tool and Skill capability inventory frozen for this \
-Keeper turn, filed under its typed availability (active, not_model_invocable, \
-denied_by_profile and the rest), including operator-only and unavailable \
-entries. Active names include the selected tools of attached services. Use \
-keeper_capability_search for descriptions and keeper_tool_search to load \
-schemas when a tool is offered by name only. This is \
-capability introspection, not connector content lookup."""
+List Tools and Skills for this turn, grouped by availability. Tools include \
+names and any alias or reader details. Skills are grouped by kind. Active \
+tools include selected services. Use keeper_capability_search for \
+descriptions. If a tool is offered by name only, load its schema before \
+calling it. This lists capabilities without reading connector content."""
 defer_loading = true

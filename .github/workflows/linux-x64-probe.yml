@@ -121,7 +121,8 @@ jobs:
     runs-on: ${{ inputs.dashboard_browser == 'webkit-macos' && 'macos-26' || 'ubuntu-24.04' }}
     timeout-minutes: 15
     env:
-      DASHBOARD_BROWSER: ${{ inputs.dashboard_browser == 'webkit-macos' && 'webkit' || inputs.dashboard_browser }}
+      # Playwright's own Chromium is older than the Chrome that can refuse WebRTC (152).
+      DASHBOARD_BROWSER: ${{ inputs.dashboard_browser == 'webkit-macos' && 'webkit' || inputs.dashboard_browser == 'chromium' && 'chrome' || inputs.dashboard_browser }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

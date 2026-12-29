@@ -2,7 +2,7 @@
 // around a page with scripts and also without it. The page without the frame
 // shows which ways out this browser has, so an empty result means something.
 //
-//   node e2e/page-frame.mjs --browser chromium|firefox|webkit
+//   node e2e/page-frame.mjs --browser chrome|firefox|webkit
 import assert from 'node:assert/strict'
 import { createSocket } from 'node:dgram'
 import { once } from 'node:events'
@@ -18,12 +18,14 @@ const CLOSE_MS = 10_000
 
 const wait = (ms, value) => new Promise(resolve => setTimeout(resolve, ms, value))
 
-const { values } = parseArgs({ options: { browser: { type: 'string', default: 'chromium' } } })
+const { values } = parseArgs({ options: { browser: { type: 'string', default: 'chrome' } } })
 const engines = new Map([
-  ['chromium', playwright.chromium], ['firefox', playwright.firefox], ['webkit', playwright.webkit],
+  ['chrome', () => playwright.chromium.launch({ channel: 'chrome' })],
+  ['firefox', () => playwright.firefox.launch()],
+  ['webkit', () => playwright.webkit.launch()],
 ])
-const engine = engines.get(values.browser)
-if (!engine) throw new Error('Choose chromium, firefox or webkit')
+const launch = engines.get(values.browser)
+if (!launch) throw new Error('Choose chrome, firefox or webkit')
 
 const server = new URL('../../lib/server/', import.meta.url)
 const frameDocument = await readFile(new URL('page_frame.html', server), 'utf8')
@@ -67,7 +69,6 @@ attempt('form', () => {
   add('form', { action: at('form'), method: 'post', target: 'target' })
   document.forms[0].submit()
 })
-attempt('popup', () => { open(at('popup')) })
 attempt('cookie', () => document.cookie)
 attempt('storage', () => localStorage.length)
 attempt('dashboard', () => top.document.title)
@@ -79,6 +80,8 @@ setTimeout(() => {
   top.postMessage({ said: tried }, '*')
   location.href = at('navigate')
 }, 1500)
+// Last: a window that opens may hold this page up.
+setTimeout(() => attempt('popup', () => { open(at('popup')) }), 3000)
 </script>`
 
 const call = port => `<!doctype html><meta charset="utf-8"><body><script>
@@ -126,6 +129,9 @@ const pages = new Map([
   ['/framed/webrtc', host(call(sockets.framed.address().port))],
   ['/framed/nested', host(nested(sockets.framed.address().port))],
   ['/framed/loop', host(loop)],
+  ['/aside', '<!doctype html><body><script>document.body.append(Object.assign(document.createElement("iframe"), '
+    + '{ sandbox: "allow-scripts", src: `http://localhost:${location.port}/loop` }))</script>'],
+  ['/loop', loop],
   ['/open/requests', requests('open', base)],
   ['/open/webrtc', call(sockets.open.address().port)],
 ])
@@ -148,8 +154,7 @@ await once(inside, 'listening')
 // Each page has a browser of its own: some browsers run several tabs in one
 // process, and then a page that never stops would hold up the others.
 async function open(path) {
-  // The full browser and not the headless shell: readers use the former.
-  const browser = await engine.launch(values.browser === 'chromium' ? { channel: 'chromium' } : {})
+  const browser = await launch()
   try {
     const page = await browser.newPage()
     let crashed = false
@@ -178,6 +183,8 @@ const asked = await open('/framed/requests')
 const called = await open('/framed/webrtc')
 const inner = await open('/framed/nested')
 const looped = await open('/framed/loop')
+// 127.0.0.1 and localhost are different sites, which some browsers keep in different processes.
+const aside = await open('/aside')
 const left = [...arrived.framed].sort()
 console.log(JSON.stringify({
   browser: `${values.browser} ${asked.version}`,
@@ -187,12 +194,13 @@ console.log(JSON.stringify({
   'WebRTC in the frame': { heard: called.heard, dashboard: called.dashboard },
   'WebRTC in a frame of the page': { heard: inner.heard, dashboard: inner.dashboard },
   'the dashboard beside an endless loop': looped.dashboard,
+  'and beside one from another site': aside.dashboard,
 }, null, 2))
 
 assert(arrived.open.has('fetch') && arrived.open.has('navigate'), 'the check sees nothing leave even without the frame')
 assert.equal(asked.heard?.length, 1, 'the page did not run in the frame')
 // Firefox and WebKit cannot refuse WebRTC yet; the reader is told before the page starts.
-const accepted = values.browser === 'chromium' ? [] : ['webrtc']
+const accepted = values.browser === 'chrome' ? [] : ['webrtc']
 assert.deepEqual(left.filter(way => !accepted.includes(way)), [], 'the page reached outside')
 assert.equal(called.dashboard, 'answers', 'a WebRTC attempt took the dashboard down')
 process.exit()

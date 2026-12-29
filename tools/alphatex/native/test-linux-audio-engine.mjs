@@ -42,10 +42,11 @@ final class AlsaPlayback: @unchecked Sendable {
 
 func value(_ frame: Int) -> Float { Float(frame + 1) / 65536 }
 let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
-// How many frames stay silent: what was away, a lost block, and whole blocks
-// of silence until a device that is back early has caught up.
+// How many frames stay silent: what was away, a lost block, and what a device
+// that is back early has to wait. Every other frame of the file is heard.
 let cases: [(String, AlsaPlayback.Trouble, Int)] = [("nothing", .none, 0), ("a wait", .atWait(away: 1300), 1300), ("a write", .atWrite(away: 1300), 512 + 1300),
-    ("a write, back at once", .atWrite(away: 0), 512), ("a wait, back early", .atWait(away: -700), 2 * 512)]
+    ("a write, back at once", .atWrite(away: 0), 512), ("a wait, back early", .atWait(away: -700), 700),
+    ("a wait, back a little early", .atWait(away: -100), 100)]
 for (name, trouble, silent) in cases {
     let playback = AlsaPlayback(trouble, block: 5), engine = AVAudioEngine(), player = AVAudioPlayerNode()
     engine.outputNode.playback = playback

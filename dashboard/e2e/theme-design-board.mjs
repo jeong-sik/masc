@@ -128,7 +128,7 @@ async function dragProposal(page, size, grip, shift) {
   }
 }
 
-async function checkPublishedFiles({ page, size, capture, studio, files, kept }) {
+async function checkPublishedFiles({ page, size, capture, studio, files, kept, start }) {
   const component = 'components/Schedule.tsx'
   const sources = new Map([
     [component, `import './Schedule.css'
@@ -186,6 +186,7 @@ export function Schedule() {
   const archive = await bundled
   assert.equal(archive.suggestedFilename(), kept.design + '-1.0.0.tar')
   assert.deepEqual(await buffer(await archive.createReadStream()), bytes)
+  start?.()
   await page.getByRole('link', { name: '시안 1 비교', exact: true }).click()
   await page.locator('figure[data-draft="1"] img.db-page[src]').first().evaluate(image => image.decode())
   console.info(size, 'release files opened and downloaded with identical React, CSS and token bytes')
@@ -474,7 +475,8 @@ async function carryToEdge({ page, picture, heading, shot, hold }) {
   await waitForPiece(page, { x: 0, y: room })
 }
 
-export async function checkDesignBoard({ page, origin, size, capture }) {
+export async function checkDesignBoard({ page, origin, size, capture, trial }) {
+  let comparison=false,reads=0,failed=[],ready=0,responses=0,events=[],begin
   const installation = 'studio', design = 'neighbourhood', owner = 'dawn'
   const cards = [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
   const reference = await card(page, '#713d24', '토요일 오후 2시')
@@ -517,6 +519,11 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/lane-addons/operator', async route => {
     const request = route.request()
     const { action } = request.postDataJSON().arguments
+    if(comparison&&action.kind==='design'){
+      reads++
+      events.push(['design',Date.now()-begin])
+      if(reads===1&&trial.delay)await new Promise(done=>setTimeout(done,trial.delay))
+    }
     // Only the two neighbourhood drafts have measured headings. Other
     // histories reuse draft numbers and pictures in a different order.
     // The fixture worker checks their draft, frame and picture together.
@@ -542,6 +549,44 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
       status: answer.status, contentType: answer.headers.get('content-type'), body: Buffer.from(await answer.arrayBuffer()),
     })
   })
+  if(trial){
+    roster.resolve()
+    const url=origin+'/dashboard/#'+designDraftLink(installation,design,1)
+    const shot=cards[0].shot
+    const remark={id:90,who:'mist',draft:1,frame:shot.frame,picture:shot.picture,x:40,y:180,say:'장소가 시각보다 먼저 보여야 합니다',at:kept.drafts[0].at}
+    kept.pins=[remark]
+    await page.goto(origin+'/dashboard/#'+designStoryLink(installation,design))
+    const board=page.locator('.db-room')
+    await board.getByRole('link',{name:remark.who+'의 메모 보기: '+remark.say}).waitFor({timeout:10000})
+    let success=false,atLink,withNote
+    const start=()=>{
+      comparison=true
+      begin=Date.now()
+      const isReading=r=>new URL(r.url()).pathname==='/api/v1/lane-addons/operator'&&r.postDataJSON()?.arguments?.action?.kind==='design'
+      page.on('domcontentloaded',()=>{ready++;events.push(['new-document',Date.now()-begin])})
+      page.on('pageerror',error=>events.push(['pageerror',Date.now()-begin,error.message.slice(0,160)]))
+      page.on('requestfailed',r=>{if(isReading(r)){failed.push(r.failure()?.errorText);events.push(['failed',Date.now()-begin])}})
+      page.on('requestfinished',r=>{if(isReading(r)){responses++;events.push(['finished',Date.now()-begin])}})
+    }
+    try{
+      await checkPublishedFiles({page,size,capture:async()=>{},studio,files,kept,start})
+      atLink=Date.now()-begin
+      events.push(['link-open',atLink])
+      assert.equal(page.url(),url)
+      if(trial.duplicate)await page.goto(url)
+      const primary=board.locator('figure[data-draft="1"]')
+      await primary.locator('img.db-page[src]').evaluate(image=>image.decode())
+      await primary.getByRole('button',{name:remark.who+'의 말: '+remark.say}).click({timeout:5000})
+      await board.getByRole('group',{name:'남긴 말'}).getByText('mist ·').waitFor({timeout:5000})
+      withNote=Date.now()-begin
+      await board.getByRole('region',{name:'요소 속성'}).waitFor({timeout:5000})
+      success=true
+      if(!trial.duplicate){assert.equal(ready,0);assert.equal(reads,1);assert.equal(responses,1);assert.equal(failed.length,0)}
+    }finally{
+      console.info('DESIGN_LINK_FLOW '+JSON.stringify({...trial,atLink,withNote,ready,reads,responses,failed,events,success}))
+    }
+    return
+  }
   await page.goto(origin + '/dashboard/#' + designDraftLink(installation, design, 1))
   const board = page.locator('.db-room')
   const press = name => board.getByRole('button', { name, exact: true }).click()

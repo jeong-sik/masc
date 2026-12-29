@@ -6,9 +6,8 @@
     [Provider_config.explicit_context_cache_ttl_s] is [Some ttl_s].
 
     All cache-creation failures degrade cleanly to [None] so callers fall back
-    to implicit caching without breaking turns. Stale/evicted resources rejected
-    by [generateContent] or [streamGenerateContent] are invalidated via
-    {!invalidate} and retried once with implicit caching. *)
+    to implicit caching without breaking turns. Only an attributed refusal of
+    [cachedContent] permits one plain request. See {!classify_refusal}. *)
 
 (** Minimum serialized byte size of the static prefix required before creating
     an explicit [cachedContents] resource (matches Gemini's documented
@@ -105,13 +104,17 @@ val resolve_or_create
   -> unit
   -> handle option
 
-(** Whether an HTTP failure from [generateContent] / [streamGenerateContent]
-    indicates an expired or evicted [cachedContent] resource that should be
-    invalidated and retried with implicit caching. *)
-val is_cached_content_error : Http_error.http_error -> bool
+type refusal = Resource_rejected | Field_rejected | Unattributed
 
-(** Evict a cached resource handle by its prefix key (e.g. after a 404). *)
-val invalidate : key:string -> unit
+(** Inspect typed RPC details from the response to the request using [handle].
+    Message text, HTTP status alone and conflicting evidence never authorize a
+    second request. A field violation allows a plain request but does not
+    establish the resource has disappeared. *)
+val classify_refusal : handle:handle -> Http_error.http_error -> refusal
+
+(** Remove only this exact resource. A refusal that arrives after a replacement
+    was installed must not remove the replacement or a negative lookup. *)
+val invalidate : handle -> unit
 
 (** Clear all process-local explicit cache handles (for unit tests). *)
 val clear_for_tests : unit -> unit

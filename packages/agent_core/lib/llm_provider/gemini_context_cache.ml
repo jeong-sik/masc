@@ -54,10 +54,12 @@ let clear_for_tests () =
     Hashtbl.clear in_flight)
 ;;
 
-let invalidate ~key =
+let invalidate (handle : handle) =
   with_cache_lock (fun () ->
-    Hashtbl.remove entries key;
-    Hashtbl.remove negative_entries key)
+    match Hashtbl.find_opt entries handle.key with
+    | Some active when String.equal active.resource_name handle.resource_name ->
+      Hashtbl.remove entries handle.key
+    | Some _ | None -> ())
 ;;
 
 let explicit_cache_ttl_if_enabled ~(config : Provider_config.t) =
@@ -610,99 +612,101 @@ let resolve_or_create
         res))
 ;;
 
-let mentions_cached_content text =
-  let lower = String.lowercase_ascii text in
-  List.exists
-    (fun needle -> Agent_core_strings.contains_substring ~haystack:lower ~needle)
-    (Vendor_error_catalog.gemini_cached_content_markers ())
+type refusal = Resource_rejected | Field_rejected | Unattributed
+
+(* A repeated discriminator cannot identify the refused resource. Only inspect
+   keys used for this decision, without traversing arbitrary metadata. *)
+let field name fields =
+  match List.filter (fun (k, _) -> String.equal k name) fields with
+  | [] -> None
+  | [ _, value ] -> Some value
+  | _ :: _ :: _ -> Some `Null
 ;;
 
-let inspect_rpc_fields err_obj =
-  let has_details, detail_mentions =
-    match List.assoc_opt "details" err_obj with
-    | Some (`List items) ->
-      ( true
-      , List.exists
-          (function
-            | `Assoc d ->
-              (match List.assoc_opt "reason" d with
-               | Some (`String r) when mentions_cached_content r -> true
-               | Some (`String _ | `Assoc _ | `List _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null)
-               | None ->
-                 (match List.assoc_opt "fieldViolations" d with
-                  | Some (`List fvs) ->
-                    List.exists
-                      (function
-                        | `Assoc fv ->
-                          let field_hit =
-                            match List.assoc_opt "field" fv with
-                            | Some (`String f) -> mentions_cached_content f
-                            | Some (`Assoc _ | `List _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null)
-                            | None -> false
-                          in
-                          let desc_hit =
-                            match List.assoc_opt "description" fv with
-                            | Some (`String desc) -> mentions_cached_content desc
-                            | Some (`Assoc _ | `List _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null)
-                            | None -> false
-                          in
-                          field_hit || desc_hit
-                        | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null ->
-                          false)
-                      fvs
-                  | Some (`Assoc _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null)
-                  | None -> false))
-            | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> false)
-          items )
-    | Some (`Assoc _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null)
-    | None -> false, false
+let cache_violation = function
+  | `Assoc fields ->
+    (match field "field" fields with
+     | Some (`String path) -> Vendor_error_catalog.is_gemini_cached_content_field path
+     | _ -> false)
+  | _ -> false
+;;
+
+(* google.rpc.ResourceInfo identifies an actual resource. A BadRequest
+   identifies request fields instead. Neither a reason substring nor a
+   description says which resource this particular request was using. *)
+let inspect_details ~code ~(handle : handle) details =
+  let rec loop evidence = function
+    | [] -> evidence
+    | `Assoc fields :: rest ->
+      (match field "@type" fields with
+       | Some (`String "type.googleapis.com/google.rpc.ResourceInfo") ->
+         if (code = 403 || code = 404)
+            && field "resourceName" fields = Some (`String handle.resource_name)
+            && handle.resource_name <> ""
+         then loop Resource_rejected rest
+         else Unattributed
+       | Some (`String "type.googleapis.com/google.rpc.BadRequest") ->
+         (match field "fieldViolations" fields with
+          | Some (`List (_ :: _ as violations))
+            when code = 400 && List.for_all cache_violation violations ->
+            loop Field_rejected rest
+          | _ -> Unattributed)
+       | Some (`String ("type.googleapis.com/google.rpc.ErrorInfo"
+                       | "type.googleapis.com/google.rpc.LocalizedMessage"
+                       | "type.googleapis.com/google.rpc.Help"
+                       | "type.googleapis.com/google.rpc.RequestInfo")) ->
+         loop evidence rest
+       | _ -> Unattributed)
+    | _ :: _ -> Unattributed
   in
-  let has_msg, msg_mentions =
-    match List.assoc_opt "message" err_obj with
-    | Some (`String msg) -> true, mentions_cached_content msg
-    | Some (`Assoc _ | `List _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null)
-    | None -> false, false
-  in
-  if has_details || has_msg then Some (detail_mentions || msg_mentions) else None
+  loop Unattributed details
 ;;
 
-let structured_rpc_cached_content_of_object fields =
-  match List.assoc_opt "error" fields with
-  | Some (`String err_str) -> Some (mentions_cached_content err_str)
-  | Some (`Assoc inner) -> inspect_rpc_fields inner
-  | Some (`List _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) | None ->
-    inspect_rpc_fields fields
+let inspect_envelope ~code ~handle = function
+  | `Assoc fields ->
+    let status =
+      match field "error" fields with
+      | None -> Some fields
+      | Some (`Assoc error) -> Some error
+      | Some _ -> None
+    in
+    (match status with
+     | None -> Unattributed
+     | Some error ->
+       let consistent_code =
+         match field "code" error with
+         | None -> true
+         | Some (`Int n) -> n = code || List.mem (code, n) [400, 3; 403, 7; 404, 5]
+         | Some _ -> false
+       in
+       let consistent_status =
+         match field "status" error with
+         | None -> true
+         | Some (`String "INVALID_ARGUMENT") -> code = 400
+         | Some (`String "PERMISSION_DENIED") -> code = 403
+         | Some (`String "NOT_FOUND") -> code = 404
+         | Some _ -> false
+       in
+       match field "details" error with
+       | Some (`List details) when consistent_code && consistent_status ->
+         inspect_details ~code ~handle details
+       | _ -> Unattributed)
+  | _ -> Unattributed
 ;;
 
-let structured_rpc_cached_content_error body =
-  match Json_util.from_string_bounded body with
-  | Error _ -> None
-  | Ok (`Assoc fields) -> structured_rpc_cached_content_of_object fields
-  | Ok (`List items) ->
-    List.fold_left
-      (fun acc item ->
-         match acc with
-         | Some true -> Some true
-         | Some false | None ->
-           (match item with
-            | `Assoc fields ->
-              (match structured_rpc_cached_content_of_object fields with
-               | Some true -> Some true
-               | Some false -> Some false
-               | None -> acc)
-            | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> acc))
-      None
-      (List.take 8 items)
-  | Ok (`String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) -> None
-;;
-
-let is_cached_content_error (err : Http_error.http_error) : bool =
+let classify_refusal ~handle (err : Http_error.http_error) =
   match err with
-  | Http_error.HttpError { code = 404; _ } -> true
-  | Http_error.HttpError { code = 400 | 403; body = Http_error.Received body; _ } ->
-    (match structured_rpc_cached_content_error body with
-     | Some matched -> matched
-     | None -> mentions_cached_content body)
+  | Http_error.HttpError
+      { code = (400 | 403 | 404) as code; body = Http_error.Received body; _ } ->
+    let inspect = inspect_envelope ~code ~handle in
+    (match Json_util.from_string_bounded body with
+     | Error _ | Ok (`List []) -> Unattributed
+     | Ok (`List (first :: rest)) ->
+       let evidence = inspect first in
+       if List.for_all (fun entry -> inspect entry = evidence) rest
+       then evidence
+       else Unattributed
+     | Ok item -> inspect item)
   | Http_error.HttpError
       { code = _
       ; body =
@@ -715,5 +719,5 @@ let is_cached_content_error (err : Http_error.http_error) : bool =
   | Http_error.TimeoutError _
   | Http_error.AcceptRejected _
   | Http_error.ProviderTerminal _
-  | Http_error.ProviderFailure _ -> false
+  | Http_error.ProviderFailure _ -> Unattributed
 ;;

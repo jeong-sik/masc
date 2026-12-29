@@ -64,6 +64,5 @@ val is_structured_unavailable_token : ?catalog:t -> string -> bool
     for undocumented codes. *)
 val classify_glm_code : ?catalog:t -> string -> glm_code_class option
 
-(** Lowercase markers identifying Gemini / Vertex [cachedContent] invalidation
-    errors on HTTP 400/403 responses. *)
-val gemini_cached_content_markers : ?catalog:t -> unit -> string list
+(** Exact JSON or proto request-field path in a Google RPC field violation. *)
+val is_gemini_cached_content_field : ?catalog:t -> string -> bool

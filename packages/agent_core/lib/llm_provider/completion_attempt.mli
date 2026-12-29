@@ -81,7 +81,7 @@ type next =
   | Decided  (** The refusal is the answer of the call. *)
   | Send_again of t
     (** The same request under the credential just read again, or the plain
-        request when the provider no longer knows the cached prefix. *)
+        request when a structured refusal identifies the cache resource or field. *)
   | Credential_unreadable of Http_error.http_error
 
 val after_refusal : t -> credential -> Http_error.http_error -> next

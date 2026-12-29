@@ -1799,42 +1799,46 @@ let test_explicit_cached_content_request_omits_prefix_fields () =
   check string "vertex create body uses full publisher model path"
     "projects/my-proj/locations/us-central1/publishers/google/models/gemini-2.5-flash"
     (vertex_body |> member "model" |> to_string);
-  (* Stale cachedContent error detection covers 404, 403, and spaced 'cached content' *)
-  let mk_http_err code body =
-    Http_error.HttpError
-      { code; body = Http_error.Received body; retry_after_header = None }
+  let handle : Gemini_context_cache.handle =
+    { key = k1; resource_name = "cachedContents/example" }
   in
-  check bool "404 is cachedContent error" true
-    (Gemini_context_cache.is_cached_content_error (mk_http_err 404 "not found"));
-  check bool "403 CachedContent not found is cachedContent error" true
-    (Gemini_context_cache.is_cached_content_error
-       (mk_http_err 403 "CachedContent not found (or permission denied)"));
-  check bool "400 with spaced 'cached content' is cachedContent error" true
-    (Gemini_context_cache.is_cached_content_error
-       (mk_http_err 400 "Invalid cached content resource name"));
-  check bool "403 unrelated API key error is NOT cachedContent error" false
-    (Gemini_context_cache.is_cached_content_error
-       (mk_http_err 403 "API key not valid"));
-  check bool "400 unrelated error is NOT cachedContent error" false
-    (Gemini_context_cache.is_cached_content_error
-       (mk_http_err 400 "Invalid temperature parameter"));
-  check bool "400 flat-string JSON error mentioning cachedContent is detected" true
-    (Gemini_context_cache.is_cached_content_error
-       (mk_http_err 400 {|{"error":"cachedContent expired"}|}));
-  check bool "400 flat-string unrelated JSON error is NOT cachedContent error" false
-    (Gemini_context_cache.is_cached_content_error
-       (mk_http_err 400 {|{"error":"invalid api key"}|}));
-  check bool "400 fieldViolations.description mentioning cachedContent is detected" true
-    (Gemini_context_cache.is_cached_content_error
-       (mk_http_err 400
-          {|{"error":{"message":"bad request","details":[{"fieldViolations":[{"field":"request","description":"cachedContent resource expired"}]}]}}|}));
-  check bool "400 top-level array RPC envelope mentioning cachedContent is detected" true
-    (Gemini_context_cache.is_cached_content_error
-       (mk_http_err 400
-          {|[{"error":{"code":400,"message":"CachedContent not found"}}]|}));
-  let deep_json = String.make 10000 '[' ^ String.make 10000 ']' in
-  check bool "400 deeply nested JSON does not stack overflow" false
-    (Gemini_context_cache.is_cached_content_error (mk_http_err 400 deep_json));
+  let classify code body =
+    Gemini_context_cache.classify_refusal ~handle
+      (Http_error.HttpError { code; body = Http_error.Received body; retry_after_header = None })
+  in
+  let resource =
+    {|{"error":{"code":404,"status":"NOT_FOUND","details":[{"@type":"type.googleapis.com/google.rpc.ResourceInfo","resourceName":"cachedContents/example"}]}}|}
+  in
+  let bad_field =
+    {|{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.BadRequest","fieldViolations":[{"field":"cached_content"}]}]}}|}
+  in
+  check bool "typed cache resource" true
+    (classify 404 resource = Gemini_context_cache.Resource_rejected);
+  check bool "typed cache field, no resource eviction" true
+    (classify 400 bad_field = Gemini_context_cache.Field_rejected);
+  let array items = "[" ^ String.concat "," items ^ "]" in
+  let eight = List.init 8 (fun _ -> resource) in
+  check bool "consistent stream envelope" true
+    (classify 404 (array eight) = Gemini_context_cache.Resource_rejected);
+  List.iter (fun (label, code, body) ->
+    check bool label true (classify code body = Gemini_context_cache.Unattributed))
+    [ "model 404", 404, "not found"
+    ; "unstructured denial", 403, "CachedContent not found (or permission denied)"
+    ; "flat error", 400, {|{"error":"cachedContent expired"}|}
+    ; "message only", 404, {|{"error":{"message":"CachedContent not found"}}|}
+    ; "wrong status", 403, resource
+    ; "unrelated response body", 429, resource
+    ; "wrong resource", 404,
+      {|{"details":[{"@type":"type.googleapis.com/google.rpc.ResourceInfo","resourceName":"cachedContents/other"}]}|}
+    ; "ambiguous name", 404,
+      {|{"details":[{"@type":"type.googleapis.com/google.rpc.ResourceInfo","resourceName":"cachedContents/example","resourceName":"models/other"}]}|}
+    ; "description alone", 400,
+      {|{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.BadRequest","fieldViolations":[{"field":"request","description":"cachedContent resource expired"}]}]}}|}
+    ; "two invalid fields", 400,
+      {|{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.BadRequest","fieldViolations":[{"field":"cachedContent"},{"field":"model"}]}]}}|}
+    ; "ninth entry contradicts the first eight", 404, array (eight @ ["{}"])
+    ; "deeply nested JSON", 400, String.make 10000 '[' ^ String.make 10000 ']'
+    ];
   (* extract_cacheable_prefix matches build_request_artifact image degradation
      and returns Error instead of raising on invalid tool-result projection *)
   let no_image_caps =

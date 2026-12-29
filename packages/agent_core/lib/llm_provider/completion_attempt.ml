@@ -133,16 +133,22 @@ let after_refusal attempt credential refusal =
       Send_again { attempt with may_renew = false; first = false })
   else (
     match attempt.cached_prefix with
-    | Some { handle; plain } when Gemini_context_cache.is_cached_content_error refusal ->
-      Gemini_context_cache.invalidate ~key:handle.key;
-      Diag.warn
-        "gemini_context_cache"
-        "stale cachedContent %s rejected for model=%s; retrying with implicit caching"
-        handle.resource_name
-        config.model_id;
-      Send_again
-        { request = plain; cached_prefix = None; may_renew = false; first = false }
-    | Some _ | None -> Decided)
+    | None -> Decided
+    | Some { handle; plain } ->
+      let retry evidence =
+        Diag.warn
+          "gemini_context_cache"
+          "cachedContent %s rejected for model=%s, retrying with implicit caching"
+          evidence config.model_id;
+        Send_again
+          { request = plain; cached_prefix = None; may_renew = false; first = false }
+      in
+      match Gemini_context_cache.classify_refusal ~handle refusal with
+      | Resource_rejected ->
+        Gemini_context_cache.invalidate handle;
+        retry "resource"
+      | Field_rejected -> retry "request field"
+      | Unattributed -> Decided)
 ;;
 
 (* The cached prefix this call may name, created now when there is none yet. *)

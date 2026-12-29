@@ -92,6 +92,12 @@ let test_gemini_total_token_mismatch_keeps_the_first_verdict () =
     with Exit -> ())
 ;;
 
+let cached_resource_refusal code resource_name =
+  Printf.sprintf
+    {|{"error":{"code":%d,"details":[{"@type":"type.googleapis.com/google.rpc.ResourceInfo","resourceName":%S}]}}|}
+    code resource_name
+;;
+
 let test_gemini_explicit_cache_lifecycle_and_tool_use_prompt_tokens () =
   let large_system = String.make 5000 's' in
   let tools =
@@ -140,14 +146,31 @@ let test_gemini_explicit_cache_lifecycle_and_tool_use_prompt_tokens () =
         | `Evict_404, true ->
           Cohttp_eio.Server.respond_string
             ~status:`Not_found
-            ~body:{|{"error":{"code":404,"message":"CachedContent not found"}}|}
+            ~body:(cached_resource_refusal 404 "cachedContents/cache-001")
             ()
         | `Evict_403, true ->
           Cohttp_eio.Server.respond_string
             ~status:`Forbidden
-            ~body:{|{"error":{"code":403,"message":"CachedContent not found (or permission denied)"}}|}
+            ~body:(cached_resource_refusal 403 "cachedContents/cache-001")
             ()
-        | (`None | `Evict_404 | `Evict_403), _ ->
+        | `Missing_model, true ->
+          Cohttp_eio.Server.respond_string ~status:`Not_found
+            ~body:(cached_resource_refusal 404 "models/unknown") ()
+        | `Other_cache, true ->
+          Cohttp_eio.Server.respond_string ~status:`Not_found
+            ~body:(cached_resource_refusal 404 "cachedContents/other") ()
+        | `Prose, true ->
+          Cohttp_eio.Server.respond_string ~status:`Forbidden
+            ~body:{|{"error":{"code":403,"message":"CachedContent not found (or permission denied)"}}|} ()
+        | `Description, true ->
+          Cohttp_eio.Server.respond_string ~status:`Bad_request
+            ~body:{|{"error":{"code":400,"details":[{"@type":"type.googleapis.com/google.rpc.BadRequest","fieldViolations":[{"field":"model","description":"cannot use cachedContent"}]}]}}|} ()
+        | `Invalid_field, true ->
+          Cohttp_eio.Server.respond_string ~status:`Bad_request
+            ~body:{|{"error":{"code":400,"details":[{"@type":"type.googleapis.com/google.rpc.BadRequest","fieldViolations":[{"field":"cachedContent"}]}]}}|} ()
+        | `None, true
+        | (`None | `Evict_404 | `Evict_403 | `Prose | `Invalid_field
+          | `Missing_model | `Other_cache | `Description), false ->
           let resp_json =
             {|{"candidates":[{"content":{"role":"model","parts":[{"text":"cached-ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":100,"toolUsePromptTokenCount":14,"candidatesTokenCount":20,"thoughtsTokenCount":10,"cachedContentTokenCount":80,"totalTokenCount":144},"modelVersion":"fixture-gemini"}|}
           in
@@ -334,6 +357,32 @@ let test_gemini_explicit_cache_lifecycle_and_tool_use_prompt_tokens () =
                 check int (label ^ ": create still called only once on warm reuse") 1 !create_count;
                 check int (label ^ ": turn 2 emits one wire observation") 1 (List.length obs2);
                 check (list int) (label ^ ": turn 2 status") [ 200 ] statuses2);
+             (* The request itself is evidence. An unrelated refusal stays
+                visible, does not send the prefix again, and leaves a warm cache. *)
+             List.iter (fun (mode, expected) ->
+               evict_mode := mode;
+               let before = List.length !seen_bodies in
+               let refusal, observations, statuses = run_call_observed ~trace_context:trace_turn_2 in
+               check bool (label ^ ": original refusal") true
+                 (Result.is_error refusal.Llm_provider.Completion_outcome.result);
+               check (list int) (label ^ ": status preserved") [expected] statuses;
+               check int (label ^ ": one wire observation") 1 (List.length observations);
+               check int (label ^ ": no implicit replay") (before + 1) (List.length !seen_bodies);
+               evict_mode := `None;
+               let reused, _, _ = run_call_observed ~trace_context:trace_turn_2 in
+               check bool (label ^ ": still usable") true
+                 (Result.is_ok reused.Llm_provider.Completion_outcome.result);
+               check int (label ^ ": no replacement created") 1 !create_count)
+               [`Missing_model, 404; `Other_cache, 404; `Description, 400; `Prose, 403];
+             evict_mode := `Invalid_field;
+             let before_field = List.length !seen_bodies in
+             let plain, _, _ = run_call_observed ~trace_context:trace_turn_2 in
+             check bool (label ^ ": refused field retries plain") true
+               (Result.is_ok plain.Llm_provider.Completion_outcome.result);
+             check int (label ^ ": only one retry") (before_field + 2) (List.length !seen_bodies);
+             evict_mode := `None;
+             ignore (run_call_observed ~trace_context:trace_turn_2);
+             check int (label ^ ": a field error did not evict the handle") 1 !create_count;
              (* Turn 3: stale cachedContent (404 on sync, 403 on stream) -> invalidate + implicit retry
                 with ONE wire observation matching final provenance and ZERO spurious 404/403 status *)
              evict_mode := if stream then `Evict_403 else `Evict_404;
@@ -362,6 +411,9 @@ let test_gemini_explicit_cache_lifecycle_and_tool_use_prompt_tokens () =
                Yojson.Safe.Util.(fallback_body |> member "systemInstruction" <> `Null);
              check bool (label ^ ": fallback restores tools") true
                Yojson.Safe.Util.(fallback_body |> member "tools" <> `Null);
+             evict_mode := `None;
+             ignore (run_call_observed ~trace_context:trace_turn_3);
+             check int (label ^ ": exact rejected resource replaced once") 2 !create_count;
              (* Invalid non-positive explicit_context_cache_ttl_s fails closed *)
              let invalid_cfg =
                { config with explicit_context_cache_ttl_s = Some 0 }
@@ -411,7 +463,7 @@ let test_gemini_single_auth_resolve_and_bearer_rotation () =
                  then
                    Cohttp_eio.Server.respond_string
                      ~status:`Not_found
-                     ~body:{|{"error":{"code":404,"message":"CachedContent not found"}}|}
+                     ~body:(cached_resource_refusal 404 "cachedContents/vertex-001")
                      ()
                  else (
                    let resp_json =
@@ -1115,7 +1167,11 @@ let test_gemini_context_cache_negative_4xx_and_transient_retry () =
         Eio.Time.sleep env#clock 0.05;
         status_to_return := `OK;
         (match resolve ~negative_ttl_s:0.03 cfg_400_short with
-         | Some h -> check string "recovered after negative TTL expiry" "cachedContents/live-1" h.resource_name
+         | Some h ->
+           check string "recovered after negative TTL expiry" "cachedContents/live-1" h.resource_name;
+           Gemini_context_cache.invalidate { h with resource_name = "cachedContents/retired" };
+           check bool "late refusal does not evict the replacement" true
+             (resolve cfg_400_short = Some h)
          | None -> fail "expected retry after negative TTL expiry");
         check int "retried after negative TTL expiry" 2 !create_calls;
         (* 2. 500, 429, 403, 401 are NEVER negative-cached *)

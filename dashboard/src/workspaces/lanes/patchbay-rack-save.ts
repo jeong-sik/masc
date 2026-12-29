@@ -8,7 +8,8 @@ import type { CableFocus } from './patchbay-cable-focus'
 import { channelSelectionError } from '../../patchbay/patchbay-channel-filter'
 import { writerDraft } from '../../patchbay/patchbay-writer-filter'
 import { forgetUnwiredHidden, hiddenModulesByPatch, withoutPatch } from './patchbay-hidden-modules'
-import { bringsOwnerMentions, type PatchbayPatch } from '../../patchbay/patchbay-model'
+import { bringsOwnerMentions, renderPatchToml, type PatchbayPatch } from '../../patchbay/patchbay-model'
+import { currentPatchEdit } from './patchbay-edit-rights'
 import { storedOnRack, type RackDraft } from './patchbay-rack-draft'
 import type { RackForms } from './patchbay-rack-forms'
 import { storageFailureMessage, type PendingMove } from './patchbay-rack-helpers'
@@ -103,11 +104,17 @@ export function usePatchSaves(input: {
 
   const save = async (move?: PendingMove): Promise<boolean> => {
     if (draft === null || !canChange || input.inWalkthrough || saving || inFlightRef.current || forms.keepBeforeMove()) return false
+    const previous = latestRef.current.patches.find((patch) => patch.id === draft.id)
     for (const cable of draft.cables) {
-      const error = bringsOwnerMentions(cable)
+      const reason = bringsOwnerMentions(cable)
         ? channelSelectionError(cable.whenFilter, 'owner')
         : writerDraft(cable.whenFilter).error
-      if (error === null) continue
+      if (reason === null) continue
+      // Compare the exact documents the editor would send. The server
+      // checks the typed cables and current authority under the store lock.
+      if (!draft.enabled && previous?.enabled && currentPatchEdit(draft, isNew, previous)
+        && renderPatchToml({ ...previous, enabled: false }) === renderPatchToml(draft)) break
+      const error = `${cable.id} · ${reason}`
       focus.selectCable(cable.id)
       return fail(`저장하지 않았습니다. ${error}`)
     }
@@ -117,7 +124,6 @@ export function usePatchSaves(input: {
     setNotice(null)
     setRefused(null)
     const startEpoch = currentSessionEpoch()
-    const previous = latestRef.current.patches.find((patch) => patch.id === draft.id)
     const replaced = draft.editBase?.current?.revision
     let res
     try {

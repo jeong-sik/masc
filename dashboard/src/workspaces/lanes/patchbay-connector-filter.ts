@@ -3,7 +3,7 @@ import { channelWriterLabels, isChannelWriter } from '../../lib/patchbay-channel
 import { SLACK_GUEST_MEMORY_NOTICE } from '../../lib/slack-guest-access'
 import { NO_CHANNEL_YET } from '../../patchbay/patchbay-channel-filter'
 import type { PatchbayCable } from '../../patchbay/patchbay-model'
-import { joinWriterFilter, writerDraft, writerFilterLabel } from '../../patchbay/patchbay-writer-filter'
+import { joinWriterFilter, parseWriterFilter, selectsGuests, writerDraft, writerFilterLabel } from '../../patchbay/patchbay-writer-filter'
 import { SlackChannelPicker, SlackIdListInput } from './patchbay-channel-picker'
 import { connectorReplies } from './patchbay-guest-path'
 import type { SlackAppChannels } from './patchbay-slack-channels'
@@ -13,19 +13,30 @@ export interface ReplySettings {
   readonly keeper: string
   readonly cables: readonly PatchbayCable[]
   readonly inspect: (id: string) => void
+  readonly inspectBotScope?: (keeper: string) => void
 }
 
-function ReplyLinks({ keeper, cables, inspect }: ReplySettings) {
+function ReplyLinks({ keeper, cables, inspect, inspectBotScope }: ReplySettings) {
   const replies = connectorReplies(cables, [keeper])
+  const excludesGuests = replies.length > 0
+    && replies.every(({ cable }) => selectsGuests(parseWriterFilter(cable.whenFilter)) === false)
   return html`
     <div className="pb-connector-filter pb-slack-mentions">
-      <p>답장 케이블에서 손님 포함 여부와 통과 조건, 검토자를 확인하세요.</p>
+      ${excludesGuests
+        ? html`<p className="pb-mention-error" role="status">이 패치에서 ${keeper}의 답장 케이블이 모두 손님을 제외합니다. 답장 설정에서 ‘초대받은 손님’을 선택하세요.</p>`
+        : html`<p>답장 케이블에서 손님 포함 여부와 통과 조건, 검토자를 확인하세요.</p>`}
       ${replies.length === 0 ? html`<p>이 패치에는 ${keeper}의 답장 케이블이 없습니다.</p>` : html`
         <div>${replies.map(({ cable }) => html`
           <button type="button" key=${cable.id} className="pb-btn" onClick=${() => inspect(cable.id)}>
             답장 설정 열기 · ${cable.id} · ${writerFilterLabel(cable.whenFilter)}
           </button>
         `)}</div>
+      `}
+      ${inspectBotScope && html`
+        <p>이 명단으로 부른 봇은 손님으로 답을 받습니다. ‘봇’ 승인 규칙은 Slack 봇 ID가 함께 저장된 글에 적용됩니다. ID가 없는 예전 글은 기존 출처로 확인하세요.</p>
+        <div><button type="button" className="pb-btn" onClick=${() => inspectBotScope(keeper)}>
+          저장된 봇 승인 범위 보기
+        </button></div>
       `}
     </div>
   `
@@ -44,7 +55,7 @@ interface Props {
 export function ConnectorFilter({ value, writers, disabled, onChange, allowMentions, channels, replySettings }: Props) {
   const choices = [...new Set(writers.filter(isChannelWriter))]
   const { selection, filter, mentions, error, invalidMembers } = writerDraft(value)
-  const guests = filter.kind === 'any' || (filter.kind === 'writer' && filter.writers.includes('guest'))
+  const guests = selectsGuests(filter) === true
   const selected = filter.kind === 'writer' ? filter.writers : []
   if (choices.length === 0 || filter.kind === 'unsupported' || selected.some((name) => !choices.includes(name))) {
     return html`<span className="pb-field" data-testid="pb-cable-writers">
@@ -98,7 +109,7 @@ export function ConnectorFilter({ value, writers, disabled, onChange, allowMenti
               value=${mentions.members} invalid=${invalidMembers}
               onChange=${(members: string) => onChange(joinWriterFilter(selection, { ...mentions, members }))} />
           </label>
-          <p>Slack 프로필에서 멤버 ID를 복사하세요. 봇도 U로 시작하는 멤버 ID를 씁니다. 여러 명은 쉼표로 구분하세요.</p>
+          <p>Slack 프로필에서 멤버 ID(U 또는 W로 시작)를 복사하세요. 봇도 멤버 ID를 씁니다. 여러 명은 쉼표로 구분하세요.</p>
           ${error && html`<p className="pb-mention-error" role="status">${error}</p>`}
           <p>스레드마다 첫 봇 요청 한 건을 받습니다. 답장이 보류되면 사람이 직접 멘션하거나 봇이 새 스레드에서 요청하세요.</p>
           <p>채널 종류가 빠진 멘션은 봇의 공개 채널 조회(channels:read) 또는 비공개 채널 조회(groups:read) 권한으로 확인합니다.</p>

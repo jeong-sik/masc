@@ -37,6 +37,7 @@ import type { LanesGoal } from './lanes-model'
 import { addonCard, addonSummary } from './patchbay-addon-strip'
 import { useAiCover } from './patchbay-ai-cover'
 import { ApprovalRules, useApprovalEntry } from './patchbay-approval-rules'
+import type { InspectSavedScope } from './patchbay-saved-approvals'
 import { PatchbayApprovalRoute, savedApprovalPath } from './patchbay-approval-route'
 import { useCableConnection } from './patchbay-cable-connection'
 import { useCableFocus } from './patchbay-cable-focus'
@@ -265,6 +266,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const cableSettingsRef = useRef<HTMLDivElement>(null)
   const pendingCableFocus = useRef<{ readonly scene: string; readonly cableId: string } | null>(null)
   const approvalRulesRef = useRef<HTMLDetailsElement>(null)
+  const savedScopeRef = useRef<InspectSavedScope>(null)
   const approvalRouteRef = useRef<HTMLElement>(null)
   const approvalStepRef = useRef<HTMLButtonElement>(null)
   // The rack alone fills the window (a CSS overlay, not the browser's Fullscreen API, so toasts stay visible).
@@ -775,11 +777,18 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (jack) jack.focus()
     else pushShellToast(direction === 'out' ? '현재 랙에 선택할 내보냄 잭이 없습니다.' : '현재 랙에 연결할 수 있는 받음 잭이 없습니다.', 'info')
   }
-  const showApprovalRules = () => {
+  const openApprovalRules = () => {
     const details = approvalRulesRef.current
+    if (details) details.open = true
+    return details
+  }
+  const inspectBotScope = (keeper: string) => {
+    if (savedScopeRef.current && openApprovalRules()) savedScopeRef.current(keeper, 'bot')
+  }
+  const showApprovalRules = () => {
+    const details = openApprovalRules()
     if (details === null) return
     if (viewing && editsRules) switchMode('edit')
-    details.open = true
     details.querySelector('summary')?.focus()
   }
   const focusInspector = useCallback(() => {
@@ -1336,7 +1345,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
             cable=${selectedCable} scope=${toolScope} />`}
           canListSlackGuests=${isAdmin && !owned && !inWalkthrough}
           slackChannels=${slackChannels.get(keeper ?? '')}
-          replySettings=${keeper === null ? undefined : { keeper, cables, inspect: inspectPatchCable }}
+          replySettings=${keeper === null ? undefined : {
+            keeper, cables, inspect: inspectPatchCable,
+            inspectBotScope: onLivePatch && snapshot?.configuredKeeperNames?.includes(keeper)
+              && snapshot.outsideTextPolicy?.writers.includes('bot') ? inspectBotScope : undefined,
+          }}
           channelNames=${channelNamesFor(selectedCable)}
           gateChoices=${gateChoices}
           groupNameById=${groupNameById}
@@ -1793,6 +1806,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 entry=${ruleEntry}
                 pendingField=${forms.pendingRuleField}
                 detailsRef=${approvalRulesRef}
+                inspectRef=${savedScopeRef}
                 rules=${draft.outsideText ?? []}
                 policy=${snapshot.outsideTextPolicy}
                 saved=${onLivePatch ? {

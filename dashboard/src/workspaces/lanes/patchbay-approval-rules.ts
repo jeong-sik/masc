@@ -1,11 +1,11 @@
-import { useId, useState, type Ref, type SyntheticEvent } from 'react'
+import { useCallback, useId, useRef, useState, type Ref, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import type { PatchbayOutsideTextRule as Rule, PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { approvalRuleLabel as label } from '../../lib/patchbay-approval-labels'
 import { channelWriterLabels } from '../../lib/patchbay-channel-writers'
 import type { NewApprovalRule } from '../../patchbay/patchbay-drafts'
-import { SavedApprovalScope, type SavedRules } from './patchbay-saved-approvals'
+import { SavedApprovalScope, type InspectSavedScope, type SavedRules } from './patchbay-saved-approvals'
 import './patchbay-approval-rules.css'
 
 type Policy = NonNullable<PatchbaySnapshot['outsideTextPolicy']>
@@ -58,6 +58,7 @@ interface Props {
   /** The rack can return to the first field of a rule still outside the patch. */
   pendingField?: (field: HTMLSelectElement | null) => void
   detailsRef?: Ref<HTMLDetailsElement>
+  inspectRef?: Ref<InspectSavedScope>
   onChange: (rules: readonly Rule[]) => void
 }
 
@@ -104,11 +105,23 @@ export function approvalProblems(policy: Policy | undefined): readonly string[] 
   return policy.problems
 }
 
-export function ApprovalRules({ policy, saved, keepers, rules, enabled, editable, entry, pendingField, detailsRef, onChange }: Props) {
+export function ApprovalRules({ policy, saved, keepers, rules, enabled, editable, entry, pendingField, detailsRef, inspectRef, onChange }: Props) {
   const id = useId()
+  const moveToNewRule = useRef(false)
+  const registerPending = useCallback((field: HTMLSelectElement | null) => {
+    pendingField?.(field)
+    if (field && moveToNewRule.current) {
+      moveToNewRule.current = false
+      field.focus()
+    }
+  }, [pendingField])
   if (!editable && rules.length === 0 && (!saved || keepers.length === 0)) return null
   const { adding, setAdding } = entry
   const pending = editable && entry.pending !== undefined
+  const start = (initialKeeper: string, writer?: string) => {
+    moveToNewRule.current = writer !== undefined
+    setAdding({ initialKeeper, rule: { keeper: initialKeeper, writers: writer ? [writer] : [], ask: [] } })
+  }
 
   const form = (rule: Rule, index: number | null) => {
     const change = (next: Rule) => {
@@ -123,7 +136,7 @@ export function ApprovalRules({ policy, saved, keepers, rules, enabled, editable
         <div className="pb-approval-head">
           <label>Keeper
             <select className="pb-dsl-select" value=${rule.keeper}
-              ref=${index === null && pending ? pendingField : undefined}
+              ref=${index === null && pending ? registerPending : undefined}
               aria-describedby=${index === null && pending ? id : undefined}
               onChange=${(event: SyntheticEvent<HTMLSelectElement>) =>
                 change({ ...rule, keeper: event.currentTarget.value })}>
@@ -172,15 +185,13 @@ export function ApprovalRules({ policy, saved, keepers, rules, enabled, editable
             : html`<p key=${index}>${approvalSummary(rule)}</p>`)}
           ${editable && (adding !== null ? form(adding.rule, null)
             : html`<button type="button" disabled=${keepers.length === 0}
-                onClick=${() => {
-                  const initialKeeper = keepers.length === 1 ? keepers[0]! : ''
-                  setAdding({ initialKeeper, rule: { keeper: initialKeeper, writers: [], ask: [] } })
-                }}>
+                onClick=${() => start(keepers.length === 1 ? keepers[0]! : '')}>
                 승인 규칙 추가
               </button>`)}
           ${editable && keepers.length === 0 && html`<p>등록한 Keeper가 없습니다.</p>`}
           ${saved && keepers.length > 0 && html`
-            <${SavedApprovalScope} saved=${saved} policy=${policy} keepers=${keepers} />
+            <${SavedApprovalScope} saved=${saved} policy=${policy} keepers=${keepers} inspectRef=${inspectRef}
+              editor=${editable && adding === null ? { rules, start } : undefined} />
           `}
         </div>
       </details>

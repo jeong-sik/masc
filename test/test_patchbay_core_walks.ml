@@ -770,7 +770,35 @@ review = ""
           refused (save_atomic ~config_root ~caller ~existing older);
           Alcotest.(check bool) "the existing selection and its generation survive" true
             (selection (read ()) = allow))
-        [channel ^ "0", member; channel, member ^ "0"])
+        [channel ^ "0", member; channel, member ^ "0"];
+      (* A stored oversized entry must not force the operator to leave
+         the other entries active while they correct it. *)
+      let older = text channel (member ^ "0") in
+      Out_channel.with_open_bin (Store.patch_file_path ~config_root ~id)
+        (fun file -> output_string file older);
+      let before = read () in
+      let expect_saved = function
+        | Ok () -> ()
+        | Error err -> Alcotest.fail (save_error_text err)
+      in
+      let existing = Some before in
+      let off = { before with enabled = false } in
+      let save ~existing candidate = save_atomic ~config_root ~caller ~existing candidate in
+      refused (save ~existing:None off);
+      refused (save ~existing { off with name = "another edit" });
+      let changed = stored (text (channel ^ "0") member) in
+      refused (save ~existing { changed with enabled = false });
+      expect_saved (Store.check_save ~receiver ~config_root ~caller ~existing
+                      ~group_members:(fun _ -> []) ~is_operator_keeper:(fun _ -> false) off);
+      Alcotest.(check bool) "dry run did not switch the path off" true (read ()).enabled;
+      expect_saved (save ~existing off);
+      let stopped = read () in
+      Alcotest.(check bool) "switched off without losing the list" true
+        (not stopped.enabled && allows (selection stopped) "C1" "U1");
+      refused (save ~existing:(Some stopped) {stopped with enabled = true});
+      Alcotest.(check bool) "a rejected activation leaves it off" false (read ()).enabled;
+      expect_saved (save ~existing:(Some stopped) doc);
+      Alcotest.(check bool) "corrected list can be activated" true (read ()).enabled)
 
 (* A cable from out.owner_mention brings a Keeper the channel posts that call
    its app's owner (RFC a-cable-brings-the-posts-that-call-the-owner D1, D2). *)

@@ -388,6 +388,158 @@ describe('connector paths and walks on the rack', () => {
     ])
   })
 
+  it('opens the saved bot rules for the receiving Keeper without replacing the draft or its guest filters', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const request = connectorCable('receive', 'keeper:imp.out.connector_message', 'keeper:imp.in.connector_turn')
+    const answer = connectorCable('reply', 'keeper:imp.out.connector_answer', 'keeper:imp.in.connector_reply')
+    const botRule = { keeper: 'imp', writers: ['bot'], ask: ['posts_elsewhere'] }
+    const rack = await mountConnectorPatch({
+      enabled: true, walks: [], outsideText: [botRule, { keeper: 'b-1', writers: ['bot'], ask: ['runs_code'] }],
+      cables: [
+        { ...request, whenFilter: 'writer:guest;slack_mention:C123:U123' },
+        { ...answer, whenFilter: 'writer:guest' },
+      ],
+    }, { saved, snapshot: {
+      configuredKeeperNames: ['b-1', 'imp'],
+      outsideTextPolicy: { readable: true, problems: [], writers: ['guest', 'bot'], effects: ['posts_elsewhere', 'runs_code'] },
+    } })
+    await startEditing(container)
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-cable-receive').querySelector('.pb-cable-hit')!) })
+    const member = () => rack.getByLabelText<HTMLTextAreaElement>('사람·봇의 Slack 멤버 ID')
+    await act(async () => { fireEvent.change(member(), { target: { value: 'U123,U456' } }) })
+    const inspect = () => act(async () => { fireEvent.click(rack.getByRole('button', { name: '저장된 봇 승인 범위 보기' })) })
+    await inspect()
+    const scope = within(rack.getByRole('group', { name: '저장된 승인 범위' }))
+    const keeper = () => scope.getByLabelText<HTMLSelectElement>('승인 범위를 볼 Keeper')
+    const writer = () => scope.getByLabelText<HTMLSelectElement>('승인 범위를 볼 글의 출처')
+    expect(document.activeElement).toBe(rack.getByRole('button', { name: '저장된 승인 범위 보기' }))
+    expect(keeper().value).toBe('imp')
+    expect(writer().value).toBe('bot')
+    expect(scope.getByText('다른 대화에 게시').closest('p')?.textContent).toContain('imp guests')
+    expect(scope.getByText(/선택하지 않은 작업/).textContent).toContain('코드 실행')
+    await act(async () => { fireEvent.change(keeper(), { target: { value: 'b-1' } }) })
+    expect(scope.getByText('코드 실행')).toBeDefined()
+    await act(async () => { fireEvent.change(writer(), { target: { value: 'guest' } }) })
+    await inspect()
+    expect(keeper().value).toBe('imp')
+    expect(writer().value).toBe('bot')
+    expect(member().value).toBe('U123,U456')
+    expect(saved).toHaveLength(0)
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+    expect(parseToml(saved[0]!.toml)).toMatchObject({
+      outside_text: [botRule, { keeper: 'b-1', writers: ['bot'], ask: ['runs_code'] }],
+      cables: [{ when: 'writer:guest;slack_mention:C123:U123,U456' }, { when: 'writer:guest' }],
+    })
+  })
+
+  it.each([true, false])('starts a bot rule only from a complete saved view (complete=%s)', async complete => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const request = connectorCable('receive', 'keeper:imp.out.connector_message', 'keeper:imp.in.connector_turn')
+    const answer = connectorCable('reply', 'keeper:imp.out.connector_answer', 'keeper:imp.in.connector_reply')
+    const existing = { keeper: 'imp', writers: ['stranger'], ask: ['posts_elsewhere'] }
+    const rack = await mountConnectorPatch({
+      enabled: true, walks: [], outsideText: [existing],
+      cables: [
+        { ...request, whenFilter: 'writer:guest;slack_mention:C123:U123' },
+        { ...answer, whenFilter: 'writer:guest' },
+      ],
+    }, { saved, snapshot: {
+      configuredKeeperNames: ['b-1', 'imp'],
+      outsideTextPolicy: {
+        readable: true, problems: complete ? [] : ['unreadable patch'],
+        writers: ['stranger', 'guest', 'bot'], effects: ['posts_elsewhere', 'runs_code'],
+      },
+    } })
+    await startEditing(container)
+    const click = (element: Element) => act(async () => { fireEvent.click(element) })
+    await click(rack.getByTestId('patchbay-cable-receive').querySelector('.pb-cable-hit')!)
+    await click(rack.getByRole('button', { name: '저장된 봇 승인 범위 보기' }))
+    const scope = within(rack.getByRole('group', { name: '저장된 승인 범위' }))
+    const start = () => scope.queryByRole('button', { name: '이 패치에 ‘봇’ 규칙 작성' })
+    if (!complete) {
+      expect(scope.getByRole('note')).toBeDefined()
+      expect(start()).toBeNull()
+      expect(saved).toHaveLength(0)
+      return
+    }
+    await click(start()!)
+    const keeper = rack.getByRole<HTMLSelectElement>('combobox', { description: /패치에 추가/ })
+    expect(document.activeElement).toBe(keeper)
+    expect(keeper.value).toBe('imp')
+    const rule = within(keeper.closest<HTMLElement>('.pb-approval-row')!)
+    expect(rule.getByRole<HTMLInputElement>('checkbox', { name: '봇' }).checked).toBe(true)
+    const append = rule.getByRole<HTMLButtonElement>('button', { name: '패치에 추가' })
+    expect(append.disabled).toBe(true)
+    expect(start()).toBeNull()
+    await click(rule.getByRole('checkbox', { name: '다른 대화에 게시' }))
+    await click(append)
+    expect(start()).toBeNull()
+    expect(saved).toHaveLength(0)
+    await click(rack.getByTestId('patchbay-save-btn'))
+    expect(saved).toHaveLength(1)
+    expect(parseToml(saved[0]!.toml)).toMatchObject({
+      outside_text: [existing, { keeper: 'imp', writers: ['bot'], ask: ['posts_elsewhere'] }],
+      cables: [{ when: 'writer:guest;slack_mention:C123:U123' }, { when: 'writer:guest' }],
+    })
+  })
+
+  it('can stop an existing oversized selection but cannot smuggle an edited list into the same save', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const oversized = 'W' + '1'.repeat(64)
+    const members = 'U123,' + oversized
+    const request = connectorCable('receive', 'keeper:imp.out.connector_message', 'keeper:imp.in.connector_turn')
+    const answer = connectorCable('reply', 'keeper:imp.out.connector_answer', 'keeper:imp.in.connector_reply')
+    const whenFilter = 'writer:guest;slack_mention:C123:' + members
+    const rack = await mountConnectorPatch({
+      enabled: true, revision: 'active-1', walks: [],
+      cables: [{ ...request, whenFilter }, { ...answer, whenFilter: 'writer:guest' }],
+    }, { saved })
+    await startEditing(container)
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-toggle-enabled')) })
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-cable-receive').querySelector('.pb-cable-hit')!) })
+    const change = (value: string) => act(async () => {
+      fireEvent.change(rack.getByLabelText('사람·봇의 Slack 멤버 ID'), { target: { value } })
+    })
+    const save = () => act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+    await change(members + '2')
+    await save()
+    expect(saved).toHaveLength(0)
+    await change(members)
+    await save()
+    expect(saved).toHaveLength(1)
+    expect(parseToml(saved[0]!.toml)).toMatchObject({
+      patch: { enabled: false },
+      cables: [{ when: whenFilter }, { when: 'writer:guest' }],
+    })
+  })
+
+  it('points to the matching answer when the Keeper cannot reply to a listed guest', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const receive = connectorCable('receive', 'keeper:imp.out.connector_message', 'keeper:imp.in.connector_turn')
+    const reply = connectorCable('reply', 'keeper:imp.out.connector_answer', 'keeper:imp.in.connector_reply')
+    const other = connectorCable('other', 'keeper:b-1.out.connector_answer', 'keeper:b-1.in.connector_reply')
+    const rack = await mountConnectorPatch({
+      walks: [], cables: [
+        { ...receive, whenFilter: 'writer:guest;slack_mention:C123:U123' },
+        { ...reply, whenFilter: 'writer:linked_person' },
+        { ...other, whenFilter: 'writer:guest' },
+      ],
+    }, { saved })
+    await startEditing(container)
+    const openRequest = () => act(async () => {
+      fireEvent.click(rack.getByTestId('patchbay-cable-receive').querySelector('.pb-cable-hit')!)
+    })
+    await openRequest()
+    expect(rack.getByText(/답장 케이블이 모두 손님을 제외합니다/)).toBeDefined()
+    expect(rack.queryByRole('button', { name: /^답장 설정 열기 · other/ })).toBeNull()
+    await act(async () => { fireEvent.click(rack.getByRole('button', { name: /^답장 설정 열기 · reply/ })) })
+    await act(async () => { fireEvent.click(within(rack.getByTestId('pb-cable-writers')).getByLabelText('초대받은 손님')) })
+    await openRequest()
+    expect(rack.queryByText(/답장 케이블이 모두 손님을 제외합니다/)).toBeNull()
+    expect(rack.getByRole('button', { name: /^답장 설정 열기 · reply.*초대받은 손님/ })).toBeDefined()
+    expect(saved).toHaveLength(0)
+  })
+
   it('removes only the mention list from a stored request cable', async () => {
     const saved: Array<{ id: string; toml: string }> = []
     const request = connectorCable('receive', 'keeper:imp.out.connector_message', 'keeper:imp.in.connector_turn')

@@ -1,4 +1,4 @@
-import { useId, useState, type SyntheticEvent } from 'react'
+import { useId, useImperativeHandle, useRef, useState, type Ref, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
 import type { PatchbayPatch, PatchbaySnapshot } from '../../patchbay/patchbay-model'
@@ -39,22 +39,36 @@ export function savedApprovalChoices(saved: SavedRules, policy: Policy, keeper: 
   }
 }
 
+export type InspectSavedScope = (keeper: string, writer: string) => void
+
 interface Props {
   readonly saved: SavedRules
   readonly policy: Policy
   readonly keepers: readonly string[]
+  readonly inspectRef?: Ref<InspectSavedScope>
+  readonly editor?: {
+    readonly rules: PatchbayPatch['outsideText']
+    readonly start: (keeper: string, writer: string) => void
+  }
 }
 
-export function SavedApprovalScope({ saved, policy, keepers }: Props) {
+export function SavedApprovalScope({ saved, policy, keepers, inspectRef, editor }: Props) {
   const id = useId()
+  const button = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [keeper, setKeeper] = useState('')
   const [writer, setWriter] = useState('')
+  useImperativeHandle(inspectRef, (): InspectSavedScope => (name, author) => {
+    setKeeper(name)
+    setWriter(author)
+    setOpen(true)
+    button.current?.focus()
+  }, [])
   const who = keepers.includes(keeper) ? keeper : ''
   const source = policy.writers.includes(writer) ? writer : ''
   const choices = open ? savedApprovalChoices(saved, policy, who, source) : null
   return html`
-    <button type="button" aria-expanded=${open} aria-controls=${open ? id : undefined}
+    <button type="button" ref=${button} aria-expanded=${open} aria-controls=${open ? id : undefined}
       onClick=${() => setOpen(value => !value)}>저장된 승인 범위 보기</button>
     ${open && html`
       <div id=${id} className="pb-approval-row" role="group" aria-label="저장된 승인 범위">
@@ -81,6 +95,16 @@ export function SavedApprovalScope({ saved, policy, keepers }: Props) {
               </div>
               ${choices && html`
                 <div aria-live="polite">
+                  ${choices.unselected !== null && choices.selected.length === 0 && html`
+                    <p>켜진 패치에 ${who}의 ‘${approvalRuleLabel(source)}’ 출처로 승인을 요청할 작업이 없습니다.</p>
+                    ${editor && choices.unselected.length > 0 && (
+                      editor.rules?.some(rule => rule.keeper === who && rule.writers.includes(source))
+                        ? html`<p>이 패치의 편집 내용에 같은 출처가 있습니다. 저장과 활성화 상태를 확인하세요.</p>`
+                        : html`<button type="button" onClick=${() => editor.start(who, source)}>
+                            이 패치에 ‘${approvalRuleLabel(source)}’ 규칙 작성
+                          </button>`
+                    )}
+                  `}
                   ${choices.selected.map(({ effect, patches }) => html`
                     <p key=${effect}><strong>${approvalRuleLabel(effect)}</strong>
                       · ${patches.map(p => p.name === p.id ? p.id : `${p.name} (${p.id})`).join(' · ')}</p>

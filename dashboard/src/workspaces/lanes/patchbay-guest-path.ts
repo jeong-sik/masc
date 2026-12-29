@@ -1,6 +1,6 @@
 /** Whose Slack guests lose their answers with a patch, and what the rack says before it deletes one. */
 
-import { parseWriterFilter } from '../../patchbay/patchbay-writer-filter'
+import { parseWriterFilter, selectsGuests } from '../../patchbay/patchbay-writer-filter'
 import { carriesConnector, parseInJack, parseOutJack, type PatchbayCable, type PatchbayPatch } from '../../patchbay/patchbay-model'
 
 /** Candidate reply settings for these Keepers in one patch. Only the
@@ -15,19 +15,6 @@ export function connectorReplies(cables: readonly PatchbayCable[], keepers: read
   })
 }
 
-function mayCarryGuests(whenFilter: string): boolean {
-  const filter = parseWriterFilter(whenFilter)
-  switch (filter.kind) {
-    case 'any':
-      return true
-    case 'writer':
-      return filter.writers.includes('guest')
-    // A newer server's selection, which this page cannot read, may name guests.
-    case 'unsupported':
-      return true
-  }
-}
-
 /**
  * The Keepers whose guests this patch serves: a guest's request and the answer to it each need their own cable, so
  * without either one the guest gets no answer. A patch that is off serves nobody.
@@ -36,7 +23,8 @@ export function guestPathKeepers(patch: Pick<PatchbayPatch, 'enabled' | 'cables'
   if (!patch.enabled) return []
   const keepers = new Set<string>()
   for (const cable of patch.cables) {
-    if (!carriesConnector(cable) || !mayCarryGuests(cable.whenFilter)) continue
+    // An unreadable selection may include guests. Keep the deletion warning.
+    if (!carriesConnector(cable) || selectsGuests(parseWriterFilter(cable.whenFilter)) === false) continue
     for (const end of [parseOutJack(cable.fromJack)?.owner, parseInJack(cable.toJack)?.target]) {
       if (end?.kind === 'keeper') keepers.add(end.name)
     }

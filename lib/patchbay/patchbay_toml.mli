@@ -425,6 +425,8 @@ val save_atomic :
     rings is refused with [Save_unproduced_cables], after the graph check.
     When [doc.enabled = false], union-graph cycle validation is skipped so
     callers can disable a patch to break an offline cycle.
+    An oversized Slack ID may be retained only when switching off the
+    current patch with the same settings. Re-enabling requires a repair.
 
     An enabled patch is also refused when one of its cables is on a loop that
     turns with no Keeper choosing a step ({!Patchbay_loop.loop_through}),

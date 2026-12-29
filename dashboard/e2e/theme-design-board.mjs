@@ -8,6 +8,7 @@ import { measuredIn, placeAt } from '../../tools/design/src/serve/place.ts'
 import { tar } from '../../tools/design/src/carry/tar.ts'
 import { readDesignArea } from './theme-design-near.mjs'
 import { focusTransfers, observeGesture } from './studio-gesture.mjs'
+import { exercise } from './design-carry-clock.mjs'
 
 // As long as a note of three directions gets.
 const NOTE = '세 방향을 두고 첫째를 그렸습니다. 첫째는 시각표입니다. 시작하는 시각을 맨 위에 가장 크게 두고, 대진과 장소를 그 아래 한 줄씩 놓습니다. '
@@ -147,7 +148,7 @@ async function closeAndReopen(page, panel, name, opener) {
   await panel.waitFor()
 }
 
-async function checkPublishedFiles({ page, size, capture, studio, files, kept }) {
+async function checkPublishedFiles({ page, size, capture, studio, files, kept, start }) {
   const component = 'components/Schedule.tsx'
   const sources = new Map([
     [component, `import './Schedule.css'
@@ -205,6 +206,7 @@ export function Schedule() {
   const archive = await bundled
   assert.equal(archive.suggestedFilename(), kept.design + '-1.0.0.tar')
   assert.deepEqual(await buffer(await archive.createReadStream()), bytes)
+  start?.()
   await page.getByRole('link', { name: '시안 1 비교', exact: true }).click()
   await page.locator('figure[data-draft="1"] img.db-page[src]').first().evaluate(image => image.decode())
   console.info(size, 'release files opened and downloaded with identical React, CSS and token bytes')
@@ -496,7 +498,16 @@ async function carryToEdge({ page, picture, heading, shot, hold }) {
 // At 400% the page can scroll with the editor closed. Dropping the title
 // while still scrolling makes the editor take the space under the pointer.
 async function dropWhileScrolling(page, picture, heading, shot) {
+  await page.evaluate(()=>{
+    window.keyReport=[]
+    document.addEventListener('keydown', e=>{
+      const entry={key:e.key,code:e.code,target:e.target.className}
+      window.keyReport.push(entry)
+      queueMicrotask(()=>{entry.prevented=e.defaultPrevented})
+    }, true)
+  })
   await page.getByRole('region', { name: '시안', exact: true }).press('=')
+  console.info('STAGE_KEY '+JSON.stringify(await picture.evaluate(img=>({keys:window.keyReport,width:img.clientWidth,active:document.activeElement?.className,zoom:document.querySelector('.db-zoom-now')?.textContent}))))
   await page.waitForFunction(width => document.querySelector('figure[data-draft="1"] img.db-page').clientWidth === width,
     shot.width * 4, { timeout: 5000 })
   const start = await picture.evaluate((image, heading) => {
@@ -532,7 +543,8 @@ async function dropWhileScrolling(page, picture, heading, shot) {
   await revealed.dispose()
 }
 
-export async function checkDesignBoard({ page, origin, size, capture }) {
+export async function checkDesignBoard({ page, origin, size, capture, trial }) {
+  let comparison=false,reads=0,failed=[],ready=0,responses=0,events=[],begin
   const installation = 'studio', design = 'neighbourhood', owner = 'dawn'
   const cards = [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
   const reference = await card(page, '#713d24', '토요일 오후 2시')
@@ -575,6 +587,11 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/lane-addons/operator', async route => {
     const request = route.request()
     const { action } = request.postDataJSON().arguments
+    if(comparison&&action.kind==='design'){
+      reads++
+      events.push(['design',Date.now()-begin])
+      if(reads===1&&trial.delay)await new Promise(done=>setTimeout(done,trial.delay))
+    }
     // Only the two neighbourhood drafts have measured headings. Other
     // histories reuse draft numbers and pictures in a different order.
     // The fixture worker checks their draft, frame and picture together.
@@ -600,12 +617,93 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
       status: answer.status, contentType: answer.headers.get('content-type'), body: Buffer.from(await answer.arrayBuffer()),
     })
   })
+  if(trial?.testClose){
+    roster.resolve()
+    const url=origin+'/dashboard/#'+designDraftLink(installation,design,1)
+    const shot=cards[0].shot
+    const remark={id:90,who:'mist',draft:1,frame:shot.frame,picture:shot.picture,x:40,y:180,say:'장소가 시각보다 먼저 보여야 합니다',at:kept.drafts[0].at}
+    kept.pins=[remark]
+    await page.goto(origin+'/dashboard/#'+designStoryLink(installation,design))
+    const board=page.locator('.db-room')
+    await board.getByRole('link',{name:remark.who+'의 메모 보기: '+remark.say}).waitFor({timeout:10000})
+    let success=false,atLink,withNote
+    const start=()=>{
+      comparison=true
+      begin=Date.now()
+      const isReading=r=>new URL(r.url()).pathname==='/api/v1/lane-addons/operator'&&r.postDataJSON()?.arguments?.action?.kind==='design'
+      page.on('domcontentloaded',()=>{ready++;events.push(['new-document',Date.now()-begin])})
+      page.on('pageerror',error=>events.push(['pageerror',Date.now()-begin,error.message.slice(0,160)]))
+      page.on('requestfailed',r=>{if(isReading(r)){failed.push(r.failure()?.errorText);events.push(['failed',Date.now()-begin])}})
+      page.on('requestfinished',r=>{if(isReading(r)){responses++;events.push(['finished',Date.now()-begin])}})
+    }
+    try{
+      await checkPublishedFiles({page,size,capture:async()=>{},studio,files,kept,start})
+      atLink=Date.now()-begin
+      events.push(['link-open',atLink])
+      assert.equal(page.url(),url)
+      if(trial.duplicate)await page.goto(url)
+      const primary=board.locator('figure[data-draft="1"]')
+      await primary.locator('img.db-page[src]').evaluate(image=>image.decode())
+      await primary.getByRole('button',{name:remark.who+'의 말: '+remark.say}).click({timeout:5000})
+      await board.getByRole('group',{name:'남긴 말'}).getByText('mist ·').waitFor({timeout:5000})
+      withNote=Date.now()-begin
+      await board.getByRole('region',{name:'요소 속성'}).waitFor({timeout:5000})
+      const said=board.getByRole('group',{name:'남긴 말'})
+      const pin=primary.getByRole('button',{name:remark.who+'의 말: '+remark.say})
+      const code=said.getByRole('button',{name:'코드 연결'})
+      const dialog=page.getByRole('dialog',{name:'코드 연결'})
+      const next=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
+      async function held(name,panel,target,button) {
+        const close=panel.getByRole('button',{name:button,exact:true})
+        await close.waitFor({timeout:4000})
+        await close.focus()
+        await page.evaluate(()=>{
+          window.trackedKeys?.abort()
+          window.trackedKeys=new AbortController()
+          window.typed=[]
+          window.addEventListener('keydown',e=>{
+            if(e.key==='Enter')window.typed.push([e.repeat,e.target.className,e.target.textContent.slice(0,12)])
+          },{capture:true,signal:window.trackedKeys.signal})
+        })
+        const requests=()=>studio.calls.filter(x=>x.kind==='element_sources').length
+        const n=requests()
+        let reopened,typed
+        await page.keyboard.down('Enter')
+        try{
+          await panel.waitFor({state:'detached',timeout:3000})
+          await target.and(page.locator(':focus')).waitFor({timeout:3000})
+          await page.keyboard.down('Enter')
+          await next()
+          reopened=await panel.count()
+          typed=(await page.evaluate(()=>window.typed)).slice(-2)
+        }finally{await page.keyboard.up('Enter')}
+        const extra=requests()-n
+        if(reopened){await close.click({timeout:3000});await panel.waitFor({state:'detached',timeout:3000})}
+        await target.press('Enter')
+        await panel.waitFor({timeout:4000})
+        assert.equal(reopened,0);assert.equal(extra,0)
+        console.info('RESTORED_ENTER '+JSON.stringify({size,name,typed,reopened,extra,afterFreshPress:await panel.count(),writes:studio.calls.filter(a=>['pin','set_element_sources'].includes(a.kind)).length}))
+      }
+      await held('remark',said,pin,'그만두기')
+      await code.press('Enter')
+      await dialog.getByLabel('화면 코드',{exact:true}).waitFor({timeout:4000})
+      await held('source',dialog,code,'닫기')
+      await dialog.getByLabel('화면 코드',{exact:true}).waitFor({timeout:4000})
+      await capture(page,size+'-design-opened-by-enter')
+      success=true
+      if(!trial.duplicate){assert.equal(ready,0);assert.equal(reads,1);assert.equal(responses,1);assert.equal(failed.length,0)}
+    }finally{
+      console.info('DESIGN_LINK_FLOW '+JSON.stringify({...trial,atLink,withNote,ready,reads,responses,failed,events,success}))
+    }
+    return
+  }
   await page.goto(origin + '/dashboard/#' + designDraftLink(installation, design, 1))
   const board = page.locator('.db-room')
   const press = name => board.getByRole('button', { name, exact: true }).click()
   const decoded = locator => locator.locator('img.db-page[src]').evaluate(image => image.decode())
   const primary = board.locator('figure[data-draft="1"]')
   await decoded(primary)
+  if(trial?.variant)return exercise({page,trial,primary,card:cards[0],press,board,readings,studio,waitForPiece,capture})
   await press('구현 링크 추가')
   const built = 'https://league.example.org/games'
   await board.getByLabel('구현 화면 주소').fill(built)
@@ -728,7 +826,62 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await picker.waitFor({ state: 'detached' })
   const scale = (await picture.boundingBox()).width / shot.width
   const point = { x: (heading.x + heading.w / 2) * scale, y: (heading.y + heading.h / 2) * scale }
+  if(typeof trial==='string'){
+    await picture.click({position:point})
+    await properties.getByRole('button',{name:heading.reads,pressed:true}).waitFor()
+    const pos=await board.evaluate((el,trial)=>{
+      const sel=trial==='code'||trial==='later'?'.db-source-button':trial==='send'?'.db-ready-word':'.db-arrange-toggle'
+      const rect=el.querySelector(sel).getBoundingClientRect()
+      return {x:Math.floor(rect.left+rect.width/2),y:Math.floor(rect.top+6)}
+    },trial)
+    await press('그만두기')
+    await properties.waitFor({state:'detached'})
+    const initial=trial==='different'?{x:80,y:pos.y}:pos
+    const spot=await picture.evaluate((image,{initial,point})=>{
+      const d=image.getBoundingClientRect()
+      window.pairLog=[]
+      for(const kind of ['pointerdown','click']){
+        window.addEventListener(kind,e=>window.pairLog.push({kind,x:e.clientX,y:e.clientY,ms:e.timeStamp,n:e.detail,who:e.target.closest('button')?.className||e.target.className,label:e.target.textContent?.slice(0,9)}),true)
+      }
+      return {left:d.left,top:d.top,right:d.right,bottom:d.bottom,title:d.top+point.y,isPicture:document.elementFromPoint(initial.x,initial.y)===image}
+    },{initial,point})
+    assert(spot.isPicture,'The first tap must land on the picture '+JSON.stringify({initial,spot}))
+    const codeReads=()=>studio.calls.filter(a=>a.kind==='element_sources').length
+    const start=codeReads()
+    await page.touchscreen.tap(initial.x,initial.y)
+    const next=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>done())))
+    await next()
+    if(trial==='later')await page.evaluate(()=>new Promise(done=>setTimeout(done,360)))
+    const under=await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('button')?.className||document.elementFromPoint(x,y)?.className,pos)
+    await page.touchscreen.tap(pos.x,pos.y)
+    await next()
+    await next()
+    const log=await page.evaluate(()=>window.pairLog)
+    const taps=log.filter(x=>x.kind==='click')
+    const outcome={trial,initial,pos,spot,under,log,gap:taps.length===2?taps[1].ms-taps[0].ms:null,code:await page.getByRole('dialog',{name:'코드 연결'}).count(),requests:codeReads()-start,move:await board.getByRole('group',{name:'배치와 부품 제안'}).count(),sent:studio.calls.filter(a=>a.kind==='pin').length}
+    console.info('TWO_TAPS '+JSON.stringify(outcome))
+    await capture(page,'phone-tap-'+trial)
+    assert.equal(outcome.sent,0)
+    assert.equal(outcome.move,Number(trial==='different'))
+    assert.equal(outcome.code,Number(trial==='later'))
+    assert.equal(outcome.requests,Number(trial==='later'))
+    return
+  }
+  const tapped=await picture.evaluate((image,point)=>{
+    const d=image.getBoundingClientRect(),s=image.closest('.db-stage').getBoundingClientRect()
+    return {x:d.x+point.x,y:d.y+point.y,left:Math.max(d.left,s.left),top:Math.max(d.top,s.top),right:Math.min(d.right,s.right),bottom:Math.min(d.bottom,s.bottom)}
+  },point)
   await openForInput(board, '.db-arrange-toggle', () => picture.click({ position: point }))
+  console.info('DESIGN_TAP_ZONE '+JSON.stringify(await board.evaluate((root,{tapped,size})=>{
+    const zones=['.db-pin-editor .db-sign','.db-arrange-toggle','.db-ready-word','.db-say > .db-key'].map(key=>{
+      const e=root.querySelector(key),d=e.getBoundingClientRect()
+      const layer=e.closest('.db-hand').getBoundingClientRect()
+      const dx=Math.max(0,Math.min(d.right,layer.right,tapped.right)-Math.max(d.left,layer.left,tapped.left))
+      const dy=Math.max(0,Math.min(d.bottom,layer.bottom,tapped.bottom)-Math.max(d.top,layer.top,tapped.top))
+      return [key,Math.round(d.x),Math.round(d.y),Math.round(d.width),Math.round(d.height),Math.round(dx*dy)]
+    })
+    return {size,tapped,zones,target:document.elementFromPoint(tapped.x,tapped.y)?.className}
+  },{tapped,size})))
   await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
   await coordinates()
   assert((await properties.innerText()).includes(heading.size + 'px'))

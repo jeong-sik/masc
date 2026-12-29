@@ -151,7 +151,7 @@ function recordFailure(journey, stage, error) {
   errors.push(failure)
 }
 
-async function scenario(origin, mobile, journey, { route, sheets, example } = {}) {
+async function scenario(origin, mobile, journey, { route, sheets, example, trial } = {}) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
   const deviceScaleFactor = journey === 'design-near-twice' ? 2 : 1
@@ -189,7 +189,14 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     })
     // Keep the timing of interrupted reads alongside the actual navigation.
     // A cancelled request and an exception in the document are distinct.
-    if (journey === 'gallery') {
+    if (journey === 'gallery' || (journey === 'design' && !trial)) {
+      const watching = r => new URL(r.url()).pathname === '/api/v1/lane-addons/operator'
+      page.on('request', r=>{ if(watching(r))console.info('DESIGN_FETCH', size, Date.now(), JSON.parse(r.postData()||'{}').arguments?.action?.kind || 'read') })
+      page.on('response', r=>{ if(watching(r))console.info('DESIGN_RESPONSE', size, Date.now(), r.status()) })
+      page.on('requestfinished',r=>{ if(watching(r))console.info('DESIGN_FINISHED', size, Date.now(), r.timing().startTime) })
+      page.on('framenavigated', f=>{ if(f===page.mainFrame())console.info('DESIGN_NAVIGATION',size,Date.now(),new URL(f.url()).pathname) })
+      page.on('console', m=>{ if(m.type()==='error')console.info('DESIGN_CONSOLE_ERROR',size,Date.now(),m.text().slice(0,200)) })
+      page.once('close',()=>console.info('DESIGN_CLOSED',size,Date.now()))
       page.on('domcontentloaded', () => console.info('Document ready', label, Date.now()))
       page.on('requestfailed', request => {
         const url = new URL(request.url())
@@ -201,7 +208,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     if (journey === 'world') return await checkWorld({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
-    if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
+    if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture, trial })
     if (journey === 'design-flow') return await checkDesignFlow({ page, origin, size, capture })
     if (journey === 'design-example') return await checkFlowExample({ page, directory, capture })
     if (journey === 'patchbay-example') return await checkPatchbayExample({ page, example, size, capture })
@@ -443,6 +450,19 @@ try {
     'editor',
     'routes',
   ]) {
+    if(journey!=='design')continue
+    for(const mobile of [false,true]){
+      try {await scenario(origin,mobile,journey,{trial:{testClose:true,delay:mobile?500:0,duplicate:false}})}
+      catch(error){recordFailure(journey,'close '+mobile,error)}
+    }
+    for(const trial of ['code','move','send','different','later']){
+      try {await scenario(origin,true,journey,{trial})}
+      catch(error){recordFailure(journey,trial,error)}
+    }
+    for(let number=0;number<16;number++){
+      const trial={number,zoom:[50,100,100,50][number%4],first:number%2?'handle':'direct',variant:'live'}
+      try{await scenario(origin,false,journey,{trial})}catch(error){recordFailure(journey,JSON.stringify(trial),error);break}
+    }
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     let example
@@ -477,6 +497,7 @@ try {
           await withView('connector-issues', page => checkIssueTargets({ page, origin, mobile, capture }))
         } else {
           await scenario(origin, mobile, journey, { sheets, example })
+          console.info('BOARD_PASS '+(mobile?'phone':'desktop'))
         }
       } catch (error) {
         recordFailure(journey, mobile ? 'phone' : 'desktop', error)

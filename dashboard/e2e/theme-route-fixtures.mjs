@@ -1,6 +1,7 @@
 // Read examples for the gallery's route tour. Keep the same Relay envelopes and
 // decoders as each screen's tests. Unrecognised operations stay unserved.
 import { skillCatalog } from './theme-skill-editor.mjs'
+import { constitutionFixture } from './theme-constitution.mjs'
 import { readJournal, workshopConnections, workshopRack } from './theme-workshop.mjs'
 import { browserScheduleRack } from '../fixtures/browser-schedules/requests.ts'
 import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
@@ -74,6 +75,10 @@ export function routeQuery(request) {
         equipped: { face: null, neck: null, head: null, hand: null, base: null, back: null },
       })),
     }))
+    case 'WorldConstitutionQuery':
+    case 'WorldConstitutionDebateQuery':
+    case 'WorldConstitutionSeatQuery':
+      return data(constitutionFixture(request))
     case 'MemoryTabWorldMemoryQuery':
       return Response.json(worldMemoryGraphqlBody({
         claims: [{ claimId: 'c-1', claim: '오늘 일정', supportingKeepers: ['dawn'] }],
@@ -165,6 +170,15 @@ export function routeResponse(url, init, instance) {
     issued_at_ms: now - hourMs, last_used_at_ms: now, expires_at_ms: now + hourMs,
   }
   switch (url.pathname) {
+    case '/api/v1/infra/sandboxes/workspace-pool':
+      return Response.json({
+        schema_version: 1, instance_id: instance, generated_at_unix: now / 1000,
+        data: {
+          selection: 'empty', endpoint: null, revision: 'initial', source: 'example/clean',
+          operation: null, worker: { state: 'empty', local_shim: true },
+          refreshing: false, observed_at: now / 1000,
+        },
+      })
     case '/api/v1/dashboard/workspace-memory-curator':
       return Response.json({ owner: null })
     case '/api/v1/keepers/dawn/gift-windows':

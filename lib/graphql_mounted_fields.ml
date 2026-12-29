@@ -643,6 +643,14 @@ let world_memory_and_skills_fields =
           ; verification_page = live.Graphql_request_context.verification_page
           })
 
+let world_constitution_field =
+  Graphql_world_constitution.make_field ~authorize:(fun ctx ->
+    let open Result.Syntax in
+    let+ live =
+      Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field:"worldConstitution"
+    in
+    live.Graphql_request_context.workspace_config, live.sources.reads_keeper)
+
 let memory_diff_query_fields =
   Graphql_memory_diff.make_fields ~reviews:world_memory_reviews
     ~authorize:(fun ctx ~parent ~field ->

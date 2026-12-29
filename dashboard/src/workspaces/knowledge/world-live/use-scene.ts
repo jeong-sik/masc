@@ -1,12 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { MemoryTabWorldMemoryQuery$data } from '../../../__generated__/MemoryTabWorldMemoryQuery.graphql'
 import { fetchPulseCandleDigest } from '../../../api/candle-relay'
 import { useFollowedReads } from '../../../core/followed-reads'
 import { subscribeObserverResync } from '../../../core/observer'
-import { observedFailed, observedLoading, observedValue, resourceCache, type Observed } from '../../../core/resource-cache'
-import type { ApiError } from '../../../core/transport'
-import type { Result } from '../../../lib/result'
-import { useLatestRead } from '../../../lib/use-request'
+import { resourceCache } from '../../../core/resource-cache'
+import { useSnapshot } from '../use-snapshot'
 import { loadKeeperRoster } from '../../keepers/keeper-roster-read'
 import { useRunningTurns } from '../../runtime/use-running-turns'
 import { executionKey, loadTaskSources, planningKey, useWorkTaskSources, type ExecutionTasks, type PlanningTasks } from '../../work/task-sources'
@@ -28,22 +26,6 @@ export interface LiveWorldProps {
   readonly current: WorldMemoryNow | 'loading' | 'unavailable' | 'stale'
   readonly reviews: Exclude<MemoryTabWorldMemoryQuery$data['worldMemory']['myReviews'], undefined>
   readonly onRefresh: () => void
-}
-
-// Owned by the mounted scene and its session only. The old post may have
-// become private. Do not use it as evidence while reading the change.
-function useSnapshot<T>(fetch: (signal: AbortSignal) => Promise<Result<T, ApiError>>) {
-  const { run } = useLatestRead()
-  const [value, setValue] = useState<Observed<T>>(observedLoading)
-  const read = useCallback(() => {
-    void run(async (signal, wanted) => {
-      setValue(observedLoading())
-      const result = await fetch(signal)
-      if (wanted()) setValue(result.ok ? observedValue(result.value) : observedFailed(result.error))
-    })
-  }, [fetch, run])
-  useEffect(read, [read])
-  return [value, read] as const
 }
 
 export function useScene(props: LiveWorldProps) {

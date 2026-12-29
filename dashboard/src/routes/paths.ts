@@ -18,6 +18,7 @@ export const ROUTE = {
   knowledgeWiki: '/knowledge/wiki',
   knowledgeArtifacts: '/knowledge/artifacts',
   knowledgeMemory: '/knowledge/memory',
+  knowledgeConstitution: '/knowledge/constitution',
   knowledgeSkills: '/knowledge/skills',
   keepers: '/keepers',
   runtimeQuotas: '/observability/quotas',

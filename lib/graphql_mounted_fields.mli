@@ -100,6 +100,9 @@ val save_world_memory_review : (Graphql_request_context.ctx, unit) Gql_field_err
 val world_memory_and_skills_fields :
   Graphql_request_context.ctx Graphql_world_memory_and_skills.fields
 
+val world_constitution_field :
+  (Graphql_request_context.ctx, unit) Gql_field_error.Schema.field
+
 val memory_diff_query_fields :
   (Graphql_request_context.ctx, unit) Gql_field_error.Schema.field list
 

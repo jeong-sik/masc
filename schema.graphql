@@ -6855,6 +6855,7 @@ type Query {
   wikiPage(slug: String!): WikiPage
   wikiSearch(limit: Int, query: String!): WikiSearch!
   worldMemory: WorldMemory!
+  worldConstitution: WorldConstitution!
   boardPostMemories: BoardPostMemories!
   patchbay: PatchbaySnapshot!
   patchbayDock(answers: [PatchbayDockAnswerInput!]!, patchId: String!, subject: PatchbayDockSubjectInput!, target: PatchbayDockTargetInput!, toml: String!): PatchbayDockResult!
@@ -9331,6 +9332,43 @@ enum WorkspaceMemoryLedgerSourceState {
 enum WorkspaceMemoryLedgerStatus {
   MISSING
   AVAILABLE
+}
+
+type WorldConstitution {
+  current: [Int!]!
+  records: [WorldConstitutionRecord!]!
+  restricted: Boolean!
+  isolatedLines: [Int!]!
+  unreadableLines: [Int!]!
+}
+
+type WorldConstitutionArticle {
+  articleId: String!
+  text: String!
+  author: String!
+  writtenAt: Float!
+  evidence: [WorldConstitutionCitation!]!
+}
+
+type WorldConstitutionCitation {
+  reference: String!
+  boardNodeId: ID
+}
+
+enum WorldConstitutionMovement {
+  ADDED
+  REPLACED
+  REMOVED
+}
+
+type WorldConstitutionRecord {
+  sequence: Int!
+  kind: WorldConstitutionMovement!
+  by: String!
+  at: Float!
+  reason: String
+  previous: [Int!]!
+  article: WorldConstitutionArticle
 }
 
 type WorldMemory {

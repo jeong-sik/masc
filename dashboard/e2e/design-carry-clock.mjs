@@ -87,9 +87,41 @@ async function traceDecisions(page) {
   })
 }
 
+// Use hit testing at each animation frame. Do not use Playwright's automatic click retry.
+async function readyToPress(page,names) {
+  const stop=await page.evaluateHandle(names=>{
+    let finish
+    const ready=new Promise(done=>{finish=done})
+    window.addEventListener('click',()=>{
+      const start=performance.now()
+      let frame=0
+      const results={}
+      const sample=()=>{
+        frame++
+        for(const [key,selector] of Object.entries(names)){
+          if(results[key]?.reach!==undefined)continue
+          const el=document.querySelector(selector)
+          if(!el)continue
+          const rect=el.getBoundingClientRect()
+          const hit=rect.width&&rect.height&&el.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2))
+          const t=performance.now()-start
+          const item=results[key]??=( {frame,seen:t,firstHit:!!hit,state:getComputedStyle(el).pointerEvents} )
+          if(hit){item.reach=t;item.readyFrame=frame}
+        }
+        if(frame===90||Object.keys(names).every(k=>results[k]?.reach!==undefined))finish(results)
+        else requestAnimationFrame(sample)
+      }
+      requestAnimationFrame(sample)
+    },{once:true,capture:true})
+    return ()=>ready
+  },names)
+  return async()=>{try{return await stop.evaluate(f=>f())}finally{await stop.dispose()}}
+}
+
 export async function exercise({page,trial,primary,card,press,board,readings,studio,waitForPiece,capture}) {
   const {heading,shot}=card
   const {number,zoom,first,variant}=trial
+  if(variant==='old')await page.evaluate(()=>document.documentElement.dataset.carryBefore='')
   const scale=zoom/100
   const image=primary.locator('img.db-page')
   const props=board.getByRole('region',{name:'요소 속성'})
@@ -97,8 +129,10 @@ export async function exercise({page,trial,primary,card,press,board,readings,stu
   const coords=()=>board.locator('.db-geometry data').evaluateAll(nodes=>nodes.map(n=>Number(n.innerText)))
   const sends=()=>studio.calls.filter(a=>a.kind==='pin').length
   await press('확대 '+zoom+'%')
+  const options=await readyToPress(page,{list:'.db-pick-sheet select'})
   await press('요소 속성')
   await board.getByRole('combobox',{name:'시안 1 요소 선택'}).locator('option[value="'+heading.mark+'"]').waitFor({state:'attached'})
+  const list=await options()
   await press('요소 속성')
   await page.evaluate(()=>document.fonts.ready.then(()=>undefined))
   await image.scrollIntoViewIfNeeded()
@@ -116,6 +150,7 @@ export async function exercise({page,trial,primary,card,press,board,readings,stu
     return xy
   }
   const choose=async(xy)=>{
+    const hits=await readyToPress(page,{move:'.db-arrange-toggle',note:'.db-pin-editor .db-words',preset:'.db-ready-word'})
     const record=await page.evaluateHandle(()=>{
       let clicked,at
       const writing=new MutationObserver(()=>{
@@ -133,7 +168,7 @@ export async function exercise({page,trial,primary,card,press,board,readings,stu
     const dom=await record.evaluate(f=>f())
     await record.dispose()
     assert.deepEqual(await coords(),[heading.x,heading.y])
-    return {dispatch:cost.dispatch.click,dom}
+    return {dispatch:cost.dispatch.click,dom,hits:{...list,...await hits()}}
   }
   await traceDecisions(page)
   for(const kind of first==='direct'?['direct','handle']:['handle','direct']){

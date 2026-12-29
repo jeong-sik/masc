@@ -49,6 +49,22 @@ interface Grip {
   shown: Point
 }
 
+/** Opening the editor resizes the stage. Keep keyboard focus immediate, and
+ *  let the browser finish that layout before bringing the target into view. */
+export function revealAfterLayout(target: HTMLElement | null) {
+  if (!target) return
+  if (globalThis.earlierCarry) { target.scrollIntoView({ block: 'nearest', inline: 'nearest' }); return }
+  const focused = target.ownerDocument.activeElement
+  const observer = new ResizeObserver(() => {
+    observer.disconnect()
+    if (target.isConnected && target.ownerDocument.activeElement === focused) {
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+  })
+  observer.observe(target)
+  return () => observer.disconnect()
+}
+
 /** The pin in the person's hand. It can be drawn to another place, or moved with the arrow keys. */
 export function PinInHand({ shot, scale, at, onMove, measured }: {
   shot: Shot; scale: number; at: Point; onMove: (to: Point) => void; measured: boolean
@@ -60,10 +76,7 @@ export function PinInHand({ shot, scale, at, onMove, measured }: {
   useEffect(() => {
     pin.current?.focus({ preventScroll: true })
   }, [at.x, at.y])
-  useEffect(() => {
-    // The beam has grown for the words, and may cover the place.
-    pin.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [at.x, at.y, measured])
+  useEffect(() => revealAfterLayout(pin.current), [at.x, at.y, measured])
   // Only the drop changes the inspected point. At a zoomed edge the
   // stage may have scrolled since the last move, so read the current box.
   const target = (held: Grip, { clientX, clientY }: Pick<Grip, 'clientX' | 'clientY'> = held) => {

@@ -18,6 +18,28 @@
   99% { pointer-events: none; }
 }
 
+/* Inspecting a drawing and moving its parts must work on the first frame.
+   Only controls that send a note need protection from the second tap. */
+.db-hand.db-pin-editor,
+.db-hand.db-picker {
+  animation: none;
+}
+
+.db-pin-editor .db-ready,
+.db-pin-editor .db-say > .db-key {
+  animation: db-guard-note var(--t-med);
+}
+
+@keyframes db-guard-note {
+  from, to { pointer-events: none; }
+}
+
+:root[data-carry-before] :is(.db-hand.db-picker, .db-hand.db-pin-editor) {
+  animation: db-risen var(--t-med) var(--ease-out);
+}
+:root[data-carry-before] .db-pin-editor .db-ready,
+:root[data-carry-before] .db-pin-editor .db-say > .db-key { animation: none; }
+
 .db-why {
   display: grid;
   gap: var(--sp-2) var(--sp-4);

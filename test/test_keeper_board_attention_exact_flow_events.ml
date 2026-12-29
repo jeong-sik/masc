@@ -37,13 +37,15 @@ let with_jev
       ~endpoint
       f
   =
-  Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" (Some "test-typesafeai-key") (fun () ->
-    Masc_test_deps.with_typesafeai_policy
-      { (Masc_test_deps.shipped_typesafeai ()) with
+  Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" (Some "test-system_one-key") (fun () ->
+    Masc_test_deps.with_system_one_policy
+      { (Masc_test_deps.shipped_system_one ()) with
         excluded_keepers;
-        destinations =
-          ( { Runtime_schema.endpoint; model = "requested-model"; api_key_env = "TYPESAFEAI_API_KEY" }
-          , [] )
+        routes =
+          [ Board_attention, Decision_servers
+              ({ Runtime_schema.endpoint; model = "requested-model"; api_key_env = "TYPESAFEAI_API_KEY" }, []) ];
+        default_route = Decision_servers
+          ({ endpoint = "http://127.0.0.1:1"; model = "other"; api_key_env = "TYPESAFEAI_API_KEY" }, [])
       }
       f)
 ;;
@@ -105,7 +107,7 @@ let terminal_jev_entries ~since_seq ~candidate_id =
   |> List.filter_map (fun (entry : Log.Ring.entry) ->
     match entry.details with
     | `Assoc fields ->
-      (match List.assoc_opt "candidate_id" fields, List.assoc_opt "jev" fields with
+      (match List.assoc_opt "candidate_id" fields, List.assoc_opt "system_one" fields with
        | Some (`String id), Some jev when String.equal id candidate_id -> Some jev
        | _ -> None)
     | _ -> None)
@@ -332,18 +334,19 @@ let discovery_comment name =
   ; candidate_id = Candidate.candidate_id_of_signal ~keeper_name:c.keeper_name signal }
 ;;
 
+let unrelated_comment_output ~candidate_id =
+  `Assoc ["verdicts", `List [`Assoc
+    [ "candidate_id", `String candidate_id
+    ; "decision", `String "not_relevant"
+    ; "rationale", `String "Another team is checking its own runtime." ]]]
+;;
+
 let test_comment_requires_a_confirmed_positive () =
-  let answer ~candidate_id =
-    `Assoc ["verdicts", `List [`Assoc
-      [ "candidate_id", `String candidate_id
-      ; "decision", `String "not_relevant"
-      ; "rationale", `String "Another team is checking its own runtime." ]]]
-  in
   let reviewed =
     execute_behind_jev ~name:"board-comment-review" ~make_candidate:discovery_comment
       ~jev_choice:"relevant" ~jev_confidence:0.35
       ~jev_probabilities:["relevant", 0.57; "not_relevant", 0.41; "uncertain", 0.02]
-      ~answer ()
+      ~answer:unrelated_comment_output ()
   in
   check_terminal_jev "discovery" ~answer:"comment_review" ~rejudged:(Some "not_relevant") reviewed;
   check_terminal_provenance "discovery" reviewed (expected_jev_provenance reviewed);
@@ -400,7 +403,7 @@ let test_jev_confident_not_relevant_is_kept () =
 ;;
 
 let settle_floor =
-  (Masc_test_deps.shipped_typesafeai ()).Runtime_schema.board_attention_confidence_floor
+  (Masc_test_deps.shipped_system_one ()).Runtime_schema.board_attention_confidence_floor
 ;;
 
 let below_the_settle_floor = settle_floor /. 2.0
@@ -1151,14 +1154,14 @@ let test_jev_adapter_sends_the_decisions_and_reads_not_relevant () =
     with_jev ~endpoint:jev.base_url (fun () ->
       let judged =
         match
-          Typesafeai_board_attention.judge_candidate
+          System_one_board_attention.judge_candidate
             ~clock
-            ~destinations:
-              ( { Typesafeai_client.endpoint = jev.base_url
+            ~destinations:(Masc_test_deps.direct_decision_servers
+              ( { System_one_client.endpoint = jev.base_url
                  ; model = "requested-model"
-                 ; api_key = "test-typesafeai-key"
+                 ; api_key = "test-system_one-key"
                  }
-              , [] )
+              , [] ))
             ~candidate
             ()
         with
@@ -1175,13 +1178,13 @@ let test_jev_adapter_sends_the_decisions_and_reads_not_relevant () =
         "jev-latest"
         judged.provenance.answering_model_id;
       (match judged.assessment with
-       | Typesafeai_board_attention.Decided { Judgment.decision = Judgment.Not_relevant; _ } -> ()
-       | Typesafeai_board_attention.Decided { Judgment.decision = Judgment.Relevant; _ }
-       | Typesafeai_board_attention.Needs_review _ ->
+       | System_one_board_attention.Decided { Judgment.decision = Judgment.Not_relevant; _ } -> ()
+       | System_one_board_attention.Decided { Judgment.decision = Judgment.Relevant; _ }
+       | System_one_board_attention.Needs_review _ ->
          Alcotest.fail "a not_relevant answer decoded as another assessment");
-      Alcotest.(check (float 0.0))
+      Alcotest.(check (option (float 0.0)))
         "the adapter returns Jev's confidence"
-        0.6
+        (Some 0.6)
         judged.confidence;
       match Fixture.request_bodies jev with
       | [ body ] ->
@@ -1259,20 +1262,247 @@ let test_missing_board_policy_never_dispatches () =
     Prompt_registry.clear ();
     Prompt_registry.set_markdown_dir dir;
     let destinations =
-      ({ Typesafeai_client.endpoint = jev.base_url; model = "fixture"; api_key = "fixture" }, []) in
+      Masc_test_deps.direct_decision_servers ({ endpoint = jev.base_url; model = "fixture"; api_key = "fixture" }, []) in
     Alcotest.(check bool) "missing shared policy rejects one Jev question" true
-      (Result.is_error (Typesafeai_board_attention.judge_candidate ~clock ~destinations ~candidate ()));
+      (Result.is_error (System_one_board_attention.judge_candidate ~clock ~destinations ~candidate ()));
     Alcotest.(check bool) "missing shared policy rejects a Jev batch" true
-      (Result.is_error (Typesafeai_board_attention.judge_candidates ~clock ~destinations ~candidates:[candidate] ()));
+      (Result.is_error (System_one_board_attention.judge_candidates ~clock ~destinations ~candidates:[candidate] ()));
     Alcotest.(check int) "no Jev dispatch without policy" 0 (Fixture.post_count jev);
     match prepare_exact ~net:(Some net) candidate with
     | Error (Exact_flow.Prompt_contract_unavailable _) -> ()
     | Error _ | Ok _ -> Alcotest.fail "full lane did not expose its unavailable prompt contract")))
 ;;
 
+(* The client never starts: another request is holding its sole permit.
+   A policy publication must end the wait without needing that permit. *)
+let check_exclusion_while_queued ~sw ~clock ~keeper_id ~http_route =
+  let module Seats = Llm_provider.Slot_scheduler in
+  let client_route =
+    match System_one_config.for_keeper (System_one_config.current ()) Context_review ~keeper_id with
+    | Ok route -> route
+    | Error reason -> Alcotest.fail (System_one_config.unavailable_reason_to_string reason)
+  in
+  let seats = match Runtime_official_client_seats.scheduler ~provider_id:"decision_client" with
+    | Some scheduler -> scheduler
+    | None -> Alcotest.fail "no seats for the decision client"
+  in
+  let evaluate destinations =
+    let question = System_one_types.Choice
+        { instructions = "Choose"; criteria = [ "yes", None; "no", None ] } in
+    System_one_client.evaluate ~clock ~destinations ~state:`Null ~questions:[ "q", question ] ()
+  in
+  let withdrawn = function
+    | Error failure when System_one_client.withdrawn_before_dispatch failure -> ()
+    | _ -> Alcotest.fail "the superseded route did not stop before dispatch"
+  in
+  Eio.Time.with_timeout_exn clock Fixture.fixture_wait_seconds @@ fun () ->
+  Seats.with_permit ~admission_class:Standard seats @@ fun () ->
+  let pending = Eio.Fiber.fork_promise ~sw (fun () -> evaluate client_route) in
+  let rec await_queue () =
+    if (Seats.snapshot seats).queue_length > 0 then ()
+    else if Eio.Promise.is_resolved pending then Alcotest.fail "the question bypassed its busy account"
+    else (Eio.Fiber.yield (); await_queue ())
+  in
+  await_queue ();
+  let policy = (Option.get (Runtime.source_config ())).system_one in
+  Masc_test_deps.with_system_one_policy { policy with excluded_keepers = [ keeper_id ] } @@ fun () ->
+  withdrawn (Eio.Promise.await_exn pending);
+  Alcotest.(check int) "the cancelled question left the client queue" 0 (Seats.snapshot seats).queue_length;
+  withdrawn (evaluate http_route)
+;;
+
+(* Publish all three loopback accounts from runtime.toml, as at boot.
+   The first answers outside the declared labels. The reserve may settle
+   the item or request a full Board judgment. *)
+let test_model_order_decides_without_a_decision_server () =
+  with_prompt_registry @@ fun () ->
+  with_temp_base "board-order-" @@ fun base_path ->
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env in
+  Eio_context.with_test_env ~net ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw @@ fun () ->
+  Adopted_workspace.with_adopted None @@ fun () ->
+  Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" None @@ fun () ->
+  Masc_test_deps.with_process_env "OPENROUTER_API_KEY" (Some "fixture-key") @@ fun () ->
+  let saved = Runtime_config_commit.For_testing.snapshot () in
+  let startup = Runtime_startup_state.get () in
+  let catalog = Llm_provider.Catalog_snapshot.current () in
+  Fun.protect ~finally:(fun () ->
+    ignore (Runtime_exact_output_registry.unpublish ());
+    Llm_provider.Catalog_snapshot.publish catalog;
+    Runtime_config_commit.For_testing.restore saved;
+    Runtime_startup_state.set startup) @@ fun () ->
+  Llm_provider.Catalog_snapshot.reset ();
+  let respond choice = Fixture.openai_response (`Assoc [ "relevance", `String choice ]) in
+  let rejected = Fixture.start_server ~sw ~net ~clock (Fixture.Reply (respond "unknown")) in
+  let response = ref (respond "not_relevant") in
+  let reserve = Fixture.start_server ~sw ~net ~clock
+      (Fixture.Reply_with (fun _ _ -> `OK, !response)) in
+  let full_candidate = candidate "order-needs-review" in
+  let comment = discovery_comment "order-comment-review" in
+  let full = Fixture.start_server ~sw ~net ~clock
+      (Fixture.Replies
+         [ Fixture.openai_response (judgment_output ~candidate_id:full_candidate.candidate_id)
+         ; Fixture.openai_response (unrelated_comment_output ~candidate_id:comment.candidate_id) ]) in
+  let config_path = Filename.concat base_path "runtime.toml" in
+  let account name endpoint = Printf.sprintf {|
+[providers.%s]
+protocol = "openai-compatible-http"
+catalog-provider = "openrouter"
+endpoint = %S
+connect-timeout-s = 60.0
+exact-body-timeout-s = 60.0
+[providers.%s.credentials]
+type = "env"
+key = "OPENROUTER_API_KEY"
+|} name endpoint name in
+  let text = Printf.sprintf {|
+[runtime]
+default = "main"
+%s%s%s
+[providers.decision_client]
+protocol = "claude-code"
+command = "/usr/bin/true"
+max-concurrent = 1
+[runtime.services.claude-code]
+accounts = ["decision_client"]
+[runtime.services.claude-code.models.claude-sonnet-5]
+max-context = 200000
+[runtime.services.openrouter]
+accounts = ["primary", "reserve", "full"]
+[runtime.services.openrouter.models."z-ai/glm-5.3-flash"]
+max-context = 128000
+tools-support = true
+[runtime.orders.main]
+steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash", accounts = ["full"] }]
+[runtime.orders.triage]
+steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash", accounts = ["primary", "reserve"] }]
+[runtime.orders.review]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
+[system_one]
+order = "main"
+context_review = true
+board_attention_confidence_floor = 1.0
+[system_one.routes]
+board_attention = "triage"
+context_review = "review"
+|} (account "primary" rejected.base_url) (account "reserve" reserve.base_url)
+     (account "full" full.base_url) in
+  Fs_compat.save_file config_path text;
+  (match Runtime.init_default ~config_path with
+   | Ok () -> ()
+   | Error detail -> Alcotest.fail detail);
+  Server_runtime_bootstrap.publish_exact_output_registry ();
+  let main = List.find (fun lane -> Runtime_lane.id lane = "main") (Runtime.lanes ()) in
+  let full_id = match Runtime_lane.ordered_candidates main with
+    | [ id ] -> id
+    | _ -> Alcotest.fail "the full judgment needs one account" in
+  let execute candidate =
+    let since_seq = last_log_seq () in
+    let prepared = match prepare_exact ~net:(Some net) candidate with
+      | Ok prepared -> prepared
+      | Error _ -> Alcotest.fail "decision fixture was not admitted" in
+    match Exact_flow.execute ~clock ~callback_error_to_string:Fun.id
+            ~before_visit:(fun _ -> Ok ()) ~on_advance:(fun ~left:_ ~next:_ -> Ok ()) prepared with
+    | Ok verdict -> verdict
+    | Error error ->
+      let first = terminal_jev_entries ~since_seq ~candidate_id:candidate.candidate_id in
+      Alcotest.failf "first decision %s, posts primary=%d reserve=%d full=%d, full judgment %s"
+        (Yojson.Safe.to_string (`List first)) (Fixture.post_count rejected)
+        (Fixture.post_count reserve) (Fixture.post_count full) (Exact_flow.error_detail error)
+  in
+  let item = candidate "order-chooses" in
+  let since_seq = last_log_seq () in
+  let before = board_attention_run_ids () in
+  let decided = execute item in
+  Alcotest.(check bool) "first decisions are not recorded as visits of the full Board lane" true
+    (Option.is_none (new_board_attention_run_full ~before).slot_observations);
+  (match decided.source, decided.verdict.decision, Fixture.request_bodies reserve with
+   | Candidate.Vendor_system_one provenance, Judgment.Not_relevant, [ sent ] ->
+     Alcotest.(check string) "the accepted request has the reserve's actual wire digest"
+       (Agent_core_sha256.hex sent) provenance.request_body_sha256
+   | _ -> Alcotest.fail "the named order did not arrive at the reserve's decision");
+  Alcotest.(check int) "the invalid label advanced within the order" 1 (Fixture.post_count rejected);
+  Alcotest.(check int) "a complete order judgment needs no second judgment" 0 (Fixture.post_count full);
+  (match terminal_jev_entries ~since_seq ~candidate_id:item.candidate_id with
+   | [ evidence ] when json_field "confidence" evidence = Some `Null -> ()
+   | _ -> Alcotest.fail "order choice was given invented confidence");
+  response := respond "uncertain";
+  let before = board_attention_run_ids () in
+  let reviewed = execute full_candidate in
+  (match reviewed.source, reviewed.verdict.decision with
+   | Candidate.Exact_attempt _, Judgment.Relevant ->
+     Alcotest.(check int) "explicit uncertainty requested the Board lane" 1 (Fixture.post_count full)
+   | _ -> Alcotest.fail "uncertainty did not reach the full Board judgment");
+  (match (new_board_attention_run_full ~before).slot_observations with
+   | Some (Ok [ visit ]) ->
+     Alcotest.(check string) "only the full judgment ran on the Board lane" full_id visit.slot_id
+   | _ -> Alcotest.fail "the Board lane mixed first decisions into its own observations");
+  response := respond "relevant";
+  let since_comment = last_log_seq () in
+  let confirmed = execute comment in
+  (match confirmed.source, confirmed.verdict.decision with
+   | Candidate.Exact_attempt _, Judgment.Not_relevant ->
+     Alcotest.(check int) "a positive discovery comment went to full review" 2 (Fixture.post_count full)
+   | _ -> Alcotest.fail "the first model alone would have woken a reader for an unrelated comment");
+  (match terminal_jev_entries ~since_seq:since_comment ~candidate_id:comment.candidate_id with
+   | [ entry ] when json_string_field "answer" entry = Some "comment_review"
+                    && json_field "confidence" entry = Some `Null -> ()
+   | _ -> Alcotest.fail "the order's comment review lost its reason or invented confidence");
+  let destinations =
+    match System_one_config.for_keeper (System_one_config.current ()) Board_attention
+            ~keeper_id:item.keeper_name with
+    | Ok route -> route
+    | Error reason -> Alcotest.fail (System_one_config.unavailable_reason_to_string reason)
+  in
+  let outcomes = System_one_client.destination_outcomes () in
+  (match System_one_client.evaluate ~clock ~destinations ~state:`Null ~questions:[] () with
+   | Error ({ first_attempt = { refusal = Not_dispatched _; _ }; later_attempts = [] } as failure) ->
+     Alcotest.(check bool) "a malformed request is not a policy withdrawal" false
+       (System_one_client.withdrawn_before_dispatch failure);
+     Alcotest.(check bool) "an invalid local request does not mark a model as refusing" true
+       (System_one_client.destination_outcomes () = outcomes)
+   | _ -> Alcotest.fail "an empty question set was dispatched");
+  let peer =
+    { item with keeper_name = "beta"
+    ; candidate_id = Candidate.candidate_id_of_signal ~keeper_name:"beta" item.signal
+    ; keeper_context =
+        `Assoc [ "lane_keeper_name", `String "beta"; "board_interests", `List [ `String "docs" ] ]
+    }
+  in
+  let batch fields =
+    response := Fixture.openai_response (`Assoc fields);
+    System_one_board_attention.judge_candidates ~clock ~destinations ~candidates:[ item; peer ] ()
+  in
+  let a = item.candidate_id, `String "relevant" in
+  let b = peer.candidate_id, `String "uncertain" in
+  (match batch [ b; a ] with
+  | Ok [ (_, Ok { assessment = Decided { decision = Relevant; _ }; _ })
+       ; (_, Ok { assessment = Needs_review _; _ }) ] -> ()
+  | Error detail -> Alcotest.fail detail
+  | Ok _ -> Alcotest.fail "the batch did not match the two decisions by candidate ID");
+  List.iter (fun (reason, fields) ->
+    let before = Fixture.post_count reserve in
+    (match batch fields with
+     | Error _ -> ()
+     | Ok _ -> Alcotest.failf "the model order accepted a batch with %s" reason);
+    Alcotest.(check int) "the reserve's answer ended this order" (before + 1)
+      (Fixture.post_count reserve))
+    [ "a missing answer", [ a ]
+    ; "a repeated ID", [ a; b; b ]
+    ; "an extra ID", [ a; b; "other", `String "relevant" ]
+    ; "an unoffered choice", [ a; peer.candidate_id, `String "other" ] ];
+  let counts () = Fixture.post_count rejected, Fixture.post_count reserve in
+  let before = counts () in
+  check_exclusion_while_queued ~sw ~clock ~keeper_id:item.keeper_name ~http_route:destinations;
+  Alcotest.(check (pair int int)) "a withdrawn HTTP route dispatches nothing" before (counts ())
+;;
+
 let suites =
-  [ ( "jev first"
-    , [ Alcotest.test_case "missing policy stops both model transports" `Quick
+  [ ( "system one first"
+    , [ Alcotest.test_case "named model order, invalid label and full judgment" `Quick
+            test_model_order_decides_without_a_decision_server
+      ; Alcotest.test_case "missing policy stops both model transports" `Quick
             test_missing_board_policy_never_dispatches
       ; Alcotest.test_case "normal producer batches owner cursor catchup" `Quick
             test_normal_discoverable_producer_batches_owner_cursor_catchup

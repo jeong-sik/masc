@@ -264,12 +264,31 @@ let runtime_table = [ Ns.(key Runtime) ]
 
 let route_edit value (route : Text.route_reference) =
   match route with
+  | Decision_order None -> [ Ns.key Ns.System_one ], "order", value
+  | Decision_order (Some job) ->
+    [ Ns.key Ns.System_one; "routes" ], Schema.system_one_job_key job, value
   | Keeper_assignment keeper -> Text.assignments_path, keeper, value
   | Default_runtime -> runtime_table, "default", value
   | Spare_lane -> runtime_table, "spare", value
 ;;
 
 let route_config name (config : Schema.config) : Text.route_reference -> Schema.config = function
+  | Decision_order job ->
+    (* Only renaming an order writes these references. *)
+    (match name with
+     | None -> config
+     | Some id ->
+       let policy = config.system_one in
+       let route = Schema.Model_order id in
+       let system_one =
+         match job with
+         | None -> { policy with default_route = route }
+         | Some changed ->
+           let routes = List.map (fun (key, previous) ->
+             key, (if Schema.equal_system_one_job changed key then route else previous)) policy.routes in
+           { policy with routes }
+       in
+       { config with system_one })
   | Default_runtime -> { config with default_runtime_id = name }
   | Spare_lane -> { config with spare_lane_id = name }
   | Keeper_assignment keeper ->

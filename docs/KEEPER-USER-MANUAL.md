@@ -86,7 +86,7 @@ The three groups of **지시문 · 동작** stand one under another on one page.
 
 | Group | What it controls |
 |---|---|
-| Basics (at the top) | Set the instructions, group, activation mode, mention names, board interests and skills. This Keeper's discovery topics live in `keeper.board_interests`. **Settings → 판단 맡기기 (TypeSafe AI)** chooses how the Keepers that see a new post are picked, and **Settings → Keeper memory, Skills & Wiki** how large their memory is. |
+| Basics (at the top) | Set the instructions, group, activation mode, mention names, board interests and skills. This Keeper's discovery topics live in `keeper.board_interests`. **Settings → 판단 맡기기 (System One)** chooses how the Keepers that see a new post are picked, and **Settings → Keeper memory, Skills & Wiki** how large their memory is. |
 | Sandbox & tools | Choose the execution environment and tool access. Docker and microVM require an image name. Specify a microVM backend on servers outside macOS. Remote SSH requires a registered endpoint name. Enable `keeper.voice_always_allow` to let this Keeper speak without a separate approval. When off, the shared approval policy still applies. Microphone permissions stay unchanged. |
 | Context | Set the context size. Clear it to follow the window of the model that is called. Enable `keeper.telemetry_feedback_enabled` to include recent model error rates, latency and token use in the next turn's context. The default window is 24 hours. |
 
@@ -1665,8 +1665,8 @@ offered discovery tool with a live loader. Rendering this notice does not call
 selection or inject stored claims. Otherwise, the notice keeps the existing
 search, artifact-only or unavailable route according to the tools actually offered.
 
-Selection requires `typesafeai.workspace_memory_selection_enabled`, an enabled
-TypeSafe lane and an armed destination; Keeper exclusions apply. Selected
+Selection requires `system_one.workspace_memory_selection_enabled`, an enabled
+System One lane and an available [model order or decision server](RUNTIME-TOML-REFERENCE.md#61-choosing-decision-models-with-system_one). Keeper exclusions apply. Selected
 memories are labeled `current_decision` or `comparison`. A comparison retains
 its original event and environment; it does not establish the current event's
 state. The answer contains current claims and provenance references or counts,

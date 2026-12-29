@@ -137,7 +137,7 @@ const keeperFields = new Map<string, FieldCopy>([
 export const SETTING_FOR_ALL: Readonly<Record<string, { readonly page: SettingsPageId; readonly section?: string }>> = {
   'keeper.activation_mode': { page: 'keepers', section: 'start' },
   'keeper.instructions': { page: 'prompts' },
-  'keeper.board_interests': { page: 'typesafeai' },
+  'keeper.board_interests': { page: 'system_one' },
   'keeper.skills.names': { page: 'memory', section: 'skills' },
   'keeper.microvm_memory': { page: 'sandbox', section: 'microvm' },
   'keeper.microvm_cpus': { page: 'sandbox', section: 'microvm' },

@@ -8,7 +8,7 @@ Returns current_decision and comparison roles separately; comparison is not auth
 Source files are verified before assessment and publication. Changed, unavailable or uncertain evidence stays
 explicitly unresolved; no selected result is not proof that no relevant memory exists. Full historical
 witnesses remain in the private evaluation journal; results contain current facts and provenance counts.
-Requires typesafeai.workspace_memory_selection_enabled plus the enabled lane and an armed destination;
+Requires system_one.workspace_memory_selection_enabled plus the enabled lane and an available model order or decision server.
 Keeper exclusions apply. This tool does not change current ordinary memory or inject results automatically."""
 
 [[params]]

@@ -52,6 +52,7 @@ type refusal =
   | Order_in_use of {
       order : string;
       keepers : string list;
+      decisions : string list;
       default : bool;
       spare : bool;
     }

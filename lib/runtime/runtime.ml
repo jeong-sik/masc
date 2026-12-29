@@ -490,7 +490,6 @@ let set_loaded
     ; unread = loaded.Runtime_config_load.unread
     ; jobs = exact_output_lane_decls
     };
-  Runtime_typesafeai_policy.publish loaded.Runtime_config_load.typesafeai;
   Runtime_startup_state.note_runtime_loaded ()
 
 let publish_read read =

@@ -86,18 +86,21 @@ val parse_file : string -> (Runtime_schema.config, parse_error list) result
 val read_file : string -> (string * Runtime_schema.config, unread) result
 (** {!read_text} of a file, with the text it read. *)
 
-val parse_typesafeai :
+val parse_system_one :
   shipped:(unit -> (Otoml.t, string) result)
   -> Otoml.t
-  -> (Runtime_schema.typesafeai, parse_error list) result
-(** The [\[typesafeai\]] table of a runtime.toml document, read strictly: an
-    unknown key or a value of the wrong type is an error. Each key the table
-    leaves out, or the whole table when there is none, is read from the same
+  -> (Runtime_schema.system_one, parse_error list) result
+(** The [\[system_one\]] table of a runtime.toml document, read strictly: an
+    unknown key, unknown job, or value of the wrong type is an error. The
+    optional [routes] table selects a named order or nonempty list per job.
+    The common route is exactly one of [order] or [destinations]. Order
+    references are checked against the declaration list by {!parse_toml}.
+    Each missing common setting is read from the same
     table of [shipped ()], the runtime.toml this masc build carries
     ({!Shipped_runtime_toml.document} when {!parse_toml} asks). [shipped] is
     not called when the table writes every key. A key neither file writes is
     an error: the code holds no value of its own. *)
 
-val shipped_typesafeai : unit -> (Runtime_schema.typesafeai, parse_error list) result
-(** What a runtime.toml without a [\[typesafeai\]] table means: that table of
+val shipped_system_one : unit -> (Runtime_schema.system_one, parse_error list) result
+(** What a runtime.toml without a [\[system_one\]] table means: that table of
     the runtime.toml this masc build carries. *)

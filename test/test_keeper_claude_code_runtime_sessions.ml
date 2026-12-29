@@ -1155,6 +1155,71 @@ let test_start_authority_is_user_context_not_standing_system () =
       [Some first_event; Some first_event; None; Some new_event])
 ;;
 
+(* Take the same account, one-shot protocol and received prompt that a
+   System One order uses. Nothing in the fixture speaks a decision API. *)
+let test_decision_order_asks_the_official_client () =
+  let module Decisions = System_one_config in
+  let module Client = System_one_client in
+  let base_path = temp_workspace () in
+  let prompt_marker = Filename.concat base_path "decision-prompt.json" in
+  let config_path = Filename.concat base_path "runtime.toml" in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
+  let startup = Runtime_startup_state.get () in
+  Fun.protect ~finally:(fun () ->
+    ignore (Runtime_exact_output_registry.unpublish ());
+    Runtime_config_commit.For_testing.restore saved;
+    Runtime_startup_state.set startup;
+    cleanup_tree base_path) @@ fun () ->
+  let turn_id = "decision-1" in
+  let choice = {|{"review":"faithful"}|} in
+  with_fixture ~prompt_marker [ Emit (assistant ~turn_id choice); Emit (result ~turn_id choice) ]
+  @@ fun cli_path ->
+  let text = Printf.sprintf {|
+[providers.claude]
+protocol = "claude-code"
+command = %S
+max-concurrent = 1
+%s
+[system_one]
+order = "main"
+context_review = true
+|} cli_path (order_toml ~reasoning_effort:None ~model:"claude-fixture") in
+  Fs_compat.save_file config_path text;
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let clock = Eio.Stdenv.clock env in
+  Eio_context.with_test_env ~net:(Eio.Stdenv.net env) ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw
+  @@ fun () ->
+  Eio_context.set_env env;
+  Runtime_account_access.For_testing.with_published (Host_tool { base_path }) @@ fun () ->
+  Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" None @@ fun () ->
+  Prompt_defaults.init ();
+  (match Runtime.init_default ~config_path with Error detail -> fail detail | Ok () -> ());
+  Server_runtime_bootstrap.publish_exact_output_registry ();
+  let destinations =
+    Decisions.lane_destinations ~account_request:Runtime_account_access.Operator_call
+      (Decisions.current ()) Context_review
+    |> require_ok Decisions.unavailable_reason_to_string
+  in
+  let question = System_one_types.Choice
+      { instructions = "Does the summary keep the original request?"
+      ; criteria = [ "faithful", None; "needs_revision", None ] } in
+  let state = `Assoc [ "source_id", `String "chosen-42" ] in
+  let received =
+    Client.evaluate ~clock ~destinations ~state ~questions:[ "review", question ] ()
+    |> require_ok Client.failure_to_string
+  in
+  let prompt = Fs_compat.load_file prompt_marker |> content_of_wire_message in
+  check bool "the official client received this decision's input" true
+    (String_util.contains_substring prompt "chosen-42");
+  check string "the receipt identifies the exact submitted client prompt"
+    (Agent_core_sha256.hex prompt) received.request_body_sha256;
+  check string "the registered model answered" "claude-fixture" received.response.model;
+  match received.response.answers with
+  | [ "review", System_one_types.Model_choice "faithful" ] -> ()
+  | _ -> fail "the label returned by the official client was not the decision"
+;;
+
 (* A context-limit refusal and an empty history leave no smaller view to try,
    so the attempt ends on the overflow. No answer or tool activity was
    observed, so the attempt must report no effect: that is what lets
@@ -1165,9 +1230,9 @@ let test_memory_capacity_reprojection_reaches_cli_input () =
     let module Host = Keeper_workspace_memory_host_recall in
     let module IO = Keeper_workspace_memory_selection_io in
     let config = Workspace.default_config base_path in
-    let destination : Typesafeai_client.destination =
+    let destination : System_one_client.destination =
       {endpoint="https://fixture.invalid/evaluate";model="fixture";api_key="fixture"} in
-    let adapter = IO.create ~config ~keeper_id:"claude-pre-dispatch" ~destinations:(destination,[]) in
+    let adapter = IO.create ~config ~keeper_id:"claude-pre-dispatch" ~destinations:(Masc_test_deps.direct_decision_servers (destination, [])) in
     let row id = `Assoc ["id",`String id;"use",`String "comparison";
       "sources",`String ("MEMORY-" ^ id ^ "-" ^ String.make 2000 'x')] in
     let payload = `Assoc ["selection_id",`String (IO.selection_id adapter);
@@ -1908,6 +1973,8 @@ let suites =
             test_post_effect_transport_enters_recovery
       ; test_case "operator interruption preserves previous native settlement" `Quick
             test_operator_interrupt_preserves_previous_native_settlement
+      ; test_case "a decision order asks an official client without a decision key" `Quick
+            test_decision_order_asks_the_official_client
       ; test_case "memory reprojection reaches the real CLI fixture input" `Quick
             test_memory_capacity_reprojection_reaches_cli_input
       ; test_case

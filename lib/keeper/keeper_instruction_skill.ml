@@ -408,7 +408,7 @@ let make_instruction_skill_tool
                         let advice =
                           let open Result.Syntax in
                           let* advice =
-                            Typesafeai_skill_applicability.model_advice assessment
+                            System_one_skill_applicability.model_advice assessment
                           in
                           match advice with
                           | None -> Ok None
@@ -436,7 +436,7 @@ let make_instruction_skill_tool
                           | Ok _ -> metadata
                         in
                         let metadata =
-                          ("skill_applicability", Typesafeai_skill_applicability.to_yojson assessment)
+                          ("skill_applicability", System_one_skill_applicability.to_yojson assessment)
                           :: ("applicability_advice_in_model_content", `Bool has_advice)
                           :: ( "applicability_projection"
                              , `String

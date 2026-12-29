@@ -79,7 +79,6 @@ type materialized_config =
   ; media : Runtime_schema.media_overrides
   ; lanes : Runtime_lane.t list
   ; lsp_servers : (string * (string * string list)) list
-  ; typesafeai : Runtime_schema.typesafeai
   ; browser : Browser_configuration.t
   ; machines : Machine_configuration.t
   ; media_readers : Runtime_schema.media_reader_decl list

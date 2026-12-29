@@ -307,7 +307,7 @@ let startup_count_superseded_lanes (state : Mcp_server.server_state) =
          report.observations_bytes)
 ;;
 
-(* [typesafeai].excluded_keepers names keepers by name, so a misspelt name
+(* [system_one].excluded_keepers names keepers by name, so a misspelt name
    excludes nobody and looks as if it did. The keepers of a base path are
    declared by <keepers_dir>/<name>.toml. The name a file holds inside is not
    asked: a file that names another Keeper is refused under both names, so it
@@ -329,25 +329,25 @@ let declared_keeper_names ~keepers_dir =
          paths)
 ;;
 
-let unknown_typesafeai_exclusions ~keepers_dir =
+let unknown_system_one_exclusions ~keepers_dir =
   Result.map
-    (fun known -> Typesafeai_config.unknown_excluded_keepers ~known)
+    (fun known -> System_one_config.unknown_excluded_keepers ~known)
     (declared_keeper_names ~keepers_dir)
 ;;
 
-let report_unknown_typesafeai_exclusions ~base_path =
+let report_unknown_system_one_exclusions ~base_path =
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  match unknown_typesafeai_exclusions ~keepers_dir with
+  match unknown_system_one_exclusions ~keepers_dir with
   | Error detail ->
     Log.Server.warn
-      "[typesafeai].excluded_keepers could not be checked against declarations in %s: %s"
+      "[system_one].excluded_keepers could not be checked against declarations in %s: %s"
       keepers_dir
       detail
   | Ok names ->
     List.iter
       (fun name ->
          Log.Server.warn
-           "[typesafeai].excluded_keepers names %S, but no keeper of this base path is declared \
+           "[system_one].excluded_keepers names %S, but no keeper of this base path is declared \
             by that name (%s/%s.toml): it excludes nobody"
            name
            keepers_dir
@@ -355,16 +355,16 @@ let report_unknown_typesafeai_exclusions ~base_path =
       names
 ;;
 
-let report_unarmed_typesafeai_destinations () =
+let report_unarmed_system_one_destinations () =
   List.iter
-    (fun (destination : Runtime_schema.typesafeai_destination) ->
+    (fun (destination : Runtime_schema.system_one_destination) ->
        Log.Server.warn
-         "[typesafeai].destinations names %s (%s), but its api_key_env %S holds no key: it is \
+         "[system_one] names %s (%s), but its api_key_env %S holds no key: it is \
           left out of the walk"
-         (Typesafeai_client.endpoint_for_observation destination.endpoint)
+         (System_one_client.endpoint_for_observation destination.endpoint)
          destination.model
          destination.api_key_env)
-    (Typesafeai_config.unarmed_destinations ())
+    (System_one_config.unarmed_destinations ())
 ;;
 
 type task =

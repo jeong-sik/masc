@@ -1,6 +1,6 @@
 module Candidate = Keeper_board_attention_candidate
 module Partition = Keeper_board_attention_partition
-module Jev = Typesafeai_board_attention
+module Decision = System_one_board_attention
 
 open Result.Syntax
 
@@ -49,7 +49,7 @@ let confirm_completed ~base_path (transition : Partition.exact_transition) =
     | Partition.Fsync_completed -> Ok confirmed.partition
     | Partition.Visible_sync_unconfirmed detail -> Error detail
 
-let complete ~base_path ~worker_epoch candidate partition (judged : Jev.judged) verdict =
+let complete ~base_path ~worker_epoch candidate partition (judged : Decision.judged) verdict =
   let judgment : Candidate.judgment =
     { verdict
     ; slot_id = judged.provenance.answering_model_id
@@ -100,27 +100,27 @@ let complete ~base_path ~worker_epoch candidate partition (judged : Jev.judged) 
   | Keeper_board_attention_judgment.Relevant, Error detail ->
     Error ("Board comment parent unavailable: " ^ detail)
 
-(* What Jev answered for each candidate of one Board event. The settle floor
+(* What System One answered for each candidate of one Board event. The settle floor
    ([board_attention_confidence_floor]) is tuned from these confidences, and a
-   settled candidate leaves the ledgers within hours. [answer] is Jev's own
+   settled candidate leaves the ledgers within hours. [answer] is the model's own
    decision also when [confidence] is under the floor, where the row of a
    single candidate says [low_confidence]. *)
 let answers_to_yojson ~post_id
-      (answers : ((Candidate.candidate * (Jev.judged, string) result) list, string) result)
+      (answers : ((Candidate.candidate * (Decision.judged, string) result) list, string) result)
   : Yojson.Safe.t =
   let answer ((candidate : Candidate.candidate), judged) =
     let said =
       match judged with
       | Error reason -> [ "answer", `String "failed"; "reason", `String reason ]
-      | Ok { Jev.assessment; confidence; provenance = _ } ->
+      | Ok { Decision.assessment; confidence; provenance = _ } ->
         let label =
           match assessment with
-          | Jev.Needs_review (_ : string) -> "uncertain"
-          | Jev.Decided verdict ->
+          | Decision.Needs_review (_ : string) -> "uncertain"
+          | Decision.Decided verdict ->
             Keeper_board_attention_judgment.decision_to_string
               verdict.Keeper_board_attention_judgment.decision
         in
-        [ "answer", `String label; "confidence", `Float confidence ]
+        [ "answer", `String label; "confidence", (match confidence with Some n -> `Float n | None -> `Null) ]
     in
     `Assoc
       ([ "keeper_name", `String candidate.keeper_name
@@ -146,12 +146,13 @@ let run ~clock ~base_path ~wake ~admit candidates =
     claimed := []
   in
   let finish () =
+    let policy = System_one_config.current () in
     let eligible = List.filter_map (fun candidate ->
       match Candidate.candidate_parent_visibility_filter candidate with
       | Ok Candidate.Skip_non_discoverable_comment -> None
       | Error detail -> report candidate detail; wake candidate ~base_path; None
       | Ok Candidate.Keep_discoverable_comment ->
-        match Typesafeai_config.board_attention_destinations ~keeper_id:candidate.Candidate.keeper_name with
+        match System_one_config.for_keeper policy Board_attention ~keeper_id:candidate.Candidate.keeper_name with
       | Error _ -> wake candidate ~base_path; None
       | Ok destinations ->
         match claim ~base_path ~worker_epoch candidate with
@@ -163,9 +164,13 @@ let run ~clock ~base_path ~wake ~admit candidates =
     let eligible = List.filter (fun (candidate, _) -> admit candidate) eligible in
     match eligible with
     | [] -> ()
+    | _ :: _ when not (System_one_config.is_current policy) ->
+      (* The claims above may have suspended across a change to exclusions
+         or routing. Release them to the owners below without sending. *)
+      ()
     | (first, destinations) :: _ ->
       let started = Time_compat.now () in
-      let answers = Jev.judge_candidates ~clock ~destinations ~candidates:(List.map fst eligible) () in
+      let answers = Decision.judge_candidates ~clock ~destinations ~candidates:(List.map fst eligible) () in
       Log.Keeper.emit Log.Info
         ~details:(answers_to_yojson ~post_id:first.Candidate.signal.Board_dispatch.post_id answers)
         (Printf.sprintf "board_attention_event_fanout candidates=%d duration_ms=%.0f outcome=%s"
@@ -177,12 +182,12 @@ let run ~clock ~base_path ~wake ~admit candidates =
          List.iter (fun (candidate, answer) ->
            match answer with
            | Error detail -> report candidate detail
-           | Ok ({ Jev.assessment = Jev.Needs_review _; _ }) -> ()
-           | Ok ({ Jev.assessment = Jev.Decided verdict; confidence; _ } as judged) ->
-             match Jev.settlement ~floor:(Typesafeai_config.board_attention_confidence_floor ())
+           | Ok ({ Decision.assessment = Decision.Needs_review _; _ }) -> ()
+           | Ok ({ Decision.assessment = Decision.Decided verdict; confidence; _ } as judged) ->
+             match Decision.settlement ~floor:(System_one_config.board_attention_confidence_floor policy)
                      ~confidence ~signal:candidate.Candidate.signal verdict with
-             | Jev.Review _ -> ()
-             | Jev.Settle ->
+             | Decision.Review _ -> ()
+             | Decision.Settle ->
                match List.find_opt (fun (c, _) -> String.equal c.Candidate.candidate_id candidate.Candidate.candidate_id) !claimed with
                | None -> ()
                | Some (_, partition) ->
@@ -318,7 +323,7 @@ let enqueue_discoverable_post ~sw ~clock ~(config : Workspace.config) signal =
         "board event admission failed: %s" (Printexc.to_string exn)) entries
   in
   let judge () =
-    (* Stable event identity deduplicates content revisions. Jev requires an
+    (* Stable event identity deduplicates content revisions. System One requires an
        exact shared state, so only identical returned persisted signals share
        a request; no caller's newer signal overwrites historical evidence. *)
     let candidates = List.filter (fun (candidate : Candidate.candidate) ->

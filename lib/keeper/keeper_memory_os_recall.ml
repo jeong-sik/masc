@@ -412,7 +412,7 @@ let render_if_enabled_with_delivered_checked ~writer_current
          let memory_select_route = match memory_select_route with
            | Keeper_request_tool_access.Unavailable -> Keeper_request_tool_access.Unavailable
            | Direct | Discoverable ->
-             (match Typesafeai_config.workspace_memory_selection_destinations ~keeper_id with
+             (match System_one_config.for_keeper (System_one_config.current ()) Workspace_memory_selection ~keeper_id with
               | Ok _ -> memory_select_route
               | Error _ -> Keeper_request_tool_access.Unavailable) in
          (match memory_select_route, memory_search_route, artifact_reader_available with

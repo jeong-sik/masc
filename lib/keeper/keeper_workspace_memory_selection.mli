@@ -26,8 +26,8 @@ type outcome =
     terminal response. A failed evaluation is not a negative relevance vote.
     Cancellation must propagate. *)
 type evaluate =
-  state:Yojson.Safe.t -> questions:(string * Typesafeai_types.question) list ->
-  (Typesafeai_types.eval_response, evaluation_error) result
+  state:Yojson.Safe.t -> questions:(string * System_one_types.question) list ->
+  (System_one_types.eval_response, evaluation_error) result
 
 val select_many :
   evaluate:evaluate ->

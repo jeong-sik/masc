@@ -1,10 +1,10 @@
-module Client = Typesafeai_client
-module Types = Typesafeai_types
+module Client = System_one_client
+module Types = System_one_types
 
 type t =
   { selection_id : string
   ; path : string
-  ; destinations : Typesafeai_config.destinations
+  ; destinations : System_one_config.destinations
   ; mutable request_ids_rev : string list
   }
 
@@ -73,11 +73,10 @@ let evaluate_with ~call t ~state ~questions =
   let row fields = `Assoc (["selection_id",`String t.selection_id;
                             "request_id",`String request_id;
                             "recorded_at",`Float (Time_compat.now ())] @ fields) in
-  let first,rest = t.destinations in
+  let first,rest = Client.identify_all t.destinations in
   let started = row
     ["status",`String "started";
-     "destinations",`List (List.map (fun destination ->
-       Client.destination_id_to_yojson (Client.identify destination)) (first::rest));
+     "destinations",`List (List.map Client.destination_id_to_yojson (first::rest));
      "state",state;
      "questions",`Assoc (List.map (fun (id,question) ->
        id,Types.question_to_yojson question) questions)] in

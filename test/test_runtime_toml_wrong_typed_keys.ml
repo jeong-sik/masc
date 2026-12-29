@@ -304,7 +304,7 @@ let test_a_refusal_repeats_no_address () =
   let judges ~key_env destinations =
     let judge = Printf.sprintf "{ endpoint = %S, model = \"m\", api_key_env = %S }" in
     Printf.sprintf
-      "%s\n[typesafeai]\ndestinations = [%s]"
+      "%s\n[system_one]\ndestinations = [%s]"
       well_typed_provider
       (String.concat ", " (List.map (fun endpoint -> judge endpoint key_env) destinations))
   in
@@ -324,7 +324,7 @@ let test_a_refusal_repeats_no_address () =
       , well_typed_provider ^ Printf.sprintf "\nrequest-path = \"/v1?key=%s\"" planted )
     ; ( "api_key_env"
       , judges ~key_env:("Bearer " ^ planted) [ "https://judge.example.test" ] )
-    ; ( "typesafeai.destinations"
+    ; ( "system_one.destinations"
       , let address = "https://judge.example.test?key=" ^ planted in
         judges ~key_env:"JUDGE_KEY" [ address; address ] )
     ];

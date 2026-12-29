@@ -408,47 +408,63 @@ let registry_default_value (row : Registry.setting) =
   field_value_of_display (Registry.shown_default row)
 ;;
 
-type typesafeai_switch =
+type system_one_switch =
   | Lane_switch
-  | Question_switch (** One question asked of the lane that [Lane_switch] turns on. *)
+  | Question_switch of Runtime_schema.system_one_job
 
-let typesafeai_switch_of_key = function
-  | "typesafeai.enabled" -> Some Lane_switch
-  | "typesafeai.board_attention"
-  | "typesafeai.context_review"
-  | "typesafeai.skill_applicability"
-  | "typesafeai.workspace_memory_selection_enabled" -> Some Question_switch
+let system_one_switch_of_key = function
+  | "system_one.enabled" -> Some Lane_switch
+  | "system_one.board_attention" -> Some (Question_switch Board_attention)
+  | "system_one.context_review" -> Some (Question_switch Context_review)
+  | "system_one.skill_applicability" -> Some (Question_switch Skill_applicability)
+  | "system_one.workspace_memory_selection_enabled" ->
+    Some (Question_switch Workspace_memory_selection)
   | _ -> None
 ;;
 
-(* Why a switch that is on asks nobody: no destination holds a key, which is
-   how a build ships, or the lane under a question is off. *)
-let typesafeai_problem switch =
-  match
-    Typesafeai_config.lane_destinations ~account_request:Runtime_account_access.Operator_call, switch
-  with
-  | Error No_armed_destination, (Lane_switch | Question_switch) ->
-    let first, rest = Typesafeai_config.configured_destinations () in
+(* A key for one job cannot make another job available. Only flag the
+   master switch when none of the enabled jobs has a key. *)
+let system_one_problem switch =
+  let module Config = System_one_config in
+  let policy = Config.current () in
+  let jobs =
+    match switch with
+    | Lane_switch -> Config.enabled_jobs policy
+    | Question_switch job -> [ job ]
+  in
+  let route = Config.lane_destinations ~account_request:Runtime_account_access.Operator_call policy in
+  let reasons =
+    List.map (fun job -> match route job with Ok _ -> None | Error reason -> Some reason) jobs
+  in
+  if jobs <> [] && List.for_all (( = ) (Some Config.No_armed_destination)) reasons then (
     let variables =
-      List.map
-        (fun (destination : Runtime_schema.typesafeai_destination) -> destination.api_key_env)
-        (first :: rest)
+      List.concat_map (fun job ->
+        match Config.configured_route policy job with
+        | Model_order _ -> []
+        | Decision_servers (first, rest) ->
+          List.map (fun (d : Runtime_schema.system_one_destination) -> d.api_key_env)
+            (first :: rest)) jobs
       |> List.sort_uniq String.compare
     in
-    Some
-      (Printf.sprintf "no destination holds a key, so nothing is asked; start the server with %s"
-         (String.concat " or " variables))
-  | Error Lane_disabled, Question_switch ->
-    Some "typesafeai.enabled is off, so nothing is asked"
-  | Error Lane_disabled, Lane_switch
-  (* A server that keeps its host's accounts to itself has no switch to point
-     at: no value on this page changes it. *)
-  | ( ( Ok _
-      | Error
-          ( Access_unpublished | Host_account_not_shared | Board_attention_disabled
-          | Context_review_disabled | Skill_applicability_disabled
-          | Workspace_memory_selection_disabled | Keeper_excluded ) )
-    , (Lane_switch | Question_switch) ) -> None
+    Some (Printf.sprintf "no destination holds a key, start the server with %s"
+            (String.concat " or " variables)))
+  else
+    match switch with
+    | Question_switch _ when List.mem (Some Config.Lane_disabled) reasons ->
+      Some "system_one.enabled is off, so nothing is asked"
+    | Question_switch _ ->
+      List.find_map
+        (function
+          | Some (Config.Order_unavailable detail) -> Some detail
+          | Some Config.Policy_changed -> Some "the decision settings changed, refresh to see the current route"
+          | None
+          | Some (Config.Lane_disabled | Config.No_armed_destination
+                 | Config.Board_attention_disabled | Config.Context_review_disabled
+                 | Config.Skill_applicability_disabled | Config.Workspace_memory_selection_disabled
+                 | Config.Keeper_excluded | Config.Access_unpublished
+                 | Config.Host_account_not_shared) -> None)
+        reasons
+    | Lane_switch -> None
 ;;
 
 (* Exhaustive mapping over every top-level table of [runtime.toml]. *)
@@ -487,7 +503,7 @@ let category_of_runtime_namespace : Runtime_toml_namespace.t -> config_category 
   | Runtime_toml_namespace.Peer_artifact
   | Runtime_toml_namespace.Result_filter
   | Runtime_toml_namespace.Attachments -> Cat_economy_connectors
-  | Runtime_toml_namespace.Typesafeai
+  | Runtime_toml_namespace.System_one
   | Runtime_toml_namespace.Skills
   | Runtime_toml_namespace.Repositories
   | Runtime_toml_namespace.Memory_os
@@ -546,7 +562,7 @@ let classify_runtime_key_reload_scope (full_key : string) : reload_scope =
   match split_dotted_key_segments full_key |> List.map strip_toml_quotes with
   (* A save publishes these. *)
   | ("providers" | "runtime" | "media_readers" | "keeper_readers" | "browser"
-    | "machines" | "typesafeai" | "skills") :: _
+    | "machines" | "system_one" | "skills") :: _
   | "lsp" :: "servers" :: _
   (* The file is read again at each use. *)
   | ("voice" | "egress") :: _
@@ -722,7 +738,7 @@ let classify_entity_metadata ~provider_display_names ~table ~key =
     | "imessage" :: _ -> Section "imessage", "iMessage", None
     | "browser" :: _ -> Section "browser", "Browser", None
     | "candle" :: _ -> Section "candle", "Candle Economy", None
-    | "typesafeai" :: _ -> Section "typesafeai", "TypeSafeAI", None
+    | "system_one" :: _ -> Section "system_one", "System One", None
     | "web_search" :: _ -> Section "web_search", "Web Search", None
     | "skills" :: _ -> Section "skills", "Skills", None
     | "repositories" :: _ -> Section "repositories", "Repositories", None
@@ -1221,7 +1237,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                 (make_runtime_field
                    ?problem:
                      (if equal_toml_value toml_v (Keeper_toml_loader.Toml_bool true)
-                      then Option.bind (typesafeai_switch_of_key full_key) typesafeai_problem
+                      then Option.bind (system_one_switch_of_key full_key) system_one_problem
                       else None)
                    ~table ~key ~full_key ~kind
                    ~current_value:(toml_value_to_field_value ~secret:sec toml_v)

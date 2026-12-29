@@ -541,10 +541,9 @@ let exact_output_report_view () =
       (Runtime.exact_output_registry_stale ()) )
 ;;
 
-(* After a commit's write is visible: record whether the registry now serving
-   is stale, then report when anything the reports are about changed. A kept
-   registry stays stale since the first commit that kept it. *)
-let record_exact_output_commit ~path ~turned_off_ids ~previous_view (receipt : Runtime_config_projection.config_commit_receipt) =
+(* Use the first commit that kept the registry. No reader waiting on
+   the reservation may see new bindings with the previous freshness. *)
+let record_registry_freshness (receipt : Runtime_config_projection.config_commit_receipt) =
   let application = receipt.exact_output_registry in
   Atomic.set
     Runtime.exact_output_registry_stale_ref
@@ -556,13 +555,15 @@ let record_exact_output_commit ~path ~turned_off_ids ~previous_view (receipt : R
          | None -> receipt.order
        in
        Some { stale_reason = reason; stale_since_commit }
-     | Exact_output_registry_replaced | Exact_output_registry_unpublished _ -> None);
+     | Exact_output_registry_replaced | Exact_output_registry_unpublished _ -> None)
+;;
+
+let report_registry_change ~path ~turned_off_ids ~previous_view application =
   if exact_output_report_view () <> previous_view
   then report_exact_output_commit ~path ~turned_off_ids application
   else
     Log.Misc.debug
       "exact_output: %s committed; registry %s; nothing it leaves out changed"
       path
-      (exact_output_registry_application_to_string application);
-  receipt
+      (exact_output_registry_application_to_string application)
 ;;

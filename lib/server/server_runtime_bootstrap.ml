@@ -1773,9 +1773,9 @@ let start_post_ready_owner_lanes
           pruned
       | Error detail ->
         Log.Server.warn "startup evicted marker prune skipped: %s" detail);
-  Server_runtime_startup_maintenance.report_unknown_typesafeai_exclusions
+  Server_runtime_startup_maintenance.report_unknown_system_one_exclusions
     ~base_path:(Mcp_server.workspace_config state).base_path;
-  Server_runtime_startup_maintenance.report_unarmed_typesafeai_destinations ();
+  Server_runtime_startup_maintenance.report_unarmed_system_one_destinations ();
   Server_bootstrap_maintenance.start ~sw ~clock ~net ~env
     ~config:(Mcp_server.workspace_config state)
 

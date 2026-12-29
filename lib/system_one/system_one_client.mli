@@ -1,13 +1,9 @@
-(** HTTP client for System One evaluation servers.
+(** System One decisions via a named model order or decision servers.
 
     One request is posted to a list of {!destination}s in the order given,
     each with its own model id and bearer key, until one of them answers.
-    Two servers speak this protocol: TypeSafe AI's own
-    ([https://api.typesafe.ai/v1/systemone], model [jev-latest]) and
-    OpenRouter's ([https://openrouter.ai/api/v1/systemone], model
-    [~typesafe/jev-latest]), whose response adds [id], [provider] and
-    [usage.cost], which the decoder ignores. Sources, read 2026-09-21:
-    docs.typesafe.ai/api and openrouter.ai/docs/guides/community/typesafe-sdk.
+    Accepts the shared state/questions and typed answers protocol, including
+    OpenRouter Decisions responses with additional provider and billing fields.
     Uses {!Masc_http_client.post_sync} for outbound keep-alive pooling.
 
     A destination's key goes to that destination's endpoint and nowhere else.
@@ -21,7 +17,16 @@ type destination =
   ; api_key : string  (** the bearer key this server takes *)
   }
 
-type destination_id =
+type route =
+  | Servers of (destination * destination list)
+  | Order of System_one_order.t
+
+type destinations =
+  { route : route
+  ; is_current : unit -> bool
+  }
+
+type destination_id = System_one_order.target =
   { destination_uri : string
   ; model : string
   }
@@ -31,9 +36,15 @@ type destination_id =
     was asked for, which is part of the request body it received. *)
 
 val identify : destination -> destination_id
+val identify_all : destinations -> destination_id * destination_id list
+(** Ordered targets captured for a decision. Client slots have a logical
+    [masc:runtime/] identifier. HTTP targets have a sanitized URL. *)
+
 val destination_id_to_yojson : destination_id -> Yojson.Safe.t
 
 type refusal =
+  | Not_dispatched of System_one_order.non_dispatch
+  | Order_refusal of System_one_order.slot_refusal
   | Transport_failure of string
   | Http_response_failure of
       { status : int
@@ -55,27 +66,24 @@ type attempt =
   ; model : string
   ; refusal : refusal
   }
-(** One destination asked, the model id it was asked for, and its refusal. *)
+(** A selected destination, the requested model and what prevented an answer. *)
 
 type failure =
   { first_attempt : attempt
   ; later_attempts : attempt list
   }
-(** Every destination refused, in the order asked. The walk always asks the
-    first destination, so there is always a first attempt, and it asks every
-    destination before it fails, so the attempts are the whole list. *)
+(** A route that produced no decision, in visit order. Held slots and
+    failures before dispatch remain distinguishable from model refusals. *)
 
 type evaluated =
-  { response : Typesafeai_types.eval_response
+  { response : System_one_types.eval_response
   ; destination : destination_id
   ; request_body_sha256 : string
   ; passed_over : attempt list
   }
-(** A decoded response, the destination that gave it, the sha256 of the exact
-    request bytes that destination received, and the destinations asked
-    before it with their refusals: [[]] when the first destination answered.
-    [destination.model] is the id requested; [response.model] is the id the
-    server says answered. *)
+(** A decoded answer, its destination, the SHA-256 of the HTTP request
+    body or official client prompt, and earlier visits. A decision server
+    reports its own [response.model]. An order names the admitted model. *)
 
 val endpoint_for_observation : string -> string
 val refusal_to_string : refusal -> string
@@ -84,6 +92,10 @@ val attempt_to_yojson : attempt -> Yojson.Safe.t
 
 val attempts : failure -> attempt list
 (** In the order asked. *)
+
+val withdrawn_before_dispatch : failure -> bool
+(** The policy changed before the first question could be sent. A real
+    refusal followed by withdrawal of a reserve remains a failed review. *)
 
 val failure_to_string : failure -> string
 (** One attempt renders as its refusal; several render as the list of them. *)
@@ -95,6 +107,8 @@ val failure_summary : failure -> string
 val failure_to_yojson : failure -> Yojson.Safe.t
 
 type refusal_class =
+  | Runtime_unavailable
+  | Runtime_busy
   | Payment_required  (** HTTP 402: the account has no credit left. *)
   | Credential_refused  (** HTTP 401 or 403: the key is not accepted. *)
   | Rate_limited  (** HTTP 429 *)
@@ -104,9 +118,6 @@ type refusal_class =
       (** a response outside 4xx and 5xx the client could not use, such as a
           200 whose body does not decode *)
   | Transport  (** no response arrived *)
-
-val refusal_class : refusal -> refusal_class
-(** The kind of a refusal, read from the HTTP status it carries. *)
 
 val refusal_class_to_string : refusal_class -> string
 
@@ -128,32 +139,25 @@ val destination_outcomes : unit -> (destination_id * destination_outcome) list
 
 type failure_kind = Capacity_refused | Other_refusal
 val failure_kind : failure -> failure_kind
-(** Capacity requires every attempted destination to return HTTP 400 with the
+(** A model order must report a typed size refusal at every slot. For
+    decision servers, every attempted destination must return HTTP 400 with the
     exact System One detail.error_type=max_tokens_exceeded protocol code.
     Transport, malformed, mixed and other refusals are not capacity evidence. *)
 
 val evaluate :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  destinations:destination * destination list ->
+  destinations:destinations ->
   state:Yojson.Safe.t ->
-  questions:(string * Typesafeai_types.question) list ->
+  questions:(string * System_one_types.question) list ->
   unit ->
   (evaluated, failure) result
-(** Asks the destinations in order until one answers. Every refusal moves the
-    walk to the next destination, whatever it says: the destinations share the
-    state and the questions but not the body, since each is asked for its own
-    model id, and their limits differ, so one server calling a request wrong
-    or too large says nothing about the next. A request that really is wrong
-    costs one refused call per destination and ends with all of them in the
-    {!failure}. Cancellation is not a refusal: it propagates and nothing more
-    is asked.
-
-    Each destination's request/response exchange is bounded separately on
-    [clock] by {!Masc_http_client.default_request_timeout_sec}, the
-    deadline the other outbound clients share. The clock is required
-    because the HTTP client applies the deadline only when it has one:
-    without it a server that accepts the connection and never answers is
-    waited on for good. *)
+(** Check [is_current] at dispatch, also after a wait or a refused slot.
+    A superseded route cannot send the request on to a reserve.
+    For an order, use the registered models with the exact-output walk.
+    For direct servers, ask each one using its own model and credentials
+    until one answers. Each server request has its own deadline on [clock],
+    given by {!Masc_http_client.default_request_timeout_sec}. On exhaustion,
+    {!failure} records all refusals. Cancellation propagates immediately. *)
 
 module For_testing : sig
   val transport_failure : endpoint:string -> api_key:string -> string -> refusal

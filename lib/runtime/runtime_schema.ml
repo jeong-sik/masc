@@ -835,37 +835,51 @@ let follows_default (job : exact_output_lane_decl) =
     Routes/aliases/profiles/system_targets/strategy from the deleted
     [runtime_config] are dropped: the single-binding Runtime model
     has no routing layer. *)
-(** One System One server [\[typesafeai\] destinations] names. *)
-type typesafeai_destination =
+(** One System One server [\[system_one\] destinations] names. *)
+type system_one_destination =
   { endpoint : string  (** the URL the request is posted to *)
   ; model : string  (** the model id as that server names it *)
   ; api_key_env : string  (** the environment variable holding that server's bearer key *)
   }
 [@@deriving show, eq]
 
-(** [\[typesafeai\]] -- the TypeSafe AI (System One Jev) lane. Keys stay in
-    the environment; each destination names the variable holding its own
-    ([api_key_env]). Everything else about the lane is here. [lane_enabled]
-    turns the lane off; it cannot turn it on without a key in one of the named
-    variables. [destinations] are the System One servers asked in order until
-    one answers ({!Typesafeai_client.evaluate}); TypeSafe's own server and
-    OpenRouter's [/api/v1/systemone] both speak the protocol. The
-    [board_attention] gate asks the vendor (the Board attention judgment,
-    {!Keeper_board_attention_exact_flow}, which sends the post and the
-    keeper's context). Context
-    preservation, Skill applicability and host shared-memory selection each
-    require independent opt-in. All reach the
-    same destinations, so one [excluded_keepers] applies to every review: a
-    keeper named there is never asked about, whichever gate asks. *)
-type typesafeai =
+type system_one_destinations = system_one_destination * system_one_destination list
+[@@deriving show, eq]
+
+(** A named MASC order uses its own models, accounts and failover. A
+    decision server accepts the state/questions protocol directly. *)
+type system_one_route =
+  | Model_order of string
+  | Decision_servers of system_one_destinations
+[@@deriving show, eq]
+
+(** The four independent uses of the System One decision protocol. *)
+type system_one_job =
+  | Board_attention
+  | Context_review
+  | Skill_applicability
+  | Workspace_memory_selection
+[@@deriving show, eq, enumerate]
+
+let system_one_job_key = function
+  | Board_attention -> "board_attention"
+  | Context_review -> "context_review"
+  | Skill_applicability -> "skill_applicability"
+  | Workspace_memory_selection -> "workspace_memory_selection"
+;;
+
+(** [\[system_one\]] selects the default route. Each entry in
+    [\[system_one.routes\]] replaces the entire route for one job, including
+    reserves. Naming servers never enables a job or overrides an exclusion. *)
+type system_one =
   { lane_enabled : bool
-  ; destinations : typesafeai_destination * typesafeai_destination list
+  ; default_route : system_one_route
+  ; routes : (system_one_job * system_one_route) list
   ; board_attention : bool
   ; board_attention_confidence_floor : float
-      (** [board_attention_confidence_floor]: Jev's relevant or not-relevant
-          answer settles a Board attention candidate when its confidence is at
-          least this value (0 to 1); below it the [board_attention_exact] lane
-          judges the candidate. *)
+      (** Below this server confidence, [board_attention_exact] judges the
+          candidate. Uncertainty and positive decisions on unaddressed
+          comments always require a full judgment. *)
   ; context_review : bool
   ; skill_applicability : bool
   ; workspace_memory_selection_enabled : bool
@@ -956,10 +970,10 @@ type config =
     (** Browser backend paths and per-lane activity from the same TOML snapshot. *)
   ; machines : Machine_configuration.t
     (** MSX and DOS activity from the same TOML snapshot. *)
-  ; typesafeai : typesafeai
-    (** [\[typesafeai\]] -- see {!typesafeai}. A key the table leaves out, or
+  ; system_one : system_one
+    (** [\[system_one\]] -- see {!system_one}. A key the table leaves out, or
         the whole table, is the value of the runtime.toml the binary carries
-        (see {!Runtime_toml.parse_typesafeai}). *)
+        (see {!Runtime_toml.parse_system_one}). *)
   ; operator_keeper_readers : Runtime_keeper_readers.operator_keepers
     (** [\[keeper_readers\] operator_keepers] -- who reads an Operator Keeper
         besides an Admin session. Absent is the value of the runtime.toml the

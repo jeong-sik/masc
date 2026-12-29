@@ -273,9 +273,9 @@ let test_the_worst_grade_wins () =
   in
   check string "the worst listed grade is the overall status" "blocked" status
 
-(* RFC-0484 §3.2: the typesafeai section and what the rollup carries of it. *)
-module Client = Masc.Typesafeai_client
-module Typesafeai_health = Server_typesafeai_health
+(* RFC-0484 §3.2: the system_one section and what the rollup carries of it. *)
+module Client = Masc.System_one_client
+module System_one_health = Server_system_one_health
 
 let typesafe : Client.destination_id =
   { destination_uri = "https://api.typesafe.ai/v1/systemone"; model = "jev-latest" }
@@ -294,10 +294,10 @@ let out_of_credit =
 let section_status json = Yojson.Safe.Util.(json |> member "status" |> to_string)
 let section_list name json = Yojson.Safe.Util.(json |> member name |> to_list |> filter_string)
 
-let test_typesafeai_section_grades_its_destinations () =
-  let section configured outcomes = Typesafeai_health.section_json ~configured ~outcomes in
+let test_system_one_section_grades_its_destinations () =
+  let section configured outcomes = System_one_health.section_json ~configured ~outcomes in
   check string "a lane with nothing to ask is not graded" "disabled"
-    (section_status (section (Error Masc.Typesafeai_config.Lane_disabled) []));
+    (section_status (section (Error Masc.System_one_config.Lane_disabled) []));
   check string "no destination asked yet" "idle"
     (section_status (section (Ok (typesafe, [])) []));
   let spent = section (Ok (typesafe, [])) [ typesafe, out_of_credit ] in
@@ -325,12 +325,12 @@ let test_typesafeai_section_grades_its_destinations () =
     (section_list "status_reasons" (section (Ok (openrouter, [])) [ typesafe, out_of_credit ]))
 ;;
 
-let test_typesafeai_payment_refusal_reaches_the_operator () =
-  let section = Typesafeai_health.section_json ~configured:(Ok (typesafe, [])) ~outcomes:[ typesafe, out_of_credit ] in
-  let _, required, reasons = summary ~sections:[ "typesafeai", section ] () in
+let test_system_one_payment_refusal_reaches_the_operator () =
+  let section = System_one_health.section_json ~configured:(Ok (typesafe, [])) ~outcomes:[ typesafe, out_of_credit ] in
+  let _, required, reasons = summary ~sections:[ "system_one", section ] () in
   check bool "the operator is asked to act" true required;
   check (list string) "the rollup names the section and the destination"
-    [ "typesafeai:payment_required https://api.typesafe.ai/v1/systemone since=2026-11-04T06:45:51Z" ]
+    [ "system_one:payment_required https://api.typesafe.ai/v1/systemone since=2026-11-04T06:45:51Z" ]
     reasons
 ;;
 
@@ -453,11 +453,11 @@ let () =
         ; test_case "status_reasons win over the fallback" `Quick
             test_status_reasons_win_over_the_fallback
         ] )
-    ; ( "typesafeai"
+    ; ( "system_one"
       , [ test_case "the section grades its destinations" `Quick
-            test_typesafeai_section_grades_its_destinations
+            test_system_one_section_grades_its_destinations
         ; test_case "a payment refusal reaches the operator" `Quick
-            test_typesafeai_payment_refusal_reaches_the_operator
+            test_system_one_payment_refusal_reaches_the_operator
         ] )
     ]
 ;;

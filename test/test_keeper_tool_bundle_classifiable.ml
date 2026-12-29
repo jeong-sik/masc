@@ -1407,10 +1407,12 @@ let test_the_bundle_asks_once_whether_a_read_skill_applies () =
           (Exact_output_fixture.Reply
              {|{"model":"fixture-jev","answers":{"applicability":{"type":"choice","choice":"not_applicable","confidence":1,"probabilities":{"applicable":0,"not_applicable":1,"insufficient_context":0}}}}|})
       in
-      let shipped = Masc_test_deps.shipped_typesafeai () in
-      let destination = fst shipped.Runtime_schema.destinations in
+      let shipped = Masc_test_deps.shipped_system_one () in
+      let destination = fst (Masc_test_deps.decision_servers shipped) in
       let policy =
-        { shipped with destinations = { destination with endpoint = server.base_url }, [] }
+        { shipped with
+          default_route = Decision_servers ({ destination with endpoint = "http://127.0.0.1:1" }, []);
+          routes = [ Skill_applicability, Decision_servers ({ destination with endpoint = server.base_url }, []) ] }
       in
       let tool =
         match
@@ -1423,7 +1425,7 @@ let test_the_bundle_asks_once_whether_a_read_skill_applies () =
         | None -> fail "the instruction skill put no tool on the surface"
       in
       let read ~skill_applicability =
-        Masc_test_deps.with_typesafeai_policy { policy with skill_applicability } (fun () ->
+        Masc_test_deps.with_system_one_policy { policy with skill_applicability } (fun () ->
           run_tool tool (`Assoc [ "identity", `Assoc [ "name", `String "gate-instruction" ] ]))
       in
       let body = "distinctive gate-instruction body" in

@@ -1,5 +1,5 @@
 module Selection = Masc.Keeper_workspace_memory_selection
-module Types = Masc.Typesafeai_types
+module Types = Masc.System_one_types
 
 let candidate : Selection.candidate =
   {id="claim-fixture";summary="A staging-only exception may be relevant as contrast."}
@@ -97,10 +97,10 @@ let with_adapter f =
   let base = Filename.temp_dir "memory-selection-io-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let config = Masc.Workspace.default_config base in
-    let destination : Masc.Typesafeai_client.destination =
+    let destination : Masc.System_one_client.destination =
       {endpoint="https://fixture.invalid/evaluate";model="fixture";api_key="private-fixture-key"} in
     let adapter = Masc.Keeper_workspace_memory_selection_io.create
-      ~config ~keeper_id:"fixture" ~destinations:(destination,[]) in
+      ~config ~keeper_id:"fixture" ~destinations:(Masc_test_deps.direct_decision_servers (destination, [])) in
     f adapter destination)
 
 let test_missing_clock_does_not_start_an_assessment () = with_adapter (fun adapter _ ->
@@ -130,8 +130,8 @@ let test_request_is_durable_before_dispatch () = with_adapter (fun adapter desti
       (Yojson.Safe.Util.member "state" row = state);
     Alcotest.(check bool) "credentials are absent from the record" false
       (String_util.contains_substring (Yojson.Safe.to_string row) destination.api_key);
-    Ok {Masc.Typesafeai_client.response=response "not_needed";
-        destination=Masc.Typesafeai_client.identify destination;
+    Ok {Masc.System_one_client.response=response "not_needed";
+        destination=Masc.System_one_client.identify destination;
         request_body_sha256="fixture-request";passed_over=[]} in
   (match IO.For_testing.evaluate_with ~call adapter ~state:purpose ~questions:[] with
    | Ok _ -> () | Error _ -> Alcotest.fail "adapter failed");
@@ -152,8 +152,8 @@ let test_failed_response_record_prevents_delivery () = with_adapter (fun adapter
   let call ~destinations:_ ~state:_ ~questions:_ () =
     Unix.rename (IO.journal_path adapter) (IO.journal_path adapter ^ ".started");
     Unix.mkdir (IO.journal_path adapter) 0o700;
-    Ok {Masc.Typesafeai_client.response=response "current_decision";
-        destination=Masc.Typesafeai_client.identify destination;
+    Ok {Masc.System_one_client.response=response "current_decision";
+        destination=Masc.System_one_client.identify destination;
         request_body_sha256="fixture-request";passed_over=[]} in
   match IO.For_testing.evaluate_with ~call adapter ~state:purpose ~questions:[] with
   | Error _ -> Alcotest.(check int) "started request identity survives response storage failure" 1
@@ -525,12 +525,12 @@ let test_batch_identity_survives_filtering_and_answer_reordering () =
   Alcotest.(check bool) "ambiguous source identities defer without dispatch" true
     (List.for_all (function Selection.Deferred {reason=Invalid_answer _;_} -> true | _ -> false) result)
 
-let capacity_attempt status body : Masc.Typesafeai_client.attempt =
+let capacity_attempt status body : Masc.System_one_client.attempt =
   {destination_uri="https://fixture.invalid/evaluate";model="fixture";
    refusal=Http_response_failure {status;body;destination_uri="https://fixture.invalid/evaluate";detail="fixture"}}
 
 let test_capacity_protocol_is_exact_and_receipted () =
-  let module Client = Masc.Typesafeai_client in
+  let module Client = Masc.System_one_client in
   let body = {|{"detail":{"error_type":"max_tokens_exceeded"}}|} in
   let first_attempt = capacity_attempt 400 body in
   let failure : Client.failure = {first_attempt;later_attempts=[]} in

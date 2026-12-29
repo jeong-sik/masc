@@ -431,10 +431,18 @@ let reference_fields references : json_fields =
     List.filter_map
       (function
         | Text.Keeper_assignment keeper -> Some keeper
-        | Default_runtime | Spare_lane -> None)
+        | Default_runtime | Spare_lane | Decision_order _ -> None)
+      references
+  in
+  let decisions =
+    List.filter_map
+      (function
+        | Text.Decision_order _ as reference -> Some (Text.route_reference_to_string reference)
+        | Keeper_assignment _ | Default_runtime | Spare_lane -> None)
       references
   in
   [ "keepers", texts keepers
+  ; "decisions", texts decisions
   ; "default", flag (List.mem Text.Default_runtime references)
   ; "spare", flag (List.mem Text.Spare_lane references)
   ]

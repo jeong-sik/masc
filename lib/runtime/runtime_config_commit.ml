@@ -2,45 +2,31 @@ open Runtime_config_projection
 open Runtime_instance
 open Result.Syntax
 
-let runtime_config_atomic_failure
-    ~replacement_visible
-    ~observation
-    ~exact_output_registry
-    (failure : Fs_compat.atomic_replace_failure)
-  =
-  if replacement_visible
-  then
-    let detail = Fs_compat.atomic_replace_failure_to_string failure in
-    Ok
-      (Runtime_config_projection.committed_receipt
-         ~observation
-         ~durability:(Durability_unconfirmed { detail })
-         ~exact_output_registry)
-  else
-    match failure.Fs_compat.exception_ with
-    | Eio.Cancel.Cancelled _ ->
-      Printexc.raise_with_backtrace failure.exception_ failure.backtrace
-    | _ -> Error (Config_commit_write_failed failure)
-;;
-
-let runtime_config_write_outcome
-    ~replace_file
-    ~on_replacement_visible
-    ~path
-    content
-    ()
-  =
+(* A rename makes the new file visible even when syncing its directory
+   then fails. Publish and assign the commit order at that same point on
+   both paths, before the registry wakes any reader of the new settings. *)
+let runtime_config_write_outcome ~replace_file ~on_replacement_visible ~path content () =
+  let committed durability =
+    Runtime.note_config_text_visible ();
+    Runtime_exact_output_registry.Committed (on_replacement_visible durability)
+  in
   match replace_file path content with
-  | Ok () ->
-    on_replacement_visible ();
-    Runtime_exact_output_registry.Committed `Durable
+  | Ok () -> committed Durable
   | Error (failure : Fs_compat.atomic_replace_failure) ->
     (match failure.stage with
-     | Fs_compat.Before_rename ->
-       Runtime_exact_output_registry.Not_committed failure
+     | Fs_compat.Before_rename -> Runtime_exact_output_registry.Not_committed failure
      | Fs_compat.After_rename ->
-       on_replacement_visible ();
-       Runtime_exact_output_registry.Committed (`Durability_unconfirmed failure))
+       let detail = Fs_compat.atomic_replace_failure_to_string failure in
+       committed (Durability_unconfirmed { detail }))
+;;
+
+let write_result = function
+  | Runtime_exact_output_registry.Committed receipt -> Ok receipt
+  | Runtime_exact_output_registry.Not_committed (failure : Fs_compat.atomic_replace_failure) ->
+    (match failure.exception_ with
+     | Eio.Cancel.Cancelled _ ->
+       Printexc.raise_with_backtrace failure.exception_ failure.backtrace
+     | _ -> Error (Config_commit_write_failed failure))
 ;;
 
 type first_registry =
@@ -87,20 +73,12 @@ let notify_config_commit_observers ~runtime_config_path =
 
 (* Nothing runs, and nothing starts with this text. *)
 let write_without_a_model ~replace_file ~observation ~path content =
-  let exact_output_registry = Exact_output_registry_unpublished { reason = None } in
-  match replace_file path content with
-  | Ok () ->
-    Runtime.note_config_text_visible ();
-    Ok
-      (Runtime_config_projection.committed_receipt ~observation ~durability:Durable ~exact_output_registry)
-  | Error (failure : Fs_compat.atomic_replace_failure) ->
-    let replacement_visible =
-      match failure.stage with
-      | Fs_compat.Before_rename -> false
-      | Fs_compat.After_rename -> true
-    in
-    if replacement_visible then Runtime.note_config_text_visible ();
-    runtime_config_atomic_failure ~replacement_visible ~observation ~exact_output_registry failure
+  let on_replacement_visible durability =
+    let exact_output_registry = Exact_output_registry_unpublished { reason = None } in
+    Runtime_config_projection.committed_receipt ~observation ~durability ~exact_output_registry
+  in
+  runtime_config_write_outcome ~replace_file ~on_replacement_visible ~path content ()
+  |> write_result
 ;;
 
 let write_and_run
@@ -113,24 +91,17 @@ let write_and_run
     content
   =
   let previous_view = Runtime_exact_output_publication.exact_output_report_view () in
-  (* Every branch below that leaves the new text visible ends here, with the
-     registry settled. What waits for models reads that registry, so the wait
-     ends last. *)
-  let committed receipt =
-    let receipt =
-      Runtime_exact_output_publication.record_exact_output_commit
-        ~path ~turned_off_ids:loaded.Runtime_config_load.turned_off_ids ~previous_view receipt
+  let apply_write publish =
+    let on_replacement_visible durability =
+      Runtime.set_loaded ~observation ~exact_output_lane_decls:exact_output_lanes loaded;
+      let exact_output_registry = publish () in
+      let receipt =
+        Runtime_config_projection.committed_receipt ~observation ~durability ~exact_output_registry
+      in
+      Runtime_exact_output_publication.record_registry_freshness receipt;
+      receipt
     in
-    if Runtime_startup_state.requires_setup () then Runtime_startup_state.set Available;
-    receipt
-  in
-  (* Every branch below that leaves the new text visible calls this, a
-     failure after the rename included. The text is on disk before the
-     catalogue is published, so it is noted first: a raise from [set_loaded]
-     cannot leave a visible text unannounced. *)
-  let publish_runtimes () =
-    Runtime.note_config_text_visible ();
-    Runtime.set_loaded ~observation ~exact_output_lane_decls:exact_output_lanes loaded
+    runtime_config_write_outcome ~replace_file ~on_replacement_visible ~path content
   in
   let* plan =
     Runtime_exact_output_publication.plan_exact_output_commit
@@ -144,73 +115,33 @@ let write_and_run
      freshness check before committing the prepared values as the decision
      point. A later publication belongs to the next edit. *)
   let* () = check_catalog () in
-  match plan with
-  | Runtime_exact_output_publication.Commit_without_registry ->
-    let publish () =
-      publish_runtimes ();
-      match Atomic.get first_registry with
-      | None -> Exact_output_registry_unpublished { reason = None }
-      | Some first ->
-        (match first.publish () with
-         | Ok () -> Exact_output_registry_replaced
-         | Error reason -> Exact_output_registry_unpublished { reason = Some reason })
-    in
-    (match replace_file path content with
-     | Ok () ->
-       let exact_output_registry = publish () in
-       Ok
-         (committed
-            (Runtime_config_projection.committed_receipt ~observation ~durability:Durable ~exact_output_registry))
-     | Error (failure : Fs_compat.atomic_replace_failure) ->
-       (match failure.stage with
-        | Fs_compat.Before_rename ->
-          runtime_config_atomic_failure
-            ~replacement_visible:false
-            ~observation
-            ~exact_output_registry:(Exact_output_registry_unpublished { reason = None })
-            failure
-        | Fs_compat.After_rename ->
-          let exact_output_registry = publish () in
-          runtime_config_atomic_failure
-            ~replacement_visible:true
-            ~observation
-            ~exact_output_registry
-            failure
-          |> Result.map committed))
-  | Runtime_exact_output_publication.Commit_with_registry { prepared = prepared_replacement; application = exact_output_registry; _ } ->
-    (match
-       Runtime_exact_output_registry.transact_replacement
-         prepared_replacement
-         ~apply_write:
-           (runtime_config_write_outcome
-              ~replace_file
-              ~on_replacement_visible:publish_runtimes
-              ~path
-              content)
-     with
-     | Error error ->
-       Error
-         (Config_commit_refused ("exact-output registry replacement reservation rejected: "
+  let* outcome =
+    match plan with
+    | Runtime_exact_output_publication.Commit_without_registry ->
+      let publish () =
+        match Atomic.get first_registry with
+        | None -> Exact_output_registry_unpublished { reason = None }
+        | Some first ->
+          (match first.publish () with
+           | Ok () -> Exact_output_registry_replaced
+           | Error reason -> Exact_output_registry_unpublished { reason = Some reason })
+      in
+      Ok (apply_write publish ())
+    | Runtime_exact_output_publication.Commit_with_registry { prepared; application; _ } ->
+      Runtime_exact_output_registry.transact_replacement prepared
+        ~apply_write:(apply_write (fun () -> application))
+      |> Result.map_error (fun error ->
+        Config_commit_refused ("exact-output registry replacement reservation rejected: "
           ^ Runtime_exact_output_registry.publication_error_to_string error))
-     | Ok (Runtime_exact_output_registry.Not_committed failure) ->
-       runtime_config_atomic_failure
-         ~replacement_visible:false
-         ~observation
-         ~exact_output_registry
-         failure
-     | Ok (Runtime_exact_output_registry.Committed `Durable) ->
-       Ok
-         (committed
-            (Runtime_config_projection.committed_receipt ~observation ~durability:Durable ~exact_output_registry))
-     | Ok
-         (Runtime_exact_output_registry.Committed
-           (`Durability_unconfirmed failure)) ->
-       runtime_config_atomic_failure
-         ~replacement_visible:true
-         ~observation
-         ~exact_output_registry
-         failure
-       |> Result.map committed)
+  in
+  let+ receipt = write_result outcome in
+  (* Reporting and startup waiters read the registry. The reservation must
+     have closed before either can observe it. *)
+  Runtime_exact_output_publication.report_registry_change
+    ~path ~turned_off_ids:loaded.Runtime_config_load.turned_off_ids ~previous_view
+    receipt.exact_output_registry;
+  if Runtime_startup_state.requires_setup () then Runtime_startup_state.set Available;
+  receipt
 ;;
 
 let commit_config_text_locked_attempt

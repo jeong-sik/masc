@@ -28,7 +28,7 @@ export function jobPlaces(id: string): JobPlaces {
     case 'hitl_auto_judge':
       return { did: jobRunsPath(id), settings: settingsOf('access', 'approval') }
     case 'board_attention_exact':
-      return { did: jobRunsPath(id), settings: settingsOf('typesafeai', 'questions') }
+      return { did: jobRunsPath(id), settings: settingsOf('system_one', 'questions') }
     // Each Keeper has a memory of its own.
     case 'librarian_memory':
       return { did: null, settings: settingsOf('memory', 'made') }

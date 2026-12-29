@@ -9,8 +9,8 @@ const SWITCH_OF: Readonly<Record<string, string>> = {
   'workspace_cleanup.remote_timeout_sec': 'workspace_cleanup.remote',
   otel: 'otel.enabled',
   process_memory_log: 'process_memory_log.enabled',
-  typesafeai: 'typesafeai.enabled',
-  'typesafeai.board_attention_confidence_floor': 'typesafeai.board_attention',
+  system_one: 'system_one.enabled',
+  'system_one.board_attention_confidence_floor': 'system_one.board_attention',
   wire_capture: 'wire_capture.enabled',
 }
 

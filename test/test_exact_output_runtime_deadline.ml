@@ -749,25 +749,59 @@ let text_without_a_registry ?(trailer = "") () =
 
 let test_a_save_that_breaks_the_registry_is_refused () =
   with_runtime_fixture @@ fun ~path ~boot ~save ->
-  let booted = runtime_toml ~connect:None ~body:(Some 91.5) () in
+  let decisions = "[system_one]\norder = \"main\"\n" in
+  let booted = runtime_toml ~connect:None ~body:(Some 91.5) ~extra:decisions () in
   boot booted;
   let published () = Registry.current () |> require_ok "published registry" in
   let before = published () in
-  let broken = text_without_a_registry () in
+  let broken = text_without_a_registry ~trailer:decisions () in
   check bool "the preview says so" true
     (Result.is_error (Runtime_config_commit.validate_config_text ~runtime_config_path:path broken));
   check bool "the save is refused" true (Result.is_error (save broken));
   check string "the file is unchanged" booted (Fs_compat.load_file path);
   check bool "the registry is the one before" true (before == published ());
+  (* A reader turned away by the write is called synchronously as the
+     reservation closes. It must already see whether the model order may
+     use this registry, even before the save returns. *)
+  let module Decisions = Masc.System_one_config in
+  let read_decision () =
+    Decisions.lane_destinations ~account_request:Runtime_account_access.Operator_call
+      (Decisions.current ()) Board_attention
+  in
+  let save_with_waiter ~sync_fails text =
+    let observed = ref None in
+    let unsubscribe = Registry.subscribe_lane_changes ~lane_id (fun () ->
+      observed := Some (read_decision ())) in
+    let sync_parent _ =
+      ignore (Registry.current ());
+      if sync_fails then raise (Unix.Unix_error (Unix.EIO, "fsync", path))
+    in
+    let result = Fun.protect ~finally:unsubscribe (fun () ->
+      Runtime_config_commit.For_testing.save_config_text_with_sync_parent
+        ~runtime_config_path:path ~sync_parent text) in
+    result, !observed
+  in
   (* Written by hand, it is not the fault of the save after it. *)
   Fs_compat.save_file path broken;
-  (match save (text_without_a_registry ~trailer:"# an unrelated edit\n" ()) with
+  let retained, at_retention =
+    save_with_waiter ~sync_fails:false
+      (text_without_a_registry ~trailer:(decisions ^ "# an unrelated edit\n") ()) in
+  (match retained with
    | Ok { Runtime_config_projection.exact_output_registry = Exact_output_registry_kept _; _ } -> ()
    | Ok { Runtime_config_projection.exact_output_registry =
             (Exact_output_registry_replaced | Exact_output_registry_unpublished _); _ } ->
      fail "the receipt does not say that the registry was kept"
    | Error detail -> failf "a save over a broken file was refused: %s" detail);
-  check bool "the registry is still the one before" true (before == published ())
+  check bool "the registry is still the one before" true (before == published ());
+  (match at_retention with
+   | Some (Error (Decisions.Order_unavailable _)) -> ()
+   | _ -> fail "a woken decision could use targets retained from the previous file");
+  let repaired, at_repair = save_with_waiter ~sync_fails:true booted in
+  match repaired, at_repair with
+  | Ok { durability = Durability_unconfirmed _; exact_output_registry = Exact_output_registry_replaced; _ },
+    Some (Ok { Masc.System_one_client.route = Order _; _ }) -> ()
+  | Error detail, _ -> failf "could not repair the model order: %s" detail
+  | Ok _, _ -> fail "the first woken decision did not see the repaired model order"
 
 let () =
   Eio_main.run @@ fun env ->

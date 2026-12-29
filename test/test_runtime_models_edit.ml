@@ -636,6 +636,31 @@ vision_reader = { service = "own", model = "small", temperature = 1.0 }
     ]
 ;;
 
+let test_decision_routes_follow_an_order () =
+  let text =
+    file ^ {|
+[runtime.orders.filter]
+steps = [{ service = "own", model = "small" }]
+[system_one]
+order = "filter"
+[system_one.routes]
+context_review = "filter"
+board_attention = "spare"
+|}
+  in
+  let plan = planned ~text [ Rename_order { order = "filter"; name = "triage" } ] in
+  let policy = (loaded plan.text).Schema.system_one in
+  check bool "renaming preserves both decision uses" true
+    (policy.default_route = Model_order "triage"
+     && List.assoc Schema.Context_review policy.routes = Model_order "triage");
+  check bool "an unrelated job retains its assigned order" true
+    (List.assoc Schema.Board_attention policy.routes = Model_order "spare");
+  refused ~text:plan.text "a decision still needs the renamed order"
+    [ Remove_order "triage" ]
+    [ Order_in_use
+        { order = "triage"; references = [ Decision_order None; Decision_order (Some Context_review) ] } ]
+;;
+
 let test_the_rest_of_the_file_stays () =
   let made = planned [ Rename_order { order = "main"; name = "daily" }; Set_context_cap (Some 300000) ] in
   List.iter
@@ -2193,7 +2218,9 @@ let () =
   run
     "runtime_models_edit"
     [ ( "changes"
-      , [ test_case "a change is taken back" `Quick (with_catalog test_a_change_is_taken_back)
+      , [ test_case "decision orders follow renames and block removal" `Quick
+            (with_catalog test_decision_routes_follow_an_order)
+        ; test_case "a change is taken back" `Quick (with_catalog test_a_change_is_taken_back)
         ; test_case
             "a job and a seat go back to the same text"
             `Quick

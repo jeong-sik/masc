@@ -13,6 +13,7 @@ answers, and with which account:
 - `[runtime]`, `[runtime.assignments]`, `[runtime.media]` — who uses which order (§5)
 - `[runtime.exact_output_lanes.<job>]`, `[runtime.addon_exact_lanes]` — MASC's own
   jobs (§6)
+- `[system_one]` and `[system_one.routes]` — who answers choice questions (§6.1)
 - `[[media_readers]]` — external reader declarations (§10)
 
 [guides/models.md](guides/models.md) explains how these work together and how to
@@ -999,6 +1000,86 @@ any of its steps; the steps of a job that is off may wait for one. A server that
 comes up goes past a refused step (§9) and walks the job's others. A job left
 with nobody to call is unavailable by itself: the other jobs and the orders
 work, and other changes are still saved.
+
+### 6.1. Choosing decision models with [system_one]
+
+Use an existing model order for short decisions. This example assumes
+`runtime.orders.triage` and `runtime.orders.review` already exist.
+
+```toml
+[system_one]
+enabled = true
+order = "triage"
+board_attention = true
+context_review = true
+excluded_keepers = ["private-work"]
+
+[system_one.routes]
+context_review = "review"
+```
+
+Board attention asks the models in `triage`. Context review asks only
+`review`. Both use the existing accounts and model settings of their order,
+including HTTP and official client failover. A model must choose one offered
+label for each question ID. Missing, extra, repeated or unknown answers
+advance to the next eligible model. A named order never uses the Keeper's
+spare or an unlisted decision server. An absent order is a configuration
+error. HTTP accounts need `exact-body-timeout-s` and official clients
+need `max-concurrent` to take these jobs. An order without an eligible
+account is unavailable.
+
+A decision server can also answer directly. It must accept a bearer key,
+`state` and `questions` and return a choice, probabilities for every label
+and confidence. Examples include the
+[OpenRouter Decisions API](https://openrouter.ai/docs/guides/features/decisions)
+and TypeSafe's System One API. To use one just for the Board, add the
+following key inside `[system_one.routes]`.
+
+```toml
+board_attention = [
+  { endpoint = "https://openrouter.ai/api/v1/decisions", model = "typesafe/jev-1.14", api_key_env = "OPENROUTER_API_KEY" },
+]
+```
+
+Under `[system_one]` choose either `order` or `destinations` (a nonempty
+array of the same server records). Omitting both uses this build's default
+server list, which requires `TYPESAFEAI_API_KEY`. A named order needs only
+its own account credentials. A job override **replaces the entire route**.
+A missing key skips that server. A refusal tries the next listed server.
+Exhausting the list leaves that job without a decision.
+
+| Job in `[system_one.routes]` | Switch in `[system_one]` | Default | Content sent when enabled |
+| --- | --- | --- | --- |
+| `board_attention` | `board_attention` | on | Board signal and Keeper interests |
+| `context_review` | `context_review` | off | Original context and proposed summary |
+| `skill_applicability` | `skill_applicability` | off | Skill, turn and masked tool inputs for advice |
+| `workspace_memory_selection` | `workspace_memory_selection_enabled` | off | Current input and candidate memory evidence |
+
+`enabled = false` disables every first decision. Naming a route never
+enables a job. `excluded_keepers` and operator account access apply to both
+kinds of route. A valid configuration must load before any job can send
+content. Check each enabled job’s route kind, model order and available
+targets in `/health?full=1` under `system_one.jobs`.
+
+Saving `runtime.toml` withdraws questions still waiting for an account and
+stops the remaining attempts. A context review withdrawn before its first
+request checks the new settings once. It can proceed if the Keeper still
+has permission and the order, accounts and models remain the same. Otherwise
+the review is skipped. Completed reviews record whether they resumed in
+`context_review.resumed_after_settings_change`. Skipped reviews omit this
+field. If a target has already refused the review, withdrawing the
+reserve keeps the failure and the proposed summary stays on hold.
+
+**Full Board review.** `[runtime.exact_output_lanes.board_attention_exact]`
+sets the review steps independently. When a comment has no addressee,
+a positive first decision always needs a full judgment before delivery.
+This applies to model orders and decision servers. An uncertain choice, an unavailable
+first judgment or a server confidence below `board_attention_confidence_floor`
+(default `0.3`) sends the item for full judgment. A model order supplies no
+probability, so its explicit decision needs no confidence threshold. The
+single-candidate walk skips direct decision servers before a CLI-only
+review lane. To use only full judgments, set `board_attention = false` in
+`[system_one]`. Other jobs keep their own failure and advice behavior.
 
 ### `[runtime.addon_exact_lanes.<declaration>.<output>]`
 

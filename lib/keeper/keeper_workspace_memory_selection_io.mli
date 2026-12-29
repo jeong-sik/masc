@@ -4,7 +4,7 @@
 type t
 
 val create : config:Workspace.config -> keeper_id:string ->
-  destinations:Typesafeai_config.destinations -> t
+  destinations:System_one_config.destinations -> t
 
 val journal_path : t -> string
 (** Private evidence path; not a model-facing retrieval route. *)
@@ -27,8 +27,8 @@ val retain_projection : t -> reason:string -> payload:Yojson.Safe.t -> (unit,str
     actual request captures establish transmission. *)
 
 val evaluate : clock:[> float Eio.Time.clock_ty] Eio.Resource.t option -> t ->
-  state:Yojson.Safe.t -> questions:(string * Typesafeai_types.question) list ->
-  (Typesafeai_types.eval_response, Keeper_workspace_memory_selection.evaluation_error) result
+  state:Yojson.Safe.t -> questions:(string * System_one_types.question) list ->
+  (System_one_types.eval_response, Keeper_workspace_memory_selection.evaluation_error) result
 (** Save the input before HTTP dispatch and the typed response before returning
     it. Persistence failure prevents selection from consuming an unretained
     judgment. Cancellation records a terminal attempt when possible and propagates.
@@ -41,9 +41,9 @@ val evaluate : clock:[> float Eio.Time.clock_ty] Eio.Resource.t option -> t ->
 
 module For_testing : sig
   val evaluate_with :
-    call:(destinations:Typesafeai_config.destinations -> state:Yojson.Safe.t ->
-      questions:(string * Typesafeai_types.question) list -> unit ->
-      (Typesafeai_client.evaluated, Typesafeai_client.failure) result) ->
-    t -> state:Yojson.Safe.t -> questions:(string * Typesafeai_types.question) list ->
-    (Typesafeai_types.eval_response, Keeper_workspace_memory_selection.evaluation_error) result
+    call:(destinations:System_one_config.destinations -> state:Yojson.Safe.t ->
+      questions:(string * System_one_types.question) list -> unit ->
+      (System_one_client.evaluated, System_one_client.failure) result) ->
+    t -> state:Yojson.Safe.t -> questions:(string * System_one_types.question) list ->
+    (System_one_types.eval_response, Keeper_workspace_memory_selection.evaluation_error) result
 end

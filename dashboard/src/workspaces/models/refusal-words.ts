@@ -55,6 +55,7 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
     case 'order_in_use': {
       const uses: readonly BilingualCopy[] = [
         ...(refusal.keepers.length > 0 ? [{ ko: `Keeper ${refusal.keepers.length}명`, en: `by ${counted(refusal.keepers.length, 'Keeper')}` }] : []),
+        ...refusal.decisions.map((path) => ({ ko: path, en: `by ${path}` })),
         ...(refusal.isDefault ? [{ ko: '기본 순서', en: 'as the default' }] : []),
         ...(refusal.isSpare ? [{ ko: '예비 순서', en: 'as the spare' }] : []),
       ]

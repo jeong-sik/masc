@@ -16,10 +16,10 @@ it('reads what a job waits for and which of its models cannot do it, and gives t
 })
 
 it('reads the assignments that prevented an order removal and rejects an incomplete answer', () => {
-  const refusal = { code: 'order_in_use', order: 'review', keepers: ['reader'], default: false, spare: true }
+  const refusal = { code: 'order_in_use', order: 'review', keepers: ['reader'], decisions: ['[system_one.routes].context_review'], default: false, spare: true }
   const refusals = [refusal, { ...refusal, spare: null }]
   expect(readRefusals({ refusals }, 'could not remove the order')).toEqual([
-    { code: 'order_in_use', order: 'review', keepers: ['reader'], isDefault: false, isSpare: true },
+    { code: 'order_in_use', order: 'review', keepers: ['reader'], decisions: ['[system_one.routes].context_review'], isDefault: false, isSpare: true },
     { code: 'unreadable', message: 'could not remove the order' },
   ])
 })

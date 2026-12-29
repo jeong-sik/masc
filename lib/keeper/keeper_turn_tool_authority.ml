@@ -7,7 +7,9 @@ let live_descriptors ~config ~keeper_name ~exports =
      so it can still reach forks it started before. *)
   let show (d : Keeper_tool_descriptor.t) =
     if d.runtime_handler = Keeper_tool_descriptor.Tool_memory_select then
-      Result.is_ok (Typesafeai_config.workspace_memory_selection_destinations ~keeper_id:keeper_name)
+      Result.is_ok
+        (System_one_config.for_keeper (System_one_config.current ())
+           Workspace_memory_selection ~keeper_id:keeper_name)
     else match Tool_schemas_fork.find_definition d.internal_name with
     | None -> true
     | Some {action=Start; _} -> available && Keeper_fork_access.can_fork ~keeper:keeper_name

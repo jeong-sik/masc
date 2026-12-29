@@ -156,18 +156,18 @@ val declared_keeper_names :
     The files are not read. A missing or unreadable directory is an error, not
     an empty roster. *)
 
-val unknown_typesafeai_exclusions :
+val unknown_system_one_exclusions :
   keepers_dir:string -> (string list, string) result
-(** The names in [\[typesafeai\].excluded_keepers] that {!declared_keeper_names}
+(** The names in [\[system_one\].excluded_keepers] that {!declared_keeper_names}
     does not list, or the declaration-directory read failure. *)
 
-val report_unknown_typesafeai_exclusions : base_path:string -> unit
-(** One warning per name {!unknown_typesafeai_exclusions} finds, or one
+val report_unknown_system_one_exclusions : base_path:string -> unit
+(** One warning per name {!unknown_system_one_exclusions} finds, or one
     directory-read warning without accusing any configured name. Called once
     the runtime table is loaded. *)
 
-val report_unarmed_typesafeai_destinations : unit -> unit
-(** One warning per destination {!Typesafeai_config.unarmed_destinations}
+val report_unarmed_system_one_destinations : unit -> unit
+(** One warning per destination {!System_one_config.unarmed_destinations}
     finds. Called once the runtime table is loaded. *)
 
 type task =

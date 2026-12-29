@@ -33,7 +33,7 @@ let namespace_stays = function
   | Table.Exec
   | Table.Egress
   | Table.Lsp
-  | Table.Typesafeai
+  | Table.System_one
   | Table.Skills
   | Table.Keeper_readers
   | Table.Voice

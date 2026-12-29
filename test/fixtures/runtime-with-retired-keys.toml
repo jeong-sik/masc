@@ -636,7 +636,7 @@ cache_ttl_sec = 900.0
 # actions and scripts/searxng-local.sh.
 searxng_image = "ghcr.io/searxng/searxng:2026.10.13-22c64b8d3@sha256:9b61996edcc679fb6665290f95fda15389a14eda6060e41a25c63ab2758f2436"
 
-[typesafeai]
+[system_one]
 # TypeSafe AI (System One Jev): the Board attention judgment and the opt-in
 # reviews below ask these servers. Keys stay in the environment; each
 # destination names the variable holding its own, and the lane stays off until

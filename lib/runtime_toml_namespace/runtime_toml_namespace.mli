@@ -11,7 +11,7 @@ type t =
   | Exec  (** SSH execution endpoints *)
   | Egress  (** per-keeper egress allowances *)
   | Lsp  (** language servers *)
-  | Typesafeai  (** the TypeSafeAI lane's destinations *)
+  | System_one  (** the System One lane's destinations *)
   | Skills  (** skill sources *)
   | Keeper_readers  (** who reads an Operator Keeper besides an Admin session *)
   | Voice  (** voice endpoints and keeper voices *)

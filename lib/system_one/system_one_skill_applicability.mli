@@ -23,6 +23,7 @@ val assess :
 val to_yojson : t -> Yojson.Safe.t
 val model_advice : t -> (string option, string) result
 (** [None] when policy disables review or required input/question/clock material is
-    unavailable before a request. Returned judgments and HTTP/response failures
-    produce short advice without turning the assessment into a gate. Render
-    errors remain explicit; the caller retains the frozen body without advice. *)
+    unavailable before a request. The model sees the chosen label or a
+    failure category. Server addresses and response diagnostics stay in
+    {!to_yojson} and operator logs. Advice never gates a read. A render
+    error leaves the frozen body available without advice. *)

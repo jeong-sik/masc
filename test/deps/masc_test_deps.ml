@@ -476,15 +476,15 @@ let settings_field ~runtime_toml full_key : Masc.Config_schema_projection.field_
      | None -> Alcotest.failf "the settings do not list %s" full_key)
 ;;
 
-(** The [typesafeai] table of the runtime.toml this build carries, which a
+(** The [system_one] table of the runtime.toml this build carries, which a
     runtime.toml without the table reads. A test that needs a whole policy
     starts from it and changes what it is about. *)
-let shipped_typesafeai () =
-  match Runtime_toml.shipped_typesafeai () with
+let shipped_system_one () =
+  match Runtime_toml.shipped_system_one () with
   | Ok policy -> policy
   | Error errors ->
     Alcotest.failf
-      "this build's runtime.toml cannot supply [typesafeai]: %s"
+      "this build's runtime.toml cannot supply [system_one]: %s"
       (String.concat
          "; "
          (List.map
@@ -492,13 +492,43 @@ let shipped_typesafeai () =
             errors))
 ;;
 
-(** Publish a [typesafeai] policy for the duration of [f], then restore the
-    one that was published: what [Runtime.set_loaded] does on load, for a test
-    that has no runtime.toml. *)
-let with_typesafeai_policy (policy : Runtime_schema.typesafeai) f =
-  let inherited = Runtime_typesafeai_policy.current () in
-  Runtime_typesafeai_policy.publish policy;
-  Fun.protect ~finally:(fun () -> Runtime_typesafeai_policy.publish inherited) f
+let direct_decision_servers servers : Masc.System_one_client.destinations =
+  { route = Servers servers; is_current = (fun () -> true) }
+;;
+
+let decision_servers (policy : Runtime_schema.system_one) =
+  match policy.default_route with
+  | Decision_servers servers -> servers
+  | Model_order _ -> Alcotest.fail "expected a decision server fixture"
+;;
+
+(* Isolated tests can supply a policy without a model catalog. Only the
+   source projection is changed, and the fixture restores it afterwards. *)
+let publish_system_one_policy system_one =
+  let state = Runtime.runtime_state () in
+  let revision, source =
+    match state.source with
+    | Some source -> source
+    | None ->
+      let text = {|[providers.fixture]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1/v1"
+|} in
+      let source = match Runtime_toml.parse_string text with
+        | Ok source -> source
+        | Error _ -> Alcotest.fail "the decision policy fixture did not parse"
+      in
+      Runtime_config_projection.config_source_revision_of_text text, source
+  in
+  Runtime.publish_loaded_state { state with source = Some (revision, { source with system_one }) }
+;;
+
+let with_system_one_policy (policy : Runtime_schema.system_one) f =
+  let source = (Runtime.runtime_state ()).source in
+  publish_system_one_policy policy;
+  Fun.protect
+    ~finally:(fun () -> Runtime.publish_loaded_state { (Runtime.runtime_state ()) with source })
+    f
 ;;
 
 let init_unified_tool_registry () =

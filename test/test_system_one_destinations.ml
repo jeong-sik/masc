@@ -1,10 +1,10 @@
-(* The destination walk of [Typesafeai_client]: which refusals move the
+(* The destination walk of [System_one_client]: which refusals move the
    request to the next server, and what the answer and the failure record
    about the servers asked. Two loopback fixtures stand in for TypeSafe's own
    endpoint and OpenRouter's System One endpoint. *)
 
-module Client = Masc.Typesafeai_client
-module T = Masc.Typesafeai_types
+module Client = Masc.System_one_client
+module T = Masc.System_one_types
 
 let questions =
   [ ( "q"
@@ -92,7 +92,9 @@ let contains haystack needle =
   n = 0 || go 0
 ;;
 
-let evaluate ~clock destinations = Client.evaluate ~clock ~destinations ~state ~questions ()
+let evaluate ~clock destinations =
+  Client.evaluate ~clock ~destinations:(Masc_test_deps.direct_decision_servers destinations) ~state ~questions ()
+;;
 
 (* RFC-0484 §3.2: each destination keeps its latest outcome for the health
    section. Each fixture listens on its own port, so the outcomes this test
@@ -143,55 +145,6 @@ let test_each_destination_keeps_its_latest_outcome () =
   | Some (Client.Refusing _) | None -> Alcotest.fail "an answer should end the refusals"
 ;;
 
-let test_second_destination_answers_after_a_capacity_refusal () =
-  with_env
-  @@ fun ~sw ~net ~clock ->
-  let typesafe = serve ~sw ~net ~respond:(refuses `Service_unavailable) in
-  let openrouter = serve ~sw ~net ~respond:(answers ~model:"typesafe/jev-1.13") in
-  let first =
-    { Client.endpoint = typesafe.uri; model = "jev-latest"; api_key = "typesafe-key" }
-  in
-  let second =
-    { Client.endpoint = openrouter.uri
-    ; model = "~typesafe/jev-latest"
-    ; api_key = "openrouter-key"
-    }
-  in
-  match evaluate ~clock (first, [ second ]) with
-  | Error failure -> Alcotest.fail (Client.failure_to_string failure)
-  | Ok evaluated ->
-    Alcotest.(check string)
-      "the answer names the server that gave it"
-      openrouter.uri
-      evaluated.destination.destination_uri;
-    Alcotest.(check string)
-      "and the model id that server was asked for"
-      "~typesafe/jev-latest"
-      evaluated.destination.model;
-    Alcotest.(check string)
-      "the answer carries that server's model id"
-      "typesafe/jev-1.13"
-      evaluated.response.model;
-    (match !(openrouter.received) with
-     | [ raw, authorization ] ->
-       Alcotest.(check string)
-         "the second server was asked for its own model"
-         "~typesafe/jev-latest"
-         (model_sent raw);
-       Alcotest.(check (option string))
-         "with its own key"
-         (Some "Bearer openrouter-key")
-         authorization
-     | received -> Alcotest.failf "second server saw %d requests" (List.length received));
-    Alcotest.(check int) "the first server was asked once" 1 (List.length !(typesafe.received));
-    (match evaluated.passed_over with
-     | [ { destination_uri; model; refusal = Client.Http_response_failure { status; _ } } ] ->
-       Alcotest.(check string) "passed-over destination" typesafe.uri destination_uri;
-       Alcotest.(check string) "passed-over model" "jev-latest" model;
-       Alcotest.(check int) "passed-over status" 503 status
-     | _ -> Alcotest.fail "exactly one passed-over attempt with an HTTP refusal")
-;;
-
 (* A server that calls the request wrong says nothing about the next one: each
    destination is asked for its own model id and keeps its own limits. *)
 let test_a_request_refusal_still_asks_the_next_destination () =
@@ -221,6 +174,8 @@ let test_a_request_refusal_still_asks_the_next_destination () =
         (fun (attempt : Client.attempt) ->
            match attempt.refusal with
            | Client.Http_response_failure { status; _ } -> status
+           | Client.Not_dispatched _ -> Alcotest.fail (Client.refusal_to_string attempt.refusal)
+           | Client.Order_refusal _ -> Alcotest.fail "unexpected model order"
            | Client.Transport_failure detail -> Alcotest.fail detail)
         evaluated.passed_over
     in
@@ -242,7 +197,7 @@ let test_one_destination_renders_as_its_refusal () =
     Alcotest.(check int) "one attempt" 1 (List.length (Client.attempts failure));
     Alcotest.(check string)
       "one attempt renders as its refusal"
-      (Printf.sprintf "typesafeai: HTTP 422 returned by %s: fixture refusal" server.uri)
+      (Printf.sprintf "system_one: HTTP 422 returned by %s: fixture refusal" server.uri)
       (Client.failure_to_string failure)
 ;;
 
@@ -297,18 +252,118 @@ let test_every_destination_refusing_is_recorded_in_order () =
       Yojson.Safe.Util.(member "attempts" json |> to_list |> List.length)
 ;;
 
+let test_toml_routes_keep_each_jobs_data_on_its_own_servers () =
+  let module Config = Masc.System_one_config in
+  with_env @@ fun ~sw ~net ~clock ->
+  let shared = serve ~sw ~net ~respond:(answers ~model:"shared-v2") in
+  let before_refusal = ref (fun () -> ()) in
+  let primary = serve ~sw ~net ~respond:(fun request ->
+    !before_refusal ();
+    refuses `Service_unavailable request) in
+  let reserve = serve ~sw ~net ~respond:(answers ~model:"private-v3") in
+  let text = Printf.sprintf {|
+[providers.probe]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1/v1"
+[system_one]
+destinations = [{ endpoint = %S, model = "shared", api_key_env = "TEST_SHARED_KEY" }]
+context_review = true
+workspace_memory_selection_enabled = true
+excluded_keepers = ["excluded"]
+
+[system_one.routes]
+context_review = [
+  { endpoint = %S, model = "internal", api_key_env = "TEST_INTERNAL_KEY" },
+  { endpoint = %S, model = "private", api_key_env = "TEST_RESERVE_KEY" },
+]
+skill_applicability = [{ endpoint = %S, model = "skill", api_key_env = "TEST_SHARED_KEY" }]
+[[system_one.routes.workspace_memory_selection]]
+endpoint = %S
+model = "memory"
+api_key_env = "TEST_MEMORY_KEY"
+|} shared.uri primary.uri reserve.uri shared.uri primary.uri in
+  let policy = match Runtime_toml.parse_string text with
+    | Ok config -> config.Runtime_schema.system_one
+    | Error errors -> Alcotest.fail (String.concat ", " (List.map Runtime_toml.show_parse_error errors))
+  in
+  Masc_test_deps.with_process_env "TEST_SHARED_KEY" (Some "shared-key") @@ fun () ->
+  Masc_test_deps.with_process_env "TEST_INTERNAL_KEY" (Some "internal-key") @@ fun () ->
+  Masc_test_deps.with_process_env "TEST_RESERVE_KEY" (Some "private-key") @@ fun () ->
+  Masc_test_deps.with_process_env "TEST_MEMORY_KEY" None @@ fun () ->
+  Masc_test_deps.with_system_one_policy policy @@ fun () ->
+  let route ?(keeper_id = "polisher") job = Config.for_keeper (Config.current ()) job ~keeper_id in
+  let evaluate ~clock destinations = Client.evaluate ~clock ~destinations ~state ~questions () in
+  let ask job =
+    let destinations = match route job with
+      | Error reason -> Alcotest.fail (Config.unavailable_reason_to_string reason)
+      | Ok destinations -> destinations in
+    match evaluate ~clock destinations with
+    | Ok answer -> answer
+    | Error failure -> Alcotest.fail (Client.failure_to_string failure)
+  in
+  let requests server =
+    List.rev_map (fun (raw, header) -> model_sent raw, header) !(server.received)
+  in
+  let check_requests = Alcotest.(check (list (pair string (option string)))) in
+  Alcotest.(check bool) "a route cannot opt a job in" true
+    (route Skill_applicability = Error Config.Skill_applicability_disabled);
+  Alcotest.(check bool) "even an explicit route honors exclusions" true
+    (route ~keeper_id:"excluded" Context_review = Error Config.Keeper_excluded);
+  Alcotest.(check bool) "the shared credential cannot arm a private route" true
+    (route Workspace_memory_selection = Error Config.No_armed_destination);
+  let result = ask Context_review in
+  check_requests "the review went to its own first choice"
+    [ "internal", Some "Bearer internal-key" ] (requests primary);
+  check_requests "the reserve received only its own key and model"
+    [ "private", Some "Bearer private-key" ] (requests reserve);
+  Alcotest.(check string) "the answering model is observed" "private-v3" result.response.model;
+  Alcotest.(check (pair string string)) "the receipt names the answering route"
+    (reserve.uri, "private") (result.destination.destination_uri, result.destination.model);
+  (match result.passed_over with
+   | [ { destination_uri; model; refusal = Client.Http_response_failure { status; _ } } ] ->
+     Alcotest.(check (triple string string int)) "the primary refusal is preserved"
+       (primary.uri, "internal", 503) (destination_uri, model, status)
+   | _ -> Alcotest.fail "the primary refusal was lost");
+  check_requests "no private content was sent to the common destination" [] (requests shared);
+  Masc_test_deps.with_process_env "TEST_RESERVE_KEY" None (fun () ->
+    match route Context_review with
+    | Ok destinations ->
+      (match evaluate ~clock destinations with
+       | Error { first_attempt; later_attempts = [] } ->
+         Alcotest.(check string) "refusal stops inside the route" primary.uri first_attempt.destination_uri
+       | Ok _ | Error _ -> Alcotest.fail "a refusal escaped the selected route")
+    | Error _ -> Alcotest.fail "primary lost its independent key");
+  check_requests "exhaustion did not cross the route boundary" [] (requests shared);
+  ignore (ask Board_attention : Client.evaluated);
+  check_requests "an unoverridden job uses the common list"
+    [ "shared", Some "Bearer shared-key" ] (requests shared);
+  let previously_armed = match route Context_review with
+    | Ok route -> route
+    | Error _ -> Alcotest.fail "the primary and its reserve should be callable"
+  in
+  before_refusal := (fun () ->
+    Masc_test_deps.publish_system_one_policy { policy with excluded_keepers = [ "polisher" ] });
+  (match evaluate ~clock previously_armed with
+   | Error ({ later_attempts = [ { refusal = Client.Not_dispatched Policy_changed; _ } ]; _ } as failure) ->
+     Alcotest.(check bool) "withdrawing a reserve cannot erase the primary's refusal" false
+       (Client.withdrawn_before_dispatch failure)
+   | _ -> Alcotest.fail "a save before failover did not withdraw the request");
+  check_requests "a newly excluded Keeper never reaches the reserve"
+    [ "private", Some "Bearer private-key" ] (requests reserve);
+  check_requests "an exclusion cannot fall back to the common route"
+    [ "shared", Some "Bearer shared-key" ] (requests shared)
+;;
+
 let () =
   Alcotest.run
-    "typesafeai destinations"
+    "system_one destinations"
     [ ( "walk"
-      , [ Alcotest.test_case
+      , [ Alcotest.test_case "TOML isolates jobs, reserves and opt-ins" `Quick
+            test_toml_routes_keep_each_jobs_data_on_its_own_servers
+        ; Alcotest.test_case
             "each destination keeps its latest outcome"
             `Quick
             test_each_destination_keeps_its_latest_outcome
-        ; Alcotest.test_case
-            "the second destination answers after a capacity refusal"
-            `Quick
-            test_second_destination_answers_after_a_capacity_refusal
         ; Alcotest.test_case
             "a request refusal still asks the next destination"
             `Quick

@@ -23,3 +23,8 @@ val load_standalone_as_server :
   config_path:string -> (Runtime_config_load.as_server, string) result
 (** Check the catalog, then {!Runtime_config_load.load_as_server}. Activates
     nothing. The error is the diagnostic text of the load failure. *)
+
+val check_replacement : config_path:string -> (unit, string) result
+(** Before replacing a running server, refuse a file the new build would
+    have to discard at boot. A new workspace with no file or no model yet
+    can still open setup. No settings are activated or written. *)

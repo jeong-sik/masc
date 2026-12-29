@@ -1,5 +1,5 @@
-(** TypeSafe AI (System One) core types and JSON codecs.
-    Designed for zero-parsing, typed, calibrated decision models. *)
+(** System One core types and JSON codecs.
+    Order answers carry only a label. Server answers carry their reported values. *)
 
 type choice_question =
   { instructions : string
@@ -38,6 +38,7 @@ type noul_answer =
   }
 
 type answer =
+  | Model_choice of string
   | Choice_answer of choice_answer
   | Score_answer of score_answer
   | Noul_answer of noul_answer
@@ -90,16 +91,24 @@ val choice_set :
 val choice_of_set : instructions:string -> 'option choice_set -> question
 (** A [Choice] question whose criteria are the set's [options], in order. *)
 
-type 'option decoded_choice =
-  { choice : 'option
-  ; reported_probabilities : ('option * float) list
+type 'option distribution =
+  { reported_probabilities : ('option * float) list
   ; reported_probability_sum : float
   ; confidence : float
   }
 
+type 'option decoded_choice =
+  { choice : 'option
+  ; distribution : 'option distribution option
+      (** Present for the decision protocol. A model order returns the
+          chosen label alone and makes no probability claim. *)
+  }
+
 val decode_choice :
   'option choice_set -> answer -> ('option decoded_choice, string) result
-(** Requires each declared option exactly once, finite reported values in [0, 1],
+(** A model order must return one offered label. Only the local order
+    adapter constructs [Model_choice]. The server decoder never accepts it.
+    A server reply requires each declared option exactly once, finite values in [0, 1],
     and a selected option with positive maximal reported probability. Ties are
     valid. Confidence must be finite and within [0, 1]; it is not an acceptance
     threshold. The provider describes the sum as approximately one without a

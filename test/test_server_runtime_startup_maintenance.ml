@@ -354,17 +354,14 @@ let test_passage_prune_announces_the_patchbay () =
    names of the .toml files of its keepers directory. Every other file there
    (memory stores share the directory) declares nobody, and so does a .toml
    whose name is not a Keeper name. *)
-let test_unknown_typesafeai_exclusions_come_from_declarations () =
-  let root = fresh_dir "masc_typesafeai_exclusions" in
+let test_unknown_system_one_exclusions_come_from_declarations () =
+  let root = fresh_dir "masc_system_one_exclusions" in
   List.iter
     (fun name ->
        Out_channel.with_open_text (Filename.concat root name) (fun oc -> output_string oc ""))
     [ "alpha.toml"; "beta.toml"; "Foo.toml"; "alpha.memory-current.json" ];
-  let inherited = Runtime_typesafeai_policy.current () in
-  Runtime_typesafeai_policy.publish
-    { (Masc_test_deps.shipped_typesafeai ()) with excluded_keepers = [ "alpha"; "gamma"; "Foo" ] };
-  Fun.protect
-    ~finally:(fun () -> Runtime_typesafeai_policy.publish inherited)
+  Masc_test_deps.with_system_one_policy
+    { (Masc_test_deps.shipped_system_one ()) with excluded_keepers = [ "alpha"; "gamma"; "Foo" ] }
     (fun () ->
        Alcotest.(check (list string)) "declared names are the Keeper-named tomls"
          [ "alpha"; "beta" ]
@@ -372,19 +369,19 @@ let test_unknown_typesafeai_exclusions_come_from_declarations () =
           |> Result.get_ok
           |> List.sort compare);
        Alcotest.(check (list string)) "gamma and Foo are no keepers" [ "gamma"; "Foo" ]
-         (SM.unknown_typesafeai_exclusions ~keepers_dir:root |> Result.get_ok));
+         (SM.unknown_system_one_exclusions ~keepers_dir:root |> Result.get_ok));
   let missing = Filename.concat root "missing" in
   Alcotest.(check bool) "a missing directory is a read failure" true
     (Result.is_error (SM.declared_keeper_names ~keepers_dir:missing));
   Alcotest.(check bool)
     "an unreadable directory cannot accuse every excluded keeper"
     true
-    (Result.is_error (SM.unknown_typesafeai_exclusions ~keepers_dir:missing))
+    (Result.is_error (SM.unknown_system_one_exclusions ~keepers_dir:missing))
 
 (* alpha.toml names beta inside. The declaration index refuses that file under
    both names, so excluding beta excludes nobody and has to be reported. *)
 let test_a_name_inside_a_file_declares_nobody () =
-  let root = fresh_dir "masc_typesafeai_exclusion_mismatch" in
+  let root = fresh_dir "masc_system_one_exclusion_mismatch" in
   let path = Filename.concat root "alpha.toml" in
   Out_channel.with_open_text path (fun oc ->
     output_string oc "[keeper]\nname = \"beta\"\ninstructions = \"Collect.\"\n");
@@ -394,14 +391,11 @@ let test_a_name_inside_a_file_declares_nobody () =
        (Keeper_id.Keeper_name.to_string keeper_name)
    | Invalid { error; _ } | Not_a_keeper { error } ->
      Alcotest.fail (Masc.Keeper_types_profile_toml.keeper_toml_load_error_to_string error));
-  let inherited = Runtime_typesafeai_policy.current () in
-  Runtime_typesafeai_policy.publish
-    { (Masc_test_deps.shipped_typesafeai ()) with excluded_keepers = [ "alpha"; "beta" ] };
-  Fun.protect
-    ~finally:(fun () -> Runtime_typesafeai_policy.publish inherited)
+  Masc_test_deps.with_system_one_policy
+    { (Masc_test_deps.shipped_system_one ()) with excluded_keepers = [ "alpha"; "beta" ] }
     (fun () ->
        Alcotest.(check (list string)) "beta is no keeper" [ "beta" ]
-         (SM.unknown_typesafeai_exclusions ~keepers_dir:root |> Result.get_ok))
+         (SM.unknown_system_one_exclusions ~keepers_dir:root |> Result.get_ok))
 
 (* Keep live-referenced and recent settled executions, remove aged settled. *)
 let test_prune_settled_verifier_executions () =
@@ -2095,10 +2089,10 @@ let () =
           Alcotest.test_case "numeric rotation siblings prune, others kept" `Quick
             test_prune_flat_jsonl_rotation_siblings;
         ] );
-      ( "typesafeai exclusions",
+      ( "system_one exclusions",
         [
           Alcotest.test_case "unknown names come from the declarations" `Quick
-            test_unknown_typesafeai_exclusions_come_from_declarations;
+            test_unknown_system_one_exclusions_come_from_declarations;
           Alcotest.test_case "a name inside a file declares nobody" `Quick
             test_a_name_inside_a_file_declares_nobody;
         ] );

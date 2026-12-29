@@ -5,4 +5,4 @@ operator_surface: fragment
 template_variables: [reason]
 ---
 
-JEV applicability advice unavailable: {{reason}}
+Skill applicability advice unavailable ({{reason}}).

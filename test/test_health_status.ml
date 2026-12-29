@@ -32,7 +32,7 @@ let test_max_string_canonicalizes_through_ssot () =
    not what the producer meant. Adding a producer word without deciding where
    it belongs breaks this list. *)
 let producer_vocabulary =
-  [ (* server_typesafeai_health, typed: the words come back out of to_string. *)
+  [ (* server_system_one_health, typed: the words come back out of to_string. *)
     "idle", Some Health_status.Idle
   ; "degraded", Some Health_status.Degraded
     (* keeper_reaction_ledger: the fleet summary reader turns an

@@ -202,10 +202,10 @@ let test_keeper_reprojects_memory_after_actual_codex_capacity_refusal () =
   Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
     Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
     let module IO = Keeper_workspace_memory_selection_io in
-    let destination : Typesafeai_client.destination =
+    let destination : System_one_client.destination =
       {endpoint="https://fixture.invalid/evaluate";model="fixture";api_key="fixture"} in
     let adapter = IO.create ~config:(Workspace.default_config base_path)
-      ~keeper_id:"codex-memory-capacity" ~destinations:(destination,[]) in
+      ~keeper_id:"codex-memory-capacity" ~destinations:(Masc_test_deps.direct_decision_servers (destination, [])) in
     let receipt_path = IO.journal_path adapter in
     let row id = `Assoc
       [ "id", `String id; "use", `String "comparison"

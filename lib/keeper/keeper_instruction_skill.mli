@@ -66,7 +66,7 @@ val make_instruction_skill_tool
   :  config:Workspace.config
   -> ?keeper_name:string
   -> ?assess_applicability:
-       (reference:Skill_reference.t -> body:string -> Typesafeai_skill_applicability.t)
+       (reference:Skill_reference.t -> body:string -> System_one_skill_applicability.t)
   -> ?on_result:(input:Yojson.Safe.t -> Tool_result.result -> unit)
   -> ?skill_row_for_name:
        (string -> Keeper_capability_surface.skill_capability option)

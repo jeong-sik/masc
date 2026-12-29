@@ -224,7 +224,7 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
     await dawn.waitFor()
     assert.equal(await page.locator('.ap-shell').getAttribute('data-mobile'), String(mobile))
     if (journey === 'patch-plan') return await checkPatchPlan({ page, origin, mobile, capture })
-    if (journey === 'approval-route') return await checkApprovalRoute({ page, origin, size, capture })
+    if (journey === 'approval-route') return await checkApprovalRoute({ page, origin, size, capture, choose })
     if (journey === 'flows') return await checkFlowOrders(page, capture)
     if (journey === 'palettes') {
       // Start without toast notifications or saved files from the route tour.

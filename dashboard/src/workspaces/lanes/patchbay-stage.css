@@ -221,13 +221,13 @@
 
 .pb-stage-wire-line {
   stroke: var(--stage-wire-color);
-  stroke-width: 2.75px;
+  stroke-width: calc(2.75px + var(--pb-wire-extra, 0px));
   pointer-events: none;
   transition: stroke-width 140ms ease, stroke 140ms ease;
 }
 
 .pb-stage-wire-sheen {
-  stroke: #ffffff;
+  stroke: var(--pb-sheen, white);
   stroke-width: 0.9px;
   opacity: 0.28;
   pointer-events: none;
@@ -259,11 +259,11 @@
 .pb-stage-wire[data-hovered="true"] .pb-stage-wire-line,
 .pb-stage-wire[data-selected="true"] .pb-stage-wire-line,
 .pb-stage-wire[data-pulsing="true"] .pb-stage-wire-line {
-  stroke-width: 3.5px;
+  stroke-width: calc(3.5px + var(--pb-wire-extra, 0px));
 }
 
 .pb-stage-wire:focus-visible .pb-stage-wire-line {
-  stroke-width: 4px;
+  stroke-width: calc(4px + var(--pb-wire-extra, 0px));
 }
 
 .pb-stage-wire:focus-visible .pb-stage-wire-glow {
@@ -272,6 +272,7 @@
 }
 
 .pb-stage-wire[data-activity="preview"] .pb-stage-wire-sheen {
+  stroke: white;
   stroke-dasharray: 6 4;
 }
 

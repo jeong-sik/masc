@@ -41,7 +41,7 @@
 .pb-cable-core {
   fill: none;
   stroke: var(--cord-color);
-  stroke-width: 3.3;
+  stroke-width: calc(3.3px + var(--pb-wire-extra, 0px));
   stroke-linecap: round;
   pointer-events: none;
   transition: stroke-width 120ms ease, opacity 120ms ease;
@@ -49,7 +49,7 @@
 
 .pb-cable-sheen {
   fill: none;
-  stroke: #ffffff;
+  stroke: var(--pb-sheen, white);
   stroke-width: 0.95;
   stroke-linecap: round;
   opacity: 0.34;
@@ -132,7 +132,7 @@
 }
 
 .pb-cable--warm .pb-cable-core {
-  stroke-width: 2.85;
+  stroke-width: calc(2.85px + var(--pb-wire-extra, 0px));
   opacity: 0.94;
 }
 
@@ -155,8 +155,8 @@
 
 .pb-cable--standby .pb-cable-core,
 .pb-cable--unknown .pb-cable-core {
-  stroke-width: 2.35;
-  opacity: 0.74;
+  stroke-width: calc(2.35px + var(--pb-wire-extra, 0px));
+  opacity: 0.9;
 }
 
 .pb-cable--standby .pb-cable-sheen,
@@ -228,7 +228,7 @@
 .pb-cable--selected .pb-cable-core,
 .pb-cable--focused .pb-cable-core,
 .pb-cable--pulsing .pb-cable-core {
-  stroke-width: 4.1;
+  stroke-width: calc(4.1px + var(--pb-wire-extra, 0px));
   opacity: 1;
 }
 
@@ -241,6 +241,7 @@
 }
 
 .pb-cable[data-activity="preview"] .pb-cable-sheen {
+  stroke: white;
   stroke-dasharray: 6 4;
 }
 

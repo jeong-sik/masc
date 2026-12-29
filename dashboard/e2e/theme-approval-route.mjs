@@ -1,12 +1,14 @@
 // The manual gallery exercises the built rack, local cable editing and the prompt editor.
 // The example channel, passages and model IDs are local to this page.
 import assert from 'node:assert/strict'
+import { THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
 import { inJack, moduleAddrKey, outJack } from '../src/lib/patchbay-address.ts'
 import { createEmptyPatch, renderPatchToml } from '../src/patchbay/patchbay-model.ts'
 import { patchbayPath } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { gqlDashboardGateData, gqlDashboardGateHitl, gqlDashboardGateResolvedItem } from '../src/test-support/gate-graphql.ts'
-import { resizeDashboard } from './theme-inspection.mjs'
+import { resizeDashboard, setContrast, waitForColours } from './theme-inspection.mjs'
+import { contrastOn } from './theme-legibility.mjs'
 
 const keeper = 'dawn'
 const channel = { mappingId: 'C0123456789', name: 'sandbox' }
@@ -26,7 +28,51 @@ function prompt(key, effective, templateVariables = []) {
   }
 }
 
-export async function checkApprovalRoute({ page, origin, size, capture }) {
+// Switch themes with a connection selected. Its two ends have to land inside
+// the actual jack buttons after the heading font and the rack frame change.
+async function checkRackThemes({ page, size, choose, capture, wire, fromJack, toJack }) {
+  const rack = page.getByTestId('patchbay-chassis')
+  const head = page.locator('.pb-deck-head')
+  const selected = await wire.elementHandle()
+  const check = async name => {
+    await page.evaluate(() => document.fonts.ready)
+    await head.evaluate(node => node.scrollIntoView({ block: 'start', behavior: 'instant' }))
+    await waitForColours(rack)
+    const plugged = await wire.evaluate((target, { selected, fromJack, toJack }) => {
+      if (target !== selected || target.getAttribute('aria-pressed') !== 'true') return false
+      const path = target.parentElement.querySelector('.pb-cable-core')
+      const sockets = target.closest('.pb-chassis').querySelectorAll('[data-pb-jack]')
+      const meets = (jack, distance) => {
+        const socket = [...sockets].find(node => node.dataset.pbJack === jack)
+        const box = socket.getBoundingClientRect()
+        const point = path.getPointAtLength(distance).matrixTransform(path.getScreenCTM())
+        return point.x >= box.left && point.x <= box.right && point.y >= box.top && point.y <= box.bottom
+      }
+      return meets(fromJack, 0) && meets(toJack, path.getTotalLength())
+    }, { selected, fromJack, toJack })
+    assert(plugged, name + ' lost the selected connection or moved its ends off the jacks')
+    const controls = await head.getByRole('button').evaluateAll(buttons => buttons.every(button => {
+      const box = button.getBoundingClientRect()
+      return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
+    }))
+    assert(controls, name + ' covered a rack action')
+    const wireInk = await contrastOn(rack, { selector: '.pb-cable--selected .pb-cable-core', property: 'stroke' })
+    assert(wireInk.opaque && wireInk.ratio >= 3, name + ' selected wire contrast ' + wireInk.ratio)
+    console.info('Patchbay connection', size, name, 'stroke contrast on rack base', wireInk.ratio)
+  }
+  for (const theme of THEME_PRESETS) {
+    await choose(theme)
+    await check(theme)
+    if (isPictureTheme(theme)) await capture(page, size + '-rack-' + theme)
+  }
+  await setContrast(page, 'more')
+  await check('high contrast')
+  await capture(page, size + '-rack-contrast')
+  await setContrast(page, 'no-preference')
+  await selected.dispose()
+}
+
+export async function checkApprovalRoute({ page, origin, size, capture, choose }) {
   const phone = size === 'phone'
   let invalidMode = phone
   let readCatalog = false
@@ -36,7 +82,7 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   const patch = {
     ...createEmptyPatch('channel-approval', '채널에서 부르면 답하기'),
     enabled: true, operatorAuthority: true, outsideText: [rule], judges: [own], walks: [],
-    mounted: [], bays: [], layout: null, selfRunningLoop: null, revision: 'a'.repeat(64),
+    mounted: [], bays: [], selfRunningLoop: null, revision: 'a'.repeat(64),
     authority: { __typename: 'PatchbayOperatorPatch', editable: true, deletable: true },
     cables: [{
       id: 'called', fromJack: outJack(address, 'owner_mention'), toJack: inJack(address, 'inbox'),
@@ -51,6 +97,12 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
       fromJackProduced: true, wake: 'NOW', whenFilter: 'effect:posts_elsewhere', excludeActor: false,
       gate: null, judge: own.id, review: null, lastSubjectKey: null, lastFiredAt: null, passage: null,
     }],
+  }
+  const layout = {
+    bays: [{ index: 0, bayId: 'auto-0', title: '1단', pinned: false, modules: [{ address, kind: 'KEEPER', slotIndex: 0 }] }],
+    cables: patch.cables.map(({ id }) => ({
+      cableId: id, geometry: 'INTRA_BAY', fromBay: 0, fromSlot: 0, toBay: 0, toSlot: 0,
+    })),
   }
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/config/schema'
     && url.searchParams.get('target') === 'runtime', async route => {
@@ -74,7 +126,7 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
       const response = await route.fetch()
       const json = await response.json()
       Object.assign(json.data.patchbay, {
-        patches: [{ ...patch, toml: renderPatchToml(patch) }],
+        patches: [{ ...patch, layout, toml: renderPatchToml(patch) }],
         outsideTextWriters: rule.writers, outsideTextEffects: rule.ask,
       })
       return route.fulfill({ response, json })
@@ -149,6 +201,7 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
     await retry.tap()
   }
   await trigger.getByText(laneId, { exact: true }).waitFor()
+  await choose('glass')
   if (phone) await reveal(surface)
   await capture(page, size + '-approval-route')
   await surface.getByRole('button', { name: /도구 호출/ }).click()
@@ -232,6 +285,7 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   await wire.press('Enter')
   assert.equal(await wire.getAttribute('aria-pressed'), 'true')
   assert.ok(await wire.evaluate(el => el === document.activeElement), 'Picking a wire keeps focus on the rack')
+  await checkRackThemes({ page, size, choose, capture, wire, fromJack, toJack })
   const openSettings = page.getByRole('button', { name: '선택한 연결 보기' })
   await openSettings.click()
   const inspector = page.getByRole('complementary', { name: '선택한 연결' })
@@ -251,6 +305,22 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   await focusedWire.waitFor()
   await capture(page, size + '-wire-settings-closed')
 
+  await page.getByTestId('pb-view-stage').click()
+  const stageWire = page.getByTestId('pb-stage-wire-called')
+  await stageWire.press('Enter')
+  await choose('metro')
+  assert.equal(await stageWire.getAttribute('aria-pressed'), 'true')
+  await reveal(page.getByTestId('pb-stage'))
+  await capture(page, size + '-rack-stages')
+  await page.getByTestId('pb-view-diagram').click()
+  const picture = page.getByTestId('pb-diagram').getByRole('img')
+  await picture.evaluate(img => img.decode())
+  await choose('najeon')
+  await picture.evaluate(img => img.decode())
+  await reveal(page.getByTestId('pb-diagram'))
+  await capture(page, size + '-rack-diagram')
+  await page.getByTestId('pb-view-shelf').click()
+  await choose('machine')
   await page.getByRole('button', { name: '한 가닥 잇기' }).click()
   const start = page.getByTestId('pb-jack-domain:tasks.out.task_submitted')
   const end = page.getByTestId('pb-jack-' + toJack)

@@ -32,9 +32,18 @@ export async function checkLegibility(main, path) {
   if (!selector) return
   const inputField = main.locator(selector + ':visible').first()
   await waitForColours(inputField)
-  const reading = await inputField.evaluate(input => {
-    const field = getComputedStyle(input)
-    const hint = getComputedStyle(input, '::placeholder')
+  const reading = await contrastOn(inputField, { pseudo: '::placeholder', property: 'color' })
+  assert(reading.opaque, selector + ' shows the backdrop behind placeholder text')
+  assert(reading.ratio >= 4.5, selector + ' has placeholder contrast ' + reading.ratio)
+  return reading.ratio
+}
+
+// Resolve the browser's colour space and composite the foreground's opacity
+// on the base fill. The texture and antialiasing remain visible in the captures.
+export async function contrastOn(surface, foreground) {
+  return surface.evaluate((root, { selector, pseudo, property }) => {
+    const field = getComputedStyle(root)
+    const ink = getComputedStyle(selector ? root.querySelector(selector) : root, pseudo)
     const context = document.createElement('canvas').getContext('2d')
     const draw = (color, alpha) => {
       context.fillStyle = color
@@ -48,11 +57,8 @@ export async function checkLegibility(main, path) {
       return { opacity, light: linear(red) * 0.2126 + linear(green) * 0.7152 + linear(blue) * 0.0722 }
     }
     const base = draw(field.backgroundColor, 1)
-    const text = draw(hint.color, Number(hint.opacity))
-    const ratio = (Math.max(base.light, text.light) + 0.05) / (Math.min(base.light, text.light) + 0.05)
+    const mark = draw(ink.getPropertyValue(property), Number(ink.opacity))
+    const ratio = (Math.max(base.light, mark.light) + 0.05) / (Math.min(base.light, mark.light) + 0.05)
     return { opaque: base.opacity === 255, ratio }
-  })
-  assert(reading.opaque, selector + ' shows the backdrop behind placeholder text')
-  assert(reading.ratio >= 4.5, selector + ' has placeholder contrast ' + reading.ratio)
-  return reading.ratio
+  }, foreground)
 }

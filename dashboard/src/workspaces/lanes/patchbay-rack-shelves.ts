@@ -24,6 +24,7 @@ import {
 } from '../../patchbay/patchbay-model'
 import type { SummaryTriggerProps } from './patchbay-module-summary'
 import {
+  CHECK_OUT_PORTS,
   CONNECTOR_OUT_PORTS,
   OPERATOR_OUT_PORTS,
   fusionKey,
@@ -377,10 +378,11 @@ export function shelfJacks(direction: 'in' | 'out', top: TopShelfProps, bottom: 
   ]
   return [
     ...cables.map(cable => cable.fromJack),
-    // The server lists channel and tool events for every Keeper. Only keeperBayPorts
-    // knows which ones this reader can wire on this patch.
+    // Only the cards know the reader's wiring rights and which groups run checks.
+    // Wired ends stay above even when a group no longer has a check.
     ...offered.flatMap(({ jack }) => {
       const out = parseOutJack(jack)
+      if ((out?.owner.kind === 'keeper' || out?.owner.kind === 'group') && CHECK_OUT_PORTS.includes(out.portName)) return []
       if (out?.owner.kind === 'keeper'
         && (CONNECTOR_OUT_PORTS.includes(out.portName) || OPERATOR_OUT_PORTS.includes(out.portName))) return []
       return [jack]

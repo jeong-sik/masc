@@ -30,7 +30,7 @@ import { checkStudy } from './theme-study.mjs'
 import { checkWorld } from './theme-world.mjs'
 import { checkPatchPlan } from './theme-patch-plan.mjs'
 import { checkApprovalRoute } from './theme-approval-route.mjs'
-import { checkRackNames } from './theme-rack.mjs'
+import { checkRackNames, withRackGoals } from './theme-rack.mjs'
 import { writePatchbayExample } from '../fixtures/patchbay/export.ts'
 import { checkPatchbayComparison, checkPatchbayExample } from './theme-patchbay-example.mjs'
 import { checkExtension, inspect, checkButton, checkLanesControls, resizeDashboard, setContrast } from './theme-inspection.mjs'
@@ -225,6 +225,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
       ['/api/v1/auth/events', '/api/v1/lane-addons/asks'].map(path =>
         page.waitForResponse(response => new URL(response.url()).pathname === path && response.ok())),
     ) : null
+    if (journey === 'rack-names') await withRackGoals(page, origin)
     await Promise.all([page.goto(origin + '/dashboard/#' + ROUTE.lanes), listening])
     const filter = page.getByTestId('lanes-filter-input')
     const dawn = page.getByTestId('lanes-spotlight-card-dawn')

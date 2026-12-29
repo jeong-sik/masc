@@ -561,25 +561,37 @@ describe('plugging cables on the rack', () => {
   it('lists the endings of a check on a group that has one and on its members, and on no other card', async () => {
     const snap = blankRackSnapshot()
     const check = { name: 'page', runner: 'web-checker', harnessSha256: 'a'.repeat(64), timeoutSec: 600, argv: ['sh', 'check.sh'], steps: ['render'] }
+    const endings = ['check_passed', 'check_failed', 'check_stopped', 'check_invalid']
+    const withCheck = ['group:builders', 'keeper:b-1', 'keeper:b-2']
+    const withoutCheck = ['group:reviewers', 'keeper:r-1']
     await mountRack({
       ...snap,
       groups: snap.groups.map((group) => (group.id === 'builders' ? { ...group, checks: [check] } : group)),
+      outJacks: [...withCheck, ...withoutCheck].flatMap(module =>
+        endings.map(port => ({ jack: `${module}.out.${port}`, produced: true }))),
     })
     for (const button of [...container.querySelectorAll<HTMLButtonElement>('[data-testid^="pb-expand-"]')]) {
       await act(async () => {
         fireEvent.click(button)
       })
     }
-    for (const port of ['check_passed', 'check_failed', 'check_stopped', 'check_invalid']) {
-      for (const module of ['group:builders', 'keeper:b-1', 'keeper:b-2']) {
+    for (const port of endings) {
+      for (const module of withCheck) {
         expect(jackEl(`${module}.out.${port}`), `${module} ${port}`).not.toBeNull()
       }
-      for (const module of ['group:reviewers', 'keeper:r-1']) {
+      for (const module of withoutCheck) {
         expect(jackEl(`${module}.out.${port}`), `${module} ${port}`).toBeNull()
       }
     }
     expect(jackEl('group:reviewers.out.task_submitted')).not.toBeNull()
     expect(jackEl('keeper:r-1.out.turn_closed')).not.toBeNull()
+    await connectByDrag()
+    await act(async () => { fireEvent.click(q('pb-connected-only')!) })
+    await act(async () => { fireEvent.click(q('pb-connect-search')!) })
+    for (const port of endings) {
+      for (const module of withCheck) expect(q(`pb-wire-option-${module}.out.${port}`)).toHaveProperty('disabled', false)
+      for (const module of withoutCheck) expect(q(`pb-wire-option-${module}.out.${port}`)).toBeNull()
+    }
   })
 
   it('gives every jack on the rack its own spoken name, so two group cards never share one', async () => {

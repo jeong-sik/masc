@@ -60,9 +60,7 @@ jobs:
     if: inputs.target == 'dashboard-looks'
     # The name tells a walk of some journeys from a walk of all of them.
     name: Exercise dashboard themes in ${{ inputs.dashboard_browser }}${{ inputs.dashboard_journeys && format(' ({0})', inputs.dashboard_journeys) }}
-    # Playwright 1.61.1 ships WebKit for macOS 15. On the macOS 26 image,
-    # this build exits on the first new tab in both window modes.
-    runs-on: ${{ inputs.dashboard_browser == 'webkit-macos' && 'macos-15' || 'ubuntu-24.04' }}
+    runs-on: ${{ inputs.dashboard_browser == 'webkit-macos' && 'macos-26' || 'ubuntu-24.04' }}
     # Keep the full set of animated desktop routes on Playwright WebKit.
     timeout-minutes: ${{ startsWith(inputs.dashboard_browser, 'webkit') && 60 || 30 }}
     env:

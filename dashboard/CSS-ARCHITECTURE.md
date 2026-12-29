@@ -139,11 +139,8 @@ all of them and opens every page in every theme, which a change to a theme, the
 shared styles or the shell needs. Chromium is the default. Add
 `-f dashboard_browser=firefox` or `-f dashboard_browser=webkit` on Ubuntu.
 Use `-f dashboard_browser=webkit-macos` for the same WebKit scenarios on
-a GitHub-hosted macOS 15 runner. The WebKit build in Playwright 1.61.1
-exits on macOS 26 when the Patchbay course or approval panel opens another
-tab. Check both journeys before moving the probe to a newer image.
-Chromium and WebKit run headless. Each WebKit job has 60 minutes for the
-full route sweep. The others have 30 minutes.
+a GitHub-hosted macOS runner. Chromium and WebKit run headless. Each WebKit job has
+60 minutes for the full route sweep. The others have 30 minutes.
 On Ubuntu the probe gives Firefox a virtual display with software rendering
 for WebGL 2. Firefox uses a touch viewport for the phone layout. Playwright's
 [WebKit build](https://playwright.dev/docs/browsers#webkit) runs on both hosts.

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<337e3e4bb948742ddd3936c6ec44d317>>
+ * @generated SignedSource<<d697df51a2dbdea48b1af99ffdf1103e>>
  * @relayHash 819c95a2f87d74bae60e4b2ad936729b
  * @lightSyntaxTransform
  */
@@ -15,14 +15,14 @@ export type PulseDataShellQuery$variables = Record<PropertyKey, never>;
 export type PulseDataShellQuery$data = {
   readonly dashboardShell: {
     readonly counts: {
-      readonly configuredKeepers: number;
+      readonly configuredKeepers: number | null | undefined;
     };
     readonly generatedAt: string;
     readonly groups: ReadonlyArray<{
       readonly group: string | null | undefined;
       readonly keeperCount: number;
       readonly keepers: ReadonlyArray<string>;
-    }>;
+    }> | null | undefined;
     readonly scorecard24h: {
       readonly oldestUnansweredRejectionAt: string | null | undefined;
       readonly tasksAwaitingVerification: number | null | undefined;

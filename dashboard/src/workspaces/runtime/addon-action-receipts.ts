@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { signal } from '@preact/signals-react'
 import { apiGet, apiMutate, authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core'
 import { canWriteWorkspaceContent, resolveWorkspaceUrl, workspaceTargets } from '../../core/auth'
@@ -18,7 +19,7 @@ interface Address {
 type State = 'queued' | 'running' | 'confirmed' | 'failed_before_effect' | 'outcome_unknown'
 type Receipt = Input & { state: State; action: Input }
 export type ActionResult =
-  | { readonly kind: 'accepted'; readonly requestId: string; readonly receipt: unknown }
+  | { readonly kind: 'accepted'; readonly requestId: string; readonly receipt: unknown; readonly recovered?: boolean }
   | { readonly kind: 'refused'; readonly reason: string }
   | { readonly kind: 'unconfirmed'; readonly requestId: string }
   | { readonly kind: 'dropped' }
@@ -38,11 +39,13 @@ interface Ticket {
   action?: Input
   receipt?: Receipt
   busy: boolean
-  unread: boolean
+  state?: State
+  issue?: string
 }
-const finished = (t: Ticket) => t.receipt?.state === 'confirmed' || t.receipt?.state === 'failed_before_effect'
+const finished = (t: Ticket) => t.state === 'confirmed' || t.state === 'failed_before_effect'
+const inProgress = (t: Ticket) => t.state === 'queued' || t.state === 'running'
 
-// Only opaque request coordinates and a digest survive a reload. A row and
+// Only opaque coordinates, a digest and the pending state survive a reload. A row and
 // the JSON editor can describe the same action with different key order.
 async function fingerprint(id: string, action: Input): Promise<string | null> {
   if (!globalThis.crypto?.subtle) return null
@@ -67,7 +70,8 @@ function restore(key: string): Ticket[] {
       const { instance_id, expected_incarnation, request_id } = item.address
       if (!isNonBlank(instance_id) || !isNonBlank(expected_incarnation) || !isNonBlank(request_id)
         || (item.fingerprint !== null && !isNonBlank(item.fingerprint))) return []
-      return [{ address: { instance_id, expected_incarnation, request_id }, fingerprint: item.fingerprint, busy: false, unread: true }]
+      const state = item.state === 'queued' || item.state === 'running' || item.state === 'outcome_unknown' ? item.state : undefined
+      return [{ address: { instance_id, expected_incarnation, request_id }, fingerprint: item.fingerprint, busy: false, state }]
     })
   } catch {
     // Storage may be disabled. Tab navigation still keeps the in-memory tickets.
@@ -77,7 +81,7 @@ function restore(key: string): Ticket[] {
 
 function keep(key: string, items: readonly Ticket[]) {
   try {
-    const pending = items.filter(t => !finished(t)).map(({ address, fingerprint }) => ({ address, fingerprint }))
+    const pending = items.filter(t => !finished(t)).map(({ address, fingerprint, state }) => ({ address, fingerprint, state }))
     if (pending.length) sessionStorage.setItem(key, JSON.stringify(pending))
     else sessionStorage.removeItem(key)
   } catch {
@@ -130,61 +134,96 @@ function makeBook(key: string) {
     entries.value = remove ? rest : [ticket, ...rest]
     keep(key, entries.peek())
   }
-  async function answer(ticket: Ticket, raw: unknown): Promise<ActionResult> {
+  const available = (ticket: Ticket) => current() && entries.peek().includes(ticket) && !ticket.busy
+  function dismiss(ticket: Ticket) {
+    if (!available(ticket)) return
+    if (window.confirm(`요청 ${ticket.address.request_id}의 추적을 끝낼까요? 이미 접수된 작업은 취소되지 않습니다. 같은 작업을 다시 실행하면 중복될 수 있습니다.`)) {
+      put(ticket, true)
+    }
+  }
+  async function answer(ticket: Ticket, raw: unknown, reason?: string): Promise<ActionResult> {
     const receipt = await readReceipt(ticket, raw)
     if (!current()) return { kind: 'dropped' }
     const requestId = ticket.address.request_id
     if (!receipt) {
-      put({ ...ticket, busy: false, unread: true })
+      put({ ...ticket, busy: false, issue: reason ?? '요청과 일치하는 영수증을 확인하지 못했습니다.' })
       return { kind: 'unconfirmed', requestId }
     }
-    put({ ...ticket, action: receipt.action, receipt, busy: false, unread: false })
+    put({ ...ticket, action: receipt.action, receipt, state: receipt.state, busy: false, issue: undefined })
     return { kind: 'accepted', requestId, receipt }
   }
-  async function check(ticket: Ticket): Promise<ActionResult> {
-    if (!current() || !entries.peek().includes(ticket) || ticket.busy) return { kind: 'dropped' }
+  async function submit(ticket: Ticket, action: Input, retry: boolean): Promise<ActionResult> {
+    const result = await postAction(ticket.address, action)
+    if (!current()) return { kind: 'dropped' }
+    if (result.kind === 'refused') {
+      // Refusal of a second POST cannot settle the first attempt.
+      put({ ...ticket, busy: false, issue: result.reason }, !retry)
+      return result
+    }
+    return result.kind === 'accepted'
+      ? answer(ticket, result.receipt)
+      : answer(ticket, null, '접수 응답을 받지 못했습니다.')
+  }
+  async function check(ticket: Ticket, retry?: { action: Input; allowed: () => boolean }): Promise<ActionResult> {
+    if (!available(ticket)) return { kind: 'dropped' }
     put({ ...ticket, busy: true })
     const { instance_id, request_id } = ticket.address
     const query = new URLSearchParams({ instance_id, request_id })
     const result = await apiGet<unknown>(`${path}?${query}`, { cache: 'no-store' })
-    return answer(ticket, result.ok ? result.value : null)
+    if (result.ok) {
+      const reply = await answer(ticket, result.value)
+      return reply.kind === 'accepted' ? { ...reply, recovered: true } : reply
+    }
+    // GET and refresh are always read-only. Only a repeat submission on
+    // the original worker can recover a POST that never reached the host.
+    // HTTP 400 also covers a runtime read failure. This is never proof of
+    // absence. Admission under the same id decides whether to return the
+    // retained receipt, refuse, or accept a request for the first time.
+    if (result.error.status === 400 && retry && !ticket.state && current() && retry.allowed()) {
+      return submit(ticket, retry.action, true)
+    }
+    const prefix = result.error.status ? `HTTP ${result.error.status} · ` : ''
+    return answer(ticket, null, prefix + result.error.message)
   }
-
+  function refresh() {
+    for (const ticket of entries.peek()) {
+      if (inProgress(ticket) && !ticket.busy) void check(ticket)
+    }
+  }
   let preparing = false
   async function send(instance: LaneAddonInstanceRow, action: Input, allowed: () => boolean): Promise<ActionResult> {
-    if (preparing || !current()) return { kind: 'dropped' }
+    if (preparing || !current() || !allowed()) return { kind: 'dropped' }
     preparing = true
-    let ticket: Ticket
     try {
       for (const item of entries.peek()) {
         if (finished(item)) continue
         const digest = item.action ? null : await fingerprint(item.address.request_id, action)
         if (!item.action && (!item.fingerprint || !digest)) {
-          return { kind: 'refused', reason: '이전 요청과 비교할 수 없습니다. 작업 요청 기록에서 결과를 먼저 조회하세요.' }
+          return { kind: 'refused', reason: '이전 요청과 비교할 수 없습니다. 작업 요청 기록에서 결과를 조회하거나 추적을 종료하세요.' }
         }
-        if (item.action ? sameAction(item.action, action) : item.fingerprint === digest) {
-          // Never allocate another id for an unresolved submission, even if
-          // a different worker now serves this installation.
-          return check(item)
+        if (item.action ? !sameAction(item.action, action) : item.fingerprint !== digest) continue
+        if (item.state === 'outcome_unknown') {
+          return { kind: 'refused', reason: '이전 실행 결과가 불명확합니다. 중복 실행 위험을 확인한 뒤 작업 요청 기록에서 추적을 종료하세요.' }
         }
+        const sameWorker = item.address.instance_id === instance.instance_id && item.address.expected_incarnation === instance.incarnation
+        const result = await check(item, sameWorker ? { action, allowed } : undefined)
+        if (result.kind !== 'accepted' || !sameWorker || !inProgress(item)) return result
+        // The first submission was acknowledged. A later click is a new
+        // intent only once the previous action is known to have settled.
+        if (isRecord(result.receipt) && (result.receipt.state === 'confirmed' || result.receipt.state === 'failed_before_effect')) break
+        return { kind: 'refused', reason: '이전 요청이 아직 해결되지 않아 새 요청을 보내지 않았습니다. 작업 요청 기록을 확인하세요.' }
       }
       const request_id = `req-${randomUuid()}`
       const address = { instance_id: instance.instance_id, expected_incarnation: instance.incarnation, request_id }
-      ticket = { address, action, fingerprint: await fingerprint(request_id, action), busy: true, unread: false }
+      const ticket = { address, action, fingerprint: await fingerprint(request_id, action), busy: true }
       if (!current() || !allowed()) return { kind: 'dropped' }
       put(ticket)
+      return submit(ticket, action, false)
     } finally {
       preparing = false
     }
-    const result = await postAction(ticket.address, action)
-    if (!current()) return { kind: 'dropped' }
-    if (result.kind === 'refused') {
-      put(ticket, true)
-      return result
-    }
-    return answer(ticket, result.kind === 'accepted' ? result.receipt : null)
   }
-  return { entries, check, send }
+  return { entries, check, send, dismiss, refresh }
 }
 
 const labels: Record<State, string> = {
@@ -197,19 +236,23 @@ export function ActionReceipts({ instance, inspect }: {
   inspect: (requestId: string, receipt: Receipt) => void
 }) {
   const book = actionBook(instance)
+  useEffect(() => { book?.refresh() }, [book, instance])
   if (!book || !book.entries.value.length) return null
   return html`<section className="ap-card" aria-label="작업 요청 기록">
     <h3 className="ap-card-title">작업 요청 기록</h3>
     ${book.entries.value.map(ticket => html`<div className="la-toolbar" key=${ticket.address.request_id}>
-      <span role="status">${ticket.busy ? '확인 중…' : ticket.unread ? '결과 미확인' : ticket.receipt && labels[ticket.receipt.state]}</span>
+      <span role="status">${ticket.busy ? '확인 중…' : ticket.issue || !ticket.state ? '결과 미확인' : labels[ticket.state]}</span>
+      ${ticket.issue && html`<span>${ticket.issue}</span>`}
       ${ticket.address.instance_id !== instance.instance_id && html`<span>교체 전 워커</span>`}
       <code style=${{ overflowWrap: 'anywhere' }}>${ticket.address.request_id}</code>
       ${!finished(ticket) && html`<button type="button" className="btn-ghost" disabled=${ticket.busy}
         onClick=${() => void book.check(ticket)}>결과 조회</button>`}
+      ${!finished(ticket) && (!inProgress(ticket) || ticket.issue) && html`<button type="button" className="btn-ghost" disabled=${ticket.busy}
+        onClick=${() => book.dismiss(ticket)}>추적 종료</button>`}
       ${ticket.receipt && html`<button type="button" className="btn-ghost"
         onClick=${() => inspect(ticket.address.request_id, ticket.receipt!)}>영수증 보기</button>`}
     </div>`)}
     ${book.entries.value.some(t => !finished(t)) && html`<p className="la-instructions">
-      같은 내용을 다시 보내면 기존 요청의 결과만 확인합니다.</p>`}
+      같은 내용을 다시 보내면 이전 결과를 먼저 확인합니다. 접수 응답이 없고 조회가 거절되면 같은 워커에 기존 ID로 접수를 다시 요청합니다.</p>`}
   </section>`
 }

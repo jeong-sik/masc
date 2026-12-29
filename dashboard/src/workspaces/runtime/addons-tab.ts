@@ -1096,7 +1096,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ? await postAction({ instance_id: inst.instance_id, expected_incarnation: inst.incarnation, request_id: `req-${randomUuid()}` }, action)
       : await actionBook(inst)?.send(inst, action, allowed)
     if (!result || !allowed()) return { kind: 'dropped' }
-    if (result.kind === 'accepted') setBanner(null)
+    if (result.kind === 'accepted') {
+      setBanner(null)
+      if (result.recovered) pushShellToast('이전 요청의 영수증을 확인했습니다. 새 요청은 보내지 않았습니다.', 'info')
+    }
     return result
   }
 
@@ -1125,7 +1128,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
         return null
       case 'refused': return result.reason
       case 'dropped': return '요청을 확인하고 있습니다. 작업 요청 기록을 확인하세요.'
-      case 'unconfirmed': return `접수 여부 미확인 · ${result.requestId}. 같은 내용으로 다시 누르면 기존 요청의 결과만 조회합니다.`
+      case 'unconfirmed': return `접수 여부 미확인 · ${result.requestId}. 같은 내용으로 다시 누르면 기존 요청을 먼저 확인하고 필요하면 원래 ID로 접수를 다시 요청합니다.`
     }
   }
 

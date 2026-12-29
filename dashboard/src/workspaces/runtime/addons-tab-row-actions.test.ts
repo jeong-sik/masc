@@ -11,6 +11,17 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { AddonsTab } from './addons-tab'
+import { actionBook, ActionReceipts } from './addon-action-receipts'
+
+interface RequestBody {
+  instance_id: string
+  expected_incarnation: string
+  request_id: string
+  action: Record<string, unknown>
+}
+const receipt = (req: RequestBody, state: string) => Response.json({
+  ...req, incarnation: req.expected_incarnation, state, result: state === 'confirmed' ? { count: 1 } : null,
+})
 
 const text = { type: 'string', minLength: 1 }
 const rack = {
@@ -62,6 +73,103 @@ describe('a row action in the Add-ons tab', () => {
     resourceCache.clearAll()
     resetShellStateForTests()
     resetAuthStateForTests()
+  })
+
+  function host(reply: (method: 'POST' | 'GET', input: RequestBody) => Response) {
+    const posts: RequestBody[] = []
+    const lookups: string[] = []
+    globalThis.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        const body: RequestBody = JSON.parse(String(init.body))
+        posts.push(body)
+        return reply('POST', body)
+      }
+      const id = new URL(String(url), 'https://example.test').searchParams.get('request_id')!
+      lookups.push(id)
+      return reply('GET', posts.find(p => p.request_id === id)!)
+    }) as typeof fetch
+    const instance = { ...rack.instances[0]!, runtime_presence: 'live' as const }
+    const book = actionBook(instance)!
+    const send = () => book.send(instance, { kind: 'increment' }, () => true)
+    return { posts, lookups, instance, send }
+  }
+
+  it.each([false, true])('issues a new increment after an acknowledged queue entry settles (refresh %s)', async refresh => {
+    const { posts, lookups, instance, send } = host((method, req) =>
+      receipt(req, method === 'POST' ? 'queued' : 'confirmed'))
+    const draw = (seq: number) => html`<${ActionReceipts} instance=${{ ...instance, observation_seq: seq }} inspect=${vi.fn()} />`
+    const view = render(draw(1))
+    await act(async () => { await send() })
+    if (refresh) {
+      view.rerender(draw(2))
+      await waitFor(() => expect(JSON.stringify(sessionStorage)).not.toContain(posts[0]!.request_id))
+    }
+    await act(async () => { await send() })
+    expect(lookups).toEqual([posts[0]!.request_id])
+    expect(posts).toHaveLength(2)
+    expect(posts[1]!.request_id).not.toBe(posts[0]!.request_id)
+    expect(posts[0]!.action).toEqual(posts[1]!.action)
+  })
+
+  it('does not silently accept the previous running action as a second execution', async () => {
+    const { posts, send } = host((method, req) => receipt(req, method === 'POST' ? 'queued' : 'running'))
+    await send()
+    expect((await send()).kind).toBe('refused')
+    expect(posts).toHaveLength(1)
+  })
+
+  it('recovers a POST that never arrived with one request ID, but never retries on a status read', async () => {
+    let lost = true
+    const { posts, lookups, instance, send } = host((method, req) => {
+      if (method === 'GET') return Response.json({ error: 'unknown action request' }, { status: 400 })
+      if (lost) { lost = false; throw new TypeError('offline') }
+      return receipt(req, 'queued')
+    })
+    expect((await send()).kind).toBe('unconfirmed')
+    render(html`<${ActionReceipts} instance=${instance} inspect=${vi.fn()} />`)
+    fireEvent.click(screen.getByRole('button', { name: '결과 조회' }))
+    await screen.findByText(/unknown action request/)
+    expect(posts).toHaveLength(1)
+    await act(async () => { expect((await send()).kind).toBe('accepted') })
+    expect(posts).toEqual([posts[0], posts[0]])
+    expect(lookups).toEqual([posts[0]!.request_id, posts[0]!.request_id])
+  })
+
+  it('requires explicit confirmation to stop tracking an unknown outcome before a new request', async () => {
+    const { posts, instance, send } = host((_, req) => receipt(req, 'outcome_unknown'))
+    await send()
+    render(html`<${ActionReceipts} instance=${instance} inspect=${vi.fn()} />`)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const dismiss = screen.getByRole('button', { name: '추적 종료' })
+    fireEvent.click(dismiss)
+    expect((await send()).kind).toBe('refused')
+    expect(posts).toHaveLength(1)
+    fireEvent.click(dismiss)
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(JSON.stringify(sessionStorage)).not.toContain(posts[0]!.request_id)
+    await act(async () => { await send() })
+    expect(posts).toHaveLength(2)
+    expect(posts[1]!.request_id).not.toBe(posts[0]!.request_id)
+  })
+
+  it('leaves an unavailable receipt visible after a reload even if no digest could be made', async () => {
+    vi.stubGlobal('crypto', { randomUUID: () => webcrypto.randomUUID() })
+    const { posts, instance, send } = host((method, req) => {
+      if (method === 'GET') return Response.json({ error: 'starting' }, { status: 503 })
+      if (req.action.kind === 'increment') throw new TypeError('offline')
+      return receipt(req, 'queued')
+    })
+    await send()
+    bumpSessionEpoch()
+    const next = () => actionBook(instance)!.send(instance, { kind: 'reset' }, () => true)
+    expect((await next()).kind).toBe('refused')
+    render(html`<${ActionReceipts} instance=${instance} inspect=${vi.fn()} />`)
+    fireEvent.click(screen.getByRole('button', { name: '결과 조회' }))
+    await screen.findByText(/starting/)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    fireEvent.click(screen.getByRole('button', { name: '추적 종료' }))
+    await act(async () => { expect((await next()).kind).toBe('accepted') })
+    expect(posts.map(post => post.action.kind)).toEqual(['increment', 'reset'])
   })
 
   it.each([false, true])('keeps the form through a failed refresh and handles a lost reply (%s)', async (loseReply) => {

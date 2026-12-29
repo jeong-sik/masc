@@ -703,16 +703,16 @@ cache_ttl_sec = 900.0
 searxng_image = "ghcr.io/searxng/searxng:2026.10.13-22c64b8d3@sha256:9b61996edcc679fb6665290f95fda15389a14eda6060e41a25c63ab2758f2436"
 
 [system_one]
-# A decision can use a normal MASC model order. To use an existing
-# [runtime.orders.triage], replace the entire destinations array with:
+# No first judgment is sent until you select a route. The Board then
+# uses its full review lane directly. To use [runtime.orders.triage],
+# uncomment the following line after defining that order.
 # order = "triage"
-# Its accounts and failover apply. No separate decision API key is needed.
 enabled = true
-# Alternatively, give a list of servers speaking the System One protocol.
-# Each uses the named environment variable. A server without a key is skipped.
-destinations = [
-  { endpoint = "https://api.typesafe.ai/v1/systemone", model = "jev-latest", api_key_env = "TYPESAFEAI_API_KEY" },
-]
+# Alternatively, define destinations here for explicit decision servers.
+# Each server uses its own key. A server without a key is skipped.
+# destinations = [
+#   { endpoint = "https://decisions.example/v1", model = "review", api_key_env = "REVIEW_API_KEY" },
+# ]
 board_attention = true
 # The full judgment uses [runtime.exact_output_lanes.board_attention_exact]
 # when System One is unavailable, uncertain or below this confidence (0 to 1).
@@ -729,16 +729,13 @@ workspace_memory_selection_enabled = false
 # Exclude these Keepers from every System One job.
 excluded_keepers = []
 
-# Override any job with an order name or a nonempty list of decision
-# servers. The override replaces the default and all its reserves. Naming
-# the route does not turn the job on.
+# A job can have its own order or list of servers, even without a common
+# route. It uses only that route. Each job still needs its own switch.
 # [system_one.routes]
 # board_attention = "triage"
 # skill_applicability = "triage"
 # workspace_memory_selection = "review"
-# context_review = [
-#   { endpoint = "https://openrouter.ai/api/v1/decisions", model = "typesafe/jev-1.14", api_key_env = "OPENROUTER_API_KEY" },
-# ]
+# context_review = "review"
 
 [skills]
 # The Skill resource read bound is not configured here: it is the Skill file

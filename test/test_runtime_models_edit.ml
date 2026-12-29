@@ -651,7 +651,7 @@ board_attention = "spare"
   let plan = planned ~text [ Rename_order { order = "filter"; name = "triage" } ] in
   let policy = (loaded plan.text).Schema.system_one in
   check bool "renaming preserves both decision uses" true
-    (policy.default_route = Model_order "triage"
+    (policy.default_route = Some (Model_order "triage")
      && List.assoc Schema.Context_review policy.routes = Model_order "triage");
   check bool "an unrelated job retains its assigned order" true
     (List.assoc Schema.Board_attention policy.routes = Model_order "spare");

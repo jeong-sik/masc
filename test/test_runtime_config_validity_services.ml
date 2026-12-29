@@ -30,15 +30,12 @@ let test_lsp_servers_reads_a_command_per_language () =
       config.Runtime_schema.lsp_servers
 ;;
 
-(* [system_one] is the lane's table; the key is not in it. A key the table
-   leaves out, or the whole table, is read from the runtime.toml this build
-   carries; a key written is read strictly, so a misspelt key is a load
-   error. *)
+(* A complete workspace policy with two explicitly named servers. *)
 let system_one_table =
   "[system_one]\nenabled = false\n\
    destinations = [\n\
-   \  { endpoint = \"http://127.0.0.1:9/judge\", model = \"jev-1.13\", api_key_env = \"TYPESAFEAI_API_KEY\" },\n\
-   \  { endpoint = \"http://127.0.0.1:9/reserve\", model = \"~typesafe/jev-latest\", api_key_env = \"OPENROUTER_API_KEY\" },\n\
+   \  { endpoint = \"http://127.0.0.1:9/judge\", model = \"primary-v1\", api_key_env = \"MASC_TEST_DECISION_KEY\" },\n\
+   \  { endpoint = \"http://127.0.0.1:9/reserve\", model = \"reserve-model\", api_key_env = \"MASC_TEST_RESERVE_KEY\" },\n\
    ]\n\
    board_attention = false\nboard_attention_confidence_floor = 0.45\n\
    context_review = true\nskill_applicability = true\nworkspace_memory_selection_enabled = true\n\
@@ -70,6 +67,8 @@ let test_system_one_absent_is_the_shipped_table () =
   | Ok _, Error errors ->
     failf "this build's [system_one] must write every key: %s" (error_messages errors)
   | Ok config, Ok shipped ->
+    check bool "a fresh workspace grants no decision recipients" true
+      (shipped.default_route = None && shipped.routes = []);
     check bool "the values of this build's [system_one]" true
       (Runtime_schema.equal_system_one shipped config.Runtime_schema.system_one)
 ;;
@@ -82,13 +81,13 @@ let test_system_one_reads_the_whole_table () =
     check bool "enabled" false t.Runtime_schema.lane_enabled;
     let first, rest = Masc_test_deps.decision_servers t in
     check string "first endpoint" "http://127.0.0.1:9/judge" first.Runtime_schema.endpoint;
-    check string "first model" "jev-1.13" first.Runtime_schema.model;
-    check string "first key variable" "TYPESAFEAI_API_KEY" first.Runtime_schema.api_key_env;
+    check string "first model" "primary-v1" first.Runtime_schema.model;
+    check string "first key variable" "MASC_TEST_DECISION_KEY" first.Runtime_schema.api_key_env;
     (match rest with
      | [ second ] ->
        check string "second endpoint" "http://127.0.0.1:9/reserve" second.Runtime_schema.endpoint;
-       check string "second model" "~typesafe/jev-latest" second.Runtime_schema.model;
-       check string "second key variable" "OPENROUTER_API_KEY" second.Runtime_schema.api_key_env
+       check string "second model" "reserve-model" second.Runtime_schema.model;
+       check string "second key variable" "MASC_TEST_RESERVE_KEY" second.Runtime_schema.api_key_env
      | _ -> failf "two destinations, in order; got %d after the first" (List.length rest));
     check bool "board_attention" false t.Runtime_schema.board_attention;
     check (float 0.0) "board_attention_confidence_floor" 0.45
@@ -103,10 +102,10 @@ let test_system_one_reads_the_whole_table () =
 
 let test_system_one_reads_destinations_written_as_table_headers () =
   let tail =
-    "[[system_one.destinations]]\nendpoint = \"http://127.0.0.1:9/judge\"\nmodel = \"jev-1.13\"\n\
-     api_key_env = \"TYPESAFEAI_API_KEY\"\n\
+    "[[system_one.destinations]]\nendpoint = \"http://127.0.0.1:9/judge\"\nmodel = \"primary-v1\"\n\
+     api_key_env = \"MASC_TEST_DECISION_KEY\"\n\
      [[system_one.destinations]]\nendpoint = \"http://127.0.0.1:9/reserve\"\n\
-     model = \"~typesafe/jev-latest\"\napi_key_env = \"OPENROUTER_API_KEY\"\n"
+     model = \"reserve-model\"\napi_key_env = \"MASC_TEST_RESERVE_KEY\"\n"
   in
   match Runtime_toml.parse_string (lsp_probe_config tail) with
   | Error errors -> failf "table headers must parse: %s" (error_messages errors)
@@ -156,16 +155,15 @@ let test_system_one_refuses_invalid_routes () =
       "system_one.routes.workspace_memory_selection[1]"
     ; "[system_one.routes]\ncontext_review = [{ endpoint = \"https://example.org\", model = \"pick\" }]",
       "system_one.routes.context_review[0].api_key_env"
-    ; "[typesafeai]\nexcluded_keepers = [\"private\"]\n[system_one]\nenabled = true", "typesafeai"
+    ; "[decision_service]\nexcluded_keepers = [\"private\"]\n[system_one]\nenabled = true", "decision_service"
     ]
 ;;
 
-(* v0.93.1 shipped these same settings under [typesafeai], even on an
-   installation that never enabled a decision account. *)
+(* An unread table may contain exclusions. Reject it before shutdown. *)
 let test_restart_checks_the_model_reader_before_replacing () =
   let current = Fs_compat.load_file (Filename.concat (repo_root ()) "config/runtime.toml") in
   let previous = String_util.replace_substring
-      ~needle:"[system_one]" ~by:"[typesafeai]" current in
+      ~needle:"[system_one]" ~by:"[decision_service]" current in
   let check_replacement text =
     with_temp_runtime_toml text (fun config_path ->
       let before = Runtime.runtime_state () in
@@ -249,29 +247,31 @@ let test_system_one_refuses_a_value_that_names_nothing () =
   system_one_rejects ~what:"a non-boolean switch" "[system_one]\nenabled = \"yes\"\n" "enabled must be a boolean"
 ;;
 
-(* A workspace table names what it changes. Each key it leaves out comes from
-   the build's table, here [system_one_table], whose every value differs from
-   the workspace's. *)
-let test_system_one_reads_a_left_out_key_from_the_shipped_table () =
-  match
-    Runtime_toml.parse_system_one
-      ~shipped:(fun () -> Ok (system_one_document system_one_table))
-      (system_one_document "[system_one]\nenabled = true\ncontext_review = false\n")
-  with
-  | Error errors -> failf "a table that leaves keys out must parse: %s" (error_messages errors)
-  | Ok t ->
-    check bool "the workspace's enabled" true t.Runtime_schema.lane_enabled;
-    check bool "the workspace's context_review" false t.Runtime_schema.context_review;
-    let first, rest = Masc_test_deps.decision_servers t in
-    check (list string) "the shipped destinations, in order"
-      [ "http://127.0.0.1:9/judge"; "http://127.0.0.1:9/reserve" ]
-      (List.map (fun (d : Runtime_schema.system_one_destination) -> d.endpoint) (first :: rest));
-    check bool "the shipped board_attention" false t.Runtime_schema.board_attention;
-    check (float 0.0) "the shipped board_attention_confidence_floor" 0.45
-      t.Runtime_schema.board_attention_confidence_floor;
-    check (list string) "the shipped excluded_keepers"
-      [ "workplace-chat-context-collector"; "other" ]
-      t.Runtime_schema.excluded_keepers
+(* Even a build with example recipients cannot choose where the workspace
+   sends content. Check an absent table and a partial table separately. *)
+let test_system_one_inherits_policy_but_no_recipients () =
+  let shipped () =
+    Ok (system_one_document
+          (system_one_table ^ "[system_one.routes]\ncontext_review = \"example\"\n"))
+  in
+  let read workspace =
+    match Runtime_toml.parse_system_one ~shipped (system_one_document workspace) with
+    | Error errors -> failf "a partial policy must parse: %s" (error_messages errors)
+    | Ok t ->
+      check bool "no inherited default or role-specific recipient" true
+        (t.default_route = None && t.routes = []);
+      t
+  in
+  ignore (read "" : Runtime_schema.system_one);
+  let t = read "[system_one]\nenabled = true\ncontext_review = false\n" in
+  check bool "the workspace's enabled" true t.Runtime_schema.lane_enabled;
+  check bool "the workspace's context_review" false t.Runtime_schema.context_review;
+  check bool "the shipped board_attention" false t.Runtime_schema.board_attention;
+  check (float 0.0) "the shipped board_attention_confidence_floor" 0.45
+    t.Runtime_schema.board_attention_confidence_floor;
+  check (list string) "the shipped excluded_keepers"
+    [ "workplace-chat-context-collector"; "other" ]
+    t.Runtime_schema.excluded_keepers
 ;;
 
 (* The code holds no value of its own: a key neither file writes is a load
@@ -293,7 +293,7 @@ let test_system_one_refuses_a_key_neither_file_writes () =
   refuses ~what:"a key in neither table"
     ~shipped:(Ok (system_one_document "[system_one]\nenabled = true\n"))
     "[system_one]\ncontext_review = false\n"
-    "system_one.destinations: destinations is in neither this runtime.toml nor the one this \
+    "system_one.board_attention: board_attention is in neither this runtime.toml nor the one this \
      masc build carries";
   refuses ~what:"a build file that cannot be read"
     ~shipped:(Error "the file is not embedded")
@@ -373,8 +373,8 @@ let suites =
   ; ( "system_one"
     , [ test_case "absent is this build's table" `Quick
             test_system_one_absent_is_the_shipped_table
-      ; test_case "reads a left-out key from this build's table" `Quick
-            test_system_one_reads_a_left_out_key_from_the_shipped_table
+      ; test_case "inherits only policy from this build" `Quick
+            test_system_one_inherits_policy_but_no_recipients
       ; test_case "refuses a key neither file writes" `Quick
             test_system_one_refuses_a_key_neither_file_writes
       ; test_case "reads the whole table" `Quick test_system_one_reads_the_whole_table

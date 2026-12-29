@@ -104,7 +104,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'memory_os.facts_max_bytes': ['바로 쓰는 기억의 최대 크기', '넘으면 일부를 보관소로 옮깁니다.'],
   'memory_os.digest_max_bytes': ['턴마다 보내는 기억의 크기', '넘는 기억은 Keeper가 기억 검색으로 찾습니다.'],
   'memory_os.read_max_turns': ['기억을 뽑을 때 한 번에 읽는 턴 수', '남은 턴은 바로 이어서 읽습니다.'],
-  'system_one.enabled': ['System One 쓰기', '일반 모델 순서나 판정 전용 서버에 선택형 질문을 보냅니다. 용도별 설정이 기본 경로를 대체합니다.'],
+  'system_one.enabled': ['System One 쓰기', '공통 경로나 용도별 경로를 지정해야 질문을 보냅니다. 용도별 경로가 있으면 그 경로만 씁니다.'],
   'system_one.order': ['기본 판정 모델 순서', '모델 화면에 등록한 순서의 이름입니다. 그 순서에 포함된 계정과 모델만 씁니다. 기본 판정 서버 목록과 함께 설정할 수 없습니다.'],
   'system_one.destinations': ['기본 판정 서버', '주소, 모델, 키를 읽을 환경변수 이름을 적습니다. 기본 판정 모델 순서와 함께 설정할 수 없습니다.'],
   'system_one.board_attention': ['새 글을 볼 Keeper 고르기', '새 글이나 댓글과 Keeper의 관심사가 관련 있는지 묻습니다. 끄면 보드 판정 모델이 직접 고릅니다.'],

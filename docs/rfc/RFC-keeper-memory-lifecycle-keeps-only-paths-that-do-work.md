@@ -124,7 +124,7 @@ type, `transition`, `invalid_transition`, 문자열 변환과 그 시험을 지�
 - 턴마다 World 사실을 골라 동적 맥락에 넣는 길(`lib/keeper/keeper_run_tools_hooks.ml:711`, `lib/keeper/keeper_workspace_memory_host_recall.ml:289`)
 - `keeper_memory_select` 도구(`lib/keeper/keeper_memory_select.ml:173`)
 
-둘 다 `typesafeai.workspace_memory_selection_enabled` 가 켜져 있어야 돈다.
+둘 다 `system_one.workspace_memory_selection_enabled`를 켜고 공유 기억 선택에 쓸 경로를 지정해야 돈다.
 12월 7일 조사 때는 저장소 설정과 운영 설정 모두에서 꺼져 있었다.
 그 기간에는 호스트가 World 사실을 고른 기록이 없었고 `keeper_memory_select` 호출은 `unavailable` 이었다.
 11-01~12-07 에 `keeper_memory_select` 호출은 4번, `keeper_memory_search` 는 3,225번이었다.
@@ -200,7 +200,7 @@ main 에서 native stack 으로 올린다.
 세 층 모두 hard cut 이다(2026-12-07 운영자 결정).
 옛 데이터와 옛 설정을 읽는 호환 코드를 두지 않는다.
 L1·L2 는 저장된 데이터를 바꾸지 않는다.
-L3 뒤에는 `[typesafeai]` 에 `workspace_memory_selection_enabled` 가 남은 `runtime.toml` 을 거절한다. `[typesafeai]` 는 모르는 키를 거부하기 때문이다.
+L3 뒤에는 `[system_one]` 에 `workspace_memory_selection_enabled` 가 남은 `runtime.toml` 을 거절한다. `[system_one]` 는 모르는 키를 거부하기 때문이다.
 그래서 L3 의 changelog 에 설치 전에 그 줄을 지우라고 적는다.
 
 PR 이 아닌 운영 정리도 있다.

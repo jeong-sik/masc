@@ -348,6 +348,6 @@ let order_references (config : Runtime_schema.config) ~order =
     config.keeper_assignments
   @ named_by Default_runtime config.default_runtime_id
   @ named_by Spare_lane config.spare_lane_id
-  @ decision None config.system_one.default_route
+  @ Option.fold ~none:[] ~some:(decision None) config.system_one.default_route
   @ List.concat_map (fun (job, route) -> decision (Some job) route) config.system_one.routes
 ;;

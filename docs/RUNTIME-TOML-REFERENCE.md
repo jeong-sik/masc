@@ -1003,6 +1003,11 @@ work, and other changes are still saved.
 
 ### 6.1. Choosing decision models with [system_one]
 
+The workspace chooses who receives short decisions. **There is no built-in
+recipient.** With no route the Board goes straight to its full judgment.
+The other three jobs send nothing. An exported key or a default Keeper
+model cannot select a decision route.
+
 Use an existing model order for short decisions. This example assumes
 `runtime.orders.triage` and `runtime.orders.review` already exist.
 
@@ -1028,23 +1033,22 @@ error. HTTP accounts need `exact-body-timeout-s` and official clients
 need `max-concurrent` to take these jobs. An order without an eligible
 account is unavailable.
 
-A decision server can also answer directly. It must accept a bearer key,
-`state` and `questions` and return a choice, probabilities for every label
-and confidence. Examples include the
-[OpenRouter Decisions API](https://openrouter.ai/docs/guides/features/decisions)
-and TypeSafe's System One API. To use one just for the Board, add the
-following key inside `[system_one.routes]`.
+To grant only one job access, omit the common route. This complete example
+lets the Board ask a decision server. Substitute your server and model.
+The server accepts a bearer key, `state` and `questions` and returns a
+choice, probabilities for every label and confidence.
 
 ```toml
+[system_one.routes]
 board_attention = [
-  { endpoint = "https://openrouter.ai/api/v1/decisions", model = "typesafe/jev-1.14", api_key_env = "OPENROUTER_API_KEY" },
+  { endpoint = "https://decisions.example/v1", model = "review", api_key_env = "REVIEW_API_KEY" },
 ]
 ```
 
-Under `[system_one]` choose either `order` or `destinations` (a nonempty
-array of the same server records). Omitting both uses this build's default
-server list, which requires `TYPESAFEAI_API_KEY`. A named order needs only
-its own account credentials. A job override **replaces the entire route**.
+To share a route, set either `order` or `destinations` (a nonempty array
+of the same server records) under `[system_one]`. Remove both keys to
+withdraw the common route. A named order needs only its own account
+credentials. A job override **replaces the entire route**.
 A missing key skips that server. A refusal tries the next listed server.
 Exhausting the list leaves that job without a decision.
 
@@ -1059,7 +1063,9 @@ Exhausting the list leaves that job without a decision.
 enables a job. `excluded_keepers` and operator account access apply to both
 kinds of route. A valid configuration must load before any job can send
 content. Check each enabled job’s route kind, model order and available
-targets in `/health?full=1` under `system_one.jobs`.
+targets in `/health?full=1` under `system_one.jobs`. A job without a route
+reports `route_unconfigured`. A server list without any usable key reports
+`no_armed_destination`.
 
 Saving `runtime.toml` withdraws questions still waiting for an account and
 stops the remaining attempts. A context review withdrawn before its first

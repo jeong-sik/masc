@@ -277,12 +277,12 @@ let test_the_worst_grade_wins () =
 module Client = Masc.System_one_client
 module System_one_health = Server_system_one_health
 
-let typesafe : Client.destination_id =
-  { destination_uri = "https://api.typesafe.ai/v1/systemone"; model = "jev-latest" }
+let primary : Client.destination_id =
+  { destination_uri = "https://decisions.example/v1"; model = "primary-model" }
 ;;
 
-let openrouter : Client.destination_id =
-  { destination_uri = "https://openrouter.ai/api/v1/systemone"; model = "~typesafe/jev-latest" }
+let reserve : Client.destination_id =
+  { destination_uri = "https://reserve.example/v1"; model = "reserve-model" }
 ;;
 
 (* 2026-11-04T06:45:51Z, the first 402 of the 11-04 outage. *)
@@ -299,38 +299,38 @@ let test_system_one_section_grades_its_destinations () =
   check string "a lane with nothing to ask is not graded" "disabled"
     (section_status (section (Error Masc.System_one_config.Lane_disabled) []));
   check string "no destination asked yet" "idle"
-    (section_status (section (Ok (typesafe, [])) []));
-  let spent = section (Ok (typesafe, [])) [ typesafe, out_of_credit ] in
+    (section_status (section (Ok (primary, [])) []));
+  let spent = section (Ok (primary, [])) [ primary, out_of_credit ] in
   check string "every destination refusing" "degraded" (section_status spent);
   check (list string) "only the operator can add credit"
-    [ "payment_required https://api.typesafe.ai/v1/systemone since=2026-11-04T06:45:51Z" ]
+    [ "payment_required https://decisions.example/v1 since=2026-11-04T06:45:51Z" ]
     (section_list "operator_action_reasons" spent);
   let covered =
-    section (Ok (typesafe, [ openrouter ]))
-      [ typesafe, out_of_credit; openrouter, Client.Answered { at = 1793775001. } ]
+    section (Ok (primary, [ reserve ]))
+      [ primary, out_of_credit; reserve, Client.Answered { at = 1793775001. } ]
   in
   check string "a fallback still answering" "warning" (section_status covered);
   check int "the spent account is still the operator's to fix" 1
     (List.length (section_list "operator_action_reasons" covered));
   let busy =
-    section (Ok (typesafe, []))
-      [ typesafe
+    section (Ok (primary, []))
+      [ primary
       , Client.Refusing { since = 1.; last_at = 2.; last = Client.Server_error; last_answer_at = None } ]
   in
   check (list string) "a 5xx asks nothing of the operator" []
     (section_list "operator_action_reasons" busy);
   check (list string) "but says what is happening"
-    [ "server_error https://api.typesafe.ai/v1/systemone" ] (section_list "status_reasons" busy);
+    [ "server_error https://decisions.example/v1" ] (section_list "status_reasons" busy);
   check (list string) "a destination the table no longer names is left out" []
-    (section_list "status_reasons" (section (Ok (openrouter, [])) [ typesafe, out_of_credit ]))
+    (section_list "status_reasons" (section (Ok (reserve, [])) [ primary, out_of_credit ]))
 ;;
 
 let test_system_one_payment_refusal_reaches_the_operator () =
-  let section = System_one_health.section_json ~configured:(Ok (typesafe, [])) ~outcomes:[ typesafe, out_of_credit ] in
+  let section = System_one_health.section_json ~configured:(Ok (primary, [])) ~outcomes:[ primary, out_of_credit ] in
   let _, required, reasons = summary ~sections:[ "system_one", section ] () in
   check bool "the operator is asked to act" true required;
   check (list string) "the rollup names the section and the destination"
-    [ "system_one:payment_required https://api.typesafe.ai/v1/systemone since=2026-11-04T06:45:51Z" ]
+    [ "system_one:payment_required https://decisions.example/v1 since=2026-11-04T06:45:51Z" ]
     reasons
 ;;
 

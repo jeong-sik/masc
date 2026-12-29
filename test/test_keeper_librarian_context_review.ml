@@ -157,7 +157,7 @@ let test_case ~base_path ~registry scenario () =
       changed_snapshot := Some (Context.commit ~keepers_dir ~keeper_id
         ~expected_version:(Some (Context.version previous)) ~sources:[] [] |> require);
     let choice = verdict scenario in
-    let response = `Assoc [ "model", `String "jev-context-fixture"
+    let response = `Assoc [ "model", `String "context-reviewer"
       ; "answers", `Assoc (if scenario = Missing then [] else
         [ "meaning_preservation", (if scenario = Invalid then
           `Assoc [ "type", `String "noul"; "noul", `Float 0.8 ]
@@ -179,17 +179,17 @@ let test_case ~base_path ~registry scenario () =
   (match Runtime_exact_output_registry.publish ~cli_runtime_ids:[] ~lanes:[ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Librarian
       ; enabled = true; steps = Own []; slot_ids = [ "context-librarian" ]; max_output_tokens = Some 4_096 } ] resolver with
    | Ok _ -> () | Error error -> Alcotest.fail (Runtime_exact_output_registry.publication_error_to_string error));
-  Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" (Some "synthetic-context-key") @@ fun () ->
+  Masc_test_deps.with_process_env "CONTEXT_REVIEW_TEST_KEY" (Some "synthetic-context-key") @@ fun () ->
   let policy =
     { (Masc_test_deps.shipped_system_one ()) with lane_enabled = true
     ; routes = [ Context_review, Decision_servers
         ( { Runtime_schema.endpoint = Printf.sprintf "http://127.0.0.1:%d/evaluate" port
           ; model = "requested-context-fixture"
-          ; api_key_env = "TYPESAFEAI_API_KEY"
+          ; api_key_env = "CONTEXT_REVIEW_TEST_KEY"
           }
         , [] ) ]
-    ; default_route = Decision_servers
-        ({ endpoint = "http://127.0.0.1:1"; model = "other"; api_key_env = "TYPESAFEAI_API_KEY" }, [])
+    ; default_route = Some (Decision_servers
+        ({ endpoint = "http://127.0.0.1:1"; model = "other"; api_key_env = "CONTEXT_REVIEW_TEST_KEY" }, []))
     ; context_review = true
     ; excluded_keepers = if scenario = Excluded then [ keeper_id ] else [] }
   in
@@ -204,7 +204,7 @@ let test_case ~base_path ~registry scenario () =
       Eio.Promise.resolve publish_scope cc; run ())) in
     let await failure = Fixture.await_within_fixture_budget ~clock ~failure in
     let cc = await "runtime did not enter cancellation scope" scope in
-    await "the selected JEV request did not start" blocked;
+    await "the context review request did not start" blocked;
     Eio.Cancel.cancel cc Cancel_review_midflight;
     match await "cancelled runtime did not return" worker with
     | Error (Eio.Cancel.Cancelled Cancel_review_midflight) -> ()

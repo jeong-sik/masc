@@ -328,7 +328,7 @@ let priority_run_limit_refusals (providers : Runtime_schema.provider list) : par
 
 (* --- [system_one] --- *)
 
-let system_one_keys =
+let system_one_policy_keys =
   [ "enabled"
   ; "board_attention"
   ; "board_attention_confidence_floor"
@@ -346,9 +346,8 @@ let result_errors = function
   | Error errors -> errors
 ;;
 
-(* {!parse_system_one} fills every key a workspace table leaves out from the
-   table of the runtime.toml this build carries before any key is read, so a
-   key still missing here is in neither file. *)
+(* The switches, exclusions and confidence floor must have a value in
+   either the workspace or the embedded policy. *)
 let system_one_missing ~(path : string) key =
   error
     (path ^ "." ^ key)
@@ -550,14 +549,14 @@ let parse_system_one_entries ~(path : string) (entries : (string * Otoml.t) list
   =
   let tbl = Otoml.TomlTable entries in
   let unknown =
-    unknown_table_keys ~path ~expected:("order" :: "destinations" :: "routes" :: system_one_keys) entries
+    unknown_table_keys ~path ~expected:("order" :: "destinations" :: "routes" :: system_one_policy_keys) entries
   in
   let enabled = system_one_switch ~path tbl "enabled" in
   let default_route =
     match List.assoc_opt "order" entries, List.assoc_opt "destinations" entries with
-    | None, None -> Error (system_one_missing ~path "destinations")
-    | Some name, None -> system_one_order ~path ~key:"order" name
-    | None, Some servers -> system_one_servers ~path ~key:"destinations" servers
+    | None, None -> Ok None
+    | Some name, None -> system_one_order ~path ~key:"order" name |> Result.map Option.some
+    | None, Some servers -> system_one_servers ~path ~key:"destinations" servers |> Result.map Option.some
     | Some _, Some _ -> Error (error (path ^ ".order") "choose either order or destinations")
   in
   let routes = parse_system_one_routes ~path tbl in
@@ -625,32 +624,24 @@ let parse_system_one_entries ~(path : string) (entries : (string * Otoml.t) list
         @ result_errors excluded_keepers))
 ;;
 
-(* [\[system_one\]] -- common settings and per-job servers. The code
-   holds no value of its own: a workspace table names what it changes, and
-   every key it leaves out -- or the whole table -- is read from the runtime.toml
-   this build carries. That file is read only when a key is missing. *)
+(* Read recipients only from the workspace. A missing table and an empty
+   table inherit the same policy without inheriting permission to send. *)
 let parse_system_one ~(shipped : unit -> (Otoml.t, string) result) (toml : Otoml.t)
   : (Runtime_schema.system_one, parse_error list) result
   =
   let path = Ns.(key System_one) in
+  let read entries =
+    let missing = List.filter (fun key -> not (List.mem_assoc key entries)) system_one_policy_keys in
+    match missing with
+    | [] -> parse_system_one_entries ~path entries
+    | _ :: _ ->
+      Result.bind (shipped_system_one_entries ~path shipped) (fun defaults ->
+        let inherited = List.filter (fun (key, _) -> List.mem key missing) defaults in
+        parse_system_one_entries ~path (entries @ inherited))
+  in
   match Otoml.find_opt toml Fun.id [ path ] with
-  | None -> Result.bind (shipped_system_one_entries ~path shipped) (parse_system_one_entries ~path)
-  | Some (Otoml.TomlTable entries | Otoml.TomlInlineTable entries) ->
-    let missing = List.filter (fun key -> not (List.mem_assoc key entries)) system_one_keys in
-    (* [order] and [destinations] occupy the same place. Inherit them as a
-       unit only when the operator did not choose either. *)
-    let missing =
-      if List.mem_assoc "destinations" entries || List.mem_assoc "order" entries
-      then missing
-      else "order" :: "destinations" :: missing
-    in
-    (match missing with
-     | [] -> parse_system_one_entries ~path entries
-     | _ :: _ ->
-       Result.bind (shipped_system_one_entries ~path shipped) (fun shipped_entries ->
-         parse_system_one_entries
-           ~path
-           (entries @ List.filter (fun (key, _) -> List.mem key missing) shipped_entries)))
+  | None -> read []
+  | Some (Otoml.TomlTable entries | Otoml.TomlInlineTable entries) -> read entries
   | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
   | Some (Otoml.TomlBoolean _) | Some (Otoml.TomlOffsetDateTime _)
   | Some (Otoml.TomlLocalDateTime _) | Some (Otoml.TomlLocalDate _) | Some (Otoml.TomlLocalTime _)
@@ -658,10 +649,7 @@ let parse_system_one ~(shipped : unit -> (Otoml.t, string) result) (toml : Otoml
 ;;
 
 let shipped_system_one () =
-  let path = Ns.(key System_one) in
-  Result.bind
-    (shipped_system_one_entries ~path Shipped_runtime_toml.document)
-    (parse_system_one_entries ~path)
+  parse_system_one ~shipped:Shipped_runtime_toml.document (Otoml.TomlTable [])
 ;;
 
 let check_system_one_orders (policy : Runtime_schema.system_one) orders =
@@ -673,7 +661,7 @@ let check_system_one_orders (policy : Runtime_schema.system_one) orders =
       else error (Ns.path Ns.System_one key) (Printf.sprintf "no runtime order named %S" name)
   in
   no_errors
-    (check "order" policy.default_route
+    (Option.fold ~none:[] ~some:(check "order") policy.default_route
      @ List.concat_map
          (fun (job, route) -> check ("routes." ^ Runtime_schema.system_one_job_key job) route)
          policy.routes)

@@ -56,8 +56,8 @@ let relevance_choices () =
 let relevance_question_id = "relevance"
 
 (* The keeper and its interests are in the question, and the state carries
-   only the signal. With the keeper's role in the state, Jev answered relevant
-   far more often: on 2026-10-01, over 26 cases where the two shapes
+   only the signal. Putting the role in the state led to more positive
+   decisions in a 2026-10-01 comparison. Over 26 cases where the two shapes
    disagreed, a blind judge reading the production rule sided with this
    shape 23 times. The same shape lets one request carry a question per
    keeper for the same signal. *)

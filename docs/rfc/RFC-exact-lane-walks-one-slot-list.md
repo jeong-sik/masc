@@ -172,7 +172,7 @@ type 'a walk_result =
 - HTTP 방문의 결과는 agent_core 의 값을 그대로 담는다. 성공이면 usage 와 입력 측정이 들어 있다. Librarian 의 측정 카운터가 이 값을 읽는다.
 - HITL 의 마지막 정리(`quarantine_candidate`, `handle_flow_error`, `handle_semantic_exhaustion`)는 지금 마지막 bind 가 HTTP 였는지로 갈린다. 새 모양에서는 마지막 방문의 종류를 `visits` 에서 읽는다.
 - working-context pass 의 입력 용량 판정(`input_capacity_of_failure`)은 실패 evidence 를 읽는다. 그 evidence 를 `visits` 에서 만든다.
-- Board 의 Jev 사전 판정은 walker 밖에 그대로 둔다. lane 에 HTTP slot 이 하나라도 있으면 걷기 전에 돈다. 목록에서 HTTP slot 이 어디에 있든 같다.
+- Board의 System One 판정은 정밀 판정 전에 별도로 처리한다. 단일 후보의 정밀 판정이 CLI만 쓰면 전용 판정 서버는 건너뛴다. 명시한 모델 순서는 자체 HTTP·CLI 후보를 사용한다.
 
 ### 3.5 순서
 

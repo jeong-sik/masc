@@ -985,9 +985,8 @@ enabled = true
           (Some "true") (Config_boot_overrides.get_opt env)))
 ;;
 
-(* The running configuration supplies the readers of Operator Keepers and
-   the Skill list a turn receives. Both take effect on save. *)
-let test_saved_readers_and_skills_are_in_force () =
+(* Edits through the settings API take effect in the running policy. *)
+let test_saved_readers_skills_and_decisions_are_in_force () =
   with_temp_workspace (fun config ->
     let base_path = config.Workspace.base_path in
     (* A catalogued pair, for the same reason as in the editor test. *)
@@ -1005,27 +1004,26 @@ steps = [{ service = "deepseek", model = "deepseek-v4-pro" }]
 [keeper_readers]
 operator_keepers = "admins"
 |};
+    let read_settings () =
+      Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
+      |> ok_or_fail "read runtime settings"
+      |> Wc.decode_config_schema
+      |> Result.fold ~ok:Fun.id ~error:(fun detail -> Alcotest.fail detail)
+    in
     let apply op =
-      let decoded =
-        Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
-        |> ok_or_fail "read runtime settings"
-        |> Wc.decode_config_schema
+      let schema = read_settings () in
+      let request : Wc.patch_request =
+        { target = Wc.Target_runtime
+        ; keeper_name = None
+        ; dry_run = false
+        ; expected_sha256 = Some schema.file_sha256
+        ; ops = [ op ]
+        }
       in
-      match decoded with
-      | Error msg -> Alcotest.fail msg
-      | Ok (schema : Wc.config_schema) ->
-        let request : Wc.patch_request =
-          { target = Wc.Target_runtime
-          ; keeper_name = None
-          ; dry_run = false
-          ; expected_sha256 = Some schema.file_sha256
-          ; ops = [ op ]
-          }
-        in
-        Candle_cfg_api.config_patch_json ~config ~actor:"tui-test" ~caller:None
-          ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request request)) ()
-        |> ok_or_fail "edit runtime settings"
-        |> ignore
+      Candle_cfg_api.config_patch_json ~config ~actor:"tui-test" ~caller:None
+        ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request request)) ()
+      |> ok_or_fail "edit runtime settings"
+      |> ignore
     in
     let readers () = Option.map Runtime_keeper_readers.spelling (Runtime.operator_keeper_readers ()) in
     let save_readers value =
@@ -1034,6 +1032,30 @@ operator_keepers = "admins"
     in
     save_readers "everyone";
     save_readers "admins";
+    let select table key =
+      let fields =
+        (read_settings ()).sections
+        |> List.concat_map (fun (section : Wc.schema_section) -> section.fields)
+      in
+      let field = List.find (fun (f : Wc.schema_field) ->
+          String.equal f.full_key (table ^ "." ^ key)) fields in
+      Alcotest.(check bool) "an unset decision order can be chosen" true
+        (field.writable && field.value_state = Wc.Optional_unset);
+      apply (Wc.Set_scalar { table = field.table; key = field.key; value = "main" })
+    in
+    let route job =
+      System_one_config.configured_route (System_one_config.current ()) job
+    in
+    let chosen = Some (Runtime_schema.Model_order "main") in
+    select "system_one.routes" "context_review";
+    Alcotest.(check bool) "the job route leaves the Board unconfigured" true
+      (route Context_review = chosen && route Board_attention = None);
+    select "system_one" "order";
+    Alcotest.(check bool) "the Board takes the new common order" true
+      (route Board_attention = chosen);
+    apply (Wc.Remove_key { table = "system_one"; key = "order" });
+    Alcotest.(check bool) "clearing the common order keeps the private route" true
+      (route Context_review = chosen && route Board_attention = None);
     let shown_skills () =
       match Server_skill_snapshot_runtime.lookup ~base_path with
       | Ok (Server_skill_snapshot_runtime.Ready { snapshot; config_path = _ }) ->
@@ -1446,9 +1468,9 @@ let () =
             `Quick
             test_runtime_editor_after_boot
         ; Alcotest.test_case
-            "saved Operator Keeper readers and skills are in force at once"
+            "saved Operator Keeper readers, skills and decisions take effect at once"
             `Quick
-            test_saved_readers_and_skills_are_in_force
+            test_saved_readers_skills_and_decisions_are_in_force
         ; Alcotest.test_case
             "connector runtime schema, fail-closed validation, and slack.enabled hot-sync"
             `Quick

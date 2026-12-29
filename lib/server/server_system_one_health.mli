@@ -1,6 +1,7 @@
 (** The [system_one] section of [/health?full=1] (RFC-0484 §3.2): the latest
-    outcome of each configured System One judgment server, as this process saw
-    it in {!System_one_client.destination_outcomes}.
+    outcome of each configured decision target, as this process saw it in
+    {!System_one_client.destination_outcomes}. An enabled job without a
+    recipient reports [kind=unconfigured] and [reason=route_unconfigured].
 
     A destination refusing for payment (402) or for its key (401, 403) is an
     operator action reason: only the operator can add credit or change a key.

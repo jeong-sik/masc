@@ -56,11 +56,6 @@ val keeper_turns_24h : now_unix:float -> keeper:string -> Fleet_state.t -> int o
 (** Executed turns ([ok + failed]) in the 24h window ending at [now_unix] for
     [keeper], or [None] when [keeper] has no turn pulse. *)
 
-val total_turns_24h : now_unix:float -> Fleet_state.t -> int option
-(** Sum of executed turns ([ok + failed]) in the 24h window ending at [now_unix]
-    across keepers in the fleet with turn pulse data, or [None] when no keeper
-    has pulse data yet. *)
-
 val tasks_done_24h_by : Fleet_state.t -> (string -> int) option
 (** How many Tasks a name finished in the last 24 hours, from the count behind
     [scorecard_24h.tasks_done_24h]; 0 for a name that finished none. [None]

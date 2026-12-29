@@ -78,9 +78,11 @@ let infra t =
   | vm, ssh, docker -> Some (Printf.sprintf "%dvm · %dssh · %ddk" vm ssh docker)
 
 let turns t =
-  match Observed.to_option t.hero.turns_24h with
-  | Some n -> compact_count n ^ say t ~ko:" 턴" ~en:" turns"
-  | None -> unread t t.hero.turns_24h
+  let value =
+    Render_util.turn_count ~lang:t.model.lang ~total:t.hero.turns_24h
+      ~coverage:t.hero.turns_coverage
+  in
+  value ^ say t ~ko:" 턴" ~en:" turns"
 
 let fleet_badge t =
   if t.hero.failing_keepers > 0 then

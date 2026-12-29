@@ -661,7 +661,8 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               , Ops_common.say model ~ko:"통과 / 반려" ~en:"pass / rej" );
               ( Ops_common.say model ~ko:"24h 턴" ~en:"24h Turns"
               , Ops_common.say model ~ko:"턴" ~en:"Trn"
-              , fmt_i sc.turns_24h
+              , Masc_tui_screens_core.Render_util.turn_count ~lang:model.lang
+                  ~total:sc.turns_24h ~coverage:sc.turns_coverage
               , Typography.anchor ~bg:r_bg theme
               , Format_val.format_observed Format_val.Usd sc.cost_24h_usd
                   ~lang:model.lang );

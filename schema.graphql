@@ -1402,6 +1402,7 @@ type DashboardShellScorecard {
   unansweredRejections: Int
   oldestUnansweredRejectionAt: String
   turns24h: Int
+  turns24hCoverage: DashboardShellTurnCoverage
   verificationsPassed24h: Int
   verificationsRejected24h: Int
   boardPosts24h: Int
@@ -1411,6 +1412,17 @@ type DashboardShellScorecard {
 type DashboardShellStatus {
   project: String!
   version: String
+}
+
+type DashboardShellTurnCoverage {
+  asOf: Float!
+  windowStart: Float!
+  targetKeepers: Int!
+  invalidDeclarations: Int!
+  observedKeepers: Int!
+  completeKeepers: Int!
+  latestKnownSince: Float
+  observedTurns: Int
 }
 
 enum DashboardToolBoundary {

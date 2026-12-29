@@ -8,6 +8,11 @@ open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 
+val turn_count :
+  lang:Say.lang -> total:int Observed.t ->
+  coverage:Wire_dashboard_shell.turn_coverage Observed.t -> string
+(** Keep a subtotal distinct from a total even in a narrow cell. *)
+
 val display_target_keeper_of_model : Model.t -> string
 (** Human-facing target keeper label for UI chrome (localized ["미선택"] /
     ["none"] when no keeper is active — never leaks ["_default"]). *)

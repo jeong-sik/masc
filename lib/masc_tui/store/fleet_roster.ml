@@ -428,19 +428,6 @@ let keeper_turns_24h ~now_unix ~keeper t =
   | Some pulse -> Some (Wire_turn_pulse.turns_24h_of_pulse ~now_unix pulse)
   | None -> None
 
-let total_turns_24h ~now_unix t =
-  let ks = Fleet_state.keepers_list t in
-  let has_any, sum =
-    List.fold_left
-      (fun (has_any, acc) (k : Wire_keepers_roster.keeper_summary) ->
-        match Fleet_state.String_map.find_opt k.name t.Fleet_state.turn_pulses with
-        | Some pulse ->
-            (true, acc + Wire_turn_pulse.turns_24h_of_pulse ~now_unix pulse)
-        | None -> (has_any, acc))
-      (false, 0) ks
-  in
-  if has_any then Some sum else None
-
 let selected_keeper_summary t =
   let ks = filtered_keepers t in
   match t.Fleet_state.selected_keeper with

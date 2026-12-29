@@ -6,6 +6,7 @@ type pulse_hero_metrics = {
   total_keepers : int;
   failing_keepers : int;
   turns_24h : int Observed.t;
+  turns_coverage : Wire_dashboard_shell.turn_coverage Observed.t;
   tool_calls_24h : int Observed.t;
   tool_error_rate_pct : float Observed.t;
   p95_latency_ms : float Observed.t;
@@ -35,6 +36,7 @@ let empty_scorecard : Wire_dashboard_shell.daily_scorecard =
     verifications_rejected_24h = Observed.unreported;
     board_posts_24h = Observed.unreported;
     turns_24h = Observed.unreported;
+    turns_coverage = Observed.unreported;
     cost_24h_usd = Observed.unreported;
   }
 
@@ -67,16 +69,8 @@ let effective_scorecard m : Wire_dashboard_shell.daily_scorecard =
     | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Failed _ | Observed.Unreported ->
         Observed.bind shell (fun _ -> field)
   in
-  let turns_24h =
-    let shell_turns = from_shell base.turns_24h in
-    if Observed.is_value shell_turns then shell_turns
-    else
-      match
-        Fleet_roster.total_turns_24h ~now_unix:m.Model.freshness.Model.last_wall_unix m.Model.fleet
-      with
-      | Some n -> Observed.known ~observed_at:obs_at n
-      | None -> shell_turns
-  in
+  let turns_24h = from_shell base.turns_24h in
+  let turns_coverage = from_shell base.turns_coverage in
   let spend_from_rt = Runtime_spend_store.effective_spend_24h_usd m.Model.runtime in
   let board_posts_24h = from_shell base.board_posts_24h in
   {
@@ -102,6 +96,7 @@ let effective_scorecard m : Wire_dashboard_shell.daily_scorecard =
     verifications_rejected_24h = base.verifications_rejected_24h;
     board_posts_24h;
     turns_24h;
+    turns_coverage;
     cost_24h_usd = or_observed base.cost_24h_usd spend_from_rt;
   }
 
@@ -162,6 +157,7 @@ let pulse_hero_metrics m =
     total_keepers;
     failing_keepers = health.failing;
     turns_24h = sc.turns_24h;
+    turns_coverage = sc.turns_coverage;
     tool_calls_24h;
     tool_error_rate_pct;
     p95_latency_ms;

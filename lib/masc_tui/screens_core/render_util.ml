@@ -4,6 +4,16 @@ open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 
+let turn_count ~lang ~total ~(coverage : Wire_dashboard_shell.turn_coverage Observed.t) =
+  let number o = Format_val.format_observed Format_val.Count (Observed.map Float.of_int o) ~lang in
+  match Observed.to_option coverage with
+  | Some { observed_turns = Some n; observed_keepers; target_keepers; _ }
+    when not (Observed.is_value total) ->
+      let partial = Say.resolve lang (Say.make ~ko:"부분" ~en:"partial") in
+      Printf.sprintf "%s %s (%d/%d)" partial
+        (number (Observed.map (fun _ -> n) coverage)) observed_keepers target_keepers
+  | Some _ | None -> number total
+
 let display_target_keeper_of_model (m : Model.t) =
   match Model.target_keeper m with
   | Some k -> k

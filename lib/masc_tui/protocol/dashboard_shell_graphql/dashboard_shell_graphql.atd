@@ -15,6 +15,17 @@ type dashboard_shell_assignee_tasks = {
   done_24h <json name="done24h"> : int;
 }
 
+type dashboard_shell_turn_coverage = {
+  as_of <json name="asOf"> : float;
+  window_start <json name="windowStart"> : float;
+  target_keepers <json name="targetKeepers"> : int;
+  invalid_declarations <json name="invalidDeclarations"> : int;
+  observed_keepers <json name="observedKeepers"> : int;
+  complete_keepers <json name="completeKeepers"> : int;
+  latest_known_since <json name="latestKnownSince"> : float nullable;
+  observed_turns <json name="observedTurns"> : int nullable;
+}
+
 type dashboard_shell_scorecard = {
   tasks_done_24h <json name="tasksDone24h"> : int nullable;
   tasks_done_24h_by_assignee <json name="tasksDone24hByAssignee"> : dashboard_shell_assignee_tasks list nullable;
@@ -28,6 +39,7 @@ type dashboard_shell_scorecard = {
   verifications_rejected_24h <json name="verificationsRejected24h"> : int nullable;
   board_posts_24h <json name="boardPosts24h"> : int nullable;
   turns_24h <json name="turns24h"> : int nullable;
+  turns_24h_coverage <json name="turns24hCoverage"> : dashboard_shell_turn_coverage nullable;
   cost_24h_usd <json name="cost24hUsd"> : float nullable;
 }
 

@@ -5,6 +5,17 @@ open Result.Syntax
 
 let dashboard_shell_path = Dashboard_shell_graphql_query.get_path
 
+type turn_coverage = Dashboard_shell_graphql_t.dashboard_shell_turn_coverage = {
+  as_of : float;
+  window_start : float;
+  target_keepers : int;
+  invalid_declarations : int;
+  observed_keepers : int;
+  complete_keepers : int;
+  latest_known_since : float option;
+  observed_turns : int option;
+}
+
 type daily_scorecard = {
   tasks_done_24h : int Observed.t;
   tasks_done_total : int Observed.t;
@@ -17,6 +28,7 @@ type daily_scorecard = {
   verifications_rejected_24h : int Observed.t;
   board_posts_24h : int Observed.t;
   turns_24h : int Observed.t;
+  turns_coverage : turn_coverage Observed.t;
   cost_24h_usd : float Observed.t;
 }
 
@@ -55,8 +67,34 @@ let shell_opt_observed_float ~observed_at ~field = function
   | Some f when Float.is_finite f -> Ok (Observed.known ~observed_at f)
   | Some _ -> Error (Printf.sprintf "field %S must be a finite number" field)
 
+let decode_turns ~observed_at total (coverage : turn_coverage option) =
+  let invalid = Error "dashboardShell.scorecard24h inconsistent turn coverage" in
+  match coverage with
+  | None -> if Option.is_none total then Ok Observed.absent else invalid
+  | Some c ->
+      let measured =
+        match c.observed_turns, c.latest_known_since with
+        | Some turns, Some since ->
+            c.observed_keepers > 0 && turns >= 0 && Float.is_finite since
+            && since <= c.as_of
+            && Bool.equal (since <= c.window_start) (c.complete_keepers = c.observed_keepers)
+        | None, None -> c.observed_keepers = 0
+        | Some _, None | None, Some _ -> false
+      in
+      let expected =
+        if c.target_keepers = c.complete_keepers then c.observed_turns else None
+      in
+      if Float.is_finite c.as_of && Float.is_finite c.window_start
+         && c.window_start <= c.as_of && c.invalid_declarations >= 0
+         && c.complete_keepers >= 0 && c.complete_keepers <= c.observed_keepers
+         && c.observed_keepers + c.invalid_declarations <= c.target_keepers
+         && measured && Option.equal Int.equal total expected
+      then Ok (Observed.known ~observed_at c)
+      else invalid
+
 let decode_dashboard_shell_scorecard ~observed_at
     (sc : Dashboard_shell_graphql_t.dashboard_shell_scorecard) =
+  let* turns_coverage = decode_turns ~observed_at sc.turns_24h sc.turns_24h_coverage in
   let* cost_24h_usd =
     shell_opt_observed_float ~observed_at
       ~field:"dashboardShell.scorecard24h.cost24hUsd" sc.cost_24h_usd
@@ -77,6 +115,7 @@ let decode_dashboard_shell_scorecard ~observed_at
         shell_opt_observed_int ~observed_at sc.verifications_rejected_24h;
       board_posts_24h = shell_opt_observed_int ~observed_at sc.board_posts_24h;
       turns_24h = shell_opt_observed_int ~observed_at sc.turns_24h;
+      turns_coverage;
       cost_24h_usd;
     }
 

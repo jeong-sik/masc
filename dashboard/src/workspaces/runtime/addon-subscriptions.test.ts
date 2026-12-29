@@ -345,6 +345,93 @@ describe('AddonsTab subscription reads and saves', () => {
     expect(inspections).toBe(2)
   })
 
+  it.each(['same', 'moved', 'unreadable', 'refusal', 'lost'])('only resaves the exact visible revision with an explicit click (%s)', async mode => {
+    const saves: Array<{ expected_source_revision: string; subscriptions: unknown[] }> = []
+    let reads = 0
+    const visible = 'b'.repeat(64)
+    const payload = rackPayload()
+    const worker = payload.instances[0]!
+    const inspected = vi.fn()
+    const active = { ...payload, instances: [{ ...worker, stopping: false, package: { ...worker.package, action_tool: 'lane_act',
+      contributions: ['observe', 'act'] }, action_schema: { type: 'object', title: '문서 내보내기',
+        properties: { kind: { type: 'string', const: 'export' } }, required: ['kind'] } }] }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData(active))
+      if (url === '/api/v1/lane-addons/actions') {
+        const action = JSON.parse(String(init?.body))
+        return json({ ...action, incarnation: action.expected_incarnation, state: 'confirmed', result: {} })
+      }
+      if (url.startsWith('/api/v1/lane-addons/asks')) return json({ asks: [] })
+      if (!url.startsWith('/api/v1/lane-addons/subscriptions')) return json({})
+      const body = JSON.parse(String(init?.body ?? '{}'))
+      if (body.operation === 'save') {
+        saves.push(body)
+        if (mode === 'lost') throw new TypeError('lost')
+        if (mode === 'refusal') return json({ error: 'revision conflict' }, 400)
+        return json(inspectAnswer({ source_revision: visible, subscriptions: body.subscriptions,
+          write: { published: true, durability: saves.length === 1 ? 'unconfirmed' : 'durable' } }))
+      }
+      ++reads
+      if (!saves.length) return json(inspectAnswer())
+      if (mode === 'unreadable' && reads === 2) return json({ error: 'offline' }, 503)
+      return json(inspectAnswer({ source_revision: mode === 'moved' && reads === 2 ? 'c'.repeat(64) : visible,
+        subscriptions: saves[0]!.subscriptions, reader_states: [] }))
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${inspected} />`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Keeper deshi의 changes 구독 삭제' }))
+    await waitFor(() => expect(reads).toBeGreaterThan(1))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Keeper deshi의 changes 구독 삭제' })).toBeNull())
+    const retry = () => screen.queryByRole('button', { name: '현재 구독 다시 저장' }) as HTMLButtonElement | null
+    const warning = () => screen.queryByText(/디스크 반영을 확인하지 못했습니다/)
+    await waitFor(() => expect(resourceCache.isFetching('runtime:lane-subscriptions')).toBe(false))
+    expect(saves).toHaveLength(1)
+    expect(shellToasts.value).toEqual([])
+    if (mode === 'same') {
+      await waitFor(() => expect(retry()?.disabled).toBe(false))
+      // Confirming another action clears its own feedback, never the pending subscription receipt.
+      fireEvent.click(document.querySelector('button[data-module-id="documents"]')!)
+      const form = await screen.findByTestId('addon-action-form')
+      const fold = form.closest('details')!
+      if (!fold.open) fireEvent.click(fold.querySelector('summary')!)
+      const send = await screen.findByRole('button', { name: '문서 내보내기' }) as HTMLButtonElement
+      expect(send.disabled).toBe(false)
+      fireEvent.click(send)
+      await waitFor(() => expect(inspected).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'addon_action_receipt', data: expect.objectContaining({
+          state: 'confirmed', instance_id: worker.instance_id, action: { kind: 'export' },
+        }),
+      })))
+      expect(retry()?.disabled).toBe(false)
+      expect(saves).toHaveLength(1)
+      fireEvent.click(retry()!)
+      await waitFor(() => expect(shellToasts.value.at(-1)?.tone).toBe('success'))
+      expect(saves[1]).toEqual({ operation: 'save', expected_source_revision: visible, subscriptions: saves[0]!.subscriptions })
+      expect(retry()).toBeNull()
+      expect(warning()).toBeNull()
+    } else if (mode === 'moved' || mode === 'unreadable') {
+      expect(retry()).toBeNull()
+      if (mode === 'moved') await waitFor(() => expect(warning()).toBeNull())
+      else expect(warning()).toBeTruthy()
+      // This read returns the published hash again. Only a failed read could have kept it pending.
+      fireEvent.click(screen.getByRole('button', { name: '새로고침' }))
+      await waitFor(() => expect(reads).toBe(3))
+      await waitFor(() => expect(resourceCache.isFetching('runtime:lane-subscriptions')).toBe(false))
+      if (mode === 'moved') {
+        expect(warning()).toBeNull()
+        expect(retry()).toBeNull()
+      } else {
+        await waitFor(() => expect(retry()?.disabled).toBe(false))
+        expect(warning()).toBeTruthy()
+      }
+      expect(saves).toHaveLength(1)
+    } else {
+      expect(retry()).toBeNull()
+      if (mode === 'refusal') expect(screen.getByRole('alert').textContent).toContain('구독을 저장하지 못했습니다')
+      if (mode === 'lost') expect(screen.getByRole('alert').textContent).toContain('저장 여부를 확인하지 못했습니다')
+    }
+  })
+
   it.each(['durable', 'unconfirmed'])('keeps the newest save locked through its reread (%s)', async durability => {
     const pendingSaves: Array<(res: Response) => void> = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

@@ -57,7 +57,10 @@ On save the server returns the new source revision and a `write` receipt.
 `published=true` means the file was renamed into place. With
 `durability="durable"`, the file and its directory were synced. A directory
 sync failure returns `durability="unconfirmed"` with a diagnostic. Read the
-configuration again before making another change. Both publications reconcile
+configuration again before making another change. If this read returns the
+published revision, the dashboard offers to save that same list again. A
+different revision or an unsuccessful read removes the option. The server
+checks the revision again on that explicit save. Both publications reconcile
 pending wakes. Only a durable save prunes cursors removed from the file.
 A failure before rename leaves the previous configuration in place.
 

@@ -36,6 +36,7 @@ interface Fixture {
   declaration?: Partial<LaneAddonFixtureDeclaration>
   create?: (id: string) => Response
   cancel?: () => void
+  check?: () => Promise<Response>
 }
 
 function rack({ worker = {}, declaration }: Fixture, retained: boolean) {
@@ -100,6 +101,7 @@ function serve(read: () => Response | Promise<Response> = () => schedules(), fix
     }
     if (path === '/api/v1/lane-addons/asks') return Response.json({ asks: [] })
     if (path === '/api/v1/lane-addons/subscriptions') return Response.json({ subscriptions: [], revision: 'source' })
+    if (path === instantPath && init?.method !== 'POST' && fixture.check) return fixture.check()
     if (init?.method !== 'POST' || gql) return Response.json({})
     const body: unknown = JSON.parse(String(init.body))
     if (!isRecord(body)) throw new Error('Expected an object in the request')
@@ -108,6 +110,7 @@ function serve(read: () => Response | Promise<Response> = () => schedules(), fix
       settings = { ...settings, revision: 'r2', jobs: [makeJob(job, order.steps, { answersNow: order.answersNow })] }
       return Response.json({ revision: settings.revision, undo: null, warnings: [], keys_left: [] })
     }
+    if (path === instantPath && fixture.check) return Response.json({ ...body, incarnation: body.expected_incarnation, state: 'queued' })
     if (path === instantPath) return Response.json({ ...body, incarnation: body.expected_incarnation, state: 'confirmed', result: {} })
     if (path === SCHEDULE_CREATE_TOOL_PATH && fixture.create) {
       if (typeof body.schedule_id !== 'string') throw new Error('Missing schedule id')
@@ -154,6 +157,29 @@ afterEach(() => {
   resetRelayEnvironmentForTest()
   resetShellStateForTests()
   resetAuthStateForTests()
+})
+
+it('keeps the manual form informed when its receipt is already being read', async () => {
+  let finish!: (value: Response) => void
+  const hold = new Promise<Response>(resolve => { finish = resolve })
+  const check = vi.fn(() => hold)
+  const { writes } = serve(undefined, { check })
+  const view = openInstallation()
+  const manual = await view.findByTestId('addon-action-form')
+  const editor = within(manual)
+  fireEvent.click(manual.closest('details')!.querySelector('summary')!)
+  const submit = editor.getByRole('button', { name: '지금 만들기' })
+  fireEvent.input(editor.getByRole('textbox'), { target: { value: '마지막 노을' } })
+  fireEvent.click(submit)
+  fireEvent.click(await view.findByRole('button', { name: '결과 조회' }))
+  await waitFor(() => expect(check).toHaveBeenCalledOnce())
+  fireEvent.click(submit)
+  await view.findByText(/새 요청을 보내지 않았습니다/)
+  expect(writes).toHaveLength(1)
+  expect((editor.getByRole('textbox') as HTMLInputElement).value).toBe('마지막 노을')
+  const { body } = writes[0]!
+  await act(async () => finish(Response.json({ ...body, incarnation: body.expected_incarnation, state: 'confirmed', result: {} })))
+  await waitFor(() => expect(view.queryByRole('button', { name: '결과 조회' })).toBeNull())
 })
 
 it('copies an order to this installation only and sends a fresh request for each explicit action', async () => {

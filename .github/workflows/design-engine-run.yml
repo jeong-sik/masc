@@ -24,12 +24,8 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: stall }
-          - { os: macos-26, what: stall }
-          - { os: ubuntu-24.04, what: linger }
-          - { os: macos-26, what: linger }
-          - { os: ubuntu-24.04, what: suite }
-          - { os: macos-26, what: suite }
+          - { os: ubuntu-24.04, what: spare }
+          - { os: macos-26, what: spare }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

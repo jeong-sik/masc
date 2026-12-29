@@ -70,6 +70,7 @@ import {
   type KeeperCards,
 } from './patchbay-keeper-cards'
 import { Judges } from './patchbay-judges'
+import { ToolWiring } from './patchbay-tool-wiring'
 import { ModelSeats } from './patchbay-model-seats'
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
 import {
@@ -778,6 +779,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (selectedCableId === id && cableInspectorRef.current) cableInspectorRef.current.focus()
     else inspectorFocus.current = id
     selectCable(id)
+  }
+  const inspectToolCable = (id: string) => {
+    setTraceAt(null)
+    setGuideAt(null)
+    view.focusGoal(null)
+    view.setCategory('all')
+    showCableInspector(id)
   }
   const showReply = (saved: PatchbayCable) => {
     const cable = visibleCables.find(candidate =>
@@ -1709,6 +1717,24 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 onShowRules=${snapshot?.outsideTextPolicy && draft && (editsRules
                   || (draft.outsideText?.length ?? 0) > 0 || (snapshot.configuredKeeperNames?.length ?? 0) > 0)
                   ? showApprovalRules : undefined}
+              />
+            `}
+
+            ${onLivePatch && draft && editsRules
+              && snapshot?.outsideTextPolicy?.readable && snapshot.outsideTextPolicy.effects.length > 0
+              && shelf.directKeepers.length > 0 && html`
+              <${ToolWiring}
+                key=${`tools:${documentKey}`}
+                patch=${draft}
+                peers=${peerEnabledPatches}
+                keepers=${shelf.directKeepers.map(k => k.name)}
+                preferred=${approvalPath?.sources.length === 1 ? approvalPath.sources[0]!.rule.keeper : undefined}
+                effects=${snapshot.outsideTextPolicy.effects}
+                paused=${paused || loading || loadError !== null || forms.naming || walkFormOpen || armedOutJack !== null}
+                startEditing=${viewing ? () => switchMode('edit') : undefined}
+                inspect=${inspectToolCable}
+                connect=${(keeper: string, effect: string, judge: string | PatchbayJudge) =>
+                  connection.connectTool(keeper, effect, judge, inspectToolCable)}
               />
             `}
 

@@ -88,10 +88,12 @@ function judgeInstructions(judge: PatchbayJudge, onChange: (judge: PatchbayJudge
     onChange=${(instructions: string) => onChange({ ...judge, instructions })} />`
 }
 
-function NewJudge({ takenIds, onAdd, onCancel }: {
+export function NewJudge({ takenIds, onAdd, onCancel, submitLabel = '패치에 추가', disabled }: {
   readonly takenIds: readonly string[]
   readonly onAdd: (judge: PatchbayJudge) => void
   readonly onCancel: () => void
+  readonly submitLabel?: string
+  readonly disabled?: boolean
 }) {
   const [judge, setJudge] = useState<PatchbayJudge>(() =>
     ({ id: nextUniqueSlug('judge', takenIds), order: null, instructions: '' }))
@@ -109,8 +111,8 @@ function NewJudge({ takenIds, onAdd, onCancel }: {
       ${problem !== null && html`<p role="status" id=${problemId}>${problem}</p>`}
       ${judgeInstructions(judge, setJudge)}
       <div className="pb-approval-actions">
-        <button type="button" data-testid="pb-judge-add" disabled=${problem !== null || isBlank(judge.instructions)}
-          onClick=${() => onAdd(judge)}>패치에 추가</button>
+        <button type="button" data-testid="pb-judge-add" disabled=${disabled || problem !== null || isBlank(judge.instructions)}
+          onClick=${() => onAdd(judge)}>${submitLabel}</button>
         <button type="button" onClick=${onCancel}>취소</button>
       </div>
     </div>

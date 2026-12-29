@@ -112,6 +112,7 @@ type t =
   | MetricsSseFailures
   | ChatStoreFailures
   | ChatJournalAuditMismatches
+  | ChatJournalAuditIncomplete
   | ChatTransportFailures
   | KeeperMaterializationFailures
   | ObservationQueryFailures
@@ -284,6 +285,8 @@ let to_string = function
   | ChatStoreFailures -> "masc_keeper_chat_store_failures_total"
   | ChatJournalAuditMismatches ->
     "masc_keeper_chat_journal_audit_mismatches_total"
+  | ChatJournalAuditIncomplete ->
+    "masc_keeper_chat_journal_audit_incomplete_total"
   | ChatTransportFailures -> "masc_keeper_chat_transport_failures_total"
   | KeeperMaterializationFailures -> "masc_keeper_materialization_failures_total"
   | ObservationQueryFailures -> "masc_keeper_observation_query_failures_total"
@@ -383,7 +386,7 @@ let collection = function
   | MemoryLaneUnitFailures | MemoryLaneSubmitted | MemoryLaneRanInline
   | MemoryLaneDropped | MemoryLaneCoalesced | MemoryLanePending | MemoryLaneInFlight
   | MemoryLaneLatestPending | WriteMetaCycleFailures | MetricsSseFailures | ChatStoreFailures
-  | ChatJournalAuditMismatches | ChatTransportFailures
+  | ChatJournalAuditMismatches | ChatJournalAuditIncomplete | ChatTransportFailures
   | KeeperMaterializationFailures | ObservationQueryFailures | Agent_coreOnStop
   | InvariantViolations | TurnFsmTransitions | TurnPhaseDuration
   | LifecycleTransitions | LifecycleCallbackFailures | EventBusDrain | SupervisorCleanupFailures

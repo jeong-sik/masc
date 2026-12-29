@@ -4,4 +4,5 @@ val auditor : base_path:string -> unit -> unit
     operation registry's answer. A turn whose journal and transcript differ is
     counted and logged.
 
-    The passes of one [auditor] report each settled turn once. *)
+    An incomplete audit is counted separately and retried while its journal
+    remains available, including beyond the initial discovery window. *)

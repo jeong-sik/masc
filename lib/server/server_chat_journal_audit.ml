@@ -66,9 +66,13 @@ let report (keeper, operation_id, verdict) =
   | Journal_corrupt _
   | Journal_unsupported_version _
   | Store_unreadable _
+  | Store_corrupt _
   | Liveness_unknown _ ->
+    let metric =
+      if Keeper_chat_journal_audit.needs_retry verdict then Keeper_metrics.ChatJournalAuditIncomplete
+      else Keeper_metrics.ChatJournalAuditMismatches in
     Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string ChatJournalAuditMismatches)
+      (Keeper_metrics.to_string metric)
       ~labels:
         [ "keeper", keeper; "verdict", Keeper_chat_journal_audit.verdict_label verdict ]
       ();
@@ -77,16 +81,18 @@ let report (keeper, operation_id, verdict) =
 
 let auditor ~base_path =
   let reported = ref Keeper_chat_journal_audit.Audited.empty in
+  let pending = ref Keeper_chat_journal_audit.Audited.empty in
   fun () ->
-    let { Keeper_chat_journal_audit.verdicts; unlisted; audited } =
+    let { Keeper_chat_journal_audit.verdicts; unlisted; audited; retry } =
       Keeper_chat_journal_audit.sweep
         ~base_dir:base_path
         ~lookback_sec:(2. *. Masc_time_constants.hour)
         ~liveness:(liveness ~base_path)
-        ~audited:!reported
+        ~audited:!reported ~retry:!pending
         ()
     in
     reported := audited;
+    pending := retry;
     List.iter
       (fun { Keeper_chat_journal_audit.folder; reason } ->
          Log.Keeper.error "chat-journal-audit cannot list %s: %s" folder reason)

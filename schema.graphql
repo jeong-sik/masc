@@ -5392,6 +5392,12 @@ type PatchbayCablePassageLine {
   refusalDetail: String
   inQueue: Boolean
   eventRef: String!
+  turnOpenedAt: Float
+  turnClosedAt: Float
+  turnCallsUntil: Float
+  turnRef: String
+  turnOutcome: KeeperTurnOutcome
+  turnLogUnreadable: Boolean!
   turnHistory: PatchbayCableTurnHistory
 }
 
@@ -6713,7 +6719,7 @@ type Query {
   patchbayDockTargets(patchId: String!, subject: PatchbayDockSubjectInput!, targets: [PatchbayDockTargetInput!]!, toml: String!): PatchbayDockTargetsResult!
   patchbayDraft(patchId: String!, toml: String!): PatchbayDraftResult!
   patchbayReseat(occupant: String!, patchId: String!, seat: String!, toml: String!): PatchbayDraftResult!
-  patchbayCablePassages(cableId: String!, fromJack: String!, historyForEvent: String, limit: Int!, patchId: String!, toJack: String!): PatchbayCablePassageLinesResult!
+  patchbayCablePassages(cableId: String!, fromJack: String!, historyForEvent: String, limit: Int!, patchId: String!, readTurns: Boolean, toJack: String!): PatchbayCablePassageLinesResult!
   keeperIdentityConnections(keepers: [String!]!): [KeeperIdentityConnections!]!
   keeperAddonSubscriptions: [KeeperAddonSubscription!]!
   dashboardShell: DashboardShell!

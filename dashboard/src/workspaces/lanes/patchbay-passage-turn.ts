@@ -35,7 +35,7 @@ export function PassageTurnDetail({ history, queued, receivedAt }: TurnDetailPro
   const { attempts, boundary, runningSince, keeper } = history
   const firstStart = attempts[0]?.start ?? runningSince
   const unreadable = boundary === 'READ_ERROR'
-  if (firstStart === null && !unreadable && queued) return null
+  if (firstStart === null && boundary === 'LOG_START' && queued) return null
   return html`
     <div className="pb-passage-attempts">
       ${firstStart !== null && firstStart >= receivedAt && html`

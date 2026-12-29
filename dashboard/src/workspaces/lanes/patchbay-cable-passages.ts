@@ -309,6 +309,9 @@ export function CablePassageLog(props: CablePassageLogProps) {
     ${open && html`
       <div className="pb-cable-passages" data-testid="pb-cable-passages" role="region" aria-label=${CABLE_PASSAGES_TEXT.region}>
         ${body}
+        ${event !== null && (state.kind === 'failed' || (state.kind === 'read' && state.outcome.kind === 'unreadable')) && html`
+          <button type="button" className="pb-btn" onClick=${() => readNow()}>전체 기록 보기</button>
+        `}
         <button
           type="button"
           className="pb-btn pb-btn--sm pb-cable-passages-reread"

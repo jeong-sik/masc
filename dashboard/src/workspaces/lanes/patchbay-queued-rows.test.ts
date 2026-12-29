@@ -251,6 +251,9 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
         keeper: 'k-2', boundary: 'WINDOW_LIMIT', runningSince: 11, attempts: [],
       } } },
       { ...lineOf('same-task', 1, true), keeperName: 'k-3', event: { ...selected, history: null } },
+      { ...lineOf('same-task', 1, true), keeperName: 'k-4', event: { ...selected, history: {
+        keeper: 'k-4', boundary: 'WINDOW_LIMIT', runningSince: null, attempts: [],
+      } } },
       { ...lineOf('same-task', 1, false), keeperName: 'other', event: {
         ref: 'id-b', verificationId: 'vrf-b', history: null,
       } },
@@ -274,6 +277,7 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
     const queued = view.getByText('k-3').closest('li')!
     expect(queued.dataset.queued).toBe('true')
     expect(queued.querySelector('[role="note"]')).toBeNull()
+    expect(view.getByText('k-4').closest('li')!.querySelector('[role="note"]')).not.toBeNull()
     const reference = view.getByText('id-a').closest('details')!
     expect(reference.open).toBe(false)
     fireEvent.click(reference.querySelector('summary')!)
@@ -299,6 +303,29 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
     expect(unobserved.dataset.queued).toBe('false')
     expect(unobserved.querySelector('[role="note"]')).not.toBeNull()
     expect(view.queryByRole('link')).toBeNull()
+  })
+
+  it('can return to the full log after a failed event read', async () => {
+    const delivery = { ...lineOf('revision', 1, true), event: {
+      ref: 'selected', verificationId: 'vrf-1', history: null,
+    } }
+    const requested: (string | undefined)[] = []
+    const view = render(h(CablePassageLog, {
+      patchId: 'handoff', cableId: 'ab', fromJack: 'domain:tasks.out.task_submitted',
+      toJack: 'group:review.in.broadcast', recordOldestAt: null, unreadableLines: 0, nowSec: NOW_SEC,
+      read: async (...args) => {
+        requested.push(args[6])
+        return args[6]
+          ? ok({ kind: 'unreadable', detail: 'offline' })
+          : ok({ kind: 'lines', newest: [delivery], total: 1, waiting: null, unreadQueues: [] })
+      },
+    }))
+    fireEvent.click(view.getByTestId('pb-cable-passages-btn'))
+    fireEvent.click(await view.findByRole('button', { name: 'revision' }))
+    await view.findByRole('alert')
+    fireEvent.click(view.getByRole('button', { name: '전체 기록 보기' }))
+    expect(await view.findByRole('button', { name: 'revision' })).toBeTruthy()
+    expect(requested).toEqual([undefined, 'selected', undefined])
   })
 
   async function openLog(lines: Omit<Extract<CablePassagesOutcome, { readonly kind: 'lines' }>, 'kind' | 'newest'>) {

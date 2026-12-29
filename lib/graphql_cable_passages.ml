@@ -185,7 +185,7 @@ type cable_passage_view = {
    line added, read when the log is asked for. *)
 type passage_line_view = {
   passage_line : Patchbay_passage.t;
-  turn_history : Keeper_patchbay_turns.history option;
+  turn : Keeper_patchbay_turns.observation;
   in_queue : bool option;
       (* [None]: the line added no row to a Keeper's queue, or that queue was
          not read. *)
@@ -389,7 +389,7 @@ let line_in_queue (passages : passages) (line : Patchbay_passage.t) =
 (* The newest lines under a cable id written with [ends], then what the
    Keepers' queues hold of the rows those lines added. The queues are read
    after the lines, so the second read asks every Keeper a line names. *)
-let view_cable_lines ~(config : Workspace_utils.config) ~reads_keeper ~history_for ~patch_id ~cable_id
+let view_cable_lines ~(config : Workspace_utils.config) ~reads_keeper ~selection ~patch_id ~cable_id
     ~ends ~limit =
   match
     Patchbay_passage_store.cable_lines_at
@@ -405,7 +405,7 @@ let view_cable_lines ~(config : Workspace_utils.config) ~reads_keeper ~history_f
           let row_keepers =
             row_keepers_at reading ~patch_id ~cable_id ~ends
           in
-          let turn = Keeper_patchbay_turns.for_lines ~history_for ~config ~reads_keeper
+          let turn = Keeper_patchbay_turns.for_lines ~selection ~config ~reads_keeper
               ~pending:passages.rows_pending lines.newest in
           Ok
             {
@@ -414,7 +414,7 @@ let view_cable_lines ~(config : Workspace_utils.config) ~reads_keeper ~history_f
                   (fun passage_line ->
                     {
                       passage_line;
-                      turn_history = turn passage_line;
+                      turn = turn passage_line;
                       in_queue = line_in_queue passages passage_line;
                     })
                   lines.newest;

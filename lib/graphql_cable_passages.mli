@@ -69,7 +69,7 @@ type cable_passage_view = {
 
 type passage_line_view = {
   passage_line : Patchbay_passage.t;
-  turn_history : Keeper_patchbay_turns.history option;
+  turn : Keeper_patchbay_turns.observation;
   in_queue : bool option;
       (* [None]: the line added no row to a Keeper's queue, or that queue was
          not read. *)
@@ -101,5 +101,5 @@ val load_passages : config:Workspace_utils.config -> passages
 val project_cable_passage : passages -> patch_id:string -> cable:Patchbay_signal.cable -> string option * float option * cable_passage_view option
 
 val view_cable_lines : config:Workspace_utils.config -> reads_keeper:(string -> bool) ->
-  history_for:Agent_core_sha256.t option -> patch_id:string -> cable_id:string ->
+  selection:Keeper_patchbay_turns.selection -> patch_id:string -> cable_id:string ->
   ends:Patchbay_signal.cable_ends -> limit:int -> (cable_lines_view, string) result

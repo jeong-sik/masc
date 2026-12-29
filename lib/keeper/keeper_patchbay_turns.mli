@@ -17,14 +17,20 @@ type history = {
   (** A close for this same turn supersedes a stale registry observation. *)
 }
 
-(** Only a delivered row matching [history_for] can read a turn log.
-    No selection, no scan. Read at most {!Keeper_turn_log_finished.page_size}
-    closed turns once per authorized recipient, even for a row still queued.
-    A missing attempt outside the window cannot establish non-delivery. *)
+type selection = Skip | Latest | For_event of Agent_core_sha256.t
+type latest = Unobserved | Unreadable | Running of float | Finished of attempt
+type observation = { latest : latest; history : history option }
+
+(** [Skip] opens no log. [Latest] reads the current status of a batch of
+    deliveries, skipping queued rows and stopping at the newest exact
+    match for each remaining event. [For_event] reads only the selected
+    event, including its earlier attempts even while it is queued.
+    Each scan reads at most {!Keeper_turn_log_finished.page_size} closed
+    turns once per authorized recipient. *)
 val for_lines :
-  history_for:Agent_core_sha256.t option ->
+  selection:selection ->
   config:Workspace.config ->
   reads_keeper:(string -> bool) ->
   pending:running option Patchbay_passage.Row_map.t ->
   Patchbay_passage.t list ->
-  Patchbay_passage.t -> history option
+  Patchbay_passage.t -> observation

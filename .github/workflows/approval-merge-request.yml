@@ -22,8 +22,11 @@ on:
   # account and reviewed commit, so an edit cannot change its verdict.
   pull_request_review:
     types: [submitted, dismissed]
+  # "opened" is left out: a new pull request has no review and no auto-merge
+  # reservation, and its checks have only begun, so its worker could neither
+  # merge nor make or withdraw a reservation. Its first approval starts one.
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited, closed]
+    types: [reopened, synchronize, ready_for_review, converted_to_draft, edited, closed]
 
 permissions: {}
 
@@ -92,9 +95,10 @@ jobs:
     # Nothing can merge right after a push, whose checks have only begun, or
     # after a change request. The worker can only withdraw an auto-merge
     # reservation then, so it is needed only when the PR has one. From 13:00
-    # to 14:30 UTC on 2026-12-29, 89 of 202 requests were such events without
-    # a reservation. Approvals waited behind them: workers made from 13:40 to
-    # 14:20 got a machine after 34 to 48 minutes.
+    # to 14:30 UTC on 2026-12-29, 58 of 202 requests were such events without
+    # a reservation, and 31 came from opening a PR. Approvals waited behind
+    # them: workers made from 13:40 to 14:20 got a machine after 34 to 48
+    # minutes.
     if: >-
       github.event.action == 'converted_to_draft' ||
       (github.event.pull_request.draft == false &&

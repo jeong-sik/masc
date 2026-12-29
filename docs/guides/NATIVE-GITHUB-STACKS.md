@@ -102,8 +102,8 @@ affected changes again. GitHub evaluates repository rules during the operation.
 
 ### Operator-requested automatic merge
 
-The worker checks non-native Ready PRs targeting `main` on creation, Ready
-transitions, subsequent review and lifecycle events, and the existing sweep.
+The worker checks non-native Ready PRs targeting `main` on Ready transitions,
+review and lifecycle events, and the existing sweep.
 Before enabling GitHub **Auto-merge** or submitting a stack, it checks the
 top commit's compilation or verified source-free skip. It also waits for
 the PR's [selected checks](../../.github/workflows/pr-type-check.yml) to
@@ -165,12 +165,12 @@ squash-only merges and required checks (`changes`, `type-check`,
 during the actual merge. These metadata-only
 workflows run no builds or tests.
 
-The request workflow skips events that cannot change what the worker does: a
-review or push on a draft, any event on a pull request that closed without
-merging, a review on a closed pull request, a title or body edit, a review
-edit, a comment that leaves the formal review decision unchanged, and a push
-or change request on a pull request without an Auto-merge reservation.
-None of these can cancel a pending approval in the same stack.
+The request workflow skips events that cannot change what the worker does:
+opening a pull request, a review or push on a draft, any event on a pull
+request that closed without merging, a review on a closed pull request, a title
+or body edit, a review edit, a comment that leaves the formal review decision
+unchanged, and a push or change request on a pull request without an Auto-merge
+reservation. None of these can cancel a pending approval in the same stack.
 A skipped request starts no runner and no worker job. Marking a draft
 Ready reads its reviews again, so nothing submitted while it was a draft is
 lost.

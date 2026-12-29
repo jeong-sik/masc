@@ -878,8 +878,51 @@ let test_an_end_that_cannot_tell_gives_way_to_the_whole_history =
     (system_source start)
 ;;
 
-(* The same, but another turn closed after the request stored its history: the
-   messages before the end are no longer read from what it stored. *)
+(* The places that say where to start were read when the request read its
+   history, and cannot be read when its turn starts. *)
+let test_an_end_that_no_place_vouches_for_gives_way_to_the_whole_history =
+  with_world ~log_trace:None
+  @@ fun world _ ->
+  let held = goes_on world ~from:240 (stops_at world ~turn_count:3 (List.take 240 history)) in
+  check int "the request read the end" 240 (first_message_held held);
+  check int "its turn holds the whole history" 0 (first_message_read (started (start_on world held)))
+;;
+
+(* The turn holds only the end, and what it saves is the whole history. *)
+let test_a_turn_that_went_on_saves_the_whole_history =
+  with_world
+  @@ fun world _ ->
+  let held =
+    goes_on world ~from:240 (stops_at world ~turn_count:3 (List.take 240 history))
+    |> start_on world |> started |> saved_history
+  in
+  check int "the turn holds the end" 240 (History.first_message held);
+  let checkpoint = History.checkpoint held in
+  let adds = [ calls [ "e" ]; answers "e"; says "the rest of the answer" ] in
+  let save ~turns ~boundary messages =
+    match
+      History.save ~keeper_name ~session_dir:(session_dir world) ~history_retained:0 ~boundary
+        (History.with_checkpoint held
+           { checkpoint with
+             Agent_core.Checkpoint.turn_count = checkpoint.turn_count + turns
+           ; messages = checkpoint.messages @ messages
+           })
+    with
+    | Ok (Store.Saved _) -> ()
+    | Ok (Store.Stale_noop _) -> fail "the turn's save was stale"
+    | Error detail -> fail detail
+  in
+  save ~turns:1 ~boundary:Agent_core.Checkpoint_objects.Turn_continues (List.take 2 adds);
+  check (list string) "a save during the turn keeps every message before the end"
+    (bodies (history @ List.take 2 adds))
+    (bodies (stored_messages world));
+  save ~turns:2 ~boundary:Agent_core.Checkpoint_objects.Turn_closes adds;
+  check (list string) "and so does the save that ends it" (bodies (history @ adds))
+    (bodies (stored_messages world))
+;;
+
+(* Another turn closed after the request stored its history, and the end is not
+   enough: the messages before it are no longer read from what was stored. *)
 let test_a_history_replaced_before_it_is_read_back_is_refused =
   with_world
   @@ fun world _ ->
@@ -993,6 +1036,10 @@ let () =
             test_a_history_that_starts_too_late_is_read_from_further_back
         ; test_case "is whole when its end cannot tell" `Quick
             test_an_end_that_cannot_tell_gives_way_to_the_whole_history
+        ; test_case "is whole when no place vouches for its end" `Quick
+            test_an_end_that_no_place_vouches_for_gives_way_to_the_whole_history
+        ; test_case "is whole in what the turn saves" `Quick
+            test_a_turn_that_went_on_saves_the_whole_history
         ; test_case "is refused when another turn replaced it" `Quick
             test_a_history_replaced_before_it_is_read_back_is_refused
         ; test_case "is whole when the chain does not show where it stopped" `Quick

@@ -309,17 +309,26 @@ let on_installed ~config ~keeper_name ~trace_id ~composer ~session_dir installed
         in
         place installed
       in
+      let read_whole reason =
+        Log.Keeper.info ~keeper_name "the request goes on from its whole history: %s" reason;
+        read_back 0
+      in
       let first_message = tail.base.base_messages in
       let messages = tail.checkpoint.messages in
-      (match Keeper_history_reach.further_back (Lazy.force reach) ~first_message messages with
-       | Some earlier -> read_back earlier
-       | None ->
-         (match lane_on_tail ~config ~keeper_name ~trace_id ~composer ~first_message messages with
-          | Ok lane -> Ok (Keeper_turn_history.Tail tail, lane)
-          | Error reason ->
-            Log.Keeper.info ~keeper_name "the request goes on from its whole history: %s"
-              (whole_history_required_to_string reason);
-            read_back 0))
+      let reach = Lazy.force reach in
+      (match reach with
+       (* The places were known when the end was read and are not now, so
+          nothing says that it starts early enough. *)
+       | Keeper_history_reach.Whole_history _ -> read_whole (Keeper_history_reach.to_string reach)
+       | Keeper_history_reach.Back_to _ ->
+         (match Keeper_history_reach.further_back reach ~first_message messages with
+          | Some earlier -> read_back earlier
+          | None ->
+            (match
+               lane_on_tail ~config ~keeper_name ~trace_id ~composer ~first_message messages
+             with
+             | Ok lane -> Ok (Keeper_turn_history.Tail tail, lane)
+             | Error reason -> read_whole (whole_history_required_to_string reason))))
   in
   place installed
 ;;

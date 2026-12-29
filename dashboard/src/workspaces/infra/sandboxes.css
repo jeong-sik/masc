@@ -10,6 +10,7 @@
 }
 
 .sbx-head-actions,
+.sbx-fc-warnings li,
 .sbx-inline {
   display: flex;
   align-items: center;
@@ -57,6 +58,11 @@
 }
 .sbx-fc-evidence > :first-child { margin-inline-end: auto; }
 .sbx-fc-evidence strong { color: var(--fg-1); }
+.sbx-fc-warnings { flex-basis: 100%; min-width: 0; }
+.sbx-fc-warnings summary { cursor: pointer; }
+.sbx-fc-warnings ul { margin: 0; padding: 0; }
+.sbx-fc-warnings li + li { margin-block-start: var(--sp-2); }
+.sbx-fc-warnings time { white-space: nowrap; color: var(--fg-2); }
 .sbx-rtt { white-space: nowrap; }
 .sbx-fc-guide summary {
   cursor: pointer;

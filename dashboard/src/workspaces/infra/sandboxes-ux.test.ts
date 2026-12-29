@@ -248,7 +248,7 @@ describe('Infra > Sandboxes priority sort and / filter UX', () => {
     const warnings = primary?.querySelector('details')
     warnings?.querySelector('summary')?.click()
     expect(warnings?.open).toBe(true)
-    expect(warnings?.querySelector('li')?.textContent).toMatch(/failed-earlier\s*명령 전달 오류/)
+    expect(warnings?.querySelector('li')?.textContent).toMatch(/failed-earlier\s+명령 전달 오류/)
     expect(warnings?.querySelector('li')?.textContent).toContain('원격 대기 시간 초과')
     expect(warnings?.textContent).not.toContain('ran-later')
     expect(primary?.textContent).toContain('마지막 게스트 점검 응답')
@@ -290,6 +290,19 @@ describe('Infra > Sandboxes priority sort and / filter UX', () => {
     const content = container.querySelector('.sbx-fc-row')!.textContent
     expect(content).toContain('워커 SSH')
     expect(content).not.toContain('명령 정상 종료')
+    const warnings = container.querySelector('.sbx-fc-row')!.querySelector('details')
+    if (!last_dispatch) {
+      expect(warnings).toBeNull()
+      return
+    }
+    warnings!.querySelector('summary')!.click()
+    expect(warnings!.open).toBe(true)
+    const row = warnings!.querySelector('li')!
+    const time = row.querySelector('time')!.textContent
+    const outcome = row.querySelector('.sbx-word')!.textContent
+    expect(time).toBeTruthy()
+    expect(outcome).toContain(label)
+    expect(row.textContent?.trim().replace(/\s+/g, ' ')).toBe(`experiment ${outcome} ${time}`)
   })
 
   it('keeps an undated failure on a partial read without claiming the full count or a timestamp', async () => {

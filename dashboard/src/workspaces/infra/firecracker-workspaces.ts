@@ -51,9 +51,9 @@ function LastCommand({ pool, complete }: { readonly pool: SshPool; readonly comp
     case 'observed': {
       const outcome = dispatchOutcome(latest.event)
       return html`
-        <span>최근 실행</span>
-        <strong>${latest.keeper}</strong>
-        <span className="sbx-word" data-tone=${outcome.tone} title=${outcome.raw ?? undefined}>${outcome.text}</span>
+        <span>최근 실행</span>${' '}
+        <strong>${latest.keeper}</strong>${' '}
+        <span className="sbx-word" data-tone=${outcome.tone} title=${outcome.raw ?? undefined}>${outcome.text}</span>${' '}
         <time>${formatUnixTs(latest.event.atUnix)}</time>
       `
     }
@@ -66,13 +66,14 @@ function KeeperDispatchWarnings({ pool }: { readonly pool: SshPool }) {
     .filter(({ outcome }) => outcome.tone === 'warn')
   if (warnings.length === 0) return null
   return html`
-    <details>
+    <details className="sbx-fc-warnings">
       <summary>Keeper별 마지막 실패 및 확인 필요 (확인한 기록 중 ${warnings.length}건)</summary>
-      <ul>
+      <p>개별 명령의 기록입니다. 도구의 최종 결과는 해당 Keeper의 대화에서 확인하세요.</p>
+      <ul role="list">
         ${warnings.map(({ keeper, kind, event, outcome }) => html`
           <li key=${kind + ':' + keeper}>
-            <strong>${keeper}</strong>
-            <span className="sbx-word" data-tone=${outcome.tone} title=${outcome.raw ?? undefined}>${outcome.text}</span>
+            <strong>${keeper}</strong>${' '}
+            <span className="sbx-word" data-tone=${outcome.tone} title=${outcome.raw ?? undefined}>${outcome.text}</span>${' '}
             ${kind === 'observed' ? html`<time>${formatUnixTs(event.atUnix)}</time>` : html`<span>시각 미확인</span>`}
           </li>
         `)}

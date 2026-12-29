@@ -50,12 +50,13 @@ class Comparison(unittest.TestCase):
         def git(*args: str, repo: Path = origin) -> str:
             return subprocess.check_output(["git", *args], cwd=repo, env=env, text=True).strip()
 
-        def commit(name: str) -> str:
-            target = origin / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text("checked\n", encoding="utf-8")
-            git("add", name)
-            git("commit", "-qm", name)
+        def commit(*names: str) -> str:
+            for name in names:
+                target = origin / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("checked\n", encoding="utf-8")
+            git("add", *names)
+            git("commit", "-qm", names[0])
             return git("rev-parse", "HEAD")
 
         git("init", "-q")
@@ -64,7 +65,7 @@ class Comparison(unittest.TestCase):
         git("config", "uploadpack.allowFilter", "true")
         commit("first")
         base = commit("main")
-        heads = (commit("proofs/topic/Law.v"), commit("tools/alphatex/studio-web/screen.css"),
+        heads = (commit("proofs/topic/Law.v"), commit("tools/alphatex/studio-web/screen.css", "lib/demo.ml"),
                  commit("dashboard/src/demo.ts"))
         merge = base
         for head in heads:
@@ -84,6 +85,7 @@ class Comparison(unittest.TestCase):
                    "--git-dir", str(shallow), "--remote", "origin", "--merge", merge, "--paths-out", str(paths)]
         direct = opening.obj(json.loads(subprocess.check_output(command, env={**env, **top, "STACK_JSON": "null"})))
         self.assertIs(direct["rocq"], False)
+        self.assertIs(direct["src"], False)
         self.assertIs(direct["alphatex"], False)
         self.assertIsNone(opening.comparison(shallow, str(direct["suite_since"]), merge, heads[-1], stack))
         checked = opening.obj(json.loads(subprocess.check_output(

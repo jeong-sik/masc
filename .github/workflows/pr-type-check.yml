@@ -228,7 +228,7 @@ jobs:
       rocq: >-
         ${{ steps.filter.outputs.rocq == 'true' &&
             (steps.manual_proofs.outcome != 'success' || steps.manual_proofs.outputs.unchanged != 'true') }}
-      radio_web: ${{ steps.filter.outputs.radio_web }}
+      radio_programs: ${{ steps.filter.outputs.radio_programs }}
       run_alphatex: >-
         ${{ steps.filter.outputs.alphatex == 'true' &&
             (steps.share.outcome != 'success' || steps.share.outputs.alphatex_elsewhere != 'true') }}
@@ -317,6 +317,7 @@ jobs:
             echo "src=true" >> "$GITHUB_OUTPUT"
             echo "rocq=true" >> "$GITHUB_OUTPUT"
             echo "radio_web=true" >> "$GITHUB_OUTPUT"
+            echo "radio_programs=true" >> "$GITHUB_OUTPUT"
             # Alphatex has its own full manual dispatch.
             echo "alphatex=false" >> "$GITHUB_OUTPUT"
             # Design Studio engine has its own manual dispatch input in pr-check.yml.
@@ -392,6 +393,7 @@ jobs:
               "src=\(.src|flag)",
               "rocq=\(.rocq|flag)",
               "radio_web=\(.radio_web|flag)",
+              "radio_programs=\(.radio_programs|flag)",
               "alphatex=\(.alphatex|flag)",
               "design_engine=\(.design_engine|flag)",
               "graphql_schema=\(.graphql_schema|flag)",
@@ -545,7 +547,9 @@ jobs:
       # pass, so scripts/ci/run_tests_without_skips.py fails the step when a
       # test skips, except the one named in run-radio-tests.sh. It needs
       # ffmpeg, which the runner image does not carry. A failure fails `changes`, and
-      # `type-check` is then skipped until a push fixes it.
+      # `type-check` is then skipped until a push fixes it. Every other job
+      # waits for these tests, so what the radio's OCaml programs are built
+      # from does not select them: nothing here compiles or runs a program.
       - name: Check out the merge tree for suite selection and the radio tests
         id: source
         if: >-
@@ -738,8 +742,11 @@ jobs:
     # always exists; a skipped conclusion satisfies a required status check —
     # which is exactly why `changes` must be required alongside this job
     # (see the header note): a red `changes` blocks the merge that a
-    # skipped type-check alone would not.
-    if: needs.changes.outputs.opening_run == '' && needs.changes.outputs.src == 'true'
+    # skipped type-check alone would not. A change to the radio's Python alone
+    # compiles the three programs its tests ask, and not the tree.
+    if: >-
+      needs.changes.outputs.opening_run == ''
+      && (needs.changes.outputs.src == 'true' || needs.changes.outputs.radio_programs == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -759,6 +766,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # A Dune file can start to name a file that `changes` does not compile for.
+      # Every change to a Dune file comes by here, and not by `binary-free`.
+      - name: Compare the files that Dune names with the list of build inputs
+        if: needs.changes.outputs.src == 'true'
+        run: >-
+          python3 scripts/ci/tests/test_pr_targeted_suites.py
+          SelectorTests.test_every_file_a_generating_rule_names_still_compiles
 
       # The path and the key prefix are the ones main-minimal-build.yml
       # saves under; a different path would never match its cache entry.
@@ -793,7 +808,7 @@ jobs:
       # A pinned version can have several wheels. Record the one pip installed
       # before comparing the inputs of two builds of the same stack.
       - name: Install the radio program test dependencies
-        if: needs.changes.outputs.radio_web == 'true'
+        if: needs.changes.outputs.radio_programs == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -807,13 +822,15 @@ jobs:
       # require the actual compiler. Never share a queued type-check.
       - name: Identify the stack type-check inputs
         id: compile_inputs
-        if: github.run_attempt == '1' && needs.changes.outputs.stack_compile != ''
+        if: >-
+          github.run_attempt == '1' && needs.changes.outputs.stack_compile != ''
+          && needs.changes.outputs.src == 'true'
         continue-on-error: true
         timeout-minutes: 2
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SINCE: ${{ needs.changes.outputs.suite_since }}
-          RADIO_PROGRAMS: ${{ needs.changes.outputs.radio_web }}
+          RADIO_PROGRAMS: ${{ needs.changes.outputs.radio_programs }}
         shell: bash
         run: |
           set -euo pipefail
@@ -849,7 +866,7 @@ jobs:
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SINCE: ${{ needs.changes.outputs.suite_since }}
-          RADIO_PROGRAMS: ${{ needs.changes.outputs.radio_web }}
+          RADIO_PROGRAMS: ${{ needs.changes.outputs.radio_programs }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
@@ -870,7 +887,9 @@ jobs:
 
       - name: Type-check the tree (dune build @check)
         id: compile
-        if: steps.compiled.outcome != 'success' || steps.compiled.outputs.verified != 'true'
+        if: >-
+          needs.changes.outputs.src == 'true'
+          && (steps.compiled.outcome != 'success' || steps.compiled.outputs.verified != 'true')
         run: |
           checked_commit=$(git rev-parse HEAD)
           if [ "$checked_commit" != "$GITHUB_SHA" ]; then
@@ -899,7 +918,7 @@ jobs:
       # they ask whichever program is installed. A skip fails the step, as it
       # does for the radio web tests in `changes`.
       - name: Run the radio add-on's tests with this commit's programs
-        if: needs.changes.outputs.radio_web == 'true' && (steps.compiled.outcome != 'success' || steps.compiled.outputs.radio_verified != 'true')
+        if: needs.changes.outputs.radio_programs == 'true' && (steps.compiled.outcome != 'success' || steps.compiled.outputs.radio_verified != 'true')
         shell: bash
         run: |
           set -euo pipefail

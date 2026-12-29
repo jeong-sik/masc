@@ -29,7 +29,7 @@ radio_record() (
   # Shipped Python radio sources, bundled OCaml decider executables
   # (bin/masc_radio_decide.exe, bin/masc_radio_recording.exe), their
   # transitive Dune libraries, and their Dune/codegen build inputs.
-  # Verified against Dune stanzas by addons/tests/test_radio_build_version.py.
+  # Verified against Dune stanzas by addons/tests/test_radio_source_paths.py.
   set -- \
     addons/radio \
     addons/protocol.py \

@@ -31,24 +31,33 @@ cannot delay it.
 `changes` classifies the changed paths,
 checks the changelog fragments the pull request changes, rejects merge commits
 and unpinned committed secrets, and when `radio_web` is true runs the radio
-add-on's receiver, installer and CLI web tests.
+add-on's receiver, installer and CLI web tests. Every other job waits for
+them, so only the files they read select them. They compile nothing, and an
+OCaml change does not run them.
 Register radio tests in [radio-pr.json](../scripts/ci/radio-pr.json).
 Use `web` for the tests run in `changes`, `programs` for tests that need
 the built executables and `inputs` for files those tests read.
 The selector and both jobs use the manifest from the merge commit.
 A change to the manifest runs both radio groups. It does not by itself
 select Rocq. The `test_radio_*_in_ocaml.py` files run automatically.
+`radio_programs` selects the second group. It is true for every file of the
+radio and for the OCaml libraries its programs link.
 
 `type-check` runs `dune build @check` for changes to build inputs.
-Ordinary changes under `docs/`, `changelog.d/`, `dashboard/`, `proofs/`
-and edits to `CHANGELOG.md` skip compilation. The server also embeds
-the dashboard's artifact styles and tokens, diagram fence names and
-`sse-wire.mjs`. These files select both the dashboard and OCaml jobs.
+Changes confined to the folders in `NOT_BUILD_INPUTS`
+([pr_source_changes.py](../scripts/ci/pr_source_changes.py)) and edits to
+`CHANGELOG.md` skip compilation: no rule reads those files, or a rule only
+copies or hashes them. `NAMED_BUILD_INPUTS` lists the files in those folders
+that a Dune rule names, such as the dashboard's artifact styles and
+`sse-wire.mjs`, and a change to one still compiles. `type-check` compares that
+list with the Dune files before it compiles. A `dune` file compiles wherever it
+is.
 Changes confined to Python files directly under `scripts/review/` keep
 the Python and review suites and skip OCaml compilation. Both paths
 of a move count, including the old name of an embedded file.
-When `radio_web` is true, the job also builds
+When `radio_programs` is true, the job also builds
 `masc-radio-recording`, `masc-addon-worker` and `radio-store-driver` and runs the tests that ask them.
+A change to the radio's Python alone builds those three and skips the tree.
 A native stack is type-checked once, at its
 top pull request. On a pull request, `type-check` compiles GitHub's merge commit
 for the PR's target branch and logs its SHA. Restoring Dune artifacts from main

@@ -1,7 +1,9 @@
 """Regression cases for the pull-request OCaml suite selector."""
 
+from collections.abc import Iterator
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -9,10 +11,79 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from dune_deps import fields, included_forms
-from pr_source_changes import DASHBOARD_BUILD_INPUTS, is_source
+from dune_deps import Sexp, atoms, fields, included_forms
+from pr_source_changes import NAMED_BUILD_INPUTS, NOT_BUILD_INPUTS, is_source
 from pr_targeted_suites import select_suites
-from targeted_suites import declared_runtest_aliases, root_shard_targets, stanza_targets, workflow_setup
+from targeted_suites import declared_runtest_aliases, literal_target, root_shard_targets, workflow_setup
+
+# What only copies or hashes a file: no contents of the file can stop it.
+COPIES = {"ocaml-crunch", "%{dep:../../scripts/install-alphatex.sh}"}
+GLOB = re.compile(r"[*?\[{]")
+VARIABLE_PATH = re.compile(r"%\{[a-z-]+:([^}]+)\}")
+
+
+def compiled(form: Sexp, directory: str) -> Iterator[tuple[str, list[Sexp]]]:
+    """The stanzas that `dune build @check` follows, each with the folder its paths start from."""
+    match form:
+        case ["subdir", str(name), *stanzas]:
+            for stanza in stanzas:
+                yield from compiled(stanza, os.path.join(directory, name))
+        case ["test" | "tests" | "dirs" | "data_only_dirs", *_]:
+            pass
+        case ["rule" | "alias", *_]:
+            aliases = {name for head in ("alias", "aliases", "name") for field in fields(form, head) for name in atoms(field)}
+            if not aliases or "check" in aliases or fields(form, "target") or fields(form, "targets"):
+                yield directory, form
+        case [*_]:
+            yield directory, form
+        case _:
+            pass
+
+
+def paths(form: Sexp, directory: str) -> Iterator[str]:
+    """Every word of a stanza, as the path it would be from its folder. A variable can name one, too."""
+    match form:
+        case str(word):
+            target = literal_target(word, directory)
+            yield from VARIABLE_PATH.findall(word) if target is None else [target]
+        case [*items]:
+            for item in items:
+                yield from paths(item, directory)
+
+
+def commands(form: Sexp) -> Iterator[str]:
+    """Every word of the commands a stanza runs."""
+    match form:
+        case ["run", *words]:
+            yield from (word for word in words if isinstance(word, str))
+        case [*items]:
+            for item in items:
+                yield from commands(item)
+        case _:
+            pass
+
+
+def shares_a_skipped_folder(path: str) -> bool:
+    folder = f"{path}/"
+    return folder.startswith(NOT_BUILD_INPUTS) or any(skipped.startswith(folder) for skipped in NOT_BUILD_INPUTS)
+
+
+def skipped_inputs(root: Path, dune: str) -> tuple[set[str], list[str]]:
+    """The files of skipped folders that a Dune file names, and the folders and patterns that it does more with than copy."""
+    named: set[str] = set()
+    taken: list[str] = []
+    for form in included_forms(str(root / dune)):
+        for directory, stanza in compiled(form, os.path.dirname(dune)):
+            copies = not COPIES.isdisjoint(commands(stanza))
+            for word in paths(stanza, directory):
+                path = os.path.normpath(os.path.join(directory, word))
+                if (path.startswith(NOT_BUILD_INPUTS) or not is_source(path)) and os.path.isfile(root / path):
+                    named.add(path)
+                    continue
+                folder = os.path.dirname(path) if GLOB.search(word) else path
+                if not copies and shares_a_skipped_folder(folder) and os.path.isdir(root / folder):
+                    taken.append(f"{dune}: {word}")
+    return named, taken
 
 
 class SelectorTests(unittest.TestCase):
@@ -70,27 +141,48 @@ class SelectorTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(result.stdout, "")
 
-    def test_generated_targets_keep_their_dashboard_and_review_inputs(self):
+    def test_every_file_a_generating_rule_names_still_compiles(self):
         # The merge worker checks a path without a source checkout. Compare
-        # that decision with literal inputs in the full CI checkout.
+        # that decision with the names in the full CI checkout. `type-check`
+        # runs this alone, before it compiles.
         root = Path(__file__).resolve().parents[3]
         files = subprocess.check_output(
             ["git", "ls-files", "-z", "--", "dune", "*/dune"], cwd=root)
-        embedded: set[str] = set()
-        for name in os.fsdecode(files).split("\0"):
-            if not name:
-                continue
-            directory = os.path.dirname(name)
-            for form in included_forms(str(root / name)):
-                if form[0] != "rule" or not (fields(form, "target") or fields(form, "targets")):
-                    continue
-                for target in stanza_targets(form, directory):
-                    path = os.path.normpath(os.path.join(directory, target))
-                    if path.startswith("dashboard/"):
-                        embedded.add(path)
-                    if path.startswith(("dashboard/", "scripts/review/")):
-                        self.assertTrue(is_source(path), f"{name} reads {path}")
-        self.assertSetEqual(embedded, set(DASHBOARD_BUILD_INPUTS))
+        named: set[str] = set()
+        taken: list[str] = []
+        for name in filter(None, os.fsdecode(files).split("\0")):
+            names, folders = skipped_inputs(root, name)
+            named |= names
+            taken += folders
+        self.assertEqual(taken, [], "Name each file, or take its folder out of NOT_BUILD_INPUTS in pr_source_changes.py")
+        self.assertSetEqual(
+            named, set(NAMED_BUILD_INPUTS), "NAMED_BUILD_INPUTS in pr_source_changes.py has to list what Dune files name")
+
+    def test_a_stanza_can_read_a_skipped_folder_in_any_of_its_fields(self):
+        file, folder = "../../addons/radio/clock.ml", "../../addons/radio"
+        names, takes, neither = ({"addons/radio/clock.ml"}, False), (set[str](), True), (set[str](), False)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("addons/radio/clock.ml", "lib/clock/dune"):
+                (root / name).parent.mkdir(parents=True)
+                (root / name).touch()
+            for stanza, expected in (
+                (f"(copy_files {file})", names),
+                (f"(copy_files# (files {folder}/*.ml))", takes),
+                (f"(rule (copy {file} clock.ml))", names),
+                (f"(rule (with-stdout-to clock.ml (cat %{{dep:{file}}})))", names),
+                (f"(rule (alias check) (action (diff {file} clock.ml)))", names),
+                (f"(subdir wire (rule (copy ../{file} clock.ml)))", names),
+                (f"(library (name clock) (ocamlopt_flags (:include {file})))", names),
+                (f"(rule (targets clock.ml) (deps (source_tree {folder})) (action (run python3 make.py)))", takes),
+                (f"(rule (targets clock.ml) (deps (source_tree {folder})) (action (run ocaml-crunch {folder})))", neither),
+                (f"(rule (alias runtest) (action (diff {file} clock.ml)))", neither),
+                (f"(test (name clock) (deps {file}))", neither),
+            ):
+                with self.subTest(stanza=stanza):
+                    (root / "lib/clock/dune").write_text(stanza, encoding="utf-8")
+                    named, taken = skipped_inputs(root, "lib/clock/dune")
+                    self.assertEqual((named, bool(taken)), expected)
 
     def test_selects_declared_suites_using_changed_modules(self):
         with tempfile.TemporaryDirectory() as directory:

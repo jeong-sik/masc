@@ -347,6 +347,18 @@ jobs:
           set -euo pipefail
           "$PY" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_studio.py 2>&1 | tee "$OUT/http.txt"
           node --test --test-concurrency=1 addons/tests/radio_player/studio_scenes.test.cjs | tee "$OUT/clock.txt"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - name: Check the spot and vault signal missed on a runner without FFmpeg
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT/spot"
+          git -C driver rev-parse HEAD >> "$OUT/source.txt"
+          "$PY" -B driver/scripts/ci/radio_endurance/audio.py "$OUT/spot" 2>&1 | tee "$OUT/spot/log.txt"
       - name: Install Playwright using the locked version
         if: ${{ !cancelled() && env.PY != '' }}
         working-directory: dashboard
@@ -368,7 +380,7 @@ jobs:
           for engine in chromium firefox webkit; do
             profile="hd"
             outputs=()
-            if [[ "$engine" = "chromium" ]]; then outputs+=(--links); fi
+            if [[ "$engine" = "chromium" ]]; then profile="full-hd"; outputs+=(--links --stereo); fi
             if [[ "$engine" = "firefox" ]]; then profile="studio"; fi
             mkdir -p "$OUT/$engine"
             timeout 300 "$PY" -B addons/tests/radio_studio_browser.py --browser "$engine" --screens "$OUT/$engine" --profile "$profile" "${outputs[@]}" --aircheck "$RUNNER_TEMP/voice.mp3" 2>&1 | tee "$OUT/$engine/log.txt" || result=1

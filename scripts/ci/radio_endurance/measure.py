@@ -54,8 +54,8 @@ async def serve(station,client,children):
         owned[ch]=row["id"]
     processes={}
     encode=studio_hls._start
-    async def watch(encoder,folder,reader,picture):
-        process=await encode(encoder,folder,reader,picture)
+    async def watch(encoder,folder,reader,picture,**options):
+        process=await encode(encoder,folder,reader,picture,**options)
         processes[picture.width]=(process,folder)
         return process
     async def read(page):

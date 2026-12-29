@@ -54,19 +54,16 @@ let prepare ~direct_input_source ~active_goal_summaries ~current_task
   ; workspace_memory; wiki_contents; shared_storage }
 
 let project_partition prepared ~workspace_memory_access =
-  let dynamic =
-    Option.to_list (Keeper_unified_prompt.format_workspace_memory_observation
-      ?access:workspace_memory_access prepared.workspace_memory)
-    @ Option.to_list (Keeper_unified_prompt.format_wiki_observation
-      ?access:workspace_memory_access prepared.wiki_contents)
-    |> nonempty in
-  (* Common fragments have already been filtered. Do not scan their text
-     again for each request. Every fragment after the observations is one
-     "\n\n" and its text, in the order Task, memory, wiki, Lanes and
-     approvals, conversation, telemetry, turn instructions. Each
-     piece is its own span so its writers can be named (RFC
-     a-turn-that-read-others-text-asks-before-acting-outward §3.5); the
-     [Direct_turn] span is always there, as it was when it held them all. *)
+  let memory =
+    Keeper_unified_prompt.format_workspace_memory_observation
+      ?access:workspace_memory_access prepared.workspace_memory in
+  let wiki =
+    Keeper_unified_prompt.format_wiki_observation
+      ?access:workspace_memory_access prepared.wiki_contents
+    |> Option.to_list |> nonempty in
+  (* The direct renderer prefixes each fragment with a separator. The
+     autonomous renderer carries the memory notice verbatim. Put the
+     separator in the frame so both issue the same layer and digest. *)
   let piece fragments = String.concat "" (List.map (fun text -> "\n\n" ^ text) fragments) in
   let append source fragments rendered =
     match fragments with
@@ -88,8 +85,15 @@ let project_partition prepared ~workspace_memory_access =
     | Pending_mentions | Own_board_posts | Board_activity | Own_recent_actions | Recent_work
     | Fleet_messages -> None) in
   let with_task = append Direct_task (Option.to_list prepared.task_context) observations in
-  Keeper_context_layers.append_unattributed with_task Direct_turn
-    (piece (dynamic @ prepared.host_observations))
+  let with_memory =
+    match memory with
+    | Some text when String.trim text <> "" ->
+      let framed = Keeper_context_layers.append_unattributed with_task World_frame "\n\n" in
+      Keeper_context_layers.append_layer framed Workspace_memory text
+    | Some _ | None -> with_task
+  in
+  Keeper_context_layers.append_unattributed with_memory Direct_turn
+    (piece (wiki @ prepared.host_observations))
   |> append Direct_conversation (Option.to_list prepared.conversation)
   |> append Direct_host_notes (Option.to_list prepared.host_notes)
   |> append Direct_turn_instructions (Option.to_list prepared.turn_instructions)

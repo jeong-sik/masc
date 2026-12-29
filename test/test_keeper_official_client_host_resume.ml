@@ -158,6 +158,76 @@ let start_holding (message, assembly) =
 
 let section_names sources = List.map Layers.source_name sources
 
+let test_shared_memory_across_direct_and_autonomous_turns () =
+  use_markdown_prompts ();
+  let module Direct = Keeper_direct_turn_context in
+  let module Ledger = Workspace_memory_ledger in
+  let reader = "keeper_workspace_memory_read" in
+  let access names deferred_names =
+    let tool name = Agent_core.Tool.create ~name ~description:"offered here" ~parameters:[]
+        (fun _ -> fail "preparing a turn must never perform a lookup") in
+    Keeper_request_tool_access.create ~offered:(List.map tool names) ~deferred_names
+      ~loader_alive:true
+  in
+  let offered = access [reader] [] in
+  let deferred = access ["keeper_tool_search"] [reader] in
+  let ledger id = Ledger.Available
+    { ledger_sha256 = id; claim_count = 2; conflict_count = 0
+    ; source = World_database; briefing = None } in
+  let original = String.make 64 'a' in
+  let current = ledger original in
+  let direct observation access =
+    let prepared = Direct.prepare ~direct_input_source:None ~active_goal_summaries:(Ok [])
+        ~current_task:Keeper_world_observation_inputs.No_current_task
+        ~workspace_memory:observation ~wiki_contents:Keeper_wiki_contents.Off
+        ~lane_updates:(Ok (`List [])) ~approval_authority_text:"CURRENT-APPROVAL"
+        ~recent_direct_conversation_text:"PRIVATE-CONVERSATION"
+        ~telemetry_feedback_text:"" ~turn_instructions_text:"" () in
+    Direct.project_partition prepared ~workspace_memory_access:(Some access)
+  in
+  let autonomous =
+    Layers.assemble ~content_of:(function
+      | Layers.Workspace_memory ->
+        Keeper_unified_prompt.format_workspace_memory_observation ~access:offered current
+      | Layers.Board_activity -> Some "NEW-BOARD-EVENT"
+      | _ -> None)
+    |> Layers.prepend_unattributed World_frame "WORLD\n\n"
+    |> world_state_turn
+  in
+  let partition = direct current offered in
+  let request = world_state_turn partition in
+  let host, outside = Keeper_context_assembly.split_outside_context (snd request) in
+  check bool "only the host observation carries the ledger identity" true
+    (contains (Option.get host) original && not (contains (Option.get outside) original));
+  check bool "the conversation stays outside the host observation" true
+    (contains (Option.get outside) "PRIVATE-CONVERSATION"
+     && not (contains (Option.get host) "PRIVATE-CONVERSATION"));
+  let same ~held turn must_send =
+    let next = resume ~held turn in
+    check bool "the client names the exact section it kept" true
+      (List.mem (Layers.Layer Workspace_memory) next.unchanged_sections);
+    check bool "deliver the new material without copying the ledger again" true
+      (not (contains next.prompt original) && contains next.prompt must_send);
+    next.held_context
+  in
+  let held = same ~held:(start_holding autonomous) request "CURRENT-APPROVAL" in
+  let held = same ~held autonomous "NEW-BOARD-EVENT" in
+  let changed = resume ~held (world_state_turn (direct current deferred)) in
+  check bool "the same ledger reached through a loader needs new instructions" true
+    (contains changed.prompt original
+     && not (List.mem (Layers.Layer Workspace_memory) changed.unchanged_sections));
+  let replaced = String.make 64 'b' in
+  let updated = resume ~held:changed.held_context
+      (world_state_turn (direct (ledger replaced) deferred)) in
+  check bool "a new ledger is sent even when the route is unchanged" true
+    (contains updated.prompt replaced && not (contains updated.prompt original));
+  let missing = resume ~held (world_state_turn (direct Ledger.Missing offered)) in
+  let restored = resume ~held:missing.held_context request in
+  check bool "an absent ledger clears the previous receipt" true (contains restored.prompt original);
+  let after_reset = resume ~held:[] request in
+  check bool "a session with no receipt needs the full notice" true (contains after_reset.prompt original)
+;;
+
 (* The vendor retains its first System prompt. A newly issued Goal snapshot
    therefore has to reach its Resume User prompt, independently of the extra
    carrier that the session already holds. This exercises the actual host
@@ -825,6 +895,8 @@ let suites =
   ; ( "World State sections on resume"
     , [ test_case "changed System Goal reaches a held session" `Quick
             test_a_changed_system_goal_reaches_a_held_official_session
+      ; test_case "shared memory across direct and autonomous turns" `Quick
+            test_shared_memory_across_direct_and_autonomous_turns
       ; test_case
             "a resume sends only the changed sections"
             `Quick

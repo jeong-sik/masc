@@ -532,6 +532,7 @@ class VoiceSynthesizer:
         self.timeouts = timeouts
         self.say_live_script = Path(__file__).resolve().parent / "say_live.py"
         self.health = health or VoiceHealth()
+        self._cooldown_lock = threading.Lock()
         self._cooldown_key: bytes | None = None
         self._cooldown_until: float = 0.0
         self._runtime_cooldown_until: float = 0.0
@@ -739,6 +740,19 @@ class VoiceSynthesizer:
             LOG.warning("Local speech model %s unavailable (%s)", self.route.model, type(exc).__name__)
             return False
 
+    def _cooling(self, tag: bytes) -> bool:
+        with self._cooldown_lock:
+            if tag != self._cooldown_key:
+                self._cooldown_key = tag
+                self._cooldown_until = 0.0
+            return time.time() < self._cooldown_until
+
+    def _rest(self, tag: bytes, seconds: float):
+        # A request started with an earlier key can finish after rotation.
+        with self._cooldown_lock:
+            if tag == self._cooldown_key:
+                self._cooldown_until = time.time() + seconds
+
     def _synth_elevenlabs_sync(
         self,
         speaker: str,
@@ -762,12 +776,7 @@ class VoiceSynthesizer:
             self.health.failed(engine, Reason.NO_VOICE if api_key else Reason.UNAVAILABLE)
             return False
         tag = self.health.begin(api_key)
-        if tag is None:
-            return False
-        if tag != self._cooldown_key:
-            self._cooldown_key = tag
-            self._cooldown_until = 0.0
-        if time.time() < self._cooldown_until:
+        if tag is None or self._cooling(tag):
             return False
         http_timeout = (timeouts.tts_http_timeout_seconds
                         if timeouts and timeouts.tts_http_timeout_seconds is not None else TTS_HTTP_TIMEOUT)
@@ -790,7 +799,7 @@ class VoiceSynthesizer:
                           else Reason.WEBSOCKET)
                 self.health.failed(engine, reason, tag=tag, status=data.http_status, close_code=data.ws_close_code)
                 delay = _parse_retry_after(None)
-                self._cooldown_until = time.time() + delay
+                self._rest(tag, delay)
                 status = f" http_status={data.http_status}" if data.http_status is not None else ""
                 if data.ws_close_code is not None:
                     status += f" ws_close_code={data.ws_close_code}"
@@ -870,12 +879,12 @@ class VoiceSynthesizer:
                 LOG.warning("ElevenLabs HTTP 401 invalid_api_key; waiting for a different key")
             elif exc.code in (401, 402, 403, 429) or exc.code >= 500:
                 delay = _parse_retry_after(exc.headers)
-                self._cooldown_until = time.time() + delay
+                self._rest(tag, delay)
                 LOG.warning("ElevenLabs HTTP %s; cooling down %.0fs", exc.code, delay)
             return False
         except (OSError, http.client.HTTPException, ValueError) as exc:
             if flash:
-                self._cooldown_until = time.time() + _parse_retry_after(None)
+                self._rest(tag, _parse_retry_after(None))
             reason = (Reason.AUDIO if isinstance(exc, (ValueError, http.client.IncompleteRead))
                       else Reason.TIMEOUT if isinstance(exc, TimeoutError) else Reason.CONNECTION)
             self.health.failed(engine, reason)

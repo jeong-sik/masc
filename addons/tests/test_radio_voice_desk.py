@@ -133,8 +133,9 @@ class VoiceDeskTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(recovered["elevenlabs_key"], "accepted")
             self.assertFalse(recovered["latest_render"]["fallback"])
             self.assertEqual(recovered["latest_render"]["used"], "elevenlabs")
-            # Reading an earlier cached clip cannot report a new recovery.
-            self.assertEqual((await self.voices.synthesize("collector", "first sentence"))[0], first)
+            # The configured Flash route did not produce the first clip.
+            # Only a hit on the engine that made a recording reuses it.
+            self.assertEqual((await self.voice.synthesize("reporter", "new sentence"))[0], final)
             self.assertEqual(await self.invoke("health"), recovered)
             self.assertEqual(provider.call_count, 2)
 
@@ -164,8 +165,13 @@ class VoiceDeskTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_late_refusal_cannot_disable_the_new_key(self):
         health = self.voices.health
         previous = health.begin(self.key.return_value)
+        self.assertFalse(self.voice._cooling(previous))
         self.key.return_value = "replacement"
-        health.accepted(health.begin(self.key.return_value))
+        current = health.begin(self.key.return_value)
+        self.assertFalse(self.voice._cooling(current))
+        health.accepted(current)
+        self.voice._rest(previous, 120.0)
+        self.assertFalse(self.voice._cooling(current))
         health.failed(Engine.FLASH, Reason.INVALID_KEY, tag=previous, status=401)
         result = await self.invoke("health")
         self.assertEqual(result["elevenlabs_key"], "accepted")

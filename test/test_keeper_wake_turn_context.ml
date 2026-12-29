@@ -1640,15 +1640,16 @@ let test_direct_delegation_receipts () =
   let config = Workspace.default_config base_path in
   let keeper_name = meta.name in
   let dashboard = Surface_ref.Dashboard { session_id = None } in
-  let add ?(surface = dashboard) number name =
-    let request = match Delivery.Request_id.of_string ("request-" ^ name) with
+  let add ?(surface = dashboard) number names =
+    let request = match Delivery.Request_id.of_string ("request-" ^ string_of_int number) with
       | Ok id -> id | Error detail -> fail detail in
-    let call : Chat.tool_call =
+    let call name : Chat.tool_call =
       { call_id = "same-provider-id"; call_name = "masc_keeper_delegate";
         execution_id = Some (Ids.Execution_id.of_string name);
         args = {|{"target":"peer","prompt":"private assignment"}|} } in
     match Chat.append_tool_calls_once ~base_dir:base_path ~keeper_name ~surface
-            ~delivery_key:(Delivery.Operation request) ~turn_ref:(turn number) ~tool_calls:[call] () with
+            ~delivery_key:(Delivery.Operation request) ~turn_ref:(turn number)
+            ~tool_calls:(List.map call names) () with
     | Ok _ -> ()
     | Error detail -> fail detail
   in
@@ -1678,16 +1679,18 @@ let test_direct_delegation_receipts () =
           Some (member "target" receipt |> to_string, member "operation_id" receipt |> to_string))
   in
   let identities = list (pair string string) in
-  add 1 "exec-a";
+  add 1 ["exec-a"; "exec-b"];
   check identities "before the ledger commit, no guess" [] (keys ());
+  (* These calls share the turn, peer, provider call id and request body.
+     Their execution ids differ, and the second call commits first. *)
+  log 1 "exec-b" "op-b";
+  check identities "only the second operation has a receipt" ["peer", "op-b"] (keys ());
   log 1 "exec-a" "op-a";
-  add 2 "exec-b";
-  log 2 "exec-b" "op-b";
-  add 3 "other-turn";
+  add 3 ["other-turn"];
   log 4 "other-turn" "wrong-turn";
-  add 4 "other-tool";
+  add 4 ["other-tool"];
   log ~tool:"Read" 4 "other-tool" "wrong-tool";
-  add ~surface:Surface_ref.Agent 5 "another-channel";
+  add ~surface:Surface_ref.Agent 5 ["another-channel"];
   log 5 "another-channel" "wrong-channel";
   check identities "matching executions only, in transcript order"
     ["peer", "op-a"; "peer", "op-b"] (keys ());

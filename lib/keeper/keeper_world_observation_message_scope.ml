@@ -305,8 +305,8 @@ let with_delegation_receipts ~config ~keeper_name selected =
     match Keeper_tool_call_index.fold_by_execution_ids ~store ~keeper_name ~execution_ids
             ~init:Executions.empty ~f:collect with
     | Ok found -> List.map (attach found) selected
-    | Error _ ->
-      Log.Keeper.warn ~keeper_name "recent conversation: delegation receipts unavailable";
+    | Error detail ->
+      Log.Keeper.warn ~keeper_name "recent conversation: delegation receipts unavailable: %s" detail;
       List.map fst selected
 ;;
 

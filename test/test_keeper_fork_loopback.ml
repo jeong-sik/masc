@@ -98,7 +98,7 @@ let with_evidence_output ~env ~config_dir ~case ~blind_output ~max_output_tokens
   let worker prepare =
     let question index input =
       let prepared : F.input = prepare index input in
-      question ~subject:prepared.subject ~context:prepared.context prepared in
+      {prepared with route} in
     {source=`Loopback;question;compute=compute ~config_dir;correct=None} in
   let new_candidate_id () = Random_id.prefixed ~prefix:"candidate-" ~bytes:16 in
   let run_id = Random_id.prefixed ~prefix:"fork-evidence-" ~bytes:16 in
@@ -106,34 +106,41 @@ let with_evidence_output ~env ~config_dir ~case ~blind_output ~max_output_tokens
     Yojson.Safe.to_channel output json;
     Out_channel.output_char output '\n';
     Out_channel.flush output in
-  let record observation =
-    match observation with
-    | `Assoc fields ->
-      write stdout (`Assoc (["run_id", `String run_id; "loopback_runtime", `String Keeper_fork_lab.runtime_id;
-                            "requested_max_output_tokens", `Int max_output_tokens] @ fields))
-    | _ -> failwith "expected a trial observation object" in
   let output = Out_channel.open_gen [Open_wronly; Open_creat; Open_excl; Open_binary]
       0o600 blind_output in
   Fun.protect ~finally:(fun () -> Out_channel.close output) @@ fun () ->
   for trial = 1 to trials do
-    Keeper_fork_evidence_trial.run env ~case ~trial ~new_candidate_id ~worker ~record
-      ~blind:(write output)
+    Keeper_fork_evidence_trial.run env ~case ~trial ~new_candidate_id ~worker
+      ~run_id ~runtime:Keeper_fork_lab.runtime_id ~max_output_tokens
+      ~record:(write stdout) ~blind:(write output)
   done
 ;;
 
 type workload = Series of int | Comparison of int | Evidence of Keeper_fork_evidence_trial.t * string
 
-let () =
+let evidence_manifest path =
+  require (Keeper_fork_evidence_trial.of_json (Yojson.Safe.from_file path))
+;;
+
+let read_jsonl path =
+  In_channel.with_open_bin path (fun input ->
+    let rec loop acc =
+      match In_channel.input_line input with
+      | None -> List.rev acc
+      | Some line -> loop (Yojson.Safe.from_string line :: acc)
+    in
+    loop [])
+;;
+
+let run_model args =
   let port, trials, max_output_tokens, run =
-    match Array.to_list Sys.argv with
+    match args with
     | [ _; port; jobs; trials ] -> port, trials, 64, Series (int_of_string jobs)
     | [ _; port; jobs; trials; "--compare" ] -> port, trials, 64, Comparison (int_of_string jobs)
     | [ _; port; trials; "--evidence"; manifest; blind_output; max_output_tokens ] ->
-      let case = match Keeper_fork_evidence_trial.of_json (Yojson.Safe.from_file manifest) with
-        | Ok case -> case
-        | Error why -> invalid_arg why in
+      let case = evidence_manifest manifest in
       port, trials, int_of_string max_output_tokens, Evidence (case, blind_output)
-    | _ -> invalid_arg "expected PORT JOBS TRIALS [--compare] or PORT TRIALS --evidence MANIFEST BLIND_JSONL MAX_OUTPUT_TOKENS"
+    | _ -> invalid_arg "expected PORT JOBS TRIALS [--compare] or PORT TRIALS --evidence MANIFEST BLIND_JSONL MAX_OUTPUT_TOKENS or --score-evidence MANIFEST OBSERVATIONS REVIEWS USAGE"
   in
   let port = int_of_string port and trials = int_of_string trials in
   if port < 1 || port > 65535 || trials < 1 || max_output_tokens < 1 || max_output_tokens >= 4096
@@ -164,4 +171,15 @@ let () =
   | Comparison jobs -> run_comparison ~env ~config_dir ~jobs ~trials
   | Evidence (case, blind_output) ->
     with_evidence_output ~env ~config_dir ~case ~blind_output ~max_output_tokens ~trials
+;;
+
+let () =
+  match Array.to_list Sys.argv with
+  | [ _; "--score-evidence"; manifest; observations; reviews; usage ] ->
+    let report =
+      Keeper_fork_evidence_score.evaluate ~case:(evidence_manifest manifest)
+        ~observations:(read_jsonl observations) ~reviews:(read_jsonl reviews) ~usage:(read_jsonl usage)
+      |> require in
+    print_endline (Yojson.Safe.to_string report)
+  | args -> run_model args
 ;;

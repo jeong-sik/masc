@@ -361,6 +361,83 @@ uses a fixed answer oracle and measures isolated requests plus queue intake.
 It does not measure a production Keeper turn, Task approval or independent
 source review.
 
+### Compare a frozen case through independent review
+
+Use a private directory for the manifest, receipts and answers. The manifest
+is one JSON object with a `case_id`, a `goal` and an ordered list of `stages`.
+Each stage needs an `id`, an `instruction` and one or more `sources` with
+`id` and `text`. Keep the IDs unique within each list. A single request sees
+the whole case. Serial and independent forks receive one source each and
+all answers from the preceding stage in source order. A later stage starts
+only after all earlier answers have reached the parent queue.
+
+With an authorized loopback provider, run the six orders once per case.
+Keep the clock, model and cache configuration fixed. The last argument is
+the requested output token limit within the lab's 4,096-token context.
+
+```sh
+probe=_build/default/test/test_keeper_fork_loopback.exe
+"$probe" 8765 6 --evidence case.json blind.jsonl 512 > observations.jsonl
+```
+
+Use a fresh blind file. Give only the blind answers, the fixed references
+and the rubric to an independent reviewer. They can hash each original JSON
+line with SHA-256, omitting the final newline. Re-encoding the JSON can change
+that hash. Save one JSON object per line in `reviews.jsonl`. This example
+shows the fields for one review.
+
+```json
+{"case_id":"case-A","candidate_id":"opaque-id","candidate_sha256":"<line digest>","review_id":"review-1","reviewer":"reader-2","rubric":"v1","evidence_ref":"grades/1","blind":true,"decision":"accepted","decided_at":1798506000.5}
+```
+
+Use `accepted` or `rejected` and UTC Unix seconds for the decision. The
+decision must follow the release of the whole blind batch. Retain
+item-level reasons and evidence at the referenced location. The reviewer
+attests to blindness. The scorer can check links and timing, but cannot
+verify the reviewer's independence or judgment.
+
+Join provider receipts to **every** `worker_starts[].request_id` and every
+`review_id`, including failures, interrupted calls and retries. Use the
+review ID as the usage row's `request_id` for judging. The worker ID belongs
+to MASC. Each provider attempt has its own unique ID. Require an exact
+mapping in the provider trace and keep a missing receipt absent if a join
+cannot be established. Never join by time alone.
+
+```json
+{"request_id":"<worker or review id>","receipt_ref":"ledger/1","attempt_count":1,"attempts":[{"provider_request_id":"provider-1","model":"model-version","uncached_input_tokens":40,"cache_read_tokens":20,"cache_write_tokens":5,"output_tokens":8}]}
+```
+
+Save these rows in `usage.jsonl`. Use mutually exclusive counts. Subtract
+any cache tokens already included in the provider's input before recording
+uncached input. If the split is unknown, omit the incomplete attempt and
+keep the full attempt count. A documented human review without model calls
+has zero attempts. A complete worker ledger must cover at least the token
+counts reported with the answer, even in an interrupted run. Keep the
+source receipts for checking completeness. Give each candidate a separate
+review. A single shared judge call cannot be charged in full to several
+answers. The runner records MASC worker IDs, so the provider trace must
+supply the link to its attempt IDs. If the runner exits before writing
+the batch, the provider trace may be the only record of those attempts.
+
+```sh
+"$probe" --score-evidence case.json observations.jsonl reviews.jsonl usage.jsonl
+```
+
+Scoring is offline. An empty input file contributes no observations of its
+kind. The report keeps all 18 planned positions, distinguishes missing runs,
+ungraded answers, rejections and execution failures, and shows known token
+subtotals. Contradictory or duplicate receipts fail the join. The decision
+clock starts at each configuration's input preparation and includes time
+waiting for the blind batch and reviewer. The separate parent intake time
+ends at queue admission. Only six complete triples permit rates. Sum the
+cost of accepted and rejected work, including review, and divide by accepted
+results for each mode. No approvals means no rate. An execution failure
+cannot receive a blind verdict, so even one such failure withholds the
+rates for this run. Keep every report, including failed and partial runs.
+Do not combine positions across runs or select the first success-only run.
+Compare failure and rejection counts before considering a change to the
+production workflow.
+
 ### Exercise the station and parent queue together
 
 With the compiled timeline test, run this from the source root.

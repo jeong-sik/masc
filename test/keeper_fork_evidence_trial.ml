@@ -45,6 +45,22 @@ let of_json json =
   Ok {id; goal; stages; digest=F.digest json}
 ;;
 
+let identity case = case.id, case.digest
+
+let requests case = function
+  | Single_request -> [None, "all"]
+  | Serial_forks | Independent_forks ->
+    List.concat_map (fun (stage : stage) ->
+      List.map (fun (source : source) -> Some stage.id, source.id) stage.sources) case.stages
+;;
+
+let turn_id arm_id stage = arm_id ^ "/" ^ Option.value stage ~default:""
+
+let request_id ~arm_id ~stage ~call =
+  let original = input Independent 0 in
+  F.thought_id ~keeper:original.keeper ~trace:original.trace ~turn:(turn_id arm_id stage) ~call
+;;
+
 let str value = `String value
 let int value = `Int value
 let obj fields = `Assoc fields
@@ -94,27 +110,43 @@ let status = function
   | Harness_error _ -> "harness-error"
 ;;
 
-let run ?deadline_s env ~case ~trial ~new_candidate_id ~worker ~record ~blind =
+let run ?deadline_s env ~case ~trial ~run_id ~runtime ~max_output_tokens
+    ~new_candidate_id ~worker ~record ~blind =
   if trial < 1 then invalid_arg "invalid trial number";
-  let fork_jobs = List.fold_left (fun n stage -> n + List.length stage.sources) 0 case.stages in
+  let fork_jobs = List.length (requests case Independent_forks) in
   let default_deadline = run_deadline_s ~jobs:fork_jobs ~delay:0. ~spacing:0. ~uses_model:true in
   let deadline = Option.value deadline_s ~default:default_deadline in
   let candidate position mode =
     let id = new_candidate_id () in
+    let input_ready_at = Eio.Time.now env#clock in
+    let starts = ref [] in
     let timer = Mtime_clock.counter () in
     let elapsed_ms () = Mtime.Span.to_float_ns (Mtime_clock.count timer) /. 1e6 in
     let observed = ref [] in
     let submit ~stage ~subject ~dependencies requests =
       let requests = Array.of_list requests in
       let jobs = Array.length requests in
-      let turn = id ^ "/" ^ Option.value stage ~default:"" in
+      let turn = turn_id id stage in
       let question index (input : F.input) =
         let call, context = requests.(index) in
         match input.source with
         | Thought r ->
-          {input with parent=turn; source=Thought {r with turn; call}; subject; context}
+          {input with parent=turn; persona=""; task=None; basis=None;
+                      source=Thought {r with turn; call}; subject; context}
         | Panel _ | Panel_delivery _ | Dialogue _ -> failwith "unexpected evidence input" in
-      let model : model = { (worker question) with correct=None } in
+      let model : model = worker question in
+      (* An interrupted worker may never reach the parent. Its own ID is
+         still needed to attribute any billable provider attempts. *)
+      let compute ~base_path (row : S.row) =
+        let call_id = match row.input.source with
+          | Thought r -> r.call
+          | Panel _ | Panel_delivery _ | Dialogue _ -> failwith "unexpected worker input" in
+        starts := obj ["stage_id", optional str stage; "call_id", str call_id;
+                       "request_id", str row.id; "worker_start_ms", `Float (elapsed_ms ())]
+                  :: !starts;
+        model.compute ~base_path row
+      in
+      let model = {model with compute; correct=None} in
       let current = ref [] in
       let observe_delivery (delivery : delivery) =
         observed := (stage, elapsed_ms (), delivery) :: !observed;
@@ -171,13 +203,21 @@ let run ?deadline_s env ~case ~trial ~new_candidate_id ~worker ~record ~blind =
     let error_fields = match outcome with
       | Harness_error detail -> ["harness_error", str detail]
       | Complete _ | Failed_request | Timed_out -> [] in
-    let observation = obj (["case_id", str case.id; "manifest_json_sha256", str case.digest;
+    let run_elapsed_ms = elapsed_ms () in
+    let observation released_at =
+      obj (["run_id", str run_id; "loopback_runtime", str runtime;
+                            "batch_released_at", `Float released_at;
+                            "requested_max_output_tokens", int max_output_tokens;
+                            "case_id", str case.id; "manifest_json_sha256", str case.digest;
                             "trial", int trial; "position", int position; "mode", str (mode_name mode);
+                            "arm_id", str id; "input_ready_at", `Float input_ready_at;
+                            "worker_starts", `List (List.rev !starts);
                             "status", str (status outcome); "planned_requests", int (match mode with
                                   | Single_request -> 1 | Serial_forks | Independent_forks -> fork_jobs);
-                            "budget_ms", `Float (deadline *. 1000.); "run_elapsed_ms", `Float (elapsed_ms ());
+                            "budget_ms", `Float (deadline *. 1000.); "run_elapsed_ms", `Float run_elapsed_ms;
                             "last_parent_intake_ms", optional (fun value -> `Float value) last_parent_ms;
                             "candidate_id", optional (fun (id, _) -> str id) candidate;
+                            "candidate_sha256", optional (fun (_, row) -> str (F.digest row)) candidate;
                             "deliveries", list delivery_json (List.rev !observed)] @ error_fields) in
     observation, candidate
   in
@@ -185,5 +225,6 @@ let run ?deadline_s env ~case ~trial ~new_candidate_id ~worker ~record ~blind =
   List.filter_map snd arms
   |> List.sort (fun (left, _) (right, _) -> String.compare left right)
   |> List.iter (fun (_, json) -> blind json);
-  List.iter (fun (observation, _) -> record observation) arms
+  let released_at = Eio.Time.now env#clock in
+  List.iter (fun (observation, _) -> record (observation released_at)) arms
 ;;

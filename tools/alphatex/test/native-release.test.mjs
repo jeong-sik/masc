@@ -10,7 +10,7 @@ import { installedPrograms } from '../native-programs.mjs'
 import { installReleased, sourcesDigest } from '../native-release.mjs'
 
 // A release on disk whose programs are shell scripts.
-async function release(t, { sources, program = 'exit 1', sum } = {}) {
+async function release(t, { sources, program = 'echo "usage: masc-music-native"; exit 1', sum } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'masc-native-release-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const content = join(root, 'content'), folder = join(root, 'v1.2.3'), directory = join(root, 'runtime')
@@ -42,6 +42,7 @@ for (const [what, options, arch] of [
   ['built from other sources', { sources: 'f'.repeat(64) }],
   ['whose archive differs from its checksum', { sum: 'f'.repeat(64) }],
   ['whose programs cannot load a library', { program: 'exit 127' }],
+  ['whose programs need a newer glibc', { program: 'echo "version GLIBC_2.35 not found" >&2; exit 1' }],
   ['without an archive for this machine', {}, 'riscv64'],
 ]) {
   test(`a release ${what} is refused and leaves nothing`, async t => {

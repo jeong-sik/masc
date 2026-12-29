@@ -312,7 +312,8 @@ the MIDI sources with `m`, then press `r` to begin a new take. `s` stops and sav
 leaving the view also waits for file finalization. Recording never starts merely
 because the score view opens. The input may be a connected audio interface,
 built-in microphone, aggregate device or loopback device exposed by CoreAudio, or
-an ALSA device: `default` or `plughw:CARD=NAME,DEV=NUMBER`.
+an ALSA device: `default`, or an ID from `--devices`. A USB device has an ID of
+its own there, because its ALSA name can move to another device.
 
 The take folder is displayed before recording. Its default is `music-sessions`
 under the process's working directory; `--session-root /path/to/folder` chooses

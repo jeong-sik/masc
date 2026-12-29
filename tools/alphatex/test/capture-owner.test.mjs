@@ -9,14 +9,15 @@ import { randomUUID } from 'node:crypto'
 import { openPlayback } from '../playback.mjs'
 import { loadSubstituted } from './helpers/substituted-module.mjs'
 const flush=()=>new Promise(resolve=>setImmediate(resolve))
-async function scenario(paired, defaultOutput = false) {
+async function scenario(paired, defaultOutput = false, platform = 'darwin') {
  const process=new EventEmitter(),observed={plans:[],options:[],spawn:[],removed:[],kills:[],commands:[]}
- process.platform='darwin'
+ process.platform=platform
  process.stdin=Object.assign(new EventEmitter(),{isTTY:true,isRaw:false,setRawMode(value){this.isRaw=value},resume(){},pause(){}})
  process.stdout=Object.assign(new EventEmitter(),{isTTY:true,columns:80,rows:24,write(){}})
  const timeline={duration:1,channels:0,midi:new Map(),manifest:{state:'recorded',input:{name:'Synthetic'}}}
  const abort=new AbortController()
  const substitutes = { StatusReader,join,resolve,tmpdir,randomUUID,safeText:String,emitKeypressEvents(){},
+  hasNativePlayback:()=>platform==='linux',
   mkdtemp:async()=>'/private-owned-play',mkdir:async()=>{},rm:async path=>observed.removed.push(path),
   devices:async()=>({audio:[],midi:[]}),midiDestinations:async()=>[],readCapture:async()=>timeline,
   CaptureTimeline:class{},waveform(){throw Error('No waveform expected')},exportMidiClips(){throw Error('No export expected')},record(){throw Error('No recording expected')},spawn(){throw Error('Selected output must use native playback')},
@@ -73,3 +74,4 @@ async function scenario(paired, defaultOutput = false) {
 test('captured session passes explicit source bindings through the actual playback protocol and drains its child',()=>scenario(true))
 test('WAV-only session passes the selected audio output to native playback and drains its child',()=>scenario(false))
 test('default macOS WAV audition uses native pause/seek and drains its child without pinning an output',()=>scenario(false,true))
+test('default WAV audition on Linux uses the native playback that is installed',()=>scenario(false,true,'linux'))

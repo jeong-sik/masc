@@ -10,7 +10,7 @@ import { arrangementEditor, arrangementCommand, arrangementCalibrated } from '..
 import { newArrangement, editArrangement } from '../arrangement.mjs'
 import { importArrangementCapture, saveArrangement, loadArrangement } from '../arrangement-files.mjs'
 import { prepareArrangementCaptureRegions } from '../arrangement-playback.mjs'
-import { calibrationSelection, calibrationReference, analyzeCalibration } from '../audio-calibration.mjs'
+import { calibrationSelection, calibrationReference, analyzeCalibration, measureAudioCalibration } from '../audio-calibration.mjs'
 
 async function fixture({ shift=37, polarity=1, silent=false, numer=125, denom=3 }={}) {
  const directory=await mkdtemp(join(tmpdir(),'masc-calibration-')),capture=join(directory,'capture');await mkdir(capture)
@@ -57,6 +57,12 @@ test('silent, mismatched-clock, cancelled and unavailable channel experiments ne
  }finally{await rm(f.directory,{recursive:true,force:true})}
  for(const bad of [{inputChannel:0},{outputChannel:1.5},{maxLagMs:0},{maxLagMs:NaN},{output:''}])assert.throws(()=>calibrationSelection({output:'out',inputChannel:1,outputChannel:1,maxLagMs:25,...bad}))
  assert.throws(()=>calibrationReference(48000,1,{output:'out',inputChannel:1,outputChannel:2,maxLagMs:25}))
+})
+
+test('a calibration is refused for a default that the system can move to another device',async()=>{
+ const directory=join(tmpdir(),'masc-never-made-'+process.pid),measured={input:'in',output:'out',inputChannel:1,outputChannel:1,maxLagMs:25,directory}
+ for(const side of ['input','output'])await assert.rejects(measureAudioCalibration({...measured,[side]:'default'}),/default can change/)
+ await assert.rejects(readFile(directory),{code:'ENOENT'})
 })
 
 async function retainExperiment(f) {

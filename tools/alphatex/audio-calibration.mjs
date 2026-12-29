@@ -105,6 +105,9 @@ export async function analyzeCalibration({ directory, reference, playback, selec
 export async function measureAudioCalibration({ input, output, inputChannel, outputChannel, maxLagMs, directory, signal, analyze = analyzeCalibration }) {
   const selection = calibrationSelection({ output, inputChannel, outputChannel, maxLagMs })
   if (typeof input !== 'string' || !input) throw new Error('Choose an audio input UID')
+  // A correction belongs to the devices it was measured on, and on Linux the
+  // system can move its default to another one.
+  if ([input, output].includes('default')) throw new Error('Choose the audio devices themselves for a calibration; the default can change')
   signal?.throwIfAborted()
   await mkdir(directory, { mode: 0o700 })
   let capture, player, captureFailure, closingCapture = false

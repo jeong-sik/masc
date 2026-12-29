@@ -80,11 +80,11 @@ export async function installReleased(directory, version, { arch = process.arch,
     if ((await readFile(join(unpacked, sourcesFile), 'utf8')).trim() !== await sourcesDigest()) {
       throw new Error(`the programs of release ${version} were built from other sources than this checkout`)
     }
-    // The system's loader reports a library that is not there with 127. A
-    // program that starts refuses to run without a command.
+    // The system's loader ends a program that lacks a library or a version of
+    // one. A program that starts answers a missing command with its usage.
     const started = spawnSync(join(unpacked, 'music-native'), { encoding: 'utf8' })
-    if (started.error || started.status === 127) {
-      throw new Error(`the music programs do not start; they need the ALSA library (libasound2): ${(started.error?.message ?? started.stderr).trim()}`)
+    if (!started.stdout?.includes('usage: masc-music-native')) {
+      throw new Error(`the music programs do not start; they need glibc 2.35 and the ALSA library (libasound2): ${(started.error?.message ?? started.stderr).trim()}`)
     }
     await rm(join(directory, libraries), { recursive: true, force: true })
     await rename(join(unpacked, libraries), join(directory, libraries))

@@ -113,12 +113,13 @@ let plan_for_session ~session_dir ~boundary checkpoint =
    from are the ones that read's proof holds, so only the messages after them
    are encoded. A canonical that moved since is not the head the proof names;
    that plan, and one the proof cannot carry (closed turns rewritten, objects
-   missing), is made in full, as without a proof. *)
+   missing), is made in full, as without a proof, and the route names why. *)
 let plan_over_snapshot ~session_dir ~boundary ~(source : exact_checkpoint_snapshot) checkpoint =
   let previous, absent = canonical_to_follow ~session_dir checkpoint in
   offload_checkpoint_cpu (fun () ->
-    let in_full () =
-      Objects.plan_save (Objects.create_memo ()) ?previous ~absent boundary checkpoint
+    let in_full reason =
+      ( Planned_in_full reason
+      , Objects.plan_save (Objects.create_memo ()) ?previous ~absent boundary checkpoint )
     in
     match previous, source.canonical_proof with
     | Some onto, Some proof ->
@@ -127,12 +128,12 @@ let plan_over_snapshot ~session_dir ~boundary ~(source : exact_checkpoint_snapsh
            ~read_object:(Keeper_checkpoint_object_store.read ~session_dir)
            ~onto ~absent proof boundary checkpoint
        with
-       | Ok plan -> Ok plan
-       | Error
-           ( Objects.Onto_refused (_ : Objects.onto_refusal)
-           | Objects.Onto_unencodable (_ : Agent_core.Error.t)
-           | Objects.Onto_unreadable (_ : Objects.load_error) ) -> in_full ())
-    | Some (_ : Objects.head), None | None, (Some (_ : Objects.proof) | None) -> in_full ())
+       | Ok plan -> Planned_onto_head, Ok plan
+       | Error (Objects.Onto_refused refusal) -> in_full (Onto_refused refusal)
+       | Error (Objects.Onto_unencodable (_ : Agent_core.Error.t)) -> in_full Onto_unencodable
+       | Error (Objects.Onto_unreadable (_ : Objects.load_error)) -> in_full Onto_unreadable)
+    | Some (_ : Objects.head), None -> in_full No_proof
+    | None, (Some (_ : Objects.proof) | None) -> in_full No_stored_head)
 
 type tail_plan_error =
   | Tail_canonical_unavailable of checkpoint_ref_load_error
@@ -363,16 +364,27 @@ let save_agent_core_if_source ?keeper_name ~session_dir ~expected_source_ref ~bo
     candidate
 ;;
 
-let save_agent_core_over_snapshot ?keeper_name ~session_dir ~source ~boundary candidate =
-  install_planned_if_source
-    ?keeper_name
-    ~with_checkpoint_cas_lock
-    ~write_checkpoint_bytes
-    ~on_checkpoint_commit_observer:(fun _ -> ())
-    ~session_dir
-    ~expected_source_ref:(exact_snapshot_reference source)
-    ~planned:(plan_over_snapshot ~session_dir ~boundary ~source candidate)
-    candidate
+let save_agent_core_over_snapshot ?keeper_name ~session_dir ~source ~boundary
+      (candidate : Agent_core.Checkpoint.t) =
+  let route, planned = plan_over_snapshot ~session_dir ~boundary ~source candidate in
+  let installation =
+    install_planned_if_source
+      ?keeper_name
+      ~with_checkpoint_cas_lock
+      ~write_checkpoint_bytes
+      ~on_checkpoint_commit_observer:(fun _ -> ())
+      ~session_dir
+      ~expected_source_ref:(exact_snapshot_reference source)
+      ~planned
+      candidate
+  in
+  Log.Keeper.info ?keeper_name
+    "checkpoint_save_over_read trace_id=%s turn_count=%d plan=%s outcome=%s"
+    candidate.session_id candidate.turn_count (plan_route_label route)
+    (match installation with
+     | Installed _ -> "installed"
+     | Not_installed _ -> "not_installed");
+  installation
 ;;
 
 let save_agent_core_if_absent ?keeper_name ~session_dir ~boundary candidate =

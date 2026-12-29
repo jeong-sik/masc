@@ -869,9 +869,15 @@ val save_agent_core_if_source :
     second is then refused as [Source_changed].
 
     The returned ref is the content digest of the head written. It is over
-    the source's stored bytes for the messages kept, so a caller that must
-    install a reference it computed from the value beforehand uses
-    {!save_agent_core_if_source}. *)
+    the source's stored bytes for the messages kept, and the save does not
+    write them again as this build encodes them. A caller that compares the
+    installed reference with one computed from the value, before the save or
+    after it, gets the same one only while this build encodes those messages
+    to the bytes stored; one that must install a reference it computed
+    beforehand uses {!save_agent_core_if_source}.
+
+    A [checkpoint_save_over_read] log line names how it was planned
+    ({!plan_route_label}) and whether it was installed. *)
 val save_agent_core_over_snapshot :
   ?keeper_name:string ->
   session_dir:string ->

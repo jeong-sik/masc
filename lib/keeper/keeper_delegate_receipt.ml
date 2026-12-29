@@ -53,7 +53,7 @@ let of_result ~input ~output =
 let of_ledger row =
   let open Option.Syntax in
   let* fields = object_fields row in
-  let* kind = Option.bind (Safe_ops.json_string_opt "record_kind" row) Keeper_tool_call_row.record_kind_of_string in
+  let* kind = Keeper_tool_call_view.record_kind_field row |> Result.to_option in
   let* tool = Option.bind (Safe_ops.json_string_opt "tool" row) Keeper_tool_name.of_string in
   match kind, tool, Tool_result.recorded_call_outcome row with
   | Keeper_tool_call_row.Tool_call, Keeper_tool_name.Keeper_delegate, Recorded_succeeded

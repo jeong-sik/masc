@@ -1101,6 +1101,40 @@ let answered what json =
   | _ :: _ -> Alcotest.failf "%s: %s" what (Yojson.Safe.to_string json)
 ;;
 
+let test_legacy_delegate_receipts () =
+  with_workspace @@ fun ws ->
+  List.iter (attach ws) ["alpha"; "beta"];
+  let opened = open_turn ws "alpha" 1 in
+  log_calls "alpha" 1 [own_call];
+  let ledger = match Ledger.current_log_path () with
+    | Some path -> path | None -> Alcotest.fail "no tool-call ledger" in
+  let add id fields =
+    let output = Yojson.Safe.to_string
+        (`Assoc ["operation_id", `String id; "state", `String "Queued";
+                 "queued_count", `Int 1; "existing", `Bool false]) in
+    let json = `Assoc ([
+        "keeper", `String "alpha"; "ts", `Float ws.now; "trace_id", `String (trace "alpha");
+        "keeper_turn_id", `Int 1; "tool", `String "masc_keeper_delegate";
+        "input", `Assoc ["target", `String "beta"]; "wire_outcome", `String "ok";
+        "output", `String output] @ fields) in
+    append_text ledger (Yojson.Safe.to_string json ^ "\n")
+  in
+  add "legacy" [];
+  add "null-kind" ["record_kind", `Null];
+  add "not-a-call" ["record_kind", `String "lifecycle_event"];
+  close_turn ws "alpha" ~opened ~closes:1 ();
+  let observed =
+    query ws {|{ keeperTurnCollaboration(keeperName: "alpha", turnRef: "trace-alpha#1") {
+      branches { operationRef }
+    } }|} |> answered "legacy admissions" |> path ["keeperTurnCollaboration"; "branches"]
+    |> Yojson.Safe.Util.to_list
+    |> List.map (fun row -> member "operationRef" row |> Yojson.Safe.Util.to_string)
+  in
+  Alcotest.(check (list string)) "old call rows still name exactly two admissions"
+    (List.map Agent_core_sha256.hex ["legacy"; "null-kind"] |> List.sort String.compare)
+    (List.sort String.compare observed)
+;;
+
 let test_approval_continuations () =
   with_workspace @@ fun ws ->
   let module Audit = Keeper_approval.Audit in
@@ -2277,6 +2311,7 @@ let () =
         ; case "sample queued, unrelated and receiving work without crossing recipients" test_cable_queue_sample
         ; case "intersect only this recipient's wait" test_cable_wait_overlap
         ; case "recognise delivery gaps and reversed clocks across pages" test_wait_coverage
+        ; case "legacy receipts share the tool ledger's kind decoder" test_legacy_delegate_receipts
         ; case "a decision can wake a later turn" test_approval_continuations
         ; case "the page and the node answer one turn" test_the_page_and_the_node_answer_one_turn
         ; case "a worker answers the page" test_a_worker_answers_the_page

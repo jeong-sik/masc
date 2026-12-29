@@ -2742,6 +2742,155 @@ let test_terminal_blur_hides_hardware_cursor () =
   Alcotest.(check bool) "logical composer focus preserved across blur render"
     true (Drafts.is_focused m_blur.drafts)
 
+let test_query_tail_and_filter_narrow_rendering () =
+  let ell = Glyph.to_utf8 Glyph.Ellipsis in
+  let long_ko = "도구검색필터테스트긴한국어문자열끝단어" in
+  for max_w = 0 to 24 do
+    let res = Render_util.query_tail ~max_w long_ko in
+    Alcotest.(check bool)
+      (Printf.sprintf "query_tail valid UTF-8 at max_w=%d" max_w)
+      true (String.is_valid_utf_8 res);
+    Alcotest.(check bool)
+      (Printf.sprintf "query_tail display_width <= %d (got %d for %S)" max_w
+         (Grapheme.display_width res) res)
+      true (Grapheme.display_width res <= max_w);
+    if max_w >= 5 && Grapheme.display_width long_ko > max_w then begin
+      Alcotest.(check bool)
+        (Printf.sprintf "query_tail starts with ellipsis at max_w=%d" max_w)
+        true (String.starts_with ~prefix:ell res);
+      let tail =
+        String.sub res (String.length ell) (String.length res - String.length ell)
+      in
+      Alcotest.(check bool)
+        (Printf.sprintf "query_tail preserves suffix at max_w=%d" max_w)
+        true (String.ends_with ~suffix:tail long_ko)
+    end
+  done;
+  (* Trailing space is preserved by query_tail *)
+  Alcotest.(check string) "query_tail keeps trailing space when fitting"
+    "도구 " (Render_util.query_tail ~max_w:10 "도구 ");
+  let tail_sp = Render_util.query_tail ~max_w:5 "가나다라 도구 " in
+  Alcotest.(check bool) "truncated query_tail keeps trailing space" true
+    (String.ends_with ~suffix:" " tail_sp && String.is_valid_utf_8 tail_sp);
+  (* Narrow 80x24 Chrome sub-tab filter keeps untrimmed trailing space while focused *)
+  let base80 = populated_model ~cols:80 ~rows:24 ~lang:Say.Lang_ko in
+  let m_space =
+    {
+      base80 with
+      nav = { base80.nav with workspace = Nav.Work; filter_focused = true };
+      work = { base80.work with filter_query = "도구 " };
+    }
+  in
+  let g_space, _ = render_full ~model:m_space ~cols:80 ~rows:24 in
+  assert_clean_grid ~label:"chrome_filter_trailing_space" g_space;
+  assert_contains ~label:"focused sub-tab filter preserves trailing space"
+    ~needle:"/ 도구 _" (grid_row_text g_space 1);
+  (* Narrow 80x24 long Korean query preserves typed suffix across Chrome, Palette, Help, Settings *)
+  let long_query = "긴검색어앞부분이넘어가고마지막입력끝단어" in
+  let m_chrome_long =
+    {
+      base80 with
+      nav = { base80.nav with workspace = Nav.Work; filter_focused = true };
+      work = { base80.work with filter_query = long_query };
+    }
+  in
+  let g_chrome_long, _ = render_full ~model:m_chrome_long ~cols:80 ~rows:24 in
+  assert_clean_grid ~label:"chrome_long_korean_filter" g_chrome_long;
+  assert_contains ~label:"sub-tab filter preserves typed Korean suffix"
+    ~needle:"끝단어_" (grid_row_text g_chrome_long 1);
+  let m_pal_long =
+    {
+      base80 with
+      nav = { base80.nav with overlay = Some Nav.Palette };
+      palette = { mode = Model.Palette_commands; query = long_query ^ long_query; selected = 0 };
+    }
+  in
+  let g_pal_long, _ = render_full ~model:m_pal_long ~cols:80 ~rows:24 in
+  assert_clean_grid ~label:"palette_long_korean_query" g_pal_long;
+  assert_contains ~label:"Ctrl+K palette preserves typed Korean suffix"
+    ~needle:"끝단어" (grid_all_text g_pal_long);
+  let m_help_long =
+    {
+      base80 with
+      nav =
+        {
+          base80.nav with
+          overlay = Some Nav.Help;
+          filter_focused = true;
+          help_filter_query = long_query ^ long_query;
+        };
+    }
+  in
+  let g_help_long, _ = render_full ~model:m_help_long ~cols:80 ~rows:24 in
+  assert_clean_grid ~label:"help_long_korean_filter" g_help_long;
+  assert_contains ~label:"Help filter preserves typed Korean suffix"
+    ~needle:"끝단어_" (grid_all_text g_help_long);
+  let m_settings_long =
+    {
+      base80 with
+      nav =
+        {
+          base80.nav with
+          overlay = Some (Nav.Settings Nav.Settings_keepers_companies);
+          filter_focused = true;
+        };
+      config = { base80.config with search_query = long_query };
+    }
+  in
+  let g_settings_long, _ = render_full ~model:m_settings_long ~cols:80 ~rows:24 in
+  assert_clean_grid ~label:"settings_long_korean_filter" g_settings_long;
+  assert_contains ~label:"Settings filter preserves typed Korean suffix"
+    ~needle:"끝단어_" (grid_all_text g_settings_long);
+  assert_not_contains ~label:"Settings filter truncates prefix rather than suffix"
+    ~needle:"긴검색어" (grid_all_text g_settings_long);
+  (* Palette_discord_replies with Korean original_message_id never byte-slices UTF-8 *)
+  let ws_id : Wire_common.workspace_identity =
+    { instance_id = Some "srv"; base_path = "/workspace";
+      masc_root = "/workspace/.masc"; workspace_sha256 = None }
+  in
+  let ws : Wire_common.expected_workspace =
+    { base_path = ws_id.base_path; masc_root = ws_id.masc_root }
+  in
+  let ko_src : Model.discord_source =
+    {
+      target =
+        {
+          keeper = "e-masc-the-leader";
+          chat_id = "chat-ko-1";
+          origin =
+            {
+              guild_id = Some "guild-1";
+              channel_id = "ch-1";
+              original_message_id = "디스코드메시지식별자긴아이디";
+            };
+        };
+      speaker = "운영자";
+      excerpt = "한국어 답장 대상 메시지";
+    }
+  in
+  let m_disc_ko =
+    {
+      base80 with
+      server_identity = { base80.server_identity with workspace = Some ws_id };
+      nav = { base80.nav with overlay = Some Nav.Palette };
+      palette =
+        {
+          mode =
+            Model.Palette_discord_replies
+              { epoch = base80.epoch; workspace = ws; sources = [ ko_src ] };
+          query = "";
+          selected = 0;
+        };
+    }
+  in
+  let g_disc_ko, _ = render_full ~model:m_disc_ko ~cols:80 ~rows:24 in
+  assert_clean_grid ~label:"palette_discord_korean_id" g_disc_ko;
+  for y = 0 to Cell_grid.rows g_disc_ko - 1 do
+    Alcotest.(check bool)
+      (Printf.sprintf "palette_discord row %d valid UTF-8" y)
+      true (String.is_valid_utf_8 (grid_row_text g_disc_ko y))
+  done
+
 let () =
   Alcotest.run "masc_tui_screens_core"
     [
@@ -2767,6 +2916,8 @@ let () =
             `Quick test_round1_local_clock_pills_and_compact_fit;
           Alcotest.test_case "OS terminal blur hides hardware cursor and keeps logical focus"
             `Quick test_terminal_blur_hides_hardware_cursor;
+          Alcotest.test_case "Render_util.query_tail & narrow Korean filter/palette rendering"
+            `Quick test_query_tail_and_filter_narrow_rendering;
         ] );
       ( "pulse",
         [

@@ -303,16 +303,32 @@ let markdown_rows ?rail_rgb ~(theme : Theme.t) ~width ~prefix ~cont_prefix
       in
       head :: tail
 
+type scroll_window = {
+  start : int;
+  visible : int;
+  hidden_below : int;
+}
+
+let scroll_window ~total ~rect_h ~scroll =
+  if total <= 0 || rect_h <= 0 then
+    { start = 0; visible = 0; hidden_below = 0 }
+  else
+    let max_scroll = Int.max 0 (total - rect_h) in
+    let clamped_scroll = Int.max 0 (Int.min max_scroll scroll) in
+    let show_follow_cue = clamped_scroll > 0 && rect_h >= 2 in
+    let view_h = if show_follow_cue then rect_h - 1 else rect_h in
+    let start = Int.max 0 (total - rect_h - clamped_scroll) in
+    let visible = Int.min view_h (Int.max 0 (total - start)) in
+    let hidden_below = Int.max 0 (total - (start + visible)) in
+    { start; visible; hidden_below }
+
 let draw_transcript_rows_arr grid ~(rect : Rect.t) ~(theme : Theme.t) ~pad_x ~scroll (arr : transcript_row array) =
   let total = Array.length arr in
   if Rect.is_empty rect || total = 0 then ()
   else
-    let max_scroll = Int.max 0 (total - rect.h) in
-    let clamped_scroll = Int.max 0 (Int.min max_scroll scroll) in
-    let show_follow_cue = clamped_scroll > 0 && rect.h >= 2 in
-    let view_h = if show_follow_cue then rect.h - 1 else rect.h in
-    let start = Int.max 0 (total - view_h - clamped_scroll) in
-    let visible = Int.min view_h (total - start) in
+    let { start; visible; hidden_below = _ } =
+      scroll_window ~total ~rect_h:rect.h ~scroll
+    in
     let content = Card.pad_inner ~pad_x rect in
     let col_w = content.w in
     let col_x = content.x in

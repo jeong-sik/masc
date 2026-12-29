@@ -115,22 +115,25 @@ let card_spec pen =
     elevated = true;
   }
 
-(* The end of a query that is longer than its place, where it is typed. *)
-let query_tail ~max_w query =
-  if Grapheme.display_width query <= max_w then query
-  else "…" ^ Grapheme.suffix_within_width ~limit:(Int.max 1 (max_w - 1)) query
-
 let draw_filter ({ model; theme; _ } as pen) ~(bar : Rect.t) =
   let incidents = model.incidents in
-  let tail = query_tail ~max_w:(Int.max 8 (bar.w / 2)) in
   let query = String.trim incidents.filter_query in
   let text, style =
     if model.nav.filter_focused then
-      ( Printf.sprintf " / %s▏ " (tail incidents.filter_query)
+      let max_q = Int.max 0 (Int.min (Int.max 8 (bar.w / 2)) (bar.w - 5)) in
+      ( Printf.sprintf " / %s▏ "
+          (Render_util.query_tail ~max_w:max_q incidents.filter_query)
       , Typography.anchor ~bg:(Color.of_rgb theme.selection_bg) theme )
     else if not (String.equal query "") then
-      ( Printf.sprintf " / %s (%d) " (tail query)
-          (List.length (Incidents.visible_entries incidents))
+      let count_s =
+        Printf.sprintf " (%d) " (List.length (Incidents.visible_entries incidents))
+      in
+      let max_q =
+        Int.max 0
+          (Int.min (Int.max 8 (bar.w / 2))
+             (bar.w - 3 - Grapheme.display_width count_s))
+      in
+      ( Printf.sprintf " / %s%s" (Render_util.query_tail ~max_w:max_q query) count_s
       , Typography.accent ~bg:(Color.of_rgb theme.surface_1) ~bold:true theme )
     else
       (say pen ~ko:"[/] 필터" ~en:"[/] Filter", Typography.whisper ~bg:pen.bg theme)

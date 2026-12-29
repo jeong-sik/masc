@@ -47,80 +47,29 @@ let palette_section_header ~lang = function
            ~ko:(Printf.sprintf "슬래시 명령 (%d)" (List.length Slash.all))
            ~en:(Printf.sprintf "Slash Commands (%d)" (List.length Slash.all)))
 
-let equal_palette_section a b =
-  match a, b with
-  | Palette_search.Pal_sec_commands, Palette_search.Pal_sec_commands
-  | Palette_search.Pal_sec_workspaces, Palette_search.Pal_sec_workspaces
-  | Palette_search.Pal_sec_keepers, Palette_search.Pal_sec_keepers
-  | Palette_search.Pal_sec_companies, Palette_search.Pal_sec_companies
-  | Palette_search.Pal_sec_goals_tasks, Palette_search.Pal_sec_goals_tasks
-  | Palette_search.Pal_sec_board_wiki, Palette_search.Pal_sec_board_wiki
-  | Palette_search.Pal_sec_sandboxes, Palette_search.Pal_sec_sandboxes
-  | Palette_search.Pal_sec_settings, Palette_search.Pal_sec_settings
-  | Palette_search.Pal_sec_slash, Palette_search.Pal_sec_slash ->
-      true
-  | ( Palette_search.Pal_sec_commands
-    | Palette_search.Pal_sec_workspaces
-    | Palette_search.Pal_sec_keepers
-    | Palette_search.Pal_sec_companies
-    | Palette_search.Pal_sec_goals_tasks
-    | Palette_search.Pal_sec_board_wiki
-    | Palette_search.Pal_sec_sandboxes
-    | Palette_search.Pal_sec_settings
-    | Palette_search.Pal_sec_slash )
-    , _ ->
-      false
-
 let build_universal_palette_rows (m : Model.t) =
   let lang = m.lang in
-  let entries, overflow = Palette_search.palette_entries_with_overflow m in
-  let overflow_for sec =
-    List.find_map
-      (fun (s, n) -> if equal_palette_section s sec then Some n else None)
-      overflow
-  in
-  let rows = ref [] in
-  let prev_sec = ref None in
-  let flush_overflow () =
-    match !prev_sec with
-    | None -> ()
-    | Some sec -> (
-        match overflow_for sec with
-        | Some n when n > 0 ->
-            let msg =
-              Say.resolve lang
-                (Say.make
-                   ~ko:(Printf.sprintf "  +%d개 더 있음 — 검색어를 입력해 좁히세요" n)
-                   ~en:(Printf.sprintf "  +%d more — type to narrow" n))
-            in
-            rows := Palette_overflow msg :: !rows
-        | Some _ | None -> ())
-  in
-  List.iteri
-    (fun idx (e : Palette_search.palette_entry) ->
-      let changed =
-        match !prev_sec with
-        | Some s -> not (equal_palette_section s e.section)
-        | None -> true
-      in
-      if changed then begin
-        flush_overflow ();
-        rows := Palette_header (palette_section_header ~lang e.section) :: !rows;
-        prev_sec := Some e.section
-      end;
-      rows :=
-        Palette_item
-          {
-            selectable_idx = Some idx;
-            badge = e.badge;
-            title = e.title;
-            meta = e.meta;
-            tone = e.tone;
-          }
-        :: !rows)
-    entries;
-  flush_overflow ();
-  List.rev !rows
+  Palette_search.command_rows m
+  |> List.map (function
+       | Palette_search.Row_header sec ->
+           Palette_header (palette_section_header ~lang sec)
+       | Palette_search.Row_overflow n ->
+           let msg =
+             Say.resolve lang
+               (Say.make
+                  ~ko:(Printf.sprintf "  +%d개 더 있음 — 검색어를 입력해 좁히세요" n)
+                  ~en:(Printf.sprintf "  +%d more — type to narrow" n))
+           in
+           Palette_overflow msg
+       | Palette_search.Row_entry { selectable_idx; entry } ->
+           Palette_item
+             {
+               selectable_idx = Some selectable_idx;
+               badge = entry.badge;
+               title = entry.title;
+               meta = entry.meta;
+               tone = entry.tone;
+             })
 
 let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) =
@@ -199,12 +148,13 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   placeholder))
       end
       else begin
+        let shown_q =
+          Render_util.query_tail ~max_w:(Int.max 0 (q_w - p_adv - 2))
+            model.palette.query
+        in
         let q_adv =
           Cell_grid.put_text ~clip:q_row grid ~x:(q_left + p_adv) ~y:inner.y
-            ~style:anchor_st
-            (Grapheme.truncate_to_width
-               ~max_width:(Int.max 0 (q_w - p_adv - 2))
-               model.palette.query)
+            ~style:anchor_st shown_q
         in
         let cur_x = q_left + p_adv + q_adv in
         if cur_x < Rect.right q_row then
@@ -212,10 +162,7 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             ~style:cursor_style ' '
       end;
       let show_mode_bar =
-        inner.h >= 4
-        && (match model.palette.mode with
-            | Model.Palette_discord_replies _ -> false
-            | Model.Palette_commands | Model.Palette_keepers -> true)
+        Palette_search.show_mode_bar ~inner_h:inner.h model.palette.mode
       in
       if show_mode_bar then begin
         let mode_y = inner.y + 1 in
@@ -256,7 +203,9 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       else if inner.h >= 2 then
         Card.draw_hairline ~pad_x ~bg grid ~rect:inner ~y:(inner.y + 1) ~theme;
       let list_y = inner.y + if show_mode_bar then 3 else 2 in
-      let list_h = Int.max 0 (Rect.bottom inner - list_y) in
+      let list_h =
+        Palette_search.list_height_for_inner ~inner_h:inner.h model.palette.mode
+      in
       if list_h > 0 then begin
         let rows =
           match model.palette.mode with
@@ -266,8 +215,10 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               |> List.mapi (fun idx ({ target; speaker; excerpt } : Model.discord_source) ->
                      let id = target.origin.original_message_id in
                      let badge =
-                       if String.length id <= 12 then id
-                       else "…" ^ String.sub id (String.length id - 10) 10
+                       if Grapheme.display_width id <= 12 then id
+                       else
+                         Glyph.to_utf8 Glyph.Ellipsis
+                         ^ Grapheme.suffix_within_width ~limit:10 id
                      in
                      Palette_item
                        { selectable_idx = Some idx;

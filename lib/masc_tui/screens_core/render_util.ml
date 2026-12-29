@@ -455,6 +455,17 @@ let[@inline] int_s n =
 
 let sep_dot_space = Glyph.to_utf8 Glyph.Separator_dot ^ " "
 
+let query_tail ~max_w query =
+  if max_w <= 0 then ""
+  else
+    let clean = Grapheme.sanitize_controls query in
+    if Grapheme.display_width clean <= max_w then clean
+    else
+      let ell = Glyph.to_utf8 Glyph.Ellipsis in
+      let ell_w = Grapheme.display_width ell in
+      if max_w <= ell_w then Grapheme.truncate_to_width ~max_width:max_w ell
+      else ell ^ Grapheme.suffix_within_width ~limit:(max_w - ell_w) clean
+
 let put_left_right grid ~(clip : Rect.t) ~y ~left_text ~left_style ~right_text
     ~right_style =
   if clip.w <= 0 then ()

@@ -79,15 +79,8 @@ let cycle_focus_pane ~now (m : Model.t) (dir : Keymap.cycle_dir) =
         let delta = match dir with Keymap.Next -> 1 | Keymap.Prev -> -1 in
         let cur = Text_util.clamp_index len m.palette.selected in
         let selected = (cur + delta + len) mod len in
-        let list_h =
-          let modal_h = min (max 0 (m.viewport.rows - 4)) 22 in
-          let inner_h = max 0 (modal_h - 2) in
-          max 1 (inner_h - 3)
-        in
-        let palette_scroll_offset, _ =
-          Masc_tui_ui.Table.compute_viewport ~total_rows:(max 1 len)
-            ~viewport_rows:list_h ~scroll:m.nav.palette_scroll_offset
-            ~selected:(Some selected)
+        let palette_scroll_offset =
+          Palette_search.compute_scroll_for_selection ~selected m
         in
         ( {
             m with

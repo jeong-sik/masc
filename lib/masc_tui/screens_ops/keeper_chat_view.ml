@@ -224,9 +224,11 @@ let render_chat_tab ?history_rows grid ~(rect : Rect.t) ~(theme : Theme.t)
     else begin
       Keeper_transcript_rows.draw_transcript_rows_arr grid ~rect:body_rect ~theme ~pad_x
         ~scroll:model.fleet.chat_scroll_offset all_rows_arr;
-      let max_s = Int.max 0 (total_r - body_rect.h) in
-      let clamped_s = Int.max 0 (Int.min max_s model.fleet.chat_scroll_offset) in
-      if clamped_s > 0 && body_rect.h >= 2 then begin
+      let win =
+        Keeper_transcript_rows.scroll_window ~total:total_r ~rect_h:body_rect.h
+          ~scroll:model.fleet.chat_scroll_offset
+      in
+      if body_rect.h >= 2 && win.hidden_below > 0 then begin
         let cue_y = Rect.bottom body_rect - 1 in
         let cue_r =
           Rect.make ~x:body_rect.x ~y:cue_y ~w:body_rect.w ~h:1
@@ -236,8 +238,8 @@ let render_chat_tab ?history_rows grid ~(rect : Rect.t) ~(theme : Theme.t)
           ~style:(Typography.accent ~bg:cue_bg ~bold:true theme) ();
         let cue_txt =
           Ops_common.say model
-            ~ko:(Printf.sprintf "↓ 아래 %d줄 · [End] 최신 따라가기" clamped_s)
-            ~en:(Printf.sprintf "↓ %d lines below · [End] Follow" clamped_s)
+            ~ko:(Printf.sprintf "↓ 아래 %d줄 · [End] 최신 따라가기" win.hidden_below)
+            ~en:(Printf.sprintf "↓ %d lines below · [End] Follow" win.hidden_below)
         in
         ignore
           (Ops_common.put_line ~clip:cue_r grid ~x:(body_rect.x + pad_x)

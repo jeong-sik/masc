@@ -220,18 +220,26 @@ let render_help_overlay grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             else Typography.accent ~bg ~bold:true theme
           in
           let cw = Grapheme.display_width count_txt in
+          let max_fw = Int.max 0 (bar_r.w - cw - (if cw > 0 then 2 else 0)) in
           let filter_txt, filter_st =
             if model.nav.filter_focused then
-              ( Printf.sprintf " / %s_ " model.nav.help_filter_query,
+              let shown_q =
+                Render_util.query_tail ~max_w:(Int.max 0 (max_fw - 5))
+                  model.nav.help_filter_query
+              in
+              ( Printf.sprintf " / %s_ " shown_q,
                 Typography.anchor ~bg:(Color.of_rgb theme.selection_bg) theme )
             else if not (String.equal q_trimmed "") then
-              ( Printf.sprintf " / %s " model.nav.help_filter_query,
+              let shown_q =
+                Render_util.query_tail ~max_w:(Int.max 0 (max_fw - 4))
+                  model.nav.help_filter_query
+              in
+              ( Printf.sprintf " / %s " shown_q,
                 Typography.accent ~bg:pill_bg ~bold:true theme )
             else
               ( Say.resolve lang Say.Settings.help_filter_placeholder,
                 Typography.whisper ~bg:pill_bg theme )
           in
-          let max_fw = Int.max 0 (bar_r.w - cw - (if cw > 0 then 2 else 0)) in
           if max_fw > 4 then
             ignore
               (Cell_grid.put_text ~clip:bar_r grid ~x:bar_r.x ~y:bar_r.y

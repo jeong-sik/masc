@@ -1072,28 +1072,6 @@ let render_settings grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           in
           (List.length secs, f_tot)
       in
-      let search_txt, search_st =
-        if model.nav.filter_focused then
-          let count_tag =
-            if String.equal q_trimmed "" then ""
-            else
-              Say.resolve lang
-                (Say.make
-                   ~ko:(Printf.sprintf " (%d섹션·%d항목)" match_sec_count
-                          match_field_count)
-                   ~en:(Printf.sprintf " (%d sec · %d)" match_sec_count
-                          match_field_count))
-          in
-          ( Printf.sprintf " / %s_%s " model.config.search_query count_tag,
-            Typography.anchor ~bg:(Color.of_rgb theme.selection_bg) theme )
-        else if not (String.equal q_trimmed "") then
-          ( Printf.sprintf " / %s · %d " q_trimmed match_field_count,
-            Typography.accent ~bg:pill_bg ~bold:true theme )
-        else
-          ( Say.resolve lang
-              (Say.make ~ko:"[/] 모든 설정 검색..." ~en:"[/] Search all settings..."),
-            whisper_st )
-      in
       let right_dirty_txt =
         if dirty_n > 0 then
           Say.resolve lang
@@ -1132,6 +1110,53 @@ let render_settings grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         else right_edge
       in
       let search_max_w = Int.max 0 (reserved_left_edge - !tx) in
+      let search_txt, search_st =
+        if model.nav.filter_focused then
+          let count_tag =
+            if String.equal q_trimmed "" then ""
+            else
+              Say.resolve lang
+                (Say.make
+                   ~ko:(Printf.sprintf " (%d섹션·%d항목)" match_sec_count
+                          match_field_count)
+                   ~en:(Printf.sprintf " (%d sec · %d)" match_sec_count
+                          match_field_count))
+          in
+          let tag_w = Grapheme.display_width count_tag in
+          let with_tag_budget = search_max_w - 5 - tag_w in
+          let shown_q, eff_tag =
+            if tag_w > 0 && with_tag_budget >= 10 then
+              ( Render_util.query_tail ~max_w:with_tag_budget
+                  model.config.search_query,
+                count_tag )
+            else
+              ( Render_util.query_tail ~max_w:(Int.max 0 (search_max_w - 5))
+                  model.config.search_query,
+                "" )
+          in
+          ( Printf.sprintf " / %s_%s " shown_q eff_tag,
+            Typography.anchor ~bg:(Color.of_rgb theme.selection_bg) theme )
+        else if not (String.equal q_trimmed "") then
+          let suffix = Printf.sprintf " · %d " match_field_count in
+          let suf_w = Grapheme.display_width suffix in
+          let with_suf_budget = search_max_w - 3 - suf_w in
+          let txt =
+            if with_suf_budget >= 2 then
+              Printf.sprintf " / %s%s"
+                (Render_util.query_tail ~max_w:with_suf_budget q_trimmed)
+                suffix
+            else
+              Printf.sprintf " / %s "
+                (Render_util.query_tail ~max_w:(Int.max 0 (search_max_w - 4))
+                   q_trimmed)
+          in
+          ( txt,
+            Typography.accent ~bg:pill_bg ~bold:true theme )
+        else
+          ( Say.resolve lang
+              (Say.make ~ko:"[/] 모든 설정 검색..." ~en:"[/] Search all settings..."),
+            whisper_st )
+      in
       if search_max_w > 6 then
         ignore
           (Cell_grid.put_text ~clip:top_r grid ~x:!tx ~y:inner.y ~style:search_st

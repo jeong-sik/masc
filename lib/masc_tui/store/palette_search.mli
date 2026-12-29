@@ -63,6 +63,45 @@ val discord_sources_in_history : keeper:string -> Model.t -> Model.discord_sourc
 
 val palette_discord_sources : Model.t -> Model.discord_source list
 
+val equal_palette_section : palette_section -> palette_section -> bool
+
+type command_row =
+  | Row_header of palette_section
+  | Row_overflow of int
+  | Row_entry of {
+      selectable_idx : int;
+      entry : palette_entry;
+    }
+
+val command_rows : Model.t -> command_row list
+(** Visual row sequence for [Palette_commands], interleaving section headers
+    and per-section overflow rows with selectable entries. Shared SSOT between
+    scroll math and {!Masc_tui_screens_core.Overlay_palette}. *)
+
+val show_mode_bar : inner_h:int -> Model.palette_mode -> bool
+(** Whether the palette modal renders the mode switcher bar inside [inner_h]. *)
+
+val list_height_for_inner : inner_h:int -> Model.palette_mode -> int
+(** Visible list row capacity inside a palette card of inner height [inner_h]. *)
+
+val list_height : Model.t -> int
+(** Visible list row capacity derived from [m.viewport.rows] and
+    [m.palette.mode], clamped to at least 1 for viewport scrolling. *)
+
+type visual_bounds = {
+  selectable_len : int;
+  total_rows : int;
+  selected_row_pos : int;
+}
+
+val visual_bounds : ?selected:int -> Model.t -> visual_bounds
+(** Total selectable count, total visual row count, and 0-based visual row
+    index of [selected] (defaults to [m.palette.selected]). *)
+
+val compute_scroll_for_selection : selected:int -> Model.t -> int
+(** Compute the next visual-row [palette_scroll_offset] for [selected] in
+    visual-row coordinates matching {!Masc_tui_screens_core.Overlay_palette}. *)
+
 val palette_len : Model.t -> int
 
 val open_palette : Model.t -> Model.palette_mode -> Model.t * Cmd.t list

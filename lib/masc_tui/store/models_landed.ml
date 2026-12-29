@@ -37,7 +37,10 @@ let setting (settings : Wire_models.t) = function
       | Some offer ->
           offer.window = Some max_context
           && Option.fold ~none:true ~some:(Bool.equal offer.takes_tools) tools_support
-          && (Option.is_none efforts || offer.efforts = efforts)
+          && (Option.is_none efforts ||
+              (match offer.unverified_efforts with
+               | Some _ as local -> local = efforts
+               | None -> offer.efforts = efforts))
           && (Option.is_none images_support || offer.takes_images = images_support))
   | Forget_model { service; model } ->
       Option.is_none (description settings ~service ~model)

@@ -1837,8 +1837,34 @@ let test_a_model_is_given_its_levels () =
     check bool "the table is as it was" true (settings (read ()) = settings before))
 ;;
 
-(* What the screen saves where nobody says which levels a model takes: all of
-   them, and the step that asks for one. *)
+let test_reload_local_allowance () =
+  Eio_main.run @@ fun _ ->
+  let model = "local-assumption" in
+  let table levels = describe model ~max_context:64000 ~efforts:(Some levels) in
+  with_file file (fun ~path ~write:_ ~read ->
+    let allowance () =
+      let offers =
+        Runtime_model_offers.of_service (Llm_provider.Catalog_snapshot.current ())
+          (loaded (read ())) own
+      in
+      let target =
+        List.find (fun (o : Runtime_model_offers.t) -> String.equal o.model model) offers.models
+      in
+      Option.map (List.map Llm_provider.Reasoning_effort.to_string) target.unverified_efforts
+    in
+    ignore (saved ~path ~read "declare high" [table [High]; ask_for_high "own" model]);
+    check levels "high was a local allowance" (Some ["high"]) (allowance ());
+    let also =
+      Edit.Set_order
+        { id = "more"; steps = [step "own" model ~effort:Medium]; max_context = None }
+    in
+    ignore (saved ~path ~read "extend only as requested" [table [Medium; High]; also]);
+    check levels "both steps remain available" (Some ["medium"; "high"])
+      (levels_of (read ()) own ~model);
+    check levels "no extra allowance" (Some ["medium"; "high"]) (allowance ()))
+;;
+
+(* Explicitly allowing the entire vocabulary is still a valid configuration. *)
 let every_level_and_a_step service model : Edit.change list =
   [ Describe_model
       { service = Runtime_service.of_name service
@@ -2279,6 +2305,7 @@ let () =
             `Quick
             test_an_undo_no_save_takes_is_not_offered
         ; test_case "a model is given its levels" `Quick test_a_model_is_given_its_levels
+        ; test_case "local allowance after reload" `Quick test_reload_local_allowance
         ; test_case
             "a model of the catalog is given its levels"
             `Quick

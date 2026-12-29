@@ -561,6 +561,48 @@ let test_an_effort_nobody_knows_of_is_written_down () =
     [ mini_is ~efforts:[ Effort_low; Effort_high ] (); main second.spec ]
     (sent_for mixed (Models_choice.turn_manner mixed 5 (choose_mini mixed (Add (In_order "main")))))
 
+let test_local_allowance_on_reopen () =
+  let before = Fixture.settings in
+  let only_high local =
+    let amend (s : service) =
+      if not (String.equal s.name mini.service) then s
+      else
+        { s with offers =
+            List.map (fun (o : offer) ->
+              { o with efforts = Some [ Effort_high ]; unverified_efforts = local }) s.offers }
+    in
+    { before with services = List.map amend before.services }
+  in
+  let open_list = only_high (Some [ Effort_high ]) in
+  let medium = { mini with effort = Some Effort_medium } in
+  let adding settings =
+    Models_choice.start settings (Add (In_order "main"))
+    |> Models_choice.type_text (mini.model ^ " medium")
+  in
+  Alcotest.check changes "a re-opened declaration retains high and adds medium"
+    [ mini_is ~efforts:[ Effort_medium; Effort_high ] ()
+    ; Set_order { order = "main"; steps = specs open_list "main" @ [medium]; max_context = None } ]
+    (sent_for open_list (adding open_list));
+  let closed = only_high None in
+  let can_choose settings =
+    let choice = choose_mini settings (Add (In_order "main")) in
+    Models_choice.current settings choice
+    |> Option.exists (fun line -> Models_choice.takes_effort choice line Effort_medium)
+  in
+  Alcotest.(check bool) "an authoritative list stays closed" false (can_choose closed);
+  let service = "workshop" and model = "replace-this" in
+  let shared =
+    saying open_list "main" 0 (fun spec -> { spec with service; model; effort = Some Effort_medium })
+  in
+  let replace = choose_mini shared (Everywhere { service; model }) in
+  Alcotest.check changes "a replacement retaining medium also preserves high"
+    [ mini_is ~efforts:[ Effort_medium; Effort_high ] ()
+    ; Replace_model
+        { service; model
+        ; with_ = { service; model = mini.model; effort = Keep; thinking = Keep; drops_request = false }
+        } ]
+    (sent_for shared replace)
+
 (* The server goes past it until somebody writes down which efforts it takes. *)
 let test_a_refused_step_is_corrected_as_it_stands () =
   let last refusal =
@@ -854,6 +896,7 @@ let () =
             test_a_job_asks_whether_the_model_takes_tools;
           Alcotest.test_case "an effort nobody knows of" `Quick
             test_an_effort_nobody_knows_of_is_written_down;
+          Alcotest.test_case "local declarations remain editable" `Quick test_local_allowance_on_reopen;
           Alcotest.test_case "a refused step as it stands" `Quick
             test_a_refused_step_is_corrected_as_it_stands;
           Alcotest.test_case "the efforts of an unknown model" `Quick

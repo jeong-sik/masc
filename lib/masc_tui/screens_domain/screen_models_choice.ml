@@ -252,9 +252,16 @@ let about_efforts view choice line =
           ~ko:(Printf.sprintf "모델 설정에 허용할 강도는 %s입니다. 실제 지원 여부는 미확인입니다." names)
           ~en:(Printf.sprintf "Allowed efforts to save for this model are %s. Support is unverified." names) ]
   | None when Models_choice.leaves_efforts_open line ->
-      [ Say.make
-          ~ko:"추론 강도 지원 범위를 확인하지 못했습니다."
-          ~en:"Supported reasoning levels are unverified." ]
+      (match line with
+       | Models_items.Offered { offer = { unverified_efforts = Some stated; _ }; _ } ->
+           let names = String.concat ", " (List.map effort_token stated) in
+           [ Say.make
+               ~ko:(Printf.sprintf "설정에 허용한 강도는 %s입니다. 다른 강도도 미확인 값으로 추가할 수 있습니다." names)
+               ~en:(Printf.sprintf "Local allowance includes %s. New levels remain unverified." names) ]
+       | Offered _ | Listed _ | Written _ ->
+           [ Say.make
+               ~ko:"추론 강도 지원 범위를 확인하지 못했습니다."
+               ~en:"Supported reasoning levels are unverified." ])
   | None -> []
 
 (* Said where the model has to read images and nobody says whether it does. *)

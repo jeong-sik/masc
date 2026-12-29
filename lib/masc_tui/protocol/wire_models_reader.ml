@@ -33,11 +33,15 @@ let billing =
 
 let offer path (o : G.offer) : (offer, string) result =
   let* efforts = optional (each (path ^ ".efforts") effort) o.efforts in
+  let* unverified_efforts =
+    optional (each (path ^ ".unverifiedEfforts") effort) o.unverified_efforts
+  in
   Ok
     {
       model = o.model;
       window = o.window;
       efforts;
+      unverified_efforts;
       thinking_switch = o.thinking_switch;
       takes_tools = o.takes_tools;
       takes_images = o.takes_images;

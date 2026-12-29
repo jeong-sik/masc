@@ -299,8 +299,10 @@ pick a new level and nobody lists the ones it takes, the screen shows which leve
 it will allow in your settings. These are the levels you request and the ones
 already in use by steps the server accepts for that model. A replacement that
 keeps each step's effort carries those levels over. This is a local declaration.
-It does not verify support at the provider. You can add further levels to
-`accepted-reasoning-efforts` after checking them.
+It does not verify support at the provider. When the provider gives no
+independent list, reopening the editor lets you add another level while
+preserving your existing allowance. Catalog and account restrictions stay
+in effect.
 
 ## From the command line
 

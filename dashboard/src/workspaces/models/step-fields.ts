@@ -34,6 +34,8 @@ function Field({ label, note, children }: { readonly label: string; readonly not
 const isOff = (draft: StepDraft, thinks: Thinks): boolean => thinks.thinkingSwitch && draft.effort === NO_EFFORT
 
 function EffortField({ draft, thinks, isApi, onChange }: FieldProps & { readonly thinks: Thinks; readonly isApi: boolean }) {
+  const { stored } = useModels()
+  const declared = offerOf(stored, draft.service, draft.model)?.unverifiedEfforts?.join(', ')
   const taken = thinks.efforts ?? ALL_EFFORTS
   const chosen = isOff(draft, thinks) ? null : draft.effort
   const isTaken = chosen === null || takesEffort(thinks, chosen)
@@ -42,6 +44,11 @@ function EffortField({ draft, thinks, isApi, onChange }: FieldProps & { readonly
   const label = say('추론 강도', 'Effort')
   const note = thinks.efforts
     ? isTaken ? undefined : resolveCopy(EFFORT_NOT_TAKEN)
+    : declared
+      ? say(
+          `이 모델에 허용한 강도는 ${declared}입니다. 다른 강도를 고르면 미확인 값으로 추가합니다.`,
+          `Local allowance includes ${declared}. Selecting another level adds it as unverified.`,
+        )
     : isApi
       ? say(
           '이 모델의 지원 범위는 미확인입니다. 강도를 지정하면 선택한 값과 기존 단계가 쓰는 값을 이 모델의 설정에 저장합니다.',

@@ -106,6 +106,7 @@ type offer = {
   model : string;
   window : int option;
   efforts : effort list option;
+  unverified_efforts : effort list option;
   thinking_switch : bool;
   takes_tools : bool;
   takes_images : bool option;

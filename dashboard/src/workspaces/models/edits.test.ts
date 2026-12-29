@@ -7,7 +7,7 @@ import { setJob, setSeat } from './job-edits'
 import { stepsOf, type ModelStep } from './model-types'
 import { placesOfModel } from './parts'
 import { mergedBy, replaceModel } from './replace-edit'
-import { alsoChanged, draftOf, isUnfinished, mannerLost, usesTools, withAdded, withDraft, withModel, type StepDraft } from './step-draft'
+import { alsoChanged, draftOf, howItThinks, isUnfinished, mannerLost, takesEffort, usesTools, withAdded, withDraft, withModel, type StepDraft } from './step-draft'
 import { assignKeepers } from './who-uses-edits'
 
 const MAIN = { kind: 'order', name: 'main' } as const
@@ -154,6 +154,32 @@ it.each<[string, readonly string[] | null, string | null, readonly string[] | un
   expect([typed.effort, described]).toEqual([
     effort, { change: 'describe_model', service: 'router', model: 'nova', max_context: 200_000, tools_support: true, ...(efforts && { efforts }) },
   ])
+})
+
+it('reopens a local high allowance for step edits and bulk replacement, keeping provider limits closed', () => {
+  const nova = makeStep('router', 'nova', { effort: 'high' })
+  const current = makeStep('router', 'old', { effort: 'medium' })
+  const settings = (unverifiedEfforts: readonly string[] | null) => makeSettings({
+    services: [makeService('router', [makeAccount('r', 0)], {
+      kind: 'API', offers: [makeOffer('nova', { described: true, efforts: ['high'], unverifiedEfforts })],
+    })],
+    orders: [makeOrder('main', [nova, current])],
+  })
+  const before = settings(['high'])
+  const draft = draftOf(before, nova)
+  expect(takesEffort(howItThinks(before, draft), 'medium')).toBe(true)
+  expect(takesEffort(howItThinks(settings(null), draft), 'medium')).toBe(false)
+  const listed = { model: 'nova', efforts: ['high'], takesTools: true, takesImages: null, thinkingSwitch: false, window: null }
+  expect(takesEffort(howItThinks(before, { ...draft, listed }), 'medium')).toBe(false)
+  for (const edit of [
+    putStep(MAIN, place([nova, current], 0), draft, { ...draft, effort: 'medium' }),
+    replaceModel(before, current, draft, {}),
+  ]) {
+    const drawn = edit.draw(before)
+    expect(drawn && edit.changes(drawn, before)[0]).toMatchObject({
+      change: 'describe_model', model: 'nova', efforts: ['medium', 'high'],
+    })
+  }
 })
 
 it('combines selected levels and existing admitted levels without adopting refused ones', () => {

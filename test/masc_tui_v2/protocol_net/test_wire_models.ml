@@ -42,7 +42,7 @@ let answer =
     }],
     "undecided": false,
     "offers": [{ "model": "claude-sonnet-5-6", "window": null, "efforts": null,
-                 "thinkingSwitch": false, "takesTools": true, "takesImages": true, "makesImages": null,
+                 "unverifiedEfforts": null, "thinkingSwitch": false, "takesTools": true, "takesImages": true, "makesImages": null,
                  "described": false }],
     "unknownModelEfforts": ["low", "high"]
   }],

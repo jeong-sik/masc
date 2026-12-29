@@ -8,6 +8,9 @@ type t =
   { model : string
   ; window : int option  (** [None]: whoever picks it has to say. *)
   ; efforts : Runtime_model_thinking.levels
+  ; unverified_efforts : Llm_provider.Reasoning_effort.t list option
+    (** The full local list when a person may add levels. [efforts] still
+        describes the levels a step can request before editing. *)
   ; thinking_switch : bool
     (** As {!Runtime_model_thinking.t} says of the service. An ACP client's
         levels are those {!Runtime_model_services} lists. *)

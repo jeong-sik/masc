@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<7c29d6af5e9a7b5dd645723514088fa2>>
- * @relayHash e2a7c3417a67c807986f9820e2195392
+ * @generated SignedSource<<d9c9906943286be66754871578df62c8>>
+ * @relayHash 59065fca8a92e42b55a63a4d69606cc9
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 9bb5e3d365db57671bfd3f1fcdf881c4b8af594d15589807b71f8ab49b74d732
+// @relayRequestID 05582839fcc205ae12c4c3f25539ededafe46d92ea9b72c075d599dbd6d9fe1e
 
 import { ConcreteRequest } from 'relay-runtime';
 export type ModelBilling = "API_KEY" | "LOCAL" | "SUBSCRIPTION" | "%future added value";
@@ -42,6 +42,7 @@ export type connectionsReadQuery$data = {
         readonly takesImages: boolean | null | undefined;
         readonly takesTools: boolean;
         readonly thinkingSwitch: boolean;
+        readonly unverifiedEfforts: ReadonlyArray<string> | null | undefined;
         readonly window: number | null | undefined;
       }>;
       readonly page: string | null | undefined;
@@ -250,6 +251,13 @@ v3 = [
                 "alias": null,
                 "args": null,
                 "kind": "ScalarField",
+                "name": "unverifiedEfforts",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
                 "name": "thinkingSwitch",
                 "storageKey": null
               },
@@ -309,16 +317,16 @@ return {
     "selections": (v3/*:: as any*/)
   },
   "params": {
-    "cacheID": "e2a7c3417a67c807986f9820e2195392",
-    "id": "9bb5e3d365db57671bfd3f1fcdf881c4b8af594d15589807b71f8ab49b74d732",
+    "cacheID": "59065fca8a92e42b55a63a4d69606cc9",
+    "id": "05582839fcc205ae12c4c3f25539ededafe46d92ea9b72c075d599dbd6d9fe1e",
     "metadata": {},
     "name": "connectionsReadQuery",
     "operationKind": "query",
-    "text": "query connectionsReadQuery {\n  modelConnections {\n    found {\n      service\n      label\n      source\n      keptLogin\n      variable\n      login\n      sameLoginAs\n    }\n    services {\n      service\n      label\n      billing\n      by\n      command\n      installed\n      misdirectedAccounts\n      page\n      connected\n      takesAnother\n      suggested {\n        model\n        effort\n      }\n      offers {\n        model\n        window\n        efforts\n        thinkingSwitch\n        takesTools\n        takesImages\n        makesImages\n        described\n      }\n    }\n  }\n}\n"
+    "text": "query connectionsReadQuery {\n  modelConnections {\n    found {\n      service\n      label\n      source\n      keptLogin\n      variable\n      login\n      sameLoginAs\n    }\n    services {\n      service\n      label\n      billing\n      by\n      command\n      installed\n      misdirectedAccounts\n      page\n      connected\n      takesAnother\n      suggested {\n        model\n        effort\n      }\n      offers {\n        model\n        window\n        efforts\n        unverifiedEfforts\n        thinkingSwitch\n        takesTools\n        takesImages\n        makesImages\n        described\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "9a3bd76e30b953260541b3151961967c";
+(node as any).hash = "31ee3ff95ca83248ce3f2bc01874a5c6";
 
 export default node;

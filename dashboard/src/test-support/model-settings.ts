@@ -52,7 +52,7 @@ export function makeAccount(name: string, place: number | null, over: Partial<Mo
 }
 
 export function makeOffer(model: string, over: Partial<ModelOffer> = {}): ModelOffer {
-  return { model, window: 200_000, efforts: ['low', 'high'], thinkingSwitch: false, takesTools: true, takesImages: null, makesImages: null, described: false, ...over }
+  return { model, window: 200_000, efforts: ['low', 'high'], unverifiedEfforts: null, thinkingSwitch: false, takesTools: true, takesImages: null, makesImages: null, described: false, ...over }
 }
 
 export function makeService(name: string, accounts: readonly ModelAccount[], over: Partial<ModelService> = {}): ModelService {

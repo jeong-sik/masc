@@ -86,8 +86,11 @@ export function draftOf(settings: ModelSettings, step: ModelStep): StepDraft {
 export type Thinks = Pick<ModelOffer, 'efforts' | 'thinkingSwitch'>
 
 /** Of a name nobody has listed, its service says what goes for such names. */
-export const howItThinks = (settings: ModelSettings, { service, model, listed }: ModelRef): Thinks =>
-  offerOf(settings, service, model) ?? listed ?? { efforts: serviceNamed(settings, service)?.unknownModelEfforts, thinkingSwitch: false }
+export function howItThinks(settings: ModelSettings, { service, model, listed }: ModelRef): Thinks {
+  const offer = offerOf(settings, service, model)
+  if (offer?.unverifiedEfforts) return { efforts: listed?.efforts ?? null, thinkingSwitch: offer.thinkingSwitch }
+  return offer ?? listed ?? { efforts: serviceNamed(settings, service)?.unknownModelEfforts, thinkingSwitch: false }
+}
 
 /** Whether a model takes an effort. One nobody has named the efforts of is not refused here, and no effort at all is how a switch is off. */
 export function takesEffort({ efforts, thinkingSwitch }: Thinks, effort: string): boolean {
@@ -230,12 +233,16 @@ export function alsoChanged(settings: ModelSettings, draft: StepDraft, here: Cal
  * declare the levels it asks for and keep levels used by already admitted steps.
  * Refused steps elsewhere and unselected menu items provide no evidence. */
 function effortsToDeclare(before: ModelSettings, draft: StepDraft, calls: readonly ModelStep[]): readonly string[] | undefined {
-  if (serviceNamed(before, draft.service)?.kind !== 'API' || howItThinks(before, draft).efforts) return undefined
+  if (serviceNamed(before, draft.service)?.kind !== 'API') return undefined
+  const local = offerOf(before, draft.service, draft.model)?.unverifiedEfforts
+  const limits = howItThinks(before, draft).efforts
+  if (!local && limits) return undefined
   const levels = (steps: readonly ModelStep[]) =>
     steps.flatMap((step) => (!step.refusal && typeof step.effort === 'string' ? [step.effort] : []))
-  const admitted = new Set(levels(everyStep(before).filter(callsOf(draft))))
+  const admitted = new Set([...(local ?? []), ...levels(everyStep(before).filter(callsOf(draft)))])
   const requested = levels(calls)
-  if (!requested.some((level) => !admitted.has(level))) return undefined
+  const added = requested.filter((level) => !admitted.has(level))
+  if (added.length === 0 || (limits && !added.every((level) => limits.includes(level)))) return undefined
   for (const level of requested) admitted.add(level)
   return ALL_EFFORTS.filter((level) => admitted.has(level))
 }
@@ -267,7 +274,7 @@ export function describeChanges(before: ModelSettings, steps: readonly ModelStep
 function withOffer(service: ModelService, { model, listed }: ModelRef, { window, tools }: Said): ModelService {
   const known = service.offers.find((offer) => offer.model === model)
   const offer: ModelOffer = {
-    ...(known ?? { model, efforts: service.unknownModelEfforts, thinkingSwitch: false, takesImages: null, ...listed, makesImages: null }),
+    ...(known ?? { model, efforts: service.unknownModelEfforts, unverifiedEfforts: null, thinkingSwitch: false, takesImages: null, ...listed, makesImages: null }),
     window,
     takesTools: tools,
     described: true,

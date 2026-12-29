@@ -38,6 +38,21 @@ describe('schedule-relay mappers', () => {
     })
   })
 
+  it.each([
+    ['KEEPER_QUEUE', 'keeper_queue_unavailable'],
+    ['SCHEDULE_LEDGER', 'schedule_ledger_unavailable'],
+  ] as const)('keeps %s unread distinct from an unconsumed wake', (source, expected) => {
+    const row = gqlScheduleRequest({
+      runnerHold: {
+        reason: { __typename: 'ScheduleHoldConsumptionUnavailable', source },
+        observedAtIso: '2026-12-07T01:45:00Z',
+      },
+    })
+    const result = mapRelaySchedulePageResult(gqlScheduledAutomationPageData([row]).scheduledAutomation as PageUnion)
+    expect(result.state).toBe('available')
+    if (result.state === 'available') expect(result.rows[0]?.hold?.kind).toBe(expected)
+  })
+
   it('maps ScheduledAutomationPage across recurrences, definitions, holds, and fail-closed unknown enums', () => {
     const keeperRow = gqlScheduleRequest({
       scheduleId: 'sched-keeper',

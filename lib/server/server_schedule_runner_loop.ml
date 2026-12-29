@@ -38,6 +38,11 @@ let log_schedule_hold_started ({ signal; reason } : Schedule_runner.held) =
        consumed the previous occurrence yet"
       (Schedule_occurrence_id.to_string signal.occurrence_id)
       signal.schedule_id
+  | Schedule_runner.Consumption_unavailable source ->
+    Log.Server.warn
+      "schedule_runner: occurrence=%s schedule_id=%s awaiting consumption evidence from %s"
+      (Schedule_occurrence_id.to_string signal.occurrence_id) signal.schedule_id
+      (Schedule_runner.consumption_source_to_string source)
   | Schedule_runner.Target_intake_fenced { target; fence_owner } ->
     Log.Server.info
       "schedule_runner: occurrence=%s schedule_id=%s held: target keeper=%s \

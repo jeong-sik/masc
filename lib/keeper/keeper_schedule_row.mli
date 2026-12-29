@@ -9,6 +9,13 @@
     so the row of an occurrence older than those is not known as the
     schedule's. *)
 
+val left_in :
+  ?except:string ->
+  Schedule_store.state ->
+  covers:(schedule_instance_id:string -> schedule_id:string -> bool) ->
+  Keeper_event_queue.stimulus -> bool
+(** The selector for a caller that has checked the ledger's provenance. *)
+
 val left_by :
   ?except:string ->
   Workspace.config ->

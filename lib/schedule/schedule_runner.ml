@@ -14,10 +14,15 @@ type start_wait =
   | No_worker
   | In_queue
 
+type consumption_source = Schedule_ledger | Keeper_queue
+
 type hold_reason =
   | Waiting_until of float
   | Previous_occurrence_unconsumed
       (** The target still holds this schedule's previous occurrence (#36213). *)
+  | Consumption_unavailable of consumption_source
+      (** The next tick must establish what is outstanding before replacing
+          any wake. The due time and occurrence identity stay unchanged. *)
   | Target_intake_fenced of
       { target : string
       ; fence_owner : string
@@ -446,6 +451,11 @@ let tick ~consumer ?clock config ~pending_settlements ~now ~retention_days =
       match run_fresh () with Ok result -> Ok result | Error error -> failed error)
 ;;
 
+let consumption_source_to_string = function
+  | Schedule_ledger -> "schedule_ledger"
+  | Keeper_queue -> "keeper_queue"
+;;
+
 let start_wait_to_string = function
   | Target_unread -> "target_unread"
   | No_worker -> "no_worker"
@@ -456,6 +466,9 @@ let hold_reason_to_json = function
   | Waiting_until until -> `Assoc [ "kind", `String "waiting_until"; "until", `Float until ]
   | Previous_occurrence_unconsumed ->
     `Assoc [ "kind", `String "previous_occurrence_unconsumed" ]
+  | Consumption_unavailable source ->
+    `Assoc [ "kind", `String "consumption_unavailable"
+           ; "source", `String (consumption_source_to_string source) ]
   | Target_intake_fenced { target; fence_owner } ->
     `Assoc
       [ "kind", `String "target_intake_fenced"
@@ -474,15 +487,18 @@ let hold_reason_equal left right =
   match left, right with
   | Waiting_until a, Waiting_until b -> Float.equal a b
   | Previous_occurrence_unconsumed, Previous_occurrence_unconsumed -> true
+  | Consumption_unavailable a, Consumption_unavailable b -> a = b
   | ( Target_intake_fenced { target; fence_owner }
     , Target_intake_fenced { target = target'; fence_owner = fence_owner' } ) ->
     String.equal target target' && String.equal fence_owner fence_owner'
   | Target_not_started { target; wait }, Target_not_started { target = target'; wait = wait' } ->
     String.equal target target' && wait = wait'
-  | Waiting_until _, (Previous_occurrence_unconsumed | Target_intake_fenced _ | Target_not_started _)
-  | Previous_occurrence_unconsumed, (Waiting_until _ | Target_intake_fenced _ | Target_not_started _)
-  | Target_intake_fenced _, (Waiting_until _ | Previous_occurrence_unconsumed | Target_not_started _)
-  | Target_not_started _, (Waiting_until _ | Previous_occurrence_unconsumed | Target_intake_fenced _) ->
+  | Consumption_unavailable _, (Waiting_until _ | Previous_occurrence_unconsumed
+                                | Target_intake_fenced _ | Target_not_started _)
+  | Waiting_until _, (Consumption_unavailable _ | Previous_occurrence_unconsumed | Target_intake_fenced _ | Target_not_started _)
+  | Previous_occurrence_unconsumed, (Consumption_unavailable _ | Waiting_until _ | Target_intake_fenced _ | Target_not_started _)
+  | Target_intake_fenced _, (Consumption_unavailable _ | Waiting_until _ | Previous_occurrence_unconsumed | Target_not_started _)
+  | Target_not_started _, (Consumption_unavailable _ | Waiting_until _ | Previous_occurrence_unconsumed | Target_intake_fenced _) ->
     false
 ;;
 

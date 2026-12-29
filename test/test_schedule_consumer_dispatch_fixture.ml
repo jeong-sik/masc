@@ -208,7 +208,7 @@ let schedule_wake_members =
 let schedule_request_members =
   Printf.sprintf
     {|scheduleId scheduleInstanceId status nextDueAt
-      runnerHold { reason { __typename } observedAtIso }
+      runnerHold { reason { __typename ... on ScheduleHoldConsumptionUnavailable { source } } observedAtIso }
       keeperQueueEvidence { status }
       lastWake { %s }|}
     schedule_wake_members

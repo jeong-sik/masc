@@ -1125,6 +1125,7 @@ let test_fenced_purge_settles_on_the_first_tick_after_its_blocker_is_repaired ()
                     | Schedule_runner.Waiting_until _ -> "next delivery boundary"
                     | Schedule_runner.Previous_occurrence_unconsumed ->
                       "previous occurrence"
+                    | Schedule_runner.Consumption_unavailable _ -> "unread"
                     | Schedule_runner.Target_not_started _ -> "not started")
                  result.held);
             check int (label ^ ": the fence owner is asked once per tick")

@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<9602d931b276194d83111fa1c252bb0d>>
- * @relayHash 2aea86214256bb695d37c85e51fddc8f
+ * @generated SignedSource<<8fa7cf4a5f3d1d196e01f64a692f9e9c>>
+ * @relayHash fdd08152127e2c626484fc6779396837
  * @lightSyntaxTransform
  */
 
@@ -8,11 +8,12 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 24ea786a33ba2038bd4e8daf5b865cb9ab26ae27ca381843bab0f664abb66551
+// @relayRequestID d000c509e5ffdf990da1381facf61b1d37eeeeb305a951deb5bb8830df2ce026
 
 import { ConcreteRequest } from 'relay-runtime';
 export type ScheduleActorKind = "AUTOMATED_ACTOR" | "HUMAN_OPERATOR" | "SYSTEM" | "%future added value";
 export type ScheduleDispatchReceiptKind = "KEEPER_RECEIPT_DELIVERED" | "KEEPER_WAKE_ENQUEUED" | "LANE_ACT_HANDED_OVER" | "PATCHBAY_TICK_EMITTED" | "UNRECOGNIZED" | "%future added value";
+export type ScheduleHoldConsumptionSource = "KEEPER_QUEUE" | "SCHEDULE_LEDGER" | "%future added value";
 export type ScheduleHoldStartWait = "IN_QUEUE" | "NO_WORKER" | "TARGET_UNREAD" | "%future added value";
 export type ScheduleKeeperWakeDelivery = "PATCHBAY" | "QUEUE" | "RECEIPT" | "%future added value";
 export type ScheduleKeeperWakeUrgency = "IMMEDIATE" | "LOW" | "NORMAL" | "%future added value";
@@ -157,6 +158,9 @@ export type ScheduledAutomationDetailQuery$data = {
       readonly runnerHold: {
         readonly observedAtIso: string;
         readonly reason: {
+          readonly __typename: "ScheduleHoldConsumptionUnavailable";
+          readonly source: ScheduleHoldConsumptionSource;
+        } | {
           readonly __typename: "ScheduleHoldPreviousOccurrenceUnconsumed";
           readonly previousOccurrenceUnconsumed: boolean;
         } | {
@@ -862,6 +866,20 @@ v20 = [
                             "alias": null,
                             "args": null,
                             "kind": "ScalarField",
+                            "name": "source",
+                            "storageKey": null
+                          }
+                        ],
+                        "type": "ScheduleHoldConsumptionUnavailable",
+                        "abstractKey": null
+                      },
+                      {
+                        "kind": "InlineFragment",
+                        "selections": [
+                          {
+                            "alias": null,
+                            "args": null,
+                            "kind": "ScalarField",
                             "name": "previousOccurrenceUnconsumed",
                             "storageKey": null
                           }
@@ -1006,16 +1024,16 @@ return {
     "selections": (v20/*:: as any*/)
   },
   "params": {
-    "cacheID": "2aea86214256bb695d37c85e51fddc8f",
-    "id": "24ea786a33ba2038bd4e8daf5b865cb9ab26ae27ca381843bab0f664abb66551",
+    "cacheID": "fdd08152127e2c626484fc6779396837",
+    "id": "d000c509e5ffdf990da1381facf61b1d37eeeeb305a951deb5bb8830df2ce026",
     "metadata": {},
     "name": "ScheduledAutomationDetailQuery",
     "operationKind": "query",
-    "text": "query ScheduledAutomationDetailQuery(\n  $scheduleId: String!\n) {\n  scheduledAutomation(scheduleId: $scheduleId) {\n    __typename\n    ... on ScheduledAutomationDetail {\n      scheduleId\n      wakeRetentionPerSchedule\n      request {\n        scheduleId\n        scheduleInstanceId\n        status\n        dueAtIso\n        nextDueAt\n        nextDueAtIso\n        requestedAtIso\n        requestedBy {\n          actorId\n          kind\n        }\n        createdAtIso\n        editedAtIso\n        expiresAt\n        expiresAtIso\n        cancelledAtIso\n        cancellation {\n          cancelledBy {\n            actorId\n          }\n          reason\n        }\n        recurrenceKind\n        recurrenceSummary\n        recurrence {\n          __typename\n          ... on ScheduleRecurrenceOneShot {\n            oneShot\n          }\n          ... on ScheduleRecurrenceInterval {\n            intervalSec\n          }\n          ... on ScheduleRecurrenceDaily {\n            hour\n            minute\n            second\n            timezone\n          }\n          ... on ScheduleRecurrenceCron {\n            expression\n            timezone\n          }\n        }\n        payloadKind\n        payloadKeeperName\n        payloadTarget\n        payloadSummary\n        definition {\n          __typename\n          ... on ScheduleKeeperWakeDefinition {\n            keeperName\n            message\n            title\n            urgency\n            delivery\n            watch {\n              __typename\n              ... on ScheduleGithubRunWatch {\n                url\n              }\n              ... on ScheduleGithubChecksWatch {\n                url\n              }\n            }\n          }\n          ... on ScheduleLaneActDefinition {\n            installationId\n            actionJson\n          }\n          ... on ScheduleOpaquePayloadDefinition {\n            kind\n          }\n        }\n        lastWake {\n          attemptId\n          status\n          settlementKind\n          dueAtIso\n          startedAtIso\n          finishedAtIso\n          error\n          dispatchReceipt {\n            kind\n            rawKind\n          }\n          keeperReactionEvidence {\n            status\n            turnStartedRecordedAtIso\n            turnFinishedRecordedAtIso\n            eventQueueAckRecordedAtIso\n            eventQueueCancelledRecordedAtIso\n            turnFinishedDisposition\n            reason\n          }\n        }\n        keeperQueueEvidence {\n          status\n        }\n        runnerHold {\n          observedAtIso\n          reason {\n            __typename\n            ... on ScheduleHoldPreviousOccurrenceUnconsumed {\n              previousOccurrenceUnconsumed\n            }\n            ... on ScheduleHoldTargetIntakeFenced {\n              target\n            }\n            ... on ScheduleHoldTargetNotStarted {\n              wait\n            }\n            ... on ScheduleHoldWaitingUntil {\n              untilIso\n            }\n          }\n        }\n      }\n      wakes {\n        scheduleId\n        scheduleInstanceId\n        attemptId\n        status\n        settlementKind\n        dueAtIso\n        startedAtIso\n        finishedAtIso\n        error\n        dispatchReceipt {\n          kind\n          rawKind\n        }\n        keeperReactionEvidence {\n          status\n          turnStartedRecordedAtIso\n          turnFinishedRecordedAtIso\n          eventQueueAckRecordedAtIso\n          eventQueueCancelledRecordedAtIso\n          turnFinishedDisposition\n          reason\n        }\n      }\n      priorWakes {\n        scheduleId\n        scheduleInstanceId\n        attemptId\n        status\n        settlementKind\n        dueAtIso\n        startedAtIso\n        finishedAtIso\n        error\n        dispatchReceipt {\n          kind\n          rawKind\n        }\n        keeperReactionEvidence {\n          status\n          turnStartedRecordedAtIso\n          turnFinishedRecordedAtIso\n          eventQueueAckRecordedAtIso\n          eventQueueCancelledRecordedAtIso\n          turnFinishedDisposition\n          reason\n        }\n      }\n    }\n    ... on ScheduledAutomationPage {\n      requestCount\n    }\n    ... on ScheduledAutomationInvalidCursor {\n      detail\n    }\n    ... on ScheduledAutomationInvalidId {\n      detail\n    }\n    ... on ScheduledAutomationNotFound {\n      scheduleId\n    }\n    ... on ScheduledAutomationUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": "query ScheduledAutomationDetailQuery(\n  $scheduleId: String!\n) {\n  scheduledAutomation(scheduleId: $scheduleId) {\n    __typename\n    ... on ScheduledAutomationDetail {\n      scheduleId\n      wakeRetentionPerSchedule\n      request {\n        scheduleId\n        scheduleInstanceId\n        status\n        dueAtIso\n        nextDueAt\n        nextDueAtIso\n        requestedAtIso\n        requestedBy {\n          actorId\n          kind\n        }\n        createdAtIso\n        editedAtIso\n        expiresAt\n        expiresAtIso\n        cancelledAtIso\n        cancellation {\n          cancelledBy {\n            actorId\n          }\n          reason\n        }\n        recurrenceKind\n        recurrenceSummary\n        recurrence {\n          __typename\n          ... on ScheduleRecurrenceOneShot {\n            oneShot\n          }\n          ... on ScheduleRecurrenceInterval {\n            intervalSec\n          }\n          ... on ScheduleRecurrenceDaily {\n            hour\n            minute\n            second\n            timezone\n          }\n          ... on ScheduleRecurrenceCron {\n            expression\n            timezone\n          }\n        }\n        payloadKind\n        payloadKeeperName\n        payloadTarget\n        payloadSummary\n        definition {\n          __typename\n          ... on ScheduleKeeperWakeDefinition {\n            keeperName\n            message\n            title\n            urgency\n            delivery\n            watch {\n              __typename\n              ... on ScheduleGithubRunWatch {\n                url\n              }\n              ... on ScheduleGithubChecksWatch {\n                url\n              }\n            }\n          }\n          ... on ScheduleLaneActDefinition {\n            installationId\n            actionJson\n          }\n          ... on ScheduleOpaquePayloadDefinition {\n            kind\n          }\n        }\n        lastWake {\n          attemptId\n          status\n          settlementKind\n          dueAtIso\n          startedAtIso\n          finishedAtIso\n          error\n          dispatchReceipt {\n            kind\n            rawKind\n          }\n          keeperReactionEvidence {\n            status\n            turnStartedRecordedAtIso\n            turnFinishedRecordedAtIso\n            eventQueueAckRecordedAtIso\n            eventQueueCancelledRecordedAtIso\n            turnFinishedDisposition\n            reason\n          }\n        }\n        keeperQueueEvidence {\n          status\n        }\n        runnerHold {\n          observedAtIso\n          reason {\n            __typename\n            ... on ScheduleHoldConsumptionUnavailable {\n              source\n            }\n            ... on ScheduleHoldPreviousOccurrenceUnconsumed {\n              previousOccurrenceUnconsumed\n            }\n            ... on ScheduleHoldTargetIntakeFenced {\n              target\n            }\n            ... on ScheduleHoldTargetNotStarted {\n              wait\n            }\n            ... on ScheduleHoldWaitingUntil {\n              untilIso\n            }\n          }\n        }\n      }\n      wakes {\n        scheduleId\n        scheduleInstanceId\n        attemptId\n        status\n        settlementKind\n        dueAtIso\n        startedAtIso\n        finishedAtIso\n        error\n        dispatchReceipt {\n          kind\n          rawKind\n        }\n        keeperReactionEvidence {\n          status\n          turnStartedRecordedAtIso\n          turnFinishedRecordedAtIso\n          eventQueueAckRecordedAtIso\n          eventQueueCancelledRecordedAtIso\n          turnFinishedDisposition\n          reason\n        }\n      }\n      priorWakes {\n        scheduleId\n        scheduleInstanceId\n        attemptId\n        status\n        settlementKind\n        dueAtIso\n        startedAtIso\n        finishedAtIso\n        error\n        dispatchReceipt {\n          kind\n          rawKind\n        }\n        keeperReactionEvidence {\n          status\n          turnStartedRecordedAtIso\n          turnFinishedRecordedAtIso\n          eventQueueAckRecordedAtIso\n          eventQueueCancelledRecordedAtIso\n          turnFinishedDisposition\n          reason\n        }\n      }\n    }\n    ... on ScheduledAutomationPage {\n      requestCount\n    }\n    ... on ScheduledAutomationInvalidCursor {\n      detail\n    }\n    ... on ScheduledAutomationInvalidId {\n      detail\n    }\n    ... on ScheduledAutomationNotFound {\n      scheduleId\n    }\n    ... on ScheduledAutomationUnavailable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "7a6500cec3bf0b32bb88cb3dc8cb77a3";
+(node as any).hash = "40534c90c49b581586ab8a571d6f04a5";
 
 export default node;

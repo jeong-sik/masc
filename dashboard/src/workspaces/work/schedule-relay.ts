@@ -189,6 +189,9 @@ const scheduledAutomationPageQuery = graphql`
             observedAtIso
             reason {
               __typename
+              ... on ScheduleHoldConsumptionUnavailable {
+                source
+              }
               ... on ScheduleHoldPreviousOccurrenceUnconsumed {
                 previousOccurrenceUnconsumed
               }
@@ -334,6 +337,9 @@ const scheduledAutomationDetailQuery = graphql`
             observedAtIso
             reason {
               __typename
+              ... on ScheduleHoldConsumptionUnavailable {
+                source
+              }
               ... on ScheduleHoldPreviousOccurrenceUnconsumed {
                 previousOccurrenceUnconsumed
               }
@@ -812,6 +818,16 @@ function mapRelayHoldKind(
 ): ScheduleHoldKind | null {
   if (!reason) return null
   switch (reason.__typename) {
+    case 'ScheduleHoldConsumptionUnavailable':
+      switch (reason.source) {
+        case 'SCHEDULE_LEDGER': return 'schedule_ledger_unavailable'
+        case 'KEEPER_QUEUE': return 'keeper_queue_unavailable'
+        default: {
+          const unnamed: '%future added value' = reason.source
+          void unnamed
+          return null
+        }
+      }
     case 'ScheduleHoldPreviousOccurrenceUnconsumed':
       return 'previous_occurrence_unconsumed'
     case 'ScheduleHoldTargetIntakeFenced':

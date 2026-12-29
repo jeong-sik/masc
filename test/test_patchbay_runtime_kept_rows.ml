@@ -350,7 +350,7 @@ let test_a_queue_storage_failure_keeps_the_task_outbox_row () =
   let queue_path =
     Filename.concat
       (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) "watcher")
-      "event-queue-v19.json"
+      Keeper_event_queue_persistence.snapshot_filename
   in
   mkdir_p queue_path;
   with_installed_runtime ~config (fun () ->
@@ -407,20 +407,6 @@ let test_a_queue_storage_failure_keeps_the_task_outbox_row () =
     "the shutdown-refused event was not queued" 1
     (List.length (queued_events ~config "watcher"))
 
-let query_verification_history ~config ~task_id verification_id =
-  match
-    Masc.Task.Tool.dispatch { config; agent_name = "reviewer"; sw = None }
-      ~name:"masc_task_history"
-      ~args:(`Assoc [ "task_id", `String task_id; "verification_id", verification_id ])
-  with
-  | Some result -> result
-  | None -> Alcotest.fail "task history tool is not routed"
-
-let exact_verification_history ~config ~task_id verification_id =
-  let open Yojson.Safe.Util in
-  let result = query_verification_history ~config ~task_id (`String verification_id) in
-  if not (Tool_result.is_success result) then Alcotest.fail (Tool_result.message result);
-  Tool_result.data result |> member "changes" |> to_list
 
 let test_recovered_submissions_resolve_their_own_handoffs
     ?(ledger_unavailable = true) ~missed_verdict () =
@@ -435,7 +421,7 @@ let test_recovered_submissions_resolve_their_own_handoffs
   let queue_path =
     Filename.concat
       (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) "reviewer")
-      "event-queue-v19.json"
+      Keeper_event_queue_persistence.snapshot_filename
   in
   let producer = "builder-a" in
   let handoff reference : Masc_domain.task_handoff_context =
@@ -601,77 +587,95 @@ when = "any"
 exclude_actor = false
 |};
   let producer = "builder-a" in
-  let task_id = create_one config "Update a source-backed report" in
-  let first_ref = "note:first source" and final_ref = "note:replacement source" in
+  let module Replay = Test_patchbay_runtime_restart in
   let reason = "Find a first-party source" in
-  let handoff ref_ : Masc_domain.task_handoff_context =
-    { summary = ref_; evidence_refs = [ ref_ ]; reason = None; next_step = None
-    ; failure_mode = None; updated_at = None; updated_by = Some producer }
-  in
   let queue_path =
     Filename.concat
       (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) "reviewer")
-      "event-queue-v19.json"
+      Keeper_event_queue_persistence.snapshot_filename
   in
   (match timing with Ready_queue -> () | Blocked_queue -> mkdir_p queue_path);
-  let first = with_installed_runtime ~config (fun () ->
-    submit_for_review ~handoff_context:(handoff first_ref) config ~producer ~task_id)
+  let report n rejections =
+    let task_id = create_one config (Printf.sprintf "Update source-backed report %d" n) in
+    List.init (rejections + 1) (fun revision ->
+      let evidence = Printf.sprintf "note:report-%d-source-%d" n revision in
+      let handoff_context : Masc_domain.task_handoff_context =
+        { summary = evidence; evidence_refs = [evidence]; reason = None; next_step = None
+        ; failure_mode = None; updated_at = None; updated_by = Some producer }
+      in
+      let verification = with_installed_runtime ~config (fun () ->
+        if revision = 0 then submit_for_review ~handoff_context config ~producer ~task_id
+        else resubmit config ~producer ~task_id ~handoff_context) in
+      (match timing with
+       | Ready_queue ->
+           Alcotest.(check bool) "each submission arrives before its verdict" true
+             (List.exists (fun (d : Replay.delivery) ->
+                  String.equal task_id d.task_id && String.equal verification d.verification)
+                (Replay.deliveries ~config))
+       | Blocked_queue -> ());
+      let rejected = revision < rejections in
+      let verdict = if rejected then Masc_domain.Verdict_rejected { reason; flaws = None }
+                    else Masc_domain.Verdict_approved in
+      with_installed_runtime ~config (fun () -> decide_task config ~task_id ~verification_id:verification ~verdict);
+      task_id, verification, rejected, evidence)
+  in
+  (* Two approvals on first submission, one after a rejection, one after two.
+     The workspace mints every verification through the production transition. *)
+  let expected = List.mapi report [0; 1; 0; 2] |> List.concat in
+  let committed = List.map (fun (task_id, id, _, _) -> task_id, id) expected in
+  let delivered () =
+    List.map (fun (d : Replay.delivery) -> d.task_id, d.verification) (Replay.deliveries ~config)
   in
   (match timing with
    | Ready_queue ->
-     Alcotest.(check (list string)) "the first submission immediately reaches the reviewer"
-       [ "immediate" ]
-       (List.map (fun (_, urgency, _) -> urgency) (queued_events ~config "reviewer"))
+       Alcotest.(check (list (pair string string))) "all revisions delivered before any recovery"
+         committed (delivered ());
+       Alcotest.(check (list string)) "every immediate wake reached the reviewer"
+         (List.map (fun _ -> "immediate") expected)
+         (List.map (fun (_, urgency, _) -> urgency) (queued_events ~config "reviewer"))
    | Blocked_queue ->
-     let pending = Patchbay_task_input.head
-       (Workspace.read_backlog config).Masc_domain.patchbay_task_inputs in
-     let held = Option.bind pending (fun row -> row.input.submission_verification_id) in
-     Alcotest.(check (option string)) "the blocked wake retains its original submission"
-       (Some first) held);
-  let final = with_installed_runtime ~config (fun () ->
-    decide_task config ~task_id ~verification_id:first
-      ~verdict:(Masc_domain.Verdict_rejected { reason; flaws = None });
-    let final = resubmit config ~producer ~task_id ~handoff_context:(handoff final_ref) in
-    decide_task config ~task_id ~verification_id:final ~verdict:Masc_domain.Verdict_approved;
-    final)
+       Alcotest.(check int) "no successful delivery while blocked" 0 (List.length (delivered ()));
+       let pending = Patchbay_task_input.pending
+         (Workspace.read_backlog config).Masc_domain.patchbay_task_inputs in
+       let held = List.filter_map (fun (row : Patchbay_task_input.committed) ->
+         Option.map (fun id -> row.input.task_id, id) row.input.submission_verification_id) pending in
+       Alcotest.(check (list (pair string string))) "blocked outbox retains every exact submission"
+         committed held;
+       cleanup_dir queue_path);
+  Replay.restart ~base_path Restore;
+  Alcotest.(check (list (pair string string))) "one recovered wake per committed submission"
+    committed (delivered ());
+  let effects () =
+    (Workspace.read_backlog config).tasks
+    |> List.filter_map (fun (task : Masc_domain.task) ->
+           if task.created_by = Some Replay.keeper_name then Some task.title else None)
+    |> List.sort String.compare
   in
-  (match timing with Ready_queue -> () | Blocked_queue -> cleanup_dir queue_path);
-  let replay () = with_installed_runtime ~config (fun () ->
-    Patchbay_kept_sources.recover_sources ~config) in
-  replay ();
-  replay ();
-  let deliveries = List.filter_map
-    (fun (line : Patchbay_passage.t) ->
-      match line.outcome with
-      | Patchbay_passage.Delivered _ when String.equal line.cable_id "submitted" ->
-        Some (line.envelope.event_id, S.verification_id line.envelope)
-      | Patchbay_passage.Delivered _ | Patchbay_passage.Already_held _
-      | Patchbay_passage.Refused _ | Patchbay_passage.Not_delivered _ -> None)
-    (passage_lines ~config) in
-  Alcotest.(check (list (option string))) "one delivered wake for each submitted verification"
-    [ Some first; Some final ] (List.map snd deliveries);
-  let queued = queued_events ~config "reviewer" in
-  Alcotest.(check (list (pair string string))) "the exact receipts remain queued at immediate urgency"
-    (List.map (fun (id, _) -> id, "immediate") deliveries)
-    (List.map (fun (id, urgency, _) -> id, urgency) queued);
-  let check_history id expected_verdict expected_ref =
+  Alcotest.(check (list string)) "delivery alone makes no follow-up Task" [] (effects ());
+  Replay.restart ~base_path Consume;
+  Replay.restart ~base_path Reopen;
+  Alcotest.(check (list (pair string string))) "restarting after ACK never re-delivers"
+    committed (delivered ());
+  let check_history (task_id, id, rejected, evidence) =
     match exact_verification_history ~config ~task_id id with
-    | [ verdict; submission ] ->
-      Alcotest.(check (pair string string)) "the wake's verification has its own verdict"
-        (id, expected_verdict)
-        (verdict |> member "verification_id" |> to_string,
-         verdict |> member "verdict" |> to_string);
-      Alcotest.(check (list string)) "the wake's submission has its own evidence"
-        [ expected_ref ]
-        (submission |> member "handoff_context" |> member "evidence_refs" |> to_list
-         |> List.map to_string);
-      verdict
+    | [verdict; submission] ->
+        Alcotest.(check (pair string string)) "the wake's verification has its own verdict"
+          (id, if rejected then "rejected" else "approved")
+          (verdict |> member "verification_id" |> to_string,
+           verdict |> member "verdict" |> to_string);
+        Alcotest.(check (list string)) "the wake's submission has its own evidence"
+          [evidence]
+          (submission |> member "handoff_context" |> member "evidence_refs" |> to_list
+           |> List.map to_string);
+        if rejected then
+          Alcotest.(check string) "rejection reason stays with the old submission" reason
+            (verdict |> member "reason" |> to_string);
+        Replay.effect_title ~verification:id ~evidence
     | _ -> Alcotest.fail "expected the exact submission and its verdict"
   in
-  let rejection = check_history first "rejected" first_ref in
-  Alcotest.(check string) "the rejection reason stays with the old submission" reason
-    (rejection |> member "reason" |> to_string);
-  ignore (check_history final "approved" final_ref)
+  let expected_effects = List.map check_history expected |> List.sort String.compare in
+  Alcotest.(check (list string)) "one durable effect for each revision after restart"
+    expected_effects (effects ())
 
 let test_history_deferral_reads_frozen_links_on_the_next_task () =
   with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
@@ -749,10 +753,10 @@ let suites =
             `Quick (test_recovered_submissions_resolve_their_own_handoffs
                       ~ledger_unavailable:false ~missed_verdict:true)
       ; Alcotest.test_case
-            "immediate wakes preserve the rejected and corrected submissions"
+            "immediate submissions reach the reviewer before the verdict and survive a restart"
             `Quick (test_rejection_resubmission_wakes_keep_their_own_evidence Ready_queue)
       ; Alcotest.test_case
-            "replaying a blocked queue preserves the rejected and corrected submissions"
+            "a cold recovery of blocked submissions produces one action per verification"
             `Quick (test_rejection_resubmission_wakes_keep_their_own_evidence Blocked_queue)
       ; Alcotest.test_case
             "history deferral reads frozen links before routing the next Task"

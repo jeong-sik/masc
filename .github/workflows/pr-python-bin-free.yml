@@ -9,9 +9,8 @@ name: PR python assertions (binary-free)
 # regression surfaced only in the release candidate.
 #
 # The suites below need no built binary and no network beyond 127.0.0.1.
-# Measured locally at 2026-11-21 on main 21a49d25c841 they finish in about
-# twelve seconds in total. `test/test_setup_cli.py` is deliberately not here:
-# it requires `--binary` and `--announcer`, so it cannot run before a build.
+# `test/test_setup_cli.py` is deliberately not here: it requires `--binary` and
+# `--announcer`, so it cannot run before a build.
 #
 # PR type-check calls this once for the affected tree. Keep the standalone
 # dispatch for checking a branch without a pull request.
@@ -37,44 +36,56 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Each suite is a process with temporary folders of its own, so they
+          # run side by side, the longest first. One after another they took
+          # 85 s on 2026-12-29, 33 of them in the first. A log is printed whole
+          # when its suite ends. All of them run, and xargs fails if one did.
+          suite() {
+            local log status=0
+            log=$(mktemp)
+            python3 "$@" >"$log" 2>&1 || status=$?
+            {
+              flock 9
+              echo "::group::$* (exit $status)"
+              cat "$log"
+              echo "::endgroup::"
+              [ "$status" = 0 ] || echo "::error::$* ended with status $status"
+            } 9>"$RUNNER_TEMP/printing"
+            return "$status"
+          }
+          export -f suite
           # The exec shim notices suite answers through a http.server it starts
           # on 127.0.0.1; nothing leaves the runner.
-          for suite in \
-            test/test_account_login_transport.py \
-            test/test_release_dashboard_bundle.py \
-            test/test_package_macos_runtime.py \
-            test/test_installer_dependencies.py \
-            test/test_installer_wizard.py \
-            test/test_installer_upgrade.py \
-            test/test_installer_uninstall.py \
-            test/test_install_runtime_setup.py \
-            test/test_onboarding_journey.py \
-            test/test_setup_models.py \
-            scripts/tests/test_coding_eval_swebench.py \
-            scripts/tests/test_contract_harness_cleanup.py \
-            scripts/tests/test_firecracker_compute.py \
-            scripts/tests/test_install_companions_ssot.py \
-            scripts/tests/test_install_radio_gc.py \
-            scripts/tests/test_measure_patchbay_head_stalls.py \
-            scripts/tests/test_package_exec_shim_notices.py \
-            scripts/ci/tests/test_alphatex_native_scope.py \
-            scripts/ci/tests/test_pr_first_run.py \
-            scripts/ci/tests/test_pr_opening_stack.py \
-            scripts/ci/tests/test_pr_type_check_target.py \
-            scripts/ci/tests/test_pr_source_changes.py \
-            scripts/ci/tests/test_pr_targeted_suites.py \
-            scripts/ci/tests/test_release_publication.py \
-            scripts/ci/tests/test_release_shim_source.py \
-            scripts/ci/tests/test_rocq_composition.py \
-            scripts/ci/tests/test_rocq_inventory.py \
-            scripts/ci/tests/test_rocq_report.py \
-            scripts/ci/tests/test_rocq_selection.py \
-            scripts/ci/tests/test_run_tests_without_skips.py
-          do
-            echo "::group::${suite}"
-            python3 "${suite}" -v
-            echo "::endgroup::"
-          done
-          echo "::group::scripts/gen_tui_graphql_query.py --check"
-          python3 scripts/gen_tui_graphql_query.py --check
-          echo "::endgroup::"
+          xargs -L 1 -P "$(nproc)" bash -c 'suite "$@"' suite <<'SUITES'
+          scripts/tests/test_firecracker_compute.py -v
+          test/test_account_login_transport.py -v
+          test/test_release_dashboard_bundle.py -v
+          test/test_package_macos_runtime.py -v
+          test/test_installer_dependencies.py -v
+          test/test_installer_wizard.py -v
+          test/test_installer_upgrade.py -v
+          test/test_installer_uninstall.py -v
+          test/test_install_runtime_setup.py -v
+          test/test_onboarding_journey.py -v
+          test/test_setup_models.py -v
+          scripts/tests/test_coding_eval_swebench.py -v
+          scripts/tests/test_contract_harness_cleanup.py -v
+          scripts/tests/test_install_companions_ssot.py -v
+          scripts/tests/test_install_radio_gc.py -v
+          scripts/tests/test_measure_patchbay_head_stalls.py -v
+          scripts/tests/test_package_exec_shim_notices.py -v
+          scripts/ci/tests/test_alphatex_native_scope.py -v
+          scripts/ci/tests/test_pr_first_run.py -v
+          scripts/ci/tests/test_pr_opening_stack.py -v
+          scripts/ci/tests/test_pr_type_check_target.py -v
+          scripts/ci/tests/test_pr_source_changes.py -v
+          scripts/ci/tests/test_pr_targeted_suites.py -v
+          scripts/ci/tests/test_release_publication.py -v
+          scripts/ci/tests/test_release_shim_source.py -v
+          scripts/ci/tests/test_rocq_composition.py -v
+          scripts/ci/tests/test_rocq_inventory.py -v
+          scripts/ci/tests/test_rocq_report.py -v
+          scripts/ci/tests/test_rocq_selection.py -v
+          scripts/ci/tests/test_run_tests_without_skips.py -v
+          scripts/gen_tui_graphql_query.py --check
+          SUITES

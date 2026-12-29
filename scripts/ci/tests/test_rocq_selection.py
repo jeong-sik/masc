@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "proofs"))
 try:
     import changed_suites
     import proof_inventory
+    import verification_report
 finally:
     sys.path.pop(0)
 
@@ -164,6 +165,16 @@ class ChangedSuitesTest(unittest.TestCase):
             self.commit()
             states.append(changed_suites.state(self.root))
         self.assertEqual(len(set(states)), len(states), states)
+
+    def test_every_file_a_report_binds_belongs_to_the_state(self) -> None:
+        for suite in ("first", "second", "third", "fourth"):
+            for extension in ("ml", "mli"):
+                self.write(f"lib/{suite}/{suite}_laws.{extension}", "code\n")
+        self.commit()
+        rows = (self.root / "proofs/suites.tsv").read_text(encoding="utf-8").replace("\t", "|").splitlines()
+        named = subprocess.run(["git", "ls-files", "--", *changed_suites.INPUTS], cwd=self.root, check=True,
+                               stdout=subprocess.PIPE, text=True).stdout.splitlines()
+        self.assertEqual(set(verification_report.inputs(self.root, rows)) - set(named), set())
 
     def test_a_moved_namespace_leads_its_users_to_other_files(self) -> None:
         self.commit()

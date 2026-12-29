@@ -20,15 +20,13 @@ let readable ~reads_keeper (snapshot : World_memory_snapshot.t) =
          if reads fact then By_id.add fact.fact_id fact facts else facts)
       By_id.empty snapshot.facts
   in
-  let reads_entry =
-    index_entry_readable ~reads_keeper
-      ~facts:(World_memory_snapshot.shared_facts ~reads_keeper snapshot.facts)
+  let visible =
+    World_memory_snapshot.visible ~reads_keeper ~facts:snapshot.facts ~entries:snapshot.entries
   in
   let entries =
     List.fold_left
-      (fun ids (entry : index_entry) ->
-         if reads_entry entry then Ids.add entry.entry_id ids else ids)
-      Ids.empty snapshot.entries
+      (fun ids (entry : index_entry) -> Ids.add entry.entry_id ids)
+      Ids.empty visible.visible_entries
   in
   { facts; entries }
 ;;

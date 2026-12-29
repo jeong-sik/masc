@@ -37,10 +37,13 @@ let contradictions ~facts edges =
 ;;
 
 let of_snapshot ~reads_keeper (snapshot : World_memory_snapshot.t) change_log =
-  let facts = World_memory_snapshot.shared_facts ~reads_keeper snapshot.facts in
+  let visible =
+    World_memory_snapshot.visible ~reads_keeper ~facts:snapshot.facts ~entries:snapshot.entries
+  in
+  let facts = visible.visible_facts in
   { facts
   ; edges = edges_between facts snapshot.edges
-  ; digest = World_memory_digest.for_reader ~reads_keeper snapshot
+  ; digest = World_memory_digest.of_visible visible
   ; last_committed_seq = Result.map (World_memory_changes.reader_head ~reads_keeper snapshot) change_log
   }
 ;;

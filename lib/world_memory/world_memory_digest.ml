@@ -143,14 +143,17 @@ let digest ~revision ~facts ~entries =
     } )
 ;;
 
-let for_reader ~reads_keeper (snapshot : World_memory_snapshot.t) =
-  let facts = World_memory_snapshot.shared_facts ~reads_keeper snapshot.facts in
-  let entries = List.filter (index_entry_readable ~reads_keeper ~facts) snapshot.entries in
+let of_visible ({ visible_facts = facts; visible_entries = entries } : World_memory_snapshot.visible) =
   match newest_seq ~facts ~entries with
   | 0 -> None
   | revision ->
     let (_ : string), digest = digest ~revision ~facts ~entries in
     Some digest
+;;
+
+let for_reader ~reads_keeper (snapshot : World_memory_snapshot.t) =
+  World_memory_snapshot.visible ~reads_keeper ~facts:snapshot.facts ~entries:snapshot.entries
+  |> of_visible
 ;;
 
 let store db ~now ~actor ~header (digest : world_digest) =

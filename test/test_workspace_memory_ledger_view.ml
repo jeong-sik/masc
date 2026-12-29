@@ -337,7 +337,17 @@ let test_a_ledger_read_is_cut_for_its_reader () = with_base (fun base_path ->
     [ other_sentence; joint_sentence; conflict_sentence; exclusion_sentence ];
   Alcotest.(check bool) "a reader keeps what its own Keeper remembers" true
     (String_util.contains_substring cut writer_sentence);
-  let count field = inventory reads_writer |> member field |> to_int in
+  let shown = inventory reads_writer in
+  let count field = shown |> member field |> to_int in
+  (match Ledger.observe ~reads_keeper:reads_writer ~base_path with
+   | Ledger.Available row ->
+     Alcotest.(check string) "the turn and tool identify the same visible ledger"
+       (shown |> member "ledger_sha256" |> to_string) row.ledger_sha256;
+     Alcotest.(check (triple int int int)) "hidden members do not change discovery counts"
+       (count "claim_count", count "conflict_count", count "classified_count")
+       (row.claim_count, row.conflict_count, row.classified_count)
+   | Ledger.Missing -> Alcotest.fail "the saved ledger was not observed"
+   | Ledger.Unavailable detail -> Alcotest.fail detail);
   Alcotest.(check (list int)) "claims, conflicts, exclusions and facts count what is shown"
     [1; 0; 0; 1]
     (List.map count ["claim_count"; "conflict_count"; "excluded_count"; "classified_count"]);
@@ -771,7 +781,8 @@ let test_keeper_sees_only_shared_active_conflicts () = with_base @@ fun base_pat
        Alcotest.(check int) (label ^ " shared claims") claims observation.claim_count
      | Ledger.Missing -> Alcotest.fail "the turn lost the World database"
      | Ledger.Unavailable detail -> Alcotest.fail detail);
-    match V.read ~reads_keeper:reads_all ~base_path |> require_world with
+    let reads_keeper = Masc.Keeper_access.reads_in_turn_of "writer" in
+    match V.read ~reads_keeper ~base_path |> require_world with
     | V.Missing -> Alcotest.fail "the GraphQL view lost the World database"
     | V.Available view ->
       Alcotest.(check int) (label ^ " in the GraphQL view") conflicts

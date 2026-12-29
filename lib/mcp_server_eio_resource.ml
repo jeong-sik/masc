@@ -249,11 +249,8 @@ let read_world_memory_index_json ~sender ~base_path =
   | Error err -> Error (Mcp_error_code.Internal_error, World_memory_db.error_to_string err)
   | Ok snapshot ->
     let reads_keeper = reads_keeper ~sender in
-    let facts = World_memory_snapshot.shared_facts ~reads_keeper snapshot.facts in
-    let entries =
-      List.filter
-        (World_memory_types.index_entry_readable ~reads_keeper ~facts)
-        snapshot.entries
+    let { World_memory_snapshot.visible_entries = entries; _ } =
+      World_memory_snapshot.visible ~reads_keeper ~facts:snapshot.facts ~entries:snapshot.entries
     in
     Ok
       (`Assoc

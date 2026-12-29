@@ -566,17 +566,17 @@ let test_full_living_memory_circulation () =
   let legacy_dir = Filename.concat masc_dir "workspace_memory" in
   Fs_compat.mkdir_p legacy_dir;
   Fs_compat.save_file (Filename.concat legacy_dir "ledger.json") "{invalid-stale-legacy-ledger";
-  (match Masc.Workspace_memory_ledger.observe ~base_path:root with
+  (match Masc.Workspace_memory_ledger.observe ~reads_keeper ~base_path:root with
    | Masc.Workspace_memory_ledger.Available obs ->
      check int "observe reads the three active facts of world_memory.db, not the stale ledger.json" 3
        obs.claim_count;
      (match Masc.World_memory_snapshot.read ~base_path:root () with
-      | Ok { digest = Some digest; _ } ->
-        check string "the version names the committed World digest"
+      | Ok snapshot ->
+        let digest = Masc.World_memory_digest.for_reader ~reads_keeper snapshot |> Option.get in
+        check string "discovery identifies the visible World digest"
           digest.digest_sha256 obs.ledger_sha256;
-        check (option string) "the briefing is the World digest"
+        check (option string) "the briefing is the visible World digest"
           (Some digest.rendered) obs.briefing
-      | Ok { digest = None; _ } -> fail "the committed World digest is missing"
       | Error err -> fail (Masc.World_memory_db.error_to_string err))
    | Masc.Workspace_memory_ledger.Missing | Masc.Workspace_memory_ledger.Unavailable _ ->
      fail "expected Available from lock-free world_memory.db despite stale legacy ledger.json");
@@ -1611,7 +1611,7 @@ let test_world_reader_selection () =
       | Ledger.Unavailable _ -> ()
       | Ledger.Available _ | Ledger.Missing -> fail "blocked World selected another ledger"
     in
-    check_unavailable (Ledger.observe ~base_path);
+    check_unavailable (Ledger.observe ~reads_keeper ~base_path);
     check bool "Keeper fails on blocked World" true
       ((Reader.handle ~keeper_name:"reader" ~base_path ~args:index).disposition =
        Tool_result.Failed Tool_result.Dependency_unavailable);
@@ -1703,8 +1703,20 @@ let test_a_turn_reads_what_its_keeper_may_read () =
     ; "a search", [ "query", `String "Basalt" ]
     ; "a fact read by its id", [ "id", `String fleets_id ]
     ];
+  let config = Masc.Workspace.default_config base_path in
+  let discovery keeper_name =
+    (Masc.Keeper_turn_shared_inputs.observe ~config ~keeper_name ()).workspace_memory
+  in
+  (match discovery "personal" with
+   | Masc.Workspace_memory_ledger.Available { claim_count = 0; briefing = None; _ } -> ()
+   | Available _ | Missing | Unavailable _ -> fail "the fleet's briefing reached a personal turn");
   let own = "Gantry seven opens at dawn." in
   let own_id = remember ~keeper_id:"personal" own in
+  (match discovery "personal" with
+   | Masc.Workspace_memory_ledger.Available { claim_count = 1; briefing = Some body; _ } ->
+     check bool "new visible evidence reaches the turn before the next digest commit" true
+       (String_util.contains_substring body own)
+   | Available _ | Missing | Unavailable _ -> fail "the person's new fact was not visible");
   List.iter
     (fun view ->
        let args = [ "view", `String view ] in
@@ -1859,6 +1871,16 @@ let test_unreadable_records_leave_keeper_memory_read_unchanged () =
     | Tool_result.Completed () -> answer.raw_output
     | Tool_result.Deferred () | Tool_result.Failed _ -> fail answer.raw_output
   in
+  let config = Masc.Workspace.default_config base_path in
+  let discovery () =
+    let turn = Masc.Keeper_turn_shared_inputs.observe ~config ~keeper_name:"personal" () in
+    match turn.workspace_memory with
+    | Masc.Workspace_memory_ledger.Available row ->
+      row.ledger_sha256, row.briefing, row.claim_count, row.conflict_count
+    | Missing -> fail "no discovery for the person's Keeper"
+    | Unavailable detail -> fail detail
+  in
+  let before = discovery () in
   let capture_personal () =
     ( read_raw ~keeper_name:"personal" []
     , read_raw ~keeper_name:"personal" [ "view", `String "index" ]
@@ -1912,6 +1934,15 @@ let test_unreadable_records_leave_keeper_memory_read_unchanged () =
    | Ok (_ : WM_types.world_digest * bool) -> ()
    | Error err -> fail (Masc.World_memory_db.error_to_string err));
   let inv_after_add, idx_after_add, brief_after_add, lib_after_add = capture_personal () in
+  let inventory = Yojson.Safe.from_string inv_before |> member "workspace_memory" in
+  let digest = inventory |> member "digest" in
+  check bool "discovery and the tool describe the same visible records" true
+    (before = (digest |> member "digest_sha256" |> to_string,
+               Some (digest |> member "rendered" |> to_string),
+               inventory |> member "fact_count" |> to_int,
+               inventory |> member "conflict_count" |> to_int));
+  check bool "another Keeper's fact, index and edge leave discovery unchanged" true
+    (before = discovery ());
   let fleet_inv = read_raw ~keeper_name:"fleet-reader" [] in
   check int "fleet-reader sees all 3 readable index entries" 3 (index_count_of fleet_inv);
   check string "personal inventory unchanged after unreadable add" inv_before inv_after_add;

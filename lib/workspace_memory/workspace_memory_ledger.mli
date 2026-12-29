@@ -122,9 +122,8 @@ type observation =
       ; conflict_count : int
       ; classified_count : int
       ; briefing : string option
-            (** The text of the World Memory digest. [None] before the World
-                store has rendered one, and from the Curator ledger, which
-                holds none. *)
+            (** The reader's World Memory digest. [None] when no shared
+                fact or index entry is visible, or for a Curator ledger. *)
       }
 
 type read_source = World_database | Curator_ledger
@@ -133,8 +132,9 @@ val read_source : base_path:string -> (read_source, string) result
 (** Select the Curator only when the World store is absent. A blocked path
     is a failed observation and must not switch the source of evidence. *)
 
-val observe : base_path:string -> observation
-(** Observe the selected source. Read failures return [Unavailable]. *)
+val observe : reads_keeper:(string -> bool) -> base_path:string -> observation
+(** The selected source as this reader sees it. Counts, digest and briefing
+    describe the same visible records. Read failures return [Unavailable]. *)
 
 val observe_curator : base_path:string -> observation
 (** Observe only the file-backed Curator ledger. Its generation can be

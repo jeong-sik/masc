@@ -33,6 +33,19 @@ let shared_facts ~reads_keeper facts =
     facts
 ;;
 
+type visible =
+  { visible_facts : world_fact list
+  ; visible_entries : index_entry list
+  }
+
+let visible ~reads_keeper ~facts ~entries =
+  let visible_facts = shared_facts ~reads_keeper facts in
+  let visible_entries =
+    List.filter (index_entry_readable ~reads_keeper ~facts:visible_facts) entries
+  in
+  { visible_facts; visible_entries }
+;;
+
 let readable_edges db ~reads_fact ~fact_id =
   let* edges = World_memory_rows.edges ~fact_id db in
   let+ kept =

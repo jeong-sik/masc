@@ -51,8 +51,9 @@ let read ~reads_keeper ~base_path =
       World_memory_db.read ~base_path (fun db ->
         let* facts = World_memory_rows.facts ~include_inactive:false db in
         let+ entries = World_memory_rows.index db in
-        let facts = World_memory_snapshot.shared_facts ~reads_keeper facts in
-        let entries = List.filter (index_entry_readable ~reads_keeper ~facts) entries in
+        let { World_memory_snapshot.visible_facts = facts; visible_entries = entries } =
+          World_memory_snapshot.visible ~reads_keeper ~facts ~entries
+        in
         match List.filter (fun (fact : world_fact) -> fact.lifecycle = Canonical) facts, entries with
         | [], [] -> None
         | facts, entries -> Some (render ~facts ~entries))

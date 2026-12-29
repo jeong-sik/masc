@@ -679,10 +679,21 @@ let record_rule_deleted ~base_path ~deleted_by (rule : approval_rule) =
 
 let read_recent_max_rows = Audit_recent_index.max_rows
 
+type resolution_scope = Audit_recent_index.resolution_scope = All_resolutions | Rejections
+
 let resolved_history_event json =
   match Safe_ops.json_string_opt "event" json with
   | Some event -> String.equal event (event_to_string Resolved)
   | None -> false
+;;
+
+let classify_resolution json =
+  if not (resolved_history_event json) then Audit_recent_index.Not_resolved
+  else
+    match Option.bind (Safe_ops.json_string_opt "decision_kind" json) decision_kind_of_string with
+    | Some Decision_approve -> Audit_recent_index.Approved
+    | Some Decision_reject -> Audit_recent_index.Rejected
+    | None -> Audit_recent_index.Invalid_resolution
 ;;
 
 (* One index per store, shared by every read. A read must see
@@ -749,13 +760,13 @@ type recent_arrival =
           advances its own copy and publishes nothing. *)
 
 let advance_recent_index store = function
-  | None -> Audit_recent_index.rebuild ~is_resolution:resolved_history_event store
+  | None -> Audit_recent_index.rebuild ~classify:classify_resolution store
   | Some index ->
     (match Audit_recent_index.advance store index with
      | Error _ as error -> error
      | Ok (Audit_recent_index.Advanced (index, refused)) -> Ok (index, refused)
      | Ok Audit_recent_index.Rebuild_needed ->
-       Audit_recent_index.rebuild ~is_resolution:resolved_history_event store)
+       Audit_recent_index.rebuild ~classify:classify_resolution store)
 ;;
 
 (* Precondition: [flight.started] is already true and [slot.running == Some flight]. *)
@@ -1297,6 +1308,20 @@ let resolved_history_bounds ~limit ~window_minutes =
 
 let newest_resolution (left, _) (right, _) = Float.compare right left
 
+let in_period ~window_start ~now_ts rows =
+  let rec collect acc = function
+    | [] -> Ok (List.stable_sort newest_resolution (List.rev acc))
+    | json :: rest ->
+      (match Safe_ops.json_float_opt "ts" json with
+       | Some ts when Float.is_finite ts ->
+         let acc = if ts >= window_start && ts <= now_ts then (ts, json) :: acc else acc in
+         collect acc rest
+       | Some _ | None ->
+         Error ({ stage = List_recent_resolved; detail = "invalid decision timestamp" } : read_error))
+  in
+  collect [] rows
+;;
+
 let select_turn turn_ref rows =
   match turn_ref with
   | None -> Ok rows
@@ -1313,7 +1338,7 @@ let select_turn turn_ref rows =
     keep [] rows
 ;;
 
-let collect_recent_resolved ~captured ~now_ts ~keepers ~turn_ref ~limit ~window_minutes
+let collect_recent_resolved ~scope ~captured ~now_ts ~keepers ~turn_ref ~limit ~window_minutes
   : (resolved_history, read_error) result
   =
   let empty = resolved_history_empty ~limit ~window_minutes in
@@ -1325,21 +1350,14 @@ let collect_recent_resolved ~captured ~now_ts ~keepers ~turn_ref ~limit ~window_
     | name :: rest ->
       let page =
         Result.bind captured (fun (index, refused) ->
-          Audit_recent_index.recent_resolutions index ~refused ~keeper_name:name)
+          Audit_recent_index.recent_resolutions index ~scope ~refused ~keeper_name:name)
       in
       (match page with
        | Error detail -> Error ({ stage = List_recent_resolved; detail } : read_error)
        | Ok (rows, omitted) ->
          let exhausted = Option.exists (fun ts -> ts >= window_start) omitted in
-         let matches =
-           rows
-           |> List.filter_map (fun json ->
-             match Safe_ops.json_float_opt "ts" json with
-             | Some ts when ts >= window_start -> Some (ts, json)
-             | Some _ | None -> None)
-           |> List.stable_sort newest_resolution
-         in
          let open Result.Syntax in
+         let* matches = in_period ~window_start ~now_ts rows in
          let* matches = select_turn turn_ref matches in
          collect
            { history with
@@ -1352,7 +1370,7 @@ let collect_recent_resolved ~captured ~now_ts ~keepers ~turn_ref ~limit ~window_
   collect empty [] (List.sort_uniq String.compare keepers)
 ;;
 
-let list_recent_resolved_for_keepers ~base_path ~now_ts ~keepers ~limit ~window_minutes =
+let list_recent_resolved_for_keepers ~scope ~base_path ~now_ts ~keepers ~limit ~window_minutes =
   let limit, window_minutes = resolved_history_bounds ~limit ~window_minutes in
   if limit = 0 || List.is_empty keepers
   then Ok (resolved_history_empty ~limit ~window_minutes)
@@ -1360,7 +1378,7 @@ let list_recent_resolved_for_keepers ~base_path ~now_ts ~keepers ~limit ~window_
     (* A busy neighbor must neither displace our decisions nor change the
        counts. Capture one consistent index and merge only authorized tails. *)
     let captured = capture_recent_index ~base_path in
-    collect_recent_resolved ~captured ~now_ts ~keepers ~turn_ref:None ~limit ~window_minutes)
+    collect_recent_resolved ~scope ~captured ~now_ts ~keepers ~turn_ref:None ~limit ~window_minutes)
 ;;
 
 let list_recent_resolved_where ~base_path ~now_ts ~reads_keeper ~turn_ref ~limit ~window_minutes
@@ -1380,7 +1398,7 @@ let list_recent_resolved_where ~base_path ~now_ts ~reads_keeper ~turn_ref ~limit
           | Some detail -> Error ({ stage = List_recent_resolved; detail } : read_error)
           | None -> Ok (resolved_history_empty ~limit ~window_minutes))
        | _ :: _ ->
-         collect_recent_resolved ~captured ~now_ts ~keepers ~turn_ref ~limit ~window_minutes))
+         collect_recent_resolved ~scope:All_resolutions ~captured ~now_ts ~keepers ~turn_ref ~limit ~window_minutes))
 ;;
 
 type resolved_tail =

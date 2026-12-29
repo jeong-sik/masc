@@ -71,7 +71,7 @@ let resolved_identities ~base_path ~principal rows =
   External_activity.gate_identities ~base_path (List.filter_map request rows)
 ;;
 
-let scoped_json ~base_path ~keepers ~decision_route ~principal ~limit ~window_minutes =
+let scoped_json ~scope ~base_path ~keepers ~decision_route ~principal ~limit ~window_minutes =
   let approval_queue, pending = queue_items ~base_path ~keepers ~decision_route in
   (* NDT-OK: HTTP observation boundary; captured once for the pure projection,
      matching [Keeper_gate_tool_events.read]. *)
@@ -79,7 +79,7 @@ let scoped_json ~base_path ~keepers ~decision_route ~principal ~limit ~window_mi
   let recent_resolved, recent_resolved_page, recorded =
     match
       Keeper_approval.Audit.list_recent_resolved_for_keepers
-        ~base_path ~now_ts ~keepers ~limit ~window_minutes
+        ~scope ~base_path ~now_ts ~keepers ~limit ~window_minutes
     with
     | Ok history ->
       ( `List history.resolved_rows
@@ -88,7 +88,8 @@ let scoped_json ~base_path ~keepers ~decision_route ~principal ~limit ~window_mi
     | Error _ -> `Null, `Null, []
   in
   `Assoc
-    [ "identity_operations", `List (pending @ recorded)
+    [ "resolution_scope", `String (match scope with All_resolutions -> "all" | Rejections -> "reject")
+    ; "identity_operations", `List (pending @ recorded)
     ; "approval_queue", approval_queue
     ; "recent_resolved", recent_resolved
     ; "recent_resolved_page", recent_resolved_page

@@ -32,6 +32,7 @@ val approval_resolve_http_error_to_string :
 (** {1 Board / memory / Gate HTTP entries} *)
 
 val scoped_gate_http_json :
+  scope:Keeper_approval.Audit.resolution_scope ->
   base_path:string ->
   keepers:string list ->
   decision_route:(Keeper_approval_queue_rules_types.pending_approval ->

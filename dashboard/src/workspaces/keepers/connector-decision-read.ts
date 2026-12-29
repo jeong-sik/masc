@@ -15,7 +15,7 @@ import { refreshPendingHitl, rereadHitlAfterDecision } from '../../shell/shell-s
 import { readGatePayload } from '../work/approval-input-preview'
 import { answerInput, inputTopic, loadInputRequests, type InputResponse } from './connector-input'
 import { useInputDrafts } from './connector-input-draft'
-import { approvalRow, askRow, inputRow, decisionPage, gatePage, settlementPage, type DecisionPage, type DecisionSource, type TimelineDecision } from './connector-decision-model'
+import { approvalRow, askRow, inputRow, decisionPage, gatePage, settlementPage, type DecisionPage, type DecisionSource, type GateScope, type TimelineDecision } from './connector-decision-model'
 import { readTimelineAsks } from './connector-questions'
 
 type ReadSource = DecisionSource | 'history'
@@ -37,7 +37,7 @@ const followedReads: Readonly<Record<ReadSource, readonly ServerRead[]>> = {
 const labels = { inputs: 'MCP 입력', history: '도구 결정', asks: 'AskUser', approvals: '도구 승인', gate: 'Gate' }
 
 async function load(source: ReadSource, readers: ReadonlySet<string>, personal: boolean,
-  signal: AbortSignal, force: boolean, before?: string): Promise<DecisionPage> {
+  signal: AbortSignal, force: boolean, scope: GateScope, before?: string): Promise<DecisionPage> {
   if (!readers.size) return { rows: [] }
   switch (source) {
     case 'inputs': {
@@ -65,13 +65,22 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
     }
     case 'gate': {
       const path = personal ? '/api/v1/external-activity/mine/gate' : '/api/v1/external-activity/gate'
-      const res = await apiGet(path + (force ? '?force=1' : ''), {
+      const query = new URLSearchParams()
+      if (scope === 'reject') query.set('resolution', 'reject')
+      if (force) query.set('force', '1')
+      const res = await apiGet(path + (query.size ? '?' + query : ''), {
         signal, bodyFormat: 'text', cache: 'no-store',
         // Capture each input token before numeric conversion or duplicate-key collapse.
         decode: text => {
           const raw = readGatePayload(text)
           if (!isRecord(raw)) throw new Error('승인 응답을 확인할 수 없습니다.')
-          return gatePage(decodeGateTimeline(raw), readers, raw.identity_operations)
+          const timeline = decodeGateTimeline(raw)
+          // A pre-upgrade server might ignore the filter and return a
+          // recent page without any rejections. Keep its independent queue.
+          const confirmed = scope === 'reject'
+            ? raw.resolution_scope === 'reject' && !timeline.resolved?.rows.some(row => row.decision !== 'reject')
+            : raw.resolution_scope === undefined || raw.resolution_scope === 'all'
+          return gatePage(confirmed ? timeline : { ...timeline, resolved: null }, readers, raw.identity_operations, scope)
         },
       })
       if (!res.ok) throw new Error(res.error.message)
@@ -99,8 +108,8 @@ function mergeHistory(prior: DecisionPage, snapshot: DecisionPage, before?: stri
 
 // A change while reading invalidates that sample immediately. Finish that
 // read and take one new sample so even shared GET flights cannot revive it.
-function useSource(source: ReadSource, readers: ReadonlySet<string>, personal: boolean, settled?: Set<string>) {
-  const [page, setPage] = useState<DecisionPage | null>(null)
+function useSource(source: ReadSource, readers: ReadonlySet<string>, personal: boolean, settled?: Set<string>, scope: GateScope = 'all') {
+  const [received, publish] = useState<{ scope: GateScope; page: DecisionPage } | null>(null)
   const [pending, setPending] = useState(true)
   const current = useRef<DecisionPage | null>(null)
   const refresh = useRef<() => void>(() => {})
@@ -123,7 +132,7 @@ function useSource(source: ReadSource, readers: ReadonlySet<string>, personal: b
       running = true
       do {
         dirty = false
-        const snapshot = await load(source, readers, personal, ctrl.signal, force, before).catch(() => null)
+        const snapshot = await load(source, readers, personal, ctrl.signal, force, scope, before).catch(() => null)
         if (!active()) return
         // A terminal decision stays final even when a newer head replaces
         // this page, or an observer invalidation supersedes this read.
@@ -147,7 +156,7 @@ function useSource(source: ReadSource, readers: ReadonlySet<string>, personal: b
           }
           current.current = next
           prior = next
-          setPage(next)
+          publish({ scope, page: next })
           setPending(false)
         }
         before = undefined
@@ -181,9 +190,10 @@ function useSource(source: ReadSource, readers: ReadonlySet<string>, personal: b
       reconnect()
       resync()
     }
-  }, [readers, source, personal, settled])
+  }, [readers, source, personal, settled, scope])
+  const page = received?.scope === scope ? received.page : null
   return {
-    pending, page, retry, refresh, older, label: labels[source],
+    pending: pending || !page, page, retry, refresh, older, label: labels[source],
     current: (row: TimelineDecision) => current.current?.rows.includes(row) === true,
   }
 }
@@ -248,14 +258,14 @@ async function send({ decision, keeper, requestId }: TimelineDecision, submissio
   return unconfirmed
 }
 
-export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boolean) {
+export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boolean, gateScope: GateScope = 'all') {
   const epoch = currentSessionEpoch()
   const settled = useMemo(() => new Set<string>(), [readers, personal, epoch])
   const inputs = useSource('inputs', readers, personal)
   const inputDrafts = useInputDrafts(inputs.page, readers, epoch)
   const asks = useSource('asks', readers, personal)
   const approvals = useSource('approvals', readers, personal)
-  const gate = useSource('gate', readers, personal)
+  const gate = useSource('gate', readers, personal, undefined, gateScope)
   const history = useSource('history', readers, personal, settled)
   const sources = { inputs, asks, approvals, gate, history }
   const rows = useMemo(() => [...inputs.page?.rows ?? [], ...asks.page?.rows ?? [], ...gate.page?.rows ?? [],
@@ -339,7 +349,7 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
   }
   const reads = Object.values(sources)
   return {
-    personal, history, rows, reads, submit, sending, canWrite, feedback, drafts, answer, inputDrafts, gateReason, setGateReason,
+    personal, history, gate, rows, reads, submit, sending, canWrite, feedback, drafts, answer, inputDrafts, gateReason, setGateReason,
     dismiss: () => setFeedback(null),
     pending: reads.some(r => r.pending),
     incomplete: reads.some(r => r.page?.issue),

@@ -480,7 +480,7 @@ let test_only_a_decider_gets_the_original_input () =
     Option.iter (fun state ->
       let decision_route = Keeper_approval_reviewer.route ~state ~caller in
       let timeline =
-        Dashboard_gate.scoped_json ~base_path ~keepers:["mine-keeper"]
+        Dashboard_gate.scoped_json ~scope:All_resolutions ~base_path ~keepers:["mine-keeper"]
           ~decision_route ~principal:(Fun.const None) ~limit:10 ~window_minutes:1
         |> member "approval_queue" |> to_list
         |> List.find (fun row -> to_string (member "tool_name" row) = review)

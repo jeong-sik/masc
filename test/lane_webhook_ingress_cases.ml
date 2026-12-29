@@ -338,6 +338,13 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
     (* The owner of a Keeper reads what waits, masked, and may not decide it. *)
     let own = read (personal ^ "?force=1") worker in
     check_rows [target] own;
+    check int "no new Gate authority" 403 (fst (get (operators ^ "?resolution=reject") worker));
+    List.iter (fun query ->
+      check int "refuse unknown or repeated selection" 400 (fst (get (personal ^ query) worker)))
+      [ "?resolution=unknown"; "?resolution=reject&resolution=reject"; "?resolution=reject&keeper=other" ];
+    let rejected = read (personal ^ "?resolution=reject&force=1") worker in
+    check_rows [target] rejected;
+    check string "scope echoed" "reject" Yojson.Safe.Util.(rejected |> member "resolution_scope" |> to_string);
     let check_identity expected json =
       let open Yojson.Safe.Util in
       let targets = member "identity_operations" json |> to_list in

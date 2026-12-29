@@ -157,7 +157,7 @@ let test_scoped_window_accounts_for_out_of_order_appends base_path =
   seed_resolved ~base_path ~ts:(start -. 0.01) ~id:"outside" ();
   fill_decision_window base_path ~ts:(now -. 1.);
   let page minutes =
-    match Audit.list_recent_resolved_for_keepers ~base_path ~now_ts:now
+    match Audit.list_recent_resolved_for_keepers ~scope:All_resolutions ~base_path ~now_ts:now
             ~keepers:[ "beta" ] ~limit:20 ~window_minutes:minutes with
     | Ok history -> history
     | Error error -> fail (Audit.read_error_to_string error)
@@ -199,7 +199,7 @@ let test_scoped_window_follows_retention base_path =
   seed_resolved ~base_path ~ts:(now -. minutes 60) ~id:"edge" ();
   fill_decision_window base_path ~ts:now;
   let exhausted window_minutes =
-    match Audit.list_recent_resolved_for_keepers ~base_path ~now_ts:now
+    match Audit.list_recent_resolved_for_keepers ~scope:All_resolutions ~base_path ~now_ts:now
             ~keepers:[ "beta" ] ~limit:20 ~window_minutes with
     | Ok history -> history.resolved_scan_exhausted
     | Error error -> fail (Audit.read_error_to_string error)
@@ -224,7 +224,7 @@ let test_scoped_history_precedes_pagination base_path =
   seed "beta" 0 "other-account";
   let page keepers =
     match
-      Audit.list_recent_resolved_for_keepers
+      Audit.list_recent_resolved_for_keepers ~scope:All_resolutions
         ~base_path ~now_ts:now ~keepers ~limit:2 ~window_minutes:60
     with
     | Ok history -> history
@@ -241,6 +241,56 @@ let test_scoped_history_precedes_pagination base_path =
   let empty = page [] in
   check int "no names never means the whole workspace" 0 empty.resolved_matched;
   check (list string) "no decisions without ownership" [] (ids empty)
+;;
+
+let test_scoped_rejections base_path =
+  let start = now -. minutes 1440 in
+  let reject keeper id ts =
+    seed_resolved ~base_path ~ts ~keeper ~id ~decision:"reject" ~source:"human_operator" ()
+  in
+  let page limit =
+    match Audit.list_recent_resolved_for_keepers ~scope:Rejections ~base_path ~now_ts:now
+            ~keepers:[ "alpha"; "beta"; "alpha" ] ~limit ~window_minutes:1440 with
+    | Ok history -> history
+    | Error error -> fail (Audit.read_error_to_string error)
+  in
+  reject "beta" "expired" (start -. 1.);
+  reject "alpha" "edge" start;
+  reject "beta" "second" (now -. 90.);
+  reject "beta" "third" (now -. 80.);
+  reject "other" "another-owner" (now -. 70.);
+  reject "alpha" "future" (now +. 1.);
+  fill_decision_window base_path ~ts:(now -. 1.);
+  let first = page 2 in
+  check (list string) "approvals cannot displace the two newest refusals" [ "third"; "second" ] (ids first);
+  check int "count the three authorized refusals before paging" 3 first.resolved_matched;
+  check bool "other outcomes leave rejection coverage intact" false first.resolved_scan_exhausted;
+  check (list string) "the start of the period is included" [ "third"; "second"; "edge" ] (ids (page 20));
+  for i = 1 to Audit.read_recent_max_rows do
+    reject "beta" ("new-" ^ string_of_int i) (now -. 0.5)
+  done;
+  let full = page 20 in
+  check bool "older in-period rejections were omitted" true full.resolved_scan_exhausted;
+  check int "newest page still available" 20 (List.length full.resolved_rows)
+;;
+
+let test_bad_rejection_evidence base_path =
+  let unreadable () =
+    Result.is_error
+      (Audit.list_recent_resolved_for_keepers ~scope:Rejections ~base_path ~now_ts:now
+         ~keepers:[ "beta" ] ~limit:20 ~window_minutes:1440)
+  in
+  let fields =
+    [ "keeper", `String "beta"; "event", `String "resolved"; "decision", `String "approve" ]
+  in
+  append_row ~base_path ~ts:now (`Assoc (("ts", `Float now) :: fields));
+  check bool "a display word cannot substitute for a decision kind" true (unreadable ());
+  (* Make the invalid first decision too old for a shorter period. *)
+  append_row ~base_path ~ts:now (`Assoc (("decision_kind", `String "reject") :: fields));
+  check bool "a missing timestamp is not an empty period" true
+    (Result.is_error
+       (Audit.list_recent_resolved_for_keepers ~scope:Rejections ~base_path ~now_ts:(now +. minutes 10)
+          ~keepers:[ "beta" ] ~limit:20 ~window_minutes:5))
 ;;
 
 let test_scoped_replay base_path =
@@ -268,7 +318,7 @@ let test_scoped_replay base_path =
       check int "all decisions in scope" (List.length decisions) history.resolved_matched;
       check bool "no decision omitted from the scan" false history.resolved_scan_exhausted
   in
-  check_page (Audit.list_recent_resolved_for_keepers ~base_path ~now_ts:now
+  check_page (Audit.list_recent_resolved_for_keepers ~scope:All_resolutions ~base_path ~now_ts:now
                 ~keepers ~limit ~window_minutes);
   check_page (Audit.list_recent_resolved_where ~base_path ~now_ts:now
                 ~reads_keeper:(fun keeper -> List.mem keeper keepers)
@@ -654,6 +704,10 @@ let () =
             (with_store test_scoped_history_precedes_pagination)
         ; test_case "scoped and fleet history retain the same recent decisions" `Quick
             (with_store test_scoped_replay)
+        ; test_case "select authorized rejections before both limits" `Quick
+            (with_store test_scoped_rejections)
+        ; test_case "unknown resolution evidence does not prove absence" `Quick
+            (with_store test_bad_rejection_evidence)
         ; test_case "limit caps rows and matched reports the rest" `Quick
             (with_store test_limit_caps_rows_and_matched_reports_the_rest)
         ; test_case "limit zero yields an empty page" `Quick

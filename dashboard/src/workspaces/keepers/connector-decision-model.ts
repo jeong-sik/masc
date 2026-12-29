@@ -131,12 +131,15 @@ export function settlementPage(raw: unknown, readers: ReadonlySet<string>, befor
   return { ...page, next: raw.next ?? undefined, coverage: '도구 결정 · 이력 저장을 시작한 시점부터 표시' }
 }
 
+export type GateScope = 'all' | 'reject'
+
 export interface DecisionPage {
   readonly rows: readonly TimelineDecision[]
   readonly issue?: string
   readonly temporaryFailure?: boolean
   readonly next?: string
   readonly coverage?: string
+  readonly gateHistory?: { readonly scope: GateScope; readonly windowMinutes: number; readonly partial: boolean }
 }
 
 // Ambiguous addresses cannot accept a decision, even on the first occurrence.
@@ -181,7 +184,7 @@ function identityOperations(raw: unknown) {
 }
 
 export function gatePage({ queue, resolved, rowsLeftOut }: GateTimeline, readers: ReadonlySet<string>,
-  operations: unknown): DecisionPage {
+  operations: unknown, scope: GateScope = 'all'): DecisionPage {
   const problems: string[] = []
   const rows: TimelineDecision[] = []
   const identity = identityOperations(operations)
@@ -205,8 +208,14 @@ export function gatePage({ queue, resolved, rowsLeftOut }: GateTimeline, readers
   if (rowsLeftOut) problems.push('일부 기록 형식 오류')
   const result = decisionPage(rows)
   if (result.issue) problems.push(result.issue)
+  const returned = result.rows.filter(row => row.decision.kind === 'resolved').length
+  const partial = resolved?.partial || rowsLeftOut || !!result.issue
+  const minutes = resolved?.windowMinutes
+  const period = minutes && minutes % 60 === 0 ? `${minutes / 60}시간` : `${minutes}분`
+  const label = scope === 'reject' ? 'Gate 거절' : 'Gate 결정'
   return {
     rows: result.rows, issue: problems.length ? problems.join(' · ') : undefined,
-    coverage: resolved ? `Gate 결정 · 최근 ${resolved.windowMinutes}분${resolved.partial ? ' 중 일부' : ''}` : undefined,
+    coverage: resolved ? `${label} · 최근 ${period}${partial ? ' 중 일부' : ''} · ${returned}건` : undefined,
+    gateHistory: resolved ? { scope, windowMinutes: resolved.windowMinutes, partial } : undefined,
   }
 }

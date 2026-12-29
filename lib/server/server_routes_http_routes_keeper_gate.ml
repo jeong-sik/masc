@@ -304,7 +304,7 @@ let read_gate view state request reqd =
       Access.is_admin_session caller && Result.is_ok (Auth_gate.holds caller Masc_domain.CanAdmin)
     in
     let decision_route = Keeper_approval_reviewer.route ~state:authz ~caller in
-    let scoped names =
+    let scoped scope names =
       (* Resolve the reader before crossing into the executor. *)
       let keepers =
         List.filter (fun keeper -> Access.can_read_keeper_private ~state:authz caller ~keeper) names
@@ -313,19 +313,22 @@ let read_gate view state request reqd =
       Http.Response.json_value_of_work ~request
         ~extra_headers:(("cache-control", "private, no-store") :: admitted_cors_headers request)
         (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-           `OK, scoped_gate_http_json ~base_path ~keepers ~decision_route ~principal))
+           `OK, scoped_gate_http_json ~scope ~base_path ~keepers ~decision_route ~principal))
         reqd
     in
     let timeline read =
       match Uri.query (Uri.of_string request.Httpun.Request.target) with
-      | [] | [ "force", [ "1" ] ] -> read ()
+      | [] | [ "force", [ "1" ] ] -> read Keeper_approval.Audit.All_resolutions
+      | [ "resolution", [ "reject" ] ]
+      | [ "force", [ "1" ]; "resolution", [ "reject" ] ]
+      | [ "resolution", [ "reject" ]; "force", [ "1" ] ] -> read Keeper_approval.Audit.Rejections
       | _ -> refuse `Bad_request "Unsupported Gate timeline query"
     in
     (match view, caller.binding with
      | Personal, Auth_gate.Session _ when Auth_gate.is_human_member caller ->
-       timeline (fun () -> scoped (Keeper_access.owned_keeper_names ~state:authz caller))
+       timeline (fun scope -> scoped scope (Keeper_access.owned_keeper_names ~state:authz caller))
      | Operators, Session _ when can_resolve ->
-       timeline (fun () -> scoped (Keeper_access.visible_keeper_names ~state:authz caller))
+       timeline (fun scope -> scoped scope (Keeper_access.visible_keeper_names ~state:authz caller))
      | (Personal | Operators), (Session _ | Pat _ | Service_credential _ | Player_credential _) ->
        denied ())
 ;;

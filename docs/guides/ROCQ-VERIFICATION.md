@@ -80,7 +80,7 @@ of the proofs that lasted only a few merges can go without a report.
 Open the successful job's run and select `rocq-verification-<sha>-<attempt>`.
 Check the repository, workflow revision, run, attempt and checkout commit
 before trusting the artifact. A failed run is reported on the open
-`main-health` issue.
+`main-health` issue, once for the same inputs.
 
 The `rocq-proofs` job of the [PR type-check workflow](../../.github/workflows/pr-type-check.yml)
 runs on matching pull requests. It runs the verifier tests and checks the

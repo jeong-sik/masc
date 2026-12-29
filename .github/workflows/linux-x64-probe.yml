@@ -42,6 +42,7 @@ on:
           - radio-credit
           - radio-length
           - radio-load
+          - radio-pressure
           - radio-visitors
           - radio-audio
           - radio-latecut
@@ -613,7 +614,7 @@ jobs:
           if-no-files-found: error
 
   radio-load:
-    if: inputs.target == 'radio-load'
+    if: inputs.target == 'radio-load' || inputs.target == 'radio-pressure'
     name: Profile the WebKit publisher against one- and three-page loads
     runs-on: ubuntu-24.04
     timeout-minutes: 16
@@ -657,6 +658,7 @@ jobs:
           umask 077
           pulseaudio --start --exit-idle-time=-1
           driver_name=load
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] && [[ "$(jq -r .inputs.target "$GITHUB_EVENT_PATH")" == radio-pressure ]]; then driver_name=pressure; fi
           "$RUNNER_TEMP/radio/bin/python" -u -B driver/scripts/ci/radio_endurance/"$driver_name".py "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/log.txt"
       - name: Save independent receipts and received streams
         if: ${{ !cancelled() }}

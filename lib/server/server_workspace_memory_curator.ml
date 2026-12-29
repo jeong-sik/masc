@@ -32,7 +32,7 @@ type callback_error = Superseded | Reader_unavailable of string
 
 type lane_stage =
   | Choosing_slot
-  | Waiting_for_slot
+  | Waiting_for_slot of string Exact_lane_walk.wait
   | Measuring_input of string
   | Dispatching_http of string
   | Running_client of string
@@ -120,7 +120,6 @@ let walk_slots ~base_path ~check ~changed ~observe ~schema ~rendered_prompt ~val
       observe stage
     in
     let await_stop () =
-      observe Waiting_for_slot;
       Eio.Condition.loop_no_mutex changed (fun () ->
         match check () with Ok () -> None | Error why -> Some why)
     in
@@ -128,6 +127,7 @@ let walk_slots ~base_path ~check ~changed ~observe ~schema ~rendered_prompt ~val
       (Slots.walk
          ~codex_tools:`None
          ~await_stop
+         ~on_wait:(fun wait -> observe (Waiting_for_slot (Exact_lane_walk.map_wait Slots.id wait)))
          ~net
          ~clock
          ~base_dir:base_path
@@ -1133,7 +1133,23 @@ module Status = struct
         in
         match stage with
         | Choosing_slot -> `Assoc [ "kind", `String "choosing" ]
-        | Waiting_for_slot -> `Assoc [ "kind", `String "waiting_for_slot" ]
+        | Waiting_for_slot { queues; held_count; postponed_count } ->
+          let queue (ids, (snapshot : Llm_provider.Slot_scheduler.snapshot)) =
+            `Assoc
+              [ "slot_ids", `List (List.map (fun id -> `String id) ids)
+              ; "active", `Int snapshot.active
+              ; "max_slots", `Int snapshot.max_slots
+              ; "already_waiting", `Int snapshot.queue_length
+              ]
+          in
+          `Assoc
+            [ "kind", `String "waiting_for_slot"
+            ; "at_start", `Assoc
+                [ "queues", `List (List.map queue queues)
+                ; "held", `Int held_count
+                ; "postponed", `Int postponed_count
+                ]
+            ]
         | Measuring_input id -> at "measuring" id
         | Dispatching_http id -> at "http" id
         | Running_client id -> at "client" id

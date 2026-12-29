@@ -341,6 +341,7 @@ let walk
       ?(codex_tools = `Default)
       ?(cli_images = [])
       ?await_stop
+      ?on_wait
       ~net
       ~clock
       ~base_dir
@@ -378,6 +379,7 @@ let walk
   let result =
     Exact_lane_walk.walk
       ?await_stop:(Option.map (fun await () -> Wait_ended (await ())) await_stop)
+      ?on_wait
       ~now:(fun () -> Eio.Time.now clock)
       ~quota_scope_of
       ~candidate_backpressure_of

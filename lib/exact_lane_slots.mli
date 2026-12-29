@@ -166,7 +166,8 @@ type ('accepted, 'rejection, 'record_error, 'wait_end) walk_result =
 
     [on_failed] hears that a slot failed while others remain, and
     [on_advance] records the move once the next seat is held, as in
-    {!Exact_lane_walk.walk}. [await_stop] ends a wait for a seat there: the
+    {!Exact_lane_walk.walk}. [on_wait] reports its grouped seat observations
+    before queuing. [await_stop] ends a wait for a seat there: the
     walk stops with [Wait_ended] of what it returned.
 
     {b Capture.} Inside a run's {!Exact_lane_slot_capture.with_capture},
@@ -179,6 +180,7 @@ val walk
   -> ?codex_tools:[ `Default | `None ]
   -> ?cli_images:Fusion_official_client.image_input list
   -> ?await_stop:(unit -> 'wait_end)
+  -> ?on_wait:(t Exact_lane_walk.wait -> unit)
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> clock:_ Eio.Time.clock
   -> base_dir:string

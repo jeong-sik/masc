@@ -63,10 +63,11 @@ let visit visited slot seat =
   | Stops -> Walk.Stop slot.id
 ;;
 
-let walk ?await_stop ?(now = Unix.gettimeofday) ?(on_failed = fun ~failed:_ -> Ok ())
+let walk ?await_stop ?on_wait ?(now = Unix.gettimeofday) ?(on_failed = fun ~failed:_ -> Ok ())
       ?(on_advance = fun ~failed:_ ~next:_ -> Ok ()) ?(on_pass = fun _ -> ()) visited slots =
   Walk.walk
     ?await_stop
+    ?on_wait
     ~now
     ~quota_scope_of:(fun slot -> slot.quota_scope)
     ~candidate_backpressure_of:(fun slot -> slot.backpressure)
@@ -515,6 +516,13 @@ let test_a_slot_its_provider_holds_is_passed_and_not_called () =
 let test_a_free_resting_slot_waits_behind_full_slots_nothing_rests () =
   Eio_main.run
   @@ fun _env ->
+  let backpressure =
+    Runtime_candidate_backpressure.create_candidate
+      ~binding:Runtime_candidate_backpressure.Official_client_binding
+  in
+  Runtime_candidate_backpressure.note_rate_limit ~candidate:backpressure ~retry_after:(Some 600.);
+  let seen = ref [] in
+  let on_wait wait = seen := Walk.map_wait (fun slot -> slot.id) wait :: !seen in
   let resting_seats = scheduler () in
   let http = taken_elsewhere () in
   let cli = taken_elsewhere () in
@@ -524,8 +532,9 @@ let test_a_free_resting_slot_waits_behind_full_slots_nothing_rests () =
     (fun () ->
        result
        := Some
-            (walk visited
-               [ make
+            (walk ~on_wait visited
+               [ make ~backpressure "h0" Walk.Http (seats_of (scheduler ())) Answers
+               ; make
                    ~quota_scope:(spent_account "waits-behind-full")
                    "r1"
                    Walk.Http
@@ -541,8 +550,16 @@ let test_a_free_resting_slot_waits_behind_full_slots_nothing_rests () =
   | None -> fail "the walk did not end"
   | Some result ->
     let called, passed = answered result in
+    (match !seen with
+     | [{ Walk.queues; held_count; postponed_count }] ->
+       check (list (list string)) "only the offered candidates shared the wait"
+         [["h1"]; ["c1"]] (List.map fst queues);
+       check (pair int int) "one stated deadline, one candidate set back"
+         (1, 1) (held_count, postponed_count)
+     | _ -> fail "expected one observation for the whole wait");
     check string "the slot whose seat freed first answered" "c1" called;
-    check (list string) "only the full slot ahead of it was passed" [ "full h1" ] passed;
+    check (list string) "the deadline and the full slot are distinct"
+      [ "held h0"; "full h1" ] passed;
     check visits "the resting slot was not visited" [ "c1", true ] !visited;
     check int "the resting slot's seat was not taken" 0 (active resting_seats);
     check int "the other wait was withdrawn" 0 (queued http)

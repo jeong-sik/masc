@@ -33,6 +33,17 @@ type seats =
           it without waiting when no slot with seats ahead of it has a free
           one. *)
 
+type 'slot wait =
+  { queues : ('slot list * Llm_provider.Slot_scheduler.snapshot) list
+      (** The slots sharing each initial wait and that scheduler's
+          occupancy just before joining. *)
+  ; held_count : int  (** Slots passed on a stated deadline in this walk. *)
+  ; postponed_count : int  (** Other candidates the current offer left for later. *)
+  }
+
+val map_wait : ('a -> 'b) -> 'a wait -> 'b wait
+(** Keep only the slot information the reader needs. *)
+
 (** How one visit ended. *)
 type ('value, 'failure, 'stop) visit_end =
   | Answer of 'value  (** The slot answered and the lane accepted the value. *)
@@ -139,6 +150,9 @@ type ('slot, 'value, 'failure, 'stop) walk_result =
     leaves no slot, because the walk then ends at once. It does run when the
     next order holds every slot that remains.
 
+    [on_wait] observes a step that found every offered seat busy. It
+    runs before queuing, with no seat held, and must not block.
+
     [await_stop], when given, runs beside each wait, for a lane whose
     question can end before a seat frees. When it returns, the walk leaves
     every line it stands in, calls nothing more and ends as [Stopped] with
@@ -163,6 +177,7 @@ type ('slot, 'value, 'failure, 'stop) walk_result =
     Cancellation propagates, and a seat the walk holds is returned. *)
 val walk
   :  ?await_stop:(unit -> 'stop)
+  -> ?on_wait:('slot wait -> unit)
   -> now:(unit -> float)
   -> quota_scope_of:('slot -> Runtime_quota_window.scope option)
   -> candidate_backpressure_of:('slot -> Runtime_candidate_backpressure.candidate option)

@@ -12,6 +12,16 @@ type seats =
   | Seats_of of Provider_admission.seat_source
   | Refused_before_seat
 
+type 'slot wait =
+  { queues : ('slot list * Llm_provider.Slot_scheduler.snapshot) list
+  ; held_count : int
+  ; postponed_count : int
+  }
+
+let map_wait f wait =
+  { wait with queues = List.map (fun (slots, snapshot) -> List.map f slots, snapshot) wait.queues }
+;;
+
 type ('value, 'failure, 'stop) visit_end = ('value, 'failure, 'stop) Law.visit_end =
   | Answer of 'value
   | Advance of 'failure
@@ -74,7 +84,7 @@ type 'slot choice =
   ; seat : Provider_admission.seat option
   }
 
-let choose ~seats first rest =
+let choose ~seats ~on_wait first rest =
   let refused called = { called; full = []; seat = None } in
   let source (placed : _ placed) =
     match seats placed.slot with
@@ -89,7 +99,7 @@ let choose ~seats first rest =
       | [] -> Seq.Nil
       | slot :: more -> Seq.Cons (source slot, later more)
     in
-    match Provider_admission.take_first_seat_until initial (later rest) with
+    match Provider_admission.take_first_seat_until ?on_wait initial (later rest) with
     | Ok (called, seat) ->
       { called; full = ahead_of called (first :: rest); seat = Some seat }
     | Error placed ->
@@ -107,13 +117,13 @@ type ('slot, 'stop) next =
    seat that comes as the caller stops is still the walk's to give back, so
    the choice wins over the stop. A cancellation between the grant and the
    end of the race drops the choice, so its seat is given back here. *)
-let choose_or_stop ~seats ~await_stop first rest =
+let choose_or_stop ~seats ~on_wait ~await_stop first rest =
   match await_stop with
-  | None -> Next_call (choose ~seats first rest)
+  | None -> Next_call (choose ~seats ~on_wait first rest)
   | Some await_stop ->
     let granted = ref None in
     let call () =
-      let choice = choose ~seats first rest in
+      let choice = choose ~seats ~on_wait first rest in
       granted := choice.seat;
       Next_call choice
     in
@@ -159,6 +169,7 @@ let visit_called ~visit ~on_advance ~last_failure choice =
 
 let walk
       ?await_stop
+      ?on_wait
       ~now
       ~quota_scope_of
       ~candidate_backpressure_of
@@ -196,9 +207,18 @@ let walk
        a busy slot nothing rests. *)
     match Law.offer ready resting with
     | [] -> Exhausted { passed = List.rev passed; standing = standing ~rests passed }
-    | first :: rest ->
+    | (first :: rest) as offered ->
+      (* Observe the walk's own decisions, without asking about each
+         candidate's standing or resolving its seat a second time. *)
+      let describe report queues =
+        let held_count =
+          List.fold_left (fun n -> function Held _ -> n + 1 | Failed _ -> n) 0 passed
+        in
+        let postponed_count = List.length ready + List.length resting - List.length offered in
+        report (map_wait (fun placed -> placed.slot) { queues; held_count; postponed_count })
+      in
       let choice, stopped =
-        match choose_or_stop ~seats ~await_stop first rest with
+        match choose_or_stop ~seats ~on_wait:(Option.map describe on_wait) ~await_stop first rest with
         | Next_call choice -> choice, None
         | Next_stop stop -> { called = first; full = []; seat = None }, Some stop
       in

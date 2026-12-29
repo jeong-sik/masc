@@ -281,6 +281,25 @@ let test_legacy_holder_preserves_the_physical_ceiling () =
       (fun () -> Provider_admission.with_admission ~config:current (fun () -> ()))
       (fun () ->
         await_queued ~clock ~config:legacy 1;
+        (* The new account has room. Only the physical endpoint blocks
+           this call. Raising before joining must leave the first waiter
+           in place, and no permit or second waiter of our own. *)
+        let exception Observed of Slot_scheduler.snapshot in
+        let on_wait = function
+          | [ [ () ], snapshot ] -> raise (Observed snapshot)
+          | _ -> fail "one blocked seat source"
+        in
+        (match Provider_admission.take_first_seat_until ~on_wait
+                 ((), Provider_admission.Endpoint_seats current) Seq.empty with
+         | exception Observed s ->
+           check (triple int int int) "the physical holder and the existing waiter"
+             (1, 1, 1) (s.max_slots, s.active, s.queue_length)
+         | Ok (_, seat) ->
+           Provider_admission.release_seat seat;
+           fail "the physical endpoint was full"
+         | Error _ -> fail "no refusing source");
+        check int "the failed observation added no waiter" 1
+          (Option.get (Provider_admission.snapshot_for ~config:legacy)).queue_length;
         (match seat_now (Provider_admission.Endpoint_seats rotated) with
          | None -> fail "waiting on a physical endpoint must leave the shared account free"
          | Some seat -> Provider_admission.release_seat seat);
@@ -298,10 +317,13 @@ let test_exact_aliases_queue_once_on_their_shared_account () =
   let b = { a with api_key = Secret.of_string "another-key" } in
   let source name config = name, Provider_admission.Endpoint_seats config in
   let _, holder = take_first_seat (source "a" a) [] in
+  let waits = ref [] in
   Fun.protect ~finally:(fun () -> Provider_admission.release_seat holder) (fun () ->
     Eio.Fiber.both
       (fun () ->
-        let name, seat = take_first_seat (source "a" a) [ source "b" b ] in
+        let on_wait queues = waits := queues :: !waits in
+        let name, seat = Provider_admission.take_first_seat_until ~on_wait
+            (source "a" a) (Seq.return (Ok (source "b" b))) |> Result.get_ok in
         Fun.protect ~finally:(fun () -> Provider_admission.release_seat seat)
           (fun () -> check string "the first available candidate wins" "a" name))
       (fun () ->
@@ -310,7 +332,12 @@ let test_exact_aliases_queue_once_on_their_shared_account () =
         (match Provider_admission.snapshot_for ~config:b with
          | Some snapshot -> check int "one request occupies one queue position" 1 snapshot.queue_length
          | None -> fail "expected shared queue");
-        Provider_admission.release_seat holder))
+        Provider_admission.release_seat holder));
+  match !waits with
+  | [[names, snapshot]] ->
+    check (list string) "the aliases appear in one queue, in order" ["a"; "b"] names;
+    check int "queue count precedes our own enqueue" 0 snapshot.queue_length
+  | _ -> fail "expected one observation of the shared queue"
 ;;
 
 (* Regression for the symmetric N..N+6 dual-scheduler livelock: when a legacy
@@ -1570,7 +1597,8 @@ let test_undemanded_sources_are_not_resolved () =
     check string "first full, second free" "next" owner;
     Provider_admission.release_seat taken;
     let stop = Seq.cons (Error "before dispatch") never in
-    (match Provider_admission.take_first_seat_until a stop with
+    let on_wait _ = fail "a refusal cannot be reported as a wait" in
+    (match Provider_admission.take_first_seat_until ~on_wait a stop with
      | Ok (_, unexpected) ->
        Provider_admission.release_seat unexpected;
        fail "a refusal cannot acquire a later permit"

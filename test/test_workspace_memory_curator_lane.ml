@@ -582,11 +582,25 @@ let test_withdraw_waiting_requests () =
   let blocked visit =
     await_owner clock (fun () ->
       match Curator.Status.read ~base_path with
-      | Ok (Some { activity = Curator.Walking_lane { stage; visit = active; _ }; _ }) ->
-        stage = Curator.Waiting_for_slot && active = visit && queue () > 0
-      | Ok (Some { activity = (Waiting | Reading_stores _ | Preparing_request _
-                              | Recording_answer _); _ })
-      | Ok None | Error _ -> false)
+      | Ok (Some ({ activity = Curator.Walking_lane
+             { stage = Waiting_for_slot _; visit = active; _ }; _ } as state))
+        when active = visit && queue () > 0 ->
+        let open Yojson.Safe.Util in
+        let stage = Curator.Status.to_json state |> member "activity" |> member "stage" in
+        let start = member "at_start" stage in
+        (match member "queues" start |> to_list with
+         | [group] ->
+           check (list string) "only this client was waiting"
+             [runtime_id] (member "slot_ids" group |> to_list |> List.map to_string);
+           let capacity = (Scheduler.snapshot seats).max_slots in
+           check (triple int int int) "usage was captured before the Curator joined"
+             (capacity, capacity, 0)
+             (member "active" group |> to_int, member "max_slots" group |> to_int,
+              member "already_waiting" group |> to_int);
+           check int "the Curator has now joined" 1 (queue ());
+           true
+         | _ -> fail "expected one queue for the busy client")
+      | Ok _ | Error _ -> false)
   in
   let acquired = ref 0 in
   Fun.protect ~finally:(fun () -> for _ = 1 to !acquired do Scheduler.release seats done) @@ fun () ->
@@ -944,7 +958,7 @@ let test_refused_fact_is_set_aside () =
                | Some (Curator.Walking_lane { facts; stage; _ }) ->
                  (match stage with
                   | Curator.Dispatching_http _ -> facts >= 1
-                  | Choosing_slot | Waiting_for_slot | Measuring_input _ | Running_client _ -> false)
+                  | Choosing_slot | Waiting_for_slot _ | Measuring_input _ | Running_client _ -> false)
                | Some
                    ( Curator.Waiting | Curator.Reading_stores _ | Curator.Preparing_request _
                    | Curator.Recording_answer _ )

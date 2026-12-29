@@ -88,7 +88,9 @@ type visit =
 
 type lane_stage =
   | Choosing_slot
-  | Waiting_for_slot
+  | Waiting_for_slot of string Exact_lane_walk.wait
+      (** What was already waiting when no offered seat was available.
+          Several candidates can share a queue. None has won the seat yet. *)
   | Measuring_input of string
   | Dispatching_http of string
   | Running_client of string

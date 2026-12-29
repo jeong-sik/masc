@@ -5,12 +5,13 @@ val authorize_retained_read
   -> bindings:Yojson.Safe.t list
   -> access:Lane_addon_sources.access
   -> Yojson.Safe.t
-  -> (unit, string) result
+  -> (unit, Lane_addon_operation.error) result
 (** Pure read authorization of one retained record against the full binding
     snapshot. The record's own durable [visibility], narrowed by the record
     grants of its [binding], and its [source_access] decide;
     a record that carries neither, or an incarnation that is absent or ambiguous
-    in the snapshot, is refused. Under [Multi_account_zone], a [Keeper_only]
+    in the snapshot, is refused. An unreadable authority remains distinct
+    from a record known to be hidden. Under [Multi_account_zone], a [Keeper_only]
     record is judged with [keeper_caller] via {!Keeper_access} instead of the
     single-user [access] gate. The supplied access is host-owned; no request
     field can set it. No stored bytes are changed. *)

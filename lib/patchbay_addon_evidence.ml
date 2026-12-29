@@ -194,7 +194,8 @@ let observation ~(config : Workspace.config) ~run_id ~installation_id
             (Lane_addon_retained_binding.authorize_retained_read
                ~bindings:(List.map snd inventory.records)
                ~access:Lane_addon_sources.Operator_configuration
-               ~keeper_caller:Keeper_access.Operator_keeper_turn binding)
+               ~keeper_caller:Keeper_access.Operator_keeper_turn binding
+             |> Result.map_error Lane_addon_operation.error_to_string)
         in
         let* package = unreadable (object_field fields "package") in
         let* ports = unreadable (object_field package "outputs") in

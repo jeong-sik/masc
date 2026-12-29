@@ -356,7 +356,12 @@ module Producers = struct
             | [value] as bindings ->
                 let authorized = Lane_addon_retained_binding.authorize_retained_read
                   ~keeper_caller ~bindings ~access value in
-                collect (if Result.is_ok authorized then value :: acc else acc) rest
+                (* A denied worker is invisible. If we cannot decide who
+                   may read it, we cannot choose a different live owner. *)
+                (match authorized with
+                 | Ok () -> collect (value :: acc) rest
+                 | Error (Lane_addon_operation.Policy_rejected _ | Request_rejected _) -> collect acc rest
+                 | Error (Authorization_unread _ | Runtime_failed _) -> Error "subscribed installation unavailable")
             | [] | _ :: _ :: _ -> Error "subscribed installation unavailable"
       in
       collect [] (Hashtbl.find_all index.installations key)

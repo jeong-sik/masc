@@ -354,6 +354,12 @@ let broken_binding_isolated_by_installation () = with_workspace (fun config ->
   check (list string) "only healthy output wakes" ["current"] (wakes ());
   let read () = call config "researcher" (args "read") in
   let pending = receipt (read () |> ok) in
+  producer ~visibility:(`Assoc ["kind",`String "unknown"]) retained "old" 1;
+  check bool "an unreadable owner cannot make another worker the sole candidate" true
+    (Result.is_error (read ()) && Result.is_error (ack config pending));
+  check (list string) "an unresolved reader cannot cause a wake" [] (wakes ());
+  producer ~visibility:(`Assoc ["kind",`String "keeper"; "keeper",`String "other"]) retained "old" 1;
+  check bool "an explicitly hidden worker stays hidden" true (Result.is_ok (read ()));
   save_record (record ~id:"old" ~installation:"documents");
   check bool "a fault for this installation blocks an acknowledgement" true
     (Result.is_error (ack config pending));

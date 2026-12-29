@@ -224,21 +224,16 @@ let last_observed bindings =
     | (Some _ | None), (Lane_addon_superseded.Minted _ | Lane_addon_superseded.Unminted) -> last)
     Installation_map.empty bindings
 let authorize_retained_read ~keeper_caller ~bindings ~access json =
-  let* fields = Lane_addon_json.object_ json in
-  let* id = Lane_addon_json.text fields "instance_id" in
+  let* fields = Lane_addon_operation.runtime_result (Lane_addon_json.object_ json) in
+  let* id = Lane_addon_operation.runtime_result (Lane_addon_json.text fields "instance_id") in
   match List.filter (function `Assoc f -> List.assoc_opt "instance_id" f = Some (`String id) | _ -> false) bindings with
   | [`Assoc stored] ->
       (match read_authority stored with
        | Ok visibility ->
-           Result.map_error
-             Lane_addon_operation.error_to_string
-             (Lane_addon_visibility.require_visibility_for_caller
-                ~access
-                ~keeper_caller
-                ~scope:Keeper_access_scope.Private_read
-                visibility)
-       | Error reason -> Error (retained_fault_message reason))
-  | _ -> Error "retained instance identity is ambiguous or absent"
+           Lane_addon_visibility.require_visibility_for_caller
+             ~access ~keeper_caller ~scope:Keeper_access_scope.Private_read visibility
+       | Error reason -> Error (Lane_addon_operation.Authorization_unread (retained_fault_message reason)))
+  | _ -> Error (Lane_addon_operation.Runtime_failed "retained instance identity is ambiguous or absent")
 
 (* A terminal fault holds no worker, but its own fields still say which
    runtime wrote persistent state, so [preserve_state_owner] reads them. *)

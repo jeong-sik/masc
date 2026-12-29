@@ -89,10 +89,15 @@ export function useCableConnection(input: CableConnectionInput) {
     }),
     [utilities, cables, isAdmin, owned, peerEnabledPatches],
   )
-  const receiver = receivingJacks.pointer ?? receivingJacks.focus
-  const target = useMemo(() => armedOutJack === null || receiver === null
-    ? null : { jack: receiver, compatibility: check(armedOutJack, receiver) },
-  [armedOutJack, receiver, check])
+  const receiver = receivingJacks[receivingJacks.latestInput] ?? receivingJacks.pointer ?? receivingJacks.focus
+  // With a pointer position, the cord can only snap to a jack under the pointer.
+  const ghostReceiver = receivingJacks.pointer ?? (pointer === null ? receivingJacks.focus : null)
+  const [target, ghostTarget] = useMemo(() => {
+    const aimAt = (jack: string | null) => armedOutJack === null || jack === null
+      ? null : { jack, compatibility: check(armedOutJack, jack) }
+    const guideTarget = aimAt(receiver)
+    return [guideTarget, ghostReceiver === receiver ? guideTarget : aimAt(ghostReceiver)] as const
+  }, [armedOutJack, check, ghostReceiver, receiver])
 
   /** Plugs a cable in. With no patch yet, the cable starts an unsaved one.
    *  False when the pair is refused; the reason is then shown. */
@@ -143,16 +148,13 @@ export function useCableConnection(input: CableConnectionInput) {
   /** The cable in hand, drawn from its jack to the pointer. */
   const ghostWire = useMemo<GhostWireState | null>(() => {
     if (armedOutJack === null) return null
-    // The guide can return to the focused jack after the pointer leaves.
-    // Once the cord follows the pointer, only a jack under it can catch it.
-    const ghostTarget = pointer === null || receivingJacks.pointer !== null ? target : null
     return {
       fromJack: armedOutJack,
       pointer,
       snappedInJack: ghostTarget?.compatibility.ok ? ghostTarget.jack : null,
       compatible: ghostTarget?.compatibility.ok ?? true,
     }
-  }, [armedOutJack, pointer, receivingJacks.pointer, target])
+  }, [armedOutJack, pointer, ghostTarget])
 
   return { begin, check, connect, trackPointer, drag, ghostWire, target }
 }

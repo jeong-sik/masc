@@ -77,7 +77,7 @@ describe('the stages and pictures of a patch', () => {
     expect(document.activeElement).toBe(inspector)
     await act(async () => { fireEvent.keyDown(inspector, { key: 'Escape' }) })
     expect(rack.queryByRole('complementary', { name: '선택한 연결' })).toBeNull()
-    expect(document.activeElement).toBe(wire)
+    await waitFor(() => expect(document.activeElement).toBe(wire))
 
     // Taking out the wire sends the edited document to be laid out.
     await act(async () => { fireEvent.keyDown(wire, { key: 'Enter' }) })

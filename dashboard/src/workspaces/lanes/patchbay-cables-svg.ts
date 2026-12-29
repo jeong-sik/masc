@@ -509,7 +509,7 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
 
             <path
               className="pb-cable-hit"
-              data-pb-wire="true"
+              data-pb-wire=${item.cable.id}
               d=${item.pathD}
               role="button"
               tabIndex=${0}

@@ -251,6 +251,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const focusTracePicker = useRef(false)
   const inspectorFocus = useRef<string | null>(null)
   const cableInspectorRef = useRef<HTMLElement>(null)
+  const cableSettingsRef = useRef<HTMLDivElement>(null)
+  const pendingCableFocus = useRef<{ readonly scene: string; readonly cableId: string } | null>(null)
   const approvalRulesRef = useRef<HTMLDetailsElement>(null)
   const approvalRouteRef = useRef<HTMLElement>(null)
   // The rack alone fills the window (a CSS overlay, not the browser's Fullscreen API, so toasts stay visible).
@@ -304,20 +306,36 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // scope even when the picker was invoked by an older render.
   const cablePickPolicy = useRef<(id: string) => void>(() => {})
   const onPickCable = useCallback((id: string) => cablePickPolicy.current(id), [])
-  const focus = useCableFocus([epoch, draftId, presetId, walkthroughId, rackView].join('|'), onPickCable)
+  const rackScene = [epoch, draftId, presetId, walkthroughId, rackView].join('|')
+  const focus = useCableFocus(rackScene, onPickCable)
   const { armedOutJack, selectedCableId, dropCable, selectCable } = focus
   const closeCableSettings = useCallback((returnFocus: boolean) => {
-    if (returnFocus) {
-      const wire = rackPanelRef.current?.querySelector<SVGElement>('[data-pb-wire][aria-pressed="true"]')
-      wire?.focus()
-      if (wire == null || wire.ownerDocument.activeElement !== wire) rackTitleRef.current?.focus()
+    if (returnFocus && selectedCableId !== null) {
+      pendingCableFocus.current = { scene: rackScene, cableId: selectedCableId }
     }
     selectCable(null)
-  }, [selectCable])
+  }, [rackScene, selectCable, selectedCableId])
   const dismissCableSettings = useCallback(() => {
+    const settings = cableSettingsRef.current
     const inspector = cableInspectorRef.current
-    closeCableSettings(inspector !== null && inspector.contains(inspector.ownerDocument.activeElement))
+    const active = settings?.ownerDocument.activeElement
+    closeCableSettings(active != null && (active === inspector || settings?.contains(active) === true))
   }, [closeCableSettings])
+  useLayoutEffect(() => {
+    const pending = pendingCableFocus.current
+    if (selectedCableId !== null || pending === null) return undefined
+    pendingCableFocus.current = null
+    if (pending.scene !== rackScene) return undefined
+    // Remeasurement can remove the wire if deselecting hides an endpoint again.
+    const frame = window.requestAnimationFrame(() => {
+      const rack = rackPanelRef.current
+      if (rack === null || rack.ownerDocument.activeElement !== rack.ownerDocument.body) return
+      const wire = rack.querySelector<SVGElement>(`[data-pb-wire="${CSS.escape(pending.cableId)}"]`)
+      wire?.focus()
+      if (wire === null || rack.ownerDocument.activeElement !== wire) rackTitleRef.current?.focus()
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [rackScene, selectedCableId])
   // A cable in hand hides the module card: it would sit over the jacks being aimed at.
   const moduleSummary = useModuleSummary(armedOutJack !== null)
   useEffect(() => {
@@ -1186,6 +1204,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       return html`
         <${CableStrip}
           cable=${selectedCable}
+          settingsRef=${cableSettingsRef}
           locked=${rights.shapeLocked}
           walks=${draft?.walks ?? []}
           judges=${draft?.judges ?? []}

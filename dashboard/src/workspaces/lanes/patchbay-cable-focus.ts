@@ -5,8 +5,13 @@ import type { Point2D } from './patchbay-cables-svg'
 
 export type ReceivingJackInput = 'pointer' | 'focus'
 
-type ReceivingJacks = Readonly<Record<ReceivingJackInput, string | null>>
-const NO_RECEIVING_JACKS: ReceivingJacks = { pointer: null, focus: null }
+interface ReceivingJacks {
+  readonly pointer: string | null
+  readonly focus: string | null
+  readonly latestInput: ReceivingJackInput
+}
+
+const NO_RECEIVING_JACKS: ReceivingJacks = { pointer: null, focus: null, latestInput: 'pointer' }
 
 export interface CableFocus {
   /** The 내보냄 jack whose cable is in hand, or null. */
@@ -85,7 +90,8 @@ export function useCableFocus(scene: string, onPick: (cableId: string) => void):
     dropCable,
     enterInJack: (input, jack) => {
       if (armedOutJack !== null) {
-        setReceivingJacks(current => current[input] === jack ? current : { ...current, [input]: jack })
+        setReceivingJacks(current => current[input] === jack && current.latestInput === input
+          ? current : { ...current, [input]: jack, latestInput: input })
       }
     },
     leaveInJack: (input, jack) => {

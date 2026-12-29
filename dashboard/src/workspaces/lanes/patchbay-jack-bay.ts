@@ -213,7 +213,11 @@ function inSocket(port: BayPort, shelf: JackShelf, module: string, jacks: RackJa
       onBlur=${() => jacks.onLeaveIn('focus', port.jack)}
       onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
         e.stopPropagation()
-        if (compat?.ok === false) e.currentTarget.focus({ preventScroll: true })
+        if (compat?.ok === false) {
+          const button = e.currentTarget
+          button.focus({ preventScroll: true })
+          if (button.ownerDocument.activeElement === button) jacks.onEnterIn('focus', port.jack)
+        }
         jacks.onClickIn(port.jack)
       }}
     >

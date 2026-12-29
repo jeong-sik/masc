@@ -833,7 +833,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                     key=${wire.cableId}
                     className="pb-stage-wire"
                     data-testid=${`pb-stage-wire-${wire.cableId}`}
-                    data-pb-wire=${drawn?.behind ? undefined : 'true'}
+                    data-pb-wire=${drawn?.behind ? undefined : wire.cableId}
                     data-geometry=${wire.geometry}
                     data-tone=${tone}
                     data-activity=${pulses?.[0]?.kind}

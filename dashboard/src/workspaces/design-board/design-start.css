@@ -11,8 +11,8 @@
   padding: clamp(var(--sp-4), 3cqi, var(--sp-6));
   color: var(--db-ink);
   background: var(--db-beam);
-  border-radius: 6px;
-  box-shadow: 0 6px 18px rgb(0 0 0 / 0.15);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-2);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -23,16 +23,22 @@
   gap: var(--sp-1);
   padding: var(--sp-1);
   background: var(--db-soft);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 
 .db-brief-kinds button {
   min-height: 44px;
   padding: var(--sp-1);
-  border-radius: 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   font-weight: 600;
   font-size: var(--fs-14);
   word-break: keep-all;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+
+.db-brief-kinds button:hover:not([aria-pressed="true"]) {
+  background: color-mix(in oklch, var(--db-ink) 10%, transparent);
 }
 
 .db-brief-kinds button[aria-pressed="true"] {
@@ -72,12 +78,22 @@
   width: 100%;
   min-height: 46px;
   padding-inline: var(--sp-3);
-  border-radius: 4px;
+  border: 1px solid color-mix(in oklch, var(--db-ink) 16%, transparent);
+  border-radius: var(--radius-sm);
   background: var(--db-soft);
   color: var(--db-ink);
   font-size: var(--fs-16);
   font-weight: 400;
   text-overflow: ellipsis;
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+
+.db-start select:focus-visible,
+.db-start .db-reference input[type="url"]:focus-visible {
+  border-color: var(--db-focus);
+  outline: 3px solid var(--db-focus);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 2px var(--db-focus-gap);
 }
 
 .db-start :is(p button, a) {
@@ -108,8 +124,8 @@
 .db-start-reference > .db-hand.db-reference {
   max-height: none;
   padding: var(--sp-3);
-  border: 1px solid rgb(255 255 255 / 0.14);
-  border-radius: 4px;
+  border: 1px solid color-mix(in oklch, var(--db-ink) 16%, transparent);
+  border-radius: var(--radius-sm);
 }
 
 .db-start .db-file {
@@ -124,7 +140,8 @@
   color: var(--db-ink);
   background: var(--db-soft);
   border: 1px solid var(--db-quiet);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 
 .db-start-ref-summary {
@@ -139,7 +156,7 @@
   width: 40px;
   height: 40px;
   overflow: hidden;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--db-paper);
   flex: none;
 }
@@ -154,5 +171,25 @@
 @container db-room (width < 520px) {
   .db-start-send button {
     width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .db-brief-kinds button,
+  .db-start select,
+  .db-start .db-reference input[type="url"] {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] :is(.db-brief-kinds button, .db-start select, .db-start .db-reference input[type="url"]) {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .db-brief-kinds button[aria-pressed="true"] {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }

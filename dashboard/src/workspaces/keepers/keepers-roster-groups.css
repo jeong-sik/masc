@@ -8,6 +8,7 @@
   min-height: 30px;
   padding: var(--sp-1) var(--sp-3) 0;
   border: none;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--fg-2);
   font-size: var(--fs-11);
@@ -15,14 +16,21 @@
   text-align: left;
   cursor: pointer;
   min-width: 0;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 
-.ap-shell[data-mobile="true"] .kp-roster-group {
+:where(:root[data-mobile="true"]) .kp-roster-group {
   min-height: var(--mobile-touch-target-min);
 }
 
 .kp-roster-group:hover {
+  background: var(--bg-2);
   color: var(--fg-1);
+}
+
+.kp-roster-group:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 /* The mark and the thread below it take the group's colour, which it has from its name. */
@@ -173,6 +181,7 @@
   display: grid;
   place-items: center;
   flex: 1 1 0;
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
   background: var(--bg-2);
   color: var(--fg-2);
@@ -180,6 +189,7 @@
 }
 
 .kp-roster-place[data-drop="true"] {
+  border: 1px dashed var(--focus);
   background: var(--selection-bg);
   color: var(--fg-1);
 }
@@ -207,4 +217,26 @@
   margin: 0;
   color: var(--err-fg);
   font-size: var(--fs-11);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kp-roster-group,
+  .kp-roster-group-mark {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] {
+  .kp-roster-group,
+  .kp-roster-group-mark {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .kp-roster-place[data-drop="true"],
+  .kp-roster-grouped[data-drop="true"] {
+    outline: 2px dashed Highlight;
+    outline-offset: -2px;
+  }
 }

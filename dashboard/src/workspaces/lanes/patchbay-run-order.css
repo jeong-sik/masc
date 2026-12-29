@@ -55,8 +55,9 @@
   min-width: 0;
   padding: var(--sp-2);
   background-color: var(--pb-surface);
-  border-radius: var(--radius-sm);
-  border-block-start: 2px solid color-mix(in srgb, var(--stage) 60%, var(--pb-hairline));
+  border: 1px solid var(--pb-hairline);
+  border-radius: var(--radius-md);
+  border-block-start: 2px solid color-mix(in oklch, var(--stage) 60%, var(--pb-hairline));
 }
 .pb-run-order [data-stage="approval"] { border-block-start-style: dashed; }
 .pb-run-order [data-stage="approval"], .pb-run-order [data-tone="wait"] { --stage: var(--pb-ochre); }
@@ -79,7 +80,7 @@
   inline-size: 1.55em;
   line-height: 1.55;
   border-radius: 50%;
-  background-color: color-mix(in srgb, var(--stage) 12%, transparent);
+  background-color: color-mix(in oklch, var(--stage) 12%, transparent);
 }
 
 .pb-run-events li {
@@ -90,10 +91,14 @@
   padding: var(--sp-1) var(--sp-2);
   border-inline-start: 2px solid transparent;
   border-block-end: 1px solid var(--pb-hairline);
+  transition: background-color var(--t-fast) var(--ease);
+}
+.pb-run-events li:hover {
+  background: var(--pb-surface-hover);
 }
 .pb-run-events li[data-follow-up] {
   border-inline-start-color: var(--pb-blue);
-  background: color-mix(in srgb, var(--pb-blue) 5%, transparent);
+  background: color-mix(in oklch, var(--pb-blue) 5%, transparent);
 }
 .pb-run-events li[data-follow-up] > span { color: var(--pb-blue); }
 .pb-run-events time { color: var(--pb-muted); }
@@ -114,9 +119,29 @@
   .pb-run-events li { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .pb-run-events :is(code, strong):empty { display: none; }
 }
-.ap-shell[data-mobile="true"] .pb-run :is(.pb-btn, .pb-dsl-select, a) {
+:where(:root[data-mobile="true"]) .pb-run :is(.pb-btn, .pb-dsl-select, a) {
   display: inline-flex;
   align-items: center;
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pb-run-events li {
+    transition: none;
+  }
+}
+:root[data-reduce-motion="on"] .pb-run-events li {
+  transition: none;
+}
+@media (forced-colors: active) {
+  .pb-run-order li {
+    border-color: CanvasText;
+    border-block-start-color: Highlight;
+  }
+  .pb-run-order [data-tone="error"] {
+    border-block-start-color: Mark;
+  }
+  .pb-run-events li[data-follow-up] {
+    border-inline-start: 3px solid Highlight;
+  }
 }

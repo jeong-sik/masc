@@ -81,6 +81,7 @@
   padding: var(--sp-2) var(--sp-3);
   column-gap: var(--sp-2);
   line-height: 1.45;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .rack[data-view="list"] .rack-module:hover { background: var(--bg-2); }
 .rack[data-view="list"] .rack-module[aria-pressed="true"] {
@@ -200,6 +201,7 @@ header.la-overview { background: var(--look-watermark, var(--bg-1)); }
   grid-template-columns: minmax(0,1fr);
   gap: var(--sp-2);
   padding: clamp(var(--sp-4), 3.5cqi, var(--sp-5));
+  border-radius: var(--radius-xl);
   font-size: var(--fs-14);
 }
 .la-topline, .la-toolbar {
@@ -270,6 +272,7 @@ header.la-overview { background: var(--look-watermark, var(--bg-1)); }
   border-radius: inherit;
   list-style: none;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease);
 }
 .la-fold > summary::-webkit-details-marker { display: none; }
 .la-fold > summary:hover { background: var(--bg-2); }
@@ -282,10 +285,11 @@ header.la-overview { background: var(--look-watermark, var(--bg-1)); }
   width: 7px;
   height: 7px;
   flex: none;
-  margin: -4px 3px 0;
+  margin: calc(-1 * var(--sp-1)) var(--sp-1) 0;
   border-bottom: 1.5px solid var(--fg-2);
   border-right: 1.5px solid var(--fg-2);
   transform: rotate(45deg);
+  transition: transform var(--t-fast) var(--ease), margin-top var(--t-fast) var(--ease);
 }
 .la-fold[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
 .la-fold[open] > summary { border-bottom: 1px solid var(--line-1); border-end-end-radius: 0; border-end-start-radius: 0; }
@@ -352,5 +356,33 @@ header.la-overview { background: var(--look-watermark, var(--bg-1)); }
   .la-toolbar > button,
   .la-detail .la-toolbar > button {
     min-height: var(--mobile-touch-target-min);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rack[data-view="list"] .rack-module,
+  .la-fold > summary,
+  .la-fold > summary::after {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] :is(.rack[data-view="list"] .rack-module, .la-fold > summary, .la-fold > summary::after) {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .rack[data-view="list"] .rack-module[aria-pressed="true"] {
+    border-inline-start: 3px solid Highlight;
+  }
+
+  .la-state::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+
+  .la-views .btn-ghost[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }

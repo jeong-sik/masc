@@ -12,7 +12,7 @@
 
 .mdl-connect-part { display: flex; flex-direction: column; gap: var(--sp-1); }
 .mdl-connect-part h3 { color: var(--fg-3); font-size: var(--fs-12); font-weight: 400; }
-.mdl-ways { border: 1px solid var(--card-border); border-radius: var(--card-inset-radius); background: var(--card-inset-bg); overflow: clip; }
+.mdl-ways { border: 1px solid var(--line-1); border-radius: var(--card-inset-radius); background: var(--card-inset-bg); overflow: clip; }
 .mdl-way + .mdl-way { border-block-start: 1px solid var(--line-1); }
 
 /* ── A service, folded: one button as wide as the list ── */
@@ -29,6 +29,7 @@
   font: inherit;
   text-align: start;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease);
 }
 .mdl-way-head:hover { background: var(--button-ghost-bg); }
 .mdl-way-head:focus-visible { outline: 2px solid transparent; outline-offset: -2px; box-shadow: inset 0 0 0 2px var(--focus); }
@@ -44,7 +45,7 @@
 
 /* ── A row unfolded ── */
 .mdl-way-body { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-1) var(--sp-3) var(--sp-4); }
-.mdl-way[data-open="true"] { background: var(--card-bg); }
+.mdl-way[data-open="true"] { background: var(--card-bg); border-color: var(--line-2); box-shadow: var(--shadow-1); }
 .mdl-dialog .mdl-key-form, .mdl-key-form { display: flex; flex-direction: column; gap: var(--sp-2); }
 .mdl-dialog .mdl-key-line, .mdl-key-line { display: flex; flex-flow: row wrap; align-items: center; gap: var(--sp-2); }
 .mdl-key-line .ap-input { flex: 1 1 200px; }
@@ -82,7 +83,7 @@
 .mdl-keys > button { min-inline-size: var(--mobile-touch-target-min); }
 
 /* ── What came of it ── */
-.mdl-outcome { display: flex; flex-direction: column; gap: 2px; }
+.mdl-outcome { display: flex; flex-direction: column; gap: var(--sp-0); }
 .mdl-result { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3) var(--sp-3); line-height: 1.5; }
 /* These take the focus when what had it is gone. */
 :is(.mdl-result, .mdl-connect-list):focus { outline: none; }
@@ -107,3 +108,18 @@
 /* Beside the name, what removes a login would leave the sentences no room. */
 :where(:root[data-mobile="true"]) .mdl-way-line:has(> .mdl-quiet) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 :where(:root[data-mobile="true"]) .mdl-way-line > .mdl-quiet { grid-area: 2 / 1; justify-self: start; margin-inline-start: calc(-1 * var(--sp-2)); }
+
+:root[data-contrast="high"] .mdl-ways { border-color: var(--card-border); }
+@media (prefers-contrast: more) {
+  .mdl-ways { border-color: var(--card-border); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mdl-way-head, .mdl-way-head > .ap-icon { transition: none; }
+}
+:root[data-reduce-motion="on"] :is(.mdl-way-head, .mdl-way-head > .ap-icon) { transition: none; }
+
+@media (forced-colors: active) {
+  .mdl-way[data-open="true"] { border-inline-start: 3px solid Highlight; }
+  .mdl-way-head:focus-visible, :is(.mdl-result, .mdl-connect-list):focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+}

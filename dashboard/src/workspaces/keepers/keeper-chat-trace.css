@@ -5,7 +5,7 @@
   flex-direction: column;
   gap: var(--sp-2);
   padding-left: var(--sp-3);
-  border-left: 2px solid var(--line-2);
+  border-left: 2px solid color-mix(in oklch, var(--line-2) 68%, transparent);
   min-width: 0;
 }
 
@@ -15,7 +15,7 @@
   gap: var(--sp-2);
   margin-top: var(--sp-2);
   padding-left: var(--sp-3);
-  border-left: 2px solid var(--line-2);
+  border-left: 2px solid color-mix(in oklch, var(--line-2) 68%, transparent);
   min-width: 0;
   max-width: 100%;
 }
@@ -32,7 +32,7 @@
 .kp-activity-group,
 .kp-tool-subgroup {
   padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--card-border);
+  border: 1px solid color-mix(in oklch, var(--line-1) 68%, transparent);
   min-width: 0;
 }
 
@@ -55,9 +55,22 @@
   display: flex;
   align-items: center;
   gap: var(--sp-2);
+  padding: var(--sp-0) var(--sp-1);
+  margin-inline: calc(-1 * var(--sp-1));
+  border-radius: var(--radius-sm);
   cursor: pointer;
   list-style: none;
   min-width: 0;
+  transition: background-color var(--t-fast) var(--ease);
+}
+
+.kp-activity-group-summary:hover {
+  background: color-mix(in oklch, var(--fg-1) 5%, transparent);
+}
+
+.kp-activity-group-summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .kp-live-turn-card {
@@ -65,9 +78,9 @@
   flex-direction: column;
   gap: var(--sp-1);
   padding: var(--sp-3);
-  border: 1px solid var(--card-border);
+  border: 1px solid color-mix(in oklch, var(--line-1) 70%, transparent);
   border-radius: var(--card-radius);
-  box-shadow: inset var(--card-accent-w) 0 0 0 var(--brass-border);
+  box-shadow: var(--shadow-1), inset var(--card-accent-w) 0 0 0 var(--brass-border);
   --card-fill: var(--card-bg);
   --subbar-underlay: transparent;
   background: var(--card-fill);
@@ -92,10 +105,18 @@
 
 @media (prefers-reduced-motion: reduce) {
   .kp-live-dot { animation: none; }
+  .kp-activity-group-summary { transition: none; }
 }
 
-:root[data-reduce-motion="on"] .kp-live-dot {
-  animation: none;
+:root[data-reduce-motion="on"] {
+  .kp-live-dot { animation: none; }
+  .kp-activity-group-summary { transition: none; }
+}
+
+@media (forced-colors: active) {
+  .kp-live-turn-card {
+    border-inline-start: 3px solid Highlight;
+  }
 }
 
 .ap-shell[data-window-focused="false"] .kp-live-dot {

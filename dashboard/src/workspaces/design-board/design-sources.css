@@ -53,7 +53,7 @@
 }
 
 .db-source-panel [role="alert"] {
-  color: var(--err);
+  color: var(--err-fg);
 }
 
 .db-source-field {
@@ -87,18 +87,52 @@
   padding-inline: var(--sp-3);
   color: var(--fg-1);
   background: var(--bg-2);
+  border: 1px solid var(--line-1);
   border-radius: var(--radius-md);
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.db-source-panel button:hover:not(:disabled) {
+  background: var(--bg-3);
+  border-color: var(--line-2);
 }
 
 .db-source-actions button[type="submit"] {
   margin-inline-start: auto;
-  color: var(--bg-1);
-  background: var(--fg-1);
+  border-color: var(--button-primary-border);
+  color: var(--button-primary-fg);
+  background: var(--button-primary-bg);
   font-weight: 650;
+}
+
+.db-source-actions button[type="submit"]:hover:not(:disabled) {
+  background: var(--button-primary-bg-hover);
+  border-color: var(--button-primary-border);
+}
+
+.db-source-actions button[type="submit"]:active:not(:disabled) {
+  background: var(--button-primary-bg-pressed);
 }
 
 .db-source-panel button:disabled {
   opacity: 0.55;
   cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .db-source-panel button {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] .db-source-panel button {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .db-source-panel button,
+  .db-source-actions button[type="submit"] {
+    border: 1px solid ButtonText;
+  }
 }

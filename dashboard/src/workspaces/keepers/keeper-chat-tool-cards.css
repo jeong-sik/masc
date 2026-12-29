@@ -2,11 +2,24 @@
   display: flex;
   align-items: center;
   gap: var(--sp-2);
+  padding: var(--sp-0) var(--sp-1);
+  margin-inline: calc(-1 * var(--sp-1));
+  border-radius: var(--radius-sm);
   cursor: pointer;
   list-style: none;
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
+  transition: background-color var(--t-fast) var(--ease);
+}
+
+.kp-block-summary:hover {
+  background: color-mix(in oklch, var(--fg-1) 5%, transparent);
+}
+
+.kp-block-summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .kp-block-summary::-webkit-details-marker,
@@ -57,6 +70,7 @@ details[open] > .kp-sub-summary::before {
 .kp-block-sublabel {
   font-size: var(--fs-10);
   font-weight: 600;
+  letter-spacing: var(--track-caps, 0.06em);
   color: var(--fg-3);
   text-transform: uppercase;
 }
@@ -93,13 +107,14 @@ details[open] > .kp-sub-summary::before {
 
 .kp-block-pre {
   margin: 0;
-  padding: var(--sp-2);
-  border: 1px solid var(--card-border);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid color-mix(in oklch, var(--line-1) 70%, transparent);
   border-radius: var(--card-inset-radius);
   background: var(--card-inset-bg);
   color: var(--fg-2);
   font-family: var(--font-mono);
   font-size: var(--fs-11);
+  line-height: 1.55;
   max-width: 100%;
   min-width: 0;
   max-height: 440px;
@@ -154,7 +169,7 @@ details[open] > .kp-sub-summary::before {
   flex-direction: column;
   gap: var(--sp-2);
   padding: var(--sp-3);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line-1);
   background: var(--bg-1);
   min-width: 0;
@@ -167,4 +182,29 @@ details[open] > .kp-sub-summary::before {
   flex-direction: column;
   gap: var(--sp-1);
   color: var(--fg-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kp-block-summary,
+  .kp-block-summary::before,
+  .kp-activity-group-summary::before,
+  .kp-sub-summary::before {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] {
+  .kp-block-summary,
+  .kp-block-summary::before,
+  .kp-activity-group-summary::before,
+  .kp-sub-summary::before {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .kp-block-pre,
+  .kp-inspector-section {
+    border-color: CanvasText;
+  }
 }

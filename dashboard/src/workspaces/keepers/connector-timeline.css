@@ -3,11 +3,11 @@
 /* The wide reader moves its results outside the timeline DOM. */
 .ct-view, .connector-window .connector-results[data-in-timeline] {
   --ct-ink: var(--fg-1);
-  --ct-rule: color-mix(in srgb, var(--line-1) 60%, transparent);
-  --ct-wash: color-mix(in srgb, var(--fg-1) 3%, var(--bg-1));
-  --ct-fill: color-mix(in srgb, var(--fg-1) 7%, var(--bg-1));
+  --ct-rule: color-mix(in oklch, var(--line-1) 60%, transparent);
+  --ct-wash: color-mix(in oklch, var(--fg-1) 3%, var(--bg-1));
+  --ct-fill: color-mix(in oklch, var(--fg-1) 7%, var(--bg-1));
   --ct-muted: var(--fg-2);
-  --ct-active: color-mix(in srgb, var(--info-fg) 9%, var(--bg-1));
+  --ct-active: color-mix(in oklch, var(--info-fg) 9%, var(--bg-1));
 }
 .ct-view {
   --ct-gap: clamp(var(--sp-3), 2.6vw, 48px);
@@ -58,7 +58,11 @@
   justify-content: center;
   box-sizing: border-box;
 }
-.ct-controls button, .ct-controls select, .ct-line button, .ct-next { cursor: pointer; font-weight: 550; }
+.ct-controls button, .ct-controls select, .ct-line button, .ct-next {
+  cursor: pointer;
+  font-weight: 550;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
 .ct-actions .ct-add, .ct-actions .ct-add:enabled:hover {
   color: var(--bg-1);
   background: var(--info-fg);
@@ -125,7 +129,7 @@
 .ct-webhook-mode[data-quiet="true"] {
   color: var(--info-fg);
   background: var(--ct-active);
-  border-color: color-mix(in srgb, var(--info-fg) 35%, transparent);
+  border-color: color-mix(in oklch, var(--info-fg) 35%, transparent);
 }
 .ct-webhook-mode select {
   font: inherit;
@@ -283,7 +287,15 @@
   font-weight: 550;
   text-underline-offset: 3px;
 }
-.ct-settings { display: grid; place-items: center; width: 30px; min-height: 32px; color: var(--ct-muted); border-radius: var(--radius-md); }
+.ct-settings {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  min-height: 32px;
+  color: var(--ct-muted);
+  border-radius: var(--radius-md);
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
 .ct-settings:is(:hover, :focus-visible) { color: var(--info-fg); background: var(--ct-active); }
 .ct-webhook-link:is(:hover, :focus-visible) { text-decoration: underline; }
 .ct-status { display: inline-flex; align-items: center; gap: var(--sp-2); margin-inline-start: auto; }
@@ -386,42 +398,43 @@
   border: 1px solid transparent;
   background: transparent;
   flex: none;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 .ct-services button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .ct-services button:hover { background: var(--bg-2); }
 .ct-services button[aria-pressed="true"] {
   color: var(--info-fg);
   background: var(--ct-active);
-  border-color: color-mix(in srgb,var(--info-fg) 26%,transparent);
+  border-color: color-mix(in oklch, var(--info-fg) 26%, transparent);
 }
 .ct-services small, .ct-choices small { color: var(--fg-3); font-weight: 500; font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
 /* One service mark across the filter menus, headers and rows.
    The trailing check in a selected menu item keeps its own control color. */
 .ct-view [data-provider] > :where(.identity-mark, svg:first-child) { color: var(--info-fg); }
-.ct-view [data-provider="masc-ask"] > svg:first-child { color: light-dark(#7553bd, #c9acff); }
+.ct-view [data-provider="masc-ask"] > svg:first-child { color: light-dark(oklch(0.531 0.160 295), oklch(0.800 0.119 300)); }
 .ct-view [data-provider="masc-approval"] > svg:first-child, .ct-view [data-provider="masc-gate"] > svg:first-child { color: var(--warn-fg); }
-.ct-view [data-provider="atlassian"] .identity-mark { color: light-dark(#155cef, #83b9ff); }
-.ct-view [data-provider="slack"] .identity-mark { color: light-dark(#922187, #ef9dea); }
-.ct-view [data-provider="sentry"] .identity-mark { color: light-dark(#7041ba, #c3a6fc); }
+.ct-view [data-provider="atlassian"] .identity-mark { color: light-dark(oklch(0.523 0.231 262), oklch(0.776 0.116 255)); }
+.ct-view [data-provider="slack"] .identity-mark { color: light-dark(oklch(0.472 0.184 332), oklch(0.802 0.138 329)); }
+.ct-view [data-provider="sentry"] .identity-mark { color: light-dark(oklch(0.496 0.181 297), oklch(0.782 0.123 299)); }
 .ct-view [data-provider="googledrive"] .identity-mark, .ct-view [data-provider="googlesheets"] .identity-mark,
-.ct-view [data-provider="googlechat"] .identity-mark, .ct-view [data-provider="spotify"] .identity-mark { color: light-dark(#10844c, #7ad4a7); }
+.ct-view [data-provider="googlechat"] .identity-mark, .ct-view [data-provider="spotify"] .identity-mark { color: light-dark(oklch(0.501 0.129 155), oklch(0.801 0.109 161)); }
 .ct-view [data-provider="googledocs"] .identity-mark, .ct-view [data-provider="googlecalendar"] .identity-mark,
 .ct-view [data-provider="googletasks"] .identity-mark,
-.ct-view [data-provider="googlecontacts"] .identity-mark { color: light-dark(#1a64db, #85b8ff); }
-.ct-view [data-provider="googleslides"] .identity-mark { color: light-dark(#b86e00, #f5c156); }
-.ct-view [data-provider="gmail"] .identity-mark, .ct-view [data-provider="youtube"] .identity-mark { color: light-dark(#c93028,#ffa095); }
-.ct-view [data-provider="linear"] .identity-mark { color: light-dark(#494eb5, #b7b8ff); }
+.ct-view [data-provider="googlecontacts"] .identity-mark { color: light-dark(oklch(0.523 0.196 260), oklch(0.775 0.116 257)); }
+.ct-view [data-provider="googleslides"] .identity-mark { color: light-dark(oklch(0.516 0.136 65), oklch(0.838 0.136 83)); }
+.ct-view [data-provider="gmail"] .identity-mark, .ct-view [data-provider="youtube"] .identity-mark { color: light-dark(oklch(0.530 0.191 28), oklch(0.799 0.115 27)); }
+.ct-view [data-provider="linear"] .identity-mark { color: light-dark(oklch(0.479 0.160 276), oklch(0.808 0.100 283)); }
 .ct-view [data-provider="pagerduty"] .identity-mark,
-.ct-view [data-provider="zendesk"] .identity-mark { color: light-dark(#067756, #82dcb2); }
+.ct-view [data-provider="zendesk"] .identity-mark { color: light-dark(oklch(0.495 0.104 165), oklch(0.826 0.106 163)); }
 .ct-view [data-provider="github"] .identity-mark,
 .ct-view [data-provider="vercel"] .identity-mark { color: var(--ct-ink); }
-.ct-view [data-provider="datadog"] .identity-mark { color: light-dark(#6835ab, #c6a1ff); }
+.ct-view [data-provider="datadog"] .identity-mark { color: light-dark(oklch(0.459 0.179 299), oklch(0.777 0.136 301)); }
 .ct-view [data-provider="slack"] .identity-mark-monogram {
   border: 0;
-  background: linear-gradient(130deg,#2195a3,#622777 47%,#ad2557);
+  background: linear-gradient(130deg, oklch(0.615 0.098 207), oklch(0.395 0.139 316) 47%, oklch(0.500 0.174 4));
   font-weight: 720;
-  color: white;
-  border-radius: 5px;
+  color: oklch(0.99 0 0);
+  border-radius: var(--radius-sm);
 }
 
 .ct-controls select { max-width: min(16rem, 100%); }
@@ -510,8 +523,8 @@
 .ct-scope, .ct-destination { color: var(--ct-muted); font-size: var(--fs-13); }
 .ct-http { font-size: var(--fs-12); color: var(--ct-muted); background: var(--bg-2); padding: var(--sp-0) var(--sp-2); border-radius: var(--radius-sm); }
 .ct-detail { font-size: var(--fs-12); padding: var(--sp-0) var(--sp-2); border-radius: var(--radius-sm); background: var(--bg-2); color: var(--ct-muted); font-weight: 500; }
-.ct-detail[data-state="failed"] { color: var(--err-fg); background: color-mix(in srgb, var(--err-fg) 10%, transparent); }
-.ct-detail[data-state="unsettled"] { color: var(--warn-fg); background: color-mix(in srgb, var(--warn-fg) 10%, transparent); }
+.ct-detail[data-state="failed"] { color: var(--err-fg); background: color-mix(in oklch, var(--err-fg) 10%, transparent); }
+.ct-detail[data-state="unsettled"] { color: var(--warn-fg); background: color-mix(in oklch, var(--warn-fg) 10%, transparent); }
 .ct-receipt-toggle { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .ct-receipt-body { grid-column: 2; min-width: 0; overflow-wrap: anywhere; margin-bottom: var(--sp-3); padding: var(--sp-3); border-radius: var(--radius-md); background: var(--bg-2); border: 1px solid var(--line-1); font-size: var(--fs-12); }
 .ct-receipt-error { color: var(--err-fg); }
@@ -550,7 +563,7 @@
 }
 .ct-hour-summary small { font-size: var(--fs-11); white-space: nowrap; }
 .ct-mini-hours { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); align-items: end; gap: var(--sp-0); height: 22px; flex: 1; }
-.ct-mini-hours i { min-height: 2px; background: var(--info-fg); border-radius: 2px; opacity: .65; }
+.ct-mini-hours i { min-height: 2px; background: var(--info-fg); border-radius: var(--radius-xs); opacity: .65; }
 .ct-mini-hours i[data-empty="true"] { background: var(--line-2); }
 .ct-mini-hours i[data-selected="true"], .ct-mini-hours i:hover { opacity: 1; }
 .ct-mini-hours i[data-selected="true"] { outline: 1px solid var(--info-fg); }
@@ -593,7 +606,7 @@
   border-radius: var(--radius-sm);
   font-variant-numeric: tabular-nums;
 }
-.ct-hour-bars span { display: block; width: 100%; min-height: 2px; background: var(--info-fg); border-radius: 3px 3px 0 0; opacity: .55; }
+.ct-hour-bars span { display: block; width: 100%; min-height: 2px; background: var(--info-fg); border-radius: var(--radius-xs) var(--radius-xs) 0 0; opacity: .55; }
 .ct-hour-bars button:disabled span { visibility: hidden; }
 .ct-hour-bars button:is(:hover, [aria-pressed="true"]) span { opacity: 1; }
 .ct-hour-bars small { font-size: var(--fs-11); }
@@ -711,4 +724,37 @@
   .ct-view[data-focused="true"] .ct-title button { min-height: 34px; gap: var(--sp-1); padding: var(--sp-1) var(--sp-2); }
   .ct-view[data-focused="true"] :is(.ct-scope-switch, .ct-waiting) svg { display: none; }
   .ct-view[data-focused="true"] .ct-actions { margin-inline-start: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ct-controls button,
+  .ct-controls select,
+  .ct-line button,
+  .ct-next,
+  .ct-services button,
+  .ct-settings {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] {
+  .ct-controls button,
+  .ct-controls select,
+  .ct-line button,
+  .ct-next,
+  .ct-services button,
+  .ct-settings {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .ct-row[aria-current="location"] {
+    border-inline-start: 3px solid Highlight;
+  }
+
+  .ct-controls button[aria-pressed="true"],
+  .ct-services button[aria-pressed="true"] {
+    border: 1px solid Highlight;
+  }
 }

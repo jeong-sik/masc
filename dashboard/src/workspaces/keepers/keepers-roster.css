@@ -10,7 +10,6 @@
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  overscroll-behavior: contain;
   transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 
@@ -118,7 +117,7 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   border: 1px solid var(--line-1);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-2);
   overflow: hidden;
   transition: border-color var(--t-fast) var(--ease);
@@ -160,6 +159,7 @@
   align-items: center;
   justify-content: center;
   line-height: 1.25;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 
 .kp-mode-btn:focus-visible {
@@ -224,6 +224,7 @@
   text-align: left;
   cursor: pointer;
   min-width: 0;
+  transition: background-color var(--t-fast) var(--ease);
 }
 
 /* A finger needs more room than a pointer. */
@@ -458,5 +459,35 @@
 :where(:root[data-mobile="true"]) {
   .kp-mode-btn {
     min-height: var(--mobile-touch-target-min);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kp-roster,
+  .kp-modes,
+  .kp-mode-btn,
+  .kp-roster-row {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] {
+  .kp-roster,
+  .kp-modes,
+  .kp-mode-btn,
+  .kp-roster-row {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .kp-roster-row[data-selected="true"] {
+    border-inline-start: 3px solid Highlight;
+  }
+
+  .kp-mode-btn[aria-pressed="true"] {
+    border-bottom: 2px solid Highlight;
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
 }

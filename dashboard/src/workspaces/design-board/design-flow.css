@@ -41,7 +41,7 @@
   min-height: 42px;
   padding: var(--sp-2) var(--sp-3);
   font-size: inherit;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
 }
 
 .db-flow-row :is(input[type="text"], select),
@@ -70,7 +70,6 @@
 .db-flow-view {
   overflow: auto;
   padding: var(--sp-4);
-  overscroll-behavior: contain;
   color: var(--db-on-mat);
 }
 
@@ -118,9 +117,9 @@
 .db-flow-desk {
   padding: var(--sp-4);
   background: var(--db-beam);
+  border-inline-start: 1px solid var(--db-soft);
   overflow-y: auto;
   overflow-wrap: anywhere;
-  overscroll-behavior: contain;
 }
 
 .db-flow-desk > * + *,
@@ -157,7 +156,7 @@
   display: block;
   padding: var(--sp-3);
   background: var(--db-soft);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 
 .db-flow-note textarea {
@@ -182,6 +181,7 @@
   color: var(--db-ink);
   border-bottom: 1px solid var(--db-soft);
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease);
 }
 
 .db-flow-desk li small {
@@ -233,6 +233,30 @@
   .db-flow-desk,
   .db-flow-view {
     padding: var(--sp-2);
+  }
+
+  .db-flow-desk {
+    border-inline-start: 0;
+    border-top: 1px solid var(--db-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .db-flow-desk li button {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] .db-flow-desk li button {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .db-flow-desk li button[aria-current="step"] {
+    border-inline-start: 3px solid Highlight;
+  }
+  .db-flow-hit:is(:hover, :focus-visible, [data-hint]) {
+    outline: 2px solid Highlight;
   }
 }
 

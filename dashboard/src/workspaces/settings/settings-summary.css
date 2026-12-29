@@ -14,6 +14,8 @@
   color: var(--fg-3);
   font-size: var(--fs-12);
   font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: var(--track-caps);
 }
 
 .set-home-part > ul {
@@ -45,9 +47,9 @@
   align-items: center;
   gap: var(--sp-4);
   width: 100%;
-  padding: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: none;
   color: var(--fg-2);
   font: inherit;
@@ -55,6 +57,7 @@
   text-align: left;
   text-decoration: none;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease);
 }
 
 .set-home-open strong {
@@ -68,10 +71,16 @@
 
 .set-home-open > svg {
   color: var(--fg-3);
+  transition: color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 
 .set-home-open:hover {
   background: var(--bg-2);
+}
+
+.set-home-open:hover > svg {
+  color: var(--fg-1);
+  transform: translateX(2px);
 }
 
 .set-home-open:focus-visible {
@@ -162,4 +171,35 @@
    monospace cell stands in for it. */
 .set-home .set-change-tail--spaced {
   padding-inline-start: 1ch;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .set-home-open,
+  .set-home-open > svg {
+    transition: none;
+  }
+
+  .set-home-open:hover > svg {
+    transform: none;
+  }
+}
+
+:root[data-reduce-motion="on"] :is(.set-home-open, .set-home-open > svg) {
+  transition: none;
+}
+
+:root[data-reduce-motion="on"] .set-home-open:hover > svg {
+  transform: none;
+}
+
+@media (forced-colors: active) {
+  .set-home-open:hover,
+  .set-home-open:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .set-summary-open:focus-visible {
+    outline: 2px solid Highlight;
+  }
 }

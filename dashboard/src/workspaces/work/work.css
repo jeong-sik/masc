@@ -54,7 +54,7 @@
 }
 
 /* A phone shows the list alone, so it has no other pane to stand out from. */
-.ap-shell[data-mobile="true"] .wk-pane-col:focus-within {
+:where(:root[data-mobile="true"]) .wk-pane-col:focus-within {
   box-shadow: none;
 }
 
@@ -76,14 +76,14 @@
    leaves, and then the pane scrolls: a queue of one item is one row, not a row
    atop an empty panel. Only while the list is shown; the hidden list keeps its
    box, so its scroll position survives a visit to the detail. */
-.ap-shell[data-mobile="true"] .md-split[data-pane="master"] > .md-master:has(> .wk-pane-col > .vlist[data-scroll-parent]) {
+:where(:root[data-mobile="true"]) .md-split[data-pane="master"] > .md-master:has(> .wk-pane-col > .vlist[data-scroll-parent]) {
   display: flex;
   flex-direction: column;
   align-self: start;
   max-height: 100%;
 }
 
-.ap-shell[data-mobile="true"] .md-split[data-pane="master"] > .md-master > .wk-pane-col:has(> .vlist[data-scroll-parent]) {
+:where(:root[data-mobile="true"]) .md-split[data-pane="master"] > .md-master > .wk-pane-col:has(> .vlist[data-scroll-parent]) {
   flex: 0 1 auto;
   height: auto;
 }
@@ -255,8 +255,9 @@
   gap: var(--sp-2);
   padding: var(--sp-2);
   border: 1px solid var(--line-1);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
   min-width: 0;
 }
 
@@ -267,7 +268,7 @@
   justify-content: space-between;
   gap: var(--sp-2);
   padding: var(--sp-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: var(--bg-1);
   min-width: 0;
@@ -337,6 +338,7 @@
   color: var(--fg-2);
   font-size: var(--fs-12);
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 
 :where(.ap-shell:not([data-mobile="true"])) :where(.list-head-row .wk-chip, .wk-toolbar > .wk-chips > .wk-chip) {
@@ -350,7 +352,7 @@
   min-width: 0;
 }
 
-.ap-shell[data-mobile="true"] .wk-inbox-shell:has(> .wk-pane-grow > .md-container > .md-split[data-pane="detail"]) > .wk-inbox-search-row {
+:where(:root[data-mobile="true"]) .wk-inbox-shell:has(> .wk-pane-grow > .md-container > .md-split[data-pane="detail"]) > .wk-inbox-search-row {
   display: none;
 }
 
@@ -362,25 +364,25 @@
 
 /* A phone keeps a toolbar's filters on one row it can swipe, the toolbar's end
    beside it at full width. Chips that answer a question still wrap. */
-.ap-shell[data-mobile="true"] .wk-toolbar:has(> .wk-chips) {
+:where(:root[data-mobile="true"]) .wk-toolbar:has(> .wk-chips) {
   flex-wrap: nowrap;
 }
 
-.ap-shell[data-mobile="true"] .wk-toolbar > .wk-chips {
+:where(:root[data-mobile="true"]) .wk-toolbar > .wk-chips {
   flex: 1 1 auto;
   flex-wrap: nowrap;
   overflow-x: auto;
   scrollbar-width: none;
 }
 
-.ap-shell[data-mobile="true"] .wk-toolbar > .wk-chips > .wk-chip {
+:where(:root[data-mobile="true"]) .wk-toolbar > .wk-chips > .wk-chip {
   flex: none;
   padding-inline: var(--sp-3);
 }
 
 /* A decision's note gives way to the chips: it takes at most half the row and
    cuts its text short. */
-.ap-shell[data-mobile="true"] .wk-toolbar > .wk-toolbar-end {
+:where(:root[data-mobile="true"]) .wk-toolbar > .wk-toolbar-end {
   flex: none;
   max-width: 50%;
 }
@@ -423,7 +425,7 @@
 }
 
 .wk-textarea {
-  border-radius: var(--radius-sm);
+  border-radius: var(--field-radius);
   font-size: var(--fs-13);
 }
 
@@ -462,7 +464,7 @@
   width: 100%;
   min-height: 72px;
   resize: vertical;
-  line-height: 1.5;
+  line-height: 1.6;
 }
 
 .wk-pane-status-slot {
@@ -537,6 +539,7 @@
   text-align: left;
   cursor: pointer;
   min-width: 0;
+  transition: background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 
 .wk-row-btn:hover {
@@ -564,7 +567,7 @@
 
 /* A phone lists the rows with no detail beside them, the way a message list
    does: the row the wide layout picks to fill its detail is no choice there. */
-.ap-shell[data-mobile="true"] .md-split[data-pane="master"][data-rows-open-detail] .wk-row-btn[data-selected="true"]:not(:focus-visible) {
+:where(:root[data-mobile="true"]) .md-split[data-pane="master"][data-rows-open-detail] .wk-row-btn[data-selected="true"]:not(:focus-visible) {
   background: transparent;
   box-shadow: none;
 }
@@ -682,8 +685,9 @@
   gap: var(--sp-2);
   padding: var(--sp-3);
   border: 1px solid var(--line-1);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--bg-2);
+  background-image: var(--look-panel, none);
   min-width: 0;
 }
 
@@ -701,7 +705,7 @@
   font-size: var(--fs-12);
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: var(--track-caps);
   color: var(--fg-3);
 }
 
@@ -711,8 +715,9 @@
   gap: var(--sp-2);
   padding: var(--sp-3);
   border: 1px solid var(--line-2);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--bg-2);
+  background-image: var(--look-panel, none);
   min-width: 0;
 }
 
@@ -758,6 +763,7 @@
   font-weight: 600;
   line-height: 1.25;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .wk-btn-ok:hover:not(:disabled) { background: var(--button-ok-bg-hover); }
 .wk-btn-ok:active:not(:disabled, [aria-disabled="true"]) { background: var(--button-ok-bg-pressed); }
@@ -778,6 +784,7 @@
   font-weight: 600;
   line-height: 1.25;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .wk-btn-danger:hover:not(:disabled) { background: var(--button-danger-bg-hover); }
 .wk-btn-danger:active:not(:disabled, [aria-disabled="true"]) { background: var(--button-danger-bg-pressed); }
@@ -798,6 +805,7 @@
   font-weight: 600;
   line-height: 1.25;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .wk-btn-warn:hover:not(:disabled) { background: var(--button-warn-bg-hover); }
 .wk-btn-warn:active:not(:disabled, [aria-disabled="true"]) { background: var(--button-warn-bg-pressed); }
@@ -838,8 +846,9 @@
   flex-direction: column;
   gap: var(--sp-1);
   padding: var(--sp-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
   border: 1px solid var(--line-1);
   min-width: 0;
 }
@@ -917,7 +926,7 @@
   flex-direction: column;
   gap: var(--sp-1);
   padding: var(--sp-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: var(--bg-1);
   font-size: var(--fs-12);
@@ -940,4 +949,43 @@
   max-height: 180px;
   overflow: auto;
   white-space: pre-wrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wk-pane-col,
+  .wk-row-btn,
+  .wk-chip,
+  .wk-btn-ok,
+  .wk-btn-danger,
+  .wk-btn-warn {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] :is(.wk-pane-col, .wk-row-btn, .wk-chip, .wk-btn-ok, .wk-btn-danger, .wk-btn-warn) {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .wk-row-btn[data-selected="true"] {
+    border-inline-start: 4px solid Highlight;
+  }
+  .wk-chip[aria-pressed="true"] {
+    border-color: Highlight;
+    outline: 1px solid Highlight;
+  }
+  .wk-gauge {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+    background: Canvas;
+  }
+  .wk-gauge::-webkit-progress-bar {
+    background: Canvas;
+  }
+  .wk-gauge::-webkit-progress-value {
+    background: Highlight;
+  }
+  .wk-gauge::-moz-progress-bar {
+    background: Highlight;
+  }
 }

@@ -35,10 +35,17 @@
   .db-selection-box::before {
     animation: none;
   }
+  .db-ancestors button {
+    transition: none;
+  }
 }
 
 :root[data-reduce-motion="on"] :is(.db-selection-box, .db-selection-box::before) {
   animation: none;
+}
+
+:root[data-reduce-motion="on"] .db-ancestors button {
+  transition: none;
 }
 
 /* A press would take this one. Its line is thin, so that the press is seen. */
@@ -72,7 +79,7 @@
 .db-inspect-head {
   gap: var(--sp-1) var(--sp-3);
   padding-bottom: var(--sp-2);
-  border-bottom: 1px solid color-mix(in srgb, var(--db-ink) 18%, transparent);
+  border-bottom: 1px solid color-mix(in oklch, var(--db-ink) 18%, transparent);
   font-size: var(--fs-13);
 }
 
@@ -131,12 +138,20 @@
 .db-ancestors button {
   min-height: 40px;
   max-width: min(21em, 65cqi);
+  padding-inline: var(--sp-2);
+  border-radius: var(--radius-sm);
   overflow: hidden;
   color: var(--db-quiet);
   font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.db-ancestors button:hover {
+  background: var(--db-soft);
+  color: var(--db-ink);
 }
 
 :where(:root[data-mobile="true"]) .db-ancestors button {
@@ -161,6 +176,9 @@
 
 .db-properties > div {
   min-width: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklch, var(--db-ink) 5%, transparent);
 }
 
 .db-properties dt {
@@ -174,7 +192,7 @@
   font-size: clamp(var(--fs-20), 2.1cqi, var(--fs-28));
   font-weight: 700;
   line-height: 1.3;
-  letter-spacing: -0.02em;
+  letter-spacing: var(--track-tight, -0.02em);
 }
 
 .db-contrast dd {
@@ -186,7 +204,7 @@
   width: 18px;
   height: 18px;
   border: 1px solid var(--db-quiet);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
 }
 
 .db-room .db-hand:has(.db-inspect) {
@@ -222,5 +240,15 @@
 
   .db-hand:has(.db-inspect) .db-ready-word {
     flex: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .db-ancestors button[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .db-properties > div {
+    border: 1px solid CanvasText;
   }
 }

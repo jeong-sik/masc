@@ -75,7 +75,6 @@
 .kp-chat-list {
   flex: 1 1 auto;
   overflow-y: auto;
-  overscroll-behavior: contain;
   padding: var(--ws-pad, var(--sp-4));
   min-width: 0;
   min-height: 0;
@@ -128,9 +127,10 @@
   flex-direction: column;
   gap: var(--sp-1);
   max-width: min(var(--chat-measure, 78ch), 100%);
-  padding: var(--sp-3);
-  border: 1px solid var(--card-border);
-  border-radius: var(--card-radius);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid color-mix(in oklch, var(--line-1) 68%, transparent);
+  border-radius: var(--radius-xl) var(--radius-xl) var(--radius-xl) var(--radius-sm);
+  box-shadow: var(--shadow-1);
   --card-fill: var(--card-bg);
   --subbar-underlay: transparent;
   background: var(--card-fill);
@@ -140,11 +140,13 @@
 
 .kp-msg[data-role="user"] {
   align-self: flex-end;
+  border-radius: var(--radius-xl) var(--radius-xl) var(--radius-sm) var(--radius-xl);
+  border-color: color-mix(in oklch, var(--focus) 22%, var(--line-1));
   --card-fill: var(--card-bg-raised);
 }
 
 .kp-msg[data-role="request_failure"] {
-  box-shadow: inset var(--card-accent-w) 0 0 0 var(--err-border);
+  box-shadow: var(--shadow-1), inset var(--card-accent-w) 0 0 0 var(--err-border);
   --card-fill: var(--err-soft);
 }
 
@@ -166,11 +168,12 @@
 }
 
 .kp-msg-body {
+  max-width: min(var(--chat-measure, 72ch), 100%);
   word-break: keep-all;
   overflow-wrap: anywhere;
   color: var(--fg-1);
   font-size: var(--chat-font-size, var(--fs-13));
-  line-height: var(--lh-body);
+  line-height: 1.6;
 }
 
 .kp-msg-body pre,
@@ -232,7 +235,7 @@
 
 .kp-block-card {
   padding: var(--sp-2);
-  border: 1px solid var(--card-border);
+  border: 1px solid color-mix(in oklch, var(--line-1) 68%, transparent);
   border-radius: var(--card-inset-radius);
   --subbar-underlay: transparent;
   background: var(--card-inset-bg);
@@ -336,5 +339,13 @@
   .btn-ghost.kp-toggle-btn {
     height: auto;
     min-height: var(--mobile-touch-target-min);
+  }
+}
+
+@media (forced-colors: active) {
+  .kp-msg[data-role="request_failure"],
+  .kp-block-card--tool,
+  .kp-block-card--delegate {
+    border-inline-start: 3px solid Highlight;
   }
 }

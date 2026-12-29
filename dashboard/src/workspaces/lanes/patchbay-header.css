@@ -9,7 +9,7 @@
   background: var(--pb-surface);
   background-image: var(--look-panel, none);
   border: 1px solid var(--pb-hairline);
-  border-radius: 6px;
+  border-radius: var(--radius-lg);
 }
 
 .pb-header .pb-btn {
@@ -89,19 +89,24 @@
   gap: var(--sp-1);
   padding: var(--sp-0);
   border: 1px solid var(--pb-hairline);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--pb-surface-subtle);
   color: var(--pb-ink);
   font-family: var(--font-sans);
   text-align: left;
   cursor: pointer;
   flex: none;
-  transition: border-color 120ms ease, background 120ms ease;
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
 }
 
 .pb-lane-head:hover {
   border-color: var(--pb-hairline-strong);
   background: var(--pb-surface-hover);
+}
+
+.pb-lane-head:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .pb-lane-head[aria-expanded="true"] {
@@ -158,22 +163,22 @@
 
 .pb-pop-badge[data-archetype="goal"] {
   color: var(--pb-orange);
-  background: color-mix(in srgb, var(--pb-orange) 14%, transparent);
+  background: color-mix(in oklch, var(--pb-orange) 14%, transparent);
 }
 
 .pb-pop-badge[data-archetype="pipeline"] {
   color: var(--pb-blue);
-  background: color-mix(in srgb, var(--pb-blue) 14%, transparent);
+  background: color-mix(in oklch, var(--pb-blue) 14%, transparent);
 }
 
 .pb-pop-badge[data-archetype="watch"] {
   color: var(--pb-ochre);
-  background: color-mix(in srgb, var(--pb-ochre) 14%, transparent);
+  background: color-mix(in oklch, var(--pb-ochre) 14%, transparent);
 }
 
 .pb-pop-badge[data-archetype="solo"] {
   color: var(--pb-green);
-  background: color-mix(in srgb, var(--pb-green) 14%, transparent);
+  background: color-mix(in oklch, var(--pb-green) 14%, transparent);
 }
 
 .pb-sheet-head-lead {
@@ -198,7 +203,13 @@
   max-width: 100%;
   background: var(--pb-surface-subtle);
   border: 1px solid var(--pb-hairline);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+
+.pb-select-wrap:focus-within {
+  border-color: var(--input-border-focus, var(--focus));
+  box-shadow: var(--focus-ring);
 }
 
 .pb-select {
@@ -217,4 +228,28 @@
 .pb-select option {
   background: var(--pb-surface);
   color: var(--pb-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pb-lane-head,
+  .pb-select-wrap {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] :is(.pb-lane-head, .pb-select-wrap) {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .pb-lane-head[aria-expanded="true"] {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .pb-select-wrap:focus-within {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
 }

@@ -168,8 +168,10 @@
 .rp-detail {
   min-width: 0;
   border: 1px solid var(--line-1);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-xl);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
+  box-shadow: var(--look-shadow, none);
 }
 
 .rp-head {
@@ -184,8 +186,9 @@
   min-width: 0;
   padding: var(--sp-3) var(--sp-4);
   border-bottom: 1px solid var(--line-1);
-  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   background: var(--bg-2);
+  box-shadow: 0 1px 0 var(--line-1);
 }
 
 /* Narrow enough a basis that the sync button stays beside the name on a phone. */
@@ -389,7 +392,7 @@
   font-variant-numeric: tabular-nums slashed-zero;
   font-weight: 600;
   line-height: 1.3;
-  transition: opacity 120ms linear;
+  transition: opacity var(--t-fast) linear;
 }
 
 /* Values stay readable while they are read again; a quick answer never dims. */
@@ -486,9 +489,10 @@
   min-width: 0;
   padding: var(--sp-4);
   border: 1px solid var(--line-1);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-xl);
   background: var(--bg-1);
   background-image: var(--look-panel, none);
+  box-shadow: var(--look-shadow, none);
 }
 
 .hst-head {
@@ -620,7 +624,7 @@
   height: 100%;
   border-radius: var(--radius-pill);
   background: var(--ok);
-  transition: width 160ms var(--ease);
+  transition: width var(--t-med) var(--ease-out);
 }
 
 .hst-bar-fill[data-tone="warn"] { background: var(--warn); }
@@ -995,7 +999,7 @@
   gap: var(--sp-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  padding: 1px var(--sp-1);
+  padding: var(--sp-0) var(--sp-1);
 }
 
 .kst-line--cmd {
@@ -1054,10 +1058,18 @@
   border: 1px solid var(--line-2);
   border-radius: var(--radius-pill);
   background: var(--bg-2);
+  box-shadow: var(--shadow-2);
   color: var(--fg-1);
   font-size: var(--fs-11);
   font-weight: 600;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+
+.kst-jump-bottom:hover {
+  background: var(--bg-3);
+  border-color: var(--line-3);
+  box-shadow: var(--shadow-3);
 }
 
 .kst-host-logs {
@@ -1148,4 +1160,39 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rp-fact-v,
+  .hst-bar-fill,
+  .kst-jump-bottom {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] :is(.rp-fact-v, .hst-bar-fill, .kst-jump-bottom) {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .hst-bar-track,
+  .hst-store-bar-track {
+    border: 1px solid CanvasText;
+  }
+
+  .hst-bar-fill,
+  .hst-store-bar-fill {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+
+  .rp-repos .dtable tbody tr[data-selected="true"] td:first-child {
+    border-inline-start: 3px solid Highlight;
+  }
+
+  .kst-status-dot {
+    forced-color-adjust: none;
+    background: Highlight;
+    border: 1px solid CanvasText;
+  }
 }

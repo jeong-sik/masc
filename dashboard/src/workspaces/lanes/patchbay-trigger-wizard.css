@@ -8,13 +8,15 @@
 .pb-wiz-steps {
   list-style: none;
   margin: 0;
-  padding: var(--sp-1) var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-3);
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
   background: var(--bg-2);
+  box-shadow: var(--look-shadow, none);
   font-size: var(--fs-12);
 }
 .pb-wiz-steps li {
@@ -44,12 +46,12 @@
 }
 .pb-wiz-steps li[data-state="current"] .pb-wiz-step-num {
   border-color: var(--pb-blue);
-  background: color-mix(in srgb, var(--pb-blue) 16%, var(--bg-1));
+  background: color-mix(in oklch, var(--pb-blue) 16%, var(--bg-1));
   color: var(--pb-blue);
 }
 .pb-wiz-steps li[data-state="done"] .pb-wiz-step-num {
   border-color: var(--ok-fg);
-  background: color-mix(in srgb, var(--ok-fg) 14%, var(--bg-1));
+  background: color-mix(in oklch, var(--ok-fg) 14%, var(--bg-1));
   color: var(--ok-fg);
 }
 .pb-wiz-intro {
@@ -109,11 +111,12 @@
 .pb-wiz-card-shell {
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-2);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
   overflow: hidden;
-  transition: border-color 120ms ease, background 120ms ease;
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
 }
 .pb-wiz-card-shell:hover,
 .pb-wiz-card-shell:focus-within {
@@ -131,12 +134,13 @@
   background: transparent;
   color: var(--fg-1);
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease);
 }
 .pb-wiz-card:hover {
-  background: color-mix(in srgb, var(--pb-blue) 6%, var(--bg-1));
+  background: color-mix(in oklch, var(--pb-blue) 6%, var(--bg-1));
 }
 .pb-wiz-card:focus-visible {
-  background: color-mix(in srgb, var(--pb-blue) 6%, var(--bg-1));
+  background: color-mix(in oklch, var(--pb-blue) 6%, var(--bg-1));
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
@@ -266,16 +270,16 @@
   flex-direction: column;
   gap: var(--sp-1);
   padding: var(--sp-2);
-  border-radius: var(--radius-sm);
-  border: 1px solid color-mix(in srgb, var(--pb-blue) 35%, var(--line-2));
-  background: color-mix(in srgb, var(--pb-blue) 7%, var(--bg-1));
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in oklch, var(--pb-blue) 35%, var(--line-2));
+  background: color-mix(in oklch, var(--pb-blue) 7%, var(--bg-1));
   font-size: var(--fs-13);
   overflow-wrap: anywhere;
   color: var(--fg-1);
 }
 .pb-wiz-route-preview[data-direction="outbound"] {
-  border-color: color-mix(in srgb, var(--pb-orange) 36%, var(--line-2));
-  background: color-mix(in srgb, var(--pb-orange) 6%, var(--bg-1));
+  border-color: color-mix(in oklch, var(--pb-orange) 36%, var(--line-2));
+  background: color-mix(in oklch, var(--pb-orange) 6%, var(--bg-1));
 }
 .pb-wiz-wire-stage {
   display: grid;
@@ -324,7 +328,7 @@
   stroke-width: 9;
   stroke-linecap: round;
   opacity: 0.24;
-  transition: opacity 160ms ease, stroke-width 160ms ease;
+  transition: opacity var(--t-fast) var(--ease), stroke-width var(--t-fast) var(--ease);
 }
 .pb-wiz-wire-core {
   fill: none;
@@ -473,6 +477,7 @@ form.pb-wiz > .pb-wiz-foot {
   bottom: 0;
   padding-block: var(--sp-2);
   background: var(--pb-surface);
+  box-shadow: 0 -6px 16px -8px var(--scroll-shadow);
 }
 form.pb-wiz :is(input, select, textarea, button, summary):not(.pb-wiz-foot *) {
   scroll-margin-bottom: 4.5rem;
@@ -490,18 +495,18 @@ form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: 36px; font-size: var(--fs-13); 
   align-items: center;
   gap: var(--sp-2);
   padding: var(--sp-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-2);
   background: var(--bg-2);
 }
 .pb-wiz-done-banner[data-tone="ok"] {
-  border-color: color-mix(in srgb, var(--ok-fg) 45%, var(--line-2));
-  background: color-mix(in srgb, var(--ok-fg) 8%, var(--bg-1));
+  border-color: color-mix(in oklch, var(--ok-fg) 45%, var(--line-2));
+  background: color-mix(in oklch, var(--ok-fg) 8%, var(--bg-1));
   color: var(--ok-fg);
 }
 .pb-wiz-done-banner[data-tone="warn"] {
-  border-color: color-mix(in srgb, var(--warn-fg) 45%, var(--line-2));
-  background: color-mix(in srgb, var(--warn-fg) 8%, var(--bg-1));
+  border-color: color-mix(in oklch, var(--warn-fg) 45%, var(--line-2));
+  background: color-mix(in oklch, var(--warn-fg) 8%, var(--bg-1));
   color: var(--warn-fg);
 }
 .pb-wiz-done-copy {
@@ -526,7 +531,7 @@ form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: 36px; font-size: var(--fs-13); 
   gap: var(--sp-1);
   min-width: 0;
   padding: var(--sp-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: var(--bg-1);
 }
@@ -552,7 +557,7 @@ form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: 36px; font-size: var(--fs-13); 
   margin-top: var(--sp-1);
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--warn-fg) 8%, var(--bg-1));
+  background: color-mix(in oklch, var(--warn-fg) 8%, var(--bg-1));
   font-size: var(--fs-11);
   color: var(--fg-2);
 }
@@ -568,15 +573,15 @@ form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: 36px; font-size: var(--fs-13); 
   gap: var(--sp-1);
   margin-top: var(--sp-1);
   padding: var(--sp-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
-  background: color-mix(in srgb, var(--warn-fg) 6%, var(--bg-1));
+  background: color-mix(in oklch, var(--warn-fg) 6%, var(--bg-1));
   font-size: var(--fs-11);
   color: var(--fg-2);
 }
 .pb-wiz-tunnel-panel[data-state="running"] {
-  border-color: color-mix(in srgb, var(--ok-fg) 42%, var(--line-1));
-  background: color-mix(in srgb, var(--ok-fg) 8%, var(--bg-1));
+  border-color: color-mix(in oklch, var(--ok-fg) 42%, var(--line-1));
+  background: color-mix(in oklch, var(--ok-fg) 8%, var(--bg-1));
 }
 .pb-wiz-tunnel-head {
   display: flex;
@@ -613,7 +618,7 @@ form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: 36px; font-size: var(--fs-13); 
   gap: var(--sp-1);
 }
 .pb-wiz-remote-box {
-  border-color: color-mix(in srgb, var(--brass-1) 30%, var(--line-1));
+  border-color: color-mix(in oklch, var(--brass-1) 30%, var(--line-1));
 }
 .pb-wiz-remote-form {
   display: flex;
@@ -655,21 +660,51 @@ form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: 36px; font-size: var(--fs-13); 
   justify-content: space-between;
   gap: var(--sp-2);
   padding: var(--sp-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-2);
   background: var(--bg-2);
   font-size: var(--fs-12);
   color: var(--fg-1);
 }
 .pb-wiz-status-banner[data-tone="ok"] {
-  border-color: color-mix(in srgb, var(--ok-fg) 40%, var(--line-2));
-  background: color-mix(in srgb, var(--ok-fg) 8%, var(--bg-1));
+  border-color: color-mix(in oklch, var(--ok-fg) 40%, var(--line-2));
+  background: color-mix(in oklch, var(--ok-fg) 8%, var(--bg-1));
 }
 .pb-wiz-status-banner[data-tone="warn"] {
-  border-color: color-mix(in srgb, var(--warn-fg) 45%, var(--line-2));
-  background: color-mix(in srgb, var(--warn-fg) 8%, var(--bg-1));
+  border-color: color-mix(in oklch, var(--warn-fg) 45%, var(--line-2));
+  background: color-mix(in oklch, var(--warn-fg) 8%, var(--bg-1));
 }
 .pb-wiz-status-banner[data-tone="info"] {
-  border-color: color-mix(in srgb, var(--pb-blue) 35%, var(--line-2));
-  background: color-mix(in srgb, var(--pb-blue) 7%, var(--bg-1));
+  border-color: color-mix(in oklch, var(--pb-blue) 35%, var(--line-2));
+  background: color-mix(in oklch, var(--pb-blue) 7%, var(--bg-1));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pb-wiz-card-shell,
+  .pb-wiz-card,
+  .pb-wiz-wire-glow {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] :is(.pb-wiz-card-shell, .pb-wiz-card, .pb-wiz-wire-glow) {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .pb-wiz-steps li[data-state="current"] .pb-wiz-step-num {
+    border: 2px solid Highlight;
+  }
+  .pb-wiz-steps li[data-state="done"] .pb-wiz-step-num {
+    border: 2px solid CanvasText;
+  }
+  .pb-wiz-done-banner[data-tone],
+  .pb-wiz-status-banner[data-tone] {
+    border-width: 2px;
+    border-color: Highlight;
+  }
+  .pb-wiz-done-banner[data-tone="warn"],
+  .pb-wiz-status-banner[data-tone="warn"] {
+    border-color: Mark;
+  }
 }

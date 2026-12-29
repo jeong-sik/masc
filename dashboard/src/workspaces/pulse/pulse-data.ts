@@ -181,7 +181,12 @@ export function mapRelayPulseShell(
     })
   }
   const scorecard = shell.scorecard24h
-  if (!validTurnCoverage(scorecard.turns24h, scorecard.turns24hCoverage)) {
+  const total = scorecard.turns24h ?? null
+  const raw = scorecard.turns24hCoverage
+  const coverage = raw == null ? null : {
+    ...raw, latestKnownSince: raw.latestKnownSince ?? null, observedTurns: raw.observedTurns ?? null,
+  }
+  if (!validTurnCoverage(total, coverage)) {
     return err(decodeFailed('턴 수와 관측 범위가 일치하지 않습니다.', 'invalid_dashboard_shell'))
   }
   return ok({
@@ -195,8 +200,8 @@ export function mapRelayPulseShell(
       tasks_in_progress: asFiniteNumber(scorecard.tasksInProgress),
       unanswered_rejections: asFiniteNumber(scorecard.unansweredRejections),
       oldest_unanswered_rejection_at: asNonEmptyString(scorecard.oldestUnansweredRejectionAt),
-      turns_24h: scorecard.turns24h,
-      turns_coverage: scorecard.turns24hCoverage,
+      turns_24h: total,
+      turns_coverage: coverage,
       verifications_passed_24h: asFiniteNumber(scorecard.verificationsPassed24h),
       verifications_rejected_24h: asFiniteNumber(scorecard.verificationsRejected24h),
     },

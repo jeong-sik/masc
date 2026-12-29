@@ -251,6 +251,30 @@ export function DesignStory({ board, design: name, shown }: { board: Board; desi
     const cards = events.length === design.drafts.length ? all : all.filter((_, i) => events[i]?.kind === 'draft')
     return { all, cards }
   }, [board, design, name, width, words])
+  const sizes = useRef(new Map<HTMLElement,number>())
+  useEffect(()=>{
+    const host=table.current
+    if(!host||!['revisit','both'].includes((window as any).__mode))return
+    if(shown){
+      const next=new Map<HTMLElement,number>()
+      sizes.current=next
+      const observer=new ResizeObserver(entries=>{
+        for(const entry of entries){
+          const height=entry.borderBoxSize?.[0]?.blockSize
+          if(height) next.set(entry.target as HTMLElement,height)
+        }
+      })
+      for (const node of host.querySelectorAll('.db-drawn')) observer.observe(node)
+      return ()=>observer.disconnect()
+    }
+    for(const [node,height] of sizes.current){
+      if(!host.contains(node))continue
+      node.style.setProperty('contain-intrinsic-block-size','auto '+height+'px')
+      node.style.setProperty('content-visibility','auto')
+      node.style.setProperty('overflow-clip-margin','9px')
+    }
+    sizes.current.clear()
+  },[shown,rows,table])
   const story = (shown ? rows?.all : rows?.cards) ?? []
   const trouble = troubleIn(known)
   const whole = known.kind === 'known' && known.whole

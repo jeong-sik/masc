@@ -46,7 +46,13 @@ const places = new Map<string, number>()
 export function useTable(name: string, shown = true) {
   const table = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    if (shown) table.current?.scrollTo({ top: places.get(name) ?? 0, behavior: 'instant' })
+    const host=table.current
+    if(!shown||!host)return
+    const move=()=>host.scrollTo({top:places.get(name)??0,behavior:'instant'})
+    if(!['observer','both'].includes((window as any).__mode)){move();return}
+    const item=new ResizeObserver(()=>{item.disconnect();move()})
+    item.observe(host)
+    return ()=>item.disconnect()
   }, [name, shown])
   return { table, onScroll() { if (shown && table.current !== null) places.set(name, table.current.scrollTop) } }
 }

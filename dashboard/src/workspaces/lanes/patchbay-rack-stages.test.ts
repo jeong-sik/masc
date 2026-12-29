@@ -69,9 +69,19 @@ describe('the stages and pictures of a patch', () => {
     // A cable picked on the stages opens the same settings as on the shelf.
     const rack = within(container)
     const wire = rack.getByTestId('pb-stage-wire-c1')
+    const openSettings = () => rack.getByRole('button', { name: '선택한 연결 보기' })
     await act(async () => { fireEvent.click(wire) })
     await act(async () => {
-      fireEvent.click(rack.getByRole('button', { name: '선택한 연결 보기' }))
+      const opener = openSettings()
+      opener.focus()
+      fireEvent.keyDown(opener, { key: 'Escape' })
+    })
+    expect(rack.queryByRole('complementary', { name: '선택한 연결' })).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(wire))
+
+    await act(async () => { fireEvent.keyDown(wire, { key: 'Enter' }) })
+    await act(async () => {
+      fireEvent.click(openSettings())
     })
     const inspector = rack.getByRole('complementary', { name: '선택한 연결' })
     expect(document.activeElement).toBe(inspector)

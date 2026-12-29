@@ -318,8 +318,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const dismissCableSettings = useCallback(() => {
     const settings = cableSettingsRef.current
     const inspector = cableInspectorRef.current
-    const active = settings?.ownerDocument.activeElement
-    closeCableSettings(active != null && (active === inspector || settings?.contains(active) === true))
+    const active = settings?.ownerDocument.activeElement ?? null
+    const fromOpener = active !== null && active.hasAttribute('data-pb-cable-settings-opener')
+      && rackPanelRef.current?.contains(active) === true
+    closeCableSettings(active !== null && (active === inspector || settings?.contains(active) === true || fromOpener))
   }, [closeCableSettings])
   useLayoutEffect(() => {
     const pending = pendingCableFocus.current
@@ -1546,6 +1548,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
             `}
             ${inspecting && html`
               <button type="button" className="pb-btn pb-btn--quiet pb-deck-open-inspector"
+                data-pb-cable-settings-opener="true"
                 onClick=${() => cableInspectorRef.current?.focus()}>선택한 연결 보기</button>
             `}
           </div>

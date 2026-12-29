@@ -40,7 +40,8 @@ export function WiringGuide({ source, receiver, cable, onFocusJack, onInspect, o
       </ol>
       <div className="pb-deck-actions">
         ${cable !== null
-          ? html`<button type="button" className="pb-btn" onClick=${onInspect}>조건과 미리보기 열기</button>`
+          ? html`<button type="button" className="pb-btn" data-pb-cable-settings-opener="true"
+            onClick=${onInspect}>조건과 미리보기 열기</button>`
           : html`<button type="button" className="pb-btn" onClick=${() => onFocusJack(source === null ? 'out' : 'in')}>
               ${source === null ? '내보냄 잭으로 이동' : '연결 가능한 받음 잭으로 이동'}
             </button>`}

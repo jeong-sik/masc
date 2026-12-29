@@ -235,6 +235,10 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   await inspector.press('Escape')
   await inspector.waitFor({ state: 'hidden' })
   await focusedWire.waitFor()
+  await wire.press('Enter')
+  await openSettings.press('Escape')
+  await inspector.waitFor({ state: 'hidden' })
+  await focusedWire.waitFor()
   await capture(page, size + '-wire-settings-closed')
 
   await page.getByRole('button', { name: '한 가닥 잇기' }).click()

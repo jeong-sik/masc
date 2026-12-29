@@ -227,6 +227,9 @@ function Out({ board, design, release }: { board: Board; design: string; release
 
 export function DesignStory({ board, design: name, shown }: { board: Board; design: string; shown: boolean }) {
   const { installationId, store, shelf } = board
+  const variant=(window as any).__mode
+  const keep=variant==='skip'
+  const css=keep?{position:'absolute',inset:0,...(shown?{}:{opacity:0,contentVisibility:'hidden'})}:undefined
   const { table, onScroll } = useTable(`${installationId}/${name}`, shown)
   const known = store.design(name).value
   const design = known.kind === 'known' ? known.value : undefined
@@ -251,6 +254,21 @@ export function DesignStory({ board, design: name, shown }: { board: Board; desi
     const cards = events.length === design.drafts.length ? all : all.filter((_, i) => events[i]?.kind === 'draft')
     return { all, cards }
   }, [board, design, name, width, words])
+  useEffect(()=>{
+    if(!shown||variant!=='auto'||!table.current)return
+    const obs=new ResizeObserver(entries=>{
+       for(const entry of entries){
+         const size=entry.borderBoxSize?.[0]?.blockSize
+         if(!size) continue
+         const node=entry.target as HTMLElement
+         node.style.setProperty('contain-intrinsic-block-size','auto '+size+'px')
+         node.style.setProperty('content-visibility','auto')
+         obs.unobserve(node)
+       }
+    })
+    for(const node of table.current.querySelectorAll('.db-drawn'))obs.observe(node)
+    return ()=>obs.disconnect()
+  },[variant,shown,rows,table])
   const story = (shown ? rows?.all : rows?.cards) ?? []
   const trouble = troubleIn(known)
   const whole = known.kind === 'known' && known.whole
@@ -259,7 +277,7 @@ export function DesignStory({ board, design: name, shown }: { board: Board; desi
   useNear(table, shelf, shown)
 
   return html`
-    <div ref=${table} className="db-table" hidden=${!shown} onScroll=${onScroll}>
+    <div ref=${table} className="db-table" hidden=${!shown&&!keep} aria-hidden=${shown?undefined:true} style=${css} onScroll=${onScroll}>
       <header className="db-title">
         <a className="db-sign db-back" href=${`#${designBoardPath(installationId)}`} aria-label="볼 것으로 돌아가기" title="볼 것">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>

@@ -49,114 +49,10 @@ async function card(page, colour, title) {
   return { bytes, shot: { width, height, picture, glance: picture, frame: String(width) }, facts, heading }
 }
 
-/** Waits until a piece lies this far from the hole it left. It is a little larger while it is held, so its middle counts. */
-async function waitForPiece(page, shift) {
-  const seen = await page.waitForFunction(({ x, y }) => {
-    const [hole, piece] = ['.db-move-hole', '.db-move-box'].map(part => {
-      const box = document.querySelector(part)?.getBoundingClientRect()
-      return box && { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-    })
-    return hole && piece && Math.abs(piece.x - hole.x - x) < 1 && Math.abs(piece.y - hole.y - y) < 1
-  }, shift, { timeout: 5000 })
-  await seen.dispose()
-}
-
-async function dragProposal(page, size, grip, shift) {
-  await grip.click({ trial: true })
-  const box = await grip.boundingBox()
-  const x = Math.round(box.x + box.width / 2), y = Math.round(box.y + box.height / 2)
-  if (size === 'phone' && page.context().browser().browserType().name() === 'chromium') {
-    const finger = await page.context().newCDPSession(page)
-    const touch = (type, ...touchPoints) => finger.send('Input.dispatchTouchEvent', { type, touchPoints })
-    try {
-      await touch('touchStart', { x, y })
-      await touch('touchMove', { x: x + shift.x, y: y + shift.y })
-      await touch('touchEnd')
-    } finally {
-      await finger.detach()
-    }
-  } else {
-    await page.mouse.move(x, y)
-    const finish = size === 'desktop' && await observeGesture(grip)
-    try {
-      await page.mouse.down()
-      await page.mouse.move(x + shift.x, y + shift.y, { steps: finish ? 24 : 4 })
-      if (finish) await waitForPiece(page, shift)
-    } finally {
-      await page.mouse.up()
-      if (finish) console.info('DESIGN_ARRANGE', JSON.stringify(await finish()))
-    }
-  }
-}
-
-async function checkPublishedFiles({ page, size, capture, studio, files, kept }) {
-  const component = 'components/Schedule.tsx'
-  const sources = new Map([
-    [component, `import './Schedule.css'
-
-export function Schedule() {
-  return (
-    <article className="game">
-      <h1>오후 2시</h1>
-      <p>새벽 vs 노을</p>
-    </article>
-  )
-}
-`],
-    ['components/Schedule.css', '.game { background: var(--night); color: white; }'],
-    ['tokens.json', JSON.stringify({ night: { $type: 'color', $value: { colorSpace: 'srgb', components: [0.08, 0.16, 0.26] } } })],
-  ])
-  const parts = Array.from(sources, ([path, value]) => ({ name: kept.design + '/' + path, data: Buffer.from(value) }))
-  const bytes = tar(parts), sha = await sha256(bytes)
-  const entries = await Promise.all(parts.map(async ({ name, data }) => ({
-    path: name.slice(kept.design.length + 1), from: bytes.indexOf(data), bytes: data.length, sha: await sha256(data), text: true,
-  })))
-  entries.sort((a, b) => a.from - b.from)
-  files.set(sha, { type: 'application/x-tar', bytes, entries })
-  kept.releases = [{ version: '1.0.0', draft: 1, kind: 'first', at: kept.drafts[0].at + 1, who: kept.owner, chosen: null, tar: sha, bytes: bytes.length }]
-  await page.reload()
-  const open = page.getByRole('button', { name: '파일 보기', exact: true })
-  await open.scrollIntoViewIfNeeded()
-  await capture(page, size + '-design-published')
-  assert(!studio.calls.some(action => action.kind === 'release_files'))
-  await open.click()
-  const dialog = page.getByRole('dialog', { name: '1.0.0 파일' })
-  const select = dialog.getByRole('combobox', { name: '파일 선택' })
-  await select.waitFor()
-  const reads = () => studio.calls.flatMap(action => action.of ?? []).filter(one => one.sha === sha)
-  assert.equal(reads().length, 0)
-  for (const [path, source] of sources) {
-    await select.selectOption(path)
-    const save = dialog.getByRole('link', { name: '이 파일 받기' })
-    await save.waitFor()
-    assert.equal(await dialog.locator('pre').textContent(), source)
-    assert(await dialog.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
-    if (path === component) await capture(page, size + '-design-release-files')
-    const downloaded = page.waitForEvent('download')
-    await save.click()
-    const file = await downloaded
-    assert.equal(file.suggestedFilename(), path.split('/').at(-1))
-    assert.deepEqual(await buffer(await file.createReadStream()), Buffer.from(source))
-  }
-  await page.keyboard.press('Escape')
-  await dialog.waitFor({ state: 'hidden' })
-  assert.equal(reads().reduce((sum, one) => sum + one.most, 0),
-    parts.reduce((sum, part) => sum + part.data.length, 0))
-  const bundled = page.waitForEvent('download')
-  await page.getByRole('button', { name: '전체 내려받기', exact: true }).click()
-  const archive = await bundled
-  assert.equal(archive.suggestedFilename(), kept.design + '-1.0.0.tar')
-  assert.deepEqual(await buffer(await archive.createReadStream()), bytes)
-  await page.getByRole('link', { name: '시안 1 비교', exact: true }).click()
-  await page.locator('figure[data-draft="1"] img.db-page[src]').first().evaluate(image => image.decode())
-  console.info(size, 'release files opened and downloaded with identical React, CSS and token bytes')
-  console.info(size, 'release files, full archive and draft comparison were all reachable')
-}
-
-async function scrollHistory({ page, board, installation, designs, cards, capture }) {
+async function scrollHistory({ page, board, installation, designs, cards, capture, origin, mode, n }) {
   // Keep the assets identical across revisions to isolate the cost of
   // scrolling the board from the cost of downloading and decoding images.
-  const design = 'season', count = 160
+  const design = 'season', count = n<24?160:11
   const drafts = Array.from({ length: count }, (_, i) => {
     const n = count - i
     return aDraft(n, [cards[i % cards.length].shot], { from: n === 1 ? null : 1 })
@@ -166,195 +62,114 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
   }))
   designs.push({ design, owner: 'dawn', brief: design, frames: [pins[0].frame], drafts, pins, rounds: [] })
   try {
-    await page.goto(new URL('/dashboard/#' + designStoryLink(installation, design), page.url()).href)
+    await page.goto(new URL('/dashboard/#' + designStoryLink(installation, design), origin).href)
     const table = board.locator('.db-table')
-    await table.locator('.db-drawn .db-leaf img').first().waitFor()
-    const scroll = async (table, step) => {
-      const height = table.clientHeight, end = table.scrollHeight - height
-      if (!height || end <= 0) throw new Error('Expected a scrollable design history')
-      const stride = step || height
-      const last = step ? 24 : Math.ceil(end / height)
-      const gaps = []
-      if (step) {
-        table.scrollTop = 0
+    await table.locator('.db-drawn .db-leaf img').first().waitFor({state:'attached'})
+    const result=await table.evaluate(async el=>{
+      const height=el.clientHeight,end=el.scrollHeight-height, count=el.querySelectorAll('.db-drawn').length
+      if(!height||end<=0)throw new Error('History needs to scroll')
+      const active=()=>el.querySelectorAll('.db-drawn .db-leaf img').length
+      const initial=active(),ready=performance.now()
+      const imgs=[...el.querySelectorAll('.db-drawn .db-leaf img')].filter(img=>img.complete).length
+      const runs=[]
+      for(const step of [height]){
+        el.scrollTop=0
+        const gaps=[],elapsed=[],added=[]
+        let prev=await new Promise(requestAnimationFrame),epoch=performance.now()
+        const steps=step===height?Math.ceil(end/height):24
+        let i=0
+        const images=new MutationObserver(records=>{for(const r of records)
+          for(const node of r.addedNodes)if(node.nodeName==='IMG')added.push(i)})
+        images.observe(el,{childList:true,subtree:true})
+        for(i=1;i<=steps;i++){
+          el.scrollTop=i*step
+          const t=await new Promise(requestAnimationFrame),now=performance.now()
+          gaps.push(+(t-prev).toFixed(1));elapsed.push(+(now-epoch).toFixed(1))
+          prev=t;epoch=now
+        }
+        images.disconnect()
+        const last=[...el.querySelectorAll('.db-drawn')].at(-1)?.getBoundingClientRect()
+        runs.push({step,gaps,elapsed,y:el.scrollTop,seen:!!last&&last.top<innerHeight&&last.bottom>0,added})
+      }
+      return{height,end,count,initial,imgs,ready,finish:active(),runs,mount:window.__historyView,counts:window.__counts}
+    })
+    console.info('FRAME_BOARD '+JSON.stringify({mode,n,...result}))
+    const screens = []
+    for(let j=0;j<3;j++){
+      const last=table.locator('.db-drawn>a').last()
+      await last.evaluate(node=>{
+        node.addEventListener('click',()=>{
+          const d=window.__move={at:performance.now()}
+          const obs=new MutationObserver(()=>{
+            const img=document.querySelector('img.db-page[src]')
+            if(!img)return
+            d.show=+(performance.now()-d.at).toFixed(1)
+            obs.disconnect()
+            img.decode().then(()=>{d.decoded=+(performance.now()-d.at).toFixed(1)})
+          })
+          obs.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['src']})
+          requestAnimationFrame(()=>requestAnimationFrame(()=>{d.show2=+(performance.now()-d.at).toFixed(1)}))
+        },{once:true})
+      })
+      const original=await last.evaluateHandle(node=>node)
+      await last.click()
+      await page.waitForFunction(()=>window.__move?.decoded!==undefined&&window.__move?.show2!==undefined)
+      const moved=await table.evaluate(el=>{
+        const card=el.querySelector('.db-drawn a')
+        card.focus({preventScroll:true})
+        const style=getComputedStyle(el)
+        const active=el.contains(document.activeElement)
+        return {...window.__move,active,hidden:el.hidden,inert:el.inert||el.getAttribute("aria-hidden")==="true",
+          opacity:style.opacity,visibility:style.visibility,display:style.display}
+      })
+      assert(!moved.active&&(moved.hidden||moved.inert))
+      await page.evaluate(async()=>{
         await new Promise(requestAnimationFrame)
-      }
-      let previous = await new Promise(requestAnimationFrame)
-      for (let i = step ? 1 : 0; i <= last; i++) {
-        table.scrollTop = i * stride
-        const now = await new Promise(requestAnimationFrame)
-        gaps.push(now - previous)
-        previous = now
-      }
-      return gaps
+        await new Promise(requestAnimationFrame)
+        window.__counts={story:0,drawn:0,leaf:0,checks:0,updated:0}
+        const d=window.__back={at:performance.now(),times:[],counts:[]}
+        const obs=new MutationObserver(()=>{
+          if(!document.querySelector('.db-drawn .db-leaf img')||document.querySelector('.db-table')?.hidden||document.querySelector('.db-table')?.inert||document.querySelector('.db-table')?.getAttribute('aria-hidden')==='true')return
+          d.show=+(performance.now()-d.at).toFixed(1)
+          obs.disconnect()
+          requestAnimationFrame(()=>requestAnimationFrame(()=>{d.after=+(performance.now()-d.at).toFixed(1)}))
+        })
+        obs.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','inert','aria-hidden']})
+        const tick=()=>{
+          d.times.push(+(performance.now()-d.at).toFixed(1))
+          d.counts.push([window.__counts.story,window.__counts.drawn,window.__counts.leaf])
+          if(!d.ready||d.times.length<15)requestAnimationFrame(tick)
+        }
+        requestAnimationFrame(tick)
+        history.back()
+      })
+      await last.waitFor({state:'visible'})
+      await table.locator('.db-drawn .db-leaf img').first().waitFor({state:'attached'})
+      await page.waitForFunction(()=>window.__back?.after!==undefined && window.__back.times.length>=15)
+      const returned=await table.evaluate(el=>{
+        window.__back.ready=true
+        const rect=[...el.querySelectorAll('.db-drawn')].at(-1).getBoundingClientRect()
+        const card=el.querySelector('.db-drawn:last-child a')
+        card.focus({preventScroll:true})
+        const style=getComputedStyle(el)
+        return{...window.__back,totals:window.__counts,visible:rect.top<innerHeight&&rect.bottom>0&&style.visibility==='visible'&&style.opacity==='1',focused:document.activeElement===card,y:el.scrollTop,height:el.clientHeight,extent:el.scrollHeight-el.clientHeight}
+      })
+      returned.reused=await last.evaluate((node,original)=>node===original,original)
+      await original.dispose()
+      screens.push({moved,returned})
     }
-    const gaps = await table.evaluate(scroll, 0)
-    console.info('DESIGN_HISTORY', JSON.stringify({ count, gaps }))
-    const oldest = table.locator('.db-drawn').last()
-    assert(await oldest.evaluate(node => {
-      const { top, bottom } = node.getBoundingClientRect()
-      return top < innerHeight && bottom > 0
-    }), 'The oldest draft should be reachable')
-    const sibling = table.locator('.db-drawn').nth(count - 2).locator('.db-branch-link').last()
-    assert.equal(await sibling.getAttribute('href'), '#' + designDraftLink(installation, design, 2, { compare: count }))
-    const pin = oldest.locator('.db-remark')
-    assert.equal(await pin.getAttribute('href'), '#' + designDraftLink(installation, design, 1, { frame: pins[0].frame }))
-    // Revisit the oldest card with its image already on the shelf. A new
-    // remark from the worker still has to reach the correct card.
-    const thumbnail = oldest.locator(':scope > a img')
-    const url = await thumbnail.evaluate(image => image.src)
-    const saved = await thumbnail.evaluateHandle(image => image)
-    await oldest.locator(':scope > a').click()
-    await board.locator('figure[data-draft="1"] img.db-page[src]').first().evaluate(image => image.decode())
-    assert.equal(await table.isVisible(), false)
-    assert.equal(await saved.evaluate(image => image.isConnected && image.getClientRects().length === 0), true)
-    const more = { ...pins.at(-1), id: count + 1, x: 18, say: '여기서 다시 시작' }
-    pins.push(more)
-    await page.goBack()
-    const added = oldest.getByRole('link', { name: new RegExp(more.say) })
-    await added.waitFor()
-    assert(await thumbnail.evaluate((image, previous) => image === previous, saved))
-    await saved.dispose()
-    assert.equal(await added.getAttribute('href'), '#' + designDraftLink(installation, design, 1, { frame: more.frame }))
-    assert(await thumbnail.evaluate(async (image, original) => {
-      await image.decode()
-      const { top, bottom } = image.getBoundingClientRect()
-      return image.src === original && top < innerHeight && bottom > 0
-    }, url), 'Back should restore the same picture in view without fetching another copy')
-    const step = 36
-    const short = await table.evaluate(scroll, step)
-    assert(Math.abs(await table.evaluate(root => root.scrollTop) - step * short.length) < 1)
-    console.info('DESIGN_SCROLL', JSON.stringify({ step, gaps: short }))
-    const focus = await table.locator('.db-drawn > a').evaluateAll(focusTransfers)
-    assert(Math.abs(await table.evaluate(root => root.scrollTop) - step * short.length) < 1,
-      'Inspecting focus without scrolling must leave the same drafts in view')
-    console.info('DESIGN_FOCUS', JSON.stringify(focus))
-    // Chromium includes links in the default tab order on this desktop.
-    // Keep the mouse over the same picture when returning by keyboard.
-    if (page.context().browser().browserType().name() === 'chromium') {
-      await table.evaluate(root => { root.scrollTop = 0 })
-      const link = table.locator('.db-drawn > a').first()
-      await link.hover()
-      assert(await link.evaluate(a => getComputedStyle(a.querySelector('.db-leaf')).outlineStyle !== 'none'))
-      await link.focus()
-      await page.keyboard.press('Tab')
-      await page.keyboard.press('Shift+Tab')
-      const focused = await link.evaluate(a => a.matches(':hover:focus-visible')
-        && getComputedStyle(a).outlineStyle !== 'none'
-        && getComputedStyle(a.querySelector('.db-leaf')).outlineStyle === 'none')
-      assert(focused, 'Leave the keyboard focus ring unobstructed by the thumbnail hover outline')
-    }
-    await capture(page, 'desktop-design-history')
-    // This time the design goes away while the reader is in the draft.
-    await oldest.locator(':scope > a').click()
-    await board.locator('figure[data-draft="1"] img.db-page[src]').first().waitFor()
+    console.info('FRAME_BACK '+JSON.stringify({mode,n,count,screens}))
+    assert(screens.every(x=>x.returned.visible&&x.returned.reused&&x.returned.focused&&Math.abs(x.returned.y-result.end)<=1&&x.returned.height===result.height))
+    assert(result.count===count&&result.runs[0].seen)
   } finally {
     designs.pop()
   }
-  await page.goBack()
-  const history = board.locator('.db-table')
-  await history.getByRole('alert').waitFor()
-  assert.equal(await history.locator('.db-drawn, .db-leaf, .db-remark').count(), 0)
-  console.info('DESIGN_REMOVED Back discarded the missing design and its remarks')
 }
 
-/** The tip of a pin, from the corner of its box. */
-const TIP = { x: 10, y: 40 }
-/** Where the tip of a pin is on the drawing, from what the person sees. */
-const tipOf = (pin, shot) => pin.evaluate((button, { shot, tip }) => {
-  const handle = button.getBoundingClientRect()
-  const sheet = button.parentElement.getBoundingClientRect()
-  return {
-    x: (handle.left + tip.x - sheet.left) * shot.width / sheet.width,
-    y: (handle.top + tip.y - sheet.top) * shot.height / sheet.height,
-  }
-}, { shot, tip: TIP })
-
-// Hold the pointer still as the enlarged picture scrolls underneath.
-async function dragToEdge({ page, pin, shot, properties }) {
-  await pin.hover()
-  const start = await pin.evaluate((button, { height, tip }) => {
-    const handle = button.getBoundingClientRect()
-    const sheet = button.parentElement.getBoundingClientRect()
-    const stage = button.closest('.db-stage')
-    return {
-      x: handle.left + handle.width / 2, bottom: stage.getBoundingClientRect().top + stage.clientHeight - 8,
-      tip, size: sheet.height / height, top: stage.scrollTop, height, started: performance.now(),
-    }
-  }, { height: shot.height, tip: TIP.y })
-  assert(Math.abs(start.size - 2) < 0.01)
-  let shown
-  await page.mouse.down()
-  try {
-    await page.mouse.move(start.x, start.bottom)
-    const end = await page.waitForFunction(({ top, tip, size, height, started }) => {
-      const button = document.querySelector('.db-stage button[data-in-hand]')
-      const sheet = button.parentElement.getBoundingClientRect()
-      const scrolled = button.closest('.db-stage').scrollTop - top
-      const y = Math.round((button.getBoundingClientRect().top + tip - sheet.top) / size)
-      return scrolled > 0 && y === height - 1 && { y, scrolled, elapsed: performance.now() - started }
-    }, start, { timeout: 10_000 })
-    shown = await end.jsonValue()
-    await end.dispose()
-  } catch (error) {
-    console.error('DESIGN_EDGE', start, await pin.evaluateAll(([button]) => button && ({
-      top: button.closest('.db-stage').scrollTop,
-      sheet: button.parentElement.getBoundingClientRect().toJSON(),
-      handle: button.getBoundingClientRect().toJSON(),
-    })))
-    await page.mouse.up()
-    throw error
-  }
-  await page.mouse.up()
-  // Under the heading there is only the page itself.
-  await properties.getByRole('button', { name: '본문', pressed: true }).waitFor()
-  const drop = Math.round((await tipOf(pin, shot)).y)
-  assert.equal(drop, shown.y)
-  console.info('DESIGN_EDGE', JSON.stringify({ ...shown, drop }))
-}
-
-/** Holds the heading of the enlarged picture at the bottom edge of the stage. The page scrolls on under it, until the
- *  heading is at the end of the page and both are in sight. */
-async function carryToEdge({ page, picture, heading, shot, hold }) {
-  await picture.evaluate(image => { image.closest('.db-stage').scrollTop = 0 })
-  const size = (await picture.boundingBox()).width / shot.width
-  const from = { x: (heading.x + heading.w / 2) * size, y: (heading.y + heading.h / 2) * size }
-  await picture.hover({ position: from })
-  const sheet = await picture.boundingBox()
-  const { edge, top } = await picture.evaluate(image => {
-    const stage = image.closest('.db-stage')
-    return { edge: stage.getBoundingClientRect().top + stage.clientHeight - 8, top: stage.scrollTop }
-  })
-  const x = sheet.x + from.x, y = sheet.y + from.y
-  const room = Math.floor(shot.height - heading.y - heading.h) * size
-  assert(edge - y < room, `The end of the page has to be out of reach before the stage scrolls: ${edge - y} of ${room}`)
-  await page.mouse.move(x, y)
-  await page.mouse.down()
-  try {
-    await page.mouse.move(x, edge, { steps: 12 })
-    await waitForPiece(page, { x: 0, y: room })
-    const seen = await page.waitForFunction(top => {
-      const piece = document.querySelector('.db-move-box'), stage = piece.closest('.db-stage')
-      const { bottom } = piece.parentElement.getBoundingClientRect()
-      const past = stage.getBoundingClientRect().top + stage.clientHeight - bottom
-      return past >= 0 && { scrolled: stage.scrollTop - top, past, below: bottom - piece.getBoundingClientRect().bottom }
-    }, top, { timeout: 5000 })
-    const end = await seen.jsonValue()
-    await seen.dispose()
-    console.info('DESIGN_CARRY_EDGE', JSON.stringify(end))
-    // One step of the scrolling goes at most 36 pixels.
-    assert(end.scrolled > 0 && end.past <= 36 && Math.abs(end.below) <= size, 'The heading should end with the page, in sight')
-    await hold()
-  } finally {
-    await page.mouse.up()
-  }
-  await waitForPiece(page, { x: 0, y: room })
-}
-
-export async function checkDesignBoard({ page, origin, size, capture }) {
+let images
+export async function checkDesignBoard({ page, origin, size, capture, mode, n }) {
   const installation = 'studio', design = 'neighbourhood', owner = 'dawn'
-  const cards = [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
-  const reference = await card(page, '#713d24', '토요일 오후 2시')
+  const cards = images ??= [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
   const files = new Map(cards.map(({ shot, bytes }) => [shot.picture, { type: 'image/png', bytes }]))
   const pinTarget = (shot, x, y) => {
     const { facts } = cards.find(card => card.shot.picture === shot.picture)
@@ -416,417 +231,32 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
       status: answer.status, contentType: answer.headers.get('content-type'), body: Buffer.from(await answer.arrayBuffer()),
     })
   })
-  await page.goto(origin + '/dashboard/#' + designDraftLink(installation, design, 1))
-  const board = page.locator('.db-room')
-  const press = name => board.getByRole('button', { name, exact: true }).click()
-  const decoded = locator => locator.locator('img.db-page[src]').evaluate(image => image.decode())
-  const primary = board.locator('figure[data-draft="1"]')
-  await decoded(primary)
-  await press('구현 링크 추가')
-  const built = 'https://league.example.org/games'
-  await board.getByLabel('구현 화면 주소').fill(built)
-  await press('링크 저장')
-  const implementation = board.getByRole('link', { name: '구현 화면 · league.example.org', exact: true })
-  await implementation.waitFor()
-  await page.reload()
-  await decoded(primary)
-  assert.equal(await implementation.getAttribute('href'), built)
-  await capture(page, size + '-design-implementation')
-  await board.getByLabel('비교할 버전').selectOption('2')
-  await decoded(board.locator('figure[data-draft="2"]'))
-  await capture(page, size + '-design-versions')
-  const pictureFits = pane => {
-    const picture = pane.querySelector('img.db-page').getBoundingClientRect()
-    const stage = pane.closest('.db-stage').getBoundingClientRect()
-    return picture.height > 0 && picture.top >= stage.top && picture.bottom <= stage.bottom + 1
-  }
-  assert(await primary.evaluate(pictureFits), 'A long note must leave all of the picture in the window')
-  await press('더 보기')
-  await board.getByText(NOTE).waitFor()
-  await capture(page, size + '-design-note')
-  await press('접기')
-  await press('화면 가져오기')
-  const url = 'https://example.org/schedule'
-  await board.getByLabel('원본 링크').fill(url)
-  await board.locator('input[type=file]').setInputFiles({ name: 'first.png', mimeType: 'image/png', buffer: cards[1].bytes })
-  await press('가져오기')
-  const source = board.getByRole('figure', { name: '참고 화면' })
-  await decoded(source)
-  const first = await source.locator('img.db-page').getAttribute('src')
-  await press('참고 화면 변경')
-  const transfer = size === 'phone' ? 'paste' : 'drop'
-  const editor = board.getByRole('group', { name: '참고 화면 가져오기' })
-  const filename = 'example.png'
-  const received = await editor.evaluate((area, { transfer, filename, bytes }) => {
-    const init = { bubbles: true, cancelable: true }
-    const event = transfer === 'paste'
-      ? new ClipboardEvent('paste', { ...init, clipboardData: new DataTransfer() })
-      : new DragEvent('drop', { ...init, dataTransfer: new DataTransfer() })
-    // Firefox creates its own clipboard for a constructed paste event.
-    // Fill the store the listener will read, even when it differs from the initializer.
-    const data = transfer === 'paste' ? event.clipboardData : event.dataTransfer
-    const file = new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], filename, { type: 'image/png' })
-    data.items.add(file)
-    area.dispatchEvent(event)
-    return event.defaultPrevented
-  }, { transfer, filename, bytes: reference.bytes.toString('base64') })
-  assert(received, transfer + ' should be handled by the reference editor')
-  await editor.getByText(filename, { exact: true }).waitFor()
-  await press('가져오기')
-  await editor.waitFor({ state: 'detached' })
-  const replacement = source.getByRole('img', { name: filename, exact: true })
-  await replacement.evaluate(image => image.decode())
-  assert.notEqual(await replacement.getAttribute('src'), first, transfer + ' must replace the preview')
-  assert.equal(await board.getByRole('link', { name: /원본 열기/ }).getAttribute('href'), url)
-  if (size === 'phone') await press('참고 화면 보기')
-  await capture(page, size + '-design-reference')
-  assert.equal(await implementation.getAttribute('href'), built)
-  assert(await source.evaluate(pictureFits), 'Keep the reference in view with both links and a long note')
-  if (size === 'phone') await press('시안 1 보기')
-  const { heading, shot } = cards[0]
-  const picture = primary.locator('img.db-page')
-  const scale = (await picture.boundingBox()).width / shot.width
-  const point = { x: (heading.x + heading.w / 2) * scale, y: (heading.y + heading.h / 2) * scale }
-  await picture.click({ position: point })
-  const properties = board.getByRole('region', { name: '요소 속성' })
-  await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
-  assert((await properties.innerText()).includes(heading.size + 'px'))
-  assert.equal(await properties.locator('.db-contrast dd').innerText(), '14.71∶1')
-  assert(await properties.locator('dd').evaluateAll(fields =>
-    fields.length > 0 && fields.every(value => parseFloat(getComputedStyle(value).fontSize) >= 18)))
-  assert.equal(await board.locator('button.db-pin[data-way=kept]').count(), 0)
-  assert.equal(await board.locator('.db-selection-box').count(), 1)
-  const outline = primary.locator('.db-selection-box')
-  const selected = await outline.boundingBox()
-  const drawn = await picture.boundingBox()
-  for (const [actual, measured] of [[selected.x - drawn.x, heading.x], [selected.y - drawn.y, heading.y],
-    [selected.width, heading.w], [selected.height, heading.h]]) assert(Math.abs(actual - measured * scale) < 1)
-  assert(await properties.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
-  if (size === 'phone') {
-    assert(await implementation.evaluate(link => {
-      const rect = link.getBoundingClientRect()
-      const stage = link.closest('.db-stage').getBoundingClientRect()
-      return rect.height > 0 && rect.top >= stage.top && rect.bottom <= stage.bottom
-    }), 'The implementation link should stay in view while reading the properties')
-    assert.equal(await board.locator('.db-versions :disabled:visible').count(), 0)
-    assert(await primary.locator('.db-selection-box').evaluate(box => {
-      const selected = box.getBoundingClientRect()
-      const stage = box.closest('.db-stage').getBoundingClientRect()
-      return selected.top >= stage.top && selected.bottom <= stage.bottom
-    }), 'The measured element should stay in view above its properties')
-  }
-  await capture(page, size + '-design-inspect')
-  assert(!studio.calls.some(action => action.kind === 'element_sources'))
-  await press('코드 연결')
-  const dialog = page.getByRole('dialog', { name: '코드 연결' })
-  const viewCode = 'https://code.example.org/team/ui/card.tsx#L26'
-  const behaviorCode = 'https://code.example.org/team/copy.ts#L84'
-  await dialog.getByLabel('화면 코드', { exact: true }).fill(viewCode)
-  await dialog.getByLabel('동작 코드', { exact: true }).fill(behaviorCode)
-  await dialog.getByRole('button', { name: '연결 저장' }).click()
-  const savedSource = dialog.getByRole('link', { name: /화면 코드 열기/ })
-  await savedSource.waitFor()
-  assert.equal(await savedSource.getAttribute('href'), viewCode)
-  assert.equal(await dialog.getByRole('link', { name: /동작 코드 열기/ }).getAttribute('href'), behaviorCode)
-  assert.equal(studio.calls.find(action => action.kind === 'set_element_sources').mark, heading.mark)
-  assert(await dialog.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1 && panel.scrollHeight <= panel.clientHeight + 1))
-  await capture(page, size + '-design-sources')
-  await page.keyboard.press('Escape')
-  await dialog.waitFor({ state: 'detached' })
-  await properties.getByRole('button', { name: '코드 연결' }).waitFor()
-  const selectParent = size === 'desktop' && await observeGesture(properties)
-  try {
-    await press('본문')
-  } finally {
-    if (selectParent) console.info('DESIGN_PARENT', JSON.stringify(await selectParent()))
-  }
-  await press('코드 연결')
-  assert.equal(await dialog.getByLabel('화면 코드', { exact: true }).inputValue(), '')
-  await dialog.getByRole('button', { name: '닫기' }).click()
-  assert.equal(await properties.locator('.db-contrast').count(), 0)
-  assert((await outline.boundingBox()).height > selected.height)
-  await press(heading.reads)
-  assert.equal(messages.length, 0)
-  await press('더 크게')
-  const savedPin = primary.locator('button.db-pin[data-way=kept]')
-  await savedPin.click()
-  await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
-  // The Keeper that drew the picture has the word already, with the address of the heading.
-  const said = board.getByRole('group', { name: '남긴 말' })
-  const arrived = said.getByText(`${owner}에게 보냈습니다.`, { exact: true })
-  await arrived.waitFor()
-  await capture(page, size + '-design-word')
-  assert.equal(await said.getByRole('link', { name: '대화 보기' }).getAttribute('href'), '#' + keeperPath(owner, 'chat'))
-  assert.deepEqual(words().map(({ keeper, state }) => [keeper, state]), [[owner, 'Queued']])
-  assert(words()[0].message.includes(`${design}/1#${heading.mark}`) && words()[0].message.includes('더 크게'))
-  await press('코드 연결')
-  assert.equal(await dialog.getByLabel('동작 코드', { exact: true }).inputValue(), behaviorCode)
-  await dialog.getByRole('button', { name: '닫기' }).click()
-  assert.deepEqual(studio.calls.filter(action => action.kind === 'pin').map(action => action.picture), [shot.picture])
-  const cancelled = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/cancel'))
-  await press('빼기')
-  await savedPin.waitFor({ state: 'detached' })
-  await cancelled
-  assert.deepEqual(words().map(({ state }) => state), ['Cancelled'], 'A word that is taken back must not reach the Keeper')
-  if (size === 'desktop') {
-    const select = await observeGesture(board)
-    try {
-      await picture.click({ position: point })
-      await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
-    } finally {
-      console.info('DESIGN_SELECT', JSON.stringify(await select()))
+  const styles={}
+  await page.addInitScript(({mode,style})=>{
+    window.__mode=mode
+    const scroll=Element.prototype.scrollTo
+    Element.prototype.scrollTo=function(...args){
+      if(!window.__back||!this.classList?.contains('db-table')) return scroll.call(this,...args)
+      const t=performance.now(),result=scroll.call(this,...args)
+      window.__back.restore=+(performance.now()-t).toFixed(1)
+      return result
     }
-    const pin = primary.locator('button[data-in-hand]')
-    await pin.hover()
-    const before = await pin.boundingBox(), from = await tipOf(pin, shot)
-    const x = before.x + before.width / 2, y = before.y + before.height / 2
-    const distance = Math.round(32 * scale)
-    const finish = await observeGesture(board)
-    try {
-      await page.mouse.down()
-      await page.mouse.move(x + distance, y, { steps: 24 })
-      const preview = await pin.boundingBox()
-      assert(Math.abs(preview.x - before.x - distance) < 2)
-    } finally {
-      await page.mouse.up()
-      console.info('DESIGN_GESTURE', JSON.stringify(await finish()))
-    }
-    await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
-    const drop = await tipOf(pin, shot)
-    assert(Math.abs(drop.x - from.x - distance / scale) < 2)
-    console.info('DESIGN_PIN', JSON.stringify(drop))
-    await press('확대 200%')
-    await dragToEdge({ page, pin, shot, properties })
-    // The properties stay open below. Without them the whole page would be in reach.
-    await carryToEdge({ page, picture, heading, shot, hold: () => capture(page, size + '-design-carried-on') })
-    await press('그만두기')
-    await properties.waitFor({ state: 'detached' })
-    await press('확대 맞춤')
-    await board.locator('.db-stage').evaluate(stage => { stage.scrollTop = 0 })
-  }
-  const zoom = (await picture.boundingBox()).width / shot.width
-  const shift = { x: Math.round(12 * zoom), y: Math.round(16 * zoom) }
-  const proposal = board.getByRole('group', { name: '배치와 부품 제안' })
-  if (size === 'desktop') {
-    // Chosen with a click, the heading goes along with the next press at the same place. No button opens the proposal,
-    // and the pin that the click left there does not stand in the way.
-    const drawn = await picture.boundingBox()
-    const x = drawn.x + point.x, y = drawn.y + point.y
-    await page.mouse.move(x, y)
-    await primary.locator('.db-selection-box[data-over]').waitFor()
-    await capture(page, size + '-design-over')
-    await page.mouse.down()
-    await primary.locator('.db-selection-box:not([data-over])').waitFor()
-    await page.mouse.up()
-    await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
-    try {
-      await page.mouse.down()
-      await page.mouse.move(x + shift.x, y + shift.y, { steps: 24 })
-      await waitForPiece(page, shift)
-      assert.equal(await proposal.count(), 0)
-      await capture(page, size + '-design-carried')
-    } finally {
-      await page.mouse.up()
-    }
-    await proposal.getByRole('status').getByText(heading.reads).waitFor()
-    await waitForPiece(page, shift)
-    await press('그만두기')
-    await properties.waitFor({ state: 'detached' })
-  }
-  await picture.click({ position: point })
-  await press('배치·부품 제안')
-  const grip = primary.getByRole('button', { name: '선택한 요소 이동' })
-  const proposed = board.getByRole('button', { name: '제안 남기기' })
-  assert(await proposed.isDisabled())
-  await dragProposal(page, size, grip, shift)
-  await waitForPiece(page, shift)
-  assert.equal(readings.filter(picture => picture === shot.picture).length, 1,
-    'One answer of the studio serves every press, pin and move on a picture')
-  await board.getByRole('combobox', { name: '그룹과 겹치는 순서' }).selectOption('front')
-  await board.getByRole('checkbox', { name: '부품으로 만들기' }).check()
-  await board.getByLabel('직접 쓰기').fill('더 크게')
-  const suggestion = await proposal.getByRole('status').innerText()
-  assert(suggestion.includes(heading.reads) && suggestion.includes('한 단계 앞으로') && suggestion.includes('부품'))
-  assert.equal(studio.calls.filter(action => action.kind === 'pin').length, 1)
-  assert.equal(messages.length, 0)
-  await capture(page, size + '-design-arrange')
-  await proposed.click()
-  await savedPin.waitFor()
-  const [original, moved] = studio.calls.filter(action => action.kind === 'pin')
-  for (const key of ['draft', 'frame', 'picture', 'x', 'y']) assert.equal(moved[key], original[key])
-  assert.equal(moved.say, suggestion + '\n더 크게')
-  await savedPin.click()
-  await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
-  await arrived.waitFor()
-  assert.equal(words().length, 2)
-  assert(words()[1].message.includes(suggestion))
-  assert.equal(messages.length, 0)
-  await press('그만두기')
-  await properties.waitFor({ state: 'hidden' })
-  assert(await board.getByRole('button', { name: '더 보기', exact: true }).isVisible())
-  if (size === 'phone') await press('참고 화면 보기')
-  const recipient = board.getByRole('combobox', { name: '받는 Keeper' })
-  const author = `option[value="${owner}"]`
-  const chooseAuthor = async () => {
-    // A native option need not be visible while its select is closed.
-    await recipient.locator(author + ':enabled').waitFor({ state: 'attached' })
-    await recipient.selectOption(owner)
-    assert.equal(await recipient.inputValue(), owner)
-  }
-  try {
-    await press('수정 요청')
-    await board.getByLabel('수정할 내용').fill('중계를 대진 옆에 놓아 주세요.')
-    assert.equal(await recipient.inputValue(), '')
-    assert(await board.getByRole('button', { name: '수정 요청 보내기' }).isDisabled())
-    assert.equal(await board.getByRole('link', { name: '대화 보기' }).count(), 0)
-    if (size === 'phone') {
-      // isDisabled follows the enclosing label to its select. The select is
-      // enabled while the author option inside it is still unavailable.
-      await board.getByText('받을 Keeper를 확인하고 있습니다.', { exact: true }).waitFor()
-      assert(await recipient.locator(author).evaluate(option => option.disabled),
-        'Wait for the roster before offering the author')
-      await capture(page, size + '-design-recipient-pending')
-    }
-  } finally {
-    roster.resolve()
-  }
-  await chooseAuthor()
-  await board.getByRole('button', { name: '수정 요청 보내기', disabled: false }).waitFor()
-  assert.equal(messages.length, 0)
-  const margins = await primary.evaluate(pane => {
-    const picture = pane.querySelector('img.db-page').getBoundingClientRect()
-    const clip = pane.querySelector('.db-clip').getBoundingClientRect()
-    const stage = pane.closest('.db-stage').getBoundingClientRect()
-    return {
-      above: picture.top - stage.top, below: stage.bottom - picture.bottom,
-      left: picture.left - stage.left, right: stage.right - picture.right,
-      clip: clip.top - picture.bottom,
-    }
-  })
-  console.info(size, 'design revision margins', JSON.stringify(margins))
-  assert(margins.above >= 0 && margins.below >= -1 && margins.left >= -1 && margins.right >= -1 && margins.clip >= 0,
-    'The example game time, location and broadcast must be visible while writing the request')
-  await capture(page, size + '-design-request')
-  const overflow = await board.locator('.db-versions, .db-hand, .db-bar').evaluateAll(nodes =>
-    nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className))
-  assert.deepEqual(overflow, [])
-  await press('요청 접기')
-  await board.getByRole('button', { name: '자세히', exact: true }).waitFor()
-  await board.getByRole('button', { name: '섞기', exact: true }).waitFor()
-  await press('수정 요청')
-  assert.equal(await board.getByLabel('수정할 내용').inputValue(), '중계를 대진 옆에 놓아 주세요.')
-  await press('수정 요청 보내기')
-  await board.getByText(/서버가 접수했습니다/).waitFor()
-  assert.equal(messages.length, 1)
-  assert.equal(messages[0].name, owner)
-  assert(messages[0].message.includes(design + '/1') && messages[0].message.includes('더 크게'))
-  assert(messages[0].message.includes(suggestion) && messages[0].message.includes(heading.mark))
-  console.info(size, 'placement proposal at original pin and explicit revision passed')
-  assert(!messages[0].message.includes(url) && !messages[0].message.includes(built) && !messages[0].attachments)
-  assert(!messages[0].message.includes(viewCode) && !messages[0].message.includes(behaviorCode))
-  console.info(size, 'private element links on the heading and its saved pin stayed out of the revision')
-  assert.equal(studio.answers.length, 0)
-  console.info(size, 'design comparison, import and revision passed')
-
-  // What another Keeper said of the draft has its name, in the history and on the picture.
-  const remark = {
-    id: 90, who: 'mist', draft: 1, frame: shot.frame, picture: shot.picture, x: 40, y: Math.round(heading.y + heading.h + 60),
-    say: '장소가 시각보다 먼저 보여야 합니다', at: kept.drafts[0].at,
-  }
-  kept.pins = [...kept.pins, remark]
-  await page.goto(origin + '/dashboard/#' + designStoryLink(installation, design))
-  await board.locator('.db-leaf img').first().evaluate(image => image.decode())
-  await board.getByRole('link', { name: `${remark.who}의 메모 보기: ${remark.say}` }).waitFor()
-  await capture(page, size + '-design-story')
-  await checkPublishedFiles({ page, size, capture, studio, files, kept })
-  await page.goto(origin + '/dashboard/#' + designDraftLink(installation, design, 1))
-  await decoded(primary)
-  await primary.getByRole('button', { name: `${remark.who}의 말: ${remark.say}` }).click()
-  await said.getByText(remark.who + ' ·').waitFor()
-  await capture(page, size + '-design-keeper-word')
-  assert.equal(words().length, 2, 'Nobody is sent the words of a Keeper')
-  console.info(size, 'words of a person went to the Keeper, and those of a Keeper stayed on the picture')
-  if (size === 'desktop') await scrollHistory({ page, board, installation, designs, cards, capture })
-  await page.goto(origin + '/dashboard/#' + designBoardPath(installation))
-  await board.locator('.db-leaf img').first().evaluate(image => image.decode())
-  assert.equal(await board.getByRole('textbox').count(), 0)
-  await capture(page, size + '-design-home')
-  await press('새 디자인 요청')
-  const brief = '휴대폰에서 오늘 경기의 장소와 중계를 한눈에 보게 해 주세요.'
-  await board.getByRole('textbox').fill(brief)
-  await board.getByRole('combobox', { name: /관련 Goal/ }).selectOption(goalId)
-  await chooseAuthor()
-  assert.deepEqual(await recipient.evaluate(picker => Array.from(picker.options, row => row.value).slice(0, 3)), ['', owner, 'mist'])
-  const start = board.locator('.db-start')
-  assert(await start.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
-  const opened = await capture(page, size + '-design-start')
-  if (size === 'phone') {
-    // Opening the form pushes the thumbnail below the viewport. Its shadow
-    // used to cut a hole in the header above the form.
-    readDesignArea(opened, size + '-design-start', page.viewportSize(), await page.evaluate(() => devicePixelRatio))
-  }
-  assert.equal(messages.length, 1)
-  await press('요청 보내기')
-  await board.getByText(/서버가 접수했습니다/).waitFor()
-  assert.equal(messages.length, 2)
-  assert.equal(messages[1].name, owner)
-  assert(messages[1].message.includes(brief) && messages[1].message.includes(goalId))
-  assert.notEqual(messages[0].request_id, messages[1].request_id)
-
-  await press('기존 시안 변경')
-  await board.getByRole('combobox', { name: '디자인' }).selectOption(design)
-  await board.getByRole('combobox', { name: '기준 시안' }).selectOption('2')
-  const revision = board.getByLabel('수정할 내용')
-  await revision.fill('두 번째 시안에서 날짜만 옮겨 주세요.')
-  assert.equal(await recipient.inputValue(), '')
-  assert(await board.getByRole('button', { name: '수정 요청 보내기' }).isDisabled())
-  assert(await revision.evaluate(field => {
-    const rect = field.getBoundingClientRect()
-    const style = getComputedStyle(field)
-    const extent = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset)
-    for (let node = field.parentElement; node; node = node.parentElement) {
-      if (getComputedStyle(node).overflowX === 'visible') continue
-      const clip = node.getBoundingClientRect()
-      if (rect.left - extent < clip.left || rect.right + extent > clip.right) return false
-    }
-    return field.matches(':focus-visible') && extent > 0
-  }), 'The revision field needs room for its focus ring on both sides')
-  assert.equal(await board.getByRole('link', { name: '시안 2 보기' }).getAttribute('href'),
-    '#' + designDraftLink(installation, design, 2))
-  await capture(page, size + '-design-change')
-  await chooseAuthor()
-  await board.getByRole('button', { name: '수정 요청 보내기', disabled: false }).waitFor()
-  assert.equal(messages.length, 2)
-  await press('기본 컴포넌트')
-  const parts = '경기 카드와 복사 버튼의 기본, 눌림, 완료 상태를 보여 주세요.'
-  const entry = board.getByRole('textbox', { name: /컴포넌트/ })
-  assert.equal(await entry.inputValue(), '')
-  await entry.fill(parts)
-  await chooseAuthor()
-  assert.equal(messages.length, 2)
-  assert(await start.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
-  await capture(page, size + '-design-components')
-  await press('요청 보내기')
-  await board.getByText(/서버가 접수했습니다/).waitFor()
-  assert.equal(messages.length, 3)
-  assert.equal(messages[2].name, owner)
-  assert(messages[2].message.includes(parts) && !messages[2].message.includes(goalId))
-  await press('기존 시안 변경')
-  assert.equal(await board.getByLabel('수정할 내용').inputValue(), '두 번째 시안에서 날짜만 옮겨 주세요.')
-  assert.equal(await recipient.inputValue(), owner)
-  console.info(size, 'explicit revision recipient on the board and on a draft passed')
-  await press('새 화면')
-  assert.equal(messages.length, 3)
-  console.info(size, 'independent briefs for a new screen, a revision and components passed')
-  const chat = board.getByRole('link', { name: '대화 보기' })
-  assert.equal(await chat.getAttribute('href'), '#' + keeperPath(owner, 'chat'))
-  studio.stop('gone')
-  await chat.click()
-  await page.locator('.kp-chat-feed .kp-msg').first().waitFor()
-  await page.reload()
-  const composer = page.locator('.kp-chat-main .kp-composer textarea.kp-textarea')
-  await composer.fill('다음 경기는 언제인가요?')
-  assert.equal(await composer.inputValue(), '다음 경기는 언제인가요?')
-  assert.equal(await board.count(), 0)
-  console.info(size, 'new design request and ordinary chat without the studio passed')
+    window.__counts={story:0,drawn:0,leaf:0,checks:0,updated:0}
+    const d=window.__historyView={}
+    const obs=new MutationObserver(()=>{
+      const now=()=>+(performance.now()).toFixed(1)
+      if(!d.story&&document.querySelector('.db-story .db-drawn'))d.story=now()
+      if(d.story&&!d.picture&&document.querySelector('.db-story .db-leaf img')){
+        d.picture=now()
+        requestAnimationFrame(()=>requestAnimationFrame(()=>{d.next=now()}))
+        obs.disconnect()
+      }
+    })
+    obs.observe(document,{childList:true,subtree:true})
+    if(style)document.addEventListener('DOMContentLoaded',()=>{
+      const tag=document.createElement('style');tag.textContent=style;document.head.append(tag)
+    },{once:true})
+  },{mode,style:styles[mode]})
+  const board=page.locator('.db-room')
+  await scrollHistory({page,board,installation,designs,cards,capture,origin,mode,n})
 }

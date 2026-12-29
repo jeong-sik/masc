@@ -19,6 +19,7 @@ export async function checkPatchbayExample({ page, example, size, capture }) {
   const choose = (name, value) => page.getByRole('combobox', { name, exact: true }).selectOption(value)
   const shot = async suffix => {
     await page.evaluate(() => window.scrollTo(0, 0))
+    if(size==='phone')await inspectOverflow(page,suffix)
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Horizontal overflow in ' + suffix)
     await capture(page, size + '-patchbay-example-' + suffix)
   }
@@ -215,6 +216,7 @@ export async function checkPatchbayComparison({ page, example, size, capture }) 
         pair: nodes.map(image => [image.alt, image.naturalWidth, image.naturalHeight]),
       }
     })
+    if(size==='phone')await inspectOverflow(page,'pair')
     assert(result.fits, 'Side-by-side screenshots overflowed the viewport')
     assert.deepEqual(result.pair, [first, second])
   }
@@ -268,4 +270,18 @@ export async function checkPatchbayComparison({ page, example, size, capture }) 
   await shot(['조건 통과 · 데스크톱', 1440, 900], ['조건 통과 · 휴대폰', 320, 720])
   assert.deepEqual(unexpected, [])
   console.info('Offline Patchbay comparison', size, 'rack layouts, approval, condition, themes, zoom switch, trial')
+}
+
+async function inspectOverflow(page,id){
+  const snapshot=await page.evaluate(()=>{
+    const d=document.documentElement
+    const offenders=[...document.querySelectorAll('body *')].flatMap(el=>{
+      const r=el.getBoundingClientRect()
+      if(r.right<=innerWidth+1||r.width===0||r.height===0)return []
+      const style=getComputedStyle(el)
+      return [[el.localName,el.getAttribute('class')?.slice(0,65),Math.round(r.left),Math.round(r.right),style.width,style.minWidth,el.scrollWidth,style.whiteSpace]]
+    })
+    return{width:d.scrollWidth,inner:innerWidth,client:d.clientWidth,body:document.body.scrollWidth,offenders:offenders.slice(0,24)}
+  })
+  console.info('PATCHBAY_SIZE '+JSON.stringify({id,...snapshot}))
 }

@@ -54,11 +54,18 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
 export async function checkStudioPage(parent, options) {
-  await studioSession(parent, options)
-  await studioSession(parent, options, checkInteraction)
+  const failed=[]
+  for(const observerMode of ['normal','defer']){
+    for(const exercise of [undefined,checkInteraction]){
+      console.info('SOURCE_OPEN',observerMode,exercise?.name??'main')
+      try{await studioSession(parent,{...options,observerMode},exercise)}
+      catch(e){failed.push(String(e));console.error('SOURCE_ERROR',observerMode,exercise?.name??'main',e)}
+    }
+  }
+  assert.deepEqual(failed,[])
 }
 
-async function studioSession(parent, { prefix, url, serveScore, directory }, exercise) {
+async function studioSession(parent, { prefix, url, serveScore, directory, observerMode }, exercise) {
   const context = await parent.context().browser().newContext({
     viewport: { width: 1440, height: 900 }, acceptDownloads: true,
   })
@@ -66,6 +73,41 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
   const projects = new Map()
   const page = await context.newPage()
   page.on('pageerror', error => errors.push(error.message))
+  await page.addInitScript(mode=>{
+    window.__studioResize=mode
+    const history=[],failures=[],trail=[],stamp=()=>Math.round(performance.now())
+    const key=e=>e.getAttribute?.('data-el')??e.getAttribute?.('data-gp')??e.classList?.[0]??e.localName
+    for(const kind of ['click','change','keydown','pointerdown','input'])window.addEventListener(kind,e=>{
+      trail.push([stamp(),kind,key(e.target),e.key])
+      if(trail.length>5)trail.shift()
+    },true)
+    const Base=window.ResizeObserver
+    let id=0
+    window.ResizeObserver=class extends Base{
+      constructor(fn){
+        const lines=new Error().stack.split('\n')
+        const src=lines.find(x=>x.includes('.mjs:')||x.includes('.js:'))??lines[1]??''
+        const name=(++id)+'@'+src.split('/').at(-1)
+        super(function(entries,obs){
+          const a={at:stamp(),from:name,targets:entries.map(e=>[key(e.target),Math.round(e.contentRect.width),Math.round(e.contentRect.height)])}
+          history.push(a)
+          if(history.length>13)history.shift()
+          const grip=document.querySelector('[data-el=trackSize]')
+          const initial=grip?.hidden
+          try{return fn.call(this,entries,obs)}
+          finally{if(grip&&initial!==grip.hidden)a.grip=[initial,grip.hidden]}
+        })
+      }
+    }
+    window.__resizeFailures=failures
+    window.addEventListener('error',e=>{
+      if(!e.message?.includes('ResizeObserver'))return
+      const sample={mode,at:stamp(),step:window.__step,trail:trail.slice(),events:history.slice()}
+      failures.push(sample)
+      console.info('STUDIO_RESIZE '+JSON.stringify(sample))
+    })
+  },observerMode)
+  page.on('console',item=>{if(item.text().startsWith('STUDIO_RESIZE '))console.info(item.text())})
   let song
   try {
     await context.route('**/*', route => {
@@ -119,12 +161,14 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     })
     await page.goto(origin + '/dashboard/#' + musicStudioPath(installation), { waitUntil: 'domcontentloaded' })
     if (exercise) {
-      await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts)
+      await page.evaluate(()=>window.__step='exercise')
+    await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts)
       assert(fonts.length > 0, 'Choosing notes must reach the player and request an instrument')
       assert.deepEqual(errors, [])
       return
     }
     const app = page.locator('.rt-music-studio .music-studio')
+    await page.evaluate(()=>window.__step='checkMidiScore')
     await checkMidiScore(page, app, directory)
     assert.equal(imports.length, 0)
     const el = key => app.locator('[data-el="' + key + '"]')
@@ -172,10 +216,12 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     assert(peak > 29000 && peak < 30000)
     assert(fonts.length > 0)
     await wave('close').click()
+    await page.evaluate(()=>window.__step='checkBacking')
     await checkBacking(page, app, url, directory, audio, song.bars)
     assert.equal(imports.length, 1)
     await el('gpEditor').click()
     const gp = key => app.locator('[data-gp="' + key + '"]')
+    await page.evaluate(()=>window.__step='checkMidiOutput')
     await checkMidiOutput(page, app, gp, directory)
     await gp('format').selectOption('txt')
     const confirmation = page.waitForEvent('dialog').then(dialog => dialog.accept())
@@ -185,6 +231,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     assert.equal(back.capo, 1)
     assert.equal(back.tempo, 100)
     assert.equal(back.timed, true)
+    await page.evaluate(()=>window.__step='checkGpBacking')
     await checkGpBacking(page, app, gp, wave, directory, audio)
     await app.locator('.ms-gp-editor [data-panel=mix]').click()
     await app.locator('[data-mix-mode=master]').click()
@@ -209,16 +256,22 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     assert(span > 44 + 44100 * 4)
     assert(!dry.subarray(44, span).equals(mixed.subarray(44, span)))
     assert(mixed.subarray(44).some(n => n !== 0))
+    await page.evaluate(()=>window.__step='checkAudioFiles')
     await checkAudioFiles(page, app, wave, gp, mixed, directory)
+    await page.evaluate(()=>window.__step='checkPedalAndPulse')
     await checkPedalAndPulse(page, app, gp, wave, directory)
     console.info('Music master bus applied to SoundFont WAV', { dryBytes: dry.length, wetBytes: mixed.length })
     assert.equal(imports.length, 1)
+    await page.evaluate(()=>window.__step='checkPowerTab')
     await checkPowerTab(page, app, gp, imports, directory)
+    await page.evaluate(()=>window.__step='checkGpText')
     await checkGpText(page, app, directory, imports)
+    await page.evaluate(()=>window.__step='checkGpCursor')
     await checkGpCursor(page, app, directory)
     assert.deepEqual(errors, [])
     console.info('Music page, confirmed text TAB, shipped SoundFont, WASM worker and WAV', { bytes: audio.length, peak })
     const beforeRepeats = imports.length
+    await page.evaluate(()=>window.__step='checkMeasureRepeats')
     await checkMeasureRepeats(page, app, el, gp, directory)
     assert.deepEqual(imports.slice(beforeRepeats).map(item => item.name), ['Repeats.gp'])
     assert.deepEqual(errors, [])
@@ -226,5 +279,8 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     console.error('Music page errors', errors, (await page.locator('.rt-music-studio').innerText({ timeout: 2000 }).catch(() => '')).slice(-400))
     await page.screenshot({ path: join(directory, 'desktop-music-failure.png') })
     throw error
-  } finally { await context.close() }
+  } finally {
+    console.info('SOURCE_DONE',observerMode,exercise?.name??'main',await page.evaluate(()=>window.__resizeFailures?.length))
+    await context.close()
+  }
 }

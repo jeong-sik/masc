@@ -82,14 +82,21 @@ export function trackPanel(ui, { list, repaint }) {
   }
   // The track list and grip both change the space left for the score.
   // Wait for layout before restoring scroll and drawing the canvases.
-  const observer = new ResizeObserver(() => {
+  let ticket=null
+  function settle() {
+    if(window.__studioResize!=='defer')return receive()
+    if(ticket!==null)return
+    ticket=requestAnimationFrame(()=>{ticket=null;receive()})
+  }
+  const observer=new ResizeObserver(settle)
+  function receive() {
     layout()
     if (!restoring || !tracks.clientHeight) return
     restoring = false
     if (offset === null) showAddedTrack()
     else tracks.scrollTop = offset
     repaint()
-  })
+  }
   observer.observe(area)
   observer.observe(tracks)
   // At the height cap, adding a row changes the grip's available range
@@ -107,6 +114,6 @@ export function trackPanel(ui, { list, repaint }) {
       if (restoring) offset = null
       else showAddedTrack()
     },
-    close() { observer.disconnect() },
+    close() { observer.disconnect(); if(ticket!==null)cancelAnimationFrame(ticket) },
   }
 }

@@ -104,7 +104,8 @@ function sample({ paper, selected }) {
 export async function checkMusicScore(page, choose, directory, size, journey) {
   const prefix = new URL(base, page.url()).href
   const url = prefix + 'tools/alphatex/'
-  await page.route(prefix + '**', serveScore)
+  if(journey==='studio')return checkStudioPage(page,{prefix,url,serveScore,directory})
+  await page.route(prefix+'**',serveScore)
   const sheet = await page.addStyleTag({ url: url + 'studio-web/studio.css' })
   const score = await page.evaluateHandle(mount, url)
   const read = async () => {

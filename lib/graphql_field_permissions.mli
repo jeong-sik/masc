@@ -14,12 +14,11 @@ type field_gate =
   | Owns_provider
       (** The caller manages providers of their own
           ({!Auth_gate.owns_provider}): a human [Admin] or [Worker], whose PAT
-          scope allows it. A [Player] and a service own none, and hold
-          [CanReadState] all the same. *)
+          scope allows it. A [Player] and a service own none. *)
   | Owns_keeper
       (** The caller manages Keepers of their own ({!Auth_gate.owns_keeper}):
           a human [Admin] or [Worker], whose PAT scope allows it. A [Player]
-          and a service own none, and hold [CanReadState] all the same. *)
+          and a service own none. *)
 
 val field_permissions : (string * string * field_gate) list
 (** Declarative field-level authorization table:

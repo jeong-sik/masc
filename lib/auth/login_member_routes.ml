@@ -789,6 +789,7 @@ let answer_about (t : R.t) state ~patches ~tool user_id =
        ; "status", `String (status_name principal.status)
        ; "held", Json_encode.string_list (held state user_id)
        ; "acts", `Bool acts
+       ; "world_access", World_access.for_browser ~acts ~role ~narrowing
        ; "permission_set", permission_set_json state ~role ~narrowing user_id
        ; "permissions", `List (permission_rows ~role ~narrowing)
        ; "runtimes", `List (runtime_rows state ~left ~now_ms user_id)

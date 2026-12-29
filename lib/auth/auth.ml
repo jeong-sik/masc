@@ -18,6 +18,27 @@ type permission_check =
   | Permission_outside_role
   | Permission_outside_set of { name : string }
 
+let narrowing_of_set (state : Authz_state.t) permission_set_id =
+  let nothing = Authz_permission_set_event.Permissions.of_list [] in
+  match Authz_permission_set_state.find state.permission_sets permission_set_id with
+  | Some { Authz_permission_set_state.definition; created_at_ms = _; revised_at_ms = _ } ->
+    (* The log does not have a revision that was given up, and that one may
+       have allowed less than this definition does (design 8.3). *)
+    let given_up = Authz_state.is_held state (Authz_records.Subject.Permission_set permission_set_id) in
+    Narrowed_by
+      { permission_set_id
+      ; name = Authz_permission_set_event.Name.to_string definition.name
+      ; permissions = (if given_up then nothing else definition.permissions)
+      }
+  | None ->
+    (* Invariant guarantees a held set exists; fail closed if absent. *)
+    Narrowed_by
+      { permission_set_id
+      ; name = Authz_types.Permission_set_id.to_string permission_set_id
+      ; permissions = nothing
+      }
+;;
+
 let narrowing_of_principal (state : Authz_state.t) = function
   | Authz_types.Principal.Service (_ : Authz_types.Service_id.t) -> Unnarrowed
   | Authz_types.Principal.Human user_id ->
@@ -28,29 +49,7 @@ let narrowing_of_principal (state : Authz_state.t) = function
     else (
       match Authz_permission_set_state.held_by state.Authz_state.permission_sets user_id with
       | None -> Unnarrowed
-      | Some permission_set_id ->
-        let nothing = Authz_permission_set_event.Permissions.of_list [] in
-        (match
-           Authz_permission_set_state.find state.Authz_state.permission_sets permission_set_id
-         with
-         | Some { Authz_permission_set_state.definition; created_at_ms = _; revised_at_ms = _ } ->
-           (* The log does not have a revision that was given up, and that one may
-              have allowed less than this definition does (design 8.3). *)
-           let given_up =
-             Authz_state.is_held state (Authz_records.Subject.Permission_set permission_set_id)
-           in
-           Narrowed_by
-             { permission_set_id
-             ; name = Authz_permission_set_event.Name.to_string definition.name
-             ; permissions = (if given_up then nothing else definition.permissions)
-             }
-         | None ->
-           (* Invariant guarantees a held set exists; fail closed if absent. *)
-           Narrowed_by
-             { permission_set_id
-             ; name = Authz_types.Permission_set_id.to_string permission_set_id
-             ; permissions = nothing
-             }))
+      | Some id -> narrowing_of_set state id)
 ;;
 
 let check_permission ~role ~narrowing ~permission =

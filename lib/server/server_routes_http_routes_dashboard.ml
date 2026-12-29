@@ -271,7 +271,7 @@ let add_routes ~sw ~clock router =
                     Http.Response.json_value ~compress:true ~request:req json reqd)))
        )
   (* Uses the host's model order. Reading the World view never starts a model. *)
-  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin)
+  |> Server_route.post (Server_route.Token_permission World_access.ask_observer)
        "/api/v1/dashboard/world-observer" (fun state _operator request reqd ->
          with_admitted_caller reqd @@ fun caller ->
          let base_path = (Mcp_server.workspace_config state).Workspace.base_path in

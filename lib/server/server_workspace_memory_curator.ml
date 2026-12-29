@@ -509,8 +509,13 @@ type pass =
    A drained batch can still leave unread stores to revisit. *)
 let observation_retry = function
   | None -> false
-  | Some { outcome = Raised _; _ } | Some { inventory = Partial _; _ } -> true
-  | Some { outcome = Ended step; _ } -> awaits_tick step
+  | Some pass ->
+    (match pass.inventory with
+     | Not_collected | Partial _ -> true
+     | Collected ->
+       (match pass.outcome with
+        | Raised _ -> true
+        | Ended step -> awaits_tick step))
 ;;
 
 module Stores = Set.Make (struct

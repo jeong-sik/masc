@@ -315,6 +315,18 @@ let tick ~clock base_path =
   after_pass ~clock base_path (fun () -> Curator.retry_pending_observations ~base_path)
 ;;
 
+let check_read_failure ~base_path ~inventory =
+  match Curator.Status.read ~base_path with
+  | Ok (Some { observation_retry; last_pass = Some pass; _ }) ->
+    check bool "the tick will retry the failed read" true observation_retry;
+    check bool "only this pass supplies the inventory" true (pass.inventory = inventory);
+    (match pass.outcome with
+     | Ended (Host_failed (step, _)) -> check bool "failed at read time" true (step = Reading)
+     | Raised _ | Ended (Nothing_pending | Not_asked _ | Drained | Withdrawn | Lane_silent) ->
+       fail "expected a failure to read")
+  | Ok (Some { last_pass = None; _ } | None) | Error _ -> fail "missing result after read failure"
+;;
+
 (* The first slot answers the wrong subject. The next finds an old claim
    with different words. An oversized classification then renumbers both
    subjects, without repeating the searches or applying either plan as data. *)
@@ -601,10 +613,7 @@ let test_withdraw_waiting_requests () =
       await_owner clock (fun () -> Curator.For_testing.is_idle ~base_path);
       check int "a stopped authority cancels the wait with every seat still held" 0 (queue ());
       check int "no assignment when authority cannot be checked" 1 (claim_count base_path);
-      match Curator.Status.read ~base_path with
-      | Ok (Some { observation_retry = true;
-                   last_pass = Some { inventory = Collected; outcome = Ended (Host_failed (Reading, _)); _ }; _ }) -> ()
-      | Ok _ | Error _ -> fail "a stopped authority must leave a read failure for the tick");
+      check_read_failure ~base_path ~inventory:Curator.Collected);
     after_pass ~clock base_path (fun () ->
       Curator.retry_pending_observations ~base_path;
       blocked Curator.Choosing_queries;
@@ -1235,10 +1244,7 @@ let test_unreadable_is_not_removed () =
       Fun.protect ~finally:(fun () -> Unix.rename saved keepers_dir) (fun () ->
         tick ~clock base_path;
         check int "losing the whole inventory cannot retire support" 1 (claim_count base_path);
-        match Curator.Status.read ~base_path with
-        | Ok (Some { observation_retry = true;
-                     last_pass = Some { inventory = Not_collected; outcome = Ended (Host_failed (Reading, _)); _ }; _ }) -> ()
-        | Ok _ | Error _ -> fail "a failed inventory must not reuse the earlier gaps");
+        check_read_failure ~base_path ~inventory:Curator.Not_collected);
       tick ~clock base_path;
       inventory_check "a missing file is a confirmed absence"
         (None, false) (last_inventory base_path);

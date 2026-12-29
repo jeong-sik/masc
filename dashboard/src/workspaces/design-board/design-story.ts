@@ -77,6 +77,36 @@ function cardFor(draft: Draft, index: ReturnType<typeof indexStory>) {
   }
 }
 
+function sizeToContent(card: HTMLElement) {
+  if (!card.hasAttribute('data-measured')) return
+  card.removeAttribute('data-measured')
+  card.style.removeProperty('contain-intrinsic-block-size')
+}
+
+// Read sizes from layout, without measuring every draft on the way out.
+// Keep natural grid sizing for a first visit and for unmeasured cards.
+function watchCards(table: HTMLElement) {
+  const heights = new Map<HTMLElement, number>()
+  const observer = new ResizeObserver(entries => {
+    for (const entry of entries) {
+      const height = entry.borderBoxSize?.[0]?.blockSize
+      if (height && entry.target instanceof HTMLElement) heights.set(entry.target, height)
+    }
+  })
+  for (const card of table.querySelectorAll('.db-drawn')) observer.observe(card)
+  return () => {
+    observer.disconnect()
+    // A refresh or leaving this design also ends observation. Only a
+    // retained, hidden history needs a place for each card on return.
+    if (!table.isConnected || !table.hidden) return
+    for (const [card, height] of heights) {
+      if (!table.contains(card)) continue
+      card.style.setProperty('contain-intrinsic-block-size', 'auto ' + height + 'px')
+      card.setAttribute('data-measured', '')
+    }
+  }
+}
+
 // A new reading gives every draft a new object, even when only one
 // card changed. Compare that card's display data, including relatives.
 // The pictures subscribe independently in Leaf.
@@ -86,8 +116,11 @@ const Drawn = memo(function Drawn({ board, design, card: draft }: {
   const { installationId, shelf } = board
   const { missing, branch, parent, children, words } = draft
   const link = (n: number, options?: DesignDraftLinkOptions) => `#${designDraftLink(installationId, design, n, options)}`
+  // A memoized card keeps its element. When its contents change, clear
+  // the saved height before the browser lays out the new notes or image.
+  const ref = (card: HTMLLIElement | null) => { if (card) sizeToContent(card) }
   return html`
-    <li className="db-drawn">
+    <li className="db-drawn" ref=${ref}>
       <a className="db-leaves db-loose" href=${link(draft.n)} aria-label=${`시안 ${draft.n} 보기`}>
         <${Leaf} shelf=${shelf} shot=${draft.face} />
       </a>
@@ -257,6 +290,20 @@ export function DesignStory({ board, design: name, shown }: { board: Board; desi
 
   useEffect(() => shown ? store.watchDesign(name) : undefined, [store, name, shown])
   useNear(table, shelf, shown)
+  useEffect(() => {
+    if (!shown || !rows?.cards.length || !table.current || typeof ResizeObserver === 'undefined'
+      || !globalThis.CSS?.supports?.('content-visibility', 'auto')
+      || !CSS.supports('contain-intrinsic-block-size', 'auto 1px')) return
+    return watchCards(table.current)
+  }, [rows, table, shown])
+  useEffect(() => {
+    const root = table.current
+    if (!root) return
+    // The grid and text can wrap differently even while a draft covers it.
+    const reset = () => root.querySelectorAll<HTMLElement>('.db-drawn[data-measured]').forEach(sizeToContent)
+    window.addEventListener('resize', reset)
+    return () => window.removeEventListener('resize', reset)
+  }, [table])
 
   return html`
     <div ref=${table} className="db-table" hidden=${!shown} onScroll=${onScroll}>

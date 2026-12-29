@@ -33,6 +33,13 @@
   text-wrap: pretty;
 }
 
+/* Keep the old grid height until a card comes near the viewport. Leave
+   room for the paper edge and draw keyboard outlines without clipping. */
+.db-drawn[data-measured]:not(:focus-within) {
+  content-visibility: auto;
+  overflow-clip-margin: 8px;
+}
+
 /* History thumbnails pass under a stationary pointer as the list scrolls.
    Moving them on hover starts a transition on every row. A loose sheet
    has no clip or stacked overlay that needs a separate stacking context. */

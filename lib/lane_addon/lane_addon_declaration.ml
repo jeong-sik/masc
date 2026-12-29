@@ -41,12 +41,13 @@ let state_name = function
   | Created -> "created" | Saved -> "saved" | Unchanged -> "unchanged" | Removed -> "removed"
 let durability_name = function Durable -> "durable" | Unconfirmed _ -> "unconfirmed"
 
-let receipt_to_json receipt =
+let receipt_to_json ?(owner_recheck_required=false) ?(include_document=true) receipt =
   let detail = match receipt.durability with Durable -> None | Unconfirmed detail -> Some detail in
-  `Assoc ["document",document_to_json receipt.document;
+  `Assoc ["document",(if include_document then document_to_json receipt.document else `Null);
     "write",`Assoc ["state",`String (state_name receipt.state);
+                    "owner_recheck_required",`Bool owner_recheck_required;
                     "durability",`String (durability_name receipt.durability);
-                    "detail",Json_encode.string_opt detail];
+                    "detail",Json_encode.string_opt (if include_document then detail else None)];
     "application",`String "pending_reconciliation"]
 
 (* Report the file change independently of any later worker transition.

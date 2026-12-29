@@ -365,6 +365,52 @@ let test_an_act_taken_back_while_it_waits_is_not_started () =
       await clock (fun () -> state config ~instance_id ~request_id = "failed_before_effect")) waiting;
     check (list string) "the worker ran only the first" [ running ] !(worker.calls))
 
+let test_schedule_read_failure ~retire () =
+  with_installation (fun ~clock ~config ~worker ~refuse_write:_ ~declare ->
+    let release, resolve = Eio.Promise.create () in
+    worker.barrier := Some release;
+    let schedule schedule_id =
+      ignore (create_schedule ~recurrence:Schedule_domain.One_shot ~schedule_id config) in
+    schedule "busy";
+    let instance_id, running = start_and_accept ~clock ~config ~worker ~now:201. "busy" in
+    schedule "withdrawn";
+    check_waits config ~now:203. "withdrawn" "in_queue";
+    schedule "owed";
+    check_waits config ~now:204. "owed" "in_queue";
+    let withdrawn = current_request config "withdrawn"
+    and owed = current_request config "owed" in
+    ignore (Schedule_service.cancel config ~authority:Schedule_store.Operator_authority
+        ~schedule_id:"withdrawn" ~cancelled_by:operator ~reason:"fixture"
+        ~withdraw_queued_wakes:(fun _ _ -> Ok ())
+      |> Result.map_error Schedule_service.service_error_to_string |> unwrap);
+    let primary = Filename.concat (Workspace.masc_dir config) Schedule_store.schedules_filename in
+    let saved = primary ^ ".saved" in
+    Sys.rename primary saved;
+    Fun.protect ~finally:(fun () -> Sys.rename saved primary) (fun () ->
+      (match Schedule_store.read_state_observed config with
+       | Ok (_, Schedule_store.Recovery_mirror _) -> ()
+       | Ok _ | Error _ -> fail "expected the recovery mirror alone");
+      Eio.Promise.resolve resolve ();
+      let entry = Hashtbl.find (Lane_addon_instance.manager config).entries instance_id in
+      await clock (fun () -> Queue.length entry.schedule_waiters = 2 || List.length !(worker.calls) > 1);
+      check (list string) "no calls on recovery data" [running] !(worker.calls);
+      List.iter (fun request_id ->
+        check string "still queued" "queued" (state config ~instance_id ~request_id)) [withdrawn;owed]);
+    if retire then (
+      declare ~enabled:false "quiz.toml";
+      await clock (fun () -> Option.is_none (live_instance config));
+      List.iter (fun request_id ->
+        check string "stopping a parked request records no effect" "failed_before_effect"
+          (state config ~instance_id ~request_id)) [withdrawn;owed];
+      check (list string) "stopping never starts either request" [running] !(worker.calls))
+    else (
+      let module Runner = Server_schedule_runner_loop in
+      let next = Runner.run_tick ~clock:(fun () -> 205.) config ~state:Runner.initial_state in
+      await clock (fun () -> state config ~instance_id ~request_id:withdrawn = "failed_before_effect"
+                             && state config ~instance_id ~request_id:owed = "confirmed");
+      ignore (Runner.run_tick ~clock:(fun () -> 206.) config ~state:next);
+      check (list string) "only the surviving request ran, once" [owed;running] !(worker.calls)))
+
 let test_an_act_that_started_in_time_does_not_expire () =
   with_installation (fun ~clock ~config ~worker ~refuse_write:_ ~declare:_ ->
     ignore (create_schedule ~recurrence:Schedule_domain.One_shot ~expires_at:210. ~schedule_id:"quiz-late" config);
@@ -834,6 +880,10 @@ let () =
             test_a_started_act_is_not_started_by_the_next_worker
         ; test_case "an act taken back while it waits is not started" `Quick
             test_an_act_taken_back_while_it_waits_is_not_started
+        ; test_case "an unreadable schedule parks the queue until a successful tick" `Quick
+            (test_schedule_read_failure ~retire:false)
+        ; test_case "stopping settles scheduled actions still awaiting a ledger read" `Quick
+            (test_schedule_read_failure ~retire:true)
         ; test_case "an act that started in time does not expire" `Quick
             test_an_act_that_started_in_time_does_not_expire
         ; test_case "a change after the start does not start the act again" `Quick

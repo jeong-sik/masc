@@ -660,6 +660,45 @@ let test_remove_deletes_a_declaration_in_any_state () =
     nothing_runs ();
     check string "the other declaration is untouched" kept (contents (path "kept")))
 
+let test_published_removal_survives_owner_failure () =
+  with_fixture (fun _clock config directory _root _started ->
+    let file_name = "published.toml" in
+    let path = Filename.concat directory file_name in
+    let created = save config (request ~mode:"create" ~file_name (declaration ())) in
+    let revision = member "document" created |> text "source_revision" in
+    let m = Lane_addon_instance.manager config in
+    let owners = Filename.concat (Lane_addon_store.root m.store) Lane_addon_document_owner.dirname in
+    Fs_compat.mkdir_p owners;
+    let canonical = Filename.concat (Unix.realpath directory) file_name in
+    write (Filename.concat owners (Agent_core_sha256.hex canonical ^ ".jsonl")) "invalid\n";
+    let nudged = ref false and previous = m.configuration_nudge in
+    m.configuration_nudge <- (fun () -> nudged := true);
+    let reply = Fun.protect ~finally:(fun () -> m.configuration_nudge <- previous)
+      (fun () -> save config (removal ~revision file_name)) in
+    check bool "the file really is gone" false (Sys.file_exists path);
+    check bool "the changed directory will be read again" true !nudged;
+    check string "the original write remains visible" "removed" (member "write" reply |> text "state");
+    check bool "ownership still needs attention" true
+      (member "write" reply |> member "owner_recheck_required" |> Yojson.Safe.Util.to_bool))
+
+let test_ownership_recheck_hides_the_unconfirmed_document () =
+  with_fixture (fun _clock config directory _root _started ->
+    let file_name = "changed.toml" in
+    let path = Filename.concat directory file_name in
+    let replacement = declaration ~value:"changed after publish" () in
+    let writer ~packages ~workspace ~directory request =
+      let result = Editor.write ~packages ~workspace ~directory request in
+      write path replacement;
+      result in
+    let reply = Runtime.For_testing.with_declaration_writer writer (fun () ->
+      Runtime.save_declaration ~caller:"editor-keeper" ~config
+        (request ~mode:"create" ~file_name (declaration ()))) |> unwrap in
+    check string "an external change survives" replacement (contents path);
+    check string "the write succeeded before the edit" "created" (member "write" reply |> text "state");
+    check bool "no document returned on uncertain access" true (member "document" reply = `Null);
+    check bool "the caller is directed to check ownership" true
+      (member "write" reply |> member "owner_recheck_required" |> Yojson.Safe.Util.to_bool))
+
 let test_remove_takes_only_the_revision_it_names () =
   with_fixture (fun _clock config directory _root _started ->
     let path = Filename.concat directory "observer.toml" in
@@ -1431,6 +1470,8 @@ let () = run "Lane declaration editing" ["webhook ingress",[
   test_case "mode, create-only and direct-child path boundaries" `Quick test_request_paths_and_create_are_exact;
   test_case "remove deletes a declaration in any state" `Quick test_remove_deletes_a_declaration_in_any_state;
   test_case "remove takes only the revision it names" `Quick test_remove_takes_only_the_revision_it_names;
+  test_case "a failed ownership update preserves a published removal" `Quick test_published_removal_survives_owner_failure;
+  test_case "a Keeper receives only the write outcome if ownership changed" `Quick test_ownership_recheck_hides_the_unconfirmed_document;
   test_case "a Keeper removes only what it could save" `Quick test_a_keeper_removes_only_what_it_could_save;
   test_case "create publication collision preserves the competing file" `Quick test_create_publication_collision_preserves_competing_bytes;
   test_case "concurrent editors and visible post-rename failure" `Quick test_two_writers_and_post_rename_failure;

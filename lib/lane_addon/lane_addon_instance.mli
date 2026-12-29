@@ -160,6 +160,7 @@ type turn =
   | Start_recorded of (unit, string) result  (** Whether its start was saved. *)
   | Taken_back  (** Its schedule gave the act up while it waited. *)
   | Ledger_busy  (** The schedule ledger stayed busy, so nothing was recorded. *)
+  | Ledger_unread  (** A tick must succeed before we ask the primary again. *)
 (** What came of a request's turn. Only a scheduled act can be taken back or
     find the schedule ledger busy. *)
 
@@ -222,6 +223,7 @@ type entry = {
   input_installations : string list;
   webhook_outputs : string list;
   action_queue : queued_action Queue.t;
+  schedule_waiters : queued_action Queue.t;
   mutable current_action : current_action option;
   mutable host_progress : Lane_host_progress_laws.state;
   mutable host_status : host_status;

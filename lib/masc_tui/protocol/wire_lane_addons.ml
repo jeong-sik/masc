@@ -589,6 +589,7 @@ type addon_declaration_durability =
 type addon_declaration_receipt = {
   document : addon_declaration_document;
   durability : addon_declaration_durability;
+  owner_recheck_required : bool;
 }
 
 let decode_addon_declaration_receipt json =
@@ -604,7 +605,8 @@ let decode_addon_declaration_receipt json =
         Ok (Declaration_unconfirmed detail)
     | other -> Error (Printf.sprintf "write.durability: unknown value %S" other)
   in
-  Ok { document; durability }
+  let* recheck = optional_bool_field write "owner_recheck_required" in
+  Ok { document; durability; owner_recheck_required = recheck = Some true }
 
 let encode_addon_evidence ~instance_id ~row_ids ?keeper_name ?broadcast
     ?request_id () =

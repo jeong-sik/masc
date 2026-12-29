@@ -195,6 +195,7 @@ type addon_declaration_durability =
 type addon_declaration_receipt = {
   document : addon_declaration_document;
   durability : addon_declaration_durability;
+  owner_recheck_required : bool;
 }
 
 val decode_addon_declaration_receipt :

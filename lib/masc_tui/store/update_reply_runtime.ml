@@ -81,7 +81,7 @@ let declaration ~now ~file_name result (m : Model.t) =
           ~en:("Save addon declaration: " ^ file_name)
       in
       fail ~now ~source:(Health.Source_runtime "addons") ~context Declaration err m
-  | Ok ({ document; durability } : Wire_lane_addons.addon_declaration_receipt) ->
+  | Ok ({ document; durability; owner_recheck_required } : Wire_lane_addons.addon_declaration_receipt) ->
       let runtime =
         Runtime_addons_store.apply_addon_declaration_doc ~observed_at:now
           ~source_path:document.source_path document m.runtime
@@ -92,12 +92,14 @@ let declaration ~now ~file_name result (m : Model.t) =
           lane_addons = Observed.invalidate runtime.lane_addons;
         }
       in
-      let ko = "Add-on 선언 저장 완료: " ^ file_name in
-      let en = "Add-on declaration saved: " ^ file_name in
+      let ko = "Add-on 선언 저장 완료 · " ^ file_name
+        ^ (if owner_recheck_required then " · 현재 파일과 소유자를 다시 확인하세요" else "") in
+      let en = "Add-on declaration saved · " ^ file_name
+        ^ (if owner_recheck_required then " · Check the current file and its owner" else "") in
       let level, toast =
         match durability with
         | Wire_lane_addons.Declaration_durable ->
-            Model.Toast_success, Say.make ~ko ~en
+            (if owner_recheck_required then Model.Toast_warning else Model.Toast_success), Say.make ~ko ~en
         | Wire_lane_addons.Declaration_unconfirmed detail ->
             let detail = Chat_secrets.scrub_secrets_in_text detail in
             ( Model.Toast_warning

@@ -19,6 +19,7 @@ import {
   DECLARATION_PATH,
   decodeDeclarationDocument,
   decodeDeclarationReceipt,
+  declarationWriteMessage,
   type DeclarationDocument,
   type DeclarationReceipt,
 } from './addon-declaration'
@@ -55,7 +56,7 @@ function failureText(error: ApiError): string {
 
 function removedText(receipt: DeclarationReceipt): string {
   const removed = `${receipt.document.fileName} 등록을 해제했습니다.`
-  return receipt.unconfirmed === null ? removed : `${removed} 디스크에 반영됐는지는 확인하지 못했습니다: ${receipt.unconfirmed}`
+  return declarationWriteMessage(receipt, removed)
 }
 
 // Wiring changes independently of the declaration. Refresh the consequences,

@@ -324,10 +324,64 @@ let producer_phase_preserves_position () = with_workspace (fun config ->
   check bool "repaired lifecycle permits explicit acknowledgement" true
     (S.observe ~config ~keeper_name:"researcher" = Ok (`List [])))
 
+let broken_binding_isolated_by_installation () = with_workspace (fun config ->
+  let other = `Assoc ["keeper_name",`String "researcher"; "run_id",`String "study";
+    "installation_id",`String "archive"; "output_id",`String "changes"] in
+  ignore (operator_call config (`Assoc ["operation",`String "save";
+    "subscriptions",`List [with_wake true other; with_wake true subscription]]) |> ok);
+  let retained = store config in
+  producer retained "current" 1;
+  append retained "current" 1;
+  let damaged = Filename.concat (Store.root retained) (Store.binding_path "old") in
+  let record ~id ~installation =
+    Yojson.Safe.to_string (`Assoc ["instance_id",`String id; "run_id",`String "study";
+      "configuration",`Assoc ["id",`String installation]; "phase",T.phase_to_json T.Detached]) in
+  let save_record bytes = Fs_compat.save_file_atomic_strict damaged bytes |> ok_str in
+  let old = record ~id:"old" ~installation:"archive" in
+  save_record old;
+  let reads = operator_call config (`Assoc ["operation",`String "inspect"]) |> ok
+    |> member "reader_states" |> Yojson.Safe.Util.to_list in
+  check bool "the affected producer alone is unavailable" true
+    (match reads with
+     | [broken; healthy] -> member "unavailable" broken <> `Null &&
+          member "instance_id" healthy = `String "current"
+     | _ -> false);
+  check bool "the next turn finds the healthy producer" true
+    (S.observe ~config ~keeper_name:"researcher" |> ok_str |> Yojson.Safe.Util.to_list
+     |> List.exists (fun row -> member "instance_id" row = `String "current"));
+  let wakes () = S.unread_wake_candidates ~config |> ok_str
+    |> List.map (fun (c : S.wake_candidate) -> c.instance_id) in
+  check (list string) "only healthy output wakes" ["current"] (wakes ());
+  let read () = call config "researcher" (args "read") in
+  let pending = receipt (read () |> ok) in
+  producer ~visibility:(`Assoc ["kind",`String "unknown"]) retained "old" 1;
+  check bool "an unreadable owner cannot make another worker the sole candidate" true
+    (Result.is_error (read ()) && Result.is_error (ack config pending));
+  check (list string) "an unresolved reader cannot cause a wake" [] (wakes ());
+  producer ~visibility:(`Assoc ["kind",`String "keeper"; "keeper",`String "other"]) retained "old" 1;
+  check bool "an explicitly hidden worker stays hidden" true (Result.is_ok (read ()));
+  save_record (record ~id:"old" ~installation:"documents");
+  check bool "a fault for this installation blocks an acknowledgement" true
+    (Result.is_error (ack config pending));
+  check (list string) "no guessed owner wakes" [] (wakes ());
+  let current = Fs_compat.load_file (Filename.concat (Store.root retained) (Store.binding_path "current")) in
+  save_record current;
+  check bool "a second file claiming the current instance makes it ambiguous" true (Result.is_error (read ()));
+  save_record "{";
+  check bool "unattributed damage cannot authorize reading" true (Result.is_error (read ()));
+  check bool "unattributed damage cannot authorize a wake" true
+    (Result.is_error (S.unread_wake_candidates ~config));
+  save_record old;
+  check bool "the original observation can still be acknowledged" true
+    (ack config pending |> ok |> member "acknowledged" |> Yojson.Safe.Util.to_bool);
+  check (list string) "acknowledged output no longer wakes" [] (wakes ()))
+
 let cursor_publication_requires_durable_visibility () = with_workspace (fun config ->
-  ignore (save config);
+  ignore (operator_call config (`Assoc ["operation",`String "save";
+    "subscriptions",`List [with_wake true subscription]]) |> ok);
   let retained=store config in producer retained "instance-1" 2;
-  append retained "instance-1" 1;append retained "instance-1" 2;
+  append retained "instance-1" 1;
+  append_rows retained "instance-1" 2 ["changes", "a different observation"];
   let first=call config "researcher" (args "read") |> ok in
   let first_receipt=receipt first in
   let cursor_path=Filename.concat (Filename.concat (Store.root retained) "subscriptions")
@@ -364,10 +418,16 @@ let cursor_publication_requires_durable_visibility () = with_workspace (fun conf
   check bool "restart-style discovery exposes unavailable instead of consumed output" true
     (match notice with `List [row] -> (match member "unavailable" row with `String _ -> true | _ -> false)
       | _ -> false);
+  check bool "wake comparison cannot use the unconfirmed cursor" true
+    (S.For_testing.unread_wake_candidates ~sync_parent:fail_sync ~config |> ok_str = []);
   check string "failed verification does not rewrite cursor bytes" published (Fs_compat.load_file cursor_path);
   let recovered=ack config first_receipt |> ok in
   check bool "the exact pending receipt can be durably retried" true
     (member "acknowledged" recovered |> Yojson.Safe.Util.to_bool);
+  check bool "the second observation wakes after cursor recovery" true
+    (match S.unread_wake_candidates ~config |> ok_str with
+     | [{after_sequence=1; latest_sequence=2; _}] -> true
+     | _ -> false);
   check string "idempotent recovery leaves exact cursor bytes" published (Fs_compat.load_file cursor_path);
   let second=call config "researcher" (args "read") |> ok in
   check int "pending receipt retry never skips the following record" 2
@@ -785,6 +845,7 @@ let () = run "Lane subscription use" ["operator scenarios",[
   test_case "retained record grants narrow a shared observation" `Quick granted_records_stay_private;
   test_case "private producer enforces durable owner and verified access" `Quick private_producer_requires_real_owner_access;
   test_case "staged cursor publication survives durability failure and exact retry" `Quick cursor_publication_requires_durable_visibility;
+  test_case "a damaged binding blocks only the installation it identifies" `Quick broken_binding_isolated_by_installation;
   test_case "producer lifecycle must decode before reading or acknowledging" `Quick producer_phase_preserves_position;
   test_case "cursor identity and incomplete source remain distinct" `Quick cursor_identity_and_incomplete_source;
   test_case "reference discovery, explicit reading and durable acknowledgement" `Quick read_ack_and_restart;

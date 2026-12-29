@@ -224,7 +224,10 @@ request:
   closed, also when their worker was superseded.
 - Right before the call the runtime reads the schedule again. An action whose
   schedule was cancelled or changed, or has expired, while it waited is not
-  started, and its receipt says `failed_before_effect`. An action that has
+  started, and its receipt says `failed_before_effect`. If the primary ledger
+  cannot be read, the action stays queued. After the next successful schedule
+  tick the worker checks the primary again, including for cancellations.
+  Other actions can proceed meanwhile. An action that has
   started runs to its end, and its occurrence does not expire. Until the runner
   has recorded the start, on its next tick, a change of the schedule is refused
   with `transition_refused`: the changed schedule would start an action for the

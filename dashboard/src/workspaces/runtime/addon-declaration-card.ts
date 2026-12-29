@@ -22,6 +22,7 @@ import {
   DECLARATION_PATH,
   decodeDeclarationDocument,
   decodeDeclarationReceipt,
+  declarationWriteMessage,
   enabledToGoBy,
   type DeclarationDocument,
   type DeclarationReceipt,
@@ -109,7 +110,7 @@ function savedText(receipt: DeclarationReceipt): string {
   const written = receipt.state === 'unchanged'
     ? '파일이 이미 같은 내용입니다.'
     : '저장했습니다. 서버가 설정을 다시 읽으면 반영됩니다.'
-  return receipt.unconfirmed === null ? written : `${written} 디스크에 남았는지는 확인하지 못했습니다: ${receipt.unconfirmed}`
+  return declarationWriteMessage(receipt, written)
 }
 
 function WiringOptions({ guided, children }: { readonly guided: boolean; readonly children: ReactNode }) {

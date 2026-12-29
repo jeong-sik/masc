@@ -295,10 +295,78 @@ let readable_by_own_turn subscriptions =
   |> Result.map_error error_to_string
 let mem_sub target list =
   List.exists (fun item -> compare_subscription item target = 0) list
+(* Index one snapshot for every subscription. The instance index includes
+   hidden and manual workers and other installations, so duplicate identities
+   cannot be made unique by choosing a run or a reader. *)
+module Producers = struct
+  type t = {
+    instances : (string, Yojson.Safe.t) Hashtbl.t;
+    installations : ((string * string), string) Hashtbl.t;
+    unavailable : ((string * string), unit) Hashtbl.t;
+  }
+  let empty () = {
+    instances = Hashtbl.create 16;
+    installations = Hashtbl.create 16;
+    unavailable = Hashtbl.create 0;
+  }
+  let address value =
+    let* run = get "run_id" text value in
+    let* owner = field "configuration" value in
+    let* id = get "id" text owner in
+    Ok (run, id)
+
+  let load store =
+    let* reading = Store.read_bindings store in
+    let index = empty () in
+    let* () = Masc_result_list.iter (fun value ->
+      let* instance = get "instance_id" text value in
+      Hashtbl.add index.instances instance value;
+      Result.iter (fun key -> Hashtbl.add index.installations key instance) (address value);
+      Ok ()) reading.readable in
+    let* () = Masc_result_list.iter (fun (issue : Store.unreadable_binding) ->
+      (* Isolate a bad sequence only when the record unambiguously names
+         both its own file and its installation. *)
+      let located =
+        let* value = Option.to_result ~none:issue.detail issue.contents in
+        let* fields = object_ value in
+        let* () = Lane_addon_json.unique fields in
+        let* owner = field "configuration" value in
+        let* owner_fields = object_ owner in
+        let* () = Lane_addon_json.unique owner_fields in
+        let* key = address value in
+        let* id = get "instance_id" text value in
+        if String.equal issue.path (Filename.concat (Store.root store) (Store.binding_path id))
+        then Ok (key, id, value) else Error issue.detail in
+      match located with
+      | Error _ -> Error "a retained binding could not be attributed to one installation"
+      | Ok (key, id, value) ->
+          Hashtbl.add index.instances id value;
+          Hashtbl.replace index.unavailable key ();
+          Ok ()) reading.unreadable in
+    Ok index
+
+  let readable index ~keeper_caller ~access s =
+    let key = s.run_id, s.installation_id in
+    if Hashtbl.mem index.unavailable key then Error "subscribed installation unavailable"
+    else
+      let rec collect acc = function
+        | [] -> Ok acc
+        | instance :: rest ->
+            match Hashtbl.find_all index.instances instance with
+            | [value] as bindings ->
+                let authorized = Lane_addon_retained_binding.authorize_retained_read
+                  ~keeper_caller ~bindings ~access value in
+                (* A denied worker is invisible. If we cannot decide who
+                   may read it, we cannot choose a different live owner. *)
+                (match authorized with
+                 | Ok () -> collect (value :: acc) rest
+                 | Error (Lane_addon_operation.Policy_rejected _ | Request_rejected _) -> collect acc rest
+                 | Error (Authorization_unread _ | Runtime_failed _) -> Error "subscribed installation unavailable")
+            | [] | _ :: _ :: _ -> Error "subscribed installation unavailable"
+      in
+      collect [] (Hashtbl.find_all index.installations key)
+end
 let producer ~keeper_caller ~access bindings s =
-  let matches value = match get "run_id" text value,field "configuration" value with
-    | Ok run,Ok owner when run=s.run_id -> get "id" text owner=Ok s.installation_id
-    | Ok _,Ok _ | Ok _,Error _ | Error _,Ok _ | Error _,Error _ -> false in
   let rec live = function
     | [] -> Ok []
     | value::rest ->
@@ -308,13 +376,10 @@ let producer ~keeper_caller ~access bindings s =
         match phase with
         | Types.Attached | Types.Observing | Types.Failed _ -> Ok (value::rest)
         | Types.Detached | Types.Detaching -> Ok rest in
-  (* Do not parse hidden producer metadata or count it as an ambiguous owner. *)
-  let readable = List.filter (fun value ->
-    Result.is_ok (Lane_addon_retained_binding.authorize_retained_read ~keeper_caller ~bindings ~access value)) bindings in
-  let* candidates = live (List.filter matches readable) in
+  let* readable = Producers.readable bindings ~keeper_caller ~access s in
+  let* candidates = live readable in
   match candidates with
   | [value] ->
-      let* () = Lane_addon_retained_binding.authorize_retained_read ~keeper_caller ~bindings ~access value in
       let* instance = get "instance_id" text value in
       let* sequence = get "observation_seq" integer value in
       let* package = field "package" value in
@@ -342,8 +407,8 @@ let observe_with ~io ~config ~keeper_name =
   let* subscriptions,_ = load config in
   let subscriptions = List.filter (fun s -> s.keeper_name=keeper_name) subscriptions in
   let* bindings = match subscriptions with
-    | [] -> Ok []
-    | _ -> Store.bindings (Store.of_config config) in
+    | [] -> Ok (Producers.empty ())
+    | _ -> Producers.load (Store.of_config config) in
   let keeper_caller = Keeper_access.caller_of_keeper_turn keeper_name in
   let rec loop = function [] -> Ok [] | s::rest ->
     let* value=notice ~io ~keeper_caller ~access:(Lane_addon_sources.Keeper keeper_name) config bindings s in let* rest=loop rest in Ok(value::rest) in
@@ -417,12 +482,12 @@ let unread_wake_candidates_with ~io ~config =
   match wake_subs with
   | [] -> Ok []
   | _ ->
-    let* bindings = Store.bindings store in
+    let* bindings = Producers.load store in
     let* readable = readable_by_own_turn wake_subs in
     Ok (List.filter_map (fun (s, keeper_caller) ->
       match
         producer ~keeper_caller ~access:(Lane_addon_sources.Keeper s.keeper_name) bindings s,
-        protect (fun () -> cursor ~io ~verification:Visible config s)
+        protect (fun () -> cursor ~io ~verification:Durable config s)
       with
       | Ok (instance_id, latest_sequence, selection, max_bytes), Ok prior ->
         let after_sequence = match prior with
@@ -500,8 +565,8 @@ let visible_subscriptions ~keeper_caller ~access ~caller subscriptions =
         | Lane_addon_sources.Operator_configuration
         | Lane_addon_sources.Unauthenticated -> readable subscriptions))
 let configuration_snapshot ~io ~keeper_caller ~access config ~visible:subscriptions revision =
-  let bindings = match subscriptions with [] -> Ok []
-    | _ -> Store.bindings (Store.of_config config) in
+  let bindings = match subscriptions with [] -> Ok (Producers.empty ())
+    | _ -> Producers.load (Store.of_config config) in
   let reader_states = List.map (fun s ->
     match protect (fun () -> let* bindings=bindings in notice ~io ~keeper_caller ~access config bindings s) with
     | Ok value -> value
@@ -587,7 +652,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~keeper_calle
               select_for_human_or_operator ()))
     in
     let store=Store.of_config config in
-    let* bindings=Store.bindings store |> request_error in
+    let* bindings=Producers.load store |> request_error in
     let* instance,latest,selection,max_bytes=
       producer ~keeper_caller ~access bindings s |> request_error in
     let* prior=cursor ~io ~verification:Durable config s |> request_error in
@@ -809,4 +874,6 @@ module For_testing = struct
     |> Result.map fst
   let observe ~sync_file ~sync_parent =
     observe_with ~io:{real_cursor_io with sync_file;sync_parent}
+  let unread_wake_candidates ~sync_parent =
+    unread_wake_candidates_with ~io:{real_cursor_io with sync_parent}
 end

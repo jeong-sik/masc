@@ -42,6 +42,7 @@ type fake = {
   startup_available : bool ref;
   startup_barrier : unit Eio.Promise.t option ref;
   cleanup_available : bool ref;
+  during_stop : (unit -> unit) ref;
   image_available : bool ref;
   create_refusal : string option ref;
   world : Fake.t;
@@ -69,7 +70,7 @@ let container_name instance_id = "masc-lane-" ^ Agent_core_sha256.hex instance_i
 let make_backend () =
   let home = Fake.docker "engine-a" in
   let state = { events = ref []; state_owners=Hashtbl.create 4; recovered_state_owners=Hashtbl.create 4; recovered_runtimes=Hashtbl.create 4; observations = ref []; returned = ref output; recovery_barrier = ref None;
-                startup_available = ref true; startup_barrier = ref None; cleanup_available = ref true;
+                startup_available = ref true; startup_barrier = ref None; cleanup_available = ref true; during_stop = ref ignore;
                 image_available = ref true; create_refusal = ref None;
                 world = Fake.create home; home; condition_checks = ref 0; sweeps = ref 0; beside_sweep = ref ignore; swept = ref []; liveness = ref None;
                 ends = Hashtbl.create 4 } in
@@ -123,6 +124,7 @@ let make_backend () =
           | _ -> Ok !(state.returned));
         stop = (fun () ->
           record (Stop_requested instance_id);
+          !(state.during_stop) ();
           if not !(state.cleanup_available) then Error (Lifecycle.Cleanup_unconfirmed "cleanup dependency unavailable")
           else
             let removed = proven ~engine (fun () ->
@@ -495,6 +497,60 @@ let test_detach_reply_names_the_declaration_it_removed () =
     check string "the new instance's declaration is untouched" bytes
       (In_channel.with_open_bin path In_channel.input_all);
     detach clock config second)
+
+let test_detach_preserves_concurrent_edits edit () =
+  with_fixture (fun env _ config directory packages state ->
+    let clock = Eio.Stdenv.clock env in
+    let manifest = package packages "ready" in
+    write manifest (In_channel.with_open_bin manifest In_channel.input_all ^
+      "\n[world.outputs]\nupdates = { all_lanes = true }\n");
+    let path = Filename.concat directory "observer.toml" in
+    let initial = declaration ~id:"observer" ~manifest ~operator_authority:true () in
+    let changed = match edit with
+      | `Disable -> "enabled = false\n" ^ initial
+      | `Concurrency -> "max_exact_in_flight = 3\n" ^ initial
+      | `New_binding -> declaration ~id:"observer" ~manifest ~operator_authority:true ~setting:"later" ()
+      | `Created -> initial
+      | `Invalid -> initial ^ "missing = ["
+      | `Webhook -> initial ^ {|
+[[webhooks]]
+id = "receive"
+direction = "inbound"
+protocol = "masc_v1"
+identity = {kind="installation"}
+secret_name = "signing"
+output_id = "updates"
+|} in
+    write path initial;
+    ignore (reconcile config directory);
+    let id = declared_instance config "observer" |> text "instance_id" in
+    await_ready clock config id;
+    if edit = `Created then Sys.remove path
+    else (
+      write path changed;
+      check bool "an edit already visible prevents stopping the worker" true
+        (Result.is_error (Runtime.dispatch ~config ~operation:Lane_addon_operation.Detach
+          (`Assoc ["instance_id", `String id])));
+      check (list string) "the original worker still runs" [] (stops state);
+      write path initial);
+    state.during_stop := (fun () -> write path changed);
+    let answer = dispatch config Lane_addon_operation.Detach ["instance_id", `String id] in
+    await_detached clock config id;
+    check (list string) "only the original worker stopped" [id] (stops state);
+    check string "the edit survived cleanup" changed (In_channel.with_open_bin path In_channel.input_all);
+    check string "the operator can see why the file remains"
+      (if edit = `Invalid then "recheck_failed" else "changed_during_cleanup")
+      (answer |> member "declaration" |> text "reason");
+    state.during_stop := ignore;
+    ignore (reconcile config directory);
+    match edit with
+    | `Disable | `Invalid -> check (list string) "no replacement for an inactive or invalid file" [id] (starts state)
+    | `Concurrency | `Webhook | `Created | `New_binding ->
+        let replacement = text "instance_id" (declared_instance config "observer") in
+        check bool "the edited file can still start its worker" true (replacement <> id);
+        await_ready clock config replacement;
+        detach clock config replacement;
+        check (list string) "both worker lifetimes ended once" [replacement; id] (stops state))
 
 let test_changed_binding_retires_before_replacement () =
   with_fixture (fun env _ config directory packages state ->
@@ -2906,7 +2962,12 @@ let test_unlistable_binding_store_stops_reconciliation () =
         (Result.is_error (Runtime.dispatch ~config ~operation (`Assoc []))))
       [Lane_addon_operation.Inspect; Lane_addon_operation.Inspect_live])
 
-let () = run "Lane Add-on TOML reconciliation" ["declarative optional extension", [
+let () = run "Lane Add-on TOML reconciliation" [
+  "edits during Detach", List.map (fun (label, edit) ->
+    test_case label `Quick (test_detach_preserves_concurrent_edits edit))
+    ["disabled", `Disable; "concurrency changed", `Concurrency; "webhook added", `Webhook;
+     "binding changed", `New_binding; "file created", `Created; "invalid TOML", `Invalid];
+  "declarative optional extension", [
   test_case "Detach reply names the declaration file it removed" `Quick
     test_detach_reply_names_the_declaration_it_removed;
   test_case "persistent runtime switch preserves old state and requires new installation" `Quick

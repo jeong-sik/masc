@@ -61,7 +61,9 @@ val log_detach_removal : installation_id:string -> instance_id:string -> unit
     [write] records the changes it publishes itself. *)
 
 val document_to_json : document -> Yojson.Safe.t
-val receipt_to_json : receipt -> Yojson.Safe.t
+val receipt_to_json : ?owner_recheck_required:bool -> ?include_document:bool -> receipt -> Yojson.Safe.t
+(** A published write still has a state and a durability result if the ownership
+    check fails. Omit its document when read access has not been confirmed. *)
 val error_to_json : error -> Yojson.Safe.t
 
 module For_testing : sig

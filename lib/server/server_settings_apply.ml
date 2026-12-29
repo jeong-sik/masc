@@ -246,8 +246,10 @@ let write_lane_addon { config; _ } { name; here; text } =
       ~config
       (`Assoc (("file_name", `String name) :: ("source_text", `String text) :: expected))
   with
-  | Ok { durability = Lane_addon_declaration.Durable; _ } -> Written
-  | Ok { durability = Lane_addon_declaration.Unconfirmed reason; _ } -> Unconfirmed reason
+  | Ok (Lane_addon_declaration_files.Owner_unconfirmed _) ->
+      Unconfirmed "The declaration was published. Recheck its current ownership before editing again."
+  | Ok (Verified { durability = Lane_addon_declaration.Durable; _ }) -> Written
+  | Ok (Verified { durability = Lane_addon_declaration.Unconfirmed reason; _ }) -> Unconfirmed reason
   | Error { code; message; current = _ } ->
     (match code with
      | Lane_addon_declaration.Revision_conflict -> Conflict

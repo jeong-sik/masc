@@ -408,7 +408,11 @@ let test_detach () =
   let kept = ["outcome", `String "kept"; "reason", `String "applied_by_another_instance"] in
   Alcotest.(check bool) "the receipt distinguishes a removed declaration and another instance's file" true
     (receipt "selected" removed = Ok (Wire_addon_detach.Removed "one.toml")
-     && receipt "selected" kept = Ok Wire_addon_detach.Another_instance);
+     && receipt "selected" kept = Ok Wire_addon_detach.Another_instance
+     && receipt "selected" ["outcome", `String "kept"; "reason", `String "changed_during_cleanup"]
+        = Ok Wire_addon_detach.Changed_during_cleanup
+     && receipt "selected" ["outcome", `String "kept"; "reason", `String "recheck_failed"]
+        = Ok Wire_addon_detach.Recheck_failed);
   Alcotest.(check bool) "never claim removal from a different or incomplete receipt" true
     (Result.is_error (receipt "other" removed)
      && Result.is_error (receipt "selected" ["outcome", `String "removed"]))

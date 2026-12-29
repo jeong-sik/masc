@@ -47,6 +47,10 @@ let detach_label ~instance_id outcome =
   | Absent -> result "분리 완료 · 등록 파일이 이미 없었습니다" "Detached · declaration already absent"
   | Already_detached -> result "이미 분리된 실행 · 등록 파일 유지" "Already detached · declaration kept"
   | Another_instance -> result "다른 실행이 쓰는 등록 파일은 유지했습니다" "Declaration kept for another worker"
+  | Changed_during_cleanup ->
+      result "실행 종료 · 정리 중 바뀐 등록 파일 유지" "Worker stopped · changed declaration kept"
+  | Recheck_failed ->
+      result "실행 종료 · 등록 파일을 확인하지 못해 삭제 보류" "Worker stopped · could not verify the declaration for removal"
 
 (* One arm per request, in the order of {!Cmd.post_request}. *)
 let post t ~epoch ~sender (req : Cmd.post_request) =
@@ -362,6 +366,12 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
             read (Wire_addon_detach.decode ~instance_id) |> Result.map (detach_label ~instance_id)
         | Nav.Remove_inactive file ->
             read (Wire_addon_detach.decode_removal file) |> Result.map (function
+              | Wire_addon_detach.Owner_recheck {durable=true} ->
+                  Say.make ~ko:"등록 파일을 삭제했습니다. 소유자 기록을 다시 확인하세요."
+                    ~en:"Declaration removed. Check its ownership record."
+              | Owner_recheck {durable=false} ->
+                  Say.make ~ko:"등록 파일을 삭제했습니다. 디스크 반영과 소유자 기록을 다시 확인하세요."
+                    ~en:"Declaration removed. Check disk durability and ownership."
               | Wire_addon_detach.Durable ->
                   Say.make ~ko:"꺼진 Add-on의 등록 파일을 삭제했습니다."
                     ~en:"Removed the disabled Add-on's declaration."

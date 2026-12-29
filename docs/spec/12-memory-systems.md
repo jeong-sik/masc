@@ -310,6 +310,40 @@ identity. A recorded support gain or loss counts as a change to an existing
 claim. An initial creation appears under recent activity. Dive opens the
 existing relationship views.
 
+## Background model usage
+
+`Memory_lane_usage` counts the Exact slot observations made inside each
+memory producer's walk. The server publishes these process counters through
+its existing OpenTelemetry metric source. Read labelled deltas for the same
+process lifetime. Restarts reset the counters. Export requires a configured
+collector. An absent series or a startup zero without labels says nothing
+about usage.
+
+| Lane | Operation |
+| --- | --- |
+| `librarian_memory` | `read_range`, `read_item_alone`, `make_room`, `molt` |
+| `workspace_memory_curator` | `plan_search`, `classify` |
+
+Both counters use `lane`, `operation`, `transport` (`http` or `cli`) and
+`outcome` (`accepted`, `rejected` for domain validation, `not_admitted`,
+`failed` or `unresolved`). An accepted response can still lose a race to
+commit. A narrower batch or a second candidate can incur its own cost.
+
+- `masc_keeper_memory_model_visits_total` adds `coverage`. For the observed
+  dispatches, compare `reported` to the sum of `reported` and `unreported`.
+  Track `not_dispatched` separately. A CLI dispatch means the local client
+  was invoked. Its remote usage is unknown. A slot filtered before the walk
+  contributes no observation.
+- `masc_keeper_memory_model_tokens_total` adds `field`. It counts only
+  decoded usage, including usage from semantically rejected answers. Read
+  `input`, `output`, `cache_read` and `cache_creation` separately. Providers
+  can include cached tokens in input. Missing reports contribute no sample.
+
+These best-effort counters measure neither the Keeper turn prompt nor the
+separate working-context Librarian. They carry no prompt, query, identity
+of a Keeper or account, route, or price. They cannot attribute spend to a
+Task or establish that an agent made a better decision.
+
 ## Shared Wiki System
 
 MASC provides a workspace-shared Wiki under `<base-path>/.masc/wiki/` (`lib/tool_wiki.ml`, `lib/wiki_page.ml`, and `lib/wiki_lint.ml`,

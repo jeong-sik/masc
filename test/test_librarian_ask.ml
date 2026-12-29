@@ -354,12 +354,34 @@ let answered = Printf.sprintf "answered by %s with 0 ops" slot_id
 
 (* --- The cases --- *)
 
+let reading_metric ?(operation = "read_range") ~outcome metric detail () =
+  let labels =
+    [ "lane", "librarian_memory"; "operation", operation; "transport", "http"
+    ; "outcome", outcome; detail ]
+  in
+  Otel_metric_store.metric_value_or_zero (Keeper_metrics.to_string metric) ~labels ()
+;;
+
 let test_a_slot_answers () =
-  with_fixture echo
+  let reply index body =
+    let status, json = echo index body in
+    let fields = Yojson.Safe.from_string json |> Yojson.Safe.Util.to_assoc in
+    let usage =
+      `Assoc [ "prompt_tokens", `Int 17; "completion_tokens", `Int 4; "total_tokens", `Int 21 ]
+    in
+    status, Yojson.Safe.to_string (`Assoc (("usage", usage) :: List.remove_assoc "usage" fields))
+  in
+  with_fixture reply
   @@ fun fixture ->
   let state = boot fixture in
+  let visits = reading_metric ~outcome:"accepted" MemoryModelVisits ("coverage", "reported") in
+  let tokens field = reading_metric ~outcome:"accepted" MemoryModelTokens ("field", field) () in
+  let seen, inputs, outputs = visits (), tokens "input", tokens "output" in
   let result = Ask.run fixture.env (input fixture (tail_of state)) in
   check string "the slot answers" answered (result_text result);
+  check (float 0.) "one metered range answer" 1. (visits () -. seen);
+  check (float 0.) "reported input" 17. (tokens "input" -. inputs);
+  check (float 0.) "reported output" 4. (tokens "output" -. outputs);
   check int "one unit was asked about" 1
     (match (question_of result).shown with
      | Range { units; _ } | Item_alone { units } -> List.length units);
@@ -394,9 +416,14 @@ let test_a_slot_with_a_fact_is_not_called () =
   @@ fun fixture ->
   let state = boot fixture in
   let refused = "no answer: " ^ slot_id ^ " Refused (Sized Input_too_large)" in
+  let visits = reading_metric ~outcome:"failed" MemoryModelVisits ("coverage", "unreported") in
+  let tokens = reading_metric ~outcome:"failed" MemoryModelTokens ("field", "input") in
+  let seen, inputs = visits (), tokens () in
   let first = Ask.run fixture.env (input fixture (tail_of state)) in
   check string "the first ask" refused (result_text first);
   check int "calls the slot" 1 (Fixture.post_count fixture.server);
+  check (float 0.) "the HTTP refusal has no report" 1. (visits () -. seen);
+  check (float 0.) "no estimate for the missing input" inputs (tokens ());
   let bottom =
     match first with
     | No_answer { question; slots } ->
@@ -407,6 +434,7 @@ let test_a_slot_with_a_fact_is_not_called () =
   let again = Ask.run fixture.env { (input fixture (tail_of state)) with bottom } in
   check string "the same question again" refused (result_text again);
   check int "calls nothing" 1 (Fixture.post_count fixture.server);
+  check (float 0.) "a remembered refusal costs no second visit" 1. (visits () -. seen);
   let other_window =
     match first with
     | No_answer { question; slots } ->
@@ -422,7 +450,8 @@ let test_a_slot_with_a_fact_is_not_called () =
   in
   let again = Ask.run fixture.env { (input fixture (tail_of state)) with bottom = other_window } in
   check string "new response" refused (result_text again);
-  check int "same name, changed window" 2 (Fixture.post_count fixture.server)
+  check int "same name, changed window" 2 (Fixture.post_count fixture.server);
+  check (float 0.) "a fresh refusal counts again" 2. (visits () -. seen)
 ;;
 
 let test_cli_replaced_before_walk () =
@@ -495,10 +524,16 @@ let test_the_item_alone_is_sent_without_memory () =
   with_fixture echo
   @@ fun fixture ->
   let state = boot fixture in
+  let visits =
+    reading_metric ~operation:"read_item_alone" ~outcome:"accepted"
+      MemoryModelVisits ("coverage", "reported")
+  in
+  let seen = visits () in
   let result =
     Ask.run fixture.env { (input fixture (tail_of state)) with asked = Read_item_alone }
   in
   check string "the slot answers" answered (result_text result);
+  check (float 0.) "the item alone is a separate operation" 1. (visits () -. seen);
   check bool "no fact is named" true
     (match (question_of result).shown with
      | Item_alone _ -> true

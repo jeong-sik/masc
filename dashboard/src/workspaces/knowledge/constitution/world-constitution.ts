@@ -5,8 +5,10 @@ import type { WorldConstitutionDebateQuery } from '../../../__generated__/WorldC
 import type { WorldConstitutionSeatQuery } from '../../../__generated__/WorldConstitutionSeatQuery.graphql'
 import { fetchRelaySnapshot } from '../../../core/relay-environment'
 import { decodeFailed, type ApiError } from '../../../core/transport'
+import type { PictureId } from '../../../lib/picture-names'
 import { err, ok, type Result } from '../../../lib/result'
 import { entityPath, ROUTE } from '../../../routes/paths'
+import { routeAddress } from '../../../routes/router'
 import { BOARD_COMMENT_PAGE } from '../board/board-filters'
 
 const constitution = graphql`
@@ -150,11 +152,24 @@ function indexBook(ledger: Ledger, readAt: number) {
   return ok({ ledger, current, archive, byRecord, endedBy, readAt })
 }
 
-export type Book = Extract<ReturnType<typeof indexBook>, { ok: true }>['value']
+export type BookSnapshot = Extract<ReturnType<typeof indexBook>, { ok: true }>['value']
 
-export function pagePath(row: Edition): string {
-  return `${entityPath(ROUTE.knowledgeConstitution, row.article.articleId)}?record=${row.sequence}`
+// Carry the reader's explicit binding on every internal link. The default
+// follows the dashboard, including when a link is opened by another reader.
+export function bindBook(snapshot: BookSnapshot, picture: PictureId | null) {
+  function pathTo(page: Edition | 'current' | 'past') {
+    const query: Record<string, string> = {}
+    const root = ROUTE.knowledgeConstitution
+    const path = typeof page === 'string' ? root : entityPath(root, page.article.articleId)
+    if (typeof page !== 'string') query.record = String(page.sequence)
+    else if (page === 'past') query.shelf = page
+    if (picture) query.picture = picture
+    return routeAddress({ path, query })
+  }
+  return { ...snapshot, pathTo }
 }
+
+export type Book = ReturnType<typeof bindBook>
 
 export async function readBook(signal: AbortSignal) {
   const result = await fetchRelaySnapshot<WorldConstitutionQuery>(constitution, {}, { signal, noStore: true })

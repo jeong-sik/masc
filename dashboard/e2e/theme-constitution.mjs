@@ -21,12 +21,14 @@ const amended = { ...second, by: 'tide', kind: 'REPLACED', previous: [1],
   reason: '교대할 때 어느 등불을 이미 점검했는지 알 수 없어 두 사람이 같은 길을 걸었다.',
   article: { ...second.article, evidence: [{ reference: 'board:' + commentId, boardNodeId: nodeId }] } }
 const last = recorded(3, 'moon', '안개가 걷힌 뒤 처음 출항하는 배는 방파제 밖의 시야를 알려 준다.', at + 3 * day)
+const withdrawal = { sequence: 4, kind: 'REMOVED', at: at + 4 * day, by: 'tide', previous: [],
+  article: null, reason: '임시로 쓰던 나루가 문을 닫아 야간 당번을 두지 않는다.' }
 
 // The route tour and the reading journey share one example world.
 export function constitutionFixture({ op, vars }) {
   switch (op) {
     case 'WorldConstitutionQuery':
-      return { worldConstitution: { current: [2, 3], records: [first, amended, last],
+      return { worldConstitution: { current: [2, 3], records: [first, amended, last, withdrawal],
         restricted: false, isolatedLines: [], unreadableLines: [] } }
     case 'WorldConstitutionDebateQuery':
       assert.equal(vars.id, nodeId)
@@ -78,7 +80,15 @@ async function pauseTurn(reader, side) {
 export async function checkConstitution({ page, origin, size, capture, choose }) {
   await page.goto(origin + '/dashboard/#' + ROUTE.knowledgeConstitution)
   const reader = page.getByRole('region', { name: '헌법 열람' })
-  const binding = page.getByRole('combobox', { name: '헌법 장정' })
+  const binding = page.getByRole('button', { name: /^헌법 장정/ })
+  const picker = page.getByRole('dialog', { name: '헌법 장정' })
+  const option = id => picker.locator(`[data-theme-option="${id}"]`)
+  const bind = async id => {
+    await binding.click()
+    await option(id).click()
+    await picker.waitFor({ state: 'detached' })
+    assert(await binding.evaluate(button => document.activeElement === button))
+  }
   const cited = reader.getByRole('link', { name: /rain/ })
   await cited.waitFor()
   assert.equal(await cited.getAttribute('href'), `#/knowledge/board/${postId}?comment=${commentId}`)
@@ -97,6 +107,9 @@ export async function checkConstitution({ page, origin, size, capture, choose })
   const entries = reader.getByRole('region', { name: '변경 연표' })
   await entries.waitFor()
   assert.equal(await entries.getByRole('button').count(), 3)
+  await entries.getByText(/철회 기록 보기/).click()
+  await entries.getByText(withdrawal.reason).waitFor()
+  assert.equal(await paper.innerText(), second.article.text)
   await capture(page, size + '-constitution-chronicle')
   await entries.getByRole('button', { name: /추가.*등불/ }).click()
   await reader.getByRole('link', { name: /후속 문안/ }).waitFor()
@@ -118,14 +131,46 @@ export async function checkConstitution({ page, origin, size, capture, choose })
     if (size === 'desktop' || id === 'ink') await capture(page, `${size}-constitution-${id}`)
   }
   assert.equal(new Set(panoramas.values()).size, PICTURE_IDS.length)
+  await binding.click()
+  await picker.waitFor()
+  assert(await option('').evaluate(button => button === document.activeElement))
+  const jackets = await Promise.all(PICTURE_IDS.map(id => readIllustration(option(id).locator('.cb-jacket'))))
+  assert.equal(new Set(jackets).size, PICTURE_IDS.length)
+  assert(await picker.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await capture(page, size + '-constitution-bindings')
+  await page.keyboard.press('End')
+  assert(await option(PICTURE_IDS.at(-1)).evaluate(button => button === document.activeElement))
+  await page.keyboard.press('Escape')
+  await picker.waitFor({ state: 'detached' })
+  assert(!new URL(page.url()).hash.includes('picture='))
   for (const id of PICTURE_IDS) {
-    await binding.selectOption(id)
+    await bind(id)
     const art = page.locator(`[data-illustration="${id}"] .cb-landscape`)
     assert.equal(await readIllustration(art), panoramas.get(id))
     assert.equal(await page.locator('html').getAttribute('data-theme-preset'), PICTURE_IDS.at(-1))
     assert(await cited.isVisible(), 'Changing the binding lost the open page')
+    assert.equal(new URL(page.url()).hash, `#${ROUTE.knowledgeConstitution}/${second.article.articleId}?record=2&picture=${id}`)
   }
-  await binding.selectOption('')
+  await bind('ink')
+  await hit('다음 조항')
+  await paper.filter({ hasText: last.article.text }).waitFor()
+  await page.reload()
+  await paper.filter({ hasText: last.article.text }).waitFor()
+  assert.equal(await readIllustration(reader.locator('.cb-landscape')), panoramas.get('ink'))
+  await hit('이전 조항')
+  await cited.waitFor()
+  await bind('')
+  assert(!new URL(page.url()).hash.includes('picture='))
+  await hit('목차')
+  const search = reader.getByRole('searchbox')
+  await search.waitFor()
+  await capture(page, size + '-constitution-index')
+  await search.fill(commentId)
+  const found = reader.getByRole('region', { name: '헌법 목차' }).getByRole('button')
+  assert.equal(await found.count(), 1)
+  assert(!(await found.innerText()).includes(commentId))
+  await search.press('Escape')
+  assert(!await search.isVisible())
   await hit('표지 보기')
   await readIllustration(reader.locator('.cb-cover'))
   await capture(page, size + '-constitution-cover')
@@ -179,4 +224,11 @@ export async function checkConstitution({ page, origin, size, capture, choose })
   await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' })
   await reader.getByRole('article').waitFor()
   assert(await cited.isVisible())
+  await binding.click()
+  await picker.getByText(/고대비/).waitFor()
+  assert.equal(await picker.locator('.cb-jacket').count(), 0)
+  await option('ink').click()
+  await picker.waitFor({ state: 'detached' })
+  assert(await cited.isVisible())
+  assert(!await page.locator('.cb-root').getAttribute('data-illustration'))
 }

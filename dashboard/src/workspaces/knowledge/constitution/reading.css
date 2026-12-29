@@ -1,13 +1,25 @@
 /* The navigation and record notes sit outside the illustrated type area. */
 .cb-mast { padding-block-start: .28rem; }
 .cb-mast .cb-line { gap: .4rem; }
-.cb-mast :is(select, button) {
+.cb-mast button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.55rem;
   min-height: 2.55rem;
   border-radius: var(--radius-md);
   background-color: color-mix(in oklch, var(--bg-1) 72%, transparent);
   color: var(--fg-1);
 }
-.cb-mast button { display: inline-grid; place-items: center; min-width: 2.55rem; }
+.cb-mast .cb-binding-picker {
+  gap: .42rem;
+  padding-inline: .75rem;
+  border: 1px solid var(--line-2);
+  font: 500 var(--fs-14)/1.25 var(--cb-face);
+}
+.cb-mast .cb-binding-picker:hover { border-color: var(--cb-gilt); background: var(--bg-2); }
+.cb-isolated { font-size: var(--fs-13); color: var(--fg-2); }
+.cb-root .cb-isolated summary { width: fit-content; color: var(--fg-2); }
 .cb-chronicle { margin-block: .16rem .5rem; }
 .cb-root .cb-chronicle > button {
   display: flex;
@@ -38,7 +50,7 @@
 }
 .cb-entries .cb-line { justify-content: space-between; }
 .cb-entries ol { padding: 0; margin-top: .55rem; list-style: none; max-height: 35dvh; overflow: auto; }
-.cb-entries li > :is(button,div) {
+.cb-entries li :is(button:not(.cb-note),summary) {
   display: grid; grid-template-columns: 5rem 2.65rem minmax(0, 1fr); align-items: baseline;
   gap: .55rem;
   width: 100%;
@@ -50,11 +62,16 @@
   border-top: 1px solid var(--line-1);
   padding: .74rem .4rem;
 }
-.cb-entries li > button:hover { background: var(--bg-2); }
-.cb-entries li > button:focus-visible { outline-offset: -.15rem; }
+.cb-entries li :is(button,summary):hover { background: var(--bg-2); }
+.cb-entries li :is(button,summary):focus-visible { outline-offset: -.15rem; }
+.cb-entries summary .cb-excerpt { color: var(--brass-2); }
+.cb-withdrawal { padding: 0 .4rem .8rem; }
+.cb-withdrawal p { white-space: pre-wrap; margin-top: .25rem; }
 .cb-entries ol time { color: var(--fg-2); font-size: var(--fs-13); }
 .cb-entries ol b { font-family: var(--cb-face); color: var(--brass-2); }
-.cb-entries li span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.cb-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.cb-contents .cb-excerpt { color: var(--fg-1); }
+.cb-contents .cb-index small { display: block; margin-top: .25rem; }
 
 .cb-ribbon {
   display: grid;
@@ -150,12 +167,12 @@
 }
 @container (width < 34rem) {
   .cb-mast h1 { letter-spacing: .02em; }
-  .cb-mast select { padding-inline: .3rem; max-width: 9.5rem; font-size: var(--fs-13); }
+  .cb-mast .cb-binding-picker { gap: .26rem; padding-inline: .4rem; font-size: var(--fs-13); }
   .cb-mast .cb-line { gap: .25rem; }
   .cb-chronicle .cb-latest { display: none; }
   .cb-entries { padding-inline: .66rem; }
-  .cb-entries li > :is(button,div) { grid-template-columns: auto 1fr; row-gap: .28rem; }
-  .cb-entries li span { grid-column: 1 / -1; }
+  .cb-entries li :is(button:not(.cb-note),summary) { grid-template-columns: auto 1fr; row-gap: .28rem; }
+  .cb-entries li .cb-excerpt { grid-column: 1 / -1; }
   .cb-entries li time { min-width: 5rem; }
 }
 @container (width < 21rem) {

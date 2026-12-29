@@ -7,10 +7,10 @@ import { boardMemorySourceHref } from '../memory-graph-model'
 import { useSnapshot } from '../use-snapshot'
 import { Assembly } from './assembly'
 import { Passage, readingLabel } from './reading'
-import { pagePath, readDebate, type Book, type Discussion, type Edition } from './world-constitution'
+import { readDebate, type Book, type Discussion, type Edition } from './world-constitution'
 
-function RelatedText({ page, label }: { page: Edition; label?: string }) {
-  return html`<a className="cb-related" href=${`#${pagePath(page)}`}>
+function RelatedText({ book, page, label }: ArticleProps & { label?: string }) {
+  return html`<a className="cb-related" href=${`#${book.pathTo(page)}`}>
     <b>${label ?? page.article.author}</b> · ${readingLabel(page.article.text)}
   </a>`
 }
@@ -27,7 +27,7 @@ function Changes({ book, page }: { book: Book; page: Edition }) {
       ${page.reason && html`<p><${Passage} text=${page.reason} /></p>`}
       ${prior.length > 0 && html`<details>
         <summary>이전 문안 · ${prior.length}</summary>
-        ${prior.map(row => html`<${RelatedText} key=${row.sequence} page=${row} />`)}
+        ${prior.map(row => html`<${RelatedText} key=${row.sequence} book=${book} page=${row} />`)}
       </details>`}
     </li>
     ${end && html`<li>
@@ -36,7 +36,7 @@ function Changes({ book, page }: { book: Book; page: Edition }) {
         <span>${end.by} · ${formatDateTimeKo(end.at)}</span>
       </div>
       ${end.reason ? html`<p><${Passage} text=${end.reason} /></p>` : html`<small>원장에 별도 사유가 없습니다.</small>`}
-      ${end.article && html`<a className="cb-related" href=${`#${pagePath({ ...end, article: end.article })}`}>후속 문안 → ${readingLabel(end.article.text)}</a>`}
+      ${end.article && html`<a className="cb-related" href=${`#${book.pathTo({ ...end, article: end.article })}`}>후속 문안 → ${readingLabel(end.article.text)}</a>`}
     </li>`}
     ${!end && !book.current.includes(page) && html`<li>현재 적용되지 않으며 변경 경위를 확인할 수 없습니다.</li>`}
   </ol>`
@@ -91,7 +91,7 @@ function SameSource({ book, page, id }: ArticleProps & { id: string }) {
   if (!related.length) return null
   return html`<details className="cb-siblings">
     <summary>같은 근거를 인용한 다른 조항 · ${related.length}</summary>
-    ${related.map(row => html`<${RelatedText} key=${row.sequence} page=${row}
+    ${related.map(row => html`<${RelatedText} key=${row.sequence} book=${book} page=${row}
       label=${book.current.includes(row) ? '현행' : '지난 문안'} />`)}
   </details>`
 }

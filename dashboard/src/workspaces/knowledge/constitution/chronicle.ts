@@ -2,7 +2,7 @@ import { useId, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent 
 import { ChevronDown } from 'lucide-react'
 import { daysAhead, formatDateTimeKo, unixSecondsToDate } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
-import { readingLabel } from './reading'
+import { Passage, readingLabel } from './reading'
 import type { Book, Change, Edition } from './world-constitution'
 
 const month = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'long' })
@@ -84,12 +84,18 @@ export function Chronicle({ book, open }: { book: Book; open: (page: Edition) =>
           const target = sequence === undefined ? undefined : book.byRecord.get(sequence)
           const line = html`<time title=${formatDateTimeKo(row.at)}>${date.format(unixSecondsToDate(row.at))}</time>
             <b>${movement(row)}</b>
-            <span>${target ? readingLabel(target.article.text) : '연결된 문안을 열람할 수 없습니다.'}</span>`
+            <span className="cb-excerpt">${target ? readingLabel(target.article.text) : '이전 문안 확인 불가 · 철회 기록 보기'}</span>`
           return html`<li key=${row.sequence}>
             ${target ? html`<button type="button" onClick=${() => {
               close()
               open(target)
-            }}>${line}</button>` : html`<div>${line}</div>`}
+            }}>${line}</button>` : html`<details>
+              <summary>${line}</summary>
+              <div className="cb-withdrawal">
+                <small>${row.by} · <time>${formatDateTimeKo(row.at)}</time></small>
+                ${row.reason ? html`<p><${Passage} text=${row.reason} /></p>` : html`<p>원장에 별도 사유가 없습니다.</p>`}
+              </div>
+            </details>`}
           </li>`
         })}
       </ol>

@@ -7,7 +7,7 @@ import { keeperPath } from '../../../routes/paths'
 import { boardMemorySourceHref } from '../memory-graph-model'
 import { useSnapshot } from '../use-snapshot'
 import { readingLabel } from './reading'
-import { pagePath, readSeat, type Book, type Discussion, type Edition } from './world-constitution'
+import { readSeat, type Book, type Discussion, type Edition } from './world-constitution'
 
 interface Seat {
   readonly name: string
@@ -88,7 +88,7 @@ function Member({ person, book, page, debate }: { person: Seat; book: Book; page
       <summary>함께 기록한 다른 조항 · ${works.length}</summary>
       <ol className="cb-index">
         ${works.map(row => html`<li key=${row.sequence}>
-          <a href=${`#${pagePath(row)}`}>${book.current.includes(row) ? '현행' : '이전'} · ${readingLabel(row.article.text)}</a>
+          <a href=${`#${book.pathTo(row)}`}>${book.current.includes(row) ? '현행' : '이전'} · ${readingLabel(row.article.text)}</a>
         </li>`)}
       </ol>
     </details>`}

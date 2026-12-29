@@ -22,7 +22,7 @@ import type {
 import { accessLost, type ApiError } from '../../core/transport'
 import type { RunSample } from '../../patchbay/run-comparison'
 import { PinNotice } from './patchbay-comparison'
-import { withEarlier } from '../../patchbay/cable-passages'
+import { retainEarlier, withEarlier } from '../../patchbay/cable-passages'
 import type { PassageEvidence } from '../../patchbay/passage-evidence'
 import { useFollowedReads } from '../../core/followed-reads'
 import { PassagePages, PassageSearch, newestPage, type PassagePage } from './patchbay-passage-search'
@@ -135,7 +135,12 @@ function queuedNotes(outcome: CablePassageLines): readonly string[] {
 type LogState =
   | { readonly kind: 'closed' }
   | { readonly kind: 'reading' }
-  | { readonly kind: 'read'; readonly outcome: CablePassagesOutcome; readonly stale?: string; readonly checkingRecipient?: boolean }
+  | {
+      readonly kind: 'read'
+      readonly outcome: CablePassagesOutcome
+      readonly stale?: string
+      readonly recipient?: 'checking' | 'retry'
+    }
   | { readonly kind: 'failed'; readonly error: ApiError }
 
 export interface CablePassageLogProps {
@@ -220,7 +225,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
       // Keep the recipient picker mounted, including its keyboard focus.
       // Selecting a peer does not change whether the reader follows updates.
       choose(selection)
-      setState(old => old.kind === 'read' ? { ...old, checkingRecipient: true } : old)
+      setState(old => old.kind === 'read' ? { ...old, recipient: 'checking' } : old)
     } else if (load.kind !== 'follow') {
       choose(selection)
       // Keep the first page's anchor across both selection and follow-up
@@ -248,6 +253,9 @@ export function CablePassageLog(props: CablePassageLogProps) {
           || (error.kind === 'server' && error.retryable))
         if (!temporary) pin(null)
         setState(old => {
+          if (temporary && load.kind === 'recipient' && old.kind === 'read') {
+            return { ...old, recipient: 'retry', stale: error.message }
+          }
           if (temporary && load.kind === 'follow' && old.kind === 'read') return { ...old, stale: error.message }
           if (temporary && load.kind === 'older') return { kind: 'read', outcome: load.lines, stale: error.message }
           return { kind: 'failed', error }
@@ -266,14 +274,17 @@ export function CablePassageLog(props: CablePassageLogProps) {
       }
       const stale = load.kind === 'older' && outcome === load.lines
         ? '이전 턴을 읽지 못했습니다. 확인된 구간은 유지했습니다. 이전 턴 더 찾기로 다시 시도할 수 있습니다.' : undefined
-      setState({ kind: 'read', outcome, stale })
+      setState(old => ({
+        kind: 'read', stale,
+        outcome: load.kind === 'recipient' && old.kind === 'read' ? retainEarlier(old.outcome, outcome) : outcome,
+      }))
     })
   }, [read, patchId, cableId, fromJack, toJack, pin])
   useEffect(() => { if (startOpen) readNow() }, [startOpen, readNow])
   const current = state.kind === 'read' && state.outcome.kind === 'lines' ? state.outcome : null
   const anchor = page.cursors.at(-1) ?? current?.currentCursor
-  const checkingRecipient = state.kind === 'read' && state.checkingRecipient === true
-  const selected = choice && !checkingRecipient ? current?.newest.find(line => line.event?.ref === choice.event
+  const recipient = state.kind === 'read' ? state.recipient : undefined
+  const selected = choice && !recipient ? current?.newest.find(line => line.event?.ref === choice.event
     && line.keeperName === choice.keeper && line.at === choice.at && line.outcome.kind === choice.kind) : null
   const waiting = selected?.inQueue === true
   const membershipOnly = selected?.keeperName != null && selected.outcome.kind === 'delivered' && !selected.event?.history
@@ -295,12 +306,14 @@ export function CablePassageLog(props: CablePassageLogProps) {
     return () => document.removeEventListener('visibilitychange', resume)
   }, [follow, state])
 
+  const readRecipient = (next: NonNullable<Selection>, cursor: string) => readNow(next, page, {
+    kind: 'recipient', cursor, scope: next.kind === 'delivered' && next.keeper ? 'history' : 'membership',
+  })
   const selectReceipt = (next: Selection) => {
     // Notices follow only the selected Keeper. Even a visible peer may
     // have finished while we were looking at a different recipient.
     if (next && choice && anchor && (next.keeper !== choice.keeper || next.at !== choice.at || next.kind !== choice.kind)) {
-      readNow(next, page, { kind: 'recipient', cursor: anchor,
-        scope: next.kind === 'delivered' && next.keeper ? 'history' : 'membership' })
+      readRecipient(next, anchor)
     } else choose(next)
   }
   const openPage = (next: PassagePage) => readNow(null, next)
@@ -321,7 +334,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
       className="pb-btn pb-btn--sm pb-cable-passages-reread"
       data-testid="pb-cable-passages-reread"
       disabled=${state.kind === 'reading'}
-      onClick=${reload}
+      onClick=${recipient && choice && anchor ? () => readRecipient(choice, anchor) : reload}
     >${CABLE_PASSAGES_TEXT.reread}</button>
   `
   const body = (() => {
@@ -353,7 +366,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
         const visible = event === null ? outcome.newest : outcome.newest.filter(line => line.event?.ref === event)
         return html`
           ${recordNoteLines}
-          ${state.stale && html`<p role="alert">갱신 실패 · 직전 조회 결과를 표시 중입니다. ${state.stale}</p>`}
+          ${!recipient && state.stale && html`<p role="alert">갱신 실패 · 직전 조회 결과를 표시 중입니다. ${state.stale}</p>`}
           ${event === null && html`
             <${PassagePages} page=${page} cursor=${outcome.currentCursor} next=${outcome.nextCursor} open=${openPage} />
           `}
@@ -374,11 +387,11 @@ export function CablePassageLog(props: CablePassageLogProps) {
                 pending.current?.abort()
                 pending.current = null
                 dirty.current = false
-                if (checkingRecipient) setState({ kind: 'read', outcome, stale: state.stale })
+                if (recipient) setState({ kind: 'read', outcome, stale: state.stale })
                 choose(null)
               }}>전체 기록 보기</button>
               ${anchor && html`
-                <button type="button" className="pb-btn" aria-pressed=${live} disabled=${checkingRecipient} onClick=${() => {
+                <button type="button" className="pb-btn" aria-pressed=${live} disabled=${recipient === 'checking'} onClick=${() => {
                   if (!live) { reload(); return }
                   pending.current?.abort()
                   pending.current = null
@@ -389,7 +402,10 @@ export function CablePassageLog(props: CablePassageLogProps) {
               ${reread}
               ${visible.length === 0
                 ? html`<span role="status">이 사건이 최근 통과 기록 목록을 벗어났습니다.</span>`
-                : checkingRecipient ? html`<span role="status">선택한 수신자의 기록을 읽는 중…</span>`
+                : recipient === 'checking' ? html`<span role="status">선택한 수신자의 기록을 읽는 중…</span>`
+                : recipient === 'retry' ? html`<span role="alert">
+                    수신자 목록은 직전 조회 기준입니다. 선택한 기록은 ‘다시 불러오기’로 확인하세요. ${state.stale}
+                  </span>`
                 : membershipOnly ? html`<span role="status">${waiting && live && anchor
                   ? '대기열 상태만 자동 갱신합니다. 턴 이력은 ‘다시 불러오기’로 확인하세요.'
                   : '턴 이력을 확인할 수 없습니다. 대기열 상태만으로 처리 결과를 알 수 없습니다.'}</span>`
@@ -402,7 +418,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
           `}
           ${props.evidence && choice && visible.length > 0 && html`
             <${RunTrace} key=${choice.event} read=${props.evidence} lines=${visible} from=${fromJack}
-              choice=${choice} choose=${selectReceipt} checkingRecipient=${checkingRecipient} live=${live} board=${{ pinned, pin }}
+              choice=${choice} choose=${selectReceipt} showTurn=${!recipient} live=${live} board=${{ pinned, pin }}
               earlier=${anchor ? (line: CablePassageLine) => readNow(choice, page, { kind: 'older', lines: outcome, line }) : undefined}
               label=${props.fromLabel ?? fromJack} names=${props.channelNames} />
           `}
@@ -447,7 +463,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
                       </div>
                       <time>${formatDateTimeKo(line.at)}</time>
                       ${line.event.verificationId && html`<code>제출 ${line.event.verificationId}</code>`}
-                      ${line.keeperName && line.outcome.kind === 'delivered' && html`
+                      ${!recipient && line.keeperName && line.outcome.kind === 'delivered' && html`
                         <${PassageTurnDetail} history=${line.event.history} queued=${queued} receivedAt=${line.at} />
                       `}
                     </div>

@@ -182,12 +182,15 @@ describe('following a saved Keeper input to its own turn', () => {
         if (midRead) await held
         return ok({ ...page, newest: [{ ...waiting, inQueue: false }, peer] })
       })
-      .mockImplementationOnce(async () => {
-        await checking
-        return ok({ ...page, newest: [waiting, { ...peer, event: { ...peer.event!, history: {
-          keeper: 'peer', boundary: 'LOG_START', running: null, attempts: [attempt],
-        } } }] })
-      })
+    if (!midRead) read.mockResolvedValueOnce(err({
+      kind: 'timeout', status: null, code: null, message: 'network stalled', retryable: true,
+    }))
+    read.mockImplementationOnce(async () => {
+      await checking
+      return ok({ ...page, newest: [waiting, { ...peer, event: { ...peer.event!, history: {
+        keeper: 'peer', boundary: 'LOG_START', running: null, attempts: [attempt],
+      } } }] })
+    })
     const source = snapshot('group:builders.in.broadcast')
     const patch = source.patches[0]!
     const base = { ...source, patches: [{ ...patch, cables: [{ ...patch.cables[0]!,
@@ -236,6 +239,18 @@ describe('following a saved Keeper input to its own turn', () => {
     expect(read.mock.calls.at(-1)?.[7]?.page?.cursor).toBe('anchor')
     expect(approvals).not.toHaveBeenCalled()
     if (midRead) expect(read.mock.calls[2]?.[5].aborted).toBe(true)
+    else {
+      const log = within(rack.getByTestId('pb-cable-passages'))
+      await log.findByRole('alert')
+      expect(picker).toHaveProperty('value', '1')
+      expect(document.activeElement).toBe(picker)
+      expect(trace.queryByRole('list', { name: '이 사건의 실행 순서' })).toBeNull()
+      await press(log.getByTestId('pb-cable-passages-reread'))
+      expect(log.queryByRole('alert')).toBeNull()
+      expect(read.mock.calls.at(-1)?.[7]?.page?.cursor).toBe('anchor')
+      expect(read.mock.calls.at(-1)?.[6]).toBe(event)
+      expect(calls).not.toHaveBeenCalled()
+    }
     await act(async () => returnPeer())
     await waitFor(() => expect(approvals.mock.calls.map(args => args.slice(0, 2))).toEqual([['peer', attempt.ref]]))
     await act(async () => release())
@@ -245,6 +260,36 @@ describe('following a saved Keeper input to its own turn', () => {
     expect(auto).toHaveProperty('disabled', false)
     expect(calls.mock.calls.map(args => args[0])).toEqual(['peer'])
     expect(rack.getByRole('list', { name: '승인과 도구의 시간순 기록' })).toBeTruthy()
+
+    // Returning to the list is not a successful refresh. A failed
+    // recipient read stays visible even if a retry is still in flight.
+    const log = within(rack.getByTestId('pb-cable-passages'))
+    read.mockResolvedValueOnce(err({ kind: 'network', status: 0, code: null, message: 'interrupted', retryable: true }))
+    await act(async () => { fireEvent.change(picker, { target: { value: '0' } }) })
+    await log.findByRole('alert')
+    let finish!: () => void
+    if (midRead) {
+      const later = new Promise<void>(resolve => { finish = resolve })
+      read.mockImplementationOnce(async () => {
+        await later
+        return ok({ ...page, newest: [waiting] })
+      })
+      await press(log.getByTestId('pb-cable-passages-reread'))
+    }
+    await press(log.getByRole('button', { name: '전체 기록 보기' }))
+    if (midRead) {
+      expect(read.mock.calls.at(-1)?.[5].aborted).toBe(true)
+      await act(async () => finish())
+    }
+    expect(log.getAllByTestId('pb-cable-passage')).toHaveLength(2)
+    expect(log.getByRole('alert')).toBeTruthy()
+    read.mockResolvedValueOnce(ok({ ...page, newest: [peer] }))
+    await press(log.getByTestId('pb-cable-passages-reread'))
+    expect(read.mock.calls.at(-1)?.[6]).toBeUndefined()
+    expect(log.getAllByTestId('pb-cable-passage')).toHaveLength(1)
+    expect(log.queryByRole('alert')).toBeNull()
+    expect(approvals).toHaveBeenCalledTimes(1)
+    expect(calls).toHaveBeenCalledTimes(1)
   })
 
   it('checks the pinned Keeper on the existing page read when selecting another recipient', async () => {

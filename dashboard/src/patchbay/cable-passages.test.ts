@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PatchbayCablePassagesQuery$data } from '../__generated__/PatchbayCablePassagesQuery.graphql'
-import { decodeCablePassages } from './cable-passages'
+import { decodeCablePassages, retainEarlier, withEarlier, type CablePassagesOutcome } from './cable-passages'
 import { decodeUndeliveredReason } from '../lib/patchbay-delivery'
 
 type Payload = PatchbayCablePassagesQuery$data['patchbayCablePassages']
@@ -28,6 +28,60 @@ function linesWith(line: Partial<WireLine>): Payload {
     unreadQueues: [],
   }
 }
+
+describe('returning to a recipient after reading older attempts', () => {
+  const page = (name: string, start: number, before: string | null, changes: Partial<WireLine> = {}) => {
+    const result = decodeCablePassages(linesWith({
+      at: 1, keeperName: 'first', inQueue: false, turnHistory: {
+        runningSince: null, runningRef: null, queueSample: null, before, overlaps: [],
+        boundary: before ? 'WINDOW_LIMIT' : 'LOG_START',
+        waitCoverage: before ? 'EARLIER_NEEDED' : 'REACHED_DELIVERY',
+        attempts: [{ turnRef: name, openedAt: start, closedAt: start + 2, callsUntil: start + 3, outcome: 'COMPLETED' }],
+      }, ...changes,
+    }))
+    if (!result.ok || result.value.kind !== 'lines') throw Error('Expected a readable cable')
+    return { ...result.value, currentCursor: 'page' }
+  }
+  const expand = () => {
+    const fresh = page('latest', 30, 'middle')
+    const more = withEarlier(fresh, fresh.newest[0]!, page('middle', 20, 'first'))
+    if (more.kind !== 'lines') throw Error('Expected two windows')
+    return withEarlier(more, more.newest[0]!, page('first', 10, null))
+  }
+  const attempts = (result: CablePassagesOutcome) => result.kind === 'lines'
+    ? result.newest[0]?.event?.history?.attempts.map(attempt => attempt.ref) : undefined
+
+  it('reuses only the older windows and takes the new page and pin permission from the server', () => {
+    const next = page('latest', 30, 'middle')
+    const saved = expand()
+    if (saved.kind !== 'lines') throw Error('Expected three windows')
+    const joined = retainEarlier({ ...saved, pinnedKeeperReadable: true }, next)
+    expect(attempts(joined)).toEqual(['first', 'middle', 'latest'])
+    expect(joined.kind === 'lines' && joined.pinnedKeeperReadable).toBe(false)
+    expect(attempts(retainEarlier(joined, next))).toEqual(['first', 'middle', 'latest'])
+    const revoked = retainEarlier(joined, page('latest', 30, 'middle', { turnHistory: null }))
+    expect(attempts(revoked)).toBeUndefined()
+    expect(attempts(retainEarlier(revoked, next))).toEqual(['latest'])
+    const blocked = { kind: 'unreadable' as const, detail: 'unavailable' }
+    expect(retainEarlier(joined, blocked)).toBe(blocked)
+  })
+
+  it('drops earlier turns if a delivery, page, queue or log cursor changed, or a turn appears twice', () => {
+    const saved = expand()
+    const visible = page('latest', 30, 'middle')
+    for (const replacement of [
+      { ...visible, currentCursor: 'another-page' },
+      page('latest', 30, 'changed'), page('latest', 30, null),
+      page('latest', 30, 'middle', { eventRef: 'event-2' }),
+      page('latest', 30, 'middle', { keeperName: 'second' }),
+      page('latest', 30, 'middle', { inQueue: true }),
+      page('latest', 30, 'middle', { at: 1_700_000_001 }),
+      page('first', 30, 'middle'),
+    ]) {
+      expect(attempts(retainEarlier(saved, replacement))).toEqual(attempts(replacement))
+    }
+  })
+})
 
 describe('decodeUndeliveredReason', () => {
   it('refuses a reason the screen has no words for', () => {

@@ -32,6 +32,7 @@ import { checkStudy } from './theme-study.mjs'
 import { checkWorld } from './theme-world.mjs'
 import { checkPatchPlan } from './theme-patch-plan.mjs'
 import { checkApprovalRoute } from './theme-approval-route.mjs'
+import { checkRecipientRecovery } from './theme-recipient-recovery.mjs'
 import { checkRackNames, withRackGoals } from './theme-rack.mjs'
 import { writePatchbayExample } from '../fixtures/patchbay/export.ts'
 import { checkPatchbayComparison, checkPatchbayExample } from './theme-patchbay-example.mjs'
@@ -237,6 +238,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     for (const marked of ['html', '.ap-shell'])
       assert.equal(await page.locator(marked).getAttribute('data-mobile'), String(mobile))
     if (journey === 'patch-plan') return await checkPatchPlan({ page, origin, mobile, capture })
+    if (journey === 'recipient-recovery') return await checkRecipientRecovery({ page, origin, size, capture })
     if (journey === 'approval-route') return await checkApprovalRoute({ page, origin, size, capture, choose, notify: fixtures.notifyDataset })
     if (journey === 'rack-names') return await checkRackNames({ page, origin, size, capture, choose })
     if (journey === 'flows') return await checkFlowOrders(page, capture, addApprovalGate)
@@ -420,6 +422,7 @@ try {
     'world',
     'approval-notice',
     'approval-route',
+    'recipient-recovery',
     'rack-names',
     'connector-records',
     'patchbay-example',

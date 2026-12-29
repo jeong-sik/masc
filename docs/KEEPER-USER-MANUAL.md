@@ -693,8 +693,11 @@ The host keeps the declaration in `<base-path>/.masc/storage/studio.toml`,
 outside the configuration directory mounted in Docker. The folder must be
 owned by the server user, closed to group and other writes, and separate
 from both the workspace's `.masc` tree and its effective configuration root.
-Select the actual folder. Symbolic links are refused. If a replacement or remount
-changes its device or inode, inspect the folder before running `set` again.
+Select the actual folder. Symbolic links are refused. The registration names the
+folder by its inode and the UUID of its volume, so it holds after a restart or
+when a drive is attached again. A volume that reports no UUID, and any volume on
+Linux, is named by its device number, which can change when it is mounted again.
+When the folder is no longer the registered one, inspect it before running `set` again.
 The list shows the registered names and IDs, including any retired Keepers.
 
 Admins with write access can also connect and disconnect folders in

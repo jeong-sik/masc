@@ -32,8 +32,16 @@ type s3_target =
   ; access_key_hint : string
   }
 
+(** The volume a registered folder is on. A device number holds only while the
+    volume stays attached: macOS assigns it on attaching, and can give a number
+    that was freed to another disk. It is stored only for a volume that reports
+    no UUID. *)
+type volume =
+  | Volume_uuid of Uuidm.t
+  | Device_number of int
+
 type backend =
-  | Local_backend of { device : int; inode : int }
+  | Local_backend of { volume : volume; inode : int }
   | S3_backend of s3_target
 
 type folder = private

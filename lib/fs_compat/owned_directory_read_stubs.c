@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 #ifdef __APPLE__
 #include <sys/attr.h>
+#include <uuid/uuid.h>
 #endif
 #include <caml/alloc.h>
 #include <caml/fail.h>
@@ -109,6 +110,48 @@ CAMLprim value caml_masc_owned_stored_name(value v_parent, value v_name)
   CAMLreturn(caml_alloc_initialized_string(entry.ref.attr_length - 1, entry.text));
 #else
   CAMLreturn(v_name);
+#endif
+}
+
+/* The UUID of the volume that holds an open directory. Ask which attributes
+   came back: a filesystem without a UUID answers a plain request with EINVAL,
+   as it does a wrong one. A nil UUID names no volume. */
+CAMLprim value caml_masc_owned_directory_volume_uuid(value v_fd)
+{
+  CAMLparam1(v_fd);
+#ifdef __APPLE__
+  CAMLlocal1(uuid);
+  struct attrlist attrs = {
+    .bitmapcount = ATTR_BIT_MAP_COUNT,
+    .commonattr = ATTR_CMN_RETURNED_ATTRS,
+    .volattr = ATTR_VOL_INFO | ATTR_VOL_UUID,
+  };
+  struct { uint32_t length; attribute_set_t returned; uuid_t uuid; } entry = {0};
+  int fd = Int_val(v_fd), result, saved_errno;
+  caml_enter_blocking_section();
+  result = fgetattrlist(fd, &attrs, &entry, sizeof(entry), 0);
+  saved_errno = errno;
+  caml_leave_blocking_section();
+  if (result == -1) {
+    if (saved_errno == ENOTSUP) CAMLreturn(Val_none);
+    errno = saved_errno;
+    uerror("fgetattrlist", Nothing);
+  }
+  size_t bitmap_end = sizeof(entry.length) + sizeof(entry.returned);
+  if (entry.length < bitmap_end || entry.length > sizeof(entry)) {
+    errno = EIO;
+    uerror("fgetattrlist", Nothing);
+  }
+  if (!(entry.returned.volattr & ATTR_VOL_UUID)) CAMLreturn(Val_none);
+  if (entry.length < bitmap_end + sizeof(entry.uuid)) {
+    errno = EIO;
+    uerror("fgetattrlist", Nothing);
+  }
+  if (uuid_is_null(entry.uuid)) CAMLreturn(Val_none);
+  uuid = caml_alloc_initialized_string(sizeof(entry.uuid), (const char *)entry.uuid);
+  CAMLreturn(caml_alloc_some(uuid));
+#else
+  CAMLreturn(Val_none);
 #endif
 }
 

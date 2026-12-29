@@ -41,7 +41,8 @@ val handle :
     discovery/open. Explicit browser identities never consult or use it.
 
     An [open_space] receipt reports the resolved [profile] and whether it
-    came from an existing Space, the caller or an operator declaration.
+    came from an already attached installation serving that name, the
+    caller or an operator declaration. A Space can outlive the attachment.
     [spaceIsolatesSiteData] describes the Space boundary alone. It says
     nothing about which sites are signed in or which account is active.
 

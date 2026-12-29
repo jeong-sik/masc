@@ -198,6 +198,27 @@ test('a note that sounds on under later ones is in the way of a new one', () => 
   assert.equal(editOverlaps(song, part, [[undefined, at(8, 9)]]), undefined)
 })
 
+test('moving across a long take respects sustained notes, silent attacks and other ports', () => {
+  const hit = (tick, duration, pitch = 60) => ({ tick, duration, pitch, channel: 0, port: 0, velocity: 90 })
+  const take = () => Array.from({ length: 512 }, (_, i) => hit(i * 120, 60, 72))
+  const first = hit(0, 120), last = hit(60000, 120)
+  const track = { notes: [first, ...take(), last] }
+  const held = hit(240, 48000), silent = hit(49080, 0)
+  const other = { notes: [held, ...take(), silent, { ...hit(50000, 480), port: 1 }] }
+  const song = { tracks: [track, other], parts: [] }
+  const move = (note, tick) => editOverlaps(song, track, [[note, { ...note, tick }]])
+  assert.equal(move(first, 48000).other, held)
+  assert.equal(move(first, 48240), undefined)
+  assert.equal(move(last, 48960).other, silent)
+  assert.equal(move(first, 50000), undefined)
+  assert.equal(move(first, 60000).other, last)
+  assert.equal(move(last, 0).other, first)
+  // A group can take the other note out of the way in the very same edit.
+  assert.equal(editOverlaps(song, track, [[first, { ...first, tick: last.tick }], [last, undefined]]), undefined)
+  assert.equal(editOverlaps(song, track, [[undefined, hit(49080, 120)]]).other, silent)
+  assert.equal(editOverlaps(song, track, [[last, { ...last, velocity: 42 }]]), undefined)
+})
+
 test('a named source insertion can join two imported notes in one save, while a duplicate ID cannot', async t => {
   const run = await workspace(t)
   const raw = bytesOf([[

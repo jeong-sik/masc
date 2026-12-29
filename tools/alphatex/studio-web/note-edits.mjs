@@ -74,17 +74,33 @@ function byTime(notes) {
 // only its key. Notes that move together stay as they are to each other. Gives
 // each edited note that does, with one it meets.
 export function* clashes(song, track, changes) {
+  const moved = changes.filter(([before, note]) => note && (!before || note.tick !== before.tick ||
+    note.duration !== before.duration || note.pitch !== before.pitch))
+  if (!moved.length) return
+  // A conflict must touch the time occupied by an edited note. Reuse the
+  // roll's time index, including both endpoints for zero-length events.
+  // On the edited track include the old positions too: replacements have
+  // to keep their original order even when moved a long way across a song.
+  let start = Infinity, end = 0, first = Infinity, last = 0
+  for (const [before, note] of moved) {
+    start = Math.min(start, note.tick)
+    end = Math.max(end, endOf(note))
+    if (before) {
+      first = Math.min(first, before.tick)
+      last = Math.max(last, before.tick)
+    }
+  }
+  const nearby = noteCandidates(track.notes, Math.min(first, start), Math.max(last, end))
   const keyOf = keyIn(song, track), origin = new Map(changes.map(([before, note]) => [note, before]))
   const edited = new Map(changes.filter(([before]) => before)), added = changes.filter(([before]) => !before).map(([, note]) => note)
-  const own = new Set([...track.notes.map(note => edited.has(note) ? edited.get(note) : note), ...added].filter(Boolean))
-  const after = byKey(song, other => other === track ? own : other.notes), ordered = new Map()
+  const own = new Set([...nearby.map(note => edited.has(note) ? edited.get(note) : note), ...added].filter(Boolean))
+  const after = byKey(song, other => other === track ? own : noteCandidates(other.notes, start, end)), ordered = new Map()
   const moves = (from, to) => [to.tick - from.tick, to.pitch - from.pitch, to.duration - from.duration]
   const together = (from, to, other) => {
     const [tick, pitch, length] = moves(from, to), [otherTick, otherPitch, otherLength] = moves(origin.get(other) ?? other, other)
     return tick === otherTick && pitch === otherPitch && length === 0 && otherLength === 0
   }
   const share = (other, from, until) => from < until && other.tick < until && endOf(other) > from
-  const inTime = ([before, note]) => note && (!before || note.tick !== before.tick || note.duration !== before.duration || note.pitch !== before.pitch)
   const overlaps = ([before, note], places) => other => {
     if (other === note || !meets(other, note) || before && together(before, note, other)) return false
     if (!before || keyOf(before) !== keyOf(note)) return true
@@ -99,7 +115,7 @@ export function* clashes(song, track, changes) {
     return !struck || struck !== order(endOf(first), endOf(second), endOf(before) === endOf(was))
       || share(other, note.tick, Math.min(before.tick, endOf(note))) || share(other, Math.max(note.tick, endOf(before)), endOf(note))
   }
-  for (const change of changes.filter(inTime)) {
+  for (const change of moved) {
     const [, note] = change, key = keyOf(note)
     if (!ordered.has(key)) ordered.set(key, byTime(after.get(key)))
     const { places, findNear } = ordered.get(key), other = findNear(note, overlaps(change, places))

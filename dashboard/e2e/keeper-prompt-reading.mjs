@@ -19,6 +19,8 @@ const readings = new Map([
   [5, { ...measured, scope: 'request_series', request_count: 3,
     ...counts(700, 578, null), first_request: counts(100, 0, 85) }],
   [4, { ...measured, scope: 'client_turn', excluded_attempts: 2, excluded_readings: 0,
+    claude_code_delivery: { mode: 'resume', compacted: true,
+      blocks: [{ id: 'memory_os_recall', action: 'held' }, { id: 'dynamic_context', action: 'partial' }] },
     ...counts(988_277, 67_893, 920_378) }],
   [3, { ...measured, scope: 'client_turn', ...counts(344_110, 184_552, 0) }],
   [2, { ...measured, scope: 'conversation_delta', position: 'fresh', codex_start: 'binding_changed',
@@ -231,8 +233,17 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   await panel.getByRole('note').waitFor()
   assert.equal(await edge('last', 51_906), 51_175)
   assert.equal(await meter.locator('.kpt-cache-create').getAttribute('width'), '920378')
+  const claude = panel.locator('details[data-claude-mode="resume"]')
+  await claude.locator('summary').click()
+  assert(await claude.locator('[data-block="memory_os_recall"][data-action="held"]').isVisible())
+  assert(await claude.locator('[data-block="dynamic_context"][data-action="partial"]').isVisible())
+  assert(await claude.locator('[data-claude-compaction="observed"]').isVisible())
+  assert.equal(await panel.locator('[data-codex-resume]').count(), 0)
+  assert.equal(await claude.evaluate(el => el.scrollWidth > el.clientWidth), false)
+  await claude.scrollIntoViewIfNeeded()
   await capture(page, size + '-keeper-prompt-retry')
   await select(3, 184_552, 344_110)
+  assert.equal(await panel.locator('[data-claude-mode]').count(), 0)
   assert.equal(await panel.locator('[data-request]').count(), 0)
   await capture(page, size + '-keeper-prompt-held')
   await select(2, 76_000, 154_000)

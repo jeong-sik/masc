@@ -259,6 +259,32 @@ describe('prompt capture wire decoders', () => {
     expect(read({ codex_resume: {}, input_tokens: '800' })).toEqual({ state: 'unreadable' })
   })
 
+  it('keeps the client total when an optional Claude delivery is damaged or contradictory', () => {
+    const total = {
+      state: 'measured', scope: 'client_turn', runtime_id: 'r',
+      input_tokens: 820, cache_read_input_tokens: 630,
+    }
+    const item = { id: 'memory_os_recall', action: 'held' }
+    const resumed = { mode: 'resume', compacted: true, blocks: [item] }
+    const read = (delivery: unknown, extra: Record<string, unknown> = {}) =>
+      decodePromptCapture(capture({ client_cache: {
+        ...total, claude_code_delivery: delivery, ...extra,
+      } })).client_cache
+    for (const receipt of [resumed, { mode: 'start', compacted: true }, { mode: 'start_unsaved', compacted: false }]) {
+      expect(read(receipt)).toEqual({ ...total, claude_code_delivery: receipt })
+    }
+    for (const invalid of [
+      { ...resumed, blocks: [item, item] }, { ...resumed, mode: 'start' }, { ...resumed, compacted: 1 },
+      { ...resumed, blocks: [{ ...item, action: 'future' }] }, { mode: 'resume', compacted: false },
+      { ...resumed, system_refresh: 'full' }, { mode: 'unknown' }, null,
+    ]) expect(read(invalid)).toEqual(total)
+    expect(read(resumed, { codex_start: 'recovery_restart' })).toEqual(total)
+    expect(read(resumed, { scope: 'conversation_delta', position: 'resumed',
+      codex_resume: { blocks: [item], system_refresh: 'none' } }))
+      .toEqual({ ...total, scope: 'conversation_delta', position: 'resumed' })
+    expect(read(null, { input_tokens: '820' })).toEqual({ state: 'unreadable' })
+  })
+
   it('decodes prompt-capture-index.v1 strictly and compares entries by sha256', () => {
     const page = decodePromptCaptureIndex(indexPayload())
     expect(page.entries).toHaveLength(2)

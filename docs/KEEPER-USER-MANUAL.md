@@ -1507,6 +1507,15 @@ absolute turn together — rather than joining nearby timestamps.
   State containing private connector memory have no individual delivery
   label. These choices describe host delivery only. They cannot establish
   model-side retention or a cache hit for any block.
+- On a measured **Claude Code turn**, open the details to distinguish a new
+  conversation, a temporary conversation and a resume. A resume uses the
+  same User block decisions as Codex. Claude Code has no Codex Developer
+  refresh row. If the client reports a compression boundary during that turn,
+  the panel marks it separately. The host clears carried context receipts at
+  settlement, so the next resume can send an unchanged memory block again.
+  A boundary observed after dispatch does not change the delivery shown for
+  that input. Older captures, missing usage and failed attempts cannot supply
+  this detail. Other clients with a turn total do not inherit this label.
 - **Skill calls and use** distinguishes invocation, delivery and observed action.
   It looks up the physical receiving turn across retained activation ledgers,
   including results whose original invocation belongs to another trace. Each

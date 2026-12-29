@@ -816,6 +816,8 @@ describe('Keeper → Prompt Time-Machine', () => {
           state: 'measured', scope: 'client_turn', runtime_id: final.runtime_profile,
           input_tokens: 988_277, cache_read_input_tokens: 67_893, cache_creation_input_tokens: 920_378,
           excluded_attempts: 2, excluded_readings: 0,
+          claude_code_delivery: { mode: 'resume', compacted: true,
+            blocks: [{ id: 'memory_os_recall', action: 'held' }] },
         } : { state: 'unresolved', reason: 'counter_regressed' },
       })),
     })
@@ -823,6 +825,7 @@ describe('Keeper → Prompt Time-Machine', () => {
     const note = () => container.querySelector('[data-testid="keeper-cache-panel"] [role="note"]')
     await waitFor(() => expect(note()).not.toBeNull())
     expect(container.querySelector('[data-testid="keeper-cache-panel"] data')).toBeNull()
+    expect(container.querySelector('[data-claude-mode]')).toBeNull()
     settled = true
     click('.refresh-btn')
     await waitFor(() => {
@@ -835,7 +838,13 @@ describe('Keeper → Prompt Time-Machine', () => {
       expect(Number(meter?.querySelector('.kpt-cache-create')?.getAttribute('width'))).toBe(920_378)
       expect(Number(meter?.querySelector('.kpt-cache-uncached')?.getAttribute('width'))).toBe(6)
       expect(Number(container.querySelector<HTMLDataElement>('[data-request="last"] data')?.value)).toBeCloseTo(98.591685, 5)
+      const delivery = container.querySelector('[data-claude-mode="resume"]')
+      expect(delivery?.querySelector<HTMLElement>('[data-block="memory_os_recall"]')?.dataset.action).toBe('held')
+      expect(delivery?.querySelector('[data-claude-compaction="observed"]')).not.toBeNull()
+      expect(container.querySelector('[data-codex-resume]')).toBeNull()
     })
+    click('[data-turn-ref="trace-one#6"]')
+    await waitFor(() => expect(container.querySelector('[data-claude-mode]')).toBeNull())
   })
 
   it('keeps the start reason on its fresh session even when the first request has a cache read', async () => {

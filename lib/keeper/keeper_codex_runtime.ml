@@ -1634,7 +1634,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       | Full text -> Runtime_prompt_delivery.Full_system, [ text ]
       | Observations text -> Runtime_prompt_delivery.Observations_only, [ text ]
     in
-    let prompt, held_context, codex_session =
+    let prompt, held_context, client_session =
       match thread_mode with
       | Runtime_codex_config.Start ->
         Host.start_prompt prepared prompt,
@@ -1952,7 +1952,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         | Some detail -> Error (internal_error detail)
       in
       let+ result =
-        Finish.completed ?codex_session finish ~source:"codex_app_server"
+        Finish.completed ?client_session finish ~source:"codex_app_server"
           ~settle:(fun () ->
             settle ~holding:!settled_held_context ~session_id:turn.thread_id
               ~turn_id:turn.turn_id ())

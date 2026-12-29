@@ -1,0 +1,62 @@
+{
+  "base": "144b6ee8b69d3082c5de93a116327a9bfd7ee131",
+  "head": "114859d7219975101f2244c81c81291617166cce",
+  "files": {
+    "midi-source.mjs": {
+      "base": "f44e852f6d9966a82158312cedd0e8426d13f598",
+      "change": "0b99633a431f58e1b1e70f954c85adcf7d30089f",
+      "table": [
+        [
+          511,
+          9
+        ],
+        [
+          504,
+          3,
+          "  const parsed = materialize(source)"
+        ],
+        [
+          492,
+          4,
+          "  const events = original(source).tracks.flat().filter(({ kind }) => kind === 'channel')"
+        ],
+        [
+          455,
+          3,
+          "  const parsed = materialize(source, { tickOf })"
+        ],
+        [
+          236,
+          3
+        ],
+        [
+          233,
+          1,
+          "function materialize(source, { asStored = false, tickOf } = {}) {",
+          "  const parsed = original(source)"
+        ]
+      ]
+    },
+    "studio-performance.mjs": {
+      "base": "562a3321fbbff9a1a9e54e1581926323cbdfc8ec",
+      "change": "3507f7981068591eb771b089dbdf9aa9f8c0a6f7",
+      "table": [
+        [
+          110,
+          1,
+          "  for (const { track, channel } of midiSourceLanes(source)) addTrack(track, channel)"
+        ],
+        [
+          96,
+          3,
+          "  const info = midiSourceInfo(source), performance = scoredPerformance(source, doc.sheet)"
+        ],
+        [
+          2,
+          1,
+          "import { editMidiSourceNotes, encodeMidiFile, exportMidiSource, meterEvent, midiSourceInfo, midiSourceLanes, tempoEvent } from './midi-source.mjs'"
+        ]
+      ]
+    }
+  }
+}

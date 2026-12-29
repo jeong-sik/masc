@@ -150,15 +150,18 @@ let report_telemetry_drop ~count ~reason ~path ~detail =
 
 type unreadable = Invalid_json | Invalid_record
 
+let valid_identity = function
+  | Tool_called { execution_id; tool_name; _ } ->
+    String.trim tool_name <> ""
+    && Option.for_all (fun id -> String.trim id <> "") execution_id
+  | Agent_session_bound _ | Task_started _ | Task_completed _ | Error_occurred _ -> true
+
 let parse_entry = function
   | Dated_jsonl.Parsed json ->
       (match event_record_of_yojson json with
        | Error _ -> Error Invalid_record
-       | Ok { timestamp; _ } when not (Float.is_finite timestamp) || timestamp < 0. ->
-         Error Invalid_record
-       | Ok { event = Tool_called { execution_id; tool_name; _ }; _ }
-         when String.trim tool_name = ""
-           || Option.exists (fun id -> String.trim id = "") execution_id ->
+       | Ok { timestamp; event } when not (Float.is_finite timestamp)
+                                      || timestamp < 0. || not (valid_identity event) ->
          Error Invalid_record
        | Ok record -> Ok record)
   | Dated_jsonl.Malformed_json _ -> Error Invalid_json

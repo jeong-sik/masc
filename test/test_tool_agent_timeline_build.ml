@@ -62,31 +62,78 @@ let test_excludes_other_keeper () =
       check int "no events for the queried handle" 0
         (summary_int json "total_events"))
 
-(* The summary adds up each turn's usage from the turn itself. A value a turn
-   did not carry adds nothing rather than failing the sum. *)
+let usage_turn config payload =
+  ignore
+    (Activity_graph.emit config ~kind:"keeper.turn_completed"
+       ~actor:(Activity_graph.entity ~kind:"agent" "testkeeper")
+       ~payload:(`Assoc payload) ())
+;;
+
+let measure summary key = Yojson.Safe.Util.(summary |> member "usage_coverage" |> member key)
+
 let test_sums_turn_usage () =
   with_config (fun config ->
-      let turn payload =
-        ignore
-          (Activity_graph.emit config ~kind:"keeper.turn_completed"
-             ~actor:(Activity_graph.entity ~kind:"agent" "testkeeper")
-             ~payload:(`Assoc payload)
-             ())
-      in
-      turn
-        [ ("input_tokens", `Int 10)
-        ; ("output_tokens", `Int 3)
-        ; ("cost_usd", `Float 0.5)
-        ];
-      turn [ ("input_tokens", `Int 5) ];
-      let json = build config ~agent_name:"testkeeper" in
-      check int "both turns counted" 2 (summary_int json "turns_completed");
-      check int "input tokens of both turns" 15
-        (summary_int json "total_input_tokens");
-      check int "output tokens of the turn that carried them" 3
-        (summary_int json "total_output_tokens");
-      check (float 0.0) "cost of the turn that carried it" 0.5
-        Yojson.Safe.Util.(json |> member "summary" |> member "total_cost_usd" |> to_number))
+      let open Yojson.Safe.Util in
+      let snapshot () = build config ~agent_name:"testkeeper" |> member "summary" in
+      check bool "no readings is not a free turn" true
+        (member "total_cost_usd" (snapshot ()) = `Null);
+      let turn = usage_turn config in
+      turn [ "input_tokens", `Int 0; "output_tokens", `Int 0; "cost_usd", `Float 0. ];
+      let zero = snapshot () in
+      check int "reported zero" 0 (member "total_output_tokens" zero |> to_int);
+      check (float 0.) "reported zero charge" 0. (member "total_cost_usd" zero |> to_number);
+      turn [ "input_tokens", `Int 10; "output_tokens", `Int 3; "cost_usd", `Float 0.5 ];
+      let complete = snapshot () in
+      check int "two reported outputs" 3 (member "total_output_tokens" complete |> to_int);
+      check bool "complete pricing" true (measure complete "cost_usd" |> member "complete" |> to_bool);
+      turn [ "input_tokens", `Int 5; "cost_usd", `Null ];
+      let partial = snapshot () in
+      check int "three turns counted" 3 (member "turns_completed" partial |> to_int);
+      check int "input of all three turns" 15 (member "total_input_tokens" partial |> to_int);
+      check bool "output subtotal is not the total" true (member "total_output_tokens" partial = `Null);
+      check bool "cost subtotal is not the total" true (member "total_cost_usd" partial = `Null);
+      let outputs = measure partial "output_tokens" and costs = measure partial "cost_usd" in
+      check int "observed output subtotal" 3 (member "observed_sum" outputs |> to_int);
+      check (float 0.) "observed cost subtotal" 0.5 (member "observed_sum" costs |> to_number);
+      check int "reported cost turns" 2 (member "reported_turns" costs |> to_int);
+      check int "missing cost turns" 1 (member "missing_turns" costs |> to_int);
+      check bool "partial pricing" false (member "complete" costs |> to_bool);
+      let newest = build ~limit:1 config ~agent_name:"testkeeper" |> member "summary" in
+      check int "only the returned turn contributes" 5 (member "total_input_tokens" newest |> to_int);
+      check bool "no priced turn on this page" true
+        (member "observed_sum" (measure newest "cost_usd") = `Null);
+      check int "one missing output" 1 (measure newest "output_tokens" |> member "missing_turns" |> to_int))
+;;
+
+let test_unusable_readings () =
+  with_config (fun config ->
+      let open Yojson.Safe.Util in
+      let turn = usage_turn config in
+      turn [ "input_tokens", `Int (-2); "output_tokens", `Float 1.5; "cost_usd", `String "free" ];
+      turn [ "input_tokens", `Int 0; "output_tokens", `Int 0; "cost_usd", `Int 0
+           ; "usage_trust", `String "missing" ];
+      turn [ "input_tokens", `Int 9; "cost_usd", `Float 2.; "usage_trust", `String "untrusted" ];
+      let summary = build config ~agent_name:"testkeeper" |> member "summary" in
+      let count field key = measure summary field |> member key |> to_int in
+      check int "fractional output never truncated" 1 (count "output_tokens" "invalid_turns");
+      check int "negative and untrusted tokens" 2 (count "input_tokens" "invalid_turns");
+      check int "missing report can't assert zero price" 1 (count "cost_usd" "missing_turns");
+      check int "malformed and untrusted charges" 2 (count "cost_usd" "invalid_turns");
+      check bool "no usable sum" true (measure summary "cost_usd" |> member "observed_sum" = `Null));
+  with_config (fun config ->
+      let open Yojson.Safe.Util in
+      for _ = 1 to 2 do
+        usage_turn config [ "input_tokens", `Int max_int; "cost_usd", `Float 1.e308 ]
+      done;
+      let summary = build config ~agent_name:"testkeeper" |> member "summary" in
+      List.iter (fun key ->
+        let evidence = measure summary key in
+        check bool "overflow reported" true (member "overflow" evidence |> to_bool);
+        check int "both readings counted" 2 (member "reported_turns" evidence |> to_int);
+        check bool "no wrapped subtotal" true (member "observed_sum" evidence = `Null);
+        check bool "no wrapped total" true (member ("total_" ^ key) summary = `Null))
+        [ "input_tokens"; "cost_usd" ])
+;;
 
 (* Exposes [dir] as well as [config] so a test can drive the chat store,
    which is keyed by [base_dir] (= dir) rather than by the config. *)
@@ -104,6 +151,59 @@ let ev_detail_str e key =
 
 let ev_detail_int e key =
   Yojson.Safe.Util.(e |> member "detail" |> member key |> to_int)
+
+let test_session_observation () =
+  with_config (fun config ->
+      let module W = Lib.Workspace in
+      let open Yojson.Safe.Util in
+      ignore (W.init config ~agent_name:None);
+      let name = "registry-only" in
+      let record time : Masc_domain.agent =
+        { id = None; name; agent_type = "test"; status = Listening; capabilities = []
+        ; current_task = None; session_bound_at = time; last_seen = time; meta = None }
+      in
+      let time = Time_compat.now () and source = Workspace_hooks.runtime_agents_fn in
+      let stamp ago = Masc_domain.iso8601_of_unix_seconds (time -. ago) in
+      let registry_at ago _ = [ record (stamp ago) ] in
+      let previous = Atomic.exchange source (registry_at 120.) in
+      Fun.protect ~finally:(fun () -> Atomic.set source previous) @@ fun () ->
+      let snapshot () = build ~limit:1 config ~agent_name:name in
+      let source_of json =
+        json |> member "session_observation" |> member "sources" |> to_list |> List.map to_string
+      in
+      let no_session expected =
+        let json = snapshot () in
+        check (list string) "observed source" [expected] (source_of json);
+        check int "no synthetic binding" 0 (List.length (events_list json));
+        check (float 0.) "no synthetic duration" 0.
+          (json |> member "summary" |> member "active_duration_minutes" |> to_number)
+      in
+      no_session "keeper_registry";
+      Atomic.set source (registry_at 1.);
+      no_session "keeper_registry";
+      let state = W.read_state config in
+      W.write_state config { state with active_agents = [name] };
+      no_session "workspace_state";
+      let dir = W.agents_dir config in
+      W.mkdir_p dir;
+      let write time =
+        W.write_json config (Filename.concat dir (name ^ ".json"))
+          (Masc_domain.agent_to_yojson (record time))
+      in
+      write (stamp 60.);
+      let json = snapshot () in
+      check (list string) "record outranks membership and registry" ["agent_record"] (source_of json);
+      let bound = events_list json in
+      check (list string) "single recorded session" ["session_bound"] (List.map ev_type bound);
+      check string "recorded time" (stamp 60.) (List.hd bound |> member "ts" |> to_string);
+      check bool "no invented workspace id" true
+        (List.hd bound |> member "detail" |> member "workspace" = `Null);
+      Atomic.set source (fun _ -> failwith "private roster detail");
+      let degraded = snapshot () in
+      check (list string) "safe source failure" ["runtime agent roster unavailable"]
+        (degraded |> member "session_observation" |> member "read_failures" |> to_list |> List.map to_string);
+      check (list string) "independent record remains" ["session_bound"] (List.map ev_type (events_list degraded)))
+;;
 
 let chat_field key json =
   events_list json
@@ -421,6 +521,8 @@ let () =
             test_surfaces_turn_completed_for_the_keeper_name;
           test_case "other keeper excluded" `Quick test_excludes_other_keeper;
           test_case "summary sums each turn's usage" `Quick test_sums_turn_usage;
+          test_case "invalid and overflowing usage" `Quick test_unusable_readings;
+          test_case "session provenance and unavailable roster" `Quick test_session_observation;
         ] );
       ( "keeper-chat-source",
         [

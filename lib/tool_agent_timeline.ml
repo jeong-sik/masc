@@ -22,13 +22,7 @@ type context = {
 
 let parse_iso_timestamp value = Time_codec.parse_rfc3339_opt value
 
-(* A completed turn's usage as its activity event carried it. [None] is a
-   value the event did not carry. *)
-type turn_usage = {
-  input_tokens : int option;
-  output_tokens : int option;
-  cost_usd : float option;
-}
+module Usage = Agent_timeline_usage
 
 (* What a timeline row records. Every kind is produced in this module and the
    summary counts by kind, so the set is closed here; a turn carries the
@@ -41,7 +35,7 @@ type event_kind =
   | Task_cancelled
   | Broadcast
   | Tool_call
-  | Turn_completed of turn_usage
+  | Turn_completed of Usage.turn
   | Chat
 
 let event_kind_to_string = function
@@ -72,6 +66,8 @@ let dashboard_retention_json =
   `Assoc
     [
       ("scope", `String "multi_source_tail");
+      ("session_scope", `String "current_agent_record");
+      ("roster_sources", `List [`String "agent_record"; `String "workspace_state"; `String "keeper_registry"]);
       ( "durable_store",
         `String
           ".masc/agents/*.json + .masc/tasks/*.json + \
@@ -120,30 +116,51 @@ let activity_event_matches_agent ~(agent_name : string) (e : Activity_graph.even
   || Safe_ops.json_string_opt "agent_name" e.payload = Some agent_name
   || Safe_ops.json_string_opt "name" e.payload = Some agent_name
 
-(* Collect agent session/status events *)
-let agent_events (config : Workspace.config) ~agent_name :
-    timeline_event list =
-  let agents = Workspace.get_active_agents config in
-  agents
-  |> List.filter (fun (a : Masc_domain.agent) -> identity_matches ~agent_name a.name)
-  |> List.filter_map (fun (a : Masc_domain.agent) ->
-         match parse_iso_timestamp a.session_bound_at with
-         | Some ts ->
-             Some
-               {
-                 ts;
-                 ts_iso = a.session_bound_at;
-                 kind = Session_bound;
-                 detail =
-                   `Assoc
-                     [
-                       ("workspace", `String "default");
-                       ( "status",
-                         `String (Masc_domain.agent_status_to_string a.status) );
-                       ( "current_task", Json_encode.string_opt a.current_task );
-                     ];
-               }
-         | None -> None)
+(* Membership and registry rows have synthetic timestamps. Their presence is
+   useful context, but contributes no event or active time. *)
+let agent_events (config : Workspace.config) ~agent_name =
+  let rows, failures = Workspace.get_active_agent_sources_observed config in
+  let matches =
+    List.filter (fun ((a : Masc_domain.agent), _) -> identity_matches ~agent_name a.name) rows
+  in
+  let sources =
+    List.map
+      (fun (_, source) ->
+        match source with
+        | Workspace.Agent_record -> `String "agent_record"
+        | Workspace.Workspace_state -> `String "workspace_state"
+        | Workspace.Keeper_registry -> `String "keeper_registry")
+      matches
+  in
+  let records = List.filter_map Workspace.recorded_agent matches in
+  let events =
+    List.filter_map
+      (fun (a : Masc_domain.agent) ->
+         Option.map
+           (fun ts ->
+             { ts
+             ; ts_iso = a.session_bound_at
+             ; kind = Session_bound
+             ; detail =
+                 `Assoc
+                   [ "source", `String "agent_record"
+                   ; "workspace", `Null
+                   ; "status", `String (Masc_domain.agent_status_to_string a.status)
+                   ; "current_task", Json_encode.string_opt a.current_task
+                   ]
+             })
+           (parse_iso_timestamp a.session_bound_at))
+      records
+  in
+  let observation =
+    `Assoc
+      [ "sources", `List sources
+      ; "invalid_session_timestamps", `Int (List.length records - List.length events)
+      ; "read_failures", `List (List.map (fun detail -> `String detail) failures)
+      ]
+  in
+  events, observation
+;;
 
 (* Collect task-related events for an agent *)
 let task_events (config : Workspace.config) ~agent_name :
@@ -312,8 +329,7 @@ let tool_call_event (e : Activity_graph.event) : timeline_event =
 let turn_completed_event (e : Activity_graph.event) : timeline_event =
   let ts = Float.of_int e.ts_ms /. 1000.0 in
   let keeper_name = Safe_ops.json_string ~default:"unknown" "keeper_name" e.payload in
-  let input_tokens = Safe_ops.json_int_opt "input_tokens" e.payload in
-  let output_tokens = Safe_ops.json_int_opt "output_tokens" e.payload in
+  let usage = Usage.read e.payload in
   let cache_creation_tokens =
     Safe_ops.json_int_opt "cache_creation_tokens" e.payload
   in
@@ -321,7 +337,6 @@ let turn_completed_event (e : Activity_graph.event) : timeline_event =
   let cache_miss_input_tokens =
     Safe_ops.json_int_opt "cache_miss_input_tokens" e.payload
   in
-  let cost_usd = Safe_ops.json_float_opt "cost_usd" e.payload in
   let latency_ms = Safe_ops.json_int_opt "latency_ms" e.payload in
   let model_used = Safe_ops.json_string ~default:"unknown" "model_used" e.payload in
   let work_kind =
@@ -357,23 +372,20 @@ let turn_completed_event (e : Activity_graph.event) : timeline_event =
   {
     ts;
     ts_iso = e.ts_iso;
-    kind = Turn_completed { input_tokens; output_tokens; cost_usd };
+    kind = Turn_completed usage;
     detail =
       `Assoc
         ([
           ("keeper_name", `String keeper_name);
-          ("input_tokens", Json_encode.int_opt input_tokens);
-          ("output_tokens", Json_encode.int_opt output_tokens);
           ("cache_creation_tokens", Json_encode.int_opt cache_creation_tokens);
           ("cache_read_tokens", Json_encode.int_opt cache_read_tokens);
           ("cache_miss_input_tokens", Json_encode.int_opt cache_miss_input_tokens);
-          ("cost_usd", Json_encode.float_opt cost_usd);
           ("latency_ms", Json_encode.int_opt latency_ms);
           ("model_used", `String model_used);
           ("work_kind", `String work_kind);
           ("context_ratio", Json_encode.float_opt context_ratio);
           ("tools_used", `List (List.map (fun s -> `String s) tools_used));
-        ] @ optional_fields);
+        ] @ Usage.fields usage @ optional_fields);
   }
 ;;
 
@@ -459,9 +471,7 @@ type summary = {
   tool_calls : int;
   chat_messages : int;
   turns_completed : int;
-  total_input_tokens : int;
-  total_output_tokens : int;
-  total_cost_usd : float;
+  usage : Usage.t;
 }
 
 let empty_summary =
@@ -472,16 +482,9 @@ let empty_summary =
     tool_calls = 0;
     chat_messages = 0;
     turns_completed = 0;
-    total_input_tokens = 0;
-    total_output_tokens = 0;
-    total_cost_usd = 0.0;
+    usage = Usage.empty;
   }
 
-(* One match over the kind, so a new kind has to say what it adds.
-
-   A value a turn did not carry adds 0 (Task #28): the turn's own row in
-   ["events"] shows what was missing, and a sum of what was read beats an
-   invented value. *)
 let add_to_summary summary event =
   match event.kind with
   | Task_completed -> { summary with tasks_completed = summary.tasks_completed + 1 }
@@ -493,12 +496,7 @@ let add_to_summary summary event =
     {
       summary with
       turns_completed = summary.turns_completed + 1;
-      total_input_tokens =
-        summary.total_input_tokens + Option.value usage.input_tokens ~default:0;
-      total_output_tokens =
-        summary.total_output_tokens + Option.value usage.output_tokens ~default:0;
-      total_cost_usd =
-        summary.total_cost_usd +. Option.value usage.cost_usd ~default:0.0;
+      usage = Usage.add summary.usage usage;
     }
   | Session_bound | Task_started | Task_cancelled -> summary
 ;;
@@ -515,8 +513,8 @@ let build_timeline ?(load_chat = fun ~agent_name:_ -> ([] : chat_line list))
   let+ activity_evts, unreadable_activity_rows =
     activity_events config ~agent_name ~cutoff ~limit ~include_tool_calls
   in
+  let agent_evts, session_observation = agent_events config ~agent_name in
   let all_events =
-    let agent_evts = agent_events config ~agent_name in
     let task_evts =
       if include_tasks then task_events config ~agent_name
       else []
@@ -571,21 +569,19 @@ let build_timeline ?(load_chat = fun ~agent_name:_ -> ([] : chat_line list))
         `Assoc [ ("from", `String since_iso); ("to", `String now_iso) ] );
       ("events", `List (List.map event_to_json events));
       ("unreadable_activity_rows", `Int unreadable_activity_rows);
+      ("session_observation", session_observation);
       ( "summary",
         `Assoc
-          [
+          ([
             ("tasks_completed", `Int summary.tasks_completed);
             ("tasks_claimed", `Int summary.tasks_claimed);
             ("messages_sent", `Int summary.messages_sent);
             ("tool_calls", `Int summary.tool_calls);
             ("chat_messages", `Int summary.chat_messages);
             ("turns_completed", `Int summary.turns_completed);
-            ("total_input_tokens", `Int summary.total_input_tokens);
-            ("total_output_tokens", `Int summary.total_output_tokens);
-            ("total_cost_usd", `Float summary.total_cost_usd);
             ("active_duration_minutes", `Float active_duration_minutes);
             ("total_events", `Int (List.length events));
-          ] );
+          ] @ Usage.summary summary.usage) );
     ]
 
 (* The declaration and the closed vocabulary live in

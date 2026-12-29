@@ -1,4 +1,3 @@
-import {sequence} from './scroll-study.mjs'
 // From dashboard/: agent-check -- pnpm exec tsx e2e/theme-gallery.mjs
 // One browser process. Each journey and viewport has its own storage and media.
 import assert from 'node:assert/strict'

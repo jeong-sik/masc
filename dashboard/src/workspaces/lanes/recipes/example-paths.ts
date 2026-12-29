@@ -3,10 +3,13 @@
 import { moduleAddrKey, outJack } from '../../../lib/patchbay-address'
 import { gateLeaves } from '../../../patchbay/patchbay-gate'
 import {
-  evaluateGateState, parseFilterExpr, parseInJack, parseOutJack, verdictBranch, type PatchbayCable,
+  evaluateGateState, parseFilterExpr, parseInJack, parseOutJack, verdictBranch, type PatchbayCable, type PatchbayGateState,
 } from '../../../patchbay/patchbay-model'
 import { verifierInput, type Ports } from './ports'
 import type { Composition } from './wiring'
+
+export type ExampleState = PatchbayGateState | 'outside'
+export type Availability = 'unknown' | 'busy' | 'current'
 
 export function examplePaths(composition: Composition, ports: Ports, from: string) {
   const source = parseOutJack(from)!
@@ -29,14 +32,21 @@ export function examplePaths(composition: Composition, ports: Ports, from: strin
   const watch = [...new Set(gates.flatMap(g => g.kind === 'goal_phase' ? [g.goalId] : []))]
   const idle = gates.some(g => g.kind === 'group_has_idle')
   const linked = input.some(c => parseFilterExpr(c.whenFilter).kind === 'goal')
-  const decide = (availability: string, phases: ReadonlyMap<string, string>) => {
+  const decide = (availability: Availability, phases: ReadonlyMap<string, string>) => {
     const groups = availability === 'unknown' ? [] : availability === 'current' ? ports.groups
       : ports.groups.map(group => ({ ...group, members: group.members.map(m => ({ ...m, status: 'BUSY' as const })) }))
-    return (cable: PatchbayCable, id: string) => {
-      const filter = parseFilterExpr((parent.get(cable.id) ?? cable).whenFilter)
+    const check = (cable: PatchbayCable, id: string): ExampleState => {
+      const filter = parseFilterExpr(cable.whenFilter)
       return filter.kind === 'goal' && filter.value !== id ? 'outside'
         : filter.kind !== 'goal' && filter.kind !== 'any' ? 'dynamic'
         : evaluateGateState(cable.gate, { groups, goalPhases: phases, approvalClear: 'dynamic' })
+    }
+    return (cable: PatchbayCable, id: string): ExampleState => {
+      // The editor scopes the Switch input and puts recipient conditions on
+      // its outputs. Evaluate both ends in order even if that layout changes.
+      const entry = parent.get(cable.id)
+      const first = entry ? check(entry, id) : 'open'
+      return first === 'open' ? check(cable, id) : first
     }
   }
   return { input, linked, idle, watch, decide }

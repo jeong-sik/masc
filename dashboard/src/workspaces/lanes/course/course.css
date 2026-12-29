@@ -87,6 +87,19 @@
 .pc-list small { display: block; font-weight: 400; }
 .pc-list a > b { color: var(--pb-blue); font-variant-numeric: tabular-nums; }
 .pc-list a[data-solved="true"] > span:last-child { font-size: var(--fs-13); color: var(--pb-green); }
+.pc-plan-summary {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  background: var(--pb-surface);
+  padding: var(--sp-2) var(--sp-3);
+  border-block: 1px solid var(--pb-hairline-strong);
+}
+.pc-course .pc-categories :is(button, input, summary) { scroll-margin-block-start: 5rem; }
 .pc-part { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2); }
 .pc-part > label {
   display: inline-flex;
@@ -132,8 +145,7 @@
 }
 .pc-choice:has(:checked) { background: var(--pb-in-tint); border-color: var(--pb-blue); }
 .pc-choice:hover { border-color: var(--pb-blue); }
-.pc-choice > small { grid-column: 2; }
-.pc-course .pc-choice > [data-effect="open"] { color: var(--pb-green); }
+.pc-course .pc-choice [data-effect="open"] { color: var(--pb-green); }
 .pc-answer {
   padding: var(--sp-3);
   background: var(--pb-surface-subtle);

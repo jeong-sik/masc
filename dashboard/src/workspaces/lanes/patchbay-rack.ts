@@ -171,6 +171,7 @@ export interface PatchbayRackProps {
   readonly onSnapshotChange?: (snapshot: PatchbaySnapshot) => void
   /** The patch the page address names (`#/lanes?view=patchbay&patch=<id>`), read when the rack mounts. */
   readonly requestedPatchId?: string | null
+  readonly requestedRecipe?: { readonly id: string; readonly close: () => void } | null
   /** The saved patch the rack shows changed; null while it shows a draft not saved yet, a preset or a walkthrough. */
   readonly onShownPatchChange?: (patchId: string | null) => void
   /** What the list says each Keeper is doing, by name; null until the list has read every source it draws, the turns among them. */
@@ -284,8 +285,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const applyPresetRef = useRef<HTMLButtonElement>(null)
   const recipeTrigger = useRef<HTMLButtonElement>(null)
   const [recipeEpoch, setRecipeEpoch] = useState<number | null>(null)
-  const browsing = recipeEpoch === epoch && onLivePatch && snapshot !== null && store.lastRead.epoch === epoch
-  const closeRecipes = () => setRecipeEpoch(null)
+  const browsing = (recipeEpoch === epoch || !!props.requestedRecipe)
+    && onLivePatch && snapshot !== null && store.lastRead.epoch === epoch
+  const closeRecipes = () => {
+    setRecipeEpoch(null)
+    props.requestedRecipe?.close()
+  }
   const patchPickerRef = useRef<HTMLSelectElement>(null)
   const fullscreenButtonRef = useRef<HTMLButtonElement>(null)
   const menu = useOpenMenu()
@@ -1578,6 +1583,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       ${browsing && html`
         <${ShellPart} name="업무 조합" onFail=${closeRecipes}>
           <${recipes.Component}
+            key=${props.requestedRecipe?.id} initialId=${props.requestedRecipe?.id}
             epoch=${epoch} snapshot=${snapshot} draft=${draft} isNew=${desk.isNew}
             account=${isSignedInAccountMember(session) ? session.accountId : null}
             rehearse=${transport.rehearse}

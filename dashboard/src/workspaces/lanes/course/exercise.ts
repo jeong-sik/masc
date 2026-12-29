@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { html } from '../../../lib/html'
 import { events } from '../recipes/catalog'
 import { ExampleEvent } from '../recipes/example-event'
@@ -36,6 +36,7 @@ export function Exercise({ task, complete }: {
   readonly complete: () => void
 }) {
   const { lesson } = task
+  const prefix = useId()
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
   const [none, setNone] = useState(false)
   const [answer, setAnswer] = useState<number | null>(null)
@@ -67,7 +68,7 @@ export function Exercise({ task, complete }: {
           ${task.selections.split && html`<p>판정 분기 입구에도 rollout 목표 필터가 있습니다.</p>`}
           ${task.rows.map(({ cable, role, state }) => html`
             <label className="pc-choice" key=${cable.id}>
-              <input type="checkbox" checked=${selected.has(cable.id)} aria-label=${role}
+              <input type="checkbox" checked=${selected.has(cable.id)} aria-label=${role} aria-describedby=${prefix + cable.id}
                 onChange=${() => {
                   const next = new Set(selected)
                   if (next.has(cable.id)) next.delete(cable.id)
@@ -75,8 +76,10 @@ export function Exercise({ task, complete }: {
                   setSelected(next)
                   setNone(false)
                 }} />
-              <${TrialRoute} cable=${cable} composition=${task.built} ports=${ports} />
-              ${checked && html`<small data-effect=${state}>${reason[state]}</small>`}
+              <span id=${prefix + cable.id}>
+                <${TrialRoute} cable=${cable} composition=${task.built} ports=${ports} />
+                ${checked && html`<small data-effect=${state}>${reason[state]}</small>`}
+              </span>
             </label>
           `)}
           <label className="pc-choice">
@@ -97,7 +100,7 @@ export function Exercise({ task, complete }: {
         ${!ready && html`<small>${lesson ? '경로와 판단을 모두 선택하세요.' : '열리는 선이 없을 때도 선택해 주세요.'}</small>`}
         ${checked && html`
           <div ref=${report} className="pc-answer pc-stack" role="status" tabIndex=${-1} data-passed=${result.passed}>
-            <strong>${result.passed ? '맞았습니다. 이 문제를 풀었습니다.' : '다시 풀어 보세요. 선택을 바꾸면 다시 채점할 수 있습니다.'}</strong>
+            <strong>${result.passed ? '정답입니다.' : '아래 해설을 읽고 선택을 바꿔 다시 풀어 보세요.'}</strong>
             <p><b>${result.match ? '경로 정답' : '경로 다시 보기'}</b> ·
               ${task.rows.filter(r => r.state === 'open').map(row => row.role).join(' · ') || '열리는 경로 없음'}
             </p>

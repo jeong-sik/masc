@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { authSession } from '../../../core/auth'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../../lib/copy'
 import { html } from '../../../lib/html'
-import { patchbayCoursePath, patchbayPath, patchbayPracticePath } from '../../../routes/paths'
+import { patchbayCoursePath, patchbayPath, patchbayPracticePath, patchbayRecipePath } from '../../../routes/paths'
 import type { WorkspaceViewProps } from '../../types'
 import { modules, recipes, type Part, type Recipe } from '../recipes/catalog'
 import { empty } from '../recipes/filters'
@@ -51,6 +51,13 @@ function Lesson({ recipe, complete, solved }: {
         <${Exercise} task=${task} complete=${complete} />
       </div>
       <${Laboratory} task=${task} />
+      <section className="pc-box pc-stack">
+        <h3>내 작업공간에서 확인하기</h3>
+        <p>실제 패치베이에서 이 조합의 설명만 엽니다. 예시 배선과 명단은 넘어가지 않습니다. 현재 출력과 수신자를 다시 고르세요.</p>
+        <a className="pb-btn" href=${'#' + patchbayRecipePath(recipe.id)} target="_blank" rel="noopener">
+          작업공간에서 조합 ${recipe.id} 보기 ↗
+        </a>
+      </section>
       <nav className="pc-actions" aria-label="강의 이동">
         <a className="pb-btn" href=${'#' + patchbayCoursePath()}>강좌 목록으로</a>
         ${next && html`<a className="pb-btn pb-btn--primary" href=${'#' + patchbayCoursePath(next.id)}>다음 강의 · ${next.title} →</a>`}
@@ -61,17 +68,25 @@ function Lesson({ recipe, complete, solved }: {
 
 function Course({ id, storageKey }: { readonly id?: string; readonly storageKey: string | null }) {
   const { solved, complete, local, reset } = useProgress(storageKey)
-  const [section, select] = useState<Section>('lessons')
+  const [section, select] = useState<Section>(() =>
+    id && byId.has(id) && !lessons.some(item => item.id === id) ? 'practice' : 'lessons')
   const [filter, update] = useState(empty)
   const [selected, plan] = useState<ReadonlySet<Part>>(() => new Set())
   const [confirming, confirm] = useState(false)
   const head = useRef<HTMLHeadingElement>(null)
   const actions = useRef<HTMLElement>(null)
+  const previous = useRef(id)
   const recommendation = lessons.find(l => !solved.has(l.id))
   const count = lessons.filter(l => solved.has(l.id)).length
   const current = id === undefined ? undefined : byId.get(id)
   useLayoutEffect(() => {
-    head.current?.focus()
+    const last = previous.current
+    previous.current = id
+    const entry = !id && last && byId.has(last)
+      ? head.current?.closest('.pc-main')?.querySelector<HTMLAnchorElement>(`[data-lesson="${last}"]`)
+      : null
+    const target = entry ?? head.current
+    target?.focus()
     confirm(false)
   }, [id])
   const open = (part: Part) => {
@@ -144,6 +159,8 @@ function Course({ id, storageKey }: { readonly id?: string; readonly storageKey:
 
 export function PatchbayCourse({ route }: WorkspaceViewProps) {
   const session = authSession.value
+  // Change the storage version when an existing case number gets a new
+  // question, answer or set of graded conditions. Copy edits keep progress.
   const key = session.kind === 'signed_in'
     ? 'dashboard:patchbay-course:v1:' + JSON.stringify([session.workspaceId, session.accountId]) : null
   return html`<${Course} key=${key} storageKey=${key} id=${route.query.lesson} />`

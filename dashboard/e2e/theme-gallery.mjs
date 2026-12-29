@@ -246,9 +246,9 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
       assert.equal(await page.locator(marked).getAttribute('data-mobile'), String(mobile))
     if (journey === 'patch-plan') return await checkPatchPlan({ page, origin, mobile, capture })
     if (journey === 'recipient-recovery') return await checkRecipientRecovery({ page, origin, size, capture })
-    if (journey === 'patchbay-course') return await checkCourse({ page, size, capture })
     if (journey === 'approval-route') return await checkApprovalRoute({ page, origin, size, capture, choose, notify: fixtures.notifyDataset })
     if (journey === 'rack-names') return await checkRackNames({ page, origin, size, capture, choose })
+    if (journey === 'patchbay-course') return await checkCourse({ page, size, capture })
     if (journey === 'flows') return await checkFlowOrders(page, capture, addApprovalGate)
     if (journey === 'palettes') {
       // Start without toast notifications or saved files from the route tour.

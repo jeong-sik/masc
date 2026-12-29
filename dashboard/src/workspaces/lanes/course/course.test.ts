@@ -150,8 +150,7 @@ describe('Patchbay course', () => {
   })
 
   it('recovers from an invalid lesson and keeps the exercise usable if storage is blocked', () => {
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
+    const access = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => { throw new Error('blocked') })
     const page = mount('bad-link')
     expect(page.getByRole('alert')).toBeTruthy()
     follow(page.getByRole('link', { name: /강좌 목록/ }))
@@ -161,12 +160,25 @@ describe('Patchbay course', () => {
     fireEvent.click(page.getByRole('button', { name: '정답과 해설 확인' }))
     follow(page.getByRole('link', { name: '강좌 목록으로' }))
     expect((page.getByRole('progressbar') as HTMLProgressElement).value).toBe(1)
+    expect(access).toHaveBeenCalled()
+    access.mockRestore()
+    page.unmount()
+    const fresh = mount()
+    expect((fresh.getByRole('progressbar') as HTMLProgressElement).value).toBe(0)
   })
 
   it('links proposed capabilities back to searchable, addressable practice and distinguishes external evidence', () => {
     const page = mount()
     fireEvent.click(page.getByRole('button', { name: /모듈 지도/ }))
     const modules = within(page.getByRole('region', { name: '모듈 지도' }))
+    const total = () => Number(modules.getByRole('status').dataset.covered)
+    const initial = total()
+    // Every proposed module must be present for a case with several gaps.
+    for (const input of modules.getAllByRole('checkbox')) fireEvent.click(input)
+    expect(total()).toBe(recipes.length)
+    expect(total()).toBeGreaterThan(initial)
+    fireEvent.click(modules.getByRole('button', { name: '선택 초기화' }))
+    expect(total()).toBe(initial)
     const planned = modules.getByLabelText('역할 분리 구현 가정')
     fireEvent.click(planned)
     fireEvent.click(planned.closest('.pc-part')!.querySelector('summary')!)
@@ -181,6 +193,7 @@ describe('Patchbay course', () => {
     const guide = page.getByRole('link', { name: /GitLab/ })
     expect(new URL(guide.getAttribute('href')!).hostname).toBe('handbook.gitlab.com')
     follow(page.getByRole('link', { name: '강좌 목록으로' }))
+    expect(document.activeElement).toBe(page.getByRole('link', { name: /대형 계약 동시 검토/ }))
     expect((page.getByLabelText('모듈 분야와 기능') as HTMLSelectElement).value).toBe('역할 분리')
     fireEvent.click(page.getByLabelText('확장 제안 없음'))
     expect(page.queryByRole('link', { name: /대형 계약 동시 검토/ })).toBeNull()

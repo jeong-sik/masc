@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { parse } from 'smol-toml'
-import { patchbayCoursePath } from '../src/routes/paths.ts'
+import { patchbayCoursePath, patchbayRecipePath } from '../src/routes/paths.ts'
 
 /** Navigate through the shell, including a same-tab history move and a full
  * reload. The exercise uses the bundled roster and needs no stubbed trial. */
@@ -62,6 +62,28 @@ export async function checkCourse({ page, size, capture }) {
   const draft = parse(await course.getByTestId('course-draft').innerText())
   assert.equal(draft.patch.enabled, false)
   assert(draft.cables.some(cable => cable.to === 'keeper:desk-2.in.inbox'))
+  const [live] = await Promise.all([
+    page.context().waitForEvent('page'),
+    pick(course.getByRole('link', { name: /작업공간에서 조합 01 보기/ })),
+  ])
+  try {
+    const sheet = live.getByRole('dialog', { name: '업무 조합', exact: true })
+    await sheet.getByRole('heading', { name: '대형 계약 동시 검토' }).waitFor()
+    assert.equal(new URL(live.url()).hash, '#' + patchbayRecipePath('01'))
+    assert.equal(await sheet.getByRole('link', { name: /강좌로 열기/ }).getAttribute('href'), '#' + patchbayCoursePath('01'))
+    await pick(sheet.getByTestId('recipe-configure'))
+    const recipient = sheet.getByTestId('recipe-to-1')
+    assert.equal(await recipient.inputValue(), '')
+    assert.equal(await recipient.locator('option[value="keeper:desk-2"]').count(), 0)
+    assert(await sheet.getByTestId('recipe-apply').isDisabled())
+    await capture(live, size + '-course-live')
+    await live.keyboard.press('Escape')
+    await sheet.waitFor({ state: 'detached' })
+    assert(!new URL(live.url()).hash.includes('recipe='))
+  } finally {
+    await live.close()
+  }
+  assert.deepEqual(parse(await course.getByTestId('course-draft').innerText()), draft)
   await page.goBack()
   await course.getByRole('heading', { name: '당직 교대' }).waitFor()
   assert.equal(await course.getByTestId('course-draft').count(), 0)

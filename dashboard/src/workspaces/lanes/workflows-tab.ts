@@ -44,6 +44,7 @@ import {
   patchbayPath,
   patchbayPracticeOf,
   patchbayPracticePath,
+  patchbayRecipeOf,
   patchbayTriggersOf,
   type PatchbayPractice,
   type PatchbayTriggersRequest,
@@ -85,7 +86,7 @@ import { useTooSmall } from './looks/look-size'
 import { keeperNowIndex, turnReadNames } from './patchbay-keeper-card'
 import { usePatchbayLiveReread } from './patchbay-live'
 import type { PatchbaySnapshot } from '../../patchbay/patchbay-model'
-import { PatchbayRack } from './patchbay-rack'
+import { PatchbayRack, type PatchbayRackProps } from './patchbay-rack'
 import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
 import {
   WORKFLOWS_GRAPHQL_KEY,
@@ -447,6 +448,7 @@ function WorkflowsTabPatchbayHost(props: {
   readonly refreshToken: number
   readonly transport: PatchbayTransport
   readonly requestedPatchId: string | null
+  readonly requestedRecipe: PatchbayRackProps['requestedRecipe']
   readonly requestedTriggers: PatchbayTriggersRequest | null
   readonly onConsumeRequestedTriggers: () => void
   readonly onShownPatchChange: (patchId: string | null) => void
@@ -489,6 +491,7 @@ function WorkflowsTabPatchbayHost(props: {
       refreshToken=${props.refreshToken}
       transport=${props.transport}
       requestedPatchId=${props.requestedPatchId}
+      requestedRecipe=${props.requestedRecipe}
       requestedTriggers=${props.requestedTriggers}
       onConsumeRequestedTriggers=${props.onConsumeRequestedTriggers}
       onShownPatchChange=${props.onShownPatchChange}
@@ -676,7 +679,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     setRackRequest(requestedPatchId)
     if (requestedPatchId !== null && requestedPatchId !== rackShown.value) setRackMount((n) => n + 1)
   }
-  // The two handlers below rewrite the address in place, so they read the router's address and not the
+  // These handlers rewrite the address in place, so they read the router's address and not the
   // one this tab is drawn for. After a move to another screen this tab stays drawn with the patchbay
   // address until that screen can be drawn; a rewrite from that address would put the patchbay back.
   const handleConsumeRequestedTriggers = useCallback(() => {
@@ -686,11 +689,19 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     const activePatchId = nonEmptyQueryValue(route.query, LANES_PATCH_QUERY) ?? rackShown.peek() ?? undefined
     navigate(patchbayPath(activePatchId), { replace: true })
   }, [rackShown])
+  const recipeId = patchbayRecipeOf(routeQuery)
+  const requestedRecipe = recipeId ? {
+    id: recipeId, close: () => {
+      const route = currentRoute.peek()
+      if (route.path !== ROUTE.lanes || patchbayRecipeOf(route.query) !== recipeId) return
+      navigate(patchbayPath(rackShown.peek() ?? undefined), { replace: true })
+    },
+  } : null
   const handleShownPatchChange = useCallback((patchId: string | null) => {
     rackShown.value = patchId
     const route = currentRoute.peek()
     if (route.path !== ROUTE.lanes || lanesViewOfQuery(route.query) !== 'patchbay' || patchbayPracticeOf(route.query) !== null) return
-    if (nonEmptyQueryValue(route.query, LANES_PATCH_QUERY) === patchId) return
+    if (patchbayRecipeOf(route.query) || nonEmptyQueryValue(route.query, LANES_PATCH_QUERY) === patchId) return
     navigate(patchbayPath(patchId ?? undefined, patchbayTriggersOf(route.query)), { replace: true })
   }, [rackShown])
   const [patchbayRefreshToken, setPatchbayRefreshToken] = useState(0)
@@ -1028,6 +1039,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             refreshToken=${patchbayRefreshToken}
             transport=${patchbayTransport}
             requestedPatchId=${requestedPatchId}
+            requestedRecipe=${requestedRecipe}
             requestedTriggers=${requestedTriggers}
             onConsumeRequestedTriggers=${handleConsumeRequestedTriggers}
             onShownPatchChange=${handleShownPatchChange}

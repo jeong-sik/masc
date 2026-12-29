@@ -106,6 +106,18 @@ export function patchbayCoursePath(lesson?: string): string {
   return lesson === undefined ? ROUTE.lanesCourse : `${ROUTE.lanesCourse}?lesson=${encodeURIComponent(lesson)}`
 }
 
+/** Cross from the classroom to a clean live picker with only a catalogue number. */
+export function patchbayRecipePath(id: string): string {
+  return `${patchbayPath()}&recipe=${encodeURIComponent(id)}`
+}
+
+export function patchbayRecipeOf(query: Readonly<Record<string, string>>): string | null {
+  if (query[LANES_VIEW_QUERY] !== 'patchbay' || query[LANES_PRACTICE_QUERY] !== undefined
+      || query[LANES_PATCH_QUERY] !== undefined || query[LANES_TRIGGERS_QUERY] !== undefined) return null
+  const id = query.recipe
+  return id && /^(0[1-9]|[1-9][0-9])$/.test(id) ? id : null
+}
+
 export function patchbayTriggerSetupPath(choiceId: string): string {
   return patchbayPath(undefined, { tab: 'wizard', installationId: null, choiceId })
 }

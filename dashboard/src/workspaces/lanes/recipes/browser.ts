@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { html } from '../../../lib/html'
 import { keyboardNavigationIndex } from '../../../lib/keyboard'
+import { patchbayCoursePath } from '../../../routes/paths'
 import { recipes, referenceKinds, type Recipe } from './catalog'
 import { Composer, type DraftOptions, type Selections } from './composer'
 import { RecipeFilters, empty, findRecipes } from './filters'
@@ -10,6 +11,7 @@ import { panelsOf } from './wiring'
 import './recipes.css'
 
 export interface BrowserProps extends DraftOptions {
+  readonly initialId?: string
   readonly inventory: Inventory
   readonly canWrite: boolean
   readonly onClose?: () => void
@@ -23,8 +25,8 @@ export function RecipeBrowser(props: BrowserProps) {
     [recipe, recipe.wires.filter(([kind]) => ports.from.has(kind)).length])), [ports])
   const panels = useMemo(() => panelsOf(inventory.templates), [inventory.templates])
   const [filter, setFilter] = useState(empty)
-  const [picked, pick] = useState<string | null>(null)
-  const [detail, showDetail] = useState(false)
+  const [picked, pick] = useState<string | null>(props.initialId ?? null)
+  const [detail, showDetail] = useState(!!props.initialId)
   const [editing, edit] = useState<Recipe | null>(null)
   const [selections, remember] = useState<ReadonlyMap<string, Selections>>(() => new Map())
   const results = useRef<HTMLDivElement>(null)
@@ -32,7 +34,7 @@ export function RecipeBrowser(props: BrowserProps) {
   const focusAfterMove = useRef<'result' | 'detail' | 'editor' | null>(null)
   const editor = useRef<HTMLDivElement>(null)
   const visible = useMemo(() => findRecipes(filter, matches), [filter, matches])
-  const selected = visible.find(item => item.id === picked) ?? visible[0]
+  const selected = picked === null ? visible[0] : visible.find(item => item.id === picked)
 
   useLayoutEffect(() => {
     if (focusAfterMove.current === 'result') {
@@ -95,6 +97,8 @@ export function RecipeBrowser(props: BrowserProps) {
                 onClick=${() => { focusAfterMove.current = 'result'; showDetail(false) }}>‹ 목록으로</button>
               <p className="pb-recipe-category">${selected.id} · ${selected.area}</p>
               <h3 ref=${detailHeader} tabIndex=${-1}>${selected.title}</h3>
+              ${props.trial?.kind !== 'example' && html`
+                <a className="pb-btn" href=${'#' + patchbayCoursePath(selected.id)} target="_blank" rel="noopener">이 조합 강좌로 열기 ↗</a>`}
               <${Guide} recipe=${selected} ports=${ports} />
             </div>
             <div className="pb-recipe-actions">

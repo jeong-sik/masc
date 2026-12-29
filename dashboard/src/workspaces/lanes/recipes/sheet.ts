@@ -9,6 +9,7 @@ import { currentPatchEdit } from '../patchbay-edit-rights'
 import { RecipeBrowser } from './browser'
 
 export interface RecipeSheetProps {
+  readonly initialId?: string
   readonly epoch: number
   readonly snapshot: PatchbaySnapshot
   readonly draft: PatchbayPatch | null
@@ -44,7 +45,9 @@ export function RecipeSheet(props: RecipeSheetProps) {
   const panel = useRef<HTMLDivElement>(null)
   useFocusScope({
     containerRef: panel, restoreFocus: false,
-    initialFocus: () => panel.current?.querySelector<HTMLInputElement>('input[type="search"]') ?? null,
+    initialFocus: () => panel.current?.querySelector<HTMLElement>(
+      props.initialId ? '.pb-recipe-detail h3' : 'input[type="search"]',
+    ) ?? null,
   })
   const current = editable(props)
   const [origin] = useState(current?.key)
@@ -59,7 +62,7 @@ export function RecipeSheet(props: RecipeSheetProps) {
     <dialog ref=${dialog} className="pb-sheet-backdrop" aria-label="업무 조합"
       onCancel=${(event: SyntheticEvent) => { event.preventDefault(); props.close() }}>
       <div ref=${panel} className="pb-recipe-panel" tabIndex=${-1}>
-        <${RecipeBrowser} inventory=${props.snapshot} base=${base} taken=${taken}
+        <${RecipeBrowser} inventory=${props.snapshot} base=${base} taken=${taken} initialId=${props.initialId}
           trial=${props.account && props.rehearse ? {
             kind: 'server', account: props.account, rehearse: props.rehearse, revision: current?.revision ?? null,
           } : null}

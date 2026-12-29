@@ -1,8 +1,9 @@
 import { moduleAddrKey } from '../../../lib/patchbay-address'
+import type { PatchbayCable } from '../../../patchbay/patchbay-model'
 import { recipes, type Recipe, type Signal } from '../recipes/catalog'
 import type { Selections } from '../recipes/composer'
 import { exampleInventory } from '../recipes/example-inventory'
-import { examplePaths } from '../recipes/example-paths'
+import { examplePaths, type Availability, type ExampleState } from '../recipes/example-paths'
 import { indexPorts } from '../recipes/ports'
 import { canSplit, compose, newRoute, scopedSignals } from '../recipes/wiring'
 import { lessons } from './syllabus'
@@ -15,6 +16,12 @@ export const ports = indexPorts({
   configuredKeeperNames: [...(exampleInventory.configuredKeeperNames ?? []), ...desks],
 })
 const contract = ['group:legal', 'group:finance', 'keeper:coordinator']
+
+interface Answer {
+  readonly cable: PatchbayCable
+  readonly role: string
+  readonly state: ExampleState | 'other'
+}
 
 export function activity(recipe: Recipe) {
   const lesson = lessons.find(item => item.id === recipe.id)
@@ -36,15 +43,15 @@ export function activity(recipe: Recipe) {
   const from = routes.find(row => row.signal === signal)?.source
   if (!from) return { ok: false as const, reason: '이 예제의 시작 신호를 찾을 수 없습니다.' }
   const goal = recipe.id === '82' ? '' : scope
-  const availability = recipe.id === '01' ? 'busy' : 'current'
+  const availability: Availability = recipe.id === '01' ? 'busy' : 'current'
   const paths = examplePaths(built, ports, from)
   const decide = paths.decide(availability, new Map())
   // The Switch trigger is internal. Count each end of a wire, including
   // multiple matches of the same event and any complementary Gate.
   const outgoing = built.added.filter(cable => cable.id !== built.verdictSplit?.input.id)
-  const rows = outgoing.map(cable => ({
+  const rows = outgoing.map<Answer>(cable => ({
     cable, role: built.labels.get(cable.id)!,
-    state: paths.input.includes(cable) ? decide(cable, goal) : 'other' as const,
+    state: paths.input.includes(cable) ? decide(cable, goal) : 'other',
   }))
   return {
     ok: true as const, recipe, lesson, selections, built, rows, signal, goal, availability,

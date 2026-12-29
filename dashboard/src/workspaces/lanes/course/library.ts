@@ -17,7 +17,7 @@ export function LessonList({ solved }: { readonly solved: ReadonlySet<string> })
         const recipe = byId.get(id)!
         return html`
           <li key=${id}>
-            <a href=${'#' + patchbayCoursePath(id)} data-solved=${solved.has(id)}>
+            <a href=${'#' + patchbayCoursePath(id)} data-lesson=${id} data-solved=${solved.has(id)}>
               <b>${i + 1}강</b>
               <span>${title}<small>${recipe.area} · ${recipe.title}</small></span>
               <span>${solved.has(id) ? '완료' : '→'}</span>
@@ -44,7 +44,7 @@ export function PracticeList({ solved, filter, update }: {
       <ul className="pc-list" aria-label="업무별 실습">
         ${visible.map(r => html`
           <li key=${r.id}>
-            <a href=${'#' + patchbayCoursePath(r.id)} data-solved=${solved.has(r.id)}>
+            <a href=${'#' + patchbayCoursePath(r.id)} data-lesson=${r.id} data-solved=${solved.has(r.id)}>
               <b>${r.id}</b>
               <span>${r.title}<small>${r.area} · ${r.reference ? referenceKinds[r.reference.kind] : '설계 예시'}</small></span>
               <span>${solved.has(r.id) ? '완료' : '→'}</span>
@@ -69,7 +69,6 @@ export function ModulePlan({ selected, select, open }: {
       <div className="pc-box pc-stack">
         <h3>어떤 기능을 더 만들면 될까요?</h3>
         <p>확장 제안 중 구현했다고 가정할 기능을 선택하세요. 각 업무에 필요한 확장 제안을 모두 고르면 그 업무가 집계에 들어옵니다.</p>
-        <strong role="status">남은 확장 제안이 없는 조합 ${covered.length} / ${recipes.length} · 처음 ${initial}개에서 ${added.length}개 증가</strong>
         <p>설계상의 개수입니다. 실제 설치, 외부 연동, 운영 권한, 실행 결과는 따로 확인하세요.</p>
         <div className="pc-actions">
           <button type="button" className="pb-btn" disabled=${!selected.size} onClick=${() => select(new Set())}>선택 초기화</button>
@@ -80,6 +79,10 @@ export function ModulePlan({ selected, select, open }: {
             <a key=${r.id} className="pb-btn" href=${'#' + patchbayCoursePath(r.id)}>${r.id} · ${r.title}</a>
           `)}</div>
         </details>`}
+      </div>
+      <div className="pc-plan-summary" role="status" data-covered=${covered.length}>
+        <strong>남은 확장 제안이 없는 조합 ${covered.length} / ${recipes.length}</strong>
+        <small>선택 ${selected.size}개 · 처음 ${initial}개에서 ${added.length}개 증가</small>
       </div>
       <div className="pc-categories">
         ${axes.map(axis => html`<section className="pc-box" key=${axis}>

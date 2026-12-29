@@ -13,19 +13,63 @@ let or_fail context = function
 
 let member = "sender"
 
-let rosters : Engine.group_roster list =
-  [{ group_id = or_fail "group" (F.validate_slug "builders");
-     members = [member, Engine.Member_busy; "ready", Engine.Member_idle; "busy", Engine.Member_busy] }]
+let group id members : Engine.group_roster =
+  { group_id = or_fail "group" (F.validate_slug id); members }
 
-let example (source : F.out_jack) =
-  let goal = Some "pilot" in
+(* A course uses a different roster and Goal from the role-by-role controls.
+   Supply a fact about availability, never the result of a cable or a Switch. *)
+type scene = {
+  goal_id : string;
+  rosters : Engine.group_roster list;
+  eval_gate : assuming:(F.slug * string) option ->
+              Patchbay_signal.gate_condition -> Engine.gate_reading;
+}
+
+let baseline = {
+  goal_id = "pilot";
+  rosters = [group "builders" [member, Engine.Member_busy;
+                 "ready", Engine.Member_idle; "busy", Engine.Member_busy]];
+  eval_gate = (fun ~assuming:_ _ -> failwith "Unexpected Gate in a baseline recipe");
+}
+
+let course ~idle =
+  let team id =
+    let desk = if idle = Some false then Engine.Member_busy else Engine.Member_idle in
+    group id [id ^ "-desk", desk; id ^ "-lead", Engine.Member_busy]
+  in
+  let legal = team "legal" in
+  let rec read = function
+    | Patchbay_signal.Gate_group_has_idle id when F.equal_slug id legal.group_id ->
+        (match idle with
+         | Some true -> Engine.Gate_opens
+         | Some false -> Engine.Gate_shuts
+         | None -> Engine.Gate_unread)
+    | Gate_not condition -> Patchbay_loop_laws.Cable.invert (read condition)
+    | Gate_group_has_idle _ | Gate_const _ | Gate_approval_clear
+    | Gate_goal_phase_is _ | Gate_all _ -> failwith "Unexpected Gate in the course"
+  in
+  { goal_id = "rollout";
+    rosters = [legal; team "finance"; team "qa"; team "ops"];
+    eval_gate = (fun ~assuming:_ condition -> read condition) }
+
+let example scene (source : F.out_jack) =
+  let goal = Some scene.goal_id in
+  let sender =
+    let from_group (row : Engine.group_roster) =
+      match row.members with
+      | (first, _) :: _ when F.equal_module_addr source.owner (F.Mod_group row.group_id) ->
+          Some first
+      | [] | _ :: _ -> None
+    in
+    Option.value (List.find_map from_group scene.rosters) ~default:member
+  in
   match P.example source with
   | Some (Fixed event) -> event
-  | Some (For_goal make) -> make ~goal_id:"pilot"
+  | Some (For_goal make) -> make ~goal_id:scene.goal_id
   | Some (For_task make) -> make ~actor:(Some member) ~goal
   | Some (For_verdict make) -> make ~producer:(Some member) ~goal
-  | Some (For_work make | For_check make) -> make ~keeper_name:member ~goal
-  | Some (For_member make) -> make ~keeper_name:member
+  | Some (For_work make | For_check make) -> make ~keeper_name:sender ~goal
+  | Some (For_member make) -> make ~keeper_name:sender
   | Some (For_schedule _) | None ->
       failwith ("No independent example for " ^ F.out_jack_to_string source)
 
@@ -47,29 +91,31 @@ let observation (decision : Engine.dispatched_effect) =
     | Withheld_quorum_short {required; available; _} ->
         "quorum_short", ["required", `Int required; "available", `Int available]
     | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _
-    | Trigger_patch_walk _ | Withheld_gate_shut _ | Withheld_gate_unread _
+    | Trigger_patch_walk _
     | Withheld_no_member _ | Withheld_from_keeper _
     | Withheld_delivery_unread _ | Withheld_loop _ ->
         failwith ("Unexpected routing outcome on " ^ String.concat ", " (Engine.effect_cables decision))
+    | Withheld_gate_shut _ -> "closed", []
+    | Withheld_gate_unread _ -> "unread", []
   in
   let cables = List.map (fun id -> `String id) (Engine.effect_cables decision) in
   `Assoc (("kind", `String kind) :: ("cables", `List cables) :: receiver)
 
-let decide ~owner patch event =
+let decide ~owner {rosters; eval_gate; goal_id = _} patch event =
   let decisions = Engine.step_trigger ~patches:[patch] ~rosters
     ~owner_of_subject:(fun ~subject_key:_ -> owner)
-    ~eval_gate:(fun ~assuming:_ _ -> failwith "Unexpected Gate in a baseline recipe")
+    ~eval_gate
     ~goal_links:(P.goal_links event) (P.envelope event)
   in
   `List (List.map observation decisions)
 
-let trial ~owner (draft : T.patch_doc) address =
-  let decide = decide ~owner in
+let trial ~owner scene (draft : T.patch_doc) address =
+  let decide = decide ~owner scene in
   let source = or_fail address (F.parse_out_jack address) in
-  let event = example source in
+  let event = example scene source in
   let envelope = P.envelope event in
   if not (Patchbay_signal.out_port_matches_fact source.port envelope.fact
-          && List.exists (F.equal_module_addr source.owner) (Engine.heard_at ~rosters envelope)) then
+          && List.exists (F.equal_module_addr source.owner) (Engine.heard_at ~rosters:scene.rosters envelope)) then
     failwith ("Example did not ring " ^ address);
   let enabled = {draft with enabled = true} in
   let controls = match relink event with
@@ -89,7 +135,11 @@ let replay row =
   if draft.enabled || T.has_operator_authority draft then failwith ("Unsafe default in " ^ id);
   let inputs = U.member "sources" row |> U.to_list |> List.map U.to_string in
   let owner = U.member "owner" row |> U.to_string_option in
-  let results = List.map (trial ~owner draft) inputs in
+  let scene = match U.member "course" row with
+    | `Null -> baseline
+    | facts -> course ~idle:(U.member "idle" facts |> U.to_bool_option)
+  in
+  let results = List.map (trial ~owner scene draft) inputs in
   `Assoc ["id", `String id; "trials", `List results]
 
 let () =

@@ -1,7 +1,7 @@
 import { useState, type ChangeEvent } from 'react'
 import { html } from '../../../lib/html'
 import { DEFAULT_GOAL_PHASE, GOAL_PHASE_OPTIONS, type PatchbayCable } from '../../../patchbay/patchbay-model'
-import { examplePaths } from './example-paths'
+import { examplePaths, type Availability } from './example-paths'
 import type { Ports } from './ports'
 import { TrialRoute } from './trial-results'
 import type { Composition } from './wiring'
@@ -11,7 +11,7 @@ const labels = { open: '열림', closed: '닫힘', dynamic: '판정 보류', out
 
 export function ExampleEvent({ composition, ports, from, scope, initialAvailability = 'current' }: {
   readonly composition: Composition; readonly ports: Ports; readonly from: string; readonly scope: string
-  readonly initialAvailability?: string
+  readonly initialAvailability?: Availability
 }) {
   const { input, watch, idle, linked, decide } = examplePaths(composition, ports, from)
   const [availability, setAvailability] = useState(initialAvailability)
@@ -37,7 +37,10 @@ export function ExampleEvent({ composition, ports, from, scope, initialAvailabil
       </label>`}
       ${idle && html`<label>그룹 대기 인원
         <select data-testid="recipe-trial-idle" value=${availability}
-          onChange=${(e: Change) => setAvailability(e.currentTarget.value)}>
+          onChange=${(e: Change) => {
+            const value = e.currentTarget.value
+            if (value === 'unknown' || value === 'current' || value === 'busy') setAvailability(value)
+          }}>
           <option value="current">예시 명단 사용</option>
           <option value="busy">모두 작업 중</option>
           <option value="unknown">명단 확인 불가</option>

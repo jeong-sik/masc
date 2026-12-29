@@ -204,10 +204,18 @@ class DialogueIssue(StrEnum):
 
 @dataclass(frozen=True)
 class DialogueFailure:
-    """Only local categories and HTTP status may reach the station log."""
+    """Only local categories and numeric protocol codes reach the station log."""
 
     reason: DialogueIssue
     http_status: int | None = None
+    ws_close_code: int | None = None
+
+    @classmethod
+    def from_socket(cls, reason: DialogueIssue, code: int | None) -> DialogueFailure:
+        # aiohttp also reports local closures such as 1006. Never log a close
+        # reason, which can contain provider responses or the speaker's text.
+        value = int(code) if isinstance(code, int) and 1000 <= code < 5000 else None
+        return cls(reason, ws_close_code=value)
 
 
 async def _turbo_dialogue(
@@ -242,7 +250,7 @@ async def _turbo_dialogue(
                 await ws.send_json({"close_socket": True})
                 async for message in ws:
                     if message.type == aiohttp.WSMsgType.ERROR:
-                        return DialogueFailure(DialogueIssue.CONNECTION)
+                        return DialogueFailure.from_socket(DialogueIssue.CONNECTION, ws.close_code)
                     if message.type == aiohttp.WSMsgType.BINARY:
                         return DialogueFailure(DialogueIssue.INVALID_EVENT)
                     if message.type != aiohttp.WSMsgType.TEXT:
@@ -277,6 +285,9 @@ async def _turbo_dialogue(
                         except ValueError:
                             return DialogueFailure(DialogueIssue.INVALID_MP3)
                         return result
+                # The iterator consumes CLOSE. Read the code before __aexit__
+                # closes the client side of the connection.
+                return DialogueFailure.from_socket(DialogueIssue.MISSING_FINAL, ws.close_code)
     except aiohttp.WSServerHandshakeError as exc:
         status = exc.status if isinstance(exc.status, int) and 100 <= exc.status < 600 else None
         return DialogueFailure(DialogueIssue.HANDSHAKE, status)
@@ -284,7 +295,6 @@ async def _turbo_dialogue(
         return DialogueFailure(DialogueIssue.FIRST_AUDIO_TIMEOUT if first_audio.expired() else DialogueIssue.TIMEOUT)
     except (aiohttp.ClientError, OSError):
         return DialogueFailure(DialogueIssue.CONNECTION)
-    return DialogueFailure(DialogueIssue.MISSING_FINAL)
 
 
 def _say_voice(listing: str, language: str) -> str | None:
@@ -756,10 +766,13 @@ class VoiceSynthesizer:
                 delay = _parse_retry_after(None)
                 self._cooldown_until = time.time() + delay
                 status = f" http_status={data.http_status}" if data.http_status is not None else ""
+                if data.ws_close_code is not None:
+                    status += f" ws_close_code={data.ws_close_code}"
                 LOG.warning(
                     "Dialogue synthesis unavailable reason=%s%s cooldown_seconds=%.0f",
                     data.reason.value, status, delay,
-                    extra={"dialogue_issue": data.reason, "http_status": data.http_status},
+                    extra={"dialogue_issue": data.reason, "http_status": data.http_status,
+                           "ws_close_code": data.ws_close_code},
                 )
                 return False
             try:

@@ -3002,11 +3002,18 @@ fallback for direct ElevenLabs calls.
 
 For Turbo, a `Dialogue synthesis unavailable` warning reports the failure
 category and the cooldown in seconds. A rejected WebSocket handshake can
-include an HTTP status. A `provider_error` means the connected provider
-returned an error event. `missing_final` means the stream closed without a
-completion marker. `invalid_mp3` means the completed clip failed validation.
-The warning omits response bodies, speech, voice IDs and credentials. Check
-the scheduled clip separately to see whether another renderer supplied it.
+include an HTTP status. The `first_audio_timeout` timer starts before the
+connection opens and ends at the first nonempty audio chunk. A
+`provider_error` means the connected provider returned an error event.
+`missing_final` means the stream ended before `is_final`, even when the
+WebSocket closed normally. The [turn marker](https://elevenlabs.io/docs/api-reference/text-to-dialogue/ttd-websocket)
+can precede the last buffered MP3 bytes. If the client reports a numeric
+`ws_close_code`, the warning includes it. The client can also supply a
+local code such as 1006 when the connection drops. A close code alone
+cannot establish why the provider stopped. `invalid_mp3` means the completed
+clip failed validation. The warning omits close reasons, response bodies,
+speech, voice IDs and credentials. Check the scheduled clip separately to
+see whether another renderer supplied it.
 
 Independently, `[participants.speech.<handle>]` in the
 external station TOML can set a private `dialect` and `direction` and an

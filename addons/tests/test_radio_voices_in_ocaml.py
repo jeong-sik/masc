@@ -223,6 +223,8 @@ class Conversation:
 
     def __init__(self, log: Log, frames: list[str | None]) -> None:
         self.log, self.frames = log, frames
+        # Like aiohttp, a socket that has not received a close frame has no code.
+        self.close_code: int | None = None
 
     async def __aenter__(self) -> Conversation:
         return self

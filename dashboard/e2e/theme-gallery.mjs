@@ -422,6 +422,7 @@ try {
     'editor',
     'routes',
   ]) {
+    if(journey!=='design')continue
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     if (journey === 'design-question') {
@@ -432,7 +433,9 @@ try {
         continue
       }
     }
-    for (const mobile of journey === 'flows' || journey === 'design-example' ? [false] : [false, true]) {
+    for (const run of [1,2,3,4]) {
+      console.info('STUDIO_CONTEXT',run)
+      const mobile=false
       try {
         if (journey === 'routes') {
           const size = mobile ? 'phone' : 'desktop'

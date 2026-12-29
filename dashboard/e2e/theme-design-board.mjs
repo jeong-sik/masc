@@ -49,7 +49,7 @@ async function card(page, colour, title) {
   return { bytes, shot: { width, height, picture, glance: picture, frame: String(width) }, facts, heading }
 }
 
-async function dragProposal(page, size, grip, shift) {
+async function dragProposal(page, size, grip, shift,expected=shift) {
   await grip.click({ trial: true })
   const box = await grip.boundingBox()
   const x = Math.round(box.x + box.width / 2), y = Math.round(box.y + box.height / 2)
@@ -65,7 +65,32 @@ async function dragProposal(page, size, grip, shift) {
     }
   } else {
     await page.mouse.move(x, y)
+    const trace=await page.evaluateHandle(()=>{
+      const events=[],writes=[],frames=[],timers=[]
+      const controller=new AbortController()
+      let start,request,timer
+      const record=()=>performance.now()-start
+      const tick=()=>{frames.push(record());request=requestAnimationFrame(tick)}
+      const listener=event=>{
+        if(event.type==='pointerdown'){
+          start=performance.now()
+          request=requestAnimationFrame(tick)
+          timer=setInterval(()=>timers.push(record()),10)
+        }
+        if(start!==undefined)events.push([event.type,record(),event.timeStamp-start])
+      }
+      for(const key of ['pointerdown','pointermove','pointerup'])addEventListener(key,listener,{capture:true,signal:controller.signal})
+      const box=document.querySelector('.db-move-box')
+      const observer=new MutationObserver(()=>writes.push(record()))
+      observer.observe(box,{attributes:true,attributeFilter:['style']})
+      return ()=>{
+        observer.disconnect();controller.abort();clearInterval(timer);cancelAnimationFrame(request)
+        return {events,writes,frames,timers,elapsed:record()}
+      }
+    })
     const finish = size === 'desktop' && await observeGesture(grip)
+    const before=performance.now(),nodeTicks=[]
+    const pulse=setInterval(()=>nodeTicks.push(Math.round(performance.now()-before)),10)
     try {
       await page.mouse.down()
       await page.mouse.move(x + shift.x, y + shift.y, { steps: finish ? 24 : 4 })
@@ -74,12 +99,16 @@ async function dragProposal(page, size, grip, shift) {
           const box = document.querySelector('.db-move-box')?.getBoundingClientRect()
           const at = document.querySelector('.db-selection-box')?.getBoundingClientRect()
           return box && at && Math.abs(box.x - at.x - x) < 1 && Math.abs(box.y - at.y - y) < 1
-        }, shift, { timeout: 5000 })
+        }, expected, { timeout: 5000 })
         await preview.dispose()
       }
     } finally {
+      clearInterval(pulse)
       await page.mouse.up()
       if (finish) console.info('DESIGN_ARRANGE', JSON.stringify(await finish()))
+      const data=await trace.evaluate(read=>read())
+      console.info('PROPOSAL_TRACE',JSON.stringify({...data,nodeTicks}))
+      await trace.dispose()
     }
   }
 }
@@ -514,6 +543,10 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const zoom = (await picture.boundingBox()).width / shot.width
   const shift = { x: Math.round(12 * zoom), y: Math.round(16 * zoom) }
   await dragProposal(page, size, grip, shift)
+  for(let pass=0;pass<5;pass++){
+    await dragProposal(page,size,grip,{x:-shift.x,y:-shift.y},{x:0,y:0})
+    await dragProposal(page,size,grip,shift)
+  }
   const where = await outline.boundingBox()
   const preview = await primary.locator('.db-move-box').boundingBox()
   assert(Math.abs(preview.x - where.x - shift.x) < 1 && Math.abs(preview.y - where.y - shift.y) < 1,

@@ -96,7 +96,8 @@ let with_slack_file_details ~describe ~respond (file : Slack_file_object.t) =
   let details =
     match file.if_creator, file.if_access with
     | Some _, (None | Some Slack_file_object.Visible) -> Ok file
-    | _ -> describe ()
+    | None, (None | Some (Visible | Check_file_info | Unknown_access _))
+    | Some _, Some (Check_file_info | Unknown_access _) -> describe ()
   in
   match details with
   | Ok file -> respond file

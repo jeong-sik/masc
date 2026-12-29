@@ -1,8 +1,10 @@
 // One AVAudioEngine/AVAudioPlayerNode owns the WAV and every loop iteration.
 // Playback, completion handling and teardown run on the main lifecycle.
 import Foundation
+#if canImport(AVFoundation)
 import AVFoundation
 import CoreAudio
+#endif
 
 enum Command: Decodable {
     case pause, resume, seek(Double), status, stop, replaceLoop(file: String, request: String)
@@ -68,27 +70,14 @@ final class Transport {
         duration = Double(decoded.frameLength) / decoded.format.sampleRate
         guard duration.isFinite, duration > 0 else { throw AudioFailure("audio file has no finite playable duration") }
         engine.attach(player)
-        try setDevice(device.object, of: engine.outputNode)
+        try device.select(for: engine)
         try connect(engine, player, to: engine.mainMixerNode, format: decoded.format)
     }
     func checkOutput() throws {
-        guard try deviceNumber(device.object, kAudioDevicePropertyDeviceIsAlive) != 0,
-              try deviceChannels(device.object, kAudioObjectPropertyScopeOutput) > 0,
-              try deviceString(device.object, kAudioDevicePropertyDeviceUID) == device.uid else {
-            throw AudioFailure("selected output device was removed or lost its audio stream")
-        }
-        guard deviceID(of: engine.outputNode) == device.object else {
-            throw AudioFailure("engine did not retain the selected output device")
-        }
+        try device.check(engine)
+        guard try device.currentChannels() > 0 else { throw AudioFailure("selected output device lost its audio stream") }
         if state == .playing || state == .paused {
             guard engine.isRunning else { throw AudioFailure("audio engine stopped after an output configuration change") }
-        }
-    }
-    func monitor(_ object: AudioObjectID, _ key: AudioObjectPropertyAddress) throws {
-        try listeners.observe(object, key) { [weak self] in
-            guard let self, self.state != .stopped else { return }
-            do { try self.checkOutput() }
-            catch { self.finish(reason: "output-unavailable", error: error) }
         }
     }
     func schedule(from frame: AVAudioFramePosition) throws {
@@ -138,9 +127,11 @@ final class Transport {
     }
     func start() throws {
         try checkOutput()
-        try monitor(device.object, address(kAudioDevicePropertyDeviceIsAlive))
-        try monitor(device.object, address(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput))
-        try monitor(AudioObjectID(kAudioObjectSystemObject), address(kAudioHardwarePropertyDevices))
+        try listeners.observe(device) { [weak self] in
+            guard let self, self.state != .stopped else { return }
+            do { try self.checkOutput() }
+            catch { self.finish(reason: "output-unavailable", error: error) }
+        }
         signals = onStopSignals { [weak self] in self?.finish(reason: "signal") }
         try schedule(from: 0)
         engine.prepare()
@@ -274,56 +265,6 @@ struct Options {
         if let output, output.isEmpty { throw AudioFailure("--output requires a device UID") }
         guard (offsetFrames == nil) == (frameCount == nil) else { throw AudioFailure("audio window requires both offset and frame count") }
     }
-}
-
-/// A warm SoundFont sampler for editor note entry. CoreAudio owns rendering;
-/// the command stream only selects presets and starts or releases notes.
-private func audition(_ args: [String]) throws {
-    guard (args.count == 2 || args.count == 4), args[0] == "--font",
-          args.count != 4 || args[2] == "--output" else {
-        throw AudioFailure("audition --font SF2 [--output UID]")
-    }
-    let font = URL(fileURLWithPath: args[1])
-    let device = try OutputDevice(args.count == 4 ? args[3] : nil)
-    let engine = AVAudioEngine(), sampler = AVAudioUnitSampler()
-    engine.attach(sampler)
-    try setDevice(device.object, of: engine.outputNode)
-    try connect(engine, sampler, to: engine.mainMixerNode, format: nil)
-    try engine.start()
-    defer { engine.stop() }
-    struct Note: Decodable {
-        enum Kind: String, Decodable { case on, off }
-        let kind: Kind
-        let id: Int
-        let channel, program, pitch, velocity: UInt8?
-    }
-    var previous: (pitch: UInt8, channel: UInt8, id: Int)?
-    var lastBank: UInt8?, lastProgram: UInt8?
-    try emit(["kind": "ready", "device": device.json])
-    while let line = readLine() {
-        let note = try JSONDecoder().decode(Note.self, from: Data(line.utf8))
-        switch note.kind {
-        case .on:
-            guard let channel = note.channel, channel < 16, let pitch = note.pitch, pitch < 128,
-                  let velocity = note.velocity, velocity > 0 && velocity < 128,
-                  let program = note.program, program < 128 else { throw AudioFailure("Invalid audition note") }
-            if let prior = previous { sampler.stopNote(prior.pitch, onChannel: prior.channel) }
-            let bank = UInt8(channel == 9 ? kAUSampler_DefaultPercussionBankMSB : kAUSampler_DefaultMelodicBankMSB)
-            if bank != lastBank || program != lastProgram {
-                try sampler.loadSoundBankInstrument(at: font, program: program, bankMSB: bank,
-                                                    bankLSB: UInt8(kAUSampler_DefaultBankLSB))
-                lastBank = bank; lastProgram = program
-            }
-            sampler.startNote(pitch, withVelocity: velocity, onChannel: channel)
-            previous = (pitch, channel, note.id)
-            try emit(["kind": "on", "id": note.id])
-        case .off:
-            if let prior = previous, note.id == prior.id {
-                sampler.stopNote(prior.pitch, onChannel: prior.channel); previous = nil
-            }
-        }
-    }
-    if let prior = previous { sampler.stopNote(prior.pitch, onChannel: prior.channel) }
 }
 
 @main enum MusicTransportMain {

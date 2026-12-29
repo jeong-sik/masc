@@ -1,6 +1,8 @@
 import Foundation
+#if canImport(AVFoundation)
 import AVFoundation
 import CoreAudio
+#endif
 
 private enum PcmCommand: Decodable {
     case block(UInt64, Data), stop
@@ -50,11 +52,11 @@ private final class PcmOutput {
         guard let clock = HostClock() else { throw AudioFailure("PCM host clock is unavailable") }
         self.clock = clock
         device = try OutputDevice(output)
-        try setDevice(device.object, of: engine.outputNode)
+        try device.select(for: engine)
         let destination = engine.outputNode.outputFormat(forBus: 0)
         rate = destination.sampleRate
         channels = destination.channelCount
-        frames = try deviceNumber(device.object, kAudioDevicePropertyBufferFrameSize)
+        frames = try device.bufferFrames()
         guard rate.isFinite, rate > 0, rate.rounded() == rate, frames > 0,
               frames <= 1 << 24, destination.channelCount > 0,
               let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2) else { throw AudioFailure("selected output has no supported PCM format") }
@@ -67,32 +69,21 @@ private final class PcmOutput {
         notifications = DispatchSource.makeUserDataAddSource(queue: .main)
         notifications.activate()
         let queue = ring, wake = notifications
-        node = AVAudioSourceNode(format: format) { silent, timestamp, count, output in
-            let buffers = UnsafeMutableAudioBufferListPointer(output)
-            guard buffers.count == 2, buffers.allSatisfy({ $0.mNumberChannels == 1 && $0.mDataByteSize >= count * 4 }),
-                  let left = buffers[0].mData, let right = buffers[1].mData else {
-                queue.rejectFormat(frames: Int(count)); wake.add(data: 1)
-                return kAudio_ParamError
-            }
+        node = stereoSource(format, refused: { queue.rejectFormat(frames: $0); wake.add(data: 1) }) { count, host, left, right in
             let start = queue.read.load(ordering: .relaxed)
-            queue.render(frames: Int(count), left: left.assumingMemoryBound(to: Float.self), right: right.assumingMemoryBound(to: Float.self))
-            if count > 0, queue.fault.load(ordering: .acquiring) == 0,
-               queue.read.load(ordering: .acquiring) > start,
-               timestamp.pointee.mFlags.contains(.hostTimeValid) {
-                queue.anchor.observe(frame: start, hostTime: timestamp.pointee.mHostTime)
+            queue.render(frames: count, left: left, right: right)
+            if let host, count > 0, queue.fault.load(ordering: .acquiring) == 0, queue.read.load(ordering: .acquiring) > start {
+                queue.anchor.observe(frame: start, hostTime: host)
             }
-            silent.pointee = ObjCBool(queue.stopped.load(ordering: .acquiring))
             wake.add(data: 1)
-            return noErr
+            return queue.stopped.load(ordering: .acquiring)
         }
         engine.attach(node)
         try connect(engine, node, to: engine.mainMixerNode, format: format)
     }
     func check() throws {
-        guard try deviceNumber(device.object, kAudioDevicePropertyDeviceIsAlive) != 0,
-              try deviceString(device.object, kAudioDevicePropertyDeviceUID) == device.uid,
-              try deviceNumber(device.object, kAudioDevicePropertyBufferFrameSize) == frames,
-              deviceID(of: engine.outputNode) == device.object,
+        try device.check(engine)
+        guard try device.bufferFrames() == frames,
               engine.outputNode.outputFormat(forBus: 0).sampleRate == rate,
               engine.outputNode.outputFormat(forBus: 0).channelCount == channels else { throw AudioFailure("selected PCM output changed or disappeared") }
         try checkRender()
@@ -119,24 +110,16 @@ private final class PcmOutput {
         default: return AudioFailure("PCM output has an invalid render fault")
         }
     }
-    func monitor(_ object: AudioObjectID, _ key: AudioObjectPropertyAddress) throws {
-        try listeners.observe(object, key) { [weak self] in
-            guard let self, self.state != .stopped else { return }
-            do { try self.check() } catch { self.finish(error) }
-        }
-    }
     func start() throws {
         try check()
         notifications.setEventHandler { [weak self] in
             guard let self, self.state != .stopped else { return }
             do { try self.checkRender(); try self.publishClock(); try self.request() } catch { self.finish(error) }
         }
-        try monitor(device.object, address(kAudioDevicePropertyDeviceIsAlive))
-        try monitor(device.object, address(kAudioDevicePropertyDeviceUID))
-        try monitor(device.object, address(kAudioDevicePropertyBufferFrameSize))
-        try monitor(device.object, address(kAudioDevicePropertyNominalSampleRate))
-        try monitor(device.object, address(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput))
-        try monitor(AudioObjectID(kAudioObjectSystemObject), address(kAudioHardwarePropertyDevices))
+        try listeners.observe(device) { [weak self] in
+            guard let self, self.state != .stopped else { return }
+            do { try self.check() } catch { self.finish(error) }
+        }
         configuration = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             guard let self, self.state != .stopped else { return }
             do { try self.check() } catch { self.finish(error) }

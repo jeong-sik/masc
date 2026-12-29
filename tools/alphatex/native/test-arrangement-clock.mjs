@@ -6,9 +6,9 @@ import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 const source=await readFile(new URL('./WaveArrangement.swift',import.meta.url),'utf8')
 const part=(first,last)=>{const a=source.indexOf(first),b=source.indexOf(last,a);assert.ok(a>=0&&b>a);return source.slice(a,b)}
-const methods=[part('    var completed: Bool', '    func checkOutput()'),part('    func backingTime()', '    func snapshot('),part('    func clearRenderStart()', '    func monitor('),part('    func receive(', '    func finish(')].join('\n').replaceAll('mach_absolute_time()', 'reviewHost').replaceAll('DispatchSource.makeTimerSource(queue: .main)', 'reviewTimer()').replaceAll('DispatchSource.makeUserDataAddSource(queue: .main)', 'reviewDataSource()')
+const methods=[part('    var completed: Bool', '    func checkOutput()'),part('    func backingTime()', '    func snapshot('),part('    func clearRenderStart()', '    func start()'),part('    func receive(', '    func finish(')].join('\n').replaceAll('HostClock.now()', 'reviewHost').replaceAll('DispatchSource.makeTimerSource(queue: .main)', 'reviewTimer()').replaceAll('DispatchSource.makeUserDataAddSource(queue: .main)', 'reviewDataSource()')
 const command=part('enum AudioCommand: Decodable', 'final class ArrangementTransport')
-const future=part('func futureHost(', 'struct Asset:')
+const future=part('func futureHost(', 'private func contentDigest(')
 const ump=await readFile(new URL('./UmpState.swift',import.meta.url),'utf8')
 const refusal=ump.slice(ump.indexOf('struct UmpRefusal'),ump.indexOf('enum UmpAction'))
 const swift=`import Foundation
@@ -76,7 +76,7 @@ final class FakeEngine {
 }
 final class FakeMidi { var stages:[Double]=[], runs:[UInt64]=[], refuse=false;func stageCoordinated(at seconds:Double)throws{if refuse{throw UmpRefusal("refused reconstruction")};stages.append(seconds)};func runCoordinated(anchorNanoseconds:UInt64)throws{runs.append(anchorNanoseconds)} }\nfinal class Probe {
  enum State {case prepared,starting,playing,paused,stopped}
- var plan=FakePlan();let engine=FakeEngine(),renderQuantum=1024
+ var plan=FakePlan();let engine=FakeEngine(),renderQuantum=1024,hostClock=HostClock()!
  var horizon:FakeTimer?;var horizonEnded=false
  var renderStartSource:FakeDataSource?;var renderObserver:Int?;var startRefusal:String?
  var midi:FakeMidi?;var midiEnded=false\n var state=State.prepared,voices=[FakeVoice()],active=Set<String>(),position=0.0,anchor:UInt64=0,musicalAnchor:UInt64=0,generation:UInt64=0,finished=0,published=0,failures=0,refusals:[String?]=[]
@@ -290,7 +290,7 @@ print("ARRANGEMENT_CLOCK_DECISIONS_PASS: fresh successful render fence, stale/er
 const dir=await mkdtemp(join(process.env.TMPDIR ?? '/tmp','masc-arrangement-clock-'))
 try {
 await writeFile(join(dir,'main.swift'),swift)
-let result=spawnSync('xcrun',['swiftc',join(dir,'main.swift'),...sourcePaths(['AudioFailure','CaptureAudioClock','PulseAudioClock']),'-module-cache-path',join(dir,'modules'),'-o',join(dir,'probe'),'-framework','AVFoundation'],{encoding:'utf8'})
+let result=spawnSync('xcrun',['swiftc',join(dir,'main.swift'),...sourcePaths(['HostClock','AudioFailure','CaptureAudioClock','PulseAudioClock']),'-module-cache-path',join(dir,'modules'),'-o',join(dir,'probe'),'-framework','AVFoundation'],{encoding:'utf8'})
 assert.equal(result.status,0,result.stderr)
 result=spawnSync(join(dir,'probe'),[],{encoding:'utf8'})
 assert.equal(result.status,0,result.stderr)

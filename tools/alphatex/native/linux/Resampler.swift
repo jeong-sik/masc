@@ -31,9 +31,17 @@ final class Resampler {
         let cutoff = from == to ? 1 : min(1, to / from) * Self.passband
         half = from == to ? 1 : Int((Double(Self.zeroCrossings) / cutoff).rounded(.up))
         table = from == to ? [] : Self.weights(half: half, cutoff: cutoff)
-        // Silence before the first source frame.
-        first = -Int64(half)
-        history = Array(repeating: [Float](repeating: 0, count: half), count: channels)
+        (first, history) = Self.silence(half, channels)
+    }
+    // The same conversion for another source, without computing its weights again.
+    private init(_ other: Resampler) {
+        channels = other.channels; from = other.from; to = other.to; half = other.half; table = other.table
+        (first, history) = Self.silence(half, channels)
+    }
+    func restarted() -> Resampler { Resampler(self) }
+    // What stands before the first source frame.
+    private static func silence(_ half: Int, _ channels: Int) -> (Int64, [[Float]]) {
+        (-Int64(half), Array(repeating: [Float](repeating: 0, count: half), count: channels))
     }
     private static func weights(half: Int, cutoff: Double) -> [Float] {
         func bessel(_ x: Double) -> Double {

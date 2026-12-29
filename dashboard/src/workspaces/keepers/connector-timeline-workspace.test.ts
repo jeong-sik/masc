@@ -9,6 +9,7 @@ import {
   parseKeepersGqlVariables,
 } from '../../test-support/keepers-graphql'
 import { OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import * as changes from '../../test-support/connector-change-wire'
 import { html } from '../../lib/html'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
@@ -125,7 +126,7 @@ function network(options: {
     if (pathname === '/api/v1/external-activity/mine') return activityPage([])
     if (pathname === '/graphql' && url.searchParams.get('operationName') === 'ConnectorPatchActivityQuery') {
       return options.patchbay?.() ?? Response.json({ data: { patchbay: {
-        refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] }, patches: [],
+        refusedPatches: [], passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 }, patches: [],
       } } })
     }
     if (pathname === '/api/v1/external-activity') return options.activity?.(url) ?? activityPage([])
@@ -2002,7 +2003,7 @@ describe('Keeper workspace connector timeline', () => {
       compact: false, webhooks: 'all', filters: { keepers: ['studio', 'art'], flow, scopes },
     }))
     const patchbay = vi.fn(() => Response.json({ data: { patchbay: {
-      refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] },
+      refusedPatches: [], passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
       patches: ['audio', 'site'].map(id => ({
         id, name: id, cables: [{ id: 'send', lastFiredAt: 375,
           fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox' }],
@@ -2036,7 +2037,7 @@ describe('Keeper workspace connector timeline', () => {
       roster: [{ name: 'unattached', ownership: operator }],
       activity: () => activityPage([incoming]),
       patchbay: () => Response.json({ data: { patchbay: {
-        refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] },
+        refusedPatches: [], passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
         patches: [{ id: 'audio', name: '방송', cables: [{ id: 'send', lastFiredAt: 375,
           fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox' }] }],
       } } }),
@@ -2057,7 +2058,7 @@ describe('Keeper workspace connector timeline', () => {
     network({
       activity: () => activityPage([incoming]),
       patchbay: () => Response.json({ data: { patchbay: {
-        refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] },
+        refusedPatches: [], passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
         patches: [{ id: 'audio', name: '방송', cables: [{ id: 'send', lastFiredAt: 375,
           fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox', passage: null }] }],
       } } }),
@@ -2136,13 +2137,54 @@ describe('Keeper workspace connector timeline', () => {
     expect(JSON.parse(window.localStorage.getItem(key)!)).toEqual(saved)
   })
 
+  it('reads passage history on demand for the exact saved cable and separates a read error from an empty log', async () => {
+    const fromJack = 'domain:tasks.out.task_done'
+    const toJack = 'keeper:art.in.inbox'
+    const reads: Record<string, unknown>[] = []
+    const patchbay = () => Response.json({ data: { patchbay: {
+      refusedPatches: [], passageRecord: { readError: null, unreadQueues: [], oldestAt: 100, unreadableLineCount: 2 },
+      patches: ['site', 'radio'].map(id => ({ id, name: id,
+        cables: [{ id: 'send', fromJack, toJack, lastFiredAt: 375, passage: null }] })),
+    } } })
+    network({ patchbay, extra: (url, init) => {
+      const query = parseGraphqlRequest(url, init)
+      if (query?.op !== 'PatchbayCablePassagesQuery') return
+      reads.push(query.vars)
+      if (query.vars.patchId === 'radio') return Response.json({ data: { patchbayCablePassages: {
+        __typename: 'PatchbayCablePassageLinesUnreadable', detail: '원장 확인 필요',
+      } } })
+      return Response.json({ data: { patchbayCablePassages: {
+        __typename: 'PatchbayCablePassageLines', total: 1, unreadQueues: [], waiting: null,
+        currentCursor: 'first', nextCursor: null,
+        newest: [{ at: 375, subjectKey: '완료 알림', keeperName: 'art', outcome: 'DELIVERED',
+          channelId: null, undelivered: null, refusalDetail: null, inQueue: true,
+          eventRef: 'event-one', verificationId: null, turnHistory: null }],
+      } } })
+    } })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    const open = await view.findByRole('button', { name: 'site · send 통과 기록' })
+    expect(reads).toHaveLength(0)
+    fireEvent.click(open)
+    const log = await view.findByRole('region', { name: '이 케이블의 통과 기록' }, { timeout: 5000 })
+    await within(log).findByText('완료 알림')
+    expect(within(log).getByText(/읽지 못한 줄 2개/)).toBeTruthy()
+    expect(reads).toEqual([expect.objectContaining({ patchId: 'site', cableId: 'send', fromJack, toJack })])
+    fireEvent.click(open)
+    expect(view.queryByRole('region', { name: '이 케이블의 통과 기록' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: 'radio · send 통과 기록' }))
+    await view.findByText(/원장 확인 필요/)
+    expect(view.queryByText('완료 알림')).toBeNull()
+    expect(reads.at(-1)).toMatchObject({ patchId: 'radio', cableId: 'send', fromJack, toJack })
+  })
+
   it('interleaves the latest signal and the undelivered events per patch without reusing local cable IDs', async () => {
     const cable = (lastFiredAt: number | null, toJack: string, passage: unknown = null) => ({
       id: 'send', lastFiredAt, fromJack: 'domain:tasks.out.task_done', toJack, passage,
     })
     const refused = { undelivered: [{ reason: 'RECEIVER_REFUSED', count: 2, lastAt: 335 }], waiting: null }
     const patchbay = vi.fn(() => Response.json({ data: { patchbay: {
-      refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] },
+      refusedPatches: [], passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
       patches: [
         { id: 'site', name: '전시 안내', cables: [cable(375, 'keeper:art.in.inbox', refused)] },
         { id: 'audio', name: '방송', cables: [cable(245, 'keeper:studio.in.inbox')] },
@@ -2175,7 +2217,7 @@ describe('Keeper workspace connector timeline', () => {
 
   it('can remove one of two identically named scopes and filter a cable\'s rows by state and text', async () => {
     const patchbay = vi.fn(() => Response.json({ data: { patchbay: {
-      refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] },
+      refusedPatches: [], passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
       patches: [{ id: 'builds', name: '배포', cables: [{
         id: 'send', lastFiredAt: 335, fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox',
         passage: {
@@ -2215,7 +2257,7 @@ describe('Keeper workspace connector timeline', () => {
   it('finds patch scopes beyond the first group and does not suggest paging messages for a missing patch status', async () => {
     network({ roster: [], activity: () => activityPage([hook], hook.id),
       patchbay: () => Response.json({ data: { patchbay: {
-        refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] },
+        refusedPatches: [], passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
         patches: Array.from({ length: 80 }, (_, i) => ({
           id: 'show-' + i, name: 'show-' + i,
           cables: [{ id: 'red', lastFiredAt: i + 5, fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox' }],
@@ -2237,7 +2279,7 @@ describe('Keeper workspace connector timeline', () => {
 
   it('keeps valid cable activity beside a Unix epoch record and a time outside the Date range', async () => {
     network({ roster: [], patchbay: () => Response.json({ data: { patchbay: {
-      refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] },
+      refusedPatches: [], passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
       patches: [{ id: 'show', name: '진행', cables: [{
         id: 'send', lastFiredAt: 10, fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox',
         passage: {
@@ -2258,7 +2300,7 @@ describe('Keeper workspace connector timeline', () => {
     const activity = vi.fn(() => activityPage([incoming]))
     const patchbay = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockResolvedValueOnce(Response.json({ data: { patchbay: {
-        refusedPatches: [], passageRecord: { readError: 'unreadable', unreadQueues: [] }, patches: [],
+        refusedPatches: [], passageRecord: { readError: 'unreadable', unreadQueues: [], oldestAt: null, unreadableLineCount: null }, patches: [],
       } } }))
     network({ activity, patchbay })
     resetRouterForTests(records)

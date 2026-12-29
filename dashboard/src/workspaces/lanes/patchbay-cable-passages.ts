@@ -149,6 +149,8 @@ export interface CablePassageLogProps {
   readonly toLabel?: string
   /** The reader picked a stored cable through the rack's trace control. */
   readonly startOpen?: boolean
+  /** The enclosing disclosure opens and unmounts the log. */
+  readonly embedded?: boolean
   /** Unix seconds: the oldest line the whole record holds. Null when it holds none, or was not read. */
   readonly recordOldestAt: number | null
   /** The record's lines the server could not read. Null when it did not read the record. */
@@ -173,7 +175,8 @@ const turnReads = ['connector_turns', 'patchbay'] as const
  *  Mount it with the log key from savedPassageRoute so a different session,
  *  patch, cable or pair of jacks starts closed. */
 export function CablePassageLog(props: CablePassageLogProps) {
-  const { patchId, cableId, fromJack, toJack, read, startOpen } = props
+  const { patchId, cableId, fromJack, toJack, read } = props
+  const startOpen = props.embedded || props.startOpen
   const [state, setState] = useState<LogState>({ kind: 'closed' })
   const [page, setPage] = useState(newestPage)
   const [choice, choose] = useState<Selection>(null)
@@ -423,7 +426,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
 
   const open = state.kind !== 'closed'
   return html`
-    <button
+    ${!props.embedded && html`<button
       type="button"
       className="pb-btn pb-btn--sm"
       data-testid="pb-cable-passages-btn"
@@ -431,7 +434,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
       onClick=${toggle}
     >
       ${CABLE_PASSAGES_TEXT.open}
-    </button>
+    </button>`}
     ${open && html`
       <div className="pb-cable-passages" data-testid="pb-cable-passages" role="region" aria-label=${CABLE_PASSAGES_TEXT.region}>
         ${event === null && html`<${PassageSearch} page=${page} open=${openPage} />`}

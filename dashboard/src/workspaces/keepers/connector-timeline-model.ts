@@ -81,6 +81,8 @@ export interface TimelinePatch {
   readonly patchId: string
   readonly patchName: string
   readonly cableId: string
+  readonly retainedFrom: number | null
+  readonly unreadableLines: number | null
   readonly from: string
   readonly to: string
   readonly status: string

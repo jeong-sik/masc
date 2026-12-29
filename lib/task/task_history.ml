@@ -49,7 +49,7 @@ let index_file path ~task_id ~visit =
 let with_selection read =
   match read () with
   | Error error when Dated_jsonl.needs_fresh_window error -> read ()
-  | result -> result
+  | (Ok _ | Error _) as result -> result
 ;;
 
 let scan ?verification_id (config : Workspace_core.config) ~task_id ~on_file ~project =

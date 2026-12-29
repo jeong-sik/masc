@@ -752,9 +752,11 @@ let test_task_history_replaced_files () =
 let test_task_history_changed_selection () =
   with_workspace @@ fun ~base_path ~config ->
   let task_id = add_history_task config in
-  write_ledger_day config ~day:5 [ transition ~task_id 1 ];
   write_ledger_day config ~day:6 [ transition ~task_id 2; "{bad" ];
   let path = ledger_day_path config ~day:6 in
+  let segment = Dated_jsonl.Layout.rotated_segment_name ~day_prefix:"06" ~sequence:1 in
+  Fs_compat.save_file (Filename.concat (Filename.dirname path) segment)
+    (transition ~task_id 1 ^ "\n{torn\n");
   let replacement = Filename.concat base_path "replacement" in
   let replace n =
     Out_channel.with_open_bin replacement (fun output ->
@@ -773,7 +775,7 @@ let test_task_history_changed_selection () =
   in
   Alcotest.(check (list int)) "discard the entire invalidated read" [ 3; 1 ]
     (history_changes recovered);
-  Alcotest.(check int) "discard the previous damage count" 0
+  Alcotest.(check int) "count the damage in the retained segment only once" 1
     Yojson.Safe.Util.(recovered |> member "unreadableRows" |> to_int);
   Alcotest.(check (list string)) "no stale ordinals in the resumed day"
     (history_cursors (history_page ~config ~task_id 10)) (history_cursors recovered);

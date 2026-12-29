@@ -46,6 +46,7 @@ beforeEach(() => {
     pins: [
       pin, { ...pin, id: 3, say: '선택 해제' }, { ...pin, id: 4, draft: 1, say: '다른 시안' },
       { ...pin, id: 5, on: '경기\n점수판', say: '점수가 먼저 보입니다\n시간은 작습니다', who: 'scout' },
+      { ...pin, id: 6, say: '색이 많습니다', who: 'scout' },
     ],
   }] })
   upload = () => Response.json(attachment)
@@ -312,6 +313,8 @@ it('queues the chosen pins for the design owner with no implicit transfer or ans
   await bringReference()
   await ask()
   fireEvent.click(screen.getByRole('checkbox', { name: /선택 해제/ }))
+  // What a Keeper said goes only when the person picks it.
+  fireEvent.click(screen.getByRole('checkbox', { name: /점수가 먼저 보입니다/ }))
   enter('수정할 내용', '경기장 옆에 붙여줘')
   expect(messages).toHaveLength(0)
   fireEvent.click(sending())
@@ -320,7 +323,7 @@ it('queues the chosen pins for the design owner with no implicit transfer or ans
   expect(messages[0]).toMatchObject({ name: owner, message: expect.stringContaining('game-time/2') })
   const text = messages[0]?.message
   for (const include of [pin.say, pin.frame, '(25, 130)', '경기장 옆에 붙여줘']) expect(text).toContain(include)
-  for (const omit of ['선택 해제', '다른 시안', original]) expect(text).not.toContain(omit)
+  for (const omit of ['선택 해제', '다른 시안', '색이 많습니다', original]) expect(text).not.toContain(omit)
   // Its reader can tell the words of another Keeper from those of the person.
   const lineOf = (say: string) => String(text).split('\n').find(line => line.includes(say))
   expect(lineOf('시간은 작습니다')).toMatch(/scout의 메모.*경기 점수판.*점수가 먼저 보입니다/)

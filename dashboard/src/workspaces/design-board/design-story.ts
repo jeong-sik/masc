@@ -117,7 +117,7 @@ function Drawn({ board, design, draft, index }: {
                 <li key=${key} className=${glass === undefined ? 'db-remark-quote-item' : undefined}>
                   <a
                     className=${`db-remark ${glass === undefined ? 'db-quote' : 'kp-pill'}`}
-                    data-glass=${glass}
+                    data-glass=${glass} data-by=${by === undefined ? undefined : 'keeper'}
                     href=${link(draft.n, { frame })}
                     aria-label=${`시안 ${draft.n} ${label} 화면 ${by === undefined ? '' : `${by}의 `}메모 보기: ${say}`}
                   >

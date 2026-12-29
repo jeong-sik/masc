@@ -69,7 +69,7 @@
 }
 
 /* A Keeper's words have a square head. */
-.db-pin[data-by="keeper"] > i {
+:is(.db-pin, .db-remark)[data-by="keeper"] > i {
   border-radius: 3px;
 }
 

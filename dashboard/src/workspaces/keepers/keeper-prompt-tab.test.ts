@@ -201,8 +201,14 @@ const diff6To7 = {
       ],
     },
   ],
-  system_prompt: { status: 'same', bytes: 23, sha256: 'b'.repeat(64) },
-  assembled: { status: 'same', bytes: 19, sha256: 'c'.repeat(64) },
+  system_prompt: {
+    status: 'changed', from_bytes: 23, to_bytes: 23, delta_bytes: 0, common_prefix_bytes: 20,
+    from_sha256: 'e'.repeat(64), to_sha256: 'b'.repeat(64), added_lines: 1, removed_lines: 1, hunks: [],
+  },
+  assembled: {
+    status: 'changed', from_bytes: 6, to_bytes: 19, delta_bytes: 13, common_prefix_bytes: 0,
+    from_sha256: 'f'.repeat(64), to_sha256: 'c'.repeat(64), added_lines: 2, removed_lines: 1, hunks: [],
+  },
 }
 
 const manifest7 = {
@@ -539,9 +545,27 @@ describe('Keeper → Prompt Time-Machine', () => {
     click('[data-view="diff"]')
     await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-diff-view"]')).not.toBeNull())
     expect(server.count(DIFF_6_7)).toBe(1)
+    const prefix = (carrier: string) => container.querySelector<HTMLDataElement>(`[data-carrier="${carrier}"] data`)?.value
+    expect(Number(prefix('system_prompt'))).toBe(new TextEncoder().encode('write well.\n\n\ngoal-v').length)
+    expect(Number(prefix('assembled'))).toBe(0)
+    expect(server.count(CAPTURE_6)).toBe(0)
     expect(textOf('keeper-prompt-diff-view')).toContain('goal-v1.')
     expect(textOf('keeper-prompt-diff-view')).toContain('goal-v2.')
     expect(textOf('keeper-prompt-diff-view')).toContain('recalled fact')
+  })
+
+  it('reports whole-text equality and keeps a legacy unmeasured prefix unknown', async () => {
+    serve({ diff: () => jsonResponse({
+      ...diff6To7,
+      system_prompt: { status: 'same', bytes: 23, sha256: 'b'.repeat(64) },
+      assembled: { ...diff6To7.assembled, common_prefix_bytes: undefined },
+    }) })
+    mount()
+    await waitFor(() => expect(container.querySelector('[data-view="diff"]')).not.toBeNull())
+    click('[data-view="diff"]')
+    await waitFor(() => expect(container.querySelector('[data-carrier="assembled"]')).not.toBeNull())
+    expect(container.querySelector('[data-carrier="assembled"] data')).toBeNull()
+    expect(Number(container.querySelector<HTMLDataElement>('[data-carrier="system_prompt"] data')?.value)).toBe(23)
   })
 
   it('only compares across a Keeper reset when the operator selects that trace', async () => {

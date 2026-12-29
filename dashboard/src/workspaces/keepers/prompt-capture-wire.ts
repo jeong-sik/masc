@@ -262,6 +262,7 @@ const CarrierDiffSchema = Schema.Union(
     from_bytes: Schema.Int,
     to_bytes: Schema.Int,
     delta_bytes: Schema.Int,
+    common_prefix_bytes: Schema.optional(Schema.Int),
     from_sha256: Schema.String,
     to_sha256: Schema.String,
     added_lines: Schema.Int,
@@ -347,7 +348,21 @@ export function decodePromptCaptureIndex(input: unknown): PromptCaptureIndexPage
 }
 
 export function decodePromptDiff(input: unknown): PromptDiff {
-  return decodeDiffShape(input)
+  const diff = decodeDiffShape(input)
+  for (const text of [diff.system_prompt, diff.assembled]) {
+    if (text.status === 'same' && !isCount(text.bytes)) throw new Error('prompt-diff: invalid byte count')
+    if (text.status !== 'changed') continue
+    const { from_bytes: before, to_bytes: after, common_prefix_bytes: prefix } = text
+    if (!isCount(before) || !isCount(after) || text.delta_bytes !== after - before) {
+      throw new Error('prompt-diff: inconsistent text sizes')
+    }
+    // A strict extension or truncation can share all of the shorter text.
+    if (prefix !== undefined && (!isCount(prefix) || prefix > Math.min(before, after)
+      || (before === after && prefix === after))) {
+      throw new Error('prompt-diff: impossible common prefix')
+    }
+  }
+  return diff
 }
 
 export type BlockChangeBadge = 'added' | 'removed' | 'changed' | 'unchanged'

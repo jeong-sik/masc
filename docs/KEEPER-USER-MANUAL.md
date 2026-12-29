@@ -1425,6 +1425,12 @@ absolute turn together — rather than joining nearby timestamps.
   (`v` to switch Context views, `<` / `>` to step turns across captured history,
   `Space` to cycle `Block Text` / `Block Diff` / `System Prompt` / `Assembled`,
   and `w` to enter `Block Diff` and cycle the comparison turn).
+- In the dashboard's **Diff** view, **공통 앞부분** counts consecutive matching
+  bytes from the start of each captured text. System and extra context are
+  compared separately. The count includes separators and partial matches
+  within a block. Reordering unchanged blocks can change the assembled text.
+  A value of 0 means the texts differ from the first byte. Older servers
+  may omit the count. These UTF-8 byte counts cannot establish cached tokens.
 - **받은 프롬프트 (Received Prompts)** shows the blocks prepared for the first
   request. When a retry prepares the same turn again, the timeline keeps its
   latest preparation. Block sizes count UTF-8 bytes. The assembled System

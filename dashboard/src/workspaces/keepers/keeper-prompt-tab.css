@@ -557,7 +557,6 @@
 }
 
 .kpt-diff-card-head {
-  cursor: pointer;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -566,6 +565,10 @@
   background: var(--bg-2);
   font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
+}
+
+summary.kpt-diff-card-head {
+  cursor: pointer;
 }
 
 .kpt-diff-card-head:focus-visible {

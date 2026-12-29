@@ -57,6 +57,11 @@ let test_canonical_response_preserves_complete_checkpoint () =
     let candidate = prepare env source forged response |> prepared in
     let after = Response.checkpoint candidate in
     check bool "candidate consumes only its original wait" true (after.pending_input=None);
+    (* The source's proof finds its messages in the candidate by identity: an
+       equal copy of one would have the whole history encoded again. *)
+    check bool "the candidate holds the very messages of its source" true
+      (List.for_all2 (==) original.messages
+         (List.take (List.length original.messages) after.messages));
     let restored = {after with messages=original.messages; pending_input=original.pending_input} in
     check string "all other checkpoint fields are preserved" before
       (Core.Checkpoint.to_string restored);

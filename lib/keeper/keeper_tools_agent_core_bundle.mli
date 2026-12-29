@@ -33,7 +33,8 @@ val make_tool_bundle_for_capability_surface
   -> unit
   -> (Keeper_tools_agent_core.tool_bundle, Tool_bridge.schema_error) result
 (** Build a bundle from the immutable Tool and Skill authority frozen by the
-    turn caller.
+    turn caller. Both discovery tools also use the selected service schemas
+    of [identity_surface] when the turn has the full MASC tool set.
 
     A tool whose declaration permits deferred loading is named in the
     [keeper_tool_search] listing instead of carrying its schema on the first

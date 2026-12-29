@@ -33,6 +33,7 @@ type skill_capability =
 
 type candidate =
   | Ordinary_tool of tool_capability
+  | Attached_tool of Agent_core.Types.tool_schema
   | Skill of skill_capability
 
 type t =
@@ -41,6 +42,7 @@ type t =
   ; descriptors : Keeper_tool_descriptor.t list
   ; skill_projection : Keeper_skill_catalog.turn_projection
   ; tool_capabilities : tool_capability list
+  ; attached_tools : Agent_core.Types.tool_schema list
   ; skill_capabilities : skill_capability list
   ; skill_snapshot_revision : Skill_catalog_snapshot.snapshot_revision
   }
@@ -233,6 +235,7 @@ let create_with_descriptors_policy
   ; descriptors
   ; skill_projection
   ; tool_capabilities
+  ; attached_tools = []
   ; skill_capabilities
   ; skill_snapshot_revision = Keeper_skill_inventory.snapshot_revision skill_inventory
   }
@@ -348,8 +351,14 @@ let skill_available_list surface =
   Keeper_skill_inventory.available_list surface.skill_inventory
 ;;
 
+let with_attached_tools surface schemas =
+  let attached_tools = if Keeper_masc_tools.is_full surface.masc_tools then schemas else [] in
+  { surface with attached_tools }
+;;
+
 let candidates surface =
   List.map (fun capability -> Ordinary_tool capability) surface.tool_capabilities
+  @ List.map (fun schema -> Attached_tool schema) surface.attached_tools
   @ List.map (fun capability -> Skill capability) surface.skill_capabilities
 ;;
 
@@ -465,11 +474,13 @@ let skill_name = function
 
 let candidate_name = function
   | Ordinary_tool capability -> capability.descriptor.internal_name
+  | Attached_tool schema -> schema.name
   | Skill capability -> skill_name capability.identity
 ;;
 
 let candidate_description = function
   | Ordinary_tool capability -> capability.descriptor.description
+  | Attached_tool schema -> schema.description
   | Skill { identity = Exact_skill (Keeper_skill_inventory.Valid valid); _ } ->
     valid.description
   | Skill { identity = Exact_skill (Keeper_skill_inventory.Invalid invalid); _ } ->
@@ -483,6 +494,7 @@ let candidate_description = function
    for an operator under another availability -- denied, withheld,
    outside the Skill selection -- names no invocation. *)
 let candidate_invocation_name = function
+  | Attached_tool schema -> Some schema.name
   | Ordinary_tool { availability = (Not_model_invocable
                                    | Denied_by_profile
                                    | Outside_skill_surface
@@ -517,6 +529,15 @@ let candidate_invocation_name = function
 ;;
 
 let candidate_to_yojson = function
+  | Attached_tool schema ->
+    `Assoc
+      [ "candidate_kind", `String "attached_tool"
+      ; ( "capability"
+        , `Assoc
+            [ "availability", `String (capability_availability_to_string Active)
+            ; "description", `String (Keeper_identity_tool_search.summary_of schema.description)
+            ] )
+      ]
   | Ordinary_tool capability ->
     `Assoc
       [ "candidate_kind", `String "ordinary_tool"
@@ -556,6 +577,7 @@ type digest_skill_identity =
 
 type digest_candidate =
   | Digest_tool of tool_capability
+  | Digest_attached_tool of Agent_core.Types.tool_schema
   | Digest_skill of
       { logical_identity : digest_skill_identity
       ; exposure : skill_exposure
@@ -629,6 +651,7 @@ let digest_invalid_identity (invalid : Keeper_skill_inventory.invalid_skill) =
 
 let digest_candidate = function
   | Ordinary_tool capability -> Digest_tool capability
+  | Attached_tool schema -> Digest_attached_tool schema
   | Skill capability ->
     (match capability.identity with
      | Missing_configured_skill_name name ->
@@ -661,6 +684,11 @@ let digest_candidate = function
 ;;
 
 let digest_candidate_to_yojson = function
+  | Digest_attached_tool schema ->
+    `Assoc
+      [ "candidate_kind", `String "attached_tool"
+      ; "schema", Agent_core.Types.tool_schema_to_json schema
+      ]
   | Digest_tool capability ->
     `Assoc
       [ ( "candidate"
@@ -762,6 +790,16 @@ let group_by_availability rows =
 ;;
 
 let inventory_to_yojson surface =
+  let tools =
+    List.map
+      (fun (capability : tool_capability) ->
+        capability.availability, tool_inventory_row capability)
+      surface.tool_capabilities
+    @ List.map
+        (fun (schema : Agent_core.Types.tool_schema) ->
+          Active, `Assoc [ "name", `String schema.name ])
+        surface.attached_tools
+  in
   `Assoc
     [ "schema", `String "masc.keeper.capability_inventory.v1"
     ; ( "skill_snapshot_revision"
@@ -769,12 +807,7 @@ let inventory_to_yojson surface =
           (Skill_catalog_snapshot.snapshot_revision_to_string
              surface.skill_snapshot_revision) )
     ; "surface_digest", `String (digest surface)
-    ; ( "tools"
-      , `Assoc
-          (surface.tool_capabilities
-           |> List.map (fun (capability : tool_capability) ->
-             capability.availability, tool_inventory_row capability)
-           |> group_by_availability) )
+    ; "tools", `Assoc (group_by_availability tools)
     ; ( "skills"
       , `Assoc
           (surface.skill_capabilities

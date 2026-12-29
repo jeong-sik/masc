@@ -4,7 +4,8 @@ description = """
 List every name in the Tool and Skill capability inventory frozen for this \
 Keeper turn, filed under its typed availability (active, not_model_invocable, \
 denied_by_profile and the rest), including operator-only and unavailable \
-entries. Rows carry names and reasons, not descriptions or schemas: \
-keeper_capability_search returns those for a name or phrase. This is \
+entries. Active names include the selected tools of attached services. Use \
+keeper_capability_search for descriptions and keeper_tool_search to load \
+schemas when a tool is offered by name only. This is \
 capability introspection, not connector content lookup."""
 defer_loading = true

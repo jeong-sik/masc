@@ -453,6 +453,17 @@ let make_tool_bundle_for_capability_surface
     Keeper_masc_tools.is_full (Keeper_meta_contract.masc_tools meta)
     && Keeper_masc_tools.is_full (Keeper_capability_surface.masc_tools capability_surface)
   in
+  (* Freeze the same profile selection in the discovery handlers and in the
+     service wrappers. A deferred schema is still discoverable by name. *)
+  let identity_offered =
+    match identity_surface with
+    | Some surface when full_masc_tools -> surface.Keeper_tools_agent_core.offered
+    | None | Some _ -> []
+  in
+  let capability_surface =
+    Keeper_capability_surface.with_attached_tools capability_surface
+      (List.map (fun (o : Keeper_identity_tools.offered_tool) -> o.schema) identity_offered)
+  in
   let mark_deferred_tool_result () =
     ignore
       (Atomic.compare_and_set
@@ -816,14 +827,6 @@ let make_tool_bundle_for_capability_surface
      turn are given: they pin their tool set at process spawn or thread start,
      and that set is part of a resumable session's identity, so a listing
      would name tools they can never make callable. *)
-  let identity_offered =
-    if not full_masc_tools
-    then []
-    else
-      match identity_surface with
-      | None -> []
-      | Some surface -> surface.Keeper_tools_agent_core.offered
-  in
   let identity_agent_tools = List.map (fun offered -> gate_wrapped offered) identity_offered
   in
   (* What the model is shown by name instead of by schema.

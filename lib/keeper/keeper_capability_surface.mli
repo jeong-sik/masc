@@ -51,7 +51,14 @@ type skill_capability = private
 
 type candidate =
   | Ordinary_tool of tool_capability
+  | Attached_tool of Agent_core.Types.tool_schema
   | Skill of skill_capability
+
+val with_attached_tools : t -> Agent_core.Types.tool_schema list -> t
+(** Bind discovery to the attached service schemas kept for this turn, after
+    profile selection. The resulting inventory and search share their names
+    and digest. No descriptors, dispatch permissions or loaded tools change.
+    A restricted MASC surface never advertises attached services. *)
 
 val create
   :  tool_deny:string list
@@ -166,9 +173,10 @@ val inventory_to_yojson : t -> Yojson.Safe.t
 (** The complete inventory as [keeper_tools_list] returns it: every Tool and
     Skill row by name, filed under its availability name, with the fields that
     availability carries ({!availability_detail_fields}), the Tool's
-    [transport_alias_of] and the Skill's [kind]. Descriptions, schemas and
-    invocation names are not listed; {!candidate_to_yojson} carries them for
-    the matches of capability search. *)
+    [transport_alias_of] and the Skill's [kind]. Attached names are listed
+    under active tools even when loading their schemas is deferred.
+    {!candidate_to_yojson} gives the invocation name and description for
+    a search match without exposing the attached service's input schema. *)
 
 val capability_availability_to_string : capability_availability -> string
 

@@ -555,7 +555,7 @@ let handle_post_get ~reader ~result_boundary ~tool_name ~start_time args : Tool_
        (* The position leads the page so a reader that sees only the head of a
           stored result still learns where the next page starts. *)
        let page_text (page : Board.comment Board.Comment_page.page) =
-         let position = Board.Comment_page.Position.of_page page in
+         let position = Board.Comment_page.Position.of_comments page in
          Printf.sprintf
            "%s\n%s"
            (Board.Comment_page.Position.line position)
@@ -610,7 +610,7 @@ let handle_post_get ~reader ~result_boundary ~tool_name ~start_time args : Tool_
             ~data:(`String (page_text page))
             ~metadata:
               (Board.Comment_page.Position.to_metadata
-                 (Board.Comment_page.Position.of_page page))
+                 (Board.Comment_page.Position.of_comments page))
             ()))
 ;;
 

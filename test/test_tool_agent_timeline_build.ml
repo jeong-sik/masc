@@ -179,8 +179,26 @@ let task_rows json =
 
 let task_field name json = Yojson.Safe.Util.(json |> member "task_observation" |> member name)
 
+(* The production persistence boundary, without starting any verifier or
+   notifier. Restore both callbacks even if a ledger assertion fails. *)
+let with_submission_store f =
+  let prepare config ~task_id ~assignee ~verification_id ~claim =
+    Lib.Verification_protocol.prepare_submit_request ~config ~task_id ~assignee
+      ~verification_id ~claim
+  in
+  let delete config ~verification_id =
+    Lib.Verification_protocol.delete_verification_request ~config ~verification_id
+  in
+  let writer = Atomic.exchange Workspace_hooks.verification_prepare_request_fn prepare in
+  let rollback = Atomic.exchange Workspace_hooks.verification_delete_request_fn delete in
+  Fun.protect f ~finally:(fun () ->
+    Atomic.set Workspace_hooks.verification_prepare_request_fn writer;
+    Atomic.set Workspace_hooks.verification_delete_request_fn rollback)
+;;
+
 let test_task_receipts () =
   let module W = Lib.Workspace in
+  with_submission_store @@ fun () ->
   with_task @@ fun config ~agent_name ~task_id ->
   let verify expected =
     let json = build config ~agent_name in
@@ -203,7 +221,13 @@ let test_task_receipts () =
     move ~notes Submit_for_verification;
     let task = List.find (fun (t : Masc_domain.task) -> String.equal t.id task_id) (W.get_tasks_raw config) in
     match task.task_status with
-    | AwaitingVerification { verification_id; _ } -> verification_id
+    | AwaitingVerification { verification_id; _ } ->
+        (match Lib.Verification.load_request config.base_path verification_id with
+         | Error detail -> fail detail
+         | Ok request ->
+             check string "stored request names this task" task_id request.task_id;
+             check string "stored request names its producer" agent_name request.worker;
+             request.id)
     | Todo | Claimed _ | InProgress _ | Done _ | Cancelled _ -> fail "no pending verification"
   in
   let decide verification_id verdict =

@@ -110,12 +110,23 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
     }
     if (op === 'PatchbayCablePassagesQuery') {
       passageReads.push(vars)
-      return answer({ patchbayCablePassages: { __typename: 'PatchbayCablePassageLines', total: 1, waiting: null,
-        unreadQueues: [], newest: [{ at: 1782522101, subjectKey: 'channel-review-sample', channelId: channel.mappingId, keeperName: keeper,
+      assert.equal(req.method(), 'POST', 'Search terms and event references stay out of the URL')
+      const older = vars.page?.cursor === 'older'
+      const found = vars.page?.search === channel.mappingId
+      return answer({ patchbayCablePassages: { __typename: 'PatchbayCablePassageLines', total: 12, waiting: null,
+        currentCursor: older ? 'older' : 'recent', nextCursor: older ? null : 'older',
+        unreadQueues: [], newest: [{ at: 1782522080, subjectKey: 'channel-review-sample',
+          channelId: older && found ? channel.mappingId : null, keeperName: keeper,
           outcome: 'DELIVERED', undelivered: null, refusalDetail: null, inQueue: false, eventRef,
           verificationId: null,
           turnHistory: vars.historyForEvent !== eventRef ? null : {
-            boundary: 'LOG_START', runningSince: null, runningRef: null,
+            boundary: 'LOG_START', runningSince: null, runningRef: null, before: null,
+            overlaps: [
+              { activity: 'TOOL_RESULT', turn: { turnRef: 'sample#5', openedAt: 1782522077, closedAt: 1782522083,
+                callsUntil: 1782522084, outcome: 'COMPLETED' } },
+              { activity: 'SCHEDULED', turn: { turnRef: 'sample#6', openedAt: 1782522084, closedAt: 1782522101,
+                callsUntil: 1782522102, outcome: 'COMPLETED' } },
+            ],
             attempts: [{ turnRef, openedAt: 1782522102, closedAt: 1782522110,
               callsUntil: 1782522111, outcome: 'COMPLETED' }],
           },
@@ -264,7 +275,19 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   assert.ok(await policy.evaluate(el => el === document.activeElement))
   assert.equal(passageReads.length, 0, 'Reading the policy does not read any turn')
   await order.getByRole('button', { name: '기록으로 따라가기' }).click()
-  await page.getByTestId('pb-cable-passages').getByRole('button', { name: '#sandbox' }).click()
+  const log = page.getByTestId('pb-cable-passages')
+  const form = log.getByRole('form', { name: '실행 이력 검색' })
+  await form.getByRole('searchbox').fill(channel.mappingId)
+  await form.getByRole('button', { name: '검색', exact: true }).click()
+  await log.getByRole('button', { name: '다음 페이지' }).click()
+  const foundRow = log.getByRole('button', { name: '#sandbox' })
+  await foundRow.waitFor()
+  assert.equal(passageReads.at(-1).page.search, channel.mappingId)
+  assert.equal(passageReads.at(-1).page.cursor, 'older')
+  assert.ok(await form.evaluate(el => el.scrollWidth <= el.clientWidth), 'Search fits this rack')
+  await reveal(form)
+  await capture(page, size + '-run-search')
+  await foundRow.click()
   const trace = page.getByRole('region', { name: '실행 기록', exact: true })
   const events = trace.getByRole('list', { name: '승인과 도구의 시간순 기록' })
   await events.getByText('keeper_surface_read', { exact: true }).waitFor()
@@ -280,6 +303,13 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   assert.ok(decodeURIComponent(await events.getByRole('link').getAttribute('href')).includes(follow.turnRef))
   assert.equal(await trace.getByText(/other_turn/).count(), 0)
   assert.ok(await trace.evaluate(root => root.scrollWidth <= root.clientWidth), 'The turn fits its rack')
+  const wait = trace.getByRole('region', { name: '전달과 처리 시간' })
+  const bars = await wait.locator('.pb-wait-bar').evaluate(bar => [...bar.children].map(node =>
+    [node.offsetLeft, node.offsetWidth].map(n => Math.round(n * 30 / bar.clientWidth))))
+  assert.deepEqual(bars, [[0, 3], [4, 17], [22, 8]], 'Clipped work, a gap, scheduled work and receiving turn share one scale')
+  assert.equal(await wait.getByRole('row').count(), 3)
+  await reveal(wait)
+  await capture(page, size + '-run-wait')
   await reveal(trace)
   await capture(page, size + '-run-trace')
   await reveal(events)

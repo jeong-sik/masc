@@ -9,10 +9,12 @@ import type { PassageEvidence } from '../../patchbay/passage-evidence'
 import { channelText, type ChannelNames } from '../../patchbay/patchbay-channel-filter'
 import { turnOutcomeLabel } from '../keepers/turn-outcome'
 import { timeAfterDelivery } from './patchbay-passage-turn'
+import { WaitBreakdown } from './patchbay-wait'
 import { RunOrder, runInput } from './patchbay-run-order'
 import { approvalSummary, callSummary, TurnEvents, useTurnCalls, type Turn } from './patchbay-turn-events'
 
 const queueReads = ['gate_queue'] as const
+const turnReads = ['connector_turns'] as const
 
 // A passage can fan out to many recipients. The time distinguishes lines of
 // the same event in this list only. A turn is always read by its own ref.
@@ -25,6 +27,8 @@ type PassageChoice = NonNullable<ReturnType<typeof passageChoice>>
 
 interface TraceProps {
   readonly lines: readonly CablePassageLine[]
+  readonly live: boolean
+  readonly earlier?: (line: CablePassageLine) => void
   readonly choice: PassageChoice
   readonly choose: (choice: PassageChoice | null) => void
   readonly from: string
@@ -89,17 +93,30 @@ function Recipient(props: RecipientProps) {
         </select>
       </label>
     `}
+    ${history?.before && props.earlier && html`
+      <header>
+        <button type="button" className="pb-btn" onClick=${() => props.earlier?.(props.line)}>이전 턴 더 찾기</button>
+        <span>${history.attempts.length ? '이전 처리 시도도 찾을 수 있습니다.' : '이전 기록에도 이 사건을 받은 턴이 있을 수 있습니다.'}</span>
+      </header>
+    `}
     <${RunAttempt} key=${turn?.ref} ...${props} turn=${turn} />
   `
 }
 
-function RunAttempt({ line, from, label, names, read, turn, choice, choose }: RecipientProps & { readonly turn?: Turn }) {
+function RunAttempt({ line, from, label, names, read, turn, choice, choose, live }: RecipientProps & { readonly turn?: Turn }) {
   const [gate, setGate] = useState<TurnApprovals | null>()
   const [version, refresh] = useReducer((v: number) => v + 1, 0)
   const keeper = line.keeperName
   const closed = turn?.closed
   const ref = turn?.ref
-  useFollowedReads(queueReads, refresh)
+  const ended = Boolean(closed)
+  useFollowedReads(queueReads, () => {
+    if (live && ref) refresh()
+  })
+  useFollowedReads(turnReads, () => {
+    if (live && gate?.rows.some(row => row.kind === 'decided' && row.decision === 'approve'
+      && row.continuation && row.continuation.attempts.length === 0)) refresh()
+  })
   useEffect(() => {
     if (!keeper || !ref) return
     const controller = new AbortController()
@@ -108,7 +125,7 @@ function RunAttempt({ line, from, label, names, read, turn, choice, choose }: Re
       if (!controller.signal.aborted) setGate(value)
     })
     return () => controller.abort()
-  }, [keeper, ref, read, version])
+  }, [keeper, ref, read, version, ended])
   const calls = useTurnCalls(read, keeper, closed)
 
   const source = runInput(from, label)
@@ -134,6 +151,9 @@ function RunAttempt({ line, from, label, names, read, turn, choice, choose }: Re
         ? { value: `${formatTimeHms(closed.end)} · ${turnOutcomeLabel(closed.outcome)}` }
         : { value: '진행 중', tone: 'wait' },
     }} />
+    ${turn && line.event?.history && html`
+      <${WaitBreakdown} received=${line.at} turn=${turn} history=${line.event.history} />
+    `}
     ${turn && keeper && html`
       <${TurnEvents} keeper=${keeper} turn=${turn} gate=${gate} calls=${calls} read=${read}
         selected=${choice.followUp} onSelect=${(ref: string) => choose(passageChoice(line, turn.ref, ref))} />

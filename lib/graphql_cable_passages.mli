@@ -75,9 +75,19 @@ type passage_line_view = {
          not read. *)
 }
 
+type passage_page = {
+  cursor : string option;
+  outcome : passage_line_outcome option;
+  search : string option;
+  since : float option;
+  until : float option;
+}
+
 type cable_lines_view = {
   newest_lines : passage_line_view list;
   lines_total : int;
+  current_cursor : string option;
+  next_cursor : string option;
   lines_waiting : cable_waiting_view option;
       (* The cable's rows as [cable_waiting] counts them. A line older than
          [newest_lines] can have a row in a queue too. *)
@@ -101,5 +111,5 @@ val load_passages : config:Workspace_utils.config -> passages
 val project_cable_passage : passages -> patch_id:string -> cable:Patchbay_signal.cable -> string option * float option * cable_passage_view option
 
 val view_cable_lines : config:Workspace_utils.config -> reads_keeper:(string -> bool) ->
-  selection:Keeper_patchbay_turns.selection -> patch_id:string -> cable_id:string ->
+  page:passage_page option -> selection:Keeper_patchbay_turns.selection -> patch_id:string -> cable_id:string ->
   ends:Patchbay_signal.cable_ends -> limit:int -> (cable_lines_view, string) result

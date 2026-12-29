@@ -2,14 +2,15 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, fireEvent, waitFor, within } from '@testing-library/react'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
-import { ok } from '../../lib/result'
+import { err, ok } from '../../lib/result'
 import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
-import type { CablePassageLine } from '../../patchbay/cable-passages'
+import { withEarlier, type CablePassageLine } from '../../patchbay/cable-passages'
 import type { PassageEvidence, TurnCalls } from '../../patchbay/passage-evidence'
 import { connectorTimelinePath, inboxItemPath } from '../../routes/paths'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
-import { blankRackSnapshot, container, makeMockTransport, mountRack, setUpRack } from './patchbay-rack.test-fixture'
+import { waitBreakdown } from './patchbay-wait'
+import { blankRackSnapshot, container, makeMockTransport, mountListening, mountRack, patchbayChanged, setUpRack } from './patchbay-rack.test-fixture'
 
 const at = 1_800_000_000
 const keeper = 'imp'
@@ -29,6 +30,148 @@ const press = async (element: HTMLElement) => { await act(async () => { fireEven
 
 describe('following a saved Keeper input to its own turn', () => {
   setUpRack()
+
+  it('clips overlapping intervals to the wait, counts their union and refuses reversed clocks', () => {
+    const item = (start: number, end: number) => ({ activity: 'SCHEDULED' as const, turn: { ...attempt, start, end } })
+    const items = [item(18, 23), item(9, 12), item(11, 16), item(20, 25)]
+    const result = waitBreakdown(10, 20, items)
+    expect(result?.rows.map(({ from, to }) => [from, to])).toEqual([[10, 12], [11, 16], [18, 20]])
+    expect(result?.occupied).toBe(8)
+    expect(result?.other).toBe(2)
+    expect(waitBreakdown(10, 9, items)).toBeNull()
+    expect(waitBreakdown(10, 10, items)?.occupied).toBe(0)
+  })
+
+  it.each([false, true])('clips both windows to a wait across the page boundary, retry=%s', retry => {
+    const make = (ref: string, start: number, end: number) => ({ ...attempt, ref, start, end, until: end + 1 })
+    const prior = make('prior', 1, 5)
+    const last = make('last', 20, 22)
+    const line = (first: boolean): CablePassageLine => ({
+      at: 0, subjectKey: 'event', channelId: null, keeperName: keeper, inQueue: false, outcome: { kind: 'delivered' },
+      event: { ref: event, verificationId: null, history: {
+        keeper, running: null, before: first ? 'earlier' : null, boundary: first ? 'WINDOW_LIMIT' : 'LOG_START',
+        attempts: first ? [last] : retry ? [prior] : [],
+        overlaps: first ? [{ activity: 'BOARD', turn: make('board', 11, 17) }]
+          : [{ activity: 'TOOL_RESULT', turn: make('result', -2, 1) },
+            { activity: 'SCHEDULED', turn: make('scheduled', 6, 10) }],
+      } },
+    })
+    const latest = line(true)
+    const page = { kind: 'lines' as const, currentCursor: 'same', newest: [latest], total: 1, waiting: null, unreadQueues: [] }
+    const joined = withEarlier(page, latest, { ...page, newest: [line(false)] })
+    if (joined.kind !== 'lines') throw new Error('Anchored pages must join')
+    const history = joined.newest[0]!.event!.history!
+    const span = waitBreakdown(history.attempts.at(-2)?.end ?? 0, last.start, history.overlaps!)
+    expect([history.boundary, span?.occupied, span?.other]).toEqual(retry ? ['LOG_START', 10, 5] : ['LOG_START', 11, 9])
+    expect(withEarlier(page, latest, { ...page, currentCursor: 'moved', newest: [line(false)] }).kind).toBe('unreadable')
+  })
+
+  it('holds the selected anchor on a network error, catches a notice during selection and drops revoked data', async () => {
+    const queued: CablePassageLine = { at, subjectKey: 'selected', keeperName: keeper, channelId: null, inQueue: true,
+      outcome: { kind: 'delivered' }, event: { ref: event, verificationId: null,
+        history: { keeper, running: null, attempts: [attempt], boundary: 'LOG_START' } } }
+    const page = { kind: 'lines' as const, newest: [queued], total: 1, waiting: null, unreadQueues: [], currentCursor: 'pinned' }
+    let release!: () => void
+    const paused = new Promise<void>(resolve => { release = resolve })
+    const read = vi.fn<NonNullable<PatchbayTransport['cablePassages']>>()
+      .mockResolvedValueOnce(ok(page))
+      .mockResolvedValueOnce(err({ kind: 'network', status: 0, code: null, message: 'down', retryable: true }))
+      .mockImplementationOnce(async () => { await paused; return ok(page) })
+      .mockResolvedValueOnce(err({ kind: 'network', status: 0, code: null, message: 'interrupted', retryable: true }))
+      .mockResolvedValueOnce(ok({ ...page, newest: [structuredClone(queued)] }))
+      .mockResolvedValueOnce(err({ kind: 'forbidden', status: 403, code: null, message: 'denied', retryable: false }))
+    const base = snapshot()
+    const calls = vi.fn<PassageEvidence['calls']>().mockResolvedValue({ entries: [], gap: false, reversed: false, truncated: false })
+    const approvals = vi.fn<PassageEvidence['approvals']>().mockResolvedValue({ rows: [], partial: false, queueRead: true, windowMinutes: 10 })
+    const { reconnect } = await mountListening(base, { current: base }, undefined,
+      { cablePassages: read, passageEvidence: { calls, approvals } })
+    const rack = within(container)
+    await press(rack.getByRole('button', { name: '기록으로 따라가기' }))
+    await press(await rack.findByRole('button', { name: 'selected' }))
+    const log = within(rack.getByTestId('pb-cable-passages'))
+    await log.findByRole('alert')
+    await press(log.getByTestId('pb-cable-passages-reread'))
+    await reconnect()
+    await act(async () => release())
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(4))
+    expect(log.getByRole('alert').textContent).toContain('interrupted')
+    expect(log.getByRole('region', { name: '실행 기록' })).toBeTruthy()
+    await reconnect()
+    await waitFor(() => expect(log.queryByRole('alert')).toBeNull())
+    expect(calls).toHaveBeenCalledTimes(1)
+    await reconnect()
+    await waitFor(() => expect(log.queryByRole('region', { name: '실행 기록' })).toBeNull())
+    expect(read.mock.calls.slice(1).map(c => c[7]?.page?.cursor)).toEqual(Array(5).fill('pinned'))
+  })
+
+  it('pages a filtered log and continues only the selected event across the turn window', async () => {
+    const read = vi.fn<NonNullable<PatchbayTransport['cablePassages']>>()
+      .mockImplementation(async (_patch, _cable, _from, _to, _limit, _signal, selected, request) => {
+        const pageTwo = request?.page?.cursor === 'second'
+        const older = request?.earlier?.before === 'older'
+        const line: CablePassageLine = {
+          at, subjectKey: pageTwo ? 'older-row' : 'newest-row', keeperName: keeper, channelId: null, inQueue: false,
+          outcome: { kind: 'delivered' }, event: { ref: pageTwo ? event : 'other', verificationId: null,
+            history: !selected ? null : { keeper, running: null, attempts: older ? [attempt] : [],
+              before: older ? null : 'older', boundary: older ? 'LOG_START' : 'WINDOW_LIMIT' } },
+        }
+        return ok({ kind: 'lines', total: 14, newest: [line], unreadQueues: [], waiting: null,
+          currentCursor: pageTwo ? 'second' : 'first', nextCursor: pageTwo ? null : 'second' })
+      })
+    const calls = vi.fn<PassageEvidence['calls']>().mockResolvedValue(null)
+    const approvals = vi.fn<PassageEvidence['approvals']>().mockResolvedValue(null)
+    await mountRack(snapshot(), { transport: { ...makeMockTransport([]), cablePassages: read, passageEvidence: { calls, approvals } } })
+    const rack = within(container)
+    await press(rack.getByRole('button', { name: '기록으로 따라가기' }))
+    const log = within(await rack.findByTestId('pb-cable-passages'))
+    await act(async () => {
+      fireEvent.change(log.getByRole('searchbox'), { target: { value: 'imp' } })
+      fireEvent.change(log.getByLabelText('전달 결과'), { target: { value: 'DELIVERED' } })
+      fireEvent.submit(log.getByRole('form'))
+    })
+    await press(await log.findByRole('button', { name: '다음 페이지' }))
+    expect(read.mock.calls.at(-1)?.[7]?.page).toMatchObject({ cursor: 'second', search: 'imp', outcome: 'DELIVERED' })
+    await press(await log.findByRole('button', { name: 'older-row' }))
+    expect(read.mock.calls.at(-1)?.[6]).toBe(event)
+    expect(calls).not.toHaveBeenCalled()
+    await press(await log.findByRole('button', { name: '이전 턴 더 찾기' }))
+    expect(read.mock.calls.at(-1)?.[7]?.earlier).toEqual({ before: 'older', keeperName: keeper })
+    await waitFor(() => expect(calls.mock.calls.map(c => c[1].ref)).toEqual([attempt.ref]))
+    expect(approvals.mock.calls[0]?.slice(0, 2)).toEqual([keeper, attempt.ref])
+    await press(log.getByRole('button', { name: '전체 기록 보기' }))
+    await press(log.getByRole('button', { name: '이전 페이지' }))
+    expect(read.mock.calls.at(-1)?.[7]?.page).toMatchObject({ cursor: 'first', search: 'imp' })
+    expect(read.mock.calls.at(-1)?.[6]).toBeUndefined()
+  })
+
+  it('follows a queued delivery through close, then retires the live passage read', async () => {
+    let closed = false
+    const read = vi.fn<NonNullable<PatchbayTransport['cablePassages']>>().mockImplementation(async () => {
+      const line: CablePassageLine = { at, subjectKey: 'queued', keeperName: keeper, channelId: null,
+        outcome: { kind: 'delivered' }, inQueue: !closed, event: { ref: event, verificationId: null,
+          history: { keeper, running: null, attempts: closed ? [attempt] : [], boundary: 'LOG_START' } } }
+      return ok({ kind: 'lines', newest: [line], total: 1, waiting: null, unreadQueues: [], currentCursor: 'pin' })
+    })
+    const base = snapshot()
+    const calls = vi.fn<PassageEvidence['calls']>().mockResolvedValue(null)
+    const approvals = vi.fn<PassageEvidence['approvals']>().mockResolvedValue(null)
+    const { send, reconnect } = await mountListening(base, { current: base }, undefined,
+      { cablePassages: read, passageEvidence: { calls, approvals } })
+    const rack = within(container)
+    await press(rack.getByRole('button', { name: '기록으로 따라가기' }))
+    await press(await rack.findByRole('button', { name: 'queued' }))
+    expect(calls).not.toHaveBeenCalled()
+    closed = true
+    const notice = { ...patchbayChanged(), data: { type: 'workspace_dataset_changed', dataset: 'dashboard_observation',
+      topic: 'keeper_turns', ts_unix: at } }
+    await send(notice)
+    await send(notice)
+    await waitFor(() => expect(calls.mock.calls.map(c => c[1].ref)).toEqual([attempt.ref]))
+    expect(read.mock.calls.map(c => c[6])).toEqual([undefined, event, event])
+    expect(read.mock.calls.at(-1)?.[7]?.page?.cursor).toBe('pin')
+    await reconnect()
+    expect(read).toHaveBeenCalledTimes(3)
+  })
 
   it('opens the held request, then distinguishes a prior refusal from the tools that actually ran', async () => {
     resetRelayEnvironmentForTest()
@@ -52,10 +195,10 @@ describe('following a saved Keeper input to its own turn', () => {
         const selected = query.vars.historyForEvent
         history.push(selected)
         return json({ patchbayCablePassages: {
-          __typename: 'PatchbayCablePassageLines', total: 1, waiting: null, unreadQueues: [],
+          __typename: 'PatchbayCablePassageLines', total: 1, waiting: null, unreadQueues: [], currentCursor: 'here', nextCursor: null,
           newest: [{ at, subjectKey: 'message', channelId: 'C1234', keeperName: keeper, outcome: 'DELIVERED',
             undelivered: null, refusalDetail: null, inQueue: true, eventRef: event, verificationId: null,
-            turnHistory: selected === event ? { runningRef: waits.origin.turnRef, runningSince: at + 12, boundary: 'LOG_START',
+            turnHistory: selected === event ? { before: null, overlaps: [], runningRef: waits.origin.turnRef, runningSince: at + 12, boundary: 'LOG_START',
               attempts: retained ? [{ turnRef: attempt.ref, openedAt: attempt.start, closedAt: attempt.end,
                 callsUntil: attempt.until, outcome: attempt.outcome }] : [] } : null }],
         } })

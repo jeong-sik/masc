@@ -1,7 +1,6 @@
 import { graphql } from 'relay-runtime'
 import type { PatchbayCablePassagesQuery } from '../__generated__/PatchbayCablePassagesQuery.graphql'
-import { fetchRelayQuery } from '../core/relay-environment'
-import { getPatchbayEnvironment } from './patchbay-environment'
+import { fetchRelaySnapshot } from '../core/relay-environment'
 
 const patchbayCablePassagesQuery = graphql`
   query PatchbayCablePassagesQuery(
@@ -11,6 +10,8 @@ const patchbayCablePassagesQuery = graphql`
     $toJack: String!
     $limit: Int!
     $historyForEvent: String
+    $page: PatchbayPassagePageInput
+    $earlier: PatchbayEarlierTurnsInput
   ) {
     patchbayCablePassages(
       patchId: $patchId
@@ -19,10 +20,14 @@ const patchbayCablePassagesQuery = graphql`
       toJack: $toJack
       limit: $limit
       historyForEvent: $historyForEvent
+      page: $page
+      earlier: $earlier
     ) {
       __typename
       ... on PatchbayCablePassageLines {
         total
+        currentCursor
+        nextCursor
         newest {
           at
           subjectKey
@@ -38,6 +43,11 @@ const patchbayCablePassagesQuery = graphql`
             runningSince
             runningRef
             boundary
+            before
+            overlaps {
+              activity
+              turn { turnRef openedAt closedAt callsUntil outcome }
+            }
             attempts {
               turnRef
               openedAt
@@ -61,7 +71,7 @@ const patchbayCablePassagesQuery = graphql`
 `
 
 export function fetchCablePassages(variables: PatchbayCablePassagesQuery['variables'], signal: AbortSignal) {
-  return fetchRelayQuery<PatchbayCablePassagesQuery>(patchbayCablePassagesQuery, variables, {
-    signal, environment: getPatchbayEnvironment(),
+  return fetchRelaySnapshot<PatchbayCablePassagesQuery>(patchbayCablePassagesQuery, variables, {
+    signal, privateVariables: true,
   })
 }

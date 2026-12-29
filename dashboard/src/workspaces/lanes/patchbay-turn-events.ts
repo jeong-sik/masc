@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent } from 'react'
+import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
 import type { TurnApproval, TurnApprovals } from '../../api/patchbay-turn-approvals'
 import { formatDateTimeKo, formatDuration, SECONDS_PER_MINUTE, unixSecondsToDate } from '../../lib/format-time'
 import { approvalPhaseView, decisionSourceBadge, gateDecisionLabel } from '../../lib/gate-approval-labels'
@@ -44,7 +44,11 @@ export function callSummary(calls: TurnCalls | null | undefined) {
 }
 
 /** A delayed response cannot paint the previous turn's calls in the new one. */
-export function useTurnCalls(read: PassageEvidence, keeper: string | null, attempt?: PassageAttempt | null) {
+export function useTurnCalls(read: PassageEvidence, keeper: string | null, row?: PassageAttempt | null) {
+  // A live read reconstructs objects even when this closed span did not change.
+  const { ref, start, end, until, outcome } = row ?? {}
+  const attempt = useMemo(() => ref && start !== undefined && end !== undefined && until !== undefined && outcome
+    ? { ref, start, end, until, outcome } : null, [ref, start, end, until, outcome])
   const [answer, setAnswer] = useState<{ keeper: string; attempt: PassageAttempt; calls: TurnCalls | null }>()
   useEffect(() => {
     if (!keeper || !attempt) return

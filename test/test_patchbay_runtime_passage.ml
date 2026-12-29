@@ -352,7 +352,35 @@ let test_a_cables_newest_lines_come_first () =
   Alcotest.(check (list string))
     "every line of the cable when the limit is larger"
     [ "ev-6"; "ev-5"; "ev-4"; "ev-1" ]
-    (events (read ~limit:10))
+    (events (read ~limit:10));
+  let module Store = Masc.Patchbay_passage_store in
+  let duplicate = line ~at:(now -. 1.) ~patch_id:"p" ~cable_id:"c" ~n:6 in
+  let page ?cursor ?since ?until ?(accept = Fun.const true) ?(patch_id = "p") limit =
+    Store.page_at ~masc_root ~now ~patch_id ~cable_id:"c" ~ends:duplicate.ends
+      ~limit ~cursor ~since ~until ~accept
+  in
+  let result = function Ok p -> p | Error msg -> Alcotest.fail msg in
+  let append () = result (Store.append ~masc_root duplicate) in
+  append ();
+  let first = result (page 1) in
+  let cursor = Option.get first.next_cursor in
+  append ();
+  let second = result (page ~cursor 2) in
+  Alcotest.(check (list string)) "identical lines stay distinct through a concurrent append"
+    ["ev-6"; "ev-5"] (events second.lines);
+  Alcotest.(check bool) "a pinned page does not follow the new head" true
+    (second.current_cursor = Some cursor && cursor <> Option.get first.current_cursor);
+  let previous_day = result (page ~cursor:(Option.get second.next_cursor) 2) in
+  Alcotest.(check (list string)) "continue across files" ["ev-4"; "ev-1"] (events previous_day.lines);
+  Alcotest.(check (option string)) "no empty last page" None previous_day.next_cursor;
+  let filtered = result (page ~since:yesterday ~until:(now -. 1.)
+      ~accept:(fun item -> item.envelope.event_id <> "ev-5") 1) in
+  Alcotest.(check (list string)) "filter before the limit, upper bound excluded"
+    ["ev-4"] (events filtered.lines);
+  Alcotest.(check int) "unfiltered size of this wiring" 6 filtered.lines.total;
+  Alcotest.(check bool) "different wiring or missing anchor cannot jump to a new row" true
+    (Result.is_error (page ~cursor ~patch_id:"q" 1)
+     && Result.is_error (page ~cursor:(cursor ^ "changed") 1))
 
 (* Reusing a cable id with different jacks keeps each wiring's passage lines
    and waiting count separate: [cable_lines_at] and [waiting_at] match both

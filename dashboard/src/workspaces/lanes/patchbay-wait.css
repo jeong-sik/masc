@@ -1,0 +1,91 @@
+.pb-history-search,
+.pb-history-nav,
+.pb-wait header,
+.pb-wait-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+  align-items: center;
+  font-size: var(--fs-12);
+  color: var(--pb-ink-soft);
+}
+
+.pb-history-search, .pb-history-nav {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+
+.pb-history-search { align-items: end; }
+.pb-history-search label {
+  min-width: 0;
+  max-width: 100%;
+  display: grid;
+  gap: var(--sp-1);
+}
+.pb-history-search label:first-child { flex: 1 1 17rem; }
+.pb-history-search :is(input,select) {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  color: var(--pb-ink);
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: var(--radius-sm);
+  background: var(--pb-surface);
+  padding: var(--sp-1) var(--sp-2);
+}
+
+.pb-wait {
+  min-width: 0;
+  padding: var(--sp-2);
+  display: grid;
+  gap: var(--sp-2);
+  background: var(--pb-surface);
+  border: 1px solid var(--pb-hairline);
+  border-radius: var(--radius-sm);
+}
+.pb-wait strong { color: var(--pb-ink); }
+.pb-wait header strong:last-child { margin-inline-start: auto; }
+.pb-wait [data-part="run"] { --pb-part: var(--pb-blue); }
+.pb-wait [data-part="busy"] { --pb-part: var(--pb-ochre); }
+.pb-wait-bar, .pb-wait-key span::before, .pb-wait-bar i {
+  background-color: var(--pb-part, var(--pb-muted));
+}
+
+.pb-wait-bar {
+  position: relative;
+  height: 0.65rem;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+}
+.pb-wait-bar i { position: absolute; top: 0; bottom: 0; }
+.pb-wait-key span::before {
+  content: "";
+  display: inline-block;
+  height: .65em;
+  width: .65em;
+  margin-inline-end: var(--sp-1);
+  border-radius: 1px;
+}
+.pb-wait summary { cursor: pointer; color: var(--pb-ink); }
+.pb-wait table {
+  table-layout: fixed;
+  border-collapse: collapse;
+  width: 100%;
+  margin-block: var(--sp-1);
+}
+.pb-wait :is(td,th) {
+  text-align: start;
+  padding: var(--sp-1);
+  border-bottom: 1px solid var(--pb-hairline);
+}
+.pb-wait :is(td,th):last-child { text-align: end; width: 23%; }
+.pb-wait td, .pb-wait th span { font-weight: 400; }
+.pb-wait p { color: var(--pb-muted); }
+.ap-shell[data-mobile="true"] :is(.pb-history-search input, .pb-history-search select, .pb-wait summary, .pb-cable-passages .pb-btn) {
+  min-height: var(--mobile-touch-target-min);
+}
+@container run (max-width: 26rem) {
+  .pb-wait header strong:last-child { margin-inline-start: 0; }
+  .pb-wait th span { display: block; }
+}

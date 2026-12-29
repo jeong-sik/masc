@@ -13,9 +13,26 @@ type attempt = {
 
 type boundary = Log_start | Window_limit | Read_error
 type running = { running_ref : Ids.Turn_ref.t; started_at : float }
-type history = { attempts : attempt list; boundary : boundary; active : running option }
+type activity =
+  | Scheduled | Tool_result | Approval | Connector | Patchbay | Collaboration
+  | Board | Task | Other | No_stimulus | Mixed
+[@@deriving enumerate]
 
-type selection = Skip | Latest | For_event of Agent_core_sha256.t
+type overlap = { turn : attempt; activity : activity }
+
+type selection =
+  | Skip
+  | Latest
+  | For_event of Agent_core_sha256.t
+  | Earlier of { event : Agent_core_sha256.t; keeper : string; before : string }
+
+type history = {
+  attempts : attempt list;
+  boundary : boundary;
+  before : string option;
+  overlaps : overlap list;
+  active : running option;
+}
 type latest = Unobserved | Unreadable | Running of running | Finished of attempt
 type observation = { latest : latest; history : history option }
 
@@ -40,10 +57,56 @@ let id_of source (stimulus : Keeper_turn_log.stimulus) =
   | Task_cancelled _ | Workspace_message _ | Delegate _ | Fork _
   | Check_run _ -> None
 
+let activity_of (stimulus : Keeper_turn_log.stimulus) : activity =
+  match stimulus with
+  | Schedule _ -> Scheduled
+  | Tool_result _ -> Tool_result
+  | Hitl _ -> Approval
+  | Connector _ -> Connector
+  | Patchbay_event _ -> Patchbay
+  | Workspace_message _ | Delegate _ | Fork _ -> Collaboration
+  | Board _ | Board_routing_pending _ | Board_attention _ -> Board
+  | Completion_rejected _ | Completion_approved _ | Task_cancelled _ -> Task
+  | Bootstrap | Ask _ | Check_run _ -> Other
+
+let activity = function
+  | [] -> No_stimulus
+  | stimulus :: rest ->
+      let first = activity_of stimulus in
+      if List.for_all (fun s -> activity_of s = first) rest then first else Mixed
+
+let attempt_of (turn : Log_turn.t) =
+  { turn_ref = turn.turn_ref; opened_at = turn.opened_at;
+    closed_at = turn.closed_at; outcome = turn.outcome }
+
+let last_start attempts active =
+  match active, List.rev attempts with
+  | Some turn, _ -> Some turn.started_at
+  | None, last :: _ -> Some last.opened_at
+  | None, [] -> None
+
+(* Only an event lookup needs other work in the same interval. No task,
+   message, stimulus id or argument from that work is projected. *)
+let overlapping ~event ~received ~until turns =
+  match received with
+  | Some since ->
+      List.filter_map (fun (turn : Log_turn.t) ->
+        if Option.fold ~none:true ~some:(fun stop -> turn.opened_at < stop && stop > since) until
+           && turn.closed_at > since
+           && turn.closed_at > turn.opened_at
+           && not (List.exists (fun s -> id_of Cable s = Some event) turn.stimuli)
+        then Some { turn = attempt_of turn; activity = activity turn.stimuli }
+        else None) turns
+  | None -> []
+
+type window =
+  | Recent
+  | Selected of { digest : string; before : string option; arrivals : float Rows.t }
+
 (* Scan once per recipient, never once per cable line. A failed turn can
    leave the event in the queue for a later turn. Use the append order,
    since the wall clock can move backwards. *)
-let read ~config ~source ~pending ~include_history keeper_name events answers =
+let read ~config ~source ~pending ~include_history ~window keeper_name events answers =
   let path = Log_turn.path ~config ~keeper_name in
   let visit (left, wanted, seen) (turn : Log_turn.t) =
     let took matches stimulus =
@@ -53,10 +116,7 @@ let read ~config ~source ~pending ~include_history keeper_name events answers =
     in
     let matches = List.fold_left took Events.empty turn.stimuli in
     let record event =
-      let attempt =
-        { turn_ref = turn.turn_ref; opened_at = turn.opened_at;
-          closed_at = turn.closed_at; outcome = turn.outcome }
-      in
+      let attempt = attempt_of turn in
       Rows.update (keeper_name, event)
         (fun attempts -> Some (attempt :: Option.value ~default:[] attempts))
     in
@@ -65,8 +125,21 @@ let read ~config ~source ~pending ~include_history keeper_name events answers =
     if left = 1 || Events.is_empty remaining then Private_jsonl_scan.Stop next
     else Private_jsonl_scan.Continue next
   in
-  let (left, _, seen), problem =
-    Log_turn.fold ~path ~keeper_name ~init:(Log_turn.page_size, events, Rows.empty) ~f:visit
+  let init = Log_turn.page_size, events, Rows.empty in
+  let (left, _, seen), problem, before, turns =
+    match window with
+    | Recent ->
+        let result, problem = Log_turn.fold ~path ~keeper_name ~init ~f:visit in
+        result, problem, None, []
+    | Selected { digest; before; arrivals = _ } ->
+        let page = Log_turn.page ~path ~keeper_name ~scope:digest ~before in
+        let result =
+          List.fold_left (fun state turn ->
+            match visit state turn with
+            | Private_jsonl_scan.Continue next | Private_jsonl_scan.Stop next -> next)
+            init (List.rev page.turns)
+        in
+        result, page.problem, page.before, page.turns
   in
   let boundary =
     match problem with
@@ -96,25 +169,58 @@ let read ~config ~source ~pending ~include_history keeper_name events answers =
     let active =
       match latest with Running turn -> Some turn | Finished _ | Unreadable | Unobserved -> None
     in
-    let history = if include_history then Some { attempts; boundary; active } else None in
+    let overlaps =
+      match window with
+      | Recent -> []
+      | Selected { arrivals; before = resume; digest = _ } ->
+          let received = Rows.find_opt key arrivals in
+          (* On an earlier page, a later attempt may be on the next
+             page. Keep every intersecting turn through the page end,
+             even after a prior attempt and on pages with none. The
+             selected attempt clips this interval after pages are joined. *)
+          (match resume, last_start attempts active with
+           | Some _, _ -> overlapping ~event ~received ~until:None turns
+           | None, Some stop -> overlapping ~event ~received ~until:(Some stop) turns
+           | None, None -> [])
+    in
+    let history =
+      if include_history then Some { attempts; boundary; active; before; overlaps } else None
+    in
     Rows.add key { latest; history } rows
   in
   Events.fold observe events answers
 
 let for_lines ~selection ~config ~reads_keeper ~pending lines =
-  let include_history, selected =
+  let selected requested keeper name event =
+    Option.fold ~none:true ~some:(String.equal name) keeper
+    && String.equal requested (Agent_core_sha256.hex event)
+  in
+  let include_history, selected, window =
     match selection with
-    | Skip -> false, Fun.const false
-    | Latest -> false, Fun.const true
-    | For_event digest ->
-        let requested = Agent_core_sha256.to_hex digest in
-        true, (fun event -> String.equal requested (Agent_core_sha256.hex event))
+    | Skip -> false, (fun _ _ -> false), Recent
+    | Latest -> false, (fun _ _ -> true), Recent
+    | (For_event digest | Earlier { event = digest; _ }) as selection ->
+        let keeper, before =
+          match selection with
+          | Earlier { keeper; before; _ } -> Some keeper, Some before
+          | For_event _ | Latest | Skip -> None, None
+        in
+        let digest = Agent_core_sha256.to_hex digest in
+        let arrivals =
+          List.fold_left (fun rows line ->
+            match Passage.delivered_row line with
+            | Some key ->
+                Rows.update key (fun prior -> Some (Float.min line.at
+                    (Option.value ~default:line.at prior))) rows
+            | None -> rows) Rows.empty lines
+        in
+        true, selected digest keeper, Selected { digest; before; arrivals }
   in
   let add ((asked, active) as state) line =
     match Passage.delivered_row line with
     | None -> state
     | Some ((name, event) as key) ->
-        if not (selected event && Keeper_config.validate_name name && reads_keeper name) then state
+        if not (selected name event && Keeper_config.validate_name name && reads_keeper name) then state
         else match Rows.find_opt key pending with
           | Some (Some running) when not include_history ->
               asked, Rows.add key (summary (Running running)) active
@@ -124,7 +230,7 @@ let for_lines ~selection ~config ~reads_keeper ~pending lines =
               By_name.update name add_event asked, active
   in
   let asked, active = List.fold_left add (By_name.empty, Rows.empty) lines in
-  let observations = By_name.fold (read ~config ~source:Cable ~pending ~include_history) asked active in
+  let observations = By_name.fold (read ~config ~source:Cable ~pending ~include_history ~window) asked active in
   fun line ->
     match Passage.delivered_row line with
     | None -> summary Unobserved
@@ -136,7 +242,7 @@ let for_approvals ~config ~reads_keeper ~keeper_name ~approval_ids =
   then Fun.const None
   else
     let observations =
-      read ~config ~source:Decision ~pending:Rows.empty ~include_history:true keeper_name requested Rows.empty
+      read ~config ~source:Decision ~window:Recent ~pending:Rows.empty ~include_history:true keeper_name requested Rows.empty
     in
     fun approval ->
       Option.bind (Rows.find_opt (keeper_name, approval) observations) (fun row -> row.history)

@@ -1140,15 +1140,16 @@ let test_cable_event_turn () =
   let opened = open_turn ws "alpha" ~stimuli:[Turn_log.Connector {attention = envelope.event_id}] 1 in
   let read ~reads_keeper variables =
     query ws ~reads_keeper ~variables
-      {|query CableTurns($readTurns: Boolean, $historyForEvent: String) {
+      {|query CableTurns($readTurns: Boolean, $historyForEvent: String,
+                         $earlier: PatchbayEarlierTurnsInput, $page: PatchbayPassagePageInput) {
         patchbayCablePassages(patchId: "calls", cableId: "called",
           fromJack: "keeper:alpha.out.owner_mention", toJack: "keeper:alpha.in.inbox", limit: 5,
-          readTurns: $readTurns, historyForEvent: $historyForEvent) {
+          readTurns: $readTurns, historyForEvent: $historyForEvent, earlier: $earlier, page: $page) {
           ... on PatchbayCablePassageLines {
             newest {
               subjectKey eventRef inQueue
               turnOpenedAt turnClosedAt turnRef turnOutcome turnCallsUntil turnLogUnreadable
-              turnHistory { boundary runningSince runningRef attempts { turnRef openedAt closedAt callsUntil outcome } }
+              turnHistory { boundary before runningSince runningRef attempts { turnRef openedAt closedAt callsUntil outcome } }
             }
           }
         }
@@ -1169,7 +1170,7 @@ let test_cable_event_turn () =
   let held when_taken = P.Row_map.singleton ("alpha", envelope.event_id) when_taken in
   let waiting ~pending ~closed ~running =
     match history pending line with
-    | Some {attempts; active; boundary = T.Log_start} ->
+    | Some {attempts; active; boundary = T.Log_start; _} ->
         Alcotest.(check bool) "keeps prior failures even when queued" true
           (List.map (fun (a : T.attempt) -> a.outcome) attempts = closed);
         Alcotest.(check bool) "only a genuinely open turn is running" true
@@ -1221,6 +1222,14 @@ let test_cable_event_turn () =
   without_turns "private recipient" (read ~reads_keeper:(Fun.const false) requested);
   let allowed = read ~reads_keeper:(String.equal "alpha") in
   let batch = ["readTurns", `Bool true] in
+  let by search outcome =
+    allowed ["page", `Assoc ["search", `String search; "outcome", `String outcome]] in
+  Alcotest.(check int) "matching channel, case insensitive" 2
+    (List.length (by "ONLY-THIS" "DELIVERED"));
+  Alcotest.(check int) "outcome filter precedes any turn read" 0
+    (List.length (by "alpha" "UNDELIVERED"));
+  Alcotest.(check int) "reference finds one of two deliveries sharing a subject" 1
+    (List.length (by (Agent_core_sha256.to_hex (reference line)) "DELIVERED"));
   without_turns "private batch" (read ~reads_keeper:(Fun.const false) batch);
   without_turns "explicitly disabled" (allowed (("readTurns", `Bool false) :: requested));
   without_turns "no request" (allowed []);
@@ -1258,11 +1267,19 @@ let test_cable_event_turn () =
       (Turns.turns_looked_at + 1) in
   close_turn_at ws "alpha" ~opened ws.now;
   (match lookup line with
-   | { attempts = []; active = None; boundary = T.Window_limit } -> ()
+   | { attempts = []; active = None; boundary = T.Window_limit; _ } -> ()
    | _ -> Alcotest.fail "outside this page is unobserved");
   (match (lookup same_subject).attempts with
    | [{outcome = Turn_log.Completed; _}] -> ()
    | _ -> Alcotest.fail "a missing event hid the other event's result");
+  let before = (lookup line).before |> Option.get in
+  let earlier = "earlier", `Assoc ["before", `String before; "keeperName", `String "alpha"] in
+  let older () = member "turnHistory" (List.nth (allowed (earlier :: requested)) 1) in
+  without_turns "private earlier history"
+    (read ~reads_keeper:(Fun.const false) (earlier :: requested));
+  let other = ["historyForEvent", `String (Agent_core_sha256.to_hex (reference same_subject)); earlier] in
+  Alcotest.(check bool) "cursor belongs to exactly one event" true
+    (member "boundary" (member "turnHistory" (List.hd (allowed other))) = `String "READ_ERROR");
   let retry = Turn_log.Patchbay_event {event = envelope.event_id} in
   let failed = Turns.turns_looked_at + 2 in
   let first = open_turn ws "alpha" ~stimuli:[retry; retry] ~at:ws.now failed in
@@ -1296,6 +1313,12 @@ let test_cable_event_turn () =
   in
   check_latest ();
   check_retries "WINDOW_LIMIT";
+  let earlier_page = older () in
+  Alcotest.(check bool) "stable anchor after more retries, no newer turn repeated" true
+    (member "boundary" earlier_page = `String "LOG_START"
+     && member "before" earlier_page = `Null
+     && List.map (member "turnRef") (Yojson.Safe.Util.to_list (member "attempts" earlier_page))
+        = [`String (Ids.Turn_ref.to_string (turn_ref "alpha" 1))]);
   spoil_line ws "alpha" ~at:opened;
   check_retries "READ_ERROR";
   check_latest ();
@@ -1331,8 +1354,71 @@ let test_cable_event_turn () =
     during (failed + 3) true);
   append_text (log_path ws "alpha") "not a turn record\n";
   match lookup line with
-  | { attempts = []; boundary = T.Read_error; active = None } -> ()
+  | { attempts = []; boundary = T.Read_error; active = None; _ } -> ()
   | _ -> Alcotest.fail "do not skip unreadable log lines"
+;;
+
+let test_cable_wait_overlap () =
+  with_workspace @@ fun ws ->
+  let module T = Keeper_patchbay_turns in
+  attach ws "alpha";
+  let envelope = Patchbay_connector_path.owner_mention_event ~keeper_name:"alpha"
+      ~channel_id:"fixture" ~event_id:"arrival" in
+  let ends : Patchbay_signal.cable_ends =
+    { from_end = ok "from" (Patchbay_first_class.parse_out_jack "keeper:alpha.out.owner_mention")
+    ; to_end = ok "to" (Patchbay_first_class.parse_in_jack "keeper:alpha.in.inbox") }
+  in
+  let line : Patchbay_passage.t =
+    { at = ws.now; patch_id = "p"; cable_id = "c"; ends; envelope;
+      receiver = Keeper {name = "alpha"; wake = Wake_now};
+      outcome = Delivered {row_id = Some "arrival-row"} }
+  in
+  let write number from until stimuli =
+    let opened = open_turn ws "alpha" ~at:(ws.now +. from) ~stimuli number in
+    close_turn_at ws "alpha" ~opened (ws.now +. until)
+  in
+  let retry_event = "retained-retry" in
+  let retry = Turn_log.Patchbay_event { event = retry_event } in
+  write 1 (-10.) 0. [retry];
+  write 2 (-1.) 4. [Turn_log.Tool_result {receipt = "private"}];
+  write 3 4. 12. [by_schedule "private"];
+  write 4 13. 14. [];
+  write 5 15. 21. [Turn_log.Connector { attention = envelope.event_id }; retry];
+  write 6 21. 24. [];
+  let find reads_keeper =
+    let selection = T.For_event (Agent_core_sha256.digest_string envelope.event_id) in
+    (T.for_lines ~selection ~config:ws.config ~reads_keeper ~pending:Patchbay_passage.Row_map.empty [line] line).history
+  in
+  Alcotest.(check bool) "no private intervals" true (find (Fun.const false) = None);
+  let history = Option.get (find (String.equal "alpha")) in
+  Alcotest.(check bool) "only other turns intersecting this wait, in log order" true
+    (List.map (fun (o : T.overlap) -> Ids.Turn_ref.absolute_turn o.turn.turn_ref, o.activity)
+       history.overlaps = [2, T.Tool_result; 3, T.Scheduled; 4, T.No_stimulus]);
+  Alcotest.(check int) "one exact attempt" 1 (List.length history.attempts);
+  (* Put turn 5 at the beginning of the recent page. Turns 2..4
+     overlap both the first receipt and a retry of a different event. *)
+  append_page ws "alpha" (fun write ->
+    for number = 7 to Turns.turns_looked_at + 4 do
+      let opened = open_turn ws "alpha" ~write ~at:(ws.now +. 25.) number in
+      close_turn_at ws "alpha" ~write ~opened (ws.now +. 26.)
+    done);
+  let across item count =
+    let read selection =
+      let observe = T.for_lines ~selection ~config:ws.config ~reads_keeper:(String.equal "alpha")
+          ~pending:Patchbay_passage.Row_map.empty [item] in
+      Option.get (observe item).history
+    in
+    let event = Agent_core_sha256.digest_string item.Patchbay_passage.envelope.event_id in
+    let latest = read (T.For_event event) in
+    let previous = read (T.Earlier {event; keeper = "alpha"; before = Option.get latest.before}) in
+    Alcotest.(check int) "the earlier window has zero or one previous attempt"
+      count (List.length previous.attempts);
+    Alcotest.(check (list int)) "the overlapping work after any prior attempt survives paging"
+      [2; 3; 4] (List.map (fun (o : T.overlap) -> Ids.Turn_ref.absolute_turn o.turn.turn_ref)
+                    (previous.overlaps @ latest.overlaps))
+  in
+  across line 0;
+  across { line with at = ws.now -. 11.; envelope = {envelope with event_id = retry_event} } 1
 ;;
 
 let turn_fields =
@@ -1712,6 +1798,7 @@ let () =
         ] )
     ; ( "GraphQL"
       , [ case "a cable joins only its recipient's exact event" test_cable_event_turn
+        ; case "intersect only this recipient's wait" test_cable_wait_overlap
         ; case "a decision can wake a later turn" test_approval_continuations
         ; case "the page and the node answer one turn" test_the_page_and_the_node_answer_one_turn
         ; case "a worker answers the page" test_a_worker_answers_the_page

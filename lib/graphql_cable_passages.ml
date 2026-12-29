@@ -191,9 +191,19 @@ type passage_line_view = {
          not read. *)
 }
 
+type passage_page = {
+  cursor : string option;
+  outcome : passage_line_outcome option;
+  search : string option;
+  since : float option;
+  until : float option;
+}
+
 type cable_lines_view = {
   newest_lines : passage_line_view list;
   lines_total : int;
+  current_cursor : string option;
+  next_cursor : string option;
   lines_waiting : cable_waiting_view option;
       (* The cable's rows as [cable_waiting] counts them. A line older than
          [newest_lines] can have a row in a queue too. *)
@@ -278,14 +288,14 @@ let pending_with_turn ~base_path keeper_name =
 let pending_patchbay_rows ~base_path keeper_name =
   Result.map (List.map fst) (pending_with_turn ~base_path keeper_name)
 
-let load_passages ~(config : Workspace_utils.config) : passages =
+let load_passages_for ~(config : Workspace_utils.config) ~recipients : passages =
   let masc_root = Workspace.masc_dir config in
   match Patchbay_passage_store.read ~masc_root ~now:(Time_compat.now ()) with
   | Error _ as passage_reading -> { no_passages with passage_reading }
   | Ok reading ->
       (* Only a Keeper some cable added a row for can hold a cable's row. *)
       let keepers =
-        StringSet.of_list (Patchbay_passage.row_keepers reading.tallies)
+        StringSet.of_list (recipients reading)
       in
       let pending, queues_unread =
         StringSet.fold
@@ -309,6 +319,10 @@ let load_passages ~(config : Workspace_utils.config) : passages =
             Patchbay_passage.Row_map.empty pending;
         queues_unread;
       }
+
+let load_passages ~config =
+  load_passages_for ~config ~recipients:(fun reading ->
+    Patchbay_passage.row_keepers reading.tallies)
 
 (* The Keepers a line under the cable id with [ends] added a row for. *)
 let row_keepers_at (reading : Patchbay_passage_store.reading) ~patch_id
@@ -386,19 +400,33 @@ let line_in_queue (passages : passages) (line : Patchbay_passage.t) =
   | Some (name, _) when StringSet.mem name passages.queues_unread -> None
   | Some key -> Some (Patchbay_passage.Row_map.mem key passages.rows_pending)
 
-(* The newest lines under a cable id written with [ends], then what the
-   Keepers' queues hold of the rows those lines added. The queues are read
-   after the lines, so the second read asks every Keeper a line names. *)
-let view_cable_lines ~(config : Workspace_utils.config) ~reads_keeper ~selection ~patch_id ~cable_id
+(* Search only identifiers already projected to this reader. *)
+let matches (page : passage_page) =
+  let needle = Option.value ~default:"" page.search |> String.trim |> String.lowercase_ascii in
+  let contains text = String_util.contains_substring (String.lowercase_ascii text) needle in
+  fun (line : Patchbay_passage.t) ->
+    Option.fold ~none:true ~some:(( = ) (passage_line_outcome_of line.outcome)) page.outcome
+    && (String.equal needle ""
+        || contains line.envelope.subject_key
+        || Option.fold ~none:false ~some:contains (passage_line_keeper line)
+        || Option.fold ~none:false ~some:contains (passage_line_channel line)
+        || Option.fold ~none:false ~some:contains (Patchbay_signal.verification_id line.envelope)
+        || contains (Agent_core_sha256.hex line.envelope.event_id))
+
+let view_cable_lines ~(config : Workspace_utils.config) ~reads_keeper ~page ~selection ~patch_id ~cable_id
     ~ends ~limit =
+  let page = Option.value page
+      ~default:{cursor = None; outcome = None; search = None; since = None; until = None} in
   match
-    Patchbay_passage_store.cable_lines_at
+    Patchbay_passage_store.page_at ~cursor:page.cursor ~since:page.since ~until:page.until
+      ~accept:(matches page)
       ~masc_root:(Workspace.masc_dir config)
       ~now:(Time_compat.now ()) ~patch_id ~cable_id ~ends ~limit
   with
   | Error detail -> Error detail
-  | Ok (lines : Patchbay_passage_store.cable_lines) -> (
-      let passages = load_passages ~config in
+  | Ok ({lines; current_cursor; next_cursor} : Patchbay_passage_store.page) -> (
+      let passages = load_passages_for ~config ~recipients:(fun reading ->
+          row_keepers_at reading ~patch_id ~cable_id ~ends) in
       match passages.passage_reading with
       | Error detail -> Error detail
       | Ok reading ->
@@ -419,6 +447,8 @@ let view_cable_lines ~(config : Workspace_utils.config) ~reads_keeper ~selection
                     })
                   lines.newest;
               lines_total = lines.total;
+              current_cursor;
+              next_cursor;
               lines_waiting =
                 rows_waiting_view passages ~row_keepers (fun waiting ->
                     Patchbay_passage.waiting_at waiting ~patch_id ~cable_id

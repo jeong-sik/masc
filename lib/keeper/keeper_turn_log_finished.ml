@@ -44,7 +44,7 @@ let log_unread ~keeper_name : Store.read_error -> string = function
    [Closed] line and the [Opened] line it names have no other turn between
    them. A line that does not decode ends the read: a skipped [Closed] would
    leave its turn out without a word. The turns after that line are kept. *)
-let scan ~stop_at_restart ~path ~keeper_name ~init ~f ~unclosed =
+let scan ~stop_at_restart ~reader ~keeper_name ~init ~f ~unclosed =
   let line (closed, acc) (scanned : Store.scanned) =
     match scanned.line with
     | Error (Store.Not_json | Store.Malformed _) ->
@@ -67,7 +67,7 @@ let scan ~stop_at_restart ~path ~keeper_name ~init ~f ~unclosed =
        | Scan.Continue acc -> Scan.Continue (None, acc)
        | Scan.Stop acc -> Scan.Stop (acc, None))
   in
-  match Store.read_for_scan path with
+  match reader with
   | Error error -> init, Some (log_unread ~keeper_name error)
   | Ok None -> init, None
   | Ok (Some log) ->
@@ -80,12 +80,72 @@ let scan ~stop_at_restart ~path ~keeper_name ~init ~f ~unclosed =
 ;;
 
 let fold ~path ~keeper_name ~init ~f =
-  scan ~stop_at_restart:false ~path ~keeper_name ~init ~f
+  scan ~stop_at_restart:false ~reader:(Store.read_for_scan path) ~keeper_name ~init ~f
     ~unclosed:(fun acc ~turn_ref:_ ~stimuli:_ -> Scan.Continue acc)
 ;;
 
+type page = { turns : t list; before : string option; problem : string option }
+
+let position (reader : Store.reader) ~keeper_name ~scope at turn_ref =
+  let key =
+    [ Turn_log.Log_id.to_string reader.start.id; keeper_name; scope; string_of_int at;
+      Ids.Turn_ref.to_string turn_ref ]
+    |> List.map (fun s -> `String s)
+    |> fun fields -> Agent_core_sha256.hex (Yojson.Safe.to_string (`List fields))
+  in
+  string_of_int at ^ ":" ^ key
+;;
+
+let resume reader ~keeper_name ~scope key =
+  match String.split_on_char ':' key with
+  | [offset; _] ->
+    (match int_of_string_opt offset with
+     | None -> Error Scan.Moved
+     | Some at ->
+       Store.before reader ~at ~matches:(fun (row : Store.scanned) ->
+         match row.line with
+         | Ok (Turn_log.Opened { turn_ref; _ }) ->
+           String.equal key (position reader ~keeper_name ~scope at turn_ref)
+         | Ok (Turn_log.Log_started _ | Turn_log.Closed _ | Turn_log.Reset _) | Error _ ->
+           false))
+  | _ -> Error Scan.Moved
+;;
+
+let page ~path ~keeper_name ~scope ~before =
+  let failed message = { turns = []; before = None; problem = Some message } in
+  match Store.read_for_scan path with
+  | Error error -> failed (log_unread ~keeper_name error)
+  | Ok None ->
+    if Option.is_some before then failed (Scan.error_to_string Scan.Moved)
+    else { turns = []; before = None; problem = None }
+  | Ok (Some log) ->
+    let start =
+      match before with
+      | None -> Ok log
+      | Some key -> resume log ~keeper_name ~scope key
+    in
+    (match start with
+     | Error error -> failed (Scan.error_to_string error)
+     | Ok reader ->
+       let (left, turns), problem =
+         scan ~stop_at_restart:false ~reader:(Ok (Some reader)) ~keeper_name
+           ~init:(page_size, [])
+           ~f:(fun (left, turns) turn ->
+             let next = left - 1, turn :: turns in
+             if left = 1 then Scan.Stop next else Scan.Continue next)
+           ~unclosed:(fun acc ~turn_ref:_ ~stimuli:_ -> Scan.Continue acc)
+       in
+       let before =
+         match turns, problem with
+         | oldest :: _, None when left = 0 ->
+           Some (position reader ~keeper_name ~scope oldest.opened oldest.turn_ref)
+         | [], _ | _ :: _, _ -> None
+       in
+       { turns; before; problem })
+;;
+
 let fold_recent_admissions ~path ~keeper_name ~init ~f =
-  scan ~stop_at_restart:true ~path ~keeper_name ~init
+  scan ~stop_at_restart:true ~reader:(Store.read_for_scan path) ~keeper_name ~init
     ~f:(fun acc turn -> f acc ~turn_ref:turn.turn_ref ~stimuli:turn.stimuli ~outcome:(Some turn.outcome))
     ~unclosed:(fun acc ~turn_ref ~stimuli -> f acc ~turn_ref ~stimuli ~outcome:None)
 ;;

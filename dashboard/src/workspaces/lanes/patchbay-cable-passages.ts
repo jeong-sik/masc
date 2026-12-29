@@ -19,8 +19,11 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type {
   CablePassageLine, CablePassageOutcome, CablePassagesOutcome, ReadCablePassages,
 } from '../../patchbay/cable-passages'
-import type { ApiError } from '../../core/transport'
+import { accessLost, type ApiError } from '../../core/transport'
+import { withEarlier } from '../../patchbay/cable-passages'
 import type { PassageEvidence } from '../../patchbay/passage-evidence'
+import { useFollowedReads } from '../../core/followed-reads'
+import { PassagePages, PassageSearch, newestPage, type PassagePage } from './patchbay-passage-search'
 import { sessionEpoch } from '../../core/auth'
 import { useEpochAdvance } from '../../lib/use-epoch-advance'
 import { formatDateTimeKo } from '../../lib/format-time'
@@ -130,7 +133,7 @@ function queuedNotes(outcome: CablePassageLines): readonly string[] {
 type LogState =
   | { readonly kind: 'closed' }
   | { readonly kind: 'reading' }
-  | { readonly kind: 'read'; readonly outcome: CablePassagesOutcome }
+  | { readonly kind: 'read'; readonly outcome: CablePassagesOutcome; readonly stale?: string }
   | { readonly kind: 'failed'; readonly error: ApiError }
 
 export interface CablePassageLogProps {
@@ -155,52 +158,104 @@ export interface CablePassageLogProps {
   readonly nowSec: number
 }
 
+type Selection = ReturnType<typeof passageChoice>
+
+type Load =
+  | { readonly kind: 'open'; readonly cursor?: string | null }
+  | { readonly kind: 'follow'; readonly cursor: string }
+  | { readonly kind: 'older'; readonly lines: CablePassageLines; readonly line: CablePassageLine }
+
+const turnReads = ['connector_turns', 'patchbay'] as const
+
 /** The strip's 통과 기록 button and, while open, the list under the strip's controls.
  *  Mount it with the log key from savedPassageRoute so a different session,
  *  patch, cable or pair of jacks starts closed. */
 export function CablePassageLog(props: CablePassageLogProps) {
   const { patchId, cableId, fromJack, toJack, read, startOpen } = props
   const [state, setState] = useState<LogState>({ kind: 'closed' })
-  const [choice, choose] = useState<ReturnType<typeof passageChoice>>(null)
+  const [page, setPage] = useState(newestPage)
+  const [choice, choose] = useState<Selection>(null)
+  const [live, setLive] = useState(true)
   const event = choice?.event ?? null
   const listId = useId()
   const pending = useRef<AbortController | null>(null)
-  useEpochAdvance(sessionEpoch.value, () => {
+  const dirty = useRef(false)
+
+  function close() {
     pending.current?.abort()
+    pending.current = null
+    dirty.current = false
     choose(null)
+    setPage(newestPage)
+    setLive(true)
     setState({ kind: 'closed' })
-  })
-  // A read still out when the strip closes must not answer into a closed strip.
+  }
+  useEpochAdvance(sessionEpoch.value, close)
   useEffect(() => () => pending.current?.abort(), [])
 
-  const readNow = useCallback((selection: ReturnType<typeof passageChoice> = null) => {
-    choose(selection)
+  const readNow = useCallback((selection: Selection = null, target = newestPage, load: Load = { kind: 'open' }) => {
+    const cursor = (load.kind === 'older' ? load.lines.currentCursor : load.cursor) ?? target.cursors.at(-1)
+    const prior = load.kind === 'older' ? load.line.event?.history : undefined
+    const earlier = prior?.before ? { before: prior.before, keeperName: prior.keeper } : undefined
+    const request = cursor || earlier || Object.keys(target.filters).length
+      ? { page: { ...target.filters, cursor }, earlier } : undefined
+    if (load.kind !== 'follow') {
+      choose(selection)
+      // Keep the first page's anchor across both selection and follow-up
+      // failures. Only an explicit return to newest should let it move.
+      setPage(selection && cursor && !target.cursors.length ? { ...target, cursors: [cursor] } : target)
+      setLive(load.kind !== 'older')
+      setState({ kind: 'reading' })
+    }
+    dirty.current = false
     pending.current?.abort()
     const controller = new AbortController()
     pending.current = controller
-    setState({ kind: 'reading' })
-    void read(
-      patchId,
-      cableId,
-      fromJack,
-      toJack,
-      CABLE_PASSAGES_SHOWN,
-      controller.signal,
-      ...(selection ? [selection.event] : []),
-    ).then((res) => {
+    const args = [patchId, cableId, fromJack, toJack, CABLE_PASSAGES_SHOWN, controller.signal] as const
+    const reading = request ? read(...args, selection?.event, request)
+      : selection ? read(...args, selection.event) : read(...args)
+    void reading.then(res => {
       if (controller.signal.aborted) return
-      setState(res.ok ? { kind: 'read', outcome: res.value } : { kind: 'failed', error: res.error })
+      pending.current = null
+      if (!res.ok) {
+        const error = res.error
+        const temporary = !accessLost(error) && (error.kind === 'network' || error.kind === 'timeout'
+          || (error.kind === 'server' && error.retryable))
+        setState(old => {
+          if (temporary && load.kind === 'follow' && old.kind === 'read') return { ...old, stale: error.message }
+          if (temporary && load.kind === 'older') return { kind: 'read', outcome: load.lines, stale: error.message }
+          return { kind: 'failed', error }
+        })
+        return
+      }
+      setState({ kind: 'read', outcome: load.kind === 'older' ? withEarlier(load.lines, load.line, res.value) : res.value })
     })
   }, [read, patchId, cableId, fromJack, toJack])
   useEffect(() => { if (startOpen) readNow() }, [startOpen, readNow])
-  const toggle = () => {
-    if (state.kind === 'closed') {
-      readNow()
-      return
-    }
-    pending.current?.abort()
-    setState({ kind: 'closed' })
-  }
+  const current = state.kind === 'read' && state.outcome.kind === 'lines' ? state.outcome : null
+  const anchor = page.cursors.at(-1) ?? current?.currentCursor
+  const waiting = choice && current?.newest.some(line => line.event?.ref === choice.event
+    && line.keeperName === choice.keeper && line.at === choice.at && line.inQueue === true)
+  // Keep the page pinned across appends. A burst during an in-flight read
+  // needs one trailing read, not a stream of aborts or a lost close.
+  const follow = useCallback(() => {
+    if (!live || !choice || !anchor) return
+    if (pending.current) { dirty.current = true; return }
+    if (!waiting) { dirty.current = false; return }
+    if (document.visibilityState === 'hidden') dirty.current = true
+    else readNow(choice, page, { kind: 'follow', cursor: anchor })
+  }, [live, choice, anchor, waiting, readNow, page])
+  useFollowedReads(turnReads, follow)
+  useEffect(() => {
+    if (dirty.current) follow()
+    const resume = () => { if (dirty.current && document.visibilityState !== 'hidden') follow() }
+    document.addEventListener('visibilitychange', resume)
+    return () => document.removeEventListener('visibilitychange', resume)
+  }, [follow, state])
+
+  const openPage = (next: PassagePage) => readNow(null, next)
+  const toggle = () => state.kind === 'closed' ? readNow() : close()
+  const reload = () => readNow(choice, page, { kind: 'open', cursor: choice && anchor })
 
   const end = cablePassageEndOf(props.toJack)
   const recordNotes = [
@@ -225,13 +280,20 @@ export function CablePassageLog(props: CablePassageLogProps) {
           return html`<p className="pb-cable-passages-note" role="alert">${cablePassagesFailedText(outcome.detail)}</p>`
         }
         if (event === null && outcome.newest.length === 0) {
-          return html`<p className="pb-cable-passages-note">${CABLE_PASSAGES_TEXT.none}</p>${recordNoteLines}`
+          return html`<p className="pb-cable-passages-note" role="status">${Object.keys(page.filters).length
+            ? '조건에 맞는 통과 기록이 없습니다.' : CABLE_PASSAGES_TEXT.none}</p>${recordNoteLines}`
         }
         const visible = event === null ? outcome.newest : outcome.newest.filter(line => line.event?.ref === event)
         return html`
           ${recordNoteLines}
+          ${state.stale && html`<p role="alert">갱신 실패 · 직전 조회 결과를 표시 중입니다. ${state.stale}</p>`}
+          ${event === null && html`
+            <${PassagePages} page=${page} cursor=${outcome.currentCursor} next=${outcome.nextCursor} open=${openPage} />
+          `}
           ${outcome.total > outcome.newest.length && html`
-            <p className="pb-cable-passages-note">${cablePassagesCountText(outcome.newest.length, outcome.total)}</p>
+            <p className="pb-cable-passages-note">${page.cursors.length || Object.keys(page.filters).length
+              ? `이 페이지 ${outcome.newest.length}건 · 케이블 전체 ${outcome.total}건`
+              : cablePassagesCountText(outcome.newest.length, outcome.total)}</p>
           `}
           ${queuedNotes(outcome).map((note) => html`
             <p key=${note} className="pb-cable-passages-note" role="status" data-testid="pb-cable-passages-queued-note">
@@ -241,7 +303,21 @@ export function CablePassageLog(props: CablePassageLogProps) {
           ${event !== null && html`
             <div className="pb-passage-selection">
               <strong>이 케이블에서 같은 사건을 받은 기록</strong>
-              <button type="button" className="pb-btn" onClick=${() => choose(null)}>전체 기록 보기</button>
+              <button type="button" className="pb-btn" onClick=${() => {
+                pending.current?.abort()
+                pending.current = null
+                dirty.current = false
+                choose(null)
+              }}>전체 기록 보기</button>
+              ${anchor && html`
+                <button type="button" className="pb-btn" aria-pressed=${live} onClick=${() => {
+                  if (!live) { reload(); return }
+                  pending.current?.abort()
+                  pending.current = null
+                  dirty.current = false
+                  setLive(false)
+                }}>${live ? '자동 갱신 켜짐' : '최신 턴부터 다시 추적'}</button>
+              `}
               ${visible.length === 0
                 ? html`<span role="status">이 사건이 최근 통과 기록 목록을 벗어났습니다.</span>`
                 : html`<span>같은 사건을 받은 기록입니다. 대기 중인 사건도 열람할 수 있는 최근 턴에서 이전 시도를 확인합니다.</span>`}
@@ -253,7 +329,8 @@ export function CablePassageLog(props: CablePassageLogProps) {
           `}
           ${props.evidence && choice && visible.length > 0 && html`
             <${RunTrace} key=${choice.event} read=${props.evidence} lines=${visible} from=${fromJack}
-              choice=${choice} choose=${choose}
+              choice=${choice} choose=${choose} live=${live}
+              earlier=${anchor ? (line: CablePassageLine) => readNow(choice, page, { kind: 'older', lines: outcome, line }) : undefined}
               label=${props.fromLabel ?? fromJack} names=${props.channelNames} />
           `}
           <ol className="pb-cable-passages-list">
@@ -274,7 +351,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
                   ${line.event && event === null ? html`
                     <button type="button" className="pb-cable-passage-subject"
                       title="이 사건의 전달과 처리 보기" aria-describedby=${`${id}-keeper ${id}-state ${id}-at`}
-                      onClick=${() => readNow(passageChoice(line))}>
+                      onClick=${() => readNow(passageChoice(line), page, { kind: 'open', cursor: outcome.currentCursor })}>
                       ${line.channelId === null ? line.subjectKey : channelText(line.channelId, props.channelNames)}
                     </button>
                   ` : html`
@@ -324,6 +401,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
     </button>
     ${open && html`
       <div className="pb-cable-passages" data-testid="pb-cable-passages" role="region" aria-label=${CABLE_PASSAGES_TEXT.region}>
+        ${event === null && html`<${PassageSearch} page=${page} open=${openPage} />`}
         ${body}
         ${event !== null && (state.kind === 'failed' || (state.kind === 'read' && state.outcome.kind === 'unreadable')) && html`
           <button type="button" className="pb-btn" onClick=${() => readNow()}>전체 기록 보기</button>
@@ -333,7 +411,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
           className="pb-btn pb-btn--sm pb-cable-passages-reread"
           data-testid="pb-cable-passages-reread"
           disabled=${state.kind === 'reading'}
-          onClick=${() => readNow(choice)}
+          onClick=${reload}
         >
           ${CABLE_PASSAGES_TEXT.reread}
         </button>

@@ -21,30 +21,24 @@ let each write items =
 ;;
 
 let write_entry db (entry : index_entry) =
-  let* () =
-    Sql.run db ~operation:"write an index entry"
-      "INSERT OR REPLACE INTO world_index(entry_id, kind, title, uri, summary, facets_json, \
-       sha256, updated_seq) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
-      Sqlite3.Data.
-        [ TEXT entry.entry_id
-        ; TEXT (index_entry_kind_to_string entry.kind)
-        ; TEXT entry.title
-        ; TEXT entry.uri
-        ; TEXT entry.summary
-        ; TEXT (World_memory_rows.facets_to_text entry.facets)
-        ; opt_text entry.sha256
-        ; World_memory_db.int entry.updated_seq
-        ]
-  in
-  World_memory_search.replace_entry db entry
+  Sql.run db ~operation:"write an index entry"
+    "INSERT OR REPLACE INTO world_index(entry_id, kind, title, uri, summary, facets_json, \
+     sha256, updated_seq) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+    Sqlite3.Data.
+      [ TEXT entry.entry_id
+      ; TEXT (index_entry_kind_to_string entry.kind)
+      ; TEXT entry.title
+      ; TEXT entry.uri
+      ; TEXT entry.summary
+      ; TEXT (World_memory_rows.facets_to_text entry.facets)
+      ; opt_text entry.sha256
+      ; World_memory_db.int entry.updated_seq
+      ]
 ;;
 
 let remove_entry db (entry : index_entry) =
-  let* () =
-    Sql.run db ~operation:"remove an index entry" "DELETE FROM world_index WHERE entry_id = ?1"
-      [ Sqlite3.Data.TEXT entry.entry_id ]
-  in
-  World_memory_search.remove_entry db entry
+  Sql.run db ~operation:"remove an index entry" "DELETE FROM world_index WHERE entry_id = ?1"
+    [ Sqlite3.Data.TEXT entry.entry_id ]
 ;;
 
 let entry_of_input ({ entry_id; kind; title; uri; summary; facets; sha256 } : input) ~seq =
@@ -98,7 +92,9 @@ let sync_on db ~now ~actor ~unread (inputs : input list) =
              (List.length inputs))
         ~actor ~now
   in
-  let+ digest, digest_changed = World_memory_digest.commit_on db ~now ~actor in
+  let* inventory = World_memory_rows.index_inventory db in
+  let* () = World_memory_search.reconcile db inventory in
+  let+ digest, digest_changed = World_memory_digest.commit_inventory_on db ~now ~actor inventory in
   written, removed, digest, digest_changed
 ;;
 
@@ -114,6 +110,7 @@ let put ~base_path ~now ~actor input =
       let* seq = World_memory_db.next_seq db in
       let entry = entry_of_input input ~seq in
       let* () = write_entry db entry in
+      let* () = World_memory_search.replace_entry db entry in
       let+ () =
         World_memory_change_log.append db ~seq ~kind:Index_upserted ~evidence:None
           ~target_id:entry.entry_id

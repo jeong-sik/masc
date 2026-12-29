@@ -18,9 +18,14 @@ val update_fact : Sqlite3.db -> world_fact -> (unit, World_memory_db.error) resu
     remaining fact within the transaction that wrote it. *)
 
 val replace_entry : Sqlite3.db -> index_entry -> (unit, World_memory_db.error) result
-val remove_entry : Sqlite3.db -> index_entry -> (unit, World_memory_db.error) result
 (** An index entry is identified by its ID across resource kinds. A World
     fact with the same ID is independent. *)
+
+val reconcile :
+  Sqlite3.db -> World_memory_rows.index_inventory -> (unit, World_memory_db.error) result
+(** In the Curator's index transaction only, compare the complete shared
+    inventory with the FTS table. Retain one exact row per document and
+    repair missing, obsolete or duplicate projections. *)
 
 type hit =
   | Fact_hit of search_hit * world_fact

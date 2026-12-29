@@ -21,7 +21,9 @@ val sync
   -> input list
   -> (int * int * world_digest * bool, World_memory_db.error) result
 (** Makes the index hold these entries and no others, in one transaction, and
-    commits the digest. An entry that did not change is not written. [unread]
+    commits the digest. Also reconciles the derived search table against the
+    complete shared inventory. A repair alone neither changes an authoritative
+    entry nor advances its sequence or the digest revision. [unread]
     holds the entry ids whose source is there and did not open: their rows stay
     as they are. Returns how many entries were written and removed, the digest,
     and whether the digest changed. *)

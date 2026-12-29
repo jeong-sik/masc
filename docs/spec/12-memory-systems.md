@@ -671,6 +671,13 @@ row disagree with the record, the read fails. A resource replacing an
 earlier kind under one ID retires the previous search row. A World fact
 with the same ID occupies a separate namespace.
 
+The Curator index refresh, queued at server startup, reconciles the FTS
+table inside its write transaction. It uses the complete shared inventory
+read for the digest. It retains one matching copy, removes obsolete copies
+and restores missing rows, including entries kept because their source
+could not be opened. A repair alone consumes no fact revision, digest
+revision or change sequence. Keeper searches never run this repair.
+
 `keeper_workspace_memory_read` returns at most five search hits. On both
 backends, `total_matches` counts readable matches before the limit and
 `truncated` indicates more results. The first `all_terms_count` matches in the

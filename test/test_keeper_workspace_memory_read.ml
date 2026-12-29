@@ -165,12 +165,25 @@ let test_same_id_new_kind_and_stale_index () =
   List.iter (fun key ->
     check int key Json.(fact |> member key |> to_int) Json.(hit |> member key |> to_int))
     ["revision"; "updated_seq"];
+  let guide = {entry with entry_id = "wiki:port"; summary = "Tugboat schedule"} in
+  let sync now unread inputs =
+    Index.sync ~base_path ~now ~actor:keeper_name ~unread inputs |> world in
+  let _, _, original, _ = sync 5. [] [changed; guide] in
+  let cursor () =
+    Masc.World_memory_db.read ~base_path Masc.World_memory_db.cursor |> world |> Option.get in
+  let before = cursor () in
   let module Sqlite = Masc_sqlite3.Sqlite3 in
-  let db = Sqlite.db_open (Masc.World_memory_db.db_path ~base_path) in
-  Fun.protect ~finally:(fun () -> ignore (Sqlite.db_close db : bool)) (fun () ->
-    let rc = Sqlite.exec db
-        "UPDATE world_memory_fts SET body = 'Misdirected beacon' WHERE entry_type = 'world_fact'" in
-    if not (Sqlite.Rc.is_success rc) then fail (Sqlite.errmsg db));
+  let alter_index sql =
+    let db = Sqlite.db_open (Masc.World_memory_db.db_path ~base_path) in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite.db_close db : bool)) (fun () ->
+      let rc = Sqlite.exec db sql in
+      if not (Sqlite.Rc.is_success rc) then fail (Sqlite.errmsg db))
+  in
+  alter_index
+    "UPDATE world_memory_fts SET body = 'Misdirected beacon' WHERE entry_type = 'world_fact'; \
+         DELETE FROM world_memory_fts WHERE entry_type = 'artifact'; \
+         INSERT INTO world_memory_fts(entry_type,target_id,title,body,facets) \
+         SELECT entry_type,target_id,title,body,facets FROM world_memory_fts WHERE entry_type = 'wiki_page'";
   let refused = Reader.handle ~keeper_name ~base_path ~args:(lookup "beacon") in
   check bool "a different body cannot borrow the visible revision" true
     (refused.disposition = Tool_result.Failed Tool_result.Dependency_unavailable
@@ -179,7 +192,32 @@ let test_same_id_new_kind_and_stale_index () =
       ~base_path ~query:"beacon" ~limit:5) in
   check int "a hidden row cannot change the reader's result" 0 hidden.total_matches;
   check string "the actual fact remains readable" "Harbour beacon lit"
-    (field "claim" (Json.member "fact" (read base_path (detail fact_id))))
+    (field "claim" (Json.member "fact" (read base_path (detail fact_id))));
+  let repaired now =
+    (* Keep the unread guide. All authoritative rows are unchanged. *)
+    let written, removed, digest, changed_digest = sync now [guide.entry_id] [changed] in
+    check bool "repair has no semantic change" true
+      (written = 0 && removed = 0 && not changed_digest
+       && digest.digest_revision = original.digest_revision && cursor () = before);
+    check string "restored from the fact" "Harbour beacon lit" (field "body" (only "beacon"));
+    check bool "stale words have no match" true (matches "Misdirected" = []);
+    check string "restored the distinct resource" "artifact" (field "entry_type" (only "timetable"));
+    check string "one copy of the unread guide" guide.entry_id (field "target_id" (only "Tugboat"))
+  in
+  repaired 6.;
+  repaired 7.;
+  (* An older reader must not silently discard a kind it cannot interpret.
+     Even the authoritative removals staged by the batch must roll back. *)
+  alter_index
+    "INSERT INTO world_memory_fts(entry_type,target_id,title,body,facets) \
+     VALUES ('unrecognized','new-kind','heading','other document','')";
+  check bool "unknown format refuses the refresh" true
+    (Result.is_error (Index.sync ~base_path ~now:8. ~actor:keeper_name ~unread:[] []));
+  check int "no sequence consumed by failed reconciliation" before (cursor ());
+  let entries = read base_path index |> items "index" in
+  check (list string) "the authoritative entries survived the failed prune"
+    (List.sort String.compare [guide.entry_id; changed.entry_id])
+    (List.map (field "entry_id") entries |> List.sort String.compare)
 ;;
 
 let test_shared_read_confirms_its_audience () =

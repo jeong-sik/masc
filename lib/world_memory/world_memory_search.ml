@@ -13,7 +13,8 @@ type document =
   }
 
 (* The row on disk is an index, so its text must agree with the visible
-   subject before it can be returned with that subject's version. *)
+   subject before it can be returned with that subject's version. A format
+   change here reaches old rows at the next Curator index refresh. *)
 let document = function
   | Shared_fact fact ->
     { kind = Fts_world_fact; id = fact.fact_id
@@ -34,25 +35,68 @@ let remove db ~kind ~target_id =
     Sqlite3.Data.[ TEXT (fts_entry_kind_to_string Fts_world_fact); TEXT target_id ]
 ;;
 
+let insert_sql =
+  "INSERT INTO world_memory_fts(entry_type, target_id, title, body, facets) \
+   VALUES (?1, ?2, ?3, ?4, ?5)"
+;;
+
+let values {kind; id; title; body; facets} =
+  Sqlite3.Data.[ TEXT (fts_entry_kind_to_string kind); TEXT id; TEXT title; TEXT body; TEXT facets ]
+;;
+
 let replace db subject =
-  let {kind; id = target_id; title; body; facets} = document subject in
-  let* () = remove db ~kind ~target_id in
-  Sql.run db ~operation:"write a search row"
-    "INSERT INTO world_memory_fts(entry_type, target_id, title, body, facets) \
-     VALUES (?1, ?2, ?3, ?4, ?5)"
-    Sqlite3.Data.[ TEXT (fts_entry_kind_to_string kind); TEXT target_id; TEXT title; TEXT body; TEXT facets ]
+  let row = document subject in
+  let* () = remove db ~kind:row.kind ~target_id:row.id in
+  Sql.run db ~operation:"write a search row" insert_sql (values row)
 ;;
 
 let update_fact db (fact : world_fact) =
-  if is_active_lifecycle fact.lifecycle && not (is_private_scope fact.scope)
-  then replace db (Shared_fact fact)
+  if is_indexable_fact fact then replace db (Shared_fact fact)
   else remove db ~kind:Fts_world_fact ~target_id:fact.fact_id
 ;;
 
-let replace_entry db entry = replace db (Resource entry)
-let remove_entry db (entry : index_entry) =
-  remove db ~kind:(Fts_indexed entry.kind) ~target_id:entry.entry_id
+(* The first five columns are the same for reconciliation and lookup. *)
+let row_key stmt =
+  let+ kind = Sqlite3.column_text stmt 0
+      |> World_memory_rows.known ~what:"search row kind" fts_entry_kind_of_string in
+  kind, Sqlite3.column_text stmt 1
 ;;
+
+let matches (row : document) stmt =
+  let text = Sqlite3.column_text stmt in
+  String.equal row.title (text 2) && String.equal row.body (text 3) && String.equal row.facets (text 4)
+;;
+
+let reconcile db ({shared_facts = facts; resources = entries} : World_memory_rows.index_inventory) =
+  let pending = Hashtbl.create (List.length facts + List.length entries) in
+  let expect subject =
+    let row = document subject in
+    Hashtbl.replace pending (row.kind, row.id) row
+  in
+  List.iter (fun fact -> expect (Shared_fact fact)) facts;
+  List.iter (fun entry -> expect (Resource entry)) entries;
+  (* Finish scanning before modifying the virtual table. Only the first
+     exact copy consumes its key. A stale copy never hides a later good one. *)
+  let* obsolete =
+    Sql.fold db ~operation:"compare World search rows"
+      "SELECT entry_type, target_id, title, body, facets, rowid FROM world_memory_fts"
+      [] ~init:[] (fun obsolete stmt ->
+        let* key = row_key stmt in
+        match Hashtbl.find_opt pending key with
+        | Some row when matches row stmt ->
+          Hashtbl.remove pending key;
+          Ok obsolete
+        | Some _ | None -> Ok ([Sqlite3.column stmt 5] :: obsolete))
+  in
+  let* () =
+    Sql.run_each db ~operation:"retire obsolete World search rows"
+      "DELETE FROM world_memory_fts WHERE rowid = ?1" (List.to_seq obsolete)
+  in
+  Sql.run_each db ~operation:"restore World search rows" insert_sql
+    (Hashtbl.to_seq_values pending |> Seq.map values)
+;;
+
+let replace_entry db entry = replace db (Resource entry)
 
 let max_query_bytes = 2_048
 let max_words = 16
@@ -129,15 +173,12 @@ let visible_subject ~reads_keeper db =
 ;;
 
 let observe_row ~visible ~terms scan stmt =
-  let text = Sqlite3.column_text stmt in
-  let* entry_type =
-    text 0 |> World_memory_rows.known ~what:"search row kind" fts_entry_kind_of_string
-  in
-  match visible entry_type (text 1) with
+  let* entry_type, target_id = row_key stmt in
+  match visible entry_type target_id with
   | None -> Ok ()
   | Some subject ->
-    let {kind = expected; id = target_id; title; body; facets} = document subject in
-    if expected <> entry_type || title <> text 2 || body <> text 3 || facets <> text 4 then
+    let ({kind = expected; id = _; title; body; facets} as row) = document subject in
+    if expected <> entry_type || not (matches row stmt) then
       Error (World_memory_db.Invalid_state "World search row disagrees with the current record")
     else
       let+ full_text = Fts5_query.full_text_score stmt 5 |> World_memory_db.invalid in

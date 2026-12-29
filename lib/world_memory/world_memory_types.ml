@@ -291,6 +291,10 @@ let private_scope_owner = function
 
 let is_private_scope scope = Option.is_some (private_scope_owner scope)
 
+let is_indexable_fact (fact : world_fact) =
+  is_active_lifecycle fact.lifecycle && not (is_private_scope fact.scope)
+;;
+
 (* 0 is the lifecycle a fact is most trusted in. *)
 let lifecycle_rank = function
   | Canonical -> 0

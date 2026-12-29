@@ -137,6 +137,9 @@ val private_scope_owner : scope -> string option
     workspace-shared digests, FTS indices, or sibling Keeper views. *)
 val is_private_scope : scope -> bool
 
+val is_indexable_fact : world_fact -> bool
+(** Active and shared. A reader still needs permission from all proponents. *)
+
 (** True when [id] is a World Memory fact identifier ([wf-...]), as opposed to
     a Keeper-local Memory OS fact ID. *)
 val is_world_fact_id : string -> bool

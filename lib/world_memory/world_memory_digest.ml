@@ -196,10 +196,8 @@ let store db ~now ~actor ~header (digest : world_digest) =
     ~summary:header ~actor ~now
 ;;
 
-let commit_on db ~now ~actor =
-  let* facts = World_memory_rows.facts ~include_inactive:false db in
-  let facts = List.filter (fun (fact : world_fact) -> not (is_private_scope fact.scope)) facts in
-  let* entries = World_memory_rows.index db in
+let commit_inventory_on db ~now ~actor
+    ({shared_facts = facts; resources = entries} : World_memory_rows.index_inventory) =
   let* latest = World_memory_rows.latest_digest db in
   let revision =
     Option.fold latest ~none:1 ~some:(fun (latest : world_digest) -> latest.digest_revision + 1)
@@ -210,6 +208,11 @@ let commit_on db ~now ~actor =
   | Some _ | None ->
     let+ () = store db ~now ~actor ~header next in
     next, true
+;;
+
+let commit_on db ~now ~actor =
+  let* inventory = World_memory_rows.index_inventory db in
+  commit_inventory_on db ~now ~actor inventory
 ;;
 
 let commit ~base_path ~now ~actor () =

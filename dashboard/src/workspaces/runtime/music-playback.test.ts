@@ -961,9 +961,13 @@ it('keeps the inspected passage under the mouse and preserves unapplied properti
   const { field, files } = await studio(kept.open(), 'Keys', kept.reply)
   const { roll, pointer } = notesOf(field)
   const key = (key: string) => roll.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
-  const wheel = (options: WheelEventInit) => roll.dispatchEvent(new WheelEvent('wheel', {
-    clientX: 262, clientY: 150, deltaY: 100, cancelable: true, ...options,
-  }))
+  const wheel = (options: MouseEventInit) => {
+    const mouse = { clientX: 262, clientY: 150, altKey: false, shiftKey: false, ...options }
+    const event = new WheelEvent('wheel', { deltaY: 100, cancelable: true, ...mouse })
+    // happy-dom's WheelEvent extends UIEvent and drops the MouseEvent fields.
+    if (!('clientX' in event)) Object.assign(event, mouse)
+    return roll.dispatchEvent(event)
+  }
   const click = (x: number, y = 150) => {
     pointer('pointerdown', x, y)
     pointer('pointerup', x, y)

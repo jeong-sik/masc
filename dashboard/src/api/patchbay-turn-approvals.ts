@@ -6,11 +6,11 @@ import { fetchRelaySnapshot } from '../core/relay-environment'
 import type { ApprovalQueuePhase, GateDecisionSource } from '../types/gate'
 import { mapRelayApprovalQueuePhase, mapRelayDecisionKind, mapRelayDecisionSource } from './dashboard-gate-read'
 
-// No inputs, prompts or decision text. Do not retain the other Keepers'
-// decisions in the dashboard store or HTTP cache.
+// The server scopes both reads before pagination. The browser still
+// verifies each witness and keeps the turn identity out of the URL.
 const query = graphql`
-  query PatchbayTurnApprovalsQuery {
-    dashboardGate {
+  query PatchbayTurnApprovalsQuery($turn: DashboardGateTurnInput!) {
+    dashboardGate(forTurn: $turn) {
       approvalQueue {
         __typename
         ... on DashboardGateApprovalQueueReady {
@@ -63,7 +63,8 @@ export interface TurnApprovals {
 }
 
 export async function readTurnApprovals(keeper: string, ref: string, signal: AbortSignal): Promise<TurnApprovals | null> {
-  const result = await fetchRelaySnapshot<PatchbayTurnApprovalsQuery>(query, {}, { signal, noStore: true })
+  const result = await fetchRelaySnapshot<PatchbayTurnApprovalsQuery>(query,
+    { turn: { keeperName: keeper, turnRef: ref } }, { signal, privateVariables: true })
   if (!result.ok) return null
   const { approvalQueue, recentResolved } = result.value.dashboardGate
   const rows = new Map<string, TurnApproval>()

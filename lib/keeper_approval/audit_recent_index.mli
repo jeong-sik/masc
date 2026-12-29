@@ -14,8 +14,6 @@ val malformed_row_detail :
 type t
 type refusal
 
-val empty : t
-
 type advance =
   | Advanced of t * refusal option
       (** [refusal] is the newest listing or file this read could not see;
@@ -31,8 +29,11 @@ val advance : Dated_jsonl.t -> t -> (advance, string) result
 (** Read the day files written since [t] last read them. Unchanged files are
     only [lstat]ed; a changed file is read once from its first byte. *)
 
-val rebuild : Dated_jsonl.t -> (t * refusal option, string) result
-(** {!advance} from {!empty}. *)
+val rebuild :
+  is_resolution:(Yojson.Safe.t -> bool) ->
+  Dated_jsonl.t -> (t * refusal option, string) result
+(** Build both the ordinary window and the window of decisions from the
+    same files. Subsequent advances use the same event classifier. *)
 
 val select :
   t ->
@@ -43,14 +44,17 @@ val select :
 (** The [n] newest rows of [keeper_name], or of the whole store, newest first.
     [n] is at most {!max_rows}. *)
 
+type keeper_window = All_events | Resolutions
+
 val select_with_omission :
   t ->
   refused:refusal option ->
-  keeper_name:string option ->
+  keeper_name:string ->
+  window:keeper_window ->
   n:int ->
   (Yojson.Safe.t list * float option, string) result
-(** As {!select}, with the newest timestamp displaced by the index capacity,
-    independent of the requested row count. *)
+(** Select a Keeper's events or just their decisions, with the newest
+    timestamp displaced from that window by the index capacity. *)
 
 val keeper_names : t -> string list
 (** Every Keeper name present in the indexed store (including any trailing

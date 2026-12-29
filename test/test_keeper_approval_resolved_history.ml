@@ -162,6 +162,32 @@ let test_scoped_window_accounts_for_out_of_order_appends base_path =
     (page 30).resolved_scan_exhausted
 ;;
 
+let test_turn_decisions_survive_queue_noise base_path =
+  let turn_ref = Ids.Turn_ref.make ~trace_id:"request-a" ~absolute_turn:7 in
+  let operation_id = Keeper_operation_id.of_string "op-7" |> Result.get_ok in
+  let origin = Keeper_approval_origin.direct_operation ~operation_id ~turn_ref in
+  let extra = ["origin", Keeper_approval_origin.to_yojson origin] in
+  let selected () =
+    match Audit.list_recent_resolved_where ~base_path ~now_ts:now ~turn_ref:(Some turn_ref)
+            ~reads_keeper:(String.equal "beta") ~limit:1 ~window_minutes:60 with
+    | Ok history -> history
+    | Error error -> fail (Audit.read_error_to_string error)
+  in
+  seed_resolved ~base_path ~ts:(now -. minutes 5) ~id:"original" ~extra ();
+  seed_resolved ~base_path ~ts:(now -. minutes 3) ~id:"other-keeper" ~keeper:"alpha" ~extra ();
+  seed_resolved ~base_path ~ts:(now -. minutes 2) ~id:"unattributed" ();
+  seed_noise ~base_path ~ts:now ~count:Audit.read_recent_max_rows;
+  let first = selected () in
+  check (list string) "summary traffic cannot displace the original decision" ["original"] (ids first);
+  check bool "only omitted resolutions count" false first.resolved_scan_exhausted;
+  for n = 1 to Audit.read_recent_max_rows do
+    seed_resolved ~base_path ~ts:now ~id:("later-" ^ string_of_int n) ()
+  done;
+  let later = selected () in
+  check (list string) "no unrelated decision stands in for an older turn" [] (ids later);
+  check bool "the decision window itself was exhausted" true later.resolved_scan_exhausted
+;;
+
 let test_scoped_window_follows_retention base_path =
   let previous_day = now -. minutes 1440 in
   (* The newest displaced timestamp belongs to the file removed first. *)
@@ -582,6 +608,8 @@ let () =
     ; ( "bounds"
       , [ test_case "out-of-order writes at the scoped window boundary" `Quick
             (with_store test_scoped_window_accounts_for_out_of_order_appends)
+        ; test_case "a turn's decision stays visible through intervening summary writes" `Quick
+            (with_store test_turn_decisions_survive_queue_noise)
         ; test_case "retention keeps the remaining omission" `Quick
             (with_store test_scoped_window_follows_retention)
         ; test_case "scope before pagination and counts" `Quick

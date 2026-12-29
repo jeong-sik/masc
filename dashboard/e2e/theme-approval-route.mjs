@@ -117,6 +117,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
         }] } })
     }
     if (op === 'PatchbayTurnApprovalsQuery') {
+      assert.deepEqual(vars.turn, { keeperName: keeper, turnRef })
       const decision = { keeperName: keeper, toolName: 'outside_text_auto', heldTool: 'keeper_surface_post',
         decisionSource: 'HUMAN_OPERATOR', decisionKind: 'REJECT', approvalId: 'checked', turnRef, resolvedAt: 1782522107 }
       return answer({ dashboardGate: {

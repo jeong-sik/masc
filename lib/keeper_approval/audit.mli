@@ -235,12 +235,16 @@ val list_recent_resolved_where :
   base_path:string ->
   now_ts:float ->
   reads_keeper:(string -> bool) ->
+  turn_ref:Ids.Turn_ref.t option ->
   limit:int ->
   window_minutes:int ->
   (resolved_history, read_error) result
 (** As {!list_recent_resolved_for_keepers}, selecting every Keeper present in
     the audit store that [reads_keeper] admits (including Keepers whose meta
-    snapshot is no longer persisted). When no Keeper matches, any unreadable
+    snapshot is no longer persisted). With [turn_ref], use the decision
+    window and match the recorded origin before counting or paginating.
+    The caller restricts [reads_keeper] to that one authorized Keeper.
+    When no Keeper matches, any unreadable
     listing, malformed JSON line, or unowned row still reports [Error]. *)
 
 module For_testing : sig

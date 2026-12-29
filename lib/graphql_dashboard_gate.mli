@@ -7,8 +7,9 @@
 
 (** Per-Keeper access for one [Query.dashboardGate] request. Every row of
     [approvalQueue], [recentResolved], and [approvalRules] is filtered through
-    [reads_keeper]. A resolved approval's [turnRef] only identifies the
-    recorded physical turn on its request. The [decision_route] of a visible request determines who
+    [reads_keeper]. [forTurn] selects one authorized Keeper and narrows
+    queue and decisions to its exact request origin before pagination.
+    The [decision_route] of a visible request determines who
     can act on it and whether to expose its unmasked [originalInputJson]. *)
 type authorized =
   { config : Workspace.config

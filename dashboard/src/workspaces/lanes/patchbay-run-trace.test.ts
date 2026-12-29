@@ -41,7 +41,7 @@ describe('following a saved Keeper input to its own turn', () => {
       phase: 'HUMAN_REQUIRED', waitsForPerson: true }
     const decision = { approvalId: 'review-0', keeperName: keeper, turnRef: attempt.ref, toolName: 'outside_text',
       heldTool: 'post_draft', resolvedAt: at + 7, decisionKind: 'REJECT', decisionSource: 'HUMAN_OPERATOR' }
-    let gateReads = 0
+    const gateReads: unknown[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const query = parseGraphqlRequest(input, init)
       const json = (data: unknown) => Response.json({ data })
@@ -59,7 +59,7 @@ describe('following a saved Keeper input to its own turn', () => {
         } })
       }
       if (query?.op === 'PatchbayTurnApprovalsQuery') {
-        gateReads++
+        gateReads.push(query.vars.turn)
         return json({ dashboardGate: {
           approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: [waits,
             { ...waits, approvalId: decision.approvalId, origin: { turnRef: attempt.ref } }] },
@@ -90,11 +90,12 @@ describe('following a saved Keeper input to its own turn', () => {
     expect(history).toEqual([])
     await press(rack.getByRole('button', { name: '기록으로 따라가기' }))
     const log = within(await rack.findByTestId('pb-cable-passages'))
-    expect(gateReads).toBe(0)
+    expect(gateReads).toEqual([])
     await press(log.getByRole('button', { name: '#team' }))
     const trace = within(await log.findByRole('region', { name: '실행 기록' }))
     expect((await trace.findByRole('link')).getAttribute('href')).toBe('#' + inboxItemPath('channel_gate', waits.approvalId))
     expect(history).toEqual([null, event])
+    expect(gateReads).toEqual([{ keeperName: keeper, turnRef: waits.origin.turnRef }])
     expect(calls).toEqual([])
     const rows = () => trace.getByRole('list', { name: '이 턴의 승인과 도구 기록' })
     expect(rows().textContent).toContain('send_report')
@@ -102,6 +103,7 @@ describe('following a saved Keeper input to its own turn', () => {
     await act(async () => { fireEvent.change(trace.getByRole('combobox'), { target: { value: attempt.ref } }) })
     await waitFor(() => expect(rows().textContent).toContain('read_thread'))
     expect(calls).toEqual([attempt.ref])
+    expect(gateReads.at(-1)).toEqual({ keeperName: keeper, turnRef: attempt.ref })
     expect(rows().textContent).toContain('post_draft')
     expect(trace.queryByRole('link')).toBeNull()
     expect(rows().textContent).not.toMatch(/hidden_|send_report|private-/)

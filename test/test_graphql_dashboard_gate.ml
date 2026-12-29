@@ -798,6 +798,18 @@ let test_pending_queue_and_unavailable () =
     "origin turnRef"
     "trace-abc#5"
     (item |> member "origin" |> member "turnRef" |> to_string);
+  let pending_for reference =
+    Printf.sprintf {|{ dashboardGate(forTurn: { keeperName: "gate-fixture-keeper", turnRef: "%s" }) {
+      approvalQueue { ... on DashboardGateApprovalQueueReady { items { approvalId } } }
+    } }|} reference
+    |> exec_ok ~config
+    |> member "data" |> member "dashboardGate" |> member "approvalQueue"
+    |> member "items" |> to_list |> List.map (fun row -> row |> member "approvalId" |> to_string)
+  in
+  Alcotest.(check (list string)) "the pending request belongs to its original turn"
+    [item |> member "approvalId" |> to_string] (pending_for "trace-abc#5");
+  Alcotest.(check (list string)) "no pending request from a different trace"
+    [] (pending_for "trace-elsewhere#5");
   Alcotest.(check string)
     "origin operationId"
     "op-gate-42"
@@ -1119,6 +1131,24 @@ let test_recent_resolved_paging_and_clamping () =
   Alcotest.(check (list (option string))) "a matching counter cannot invent a missing trace"
     [None; Some (Ids.Turn_ref.to_string turn_ref)]
     (List.map (fun item -> item |> member "turnRef" |> to_string_option) items);
+  let scoped reference = Printf.sprintf
+    {|{ dashboardGate(limit: 1, forTurn: { keeperName: "gate-fixture-keeper", turnRef: "%s" }) {
+      recentResolved { ... on DashboardGateRecentResolvedReady {
+        items { approvalId } page { matched truncated }
+      } }
+    } }|} reference
+  in
+  let selected = scoped (Ids.Turn_ref.to_string turn_ref) in
+  let exact = exec_ok ~config selected |> member "data" |> member "dashboardGate" |> member "recentResolved" in
+  Alcotest.(check (list string)) "turn filter precedes the one-row limit"
+    ["ap-mid"] (exact |> member "items" |> to_list |> List.map (fun item -> item |> member "approvalId" |> to_string));
+  Alcotest.(check int) "other turns do not count" 1 (exact |> member "page" |> member "matched" |> to_int);
+  Alcotest.(check bool) "other turns do not truncate" false
+    (exact |> member "page" |> member "truncated" |> to_bool);
+  Alcotest.(check bool) "unreadable Keeper is refused" true
+    (errors_of (exec_raw ~config ~reads_keeper:(Fun.const false) selected) <> []);
+  Alcotest.(check bool) "a malformed turn cannot widen the read" true
+    (errors_of (exec_raw ~config (scoped "broken")) <> []);
   Alcotest.(check string) "decisionKind REJECT" "REJECT" (second |> member "decisionKind" |> to_string);
   Alcotest.(check string) "decisionReason" "needs review" (second |> member "decisionReason" |> to_string);
   Alcotest.(check string) "decisionSource" "HUMAN_OPERATOR" (second |> member "decisionSource" |> to_string);

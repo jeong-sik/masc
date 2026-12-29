@@ -1,0 +1,50 @@
+{
+  "base": "064cb464de7754ead25f04cebc2e81da01f21d6b",
+  "head": "0c9b7ffe05d6c8cb81da93a263a23ec551a80034",
+  "files": {
+    "player.ts": {
+      "base": "3557e6af1f3c689d22bda96bdedc3c21d8d1954a",
+      "change": "be4d983959b296cc8a7d4963d149844606d07d8b",
+      "table": [
+        [
+          469,
+          4
+        ],
+        [
+          318,
+          1,
+          "      const smf = readSmf(midi)"
+        ],
+        [
+          314,
+          2,
+          "      this.made = making.catch(() => null)"
+        ],
+        [
+          270,
+          1
+        ],
+        [
+          164,
+          2,
+          "  private made: Promise<unknown> = Promise.resolve()"
+        ],
+        [
+          8,
+          1,
+          "import { readSmf } from './smf'"
+        ]
+      ]
+    },
+    "smf.ts": {
+      "base": "01fd3902e8d7f9b923c408a4211bbdb30872a521",
+      "change": "25eec977af4866f89775a08f75d370ccfddfdb57",
+      "table": [
+        [
+          157,
+          23
+        ]
+      ]
+    }
+  }
+}

@@ -968,8 +968,11 @@ python3 -B scripts/radio-aircheck.py --port 19425 --channel main --seconds 30 --
 
 The command copies both live streams to `tv.mp4` and `radio.m4a` without
 re-encoding. When available, it runs the post-capture decoders with
-lower scheduling priority using nice. It writes sizes, digests, decoded frame counts, measured
-integrated loudness and true peak to `measurement.json`. Null loudness
+lower scheduling priority using nice. It checks the resolution, frame rate,
+decoded picture count, sample rate, channels and AAC block count against
+the requested duration and the studio settings. It counts video frames
+during the black and freeze checks. It writes the analysis time, sizes,
+digests, decoded frame counts, integrated loudness and true peak to `measurement.json`. Null loudness
 denotes a non-finite meter reading. Start and end differences are
 container timestamps. The counters under `while_recording` cover the wall
 time of the capture. The first recorded frames can predate that interval
@@ -1011,19 +1014,27 @@ python3 -B scripts/radio-aircheck.py --port 19425 --channel main --rtmp-port 193
 SRT uses caller mode and sends MPEG-TS. It flushes each packet and allows
 one second for unsent data when closing a timed relay. See the
 [FFmpeg SRT options](https://ffmpeg.org/ffmpeg-protocols.html#srt).
-RTMP publishes FLV to
+For RTMP the relay requests [per-packet flushing](https://ffmpeg.org/ffmpeg-formats.html#Format-Options)
+and [TCP_NODELAY](https://ffmpeg.org/ffmpeg-protocols.html#rtmp).
+It publishes FLV to
 `rtmp://127.0.0.1:1935/live/main` in this example. Both copy the H.264
 and AAC tracks at playback speed from the newest complete HLS segment.
 Allow for segmentation and player buffering. Only loopback is supported.
 No platform accounts, external destinations or stream keys are needed.
 Choose an ingest server whose onward distribution you control.
 
-Add `--seconds 60` for a bounded run. An open-ended relay stops on
+Add `--seconds 60` for a bounded run. A timed RTMP relay accepts one
+local FFmpeg connection on a temporary loopback port. After sending
+the final packet it closes the write side and lets the receiver finish
+acknowledging queued data for up to eight seconds. The elapsed time
+includes this wait. A receiver that closes early or fails to finish
+makes the command fail. An open-ended relay stops on
 Ctrl+C, publisher loss, revoked output, stalled transmission or downstream
 failure. Start a new relay explicitly to follow a new sender. One failed
 downstream leaves the other receivers independent. Sender statistics
 cannot confirm reception. Pass `--links` to the disposable browser rehearsal
-to receive and decode both protocols and deliberately drop a third link.
+to decode both protocols, check a second RTMP reader limited to 0.87×
+and deliberately drop a fourth link.
 That rehearsal needs an FFmpeg build with the SRT and RTMP protocols.
 
 ### Compose a picture

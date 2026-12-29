@@ -328,7 +328,7 @@
   }
 
   function clearNowPlaying(keepStationCredit = false) {
-    relaySource(false);
+    if (!keepStationCredit) relaySource(false);
     $("np-kind").classList.remove("is-panel", "is-standby", "is-newsroom");
     for (const id of ["np-kind", "np-speaker", "np-title", "np-text", "up-next"]) {
       if (keepStationCredit && (id === "np-kind" || id === "np-title")) continue;

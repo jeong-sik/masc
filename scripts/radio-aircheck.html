@@ -76,6 +76,7 @@
   id("stamp").dateTime = data.started;
   id("stamp").textContent = new Date(data.started).toISOString().replace("T"," ").slice(0,19) + " UTC";
   id("title").textContent = data.channel + " · 수신 녹화 " + data.seconds_requested + "초";
+  add(id("meters"), "p", "수신 뒤 파일 분석에 " + data.measurement_seconds + "초가 걸렸습니다.");
   const picture = data.tv.streams.find(s => s.codec_type === "video");
   const sound = data.radio.streams[0];
   id("format").textContent = picture.width + " × " + picture.height + " · " + picture.nb_read_frames + " frames";

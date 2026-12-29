@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import runpy
 import subprocess
 import sys
 import time
@@ -61,6 +62,8 @@ def inspect_capture(folder: Path, profile: str, channels: int) -> dict:
     for output in ("tv", "radio"):
         sound = next(row for row in report[output]["streams"] if row["codec_type"] == "audio")
         assert (int(sound["sample_rate"]), sound["channels"]) == (48000, channels)
+        samples = audio if output == "tv" else radio
+        assert int(sound["nb_read_frames"]) * 1024 * channels == len(samples)
     # Compare both decoders sample by sample up to the last complete AAC
     # block in common. This also catches a silent audio-only output.
     common = min(len(audio), len(radio))
@@ -75,7 +78,8 @@ def inspect_capture(folder: Path, profile: str, channels: int) -> dict:
     ])
     width = 16 * 5 * 3
     frames = [raw[i:i + width] for i in range(0, len(raw), width)]
-    assert len(frames) == int(picture["nb_read_frames"])
+    assert len(frames) == int(picture["nb_read_frames"]) == 24 * fps
+    assert report["measurement_seconds"] > 0
     assert len(set(frames)) > 1, "The picture never changed"
     # Record the actual presentation times, including any edit list offset.
     stamps = json.loads(subprocess.check_output([
@@ -152,6 +156,22 @@ def inspect_capture(folder: Path, profile: str, channels: int) -> dict:
     (folder / "decoded.json").write_text(json.dumps(measurement, indent=2) + "\n")
     assert max(map(abs, deltas)) <= 1000 * (2 / fps + 1024 / 48000 + .01), deltas
     return measurement
+
+
+def reject_short_capture(script: Path, folder: Path, profile: str, channels: int) -> None:
+    # This file is playable, both tracks are present, and its metadata
+    # describes the four seconds it contains. It cannot fulfil a 16 s request.
+    (width, height), fps = FORMATS[profile]
+    source = {"width": width, "height": height, "fps": fps, "channels": channels}
+    measure = runpy.run_path(str(script))["measure"]
+    try:
+        measure(folder / "interrupted.mp4", 16, source, video=True)
+    except ValueError as exc:
+        if "incomplete video" not in str(exc):
+            raise
+        (folder / "short-capture.log").write_text(str(exc) + "\n")
+    else:
+        raise AssertionError("Accepted a partial recording")
 
 
 class OutputExercise:
@@ -310,6 +330,7 @@ class OutputExercise:
             if self.receivers:
                 receipts = await self.receivers
                 await asyncio.to_thread(compare, self.folder, FORMATS[self.format][1], receipts)
+                await asyncio.to_thread(reject_short_capture, path, self.folder, self.format, self.channels)
 
     async def close(self) -> None:
         if self.receivers:

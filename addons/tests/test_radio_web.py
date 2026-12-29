@@ -1277,6 +1277,10 @@ async function runAppTest() {
   assert.ok(!syncCalls.at(-1).opts?.retryNetwork);
 
   // The receiver owns the cut for an already playing station interval.
+  // Losing the relay should keep all of its credit until the deck stops.
+  song = { ...song, continuity: true };
+  await onAirIntervalFn();
+  assert.equal(els.get("relay-source").hidden, false);
   const grace = [];
   ctx.RadioPlayer.keepStationAudio = opts => { grace.push(opts?.grace); return true; };
   els.get("np-title").textContent = "Credited interval";
@@ -1287,12 +1291,14 @@ async function runAppTest() {
   assert.strictEqual(els.get("live-state").textContent, "RECONNECTING");
   assert.deepStrictEqual(grace, [true, false]);
   assert.strictEqual(els.get("np-title").textContent, "Credited interval");
+  assert.equal(els.get("relay-source").hidden, false, "the credited file is still playing");
   assert.strictEqual(els.get("up-next-wrap").hidden, true);
   unavailable = 403;
   await onAirIntervalFn();
   assert.strictEqual(stopCalls, stops + 1);
   assert.strictEqual(interruptions.at(-1), false);
   assert.strictEqual(els.get("np-title").textContent, "");
+  assert.equal(els.get("relay-source").hidden, true, "a refusal retires the credit");
   ctx.RadioPlayer.keepStationAudio = () => false;
   unavailable = 503;
   await onAirIntervalFn();

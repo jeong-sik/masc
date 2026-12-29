@@ -143,6 +143,11 @@ describe('plugging cables on the rack', () => {
       await act(async () => { fireEvent.keyDown(hit, { key: 'Enter' }) })
       expect(hit.getAttribute('aria-pressed')).toBe('true')
       expect(document.activeElement).toBe(hit)
+      // Both sides of the Gate belong to the first route. Selecting its
+      // downstream cable shows that association without pinning the route.
+      const summary = rack.getByTestId('pb-flow-chip-1')
+      expect(summary.getAttribute('aria-current')).toBe('true')
+      expect(summary.getAttribute('aria-pressed')).toBe('false')
 
       await act(async () => { fireEvent.click(rack.getByRole('button', { name: '선택한 연결 보기' })) })
       const inspector = rack.getByRole('complementary', { name: '선택한 연결' })

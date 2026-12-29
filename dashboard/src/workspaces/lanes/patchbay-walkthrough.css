@@ -230,7 +230,7 @@
 }
 .pb-cable-strip .pb-route-text { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 
-@media (max-width: 650px) {
+@container (max-width: 650px) {
   .pb-bar2--flows { flex-wrap: wrap; padding: var(--sp-2) var(--sp-3); }
   .pb-bar2--flows .pb-bar-label { order: -2; }
   .pb-bar2--flows .pb-flow-activity {
@@ -255,7 +255,7 @@
   }
   .pb-flow-num { align-self: start; }
   .pb-flow-text { grid-column: 2 / -1; white-space: normal; }
-  .pb-flow-end { flex: 1 1 auto; overflow-wrap: anywhere; word-break: keep-all; }
+  .pb-flow-end { overflow-wrap: anywhere; word-break: keep-all; }
   .pb-flow-channels {
     grid-column: 2;
     max-width: none;
@@ -264,5 +264,6 @@
     word-break: keep-all;
   }
   .pb-flow-state { grid-column: 3; }
+  .pb-flows-toggle { min-height: var(--mobile-touch-target-min, 44px); }
   .pb-cable-strip .pb-seg-item { min-height: 36px; }
 }

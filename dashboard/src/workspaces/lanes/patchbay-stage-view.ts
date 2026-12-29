@@ -796,18 +796,17 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
             `)}
             <svg className="pb-stage-wires" width=${geometry.width} height=${geometry.height} data-testid="pb-stage-wires">
               <defs>
-                <marker id=${`${svgPrefix}-arrow-default`} viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-                  <path className="pb-stage-arrow pb-stage-arrow--default" d="M 1 1.5 L 8.5 5 L 1 8.5 L 3 5 Z" />
-                </marker>
-                <marker id=${`${svgPrefix}-arrow-addon`} viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-                  <path className="pb-stage-arrow pb-stage-arrow--addon" d="M 1 1.5 L 8.5 5 L 1 8.5 L 3 5 Z" />
-                </marker>
-                <marker id=${`${svgPrefix}-arrow-feedback`} viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-                  <path className="pb-stage-arrow pb-stage-arrow--feedback" d="M 1 1.5 L 8.5 5 L 1 8.5 L 3 5 Z" />
-                </marker>
-                <marker id=${`${svgPrefix}-arrow-selected`} viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                  <path className="pb-stage-arrow pb-stage-arrow--selected" d="M 1 1.5 L 8.5 5 L 1 8.5 L 3 5 Z" />
-                </marker>
+                ${['default', 'addon', 'feedback', 'selected'].map(tone => {
+                  // The default marker units multiply the arrowhead by the theme's wire thickness.
+                  const size = tone === 'selected' ? 21 : 17
+                  return html`
+                    <marker key=${tone} id=${`${svgPrefix}-arrow-${tone}`} viewBox="0 0 10 10"
+                      refX="7.5" refY="5" markerUnits="userSpaceOnUse" markerWidth=${size} markerHeight=${size}
+                      orient="auto-start-reverse">
+                      <path className=${`pb-stage-arrow pb-stage-arrow--${tone}`} d="M 1 1.5 L 8.5 5 L 1 8.5 L 3 5 Z" />
+                    </marker>
+                  `
+                })}
               </defs>
               ${wires.map(({ wire, d, from, to }) => {
                 const selected = props.selectedCableId === wire.cableId

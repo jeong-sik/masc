@@ -26,16 +26,17 @@
   gap: var(--sp-1);
   padding: var(--sp-2);
   flex: 1 1 auto;
+  background: var(--pb-bay-tint);
   /* Its jack row wraps, so its narrowest is one jack wide. */
   min-width: min-content;
 }
 
 .pb-bay-group--in {
-  background: var(--pb-in-tint);
+  --pb-bay-tint: var(--pb-in-tint);
 }
 
 .pb-bay-group--out {
-  background: var(--pb-out-tint);
+  --pb-bay-tint: var(--pb-out-tint);
 }
 
 .pb-bay[data-split="true"] .pb-bay-group--out {
@@ -74,6 +75,11 @@
 .pb-port[data-dimmed="true"] { opacity: 0.24; }
 
 .pb-port-label {
+  /* A cord from another row may cross this port. Keep the name and its
+     tooltip above the wires without covering the adjacent socket. */
+  z-index: 3;
+  background: linear-gradient(var(--pb-bay-tint), var(--pb-bay-tint)), var(--pb-surface);
+  border-radius: 2px;
   display: flex;
   flex-direction: column;
   align-items: center;

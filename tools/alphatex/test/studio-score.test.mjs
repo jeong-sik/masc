@@ -76,7 +76,9 @@ test('a silent bar and a string choice survive the library, a later Keeper save 
   const opened = await run({ op: 'open', id: copy.id })
   assert.equal(opened.parts[1].pan, 44)
   assert.equal(stringsFor(opened.sheet, opened.parts[0]).get('held'), 2)
-  assert.deepEqual(opened.sheet.sections, [{ ...range, ...chord }])
+  // The bar that was added is in the key of the bar before it, without its chord.
+  const { tonic, scale } = chord
+  assert.deepEqual(opened.sheet.sections, [{ ...range, ...chord }, { startTick: bar, endTick: 2 * bar, tonic, scale, chord: null }])
   assert.deepEqual(played(await read(run, copy.id)), [[40, 0, bar], [64, 0, bar]])
   const removed = await run({ op: 'save', id: copy.id, revision: copy.revision, parts: [{ ...lead, notes: [] }, bass] })
   assert.equal(stringsFor(removed.sheet, lead).size, 0)

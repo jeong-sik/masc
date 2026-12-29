@@ -112,6 +112,10 @@ class Installation(unittest.TestCase):
             raw["guests"][0]["state"] = "indeterminate"
             with self.assertRaises(ValueError):
                 sample(self.name)
+            raw["guests"] = None
+            pending = sample(self.name)
+            self.assertIsNone(pending["guests"])
+            self.assertEqual(pending["disk_total"], metrics["disk_total"])
             raw["guests"] = []
             raw["cpu_percent"] = None
             self.assertIsNone(sample(self.name)["cpu_percent"])
@@ -127,6 +131,25 @@ class Installation(unittest.TestCase):
             self.host["progress"]("private machine path")
             download(url, 2048, size)
         self.assertEqual(json.loads(out.getvalue()), {"step": "kernel", "received": 2048, "total": size})
+
+    def test_web_setup_distinguishes_an_installation_in_progress(self):
+        import fcntl
+
+        root = self.base / ".masc/ssh/firecracker"
+        root.mkdir(parents=True)
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        main = self.host["main"]
+        out = io.StringIO()
+        args = ["setup", "--base-path", str(self.base), "--source", "a" * 40 + "/clean", "--events"]
+        mask = os.umask(0o077)
+        self.addCleanup(os.umask, mask)
+        with (patch.dict(main.__globals__, supports_nested=Mock(return_value=True), shutil=Mock()),
+              patch.object(sys, "argv", args), redirect_stdout(out), self.assertRaises(ValueError)):
+            main()
+        self.assertEqual(json.loads(out.getvalue().splitlines()[-1]), {"step": "busy"})
+        self.assertEqual(list(root.iterdir()), [])
 
     def test_stopped_worker_reserves_its_port_and_key_creation_is_retryable(self):
         namespace = self.prepare.__globals__

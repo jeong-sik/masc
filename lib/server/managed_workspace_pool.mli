@@ -26,6 +26,13 @@ val change :
 (** Recheck the preference under the CLI's lock and the endpoint under the
     runtime writer lock. Preserve existing assignments and independently managed defaults. *)
 
+val disable_current :
+  base_path:string ->
+  publish:(edit:(string -> (string, string) result) -> (unit, string) result) ->
+  (unit, string) result
+(** An explicit CLI opt-out applies to the current managed endpoint under the
+    lock, including a first installation completed while the CLI was waiting. *)
+
 type helper = Prepare | Resume | Inspect | Web_setup
 
 val with_command :

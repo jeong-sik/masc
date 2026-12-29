@@ -11,14 +11,14 @@ const usage = Schema.Struct({
   memory_total: positive, memory_available: count, disk_total: positive, disk_available: count,
   max_cpus: positive, max_memory_mib: positive, guest_cpus: positive, guest_memory_mib: positive,
   idle_sec: positive, shim_source: name,
-  guests: Schema.Array(Schema.Struct({
+  guests: Schema.NullOr(Schema.Array(Schema.Struct({
     keeper: name, state: Schema.Literal('running', 'stopped'), cpus: positive, memory: positive,
-  })),
+  }))),
 }).pipe(Schema.filter(row => row.memory_available <= row.memory_total && row.disk_available <= row.disk_total
   && row.guest_cpus <= row.max_cpus && row.guest_memory_mib <= row.max_memory_mib))
 const linux = { name, local_shim: Schema.Boolean, cpus: positive, memory: positive, disk: positive }
 const worker = Schema.Union(
-  Schema.Struct({ state: Schema.Literal('unsupported', 'lima_missing', 'lima_version', 'unavailable') }),
+  Schema.Struct({ state: Schema.Literal('linux', 'unsupported', 'lima_missing', 'lima_version', 'unavailable') }),
   Schema.Struct({ state: Schema.Literal('empty', 'missing', 'incomplete'), local_shim: Schema.Boolean }),
   Schema.Struct({ state: Schema.Literal('stopped', 'transition'), ...linux }),
   Schema.Struct({ state: Schema.Literal('running'), ...linux, usage }),
@@ -29,7 +29,7 @@ const operation = Schema.Struct({
   phase: Schema.Literal('running', 'succeeded', 'failed'),
   started_at: Schema.Finite, finished_at: Schema.NullOr(Schema.Finite),
   progress: Schema.Union(
-    Schema.Struct({ step: Schema.Literal('preflight', 'assets', 'disk', 'worker', 'image', 'identity', 'guest', 'saving') }),
+    Schema.Struct({ step: Schema.Literal('preflight', 'busy', 'assets', 'disk', 'worker', 'image', 'identity', 'guest', 'saving') }),
     Schema.Struct({ step: Schema.Literal('firecracker', 'kernel', 'debian'), received: count, total: positive })
       .pipe(Schema.filter(row => row.received <= row.total)),
   ),
@@ -55,6 +55,7 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
   const [view, setView] = useState<PoolView | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [writing, setWriting] = useState(false)
+  const [rejected, setRejected] = useState<string | null>(null)
   const [uncertain, setUncertain] = useState<string | null>(null)
   const [paused, setPaused] = useState(false)
   const [tick, setTick] = useState(0)
@@ -131,6 +132,7 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
     posting.current = true
     serial.current++
     setWriting(true)
+    setRejected(null)
     setUncertain(null)
     const epoch = currentSessionEpoch()
     const result = await apiMutateV2<PoolOperation>('POST', path, { action, revision }, {
@@ -142,7 +144,13 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
       awaiting.current = revision
       setView({ ...view, operation: result.value })
     } else if (!result.ok && result.error.kind === 'conflict_cas') {
-      setUncertain('다른 작업이 시작됐거나 설정이 바뀌었습니다. 새 상태를 확인하세요.')
+      setRejected('다른 작업이 시작됐거나 설정이 바뀌었습니다. 새 상태를 확인하세요.')
+    } else if (!result.ok && ['forbidden', 'unauthorized', 'csrf_rejected'].includes(result.error.kind)) {
+      setRejected('요청이 거절되었습니다. 관리자 로그인을 확인한 뒤 다시 시도하세요.')
+    } else if (!result.ok && (result.error.kind === 'validation' || result.error.kind === 'not_found')) {
+      setRejected('현재 설정에서는 이 작업을 시작할 수 없습니다. 상태를 다시 확인하세요.')
+    } else if (!result.ok && (result.error.code === 'store_unavailable' || result.error.code === 'server_booting')) {
+      setRejected('서버가 아직 설정을 읽을 수 없어 작업을 시작하지 않았습니다. 잠시 후 다시 시도하세요.')
     } else {
       awaiting.current = revision
       setUncertain('요청 결과를 확인 중입니다. 같은 요청을 다시 보내지 않습니다.')
@@ -150,5 +158,5 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
     setWriting(false)
     refresh()
   }
-  return { view, failure, writing, uncertain, paused, setPaused, refresh, start }
+  return { view, failure, writing, rejected, uncertain, paused, setPaused, refresh, start }
 }

@@ -38,7 +38,13 @@ def measure():
             or not (state / "pool.sock").is_socket()):
         raise ValueError("not a managed workspace service")
     profile = cfg["profiles"][cfg["workspace_pool"]["profile"]]
-    guests = inventory(state)
+    try:
+        guests = inventory(state)
+    except subprocess.TimeoutExpired:
+        # A launch may hold the inventory lock. The worker metrics are
+        # independent of the inventory; an unknown count cannot authorize
+        # any operation that requires an idle worker.
+        guests = None
     # Start after the inventory helper exits so that its Python startup
     # cost does not dominate an otherwise idle worker's short CPU sample.
     before, idle = ticks()

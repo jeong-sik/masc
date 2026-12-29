@@ -23,7 +23,7 @@ function Gauge({ label, value, total, caption, detail }: {
 
 export function WorkerResources({ worker, source }: { worker: RunningWorker; source: string | null }) {
   const u = worker.usage
-  const running = u.guests.filter(g => g.state === 'running')
+  const running = u.guests?.filter(g => g.state === 'running').length ?? null
   const slots = Math.min(Math.floor(u.max_cpus / u.guest_cpus), Math.floor(u.max_memory_mib / u.guest_memory_mib))
   const memory = u.memory_total - u.memory_available
   const disk = u.disk_total - u.disk_available
@@ -31,8 +31,8 @@ export function WorkerResources({ worker, source }: { worker: RunningWorker; sou
   return html`
     <div className="fc-resources" aria-label="Linux 워커 자원" role="group">
       <div className="fc-grid">
-        <${Gauge} label="실행 중인 VM" value=${running.length} total=${slots}
-          caption=${`${running.length} / ${slots}대`} detail=${`유휴 ${u.idle_sec}초 후 종료`} />
+        <${Gauge} label="실행 중인 VM" value=${running} total=${slots}
+          caption=${running === null ? '집계 중' : `${running} / ${slots}대`} detail=${`유휴 ${u.idle_sec}초 후 종료`} />
         <${Gauge} label="CPU" value=${u.cpu_percent} total=${100}
           caption=${u.cpu_percent === null ? '측정 불가' : `${u.cpu_percent}%`}
           detail=${`워커 전체 · ${worker.cpus} vCPU`} />
@@ -41,7 +41,9 @@ export function WorkerResources({ worker, source }: { worker: RunningWorker; sou
         <${Gauge} label="디스크" value=${disk} total=${u.disk_total}
           caption=${bytes(disk)} detail=${`${Math.round(100 * disk / u.disk_total)}% 사용 · ${bytes(u.disk_available)} 여유`} />
       </div>
-      ${u.guests.length === 0
+      ${u.guests === null
+        ? html`<p>VM 목록을 아직 읽지 못했습니다. 다음 측정에서 다시 확인합니다.</p>`
+        : u.guests.length === 0
         ? html`<p>지금은 Linux 워커만 켜져 있습니다. Keeper가 파일을 열거나 명령을 실행하면 VM이 켜집니다.</p>`
         : html`<ul role="list" className="fc-guests">
             ${u.guests.map(g => html`
@@ -75,6 +77,7 @@ export function hostNotice(view: PoolView): string | null {
   const w = view.worker
   if (!w) return view.operation?.phase === 'running' ? null : '이 Mac에서 준비 상태를 확인하고 있습니다.'
   switch (w.state) {
+    case 'linux': return '이 서버는 Linux에서 실행 중입니다. Linux에서는 KVM을 사용해 Firecracker를 직접 구성하세요. 이 마법사는 Mac용 Lima 워커를 관리합니다.'
     case 'unsupported': return '이 서버에서는 중첩 가상화를 사용할 수 없습니다. 호환되는 Apple Silicon Mac에서 설정하세요.'
     case 'lima_missing': return 'Linux 워커를 실행할 Lima가 없습니다. 이 Mac에 Lima 2 이상을 설치하고 다시 확인하세요.'
     case 'lima_version': return 'Lima 2 이상이 필요합니다. 이 Mac의 Lima를 업데이트한 뒤 다시 확인하세요.'

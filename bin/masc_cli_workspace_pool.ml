@@ -93,7 +93,7 @@ let status ~opted_out pool =
 let configure ~base_path ~port mode =
   let runtime_config_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   let* expected = Pool.read ~base_path in
-  let save = Pool.change ~base_path ~expected ~publish:(publish ~base_path ~port ~runtime_config_path) in
+  let publish = publish ~base_path ~port ~runtime_config_path in
   let initial_opt_out = expected.marker in
   match mode, expected.pool with
   | Status, pool -> Ok (status ~opted_out:(Option.is_some initial_opt_out) pool)
@@ -104,12 +104,12 @@ let configure ~base_path ~port mode =
   | Firecracker, Operator_pool name ->
     Error ("preserved the operator's default workspace pool " ^ name)
   | Off, _ ->
-    let* () = save Disable in
+    let* () = Pool.disable_current ~base_path ~publish in
     Ok (print_endline "Disabled automatic workspace provisioning. Existing workspaces are unchanged.")
   | (Auto | Firecracker), (No_pool | Managed_pool _) ->
     let* worker_port = prepare ~base_path ~expected_port:(Pool.expected_port expected) in
     prerr_endline "  Firecracker  Guest check passed. Saving the default for new Keepers.";
-    let* () = save (Enable_verified worker_port) in
+    let* () = Pool.change ~base_path ~expected ~publish (Enable_verified worker_port) in
     Ok (Printf.printf
       "Verified Firecracker workspace pool %s on port %d.\n\
        New Keepers get an offline guest on demand. Existing Keepers are unchanged.\n\

@@ -173,7 +173,15 @@ let observe ?(refresh = false) t =
       let result = protect (fun () ->
         t.inspect ~base_path:t.base_path ~expected_port:(Pool.expected_port choice)) in
       let measured = { revision = version; at = Time_compat.now (); result } in
-      locked t (fun () -> t.sample <- Some measured)) : bool));
+      let new_failure = locked t (fun () ->
+        let previous = t.sample in
+        t.sample <- Some measured;
+        match result, previous with
+        | Ok _, _ -> None
+        | Error reason, Some { result = Error last; _ } when String.equal last reason -> None
+        | Error reason, _ -> Some reason)
+      in
+      Option.iter (fun detail -> Log.Server.warn "Workspace pool measurement: %s" detail) new_failure) : bool));
   Ok snapshot
 ;;
 

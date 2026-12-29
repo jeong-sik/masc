@@ -13,7 +13,7 @@ const actions = {
 } satisfies Record<PoolAction, string>
 
 const labels = {
-  preflight: '설치 환경 확인', assets: '설치 파일 확인', firecracker: 'Firecracker 다운로드',
+  preflight: '설치 환경 확인', busy: '워커 사용 가능 여부 확인', assets: '설치 파일 확인', firecracker: 'Firecracker 다운로드',
   kernel: 'Linux 커널 다운로드', debian: 'Debian 이미지 다운로드', disk: '워커 디스크 준비',
   worker: 'Linux 워커 연결', image: '게스트 이미지 준비', identity: '워커 신원 및 서비스 확인',
   guest: '오프라인 VM 명령 실행', saving: '새 Keeper 기본 설정 저장',
@@ -22,6 +22,7 @@ const labels = {
 function retryHint(step: PoolOperation['progress']['step']): string {
   switch (step) {
     case 'preflight': return 'Mac의 지원 여부와 Lima, 설치된 게스트 실행 파일을 확인하세요.'
+    case 'busy': return '다른 설치나 워커 시작이 진행 중입니다. 끝난 뒤 상태 확인을 누르세요.'
     case 'assets':
     case 'firecracker':
     case 'kernel':
@@ -76,7 +77,7 @@ function Review({ action, view, onCancel, onConfirm }: {
   action: PoolAction; view: PoolView; onCancel: () => void; onConfirm: () => void
 }) {
   const title = useRef<HTMLHeadingElement>(null)
-  useEffect(() => { title.current?.focus({ preventScroll: true }) }, [])
+  useEffect(() => { title.current?.focus() }, [])
   const first = view.worker?.state === 'empty' || view.worker?.state === 'incomplete'
   return html`
     <div className="fc-note fc-review" role="group" aria-label="적용 내용 확인">
@@ -148,6 +149,7 @@ export function WorkspaceConsole({ refreshKey, onSettled }: Props) {
         </div>
       </div>
       ${failure && html`<p className="fc-problem" role="alert">${failure}${worker ? ' 아래 수치는 마지막으로 읽은 값입니다.' : ''}</p>`}
+      ${control.rejected && html`<p className="fc-problem" role="alert">${control.rejected}</p>`}
       ${uncertain && html`<p className="fc-problem" role="status">${uncertain}</p>`}
       ${writing ? html`<p role="status">설정 요청을 보내는 중…</p>`
         : view?.operation ? html`<${Operation} op=${view.operation} />` : null}

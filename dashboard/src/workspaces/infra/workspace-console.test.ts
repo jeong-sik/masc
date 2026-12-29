@@ -126,6 +126,20 @@ describe('Firecracker setup in the workspace', () => {
     expect(writes).toEqual([])
   })
 
+  it('keeps independent resource meters while the VM inventory is locked', async () => {
+    if (installed.worker?.state !== 'running') throw new Error('fixture')
+    view = { ...installed, worker: { ...installed.worker, usage: { ...installed.worker.usage, guests: null } } }
+    const ui = render(surface(0))
+    await screen.findByRole('meter', { name: '디스크' })
+    expect(screen.queryByRole('meter', { name: '실행 중인 VM' })).toBeNull()
+    expect(screen.getAllByRole('meter')).toHaveLength(3)
+    view = installed
+    ui.rerender(surface(1))
+    const meter = await screen.findByRole('meter', { name: '실행 중인 VM' })
+    expect((meter as HTMLMeterElement).value).toBe(1)
+    expect(writes).toEqual([])
+  })
+
   it('invalidates the review when a different endpoint takes over', async () => {
     const ui = render(surface(0))
     await click('새 Keeper 기본으로 설정')
@@ -162,6 +176,27 @@ describe('Firecracker setup in the workspace', () => {
     await waitFor(() => expect((cpu as HTMLMeterElement).value).toBe(0))
     expect(writes).toEqual([])
   })
+
+  it.each([[422, 'validation_failed'], [503, 'store_unavailable']] as const)(
+    'handles a definitive %i refusal without waiting for an operation or repeating the request', async (status, code) => {
+      vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: RequestInit) => {
+        if (init?.method !== 'POST') return envelope(preflight)
+        writes.push(JSON.parse(String(init.body)))
+        return new Response(JSON.stringify({ schema_version: 1, error: { code, message: 'refused' } }), {
+          status, headers: { 'Content-Type': 'application/json' },
+        })
+      }))
+      render(surface(0))
+      await click('새 Keeper 기본으로 설정')
+      await click('설치하고 기본값 저장')
+      await screen.findByRole('alert')
+      await click('상태 확인')
+      await click('새 Keeper 기본으로 설정')
+      await button('설치하고 기본값 저장')
+      expect(writes).toHaveLength(1)
+      expect(settled).not.toHaveBeenCalled()
+    },
+  )
 
   it('does not replay a setup when the POST acknowledgement disappears', async () => {
     let attempts = 0

@@ -2,7 +2,7 @@
     a command, a workspace, a worker name, a key or a download location. *)
 
 type stage =
-  | Preflight | Assets | Firecracker | Kernel | Debian | Disk
+  | Preflight | Busy | Assets | Firecracker | Kernel | Debian | Disk
   | Worker | Image | Identity | Guest | Saving
 
 type progress = { stage : stage; transfer : (int * int) option }

@@ -2,7 +2,7 @@ module Pool = Managed_workspace_pool
 open Result.Syntax
 
 type stage =
-  | Preflight | Assets | Firecracker | Kernel | Debian | Disk
+  | Preflight | Busy | Assets | Firecracker | Kernel | Debian | Disk
   | Worker | Image | Identity | Guest | Saving
 
 type progress = { stage : stage; transfer : (int * int) option }
@@ -11,6 +11,7 @@ let initial = { stage = Preflight; transfer = None }
 
 let wire = function
   | Preflight -> "preflight"
+  | Busy -> "busy"
   | Assets -> "assets"
   | Firecracker -> "firecracker"
   | Kernel -> "kernel"
@@ -44,6 +45,7 @@ let parse_progress line =
   | `Assoc fields ->
     (match List.assoc_opt "step" fields with
      | Some (`String "preflight") -> simple Preflight
+     | Some (`String "busy") -> simple Busy
      | Some (`String "assets") -> simple Assets
      | Some (`String "firecracker") -> download fields Firecracker
      | Some (`String "kernel") -> download fields Kernel
@@ -55,6 +57,22 @@ let parse_progress line =
      | Some (`String "guest") -> simple Guest
      | Some _ | None -> None)
   | _ | exception Yojson.Json_error _ -> None
+;;
+
+(* The final installer-owned summary is suitable for the server log.
+   Nested command output, terminal prompts and credentials stay private. *)
+let failure_detail stderr =
+  let fallback = "worker helper did not complete the check" in
+  let text = String.trim stderr in
+  let start = match String.rindex_opt text '\n' with None -> 0 | Some pos -> pos + 1 in
+  let length = String.length text - start in
+  if length > 512 then fallback
+  else
+    let last = String.sub text start length in
+    if String.starts_with ~prefix:"worker setup failed" last
+       || String.starts_with ~prefix:"worker setup timed out" last
+    then String.escaped last
+    else fallback
 ;;
 
 let invoke ~base_path ~expected_port purpose ?timeout_sec ~line () =
@@ -84,8 +102,8 @@ let invoke ~base_path ~expected_port purpose ?timeout_sec ~line () =
     match Process_eio.run_argv_observed ~env ~stdin_content:"" ~fallback_policy:Eio_only
             ~on_stdout_chunk ?timeout_sec argv with
     | Ok (Child_status (Unix.WEXITED 0), _, _) when Buffer.length pending = 0 -> Ok ()
-    | Ok (Child_status (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, _) ->
-      Error "worker helper did not complete the check"
+    | Ok (Child_status (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, stderr) ->
+      Error (failure_detail stderr)
     | Ok (Deadline_expired _, _, _) -> Error "worker inspection timed out"
     | Ok (Runner_failed, _, _) | Error _ -> Error "worker helper could not run")
 ;;

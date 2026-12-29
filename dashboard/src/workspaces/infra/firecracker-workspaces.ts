@@ -87,7 +87,7 @@ function KeeperDispatchWarnings({ pool }: { readonly pool: SshPool }) {
 function WorkspaceGuide() {
   return html`
     <details className="sbx-fc-guide">
-      <summary>고급 설정 · 터미널에서 직접 실행하기</summary>
+      <summary>고급 설정 · Mac 터미널에서 직접 실행하기</summary>
       <p>중첩 가상화를 지원하는 Apple Silicon Mac에 Lima 2 이상과 설치본에 맞는 ARM64 게스트 실행 파일이 필요합니다. MASC 작업 공간 폴더에서 현재 설정부터 확인하세요.</p>
       <code>masc setup --base-path . --workspace-pool status</code>
       <p>새 Keeper의 기본 환경으로 쓰려면 다음 명령으로 게스트 실행까지 검증하세요. 처음에는 Linux 워커를 만듭니다. 워커는 2 CPU, 메모리 3 GiB, 디스크 16 GiB로 설정되고 게스트가 없어도 켜져 있습니다.</p>

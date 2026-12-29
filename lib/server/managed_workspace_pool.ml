@@ -98,15 +98,18 @@ let expected_port { pool; _ } =
 
 type change = Enable_verified of int | Disable
 
-let change ~base_path ~expected ~publish action =
+let select ~base_path ~expected ~publish action =
   let disabled = preference base_path in
-  let save ~port ~selected =
-    publish ~edit:(fun text -> Config.set_workspace_pool text ~expected:expected.pool ~port ~selected)
-  in
   with_selection_lock disabled (fun () ->
     let* current = read ~base_path in
-    if current.pool <> expected.pool
-       || not (Option.equal Fs_compat.equal_owned_regular_file_snapshot current.marker expected.marker)
+    let save ~port ~selected =
+      publish ~edit:(fun text -> Config.set_workspace_pool text ~expected:current.pool ~port ~selected)
+    in
+    let changed preview =
+      current.pool <> preview.pool
+      || not (Option.equal Fs_compat.equal_owned_regular_file_snapshot current.marker preview.marker)
+    in
+    if Option.fold ~none:false ~some:changed expected
     then Error "workspace pool preference changed during setup. Preserved the selection."
     else
       match current.pool, action with
@@ -126,4 +129,12 @@ let change ~base_path ~expected ~publish action =
         if after.pool = Managed_pool { port; selected = true } && Option.is_none after.marker
         then Ok ()
         else Error "could not confirm the new default or the opt-out file")
+;;
+
+let change ~base_path ~expected ~publish action =
+  select ~base_path ~expected:(Some expected) ~publish action
+;;
+
+let disable_current ~base_path ~publish =
+  select ~base_path ~expected:None ~publish Disable
 ;;

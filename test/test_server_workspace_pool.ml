@@ -61,6 +61,25 @@ let submit controller request =
 
 let no_execution _ ~id:_ ~success:_ = fail "unexpected operation"
 
+let opt_out_current () = fixture @@ fun ~sw:_ ~base_path ~file ->
+  let publish ~edit =
+    edit (In_channel.with_open_bin file In_channel.input_all)
+    |> Result.map (fun next -> Out_channel.with_open_bin file (fun out -> output_string out next))
+  in
+  let preview = checked (Selection.read ~base_path) in
+  checked (Selection.change ~base_path ~expected:preview ~publish (Enable_verified 21453));
+  let stale = Selection.change ~base_path ~expected:preview ~publish Disable in
+  check bool "a stale web confirmation cannot opt out" true (Result.is_error stale);
+  let now = checked (Selection.read ~base_path) in
+  check bool "new default intact" true
+    (now.pool = Runtime_config_text.Managed_pool { port = 21453; selected = true });
+  checked (Selection.disable_current ~base_path ~publish);
+  let after = checked (Selection.read ~base_path) in
+  check bool "CLI opts out of the latest default and keeps the port" true
+    (after.pool = Runtime_config_text.Managed_pool { port = 21453; selected = false }
+     && Option.is_some after.marker)
+;;
+
 let lifecycle () = fixture @@ fun ~sw ~base_path ~file ->
   let inspect_started, inspected = Eio.Promise.create () in
   let release, release_probe = Eio.Promise.create () in
@@ -123,8 +142,7 @@ let lifecycle () = fixture @@ fun ~sw ~base_path ~file ->
 let concurrent_choice () = fixture @@ fun ~sw ~base_path ~file ->
   let inspect ~base_path:_ ~expected_port:_ = Error "unavailable" in
   let prepare ~base_path:_ ~expected_port:_ ~update:_ =
-    let expected = checked (Selection.read ~base_path) in
-    checked (Selection.change ~base_path ~expected ~publish:(fun ~edit:_ -> fail "no managed endpoint") Disable);
+    checked (Selection.disable_current ~base_path ~publish:(fun ~edit:_ -> fail "no managed endpoint"));
     Ok 23456
   in
   let c = Pool.create ~sw ~base_path ~inspect ~prepare in
@@ -138,4 +156,5 @@ let concurrent_choice () = fixture @@ fun ~sw ~base_path ~file ->
 let () =
   run "managed workspace console"
     [ "workspace", [ test_case "read, prepare, inspect progress, opt out and verify" `Quick lifecycle
+                   ; test_case "explicit CLI opt-out after a concurrent installation" `Quick opt_out_current
                    ; test_case "CLI opt-out during guest check" `Quick concurrent_choice ] ]

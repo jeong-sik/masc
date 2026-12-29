@@ -594,6 +594,8 @@ def sample_worker(name):
     cpu, identity = data["cpu_percent"], data["shim_source"]
     require(cpu is None or (type(cpu) in (float, int) and 0 <= cpu <= 100), "invalid CPU load")
     require(re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})/clean", identity), "invalid worker identity")
+    if data["guests"] is None:
+        return dict(**result, cpu_percent=cpu, shim_source=identity, guests=None)
     guests = []
     names = set()
     require(type(data["guests"]) is list, "invalid worker inventory")
@@ -609,7 +611,7 @@ def sample_worker(name):
 def inspect_worker(base, source, expected_port):
     """Inspect only. No key enrollment, setup, service start or guest connection here."""
     if not supports_nested():
-        return dict(state="unsupported")
+        return dict(state="linux" if sys.platform == "linux" else "unsupported")
     if not shutil.which("limactl"):
         return dict(state="lima_missing")
     version = capture("limactl", "--version", quiet=True, timeout=5).decode()
@@ -681,7 +683,11 @@ def main():
     root = directory(ssh / "firecracker", create=not args.resume)
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            report("busy")
+            raise Refused("worker setup or resume is already running") from error
         print(json.dumps(prepare(base, root, args.source, args.expected_port, args.resume)))
     finally:
         os.close(fd)

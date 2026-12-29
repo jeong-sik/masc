@@ -761,7 +761,7 @@ let test_closing_reads_only_the_open_turn =
   check int "no message is open" 0 (open_messages place);
   check bool "a whole load still stops on the missing turn" true
     (Result.is_error
-       (Keeper_checkpoint_store.load_agent_core_with_ref ~session_dir:place.session_dir
+       (Keeper_checkpoint_store.load_agent_core_exact_snapshot ~session_dir:place.session_dir
           ~session_id:place.session_id))
 ;;
 

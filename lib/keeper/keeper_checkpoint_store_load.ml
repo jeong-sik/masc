@@ -43,11 +43,7 @@ type _ read_use =
    The read's proof comes back confirmed as this build's encoding when the
    kept proof already was for the same content. *)
 let keep_read_proof ~canonical_path ~identity_before ~keeper_name proof =
-  let proof =
-    match find_turn_proof ~canonical_path with
-    | Some kept -> Objects.with_encoding_of ~confirmed:kept proof
-    | None -> proof
-  in
+  let proof = with_kept_encoding ~canonical_path proof in
   (match identity_before, canonical_identity_opt canonical_path with
    | Some before, Some after when File_version_cache.same_version before after ->
      keep_turn_proof ~canonical_path ~keeper_name proof

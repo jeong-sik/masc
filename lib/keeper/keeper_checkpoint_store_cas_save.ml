@@ -88,7 +88,7 @@ let with_checkpoint_cas_lock ~session_dir f =
    source check under the lock decides whether it is installed. A canonical
    that cannot be read gives no layout to follow, and the source check then
    refuses the install. *)
-let plan_for_session ~session_dir ~boundary (checkpoint : Agent_core.Checkpoint.t) =
+let canonical_to_follow ~session_dir (checkpoint : Agent_core.Checkpoint.t) =
   let known =
     if not (leaf_is_real_segment checkpoint.session_id)
     then None
@@ -101,10 +101,39 @@ let plan_for_session ~session_dir ~boundary (checkpoint : Agent_core.Checkpoint.
       | Ok known -> known
       | Error (_ : checkpoint_load_error) -> None)
   in
-  let previous = Option.map (fun known -> known.known_head) known in
-  let absent = Option.fold ~none:[] ~some:(absent_objects ~session_dir) known in
+  ( Option.map (fun known -> known.known_head) known
+  , Option.fold ~none:[] ~some:(absent_objects ~session_dir) known )
+
+let plan_for_session ~session_dir ~boundary checkpoint =
+  let previous, absent = canonical_to_follow ~session_dir checkpoint in
   offload_checkpoint_cpu (fun () ->
     Objects.plan_save (Objects.create_memo ()) ?previous ~absent boundary checkpoint)
+
+(* The messages a candidate still holds from the canonical read it goes on
+   from are the ones that read's proof holds, so only the messages after them
+   are encoded. A canonical that moved since is not the head the proof names;
+   that plan, and one the proof cannot carry (closed turns rewritten, objects
+   missing), is made in full, as without a proof, and the route names why. *)
+let plan_over_snapshot ~session_dir ~boundary ~(source : exact_checkpoint_snapshot) checkpoint =
+  let previous, absent = canonical_to_follow ~session_dir checkpoint in
+  offload_checkpoint_cpu (fun () ->
+    let in_full reason =
+      ( Planned_in_full reason
+      , Objects.plan_save (Objects.create_memo ()) ?previous ~absent boundary checkpoint )
+    in
+    match previous, source.canonical_proof with
+    | Some onto, Some proof ->
+      (match
+         Objects.plan_onto
+           ~read_object:(Keeper_checkpoint_object_store.read ~session_dir)
+           ~onto ~absent proof boundary checkpoint
+       with
+       | Ok plan -> Planned_onto_head, Ok plan
+       | Error (Objects.Onto_refused refusal) -> in_full (Onto_refused refusal)
+       | Error (Objects.Onto_unencodable (_ : Agent_core.Error.t)) -> in_full Onto_unencodable
+       | Error (Objects.Onto_unreadable (_ : Objects.load_error)) -> in_full Onto_unreadable)
+    | Some (_ : Objects.head), None -> in_full No_proof
+    | None, (Some (_ : Objects.proof) | None) -> in_full No_stored_head)
 
 type tail_plan_error =
   | Tail_canonical_unavailable of checkpoint_ref_load_error
@@ -253,17 +282,16 @@ let keep_proof_for_turn ~keeper_name ~session_dir ~(plan : Objects.plan) install
    | Some _, Not_installed _ | None, (Installed _ | Not_installed _) -> ());
   installation
 
-let save_agent_core_if_source_with
-    ?(require_absent = false)
+let install_planned_if_source
     ?keeper_name
     ~with_checkpoint_cas_lock
     ~write_checkpoint_bytes
     ~(on_checkpoint_commit_observer : Keeper_checkpoint_ref.t -> unit)
     ~session_dir
     ~(expected_source_ref : Keeper_checkpoint_ref.t)
-    ~boundary
+    ~(planned : (Objects.plan, Agent_core.Error.t) result)
     (candidate : Agent_core.Checkpoint.t) =
-  match plan_for_session ~session_dir ~boundary candidate with
+  match planned with
   | Error error -> not_installed (Candidate_unencodable error)
   | Ok plan ->
     (match checkpoint_ref_of_content plan.content candidate with
@@ -286,11 +314,31 @@ let save_agent_core_if_source_with
             })
      | Ok candidate_ref ->
        install_plan_if_source
-         ~require_absent ~with_checkpoint_cas_lock ~write_checkpoint_bytes
+         ~require_absent:false ~with_checkpoint_cas_lock ~write_checkpoint_bytes
          ~on_checkpoint_commit_observer ~session_dir ~expected_source_ref ~candidate_ref
          ~summary_objects:Objects_seen ~objects:plan.objects ~head_bytes:plan.head_bytes
          plan.head
        |> keep_proof_for_turn ~keeper_name ~session_dir ~plan)
+
+let save_agent_core_if_source_with
+    ?keeper_name
+    ~with_checkpoint_cas_lock
+    ~write_checkpoint_bytes
+    ~on_checkpoint_commit_observer
+    ~session_dir
+    ~expected_source_ref
+    ~boundary
+    candidate =
+  install_planned_if_source
+    ?keeper_name
+    ~with_checkpoint_cas_lock
+    ~write_checkpoint_bytes
+    ~on_checkpoint_commit_observer
+    ~session_dir
+    ~expected_source_ref
+    ~planned:(plan_for_session ~session_dir ~boundary candidate)
+    candidate
+;;
 
 let write_checkpoint_bytes
     ~on_durable_commit
@@ -314,6 +362,29 @@ let save_agent_core_if_source ?keeper_name ~session_dir ~expected_source_ref ~bo
     ~expected_source_ref
     ~boundary
     candidate
+;;
+
+let save_agent_core_over_snapshot ?keeper_name ~session_dir ~source ~boundary
+      (candidate : Agent_core.Checkpoint.t) =
+  let route, planned = plan_over_snapshot ~session_dir ~boundary ~source candidate in
+  let installation =
+    install_planned_if_source
+      ?keeper_name
+      ~with_checkpoint_cas_lock
+      ~write_checkpoint_bytes
+      ~on_checkpoint_commit_observer:(fun _ -> ())
+      ~session_dir
+      ~expected_source_ref:(exact_snapshot_reference source)
+      ~planned
+      candidate
+  in
+  Log.Keeper.info ?keeper_name
+    "checkpoint_save_over_read trace_id=%s turn_count=%d plan=%s outcome=%s"
+    candidate.session_id candidate.turn_count (plan_route_label route)
+    (match installation with
+     | Installed _ -> "installed"
+     | Not_installed _ -> "not_installed");
+  installation
 ;;
 
 let save_agent_core_if_absent ?keeper_name ~session_dir ~boundary candidate =

@@ -18,6 +18,11 @@ open Keeper_checkpoint_store_ref_errors
 type exact_checkpoint_snapshot =
   { checkpoint : Agent_core.Checkpoint.t
   ; reference : Keeper_checkpoint_ref.t
+  ; canonical_proof : Agent_core.Checkpoint_objects.proof option
+      (** The canonical read's proof of its head for [checkpoint]'s messages,
+          so a save of those messages and more encodes only the new ones.
+          [None] for a snapshot of a value or of other head bytes. It is not
+          the turn's kept proof: the store's table is left as it was. *)
   }
 
 val exact_snapshot_checkpoint :
@@ -110,13 +115,6 @@ val load_agent_core_exact_snapshot_with_boundary :
   session_dir:string ->
   session_id:string ->
   (exact_checkpoint_snapshot * canonical_history_boundary,
-   checkpoint_ref_load_error)
-  result
-
-val load_agent_core_with_ref :
-  session_dir:string ->
-  session_id:string ->
-  (Agent_core.Checkpoint.t * Keeper_checkpoint_ref.t,
    checkpoint_ref_load_error)
   result
 

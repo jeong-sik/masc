@@ -738,17 +738,6 @@ val load_agent_core_exact_snapshot_with_boundary :
   session_id:string ->
   (exact_checkpoint_snapshot * canonical_history_boundary, checkpoint_ref_load_error) result
 
-(** Load one canonical checkpoint and its exact source identity from the same
-    locked read, as {!load_agent_core_exact_snapshot}: the digest is the head's
-    content digest, and {!exact_checkpoint_snapshot} says where the checkpoint
-    and the reference's session and turn come from. *)
-val load_agent_core_with_ref :
-  session_dir:string ->
-  session_id:string ->
-  ( Agent_core.Checkpoint.t * Keeper_checkpoint_ref.t
-  , checkpoint_ref_load_error )
-  result
-
 (** [find_last_agent_core_message ~session_dir ~session_id find] is the first
     [Some] that [find] gives for the canonical's messages, or [None] when it
     gives none for any of them. [find] is asked each message once, from the
@@ -868,6 +857,31 @@ val save_agent_core_if_source :
   ?keeper_name:string ->
   session_dir:string ->
   expected_source_ref:Keeper_checkpoint_ref.t ->
+  boundary:Agent_core.Checkpoint_objects.boundary ->
+  Agent_core.Checkpoint.t ->
+  checkpoint_installation
+
+(** {!save_agent_core_if_source} with [source]'s reference, for a candidate
+    that goes on from [source]'s checkpoint. The canonical read proved the
+    messages it gave, so those [candidate] still begins with, by identity,
+    are not encoded again. A candidate that changes a closed turn before the
+    last, or a canonical that moved since the read, is planned in full; the
+    second is then refused as [Source_changed].
+
+    The returned ref is the content digest of the head written. It is over
+    the source's stored bytes for the messages kept, and the save does not
+    write them again as this build encodes them. A caller that compares the
+    installed reference with one computed from the value, before the save or
+    after it, gets the same one only while this build encodes those messages
+    to the bytes stored; one that must install a reference it computed
+    beforehand uses {!save_agent_core_if_source}.
+
+    A [checkpoint_save_over_read] log line names how it was planned
+    ({!plan_route_label}) and whether it was installed. *)
+val save_agent_core_over_snapshot :
+  ?keeper_name:string ->
+  session_dir:string ->
+  source:exact_checkpoint_snapshot ->
   boundary:Agent_core.Checkpoint_objects.boundary ->
   Agent_core.Checkpoint.t ->
   checkpoint_installation

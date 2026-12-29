@@ -9,6 +9,7 @@ open Keeper_checkpoint_store_ref_errors
 type exact_checkpoint_snapshot =
   { checkpoint : Agent_core.Checkpoint.t
   ; reference : Keeper_checkpoint_ref.t
+  ; canonical_proof : Objects.proof option
   }
 
 let exact_snapshot_checkpoint snapshot = snapshot.checkpoint
@@ -27,7 +28,7 @@ let checkpoint_ref_of_content content (checkpoint : Agent_core.Checkpoint.t) =
       ~sha256:content
     |> Result.map_error (fun error -> Ref_create_failed error)
 
-let exact_snapshot_of_checkpoint ~expected_session_id ~content checkpoint =
+let exact_snapshot_of_checkpoint ~expected_session_id ~content ~canonical_proof checkpoint =
   match checkpoint_ref_of_content content checkpoint with
   | Error error -> Error (Ref_identity_invalid error)
   | Ok reference
@@ -37,7 +38,7 @@ let exact_snapshot_of_checkpoint ~expected_session_id ~content checkpoint =
     Error
       (Ref_session_mismatch
          { expected = expected_session_id; actual = reference.trace_id })
-  | Ok reference -> Ok { checkpoint; reference }
+  | Ok reference -> Ok { checkpoint; reference; canonical_proof }
 ;;
 
 (* A value's content digest, always the one a fresh encoding gives it. A
@@ -73,7 +74,8 @@ let exact_snapshot_of_value ~expected_session_id checkpoint =
   offload_checkpoint_cpu (fun () ->
     match content_of_value checkpoint with
     | Error error -> Error (Ref_read_failed (classify_core_error error))
-    | Ok content -> exact_snapshot_of_checkpoint ~expected_session_id ~content checkpoint)
+    | Ok content ->
+      exact_snapshot_of_checkpoint ~expected_session_id ~content ~canonical_proof:None checkpoint)
 ;;
 
 (* A turn's tail and the reference of the whole stored history it
@@ -119,7 +121,7 @@ let exact_snapshot_of_tail ~expected_session_id (tail : Keeper_checkpoint_store_
       | Error (Objects.Digest_unencodable error) -> failed error
     in
     Result.bind content (fun content ->
-      exact_snapshot_of_checkpoint ~expected_session_id ~content tail.checkpoint
+      exact_snapshot_of_checkpoint ~expected_session_id ~content ~canonical_proof:None tail.checkpoint
       |> Result.map (fun (snapshot : exact_checkpoint_snapshot) ->
            { tail; tail_reference = snapshot.reference })
       |> Result.map_error (fun error -> Tail_reference_failed error)))
@@ -130,7 +132,7 @@ let exact_snapshot_of_head_bytes ~session_dir ~expected_session_id head_bytes =
   | Error error -> Error (Ref_read_failed (classify_objects_error error))
   | Ok (head, checkpoint) ->
     exact_snapshot_of_checkpoint
-      ~expected_session_id ~content:(Objects.head_content_digest head) checkpoint
+      ~expected_session_id ~content:(Objects.head_content_digest head) ~canonical_proof:None checkpoint
 ;;
 
 let load_ref_and_head_locked ~session_dir ~expected_session_id =
@@ -143,16 +145,18 @@ let load_ref_and_head_locked ~session_dir ~expected_session_id =
   | Error error -> Error (Ref_read_failed error)
   | Ok None -> Error Ref_not_found
   | Ok (Some (identity_before, head_bytes)) ->
-    (match decode_head_read_only_off_scheduler ~session_dir head_bytes with
+    (match decode_head_proven_off_scheduler ~session_dir head_bytes with
      | Error error -> Error (Ref_read_failed (classify_objects_error error))
-     | Ok (head, checkpoint) ->
+     | Ok (head, checkpoint, proof) ->
        publish_summary_after_parse
          ~canonical_path
          ~identity_before:(Some identity_before)
          ~objects:Objects_seen
          head;
        exact_snapshot_of_checkpoint
-         ~expected_session_id ~content:(Objects.head_content_digest head) checkpoint
+         ~expected_session_id ~content:(Objects.head_content_digest head)
+         ~canonical_proof:(Some (Keeper_checkpoint_store_proofs.with_kept_encoding ~canonical_path proof))
+         checkpoint
        |> Result.map (fun snapshot -> snapshot, head))
 
 let load_ref_locked ~session_dir ~expected_session_id =
@@ -231,12 +235,6 @@ let load_agent_core_exact_snapshot_with_boundary ~session_dir ~session_id =
      with
      | Ok result -> result
      | Error detail -> Error (Ref_lock_failed detail))
-
-let load_agent_core_with_ref ~session_dir ~session_id =
-  load_agent_core_exact_snapshot ~session_dir ~session_id
-  |> Result.map (fun snapshot ->
-    exact_snapshot_checkpoint snapshot, exact_snapshot_reference snapshot)
-;;
 
 (* The head names its session without an object read, so a canonical of
    another session is refused here as a load refuses it. What is read after

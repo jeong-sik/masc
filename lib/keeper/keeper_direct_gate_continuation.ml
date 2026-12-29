@@ -461,8 +461,7 @@ let resume ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id ~ses
         | None -> Ok None
         | Some retry ->
           resume_runtime_lane ~keeper_name retry |> Result.map Option.some |> could_not_go_on |> left in
-      let* () = Checkpoint.save_agent_core_if_source ~keeper_name ~session_dir
-          ~expected_source_ref:(Checkpoint.exact_snapshot_reference source)
+      let* () = Checkpoint.save_agent_core_over_snapshot ~keeper_name ~session_dir ~source
           ~boundary:Agent_core.Checkpoint_objects.Turn_continues checkpoint
         |> Checkpoint.require_confirmed_installation
         |> Result.map ignore

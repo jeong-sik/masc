@@ -23,15 +23,18 @@ let candidate ~co_inputs ~identity ~message (checkpoint : Agent_core.Checkpoint.
 
 let admit ?(co_inputs = []) ~keeper_name ~session_dir ~identity ~message history =
   let held = Keeper_turn_history.checkpoint history in
-  match Keeper_checkpoint_store.load_agent_core_with_ref
+  match Keeper_checkpoint_store.load_agent_core_exact_snapshot
           ~session_dir ~session_id:held.Agent_core.Checkpoint.session_id with
-  | Ok (current, reference) ->
-    let current = { current with system_prompt = held.system_prompt } in
+  | Ok source ->
+    let current =
+      { (Keeper_checkpoint_store.exact_snapshot_checkpoint source) with
+        system_prompt = held.system_prompt }
+    in
     (match candidate ~co_inputs ~identity ~message current with
      | Error _ as error -> error
      | Ok checkpoint ->
-       Keeper_checkpoint_store.save_agent_core_if_source
-         ~keeper_name ~session_dir ~expected_source_ref:reference
+       Keeper_checkpoint_store.save_agent_core_over_snapshot
+         ~keeper_name ~session_dir ~source
          ~boundary:Agent_core.Checkpoint_objects.Turn_continues checkpoint
        |> installed checkpoint)
   | Error Keeper_checkpoint_store.Ref_not_found ->

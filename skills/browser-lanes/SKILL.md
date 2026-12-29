@@ -38,6 +38,8 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
 
 - tabId와 문서·좌표는 그 브라우저에서만 통하는 관측이다. 다른 연결에서 이어가려면 그곳에서 새로 관측한다.
 - 여러 Keeper가 같이 쓰는 Space에서는 다른 Keeper가 탭을 닫거나 옮긴다.
+- 새 Space도 같은 Profile에서 로그인과 같은 출처의 사이트 저장값을 공유할 수 있다. `open_space` 응답의 `profile`을 확인한다.
+  화면 검증을 위해 저장값을 초기화하거나 클립보드에 쓰려면 [격리된 검증 환경](references/verification.md)을 먼저 확인한다.
 - 이미 관측한 탭의 일은 그 탭의 브라우저에서 이어 간다.
 - BrowserTabs와 기능 선택은 창을 열거나 탭을 옮기지 않는다.
 - Conditional은 구현된 기능의 조건이며 현재 포커스/권한/버전이나 효과 성공을 보장하지 않는다.

@@ -40,6 +40,11 @@ val handle :
 (** The host-only Goal callback is evaluated solely for identity-free initial
     discovery/open. Explicit browser identities never consult or use it.
 
+    An [open_space] receipt reports the resolved [profile] and whether it
+    came from an existing Space, the caller or an operator declaration.
+    [spaceIsolatesSiteData] describes the Space boundary alone. It says
+    nothing about which sites are signed in or which account is active.
+
     A Keeper's screenshot is persisted to its workspace, and the attachment
     it was stored as comes back beside the result; every other call stores
     none. With [keeper_name=None]

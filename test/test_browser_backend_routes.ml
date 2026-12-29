@@ -223,16 +223,35 @@ let run_opening ~opened workers check=
         (installations ~config))
       (fun () -> check ~config ~own ~attached))
 
+(* Follow the same public receipt a Keeper sees, with only the browser
+   process replaced by the fixture. *)
+let check_space_receipt ~config ?profile ~(expected:B.client_info) ~profile_id ~source ~already_open name =
+  let fields = ["action",`String "open_space";"name",`String name]
+    @ (match profile with None -> [] | Some id -> ["profile",`String id]) in
+  let result,_ = Browser_addon_tools.handle ~config
+    ~access:(Lane_addon_sources.Keeper "space-opener") ~principal:host_actor ~reserved:[]
+    ~keeper_name:(Some "space-opener") ~tool:Browser_capabilities.Act
+    ~tool_name:"BrowserAct" ~start_time:(Tool_timing.start ()) (`Assoc fields) in
+  if not (Tool_result.is_success result) then fail (Tool_result.message result);
+  let data = Tool_result.data result in
+  let open Yojson.Safe.Util in
+  check string "the returned connection serves the requested Space"
+    (B.client_id_to_string expected.client_id) (member "clientId" data |> to_string);
+  check string "the actual Profile" profile_id (member "profile" data |> to_string);
+  check string "how this Profile was selected" source (member "profileSource" data |> to_string);
+  check bool "the installation was already there" already_open (member "alreadyOpen" data |> to_bool);
+  check bool "a Space does not isolate site data" false (member "spaceIsolatesSiteData" data |> to_bool)
+
 let a_caller_opens_its_own_space () =
   let mine=opened_client 6 "Keeper space" in
   run_opening ~opened:[{F.name="Keeper space";profile="Profile 1";client=mine}] [one Ego [ego]] (fun ~config ~own ~attached:_ ->
-    let first=opened_or_fail (open_space ~config ~name:"Keeper space" ~profile:"Profile 1") in
-    check bool "the answer is the connection of the installation it attached" true
-      (first.client.client_id=mine.client_id && not first.already_open);
+    check_space_receipt ~config ~profile:"Profile 1" ~expected:mine ~profile_id:"Profile 1"
+      ~source:"requested" ~already_open:false "Keeper space";
     check int "one installation was attached for the Space" (List.length own+1) (List.length (installations ~config));
-    let second=opened_or_fail (open_space ~config ~name:"Keeper space" ~profile:"Profile 1") in
-    check bool "a second call answers the same connection as already open" true
-      (second.client.client_id=mine.client_id && second.already_open);
+    (* This installation has no default Profile to lend. Leaving it out
+       must still recover the one the caller used for this name. *)
+    check_space_receipt ~config ~expected:mine ~profile_id:"Profile 1"
+      ~source:"existing_space" ~already_open:true "Keeper space";
     (match open_space ~config ~name:"Keeper space" ~profile:"Default" with
      | Error (Browser_addon_host.Space_refused _) -> ()
      | Ok _|Error (Browser_addon_host.Space_unavailable _|Space_failed _) -> fail "a Space is not opened in a second Profile");
@@ -562,12 +581,8 @@ let a_space_opens_in_the_operators_profile_when_none_is_named () =
       let source=only_worker attached in
       let serves=source.F.declare_space ~name:"Declared space" ~profile:"Default" in
       eventually "the operator's installation serves" (fun () -> List.mem serves (serving ~config));
-      let opened=opened_or_fail (open_space_in_declared_profile ~config ~name:"Keeper space") in
-      check bool "the Space opens in the Profile the operator declared, and the answer names it" true
-        (opened.client.client_id=mine.client_id && not opened.already_open && opened.profile=Some "Default");
-      let again=opened_or_fail (open_space_in_declared_profile ~config ~name:"Keeper space") in
-      check bool "asked for again with no Profile, it is answered as already open" true
-        (again.client.client_id=mine.client_id && again.already_open && again.profile=Some "Default");
+      check_space_receipt ~config ~expected:mine ~profile_id:"Default"
+        ~source:"operator_declaration" ~already_open:false "Keeper space";
       let operators=opened_or_fail (open_space_in_declared_profile ~config ~name:"Declared space") in
       check bool "the name the operator declared is answered too, with its Profile" true
         (operators.client.client_id=declared.client_id && operators.already_open && operators.profile=Some "Default");
@@ -575,6 +590,10 @@ let a_space_opens_in_the_operators_profile_when_none_is_named () =
       let elsewhere=source.F.declare_space ~name:"Other space" ~profile:"Profile 1" in
       eventually "the operator's second installation serves" (fun () -> List.mem elsewhere (serving ~config));
       let before=installations ~config in
+      (* The ambiguity concerns a new name. An existing one still has a
+         single destination, even when another Profile became available. *)
+      check_space_receipt ~config ~expected:mine ~profile_id:"Default"
+        ~source:"existing_space" ~already_open:true "Keeper space";
       refused_saying "two Profiles are declared" "\"Default\", \"Profile 1\""
         (open_space_in_declared_profile ~config ~name:"Third space");
       check (list string) "and nothing was started for it" before (installations ~config))

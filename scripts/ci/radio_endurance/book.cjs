@@ -111,7 +111,7 @@ async function exercise(browser,name,width,height) {
     assert(await pg.isDisabled("#previous"))
     await pg.locator("#plot").click()
     assert(Math.abs(+await seek.inputValue()-Math.ceil(rows.length/2))<=1)
-    for(const key of ["ack","observed_hz","repeated"]){
+    for(const key of ["ack","observed_hz","adjacent","repeated"]){
       await pg.click('[data-field="'+key+'"]')
       const heights=await pg.locator("#plot rect").evaluateAll(v=>v.map(r=>+r.getAttribute("height")))
       const peak=Math.max(.001,...rows.map(r=>r[key]))

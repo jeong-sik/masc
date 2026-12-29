@@ -107,6 +107,27 @@ edges=read(root/"storage"/"edges.json")
 assert len(edges)==2*(count-1)
 for name in ("summary","edges","minutes","pcm"):
     shutil.copyfile(root/"storage"/(name+".json"),raw/("storage-"+name+".json"))
+baseframes=stream_hashes(studio/"video.sha256")
+consecutive=[]
+same_frames=[]
+previous=None
+run=0
+for i in range(len(baseframes)//32):
+    current=baseframes[32*i:32*i+32]
+    if previous==current:
+        run+=1
+        same_frames.append(i)
+    else:
+        if run>1:consecutive.append(dict(first=i-run,frames=run))
+        run=1
+    previous=current
+if run>1:consecutive.append(dict(first=len(baseframes)//32-run,frames=run))
+longest=max([1]+[r["frames"] for r in consecutive])
+assert len(same_frames)==sum(r["frames"]-1 for r in consecutive)
+assert longest==report["longest_same_small_image"]
+adjacent=dict(first_index=0,resolution=[64,36],fps=30,video_sha256=hashes["video"]["source"],
+    frames=len(baseframes)//32,adjacent_equal=len(same_frames),longest=longest,groups=consecutive)
+save(raw/"picture-repetitions.json",adjacent)
 periods=[]
 for i in range(count):
     take=seconds[60*i:60*(i+1)]
@@ -120,12 +141,13 @@ for i in range(count):
     png=images/shot
     assert png.stat().st_size==broadcast["history"][i]["received_png_bytes"]
     ack=[times[j]["ack_ms"] for j in obs if times[j]["ack_ms"] is not None]
-    periods.append(dict(i=i,prior=[dict(channel=t["channel"],offset_ms=t["offset_ms"],quiet_ms=t["longest_quiet_ms"]) for t in edges if t["second"]==i*60],screen="frames/"+shot,scene=broadcast["history"][i]["scene"],caption=broadcast["history"][i]["caption"],
+    periods.append(dict(i=i,adjacent=sum(1 for t in same_frames if 1800*i<=t<1800*(i+1)),prior=[dict(channel=t["channel"],offset_ms=t["offset_ms"],quiet_ms=t["longest_quiet_ms"]) for t in edges if t["second"]==i*60],screen="frames/"+shot,scene=broadcast["history"][i]["scene"],caption=broadcast["history"][i]["caption"],
         hz=cuts[i]["hz"],observed_hz=statistics.median(v["hz"] for v in stable),seconds=sum(int(x["identical"]) for x in take),
         start=round(times[obs[0]-1]["at"],3),end=times[obs[-1]]["at"],held=dif("hold"),sent=dif("frames"),
         repeated=round(100*dif("hold")/dif("frames"),3),ack=round(statistics.median(ack),2),quiet=dif("silence"),
         bars=dif("bars"),paints=dif("painted"),sample_count=len(obs),worst=max(times[j]["delay_ms"] if "delay_ms" in times[j] else times[j].get("max_late_ms",0) for j in obs)))
 assert sum(z["sent"] for z in periods)==times[-1]["frames"]-times[0]["frames"]
+assert sum(m["adjacent"] for m in periods)==adjacent["adjacent_equal"]
 save(raw/"minutes.json",periods)
 media=[]
 for k in ("srt","rtmp"):
@@ -135,7 +157,6 @@ for k in ("srt","rtmp"):
         info=fingerprint(file)
         assert int(info["video"]["nb_read_frames"])>0
         media.append(dict(group=k.upper(),title="첫 부분" if p=="start" else "마지막 부분",**info))
-baseframes=stream_hashes(studio/"video.sha256")
 for x in intakes:
     assert x["exit"]==0 and x["comparison"]["match"] and x["against_main"]["complete"]
     directory=x["folder"]
@@ -257,7 +278,7 @@ shutil.copyfile(second,raw/"ordered-receptions.json")
 save(raw/"srt-quality.json",quality)
 print("SSIM",lowest+1,quality["pts"],quality["score"],"sampled",len(scores),"passed",quality["passed"],flush=True)
 
-totals=dict(held=sum(t["held"] for t in periods),sent=sum(t["sent"] for t in periods),silent=sum(t["quiet"] for t in periods),
+totals=dict(adjacent=len(same_frames),longest=longest,held=sum(t["held"] for t in periods),sent=sum(t["sent"] for t in periods),silent=sum(t["quiet"] for t in periods),
             bars=sum(t["bars"] for t in periods),seconds=len(seconds),minutes=count,positions=len(intakes),programme=report["frames"],
             preview=cues["video"]["nb_read_frames"],sha=report["source"],joined=report["matching_seconds"],
             ack=report["ack_ms"],gap=report["gap_count"],changes=len(cuts)-1)

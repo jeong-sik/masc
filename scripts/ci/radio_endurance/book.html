@@ -248,7 +248,8 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
       <div>
         <div class="between"><h3>분 단위로 살펴보기</h3>
           <div class="keys" role="group" aria-label="표시할 관측값">
-            <button data-field="repeated" type="button" aria-pressed="true">화면 반복</button>
+            <button data-field="repeated" type="button" aria-pressed="true">입력 반복</button>
+            <button data-field="adjacent" type="button" aria-pressed="false">수신 반복</button>
             <button data-field="ack" type="button" aria-pressed="false">표시 확인</button>
             <button data-field="observed_hz" type="button" aria-pressed="false">기준음</button>
           </div>
@@ -264,12 +265,13 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
       </div>
     </div>
     <p id="what" class="details"></p>
+    <p id="repeated" class="details"></p>
     <div class="block" style="margin-top:20px">
       <h3>보관한 MP4를 다시 열었습니다</h3>
       <p id="stored" style="margin-top:6px"></p><p id="edge" class="details"></p>
       <div class="links"><a href="data/storage-minutes.json">모든 MP4 대조</a><a href="data/storage-pcm.json">연속 디코딩</a><a href="data/storage-edges.json">전환 시각</a><a href="data/storage-summary.json">보관 검증 원본</a></div>
     </div>
-    <div class="links"><a href="data/minutes.json">분별 수치</a><a href="data/observed.json">송출 입력 기록</a>
+    <div class="links"><a href="data/minutes.json">분별 수치</a><a href="data/picture-repetitions.json">연속된 같은 그림</a><a href="data/observed.json">송출 입력 기록</a>
       <a href="data/decoded.jsonl">1초별 PCM 해시</a><a href="data/files.json">MP4 원본 목록</a>
       <a href="first/index.html">이전 30분 시험 보기 ↗</a></div>
   </section>
@@ -292,7 +294,7 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
         <p id="native-time"></p>
         <p id="native-extra" class="details"></p>
       </div>
-      <p class="details">각 송신기가 전송과 동시에 보관한 파일과 수신기 파일을 대조했습니다. 두 파일의 첫 영상 시각을 맞춰 같은 차이를 소리에도 적용했습니다. 아래 오차는 두 녹화의 재생 시각 차이입니다. 네트워크 지연은 따로 측정해야 합니다.</p>
+      <p class="details">각 송신기가 전송과 동시에 보관한 파일과 수신기 파일을 대조했습니다. 두 파일의 첫 영상 시각을 맞춰 같은 차이를 소리에도 적용했습니다. 표시한 오차는 두 녹화의 재생 시각 차이입니다. 네트워크 지연은 따로 측정해야 합니다.</p>
       <div class="links">
         <a id="native-check">수신 검사 결과</a><a id="native-sent">송신 기록</a><a id="native-pair">두 경로 원본 대조</a>
       </div>
@@ -482,7 +484,9 @@ put("continuity","표시 시각 불연속 "+fmt(p.gap)+"건")
 put("aligned",fmt(p.joined)+"초")
 put("held",(100*p.held/p.sent).toFixed(2)+"%")
 put("held-sub",fmt(p.sent)+"회 중 "+fmt(p.held)+"회 반복")
+put("repeated","수신한 영상을 한 장씩 64 × 36으로 줄여 직전 그림과 비교했습니다. 전체 "+fmt(p.programme-1)+"쌍 중 "+fmt(p.adjacent)+"쌍의 해시가 같았고, 같은 그림은 최장 "+p.longest+"장 연속이었습니다. 정적인 장면과 재인코딩, 축소 효과가 있어 이 수치만으로 화면 정지를 판단할 수 없습니다.")
 const series={
+  adjacent:{label:"직전 그림과 같은 수신 영상",unit:"장",color:"#98baff"},
   repeated:{label:"직전 입력 반복 비율",unit:"%",color:"#75e0c8"},
   ack:{label:"표시 확인 중앙값",unit:" ms",color:"#c2a9ff"},
   observed_hz:{label:"측정 주파수 중앙값",unit:" Hz",color:"#ff987e"},

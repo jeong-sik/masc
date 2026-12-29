@@ -68,12 +68,9 @@ type verdict =
       (** {!Keeper_chat_event_log.read_journal_path_result} found a row that
           does not decode, or the sweep hit an unexpected per-file failure. *)
   | Store_unreadable of string
-      (** The journal carries terminal events but
-          {!Keeper_chat_store.load_all} yielded zero rows while [Unix.stat]
-          shows a non-empty store file: [load_all] converts read failures
-          (and all-lines-unparseable reads) into [[]], so the stat-size
-          heuristic is the only signal that separates a store read failure
-          from a genuinely empty store. *)
+      (** A read failed or the transcript ends with an incomplete row. *)
+  | Store_corrupt of { location : string; fingerprint : string }
+      (** A rejected complete row may be the evidence missing from this operation. *)
   | Liveness_unknown of string
       (** Sweep only: the registry could not say whether the operation is
           still running ({!Registry_unanswered}), so the journal was not read
@@ -82,11 +79,14 @@ type verdict =
 
 (** Bounded constructor name of a verdict, for metric labels:
     ["match" | "results_cut_by_stop" | "mismatch" | "journal_missing" | "journal_unreadable" |
-    "journal_truncated" | "journal_corrupt" | "journal_unsupported_version" | "store_unreadable" |
+    "journal_truncated" | "journal_corrupt" | "journal_unsupported_version" | "store_unreadable" | "store_corrupt" |
     "liveness_unknown"]. {!show_verdict} embeds exception strings (paths,
     [Unix_error]s) and must stay out of metric labels — it belongs in the log
     line. *)
 val verdict_label : verdict -> string
+
+val needs_retry : verdict -> bool
+(** True when the audit could not compare the two sources. *)
 
 (** Whether a journal may still be appended, as the chat operation registry
     answers it for the sweep. The registry is the authority on a turn being
@@ -117,6 +117,9 @@ type operation_liveness =
     once per process life. *)
 module Audited : Set.S with type elt = string * string
 
+module Retry : Map.S with type key = string * string
+type retry_when = Next_pass | After_edit of string
+
 (** The anonymous exclusion class: assistant rows with neither [turn_ref] nor
     delivery provenance inside the turn's [first_ts..last_ts] journal window.
     Current Dashboard posts retain their turn and are checked by {!compare}'s
@@ -144,9 +147,8 @@ val compare :
     {!Keeper_chat_event_log.read_journal_path_result} — never
     {!Keeper_chat_event_log.open_journal}, whose mkdir would mint junk
     directories for a non-canonical [operation_id] whose sanitized path does
-    not exist — [Keeper_chat_store.load_all]s the store, and compares. A
-    non-empty store file that loads zero rows against a terminal-event journal
-    is [Store_unreadable], not [Missing_terminal_row]. *)
+    not exist. Terminal journals use {!Keeper_chat_store.load_for_audit}.
+    A missing or empty transcript is distinct from a failed or partial read. *)
 val audit_operation :
   base_dir:string -> keeper_name:string -> operation_id:string -> verdict
 
@@ -163,21 +165,24 @@ type pass =
         (** Folders this pass knows nothing about. The other Keepers were
             still audited. *)
   ; audited : Audited.t
+  ; retry : retry_when Retry.t  (** Unresolved operations to carry to the next pass. *)
   }
 
 (** Sweep every journal file under {!Keeper_chat_event_log.events_dir} and
     audit each settled operation once. The answer carries the enlarged
     {!Audited} set.
-    One {!Keeper_chat_store.load_all} per keeper per pass, shared across that
+    One {!Keeper_chat_store.load_for_audit} per keeper per pass, shared across that
     keeper's journal files.
 
     A file is read only when [liveness] answers {!Turn_settled} or
     {!Turn_interrupted} for it; {!Turn_running} and {!Cancelled_in_queue} leave
     it without a verdict, and {!Registry_unanswered} is reported as
-    {!Liveness_unknown} without marking the operation audited. Every other
-    reported verdict adds the operation to [audited], and an operation already
-    in [audited] is not read again.
-    [lookback_sec] bounds file selection by mtime age, never a verdict: it
+    {!Liveness_unknown}. Verdicts satisfying {!needs_retry} are retained in
+    [retry] until resolved or the journal disappears. Pass this set back even
+    when an operation has aged beyond the discovery window. [After_edit]
+    skips the journal while its transcript fingerprint is unchanged. A final verdict
+    adds the operation to [audited] and it is not read again.
+    [lookback_sec] bounds new file selection by mtime age. It
     keeps the first pass after a restart (when [audited] is empty) from
     re-reading every journal under retention. Journals whose filename stem is
     not canonical ({!Workspace_utils_backend_setup.sanitize_namespace_segment}
@@ -196,6 +201,7 @@ type pass =
     [unlisted]. A missing events root is empty. A file at the root path
     is reported in [unlisted], while files beside Keeper folders are skipped. *)
 val sweep :
+  ?retry:retry_when Retry.t ->
   base_dir:string ->
   lookback_sec:float ->
   liveness:(keeper_name:string -> operation_id:string -> operation_liveness) ->

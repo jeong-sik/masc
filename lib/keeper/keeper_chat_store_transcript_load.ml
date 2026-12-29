@@ -152,8 +152,8 @@ let load_all_using ~base_dir ~keeper_name ~parse_rows =
 let load_captured_result ~select ~base_dir ~keeper_name =
   load_all_using ~base_dir ~keeper_name ~parse_rows:(parse_transcript_captures_result ~select)
 
-let load_captured_with_source_result ~select ~base_dir ~keeper_name =
-  on_worker ~name:__FUNCTION__ @@ fun () ->
+let load_with_source ~name ~parse_rows ~base_dir ~keeper_name =
+  on_worker ~name @@ fun () ->
   let open Result.Syntax in
   let path = chat_path ~base_dir ~keeper_name in
   let redaction = redaction_for ~base_dir ~keeper_name in
@@ -161,7 +161,7 @@ let load_captured_with_source_result ~select ~base_dir ~keeper_name =
   | Private_file_succeeded (rows, source)
   | Private_file_succeeded_with_cleanup_failure { value = rows, source; _ } ->
     let+ captured =
-      parse_complete_rows ~path ~redaction ~parse_rows:(parse_transcript_captures_result ~select) rows
+      parse_complete_rows ~path ~redaction ~parse_rows rows
     in
     captured, Option.map Keeper_chat_history_page.source_of_stats source
   | Private_file_failed error
@@ -173,6 +173,22 @@ let load_captured_with_source_result ~select ~base_dir ~keeper_name =
       | Snapshot_changed -> "chat source changed while reading its rows"
     in
     Error { location = path; cause = Unreadable_file detail }
+
+let load_captured_with_source_result ~select ~base_dir ~keeper_name =
+  load_with_source ~name:__FUNCTION__ ~parse_rows:(parse_transcript_captures_result ~select)
+    ~base_dir ~keeper_name
+
+let load_for_audit ~base_dir ~keeper_name =
+  let open Result.Syntax in
+  let first = ref None in
+  let on_invalid error = if Option.is_none !first then first := Some error.location in
+  let+ messages, source =
+    load_with_source ~name:__FUNCTION__ ~parse_rows:(parse_audit_rows ~on_invalid)
+      ~base_dir ~keeper_name in
+  let gap = match !first, source with
+    | Some location, Some source -> Some (location, Keeper_chat_history_page.source_fingerprint source)
+    | None, _ | Some _, None -> None in
+  messages, gap
 
 let load_all_result ~base_dir ~keeper_name =
   load_all_using ~base_dir ~keeper_name ~parse_rows:parse_transcript_rows_result

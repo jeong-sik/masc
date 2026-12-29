@@ -105,6 +105,7 @@ type t =
   | MetricsSseFailures
   | ChatStoreFailures
   | ChatJournalAuditMismatches
+  | ChatJournalAuditIncomplete
   | ChatTransportFailures
   | KeeperMaterializationFailures
   | ObservationQueryFailures

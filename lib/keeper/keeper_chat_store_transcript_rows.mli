@@ -64,6 +64,11 @@ val parse_transcript_captures_result :
    strict_decode_error)
   result
 
+val parse_audit_rows :
+  on_invalid:(strict_decode_error -> unit) ->
+  path:string -> redaction:Keeper_secret_redaction.t -> string ->
+  (chat_message list, strict_decode_error) result
+
 val parse_transcript_rows_result :
   path:string ->
   redaction:Keeper_secret_redaction.t ->

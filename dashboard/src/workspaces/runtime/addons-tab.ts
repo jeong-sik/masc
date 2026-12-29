@@ -108,6 +108,7 @@ import {
 import { matchesSearchQuery, useShortcutSearchTarget } from '../../lib/shortcut-search'
 import {
   decodeSubscriptionConfig,
+  decodeSubscriptionWrite,
   saveRequest,
   subscribedKeepers,
   linkSubscriptions,
@@ -614,7 +615,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const startEpoch = currentSessionEpoch()
     setSubscriptionsSaving(true)
     try {
-      const res = await apiMutate<SubscriptionConfig>('POST', SUBSCRIPTIONS_PATH, saveRequest(config, next), { decode: decodeSubscriptionConfig })
+      const res = await apiMutate('POST', SUBSCRIPTIONS_PATH, saveRequest(config, next), { decode: decodeSubscriptionWrite })
       // The answer belongs to the session that asked; another session reads its own configuration.
       if (!isEpochCurrent(startEpoch)) return
       // The Keepers workspace marks each Keeper's saved subscriptions from a read of its own, and the server
@@ -624,11 +625,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
       resourceCache.invalidateKey(KEEPER_ADDON_SUBSCRIPTIONS_KEY)
       if (!mountedRef.current || subscriptionsSavingRef.current !== token || !hasAdminAddonAccess()) return
       refreshImpact()
-      if (res.ok) {
+      if (res.ok && res.value === 'durable') {
         setBanner(null)
         pushShellToast(done, 'success')
+      } else if (res.ok) {
+        setBanner({ kind: 'err', text: '구독 변경이 적용됐지만 디스크 반영을 확인하지 못했습니다. 다시 읽은 설정을 확인하세요.' })
       } else {
-        setBanner({ kind: 'err', text: `Keeper 구독 저장 실패: ${res.error.message}` })
+        setBanner({ kind: 'err', text: `구독 저장을 확인하지 못했습니다. ${res.error.message}` })
       }
       // The controls stay held until the configuration is read again: a change made from the revision the page
       // still shows would be refused.

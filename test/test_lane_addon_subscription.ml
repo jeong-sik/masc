@@ -26,10 +26,10 @@ let operator_call config args = S.handle ~keeper_caller:Keeper_access.Operator_k
   ~access:Lane_addon_sources.Operator_configuration ~config ~caller:"operator" args
 let save config = operator_call config (`Assoc ["operation",`String "save";"subscriptions",`List [subscription]]) |> ok
 let store config = Store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons")
-let producer ?(binding=`Assoc ["sources",`List []]) ?(visibility=`Assoc ["kind",`String "shared"]) ?(phase=T.phase_to_json T.Attached) store id seq = Store.save_binding store ~instance_id:id
+let producer ?(installation="documents") ?(binding=`Assoc ["sources",`List []]) ?(visibility=`Assoc ["kind",`String "shared"]) ?(phase=T.phase_to_json T.Attached) store id seq = Store.save_binding store ~instance_id:id
   (`Assoc ["binding", binding; "visibility",visibility;
     "source_access",Lane_addon_sources.access_to_json Lane_addon_sources.Operator_configuration;
-    "instance_id",`String id;"run_id",`String "study";"configuration",`Assoc ["id",`String "documents"];
+    "instance_id",`String id;"run_id",`String "study";"configuration",`Assoc ["id",`String installation];
     "phase",phase;"observation_seq",`Int seq;
     "package",`Assoc ["outputs",`Assoc ["changes",`Assoc ["lanes",`List [`String "changes"]]];
       "resources",`Assoc ["max_reply_bytes",`Int 8192]]]) |> ok_str
@@ -324,6 +324,73 @@ let producer_phase_preserves_position () = with_workspace (fun config ->
   check bool "repaired lifecycle permits explicit acknowledgement" true
     (S.observe ~config ~keeper_name:"researcher" = Ok (`List [])))
 
+let cursor_ahead_does_not_hide_other_outputs () = with_workspace (fun config ->
+  let other = `Assoc ["keeper_name",`String "researcher"; "run_id",`String "study";
+    "installation_id",`String "archive"; "output_id",`String "changes"] in
+  ignore (operator_call config (`Assoc ["operation", `String "save";
+    "subscriptions", `List [with_wake true subscription; with_wake true other]]) |> ok);
+  let retained = store config in
+  producer retained "first" 1;
+  append retained "first" 1;
+  let delivered = call config "researcher" (args "read") |> ok |> receipt in
+  ignore (ack config delivered |> ok);
+  producer retained "first" 0;
+  producer ~installation:"archive" retained "other" 1;
+  append retained "other" 1;
+  let turn = S.observe ~config ~keeper_name:"researcher" |> ok_str |> Yojson.Safe.Util.to_list in
+  let inspected = operator_call config (`Assoc ["operation", `String "inspect"]) |> ok
+    |> member "reader_states" |> Yojson.Safe.Util.to_list in
+  let for_installation id rows = List.find (fun row ->
+    member "installation_id" (member "subscription" row) = `String id) rows in
+  List.iter (fun rows ->
+    check bool "the inconsistent cursor is reported" true
+      (member "unavailable" (for_installation "documents" rows) <> `Null);
+    check bool "the other unread reference remains visible" true
+      (member "new_observations" (for_installation "archive" rows) = `Bool true))
+    [turn; inspected];
+  let wakes = S.unread_wake_candidates ~config |> ok_str in
+  check (list string) "only the healthy producer wakes" ["other"]
+    (List.map (fun (c : S.wake_candidate) -> c.instance_id) wakes);
+  check bool "a mismatched sequence cannot acknowledge" true (Result.is_error (ack config delivered));
+  producer retained "first" 2;
+  append retained "first" 2;
+  let recovered = call config "researcher" (args "read") |> ok |> receipt in
+  check int "the cursor survived" 2 (member "sequence" recovered |> Yojson.Safe.Util.to_int))
+
+let subscription_publication () = with_workspace (fun config ->
+  let first = save config in
+  let retained = store config in
+  producer retained "worker" 1;
+  append retained "worker" 1;
+  let delivered = call config "researcher" (args "read") |> ok |> receipt in
+  ignore (ack config delivered |> ok);
+  let cursor = Filename.concat (Filename.concat (Store.root retained) S.cursors_directory)
+    (S.key (S.decode subscription |> ok_str) ^ ".json") in
+  let bytes = Fs_compat.load_file cursor in
+  let removing state = `Assoc ["operation", `String "save";
+    "subscriptions", `List []; "expected_source_revision", member "source_revision" state] in
+  let fault ~before =
+    let failed path = raise (Unix.Unix_error (Unix.EIO, "fsync", path)) in
+    let replace_file = Fs_compat.Atomic_replace_for_testing.save_file_atomic_strict_staged
+        ?sync_file:(if before then Some failed else None) ~sync_parent:failed in
+    S.For_testing.handle ~keeper_caller:Keeper_access.Operator_keeper_turn
+      ~access:Lane_addon_sources.Operator_configuration ~replace_file ~sync_file:Unix.fsync ~sync_parent:Unix.fsync
+      ~config ~caller:"operator" (removing first) in
+  check bool "before rename the save was refused" true (Result.is_error (fault ~before:true));
+  check int "previous subscription still present" 1 (List.length (S.configured ~config |> ok_str));
+  let changed = fault ~before:false |> ok in
+  let write = member "write" changed in
+  check bool "the changed file was published" true (member "published" write = `Bool true);
+  check bool "the parent sync failed" true (member "durability" write = `String "unconfirmed");
+  check int "a new reader sees the published removal" 0 (List.length (S.configured ~config |> ok_str));
+  check string "no cursor cleanup while durability is unknown" bytes (Fs_compat.load_file cursor);
+  check bool "an obsolete editor cannot overwrite the file" true
+    (Result.is_error (operator_call config (removing first)));
+  let saved = operator_call config (removing changed) |> ok in
+  check bool "a subsequent successful save is durable" true
+    (member "durability" (member "write" saved) = `String "durable");
+  check bool "a durable removal prunes the retired cursor" false (Sys.file_exists cursor))
+
 let broken_binding_isolated_by_installation () = with_workspace (fun config ->
   let other = `Assoc ["keeper_name",`String "researcher"; "run_id",`String "study";
     "installation_id",`String "archive"; "output_id",`String "changes"] in
@@ -441,15 +508,15 @@ let cursor_publication_requires_durable_visibility () = with_workspace (fun conf
         else let fd=Unix.openfile path [Unix.O_RDONLY] 0 in
           Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd))
       ~sync_parent:(fun path -> raise (Unix.Unix_error (Unix.EIO,"fsync",path))) path bytes in
-  let fault_call ~replace_cursor_file ~sync_parent operation = S.For_testing.handle ~keeper_caller:Keeper_access.Operator_keeper_turn
-    ~access:(Lane_addon_sources.Keeper "researcher") ~replace_cursor_file ~sync_file:Unix.fsync ~sync_parent ~config ~caller:"researcher" operation in
+  let fault_call ~replace_file ~sync_parent operation = S.For_testing.handle ~keeper_caller:Keeper_access.Operator_keeper_turn
+    ~access:(Lane_addon_sources.Keeper "researcher") ~replace_file ~sync_file:Unix.fsync ~sync_parent ~config ~caller:"researcher" operation in
   let ack_args=`Assoc (("operation",`String "acknowledge")::("receipt",first_receipt)::selection) in
   check bool "before-rename acknowledgement is rejected" true
-    (Result.is_error (fault_call ~replace_cursor_file:(staged ~before:true) ~sync_parent:Unix.fsync ack_args));
+    (Result.is_error (fault_call ~replace_file:(staged ~before:true) ~sync_parent:Unix.fsync ack_args));
   check bool "before-rename failure creates no cursor" false (Sys.file_exists cursor_path);
   check bool "before-rename preserves next unread receipt" true
     (receipt (call config "researcher" (args "read") |> ok)=first_receipt);
-  let unknown=fault_call ~replace_cursor_file:(staged ~before:false) ~sync_parent:Unix.fsync ack_args |> ok in
+  let unknown=fault_call ~replace_file:(staged ~before:false) ~sync_parent:Unix.fsync ack_args |> ok in
   check bool "after-rename is not a durability acknowledgement" false
     (member "acknowledged" unknown |> Yojson.Safe.Util.to_bool);
   check bool "after-rename reports the actual publication" true
@@ -460,7 +527,7 @@ let cursor_publication_requires_durable_visibility () = with_workspace (fun conf
     (Yojson.Safe.from_string published=first_receipt);
   let fail_sync _=raise (Unix.Unix_error (Unix.EIO,"fsync","cursor-parent")) in
   check bool "fresh reader refuses unresolved directory durability" true
-    (Result.is_error (fault_call ~replace_cursor_file:Fs_compat.save_file_atomic_strict_staged
+    (Result.is_error (fault_call ~replace_file:Fs_compat.save_file_atomic_strict_staged
       ~sync_parent:fail_sync (args "read")));
   let notice=S.For_testing.observe ~sync_file:Unix.fsync ~sync_parent:fail_sync
     ~config ~keeper_name:"researcher" |> ok_str in
@@ -894,6 +961,8 @@ let () = run "Lane subscription use" ["operator scenarios",[
   test_case "retained record grants narrow a shared observation" `Quick granted_records_stay_private;
   test_case "private producer enforces durable owner and verified access" `Quick private_producer_requires_real_owner_access;
   test_case "staged cursor publication survives durability failure and exact retry" `Quick cursor_publication_requires_durable_visibility;
+  test_case "an ahead cursor leaves other outputs available to its Keeper" `Quick cursor_ahead_does_not_hide_other_outputs;
+  test_case "only a durably published removal prunes the cursor" `Quick subscription_publication;
   test_case "a damaged binding blocks only the installation it identifies" `Quick broken_binding_isolated_by_installation;
   test_case "a malformed subscription address cannot stand for a manual worker" `Quick
     producer_address_must_be_known;

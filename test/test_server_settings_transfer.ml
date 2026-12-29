@@ -1263,6 +1263,7 @@ let test_apply_rows_of_a_keeper () =
              ~caller:"operator"
              ~replaces
              { (subscription "clock") with wake = true }
+           |> Result.map Option.is_some
            |> Result.map_error Masc.Lane_addon_subscription.error_to_string)
       in
       Alcotest.(check bool)

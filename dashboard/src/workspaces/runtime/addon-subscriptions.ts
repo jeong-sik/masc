@@ -118,6 +118,17 @@ export function decodeSubscriptionConfig(raw: unknown): SubscriptionConfig {
   }
 }
 
+/** A published file can be visible before its directory is durably synced. */
+export function decodeSubscriptionWrite(raw: unknown): 'durable' | 'unconfirmed' {
+  const context = `POST ${SUBSCRIPTIONS_PATH} save`
+  const record = expectWireRecord(raw, context)
+  const write = expectWireRecord(record.write, `${context} write`)
+  if (write.published !== true || (write.durability !== 'durable' && write.durability !== 'unconfirmed')) {
+    throw new Error('구독 저장 결과를 확인할 수 없습니다.')
+  }
+  return write.durability
+}
+
 /**
  * The configuration with one more subscription, as the list a save sends; null when it is there already (the
  * server refuses a duplicate).

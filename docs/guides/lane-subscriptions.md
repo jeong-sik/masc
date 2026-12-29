@@ -53,6 +53,21 @@ then wakes the Keeper, and the server tries it again at the next check.
 
 The HTTP endpoint is `POST /api/v1/lane-addons/subscriptions` with the same body.
 
+On save the server returns the new source revision and a `write` receipt.
+`published=true` means the file was renamed into place. With
+`durability="durable"`, the file and its directory were synced. A directory
+sync failure returns `durability="unconfirmed"` with a diagnostic. Read the
+configuration again before making another change. Both publications reconcile
+pending wakes. Only a durable save prunes cursors removed from the file.
+A failure before rename leaves the previous configuration in place.
+
+The scheduler rechecks the saved wake choice and the Keeper's turn access
+before inserting or withdrawing a pending wake. A concurrent save and this
+decision are serialized. Disabling a wake does not interrupt a running turn.
+If one output's cursor leads its producer's retained sequence, that subscription
+is unavailable until the mismatch is resolved. The Keeper can still see the
+other outputs. No reader advances or resets the inconsistent cursor.
+
 A subscription names the installation/run/output and continues to apply after
 worker replacement. Reading and acknowledgement use the authenticated actor;
 operator configuration changes do not consume a Keeper's output.

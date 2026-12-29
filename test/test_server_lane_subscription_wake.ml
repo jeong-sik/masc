@@ -523,6 +523,50 @@ let an_unjudged_access_withdraws_nothing () =
          | Error (Sub.Policy_rejected _ | Sub.Request_rejected _) | Ok _ -> false));
     check int "the wake still waits" 1 (active_wake_count config))
 
+let save_while_admitting_wake () =
+  with_workspace (fun config ->
+    let now = 1_780_000_000.0 in
+    let enqueue () = Wake.For_testing.enqueue_due_wakes_detailed ~now ~runner_tick_sec:15.0 ~config () |> ok in
+    let enabled = sub_json ~keeper:"researcher" ~wake:true in
+    let disabled = sub_json ~keeper:"researcher" ~wake:false in
+    write_producer config "inst-1" 1;
+    let registered = Atomic.get Workspace_hooks.schedule_wake_target_registered_fn in
+    List.iter (fun updated ->
+      save_subs config [enabled];
+      (* Registration happens after discovery and before intake. A second
+         caller saves and finishes its own reconciliation in that gap. *)
+      Atomic.set Workspace_hooks.schedule_wake_target_registered_fn (fun _ _ ->
+        Atomic.set Workspace_hooks.schedule_wake_target_registered_fn registered;
+        save_subs config updated;
+        ignore (enqueue ());
+        Ok true);
+      let outcomes = enqueue () in
+      check bool "the old candidate was withdrawn" true
+        (List.exists (function Wake.For_testing.Withdrawn _ -> true | _ -> false) outcomes);
+      check int "nothing was inserted after the saving caller returned" 0 (lane_wake_rows config))
+      [[disabled]; []];
+    save_subs config [enabled];
+    ignore (enqueue ());
+    check int "a new choice can still wake" 1 (active_wake_count config))
+
+let visible_save_reconciles_even_after_parent_failure () =
+  with_workspace (fun config ->
+    write_producer config "inst-1" 1;
+    save_subs config [sub_json ~keeper:"researcher" ~wake:true];
+    ignore (Wake.For_testing.enqueue_due_wakes_detailed ~config () |> ok);
+    check int "the subscription has a pending wake" 1 (active_wake_count config);
+    Wake.install ();
+    let replace_file path bytes = Fs_compat.Atomic_replace_for_testing.save_file_atomic_strict_staged
+        ~sync_parent:(fun path -> raise (Unix.Unix_error (Unix.EIO, "fsync", path))) path bytes in
+    let saved = Sub.For_testing.handle ~keeper_caller:Keeper_access.Operator_keeper_turn
+      ~access:Lane_addon_sources.Operator_configuration ~replace_file ~sync_file:Unix.fsync ~sync_parent:Unix.fsync
+      ~config ~caller:"operator"
+      (`Assoc ["operation", `String "save"; "expected_source_revision", current_revision config;
+         "subscriptions", `List [sub_json ~keeper:"researcher" ~wake:false]]) |> ok_sub in
+    check bool "the answer tells the operator about the unsynced save" true
+      (Yojson.Safe.Util.(member "write" saved |> member "durability") = `String "unconfirmed");
+    check int "the visible opt-out has withdrawn the pending wake" 0 (active_wake_count config))
+
 let () =
   run "Server lane subscription wake"
     [ "schedule wake dispatch",
@@ -534,5 +578,8 @@ let () =
           private_producer_emits_no_wake
       ; test_case "an access that nobody can judge withdraws nothing" `Quick
           an_unjudged_access_withdraws_nothing
+      ; test_case "saving during registration withdraws a candidate before insertion" `Quick save_while_admitting_wake
+      ; test_case "a visible save with failed parent sync still withdraws pending wakes" `Quick
+          visible_save_reconciles_even_after_parent_failure
       ]
     ]

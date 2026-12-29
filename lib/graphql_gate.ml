@@ -64,6 +64,11 @@ type ask_row_view =
   ; can_answer : bool
   }
 
+type ask_page =
+  { questions : ask_row_view list
+  ; older_by_keeper : (string * int) list
+  }
+
 type answered_ask =
   { row : ask_row_view
   ; answers : Keeper_ask.answer list
@@ -102,6 +107,28 @@ type ask_fleet_io =
 let ask_is_open = function
   | Keeper_ask.Open -> true
   | Keeper_ask.Answered_by _ | Keeper_ask.Withdrawn_because _ -> false
+
+(* Both the rows and counts come from the same authorized, folded logs.
+   A request can be old when its answer is new. Only a terminal event
+   has a time that can put it in earlier history. *)
+let ask_page ~resolved_since rows =
+  match resolved_since with
+  | None -> { questions = rows; older_by_keeper = [] }
+  | Some start ->
+    let module Counts = Map.Make (String) in
+    let collect (kept, counts) (row : ask_row_view) =
+      let earlier =
+        match row.resolution with
+        | Keeper_ask.Open -> false
+        | Keeper_ask.Answered_by { answered_at; _ } -> answered_at < start
+        | Keeper_ask.Withdrawn_because { withdrawn_at; _ } -> withdrawn_at < start
+      in
+      if earlier then
+        kept, Counts.update row.ask_keeper (function None -> Some 1 | Some n -> Some (n + 1)) counts
+      else row :: kept, counts
+    in
+    let reversed, counts = List.fold_left collect ([], Counts.empty) rows in
+    { questions = List.rev reversed; older_by_keeper = Counts.bindings counts }
 
 let sanitize_ask_read_error (err : Keeper_ask_store.read_error) =
   Log.Keeper.warn "graphql keeperAsks: %s"
@@ -1141,16 +1168,29 @@ let make_bundle (type ctx)
             ~resolve:(fun _ (r : ask_row_view) -> r.can_answer)
         ]
   in
+  let older_count_typ =
+    Schema.obj "KeeperAskOlderCount"
+      ~fields:
+        [ Schema.field "keeperName" ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[] ~resolve:(fun _ (name, _) -> name)
+        ; Schema.field "count" ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[] ~resolve:(fun _ (_, count) -> count)
+        ]
+  in
   let keeper_asks_list_typ =
     Schema.obj "KeeperAsksList"
       ~fields:
         [ Schema.field "returned" ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (asks : ask_row_view list) -> List.length asks)
+            ~resolve:(fun _ (page : ask_page) -> List.length page.questions)
         ; Schema.field "asks"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null keeper_ask_typ)))
             ~args:Arg.[]
-            ~resolve:(fun _ (asks : ask_row_view list) -> asks)
+            ~resolve:(fun _ (page : ask_page) -> page.questions)
+        ; Schema.field "olderByKeeper"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null older_count_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (page : ask_page) -> page.older_by_keeper)
         ]
   in
   let keeper_asks_not_found_typ =
@@ -1192,10 +1232,21 @@ let make_bundle (type ctx)
         Arg.
           [ arg "includeResolved" ~typ:bool
           ; arg "keeper" ~typ:string
+          ; arg "resolvedWithinMinutes" ~typ:int
           ]
-      ~resolve:(fun info () include_resolved keeper ->
+      ~resolve:(fun info () include_resolved keeper within_minutes ->
         let* auth = authorize info.Schema.ctx ~parent:"Query" ~field:"keeperAsks" in
         let include_resolved = Option.value ~default:false include_resolved in
+        let* resolved_since =
+          match within_minutes with
+          | None -> Ok None
+          | Some minutes when include_resolved && minutes > 0 ->
+            (* NDT-OK: capture a single cutoff at the observation boundary. *)
+            Ok (Some (Time_compat.now () -. (float_of_int minutes *. Masc_time_constants.minute)))
+          | Some _ ->
+            Error (Gql_field_error.Failed "resolvedWithinMinutes requires includeResolved and a positive duration")
+        in
+        let listed rows = asks_as_list (ask_page ~resolved_since rows) in
         let base_path = auth.config.Workspace.base_path in
         (match keeper with
         | Some raw ->
@@ -1216,7 +1267,7 @@ let make_bundle (type ctx)
                        })
               | Single_rows rows ->
                   Ok
-                    (asks_as_list
+                    (listed
                        (project_ask_rows ~base_path ~include_resolved ~keeper_name
                           ~can_answer:(auth.answers_keeper keeper_name) rows)))
         | None ->
@@ -1255,7 +1306,7 @@ let make_bundle (type ctx)
                          project_ask_rows ~base_path ~include_resolved ~keeper_name
                            ~can_answer:(auth.answers_keeper keeper_name) rows)
                 in
-                Ok (asks_as_list asks))))
+                Ok (listed asks))))
   in
 
   (* --- Scheduled Automation enums --- *)

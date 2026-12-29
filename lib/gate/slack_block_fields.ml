@@ -209,12 +209,15 @@ let source path item =
   let* _ = required path item "url" in
   let+ _ = required path item "text" in ()
 
-let task path item =
+let task ~in_plan path item =
   let* id = required path item "task_id" in
   let* _ = required path item "title" in
   let* () = match Wire.string "status" item with
     | Some ("in_progress" | "complete" | "error") -> Ok ()
-    | Some _ | None -> error (at path "status") "requires in_progress, complete or error" in
+    | Some "pending" when in_plan -> Ok ()
+    | Some _ | None -> error (at path "status")
+        (if in_plan then "requires pending, in_progress, complete or error"
+         else "requires in_progress, complete or error") in
   let* () = optional path item "details" rich in
   let* () = optional path item "output" rich in
   let* () = optional path item "sources" (array source) in
@@ -224,9 +227,12 @@ let plan path item =
   let* _ = required path item "title" in
   let seen = Hashtbl.create 8 in
   let child path node =
-    let* () = if has "type" node then error (at path "type") "must be omitted inside a plan"
-      else Ok () in
-    let* id = task path node in
+    let* () = match Wire.field "type" node with
+      | None when not (has "type" node) -> Ok ()
+      | Some (`String "task_card") -> Ok ()
+      | None | Some _ ->
+        error (at path "type") "must be omitted or task_card inside a plan" in
+    let* id = task ~in_plan:true path node in
     if Hashtbl.mem seen id then error (at path "task_id") "is repeated in this plan"
     else Ok (Hashtbl.add seen id ())
   in
@@ -247,7 +253,7 @@ let validate ~path item =
     optional path item "icon" image
   | Some "card" -> card path item
   | Some "carousel" -> required_array ~maximum:Limits.carousel_cards card path item "elements"
-  | Some "task_card" -> Result.map ignore (task path item)
+  | Some "task_card" -> Result.map ignore (task ~in_plan:false path item)
   | Some "plan" -> plan path item
   | Some "input" -> input path item
   | Some "actions" -> required_array ~maximum:Limits.actions (control Action) path item "elements"

@@ -525,6 +525,15 @@ let test_invalid_rich_text_and_message_fields () =
       [{"type":"raw_text","text":"b"}]]}|});
   invalid "a repeated task identifier" (json {|{"type":"plan","title":"Review","tasks":[
     {"task_id":"run","title":"One","status":"complete"},{"task_id":"run","title":"Two","status":"error"}]}|});
+  let pending = json {|{"type":"plan","title":"Review","tasks":[
+    {"task_id":"run","title":"Prepare","status":"pending"},
+    {"type":"task_card","task_id":"next","title":"Check","status":"pending"}]}|} in
+  check (result int string) "plan accepts pending tasks with and without an explicit task card type"
+    (Ok 1) (Tree.message_block_count [pending]);
+  check string "pending status survives reading" "Review\n\nPrepare · pending\n\nCheck · pending"
+    (Text.document [pending]);
+  invalid "a standalone task card still requires a supported status"
+    (json {|{"type":"task_card","task_id":"run","title":"Prepare","status":"pending"}|});
   let task = json {|{"type":"task_card","title":"검토","task_id":"check","status":"complete",
      "sources":[{"type":"url","url":"https://example.org/proof","text":"근거"}]}|} in
   check bool "task includes an attributed source" true (Result.is_ok (Tree.message_block_count [task]));

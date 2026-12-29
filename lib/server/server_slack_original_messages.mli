@@ -57,6 +57,11 @@ val record_external_attention :
   (Masc.Keeper_external_attention.item, string) result
 (** The durable attention producer of both the triggered and ambient lanes. *)
 
+val recorded_message_context :
+  base_path:string -> keeper_name:string -> channel_id:string -> ts:string ->
+  Masc.Keeper_external_attention.named_mention list * bool
+(** Saved mentioned accounts and whether the message included secondary content. *)
+
 val recorded_named_mentions :
   base_path:string -> keeper_name:string -> channel_id:string -> ts:string ->
   Masc.Keeper_external_attention.named_mention list

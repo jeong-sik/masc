@@ -276,7 +276,7 @@ let task ~render item =
     if field "hide_title" item = Some (`Bool true) then None else string "title" item in
   let status =
     match string "status" item with
-    | Some ("in_progress" | "complete" | "error" as status) -> Some status
+    | Some ("pending" | "in_progress" | "complete" | "error" as status) -> Some status
     | Some _ | None -> None in
   let heading = List.filter_map Fun.id [title; status] |> String.concat " · " in
   let written key =

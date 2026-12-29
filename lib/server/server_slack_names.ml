@@ -33,6 +33,7 @@ type reading =
   { authored_text : string
   ; written_text : string
   ; content : string
+  ; has_secondary_content : bool
   ; named_mentions : Keeper_external_attention.named_mention list
   }
 
@@ -98,6 +99,7 @@ let read_message ~(app : Server_slack_gateway_app.gateway_app) ~base_dir ~writer
   { authored_text = render text
   ; written_text
   ; content = Gw.text_with_files ~text:written_text ~files
+  ; has_secondary_content = Slack_block_text.has_secondary_content blocks
   ; named_mentions =
       named_mentions ?bot_user_id
         ~name:(Slack_user_directory.mention_name ~self ~known_keeper_of_bot ~remembered directory)

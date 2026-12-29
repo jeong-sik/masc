@@ -295,17 +295,23 @@ let slack_mention_lines ~base_path ~keeper_name (source : Keeper_chat_operation_
     (match source.external_message_id with
      | None -> []
      | Some message_id ->
-       let mentioned =
-         Server_slack_original_messages.recorded_named_mentions ~base_path ~keeper_name ~channel_id
+       let mentions, has_secondary_content =
+         Server_slack_original_messages.recorded_message_context ~base_path ~keeper_name ~channel_id
            ~ts:message_id
-         |> List.map (fun ({ user_id; name } : Keeper_external_attention.named_mention) ->
+       in
+       let mentioned =
+         mentions |> List.map (fun ({ user_id; name } : Keeper_external_attention.named_mention) ->
               { Server_discord_turn_context.kind = Discord_gateway_state.User_mention
               ; id = user_id
               ; name = Some name
               })
        in
        Server_discord_turn_context.message_lines ~message_id
-         { Server_discord_turn_context.reply = Not_a_reply; mentioned })
+         { Server_discord_turn_context.reply = Not_a_reply; mentioned }
+       @ if has_secondary_content then
+           [Keeper_input_entry.Written_by (Outside_text_laws.Unknown_writer,
+              "> Secondary Slack attachment text has an unknown writer.")]
+         else [])
   | Surface_ref.Dashboard _
   | Surface_ref.Discord _
   | Surface_ref.Webhook _

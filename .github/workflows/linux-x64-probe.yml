@@ -29,6 +29,7 @@ on:
           - radio-viewer
           - radio-rtmp
           - radio-window
+          - radio-stop
           - radio-drained
           - radio-meter
           - radio-credit
@@ -254,6 +255,59 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: drained-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
+  radio-stop:
+    if: inputs.target == 'radio-stop'
+    name: Check revoked and replaced publishers plus an overdue timed relay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      CLIP_SOURCE: 44ed360958c5af0d5265d8f459a55d63464d4c20
+      AIR_RUN: ${{ inputs.aircheck_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          sparse-checkout: scripts
+          path: subject
+          persist-credentials: false
+      - name: Retrieve only the previously measured calibration programme
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$AIR_RUN" =~ ^[1-9][0-9]+$ && "$SOURCE" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git -C subject rev-parse HEAD)" = "$SOURCE"
+          gh run download "$AIR_RUN" --repo "$GITHUB_REPOSITORY" --name "radio-output-$CLIP_SOURCE" --dir "$RUNNER_TEMP/original"
+          test "$(head -1 "$RUNNER_TEMP/original/source.txt")" = "$CLIP_SOURCE"
+      - name: Replay the same input with explicit mux and TCP settings
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends ffmpeg
+          out="$RUNNER_TEMP/proof"
+          mkdir "$out"
+          printf '%s\n' "$SOURCE" "$GITHUB_SHA" > "$out/source.txt"
+          ffmpeg -version > "$out/environment.txt"
+          cd subject
+          python3 -u -B ../driver/scripts/ci/radio_endurance/stops.py "$RUNNER_TEMP/original" "$out" | tee "$out/trace.txt"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: stops-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error

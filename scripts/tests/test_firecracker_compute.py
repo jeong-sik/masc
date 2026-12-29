@@ -244,6 +244,36 @@ class ComputeJobsTest(unittest.TestCase):
             self.assertEqual((small_receipt["job_id"], small_receipt["outcome"]), (small_id, "succeeded"))
             self.assertEqual(set(after.booted), {small_id})
 
+    def test_discovery_distinguishes_missing_access_from_a_wrong_worker(self):
+        caller = "keeper-c"
+        result = LANE.answer(self, {"name": "lane_call", "arguments": {
+            "caller": {"kind": "keeper", "name": caller}, "tool": "compute_profiles", "arguments": {},
+        }}, wake_keepers={caller})
+        self.assertFalse(result["isError"])
+        unavailable = {"access": "not_granted", "profiles": []}
+        self.assertEqual(result["structuredContent"], unavailable)
+        self.assertEqual(json.loads(result["content"][0]["text"]), unavailable)
+        with self.assertRaises(Refusal):
+            self.call(caller, "profiles", {"owner": "keeper-a"})
+        for owner in ("keeper-a", caller):
+            with self.assertRaises(Refusal):
+                dispatch(self.jobs, "different-worker", OWNERS, {
+                    "worker": "test-worker", "keeper": owner, "operation": "profiles", "arguments": {},
+                })
+        for malformed in ("", None, "two words"):
+            with self.assertRaises(Refusal):
+                self.call(malformed, "profiles", {})
+        with self.assertRaises(Refusal):
+            self.tool("compute_submit", {"request_id": "ungranted", "profile": "small",
+                                         "argv": ["hello"]}, owner=caller)
+        self.assertFalse(self.backend.booted)
+        self.assertEqual(self.jobs.queue_slots(), self.jobs.max_queued)
+        approved = self.tool("compute_profiles", {})["structuredContent"]
+        self.assertEqual(approved["access"], "granted")
+        self.assertEqual(approved["profiles"][0]["name"], "small")
+        self.assertTrue(approved["wake_on_finish"])
+        self.assertEqual(approved["capacity"]["available_cpus"], 2)
+
     def test_authorized_lane_tool_stages_only_host_granted_artifacts(self):
         arguments = {"request_id": "stage", "profile": "small", "argv": ["hello"], "inputs": [
             {"path": "in.txt", "artifact": "authorized"},

@@ -9,7 +9,10 @@ working directory, the selected image's tools and the input artifacts you
 explicitly pass. It has no network or shared project checkout.
 
 1. Find the installed Compute tools with `keeper_tool_search`. Call
-   `compute_profiles` for the images, CPU and memory available, free queue
+   `compute_profiles` to check your own access. If `access` is `not_granted`,
+   no job was submitted. Continue without Compute and report the constraint
+   if the task needs it. Do not retry or submit under another identity.
+   An authorized read returns the images, CPU and memory available, free queue
    slots and `wake_on_finish`. These numbers are a snapshot. Use the smallest
    suitable profile for each independent job. Use programs present in the
    selected image. A shell job can check for an optional program with

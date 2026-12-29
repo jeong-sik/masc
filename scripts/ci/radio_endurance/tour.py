@@ -82,7 +82,8 @@ async def radio(client,station,children):
         if name=="tv":
             command+=["-map","0:v:0","-t",str(total),"-vf","scale=64:36:flags=area,format=yuv420p","-fps_mode:v","passthrough",
                 "-c:v","rawvideo","-threads:v","1","-enc_time_base:v","1:90000","-f","framehash","-hash","sha256",str(out/"video.sha256"),
-                "-map","0:v:0","-map","0:a:0","-c","copy","-t",str(total),"-f","segment","-segment_time","60",
+                "-map","0:v:0","-map","0:a:0","-c","copy","-t",str(total),"-f","segment","-reference_stream","v:0",
+                "-segment_frames",",".join(str(i*60*30) for i in range(1,minutes)),
                 "-reset_timestamps","1",str(clips/"minute-%02d.mp4")]
         p=await asyncio.create_subprocess_exec(*command,stdout=asyncio.subprocess.PIPE)
         children.append(p)

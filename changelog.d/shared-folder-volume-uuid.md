@@ -1,7 +1,7 @@
 ### Upgrade notes
 
-- On a Mac, register each shared folder once more with `masc storage set`, with its Keepers. A registration made by an earlier version is still read, but a restart can disconnect it. To go back to an earlier version, first remove the new registrations with `masc storage remove`: it cannot read them.
+- Existing Mac shared-folder registrations remain readable. A restart or remount can disconnect registrations that use a device number. To migrate one, first record the folder's Keeper grants and Lane grants (installation and access level) in the dashboard's Shared Storage settings. Re-register the same folder with `masc storage set` and its Keeper grants, then restore each Lane grant in Shared Storage settings and verify access before resuming Lane jobs. `masc storage set` replaces the registration and clears Lane grants. If you cannot inspect or restore those grants, keep the existing registration. To go back to a version that cannot read UUID registrations, record the grants before removing those registrations and restore them after re-registering with that version.
 
 ### Fixed
 
-- A shared folder on a Mac stays connected after the computer restarts or its drive is attached again. The registration held a device number, which macOS assigns on attaching and can give to another disk. It now holds the UUID of the volume.
+- A Mac shared folder registered with its volume UUID can reconnect after a restart or remount. Volumes that do not supply a UUID still use the device number at registration. A UUID registration requires the same UUID and directory inode on use. A filesystem clone that preserves both identifiers can also match.

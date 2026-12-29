@@ -132,9 +132,22 @@ CAMLprim value caml_masc_owned_directory_volume_uuid(value v_fd)
   result = fgetattrlist(fd, &attrs, &entry, sizeof(entry), 0);
   saved_errno = errno;
   caml_leave_blocking_section();
-  if (result == -1) { errno = saved_errno; uerror("fgetattrlist", Nothing); }
-  if (!(entry.returned.volattr & ATTR_VOL_UUID) || uuid_is_null(entry.uuid))
-    CAMLreturn(Val_none);
+  if (result == -1) {
+    if (saved_errno == ENOTSUP) CAMLreturn(Val_none);
+    errno = saved_errno;
+    uerror("fgetattrlist", Nothing);
+  }
+  size_t bitmap_end = sizeof(entry.length) + sizeof(entry.returned);
+  if (entry.length < bitmap_end || entry.length > sizeof(entry)) {
+    errno = EIO;
+    uerror("fgetattrlist", Nothing);
+  }
+  if (!(entry.returned.volattr & ATTR_VOL_UUID)) CAMLreturn(Val_none);
+  if (entry.length < bitmap_end + sizeof(entry.uuid)) {
+    errno = EIO;
+    uerror("fgetattrlist", Nothing);
+  }
+  if (uuid_is_null(entry.uuid)) CAMLreturn(Val_none);
   uuid = caml_alloc_initialized_string(sizeof(entry.uuid), (const char *)entry.uuid);
   CAMLreturn(caml_alloc_some(uuid));
 #else

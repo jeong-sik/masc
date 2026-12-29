@@ -57,11 +57,11 @@ let test_every_shipped_file_fits_one_read () =
 (* The package in the binary must be usable from an empty workspace,
    including files selected by exact path. A missing reference, a resource
    refusal or a blob preview would leave the Keeper without the guide. *)
-let test_connectors_through_keeper_skill () =
+let test_installed_guides_through_keeper_skill () =
   Eio_main.run @@ fun _ ->
   let module Service = Skill_catalog_snapshot_service in
   let module Instruction = Masc.Keeper_instruction_skill in
-  let base_path = Filename.temp_dir "keeper-connector-skills-" "" in
+  let base_path = Filename.temp_dir "keeper-installed-skills-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   (match Server_runtime_config_root_bootstrap.install_builtin_skills
            ~on_wait:(fun _ -> ()) ~base_path with
@@ -113,7 +113,7 @@ access = "read-write"
       let prefix = String.length root + 1 in
       let file = String.sub path prefix (String.length path - prefix) in
       if file <> "SKILL.md" then read name (Some file)))
-    ["slack-keeper"; "discord-keeper"]
+    (shipped_packages ())
 ;;
 
 let () =
@@ -130,8 +130,8 @@ let () =
             "every shipped file fits one read"
             `Quick
             test_every_shipped_file_fits_one_read
-        ; test_case "Keeper reads the installed Slack and Discord guides" `Quick
-            test_connectors_through_keeper_skill
+        ; test_case "Keeper reads every installed guide and reference inline" `Quick
+            test_installed_guides_through_keeper_skill
         ] )
     ]
 ;;

@@ -25,7 +25,8 @@ const done: CollaborationBranch = {
 }
 const status = (branches: CollaborationBranch[], partial = false) =>
   json({ data: { keeperTurnCollaboration: { branches, partial } } })
-const reply = (replyText: string | null) => json({ data: { keeperTurnCollaboration: { replyText } } })
+const reply = (text: string | null, state = text === null ? 'MISSING' : 'AVAILABLE') =>
+  json({ data: { keeperTurnCollaboration: { reply: { status: state, text } } } })
 
 describe('following a delegation at the original reply', () => {
   setUpKeeperScreens()
@@ -123,6 +124,23 @@ describe('following a delegation at the original reply', () => {
     expect(text.isConnected).toBe(false)
     screen.unmount()
     await finishObserver(observer, stream)
+  })
+
+  it.each([
+    ['unreadable', () => reply('withheld', 'UNREADABLE'), 'alert', true],
+    ['conflicting', () => reply('withheld', 'AMBIGUOUS'), 'alert', false],
+    ['unavailable', () => json({ data: { keeperTurnCollaboration: { reply: null } } }), 'status', false],
+    ['rejected query', () => json({ errors: [{ message: 'withheld' }] }), 'alert', false],
+  ] as const)('handles %s without exposing text or offering an ineffective retry', async (_, response, role, retry) => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    vi.stubGlobal('fetch', vi.fn(async (_: RequestInfo | URL, init?: RequestInit) =>
+      JSON.parse(String(init?.body)).operationName === 'KeeperTurnCollaborationQuery' ? status([done]) : response()))
+    const source = { keeper: 'alpha', turn, epoch: currentSessionEpoch(), openTurn: vi.fn() }
+    const screen = render(html`<${KeeperChatDelegations} source=${source} />`)
+    fireEvent.click(await screen.findByRole('button', { name: '동료 답변 보기' }))
+    await waitFor(() => expect(screen.getByRole(role).textContent).not.toContain('불러오는 중'))
+    expect(screen.queryByText(/withheld/)).toBeNull()
+    expect(!!screen.queryByRole('button', { name: '답변 다시 조회' })).toBe(retry)
   })
 
   it('rejects a late reply after a session change, retries missing text, and opens the exact receiving turn', async () => {

@@ -52,12 +52,19 @@ function Reply({ selection }: { readonly selection: DelegatedReply }) {
   const read = useKeeperRead(useCallback((signal: AbortSignal) =>
     fetchDelegatedReply({ keeper, turn, peer, operation, execution }, signal),
   [keeper, turn, peer, operation, execution]), false, true, { retainOnError: false })
-  if (read.loading) return html`<span role="status">답변을 불러오는 중…</span>`
-  if (read.data === null) return html`
-    <div role="status">이 위임의 최종 답변을 확인할 수 없습니다.
-      <button type="button" className="btn-ghost kp-toggle-btn" onClick=${read.refresh}>답변 다시 조회</button>
-    </div>`
-  return html`<div className="kp-delegate-prompt" role="region" aria-label=${peer + '의 답변'}>${read.data}</div>`
+  if (read.loading || (!read.received && read.error === null)) return html`<span role="status">답변을 불러오는 중…</span>`
+  const again = html`<button type="button" className="btn-ghost kp-toggle-btn" onClick=${read.refresh}>답변 다시 조회</button>`
+  const result = read.data
+  if (!result) return html`<div role="alert">답변 조회 요청에 실패했습니다. ${again}</div>`
+  switch (result.status) {
+    case 'AVAILABLE':
+      return html`<div className="kp-delegate-prompt" role="region" aria-label=${peer + '의 답변'}>${result.text}</div>`
+    case 'MISSING': return html`<div role="status">저장된 최종 답변이 없습니다. ${again}</div>`
+    case 'UNREADABLE': return html`<div role="alert">동료의 대화 기록을 읽지 못했습니다. ${again}</div>`
+    case 'AMBIGUOUS': return html`<div role="alert">일치하는 최종 답변이 여러 건입니다.</div>`
+    case 'UNAVAILABLE': return html`<div role="status">이 위임의 답변을 확인할 수 없습니다.</div>`
+    case 'REJECTED': return html`<div role="alert">서버가 조회를 거부했습니다. 대시보드와 서버 버전을 확인하세요.</div>`
+  }
 }
 
 function Dispatch({ source, branch }: { readonly source: DelegationSource; readonly branch: CollaborationBranch }) {

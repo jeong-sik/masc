@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<b6b9067eeb66b1a24aee1ccc44859f30>>
- * @relayHash f7afaf5b3fc4ecae0a99a255314d866d
+ * @generated SignedSource<<60be4d637122dac7418fc131b71f00f1>>
+ * @relayHash cb4903945a0f9bc63fcfbdc0e8e22894
  * @lightSyntaxTransform
  */
 
@@ -8,9 +8,10 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 7ce951ea6abe9e866373389f3479aa07bd2c8689d4932f724f5e3eb2cd465622
+// @relayRequestID 4f5a6c169648f2af10f9d6a14788803fd7e2dccad583fbf4b46a18807448f36e
 
 import { ConcreteRequest } from 'relay-runtime';
+export type KeeperTurnCollaborationReplyStatus = "AMBIGUOUS" | "AVAILABLE" | "MISSING" | "UNREADABLE" | "%future added value";
 export type KeeperChatDelegationReplyQuery$variables = {
   execution: string;
   keeper: string;
@@ -20,7 +21,10 @@ export type KeeperChatDelegationReplyQuery$variables = {
 };
 export type KeeperChatDelegationReplyQuery$data = {
   readonly keeperTurnCollaboration: {
-    readonly replyText: string | null | undefined;
+    readonly reply: {
+      readonly status: KeeperTurnCollaborationReplyStatus;
+      readonly text: string | null | undefined;
+    } | null | undefined;
   } | null | undefined;
 };
 export type KeeperChatDelegationReplyQuery = {
@@ -93,8 +97,26 @@ v5 = [
             "variableName": "peer"
           }
         ],
-        "kind": "ScalarField",
-        "name": "replyText",
+        "concreteType": "KeeperTurnCollaborationReply",
+        "kind": "LinkedField",
+        "name": "reply",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "status",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "text",
+            "storageKey": null
+          }
+        ],
         "storageKey": null
       }
     ],
@@ -131,16 +153,16 @@ return {
     "selections": (v5/*:: as any*/)
   },
   "params": {
-    "cacheID": "f7afaf5b3fc4ecae0a99a255314d866d",
-    "id": "7ce951ea6abe9e866373389f3479aa07bd2c8689d4932f724f5e3eb2cd465622",
+    "cacheID": "cb4903945a0f9bc63fcfbdc0e8e22894",
+    "id": "4f5a6c169648f2af10f9d6a14788803fd7e2dccad583fbf4b46a18807448f36e",
     "metadata": {},
     "name": "KeeperChatDelegationReplyQuery",
     "operationKind": "query",
-    "text": "query KeeperChatDelegationReplyQuery(\n  $keeper: String!\n  $turn: String!\n  $peer: String!\n  $operation: String!\n  $execution: String!\n) {\n  keeperTurnCollaboration(keeperName: $keeper, turnRef: $turn) {\n    replyText(peer: $peer, operationRef: $operation, executionTurnRef: $execution)\n  }\n}\n"
+    "text": "query KeeperChatDelegationReplyQuery(\n  $keeper: String!\n  $turn: String!\n  $peer: String!\n  $operation: String!\n  $execution: String!\n) {\n  keeperTurnCollaboration(keeperName: $keeper, turnRef: $turn) {\n    reply(peer: $peer, operationRef: $operation, executionTurnRef: $execution) {\n      status\n      text\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "835270f8b9879e8eba3c138dfe8fca18";
+(node as any).hash = "acedaee772f400704155824f80a33f59";
 
 export default node;

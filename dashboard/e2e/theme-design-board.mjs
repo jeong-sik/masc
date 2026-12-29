@@ -8,6 +8,7 @@ import { measuredIn, placeAt } from '../../tools/design/src/serve/place.ts'
 import { tar } from '../../tools/design/src/carry/tar.ts'
 import { readDesignArea } from './theme-design-near.mjs'
 import { focusTransfers, observeGesture } from './studio-gesture.mjs'
+import { exercise } from './design-carry-clock.mjs'
 
 // As long as a note of three directions gets.
 const NOTE = '세 방향을 두고 첫째를 그렸습니다. 첫째는 시각표입니다. 시작하는 시각을 맨 위에 가장 크게 두고, 대진과 장소를 그 아래 한 줄씩 놓습니다. '
@@ -513,7 +514,7 @@ async function dropWhileScrolling(page, picture, heading, shot) {
   await revealed.dispose()
 }
 
-export async function checkDesignBoard({ page, origin, size, capture }) {
+export async function checkDesignBoard({ page, origin, size, capture, trial }) {
   const installation = 'studio', design = 'neighbourhood', owner = 'dawn'
   const cards = [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
   const reference = await card(page, '#713d24', '토요일 오후 2시')
@@ -587,6 +588,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const decoded = locator => locator.locator('img.db-page[src]').evaluate(image => image.decode())
   const primary = board.locator('figure[data-draft="1"]')
   await decoded(primary)
+  if(trial)return exercise({page,trial,primary,card:cards[0],press,board,readings,studio,waitForPiece,capture})
   await press('구현 링크 추가')
   const built = 'https://league.example.org/games'
   await board.getByLabel('구현 화면 주소').fill(built)
@@ -709,7 +711,21 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await picker.waitFor({ state: 'detached' })
   const scale = (await picture.boundingBox()).width / shot.width
   const point = { x: (heading.x + heading.w / 2) * scale, y: (heading.y + heading.h / 2) * scale }
+  const tapped=await picture.evaluate((image,point)=>{
+    const d=image.getBoundingClientRect(),s=image.closest('.db-stage').getBoundingClientRect()
+    return {x:d.x+point.x,y:d.y+point.y,left:Math.max(d.left,s.left),top:Math.max(d.top,s.top),right:Math.min(d.right,s.right),bottom:Math.min(d.bottom,s.bottom)}
+  },point)
   await openForInput(board, '.db-arrange-toggle', () => picture.click({ position: point }))
+  console.info('DESIGN_TAP_ZONE '+JSON.stringify(await board.evaluate((root,{tapped,size})=>{
+    const zones=['.db-pin-editor .db-sign','.db-arrange-toggle','.db-ready-word','.db-say > .db-key'].map(key=>{
+      const e=root.querySelector(key),d=e.getBoundingClientRect()
+      const layer=e.closest('.db-hand').getBoundingClientRect()
+      const dx=Math.max(0,Math.min(d.right,layer.right,tapped.right)-Math.max(d.left,layer.left,tapped.left))
+      const dy=Math.max(0,Math.min(d.bottom,layer.bottom,tapped.bottom)-Math.max(d.top,layer.top,tapped.top))
+      return [key,Math.round(d.x),Math.round(d.y),Math.round(d.width),Math.round(d.height),Math.round(dx*dy)]
+    })
+    return {size,tapped,zones,target:document.elementFromPoint(tapped.x,tapped.y)?.className}
+  },{tapped,size})))
   await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
   await coordinates()
   assert((await properties.innerText()).includes(heading.size + 'px'))

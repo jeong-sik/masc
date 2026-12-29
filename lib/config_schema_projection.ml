@@ -1683,7 +1683,7 @@ let group_file_has_header text =
   String.split_on_char '\n' text |> List.exists (Toml_line_editor.is_table ~path:"group")
 ;;
 
-let read_group_text ~base_path ~id =
+let read_group ~base_path ~id =
   let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
   let not_found () = Error (Not_found (Printf.sprintf "group config %s not found" id)) in
   match Patchbay_first_class.validate_slug id with
@@ -1698,84 +1698,84 @@ let read_group_text ~base_path ~id =
                "group config %s read failed: %s"
                id
                (Keeper_group_config.read_error_to_string err)))
-     | Ok (Some raw) -> Ok (gid, raw))
+     | Ok (Some raw) ->
+       (match Keeper_group_config.parse_toml ~id:gid raw with
+        | Error err ->
+          Error
+            (Validation_failed
+               (Printf.sprintf
+                  "group config %s parse failed: %s"
+                  id
+                  (Keeper_group_config.read_error_to_string err)))
+        | Ok group -> Ok (group, raw)))
 ;;
 
 let group_schema ~base_path ~id =
-  match read_group_text ~base_path ~id with
+  match read_group ~base_path ~id with
   | Error error -> Error error
-  | Ok (gid, raw) ->
-    (match Keeper_group_config.parse_toml ~id:gid raw with
-     | Error err ->
-       Error
-         (Validation_failed
-            (Printf.sprintf
-               "group config %s parse failed: %s"
-               id
-               (Keeper_group_config.read_error_to_string err)))
-     | Ok group ->
-       let parsed_doc =
-         match Keeper_toml_loader.parse_toml raw with
-         | Error _ -> []
-         | Ok doc -> doc
-       in
-       let present full_key = Option.is_some (List.assoc_opt full_key parsed_doc) in
-       let writable = group_file_has_header raw in
-       let field ?(table = "group") ~key ~kind ~description ~current_value () : field_spec =
-         let full_key = table ^ "." ^ key in
-         { table
-         ; key
-         ; full_key
-         ; env = None
-         ; kind
-         ; current_value
-         ; default_value = Val_null
-         ; provenance = if present full_key then Prov_project else Prov_default
-         ; value_state = (if present full_key then Written_unshipped else Inherited)
-         ; shipped_value = None
-         ; reload_scope = Next_turn
-         ; secret = false
-         ; writable
-         ; description
-         ; problem = None
-         ; meta = None
-         }
-       in
-       let fields =
-         [ field ~key:"name" ~kind:Config_field_kind.Line
-             ~description:"Group name, shown wherever the group is listed"
-             ~current_value:(Val_string group.Keeper_group_config.name) ()
-         ; field ~key:"description" ~kind:Config_field_kind.Text
-             ~description:"What the group is for, in one line"
-             ~current_value:(Val_string group.Keeper_group_config.description) ()
-         ; field ~key:"instructions" ~kind:Config_field_kind.Text
-             ~description:
-               "Instructions shared by every Keeper of the group. They follow each Keeper's own instructions in the system prompt"
-             ~current_value:(Val_string group.Keeper_group_config.instructions) ()
-         ; field ~key:"goals" ~kind:Config_field_kind.String_list
-             ~description:"Goal IDs the group works on"
-             ~current_value:(Val_string_list group.Keeper_group_config.goals) ()
-         ; field ~table:"requires" ~key:"identity" ~kind:Config_field_kind.String_list
-             ~description:
-               "Identity services a member should be connected to (config/identity/<id>.toml ids). The group shows members that are not; nothing refuses them"
-             ~current_value:
-               (Val_string_list group.Keeper_group_config.required_identities) ()
-         ]
-       in
-       Ok
-         { target = "group:" ^ id
-         ; keeper = None
-         ; has_keeper_field = false
-         ; file_exists = true
-         ; file_sha256 = Agent_core_sha256.hex raw
-         ; categories =
-             [ { category = Cat_keepers_autonomy
-               ; id = config_category_to_string Cat_keepers_autonomy
-               ; title = config_category_title Cat_keepers_autonomy
-               ; fields
-               }
-             ]
-         })
+  | Ok (group, raw) ->
+    let parsed_doc =
+      match Keeper_toml_loader.parse_toml raw with
+      | Error _ -> []
+      | Ok doc -> doc
+    in
+    let present full_key = Option.is_some (List.assoc_opt full_key parsed_doc) in
+    let writable = group_file_has_header raw in
+    let field ?(table = "group") ~key ~kind ~description ~current_value () : field_spec =
+      let full_key = table ^ "." ^ key in
+      { table
+      ; key
+      ; full_key
+      ; env = None
+      ; kind
+      ; current_value
+      ; default_value = Val_null
+      ; provenance = if present full_key then Prov_project else Prov_default
+      ; value_state = (if present full_key then Written_unshipped else Inherited)
+      ; shipped_value = None
+      ; reload_scope = Next_turn
+      ; secret = false
+      ; writable
+      ; description
+      ; problem = None
+      ; meta = None
+      }
+    in
+    let fields =
+      [ field ~key:"name" ~kind:Config_field_kind.Line
+          ~description:"Group name, shown wherever the group is listed"
+          ~current_value:(Val_string group.Keeper_group_config.name) ()
+      ; field ~key:"description" ~kind:Config_field_kind.Text
+          ~description:"What the group is for, in one line"
+          ~current_value:(Val_string group.Keeper_group_config.description) ()
+      ; field ~key:"instructions" ~kind:Config_field_kind.Text
+          ~description:
+            "Instructions shared by every Keeper of the group. They follow each Keeper's own instructions in the system prompt"
+          ~current_value:(Val_string group.Keeper_group_config.instructions) ()
+      ; field ~key:"goals" ~kind:Config_field_kind.String_list
+          ~description:"Goal IDs the group works on"
+          ~current_value:(Val_string_list group.Keeper_group_config.goals) ()
+      ; field ~table:"requires" ~key:"identity" ~kind:Config_field_kind.String_list
+          ~description:
+            "Identity services a member should be connected to (config/identity/<id>.toml ids). The group shows members that are not; nothing refuses them"
+          ~current_value:
+            (Val_string_list group.Keeper_group_config.required_identities) ()
+      ]
+    in
+    Ok
+      { target = "group:" ^ id
+      ; keeper = None
+      ; has_keeper_field = false
+      ; file_exists = true
+      ; file_sha256 = Agent_core_sha256.hex raw
+      ; categories =
+          [ { category = Cat_keepers_autonomy
+            ; id = config_category_to_string Cat_keepers_autonomy
+            ; title = config_category_title Cat_keepers_autonomy
+            ; fields
+            }
+          ]
+      }
 ;;
 
 let open_target = function

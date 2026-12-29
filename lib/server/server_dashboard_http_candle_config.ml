@@ -1084,23 +1084,23 @@ let apply_config_patch ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_
                let template =
                  Printf.sprintf "[keeper]\nname = \"%s\"\n" (Toml_line_editor.escape_string name)
                in
-               Ok ("", template)
+               Ok (false, "", template)
              | Target_group id, _ ->
-               (match Config_schema_projection.read_group_text ~base_path ~id with
-                | Ok (_, content) -> Ok (content, content)
+               (match Config_schema_projection.read_group ~base_path ~id with
+                | Ok (_, content) -> Ok (true, content, content)
                 | Error error -> projection_error_result error)
              | Target_keeper _, false -> missing_target ()
-             | Target_runtime, false -> Ok ("", "")
+             | Target_runtime, false -> Ok (false, "", "")
              | (Target_keeper _ | Target_keeper_create | Target_runtime), true ->
                (match Fs_compat.load_file target_path with
-                | content -> Ok (content, content)
+                | content -> Ok (true, content, content)
                 | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
                 | exception Sys_error msg ->
                   error_result Env.Store_unavailable ("config read failed: " ^ msg))
            in
            match preimage_res with
            | Error _ as err -> err
-           | Ok (disk_preimage, edit_base_text) ->
+           | Ok (exists, disk_preimage, edit_base_text) ->
              let before_sha256 = Env.sha256_hex disk_preimage in
              let cas_check =
                match expected_sha256 with

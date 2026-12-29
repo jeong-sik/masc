@@ -75,9 +75,20 @@ let test_unreadable_binding_is_not_ignored () = with_claim_root (fun claim_root 
       ~bot_user_id:777L ~operation_id:"op" (parsed inbound)));
   check bool "no dispatch on unknown binding" false !called)
 let with_token f =
-  let previous=Sys.getenv_opt "TELEGRAM_BOT_TOKEN" in
-  Fun.protect ~finally:(fun()->match previous with None -> Unix.unsetenv "TELEGRAM_BOT_TOKEN" | Some value -> Unix.putenv "TELEGRAM_BOT_TOKEN" value)
-    (fun()->Unix.putenv "TELEGRAM_BOT_TOKEN" "fixture-token";Eio_main.run(fun env->f(Eio.Stdenv.clock env)))
+  let previous = Sys.getenv_opt "TELEGRAM_BOT_TOKEN" in
+  let base_path = Filename.temp_dir "telegram-send" "" in
+  Fun.protect
+    ~finally:(fun () ->
+      (match previous with
+       | None -> Unix.unsetenv "TELEGRAM_BOT_TOKEN"
+       | Some value -> Unix.putenv "TELEGRAM_BOT_TOKEN" value);
+      Fs_compat.remove_tree base_path)
+    (fun () ->
+      Unix.putenv "TELEGRAM_BOT_TOKEN" "fixture-token";
+      Masc_test_deps.with_workspace base_path (fun () ->
+        Eio_main.run (fun env ->
+          if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+          f (Eio.Stdenv.clock env))))
 let check_resume () = Ok ()
 
 let test_sender_identity_topics_partial_failure () = with_token(fun clock ->

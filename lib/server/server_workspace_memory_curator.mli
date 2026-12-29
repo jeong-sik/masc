@@ -67,9 +67,9 @@ type host_step =
 (** How a classification pass ended (RFC
     curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside §4.6). *)
 type step_end =
-  | Nothing_pending  (** No operator-readable fact needs classification. *)
+  | Nothing_pending  (** No observed operator-readable fact needs classification. *)
   | Not_asked of lane_standing
-  | Drained  (** Every pending fact was classified or is set aside. *)
+  | Drained  (** Every observed pending fact was classified or is set aside. *)
   | Withdrawn  (** A request lost its authority before publication. *)
   | Lane_silent
       (** A batch met only slots that said nothing, or a fact waits for a
@@ -115,10 +115,19 @@ type pass_end =
   | Ended of step_end
   | Raised of { during : activity; detail : string }
 
+(** Evidence from the inventory this pass actually read. Missing files
+    count as known empty. A Keeper can have several unavailable stores. *)
+type inventory =
+  | Not_collected  (** No inventory was obtained. *)
+  | Collected  (** No observation was unavailable. History can still be bounded. *)
+  | Partial of { ordinary : int; source_bound : int; departures : int }
+      (** Numbers of Keepers with unavailable evidence of each kind. *)
+
 (** The last classification pass that ended, and when it ran. *)
 type pass =
   { started_at : float
   ; ended_at : float
+  ; inventory : inventory
   ; coverage : coverage  (** Count only durably recorded assignments. *)
   ; outcome : pass_end
   }
@@ -152,7 +161,7 @@ module For_testing : sig
     ; observation_retry : bool
     ; stopped : bool
     ; idle_waiters : int
-    ; classification : step_end option  (** [None] before the first pass ends. *)
+    ; classification : step_end option  (** [None] before a pass ends or after an exception. *)
     ; set_aside : Workspace_memory_ledger.fact_ref list
     }
 

@@ -491,13 +491,27 @@ type pass_end =
   | Ended of step_end
   | Raised of { during : activity; detail : string }
 
+type inventory =
+  | Not_collected
+  | Collected
+  | Partial of { ordinary : int; source_bound : int; departures : int }
+
 (* The last classification pass that ended, and when it ran. *)
 type pass =
   { started_at : float
   ; ended_at : float
+  ; inventory : inventory
   ; coverage : coverage
   ; outcome : pass_end
   }
+
+(* The maintenance tick and the operator see the same finished pass.
+   A drained batch can still leave unread stores to revisit. *)
+let observation_retry = function
+  | None -> false
+  | Some { outcome = Raised _; _ } | Some { inventory = Partial _; _ } -> true
+  | Some { outcome = Ended step; _ } -> awaits_tick step
+;;
 
 module Stores = Set.Make (struct
     type t = string * Keeper_memory_commit_notifications.store
@@ -528,14 +542,12 @@ type owner =
   ; mutable pending : Narrowing.wake option
   ; mutable in_flight : bool
   ; mutable stopped : bool
-  ; mutable observation_retry : bool
   ; mutable wake : unit Eio.Promise.u option
   ; changed : Eio.Condition.t
   ; mutable idle_checkpoint : idle_checkpoint
   ; mutable idle_waiters : idle_result Eio.Promise.u list
   ; mutable memory : Narrowing.memory
   ; mutable requests : int
-  ; mutable classification : step_end option
   ; mutable activity : activity
   ; mutable last_pass : pass option
   ; mutable recorded : coverage
@@ -556,16 +568,14 @@ let set_activity (owner : owner) activity =
   Stdlib.Mutex.protect owner.mutex (fun () -> owner.activity <- activity)
 ;;
 
-let run_reconciliation ~base_path =
-  let* context = io (fun () -> Context.collect ~base_path) in
-  let keepers = Context.keepers context in
+let run_reconciliation ~base_path keepers =
   let* initial_detailed =
     compute (fun () ->
       let* ledger = Ledger.load ~base_path in
       Ok (Ledger.reconcile_detailed ledger keepers))
   in
   if initial_detailed.reconciliation.vanished = [] then
-    Ok (context, initial_detailed.reconciliation)
+    Ok initial_detailed.reconciliation
   else
     let latest_detailed = ref initial_detailed in
     let* updated_ledger =
@@ -592,7 +602,7 @@ let run_reconciliation ~base_path =
     let detailed = !latest_detailed in
     if detailed.reconciliation.vanished <> [] then
       Mcp_server_eio_resource.notify_world_memory_updated ();
-    Ok (context, { detailed.reconciliation with ledger = updated_ledger })
+    Ok { detailed.reconciliation with ledger = updated_ledger }
 ;;
 
 (* Write a classification answer into the ledger and its log. Gives the
@@ -613,9 +623,6 @@ let record_answer ~base_path plan =
         Ok (applied_ledger, log_entries_of_assignments ~ledger:applied_ledger assignments)))
 ;;
 
-(* Validate the exact prefix and the issued revision before preparing
-   even the first log record. Admission is atomic with respect to a prompt
-   reset. Install the new memory only after durable publication succeeds. *)
 (* Keep the first refusal across the seat race, dispatch and return. A
    later grant cannot revive an obsolete request, and an unavailable
    authority cannot turn into an ordinary search fallback. *)
@@ -633,6 +640,9 @@ let request_check ~owner ~pass ~stores ~scope =
     match Atomic.get stopped with None -> Ok () | Some why -> Error why
 ;;
 
+(* Validate the exact prefix and the issued revision before preparing
+   even the first log record. Admission is atomic with respect to a prompt
+   reset. Install the new memory only after durable publication succeeds. *)
 let record_current_answer ~base_path ~(owner : owner) ~scope ~pass ~stores ~sent ~batch plan =
   Cross_context_mutex.with_durable_lock owner.publication (fun () ->
     let* readers = Operator.confirm scope |> Result.map_error (fun detail -> Reading, detail) in
@@ -831,43 +841,41 @@ module Keeper_ids = Set.Make (String)
 (* Discovery can succeed while a single store is unreadable. Missing is
    a positive observation of absence. Retry missing evidence about
    departures independently of the current facts used for narrowing. *)
-let unreadable_stores context =
+let unreadable_stores keepers =
   let add id state set =
     match state with
     | Context.Unavailable _ -> Keeper_ids.add id set
     | Context.Missing | Context.Available _ -> set
   in
-  let ordinary, bound =
+  let ordinary, bound, history =
     List.fold_left
-      (fun (ordinary, bound) (keeper : Context.keeper) ->
+      (fun (ordinary, bound, history) (keeper : Context.keeper) ->
         add keeper.keeper_id keeper.ordinary ordinary,
-        add keeper.keeper_id keeper.source_bound bound)
-      (Keeper_ids.empty, Keeper_ids.empty)
-      (Context.keepers context)
+        add keeper.keeper_id keeper.source_bound bound,
+        add keeper.keeper_id keeper.departures history)
+      (Keeper_ids.empty, Keeper_ids.empty, Keeper_ids.empty)
+      keepers
   in
   let unavailable = function
     | Ledger.Ordinary { keeper_id; _ } -> Keeper_ids.mem keeper_id ordinary
     | Ledger.Source_bound { keeper_id; _ } -> Keeper_ids.mem keeper_id bound
   in
-  let history_unread =
-    List.exists (fun (keeper : Context.keeper) ->
-      match keeper.departures with
-      | Context.Unavailable _ -> true
-      | Missing | Available _ -> false) (Context.keepers context)
+  let inventory =
+    match Keeper_ids.cardinal ordinary, Keeper_ids.cardinal bound, Keeper_ids.cardinal history with
+    | 0, 0, 0 -> Collected
+    | ordinary, source_bound, departures -> Partial { ordinary; source_bound; departures }
   in
-  unavailable, history_unread || not (Keeper_ids.is_empty ordinary && Keeper_ids.is_empty bound)
+  unavailable, inventory
 ;;
 
-let run_classification ~base_path ~(owner : owner) ~woken_by =
+let run_classification ~base_path ~(owner : owner) ~woken_by ~unavailable keepers =
   let capture () =
-    let* context, raw = run_reconciliation ~base_path in
-    let+ scope, shown = compute (fun () -> Operator.capture raw) in
-    context, scope, shown
+    let* raw = run_reconciliation ~base_path keepers in
+    compute (fun () -> Operator.capture raw)
   in
   match capture () with
-  | Error detail -> Host_failed (Reading, detail), false
-  | Ok (context, scope, reconciliation) ->
-    let unavailable, partial = unreadable_stores context in
+  | Error detail -> Host_failed (Reading, detail)
+  | Ok (scope, reconciliation) ->
     (* A successful observation can retire old refusals even if this pass
        cannot issue a request. A read error gives no such evidence. *)
     let without_walk result =
@@ -877,40 +885,43 @@ let run_classification ~base_path ~(owner : owner) ~woken_by =
       result
     in
     (match reconciliation.new_facts with
-     | [] -> without_walk Nothing_pending, partial
+     | [] -> without_walk Nothing_pending
      | _ :: _ ->
        (match resolve_lane_execution () with
-        | Lane_unready standing -> without_walk (Not_asked standing), partial
+        | Lane_unready standing -> without_walk (Not_asked standing)
         | Lane_ready lane ->
-          ( classify
-              ~base_path
-              ~owner
-              ~scope
-              ~woken_by
-              ~unavailable
-              ~reconciliation
-              lane
-          , partial )))
+          classify ~base_path ~owner ~scope ~woken_by ~unavailable ~reconciliation lane))
 ;;
 
-(* One pass. Gives whether the maintenance tick is to wake the owner. *)
+(* Keep the observation even if the subsequent ledger read, authorization
+   check or model visit fails. Only the counts outlive this pass. *)
 let run_pass ~base_path ~(owner : owner) ~woken_by =
   let started_at = Time_compat.now () in
   set_activity owner (Reading_stores { since = started_at });
-  let classified, retry_reads =
-    match run_classification ~base_path ~owner ~woken_by with
-    | classified -> classified
+  let inventory = ref Not_collected in
+  let run () =
+    match io (fun () -> Context.collect ~base_path) with
+    | Error detail -> Host_failed (Reading, detail)
+    | Ok context ->
+      let keepers = Context.keepers context in
+      let unavailable, observed = unreadable_stores keepers in
+      inventory := observed;
+      run_classification ~base_path ~owner ~woken_by ~unavailable keepers
+  in
+  let finish outcome =
+    Stdlib.Mutex.protect owner.mutex (fun () ->
+      owner.last_pass <- Some
+        { started_at; ended_at = Time_compat.now (); inventory = !inventory
+        ; coverage = owner.recorded; outcome = outcome owner.activity })
+  in
+  let classified =
+    match run () with
+    | step -> finish (fun _ -> Ended step); step
     | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
     | exception exn ->
       let backtrace = Printexc.get_raw_backtrace () in
-      Stdlib.Mutex.protect owner.mutex (fun () ->
-        owner.last_pass <-
-          Some
-            { started_at
-            ; ended_at = Time_compat.now ()
-            ; coverage = owner.recorded
-            ; outcome = Raised { during = owner.activity; detail = Printexc.to_string exn }
-            });
+      let detail = Printexc.to_string exn in
+      finish (fun during -> Raised { during; detail });
       Printexc.raise_with_backtrace exn backtrace
   in
   (match classified with
@@ -923,12 +934,7 @@ let run_pass ~base_path ~(owner : owner) ~woken_by =
      Log.Server.debug
        "workspace curator classification not asked: %s"
        (lane_standing_to_string standing)
-   | Nothing_pending | Drained | Withdrawn | Lane_silent -> ());
-  Stdlib.Mutex.protect owner.mutex (fun () ->
-    owner.classification <- Some classified;
-    owner.last_pass
-    <- Some { started_at; ended_at = Time_compat.now (); coverage = owner.recorded; outcome = Ended classified });
-  retry_reads || awaits_tick classified
+   | Nothing_pending | Drained | Withdrawn | Lane_silent -> ())
 ;;
 
 (* The caller holds [owner.mutex]. Resolving promises happens after releasing
@@ -1049,7 +1055,7 @@ let retry_pending_observations ~base_path =
      | Some owner ->
        let pending =
          Stdlib.Mutex.protect owner.mutex (fun () ->
-           owner.observation_retry && not owner.stopped)
+           observation_retry owner.last_pass && not owner.stopped)
        in
        if pending then ignore (wake owner Narrowing.Tick))
   | exception Unix.Unix_error (error, operation, _) ->
@@ -1084,7 +1090,7 @@ module Status = struct
               Stdlib.Mutex.protect owner.mutex (fun () ->
                 { pending = Option.is_some owner.pending
                 ; in_flight = owner.in_flight
-                ; observation_retry = owner.observation_retry
+                ; observation_retry = observation_retry owner.last_pass
                 ; set_aside = List.length (Narrowing.set_aside owner.memory)
                 ; activity = owner.activity
                 ; last_pass = owner.last_pass
@@ -1093,6 +1099,18 @@ module Status = struct
   ;;
 
   let time seconds = `String (Masc_domain.iso8601_of_unix_seconds seconds)
+
+  let inventory_json = function
+    | Not_collected -> `Assoc [ "kind", `String "not_collected" ]
+    | Collected -> `Assoc [ "kind", `String "collected" ]
+    | Partial { ordinary; source_bound; departures } ->
+      `Assoc
+        [ "kind", `String "partial"
+        ; "ordinary", `Int ordinary
+        ; "source_bound", `Int source_bound
+        ; "departures", `Int departures
+        ]
+  ;;
 
   let coverage_json coverage =
     `Assoc [ "original_only", `Int coverage.original_only; "omitted_neighbors", `Int coverage.omitted_neighbors ]
@@ -1168,6 +1186,7 @@ module Status = struct
             `Assoc
               [ "started_at", time pass.started_at
               ; "ended_at", time pass.ended_at
+              ; "inventory", inventory_json pass.inventory
               ; "coverage", coverage_json pass.coverage
               ; ( "outcome"
                 , match pass.outcome with
@@ -1254,7 +1273,6 @@ let start ~sw ~config =
     ; pending = Some Narrowing.Commit
     ; in_flight = false
     ; stopped = false
-    ; observation_retry = false
     ; wake = None
     ; changed = Eio.Condition.create ()
     ; idle_checkpoint = ref ()
@@ -1263,7 +1281,6 @@ let start ~sw ~config =
          starts the memory over. *)
     ; memory = Narrowing.empty { Narrowing.lane = ""; requests = 0 } ~slots:[]
     ; requests = 0
-    ; classification = None
     ; activity = Waiting
     ; last_pass = None
     ; recorded = complete
@@ -1328,13 +1345,10 @@ let start ~sw ~config =
           Eio.Promise.await promise;
           drain ()
         | `Run woken_by ->
-          (try
-             let retry = run_pass ~base_path ~owner ~woken_by in
-             Stdlib.Mutex.protect owner.mutex (fun () -> owner.observation_retry <- retry)
+          (try run_pass ~base_path ~owner ~woken_by
            with
            | Eio.Cancel.Cancelled _ as error -> raise error
            | exn ->
-             Stdlib.Mutex.protect owner.mutex (fun () -> owner.observation_retry <- true);
              Log.Server.error "workspace curator owner %s: %s" base_path (Printexc.to_string exn));
           let waiters =
             Stdlib.Mutex.protect owner.mutex (fun () ->
@@ -1395,10 +1409,13 @@ module For_testing = struct
          Stdlib.Mutex.protect owner.mutex (fun () ->
            { pending = Option.is_some owner.pending
            ; in_flight = owner.in_flight
-           ; observation_retry = owner.observation_retry
+           ; observation_retry = observation_retry owner.last_pass
            ; stopped = owner.stopped
            ; idle_waiters = List.length owner.idle_waiters
-           ; classification = owner.classification
+           ; classification =
+               (match owner.last_pass with
+                | Some { outcome = Ended step; _ } -> Some step
+                | Some { outcome = Raised _; _ } | None -> None)
            ; set_aside = Narrowing.set_aside owner.memory
            }))
       (find ~base_path)

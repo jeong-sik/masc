@@ -10,6 +10,11 @@ type delegation =
   | No_receipt
   | Receipt of { target : string; operation_id : string; admission : [ `New | `Existing ] }
 
+val delegation_of_row : Yojson.Safe.t -> delegation
+val delegation_json : delegation -> Yojson.Safe.t option
+(** A verified admission's lookup identity, shared by the direct
+    transcript and the autonomous briefing. Never carries the request. *)
+
 type outcome =
   | Ok_call
   | Delegate_call of delegation

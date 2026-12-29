@@ -1631,6 +1631,82 @@ let test_a_cleared_conversation_stays_out_of_the_next_turn () =
   check lines "the next one" ([ "asked for after"; "answered after" ], [ "tool_after" ]) (shown ())
 ;;
 
+let test_direct_delegation_receipts () =
+  let open Masc in
+  let module Scope = Keeper_world_observation_message_scope in
+  let module Chat = Keeper_chat_store in
+  let module Delivery = Keeper_chat_delivery_identity in
+  with_call_log @@ fun ~base_path ~record ~turn ~refused:_ ~calls:_ ->
+  let config = Workspace.default_config base_path in
+  let keeper_name = meta.name in
+  let dashboard = Surface_ref.Dashboard { session_id = None } in
+  let add ?(surface = dashboard) number names =
+    let request = match Delivery.Request_id.of_string ("request-" ^ string_of_int number) with
+      | Ok id -> id | Error detail -> fail detail in
+    let call name : Chat.tool_call =
+      { call_id = "same-provider-id"; call_name = "masc_keeper_delegate";
+        execution_id = Some (Ids.Execution_id.of_string name);
+        args = {|{"target":"peer","prompt":"private assignment"}|} } in
+    match Chat.append_tool_calls_once ~base_dir:base_path ~keeper_name ~surface
+            ~delivery_key:(Delivery.Operation request) ~turn_ref:(turn number)
+            ~tool_calls:(List.map call names) () with
+    | Ok _ -> ()
+    | Error detail -> fail detail
+  in
+  let log ?(tool = "masc_keeper_delegate") number name operation =
+    let state = Keeper_owner.Chat_operation.state_to_string Queued in
+    let output_text = Yojson.Safe.to_string (`Assoc [
+        "operation_id", `String operation; "state", `String state;
+        "queued_count", `Int 1; "existing", `Bool false]) in
+    Keeper_tool_call_log.log_call ~keeper_name ~tool_name:tool
+      ~execution_id:(Ids.Execution_id.of_string name)
+      ~input:(`Assoc ["target", `String "peer"; "prompt", `String "private assignment"])
+      ~output_text ~duration_ms:1. ~wire_outcome:Tool_result.Ok ~disposition:(Tool_result.Completed ())
+      ~trace_id:(Ids.Turn_ref.trace_id (turn number)) ~keeper_turn_id:number ();
+    Keeper_tool_call_log.flush_now ()
+  in
+  let shown () = Scope.collect_recent_direct_conversation ~config ~meta () in
+  let keys () =
+    shown () |> List.filter_map (fun (line : Scope.recent_direct_line) ->
+        match String.index_opt line.content '{' with
+        | None -> None
+        | Some at ->
+          let json = Yojson.Safe.from_string (String.sub line.content at (String.length line.content - at)) in
+          let open Yojson.Safe.Util in
+          let receipt = member "delegation_receipt" json in
+          check (list string) "only the admission and its two lookup fields"
+            ["admission"; "operation_id"; "target"]
+            (to_assoc receipt |> List.map fst |> List.sort String.compare);
+          Some (member "target" receipt |> to_string, member "operation_id" receipt |> to_string))
+  in
+  let identities = list (pair string string) in
+  add 1 ["exec-a"; "exec-b"];
+  check identities "before the ledger commit, no guess" [] (keys ());
+  (* These calls share the turn, peer, provider call id and request body.
+     Their execution ids differ, and the second call commits first. *)
+  log 1 "exec-b" "op-b";
+  check identities "only the second operation has a receipt" ["peer", "op-b"] (keys ());
+  log 1 "exec-a" "op-a";
+  add 3 ["other-turn"];
+  log 4 "other-turn" "wrong-turn";
+  add 4 ["other-tool"];
+  log ~tool:"Read" 4 "other-tool" "wrong-tool";
+  add ~surface:Surface_ref.Agent 5 ["another-channel"];
+  log 5 "another-channel" "wrong-channel";
+  check identities "matching executions only, in transcript order"
+    ["peer", "op-a"; "peer", "op-b"] (keys ());
+  let rendered = Scope.render_recent_direct_conversation_context (shown ()) in
+  check bool "private assignment is not replayed" false (contains ~needle:"private assignment" rendered);
+  check bool "the prompt receives the operation id" true (contains ~needle:"op-b" rendered);
+  log 1 "exec-a" "conflict";
+  check identities "duplicate execution cannot select either operation" ["peer", "op-b"] (keys ());
+  let chat_end = match Chat.open_transcript ~base_dir:base_path ~keeper_name with
+    | Ok (Some transcript) -> transcript.rows_end
+    | Ok None -> fail "no transcript" | Error detail -> fail detail in
+  Masc_test_deps.clear_session_record record ~next_turn:(turn 6) ~chat_end;
+  check identities "a cleared conversation leaves no lookup handles" [] (keys ())
+;;
+
 let test_recent_calls_follow_turn_boundaries () =
   let open Masc in
   let module Actions = Keeper_own_recent_actions in
@@ -1935,6 +2011,8 @@ let () =
           test_autonomous_turn_recovers_task_free_work_from_history
         ; test_case "a cleared conversation stays out of the next turn" `Quick
           test_a_cleared_conversation_stays_out_of_the_next_turn
+        ; test_case "direct delegation receipts follow exact executions in this conversation" `Quick
+          test_direct_delegation_receipts
         ; test_case "recent actions follow whole turns across a clear" `Quick
           test_recent_calls_follow_turn_boundaries
         ; test_case "untraced occurrences use adjacency in the ledger" `Quick

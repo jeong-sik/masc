@@ -82,8 +82,9 @@ type recent_direct_line = {
   speaker_label : string option;
   content : string;
 }
-(** Bounded transcript line for direct-chat continuity. Tool rows retain
-    only the call name; assistant transport failures are omitted because
+(** Bounded transcript line for direct-chat continuity. Tool rows carry
+    the name and, when verified, a dashboard delegate's lookup identity.
+    Assistant transport failures are omitted because
     they are server failures, not keeper utterances. Assistant rows carrying
     synthesized voice audio are also omitted from this prompt context so the
     keeper does not quote its own spoken output back into the next turn. *)
@@ -110,7 +111,10 @@ val recent_direct_conversation_of_messages
 
 (** The same lines of the stored chat, of the running conversation only
     ({!Keeper_session_record.holds_row}): the chat keeps the rows of the ones
-    a clear ended. None when the chat or the session record cannot be read. *)
+    a clear ended. After selecting those lines, look up their dashboard
+    delegate calls by execution id and exact turn in one index read.
+    Missing or ambiguous receipts leave the tool name alone. None when
+    the chat or the session record cannot be read. *)
 val collect_recent_direct_conversation
   :  ?current_input:Keeper_invocation_contract.direct_message
   -> ?limit:int

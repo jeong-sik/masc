@@ -142,6 +142,13 @@ export async function checkRackHandbook({ page, size, capture, choose, visit }) 
   assert.equal(await course.getAttribute('target'), '_blank')
   const practice = patchbayPracticePath('course-2')
   assert.equal(await course.getAttribute('href'), '#' + practice)
+  // Follow a body link on the standalone page as well as in the modal above.
+  await chapter('tools').getByRole('link', { name: '파일 02' }).click()
+  await chapter('toml').waitFor()
+  assert.equal(new URL(page.url()).hash, '#' + patchbayManualPath('toml'))
+  await page.goBack()
+  await chapter('tools').waitFor()
+  assert.equal(new URL(page.url()).hash, '#' + patchbayManualPath('tools'))
   await visit(practice, '[data-track-id="track-tools-tapout"]')
   for (let step = 1; step <= 4; step++) {
     await page.getByTestId('pb-walkthrough-autofill').click()

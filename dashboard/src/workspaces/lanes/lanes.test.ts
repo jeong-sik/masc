@@ -2152,7 +2152,9 @@ describe('WorkflowsTab DOM integration', () => {
     const course = q('pb-handbook')?.querySelector<HTMLAnchorElement>('.pb-book-launch a')
     expect(course?.hash).toBe('#' + patchbayPracticePath('course-2'))
     expect(course?.target).toBe('_blank')
-    await act(async () => { fireEvent.click(q('pb-handbook')!.querySelector('.pb-book-text a')!) })
+    // The browser journey follows the Markdown link. In happy-dom the sanitizer
+    // falls back to plain text, so exercise the same route through the contents.
+    await act(async () => { fireEvent.click(q('pb-handbook')!.querySelector('[data-chapter="toml"]')!) })
     await waitFor(() => expect(reading()).toBe('toml'))
     expect(currentRoute.peek().query.chapter).toBe('toml')
     await act(async () => { navigate(patchbayManualPath('missing')) })

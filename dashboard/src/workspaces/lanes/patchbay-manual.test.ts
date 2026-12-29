@@ -32,7 +32,8 @@ describe('handbook at the rack', () => {
     fireEvent.click(book.getByRole('button', { name: '코드 실행' }))
     expect(outcome()).toBe('moved')
     const oldHash = location.hash
-    fireEvent.click(book.getByRole('link', { name: '겹치는 작업' }))
+    const contents = within(book.getByRole('navigation', { name: '매뉴얼 목차' }))
+    fireEvent.click(contents.getByRole('button', { name: /작업 겹침 풀기/ }))
     expect(reading()).toBe('overlap')
     expect(location.hash).toBe(oldHash)
     expect(book.getByRole<HTMLAnchorElement>('link', { name: /이 장을 새 탭/ }).hash).toBe('#' + patchbayManualPath('overlap'))

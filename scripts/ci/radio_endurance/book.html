@@ -170,6 +170,13 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
 .path-caption{display:flex;align-items:center;gap:6px;justify-content:space-between;color:var(--paper);font-size:.87rem}
 .path-stat small{color:var(--muted);font-size:.79rem}
 @media(max-width:720px){.route-row{grid-template-columns:1fr 1fr;gap:8px 16px;padding-block:15px}.route-row>span{grid-column:1/-1;font-weight:600;color:var(--paper)}.path-caption{flex-wrap:wrap}.route-row b{font-size:.81rem}}
+.next-programme{display:grid;grid-template-columns:minmax(250px,.85fr) minmax(300px,1.2fr);align-items:center;padding:28px 0 37px;gap:clamp(20px,4vw,54px);border-top:1px solid var(--line)}
+.next-programme .links{margin-top:10px}
+.next-programme img{height:auto;border-radius:10px}
+.next-programme h2{font-size:clamp(1.75rem,2.5vw,2.2rem)}
+.next-programme .section-id{color:var(--peach)}
+.next-programme #second-open{font-weight:700}
+@media(max-width:760px){.next-programme{grid-template-columns:1fr;padding:22px 0}}
 </style>
 </head>
 <body>
@@ -207,6 +214,22 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
         <a href="first/programme/recording/tv.mp4" download>MP4</a>
         <a href="first/programme/recording/radio.m4a" download>M4A</a>
         <a href="first/programme/speakers.ko.vtt" download>한국어 자막</a></div>
+    </div>
+  </section>
+  <section class="next-programme" hidden id="interview" aria-labelledby="conversation">
+    <a class="still-link" id="see-dialogue" aria-label="방송실의 두 사람 수신본 열기"><img id="second-poster" alt="" width="960" height="540"></a>
+    <div>
+      <div class="section-id" id="second-label"></div>
+      <h2 id="conversation">방송실의 두 사람</h2>
+      <p>같은 16초를 녹화했는데 그림이 달랐습니다. 유진과 지호가 그날의 수신 기록을 들려줍니다. 두 목소리는 합성 음성입니다.</p>
+      <p class="details" id="second-measure"></p>
+      <div class="links">
+        <a id="second-open">영상 · SRT · RTMP · 소리만 바꿔 보기 →</a>
+        <a id="second-audio" download>대담 M4A</a>
+        <a id="second-cues" download>한국어 자막</a>
+      </div>
+      <p class="details" id="speech-label"></p>
+      <div class="links"><a id="second-metric">전체 음성 인식 대조</a><a id="second-receipt">네 수신 파일 검증</a></div>
     </div>
   </section>
   <section id="timeline" class="unit" aria-labelledby="air">
@@ -655,7 +678,19 @@ function showDelay(key){
 }
 bindGroup("delay",showDelay)
 showDelay("200")
-const names={native:"원래 해상도 비교",ordered:"SRT 순서 조정 후",impairment:"SRT 경로별 손실 시험",storage:"보관 파일 재검증",studio:"연속 송출",programme:"한국어 방송과 30분 기록",input:"승인 목록 변경 전",updated:"점검 화면 수정 후",negative:"Linux 녹화 검증",positive:"macOS 녹화 검증"}
+if(d.story){
+  const t=d.story
+  for(const [k,path] of Object.entries({"second-open":"feature/index.html","see-dialogue":"feature/index.html",
+      "second-audio":"feature/recording/radio.m4a","second-cues":"feature/speakers.ko.vtt",
+      "second-metric":"data/listening.json","second-receipt":"feature/streams.json"}))el(k).href=path
+  el("second-poster").src="feature/received-7.png"
+  put("second-label","기술 대담　/　"+hms(t.seconds).slice(3)+"　/　12개 발화")
+  put("second-measure","경로별 1080p 영상 "+fmt(t.video)+"장 · 네 경로의 PCM "+fmt(t.pcm)+"개 일치 · HLS "+t.level+" LUFS")
+  const results=Object.entries(t.edits).map(([k,n])=>k+" "+fmt(n)+"자").join(", ")
+  put("speech-label","수신 음성에 대본을 주지 않고 인식한 결과와 원고를 비교했습니다. 공백과 문장부호를 제외한 "+fmt(t.letters)+"자 기준 편집 거리는 "+results+"입니다. 발음과 인식기의 오류를 구분하지 않습니다.")
+  el("interview").hidden=false
+}
+const names={story:"네 경로의 대담",speech:"대담 수신 음성 대조",native:"원래 해상도 비교",ordered:"SRT 순서 조정 후",impairment:"SRT 경로별 손실 시험",storage:"보관 파일 재검증",studio:"연속 송출",programme:"한국어 방송과 30분 기록",input:"승인 목록 변경 전",updated:"점검 화면 수정 후",negative:"Linux 녹화 검증",positive:"macOS 녹화 검증"}
 for (const [name,src] of Object.entries(d.sources)){
   const row=document.createElement("div"), link=document.createElement("a"), brief=document.createElement("span")
   row.className="source"

@@ -21,6 +21,9 @@ expected={
 if "native" in runs:
     assert str(runs["native"])==os.environ["AIR_RUN"]
     expected["native"]=("radio-shift","native-receipt",source)
+if "story" in runs:
+    expected["story"]=("radio-viewer","viewer",source)
+    expected["speech"]=("radio-recognition","speech",source)
 assert set(runs)==set(expected)
 record={}
 def fetch(key,identifier,title,prefix,sha):
@@ -30,7 +33,10 @@ def fetch(key,identifier,title,prefix,sha):
     assert meta["conclusion"]=="success" and meta["head_branch"]=="verify/radio-aircheck-av"
     assert meta["display_title"] in [t+" · "+sha for t in title]
     subprocess.run(["gh","run","download",str(identifier),"--repo",repo,"--name",prefix+"-"+sha,"--dir",str(path)],check=True)
-    refs=(path/"source.txt").read_text().split()
+    if key=="story":
+        refs=[(path/"masc-radio"/"source.txt").read_text().split()[0],(path/"viewer-source.txt").read_text().strip()]
+    else:
+        refs=(path/"source.txt").read_text().split()
     assert refs[0]==sha and refs[-1]==meta["head_sha"]
     record[key]=dict(run=int(identifier),url=meta["html_url"],timestamp=meta["created_at"],sha=sha,driver=refs[-1])
     print(key,record[key],flush=True)

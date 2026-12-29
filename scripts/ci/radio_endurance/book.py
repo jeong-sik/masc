@@ -262,7 +262,34 @@ totals=dict(held=sum(t["held"] for t in periods),sent=sum(t["sent"] for t in per
             preview=cues["video"]["nb_read_frames"],sha=report["source"],joined=report["matching_seconds"],
             ack=report["ack_ms"],gap=report["gap_count"],changes=len(cuts)-1)
 save(raw/"combined.json",totals)
-data=dict(native=native,quality=quality,storage=storage,segments=periods,raw=report,bridges=transports,clips=media,totals=totals,cues=cues,samples=examples,tests=negative,sources=sources)
+story=None
+if "story" in sources:
+    viewer=root/"story"/"masc-radio"
+    story_info=read(viewer/"cues.json")
+    recordings=read(viewer/"streams.json")
+    asr=read(root/"speech"/"recognition.json")
+    visits=read(root/"story"/"viewed.json")
+    assert len(visits)==9 and all(len(t["routes"])==6 and len(t["jumps"])==12 and not t["errors"] for t in visits)
+    assert asr["source"]==story_info["sha"]==recordings["source"]==sources["studio"]["sha"]
+    assert int(asr["viewer"])==sources["story"]["run"]
+    assert asr["recording_sha256"]==story_info["radio"]["sha256"]==recordings["media"]["radio"]["sha256"]
+    assert len(story_info["chapters"])==12 and int(asr["programme"])==int(story_info["run"])
+    for key in ("tv","radio","srt","rtmp"):
+        row=recordings["media"][key]
+        file=viewer/"recording"/(key+(".m4a" if key=="radio" else ".mp4"))
+        assert digest(file)==row["sha256"] and file.stat().st_size==row["bytes"]
+        assert row["pcm"]==story_info["pcm_sha"] and row["samples"]==story_info["pcm"]
+        if key in ("srt","rtmp"):
+            check=recordings["protocols"][key]["checked"]
+            assert check["verified"] and check["receivers"][0]["sha256"]==row["sha256"]
+    shutil.copytree(viewer,out/"feature")
+    save(raw/"listening.json",asr)
+    save(raw/"story-browsers.json",visits)
+    story=dict(seconds=recordings["seconds"],pcm=story_info["pcm"],video=int(story_info["video"]["nb_read_frames"]),
+        true_peak=story_info["media"]["true_peak_dbtp"],level=story_info["media"]["integrated_lufs"],
+        letters=asr["reference_characters"],edits={k:r["edits"] for k,r in asr["models"].items()})
+    save(raw/"story.json",story)
+data=dict(story=story,native=native,quality=quality,storage=storage,segments=periods,raw=report,bridges=transports,clips=media,totals=totals,cues=cues,samples=examples,tests=negative,sources=sources)
 body=Path(__file__).with_name("book.html").read_text().replace("/*VERIFIED*/",json.dumps(data,ensure_ascii=False,allow_nan=False).replace("<","\\u003c"))
 (out/"index.html").write_text(body)
 print("evidence",totals,len(media),hashes,negative,flush=True)

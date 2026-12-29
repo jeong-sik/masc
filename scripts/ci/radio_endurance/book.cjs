@@ -51,6 +51,12 @@ async function exercise(browser,name,width,height) {
     await pg.goto(url)
     await pg.waitForFunction(()=>document.getElementById("feature").videoWidth && document.getElementById("listen").duration>46 && document.getElementById("test").videoWidth)
     await pg.evaluate(()=>document.fonts.ready.then(()=>null))
+    const hasStory=fs.existsSync(path.join(root,"feature","streams.json"))
+    assert.equal(await pg.locator("#interview").isVisible(),hasStory)
+    if(hasStory){
+      await pg.locator("#second-poster").evaluate(pic=>pic.decode())
+      await shot("episode","#interview")
+    }
     log.links=await valid()
     await bounds()
     await shot("top")
@@ -241,6 +247,30 @@ async function exercise(browser,name,width,height) {
     await pg.waitForFunction(()=>document.querySelector("video")?.videoWidth>0 && document.querySelector("audio")?.duration>0)
     log.nested=await pg.evaluate(()=>[location.href,document.querySelector("video").videoWidth,document.querySelector("audio").duration])
     assert(log.nested[0].endsWith("/"+clips.at(-1).index)&&log.nested[1]===1920)
+    if(hasStory){
+      const info=getJson("feature/cues.json"), last=info.chapters.at(-1)
+      await pg.goto(url)
+      await pg.click("#second-open")
+      await pg.waitForFunction(()=>document.querySelector("#rtmp")?.readyState>0)
+      await pg.click("#show-rtmp")
+      await pg.locator(".step").last().click()
+      await pg.waitForFunction(pos=>{
+        const m=document.getElementById("rtmp")
+        return !m.paused&&!m.seeking&&m.currentTime>=pos+.12&&m.readyState>=2
+      },last.from_s)
+      log.story=await pg.evaluate(()=>{
+        const m=document.getElementById("rtmp")
+        const r={url:location.href,width:m.videoWidth,at:m.currentTime,text:document.getElementById("words").textContent,
+          playing:[...document.querySelectorAll("video,audio")].filter(o=>!o.paused).length,errors:window.playbackFaults}
+        m.pause()
+        return r
+      })
+      assert(log.story.url.endsWith("/feature/index.html")&&log.story.width===1920&&log.story.at<last.to_s)
+      assert.equal(log.story.text,last.text)
+      assert.equal(log.story.playing,1)
+      assert.deepEqual(log.story.errors,[])
+      await bounds()
+    }
     assert.deepEqual(log.errors,[])
     assert.deepEqual(log.requests,[])
     log.ok=true

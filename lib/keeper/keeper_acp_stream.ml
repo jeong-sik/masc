@@ -168,7 +168,15 @@ let start_own_call turn ~call_id ~tool_name ~arguments =
      with
      | exception exn -> withdraw None exn
      | () ->
-       (match Delivery.deliver turn.delivery with
+       (* The post-hook reports a committed result directly to the collector.
+          If another fiber is delivering host frames, enqueueing the start
+          alone lets a fast call report its result before its block exists. *)
+       let deliver =
+         match turn.receipts with
+         | Some _ -> Delivery.settle
+         | None -> Delivery.deliver
+       in
+       (match deliver turn.delivery with
         | exception exn -> withdraw turn.receipts exn
         | () -> true))
 ;;

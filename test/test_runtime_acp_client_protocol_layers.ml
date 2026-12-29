@@ -1027,6 +1027,66 @@ let test_native_outcome_waits_for_its_block () =
     (hears ())
 ;;
 
+let test_mcp_receipt_during_native_delivery () =
+  let module Calls = Keeper_stream_tool_accum in
+  Eio_main.run @@ fun _env ->
+  let calls = Calls.create () in
+  ignore (Calls.start_runtime_attempt calls);
+  let blocked, block = Eio.Promise.create () in
+  let resume, release = Eio.Promise.create () in
+  let own_block = ref None in
+  let (report, start, stop, finish, _), _ =
+    hear_native_call ~on_block:(fun event ->
+      Calls.on_event calls event;
+      match[@warning "-4"] event with
+      | Agent_core.Types.ContentBlockStart { tool_id = Some "native"; _ } ->
+        Eio.Promise.resolve block ();
+        Eio.Promise.await resume
+      | ContentBlockStart { tool_id = Some "own"; index; _ } -> own_block := Some index
+      | _ -> ())
+  in
+  let arguments = `Assoc [ "request", `String "probe-42" ] in
+  let execution_id = Ids.Execution_id.of_string "exec-immediate" in
+  let admit arguments = start ~call_id:"own" ~tool_name:"masc_probe_ping" ~arguments in
+  let run () =
+    check bool "the withdrawn call released its id" true (admit arguments);
+    (* A fast handler can commit as soon as the host admits the call. *)
+    let block_index =
+      match !own_block with
+      | None -> fail "the handler ran before the collector received the call"
+      | Some index -> index
+    in
+    (match
+       Calls.record_official_execution_id calls ~block_index ~tool_call_id:"own" ~execution_id
+     with
+     | Error detail -> fail detail
+     | Ok _ -> ());
+    stop ~call_id:"own"
+  in
+  Eio.Fiber.both
+    (fun () -> report (native_read ~status:Runtime_acp_protocol.Tool_in_progress "native"))
+    (fun () ->
+      Eio.Promise.await blocked;
+      (* Cancellation while waiting must release both the block and its
+         receipt binding. The same producer id can then be used again. *)
+      let withdrawn =
+        Eio.Fiber.first
+          (fun () -> ignore (admit (`Assoc [ "request", `String "withdrawn" ])); false)
+          (fun () -> true)
+      in
+      check bool "no dispatch while the start was still queued" true withdrawn;
+      (* [both] starts [run] immediately, while the native listener is held. *)
+      Eio.Fiber.both run (fun () -> Eio.Promise.resolve release ()));
+  finish ~stop_reason:Agent_core.Types.EndTurn ~usage:None;
+  match Calls.to_tool_calls_for_failure calls with
+  | [ { execution_id = Some id; args; _ } ] ->
+    check bool "committed execution survives turn failure" true
+      (Ids.Execution_id.equal id execution_id);
+    check bool "the receipt includes the admitted arguments" true
+      (Yojson.Safe.equal arguments (Yojson.Safe.from_string args))
+  | _ -> fail "expected the single committed MCP call"
+;;
+
 (* A picture ends every open native call. The call that made the picture ends
    with what the host said of it in the same update. *)
 let test_native_call_with_a_picture_keeps_its_outcome () =
@@ -1786,6 +1846,8 @@ let suites =
             `Quick test_anonymous_native_tool_oneshot_closes_and_empty_id_mcp_does_not_steal
       ; test_case "a native outcome waits for its block"
             `Quick test_native_outcome_waits_for_its_block
+      ; test_case "an immediate MCP receipt while the host is sending a native call"
+            `Quick test_mcp_receipt_during_native_delivery
       ; test_case "a native call with a picture keeps its outcome"
             `Quick test_native_call_with_a_picture_keeps_its_outcome
       ; test_case "Tool_call_updated monotonic escalation re-evaluates effect fence"

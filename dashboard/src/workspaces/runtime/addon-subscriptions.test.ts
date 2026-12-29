@@ -345,7 +345,7 @@ describe('AddonsTab subscription reads and saves', () => {
     expect(inspections).toBe(2)
   })
 
-  it.each(['same', 'moved', 'refusal', 'lost'])('only resaves the exact visible revision with an explicit click (%s)', async mode => {
+  it.each(['same', 'moved', 'unreadable', 'refusal', 'lost'])('only resaves the exact visible revision with an explicit click (%s)', async mode => {
     const saves: Array<{ expected_source_revision: string; subscriptions: unknown[] }> = []
     let reads = 0
     const visible = 'b'.repeat(64)
@@ -374,7 +374,8 @@ describe('AddonsTab subscription reads and saves', () => {
       }
       ++reads
       if (!saves.length) return json(inspectAnswer())
-      return json(inspectAnswer({ source_revision: mode === 'moved' ? 'c'.repeat(64) : visible,
+      if (mode === 'unreadable' && reads === 2) return json({ error: 'offline' }, 503)
+      return json(inspectAnswer({ source_revision: mode === 'moved' && reads === 2 ? 'c'.repeat(64) : visible,
         subscriptions: saves[0]!.subscriptions, reader_states: [] }))
     }) as typeof fetch
     render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${inspected} />`)
@@ -382,6 +383,8 @@ describe('AddonsTab subscription reads and saves', () => {
     await waitFor(() => expect(reads).toBeGreaterThan(1))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Keeper deshi의 changes 구독 삭제' })).toBeNull())
     const retry = () => screen.queryByRole('button', { name: '현재 구독 다시 저장' }) as HTMLButtonElement | null
+    const warning = () => screen.queryByText(/디스크 반영을 확인하지 못했습니다/)
+    await waitFor(() => expect(resourceCache.isFetching('runtime:lane-subscriptions')).toBe(false))
     expect(saves).toHaveLength(1)
     expect(shellToasts.value).toEqual([])
     if (mode === 'same') {
@@ -405,6 +408,23 @@ describe('AddonsTab subscription reads and saves', () => {
       await waitFor(() => expect(shellToasts.value.at(-1)?.tone).toBe('success'))
       expect(saves[1]).toEqual({ operation: 'save', expected_source_revision: visible, subscriptions: saves[0]!.subscriptions })
       expect(retry()).toBeNull()
+      expect(warning()).toBeNull()
+    } else if (mode === 'moved' || mode === 'unreadable') {
+      expect(retry()).toBeNull()
+      if (mode === 'moved') await waitFor(() => expect(warning()).toBeNull())
+      else expect(warning()).toBeTruthy()
+      // This read returns the published hash again. Only a failed read could have kept it pending.
+      fireEvent.click(screen.getByRole('button', { name: '새로고침' }))
+      await waitFor(() => expect(reads).toBe(3))
+      await waitFor(() => expect(resourceCache.isFetching('runtime:lane-subscriptions')).toBe(false))
+      if (mode === 'moved') {
+        expect(warning()).toBeNull()
+        expect(retry()).toBeNull()
+      } else {
+        await waitFor(() => expect(retry()?.disabled).toBe(false))
+        expect(warning()).toBeTruthy()
+      }
+      expect(saves).toHaveLength(1)
     } else {
       expect(retry()).toBeNull()
       if (mode === 'refusal') expect(screen.getByRole('alert').textContent).toContain('구독을 저장하지 못했습니다')

@@ -580,6 +580,17 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const addressedRetained = addressedRows.length > 0 && addressedRows.every((i) => i.runtime_presence !== 'live')
   // null: not read (this session is not the operator's, or the read is out or failed). Not the same as none.
   const subscriptionConfig = canAdminAddons && subscriptionsObs.kind === 'value' ? subscriptionsObs.data : null
+  // Only a successful reread can supersede an unconfirmed publication.
+  // Forget it permanently, even if the same contents are later published again.
+  useLayoutEffect(() => {
+    const published = subscriptionNotice.publishedRevision
+    if (!published || subscriptionsSaving || !canAdminAddons || subscriptionsObs.kind !== 'value'
+        || subscriptionsObs.stale || subscriptionsObs.refreshError || subscriptionsObs.data.sourceRevision === published) return
+    setSubscriptionNotice(previous => {
+      if (previous.publishedRevision !== published) return previous
+      return previous.failure ? { failure: previous.failure } : {}
+    })
+  }, [canAdminAddons, subscriptionNotice.publishedRevision, subscriptionsObs, subscriptionsSaving])
   const subscriptions = useMemo(() => rack && subscriptionConfig ? linkSubscriptions(rack, subscriptionConfig) : null,
     [rack, subscriptionConfig])
   useEffect(() => {

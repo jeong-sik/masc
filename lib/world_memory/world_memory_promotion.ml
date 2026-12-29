@@ -1,7 +1,7 @@
 open Result.Syntax
 open World_memory_types
 
-type shared_claims = keeper_id:string -> source_fact_ids:string list -> shared_claim option
+type shared_claims = World_memory_sources.shared_claims
 
 let curator = "world_curator"
 
@@ -18,28 +18,15 @@ let union_facets ~own ~others =
 
 let is_claim (a : shared_claim) (b : shared_claim) = String.equal a.claim_id b.claim_id
 
-let common_claim ~resolve = function
-  | [] -> None
-  | first :: rest ->
-    Option.bind (resolve first) (fun claim ->
-      if List.for_all (fun source -> Option.exists (is_claim claim) (resolve source)) rest
-      then Some claim
-      else None)
-;;
-
-(* A fact keyed on its text, not on a shared claim. *)
+(* The original text fact and independent proposals following its fold are
+   the only identities which can transfer to an identified claim. *)
 let is_text_fact (fact : world_fact) =
-  String.equal fact.fact_id (fact_id_of_claim ~scope:fact.scope ~claim:fact.claim)
-;;
-
-(* A World fact carries all its proposers into the new fact. Every one
-   needs support for that same move, even if the wording already matches. *)
-let proposed_claim ~(shared_claim : shared_claims) (fact : world_fact) =
-  let resolve (p : proposal) =
-    shared_claim ~keeper_id:p.keeper_id ~source_fact_ids:p.source_fact_ids
-  in
-  if is_private_scope fact.scope then None
-  else common_claim ~resolve (proposals_of_provenance fact.provenance)
+  let matches = String.equal fact.fact_id in
+  matches (fact_id_of_claim ~scope:fact.scope ~claim:fact.claim)
+  || match fact.provenance with
+     | Proposed_by proposal ->
+       matches (fact_id_of_reproposal ~scope:fact.scope ~claim:fact.claim proposal)
+     | Proposed_by_keepers _ -> false
 ;;
 
 (* Writes one fact out of the stored one, a promotion, and the facts that fold
@@ -124,11 +111,37 @@ let join_shared_claim ?promotion db ~now ~actor ~proposal ~(shared : shared_clai
        Some (fact, edges))
 ;;
 
-(* Exact World identity is local to an unclassified statement. Never
-   search the text displayed by an independently identified ledger claim. *)
+(* A fold retired the old text identity, not every future proposal of
+   those words. A replay of the same evidence stays with that old fact.
+   A withdrawal without a replacement, and a molt, stay terminal. *)
+let new_after_fold db (stored : world_fact) (proposal : proposal) =
+  let already_proposed (old : proposal) =
+    String.equal old.keeper_id proposal.keeper_id
+    && List.for_all (fun id -> List.mem id old.source_fact_ids) proposal.source_fact_ids
+  in
+  if stored.lifecycle <> Superseded
+     || List.exists already_proposed (proposals_of_provenance stored.provenance)
+  then Ok false
+  else
+    let+ edges = World_memory_rows.edges ~fact_id:stored.fact_id db in
+    List.exists (fun (edge : world_edge) ->
+      edge.kind = Supersedes && String.equal edge.to_fact_id stored.fact_id) edges
+;;
+
 let join_text ~promotion db ~now ~actor ~proposal ~scope ~claim ~facets ~category =
   let fact_id = fact_id_of_claim ~scope ~claim in
   let* stored = World_memory_rows.fact db ~fact_id in
+  let* fact_id, stored =
+    match stored with
+    | Some row when row.scope = scope && String.equal row.claim claim ->
+      let* separate = new_after_fold db row proposal in
+      if not separate then Ok (fact_id, stored)
+      else (
+        let id = fact_id_of_reproposal ~scope ~claim proposal in
+        let+ previous = World_memory_rows.fact db ~fact_id:id in
+        id, previous)
+    | Some _ | None -> Ok (fact_id, stored)
+  in
   match stored with
   | Some stored when not (is_active_lifecycle stored.lifecycle) -> Ok None
   | Some stored when stored.scope <> scope || not (String.equal stored.claim claim) ->
@@ -155,7 +168,7 @@ let apply_one db ~now ~actor ~keeper_id ~shared_claim (item : World_memory_write
     let folding =
       List.filter (fun (fact : world_fact) ->
         fact.scope = scope && is_text_fact fact
-        && Option.exists (is_claim shared) (proposed_claim ~shared_claim fact)) active
+        && Option.exists (is_claim shared) (World_memory_sources.proposed_claim ~shared_claim fact)) active
     in
     join_shared_claim ~promotion db ~now ~actor ~proposal:(Some proposal) ~shared
       ~folding ~scope ~claim ~facets ~category
@@ -203,27 +216,42 @@ type group =
   ; earlier : world_fact list
   }
 
-(* Resolve each fact once. A confirmed source belongs to one group, so
-   folding a group cannot take a text fact away from another group. *)
-let claims_to_fold ~shared_claim active =
-  let add groups (fact : world_fact) =
-    match proposed_claim ~shared_claim fact with
-    | None -> groups
-    | Some shared ->
-      let text = is_text_fact fact in
-      let own = fact_id_of_shared_claim ~scope:fact.scope ~claim_id:shared.claim_id in
-      if not (text || String.equal fact.fact_id own) then groups
-      else
-        Claim_map.update (scope_to_string fact.scope, shared.claim_id) (fun previous ->
-          let group = Option.value previous ~default:{ shared; latest = fact; earlier = [] } in
-          let latest = if fact.updated_seq > group.latest.updated_seq then fact else group.latest in
-          let earlier = if text then fact :: group.earlier else group.earlier in
-          Some { shared; latest; earlier }) groups
+(* New support requires all the classifications. An existing claim owns
+   its fact by ID even if the ledger has since lost a founding source. *)
+let claims_to_fold ~sources active =
+  let add groups ~transfer (fact : world_fact) (shared : shared_claim) =
+    Claim_map.update (scope_to_string fact.scope, shared.claim_id) (fun previous ->
+      let group = Option.value previous ~default:{ shared; latest = fact; earlier = [] } in
+      let latest = if fact.updated_seq > group.latest.updated_seq then fact else group.latest in
+      let earlier = if transfer then fact :: group.earlier else group.earlier in
+      Some { shared; latest; earlier }) groups
   in
-  List.fold_left add Claim_map.empty active |> Claim_map.bindings |> List.map snd
+  let shared_claim = World_memory_sources.shared_claim sources in
+  let owners = Hashtbl.create 64 in
+  let scopes = Hashtbl.create 4 in
+  let collect groups (fact : world_fact) =
+    if is_private_scope fact.scope then groups
+    else if is_text_fact fact then (
+      match World_memory_sources.proposed_claim ~shared_claim fact with
+      | None -> groups
+      | Some shared -> add groups ~transfer:true fact shared)
+    else (
+      Hashtbl.replace owners fact.fact_id fact;
+      Hashtbl.replace scopes fact.scope ();
+      groups)
+  in
+  let groups = List.fold_left collect Claim_map.empty active in
+  Hashtbl.fold (fun scope () groups ->
+    List.fold_left (fun groups (shared : shared_claim) ->
+      let id = fact_id_of_shared_claim ~scope ~claim_id:shared.claim_id in
+      match Hashtbl.find_opt owners id with
+      | Some fact when fact.scope = scope -> add groups ~transfer:false fact shared
+      | Some _ | None -> groups) groups (World_memory_sources.claims sources))
+    scopes groups
+  |> Claim_map.bindings |> List.map snd
 ;;
 
-let fold_on db ~now ~shared_claim =
+let fold_on db ~now ~sources =
   let* active = World_memory_rows.facts ~include_inactive:false db in
   let* edges =
     List.fold_left
@@ -236,14 +264,14 @@ let fold_on db ~now ~shared_claim =
          match joined with
          | None -> edges
          | Some ((_ : world_fact), added) -> List.rev_append added edges)
-      (Ok []) (claims_to_fold ~shared_claim active)
+      (Ok []) (claims_to_fold ~sources active)
   in
   let+ (_ : world_digest), digest_changed = World_memory_digest.commit_on db ~now ~actor:curator in
   List.rev edges, digest_changed
 ;;
 
-let fold ~base_path ~now ~shared_claim =
+let fold ~base_path ~now ~sources =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    World_memory_db.update ~base_path ~now ~actor:curator (fold_on ~now ~shared_claim)
+    World_memory_db.update ~base_path ~now ~actor:curator (fold_on ~now ~sources)
     |> Result.map (Option.value ~default:([], false)))
 ;;

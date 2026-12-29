@@ -310,7 +310,17 @@ It does not reclassify or remove old support.
 Unclassified World statements keep their existing identity by scope and
 exact text. This still deduplicates identical statements within a scope.
 Their wording cannot confer membership of a ledger claim. A terminal
-World identity remains terminal.
+World identity remains terminal. When the statement already has a
+replacement via a Supersedes edge, a new proposal with different support
+gets an independent ID from its scope, statement, Keeper and source IDs.
+Replaying the same evidence cannot revive the old statement or add a copy.
+An explicit retirement without a replacement and a molt remain final.
+
+The World fact that already belongs to a ledger claim is found by the
+scope and claim ID. A missing early source does not erase that identity.
+As long as the claim still exists, the fold can update its corroboration
+and keeps its latest wording when an older statement joins it. This does
+not restore the missing source in the ledger.
 
 If a new fact disagrees with a previously classified neighbour, the model
 can join a visible conflict or form one from selected sources. It cannot

@@ -4,11 +4,7 @@
 open World_memory_types
 
 (** Names a claim only when all of a Keeper's cited sources belong to it. *)
-type shared_claims = keeper_id:string -> source_fact_ids:string list -> shared_claim option
-
-val common_claim : resolve:('a -> shared_claim option) -> 'a list -> shared_claim option
-(** A nonempty set of sources or proposals must resolve unanimously.
-    A missing classification cannot be discarded as an abstention. *)
+type shared_claims = World_memory_sources.shared_claims
 
 val apply
   :  base_path:string
@@ -29,8 +25,9 @@ val apply
     explicit common claim the promotion keeps the World identity of its
     scope and exact text. It cannot add support to a ledger claim by matching
     the wording that claim currently displays. A terminal ([Superseded] or
-    [Molted]) fact takes no promotion. Facts that share a facet stay separate
-    facts (§3.3).
+    [Molted]) fact takes no promotion. A new proposal of an already folded
+    statement has its own identity until classified. Facts that share a
+    facet stay separate facts (§3.3).
 
     Returns the facts written, the edges added, the digest, and whether the
     digest changed. *)
@@ -38,7 +35,7 @@ val apply
 val fold
   :  base_path:string
   -> now:float
-  -> shared_claim:shared_claims
+  -> sources:World_memory_sources.t
   -> (world_edge list * bool, World_memory_db.error) result
 (** Folds the facts that the shared ledger classifies now into their claims'
     facts, in one transaction (§3.1): each takes the latest of those facts'

@@ -19,42 +19,19 @@ let shared_claims ~base_path =
   match Workspace_memory_ledger.load ~base_path with
   | Error detail ->
     Log.Server.warn "world_memory promotions read no shared ledger: %s" detail;
-    fun ~keeper_id:_ ~source_fact_ids:_ -> None
-  | Ok ledger ->
-    let module Ledger = Workspace_memory_ledger in
-    let claims = Hashtbl.create 1024 in
-    List.iter
-      (fun (provenance : Ledger.claim_provenance) ->
-         let corroborated =
-           match provenance.stage with
-           | Ledger.Observed -> false
-           | Ledger.Consolidated | Ledger.Crystallized -> true
-         in
-         Hashtbl.replace claims provenance.claim_id { claim_id = provenance.claim_id; corroborated })
-      (Ledger.all_claim_provenance ledger);
-    let by_source = Hashtbl.create 1024 in
-    List.iter (function
-      | Ledger.Ordinary { keeper_id; claim_sha256 }, Ledger.Claim_member id ->
-        let memory_id = Keeper_memory_os_types.ordinary_memory_id_of_digest claim_sha256 in
-        Hashtbl.replace by_source (keeper_id, memory_id) id
-      | Ledger.Source_bound _, _ | Ledger.Ordinary _, (Ledger.Conflict_member _ | Ledger.Excluded _) -> ())
-      (Ledger.dispositions ledger);
-    fun ~keeper_id ~source_fact_ids ->
-      let resolve source =
-        Option.bind (Hashtbl.find_opt by_source (keeper_id, source)) (Hashtbl.find_opt claims)
-      in
-      World_memory_promotion.common_claim ~resolve source_fact_ids
+    World_memory_sources.of_ledger Workspace_memory_ledger.empty
+  | Ok ledger -> World_memory_sources.of_ledger ledger
 
 let process_promotions_sync ~base_path ~now ~keeper_id promotions =
   let* upserted_facts, edges_added, digest, digest_changed =
     World_memory_promotion.apply ~base_path ~now ~keeper_id
-      ~shared_claim:(shared_claims ~base_path) promotions
+      ~shared_claim:(World_memory_sources.shared_claim (shared_claims ~base_path)) promotions
   in
   Ok { upserted_facts; edges_added; digest; digest_changed }
 ;;
 
 let fold_shared_claims_sync ~base_path ~now =
-  World_memory_promotion.fold ~base_path ~now ~shared_claim:(shared_claims ~base_path)
+  World_memory_promotion.fold ~base_path ~now ~sources:(shared_claims ~base_path)
 ;;
 
 let builtin_mcp_resource_inputs : World_memory_index.input list =

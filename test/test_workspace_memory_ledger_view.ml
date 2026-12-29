@@ -652,7 +652,7 @@ let test_world_database_presence_tells_unreadable_from_absent () =
     in
     let fold () =
       Masc.World_memory_promotion.fold ~base_path ~now:100.
-        ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ -> None)
+        ~sources:(Masc.World_memory_sources.of_ledger Masc.Workspace_memory_ledger.empty)
     in
     Alcotest.(check bool) "no fold before the first write" true (fold () = Ok ([], false));
     Alcotest.(check string) "fold creates no database" "absent" (presence ());

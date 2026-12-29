@@ -26,3 +26,14 @@ let apply ~allow (offered : Keeper_identity_tools.offered_tool list) =
     in
     { kept; unnamed = String_set.diff wanted held |> String_set.elements }
 ;;
+
+let kept_by_profile ~base_path ~keeper_name offered =
+  let open Result.Syntax in
+  let+ profile =
+    Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path ~base_path keeper_name
+    |> Result.map_error (fun error ->
+      Printf.sprintf "cannot read which attached tools %s's profile keeps: %s" keeper_name
+        (Keeper_types_profile.keeper_toml_load_error_to_string error))
+  in
+  (apply ~allow:profile.Keeper_types_profile.attached_tool_allow offered).kept
+;;

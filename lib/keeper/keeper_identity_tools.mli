@@ -653,6 +653,13 @@ type service_state =
   | Not_attached of Keeper_oauth_provider.t
   | Attached of attached_service
 
+val load_attached :
+  base_path:string -> keeper_name:string -> provider:Keeper_oauth_provider.t ->
+  first:Keeper_oauth_account.t -> rest:Keeper_oauth_account.t list -> attached_service
+(** Read one enabled service for the accounts returned by {!attached_accounts}.
+    The caller checks the service switch. A missing or unreadable catalog
+    never makes calls meant for a named account go to another account. *)
+
 val service_states : base_path:string -> keeper_name:string -> service_state list
 (** Every declared service as this Keeper's turn finds it, in declaration
     order. A disk read of what was written down when each account attached,

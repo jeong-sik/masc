@@ -307,14 +307,15 @@ let invocation () =
 
 type sent_call = {
   authorization : string option;
+  remote_name : Yojson.Safe.t option;
   arguments : Yojson.Safe.t option;
 }
 
 (* An MCP server that lists [tools] and records what each tools/call carried.
    Nothing here reaches a network. *)
-let recording_server tools =
+let recording_server ?(answer = fun ~url:_ _ -> "ok") tools =
   let calls = ref [] in
-  let post ~url:_ ~headers ~body =
+  let post ~url ~headers ~body =
     let request = Yojson.Safe.from_string body in
     let id = Option.value (member "id" request) ~default:`Null in
     let reply result =
@@ -356,12 +357,15 @@ let recording_server tools =
             else None)
           headers
       in
-      calls :=
-        { authorization; arguments = Option.bind (member "params" request) (member "arguments") }
-        :: !calls;
+      let call =
+        { authorization
+        ; remote_name = Option.bind (member "params" request) (member "name")
+        ; arguments = Option.bind (member "params" request) (member "arguments") } in
+      calls := call :: !calls;
+      let text = answer ~url call in
       reply
         (`Assoc
-          [ "content", `List [ `Assoc [ "type", `String "text"; "text", `String "ok" ] ]
+          [ "content", `List [ `Assoc [ "type", `String "text"; "text", `String text ] ]
           ; "isError", `Bool false
           ])
     | Some _ | None ->
@@ -398,6 +402,73 @@ let execute ~base_path ~post offered arguments =
       ~inline_ceiling_bytes:(fun () -> Common.max_tool_result_wire_bytes) offered
   in
   Agent_core.Base.Tool.execute ~invocation:(invocation ()) tool arguments
+;;
+
+let test_slack_search_and_file_call () =
+  let base_path = temp_base () in
+  let work = work () in
+  let file = tool ~input_schema:(`Assoc
+    [ "type", `String "object"
+    ; "properties", `Assoc [ "file_id", `Assoc [ "type", `String "string" ] ]
+    ; "required", `List [`String "file_id"] ]) "slack_read_file" in
+  let thread = tool ~input_schema:(`Assoc
+    [ "type", `String "object"
+    ; "properties", `Assoc (List.map (fun key -> key, `Assoc ["type", `String "string"])
+        ["channel_id"; "message_ts"])
+    ; "required", `List [`String "channel_id"; `String "message_ts"] ]) "slack_read_thread" in
+  let tools = [tool "slack_search_public"; thread; file; tool "slack_get_file_upload_url";
+               tool "slack_send_message"; tool "slack_read_unlisted"] in
+  save_catalog ~base_path ~account:Account.default [file];
+  save_catalog ~base_path ~account:work tools;
+  let offered = (offering ~base_path).offered in
+  let identity_tool_index = Masc.Keeper_identity_tool_index.of_tools ~descriptors:[] offered in
+  let effect_of tool_name = Masc.Keeper_tool_approval_policy.undescribed_effect
+      ~identity_tool_index ~tool_name in
+  let open Outside_text_laws in
+  check bool "search sends a query" true (effect_of "slack_slack_search_public" = Sends_to_network);
+  check bool "the file read sends a query" true (effect_of "slack_slack_read_file" = Sends_to_network);
+  List.iter (fun name -> check bool name true (effect_of name = Writes_outside))
+    ["slack_slack_send_message"; "slack_slack_get_file_upload_url";
+     "slack_slack_read_unlisted"; "slack_slack_search_public_and_private"];
+  allow_external ~base_path;
+  project_token ~base_path work;
+  (* Synthetic MCP text results supply the coordinates for the next call.
+     The client itself must not depend on a particular search-result layout. *)
+  let answer ~url call =
+    check string "same official endpoint" "https://mcp.slack.com/mcp" url;
+    check (option string) "selected login" (Some ("Bearer " ^ token_of work)) call.authorization;
+    let expect fields =
+      check bool "only service arguments cross the wire" true
+        (Option.equal Yojson.Safe.equal call.arguments (Some (`Assoc fields))) in
+    match call.remote_name with
+    | Some (`String "slack_search_public") ->
+      expect ["query", `String "in:ops costs"];
+      {|{"channel_id":"C7","message_ts":"1700000000.000420"}|}
+    | Some (`String "slack_read_thread") ->
+      expect ["channel_id", `String "C7"; "message_ts", `String "1700000000.000420"];
+      {|{"files":[{"id":"F42"}]}|}
+    | Some (`String "slack_read_file") ->
+      expect ["file_id", `String "F42"];
+      "region,cost\n서울,25\n"
+    | _ -> Alcotest.fail "unexpected Slack operation"
+  in
+  let post, calls = recording_server ~answer tools in
+  let read name fields =
+    let offered = offered_named ~base_path name in
+    match execute ~base_path ~post offered (`Assoc (("account", `String "work") :: fields)) with
+    | Ok result -> result.Agent_core.Types.content
+    | Error err -> Alcotest.fail err.Agent_core.Types.message
+  in
+  let module J = Yojson.Safe.Util in
+  let found = read "slack_slack_search_public" ["query", `String "in:ops costs"]
+    |> Yojson.Safe.from_string in
+  let reply = read "slack_slack_read_thread"
+      ["channel_id", J.member "channel_id" found; "message_ts", J.member "message_ts" found]
+    |> Yojson.Safe.from_string in
+  let file_id = J.(reply |> member "files" |> index 0 |> member "id") in
+  check string "file contents reach the Keeper" "region,cost\n서울,25\n"
+    (read "slack_slack_read_file" ["file_id", file_id]);
+  check int "one search, one thread and one file" 3 (List.length !calls)
 ;;
 
 let two_accounts ~base_path =
@@ -751,7 +822,9 @@ let () =
             test_one_unreadable_catalog_of_two_still_asks_for_an_account
         ] );
       ( "call",
-        [ Alcotest.test_case "a call carries the named account's token and not the argument"
+        [ Alcotest.test_case "Slack grants declared reads alone and calls as the chosen user"
+            `Quick test_slack_search_and_file_call;
+          Alcotest.test_case "a call carries the named account's token and not the argument"
             `Quick test_a_call_carries_the_named_accounts_token_and_not_the_argument;
           Alcotest.test_case "a call that names no usable account sends nothing" `Quick
             test_a_call_that_names_no_usable_account_sends_nothing;

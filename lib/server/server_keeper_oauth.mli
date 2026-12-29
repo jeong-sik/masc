@@ -68,7 +68,9 @@ val set_client :
   client_secret:string option ->
       (** [None] when the save leaves it out: the app with this client id
           keeps the secret it has on file, and a different client id gets
-          none. Blank says the app has none. *)
+          none. Blank says the app has none. For a provider requiring
+          a secret, a save that would leave the app without one is
+          refused before changing the existing registration. *)
   scopes:string option ->
       (** Space-separated, and blank to ask for whatever the resource
           publishes. [None] when the save leaves them out: the app with this

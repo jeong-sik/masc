@@ -53,3 +53,10 @@ val apply
     a rule that accepted [atlassian_*] would put the axis back on the
     provider, which is the granularity that already exists and does not
     answer this. *)
+
+val kept_by_profile :
+  base_path:string -> keeper_name:string ->
+  Keeper_identity_tools.offered_tool list ->
+  (Keeper_identity_tools.offered_tool list, string) result
+(** The current profile's selection for a live service inspection or resource
+    read. An unreadable profile does not grant the entire catalog. *)

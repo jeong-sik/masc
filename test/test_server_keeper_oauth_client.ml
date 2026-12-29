@@ -68,9 +68,9 @@ let member json key =
   | `Assoc pairs -> List.assoc_opt key pairs
   | _ -> Alcotest.fail "the answer is not an object"
 
-let set ?scopes ?(client_id = "an-app") base_path ~client_secret =
+let set ?(provider_id = "slack") ?scopes ?(client_id = "an-app") base_path ~client_secret =
   match
-    Oauth.set_client ~base_path ~account:Keeper_oauth_account.default ~provider_id:"slack" ~client_id
+    Oauth.set_client ~base_path ~account:Keeper_oauth_account.default ~provider_id ~client_id
       ~client_secret ~scopes
   with
   | Ok payload -> payload
@@ -104,7 +104,7 @@ let test_an_app_without_a_secret_is_allowed () =
   (* Some providers issue one without. Absent has to stay absent: an empty
      client_secret on the exchange is refused by a server that issued none. *)
   let base_path = base_path () in
-  let payload = set base_path ~client_secret:None in
+  let payload = set ~provider_id:"figma" base_path ~client_secret:None in
   check Alcotest.bool "it says none is on file" true
     (member payload "has_client_secret" = Some (`Bool false))
 
@@ -112,7 +112,7 @@ let test_a_blank_secret_is_the_same_as_none () =
   (* A secret given blank says "this app has none". Writing an empty string
      would put one on file that no server will accept. *)
   let base_path = base_path () in
-  let payload = set base_path ~client_secret:(Some "   ") in
+  let payload = set ~provider_id:"figma" base_path ~client_secret:(Some "   ") in
   check Alcotest.bool "still none on file" true
     (member payload "has_client_secret" = Some (`Bool false))
 
@@ -165,7 +165,17 @@ let test_the_listing_says_whether_an_app_is_on_file () =
     (client_state_kind
        "slack"
        (Oauth.declarations_json ~base_path:listing_base ()));
-  let _ = set listing_base ~client_secret:None in
+  let provider = provider_or_fail "slack" in
+  (* A legacy installation can contain an app saved before the service
+     declared that it only accepts confidential clients. *)
+  (match Store.save_app ~identity_dir:(identity_dir listing_base) ~provider
+           ~account:Keeper_oauth_account.default
+           { Store.App.client_id = "old"; client_secret = None; scopes = [] } with
+   | Ok () -> ()
+   | Error message -> Alcotest.fail message);
+  check (Alcotest.option Alcotest.string) "incomplete registration needs attention"
+    (Some "problem") (client_state_kind "slack" (Oauth.declarations_json ~base_path:listing_base ()));
+  let _ = set listing_base ~client_secret:(Some "fixture") in
   check (Alcotest.option Alcotest.string) "and it says so once there is"
     (Some "on_file")
     (client_state_kind
@@ -177,7 +187,6 @@ let test_the_listing_says_whether_an_app_is_on_file () =
        "figma"
        (Oauth.declarations_json ~base_path:listing_base ()));
   let unreadable_base = base_path () in
-  let provider = provider_or_fail "slack" in
   let app_path = Store.app_path ~identity_dir:(identity_dir unreadable_base) ~provider ~account:Keeper_oauth_account.default in
   let masc_dir = Filename.concat unreadable_base ".masc" in
   List.iter (fun path -> Unix.mkdir path 0o700)
@@ -409,7 +418,7 @@ let test_recorded_scopes_are_what_gets_asked_for () =
      recorded here has to be what the authorize call carries. *)
   let base_path = base_path () in
   let payload =
-    set ~scopes:"channels:read  chat:write " base_path ~client_secret:None
+    set ~scopes:"channels:read  chat:write " base_path ~client_secret:(Some "fixture")
   in
   check Alcotest.bool "split and trimmed, blanks dropped" true
     (member payload "scopes"
@@ -426,7 +435,7 @@ let test_recorded_scopes_are_what_gets_asked_for () =
 let test_no_scopes_means_ask_for_what_the_service_publishes () =
   (* Empty is not "ask for nothing" -- it is the absence of an override. *)
   let base_path = base_path () in
-  let payload = set base_path ~client_secret:None in
+  let payload = set base_path ~client_secret:(Some "fixture") in
   check Alcotest.bool "nothing recorded" true
     (member payload "scopes" = Some (`List []))
 
@@ -435,11 +444,11 @@ let test_clearing_an_app_removes_old_secret_and_scopes () =
      none, and blank scopes ask for what the service publishes. *)
   let base_path = base_path () in
   let _ =
-    set ~scopes:"channels:read chat:write" base_path
+    set ~provider_id:"figma" ~scopes:"channels:read chat:write" base_path
       ~client_secret:(Some "old-secret")
   in
-  let _ = set ~scopes:"" base_path ~client_secret:(Some "") in
-  match Store.load_app ~identity_dir:(identity_dir base_path) ~provider:(provider_or_fail "slack") ~account:Keeper_oauth_account.default with
+  let _ = set ~provider_id:"figma" ~scopes:"" base_path ~client_secret:(Some "") in
+  match Store.load_app ~identity_dir:(identity_dir base_path) ~provider:(provider_or_fail "figma") ~account:Keeper_oauth_account.default with
   | Ok (Some app) ->
     check
       (Alcotest.option Alcotest.string)
@@ -450,9 +459,9 @@ let test_clearing_an_app_removes_old_secret_and_scopes () =
   | Ok None -> Alcotest.fail "clearing optional fields removed the client id"
   | Error message -> Alcotest.failf "reading cleared app failed: %s" message
 
-let slack_app_on_file base_path =
+let app_on_file ?(provider_id = "slack") base_path =
   match
-    Store.load_app ~identity_dir:(identity_dir base_path) ~provider:(provider_or_fail "slack")
+    Store.load_app ~identity_dir:(identity_dir base_path) ~provider:(provider_or_fail provider_id)
       ~account:Keeper_oauth_account.default
   with
   | Ok (Some app) -> app
@@ -469,7 +478,7 @@ let test_saving_the_same_app_again_keeps_its_secret_and_scopes () =
   let payload = set base_path ~client_secret:None in
   check Alcotest.bool "the answer says a secret is on file" true
     (member payload "has_client_secret" = Some (`Bool true));
-  let app = slack_app_on_file base_path in
+  let app = app_on_file base_path in
   check
     (Alcotest.option Alcotest.string)
     "the secret stays" (Some "s3cret") app.Store.App.client_secret;
@@ -477,13 +486,42 @@ let test_saving_the_same_app_again_keeps_its_secret_and_scopes () =
     (Alcotest.list Alcotest.string)
     "the scopes stay" [ "channels:read"; "chat:write" ] app.Store.App.scopes
 
+let test_incomplete_registration_preserves_existing_app () =
+  let base_path = base_path () in
+  let account = Keeper_oauth_account.default in
+  let provider_id = "slack" in
+  let refuse client_id client_secret =
+    match Oauth.set_client ~base_path ~provider_id ~account ~client_id ~client_secret
+            ~scopes:(Some "chat:write") with
+    | Error _ -> ()
+    | Ok _ -> Alcotest.fail "a confidential app was saved without a secret"
+  in
+  refuse "new" None;
+  (match Store.load_app ~identity_dir:(identity_dir base_path)
+           ~provider:(provider_or_fail provider_id) ~account with
+   | Ok None -> ()
+   | Ok (Some _) -> Alcotest.fail "a partial app was created"
+   | Error message -> Alcotest.fail message);
+  let _ = set ~scopes:"files:read" base_path ~client_secret:(Some "first") in
+  let before = app_on_file base_path in
+  List.iter (fun (id, secret) ->
+    refuse id secret;
+    check Alcotest.bool "client id, secret and scopes are unchanged" true
+      (before = app_on_file base_path))
+    ["new", None; "new", Some " "; "an-app", Some ""];
+  let _ = set ~client_id:"new" base_path ~client_secret:(Some "second") in
+  let after = app_on_file base_path in
+  check Alcotest.string "replaced by a complete app" "new" after.client_id;
+  check Alcotest.bool "new app uses its own secret" true (after.client_secret = Some "second");
+  check (Alcotest.list Alcotest.string) "scopes belong to the old app" [] after.scopes
+
 let test_a_new_client_id_starts_from_what_the_save_gives () =
   (* Another app's secret is no use to this one, and each app is the
      authority on the scopes it may be granted. *)
   let base_path = base_path () in
-  let _ = set ~scopes:"channels:read chat:write" base_path ~client_secret:(Some "s3cret") in
-  let _ = set ~client_id:"another-app" base_path ~client_secret:None in
-  let app = slack_app_on_file base_path in
+  let _ = set ~provider_id:"figma" ~scopes:"channels:read chat:write" base_path ~client_secret:(Some "s3cret") in
+  let _ = set ~provider_id:"figma" ~client_id:"another-app" base_path ~client_secret:None in
+  let app = app_on_file ~provider_id:"figma" base_path in
   check Alcotest.string "the new id" "another-app" app.Store.App.client_id;
   check
     (Alcotest.option Alcotest.string)
@@ -512,7 +550,7 @@ let test_a_save_that_leaves_something_out_keeps_an_unreadable_app_as_it_is () =
   check
     (Alcotest.option Alcotest.string)
     "a save that gives both is written" (Some "new-secret")
-    (slack_app_on_file base_path).Store.App.client_secret
+    (app_on_file base_path).Store.App.client_secret
 
 (* A provider declared [callback = "loopback"] names 127.0.0.1 on the port the
    server bound, whatever the public base URL says; a provider declared
@@ -955,6 +993,8 @@ let () =
             test_clearing_an_app_removes_old_secret_and_scopes;
           Alcotest.test_case "saving the same app again keeps its secret and scopes" `Quick
             test_saving_the_same_app_again_keeps_its_secret_and_scopes;
+          Alcotest.test_case "an incomplete Slack registration preserves the previous app" `Quick
+            test_incomplete_registration_preserves_existing_app;
           Alcotest.test_case "a new client id starts from what the save gives" `Quick
             test_a_new_client_id_starts_from_what_the_save_gives;
           Alcotest.test_case "a partial save keeps an unreadable app as it is" `Quick

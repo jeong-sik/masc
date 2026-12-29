@@ -1,9 +1,11 @@
 ---
 name: slack-keeper
-description: "Answers on Slack with native question buttons and dropdowns via masc_ask, Block Kit tables (data_table, table), charts (data_visualization), grouped layouts (layout, container), rich text, images, videos, task cards, plans and link cards (card, carousel) for Jira issues, GitHub pull requests and other links, headers and small-print context sent through keeper_surface_post blocks, and says which path draws what, the limits Slack enforces, and how to fix a refused block (invalid_blocks, json-pointer). Use when a Slack reply holds a table (Slack 표), a list to compare, numbers, a chart (차트), a link that needs a preview (링크 카드), a status summary, or many rows, or when Slack refused blocks."
+description: "Uses the connected Slack MCP server for scoped search, thread and file reads (슬랙 검색, 스레드, 첨부), checks Keeper identity setup, and answers via the Slack bot with Block Kit tables, charts, rich_text, layout, container, cards, media and masc_ask controls. Use for Slack research, collaboration, choosing keeper_surface_post blocks, or repairing invalid_blocks."
 ---
 
-# Slack 에 블록으로 답한다
+# Slack에서 조사하고 답하기
+
+검색, 원문 스레드, 첨부파일이나 Slack MCP 연결이 필요하면 같은 스킬의 `references/mcp.md`를 `keeper_skill`로 읽는다. 지금 대화의 요청에는 봇으로 답한다. 연결한 사용자의 이름으로 메시지를 보내려면 그 계정으로 보낼 대상과 내용까지 요청받아야 한다.
 
 Slack 에서 받은 요청의 답에 표, 숫자 비교, 상태 목록, 차트, 미리보기가 필요한 링크가 들어가면 블록으로 답한다.
 정렬과 검색이 필요하면 Markdown 표를 답 끝에 둔다. 머리줄과 구분선이 있고 열 수가 같은 표는 Slack의 `data_table`로 보낸다.

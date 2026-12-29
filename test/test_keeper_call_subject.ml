@@ -46,7 +46,15 @@ let test_shipped_services_name_what_a_call_worked_on () =
     [ "pageId", `String "900"; "issueIdOrKey", `String "ACME-7" ]
     [ "티켓 | ACME-7 | no address"; "문서 | 900 | no address | opaque" ];
   names "a mail conversation" (shipped "gmail") [ "threadId", `String "19af" ]
-    [ "메일 대화 | 19af | no address | opaque" ]
+    [ "메일 대화 | 19af | no address | opaque" ];
+  let slack = shipped "slack" in
+  names "a Slack file without its download URL" slack
+    [ "file_id", `String "F24"; "url", `String "https://example.org/private" ]
+    [ "Slack 파일 | F24 | no address | opaque" ];
+  names "a Slack message joins its channel and timestamp" slack
+    [ "channel_id", `String "C33"; "message_ts", `String "1745321012.000012" ]
+    [ "Slack 메시지 | C33/1745321012.000012 | no address | opaque" ];
+  names "no subject inferred from a query" slack [ "query", `String "in:general" ] []
 
 let test_an_argument_that_is_no_name_names_nothing () =
   let github = shipped "github" in

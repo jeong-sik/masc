@@ -109,7 +109,17 @@ type token_endpoint_auth_method =
   | Client_secret_post
   | Client_secret_basic
 
+type app_requirement =
+  | Optional_app
+  | App_id
+  | App_id_and_secret
+(** With [oauth.pre_registered = true] a login requires a saved app.
+    Its declared token authentication method decides whether a secret
+    is mandatory. Otherwise a server can offer dynamic registration or
+    accept a client metadata document. *)
+
 type oauth = private {
+  app_requirement : app_requirement;
   client_name : string option;
       (** Display name for dynamic registration. Absent uses the workspace's
           [keeper_oauth.registration_name]. *)

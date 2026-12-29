@@ -20,4 +20,9 @@ val handle :
     not attached, and turned off for this Keeper, plus the declarations that
     could not be read. With [provider], that service's state, what attaching
     it takes, the route in the dashboard, and the full link when [dashboard_url]
-    knows the server's public base. An unknown provider is refused. *)
+    knows the server's public base. [app_required] and
+    [client_secret_required] describe prerequisites, never the contents
+    of the app store. [catalog] reports the saved offering
+    after the service switch and current profile, including the model names
+    of declared reads. It does not verify a live login or change the tools
+    frozen for this turn. An unknown provider is refused. *)

@@ -272,16 +272,68 @@ reaches this server.
 
 **1. Slack**
 
-1. Select or create an app in [Slack app settings](https://api.slack.com/apps).
-2. Follow the [Slack MCP guide](https://docs.slack.dev/ai/slack-mcp-server/connect-to-harnesses/)
-   and turn on **Agents → Slack Model Context Protocol (MCP) Server**.
-3. In **OAuth & Permissions**, add the required **User Token Scopes** and
-   paste the exact MASC callback in **Redirect URLs**.
-4. Copy the Client ID and Client Secret from **Basic Information** to the
-   Keeper's **App settings** form. If entering scopes, use a space-separated list
-   of user scopes allowed for this app.
-5. Press **Connect** and review the permissions. If tools do not appear,
-   check the Agents toggle and the workspace's app installation policy.
+Use the official [Slack MCP server](https://docs.slack.dev/ai/slack-mcp-server/)
+at `https://mcp.slack.com/mcp` via Streamable HTTP. Slack requires a fixed
+app identity and confidential OAuth. It does not support dynamic client
+registration. The user's MCP login and the Keeper's bot installation grant
+separate access, even when they use the same Slack app.
+
+Use a registered operator Keeper with MASC tools enabled. The turn builder
+offers attached MCP tools only in that mode. Personal Keepers have Board
+reads only. A saved account or a successful app login does not change the
+Keeper's tool permissions.
+
+1. On the target Keeper, `keeper_identity_link(provider="slack")` gives the
+   signed-in dashboard page. Only give out the dashboard link. The admin
+   opens **App settings** there. The flags `app_required` and
+   `client_secret_required` describe the provider's requirements. The Keeper
+   does not inspect credentials. Missing app credentials stop the login before
+   discovery and consent.
+2. Create or reuse an internal or Marketplace app in [Slack app settings](https://api.slack.com/apps).
+   Follow [Slack's harness setup](https://docs.slack.dev/ai/slack-mcp-server/connect-to-harnesses/)
+   and enable **Agents → Slack Model Context Protocol (MCP) Server**.
+3. In **OAuth & Permissions**, add the needed **User Token Scopes** and
+   paste the exact callback in **Redirect URLs**. For public message search,
+   public threads, file search and file reads, the corresponding starting set
+   is `search:read.public channels:history search:read.files files:read`.
+   Leave out capabilities you do not need. Private channels, DMs, user lookup
+   and writes have separate [scope requirements](https://docs.slack.dev/ai/slack-mcp-server/#oauth-scopes-needed-on-user-token-for-different-tools).
+4. Copy the Client ID and Client Secret from **Basic Information** into the
+   Keeper's **App settings**. Enter the selected scopes, space separated.
+   Leaving scopes empty asks for the entire advertised set. When editing an
+   existing registration, leaving the secret field empty keeps the stored
+   secret for the same Client ID. A different ID needs its own secret.
+   Incomplete updates leave the previous registration in place. Press **Connect**,
+   verify the workspace, account and consent screen, then authorize.
+5. On the next turn check `keeper_identity_link(provider="slack")`.
+   `catalog.status` distinguishes disabled, empty, unreadable and filtered
+   catalogs. For `offered`, `catalog.read_tools` contains profile-selected
+   model names. A partial catalog means some accounts or schemas were unusable.
+   A live read is still needed to check authority. Ask for one public thread
+   you can verify, then compare its channel, timestamp and attached file ID.
+   Use the exact model name from the turn, e.g. `slack_slack_read_thread`
+   for the remote `slack_read_thread`. See the [Keeper workflow](../skills/slack-keeper/references/mcp.md).
+
+On upgrade, check any `.masc/config/identity-overrides/slack.toml` against
+the shipped declaration. Overrides take precedence. The installer updates
+the bundled `slack-keeper` Skill. When installing a binary manually, use that
+binary's `masc init --skills-only --base-path BASE` and restart with the same
+build. Startup alone leaves existing Skill trees in place, and locally edited
+packages need [review before replacement](guides/builtin-skill-updates.md).
+
+For a profile with `keeper.tools.attached_allow`, keep its existing entries
+and select the exact prefixed names the connected account offers. A public
+search followed by a thread and a file can require
+`slack_slack_search_public`, `slack_slack_read_thread` and
+`slack_slack_read_file`. A filtered catalog describes the Keeper profile.
+It does not mean the account needs a broader Slack grant.
+
+Check the Keeper's Patchbay `[[outside_text]]` rules before enabling private
+search. The reads listed in `config/identity/slack.toml` count as
+`sends_to_network`. A rule whose `ask` contains only `writes_outside` will
+no longer prompt for those reads. Include `sends_to_network` in that rule
+if you require approval. This also applies to other network reads covered
+by the same rule. The declaration grants no Slack scopes.
 
 **2. Google Workspace personal setup**
 
@@ -1029,6 +1081,7 @@ file to the distribution copy. The file name and `id` must match.
 | `refresh_token_file` | absolute container path for the refresh token |
 | `renew_before_sec` | how far before expiry to exchange again |
 | `client_group` | which app to share; defaults to `id` |
+| `oauth.pre_registered` | Set `true` for a provider that only accepts a saved app. The token endpoint method determines whether the app must have a secret. Supply scopes with the saved app and omit dynamic registration names and `oauth.scope`. Defaults to `false`. |
 | `oauth.client_name` | Display name for dynamic registration. Defaults to `keeper_oauth.registration_name` in runtime.toml. A top-level `client_name` is also accepted. Specify only one. |
 | `oauth.alternative_client_names` | Optional list of other names for an operator to choose for a single login. Requires a default name. |
 | `oauth.scope` | Optional space-separated scopes for dynamic registration and consent. Without this key, consent uses the resource's published scopes. A filed app keeps its own scopes. |

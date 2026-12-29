@@ -166,6 +166,66 @@ let test_figma_confidential_registration () =
     | Error err -> Alcotest.fail (Session.finish_error_to_string err))
     [ None; Some "MASC" ]
 
+let test_slack_uses_only_its_registered_app () =
+  let module Session = Keeper_oauth_session in
+  let module Pending = Keeper_oauth_pending in
+  let provider =
+    match Embedded_config.read "identity/slack.toml" with
+    | Some toml -> load_or_fail ~file_name:"slack" toml
+    | None -> Alcotest.fail "Slack is missing from the embedded catalog"
+  in
+  let pending = Pending.create ~base_path:"slack-fixture" () in
+  let discover ~mcp_url =
+    check str "official MCP server" "https://mcp.slack.com/mcp" mcp_url;
+    Ok { Keeper_oauth_discovery.resource = mcp_url
+       ; issuer = "https://mcp.slack.com"
+       ; authorize_url = https "https://slack.com/oauth/v2_user/authorize"
+       ; token_url = https "https://slack.com/api/oauth.v2.user.access"
+       ; registration_url = Not_offered
+       ; revocation_endpoint = Not_offered
+       ; supports_public_cimd = false
+       ; supports_pkce_s256 = true
+       ; iss_parameter_supported = false
+       ; scopes_supported = ["search:read.public"; "files:read"; "chat:write"]
+       ; token_endpoint_auth_methods_supported = ["client_secret_post"] }
+  in
+  let no_discovery ~mcp_url:_ = Alcotest.fail "incomplete app reached discovery" in
+  let login ~discover app =
+    start_login ~app ~discover ~register:never_register provider pending
+  in
+  let scopes = ["search:read.public"; "files:read"] in
+  let started =
+    match login ~discover (Some (operator_app ~secret:"fixture-only" ~scopes "slack-client")) with
+    | Ok started -> started
+    | Error err -> Alcotest.fail (Session.start_error_to_string err)
+  in
+  (match login ~discover:no_discovery None with
+   | Error Session.Missing_app -> ()
+   | Error err -> Alcotest.fail (Session.start_error_to_string err)
+   | Ok _ -> Alcotest.fail "an unconfigured Slack app asked for consent");
+  (match login ~discover:no_discovery (Some (operator_app "slack-client")) with
+   | Error Session.Missing_app_secret -> ()
+   | Error err -> Alcotest.fail (Session.start_error_to_string err)
+   | Ok _ -> Alcotest.fail "Slack accepted a public client");
+  check Alcotest.int "only the configured attempt is pending" 1 (Pending.waiting pending ~now:0.5);
+  let query = query_of started.authorize_url in
+  check str "only selected user scopes" (String.concat " " scopes) (param query "scope");
+  check str "PKCE" "S256" (param query "code_challenge_method");
+  check Alcotest.bool "no secret in browser" false (List.mem_assoc "client_secret" query);
+  let post ~url ~headers:_ ~body =
+    check str "Slack token endpoint" "https://slack.com/api/oauth.v2.user.access" url;
+    let form = query_of ("?" ^ body) in
+    check str "registered client" "slack-client" (param form "client_id");
+    check str "confidential exchange" "fixture-only" (param form "client_secret");
+    check str "verifier" (param query "code_challenge") (Pkce.s256 (param form "code_verifier"));
+    Ok (200, {|{"ok":true,"access_token":"fixture-user","token_type":"user"}|})
+  in
+  match Session.finish ~post ~pending ~state:started.state ~code:"fixture" ~now:1. () with
+  | Ok { provider_id = "slack"; expiry = Never; _ } -> ()
+  | Ok _ -> Alcotest.fail "the grant changed service or acquired a fictitious expiry"
+  | Error err -> Alcotest.fail (Session.finish_error_to_string err)
+;;
+
 let started_client_id = function
   | Ok (started : Keeper_oauth_session.started) ->
     Keeper_oauth_client_store.login_client_id started.Keeper_oauth_session.client
@@ -918,7 +978,9 @@ let suites =
             test_registration_classifies_refusals_and_sanitizes_body
       ] )
   ; ( "login"
-    , [ Alcotest.test_case "client identification follows discovery and saved apps" `Quick
+    , [ Alcotest.test_case "Slack needs a configured confidential app before consent" `Quick
+            test_slack_uses_only_its_registered_app
+      ; Alcotest.test_case "client identification follows discovery and saved apps" `Quick
             test_client_identification_order
       ; Alcotest.test_case "CIMD login and renewal use the original public URL" `Quick
             test_cimd_grant_keeps_its_original_client

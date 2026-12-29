@@ -87,6 +87,9 @@ oauth.allow_missing_callback_iss = true|}
     ; {|oauth.client_name = 42|}
     ; {|oauth.scope = "read  write"|}
     ; {|oauth.token_endpoint_auth_method = "unknown"|}
+    ; {|oauth.pre_registered = "true"|}
+    ; {|oauth = {pre_registered=true, client_name="Example"}|}
+    ; {|oauth = {pre_registered=true, scope="read"}|}
     ; {|oauth.allow_missing_callback_iss = "true"|}
     ; {|oauth.client_name = "one\ntwo"|}
     ; {|oauth.alternative_client_names = ["MASC Work"]|}

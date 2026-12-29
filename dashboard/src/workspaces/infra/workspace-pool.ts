@@ -158,5 +158,9 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
     setWriting(false)
     refresh()
   }
-  return { view, failure, writing, rejected, uncertain, paused, setPaused, refresh, start }
+  const checkNow = () => {
+    setRejected(null)
+    refresh()
+  }
+  return { view, failure, writing, rejected, uncertain, paused, setPaused, refresh: checkNow, start }
 }

@@ -264,19 +264,31 @@ def wait_ready():
     run("systemctl", "is-active", "--quiet", SERVICE.name)
 
 
-def prove_guest(source):
+def worker_output(account, *args, timeout, original=None):
+    # Own the client holding the workspace socket directly. On timeout
+    # check_output kills and reaps that client before rollback drains the
+    # service. Killing a runuser parent alone could leave its child connected.
+    env = {"PATH": PATH, "HOME": str(HOME), "USER": USER, "LOGNAME": USER}
+    if original is not None:
+        env["SSH_ORIGINAL_COMMAND"] = original
+    return subprocess.check_output(
+        ["/usr/bin/python3", "-I", "-B", ROOT / "worker.pyz", *args],
+        user=account.pw_uid, group=account.pw_gid, extra_groups=(), env=env,
+        stdin=subprocess.DEVNULL, timeout=timeout,
+    )
+
+
+def prove_guest(account, source):
     # A running service alone cannot prove compatibility with an older
     # worker and rootfs. Use the same fixed probe channel as a Keeper.
-    response = subprocess.check_output([
-        "runuser", "-u", USER, "--", "env", "SSH_ORIGINAL_COMMAND=masc-workspace .install probe",
-        "/usr/bin/python3", "-I", "-B", ROOT / "worker.pyz", "workspace-pool-request", STATE,
-    ], stdin=subprocess.DEVNULL, timeout=65)
+    response = worker_output(account, "workspace-pool-request", STATE,
+                             original="masc-workspace .install probe", timeout=65)
     ready, _, body = response.partition(b"\n")
     if ready != b"ready" or json.loads(body)["source_identity"] != source:
         raise ValueError("the guest did not confirm the new executable")
 
 
-def activate(config, before, after, source):
+def activate(config, before, after, account, source):
     # Prepare a durable rollback file while the old service is still up.
     # Restoring it by rename does not require allocating a replacement.
     backup = ROOT / "compute.previous.toml"
@@ -288,7 +300,7 @@ def activate(config, before, after, source):
         write_new(config, after, 0o644, refresh=True)
         run("systemctl", "start", SERVICE.name)
         wait_ready()
-        prove_guest(source)
+        prove_guest(account, source)
     except Exception:
         try:
             if protected(config) == after and protected(backup) == before:
@@ -325,13 +337,11 @@ def update_shim(bundle):
     with tempfile.TemporaryDirectory(dir=ROOT) as directory:
         candidate = Path(directory) / "shim"
         stage(candidate, shim, account)
-        guests = subprocess.check_output([
-            "runuser", "-u", USER, "--", "/usr/bin/python3", "-I", "-B", ROOT / "worker.pyz",
-            "list", "--workspace", scope], stdin=subprocess.DEVNULL, timeout=10)
+        guests = worker_output(account, "list", "--workspace", scope, timeout=10)
         if json.loads(guests) != [] or protected(config) != before:
             raise ValueError("workspace busy or settings changed")
         candidate.replace(target)
-        activate(config, before, after, source)
+        activate(config, before, after, account, source)
 
 
 def main():

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import tempfile
 import tomllib
 from types import SimpleNamespace
@@ -206,6 +207,20 @@ idle_sec = 30
             self.update(self.bundle)
         self.assertEqual(len(self.started), 2)
         self.assertEqual(self.original.read_bytes(), binary(OLD))
+
+    def test_timed_out_channel_belongs_to_the_unprivileged_child_before_rollback(self):
+        self.probe.side_effect = subprocess.TimeoutExpired("probe", 65)
+        self.service_state.return_value = "active", 17
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.update(self.bundle)
+        args, options = self.probe.call_args
+        self.assertEqual(args[0][0], "/usr/bin/python3")
+        self.assertNotEqual(options["user"], 0)
+        self.assertNotEqual(options["group"], 0)
+        self.assertEqual(options["extra_groups"], ())
+        self.assertEqual(options["env"]["SSH_ORIGINAL_COMMAND"], "masc-workspace .install probe")
+        self.assertEqual(self.config.read_bytes(), self.before)
+        self.assertEqual(self.started[-1], self.before)
 
     def test_refuses_to_follow_a_config_symlink(self):
         other = self.root / "other"

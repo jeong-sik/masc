@@ -236,6 +236,7 @@ describe('Firecracker setup in the workspace', () => {
       await click('설치하고 기본값 저장')
       await screen.findByRole('alert')
       await click('상태 확인')
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
       await click('새 Keeper 기본으로 설정')
       await button('설치하고 기본값 저장')
       expect(writes).toHaveLength(1)

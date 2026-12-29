@@ -99,6 +99,15 @@ type self = Connector_self_mention.t =
   | Bot_user_id_unknown
   | Bound_keeper of { bot_user_id : string; keeper_name : string }
 
+val mention_name :
+  self:self ->
+  known_keeper_of_bot:(string -> string option) ->
+  remembered:(team_id:string option -> user_id:string -> string option -> string option) ->
+  t option ->
+  user_id:string -> label:string option -> string option
+(** The name {!render_text} writes for a mention of [user_id] that Slack
+    labelled [label]; [None] when the mention keeps its wire form. *)
+
 val render_text :
   t option ->
   self:self ->

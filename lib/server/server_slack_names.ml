@@ -6,7 +6,7 @@ open Result.Syntax
    prompts and durable transcripts carry a name instead of a raw id.
    Rendering only — [user_id] stays the identity key everywhere (dedup,
    speaker_id, continuation channels). Mentions in the text are rendered
-   later, by [render_text], once the channel's Keeper is known. Without
+   later, by [read_message], once the channel's Keeper is known. Without
    a directory (no bot token) events pass through unchanged. *)
 let resolved_user_name ?user_directory ~team_id ~user_id user_name =
   match user_name, user_directory with
@@ -29,6 +29,34 @@ let map_event_name resolve (ev : Gw.slack_event) =
 let resolve_event_identity ?user_directory ev =
   map_event_name (resolved_user_name ?user_directory) ev
 
+type reading =
+  { authored_text : string
+  ; written_text : string
+  ; content : string
+  ; named_mentions : Keeper_external_attention.named_mention list
+  }
+
+(* The app's own bot is the Keeper that reads the message. A person the
+   body cannot name keeps the id there, so nothing is saved for them. *)
+let named_mentions ?bot_user_id ~name wire =
+  let module A = Keeper_external_attention in
+  let known named user_id =
+    Option.equal String.equal bot_user_id (Some user_id)
+    || List.exists (fun (mention : A.named_mention) -> String.equal mention.user_id user_id) named
+  in
+  List.fold_left
+    (fun named piece ->
+       match piece with
+       | Slack_wire_text.User_mention { user_id; label; raw = (_ : string) }
+         when not (known named user_id) ->
+         (match name ~user_id ~label with
+          | Some name -> { A.user_id; name } :: named
+          | None -> named)
+       | Slack_wire_text.User_mention _ | Text _ | Channel_mention _ | Usergroup_mention _
+       | Broadcast _ | Date _ | Link _ | Unknown_special _ -> named)
+    [] (Slack_wire_text.pieces wire)
+  |> List.rev
+
 (* Text rendering (issues #28376, #28401): Slack's wire text becomes what a
    person reads in Slack before it reaches keeper prompts and durable
    transcripts: [<@U…>] becomes [@label], links become Markdown links, and
@@ -37,7 +65,8 @@ let resolve_event_identity ?user_directory ev =
    [decode_event], so [mentions_bot] was already detected on the raw wire
    text. Only the mentioned account's own workspace can recall a stored
    name. A guest's message does not initiate a lookup. *)
-let render_text ~(app : Server_slack_gateway_app.gateway_app) ~base_dir ~writer ?user_directory ?bot_user_id text =
+let read_message ~(app : Server_slack_gateway_app.gateway_app) ~base_dir ~writer ?user_directory ?bot_user_id
+    ~blocks ~files text =
   let keeper_name = app.Server_slack_gateway_app.keeper_name in
   let directory =
     match writer with
@@ -62,9 +91,20 @@ let render_text ~(app : Server_slack_gateway_app.gateway_app) ~base_dir ~writer 
   let usergroup ~usergroup_id =
     Keeper_slack_usergroup_names.recall ~base_dir ~usergroup_id
   in
-  Slack_user_directory.render_text directory ~self
-    ~known_keeper_of_bot:(fun user_id -> Slack_apps.keeper_name_of_bot_user_id ~user_id)
-    ~remembered:(Keeper_connector_names.slack_person_name ~base_dir) ~usergroup ~channel text
+  let known_keeper_of_bot user_id = Slack_apps.keeper_name_of_bot_user_id ~user_id in
+  let remembered = Keeper_connector_names.slack_person_name ~base_dir in
+  let render =
+    Slack_user_directory.render_text directory ~self ~known_keeper_of_bot ~remembered ~usergroup ~channel
+  in
+  let written_text = Keeper_chat_slack_blocks.shown_text ~render ~text blocks in
+  { authored_text = render text
+  ; written_text
+  ; content = Gw.text_with_files ~text:written_text ~files
+  ; named_mentions =
+      named_mentions ?bot_user_id
+        ~name:(Slack_user_directory.mention_name ~self ~known_keeper_of_bot ~remembered directory)
+        (Keeper_chat_slack_blocks.mentions_wire ~text blocks)
+  }
 
 let remember_resolved_names ~base_dir ev =
   map_event_name (Keeper_connector_names.slack_person_name ~base_dir) ev

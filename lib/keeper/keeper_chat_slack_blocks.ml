@@ -222,6 +222,15 @@ let shown_text ~render ~text blocks =
   | [] -> render text
   | parts -> String.concat "\n\n" parts
 
+let mentions_wire ~text blocks =
+  let held = ref [] in
+  let render wire =
+    held := wire :: !held;
+    wire
+  in
+  let (_ : string list) = Slack_block_text.shown ~render ~text:"" blocks in
+  String.concat " " (text :: List.rev !held)
+
 let posted_document blocks =
   let blocks = limit_blocks_for_slack blocks in
   (* Slack needs a separate image block for pictures in Markdown. Chat

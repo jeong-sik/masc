@@ -52,8 +52,8 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
         | Server_slack_keeper_queue_entry.Owner_message -> named ev
         | Server_slack_keeper_queue_entry.Guest_message -> ev
       in
-      let render = Server_slack_names.render_text ~app ~base_dir ~writer ?user_directory ?bot_user_id in
-      match Server_slack_inbound.record_event ~app ~writer ~registration ~render ~context_cache ~clock ~base_dir ev with
+      let read = Server_slack_names.read_message ~app ~base_dir ~writer ?user_directory ?bot_user_id in
+      match Server_slack_inbound.record_event ~app ~writer ~registration ~read ~context_cache ~clock ~base_dir ev with
       | None -> Ok (Gw.Intentionally_ignored Gw.Bot_echo)
       | Some (Error detail) -> Server_slack_gateway_app.ingress_refusal detail
       | Some (Ok original) ->
@@ -450,13 +450,12 @@ let handle_ambient ~(app : Server_slack_gateway_app.gateway_app) ~ingress ~dispa
       | Guest_message, None -> known None
       | Guest_message, Some name -> Keeper_connector_names.sanitize_display_name name
     in
-    let render = Server_slack_names.render_text ~app ~base_dir ~writer ?user_directory ?bot_user_id in
-    let authored_text = render text in
-    let written_text = Keeper_chat_slack_blocks.shown_text ~render ~text blocks in
-    let text = Gw.text_with_files ~text:written_text ~files in
-    if String.equal (String.trim text) "" then
+    let reading =
+      Server_slack_names.read_message ~app ~base_dir ~writer ?user_directory ?bot_user_id ~blocks ~files text
+    in
+    if String.equal (String.trim reading.Server_slack_names.content) "" then
       recover_or_ignore Slack_observability.Ambient_dropped_empty Gw.Empty_message
-    else if String.length text > Channel_gate.max_content_length () then
+    else if String.length reading.Server_slack_names.content > Channel_gate.max_content_length () then
       recover_or_ignore Slack_observability.Ambient_dropped_too_long Gw.Oversized_message
     else
       let channel_name =
@@ -466,7 +465,7 @@ let handle_ambient ~(app : Server_slack_gateway_app.gateway_app) ~ingress ~dispa
         { Server_slack_original_messages.conversation; registration; sender_team_id
         ; is_app_mention = false; viewing_context = None } in
       let* original = Server_slack_original_messages.record_external_attention ~app ~admission ~base_dir ~channel_id
-        ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content:text ~authored_text ~text:written_text ~files
+        ~channel_name ~thread_ts ~ts ~user_id ~user_name ~reading ~files
         ~mentions_bot ~route:(Slack_message_admission.route_name route)
         ~urgency:Keeper_external_attention.Ambient
         |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in

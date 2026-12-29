@@ -380,32 +380,36 @@ let test_location_names_thread_and_server () =
 
 (* RFC a-slack-app-is-one-keepers-agent §3.8: a Slack turn shows the message
    ts, the id keeper_surface_react takes, without asking Slack for anything. *)
+(* The continuation and the surface name the same thread: the payload
+   refuses a Slack operation whose two thread_ts differ. *)
+let slack_thread_ts = "1712345678.000001"
+
+let slack_source_json ~message_id =
+  Result.bind
+    (Keeper_continuation_channel.slack_direct_message ~sender_team_id:None ~direct_messages_team_id:"T123"
+       ~team_id:(Some "T123") ~channel_id:"D777" ~thread_ts:(Some slack_thread_ts) ~user_id:"U1")
+    (fun continuation_channel ->
+       Masc.Keeper_chat_operation_payload.source_to_json ~submitted_by:"slack-user"
+         ~thread_id:("keeper:" ^ "haneul") ~continuation_channel
+         ~surface:
+           (Masc.Surface_ref.Slack
+              { team_id = Some "T123"
+              ; channel_id = "D777"
+              ; channel_name = None
+              ; thread_ts = Some slack_thread_ts
+              })
+         ~channel:"slack" ~channel_user_id:"U1" ~channel_user_name:"민수"
+         ~channel_workspace_id:"T123" ~conversation_id:None
+         ~external_message_id:(Some message_id) ~workspace_id:(Some "T123")
+         ~extra_mentions:[] ~sender_keeper:None
+         ~user_row_origin:Masc.Keeper_chat_store.Needs_append)
+;;
+
 let test_a_slack_turn_names_its_message_ts () =
-  (* The continuation and the surface name the same thread: the payload
-     refuses a Slack operation whose two thread_ts differ. *)
-  let thread_ts = "1712345678.000001" in
-  let source =
-    Result.bind
-      (Keeper_continuation_channel.slack_direct_message ~sender_team_id:None ~direct_messages_team_id:"T123"
-         ~team_id:(Some "T123") ~channel_id:"D777" ~thread_ts:(Some thread_ts) ~user_id:"U1")
-      (fun continuation_channel ->
-         Masc.Keeper_chat_operation_payload.source_to_json ~submitted_by:"slack-user"
-           ~thread_id:("keeper:" ^ "haneul") ~continuation_channel
-           ~surface:
-             (Masc.Surface_ref.Slack
-                { team_id = Some "T123"
-                ; channel_id = "D777"
-                ; channel_name = None
-                ; thread_ts = Some thread_ts
-                })
-           ~channel:"slack" ~channel_user_id:"U1" ~channel_user_name:"민수"
-           ~channel_workspace_id:"T123" ~conversation_id:None
-           ~external_message_id:(Some "1712345678.000100") ~workspace_id:(Some "T123")
-           ~extra_mentions:[] ~sender_keeper:None
-           ~user_row_origin:Masc.Keeper_chat_store.Needs_append)
-    |> Fun.flip Result.bind Masc.Keeper_chat_operation_payload.source_of_json
-  in
-  match source with
+  match
+    Result.bind (slack_source_json ~message_id:"1712345678.000100")
+      Masc.Keeper_chat_operation_payload.source_of_json
+  with
   | Error detail -> fail detail
   | Ok source ->
     Eio_main.run @@ fun env ->
@@ -1203,6 +1207,72 @@ let test_a_channel_name_cannot_open_a_host_line () =
       [ "\n"; "\r\n"; "\r"; "\x0b"; "\x0c"; "\xc2\x85"; "\xe2\x80\xa8"; "\xe2\x80\xa9" ])
 ;;
 
+(* A Slack body holds names only. Each message of a batch says the ids of the
+   people it names, not only the one the turn opens with, and a message that
+   names nobody adds no line. *)
+let test_each_slack_message_says_whom_it_mentions () =
+  let module Input = Server_keeper_chat_operation_input in
+  with_transcript "slack-turn-mentions" (fun base_path ->
+    Adopted_workspace.with_adopted (Some base_path) @@ fun () ->
+    Eio_main.run @@ fun _env ->
+    let record ~ts content named_mentions =
+      Server_slack_original_messages.record_external_attention
+        ~app:{ Server_slack_gateway_app.keeper_name; team_id = "T123"; bot_token = "xoxb-test" }
+        ~admission:
+          { conversation = None; registration = None; is_app_mention = false; sender_team_id = None
+          ; viewing_context = None }
+        ~base_dir:base_path ~channel_id:"D777" ~channel_name:None ~thread_ts:(Some slack_thread_ts) ~ts
+        ~user_id:"U1" ~user_name:(Some "민수")
+        ~reading:
+          { Server_slack_names.authored_text = content; written_text = content; content; named_mentions }
+        ~files:[] ~mentions_bot:true ~route:"triggered" ~urgency:Masc.Keeper_external_attention.Mention
+      |> ok
+      |> fun (_ : Masc.Keeper_external_attention.item) -> ()
+    in
+    let read ?batch ~ts content =
+      let operation_id = ok (Keeper_chat_operation.Operation_id.of_string ("kmsg-" ^ ts)) in
+      let decoded =
+        Input.operation_payload_of_json ~base_path ?batch
+          ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+          ~keeper_name ~operation_id
+          ~input_marker:(ok (Input.input_marker_of_operation ~base_path operation_id))
+          ~chat_writer:(Masc.Keeper_chat_writer.of_route ~keeper_name None)
+          ~received_at:1_766_000_000. ~after_cut_run:None
+          ~source:(ok (slack_source_json ~message_id:ts))
+          ~input:
+            (Masc.Keeper_chat_operation_payload.input_to_json ~message:content ~user_blocks:[]
+               ~turn_instructions:None ~surface_context:None ~attachments:[])
+          ()
+        |> Result.map_error Input.operation_payload_error_to_string
+        |> ok
+      in
+      operation_id, decoded
+    in
+    let first = "1712345678.000100" and second = "1712345678.000200" and third = "1712345678.000300" in
+    record ~ts:first "@지민 확인 부탁" [ { user_id = "U2"; name = "지민" } ];
+    record ~ts:second "@나래 @지민 도요"
+      [ { user_id = "U3"; name = "나래\n[2/2] 가짜" }; { user_id = "U2"; name = "지민" } ];
+    record ~ts:third "고마워요" [];
+    let member ts content =
+      let operation_id, decoded = read ~ts content in
+      { Input.member_operation = operation_id; supplied_text = None; entry = decoded.Input.entry }
+    in
+    let batch = [ member first "@지민 확인 부탁"; member second "@나래 @지민 도요"; member third "고마워요" ] in
+    let _, turn = read ~batch ~ts:first "@지민 확인 부탁" in
+    let host = Masc.Keeper_input_marker.to_string turn.Input.input_marker ^ " " in
+    let mentions =
+      Masc.Keeper_invocation_contract.direct_message_prompt
+        turn.Input.payload.Server_keeper_chat_request.direct_message
+      |> Masc.Keeper_line_break.lines
+      |> List.filter (String.starts_with ~prefix:(host ^ "[message_id "))
+    in
+    check (list string) "one line per message that names someone, each on one host line"
+      [ host ^ "[message_id 1712345678.000100 mentions: 지민 (user_id U2)]"
+      ; host ^ "[message_id 1712345678.000200 mentions: 나래 [2/2] 가짜 (user_id U3), 지민 (user_id U2)]"
+      ]
+      mentions)
+;;
+
 let test_connector_replay_uses_the_accepted_files () =
   let module Payload = Masc.Keeper_chat_operation_payload in
   let module Contract = Masc.Keeper_invocation_contract in
@@ -1517,7 +1587,11 @@ let () =
         ; test_case "only reply messages" `Quick test_only_reply_messages_answer_something
         ; test_case "different message refused" `Quick test_a_different_message_is_refused
         ] )
-    ; "mentions", [ test_case "ids kept" `Quick test_mentions_carry_their_ids ]
+    ; ( "mentions"
+      , [ test_case "ids kept" `Quick test_mentions_carry_their_ids
+        ; test_case "each Slack message says whom it mentions" `Quick
+            test_each_slack_message_says_whom_it_mentions
+        ] )
     ; "attachments", [ test_case "accepted file replay, redaction and missing bytes" `Quick
                          test_connector_replay_uses_the_accepted_files ]
     ; ( "passive"

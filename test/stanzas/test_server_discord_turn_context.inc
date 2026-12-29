@@ -15,6 +15,7 @@
   masc.keeper_chat_operations
   masc.keeper_runtime
   masc.masc_core
+  masc.masc_tool_blob_store
   masc.outside_text_laws
   masc.server
   masc_test_deps

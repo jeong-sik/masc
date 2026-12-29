@@ -287,6 +287,33 @@ let undelivered_replies ~base_path ~keeper_name =
     []
 ;;
 
+(* A Slack body names the people it mentions, and answering them takes their
+   ids. Every message of a batch says its own. *)
+let slack_mention_lines ~base_path ~keeper_name (source : Keeper_chat_operation_payload.decoded_source) =
+  match source.surface with
+  | Surface_ref.Slack { channel_id; team_id = _; channel_name = _; thread_ts = _ } ->
+    (match source.external_message_id with
+     | None -> []
+     | Some message_id ->
+       let mentioned =
+         Server_slack_original_messages.recorded_named_mentions ~base_path ~keeper_name ~channel_id
+           ~ts:message_id
+         |> List.map (fun ({ user_id; name } : Keeper_external_attention.named_mention) ->
+              { Server_discord_turn_context.kind = Discord_gateway_state.User_mention
+              ; id = user_id
+              ; name = Some name
+              })
+       in
+       Server_discord_turn_context.message_lines ~message_id
+         { Server_discord_turn_context.reply = Not_a_reply; mentioned })
+  | Surface_ref.Dashboard _
+  | Surface_ref.Discord _
+  | Surface_ref.Webhook _
+  | Surface_ref.Agent
+  | Surface_ref.Broadcast
+  | Surface_ref.Gate _ -> []
+;;
+
 let operation_payload_of_json ?base_path ?connector_source ?batch
     ~media_store ~keeper_name ~operation_id ~input_marker ~chat_writer ~received_at
     ~after_cut_run ~source ~input () =
@@ -408,6 +435,9 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
     ; quoted =
         Option.fold ~none:[] ~some:Keeper_input_entry.earlier_run_cut_off after_cut_run
         @ undelivered_replies
+        @ Option.fold ~none:[]
+            ~some:(fun base_path -> slack_mention_lines ~base_path ~keeper_name source)
+            resolved_base_path
         @ Option.fold ~none:[] ~some:(fun (c : Gate_keeper_backend.connector_turn_context) -> c.quoted)
             connector
     ; blocks =

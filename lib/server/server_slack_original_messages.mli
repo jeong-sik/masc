@@ -51,11 +51,18 @@ val record_external_attention :
   app:Server_slack_gateway_app.gateway_app -> admission:message_admission -> base_dir:string ->
   channel_id:string ->
   channel_name:string option -> thread_ts:string option -> ts:string -> user_id:string ->
-  user_name:string option -> content:string -> authored_text:string -> text:string ->
+  user_name:string option -> reading:Server_slack_names.reading ->
   files:Slack_gateway_state.inbound_file list -> mentions_bot:bool -> route:string ->
   urgency:Masc.Keeper_external_attention.urgency ->
   (Masc.Keeper_external_attention.item, string) result
 (** The durable attention producer of both the triggered and ambient lanes. *)
+
+val recorded_named_mentions :
+  base_path:string -> keeper_name:string -> channel_id:string -> ts:string ->
+  Masc.Keeper_external_attention.named_mention list
+(** Whom the message [ts] mentions by name, from its first record. Empty for
+    a message this Keeper has no record of; a log that cannot be read is
+    logged and leaves the list empty. *)
 
 val record_reaction_attention :
   app:Server_slack_gateway_app.gateway_app -> admission:message_admission -> base_dir:string ->

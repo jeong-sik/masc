@@ -78,20 +78,23 @@ describe('a row action in the Add-ons tab', () => {
   function host(reply: (method: 'POST' | 'GET', input: RequestBody) => Response) {
     const posts: RequestBody[] = []
     const lookups: string[] = []
+    const lookupWorkers: Array<string | null> = []
     globalThis.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method === 'POST') {
         const body: RequestBody = JSON.parse(String(init.body))
         posts.push(body)
         return reply('POST', body)
       }
-      const id = new URL(String(url), 'https://example.test').searchParams.get('request_id')!
+      const query = new URL(String(url), 'https://example.test').searchParams
+      const id = query.get('request_id')!
       lookups.push(id)
+      lookupWorkers.push(query.get('instance_id'))
       return reply('GET', posts.find(p => p.request_id === id)!)
     }) as typeof fetch
     const instance = { ...rack.instances[0]!, runtime_presence: 'live' as const }
     const book = actionBook(instance)!
     const send = () => book.send(instance, { kind: 'increment' }, () => true)
-    return { posts, lookups, instance, send }
+    return { posts, lookups, lookupWorkers, instance, send }
   }
 
   it.each([false, true])('issues a new increment after an acknowledged queue entry settles (refresh %s)', async refresh => {
@@ -109,6 +112,37 @@ describe('a row action in the Add-ons tab', () => {
     expect(posts).toHaveLength(2)
     expect(posts[1]!.request_id).not.toBe(posts[0]!.request_id)
     expect(posts[0]!.action).toEqual(posts[1]!.action)
+  })
+
+  it.each(['worker', 'incarnation'])('leaves a replaced %s for manual recovery despite repeated updates', async change => {
+    let missing = true
+    const { posts, lookups, lookupWorkers, instance } = host((method, req) => {
+      if (method === 'POST') return receipt(req, 'queued')
+      if (missing) return Response.json({ error: 'retired worker' }, { status: 400 })
+      return receipt(req, 'confirmed')
+    })
+    const saved = { ...instance, configuration: { id: 'quiz', revision: 'first' } }
+    const next = { ...saved, instance_id: change === 'worker' ? 'quiz-2' : saved.instance_id, incarnation: 'n2' }
+    await actionBook(saved)!.send(saved, { kind: 'increment' }, () => true)
+    // The same installation is back after a reload. Only the previous request's coordinates survived.
+    bumpSessionEpoch()
+    const draw = (worker: typeof saved, seq: number) =>
+      html`<${ActionReceipts} instance=${{ ...worker, observation_seq: seq }} inspect=${vi.fn()} />`
+    const view = render(draw(next, 1))
+    await act(async () => view.rerender(draw(next, 2)))
+    expect(lookups).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: '결과 조회' }))
+    await screen.findByText(/retired worker/)
+    await act(async () => view.rerender(draw(next, 3)))
+    expect(lookupWorkers).toEqual([saved.instance_id])
+    expect(lookups).toEqual([posts[0]!.request_id])
+    expect(JSON.stringify(sessionStorage)).toContain(posts[0]!.request_id)
+    missing = false
+    view.rerender(draw(saved, 4))
+    await waitFor(() => expect(JSON.stringify(sessionStorage)).not.toContain(posts[0]!.request_id))
+    expect(lookupWorkers).toEqual([saved.instance_id, saved.instance_id])
+    expect(lookups).toEqual([posts[0]!.request_id, posts[0]!.request_id])
+    expect(posts).toHaveLength(1)
   })
 
   it('does not silently accept the previous running action as a second execution', async () => {

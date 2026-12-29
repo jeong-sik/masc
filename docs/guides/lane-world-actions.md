@@ -115,8 +115,10 @@ reply, submitting the same input looks up the original worker first. If the
 host returns HTTP 400 and the original worker is still selected, that explicit
 submission may retry admission with the same ID and input. This never treats
 the error as proof that the request was absent. The host checks its ledger.
-An acknowledged queued or running action is checked on observation updates
-and again before repeating the input. Once it has settled successfully or
+An acknowledged queued or running action is checked on updates from its
+own live worker and again before repeating the input. After replacement,
+the status button still checks the original address. Updates from the new
+worker do not poll the old one. Once the action has settled successfully or
 failed before dispatch, a new submission gets a new ID. The form never retries
 an old address against a replacement worker. For an unknown outcome or an
 unrecoverable receipt the operator can confirm that tracking should stop.

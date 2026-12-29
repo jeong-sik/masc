@@ -707,6 +707,71 @@ let test_saving_holds_the_guest_path_to_its_laws () =
     (cable "other" "keeper:imp.out.all" "keeper:pat.in.inbox"
      ^ "when = \"writer:guest\"\n")
 
+let test_slack_selection_limits () =
+  let module Store = Patchbay_toml in
+  let id = "limits" in
+  let channel = "C" ^ String.make 63 '1' and member = "W" ^ String.make 63 '2' in
+  let text channel member =
+    Printf.sprintf {|[patch]
+name = "channels"
+enabled = true
+operator_authority = true
+[[cables]]
+id = "requests"
+from = "keeper:imp.out.connector_message"
+to = "keeper:imp.in.connector_turn"
+when = "writer:guest;slack_mention:C1,%s:U1,%s"
+[[cables]]
+id = "answers"
+from = "keeper:imp.out.connector_answer"
+to = "keeper:imp.in.connector_reply"
+when = "writer:guest"
+review = ""
+|} channel member
+  in
+  let stored body =
+    match Store.parse_stored ~id body with
+    | Ok doc -> doc
+    | Error err -> Alcotest.fail (Store.parse_error_to_string err)
+  in
+  let selection (doc : Store.patch_doc) =
+    match List.find_map (fun (c : Patchbay_signal.cable) ->
+            Patchbay_signal.slack_mentions c.filter) doc.cables with
+    | Some allow -> allow
+    | None -> Alcotest.fail "no Slack mention list"
+  in
+  let allows allow channel_id user_id = Patchbay_slack_mentions.allows allow ~channel_id ~user_id in
+  with_temp_dir (fun config_root ->
+      let caller = Store.Operator (Store.Owner.of_string "operator") in
+      let read () =
+        In_channel.with_open_bin (Store.patch_file_path ~config_root ~id) In_channel.input_all
+        |> stored
+      in
+      let doc = must_parse_patch ~id (text channel member) in
+      (match save_atomic ~config_root ~caller ~existing:None doc with
+       | Ok () -> ()
+       | Error err -> Alcotest.fail (save_error_text err));
+      let current = read () in
+      let allow = selection current in
+      Alcotest.(check bool) "64-byte IDs match" true (allows allow channel member);
+      let existing = Some current in
+      let refused = function
+        | Error (Store.Save_rejected _) -> ()
+        | Error err -> Alcotest.fail (save_error_text err)
+        | Ok () -> Alcotest.fail "accepted an oversized ID"
+      in
+      List.iter (fun (room, user) ->
+          let older = stored (text room user) in
+          let old_list = selection older in
+          Alcotest.(check bool) "old valid entries still match" true (allows old_list "C1" "U1");
+          Alcotest.(check bool) "oversized entries cannot grant access" false (allows old_list room user);
+          refused (Store.check_save ~receiver ~config_root ~caller ~existing
+                     ~group_members:(fun _ -> []) ~is_operator_keeper:(fun _ -> false) older);
+          refused (save_atomic ~config_root ~caller ~existing older);
+          Alcotest.(check bool) "the existing selection and its generation survive" true
+            (selection (read ()) = allow))
+        [channel ^ "0", member; channel, member ^ "0"])
+
 (* A cable from out.owner_mention brings a Keeper the channel posts that call
    its app's owner (RFC a-cable-brings-the-posts-that-call-the-owner D1, D2). *)
 let test_an_owner_mention_cable_names_its_channels () =
@@ -743,7 +808,7 @@ let test_an_owner_mention_cable_names_its_channels () =
   refused "channels on another jack"
     (operator ^ cable ~from:"keeper:desk.out.turn_closed" chosen);
   refused "a patch without operator authority" (cable chosen);
-  let save ~operator_keepers =
+  let save ~operator_keepers doc =
     with_temp_dir (fun config_root ->
         Patchbay_toml.save_atomic ~receiver ~config_root
           ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator"))
@@ -753,8 +818,14 @@ let test_an_owner_mention_cable_names_its_channels () =
           doc)
   in
   Alcotest.(check bool) "an operator's Keeper" true
-    (save ~operator_keepers:[ "desk" ] = Ok ());
-  match save ~operator_keepers:[] with
+    (save ~operator_keepers:[ "desk" ] doc = Ok ());
+  let too_long = channels ("channel:G" ^ String.make 64 '1') in
+  let oversized = must_parse_patch ~id:"calls" (head ^ operator ^ cable too_long) in
+  (match save ~operator_keepers:[ "desk" ] oversized with
+   | Error (Patchbay_toml.Save_rejected _) -> ()
+   | Error err -> Alcotest.fail (save_error_text err)
+   | Ok () -> Alcotest.fail "an oversized owner channel ID was saved");
+  match save ~operator_keepers:[] doc with
   | Error (Patchbay_toml.Save_rejected detail) ->
       Alcotest.(check string) "a person's Keeper"
         "keeper:desk is not an operator's Keeper, and out.owner_mention wakes no other" detail
@@ -1846,6 +1917,8 @@ let suites =
             test_an_owner_mention_cable_names_its_channels
       ; Alcotest.test_case "saving holds the guest path to its laws" `Quick
             test_saving_holds_the_guest_path_to_its_laws
+      ; Alcotest.test_case "a refused Slack selection preserves the current grant" `Quick
+            test_slack_selection_limits
       ; Alcotest.test_case "a guest answer cable names its reviewer" `Quick
             test_a_guest_answer_cable_names_its_reviewer
       ; Alcotest.test_case "a tool-input cable names its judge" `Quick

@@ -8,6 +8,9 @@ val of_value : string -> (t, string) result
 (** [C1,G2:U1,W2] selects two channels and two Slack members. *)
 
 val to_value : t -> string
+val within_id_limit : t -> bool
+(** Check new selections before saving. Older patches remain readable. *)
+
 val allows : t -> channel_id:string -> user_id:string -> bool
 
 val generation : t -> string option

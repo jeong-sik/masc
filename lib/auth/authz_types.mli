@@ -95,9 +95,9 @@ module Slack_link_id : Authz_id.S
 module Slack_guest_grant_id : Authz_id.S
 
 (** The id Slack gives a workspace: [T...], or [E...] for an Enterprise Grid
-    organization. [of_string] accepts 1 to 64 bytes of ASCII capital letters
-    and digits, and refuses anything else with the error of {!Authz_id}:
-    Slack writes its ids in that alphabet, so nothing else is one. *)
+    organization. MASC accepts non-empty ASCII capital letters and digits
+    up to {!Slack_identifier.max_length} bytes. Other input returns an
+    {!Authz_id} error. *)
 module Slack_team_id : Authz_id.S
 
 (** A verified installation's Slack App ID. *)
@@ -107,8 +107,8 @@ module Slack_app_id : Authz_id.S
     as {!Slack_team_id}. *)
 module Slack_user_id : Authz_id.S
 
-(** The id Slack gives a conversation: [C...] for a public channel, [G...]
-    for a private one, [D...] for a direct message. The same alphabet and
+(** The id Slack gives a conversation. A [C...] or [G...] prefix does not
+    determine its privacy or exclude a group DM. The same alphabet and
     length as {!Slack_team_id}. *)
 module Slack_channel_id : Authz_id.S
 

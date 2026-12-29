@@ -538,7 +538,8 @@ let test_the_owner_mention_drop_takes_only_the_channels_chosen () =
     let fields, rejected = asked (connect ~doc:operator card target [ output; choose raw ]) in
     Alcotest.(check bool) "the operator can correct an invalid channel choice" true
       (rejected && List.mem channel fields && not (List.mem "confirm_operator_authority" fields)))
-    [ ""; "any"; "channel:"; "channel:D12"; "channel:C12,C12"; "writer:guest" ];
+    [ ""; "any"; "channel:"; "channel:D12"; "channel:C12,C12"; "writer:guest";
+      "channel:C12,G" ^ String.make 64 '1' ];
   let every = saved (connect ~doc:operator jack target [ choose "channel:any" ]) in
   Alcotest.(check bool) "every channel is an explicit choice" true (accepts every "C56");
   let ordinary = "out_port", Intake.Ans_string "task_created" in

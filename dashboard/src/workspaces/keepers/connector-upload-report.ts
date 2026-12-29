@@ -1,4 +1,5 @@
 import { isDiscordSnowflake } from '../../lib/discord-wire'
+import { isSlackId } from '../../lib/slack-identifier'
 import { isRecord } from '../../lib/type-guards'
 
 export type DeliveryState = 'confirmed' | 'unconfirmed' | 'not_sent'
@@ -18,7 +19,7 @@ function references(service: 'slack' | 'discord', count: number, raw: unknown): 
   if (service === 'discord') return raw.length === 1 && isDiscordSnowflake(raw[0]) ? [raw[0]] : null
   // Mirror Authz_types.Slack_file_id. Never trim, linkify or coerce an ID.
   if (raw.length !== count || new Set(raw).size !== count) return null
-  return raw.every((id): id is string => typeof id === 'string' && /^[A-Z0-9]{1,64}$/.test(id)) ? raw : null
+  return raw.every(isSlackId) ? raw : null
 }
 
 export function decodeUploads(service: 'slack' | 'discord', raw: unknown): UploadReport | null {

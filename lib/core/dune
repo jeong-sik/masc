@@ -27,6 +27,7 @@
   fact_cell_laws
   connector_laws
   connector_notice
+  slack_identifier
   fact_cell
   file_system_named
   eio_guard

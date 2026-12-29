@@ -10,7 +10,7 @@
 
 import { useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
-import { NO_CHANNEL_YET, parseChannelFilter } from '../../patchbay/patchbay-channel-filter'
+import { channelSelectionError, NO_CHANNEL_YET } from '../../patchbay/patchbay-channel-filter'
 import type { DockAnswer, DockQuestion, DockRejected } from '../../patchbay/patchbay-dock'
 import { SlackChannelPicker } from './patchbay-channel-picker'
 import { useSlackChannelsForDrop } from './patchbay-slack-channels'
@@ -123,9 +123,8 @@ export function PatchbayDockQuestions(props: PatchbayDockQuestionsProps) {
   const channelAnswer = channel && typedFor(channel)
   const value = channelAnswer?.kind === 'text' && channelAnswer.text !== '' ? channelAnswer.text : NO_CHANNEL_YET
   const channels = useSlackChannelsForDrop(channel ? props.sourceKeeper ?? null : null)
-  const choice = parseChannelFilter(value)
-  const needsChannels = channel !== undefined && choice.kind !== 'every' && choice.kind !== 'these'
-  const cannotSubmit = props.busy || needsChannels || questions.some(needsOptions)
+  const channelError = channel === undefined ? null : channelSelectionError(value, 'owner')
+  const cannotSubmit = props.busy || channelError !== null || questions.some(needsOptions)
 
   const handleSubmit = (event: SyntheticEvent) => {
     event.preventDefault()
@@ -238,9 +237,7 @@ export function PatchbayDockQuestions(props: PatchbayDockQuestionsProps) {
             <div key=${question.fieldId} className="pb-dockq-row">
               <${SlackChannelPicker} value=${value} disabled=${props.busy} channels=${channels}
                 onChange=${(text: string) => type(question, { kind: 'text', text })} />
-              ${needsChannels && html`<p className="pb-dockq-note" role="status">
-                ${choice.kind === 'unreadable' ? '채널 ID와 중복 여부를 확인하세요.' : '글을 받을 채널을 선택하세요.'}
-              </p>`}
+              ${channelError && html`<p className="pb-dockq-note" role="status">${channelError}</p>`}
               ${wrong && props.rejected !== null && html`
                 <p className="pb-dockq-wrong" role="alert">${props.rejected.detail}</p>
               `}

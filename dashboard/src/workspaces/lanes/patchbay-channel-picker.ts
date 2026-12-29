@@ -1,5 +1,6 @@
 import { useState, type ChangeEvent } from 'react'
 import { html } from '../../lib/html'
+import { SLACK_ID_LIMIT } from '../../lib/slack-identifier'
 import {
   CHANNEL_FILTER_PREFIX, channelFilterLabel, channelText, chosenChannels, EVERY_CHANNEL, parseChannelFilter,
   normalizeSlackIdList, toggleChannel, typedChannels,
@@ -47,8 +48,8 @@ export function SlackChannelPicker({ value, disabled, channels, onChange, purpos
   const known = channels?.kind === 'ready' ? channels.channels : []
   const names = new Map(known.map(({ id, name }) => [id, name]))
   const filter = parseChannelFilter(value)
-  const chosen = chosenChannels(value)
-  const unlisted = chosen.filter((id) => !names.has(id))
+  const chosen = filter.kind === 'these' ? new Set(filter.channels) : chosenChannels(value)
+  const unlisted = [...chosen].filter((id) => !names.has(id))
   // Only a completed read can tell us an ID is absent. The list cannot
   // tell us why, and a manually entered ID is still a valid selection.
   const notice = channels?.kind === 'ready' && filter.kind === 'these' && unlisted.length > 0
@@ -73,7 +74,7 @@ export function SlackChannelPicker({ value, disabled, channels, onChange, purpos
         ${listed.length > 0 && html`
           <div className="pb-channel-choices" role="group" aria-label="채널">
             ${listed.map((id) => html`
-              <button key=${id} type="button" className="pb-seg-item" title=${id} aria-pressed=${chosen.includes(id)}
+              <button key=${id} type="button" className="pb-seg-item" title=${id} aria-pressed=${chosen.has(id)}
                 onClick=${() => onChange(toggleChannel(value, id))}>${channelText(id, names)}</button>
             `)}
           </div>
@@ -83,7 +84,7 @@ export function SlackChannelPicker({ value, disabled, channels, onChange, purpos
           onChange=${(text: string) => onChange(`${CHANNEL_FILTER_PREFIX}${text}`)} />
       </div>
       ${channels?.kind === 'failed' && html`<p role="status">채널 이름을 읽지 못했습니다. ID로 적어 주세요.</p>`}
-      <p>채널 ID는 Slack 채널 세부정보 맨 아래에 있습니다. 여러 개는 쉼표로 구분하세요.</p>
+      <p>채널 ID는 Slack 채널 세부정보 맨 아래에 있습니다. ID 하나당 최대 ${SLACK_ID_LIMIT}자이며 여러 개는 쉼표로 구분하세요.</p>
       ${notice}
     </fieldset>
   `

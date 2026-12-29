@@ -8,4 +8,7 @@ val of_value : string -> (t, string) result
 (** Read the part after [channel:] in a filter that has been split already. *)
 
 val of_string : string -> (t, string) result
+(** Validate a new selection, including the account ID limit. *)
+
+val within_id_limit : t -> bool
 val to_string : t -> string

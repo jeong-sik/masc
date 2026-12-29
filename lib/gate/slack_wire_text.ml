@@ -91,12 +91,10 @@ let without_mentions s =
       s;
     Buffer.contents b
 
-let is_id_char c = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-let is_id s = (not (String.equal s "")) && String.for_all is_id_char s
-let prefixed_id prefixes s = String.length s >= 2 && String.contains prefixes s.[0] && is_id s
-let valid_user_id = prefixed_id "UW"
-let valid_subteam_id = prefixed_id "S"
-let valid_channel_id = prefixed_id "CDG"
+let is_id = Slack_identifier.token
+let valid_user_id = Slack_identifier.member
+let valid_subteam_id = Slack_identifier.subteam
+let valid_channel_id = Slack_identifier.conversation
 let is_space = function ' ' | '\t' | '\n' | '\r' -> true | _ -> false
 
 let non_blank = function

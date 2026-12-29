@@ -1,10 +1,11 @@
+import { isSlackChannelId, SLACK_ID_LIMIT } from '../lib/slack-identifier'
+
 // A cable from `out.owner_mention` says which channels it takes posts from. The server reads the same words
 // (`Patchbay_toml.parse_filter`) and saves no such cable without them.
 export const CHANNEL_FILTER_PREFIX = 'channel:'
 export const EVERY_CHANNEL = `${CHANNEL_FILTER_PREFIX}any`
 /** A cable whose channels nobody has chosen. The server refuses it, so answering everywhere is always a choice. */
 export const NO_CHANNEL_YET = CHANNEL_FILTER_PREFIX
-const CHANNEL_ID = /^[CG][A-Z0-9]+$/
 
 /** Keep whitespace inside an ID invalid. Pasting two IDs without a comma
  *  must never select another channel or member by concatenating them. */
@@ -28,10 +29,21 @@ export function parseChannelFilter(raw: string): ChannelFilter {
   if (value === NO_CHANNEL_YET) return { kind: 'none_yet' }
   if (!isChannelFilter(value)) return { kind: 'unreadable' }
   const channels = value.slice(CHANNEL_FILTER_PREFIX.length).split(',')
-  if (!channels.every((id) => CHANNEL_ID.test(id)) || new Set(channels).size !== channels.length) {
+  if (!channels.every(isSlackChannelId) || new Set(channels).size !== channels.length) {
     return { kind: 'unreadable' }
   }
   return { kind: 'these', channels }
+}
+
+export function channelSelectionError(raw: string, purpose: 'owner' | 'guest'): string | null {
+  const { kind } = parseChannelFilter(raw)
+  if (kind === 'these' || (kind === 'every' && purpose === 'owner')) return null
+  if (kind === 'unreadable') {
+    return `C 또는 G로 시작하는 채널 ID를 중복 없이 입력하세요. ID 하나당 최대 ${SLACK_ID_LIMIT}자입니다.`
+  }
+  return purpose === 'guest'
+    ? '멘션을 받을 Slack 채널을 한 개 이상 고르세요.'
+    : '주인을 부른 글을 받을 채널을 고르세요. 채널 ID를 적거나 「모든 채널」을 누르면 됩니다.'
 }
 
 /** What follows `channel:`, as it stands while someone types it. Empty when the cable takes every channel. */
@@ -41,8 +53,8 @@ export function typedChannels(raw: string): string {
 }
 
 /** The channels already chosen, an id still being typed left out. */
-export function chosenChannels(raw: string): readonly string[] {
-  return [...new Set(typedChannels(raw).split(',').filter((id) => CHANNEL_ID.test(id)))]
+export function chosenChannels(raw: string): ReadonlySet<string> {
+  return new Set(typedChannels(raw).split(',').filter(isSlackChannelId))
 }
 
 /** The filter after a press on one channel: it is added, or taken out when it was chosen. */

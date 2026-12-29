@@ -306,6 +306,25 @@ it('leaves the accounts and request values of a step with the service it goes aw
   expect(withModel(before, draftOf(before, sol), { service: 'claude', model: 'opus' })).toMatchObject({ accounts: null, request: [] })
 })
 
+it('uses an account listing for efforts without silently replacing a saved tools answer', () => {
+  for (const takesTools of [true, false]) {
+    const settings = makeSettings({
+      services: [makeService('router', [makeAccount('r', 0)], {
+        kind: 'API',
+        offers: [makeOffer('nova', { described: true, takesTools, window: 200_000, unverifiedEfforts: ['high'] })],
+      })],
+    })
+    const listed = { model: 'nova', window: 128_000, efforts: ['low'], takesTools: !takesTools, takesImages: null, thinkingSwitch: false }
+    const draft = withKnownTools(settings, withModel(settings, null, { service: 'router', model: 'nova', listed }))
+    expect(howItThinks(settings, draft).efforts).toEqual(['low'])
+    expect(usesTools(settings, draft)).toBeNull()
+    expect(draft.described).toBeNull()
+    expect(readyFor(settings, draft, ['order'])).toBe(takesTools)
+    const changed = { ...draft, described: { window: 200_000, tools: !takesTools } }
+    expect(readyFor(settings, changed, ['order'])).toBe(!takesTools)
+  }
+})
+
 it('keeps tool requirements separate from the evidence for each use', () => {
   const settings = makeSettings({ services: [makeService('router', [makeAccount('r', 0)], { kind: 'API' })] })
   const unlisted = withModel(settings, null, { service: 'router', model: 'nova' })

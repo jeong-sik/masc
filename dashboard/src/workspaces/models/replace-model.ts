@@ -8,6 +8,7 @@ import { resolveCopy } from '../../lib/copy'
 import { ShellIcon } from '../../shell/icons'
 import { AlsoChanged } from './also-changed'
 import { ContextDrops } from './context-drop'
+import { asOffer } from './model-groups'
 import { ModelPicker } from './model-picker'
 import {
   canServe, everyStep, followersOf, keepersOf, offerOf, serviceNamed, useOf, type ModelSettings, type StepUse,
@@ -143,7 +144,8 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
     setFrom({ service, model })
     setDropsValues(false)
     // Other places ask other things of the new model, and it may not serve there.
-    if (offer && next.some((place) => !canServe(offer, useOf(place.in)))) setChosen(null)
+    const candidate = offer ?? (draft?.listed ? asOffer(draft.listed) : undefined)
+    if (candidate && next.some((place) => !canServe(candidate, useOf(place.in)))) setChosen(null)
   })
   return html`
     <${DialogOverlay} labelledBy="mdl-replace-title" overlayClass="mdl-overlay" panelClass="mdl-dialog" onClose=${onClose}>

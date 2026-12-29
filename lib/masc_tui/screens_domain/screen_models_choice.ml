@@ -311,12 +311,14 @@ let question view choice line ({ window; tools; images } : Models_choice.questio
   let service = Models_items.service_of line in
   let model = Models_items.model_of line in
   let whose =
-    match Models_choice.listed_as choice line, line with
-    | Some { window = Some _; _ }, (Offered _ | Listed _ | Written _) ->
-        say view ~ko:"이 제공자 서버가 알려 준 값입니다." ~en:"Reported by this provider's server."
-    | (Some { window = None; _ } | None), Offered { offer = { window = Some _; _ }; _ } ->
+    match Models_choice.typed_size choice line, line, Models_choice.listed_as choice line with
+    | Some _, (Offered _ | Listed _ | Written _), (Some _ | None) ->
+        say view ~ko:"모델 이름과 함께 입력한 값입니다." ~en:"Entered with the model name."
+    | None, Offered { offer = { window = Some _; _ }; _ }, (Some _ | None) ->
         say view ~ko:"현재 설정에 저장된 값입니다." ~en:"Saved in current settings."
-    | (Some { window = None; _ } | None), (Offered _ | Listed _ | Written _) ->
+    | None, (Offered _ | Listed _ | Written _), Some { window = Some _; _ } ->
+        say view ~ko:"이 제공자 서버가 알려 준 값입니다." ~en:"Reported by this provider's server."
+    | None, (Offered _ | Listed _ | Written _), (Some { window = None; _ } | None) ->
         say view ~ko:"이 제공자가 이 모델의 컨텍스트 크기를 알려 주지 않습니다."
           ~en:"This provider does not report the context size for this model."
   in

@@ -38,23 +38,27 @@ let what_is_known settings choice line ~is_refused =
     Goes_along { max_context; tools_support; efforts; images_support }
   in
   let said = said_so_far choice line in
-  if (images settings choice line = Has_to_have && said.images <> Some true)
+  (* Changing accounts or reasoning on an accepted step does not declare
+     capabilities for the model. New uses and refused steps still need them. *)
+  let keeps_step =
+    match choice.purpose with
+    | Change _ -> is_present choice line && efforts = None && not is_refused
+    | Add _ | New_order _ | Everywhere _ | Describe _ -> false
+  in
+  if keeps_step then Nothing_new
+  else if (images settings choice line = Has_to_have && said.images <> Some true)
      || (tools settings choice line = Has_to_have && said.tools <> Some true)
   then Has_to_be_asked
   else match line, listed_as choice line with
   | Offered { offer = { window = Some max_context; takes_tools; _ }; _ }, _ ->
       if efforts = None && images_support = None then Nothing_new
       else goes_along max_context (Some takes_tools)
-  (* The server calls it now, whatever the list says. *)
-  | (Listed _ | Written _), (None | Some { window = None; _ })
-    when is_present choice line && efforts = None && not is_refused ->
-      Nothing_new
   | (Offered _ | Listed _ | Written _), (None | Some { window = None; _ }) -> Has_to_be_asked
-  | (Offered _ | Listed _ | Written _), Some { window = Some max_context; takes_tools; _ }
+  | (Offered _ | Listed _ | Written _), Some { window = Some max_context; _ }
     -> (
-      match tools settings choice line, takes_tools with
+      match tools settings choice line, said.tools with
       | Its_own, _ -> goes_along max_context None
-      | (Has_to_have | Not_known), Some _ -> goes_along max_context takes_tools
+      | (Has_to_have | Not_known), Some _ -> goes_along max_context said.tools
       | (Has_to_have | Not_known), None -> Has_to_be_asked)
 
 let new_name (settings : Wire_models.t) ~first =

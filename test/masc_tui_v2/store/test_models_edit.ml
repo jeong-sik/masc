@@ -386,6 +386,45 @@ let test_a_model_off_the_list_is_not_replaced_by_another () =
     (with_step settings 0 { at.was with effort = Some Effort_high })
     (sent_for settings (Models_choice.turn_manner settings 1 choice))
 
+let test_existing_api_step_preserves_unknown_capabilities () =
+  let settings =
+    saying Fixture.settings "main" 2 (fun spec ->
+        { spec with model = "glm-remote"; accounts = Some [ "glm-home" ] })
+  in
+  let at = at settings "main" 2 in
+  let choice = Models_choice.start settings (Change at) in
+  Alcotest.check changes "changing only accounts sends no model declaration"
+    (with_step settings 2 { at.was with accounts = None })
+    (sent_for settings (Models_choice.turn_accounts settings 1 choice))
+
+let test_catalogue_tools_and_listed_window () =
+  let model = "x-ai/grok-4.7" in
+  let service (s : service) =
+    if not (String.equal s.name "openrouter") then s
+    else
+      let omit (o : offer) = if String.equal o.model model then { o with window = None } else o in
+      { s with offers = List.map omit s.offers }
+  in
+  let settings = { Fixture.settings with services = List.map service Fixture.settings.services } in
+  List.iter (fun takes_tools ->
+    let listed : Wire_model_listing.model =
+      { model; window = Some 128_000; takes_tools; takes_images = None;
+        efforts = None; thinking_switch = false }
+    in
+    let account = "openrouter-home" in
+    let choice =
+      Models_choice.start settings (Add (In_order "main"))
+      |> Models_choice.ask_account settings ~account
+      |> Models_choice.heard settings ~account (Ok [ listed ])
+      |> Models_choice.type_text model
+    in
+    match sent_for settings choice with
+    | Setting (Describe_model { max_context; tools_support; _ }) :: Set_order _ :: [] ->
+        Alcotest.(check int) "listed window" 128_000 max_context;
+        Alcotest.(check (option bool)) "catalogue owns tool support" (Some true) tools_support
+    | _ -> Alcotest.fail "expected the description and the new step together")
+    [ None; Some false ]
+
 let test_a_service_that_is_gone_chooses_nothing () =
   let settings =
     saying Fixture.settings "main" 0 (fun spec -> { spec with service = "gone" })
@@ -899,6 +938,10 @@ let () =
             test_an_effort_nobody_lists_stays;
           Alcotest.test_case "a model off the list" `Quick
             test_a_model_off_the_list_is_not_replaced_by_another;
+          Alcotest.test_case "current API step keeps its model" `Quick
+            test_existing_api_step_preserves_unknown_capabilities;
+          Alcotest.test_case "catalogue tools and listed window" `Quick
+            test_catalogue_tools_and_listed_window;
           Alcotest.test_case "a service that is gone" `Quick
             test_a_service_that_is_gone_chooses_nothing;
         ] );

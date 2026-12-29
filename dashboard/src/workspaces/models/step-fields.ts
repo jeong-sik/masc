@@ -187,7 +187,10 @@ export function DescribeField({ draft, uses, onChange }: FieldProps & { readonly
         '답변은 이 모델의 설정에 저장됩니다. 제공자에게 도구 호출을 시험하지 않습니다.',
         'Your answer is saved in the model settings. No tool call is tested with the provider.',
       )}</p>`}
-      ${required && tools !== true && html`<p role="status" className="mdl-hint">${say(
+      ${required && tools !== true && html`<p role="status" className="mdl-hint">${!isAsked ? say(
+        '이 모델은 도구를 지원하지 않습니다. Keeper가 쓸 다른 모델을 선택하세요.',
+        'This model does not support tools. Choose another model for the Keeper.',
+      ) : say(
         'Keeper가 쓰는 모델입니다. 도구 지원을 확인한 뒤 저장하거나 다른 모델을 선택하세요.',
         'A Keeper uses this model. Confirm tool support before saving or choose another model.',
       )}</p>`}

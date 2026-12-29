@@ -25,7 +25,13 @@ let choose settings (choice : Models_choice.t) ~save ~make ~then_ : act =
   | Same_as_now -> quiet then_
   | Nothing_chosen -> tell (Models_decision.why_nothing settings choice)
   | No_window -> tell no_context
-  | No_tools -> tell no_tools
+  | No_tools ->
+      (match choice.question with
+       | Some { tools = Some false; _ } ->
+           tell (Say.make
+             ~ko:"Keeper에 도구 지원이 필요합니다. Tab으로 지원을 확인하거나 다른 모델을 선택하세요."
+             ~en:"Keepers require tools. Confirm support with Tab or choose another model.")
+       | Some { tools = (Some true | None); _ } | None -> tell no_tools)
   | No_images ->
       tell
         (Say.make ~ko:"이미지를 읽을 수 있는 모델인지 확인한 뒤 ←→로 선택해 주세요."

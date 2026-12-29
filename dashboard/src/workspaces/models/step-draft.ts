@@ -67,7 +67,7 @@ export const isSameManner = (one: Manner, other: Manner): boolean => one.effort 
 
 function toSay(offer: ModelOffer | undefined, listed: ListedModel | null = null): Described | null {
   if (typeof offer?.window === 'number') return null
-  return { window: listed?.window ?? null, tools: listed?.takesTools ?? null }
+  return { window: listed?.window ?? null, tools: offer?.takesTools ?? listed?.takesTools ?? null }
 }
 
 export function draftOf(settings: ModelSettings, step: ModelStep): StepDraft {
@@ -156,7 +156,9 @@ export function isDescribedByHand(offer: ModelOffer | undefined): boolean {
 export function usesTools(settings: ModelSettings, draft: StepDraft): boolean | null {
   if (serviceNamed(settings, draft.service)?.kind === 'CLIENT') return true
   const offer = offerOf(settings, draft.service, draft.model)
-  if (offer && !offer.described) return offer.takesTools
+  // A listing may supply efforts for a saved declaration. Its tool flag
+  // cannot silently replace the answer displayed in the editor.
+  if (offer) return offer.described ? null : offer.takesTools
   return draft.listed?.takesTools ?? null
 }
 

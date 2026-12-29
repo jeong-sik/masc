@@ -92,7 +92,7 @@ function serviceHead(service: ModelService, now: number): string {
 }
 
 /** What an account said of a model, in the shape of an offer. What it does not say, the person is asked once the model is chosen. */
-const asOffer = (listed: ListedModel): Candidate => ({ ...listed, makesImages: null })
+export const asOffer = (listed: ListedModel): Candidate => ({ ...listed, makesImages: null })
 
 /** As the server has it for a step that can come to either account: where one of them does not say, no list is of both. A model that takes none on one takes none. */
 const effortsOfBoth = (one: ListedModel['efforts'], other: ListedModel['efforts']): ListedModel['efforts'] =>

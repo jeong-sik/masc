@@ -246,6 +246,7 @@ masc dashboard --base-path /path/to/your/workspace
 | 초상화, 지시문이나 샌드박스 바꾸기 | **Keepers → 초상화 · Candle / 설정** |
 | 토론, [게시한 산출물](docs/design/report-artifacts.md#user-flow)과 공유 자료 읽기 | **지식 → Board / Wiki / 산출물 / 공유 기억 / 스킬** |
 | [공동 편집한 초안을 한글 문서로 내려받기](docs/guides/draft-hwpx-export.ko.md) | **지식 → 산출물 → 공동 편집 (Draft) → 내보내기 → HWPX** |
+| [산출물을 PDF, 한글, Word 파일로 저장하기](docs/guides/artifact-export.ko.md) | **지식 → 산출물 → 내보내기** |
 | 사용량, 한도, 도구, 샌드박스와 로그 확인하기 | **관측 → Pulse / 사용량 · 한도 / 도구 / 인프라** |
 | 다음에 답할 계정 확인하기 | **[모델](#모델) → 모델 순서 · 계정** |
 | 저장소 등록하기 | **설정 → Git 저장소** |

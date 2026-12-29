@@ -45,6 +45,70 @@ let export ~base_path ~content =
   | Drafts.Export_missing -> failwith "missing draft"
   | Drafts.Export_generation_changed _ -> failwith "unexpected generation change"
 
+let reopened ~base_path ~format source_bytes =
+  match
+    Renderer.get_extracted_text ~base_path
+      ~source_sha256:(Agent_core_sha256.digest_string source_bytes) ~format ~source_bytes ()
+  with
+  | Ok (text, _, _) -> text
+  | Error (Renderer.Text_refused reason) -> refusal reason
+  | Error (Renderer.Text_unavailable reason) -> unavailable reason
+  | Error Renderer.Pdf_uses_builtin_reader -> failwith "expected a document the renderer reads"
+
+let first_page ~base_path ~format source_bytes =
+  match
+    Renderer.get_page_png ~base_path
+      ~source_sha256:(Agent_core_sha256.digest_string source_bytes) ~format ~source_bytes ~page:1 ()
+  with
+  | Ok (bytes, _, _) -> bytes
+  | Error (Renderer.Page_out_of_range _) -> failwith "missing first page"
+  | Error (Renderer.Page_refused reason) -> refusal reason
+  | Error (Renderer.Page_unavailable reason) -> unavailable reason
+
+(* A page with what only a browser can read: a drawing, a folded part, two
+   lines that only CSS separates, and a table with merged cells. *)
+let export_page_in_every_format ~base_path ~picture ~save =
+  let module Export = Server_published_artifact_export in
+  let page =
+    Printf.sprintf
+      {|<!doctype html><html lang="ko" data-masc-foundation="on"><head><meta charset="utf-8">
+<title>운영 보고</title><style>.kpi span { display: block }</style></head><body>
+<h1>운영 보고</h1><p class="kpi"><span>매출</span><span>12억</span></p>
+<svg viewBox="0 0 40 20" width="400" height="200" role="img" aria-label="추이">
+<rect width="40" height="20" fill="#7a1fa2"/></svg>
+<p><img src="/api/v1/attachments/%s?max_px=640" alt="사진" width="200"></p>
+<h2>지점별</h2><table><tr><th rowspan="2">지점</th><th colspan="2">건수</th></tr>
+<tr><th>11월</th><th>12월</th></tr><tr><td>서울</td><td>10</td><td>12</td></tr></table>
+<details><summary>근거</summary><p>접힌 설명</p></details>
+<script>document.body.textContent = '스크립트'</script></body></html>|}
+      picture
+    |> Server_artifact_foundation.inject
+  in
+  let media_refs = Masc.Published_artifact.(extract_media_refs Html page) in
+  let export format =
+    match Export.export ~base_path ~format ~page ~media_refs () with
+    | Ok bytes -> bytes
+    | Error Export.No_table -> failwith "the page has a table"
+    | Error Export.Input_unavailable -> failwith "the page's picture was not read"
+    | Error (Export.Refused reason) -> refusal reason
+    | Error (Export.Unavailable reason) -> unavailable reason
+  in
+  List.iter
+    (fun format ->
+       let bytes = export format in
+       save ("page" ^ Page_export_format.extension format) bytes;
+       match format with
+       | Page_export_format.Html | Page_export_format.Markdown -> ()
+       | Page_export_format.Document Export_format.Pdf ->
+         save "page.pdf.png" (first_page ~base_path ~format:Document_format.Pdf bytes)
+       | Page_export_format.Document
+           (( Export_format.Docx | Export_format.Pptx | Export_format.Xlsx | Export_format.Hwpx
+            | Export_format.Hwp ) as format) ->
+         save
+           ("page." ^ Export_format.to_string format ^ ".md")
+           (reopened ~base_path ~format:(Export_format.to_document_format format) bytes))
+    Page_export_format.all
+
 let run base_path =
   let path = Filename.concat base_path in
   let save name bytes =
@@ -83,22 +147,9 @@ let run base_path =
     | None -> failwith "missing exported attachment"
   in
   save "result.hwpx" source_bytes;
-  (match
-     Renderer.get_page_png ~base_path ~source_sha256:doc.sha256
-       ~format:Document_format.Hwpx ~source_bytes ~page:1 ()
-   with
-   | Ok (bytes, _, _) -> save "page.png" bytes
-   | Error (Renderer.Page_out_of_range _) -> failwith "missing first HWPX page"
-   | Error (Renderer.Page_refused reason) -> refusal reason
-   | Error (Renderer.Page_unavailable reason) -> unavailable reason);
-  match
-    Renderer.get_extracted_text ~base_path ~source_sha256:doc.sha256
-      ~format:Document_format.Hwpx ~source_bytes ()
-  with
-  | Ok (text, _, _) -> save "reopened.md" text
-  | Error (Renderer.Text_refused reason) -> refusal reason
-  | Error (Renderer.Text_unavailable reason) -> unavailable reason
-  | Error Renderer.Pdf_uses_builtin_reader -> failwith "expected an HWPX attachment"
+  save "page.png" (first_page ~base_path ~format:Document_format.Hwpx source_bytes);
+  save "reopened.md" (reopened ~base_path ~format:Document_format.Hwpx source_bytes);
+  export_page_in_every_format ~base_path ~picture:(picture_id "first.png") ~save
 
 let () =
   match Sys.argv, Sys.getenv_opt "RUNNER_ENVIRONMENT" with

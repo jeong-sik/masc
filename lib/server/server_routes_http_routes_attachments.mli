@@ -134,3 +134,7 @@ val serve_get_subpath_with_runner :
     for deterministic tests. *)
 
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t
+
+val format_content_disposition : download:bool -> fallback_name:string -> string -> string
+(** A [Content-Disposition] value for this file name. A name outside ASCII is
+    also sent as [filename*], beside an ASCII one or [fallback_name]. *)

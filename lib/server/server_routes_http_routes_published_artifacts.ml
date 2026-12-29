@@ -339,6 +339,77 @@ let view_shared state request reqd =
     Http.Response.html ~headers:shared_view_headers
       (render_document selected content) reqd
 
+let export_prefix = "/api/v1/published-artifact-exports/"
+
+type exported = { filename : string; content_type : string; bytes : string }
+type export_result = Export_private | Export_refused of response | Exported of exported
+
+let refusal_response refusal = response_of_pair (refusal_pair refusal)
+
+let export_error_response (error : Server_published_artifact_export.error) =
+  match error with
+  | No_table ->
+    refusal_response
+      (Server_refusal.make Server_refusal.Code.(Draft No_table)
+         "artifact contains no tables to export as xlsx")
+  | Input_unavailable ->
+    refusal_response
+      (Server_refusal.make Server_refusal.Code.(Artifact Artifact_unavailable) withheld_message)
+  | Refused refusal ->
+    refusal_response (Server_document_renderer_refusal.refused refusal)
+  | Unavailable reason ->
+    refusal_response (Server_document_renderer_refusal.unavailable reason)
+
+let export_format_param request =
+  match query_param request "format" with
+  | None -> Error (Store.Invalid "format is required")
+  | Some raw ->
+    Option.to_result (Page_export_format.of_string raw)
+      ~none:(Store.Invalid
+        ("format must be one of "
+         ^ String.concat ", " (List.map Page_export_format.to_string Page_export_format.all)))
+
+(* A conversion runs a container, so the anonymous reader of a shared link does
+   not start one. *)
+let export ?runner ~host_detail ~base_path ~actor ~request () =
+  match actor, export_format_param request with
+  | None, _ -> Export_private
+  | Some _, Error error -> Export_refused (artifact_error error)
+  | Some (_ : string), Ok format ->
+    match read_document ~prefix:export_prefix ~host_detail ~base_path ~allow_private:true request with
+    | Error response -> Export_refused response
+    | Ok `Private -> Export_private
+    | Ok (`Allowed (_, artifact, selected, content)) ->
+      let media_refs =
+        Published_artifact.extract_media_refs selected.Published_artifact.format content in
+      match
+        Server_published_artifact_export.export ?runner ~base_path ~format
+          ~page:(render_document selected content) ~media_refs ()
+      with
+      | Error error -> Export_refused (export_error_response error)
+      | Ok bytes ->
+        Exported
+          { bytes
+          ; content_type = Page_export_format.content_type format
+          ; filename =
+              Server_published_artifact_export.filename ~title:selected.title
+                ~id:artifact.Published_artifact.id ~revision:selected.revision format
+          }
+
+let respond_exported { filename; content_type; bytes } request reqd =
+  let disposition =
+    Server_routes_http_routes_attachments.format_content_disposition
+      ~download:true ~fallback_name:"artifact" filename in
+  Http.Response.bytes ~content_type
+    ~headers:
+      ([ "content-disposition", disposition
+       ; "x-content-type-options", "nosniff"
+       ; "content-security-policy", "default-src 'none'; sandbox"
+       ; "cache-control", "no-store"
+       ]
+       @ public_read_cors_headers request)
+    bytes reqd
+
 let add_routes router =
   router
   (* A capability-addressed link: the 128-bit random artifact-<32hex> id is the
@@ -352,6 +423,12 @@ let add_routes router =
     | Response response -> respond_operation request reqd response
     | Private -> respond_private request reqd))
   |> Server_route.prefix_get Server_route.Ready_read_anyone shared_view_prefix view_shared
+  |> Server_route.prefix_get Server_route.Ready_read_signed_in export_prefix (capability_read (fun state ~host_detail actor request reqd ->
+    let base_path = (Mcp_server.workspace_config state).base_path in
+    match export ~host_detail ~base_path ~actor ~request () with
+    | Exported exported -> respond_exported exported request reqd
+    | Export_refused response -> respond_operation request reqd response
+    | Export_private -> respond_private request reqd))
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/published-artifacts" (fun state actor request reqd ->
     let config = Mcp_server.workspace_config state in
     let cors = public_read_cors_headers request in

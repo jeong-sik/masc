@@ -596,7 +596,7 @@ export interface FetchAttachmentBlobOptions {
 }
 
 type AttachmentBytes = { readonly blob: Blob; readonly contentType: string; readonly disposition: string | null }
-type AttachmentByteKind = 'file' | 'thumbnail' | 'page' | 'pdf'
+type AttachmentByteKind = 'file' | 'thumbnail' | 'page' | 'pdf' | 'export'
 type Playable = 'audio' | 'video'
 type AttachmentPlayback = AttachmentBytes | { readonly playbackUrl: string; readonly totalBytes: number }
 
@@ -641,7 +641,7 @@ async function readAttachment<T>(
     }
     if (!response.ok) {
       let detail: unknown = null
-      if (kind === 'page' || kind === 'pdf' || kind === 'text') {
+      if (kind === 'page' || kind === 'pdf' || kind === 'text' || kind === 'export') {
         try { detail = await response.json() } catch { /* No readable error body. */ }
       } else {
         await response.body?.cancel().catch(() => {})
@@ -802,6 +802,21 @@ export async function downloadAttachment(
     att.filename?.trim() || dispositionFilename(res.value.disposition)
       || defaultFilenameForMime(att.id, res.value.contentType || att.mime_type),
   )
+  return ok(undefined)
+}
+
+/** Saves a file the server makes for this request. A refusal keeps its code. */
+export async function downloadExport(
+  path: string,
+  fallbackName: string,
+  opts: DocumentFetchOptions = {},
+): Promise<Result<void, ApiError>> {
+  const epoch = currentSessionEpoch()
+  const res = await readAttachmentBytes(path, 'export', opts)
+  if (!res.ok) return res
+  const stopped = interrupted(epoch, opts.signal, 'read')
+  if (stopped) return err(stopped)
+  triggerBlobDownload(res.value.blob, dispositionFilename(res.value.disposition) ?? fallbackName)
   return ok(undefined)
 }
 

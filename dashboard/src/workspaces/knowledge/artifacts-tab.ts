@@ -89,6 +89,7 @@ import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { VirtualList, type VirtualListHandle } from '../../components/primitives/virtual-list'
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
 import { ReadState } from '../../components/common/read-state'
+import { ArtifactExportMenu } from './artifact-export-menu'
 import { ArtifactShareControl } from './artifact-share'
 import { documentShare, latestShare } from './artifact-share-state'
 import { followShareRequests, reportShare, rereadShare } from './artifact-share-requests'
@@ -1191,6 +1192,12 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                 `}
                 <button type="button" className="btn-ghost" onClick=${() => void copyText(doc.content, '본문')}>본문 복사</button>
                 <button type="button" className="btn-primary" onClick=${() => downloadArtifact(doc)}>다운로드</button>
+                <${ArtifactExportMenu}
+                  key=${`${doc.artifact.id}-r${doc.artifact.revision}`}
+                  artifactId=${doc.artifact.id}
+                  revision=${doc.artifact.revision}
+                  format=${doc.artifact.format}
+                />
                 <${PopoverMenu}
                   align="right"
                   triggerLabel="⋯"

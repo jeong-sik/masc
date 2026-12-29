@@ -474,6 +474,45 @@ async function carryToEdge({ page, picture, heading, shot, hold }) {
   await waitForPiece(page, { x: 0, y: room })
 }
 
+// At 400% the page can scroll with the editor closed. Dropping the title
+// while still scrolling makes the editor take the space under the pointer.
+async function dropWhileScrolling(page, picture, heading, shot) {
+  await page.keyboard.press('=')
+  await page.waitForFunction(width => document.querySelector('figure[data-draft="1"] img.db-page').clientWidth === width,
+    shot.width * 4, { timeout: 5000 })
+  const start = await picture.evaluate((image, heading) => {
+    const stage = image.closest('.db-stage'), area = stage.getBoundingClientRect()
+    const middle = (heading.x + heading.w / 2) * 4
+    stage.scrollTop = 0
+    stage.scrollLeft += image.getBoundingClientRect().left + middle - area.left - stage.clientWidth / 2
+    const sheet = image.getBoundingClientRect()
+    return { x: sheet.left + middle, y: sheet.top + (heading.y + heading.h / 2) * 4,
+      edge: area.top + stage.clientHeight - 8 }
+  }, heading)
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.down()
+  try {
+    await page.mouse.move(start.x, start.edge)
+    await page.waitForFunction(() => {
+      const stage = document.querySelector('.db-stage')
+      return stage.scrollTop > 0 && stage.scrollTop + stage.clientHeight < stage.scrollHeight
+    }, null, { timeout: 5000 })
+  } finally {
+    await page.mouse.up()
+  }
+  const revealed = await page.waitForFunction(() => {
+    const grip = document.querySelector('.db-move-grip')
+    if (!grip || grip.closest('button') !== document.activeElement) return false
+    const stage = grip.closest('.db-stage'), area = stage.getBoundingClientRect()
+    const box = grip.getBoundingClientRect()
+    return box.top >= area.top && box.bottom <= area.top + stage.clientHeight
+      && box.left >= area.left && box.right <= area.left + stage.clientWidth
+      && { top: box.top, bottom: box.bottom, edge: area.top + stage.clientHeight, scrolled: stage.scrollTop }
+  }, null, { timeout: 5000 })
+  console.info('DESIGN_DROP', JSON.stringify(await revealed.jsonValue()))
+  await revealed.dispose()
+}
+
 export async function checkDesignBoard({ page, origin, size, capture }) {
   const installation = 'studio', design = 'neighbourhood', owner = 'dawn'
   const cards = [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
@@ -799,8 +838,11 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     await carryToEdge({ page, picture, heading, shot, hold: () => capture(page, size + '-design-carried-on') })
     await press('그만두기')
     await properties.waitFor({ state: 'detached' })
+    await dropWhileScrolling(page, picture, heading, shot)
+    await press('그만두기')
+    await properties.waitFor({ state: 'detached' })
     await press('확대 맞춤')
-    await board.locator('.db-stage').evaluate(stage => { stage.scrollTop = 0 })
+    await board.locator('.db-stage').evaluate(stage => stage.scrollTo(0, 0))
   }
   const zoom = (await picture.boundingBox()).width / shot.width
   const shift = { x: Math.round(12 * zoom), y: Math.round(16 * zoom) }

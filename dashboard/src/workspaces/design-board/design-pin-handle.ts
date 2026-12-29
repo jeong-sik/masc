@@ -55,19 +55,21 @@ export function revealAfterLayout(target: HTMLElement | null) {
   if (!target) return
   const focused = target.ownerDocument.activeElement
   const stage = target.closest('.db-stage')
+  // The last edge-scroll event may arrive after the drop. Only the
+  // difference from where the stage was at release is a new scroll.
+  const top = stage?.scrollTop, left = stage?.scrollLeft
   const observer = new ResizeObserver(() => {
     stop()
-    if (target.isConnected && target.ownerDocument.activeElement === focused) {
+    if (target.isConnected && target.ownerDocument.activeElement === focused
+      && stage?.scrollTop === top && stage?.scrollLeft === left) {
       target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     }
   })
   // A new drag or scroll takes precedence even if the pin still has focus.
   function stop() {
     observer.disconnect()
-    stage?.removeEventListener('scroll', stop)
     stage?.removeEventListener('pointerdown', stop, true)
   }
-  stage?.addEventListener('scroll', stop)
   stage?.addEventListener('pointerdown', stop, true)
   observer.observe(target)
   return stop

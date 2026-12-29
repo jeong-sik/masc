@@ -4,6 +4,7 @@ import { useEffect, useRef, type ChangeEvent, type KeyboardEvent, type PointerEv
 import { html } from '../../lib/html'
 import { isDismissEscape } from '../../lib/keyboard'
 import type { MeasuredElement, Shot } from './design-answers'
+import { edgesFrom, openPull, type Pointer, type Pull } from './design-edge'
 import type { Point } from './design-elements'
 import { boxOn, nameOf, type Inspection } from './design-inspect'
 import { received } from './design-leaf'
@@ -66,6 +67,30 @@ function offset(start: number, size: number, limit: number, by: number) {
 export const shiftOf = ({ x, y, width, height }: MeasuredElement, shot: Shot, by: Point): Point =>
   ({ x: offset(x, width, shot.width, by.x), y: offset(y, height, shot.height, by.y) })
 
+/** Scrolls the stage on for an element that is held at its edge, until it is at the end of the page and that is in sight. */
+export function pullFor(sheet: HTMLElement, item: MeasuredElement, shot: Shot, { from, by, ...hand }: {
+  /** Where it was pressed. */
+  from: Pointer
+  pointer: () => Pointer
+  /** How far it is from its place. */
+  by: () => Point | null
+  follow: () => void
+}): Pull | null {
+  const edges = edgesFrom(sheet, from)
+  return edges && openPull(edges, {
+    ...hand,
+    isAtEnd(axis, way) {
+      const now = by()
+      if (now === null) return true
+      if (shiftOf(item, shot, { x: now.x, y: now.y, [axis]: now[axis] + way })[axis] !== now[axis]) return false
+      // Held by its middle, an element at the end of the page is still half beyond the edge of the stage.
+      const page = sheet.getBoundingClientRect(), { area } = edges
+      if (axis === 'x') return way < 0 ? page.left >= area.left : page.right <= area.right
+      return way < 0 ? page.top >= area.top : page.bottom <= area.bottom
+    },
+  })
+}
+
 function move({ target, edit }: Arrangement, shot: Shot, by: Point) {
   const before = edit.peek()
   if (!before) return
@@ -83,6 +108,7 @@ interface Drag {
   readonly id: number
   readonly point: Point
   readonly start: Point
+  readonly pull: Pull | null
   clientX: number
   clientY: number
   frame: number | null
@@ -125,6 +151,7 @@ export function MoveHandle({ shelf, arrangement, shot, at, scale }: {
   const drag = useRef<Drag | null>(null)
   const release = () => {
     if (drag.current?.frame != null) cancelAnimationFrame(drag.current.frame)
+    drag.current?.pull?.end()
     drag.current = null
     delete piece.current?.dataset.lifted
   }
@@ -139,11 +166,18 @@ export function MoveHandle({ shelf, arrangement, shot, at, scale }: {
     if (!event.isPrimary || event.button !== 0 || drag.current) return
     // A finger on the rest of the piece scrolls the page.
     if (event.pointerType === 'touch' && !grip.current?.contains(event.target as Node)) return
+    const sheet = event.currentTarget.parentElement
     const point = pointer(event.currentTarget, shot, event)
-    if (!point) return
+    if (!sheet || !point) return
     event.currentTarget.setPointerCapture(event.pointerId)
     event.currentTarget.dataset.lifted = 'true'
-    drag.current = { id: event.pointerId, point, start: current, clientX: event.clientX, clientY: event.clientY, frame: null }
+    const held: Drag = {
+      id: event.pointerId, point, start: current, clientX: event.clientX, clientY: event.clientY, frame: null,
+      pull: pullFor(sheet, target, shot, {
+        from: event, pointer: () => held, by: () => edit.peek(), follow: () => place(held),
+      }),
+    }
+    drag.current = held
   }
   const place = (held: Drag, at: Pick<Drag, 'clientX' | 'clientY'> = held) => {
     const to = pointer(piece.current, shot, at)
@@ -156,6 +190,7 @@ export function MoveHandle({ shelf, arrangement, shot, at, scale }: {
     if (!held || event.pointerId !== held.id) return
     held.clientX = event.clientX
     held.clientY = event.clientY
+    held.pull?.moved()
     if (held.frame !== null) return
     held.frame = requestAnimationFrame(() => {
       held.frame = null

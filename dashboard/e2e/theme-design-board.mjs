@@ -283,6 +283,44 @@ async function dragToEdge({ page, pin, shot, properties }) {
   console.info('DESIGN_EDGE', JSON.stringify({ ...shown, drop }))
 }
 
+/** Holds the heading of the enlarged picture at the bottom edge of the stage. The page scrolls on under it, until the
+ *  heading is at the end of the page and both are in sight. */
+async function carryToEdge({ page, picture, heading, shot, hold }) {
+  await picture.evaluate(image => { image.closest('.db-stage').scrollTop = 0 })
+  const size = (await picture.boundingBox()).width / shot.width
+  const from = { x: (heading.x + heading.w / 2) * size, y: (heading.y + heading.h / 2) * size }
+  await picture.hover({ position: from })
+  const sheet = await picture.boundingBox()
+  const { edge, top } = await picture.evaluate(image => {
+    const stage = image.closest('.db-stage')
+    return { edge: stage.getBoundingClientRect().top + stage.clientHeight - 8, top: stage.scrollTop }
+  })
+  const x = sheet.x + from.x, y = sheet.y + from.y
+  const room = Math.floor(shot.height - heading.y - heading.h) * size
+  assert(edge - y < room, `The end of the page has to be out of reach before the stage scrolls: ${edge - y} of ${room}`)
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  try {
+    await page.mouse.move(x, edge, { steps: 12 })
+    await waitForPiece(page, { x: 0, y: room })
+    const seen = await page.waitForFunction(top => {
+      const piece = document.querySelector('.db-move-box'), stage = piece.closest('.db-stage')
+      const { bottom } = piece.parentElement.getBoundingClientRect()
+      const past = stage.getBoundingClientRect().top + stage.clientHeight - bottom
+      return past >= 0 && { scrolled: stage.scrollTop - top, past, below: bottom - piece.getBoundingClientRect().bottom }
+    }, top, { timeout: 5000 })
+    const end = await seen.jsonValue()
+    await seen.dispose()
+    console.info('DESIGN_CARRY_EDGE', JSON.stringify(end))
+    // One step of the scrolling goes at most 36 pixels.
+    assert(end.scrolled > 0 && end.past <= 36 && Math.abs(end.below) <= size, 'The heading should end with the page, in sight')
+    await hold()
+  } finally {
+    await page.mouse.up()
+  }
+  await waitForPiece(page, { x: 0, y: room })
+}
+
 export async function checkDesignBoard({ page, origin, size, capture }) {
   const installation = 'studio', design = 'neighbourhood', owner = 'dawn'
   const cards = [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
@@ -529,6 +567,8 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     console.info('DESIGN_PIN', JSON.stringify(drop))
     await press('확대 200%')
     await dragToEdge({ page, pin, shot, properties })
+    // The properties stay open below. Without them the whole page would be in reach.
+    await carryToEdge({ page, picture, heading, shot, hold: () => capture(page, size + '-design-carried-on') })
     await press('그만두기')
     await properties.waitFor({ state: 'detached' })
     await press('확대 맞춤')

@@ -2,6 +2,7 @@
 import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react'
 import { html } from '../../lib/html'
 import type { Shot } from './design-answers'
+import { openPull, sightOf, type Edges, type Pull } from './design-edge'
 import type { Point } from './design-elements'
 
 const within = (at: number, size: number) => Math.round(Math.max(0, Math.min(size - 1, at)))
@@ -24,36 +25,27 @@ const MOVES: Readonly<Record<string, readonly [number, number]>> = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
 }
 
-/** Where the pointer can travel before any part of the pin leaves the stage. */
-function travel({ currentTarget, clientX, clientY }: PointerEvent<HTMLButtonElement>) {
-  const stage = currentTarget.closest<HTMLElement>('.db-stage')
-  if (!stage) return null
-  const bounds = stage.getBoundingClientRect()
+/** The pointer can travel until a part of the pin would leave the stage. */
+function travel({ currentTarget, clientX, clientY }: PointerEvent<HTMLButtonElement>): Edges | null {
+  const sight = sightOf(currentTarget)
+  if (sight === null) return null
+  const { area } = sight
   const handle = currentTarget.getBoundingClientRect()
-  const area = new DOMRect(bounds.left + stage.clientLeft, bounds.top + stage.clientTop,
-    stage.clientWidth, stage.clientHeight)
-  if (!area.width || !area.height) return null
-  const view = new DOMRect(area.left + clientX - handle.left, area.top + clientY - handle.top,
-    Math.max(0, area.width - handle.width), Math.max(0, area.height - handle.height))
-  return { stage, area, view }
+  return { ...sight, calm: new DOMRect(area.left + clientX - handle.left, area.top + clientY - handle.top,
+    Math.max(0, area.width - handle.width), Math.max(0, area.height - handle.height)) }
 }
 
 const between = (point: number, start: number, end: number) => Math.max(start, Math.min(point, end))
-function pastEdge(at: number, start: number, end: number, pixel: number, extent: number) {
-  const outside = at - between(at, start, end)
-  if ((outside < 0 && pixel === 0) || (outside > 0 && pixel === extent - 1)) return 0
-  return outside
-}
 
 interface Grip {
   readonly id: number
   readonly left: number
   readonly top: number
-  readonly travel: ReturnType<typeof travel>
+  readonly area: DOMRect | undefined
+  readonly pull: Pull | null
   clientX: number
   clientY: number
   shown: Point
-  frame: number | null
 }
 
 /** The pin in the person's hand. It can be drawn to another place, or moved with the arrow keys. */
@@ -63,9 +55,7 @@ export function PinInHand({ shot, scale, at, onMove, measured }: {
   const pin = useRef<HTMLButtonElement>(null)
   /** How far from the place the finger took it. */
   const grip = useRef<Grip | null>(null)
-  useEffect(() => () => {
-    if (grip.current?.frame != null) cancelAnimationFrame(grip.current.frame)
-  }, [])
+  useEffect(() => () => grip.current?.pull?.end(), [])
   useEffect(() => {
     pin.current?.focus({ preventScroll: true })
   }, [at.x, at.y])
@@ -80,7 +70,7 @@ export function PinInHand({ shot, scale, at, onMove, measured }: {
     if (!box) return null
     // Pointer capture can continue far outside the stage. Keep the tip
     // on the visible sheet while the pointer controls scrolling speed.
-    const area = held.travel?.area
+    const { area } = held
     const x = clientX - held.left, y = clientY - held.top
     return placeOn(shot, box, area ? between(x, area.left, area.right - 1) : x,
       area ? between(y, area.top, area.bottom - 1) : y)
@@ -91,50 +81,9 @@ export function PinInHand({ shot, scale, at, onMove, measured }: {
     held.shown = to
     pin.current.style.transform = `translate(${(to.x - at.x) * scale}px, ${(to.y - at.y) * scale}px)`
   }
-  const follow = (held: Grip) => {
-    if (!held.travel || held.frame !== null) return
-    const { stage, view, area } = held.travel
-    const { clientX, clientY } = held
-    if (clientX >= view.left && clientX <= view.right && clientY >= view.top && clientY <= view.bottom) return
-    let last: number | undefined, x = 0, y = 0
-    const step = (now: number) => {
-      held.frame = null
-      if (grip.current !== held || !pin.current) return
-      // Leave horizontal swiping between drafts to the person. A zoomed
-      // stage can pan both ways, without scrolling the surrounding page.
-      let vx = stage.hasAttribute('data-zoomed')
-        ? pastEdge(held.clientX, view.left, view.right, held.shown.x, shot.width) : 0
-      let vy = pastEdge(held.clientY, view.top, view.bottom, held.shown.y, shot.height)
-      // Sizes are whole CSS pixels but scroll offsets can be fractional.
-      // A blocked axis must not stop slow movement along the other one.
-      const beforeX = stage.scrollLeft, beforeY = stage.scrollTop
-      if (vx < 0 ? beforeX < 1 : vx > 0 && stage.scrollWidth - area.width - beforeX < 1) vx = 0
-      if (vy < 0 ? beforeY < 1 : vy > 0 && stage.scrollHeight - area.height - beforeY < 1) vy = 0
-      if (!vx && !vy) return
-      // Reach 720 CSS px/s about half a pin's width past the edge,
-      // even when scrolling diagonally.
-      const rate = 720 / Math.max(24, Math.hypot(vx, vy))
-      // Carry fractions on high refresh displays. Don't make up lost time
-      // in a single jump after a long frame or a suspended tab.
-      const seconds = Math.min(50, now - (last ?? now)) / 1000
-      last = now
-      x = vx ? x + vx * rate * seconds : 0
-      y = vy ? y + vy * rate * seconds : 0
-      const left = Math.trunc(x), top = Math.trunc(y)
-      if (left || top) {
-        x -= left
-        y -= top
-        stage.scrollBy({ left, top, behavior: 'instant' })
-        if (stage.scrollLeft === beforeX && stage.scrollTop === beforeY) return
-        preview(held)
-      }
-      held.frame = requestAnimationFrame(step)
-    }
-    held.frame = requestAnimationFrame(step)
-  }
   const release = (event: PointerEvent<HTMLButtonElement>) => {
     if (grip.current?.id !== event.pointerId) return
-    if (grip.current.frame !== null) cancelAnimationFrame(grip.current.frame)
+    grip.current.pull?.end()
     event.currentTarget.style.transform = ''
     grip.current = null
   }
@@ -146,13 +95,20 @@ export function PinInHand({ shot, scale, at, onMove, measured }: {
         if (event.button !== 0 || grip.current) return
         const box = event.currentTarget.parentElement?.getBoundingClientRect()
         if (!box?.width || !box.height) return
-        grip.current = {
-          id: event.pointerId, travel: travel(event), frame: null,
+        event.currentTarget.setPointerCapture(event.pointerId)
+        const edges = travel(event)
+        const held: Grip = {
+          id: event.pointerId, area: edges?.area,
           clientX: event.clientX, clientY: event.clientY, shown: at,
           left: event.clientX - box.left - at.x * box.width / shot.width,
           top: event.clientY - box.top - at.y * box.height / shot.height,
+          pull: edges && openPull(edges, {
+            pointer: () => held,
+            isAtEnd: (axis, way) => held.shown[axis] === (way < 0 ? 0 : (axis === 'x' ? shot.width : shot.height) - 1),
+            follow: () => preview(held),
+          }),
         }
-        event.currentTarget.setPointerCapture(event.pointerId)
+        grip.current = held
       }}
       onPointerMove=${(event: PointerEvent<HTMLButtonElement>) => {
         const held = grip.current
@@ -160,7 +116,7 @@ export function PinInHand({ shot, scale, at, onMove, measured }: {
         held.clientX = event.clientX
         held.clientY = event.clientY
         preview(held)
-        follow(held)
+        held.pull?.moved()
       }}
       onPointerUp=${(event: PointerEvent<HTMLButtonElement>) => {
         if (grip.current?.id !== event.pointerId) return

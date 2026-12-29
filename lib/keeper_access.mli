@@ -149,16 +149,29 @@ val board_reader_in_process
 (** Why a caller may not act on a Keeper. *)
 type denial =
   | Denied_access
-      (** The caller has no such right on the Keeper. A PAT that does not carry
-          an administrator's right on an Operator Keeper is denied here too. *)
+      (** The caller has no such right on the Keeper. A Person Keeper of
+          somebody else and a name nobody registered are both answered with
+          this one. *)
+  | Denied_pat_lacks_operator_keeper
+      (** The Keeper is an Operator Keeper, the owner of the PAT is an Admin,
+          and the scope of the PAT does not name [Manage_operator_keeper]. A
+          scope of [All] does not name it. *)
   | Denied_pat_lacks_own_keeper
-      (** The person has the right on their own Keeper and their PAT does not
-          carry it. *)
+      (** The PAT would reach the Keeper, its owner's own or an Operator
+          Keeper, but its scope does not carry [Manage_own_keeper]. *)
 
 (** The sentence every surface answers a denial with. *)
 val denial_to_string : denial -> string
 
-(** {!check}, and for every scope but [Private_read] of a [Caller] also
+(** {!check}, with why it refuses. *)
+val checked
+  :  state:Authz_state.t
+  -> caller:caller
+  -> scope:Keeper_access_scope.t
+  -> keeper:string
+  -> (unit, denial) result
+
+(** {!checked}, and for every scope but [Private_read] of a [Caller] also
     {!pat_allows_keeper_mutation}. *)
 val judge
   :  state:Authz_state.t

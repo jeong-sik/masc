@@ -316,10 +316,15 @@ let board_reader_in_process caller =
 
 type denial =
   | Denied_access
+  | Denied_pat_lacks_operator_keeper
   | Denied_pat_lacks_own_keeper
 
 let denial_to_string = function
   | Denied_access -> "caller is not authorized for this Keeper"
+  | Denied_pat_lacks_operator_keeper ->
+    Printf.sprintf
+      "the scope of the PAT does not name %s, which an Operator Keeper needs"
+      (Authz_types.Effect.to_string Authz_types.Effect.Manage_operator_keeper)
   | Denied_pat_lacks_own_keeper ->
     Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper
 ;;
@@ -336,15 +341,52 @@ let caller_lacks_own_keeper_pat ~caller ~scope =
     , (Private_read | Private_mutate | Sandbox_or_stop | Operator_admin) ) -> false
 ;;
 
-let judged ~caller ~scope permitted =
-  if not permitted
-  then Error Denied_access
-  else if caller_lacks_own_keeper_pat ~caller ~scope
-  then Error Denied_pat_lacks_own_keeper
-  else Ok ()
+(* Why a refused caller does not reach an Operator Keeper. Only the PAT of an
+   Admin is told of an effect: the effect gives nobody else the Keeper
+   ([pat_operates_operator_keepers]). *)
+let operator_keeper_denial ~caller ~scope =
+  match caller with
+  | Caller authenticated ->
+    let asker = asker_of_authenticated authenticated in
+    (match asker.role, asker.pat_binding with
+     | Masc_domain.Admin, Authz_types.Pat_binding.Pat (_ : Authz_types.Pat_scope.t) ->
+       if not (pat_operates_operator_keepers asker)
+       then Denied_pat_lacks_operator_keeper
+       else if caller_lacks_own_keeper_pat ~caller ~scope
+       then Denied_pat_lacks_own_keeper
+       else Denied_access
+     | Masc_domain.Admin, Authz_types.Pat_binding.Not_pat
+     | (Masc_domain.Worker | Masc_domain.Player),
+       (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat (_ : Authz_types.Pat_scope.t))
+       -> Denied_access)
+  | Person_keeper_turn (_ : Authz_types.Engine_name.t)
+  | Operator_keeper_turn
+  | Unresolved_turn
+  | Slack_linked_person (_ : Authz_types.User_id.t) -> Denied_access
 ;;
 
-let judge ~state ~caller ~scope ~keeper = judged ~caller ~scope (check ~state ~caller ~scope ~keeper)
+(* A Person Keeper answers like a name nobody registered. *)
+let checked ~state ~caller ~scope ~keeper =
+  if check ~state ~caller ~scope ~keeper
+  then Ok ()
+  else (
+    match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
+    | Some Authz_keeper_state.Operator -> Error (operator_keeper_denial ~caller ~scope)
+    | Some (Authz_keeper_state.Person ((_ : Authz_types.User_id.t), (_ : Authz_types.Keeper_id.t)))
+    | None -> Error Denied_access)
+;;
+
+let judged ~caller ~scope = function
+  | Error (_ : denial) as refused -> refused
+  | Ok () ->
+    if caller_lacks_own_keeper_pat ~caller ~scope
+    then Error Denied_pat_lacks_own_keeper
+    else Ok ()
+;;
+
+let judge ~state ~caller ~scope ~keeper =
+  judged ~caller ~scope (checked ~state ~caller ~scope ~keeper)
+;;
 
 type refusal =
   | Denied of denial
@@ -373,7 +415,13 @@ let judge_named_keeper ~caller ~scope ~allow_unregistered_for_admin ~keeper =
   match Runtime_account_access.keeper_access_environment () with
   | Runtime_account_access.No_keeper_access -> Error (Denied Denied_access)
   | Runtime_account_access.Test_operator_access ->
-    answer (judged ~caller ~scope (check_test_operator ~caller ~scope))
+    answer
+      (judged
+         ~caller
+         ~scope
+         (if check_test_operator ~caller ~scope
+          then Ok ()
+          else Error (operator_keeper_denial ~caller ~scope)))
   | Runtime_account_access.Multi_account_zone zone ->
     (match Authz_zone.read zone with
      | Error uncertain -> Error (Unjudged uncertain)
@@ -381,7 +429,11 @@ let judge_named_keeper ~caller ~scope ~allow_unregistered_for_admin ~keeper =
        let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
        (match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
         | None when allow_unregistered_for_admin ->
-          answer (judged ~caller ~scope (holds_admin ~caller))
+          answer
+            (judged
+               ~caller
+               ~scope
+               (if holds_admin ~caller then Ok () else Error Denied_access))
         | None | Some (Authz_keeper_state.Operator | Authz_keeper_state.Person _) ->
           answer (judge ~state ~caller ~scope ~keeper)))
 ;;

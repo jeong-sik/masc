@@ -149,10 +149,7 @@ let with_keeper_access reqd ~scope ~keeper f =
        Server_keeper_event_readers.with_admission
          (Server_keeper_event_readers.on_keeper admission ~scope ~keeper)
          f)
-  | Error (Keeper_access.Denied_access as denial) ->
-    respond_forbidden reqd (Keeper_access.denial_to_string denial)
-  | Error Keeper_access.Denied_pat_lacks_own_keeper ->
-    Ctx.respond reqd (Auth_gate.answer Auth_gate.Pat_scope_lacks_own_keeper)
+  | Error denial -> respond_forbidden reqd (Keeper_access.denial_to_string denial)
 ;;
 
 let run_authorized_state
@@ -386,18 +383,26 @@ let admit_keeper_subpath ~scope ~keeper request =
     (match decide_on_zone ~zone ~now_ms:(now_ms ()) route_access request with
      | Error reason -> Error reason
      | Ok (Auth_gate.Authenticated caller, authz_state, gate_req) ->
-       if not (Ctx.check_keeper_access ~state:authz_state ~caller ~scope ~keeper)
-       then
-         Error
-           (Refused
-              (Ctx.refused
-                 Login_routes.Forbidden_403
-                 (Keeper_access.denial_to_string Keeper_access.Denied_access)))
-       else if is_unsafe && not (Keeper_access.pat_allows_keeper_mutation caller)
-       then Error (Refused (Auth_gate.answer Auth_gate.Pat_scope_lacks_own_keeper))
-       else (
-         let admission = Server_keeper_event_readers.admission route_access gate_req in
-         Ok (caller, authz_state, Server_keeper_event_readers.on_keeper admission ~scope ~keeper))
+       (match
+          Keeper_access.checked
+            ~state:authz_state
+            ~caller:(Keeper_access.Caller caller)
+            ~scope
+            ~keeper
+        with
+        | Error denial ->
+          Error
+            (Refused
+               (Ctx.refused Login_routes.Forbidden_403 (Keeper_access.denial_to_string denial)))
+        | Ok () ->
+          if is_unsafe && not (Keeper_access.pat_allows_keeper_mutation caller)
+          then Error (Refused (Auth_gate.answer Auth_gate.Pat_scope_lacks_own_keeper))
+          else (
+            let admission = Server_keeper_event_readers.admission route_access gate_req in
+            Ok
+              ( caller
+              , authz_state
+              , Server_keeper_event_readers.on_keeper admission ~scope ~keeper )))
      | Ok ((Auth_gate.Anonymous | Auth_gate.Judged_by_route), _, (_ : Auth_gate.request)) ->
        Error (Refused (Auth_gate.answer Auth_gate.Credential_required)))
 ;;

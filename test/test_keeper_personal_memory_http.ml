@@ -357,6 +357,29 @@ let test_the_row_carries_account_destination_and_evidence () =
   | [] | _ :: _ :: _ -> fail "one personal fact, and no ordinary one"
 ;;
 
+(* The scope of [fx.admin_pat] is [all], which does not name
+   [Manage_operator_keeper]. A person's Keeper answers it like a name nobody
+   registered. *)
+let test_a_read_refused_to_a_pat_names_the_missing_effect () =
+  with_fixture @@ fun ~base_path:_ ~router ~fx ~admin:_ ~worker ->
+  let person = "person-unread" in
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"person-unread-id" ~engine_name:person;
+  let refused label headers keeper denial =
+    let status, raw = get ~router ~headers ("/api/v1/keepers/" ^ keeper ^ "/memory-facts") in
+    check int (label ^ " is refused") 403 status;
+    check string (label ^ " is told why") (Keeper_access.denial_to_string denial)
+      Yojson.Safe.Util.(json_body raw |> member "error" |> to_string)
+  in
+  let admin_pat = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
+  refused "an Admin's PAT on an Operator Keeper" admin_pat keeper_name
+    Keeper_access.Denied_pat_lacks_operator_keeper;
+  refused "an Admin's PAT on a person's Keeper" admin_pat person Keeper_access.Denied_access;
+  refused "an Admin's PAT on an unregistered name" admin_pat "nobody-keeper"
+    Keeper_access.Denied_access;
+  refused "a member's PAT on an Operator Keeper" worker keeper_name Keeper_access.Denied_access
+;;
+
 let test_the_ordinary_read_does_not_carry_it () =
   with_fixture @@ fun ~base_path:_ ~router ~fx:_ ~admin ~worker:_ ->
   let status, raw = get ~router ~headers:admin facts_path in
@@ -2470,6 +2493,8 @@ let () =
             test_the_row_carries_account_destination_and_evidence
         ; test_case "private memory scene revisions and publication" `Quick test_memory_scenes
         ; test_case "memory postcard versions, privacy and retraction" `Quick test_memory_postcards
+        ; test_case "a read refused to a PAT names the missing effect" `Quick
+            test_a_read_refused_to_a_pat_names_the_missing_effect
         ; test_case "the ordinary read does not carry it" `Quick
             test_the_ordinary_read_does_not_carry_it
         ; test_case "the terminal client reads and retracts" `Quick

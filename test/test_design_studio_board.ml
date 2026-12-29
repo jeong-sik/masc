@@ -418,6 +418,37 @@ let words_stay_at_their_place ~sw folder =
   taken_away (); taken_away ();
   texts "until they are taken away" [] (left restarted)
 
+let words_are_about_what_was_picked ~sw folder =
+  let run = two_drafts ~sw folder and say = "더 크게" in
+  let picks run mark =
+    changes run Board.pin "pin"
+      (("picked", string mark) :: ("picture", string (file_at_390 "picture")) :: ("say", string say) :: at_a_place) in
+  let id, words = picks run "e7" in
+  check "what lies around the heading" "1 at 390 (195, 40) [e7 section]: 더 크게" words;
+  is "sent twice, they are there once" true (picks run "e7" = (id, words));
+  let heading, _ = leaves run say in
+  is "at the same place the heading is another matter" true (heading <> id);
+  let without = start ~sw ~begins:(fun _ () -> Error "there is no Node.js") folder in
+  ignore (picks without "e9" : int * string);
+  let { text; _ } = does without "design_read" [ "of", string "slow-bread"; "what", string "pins" ] in
+  has text "slow-bread/1#e7";
+  has text "slow-bread/1#e9"
+
+let whoever_ends_a_question_hears_what_was_left_on_it ~sw folder =
+  let run = two_drafts ~sw folder in
+  (* Each of them a minute after the one before. *)
+  let person say = pass run.clock 60.; ignore (leaves run say : int * string)
+  and keeper arguments = pass run.clock 60.; (does run "design_show" arguments).text in
+  let tells text what said = is what said (String_util.contains_substring text what) in
+  person "답답합니다";
+  ignore (keeper (ask [ 1; 2 ]) : string);
+  person "더 크게";
+  let replaced = keeper (ask [ 1 ]) in
+  tells replaced "slow-bread/1#e1" true; tells replaced "더 크게" true; tells replaced "답답합니다" false;
+  person "더 작게";
+  let withdrawn = keeper (show [ "withdraw", `Int 2; "because", string "전화로 들었습니다" ]) in
+  tells withdrawn "더 작게" true; tells withdrawn "더 크게" false
+
 let only_the_original_picture_identifies_an_element ~sw folder =
   let run = two_drafts ~sw folder in
   let say = "더 작게" in
@@ -757,6 +788,7 @@ let a_refusal_is_an_answer ~sw folder =
     "a frame that is not there", run, pin "frame" (string "700");
     "a place beside the page", run, pin "x" (`Int 390);
     "a different picture at the same place", run, pin "picture" (string (Bytes.name "another picture"));
+    "an element without a mark", run, pin "picked" (string "header.hero");
     "words that are not there", run, action "unpin" (show [ "id", `Int 7 ]);
     "a name with a blank", run, reader "sign-painter ";
     "whoever made it", run, reader "bakery" ];
@@ -784,6 +816,8 @@ let () =
       test "compares the chosen render results" compares_the_chosen_render_results;
       test "checks cases for one render" checks_cases_for_one_render;
       test "leaves words at a place" words_stay_at_their_place;
+      test "leaves words about the element that was picked there" words_are_about_what_was_picked;
+      test "leaves words on a question that a Keeper ends" whoever_ends_a_question_hears_what_was_left_on_it;
       test "pins keep the picture a person saw" only_the_original_picture_identifies_an_element;
       test "a new drawing cannot explain a note on an old vote" a_vote_keeps_its_own_picture;
       test "waits for nothing" words_wait_for_nothing;

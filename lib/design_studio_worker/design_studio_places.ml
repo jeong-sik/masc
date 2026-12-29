@@ -21,11 +21,15 @@ let soon (kit : Kit.t) = Engine.after kit.engine seconds_of_a_call
 (* The engine may be starting. *)
 let seconds_for_a_place = 120.
 
-let ask (kit : Kit.t) ({ place = { x; y; _ }; _ } as pin : Pins.t) (shown : Protocol.shown) ~until =
+let ask (kit : Kit.t) ({ place = { x; y; _ }; picked; _ } as pin : Pins.t) (shown : Protocol.shown) ~until =
   let name = string_of_int pin.id in
   let act () =
     let until = Engine.after kit.engine seconds_for_a_place in
-    match Engine.ask kit.engine ~until (Protocol.place ~facts:shown.facts ~x ~y) with
+    let said = match picked with
+      | None -> Engine.ask kit.engine ~until (Protocol.place ~facts:shown.facts ~x ~y)
+      | Some mark ->
+        Result.map (fun words -> picked, words) (Engine.ask kit.engine ~until (Protocol.named ~facts:shown.facts mark)) in
+    match said with
     | Error trouble ->
       prerr_endline ("Design Studio could not ask what lies under a pin: " ^ Engine.words_of trouble);
       None

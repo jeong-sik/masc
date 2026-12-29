@@ -242,7 +242,7 @@
     { "sha": "1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c", "type": "image/webp", "bytes": 4, "from": 0, "base64": "UklGRg==" },
     { "sha": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b", "say": "그 그림을 읽지 못했습니다. Keeper가 시안을 다시 보면 다시 그립니다." }
   ] },
-  "pin": { "id": 1, "draft": 2, "frame": "390", "picture": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a", "x": 195, "y": 40, "say": "더 크게", "at": 1798243560.5, "mark": "e1", "on": "h1 \"느린빵\"" },
+  "pin": { "id": 1, "draft": 2, "frame": "390", "picture": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a", "picked": "e1", "x": 195, "y": 40, "say": "더 크게", "at": 1798243560.5, "mark": "e1", "on": "h1 \"느린빵\"" },
   "flow": {
     "revision": 1,
     "flow": {

@@ -76,13 +76,14 @@ let choice (asked : Rounds.t) =
 
 let choices asked = String.concat "\n" (List.concat_map choice asked)
 
-(* An element is named as other calls take it. *)
-let pin ({ design; place = { draft; frame; x; y }; say; there; id = _; at = _; picture = _ } : Pins.t) =
-  let on = match there with
-    | Some { mark = Some mark; words } ->
-      [ Address.element (Address.draft design draft) mark; Address.one_line words ]
-    | Some { mark = None; words } -> [ Address.draft design draft; words ]
-    | None -> [ Address.draft design draft ] in
+(* An element is named as other calls take it. What a person picked is known also where nobody can say what it is. *)
+let pin ({ design; place = { draft; frame; x; y }; picked; say; there; id = _; at = _; picture = _ } : Pins.t) =
+  let draft = Address.draft design draft in
+  let on = match there, picked with
+    | Some { mark = Some mark; words }, (Some _ | None) -> [ Address.element draft mark; Address.one_line words ]
+    | Some { mark = None; words }, (Some _ | None) -> [ draft; words ]
+    | None, Some mark -> [ Address.element draft mark ]
+    | None, None -> [ draft ] in
   Printf.sprintf "%s, at %s (%d, %d): %s" (String.concat ", " on) frame x y (Address.one_line say)
 
 let pins all = String.concat "\n" (List.map pin all)

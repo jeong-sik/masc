@@ -7,7 +7,8 @@ module Store = Design_studio_store
 (** In whole CSS pixels of the page, from its left and its top. *)
 type place = { draft : int; frame : string; x : int; y : int }
 
-(** The smallest thing there that somebody wrote. *)
+(** What the words are about: the element that the person picked, or else the
+    smallest thing there that somebody wrote. *)
 type there = {
   mark : string option;  (** [None]: nothing but the ground. *)
   words : string;  (** [h1 "Slow bread"] *)
@@ -18,13 +19,19 @@ type t = {
   design : string;
   place : place;
   picture : string option;  (** The picture the person saw. A position alone identifies no element. *)
+  picked : string option;
+      (** The mark of the element that the person picked there, such as the group
+          around the smallest thing. [None]: they picked nothing else. *)
   say : string;
   at : float;
   there : there option;
 }
 
-val put : Store.t -> design:string -> picture:string option -> place -> string -> now:float -> (t, string) result
-(** The same words at the same place on the same picture are one pin until taken away. *)
+val put :
+  Store.t -> design:string -> picture:string option -> picked:string option -> place -> string -> now:float ->
+  (t, string) result
+(** The same words about the same thing at the same place on the same picture are
+    one pin until taken away. *)
 
 val lies_on : Store.t -> t -> there -> (unit, string) result
 (** The first one that is written down stays. *)

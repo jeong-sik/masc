@@ -50,7 +50,7 @@ type reading =
 
 type act =
   | Save_flow of Flows.save
-  | Pin of { design : string; place : Pins.place; picture : string option; say : string }
+  | Pin of { design : string; place : Pins.place; picture : string option; picked : string option; say : string }
   | Unpin of { design : string; id : int }
   | Implementation of { design : string; draft : int; previous : Links.t option; url : Links.t option }
   | Set_sources of { design : string; place : Pins.place; picture : string; mark : string;
@@ -67,7 +67,8 @@ let kinds = Argument_shape.(
     let does fields = let+ act = fields in Do act in
     let from key = let+ from = may key count in Option.value from ~default:0 in
     let design = need "design" Exports.of_a_design and from_one = whole ~least:1 ~most:largest in
-    let mark = need "mark" (checked Address.mark_of_text text) in
+    let a_mark = checked Address.mark_of_text text in
+    let mark = need "mark" a_mark in
     let a_keeper = checked (fun name ->
         if blank_at_an_end name then Error "must be the name of a Keeper, without blanks around it" else Ok name) text in
     let place = let+ draft = need "draft" from_one and+ frame = need "frame" text and+ x = need "x" count
@@ -134,7 +135,8 @@ let kinds = Argument_shape.(
                            and+ side = need "side" side and+ case = need "case" Exports.case in
                            Check_case { design; frame; side; case });
       "pin", does (let+ design = design and+ place = place and+ picture = may "picture" Words.sha
-                   and+ say = need "say" text in Pin { design; place; picture; say });
+                   and+ picked = may "picked" a_mark and+ say = need "say" text in
+                   Pin { design; place; picture; picked; say });
       "unpin", does (let+ design = design and+ id = need "id" from_one in Unpin { design; id });
       "implementation", does (let+ design = design and+ draft = need "draft" from_one
                               and+ previous = may "previous" Links.url and+ url = need "url" Links.url in
@@ -364,7 +366,7 @@ let on_a_vote (kit : Kit.t) name ({ draft; frame; x; y } : Pins.place) picture =
   List.exists (fun (round : Rounds.t) ->
       Option.fold ~none:false ~some:(List.exists matches) (List.assoc_opt draft round.shown)) rounds
 
-let pin (kit : Kit.t) name ({ draft; frame; x; y } as place : Pins.place) picture say =
+let pin (kit : Kit.t) name ({ draft; frame; x; y } as place : Pins.place) picture picked say =
   let* () =
     if String_util.utf8_length say <= longest_words then Ok ()
     else refused Invalid (Printf.sprintf "말이 너무 깁니다. 한 번에 %d자까지 남길 수 있습니다." longest_words) in
@@ -377,7 +379,7 @@ let pin (kit : Kit.t) name ({ draft; frame; x; y } as place : Pins.place) pictur
     | None, _ -> Ok (List.mem frame draft.frames) in
   if not is_on_it then refused Missing "그런 자리가 없습니다."
   else
-    let+ pin = was_written (Pins.put kit.store ~design:name ~picture place say ~now:(kit.now ())) in
+    let+ pin = was_written (Pins.put kit.store ~design:name ~picture ~picked place say ~now:(kit.now ())) in
     Board.pin (Places.of_one kit design pin)
 
 let unpin (kit : Kit.t) name id : (Yojson.Safe.t, refusal) result =
@@ -464,7 +466,7 @@ let act kit ~max_reply_bytes = function
      | No_frame n -> refused Missing (Printf.sprintf "시안 %d에 이 크기로 완성된 화면이 없습니다. 시안을 그린 뒤 다시 저장하세요." n)
      | Too_large -> refused Invalid "한 번에 읽을 수 있는 크기를 넘었습니다. 동작을 나눠 저장하세요."
      | Denied -> refused Invalid "이 디자인의 동작을 저장할 수 없습니다.")
-  | Pin { design; place; picture; say } -> pin kit design place picture say
+  | Pin { design; place; picture; picked; say } -> pin kit design place picture picked say
   | Unpin { design; id } -> unpin kit design id
   | Implementation { design; draft; previous; url } ->
     link_result (fun () -> `Assoc []) (Links.replace kit.store ~design ~draft ~previous url ~now:(kit.now ()))

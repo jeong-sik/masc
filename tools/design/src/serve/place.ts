@@ -1,4 +1,4 @@
-// What lies at a place of a drawing: the smallest thing there that somebody wrote.
+// What lies at a place of a drawing: the smallest thing there that somebody wrote, or another one that they picked.
 import type { Placed } from '../eyes/nodes.ts'
 import type { Answers, MeasuredElement } from '../protocol.ts'
 import type { Remembered } from '../remember.ts'
@@ -17,11 +17,19 @@ function smallest({ nodes }: Remembered, x: number, y: number) {
   return there.reduce<Placed | undefined>((least, n) => (least && least.w * least.h < n.w * n.h ? least : n), undefined)
 }
 
+const said = (node: Placed) => {
+  const words = label(node)
+  return words ? `${node.tag} "${words}"` : node.tag
+}
+
 export function placeAt(facts: Remembered, x: number, y: number): Answers['place'] {
   const on = smallest(facts, x, y)
-  if (!on) return { say: 'the empty ground' }
-  const words = label(on)
-  return { mark: on.mark, say: words ? `${on.tag} "${words}"` : on.tag }
+  return on ? { mark: on.mark, say: said(on) } : { say: 'the empty ground' }
+}
+
+export function named({ nodes }: Remembered, mark: string): Answers['named'] {
+  const node = nodes.find(one => one.mark === mark)
+  return node ? { say: said(node) } : refuse('no_place', `there is no ${mark} in the drawing`)
 }
 
 function measured({ worn, built }: Remembered, node: Placed): MeasuredElement {

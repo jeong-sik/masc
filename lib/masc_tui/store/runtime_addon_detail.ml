@@ -183,7 +183,9 @@ let worker_lines ~width (m : Model.t) (inst : Wire_lane_addons.addon_instance) =
      | Some _ | None -> [])
   @ List.concat_map (fun (item : Runtime_state.pending_action) ->
       if not (String.equal item.worker inst.instance_id) then [] else
-      row (say "결과 조회" "Check result") (Printf.sprintf "/addon status %s %s" item.worker item.request))
+      row (say "결과 조회" "Check result") (Printf.sprintf "/addon status %s %s" item.worker item.request)
+      @ row (say "추적 종료 · 재실행 시 중복 위험" "Stop tracking · risk of duplicate execution")
+          (Printf.sprintf "/addon forget %s %s --allow-duplicate" item.worker item.request))
       m.runtime.addon_pending_actions
 
 let installation_lines ~width (m : Model.t) (d : Wire_lane_addons.addon_declaration) instance =

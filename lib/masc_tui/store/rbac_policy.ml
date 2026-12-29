@@ -538,7 +538,7 @@ let route_access_of_slash_parsed : Slash.parsed -> Rbac.route_access = function
       | Slash.Addon_status _ ) ->
       Rbac.Workspace_read
   | Slash.Addon
-      (Slash.Addon_observe _ | Slash.Addon_act _ | Slash.Addon_evidence _) ->
+      (Slash.Addon_observe _ | Slash.Addon_act _ | Slash.Addon_forget _ | Slash.Addon_evidence _) ->
       Rbac.Workspace_write
   | Slash.Addon
       ( Slash.Addon_attach _

@@ -108,6 +108,17 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
     (* Old observations and read reservations belong to the old identity
        and grants. A reply in the old epoch will no longer settle them. *)
     let empty = Runtime_state.empty in
+    (* Keep only the addresses, phase and input digest across credential
+       checks. The stored identity survives a failed or interrupted probe.
+       A change of owner or workspace calls [forget_owner] before bootstrap. *)
+    let addon_pending_actions =
+      match m.chat_origin, session with
+      | Some (prev, _), Rbac.Signed_in _
+        when not (Rbac.session_identity_changed ~prev ~next:session)
+             && Rbac.is_allowed session Rbac.Workspace_write -> m.runtime.addon_pending_actions
+      | Some _, (Rbac.Probing_health | Rbac.Probing_identity _ | Rbac.Auth_unavailable _) ->
+          m.runtime.addon_pending_actions
+      | _, _ -> [] in
     let r1 =
       if Rbac.can_admin session then
         {
@@ -166,7 +177,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
         addon_detail = None; addon_package_catalog = empty.addon_package_catalog;
         addon_package_preview = empty.addon_package_preview;
         addon_last_action_receipt = empty.addon_last_action_receipt;
-        addon_pending_actions = []; addon_action_visit = None; addon_operator_preview = None;
+        addon_pending_actions; addon_action_visit = None; addon_operator_preview = None;
         addon_slice = empty.addon_slice; addon_declaration_doc = empty.addon_declaration_doc;
         pending_addon_decl_path = None; addon_selected_index = 0; addon_scroll_offset = 0;
         browser_lane = empty.browser_lane; browser_tabs = empty.browser_tabs;
@@ -326,7 +337,7 @@ let clear_auth_gate_overlay = function
       ov
   | None -> None
 
-let forget_chat (m : Model.t) =
+let forget_owner (m : Model.t) =
   (* Request numbers and outstanding voice cancellations belong to the
      process, even after all messages for the departing identity are gone. *)
   let previous = m.drafts in
@@ -341,7 +352,9 @@ let forget_chat (m : Model.t) =
       Drafts.voice_cancel drafts, [ Cmd.Voice_cmd Cmd.Cancel_ptt ]
     else drafts, []
   in
-  { m with drafts; chat_origin = None }, commands
+  let runtime = { m.runtime with addon_pending_actions = []; addon_action_visit = None;
+                     addon_last_action_receipt = Observed.unreported; addon_operator_preview = None } in
+  { m with drafts; chat_origin = None; runtime }, commands
 
 let purge_session_scoped_state (m : Model.t) : Model.t =
   let viewer = Some (Nav.System_gate Nav.Media_viewer) in
@@ -413,7 +426,7 @@ let purge_session_scoped_state (m : Model.t) : Model.t =
   }
 
 let apply_runtime_token_swap ~now ~(token : string option) (m : Model.t) =
-  let m, stop = forget_chat m in
+  let m, stop = forget_owner m in
   let next_epoch = Epoch.next m.epoch in
   let account =
     let a0 =
@@ -468,7 +481,7 @@ let apply_runtime_token_swap ~now ~(token : string option) (m : Model.t) =
   (next, stop @ cmds)
 
 let revert_runtime_token_to_default ~now (m : Model.t) =
-  let m, stop = forget_chat m in
+  let m, stop = forget_owner m in
   let next_epoch = Epoch.next m.epoch in
   let account =
     m.account
@@ -629,7 +642,7 @@ let transition_auth_session ~server_starting ~now ~next_session (m : Model.t) =
         let after_probe =
           Option.is_some m.chat_origin && not (Rbac.is_authenticated m.auth_session)
         in
-        forget_chat (if after_probe then { m with epoch = Epoch.next m.epoch } else m)
+        forget_owner (if after_probe then { m with epoch = Epoch.next m.epoch } else m)
     | Rbac.Auth_unavailable _ | Rbac.Probing_health | Rbac.Probing_identity _ -> m, []
     | Rbac.Signed_in _ ->
         let here =
@@ -647,7 +660,7 @@ let transition_auth_session ~server_starting ~now ~next_session (m : Model.t) =
         let m, stop =
           if not moved then m, []
           else
-            let m, stop = forget_chat m in
+            let m, stop = forget_owner m in
             (* A direct sign-in change already rotates the epoch and clears
                the fleet in finish_auth_transition. A probe can hide that change. *)
             if Rbac.session_identity_changed ~prev:m.auth_session ~next:next_session then m, stop

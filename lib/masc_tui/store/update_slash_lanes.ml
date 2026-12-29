@@ -188,9 +188,22 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
                  ~en:("answers JSON error: " ^ clean))
               m
           , [] ))
+  | Slash.Addon_forget { instance_id; request_id } ->
+      let keep (item : Runtime_state.pending_action) =
+        not (String.equal instance_id item.worker && String.equal request_id item.request) in
+      let pending = m.runtime.addon_pending_actions in
+      if List.for_all keep pending then
+        Model.with_toast ~now ~level:Model.Toast_warning
+          (Say.make ~ko:"추적 중인 요청을 찾지 못했습니다." ~en:"No such tracked request.") m, []
+      else
+        let runtime = { m.runtime with addon_pending_actions = List.filter keep pending } in
+        Model.with_toast ~now ~level:Model.Toast_warning
+          (Say.make ~ko:"추적을 종료했습니다. 기존 작업은 취소되지 않으며 다시 실행하면 중복될 수 있습니다."
+             ~en:"Stopped tracking. The action was not cancelled. Repeating it may duplicate the effect.")
+          { m with runtime }, []
   | Slash.Addon_status { instance_id; request_id } ->
       let submission_id, m = Model.next_modal_submission_id m in
-      let m = { m with runtime = { m.runtime with addon_action_visit = Some submission_id } } in
+      let m = { m with runtime = { m.runtime with addon_action_visit = Some (submission_id, Runtime_state.Check_action) } } in
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make
              ~ko:(Printf.sprintf "Add-on 액션 상태 조회 중: %s (%s)" instance_id request_id)

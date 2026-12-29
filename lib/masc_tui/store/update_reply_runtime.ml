@@ -114,31 +114,59 @@ let declaration ~now ~file_name result (m : Model.t) =
 
 let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
     (result : (Wire_lane_addons.addon_action_receipt, Msg.http_error) result) (m : Model.t) =
-  let result = match result with
-    | Ok receipt when List.exists (fun (item : Runtime_state.pending_action) ->
-        String.equal item.worker instance_id && String.equal item.request request_id
-        && not (Agent_core_sha256.equal item.input receipt.action_digest)) m.runtime.addon_pending_actions ->
+  let matches (item : Runtime_state.pending_action) =
+    String.equal item.worker instance_id && String.equal item.request request_id in
+  let background = Int.equal submission_id Runtime_state.action_refresh_id in
+  let foreground = match m.runtime.addon_action_visit with
+    | Some (_, Runtime_state.Repeat_action { previous; _ }) -> matches previous
+    | Some (_, (Submit_action | Recover_action | Check_action)) | None -> false in
+  (* A foreground submission needs its own read to decide whether to post. *)
+  if background && foreground then m, [] else
+  let pending = List.find_opt matches m.runtime.addon_pending_actions in
+  let result = match pending, result with
+    | Some item, Ok receipt when not (Agent_core_sha256.equal item.input receipt.action_digest) ->
         Error (Msg.Decode_error "The Add-on receipt identifies different input")
-    | (Ok _ | Error _) as answer -> answer
-  in
-  (* A GET refusal or a lost reply says nothing about whether the original
-     POST took effect. No later lookup can turn either into a fresh POST. *)
-  let resolved = match result with
-    | Ok { state = (Confirmed | Failed_before_effect); _ } -> true
-    | Ok { state = (Queued | Running | Outcome_unknown); _ } -> false
-    | Error (Msg.Http_error { status = (400 | 401 | 403 | 404 | 409 | 422); _ }) -> operation = `Post
-    | Error (Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _) -> false in
-  let runtime =
-    if not resolved then m.runtime else
-      { m.runtime with addon_pending_actions =
-          List.filter (fun (item : Runtime_state.pending_action) ->
-            not (String.equal item.worker instance_id && String.equal item.request request_id))
-            m.runtime.addon_pending_actions }
-  in
+    | _, answer -> answer in
   let own_form = match m.inline_modal with
     | Some modal -> modal.submitting && Int.equal modal.submission_id submission_id
     | None -> false in
-  let current = runtime.addon_action_visit = Some submission_id in
+  let intent = match m.runtime.addon_action_visit with
+    | Some (number, intent) when Int.equal number submission_id -> Some intent
+    | Some _ | None -> None in
+  let current = Option.is_some intent in
+  let runtime = if current then { m.runtime with addon_action_visit = None } else m.runtime in
+  (* A refusal of a retry cannot settle the original attempt. Keep the
+     strongest known state even if the first POST reply arrived late. *)
+  let refused = match intent, result with
+    | Some Runtime_state.Submit_action, Error (Msg.Http_error { status = (400 | 401 | 403 | 404 | 409 | 422); _ }) ->
+        operation = `Post
+    | _ -> false in
+  let settle (item : Runtime_state.pending_action) =
+    if not (matches item) then Some item else
+    match result with
+    | Ok { state = (Confirmed | Failed_before_effect); _ } -> None
+    | Ok { state = Outcome_unknown; _ } -> Some { item with progress = Uncertain_result }
+    | Ok { state = (Queued | Running); _ } ->
+        (match item.progress with
+         | Awaiting_receipt -> Some { item with progress = Acknowledged }
+         | Acknowledged | Uncertain_result -> Some item)
+    | Error _ -> if refused then None else Some item in
+  let runtime = { runtime with addon_pending_actions = List.filter_map settle runtime.addon_pending_actions } in
+  (* A plain status lookup has no continuation. The transient input belongs
+     only to the explicit repeat and is discarded when the visit ends. *)
+  let follow = match intent, operation, pending with
+    | Some (Runtime_state.Repeat_action { previous; expected_incarnation; action; from_form }), `Lookup, Some item
+      when matches previous && (not from_form || own_form) && String.equal instance_id expected_incarnation ->
+        let post request =
+          let modal = if from_form then m.inline_modal else None in
+          Some (Update_submit_addons.post_action ?modal ~instance_id ~expected_incarnation ~request action { m with runtime }) in
+        (match previous.progress, item.progress, result with
+         | Acknowledged, Acknowledged, Ok { state = (Confirmed | Failed_before_effect); _ } -> post `New
+         | Awaiting_receipt, Awaiting_receipt, Error (Msg.Http_error { status = 400; _ }) ->
+             (* A 400 does not prove absence. Let admission check the same ID. *)
+             post (`Recover item)
+         | _ -> None)
+    | _ -> None in
   let finish m error =
     if not own_form then m else
     match error, m.Model.inline_modal with
@@ -148,30 +176,44 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
         { m with nav = { m.nav with overlay = m.nav.return_overlay; return_overlay = None }; inline_modal = None }
     | _, None -> m
   in
-  match result with
-  | Error err ->
+  match follow, result with
+  | Some submitted, _ -> submitted
+  | None, Error _ when background -> m, []
+  | None, Error err ->
       let detail = Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err) in
       let message =
-        if resolved then detail else
+        if refused then detail else
           Say.resolve m.lang (Say.make
-            ~ko:(Printf.sprintf "결과 미확인 · %s · 같은 입력은 기존 요청만 조회합니다. %s" request_id detail)
-            ~en:(Printf.sprintf "Result unverified · %s · Repeating the input checks this request. %s" request_id detail)) in
+            ~ko:(Printf.sprintf "결과 미확인 · %s · 같은 입력은 기존 요청을 먼저 조회합니다. %s" request_id detail)
+            ~en:(Printf.sprintf "Result unverified · %s · Repeating the input checks this request first. %s" request_id detail)) in
       let next = finish { m with runtime } (Some message) in
       let context = Say.make ~ko:"Add-on 작업 확인" ~en:"Add-on action receipt" in
       let next, cmds = Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "addons") ~context err next in
       if not current then next, cmds else
         Model.with_toast ~now ~level:Model.Toast_error (Say.make ~ko:message ~en:message) next, cmds
-  | Ok receipt ->
-      let runtime = if current then Runtime_addons_store.apply_addon_action_receipt ~observed_at:now receipt runtime else runtime in
+  | None, Ok receipt ->
+      let refresh_last = background && Option.is_some pending &&
+        Option.exists (fun (last : Wire_lane_addons.addon_action_receipt) ->
+          String.equal last.instance_id instance_id && String.equal last.request_id request_id)
+          (Observed.to_option runtime.addon_last_action_receipt) in
+      let runtime = if current || refresh_last
+        then Runtime_addons_store.apply_addon_action_receipt ~observed_at:now receipt runtime else runtime in
       let state = Wire_lane_addons.action_state_name receipt.state in
       let label = Printf.sprintf "%s · %s" request_id state in
       let level, issue = match receipt.state with
         | Confirmed -> Model.Toast_success, None
-        | Queued | Running -> Model.Toast_info, None
+        | Queued | Running ->
+            (match intent with
+             | Some (Runtime_state.Repeat_action _) -> Model.Toast_info, Some label
+             | Some (Submit_action | Check_action | Recover_action) | None -> Model.Toast_info, None)
         | Failed_before_effect -> Model.Toast_error, Some label
         | Outcome_unknown -> Model.Toast_warning, Some label in
+      let message = match intent with
+        | Some (Runtime_state.Repeat_action _) ->
+            Say.make ~ko:("이전 요청 조회 · " ^ label) ~en:("Checked previous request · " ^ label)
+        | Some (Submit_action | Recover_action | Check_action) | None -> Say.literal label in
       let next = finish { m with runtime } issue in
-      let next = if current then Model.with_toast ~now ~level (Say.make ~ko:label ~en:label) next else next in
+      let next = if current then Model.with_toast ~now ~level message next else next in
       let cmds = match operation with
         | `Post -> [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addons } ]
         | `Lookup -> [] in

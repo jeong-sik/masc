@@ -351,7 +351,7 @@ type t = {
   chat_origin : (Rbac.auth_session * Wire_common.workspace_identity option) option;
   (** The owner of chat drafts and unresolved Direct posts survives a
       health probe. Only [auth_session] grants access. A server restart
-      can change the instance within the same workspace. *)
+      can change the instance within the same workspace. The same identity check owns pending Lane action IDs. *)
   fleet : Fleet_state.t;
   keeper_context : Keeper_context_store.t;
   work : Work_store.t;

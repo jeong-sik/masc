@@ -116,9 +116,10 @@ let receipt_recovery () =
         Alcotest.(check (pair string string)) "original worker and request" (instance_id,request) (worker,request_id);
         submission_id
     | _ -> Alcotest.fail "expected exactly one status lookup, without another post" in
-  let reply (m : Model.t) request_id submission_id operation result =
+  let step (m : Model.t) request_id submission_id operation result =
     let reply = Msg.Reply_lane_addon_action_receipt {instance_id;request_id;submission_id;operation;result} in
-    fst (Update.step ~now m (Msg.Http_reply {epoch=m.epoch;reply})) in
+    Update.step ~now m (Msg.Http_reply {epoch=m.epoch;reply}) in
+  let reply m id n op result = fst (step m id n op result) in
   let menu = Nav.Addon_invoke_action {instance_id; action_selector=Nav.Json_action} in
   let command = Nav.Addon_act_form {instance_id;expected_incarnation=instance_id} in
   let payload = {|{"revision":7,"kind":"dispute"}|} in
@@ -141,23 +142,62 @@ let receipt_recovery () =
   Alcotest.(check bool) "late post cannot close the other form" true
     (Option.exists (fun (m : Model.inline_modal_state) -> m.submitting && m.submission_id=second) late.inline_modal);
   let success = Some (`Assoc ["disputed",`Bool true]) in
+  let acknowledged = reply sending id first `Post (read Queued None) in
+  let snapshot = Wire_lane_addons.decode_lane_addons (`Assoc ["instances",`List []]) |> ok in
+  let refreshed, reads = Update.step ~now acknowledged
+      (Msg.Http_reply {epoch=acknowledged.epoch;reply=Msg.Reply_lane_addons (Ok snapshot)}) in
+  let background = lookup id reads in
+  let done_, commands = step refreshed id background `Lookup (read Confirmed success) in
+  Alcotest.(check bool) "an observation refresh removes settled actions without execution"
+    true (done_.runtime.addon_pending_actions = [] && commands = []);
+  let still_checking, _ = step checking id background `Lookup (read Confirmed success) in
+  Alcotest.(check bool) "a background reply cannot consume the explicit repeat"
+    true (List.length still_checking.runtime.addon_pending_actions = 1);
   let rejected = reply late id second `Lookup (read ~input:(`Assoc []) Confirmed success) in
   let again model =
     let m, commands = Update_nav_submit.submit_inline_modal ~now model in
     m, lookup id commands in
   let verifying, third = again rejected in
-  let unknown = reply verifying id third `Lookup (read Outcome_unknown None) in
-  let next, fourth = again unknown in
-  let missing = reply next id fourth `Lookup
-    (Error (Msg.Http_error {status=400;body="";api_error=None})) in
-  let next, fifth = again missing in
-  let completed = reply next id fifth `Lookup (read Confirmed success) in
+  let running = reply verifying id third `Lookup (read Running None) in
+  Alcotest.(check bool) "a repeat does not masquerade as a new accepted action" true
+    (Option.exists (fun (modal : Model.inline_modal_state) -> not modal.submitting) running.inline_modal);
+  let repeat, fourth = again running in
+  let _, commands = step repeat id fourth `Lookup (read Confirmed success) in
+  Alcotest.(check bool) "a repeat after an acknowledged action completes posts a fresh request" true
+    (fst (post commands) <> id);
+  let _, commands = step { repeat with inline_modal = None } id fourth `Lookup (read Confirmed success) in
+  Alcotest.(check bool) "closing the form cancels the continuation" true (commands = []);
+  let missing = Error (Msg.Http_error {status=400;body="";api_error=None}) in
+  let _, commands = step checking id second `Lookup missing in
+  Alcotest.(check string) "the host decides admission under the same id when the first reply was lost"
+    id (fst (post commands));
+  let completed, commands = step checking id second `Lookup (read Confirmed success) in
+  Alcotest.(check bool) "recovering the lost result never resubmits" true (commands = []);
   Alcotest.(check bool) "verified result closes the submitting form" true (Option.is_none completed.inline_modal);
   let receipt = Option.get (Observed.to_option completed.runtime.addon_last_action_receipt) in
   Alcotest.(check bool) "the first action's result remains available" true
     (receipt.request_id=id && receipt.state=Confirmed && receipt.result_json=success);
   let _, commands = submit completed menu "addon_action_payload" payload in
   Alcotest.(check bool) "after completion a deliberate new action gets its own id" true (fst (post commands) <> id);
+  let module Slash = Masc_tui_keymap.Slash in
+  let slash m text = match Slash.parse text with
+    | Ok parsed -> Update.execute_slash ~now m parsed
+    | Error _ -> Alcotest.fail "expected a valid slash command" in
+  let status, commands = slash { lost with inline_modal=None } ("/addon status " ^ instance_id ^ " " ^ id) in
+  let check_id = lookup id commands in
+  let _, commands = step status id check_id `Lookup missing in
+  let writes = List.exists (function Cmd.Http_post {req=Cmd.Post_lane_addon_action _;_} -> true | _ -> false) in
+  Alcotest.(check bool) "a plain status lookup cannot retry admission" false (writes commands);
+  let unknown = reply verifying id third `Lookup (read Outcome_unknown None) in
+  let next, lookup_id = again unknown in
+  let missing_result, commands = step next id lookup_id `Lookup missing in
+  Alcotest.(check bool) "a missing receipt cannot replay an unknown outcome" false (writes commands);
+  let forget = "/addon forget " ^ instance_id ^ " " ^ id in
+  Alcotest.(check bool) "duplicate risk requires explicit acknowledgement" true (Result.is_error (Slash.parse forget));
+  let forgotten, commands = slash {missing_result with inline_modal=None} (forget ^ " --allow-duplicate") in
+  Alcotest.(check bool) "stopping local tracking has no remote effects" true (commands = []);
+  let _, commands = slash forgotten ("/addon act " ^ instance_id ^ " " ^ payload) in
+  Alcotest.(check bool) "the operator may now start a new action" true (fst (post commands) <> id);
   Alcotest.(check bool) "a retired worker cannot settle this action" true
     (Result.is_error (read ~worker:"other" Confirmed success));
   Alcotest.(check bool) "confirmation needs its result" true (Result.is_error (read Confirmed None));

@@ -129,6 +129,7 @@ type addon_action =
     }
   | Addon_operator of { instance_id : string; args_json : string option }
   | Addon_status of { instance_id : string; request_id : string }
+  | Addon_forget of { instance_id : string; request_id : string }
 
 type browser_action =
   | Browser_scene of {

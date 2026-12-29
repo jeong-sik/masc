@@ -137,12 +137,17 @@ let lane_addons ~now
     (result : (Wire_lane_addons.lane_addons_snapshot, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok snap ->
-      ( {
-          m with
-          runtime =
-            Runtime_addons_store.apply_lane_addons ~observed_at:now snap m.runtime;
-        }
-      , [] )
+      let runtime = Runtime_addons_store.apply_lane_addons ~observed_at:now snap m.runtime in
+      let reads =
+        if not (Rbac.is_allowed m.auth_session Rbac.Workspace_write) then []
+        else List.filter_map (fun (item : Runtime_state.pending_action) ->
+          match item.progress with
+          | Awaiting_receipt | Uncertain_result -> None
+          | Acknowledged ->
+              Some (Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_action_status
+                { instance_id = item.worker; request_id = item.request; submission_id = Runtime_state.action_refresh_id } }))
+          runtime.addon_pending_actions in
+      { m with runtime }, reads
   | Error err -> (
       match err with
       | Msg.Http_error { status = 401 | 403 | 404; _ } ->

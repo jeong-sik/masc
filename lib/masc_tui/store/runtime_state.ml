@@ -65,11 +65,28 @@ type skill_write = {
   status : Wire_skills.skill_write_status;
 }
 
+(* Model.next_modal_submission_id allocates strictly positive numbers. *)
+let action_refresh_id = 0
+
+type action_progress = Awaiting_receipt | Acknowledged | Uncertain_result
+
 type pending_action = {
   worker : string;
   request : string;
   input : Agent_core_sha256.t;
+  progress : action_progress;
 }
+
+type action_intent =
+  | Submit_action
+  | Recover_action
+  | Check_action
+  | Repeat_action of {
+      previous : pending_action;
+      expected_incarnation : string;
+      action : Yojson.Safe.t;
+      from_form : bool;
+    }
 
 type t = {
   active_tab : Nav.runtime_tab;
@@ -98,7 +115,7 @@ type t = {
   addon_slice : Wire_lane_addons.addon_slice_snapshot Observed.t;
   study_session : Study_session.t;
   addon_pending_actions : pending_action list;
-  addon_action_visit : int option;
+  addon_action_visit : (int * action_intent) option;
   addon_operator_preview : (string * string * string) option;
   browser_scene : (int * Wire_browser_lane.browser_scene_snapshot) Observed.t;
   browser_screenshot : (int * Wire_browser_lane.browser_screenshot_meta) Observed.t;

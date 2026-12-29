@@ -53,28 +53,41 @@ let detach (form : Form.t) ~target =
   in
   Form.post form (Cmd.Post_lane_addon_detach target)
 
+let action_number modal m =
+  match modal with
+  | Some modal -> Model.modal_mark_submitting_with_id modal m
+  | None -> Model.next_modal_submission_id m
+
+let action_input action = action |> Yojson.Safe.to_string |> Agent_core_sha256.digest_string
+
+let post_action ?modal ~instance_id ~expected_incarnation ~request action (m : Model.t) =
+  let submission_id, m = action_number modal m in
+  let pending = m.runtime.addon_pending_actions in
+  let request_id, addon_pending_actions, intent = match request with
+    | `New ->
+        let request_id = "tui-addon-" ^ Random_id.uuid_v7 () in
+        let item : Runtime_state.pending_action =
+          { worker = instance_id; request = request_id; input = action_input action; progress = Awaiting_receipt } in
+        request_id, item :: pending, Runtime_state.Submit_action
+    | `Recover (item : Runtime_state.pending_action) ->
+        item.request, pending, Runtime_state.Recover_action in
+  let runtime = { m.runtime with addon_pending_actions; addon_action_visit = Some (submission_id, intent) } in
+  { m with runtime }, [Cmd.Http_post { epoch = m.epoch; req = Cmd.Post_lane_addon_action
+    { instance_id; expected_incarnation; request_id; submission_id; action } }]
+
 let submit_action ?modal ~instance_id ~expected_incarnation action (m : Model.t) =
   let* action = Lane_action_wire.canonical action in
-  let submission_id, m = match modal with
-    | Some modal -> Model.modal_mark_submitting_with_id modal m
-    | None -> Model.next_modal_submission_id m
-  in
-  let input = action |> Yojson.Safe.to_string |> Agent_core_sha256.digest_string in
+  let input = action_input action in
   let same (item : Runtime_state.pending_action) =
     String.equal item.worker instance_id && Agent_core_sha256.equal input item.input in
-  let pending = m.runtime.addon_pending_actions in
-  let addon_pending_actions, cmd = match List.find_opt same pending with
-    | Some item ->
-        pending, Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_action_status
-          { instance_id; request_id = item.request; submission_id } }
-    | None ->
-        let request_id = "tui-addon-" ^ Random_id.uuid_v7 () in
-        let item : Runtime_state.pending_action = { worker = instance_id; request = request_id; input } in
-        item :: pending, Cmd.Http_post { epoch = m.epoch; req = Cmd.Post_lane_addon_action
-          { instance_id; expected_incarnation; request_id; submission_id; action } }
-  in
-  let runtime = { m.runtime with addon_pending_actions; addon_action_visit = Some submission_id } in
-  Ok ({ m with runtime }, [cmd])
+  match List.find_opt same m.runtime.addon_pending_actions with
+  | None -> Ok (post_action ?modal ~instance_id ~expected_incarnation ~request:`New action m)
+  | Some previous ->
+      let submission_id, m = action_number modal m in
+      let intent = Runtime_state.Repeat_action { previous; expected_incarnation; action; from_form = Option.is_some modal } in
+      let runtime = { m.runtime with addon_action_visit = Some (submission_id, intent) } in
+      Ok ({ m with runtime }, [Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_action_status
+        { instance_id; request_id = previous.request; submission_id } }])
 
 let submit_from_form (form : Form.t) ~instance_id ~expected_incarnation action =
   submit_action ~modal:form.modal ~instance_id ~expected_incarnation (`Assoc action) form.m

@@ -68,6 +68,10 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
       None, Key_read (epoch, path, requested_at)
   | Cmd.Get_auth_provider_accounts generation | Cmd.Get_auth_integrations generation ->
       scoped (Printf.sprintf "#account-read=%d" generation)
+  (* Status responses own individual forms. A passive refresh must not
+     swallow a foreground lookup of the same worker and request. *)
+  | Cmd.Get_lane_addon_action_status { submission_id; _ } ->
+      scoped (Printf.sprintf "#addon-action=%d" submission_id)
   | Cmd.Get_shop_receipts { generation; _ } -> scoped (Printf.sprintf "#receipts=%d" generation)
   | Cmd.Get_study request -> scoped (Printf.sprintf "#study=%d" request.generation)
   | Cmd.Get_memory_scene request | Cmd.Get_memory_scene_image (request, _) ->
@@ -210,7 +214,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_exact_lane_run_detail _
   | Cmd.Get_goal_confirmation _
   | Cmd.Get_lane_addon_declaration _
-  | Cmd.Get_lane_addon_action_status _
   | Cmd.Get_lane_addon_slice _
   | Cmd.Get_lane_addon_asks _ ->
       scoped ""

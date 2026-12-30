@@ -112,6 +112,12 @@
   min-width: 0;
 }
 
+/* A flex item shrinks to this column. As a block, WebKit keeps the button as
+   wide as its unwrapped name and lays it over the first tab. */
+.ap-switcher-wrap {
+  display: flex;
+}
+
 .ap-switcher-trigger {
   display: flex;
   align-items: center;

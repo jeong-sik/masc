@@ -1,8 +1,8 @@
 /** A patch-wide summary stays in reach when the header and the selected
  * connection scroll away. The rack still owns every write and permission. */
-import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useRef, type ReactNode, type Ref } from 'react'
 import { html } from '../../lib/html'
-import { wakeModeText, type PatchbayPatch } from '../../patchbay/patchbay-model'
+import { shortJackLabel, wakeModeText, type PatchbayCable, type PatchbayPatch, type PatchbayUtility } from '../../patchbay/patchbay-model'
 import { currentPatchEdit } from './patchbay-edit-rights'
 import { SaveButton, type SaveButtonProps } from './patchbay-header-buttons'
 import { changedSettings, connectionEdits, type CableEdit } from './patchbay-revisions'
@@ -14,6 +14,10 @@ interface Props {
   readonly isNew: boolean
   readonly save: SaveButtonProps
   readonly review: ReactNode
+  readonly groups: ReadonlyMap<string, string>
+  readonly utilities: ReadonlyMap<string, PatchbayUtility>
+  readonly undo: { readonly cable: PatchbayCable; readonly button: Ref<HTMLButtonElement>; readonly restore: () => void } | null
+  readonly feedback: ReactNode
 }
 
 // The persistent surface names the options, never a raw filter or a Slack recipient list.
@@ -29,7 +33,7 @@ function changedOptions({ before, after }: CableEdit): string {
 }
 
 function draftSummary(draft: PatchbayPatch, stored: PatchbayPatch | null, isNew: boolean) {
-  if (isNew) return { counts: draft.cables.length ? `연결 ${draft.cables.length}개 추가` : '연결 없음' }
+  if (isNew) return { connections: draft.cables, counts: draft.cables.length ? `연결 ${draft.cables.length}개 추가` : '연결 없음' }
   if (!stored || !currentPatchEdit(draft, false, stored)) return { counts: '원본 버전 확인 필요' }
   const { added, modified, removed } = connectionEdits(stored, draft)
   const settings = changedSettings(stored, draft)
@@ -38,16 +42,23 @@ function draftSummary(draft: PatchbayPatch, stored: PatchbayPatch | null, isNew:
   if (modified.length) counts.push(`수정 ${modified.length}`)
   if (removed.length) counts.push(`제거 ${removed.length}`)
   const only = modified.length === 1 && !added.length && !removed.length ? modified[0] : undefined
-  if (!counts.length) return { counts: settings.length ? settings.join(' · ') + ' 변경' : '연결 순서 변경' }
+  if (!counts.length) {
+    if (stored.cables.some((c, i) => c.id !== draft.cables[i]?.id)) settings.push('연결 순서')
+    return { counts: settings.length ? settings.join(' · ') + ' 변경' : '패치 변경' }
+  }
   return {
+    connections: [...modified.map(item => item.after), ...added, ...removed],
     counts: `연결 ${counts.join(' · ')}`,
     detail: [only && changedOptions(only), ...settings].filter(Boolean).join(' · '),
   }
 }
 
-export function DraftBar({ draft, stored, isNew, save, review }: Props) {
+export function DraftBar({ draft, stored, isNew, save, review, groups, utilities, undo, feedback }: Props) {
   const bar = useRef<HTMLElement>(null)
-  const { counts, detail } = useMemo(() => draftSummary(draft, stored, isNew), [draft, stored, isNew])
+  const { counts, detail, connections } = useMemo(() => draftSummary(draft, stored, isNew), [draft, stored, isNew])
+  const removed = undo && shortJackLabel(undo.cable.toJack, groups, utilities)
+  const targets = useMemo(() => [...new Set(connections?.map(c => shortJackLabel(c.toJack, groups, utilities)))],
+    [connections, groups, utilities])
   useLayoutEffect(() => {
     const node = bar.current
     const rack = node?.parentElement
@@ -64,17 +75,27 @@ export function DraftBar({ draft, stored, isNew, save, review }: Props) {
   const title = draft.name && draft.name !== draft.id ? `${draft.name} · ${draft.id}` : draft.id
   return html`
     <section className="pb-draft-bar" aria-label="패치 변경 사항" ref=${bar} data-testid="pb-draft-bar">
+      ${feedback}
+      ${undo && html`
+        <div className="pb-draft-unplug">
+          <span title=${removed}>${removed} 연결 해제</span>
+          <button type="button" className="pb-btn pb-btn--sm" data-testid="pb-undo-unplug" ref=${undo.button}
+            onClick=${undo.restore}>해제 취소</button>
+        </div>
+      `}
       <div className="pb-draft-layout">
         <div className="pb-draft-title">
-          <span className="pb-draft-state">${isNew ? '새 패치' : save.saving ? '저장 중' : '저장 전'}</span>
+          <span className="pb-draft-state">${save.saving ? '저장 중' : isNew ? '새 패치' : '저장 전'}</span>
           <strong title=${title}>${title}</strong>
           <span className="pb-draft-power" data-enabled=${draft.enabled}>
             ${draft.enabled ? '저장 시 켜짐' : '저장 시 꺼짐'}
           </span>
         </div>
         <div className="pb-draft-summary" role="status" aria-atomic="true">
-          <span>${counts}</span>
-          ${detail && html`<span className="pb-draft-detail">${detail}</span>`}
+          <span className="pb-draft-counts">${counts}</span>
+          ${targets.length > 0 && html`<strong className="pb-draft-receivers" title=${targets.join(', ')}
+            data-testid="pb-draft-receivers">${targets.join(', ')}</strong>`}
+          ${detail && html`<span className="pb-draft-detail" title=${detail}>${detail}</span>`}
         </div>
         <div className="pb-draft-actions">
           ${review}

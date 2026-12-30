@@ -293,7 +293,14 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
     assert.deepEqual(layout.outside, [])
   }
   await page.getByTestId('pb-flow-chip-1').filter({ hasText: 'office-docs' }).click()
-  await page.getByRole('button', { name: '선택한 연결 보기' }).click()
+  const jump = page.getByRole('button', { name: '선택한 연결 보기' })
+  const exposed = el => {
+    const box = el.getBoundingClientRect()
+    return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+  }
+  assert.ok(await jump.evaluate(exposed), 'A route press should reveal the settings jump without scrolling the list')
+  await capture(page, size + '-rack-route-jump')
+  await jump.click()
   const edit = inspector.getByRole('button', { name: '이 연결 편집' })
   assert.ok(await edit.evaluate(el => {
     const rect = el.getBoundingClientRect()
@@ -354,6 +361,9 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
   await capture(page, size + '-rack-preview-over-draft')
   await checkWireCaption(page, size, capture)
   await checkDraftBar(bar, size, 'edit')
+  const readableChange = el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1
+  assert.ok(await bar.locator('.pb-draft-detail').evaluate(readableChange),
+    'A single timing change should name both the old and the new timing')
   // At the very end of the rack a sticky footer rests above the page
   // padding. Check the sticky position during a real scroll first.
   const scrollTo = fraction => bar.evaluate((el, ratio) => {
@@ -439,6 +449,8 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
       assert.equal(await option.getAttribute('aria-pressed'), 'true')
     }
     assert.ok(await save.isEnabled())
+    assert.ok(await bar.locator('.pb-draft-detail').evaluate(readableChange),
+      'Large text should keep the new timing readable')
     const when = inspector.getByTestId('pb-cable-when-kind')
     const gate = inspector.getByTestId('pb-cable-gate-kind')
     // An Add-on output carries no Goal pointer. A phase gate checks the
@@ -488,6 +500,32 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
   } finally {
     await page.evaluate(value => document.documentElement.style.setProperty('--ui-scale', value), scale)
   }
+  // Changes must describe the edited receiver, even while inspecting a
+  // different one. Undo affects only the last explicit disconnection.
+  await timing.getByTestId('pb-wake-CARRY').click()
+  const receivers = bar.getByTestId('pb-draft-receivers')
+  await page.getByTestId('pb-flow-chip-2').filter({ hasText: 'office-ledger' }).click()
+  assert.match(await receivers.innerText(), /office-docs/)
+  assert.doesNotMatch(await receivers.innerText(), /office-ledger/)
+  await jump.click()
+  await timing.getByTestId('pb-wake-AT_TICK').click()
+  await inspector.getByTestId('pb-cable-unplug').click()
+  const undo = bar.getByTestId('pb-undo-unplug')
+  await undo.waitFor()
+  assert.ok(await undo.evaluate(el => document.activeElement === el))
+  assert.ok(await undo.evaluate(exposed), 'Undo should be reachable at the moment of disconnect')
+  assert.match(await receivers.innerText(), /office-ledger/)
+  await checkDraftBar(bar, size, 'undo')
+  await capture(page, size + '-rack-undo-unplug')
+  await undo.press('Enter')
+  await undo.waitFor({ state: 'detached' })
+  assert.equal(await timing.getByTestId('pb-wake-AT_TICK').getAttribute('aria-pressed'), 'true')
+  await timing.getByTestId('pb-wake-NOW').click()
+  assert.doesNotMatch(await receivers.innerText(), /office-ledger/)
+  await page.getByTestId('pb-flow-chip-1').click()
+  assert.equal(await timing.getByTestId('pb-wake-CARRY').getAttribute('aria-pressed'), 'true')
+  await timing.getByTestId('pb-wake-NOW').click()
+  await bar.waitFor({ state: 'detached' })
   await inspector.getByRole('button', { name: '설정 닫기' }).click()
   await inspector.waitFor({ state: 'detached' })
 

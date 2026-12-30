@@ -287,6 +287,8 @@ describe('보기 and 편집', () => {
     await press('pb-flow-chip-2')
     expect(panel.scrollTop).toBe(0)
     expect(settings.queryByRole('status')).toBeNull()
+    expect(onRack('pb-draft-receivers')?.textContent).toContain('wkbl-data')
+    expect(onRack('pb-draft-receivers')?.textContent).not.toContain('wkbl-front')
     await press('pb-wake-AT_TICK')
     const bar = within(onRack('pb-draft-bar')!)
     const review = bar.getByRole('button', { name: '변경 검토' })
@@ -300,7 +302,7 @@ describe('보기 and 편집', () => {
     expect(transport.savePatch).not.toHaveBeenCalled()
     expect(save).toHaveProperty('disabled', false)
     await act(async () => { fireEvent.click(save) })
-    await waitFor(() => expect(onRack('patchbay-error')).not.toBeNull())
+    await waitFor(() => expect(bar.getByTestId('patchbay-error').textContent).toContain('storage unavailable'))
     expect(settings.getByTestId('pb-wake-AT_TICK').getAttribute('aria-pressed')).toBe('true')
     expect(save).toHaveProperty('disabled', false)
     await act(async () => { fireEvent.click(bar.getByTestId('patchbay-save-btn')) })
@@ -311,6 +313,47 @@ describe('보기 and 편집', () => {
       { id: 'c1', wake: 'carry' }, { id: 'c2', wake: 'at_tick' }, { id: 'c3', wake: 'now' },
     ])
     expect(onRack('patchbay-save-btn')).toHaveProperty('disabled', true)
+  })
+
+  it('restores a disconnected cable in order with its settings, preserving subsequent edits on other cables', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    await mountRack(handoffSnapshot(), { savedCalls: saved })
+    await startEditing(container)
+    await press('pb-flow-chip-2')
+    const opener = within(container).getByRole('button', { name: '선택한 연결 보기' })
+    expect(onRack('pb-flow-chip-2')?.nextElementSibling).toBe(opener)
+    await press('pb-wake-AT_TICK')
+    await press('pb-cable-unplug')
+    expect(document.activeElement).toBe(onRack('pb-undo-unplug'))
+    expect(onRack('pb-draft-receivers')?.textContent).toContain('wkbl-front')
+    expect(onRack('patchbay-cable-c2')).toBeNull()
+    await press('pb-flow-chip-1')
+    await press('pb-wake-CARRY')
+    await press('pb-undo-unplug')
+    expect(onRack('pb-undo-unplug')).toBeNull()
+    expect(onRack('pb-wake-AT_TICK')?.getAttribute('aria-pressed')).toBe('true')
+    expect(saved).toHaveLength(0)
+    await press('patchbay-save-btn')
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(parseToml(saved[0]!.toml).cables).toMatchObject([
+      { id: 'c1', wake: 'carry' }, { id: 'c2', wake: 'at_tick' }, { id: 'c3', wake: 'now' },
+    ])
+    expect(leavePage()).toBe(false)
+  })
+
+  it('withdraws disconnect undo when a different revision arrives and keeps the draft local', async () => {
+    const first = handoffSnapshot()
+    const patch = first.patches[0]!
+    const newer = { ...first, patches: [{ ...patch, revision: 'other-tab', cables: patch.cables.slice(1) }] }
+    const { send, transport } = await mountListening(first, { current: newer })
+    await startEditing(container)
+    await press('pb-flow-chip-2')
+    await press('pb-cable-unplug')
+    expect(onRack('pb-undo-unplug')).not.toBeNull()
+    await send(patchbayChanged())
+    await waitFor(() => expect(onRack('pb-undo-unplug')).toBeNull())
+    expect(leavePage()).toBe(true)
+    expect(transport.savePatch).not.toHaveBeenCalled()
   })
 
   it('drops the save bar and the leave prompt when all edits have been undone', async () => {

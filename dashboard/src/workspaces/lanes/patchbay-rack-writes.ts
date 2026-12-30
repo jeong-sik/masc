@@ -1,6 +1,6 @@
 /** One write at a time from the rack to the server, and what the reader is told when one fails. */
 
-import { useRef, useState, type RefObject } from 'react'
+import { useCallback, useRef, useState, type RefObject } from 'react'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import type { ApiError } from '../../core/transport'
 import { ok, type Result } from '../../lib/result'
@@ -10,6 +10,8 @@ import type { PatchbayTransport, SavePatchOutcome } from '../../patchbay/patchba
 import { walkRefusalsMessage } from '../../patchbay/patchbay-walk-law'
 import { patchWriteBase } from './patchbay-edit-rights'
 
+type RackNotice = { readonly kind: 'notice' | 'saveFailure'; readonly message: string }
+
 export interface RackWrites {
   /** The controls that write are off. */
   readonly saving: boolean
@@ -17,15 +19,19 @@ export interface RackWrites {
   /** A patch is being saved or deleted. Set before the next render, so a second press in the same tick is refused. */
   readonly inFlightRef: RefObject<boolean>
   /** What the reader is told of the last write or step that failed. */
-  readonly notice: string | null
+  readonly notice: RackNotice | null
+  readonly saveFailed: (message: string) => void
   readonly setNotice: (notice: string | null) => void
 }
 
 export function useRackWrites(): RackWrites {
   const [saving, setSaving] = useState(false)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, show] = useState<RackNotice | null>(null)
+  const setNotice = useCallback((message: string | null) =>
+    show(message === null ? null : { kind: 'notice', message }), [])
+  const saveFailed = useCallback((message: string) => show({ kind: 'saveFailure', message }), [])
   const inFlightRef = useRef(false)
-  return { saving, setSaving, inFlightRef, notice, setNotice }
+  return { saving, setSaving, inFlightRef, notice, setNotice, saveFailed }
 }
 
 /** Saves a patch over the version its edit began from. An edit is never rebased on another tab's update. A

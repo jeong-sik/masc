@@ -22,7 +22,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
-import { authSession, sessionEpoch } from '../../core/auth'
+import { authSession, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { canRestoreFocus } from '../../lib/focus-scope'
 import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
@@ -51,7 +51,7 @@ import { RackShelf, type WiringOverlay } from './patchbay-connected-shelf'
 import { WirePicker } from './patchbay-wire-picker'
 import { useCanvasPoke } from './patchbay-canvas-poke'
 import { RackDiagram } from './patchbay-diagram-view'
-import { editRights, storedTarget } from './patchbay-edit-rights'
+import { currentPatchEdit, editRights, storedTarget } from './patchbay-edit-rights'
 import { ArmedBar, FlowBar } from './patchbay-flow-bar'
 import { FormBar } from './patchbay-form-bars'
 import { useGoalContext } from './patchbay-goal-context'
@@ -107,7 +107,7 @@ import { ReviewVersions } from './patchbay-review-sheet'
 import { DraftBar } from './patchbay-draft-bar'
 import { rememberBeforePlan } from './patchbay-revisions'
 import { savedPassageRoute, useRackCables } from './patchbay-rack-cables'
-import { useRackDraft } from './patchbay-rack-draft'
+import { useRackDraft, type DraftChange } from './patchbay-rack-draft'
 import { useRackEscape } from './patchbay-rack-escape'
 import { useRackForms } from './patchbay-rack-forms'
 import { useRackGroups } from './patchbay-rack-groups'
@@ -276,6 +276,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const splitFromCable = useRef<StartToolSplit | null>(null)
   const cableInspectorRef = useRef<HTMLElement>(null)
   const cableSettingsRef = useRef<HTMLDivElement>(null)
+  const undoButton = useRef<HTMLButtonElement>(null)
+  const moveToUndo = useRef(false)
   const pendingCableFocus = useRef<{ readonly scene: string; readonly cableId: string } | null>(null)
   const approvalRulesRef = useRef<HTMLDetailsElement>(null)
   const savedScopeRef = useRef<InspectSavedScope>(null)
@@ -347,6 +349,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const rackScene = [epoch, draftId, presetId, walkthroughId, rackView, shown.connected].join('|')
   const focus = useCableFocus(rackScene, onPickCable)
   const { armedOutJack, selectedCableId, dropCable, selectCable } = focus
+  useLayoutEffect(() => {
+    if (!moveToUndo.current || selectedCableId !== null) return
+    moveToUndo.current = false
+    if (undoButton.current) undoButton.current.focus({ preventScroll: true })
+    else rackTitleRef.current?.focus()
+  }, [selectedCableId])
   const closeCableSettings = useCallback((returnFocus: boolean) => {
     if (returnFocus && selectedCableId !== null) {
       pendingCableFocus.current = { scene: rackScene, cableId: selectedCableId }
@@ -483,8 +491,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     latestRef,
     takenPatchIds,
   })
-  const edit = (updater: (prev: PatchbayPatch) => PatchbayPatch) => {
-    desk.edit(updater)
+  const edit = (change: DraftChange) => {
+    desk.edit(change)
     setNotice(null)
     sandbox.forgetPulses()
   }
@@ -1186,6 +1194,27 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // Move the existing review and save controls together. During a move the
   // unsaved question owns the decision to save and continue instead.
   const showDraftBar = onLivePatch && editsOnRack && pendingMove === null && !rights.readOnly
+  const disconnected = desk.unplugged
+  const undo = showDraftBar && draft && disconnected && !paused && !rights.shapeLocked
+    && currentPatchEdit(draft, desk.isNew, stored) ? {
+      cable: disconnected,
+      button: undoButton,
+      restore: () => {
+        if (!isEpochCurrent(epoch) || writes.inFlightRef.current || latestRef.current.draft !== draft) return
+        edit({ kind: 'undoUnplug' })
+        inspectPatchCable(disconnected.id)
+      },
+    } : null
+  const notice = writes.notice
+  const alert = (loadError !== null || notice !== null) && !presetSheet.opened && html`
+    <div className="pb-alert" data-testid="patchbay-error">
+      <span role="alert">${notice?.message ?? loadError}</span>
+      ${notice !== null && html`
+        <button type="button" className="pb-icon-x" aria-label="닫기" onClick=${() => setNotice(null)}>×</button>
+      `}
+    </div>
+  `
+  const atSave = showDraftBar && notice?.kind === 'saveFailure'
   const review = canPlan && draft !== null && html`
     <${ReviewVersions}
       key=${JSON.stringify([epoch, draft.id])} epoch=${epoch}
@@ -1407,7 +1436,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           onChange=${modules.changePickedCable}
           onPreview=${() => requestPreview({ kind: 'cable', cableId: selectedCable.id })}
           onUnplug=${() => {
-            rackTitleRef.current?.focus()
+            moveToUndo.current = true
             modules.unplugPickedCable()
           }}
           onClose=${() => closeCableSettings(true)}
@@ -1422,6 +1451,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return html`
       <${FlowBar}
         chips=${flowChips}
+        inspect=${inspecting ? focusInspector : undefined}
         cables=${cables}
         states=${cableStates}
         channelNamesFor=${channelNamesFor}
@@ -1579,14 +1609,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         />
       `}
 
-      ${(loadError !== null || writes.notice !== null) && !presetSheet.opened && html`
-        <div className="pb-alert" data-testid="patchbay-error">
-          <span role="alert">${writes.notice ?? loadError}</span>
-          ${writes.notice !== null && html`
-            <button type="button" className="pb-icon-x" aria-label="닫기" onClick=${() => setNotice(null)}>×</button>
-          `}
-        </div>
-      `}
+      ${!atSave && alert}
 
       ${shelfLoop !== null && draft !== null && html`
         <${LoopNotice} patch=${draft} steps=${shelfLoop} groupNameById=${groupNameById} />
@@ -1739,11 +1762,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
               </div>
             `}
             ${inspecting ? flowBar() : (!guiding || armedOutJack === null) && secondBar()}
-            ${inspecting && html`
-              <button type="button" className="pb-btn pb-btn--quiet pb-deck-open-inspector"
-                data-pb-cable-settings-opener="true"
-                onClick=${focusInspector}>선택한 연결 보기</button>
-            `}
             ${stored && routes.length > 0 && html`
               <${RunGuide} cable=${guideCable} enabled=${stored.enabled}
                 groups=${groupNameById} utilities=${utilById}
@@ -1942,7 +1960,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
       </div>
 
       ${showDraftBar && draft && save && html`
-        <${DraftBar} draft=${draft} stored=${stored} isNew=${desk.isNew} save=${save} review=${review} />
+        <${DraftBar} draft=${draft} stored=${stored} isNew=${desk.isNew} save=${save} review=${review}
+          groups=${groupNameById} utilities=${utilById} undo=${undo} feedback=${atSave && alert} />
       `}
       ${forms.creatingKeeper && html`
         <${ShellPart} name="Keeper 만들기" onFail=${() => forms.setCreatingKeeper(false)}>

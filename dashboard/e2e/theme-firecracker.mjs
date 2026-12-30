@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { entityPath, ROUTE } from '../src/routes/paths.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
-import { sandboxesFleetFromLegacy } from '../src/test-support/sandboxes-graphql.ts'
+import { isSandboxesFleetGqlUrl, sandboxesFleetFromLegacy } from '../src/test-support/sandboxes-graphql.ts'
 
 // Confine both transports to this isolated page. The normal terminal
 // renderer, keyboard events and WebSocket protocol still run in the browser.
@@ -253,4 +253,26 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
   await review.getByRole('button', { name: '취소' }).click()
   await review.waitFor({ state: 'detached' })
   assert.equal(writes, 0)
+
+  // The lists under the console, where a row changes the internet access of its Keeper.
+  const vm = (keeper, backend, network_mode) => ({ keeper, backend, network_mode, guest_name: 'masc-vm-' + keeper,
+    presence: 'running', guest_size: { cpus: 4, memory_mib: 6144 },
+    agent_socket: { status: 'socket_present', path_basename: 'agent.sock' }, shim_parity: { status: 'matched' } })
+  await page.route(url => isSandboxesFleetGqlUrl(url.href), route => route.fulfill({ json: sandboxesFleetFromLegacy({
+    probe_state: { kind: 'fresh', measured_at_unix: now }, shim_parity: { status: 'matched' },
+    microvm_guests: [vm('builder', 'apple_container', 'none'), vm('researcher', 'firecracker', 'policy'),
+      vm('tester', 'microsandbox', 'none')],
+    docker_keepers: [{ keeper: 'writer', network_mode: 'none' }, { keeper: 'reviewer', network_mode: 'inherit' }],
+  }) }))
+  await page.route(url => url.pathname === '/api/v1/infra/sandboxes/probe', route =>
+    route.fulfill({ json: { schema_version: 1, data: { accepted: true, refresh_started: true, scope: 'all' } } }))
+  await page.getByRole('button', { name: '다시 재기' }).click()
+  for (const [table, keeper] of [['sandbox-microvm', 'builder'], ['sandbox-docker', 'writer']]) {
+    const choice = page.getByTestId(table).getByRole('combobox', { name: keeper + ' 인터넷 접근' })
+    await choice.waitFor()
+    await choice.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }))
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+    assert(overflow <= 1, size + ' ' + table + ' overflow ' + overflow)
+    await capture(page, 'firecracker-' + size + '-' + table)
+  }
 }

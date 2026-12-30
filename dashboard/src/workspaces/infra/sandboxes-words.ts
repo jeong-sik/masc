@@ -191,23 +191,33 @@ export function networkWord(network: CodeRead<NetworkMode>): Word {
   return wordOf(network, NETWORK_WORDS, `인터넷 접근 ${NOT_REPORTED}`)
 }
 
-/** Backend, size and network on one line, e.g. "Apple 컨테이너 · 2코어 ·
- *  2048MiB · 인터넷 제한 없음". The codes go to the tooltip. */
+/** Whether a row can change the internet access of its Keeper. The rows of these tell what the Keeper's file says. A
+ *  Firecracker row tells what its running guest has, and opening that one needs a network that the operator made first.
+ *  Microsandbox starts with no internet only. */
+const INTERNET_FROM_THE_ROW: Record<MicroVmBackend, boolean> = {
+  apple_container: true,
+  nerdctl_kata: true,
+  firecracker: false,
+  microsandbox: false,
+  unresolved: false,
+}
+
+/** The choices of internet access that a row offers, and none where it only tells. An allowed list needs its addresses,
+ *  which stand in the Keeper's settings, so a row offers it only where it is in use. `backend` is null for Docker. */
+export function internetChoices(now: NetworkMode, backend: MicroVmGuest['backend'] | null): readonly NetworkMode[] {
+  if (backend !== null && !(backend.kind === 'known' && INTERNET_FROM_THE_ROW[backend.code])) return []
+  return now === 'policy' ? ['none', 'inherit', 'policy'] : ['none', 'inherit']
+}
+
+/** Backend and size on one line, e.g. "Apple 컨테이너 · 2코어 · 2048MiB". The code goes to the tooltip. */
 export function guestSpecWord(guest: MicroVmGuest): Word {
   const backend = wordOf(guest.backend, BACKEND_WORDS, `백엔드 ${NOT_REPORTED}`)
-  const network = networkWord(guest.network)
   const parts = [
     backend.text,
     ...(guest.cpus !== null ? [`${guest.cpus}코어`] : []),
     ...(guest.memoryMib !== null ? [`${guest.memoryMib}MiB`] : []),
-    network.text,
   ]
-  const raws = [
-    ...(backend.raw !== null ? [`backend=${backend.raw}`] : []),
-    ...(network.raw !== null ? [`network_mode=${network.raw}`] : []),
-  ]
-  const tone: Tone = backend.tone === 'warn' || network.tone === 'warn' ? 'warn' : 'muted'
-  return { text: parts.join(' · '), tone, raw: raws.length > 0 ? raws.join(' · ') : null }
+  return { ...backend, text: parts.join(' · ') }
 }
 
 const RTT_DECIMAL_BELOW_MS = 10

@@ -5,17 +5,21 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactNode, useMemo } from 'react'
+import { type ReactNode, type SyntheticEvent, useMemo } from 'react'
+import { KEEPER_NETWORK_FIELD } from '../../api/config-schema'
+import { configChoiceWord } from '../../lib/config-choice-words'
 import { DataTable, type DataTableColumn } from '../../components/primitives'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { findSameValueColumns } from './same-value-columns'
 import { poolChannelLabel } from './firecracker-workspaces'
+import type { InternetAccess } from './keeper-internet-access'
 import { sortByPriority, toneRank } from './sandboxes-keyboard'
 import type { DockerKeeper, MicroVmGuest, SshPool, UnboundKeeper } from './sandboxes-model'
 import {
   bindingWord,
   formatSshHost,
   guestSpecWord,
+  internetChoices,
   networkWord,
   poolShimWord,
   presenceWord,
@@ -134,6 +138,36 @@ function ConfigButton(props: { readonly keeper: string | null; readonly label: s
   `
 }
 
+/** Changes a Keeper's internet access where it is read. Without a choice to make, it is only told. */
+function InternetCell(props: {
+  readonly keeper: string | null
+  readonly network: DockerKeeper['network']
+  /** Null for Docker. */
+  readonly backend: MicroVmGuest['backend'] | null
+  readonly access: InternetAccess
+}) {
+  const { keeper, network, access } = props
+  if (keeper === null || network.kind !== 'known') return html`<${WordText} word=${networkWord(network)} />`
+  const chosen = access.choices.get(keeper)
+  const now = chosen?.to ?? network.code
+  const choices = internetChoices(now, props.backend)
+  if (choices.length === 0) return html`<${WordText} word=${networkWord(network)} />`
+  return html`
+    <select
+      className="ap-select"
+      aria-label=${`${keeper} 인터넷 접근`}
+      aria-busy=${chosen?.stage === 'saving'}
+      value=${now}
+      onChange=${(event: SyntheticEvent<HTMLSelectElement>) => {
+        const to = choices.find((mode) => mode === event.currentTarget.value)
+        if (to !== undefined) access.choose(keeper, to)
+      }}
+    >
+      ${choices.map((mode) => html`<option key=${mode} value=${mode}>${configChoiceWord(KEEPER_NETWORK_FIELD, mode)}</option>`)}
+    </select>
+  `
+}
+
 // ── MicroVM guests ──────────────────────────────────────────────────────
 
 /** The socket code, the socket file's name, and the kind of file found in
@@ -153,6 +187,7 @@ export function microVmRowToneRank(guest: MicroVmGuest): number {
     toneRank(socketWord(guest).tone),
     toneRank(shimWord(guest.shim).tone),
     toneRank(guestSpecWord(guest).tone),
+    toneRank(networkWord(guest.network).tone),
   )
 }
 
@@ -160,7 +195,7 @@ export function dockerRowToneRank(row: DockerKeeper): number {
   return toneRank(networkWord(row.network).tone)
 }
 
-function microVmColumns(onOpen: (keeper: string) => void): readonly SandboxColumn<MicroVmGuest>[] {
+function microVmColumns(onOpen: (keeper: string) => void, access: InternetAccess): readonly SandboxColumn<MicroVmGuest>[] {
   return [
     {
       id: 'name',
@@ -202,6 +237,13 @@ function microVmColumns(onOpen: (keeper: string) => void): readonly SandboxColum
       same: { label: '', word: guestSpecWord },
     },
     {
+      id: 'internet',
+      header: '인터넷 접근',
+      sortable: true,
+      sortValue: (guest) => networkWord(guest.network).text,
+      cell: (guest) => html`<${InternetCell} keeper=${guest.keeper} network=${guest.network} backend=${guest.backend} access=${access} />`,
+    },
+    {
       id: 'actions',
       header: '설정',
       cell: (guest) => html`<${ConfigButton} keeper=${guest.keeper} label="설정 →" onOpen=${onOpen} />`,
@@ -211,10 +253,11 @@ function microVmColumns(onOpen: (keeper: string) => void): readonly SandboxColum
 
 export function MicroVmTable(props: {
   readonly guests: readonly MicroVmGuest[]
+  readonly access: InternetAccess
   readonly onOpen: (keeper: string) => void
   readonly emptyText?: string
 }) {
-  const columns = useMemo(() => microVmColumns(props.onOpen), [props.onOpen])
+  const columns = useMemo(() => microVmColumns(props.onOpen, props.access), [props.onOpen, props.access])
   const sortedGuests = useMemo(() => sortByPriority(props.guests, microVmRowToneRank), [props.guests])
   const states = microVmSegments(props.guests)
   return html`
@@ -418,7 +461,7 @@ export function UnboundTable(props: {
 
 // ── Docker Keepers ──────────────────────────────────────────────────────
 
-function dockerColumns(onOpen: (keeper: string) => void): readonly SandboxColumn<DockerKeeper>[] {
+function dockerColumns(onOpen: (keeper: string) => void, access: InternetAccess): readonly SandboxColumn<DockerKeeper>[] {
   return [
     {
       id: 'keeper',
@@ -430,8 +473,9 @@ function dockerColumns(onOpen: (keeper: string) => void): readonly SandboxColumn
     {
       id: 'network',
       header: '인터넷 접근',
-      cell: (row) => html`<${WordText} word=${networkWord(row.network)} />`,
-      same: { label: '', word: (row) => networkWord(row.network) },
+      sortable: true,
+      sortValue: (row) => networkWord(row.network).text,
+      cell: (row) => html`<${InternetCell} keeper=${row.keeper} network=${row.network} backend=${null} access=${access} />`,
     },
     {
       id: 'actions',
@@ -443,10 +487,11 @@ function dockerColumns(onOpen: (keeper: string) => void): readonly SandboxColumn
 
 export function DockerTable(props: {
   readonly keepers: readonly DockerKeeper[]
+  readonly access: InternetAccess
   readonly onOpen: (keeper: string) => void
   readonly emptyText?: string
 }) {
-  const columns = useMemo(() => dockerColumns(props.onOpen), [props.onOpen])
+  const columns = useMemo(() => dockerColumns(props.onOpen, props.access), [props.onOpen, props.access])
   const sortedKeepers = useMemo(() => sortByPriority(props.keepers, dockerRowToneRank), [props.keepers])
   return html`
     <${SandboxTable}

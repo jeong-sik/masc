@@ -535,11 +535,19 @@ its previous claims are never shortened. The original authority and
 commit checks cover all the measurements. Only the accepted frame
 contributes omissions to the pass.
 
+The first walk offers every eligible slot the full frame. If a wider
+slot is temporarily unavailable, a smaller slot can admit the reduced
+frame now, even with no optional sources left. This favors progress
+over waiting for a wider slot. An accepted classification stands when
+the wider slot returns. The input identifies omitted evidence.
+
 Every slot contributes one final outcome to narrowing. An excess at
 zero neighbors is a size refusal. A missing measurement after an
 earlier excess leaves the slot unanswered. A provider refusal after
 dispatch (including HTTP 413) stands, as do client outcomes, output
-limits and timeouts. None authorize a second generation. This extends
+limits and timeouts. None authorize a second generation during fitting.
+If the request is withdrawn or the host fails before the walk finishes,
+the next pass starts without its uncommitted refusals. This extends
 input fitting at the boundary left open in §11 of the
 [Curator narrowing RFC](../rfc/RFC-curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside.md).
 

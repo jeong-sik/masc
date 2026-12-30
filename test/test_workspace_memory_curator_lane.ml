@@ -933,13 +933,23 @@ let test_singleton_admission ~unavailable () =
       check int "both independent decisions reached the ledger" 2 (claim_count base_path))
 ;;
 
-(* Both slots use the same admission contract. One is sent the full
-   prompt and returns 413. Only the other reports excess before dispatch.
-   Let the search itself supply all four neighbors via a translation. *)
+(* The first slot gets the full prompt and returns 413 or 503. Other
+   slots report excess before dispatch. Let the search itself supply
+   all four neighbors via a translation. *)
 let test_evidence_preflight scenario () =
   with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+  let authority run =
+    if scenario = `Revoked then
+      with_readers base_path (fun _ person set ->
+        set Authz_keeper_event.Shared_pool;
+        run person (fun () -> set Authz_keeper_event.Owner_only))
+    else
+      run "captain" (fun () -> commit_facts ~base_path ~keeper_id:"captain" [])
+  in
+  authority @@ fun keeper_id withdraw ->
   let open Yojson.Safe.Util in
   let sent = "delivered" and measured = "measured" in
+  let smallest = "narrowest" and extra = Atomic.make [] in
   let subject = "야간 입항 허가" in
   let peers = ["Harbor tide"; "Harbor lights"; "Harbor ferry"; "Harbor entry"] in
   let depth = List.length peers in
@@ -962,14 +972,18 @@ let test_evidence_preflight scenario () =
     let target = selected_claims body = [subject] in
     match Curator.Status.read ~base_path with
     | Ok (Some { activity = Walking_lane { stage = Measuring_input id; _ }; _ }) when id = slot ->
-      if slot <> measured || not target then counted limit
+      if not target || slot = sent then counted limit
+      else if slot = smallest then (
+        note extra (evidence input);
+        counted (limit + 1))
       else (
         let (_, kept, _, _) as record = evidence input in
         note readings record;
         match scenario, List.length kept with
         | `Lost, _ when Atomic.get recovered -> counted limit
         | `Lost, 2 -> `OK, "{}"
-        | `Fits, 1 -> counted limit
+        | (`Revoked | `Removed), 2 -> withdraw (); counted limit
+        | (`Fits | `Busy), 1 -> counted limit
         | _ -> counted (limit + 1))
     | Ok (Some { activity = Walking_lane { stage = Dispatching_http id; _ }; _ }) when id = slot ->
       (match subjects with
@@ -980,7 +994,8 @@ let test_evidence_preflight scenario () =
          answer (`Assoc ["searches", `List [search]])
        | `Null ->
          if target then note dispatched (slot, evidence input);
-         if slot = sent && target then too_large else answer (classification_response body)
+         if slot = sent && target then (if scenario = `Busy then overloaded else too_large)
+         else answer (classification_response body)
        | _ -> fail "unexpected plan subjects")
     | _ -> fail "measurement or dispatch should name the active candidate"
   in
@@ -988,27 +1003,34 @@ let test_evidence_preflight scenario () =
     let server = F.start_server ~sw ~net ~clock (F.Reply_with (reply id)) in
     { F.id; base_url = server.base_url }
   in
-  let slots = [sent; measured] in
+  let slots = if scenario = `Refused then [sent; smallest; measured] else [sent; measured] in
   let catalog = F.resolver_snapshot ~requires_token_measurement:true ~source:base_path
       ~context_windows:(List.map (fun id -> id, 65_536) slots) (List.map start slots) in
   let budgets, runtime_observations = List.split (List.map (measured_target catalog) slots) in
   Atomic.set limit (Some (Llm_provider.Input_budget.to_int (List.hd budgets).max_input_tokens));
   ignore (F.publish_registry ~runtime_observations ~lane_id:curator_lane_id ~slot_ids:slots catalog);
-  commit_facts ~base_path ~keeper_id:"port" peers;
+  commit_facts ~base_path ~keeper_id:"pilot" peers;
   run_scene ~sw ~clock ~base_path ~config @@ fun () ->
     check int "the four originals are available" depth (claim_count base_path);
-    after_pass ~clock base_path (fun () -> commit_facts ~base_path ~keeper_id:"captain" [subject]);
+    after_pass ~clock base_path (fun () -> commit_facts ~base_path ~keeper_id [subject]);
     let frames = List.rev (Atomic.get readings) in
     let _, order, _, _ = List.hd frames in
     check (list string) "the plan found the other language" (List.sort String.compare peers)
       (List.sort String.compare order);
     let expected n = subject, List.take n order, depth - n, 1 + n in
-    let sizes = match scenario with `Fits -> [4; 2; 1] | `Refused -> [4; 2; 1; 0] | `Lost -> [4; 2] in
+    let sizes = match scenario with
+      | `Fits | `Busy -> [4; 2; 1]
+      | `Refused -> [4; 2; 1; 0]
+      | `Lost | `Removed | `Revoked -> [4; 2] in
     check bool "each measurement keeps the exact prefix and counts all omissions"
       true (frames = List.map expected sizes);
+    if scenario = `Refused then
+      check bool "both unsent slots must reach the bare subject before a veto" true
+        (List.rev (Atomic.get extra) = frames);
     check int "fitting never repeats the planner" 1 (Atomic.get plans);
     let before = snapshot base_path in
-    check bool "a lost measurement may return on a tick" (scenario = `Lost) before.observation_retry;
+    if scenario <> `Revoked && scenario <> `Removed then
+      check bool "a lost measurement may return on a tick" (scenario = `Lost) before.observation_retry;
     check int "only refusal of the irreducible subject can set it aside"
       (if scenario = `Refused then 1 else 0) (List.length before.set_aside);
     if scenario = `Lost then (
@@ -1016,8 +1038,8 @@ let test_evidence_preflight scenario () =
       Atomic.set recovered true;
       tick ~clock base_path);
     let generations = match scenario with
-      | `Fits -> [measured, expected 1]
-      | `Refused -> []
+      | `Fits | `Busy -> [measured, expected 1]
+      | `Refused | `Removed | `Revoked -> []
       | `Lost -> [measured, expected depth]
     in
     check bool "no generation replay, even after a later tick" true
@@ -1026,7 +1048,7 @@ let test_evidence_preflight scenario () =
     match Curator.Status.read ~base_path with
     | Ok (Some { last_pass = Some pass; _ }) ->
       check int "recorded omissions describe the admitted answer alone"
-        (if scenario = `Fits then depth - 1 else 0) pass.coverage.omitted_neighbors
+        (if scenario = `Fits || scenario = `Busy then depth - 1 else 0) pass.coverage.omitted_neighbors
     | _ -> fail "expected the end of the classification pass"
 ;;
 
@@ -1951,6 +1973,12 @@ let () =
             (test_evidence_preflight `Refused)
         ; test_case "losing a shorter measurement does not turn the previous one into a veto" `Quick
             (test_evidence_preflight `Lost)
+        ; test_case "a second slot can admit a prefix when the full prompt got a 503" `Quick
+            (test_evidence_preflight `Busy)
+        ; test_case "removing the subject during a shorter measurement stops dispatch" `Quick
+            (test_evidence_preflight `Removed)
+        ; test_case "withdrawing the reader during a shorter measurement stops dispatch" `Quick
+            (test_evidence_preflight `Revoked)
         ; test_case "search reset, refusal and recovery leave classification independent" `Quick
             test_search_reset_and_retry
         ; test_case "a source committed during search replaces the old subject before assignment" `Quick

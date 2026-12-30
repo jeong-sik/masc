@@ -368,6 +368,30 @@ let test_a_revised_fact_names_its_previous_claims () =
         | [] | _ :: _ :: _ -> false);
   Alcotest.(check (list string)) "the minimum keeps the accepted previous claim reference"
     ["c-unrelated"] (List.map snd (Request.claim_ids smallest));
+  (* The neighboring member takes the first claim id. After it drops
+     out of the prompt that same local id must name the previous claim. *)
+  let full = get (Request.prepare ~previous_claims ~search:(originals 1 [changed])
+      ~render ~ledger ~current:[changed; shared] ~pending:[changed]
+      ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0)) in
+  let reduced = get (Request.reduce_evidence ~render ~ledger full) in
+  let previous (request : Request.batch) =
+    match member "new_facts" request.input |> to_list with
+    | [row] -> member "previous_claims" row |> to_list |> List.hd
+    | _ -> Alcotest.fail "expected one subject"
+  in
+  let joined value =
+    let decision = `Assoc ["fact_id", `String (local_id reduced changed);
+                           "kind", `String "join_claim"; "value", value] in
+    Decision.decode ~batch:reduced (`Assoc ["decisions", `List [decision]]) in
+  Alcotest.(check bool) "a removed claim id cannot enter the reduced decision" true
+    (Result.is_error (joined (previous full)));
+  Alcotest.(check bool) "the remapped previous claim resolves to the right ledger record" true
+    (match joined (previous reduced) with
+     | Ok plan ->
+       Ledger.assignments plan = [{ Ledger.fact = changed.fact; decision = Ledger.Join_claim "c-unrelated" }]
+     | Error _ -> false);
+  Alcotest.(check bool) "no more context to remove and no additional ranking" true
+    (Request.reduce_evidence ~render ~ledger reduced = Ok None && reduced.index_stats = full.index_stats);
   let answer = `Assoc ["decisions", `List
     [ `Assoc ["fact_id", `String (local_id batch changed); "kind", `String "join_claim"; "value", `String local_claim]
     ; `Assoc ["fact_id", `String (local_id batch second); "kind", `String "exclude"; "value", `String "out of scope"] ]] in

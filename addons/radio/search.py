@@ -1712,7 +1712,7 @@ class TrackSearcher:
                             decider, reference, videos.rows, excluded_ids=unavailable_youtube)
                         if same is None:
                             had_error = True
-                        elif same.row is not None:
+                        elif same.row is not None and same.tier in _FIRST_TIERS:
                             saved = self._commit_youtube_candidates([same.row], actor)
                             if saved:
                                 bundle_ids.append(saved[0]["id"])

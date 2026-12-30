@@ -95,8 +95,35 @@ data=dict(station="MASC Radio",name="방송실의 두 사람" if feature else "�
     sha=sha,driver=trial,run=os.environ["AIR_RUN"],pcm=matches["matching_pcm"],
     pcm_sha=hashlib.sha256(track).hexdigest(),media=raw["tv"],radio=raw["radio"],
     video=video,actual_capture=raw["while_recording"])
+edition=(source/"episode.json").is_file()
+if edition:
+    for file in ["episode.json","episode.ko.vtt","episode.ko.mp4","listener.wav","listening.json","mobile.json",
+                 "readback.vtt","recording/capture.json","onair.json"]:
+        copy(file)
+    heard=load("listening.json")
+    mobile=load("mobile.json")
+    captions=load("episode.json")
+    assert captions["source"]==raw["tv"]["sha256"]
+    for file,digest in [("episode.ko.mp4",captions["movie"]),("listener.wav",heard["sha256"])]:
+        assert hashlib.sha256((show/file).read_bytes()).hexdigest()==digest
+    assert not mobile["errors"] and not mobile["programmeGaps"] and mobile["selected"]==len(chapters)
+    for i,row in enumerate(mobile["turns"]):
+        assert row["label"] and chapters[i]["title"] in row["label"] and row["name"]==chapters[i]["speaker"]
+        shot=f"listener-{i+1}.png"
+        copy(shot)
+        chapters[i]["listener"]=shot
+    gap=captions["pause"]
+    assert gap in raw["tv"]["intervals_s"]["silence"] and gap[1]>gap[0]
+    lo,hi=round(48000*(gap[0]-1.5)),round(48000*(gap[1]+1.5))
+    assert 0<lo<hi<len(stereo)
+    profile=[max(stereo[k:k+480]) for k in range(lo,hi,480)]
+    selected=raw["tv"]["intervals_s"]["silence"].index(gap)
+    overlap=raw["input_overlaps"]["tv"][selected]
+    data.update(name="사라진 3초",episode=dict(pause=gap,start=lo/48000,end=hi/48000,
+        waveform=profile,aligned=overlap,rate=heard["rate"],samples=heard["samples"],count=heard["snapshots"],
+        gaps=mobile["programmeGaps"],startup=mobile["missing"],inputs=len(raw["input_silence"]["intervals"])))
 text=json.dumps(data,allow_nan=False,ensure_ascii=False,indent=2)
 (show/"cues.json").write_text(text+"\n")
-template=Path(__file__).with_name("feature.html" if feature else "replay.html").read_text()
+template=Path(__file__).with_name("episode.html" if edition else "feature.html" if feature else "replay.html").read_text()
 (show/"index.html").write_text(template.replace("/*REPLAY_DATA*/",text.replace("<","\\u003c")))
 print(dict(when=data["recorded"],source=sha,pcm=data["pcm_sha"],video=video,chapters=[(k["from_s"],k["to_s"]) for k in chapters]))

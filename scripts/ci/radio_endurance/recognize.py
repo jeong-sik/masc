@@ -2,7 +2,8 @@
 import hashlib,json,os,subprocess,sys,time,unicodedata
 from pathlib import Path
 root,cli,models,out=map(Path,sys.argv[1:])
-recording=root/"recording"/"radio.m4a"
+mobile=os.environ.get("SOURCE_AUDIO")=="listener"
+recording=root/"listener.wav" if mobile else root/"recording"/"radio.m4a"
 assert (root/"source.txt").read_text().splitlines()[0]==os.environ["SOURCE"]
 def digest(file):
     with file.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
@@ -24,7 +25,8 @@ for model in ["small","large-v3-turbo-q5_0"]:
     checks[model]=dict(model_sha256=digest(weights),wall_s=wall,text="".join(q["text"] for q in result["transcription"]).strip())
     print(model,wall,checks[model]["text"],flush=True)
 cue=json.loads((root/"cues.json").read_text())
-assert cue["radio"]["sha256"]==digest(recording)
+evidence=json.loads((root/"listening.json").read_text()) if mobile else cue["radio"]
+assert evidence["sha256"]==digest(recording)
 def normalize(text):
     return "".join(c.lower() for c in unicodedata.normalize("NFC",text) if c.isalnum())
 def compare(a,b):
@@ -66,3 +68,23 @@ write("recognition.json",dict(source=cue["sha"],programme=cue["run"],viewer=os.e
     recording_sha256=digest(recording),wav_sha256=digest(audio),reference_characters=len(reference),
     recognizer=os.environ["ASR_VERSION"],weights=os.environ["WEIGHTS"],models=checks))
 assert len(script)==(12 if (root/"streams.json").is_file() else 5) and all(s["text"] for s in checks.values())
+
+if not mobile and (root/"listener.wav").is_file():
+    other=out/"listener"
+    other.mkdir()
+    subprocess.run([sys.executable,"-B",__file__,root,cli,models,other],
+        env={**os.environ,"SOURCE_AUDIO":"listener"},check=True)
+    received=json.loads((other/"recognition.json").read_text())
+    assert received["source"]==cue["sha"] and received["reference_characters"]==len(reference)
+    delta={}
+    for model,capture in checks.items():
+        third=received["models"][model]
+        aligned,distance=compare(normalize(capture["text"]),normalize(third["text"]))
+        pairs=[]
+        for tv,phone in zip(capture["turns"],third["turns"],strict=True):
+            assert tv["speaker"]==phone["speaker"] and tv["expected"]==phone["expected"]
+            pairs.append(dict(speaker=tv["speaker"],hls=tv["edits"],mobile=phone["edits"],
+                transcript_distance=compare(tv["recognized"],phone["recognized"])[1]))
+        delta[model]=dict(full_transcript_distance=distance,pairs=pairs,hls=capture["edits"],mobile=third["edits"])
+    write("difference.json",delta)
+    print("distances",delta)

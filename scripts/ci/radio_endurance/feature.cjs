@@ -26,6 +26,7 @@ async function exercise(browser,name,width,height){
     await page.goto(pathToFileURL(path.join(show,"index.html")).href);
     const info=JSON.parse(await fs.readFile(path.join(show,"cues.json"),"utf8")), cues=info.chapters;
     assert([5,12].includes(cues.length));
+    const subtitles=cues.length+(info.episode?1:0)
     await page.waitForFunction(desired=>document.querySelectorAll(".step").length===desired&&
       [...document.images].every(n=>n.complete&&n.naturalWidth>0)&&document.querySelector("#tv").readyState>0&&
       [...document.querySelectorAll("video,audio")].every(p=>p.readyState>0),cues.length,{timeout:18000});
@@ -52,6 +53,17 @@ async function exercise(browser,name,width,height){
       assert(point.at<cue.to_s && point.onlyOne===1 && !point.muted && point.pageWidth<=width);
       assert.equal(point.active,cue.title);
       assert.equal(point.words,cue.text);
+      if(info.episode){
+        const shots=await page.evaluate(async()=>{
+          const pair=["desk-shot","phone-shot"].map(x=>document.getElementById(x))
+          await Promise.all(pair.map(img=>img.decode()))
+          return pair.map(img=>[img.getAttribute("src"),img.naturalWidth,img.naturalHeight])
+        })
+        assert.equal(shots[0][0],cue.image)
+        assert.equal(shots[1][0],cue.listener)
+        assert(shots.every(a=>a[1]>0&&a[2]>0))
+        point.shots=shots
+      }
       row.jumps.push(point);
       if(i===1){
         await image("rain");
@@ -72,7 +84,7 @@ async function exercise(browser,name,width,height){
           track.mode="showing";
           return {n:track.cues.length,shown:track.activeCues[0]?.text};
         });
-        assert.equal(row.captions.n,cues.length);
+        assert.equal(row.captions.n,subtitles);
         assert(row.captions.shown.includes(cue.text));
         await page.evaluate(()=>document.querySelector("#tv").textTracks[0].mode="hidden");
       }
@@ -103,9 +115,27 @@ async function exercise(browser,name,width,height){
         const m=await measure()
         assert(m.onlyOne===0 && m.paused && m.kind===tag)
         const captions=await page.evaluate(name=>[...document.getElementById(name).textTracks].map(t=>t.cues?.length),tag)
-        assert(captions.includes(cues.length))
+        assert(captions.includes(subtitles))
         row.routes.push(m)
       }
+    }
+    if(info.episode){
+      await page.click("#av")
+      await page.click("#listen-pause")
+      await page.waitForFunction(t=>{
+        const p=document.getElementById("tv")
+        return !p.paused&&!p.seeking&&p.currentTime>t+.25&&document.getElementById("person").textContent==="쉼"
+      },info.episode.pause[0],{timeout:8000})
+      row.quiet=await measure()
+      assert.equal(row.quiet.onlyOne,1)
+      assert(row.quiet.at<info.episode.pause[1]&&row.quiet.pageWidth<=width)
+      await image("quiet")
+      await page.waitForFunction(t=>{
+        const p=document.getElementById("tv")
+        return !p.paused&&p.currentTime>t+.2&&document.getElementById("person").textContent!=="쉼"
+      },info.episode.pause[1],{timeout:8000})
+      row.resumed=await measure()
+      assert.equal(row.resumed.words,cues[5].text)
     }
     await page.evaluate(()=>document.querySelector("#tv").pause());
     await page.click("#sound");

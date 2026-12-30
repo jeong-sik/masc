@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -22,7 +22,7 @@ printf 'built' > "$output"
 case $output in */"\${REFUSE:-none}") exit 1 ;; esac
 `)
   await chmod(join(bin, 'xcrun'), 0o755)
-  const install = (refuse, command = script) => spawnSync(process.execPath, [command, 'install', runtime],
+  const install = (refuse, command = script, ...previous) => spawnSync(process.execPath, [command, 'install', runtime, ...previous],
     { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, REFUSE: refuse ?? '' } })
   return { root, runtime, install }
 }
@@ -53,6 +53,41 @@ test('an install started through a linked folder adds the programs', async t => 
   const result = install(undefined, join(root, 'linked', 'native-programs.mjs'))
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual((await readdir(runtime)).sort(), Object.keys(programs).sort())
+})
+
+// Stands in for a program of the install before: it starts, and refuses the command.
+const kept = '#!/bin/sh\nexit 1\n'
+
+test('an update compiles only the programs whose sources changed or that no longer start', async t => {
+  const { root, runtime, install } = await installation(t)
+  const previous = join(root, 'previous')
+  await mkdir(previous)
+  await cp(script, join(previous, 'native-programs.mjs'))
+  await cp(join(dirname(script), 'native'), join(previous, 'native'), { recursive: true })
+  for (const name of Object.keys(programs)) await writeFile(join(previous, name), kept, { mode: 0o755 })
+  await appendFile(join(previous, 'native/MidiInput.swift'), '\n')
+  await rm(join(previous, 'music-cubase'))
+  await writeFile(join(previous, 'music-transport'), '')
+  await writeFile(join(previous, 'music-midi'), 'not a program')
+  const result = install(undefined, script, previous)
+  assert.equal(result.status, 0, result.stderr)
+  const contents = {}
+  for (const name of await readdir(runtime)) contents[name] = await readFile(join(runtime, name), 'utf8')
+  const expected = Object.fromEntries(Object.keys(programs).map(name => [name, kept]))
+  assert.deepEqual(contents, { ...expected, 'music-midi-input': 'built', 'music-cubase': 'built',
+    'music-transport': 'built', 'music-midi': 'built' })
+})
+
+test('an update whose compile commands changed compiles every program', async t => {
+  const { root, runtime, install } = await installation(t)
+  const previous = join(root, 'previous')
+  await mkdir(previous)
+  await cp(join(dirname(script), 'native'), join(previous, 'native'), { recursive: true })
+  await writeFile(join(previous, 'native-programs.mjs'), '// other commands\n')
+  for (const name of Object.keys(programs)) await writeFile(join(previous, name), kept, { mode: 0o755 })
+  const result = install(undefined, script, previous)
+  assert.equal(result.status, 0, result.stderr)
+  for (const name of Object.keys(programs)) assert.equal(await readFile(join(runtime, name), 'utf8'), 'built', name)
 })
 
 test('a harness cannot replace a source its program does not hold', () => {

@@ -101,7 +101,13 @@ fi
 case $(uname -s) in
   Darwin)
     if xcrun --find swiftc >/dev/null 2>&1; then
-      node "$support_dir/native-programs.mjs" install "$support_dir"
+      # The link still names the bundle installed before this one. A program
+      # whose sources did not change is copied from there.
+      previous=
+      if [ -L "$prefix/masc-alphatex" ]; then
+        previous=$(cd "$prefix" && cd "$(dirname "$(readlink masc-alphatex)")" 2>/dev/null && pwd) || previous=
+      fi
+      node "$support_dir/native-programs.mjs" install "$support_dir" ${previous:+"$previous"}
     else
       printf '%s\n' 'Recording, native playback and MIDI devices require the Xcode command-line tools; score viewing remains available.' >&2
     fi ;;

@@ -39,7 +39,7 @@ describe('following a delegation at the original reply', () => {
     }
     const assistant: ChatTranscriptEntry = { role: 'assistant', id: 'answer', ts: 2, turnRef: turn, content: 'Sent' }
     const visible = [assistant, { ...assistant, id: 'echo' }].map(msg => ({ msg, blocks: parseChatMessageBlocks(msg) }))
-    expect([...delegationAnchors([tool, tool, assistant], visible, true)]).toEqual(['answer'])
+    expect([...delegationAnchors([tool, tool, assistant], visible, true)]).toEqual([['answer', 'turn']])
     expect(delegationAnchors([tool, assistant], visible, false).size).toBe(0)
     expect(delegationAnchors([tool, assistant], [], true).size).toBe(0)
     expect(delegationAnchors([
@@ -48,7 +48,7 @@ describe('following a delegation at the original reply', () => {
     ], visible, true).size).toBe(0)
     const inline = { ...assistant, toolCalls: [{ name: 'masc_keeper_delegate' }] }
     expect([...delegationAnchors([inline], [{ msg: inline, blocks: parseChatMessageBlocks(inline) }], true)])
-      .toEqual(['answer'])
+      .toEqual([['answer', 'turn']])
   })
 
   it('joins only visible, execution-backed autonomous steps without needing an assistant body', () => {
@@ -61,9 +61,112 @@ describe('following a delegation at the original reply', () => {
       return { msg, blocks: parseChatMessageBlocks(msg) }
     }
     const rows = [autonomous('trace#10'), autonomous('trace#11', 'exec-2')]
-    expect([...delegationAnchors([], rows, true)]).toEqual(['trace#11'])
+    expect([...delegationAnchors([], rows, true)]).toEqual([['trace#11', 'turn']])
     expect(delegationAnchors([], rows, false).size).toBe(0)
     expect(delegationAnchors([], [], true).size).toBe(0)
+  })
+
+  it('requires the same delivery and native request to follow an approval', () => {
+    const tool = (id: string): ChatTranscriptEntry => ({
+      role: 'tool', id: 'tool', ts: 1, turnRef: turn, toolName: 'masc_keeper_delegate', content: '{}',
+      deliveryProvenance: {
+        delivery_key: { kind: 'operation', operation_id: id },
+        transcript_slot: { kind: 'tool_delivery', ordinal: 1 },
+      },
+    })
+    const waiting: ChatTranscriptEntry = {
+      role: 'assistant', id: 'w', ts: 2, turnRef: turn, content: 'OK',
+      deliveryProvenance: {
+        delivery_key: { kind: 'operation_native', operation_id: 'first', continuation_id: 'run' },
+        transcript_slot: { kind: 'terminal_result' },
+      },
+    }
+    const entries = [{ msg: waiting, blocks: parseChatMessageBlocks(waiting) }]
+    expect(delegationAnchors([tool('first')], entries, true).get('w')).toBe('waiting')
+    expect(delegationAnchors([tool('other')], entries, true).get('w')).toBe('turn')
+    expect(delegationAnchors([tool('first')], entries, false).size).toBe(0)
+  })
+
+  it('loads a later turn and its reply only on their own clicks and drops both on lost access', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const calls: object[] = []
+    const keeper = 'alpha'
+    const later = 'another-trace#511'
+    const parent = { keeper, turn, followApproval: true }
+    const child = { keeper, turn: later, followApproval: false }
+    const selected = { keeper, turn: later, peer: 'beta', operation, execution: 'beta#6' }
+    let allowed = true
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) return json({ messages: [
+        { id: 'request', role: 'user', ts: 1, content: 'Check',
+          delivery_key: { kind: 'operation', operation_id: 'first' }, transcript_slot: { kind: 'accepted_user' } },
+        { id: 'call', role: 'tool', ts: 2, turn_ref: turn, tool_call_name: 'masc_keeper_delegate', content: '{}',
+          delivery_key: { kind: 'operation', operation_id: 'first' }, transcript_slot: { kind: 'tool_delivery', ordinal: 1 } },
+        { id: 'wait', role: 'assistant', ts: 3, turn_ref: turn, content: 'Waiting',
+          delivery_key: { kind: 'operation_native', operation_id: 'first', continuation_id: 'run' },
+          transcript_slot: { kind: 'terminal_result' } },
+      ], has_more: false, next_cursor: null })
+      if (url.includes('/chat/operations')) return json(queuedOperations())
+      if (url.endsWith('/graphql') && init?.method === 'POST') {
+        const { operationName, variables } = JSON.parse(String(init.body))
+        if (operationName === 'KeeperTurnCollaborationQuery' || operationName === 'KeeperChatDelegationReplyQuery') {
+          calls.push(variables)
+          if (init.cache !== 'no-store' || !allowed) return json({ data: { keeperTurnCollaboration: null } })
+          if (operationName === 'KeeperChatDelegationReplyQuery') return reply('Returned after approval')
+          if (variables.turn === later) return status([done])
+          return json({ data: { keeperTurnCollaboration: {
+            branches: [], partial: false, approvalHandoff: { pending: false, turns: [span(later)] },
+          } } })
+        }
+      }
+      return json({ rows: [] })
+    }))
+    const screen = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper({ name: keeper })}
+      onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const open = await screen.findByRole('button', { name: '이 턴의 위임 보기' })
+    expect(open.closest('article')?.querySelector('.kp-msg-body')?.textContent).toContain('Waiting')
+    expect(screen.getByRole('button', { name: '후속 턴 #511 보기' }).title).toBe(later)
+    expect(screen.queryByRole('list', { name: '위임한 작업' })).toBeNull()
+    expect(calls).toEqual([parent])
+    fireEvent.click(open)
+    const show = await screen.findByRole('button', { name: '동료 답변 보기' })
+    expect(calls).toEqual([parent, child])
+    fireEvent.click(show)
+    const text = await screen.findByRole('region', { name: 'beta의 답변' })
+    expect(text.textContent).toBe('Returned after approval')
+    expect(calls).toEqual([parent, child, selected])
+    allowed = false
+    fireEvent.click(screen.getByRole('button', { name: '위임 기록 새로고침' }))
+    await waitFor(() => expect(text.isConnected).toBe(false))
+    expect(open.isConnected).toBe(false)
+    expect(calls).toEqual([parent, child, selected, parent])
+  })
+
+  it('refreshes an outstanding decision and refuses ambiguous, cyclic and malformed turn references', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    let handoff = { pending: true, turns: [] as ReturnType<typeof span>[] }
+    vi.stubGlobal('fetch', vi.fn(async () => json({ data: { keeperTurnCollaboration: {
+      branches: [], partial: false, approvalHandoff: handoff,
+    } } })))
+    const source = { keeper: 'alpha', turn, epoch: currentSessionEpoch(), openTurn: vi.fn(), followApproval: true }
+    const screen = render(html`<${KeeperChatDelegations} source=${source} />`)
+    await screen.findByText('아직 후속 턴이 확인되지 않은 결정이 있습니다.')
+    const next = span('direct#52')
+    const refresh = () => fireEvent.click(screen.getByRole('button', { name: '위임 기록 새로고침' }))
+    for (const turns of [[next, next], [span(turn)], [span('bad-ref')]]) {
+      handoff = { pending: false, turns: [next] }
+      refresh()
+      fireEvent.click(await screen.findByRole('button', { name: '후속 턴 #52 보기' }))
+      expect(source.openTurn).toHaveBeenCalledWith(next.turnRef)
+      handoff = { pending: false, turns }
+      refresh()
+      await screen.findByRole('alert')
+      expect(screen.queryByRole('button', { name: '이 턴의 위임 보기' })).toBeNull()
+    }
+    handoff = { pending: false, turns: [] }
+    refresh()
+    await waitFor(() => expect(screen.queryByRole('button')).toBeNull())
   })
 
   it('follows both sides on sight, stops waiting on cancellation and requests only the selected reply', async () => {
@@ -123,7 +226,8 @@ describe('following a delegation at the original reply', () => {
     const states = () => within(list).getAllByRole('listitem').map(row => row.dataset.state)
     expect(states()).toEqual(['RUNNING', 'FAILED', 'CANCELLED'])
     expect(within(list).getAllByText('요청자 수신 미확인')).toHaveLength(2)
-    expect(calls).toEqual([{ operationName: 'KeeperTurnCollaborationQuery', variables: { keeper: 'alpha', turn }, cache: 'no-store' }])
+    expect(calls).toEqual([{ operationName: 'KeeperTurnCollaborationQuery',
+      variables: { keeper: 'alpha', turn, followApproval: false }, cache: 'no-store' }])
     const succeeded = (name: string) => observer?.enqueue(new TextEncoder().encode(
       'data: ' + JSON.stringify({ type: 'keeper_turn_succeeded', name, elapsed_ms: 22, ts_unix: 18 }) + '\n\n'))
     edge = { ...done, returns: [] }

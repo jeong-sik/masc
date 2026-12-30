@@ -752,6 +752,65 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     expect(logins).toBe(2)
   })
 
+  it.each(['verified', 'failed'] as const)('keeps the newer manual check warning when the earlier check is %s', async outcome => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const first = 'pa-first'
+    const next = 'pa-next'
+    const requests: unknown[] = []
+    let finishFirst!: (response: Response) => void
+    const firstReply = new Promise<Response>(resolve => { finishFirst = resolve })
+    const failed = (account: string, message: string) => {
+      const valid = verifiedBody(`${account}.gpt-5-codex`, account)
+      return jsonResponse({
+        ...valid,
+        verification: {
+          ...valid.verification,
+          status: 'failed',
+          observed_model: null,
+          checks: { response: false, tool_called: false, tool_roundtrip: false },
+          failure: { code: 'key_refused', message, detail: null },
+        },
+        runtime: null,
+      })
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/setup/accounts/verify' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body))
+        requests.push(body)
+        return body.provider_account_id === first ? firstReply : failed(next, 'Newer account refused the key.')
+      }
+      const operation = graphqlOperation(url, init)
+      if (operation === 'ProviderAccountsReadQuery') {
+        const accounts = [first, next].map(providerAccountId =>
+          ({ providerAccountId, integrationId: 'openai_codex', kind: 'KEY_READABLE', blocked: null }))
+        return jsonResponse({ data: { providerAccounts: { accounts, runtimes: [] } } })
+      }
+      if (operation === 'IntegrationsReadQuery') {
+        return jsonResponse({ data: { personIntegrations: [CODEX_INTEGRATION_GQL] } })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${ProviderAccountsTab} />`, { container })
+    const row = (id: string) => container.querySelector<HTMLElement>(`[data-provider-account-ref="${id}"]`)!
+    const warning = () => container.querySelector('[role="alert"]')?.textContent
+    await vi.waitFor(() => expect(row(next)).toBeTruthy())
+    await runCheck(row(first))
+    await vi.waitFor(() => expect(requests).toEqual([codexCheck(first)]))
+    await runCheck(row(next))
+    await vi.waitFor(() => expect(warning()).toContain('Newer account refused the key.'))
+    expect(shellToasts.peek().at(-1)?.message).toContain('Newer account refused the key.')
+    const before = shellToasts.peek()
+    finishFirst(outcome === 'verified'
+      ? jsonResponse(verifiedBody(`${first}.gpt-5-codex`, first))
+      : failed(first, 'Earlier account refused the key.'))
+    await vi.waitFor(() => expect(row(first).getAttribute('aria-busy')).toBeNull())
+    expect(warning()).toContain('Newer account refused the key.')
+    expect(shellToasts.peek()).toEqual(before)
+    expect(requests).toEqual([codexCheck(first), codexCheck(next)])
+  })
+
   it('surfaces HTTP 200 verification failure/unavailable/malformed payloads as errors instead of green success toast', async () => {
     authSession.value = makeSignedInSession({
       accountId: 'user-verify-1',

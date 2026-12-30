@@ -74,6 +74,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
   const [keyForm, setKeyForm] = useState<KeyForm | null>(null)
   const [busyRefs, setBusyRefs] = useState<ReadonlySet<string>>(() => new Set())
   const busyRefsRef = useRef<Set<string>>(new Set())
+  const latestCheck = useRef(0)
   /* Apart from `busyRefs`: a check or a removal can end while a key is still being saved. */
   const [savingKey, setSavingKey] = useState(false)
   const savingKeyRef = useRef(false)
@@ -144,10 +145,12 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     const acctId = (providerAccountId ?? '').trim()
     const account = phraseOf(providerId, acctId)
     if (!acctId) {
+      latestCheck.current += 1
       setBanner(resolveCopy({ ko: `${account}을 찾지 못해 검증하지 않았습니다.`, en: `${account} was not found, so it was not checked.` }))
       return
     }
     if (!beginBusyRef(acctId)) return
+    const check = ++latestCheck.current
     const startEpoch = currentSessionEpoch()
     setBanner(null)
     const model = askedName(choice)
@@ -167,9 +170,9 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
         },
       )
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      if (loginOwner?.aborted) {
+      if (latestCheck.current !== check || loginOwner?.aborted) {
         // The account still needs a fresh observation. The banner and
-        // completion notification now belong to another login.
+        // completion notification belong to the current check or login.
         void loadProviderAccounts('manual')
         return
       }

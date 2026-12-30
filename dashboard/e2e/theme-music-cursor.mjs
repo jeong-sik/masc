@@ -163,25 +163,16 @@ async function checkTrackScroll(page, pick, directory) {
     const length = await scroll.evaluate(el => el.scrollHeight - el.clientHeight)
     assert(length > 0)
     await page.mouse.wheel(0, length + 1)
-    // WebKit glides on for the last pixel after the end is in sight.
-    await page.waitForFunction(el => new Promise(resolve => {
-      const { scrollTop } = el
-      requestAnimationFrame(() => requestAnimationFrame(() =>
-        resolve(scrollTop === el.scrollTop && scrollTop + el.clientHeight >= el.scrollHeight - 1)))
-    }), viewport)
+    await page.waitForFunction(el => el.scrollTop + el.clientHeight >= el.scrollHeight - 1, viewport)
     await last.waitFor({ state: 'attached' })
     const hit = () => last.evaluate(el => {
       const bounds = el.getBoundingClientRect()
       const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2
-      const over = document.elementFromPoint(x, y)
-      return { x, y, top: el.closest('[data-overview=scroll]').scrollTop, over: over?.dataset.overview ?? over?.className }
+      return { x, y, top: el.closest('[data-overview=scroll]').scrollTop,
+        visible: el.contains(document.elementFromPoint(x, y)) }
     })
-    let before = await hit()
-    for (let tries = 0; before.over !== 'cell' && tries < 20; tries++) {
-      await page.waitForTimeout(50)
-      before = await hit()
-    }
-    assert.equal(before.over, 'cell', JSON.stringify(before))
+    const before = await hit()
+    assert(before.visible)
     await page.mouse.click(before.x, before.y)
     assert.equal(await pick('track').inputValue(), String(tracks - 1))
     assert.equal(await pick('bar').inputValue(), '2')

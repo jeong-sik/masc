@@ -38,6 +38,7 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   reviewOffHint: '검토 단계가 없습니다.',
   personalRules: '개인 Keeper는 초대만으로 승인 규칙이 생기지 않습니다. 승인이 필요하면 운영자에게 Patchbay에서 대상 작업을 고르고 패치를 켜서 저장해 달라고 요청하세요.',
   sharedMemory: SLACK_GUEST_MEMORY_NOTICE,
+  reviewMemory: '이 Keeper의 기억 확인 (새 탭)',
   guestMore: '초대하는 방법과 승인 규칙',
   owner: '주인',
   guests: '초대 손님',

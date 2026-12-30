@@ -1721,6 +1721,26 @@ check that the server and dashboard versions match. For a temporary
 failure, **다시 시도** requests the same captured page. Neither action runs a
 new memory search.
 
+### Check which memories went into a request
+
+Under **Keepers → Memory → 최근 대화**, choose a range of 10 or 100 captured
+turns. The buttons under **일반 기억 묶음** count each turn with ordinary
+fact IDs once. Choose a button to see the facts in those turns and open a
+conversation. Choose the same button again to include all conversations.
+
+- **전체 전달** means the client host sent the entire recall block.
+- **이전 전달로 생략** means it relied on an earlier delivery and skipped
+  that block on this turn.
+- **일부 전달** leaves the individual facts that reached the client unknown.
+- **전달 미확인** means the capture lists facts but there is no confirmed
+  action for that block. A fresh session can have this status.
+
+**기억 조립본 보기** shows what MASC prepared. A retry can replace that
+capture. Refresh the memory list if the open copy and the list disagree.
+Use **자주 찾은 기억** for searches, including facts found only by a tool.
+A capture, a delivery decision and a search each record a different step.
+None establishes that a fact changed the answer.
+
 ### Correct a memory
 
 In **Keepers → Memory**, open a fact and choose **고치기**, or choose it in the table under **자세히 보기**. Change the text and select **저장**. The corrected text is available for the next turn. It may fall outside the digest, so use current memory search to confirm it. The journal keeps the old text, and **바뀐 기억** shows the two side by side. An Admin can correct the memories of an operator’s Keeper. Only the owner can correct those of a personal Keeper.

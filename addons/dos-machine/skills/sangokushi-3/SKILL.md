@@ -83,6 +83,8 @@ field, look for the reason. Typing the answer one key at a time does not change 
 
 - The number is outside the range in the question.
 - A red option or officer cannot be chosen: used this month, or not possible now.
+- The choice fits nobody there: at 임명, `5` (태수) for 30.계양, whose only officer
+  was its 태수. Two empty `enter` led to the command prompt.
 - The game refuses the number of a city without an arrow on the map. At `어느 곳의
   정보를 보겠습니까(1-46)?` `["4","6","enter"]` opened 46; 37 has no arrow and was
   asked again four times out of four, one key per call. From the 도시정보 window
@@ -252,14 +254,10 @@ and `FMDRV.COM`. A missing `ENDSTIL.DAT` produced `END.EXE : file access failure
 in an earlier installation. Confirm the inventory instead of assuming every
 copy of the game includes the ending data.
 
-A separate native-worker probe on source
-`1632107405d574726b90f0ac918ceeaf98ddbbcb` used ordinary DOS `EXEC` calls to load
-the sound driver and unchanged ending executable. It displayed character
-scenes, Korean narrative and the copyright screen, then exited with code 0
-after Space on that screen. This verifies the renderer and assets, not a
-winning campaign or the normal `MAIN.EXE` transition into the ending. Continue
-normal play through `KOEI.COM`; directly loading `END.EXE` does not reproduce
-the parent process and resident-driver setup.
+A separate probe loaded the sound driver and the unchanged ending executable with
+DOS `EXEC` calls: character scenes, Korean narrative, the copyright screen, then exit
+code 0 after Space. This verifies the assets, not a winning campaign. Continue through
+`KOEI.COM`: `END.EXE` alone lacks its parent process and resident driver.
 
 In the observed game where every ruler's clan died out, the KOEI copyright
 screen appeared and a key exited.
@@ -277,6 +275,8 @@ This Skill is split so each file fits one inline `keeper_skill` read
 argument only when the situation matches; every file is an observation log
 in the same sense as the sections above.
 
-- `references/turn-management.md` — Turn management: recruiting and assigning officers, training orders at month progression, development orders and the month report, cancelling an undersupplied expedition and buying food
-- `references/battle-commands.md` — Battle commands and information: the battle command set, battle information and the input device
-- `references/battle-campaigns.md` — Sieges, captures and defence: castle capture and forced retreat, manual siege and reinforcements, field victory then city capture, defending a captured city
+- `references/reading-the-realm.md` — For a new year and before an expedition: empty
+  and delegated cities, a target's neighbours
+- `references/turn-management.md` — recruiting and assigning officers, training orders at month progression, development orders and the month report, cancelling an undersupplied expedition and buying food
+- `references/battle-commands.md` — the battle command set, battle information and the input device
+- `references/battle-campaigns.md` — castle capture and forced retreat, manual siege and reinforcements, field victory then city capture, defending a captured city

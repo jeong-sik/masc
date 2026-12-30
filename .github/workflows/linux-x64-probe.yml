@@ -4499,7 +4499,7 @@ jobs:
 
   radio-comment:
     if: inputs.target == 'radio-comment'
-    name: Distinguish breaks from gaps on the private daily desk
+    name: Measure final review delivery, recording and time until playout on the daily desk
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     permissions:
@@ -4547,7 +4547,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/radio"
           PY="$RUNNER_TEMP/radio/bin/python"
           "$PY" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
-          D="$PWD/driver/scripts/ci/radio_endurance/gaps.py"
+          D="$PWD/driver/scripts/ci/radio_endurance/stages.py"
           ( cd previous && "$PY" -B -I "$D" "$OUT" before ) 2>&1 | tee "$OUT/before.log"
           "$PY" -B -I "$D" "$OUT" after 2>&1 | tee "$OUT/after.log"
           "$PY" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_daily_studio.py 2>&1 | tee "$OUT/unit.log"
@@ -4560,7 +4560,7 @@ jobs:
           corepack enable && corepack prepare pnpm@12.26.0 --activate
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
-          cp ../driver/scripts/ci/radio_endurance/gaps.cjs .proof.cjs
+          cp ../driver/scripts/ci/radio_endurance/stages.cjs .proof.cjs
           node .proof.cjs "$OUT" 2>&1 | tee "$OUT/browser.log"
       - name: Save the timing reports and the private desk example
         if: ${{ !cancelled() }}

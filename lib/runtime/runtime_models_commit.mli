@@ -67,9 +67,11 @@ type unasked_step =
       }  (** Nothing can call the account. *)
 
 val runtime_of_step :
+  ?include_in_use:bool ->
   content:string ->
   Runtime_schema.config ->
   Runtime_schema.order_step ->
   (asked_step, unasked_step) result
 (** What it takes to ask a step. The file, [content] and what the loader reads
-    of it, need not hold the step; nothing is written or published. *)
+    of it, need not hold the step; nothing is written or published.
+    [include_in_use] defaults to [true] and looks up related live runtimes. *)

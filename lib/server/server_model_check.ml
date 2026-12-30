@@ -58,12 +58,12 @@ let request_of_body body =
 type prepared =
   { settings : settings
   ; wanted : Runtime_schema.order_step list
-  ; identity : (string * Yojson.Safe.t) list
+  ; identity : (string * Yojson.Safe.t) list option
   }
 
 let prepare settings { steps; guard } =
   match guard with
-  | Unpinned -> Some { settings; wanted = steps; identity = [] }
+  | Unpinned -> Some { settings; wanted = steps; identity = None }
   | Pinned { check_id; expected_revision } ->
     let module Projection = Runtime_config_projection in
     let revision = Projection.config_source_revision_of_text settings.content in
@@ -74,7 +74,7 @@ let prepare settings { steps; guard } =
         ; "source_revision", `String (Projection.config_source_revision_to_string revision)
         ]
       in
-      Some { settings; wanted = steps; identity })
+      Some { settings; wanted = steps; identity = Some identity })
     else None
 ;;
 
@@ -187,11 +187,15 @@ let not_asked ~identity ~step refusals : Yojson.Safe.t =
 ;;
 
 let run ~env ~say { settings = { content; config }; wanted = steps; identity } =
+  (* A pinned check answers for the connection it actually asks. The live
+     registry may already associate the same binding ID with a new connection. *)
+  let include_in_use = Option.is_none identity in
+  let identity = Option.value identity ~default:[] in
   let runtime_of step wanted =
     (* Each is planned on the whole file; the server's other fibers go on
        between them. *)
     Eio.Fiber.yield ();
-    match Runtime_models_commit.runtime_of_step ~content config wanted with
+    match Runtime_models_commit.runtime_of_step ~include_in_use ~content config wanted with
     | Ok asked -> Either.Right (step, asked)
     | Error (Cannot_be_asked refusals) -> Either.Left (not_asked ~identity ~step refusals)
     | Error (Account_unread { account; why }) ->

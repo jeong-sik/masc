@@ -951,6 +951,73 @@ steps = [{ service = "own", model = "small" }]
     check (list bool) "and neither has it blocked" [ false; false ] (List.map failed called))
 ;;
 
+let test_pinned_check_keeps_replacement_refusal () =
+  with_variable "MASC_TEST_OLD_CHECK_KEY" "old-fixture-key"
+  @@ fun () ->
+  with_variable "MASC_TEST_NEW_CHECK_KEY" "new-fixture-key"
+  @@ fun () ->
+  with_route (fun { fx; post; write; serve; base_path; _ } ->
+    let old_calls = ref 0 in
+    let old_endpoint = serve (fun path body -> incr old_calls; model path body) in
+    let new_endpoint = serve (fun _ _ -> fail "the replacement must not be called") in
+    let settings_at endpoint key =
+      match Astring.String.cut ~sep:"\n[providers.first]" (file_at (endpoint ^ "/v1")) with
+      | Some (own, rest) ->
+        Printf.sprintf "%s\ncredentials = { type = \"env\", key = \"%s\" }\n\n[providers.first]%s"
+          own key rest
+      | None -> fail "the fixture has no first provider"
+    in
+    let before = settings_at old_endpoint "MASC_TEST_OLD_CHECK_KEY" in
+    write before;
+    let headers = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+    let status, loaded = post ~headers (request ~on:before (`List [])) in
+    check int (Yojson.Safe.to_string loaded) 200 status;
+    let scope () =
+      match Runtime.get_runtime_by_id "own.small" with
+      | Some runtime -> Runtime_instance.quota_scope_of_runtime runtime
+      | None -> fail "own.small must be live"
+    in
+    let original_scope = scope () in
+    let settings = match Server_model_check.settings ~base_path with
+      | Ok settings -> settings
+      | Error why -> fail why
+    in
+    let body = Printf.sprintf
+        {|{"check_id":"01912345-6789-7abc-8def-0123456789ab","expected_revision":"%s","steps":[{"service":"own","model":"small"}]}|}
+        (revision before)
+    in
+    let check_request = match Server_model_check.request_of_body body with
+      | Ok request -> request
+      | Error why -> fail why
+    in
+    let prepared = match Server_model_check.prepare settings check_request with
+      | Some prepared -> prepared
+      | None -> fail "the original revision must prepare"
+    in
+    let after = settings_at new_endpoint "MASC_TEST_NEW_CHECK_KEY" in
+    write after;
+    (* Reload the live registry after preparation, before any step is planned. *)
+    let status, loaded = post ~headers (request ~on:after (`List [])) in
+    check int (Yojson.Safe.to_string loaded) 200 status;
+    let scope = scope () in
+    check bool "the same binding now uses a different credential scope" false
+      (Runtime_quota_window.scope_equal original_scope scope);
+    Runtime_credential_refusal.note_refused ~scope ~at:(Unix.gettimeofday ())
+      Runtime_credential_refusal.Credential_rejected;
+    let answers = ref [] in
+    let env = Option.get (Eio_context.get_env_opt ()) in
+    Server_model_check.run ~env ~say:(fun answer -> answers := answer :: !answers) prepared;
+    check bool "the old endpoint was called" true (!old_calls > 0);
+    (match !answers with
+     | [ answer ] ->
+       check bool "the original connection answered" true Json.(member "answered" answer |> to_bool);
+       check string "the answer names the original revision" (revision before)
+         Json.(member "source_revision" answer |> to_string)
+     | _ -> fail "expected one check result");
+    check bool "the replacement remains refused" true
+      (Option.is_some (Runtime_credential_refusal.refused ~scope)))
+;;
+
 let test_an_account_lists_its_models () =
   with_route (fun { fx; post; write; serve; _ } ->
     let ask account =
@@ -1110,6 +1177,7 @@ let () =
             "an answer lifts the mark in every order"
             `Quick
             test_an_answer_lifts_the_mark_in_every_order
+        ; test_case "a pinned check keeps a replacement refusal" `Quick test_pinned_check_keeps_replacement_refusal
         ; test_case "an account lists its models" `Quick test_an_account_lists_its_models
         ; test_case
             "an account lists the levels of a step there"

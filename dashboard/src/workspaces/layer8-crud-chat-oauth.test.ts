@@ -410,7 +410,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       if (url === '/api/v1/setup/accounts/login/login-77/input' && init?.method === 'POST') {
         inputBodies.push(JSON.parse(String(init.body)))
         releaseStream()
-        return jsonResponse({ accepted: true }, 202)
+        return jsonResponse({ accepted: true, login_id: 'login-77', action: 'input' }, 202)
       }
       if (url === '/api/v1/setup/accounts/verify' && init?.method === 'POST') {
         verifyBodies.push(JSON.parse(String(init.body)))
@@ -646,12 +646,12 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       if (url === '/api/v1/setup/accounts/login/login-1/input') {
         inputs()
         await pendingInput
-        return jsonResponse(status === 202 ? { accepted: true } : { message: 'old input rejected' }, status)
+        return jsonResponse(status === 202 ? { accepted: true, login_id: 'login-1', action: 'input' } : { message: 'old input rejected' }, status)
       }
       if (url === '/api/v1/setup/accounts/login/login-1/cancel') {
         cancels()
         await pendingCancellation
-        return jsonResponse({ accepted: true }, 202)
+        return jsonResponse({ accepted: true, login_id: 'login-1', action: 'cancel' }, 202)
       }
       return jsonResponse({})
     }) as typeof fetch

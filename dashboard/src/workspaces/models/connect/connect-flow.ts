@@ -243,13 +243,14 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
       const { phase } = stateOf(row)
       const attempt = attempts.get(row)
       if (phase.kind !== 'signing_in' || phase.login.id === null || !attempt) return
+      if (phase.login.sent.kind === 'sending' || phase.login.sent.kind === 'unconfirmed') return
       const sending: Sent = { kind: 'sending', what: input.kind }
       attempt.put({ phase: { kind: 'signing_in', login: { ...phase.login, sent: sending } } })
-      const why = await server.say(phase.login.id, input)
+      const answer = await server.say(phase.login.id, input)
       const now = stateOf(row).phase
       // Once it has reached the program only the answer was lost, and the next one can be on its way by then.
-      if (why === null || now.kind !== 'signing_in' || now.login.sent !== sending) return
-      attempt.put({ phase: { kind: 'signing_in', login: { ...now.login, sent: { kind: 'not_sent', why } } } })
+      if (answer === null || now.kind !== 'signing_in' || now.login.sent !== sending) return
+      attempt.put({ phase: { kind: 'signing_in', login: { ...now.login, sent: answer } } })
     },
     async ask(row, name) {
       const account = inHand(row, name)

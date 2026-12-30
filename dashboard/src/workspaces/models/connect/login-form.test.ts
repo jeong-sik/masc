@@ -79,7 +79,7 @@ it('takes a line once the program has written something, the next one once that 
 })
 
 it('keeps a line that was not sent in its field, and says nothing of the kind once the line has reached the program', async () => {
-  const answers: ((why: string | null) => void)[] = []
+  const answers: ((answer: Awaited<ReturnType<FlowServer['say']>>) => void)[] = []
   const { say, sends, close } = begin()
   say.mockImplementation(() => new Promise((resolve) => { answers.push(resolve) }))
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })) })
@@ -87,7 +87,7 @@ it('keeps a line that was not sent in its field, and says nothing of the kind on
   await sends('output', { stream: 'stdout', text: 'Paste the code here > ' })
 
   await write('made-up-code')
-  await act(async () => { answers[0]?.('the server is busy') })
+  await act(async () => { answers[0]?.({ kind: 'not_sent', why: 'the server is busy' }) })
   const alertEl = screen.getByRole('alert')
   expect(alertEl.textContent).toContain('the server is busy')
   expect(field()?.value).toBe('made-up-code')
@@ -103,7 +103,7 @@ it('keeps a line that was not sent in its field, and says nothing of the kind on
   await write('made-up-code')
   await sends('input_ready', {})
   expect(field()?.value).toBe('')
-  await act(async () => { answers[1]?.('the connection was cut') })
+  await act(async () => { answers[1]?.({ kind: 'unconfirmed' }) })
   expect(screen.queryByRole('alert')).toBeNull()
   close()
 })
@@ -125,8 +125,27 @@ it('sends the keys of a menu to the login one after the other, as they were pres
   close()
 })
 
+it('keeps an unconfirmed line, blocks another submission and resumes on delivery without erasing newer text', async () => {
+  const { say, sends, close } = begin()
+  say.mockResolvedValueOnce({ kind: 'unconfirmed' })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })) })
+  await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running' })
+  await sends('output', { stream: 'stdout', text: 'Paste the code here > ' })
+  await write('first')
+  expect(field()?.value).toBe('first')
+  expect(screen.queryByRole('alert')).not.toBeNull()
+  await write('another')
+  expect(say.mock.calls).toEqual([text('first')])
+  await sends('input_ready', {})
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(field()?.value).toBe('another')
+  await write('another')
+  expect(say.mock.calls).toEqual([text('first'), text('another')])
+  close()
+})
+
 it('lets go of the keys that wait once one was turned down', async () => {
-  const answers: ((why: string | null) => void)[] = []
+  const answers: ((answer: Awaited<ReturnType<FlowServer['say']>>) => void)[] = []
   const { say, sends, close } = begin()
   say.mockImplementation(() => new Promise((resolve) => { answers.push(resolve) }))
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })) })
@@ -136,7 +155,7 @@ it('lets go of the keys that wait once one was turned down', async () => {
   await press('ArrowDown')
   await press('ArrowDown')
   await press('Enter')
-  await act(async () => { answers[0]?.('The previous login input has not been consumed yet.') })
+  await act(async () => { answers[0]?.({ kind: 'not_sent', why: 'The previous login input has not been consumed yet.' }) })
   await sends('input_ready', {})
   expect(say.mock.calls).toEqual([key('down')])
   close()

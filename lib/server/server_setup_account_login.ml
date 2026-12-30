@@ -505,17 +505,22 @@ let control ~owner ~base_path ~body request reqd =
        | [login_id; "input"] ->
          let* input = try Session.input_of_json (Yojson.Safe.from_string body)
            with Yojson.Json_error _ -> Error Session.Invalid_input in
-         Session.submit ~workspace:base_path ~actor ~login_id input
+         let* () = Session.submit ~workspace:base_path ~actor ~login_id input in
+         Ok (login_id, "input")
        | [login_id; "cancel"] ->
          let empty = if body = "" then true else
            try match Yojson.Safe.from_string body with `Assoc [] -> true | _ -> false
            with Yojson.Json_error _ -> false in
-         if empty then Session.cancel ~workspace:base_path ~actor ~login_id
-         else Error Session.Invalid_input
+         if not empty then Error Session.Invalid_input
+         else
+           let* () = Session.cancel ~workspace:base_path ~actor ~login_id in
+           Ok (login_id, "cancel")
        | _ -> Error Session.Invalid_input)
     | None -> Error Session.Invalid_input in
   match result with
-  | Ok () -> Http.Response.json_value ~status:`Accepted ~request (`Assoc ["accepted", `Bool true]) reqd
+  | Ok (login_id, action) ->
+    Http.Response.json_value ~status:`Accepted ~request ~extra_headers:["cache-control", "no-store"]
+      (`Assoc ["accepted", `Bool true; "login_id", `String login_id; "action", `String action]) reqd
   | Error error -> respond ~status:(session_status error) ~request reqd (Session.error_message error)
 
 (* ---- a person's account, called once (plan D1-6a), and its Runtime (plan D1) ---- *)

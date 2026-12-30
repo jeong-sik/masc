@@ -60,6 +60,13 @@ export interface ProviderLoginOptions {
   readonly onComplete: (integrationId: string, accountRef: string | null, loginId: string) => void
 }
 
+interface ActiveLogin {
+  readonly controller: AbortController
+  controlsOpen: boolean
+  stopping: boolean
+  pending: { readonly draft: string | null } | null
+}
+
 export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
   const session = authSession.value
   const epoch = sessionEpoch.value
@@ -70,7 +77,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
   const [inputText, setInputText] = useState('')
   const opener = useRef<HTMLButtonElement | null>(null)
   const mountedRef = useRef(true)
-  const streamRef = useRef<{ controller: AbortController; controlsOpen: boolean } | null>(null)
+  const streamRef = useRef<ActiveLogin | null>(null)
   const receiptReadRef = useRef<AbortController | null>(null)
   const openedUrlRef = useRef<string | null>(null)
   // The handlers change with each render of the surface; the stream's
@@ -96,7 +103,10 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
   // input or cancel. Stop taking control replies immediately, even before
   // React renders the terminal status.
   const finishControls = useCallback(() => {
-    if (streamRef.current) streamRef.current.controlsOpen = false
+    if (streamRef.current) {
+      streamRef.current.controlsOpen = false
+      streamRef.current.pending = null
+    }
     setBusy(null)
     setInputText('')
     setCancelPending(false)
@@ -129,7 +139,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
     opener.current = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null
     streamRef.current?.controller.abort('superseded')
     cancelReceiptRead()
-    const stream = { controller: new AbortController(), controlsOpen: false }
+    const stream: ActiveLogin = { controller: new AbortController(), controlsOpen: false, stopping: false, pending: null }
     streamRef.current = stream
     openedUrlRef.current = null
     setCancelPending(false)
@@ -183,7 +193,12 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
           setReceipt((cur) => (cur ? { ...cur, deviceCode: code } : cur))
         },
         onInputReady: () => {
-          if (!isActive() || !stream.controlsOpen) return
+          if (!isActive() || !stream.controlsOpen || !stream.pending) return
+          const { draft } = stream.pending
+          stream.pending = null
+          if (draft !== null) setInputText((current) => current === draft ? '' : current)
+          setBusy(mark)
+          if (!stream.stopping) optionsRef.current.onClearFailure()
           setReceipt((cur) => (cur ? { ...cur, inputReady: true } : cur))
         },
         onComplete: (done) => {
@@ -217,21 +232,25 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
 
   const sendInput = async (input: { kind: 'text'; text: string } | { kind: 'key'; key: 'enter' }, failure: string) => {
     const owner = streamRef.current
-    if (!owner?.controlsOpen || !receipt?.loginId || !receipt.inputReady || busy === 'login-input' || cancelPending) return
+    if (!owner?.controlsOpen || owner.pending || owner.stopping || !receipt?.loginId || !receipt.inputReady || busy === 'login-input' || cancelPending) return
     if (!optionsRef.current.allowed(authSession.peek())) return
     const startEpoch = currentSessionEpoch()
+    const sent = { draft: input.kind === 'text' ? inputText : null }
+    owner.pending = sent
     setBusy('login-input')
     setReceipt((cur) => (cur ? { ...cur, inputReady: false } : cur))
     optionsRef.current.onClearFailure()
     const res = await sendSetupLoginInput(receipt.loginId, input)
-    if (!mountedRef.current || !isEpochCurrent(startEpoch) || streamRef.current !== owner || !owner.controlsOpen) return
+    if (!mountedRef.current || !isEpochCurrent(startEpoch) || streamRef.current !== owner
+      || !owner.controlsOpen || owner.pending !== sent) return
     setBusy(`login:${receipt.integrationId}`)
-    if (!res.ok || !res.value?.accepted) {
+    if (res.kind === 'refused') {
+      owner.pending = null
       setReceipt((cur) => (cur ? { ...cur, inputReady: true } : cur))
-      optionsRef.current.onFailure(res.ok ? failure : `${failure}: ${res.error.message}`)
-      return
+      if (!owner.stopping) optionsRef.current.onFailure(`${failure}: ${res.message}`)
+    } else if (res.kind === 'unconfirmed' && !owner.stopping) {
+      optionsRef.current.onFailure('입력 접수를 확인하지 못했습니다. 로그인 프로그램의 응답을 기다려 주세요.')
     }
-    if (input.kind === 'text') setInputText((current) => current === inputText ? '' : current)
   }
 
   const submitInput = async (ev: SyntheticEvent) => {
@@ -249,14 +268,20 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
     if (!optionsRef.current.allowed(authSession.peek())) return
     const startEpoch = currentSessionEpoch()
     const owner = streamRef.current
-    if (!owner?.controlsOpen || !receipt?.loginId || cancelPending) return
+    if (!owner?.controlsOpen || owner.stopping || !receipt?.loginId || cancelPending) return
+    owner.stopping = true
     setCancelPending(true)
     optionsRef.current.onClearFailure()
     const res = await cancelSetupLogin(receipt.loginId)
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || streamRef.current !== owner || !owner.controlsOpen) return
-    if (!res.ok || !res.value?.accepted) {
+    if (res.kind === 'refused') {
+      owner.stopping = false
       setCancelPending(false)
-      optionsRef.current.onFailure(res.ok ? '로그인 취소 요청이 거절되었습니다.' : `로그인 취소 실패: ${res.error.message}`)
+      optionsRef.current.onFailure(`로그인 취소 실패: ${res.message}`)
+      return
+    }
+    if (res.kind === 'unconfirmed') {
+      optionsRef.current.onFailure('취소 요청의 접수 여부를 확인하지 못했습니다. 로그인 결과를 기다려 주세요.')
       return
     }
     // 202 acknowledges the request. Keep listening for the actual outcome.

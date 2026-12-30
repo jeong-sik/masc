@@ -8,6 +8,7 @@ export type Sent =
   | { readonly kind: 'none' | 'delivered' }
   | { readonly kind: 'sending'; readonly what: LoginInput['kind'] }
   | { readonly kind: 'not_sent'; readonly why: string }
+  | { readonly kind: 'unconfirmed' }
 
 export interface LoginView {
   /** `null` until the server has started it. */

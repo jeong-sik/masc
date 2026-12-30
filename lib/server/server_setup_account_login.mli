@@ -52,6 +52,8 @@ val start : owner:owner -> base_path:string -> body:string ->
 
 val control : owner:owner -> base_path:string -> body:string ->
   Httpun.Request.t -> Http_reqd.t -> unit
+(** Returns 202 with [accepted], [login_id] and [action] only after
+    admission to that login. Delivery and termination come on the stream. *)
 
 val status : owner:owner -> base_path:string ->
   Httpun.Request.t -> Http_reqd.t -> unit

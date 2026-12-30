@@ -153,12 +153,12 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       let decode status_code = Wire_world_memory.decode_memory_act_answer ~keeper ~act ~status_code in
       let result = read_status decode ~refusal:(fun status -> Some (decode status)) in
       say (Reply_memory_act { keeper; submission_id; result })
-  | Post_models { changes; _ } ->
+  | Post_models submission ->
       say
         (Reply_models
-           (read_refusals
-              (Wire_models_answer.decode_saved changes)
-              ~refusal:(fun _ -> Some Wire_models_answer.decode_declined)))
+           (read_status
+              (fun status -> Wire_models_answer.decode_saved submission ~status)
+              ~refusal:(fun status -> Some (Wire_models_answer.decode_declined ~status))))
   | Post_model_account_key { attempt; account; revision; key = _ } ->
       let result = read (Runtime_commit_wire.Credential.of_yojson
         ~provider_id:account ~expected_source_revision:revision) in
@@ -178,8 +178,8 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       say (Reply_model_login_removal { attempt; result })
   | Post_model_listing { account } ->
       let result =
-        read_refusals Wire_model_listing.decode ~refusal:(fun _ ->
-            Some Wire_model_listing.decode_declined)
+        read_status (fun status -> Wire_model_listing.decode ~status)
+          ~refusal:(fun status -> Some (Wire_model_listing.decode_declined ~status))
       in
       say (Reply_model_listing { account; result })
   | Post_ma_setup_account_key { integration_id; _ } ->

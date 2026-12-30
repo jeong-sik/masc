@@ -263,14 +263,8 @@ let disconnect_title settings ~account =
    with it the steps are listed. *)
 let called_from settings account ~without =
   let told = List.map fst (Models_disconnected.by_list settings without) in
-  let calls (step : step) =
-    List.exists (fun (call : call) -> String.equal call.account account) step.calls
-  in
-  List.fold_left
-    (fun owners (owner, _, step) ->
-      if calls step && not (List.mem owner (told @ owners)) then owners @ [ owner ]
-      else owners)
-    [] (Models_edit.every_step settings)
+  Models_connect.calling_account settings account
+  |> List.filter (fun owner -> not (List.mem owner told))
 
 let for_good settings account =
   let credential =

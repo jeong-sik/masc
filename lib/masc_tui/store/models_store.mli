@@ -9,7 +9,15 @@ type setback = {
   is_earlier : bool;  (** Of something chosen before the panel was opened. *)
 }
 
-type connected = { account : string; since : Models_check.since }
+type connected = {
+  account : string;
+  target : [ `Service of string | `Label of string ];
+  saved_as : string;
+  places : Wire_models_answer.places;
+  put : Models_save.put;
+  suggested : Wire_model_connections.suggestion option;
+}
+(** Enough to match the account after a delayed read, without retaining a key. *)
 
 type t = private {
   settings : Wire_models.t Observed.t;

@@ -199,7 +199,7 @@ let test_jobs_and_image_seats_are_read () =
 
 (* What the server makes of the changes the screen sends. *)
 let received changes =
-  let body = Sent.body ~expected_revision:"r1" (Sent.Edit changes) in
+  let body = Sent.body (Sent.prepare ~expected_revision:"r1" (Sent.Edit changes)) in
   match Wire.changes_of_yojson (Yojson.Safe.Util.member "changes" body) with
   | Ok changes -> changes
   | Error reason ->

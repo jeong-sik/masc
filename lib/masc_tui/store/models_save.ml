@@ -403,6 +403,13 @@ let answered settings answer t =
   | Quiet | Rereading _ | Settling _ | Stopped _ | Unanswered _ -> (t, [])
   | Sending ({ action; changes; on; before; says; did } as sent) -> (
       match answer with
+      | Ok (Saved { connected = Some { account; _ }; _ })
+        when Option.is_some (Models_words.account_named before account) ->
+          let why =
+            Say.make ~ko:"이미 있던 계정이 응답에 왔습니다. 현재 계정 목록을 확인하세요."
+              ~en:"The reply named an existing account. Check the account list."
+          in
+          (unanswered why sent t, [ Read ])
       | Ok (Saved { revision; undo; keys_left; warnings; connected }) ->
           let t =
             {

@@ -132,6 +132,40 @@ let get_in connections known call =
       | Terminal command -> Enters (Models_entry.command command (New fresh))
       | Login -> Signs_in fresh)
 
+let calling_account settings account =
+  let calls (c : Wire_models.call) = String.equal c.account account in
+  Models_edit.every_step settings
+  |> List.fold_left
+       (fun owners (owner, _, (step : Wire_models.step)) ->
+         if List.exists calls step.calls && not (List.mem owner owners)
+         then owner :: owners else owners)
+       []
+  |> List.rev
+
+let confirmed (settings : Wire_models.t) ~account ~target ~places ~saved_as =
+  let candidates (s : service) =
+    List.filter_map
+      (fun (a : account) -> if String.equal a.name account then Some (s, a) else None)
+      s.accounts
+  in
+  let matches (s : service) (a : account) =
+    match target with
+    | `Service name -> String.equal name s.name
+    | `Label label -> String.equal label a.label
+  in
+  let calls_match () =
+    let sorted = List.sort Stdlib.compare in
+    sorted (calling_account settings account) = sorted (Wire_models_answer.owners places)
+  in
+  match settings.file with
+  | Unread _ | Rejected _ -> None
+  | Running | No_model_yet -> (
+      match List.concat_map candidates settings.services with
+      | [ (s, a) ]
+        when String.equal saved_as settings.revision && matches s a && calls_match () ->
+          Some s
+      | [] | [ _ ] | _ :: _ :: _ -> None)
+
 (* A step that names its accounts does not call another one. *)
 let callers (settings : Wire_models.t) service =
   let calls (step : step) =

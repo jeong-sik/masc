@@ -86,7 +86,7 @@ let test_it_says_why_and_has_the_keys_that_repair_it () =
 
 let test_the_first_order_repairs_the_file () =
   let sent changes =
-    Yojson.Safe.to_string (Wire_models_write.body ~expected_revision:"r1" (Edit changes))
+    Yojson.Safe.to_string (Wire_models_write.(body (prepare ~expected_revision:"r1" (Edit changes))))
   in
   let spec = Models_edit.plain ~service:"codex" { model = "sol"; effort = None } in
   let repair : Wire_models_write.change list =

@@ -266,10 +266,7 @@ type post_request =
       submission_id : int;
       act : Wire_world_memory.memory_recovery_act;
     }
-  | Post_models of {
-      expected_revision : string;
-      changes : Wire_models_write.changes;
-    }
+  | Post_models of Wire_models_write.submission
   | Post_model_account_key of {
       attempt : int;
       account : string;
@@ -1112,8 +1109,7 @@ let post_request_body = function
       Wire_verification.encode_verification_verdict ~task_id ~verification_id ~verdict
         ~notes
   | Post_memory_act { act; _ } -> Wire_world_memory.encode_memory_act_request act
-  | Post_models { expected_revision; changes } ->
-      Wire_models_write.body ~expected_revision changes
+  | Post_models submission -> Wire_models_write.body submission
   | Post_model_account_key { account; key; revision; attempt = _ } ->
       Wire_setup_inventory.encode_setup_credential ~provider_id:account ~secret:key
         ~source_revision:revision

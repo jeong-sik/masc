@@ -105,10 +105,17 @@ let test_what_is_missing_names_its_field () =
 
 let is_sent says ?call ?(along = []) target expected =
   let changes = Connect { account = { target; call }; along } in
-  Alcotest.(check bool) says true
-    (Yojson.Safe.equal
-       (Yojson.Safe.sort (body ~expected_revision:"r1" changes))
-       (Yojson.Safe.sort (json expected)))
+  let submission = prepare ~expected_revision:"r1" changes in
+  let sent = body submission in
+  let expected =
+    ("connection_id", `String (Option.get submission.connection_id))
+    :: Yojson.Safe.Util.to_assoc (json expected)
+  in
+  Alcotest.(check bool) says true (Yojson.Safe.equal (Yojson.Safe.sort sent) (Yojson.Safe.sort (`Assoc expected)));
+  Alcotest.(check bool) "reading the same request preserves its id" true
+    (Yojson.Safe.equal sent (body submission));
+  Alcotest.(check bool) "a second attempt has another id" true
+    (submission.connection_id <> (prepare ~expected_revision:"r1" changes).connection_id)
 
 let test_an_account_is_sent () =
   let by way_in = Of_service { service = "glm-coding"; way_in } in
@@ -156,7 +163,20 @@ let test_an_account_was_connected () =
     Printf.sprintf {|{"ok":true,"revision":"r2","undo":null,"keys_left":[],"warnings":[],"accounts":[%s]}|}
       (String.concat "," accounts)
   in
-  let read changes text = Wire_models_answer.decode_saved changes (json text) in
+  let submit changes = prepare ~expected_revision:"r1" changes in
+  let receipt submission text =
+    let request = body submission in
+    let echo key = (key, Yojson.Safe.Util.member key request) in
+    let fields = Yojson.Safe.Util.to_assoc (json text) in
+    match submission.connection_id with
+    | Some _ -> echo "connection_id" :: echo "expected_revision" :: fields
+    | None -> fields
+  in
+  let decode = Wire_models_answer.decode_saved ~status:200 in
+  let read changes text =
+    let submission = submit changes in
+    decode submission (`Assoc (receipt submission text))
+  in
   let says_who (answer : (Wire_models_answer.answer, string) result) =
     match answer with
     | Ok (Saved { connected = Some { account; places }; _ }) ->
@@ -171,6 +191,21 @@ let test_an_account_was_connected () =
   in
   let along = [ Setting (Set_default { order = "main" }) ] in
   let entry = Printf.sprintf {|{%s,"models":null}|} account in
+  let submission = submit (connect []) in
+  let fields = receipt submission alone in
+  let change key value = `Assoc ((key, value) :: List.remove_assoc key fields) in
+  let rejected body = Result.is_error (decode submission body) in
+  Alcotest.(check bool) "a receipt for the same selection on an earlier attempt" true
+    (Result.is_error (decode (submit (connect [])) (`Assoc fields)));
+  Alcotest.(check bool) "missing, contradictory and mixed receipts" true
+    (List.for_all rejected
+       [ json alone; change "ok" (`Bool false); change "error" (`String "failed");
+         change "expected_revision" (`String "r0"); change "revision" (`String "r1");
+         change "revision" (`String " "); change "account" (`String "");
+         change "accounts" (`List [ json entry ]); change "connection_id" `Null;
+         `Assoc (List.remove_assoc "ok" fields) ]);
+  Alcotest.(check bool) "a refusal cannot confirm an ordinary edit either" true
+    (Result.is_error (decode (submit (Edit [])) (json {|{"ok":false,"revision":"r2","undo":null,"keys_left":[],"warnings":[]}|})));
   Alcotest.(check bool) "it says what calls the account from now on" true
     (says_who (read (connect []) alone));
   Alcotest.(check bool) "in a list when more was changed" true
@@ -195,7 +230,7 @@ let test_an_account_was_not_connected () =
        {"code":"not_a_model_server","detail":"it answered with a web page"}]}|}
   in
   Alcotest.(check bool) "each says why" true
-    (Wire_models_answer.decode_declined (json text)
+    (Wire_models_answer.decode_declined ~status:400 (json text)
      = Ok
          (Refused
             [
@@ -333,10 +368,13 @@ let test_a_login_is_looked_up () =
      && Result.is_error (ready {|{"login_id":"other"}|}))
 
 let test_an_account_lists_its_models () =
-  let read rest =
-    Wire_model_listing.decode
+  let read ?(status = 200) rest =
+    Wire_model_listing.decode ~status
       (json (Printf.sprintf {|{"models":[{"model":"a/b",%s}]}|} rest))
   in
+  Alcotest.(check bool) "a list that was only accepted is not ready" true
+    (Result.is_error (read ~status:202
+        {|"window":null,"takes_tools":null,"takes_images":null,"efforts":null,"thinking_switch":true|}));
   Alcotest.(check bool) "what its server says" true
     (read
        {|"window":262144,"takes_tools":true,"takes_images":false,"efforts":["low","high"],
@@ -374,7 +412,7 @@ let test_an_account_lists_its_models () =
        (read
           {|"window":null,"takes_tools":null,"takes_images":null,"efforts":["huge"],
             "thinking_switch":false|}));
-  let declined text = Wire_model_listing.decode_declined (json text) in
+  let declined text = Wire_model_listing.decode_declined ~status:400 (json text) in
   Alcotest.(check bool) "why there is no list is read as why a change is not saved" true
     (declined
        {|{"ok":false,"error":"refused","code":"model_settings_refused",

@@ -31,13 +31,14 @@ let model json =
   let* thinking_switch = required_bool_field json "thinking_switch" in
   Ok { model; window; takes_tools; takes_images; efforts; thinking_switch }
 
-let decode json =
+let decode ~status json =
+  let* () = if status = 200 then Ok () else Error "unexpected model listing status" in
   let* items = required_list_field json "models" in
   let* models = decode_list "models" model items in
   Ok (Models models)
 
-let decode_declined json =
-  let* answer = Wire_models_answer.decode_declined json in
+let decode_declined ~status json =
+  let* answer = Wire_models_answer.decode_declined ~status json in
   match answer with
   | Refused refusals -> Ok (Declined refusals)
   | Saved _ | Revision_conflict -> Error "code: nothing was to be saved"

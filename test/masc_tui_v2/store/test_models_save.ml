@@ -21,7 +21,7 @@ let request =
       match request with
       | Settings Read -> Format.pp_print_string ppf "read the settings"
       | Settings (Write { expected_revision; changes }) ->
-          Yojson.Safe.pretty_print ppf (body ~expected_revision changes)
+          Yojson.Safe.pretty_print ppf (body (prepare ~expected_revision changes))
       | _ -> Format.pp_print_string ppf "something that is not about the settings")
     ( = )
 
@@ -70,7 +70,7 @@ let saved ?(undo : Yojson.Safe.t = `List undo_json) revision =
         ("warnings", `List []);
       ]
   in
-  match Wire_models_answer.decode_saved (Edit []) body with
+  match Wire_models_answer.decode_saved ~status:200 (prepare ~expected_revision:"r1" (Edit [])) body with
   | Ok answer -> Ok answer
   | Error reason -> Alcotest.fail reason
 
@@ -492,7 +492,7 @@ let goes_out events =
       | Settings (Write { changes; _ }) ->
           Some
             Yojson.Safe.(
-              body ~expected_revision:"" changes |> Util.member "changes" |> to_string)
+              body (prepare ~expected_revision:"" changes) |> Util.member "changes" |> to_string)
       | _ -> None
     in
     (store, sent @ List.filter_map said requests, number)

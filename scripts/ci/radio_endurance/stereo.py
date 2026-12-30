@@ -86,15 +86,22 @@ async def station(kind,seconds,stereo):
         assert t.store.start_segment(slot["id"],t.now)
         await app.start()
         app.cut("announcer")
+        trace=None
+        if os.getenv("LIVE_STEREO")=="true":
+            from live_channels import Trace
+            trace=Trace(folder)
+            trace.start()
         async with t.client.ws_connect("/studio/publish?ch=main&output=hls",origin=t.origin) as ws:
             async def publish():
                 while not ws.closed:
                     event=await ws.receive_json()
+                    if trace:trace.observe("ws",event.get("output"))
                     await ws.send_bytes(still)
             sender=asyncio.create_task(publish())
             async def status():
                 async with t.client.get("/studio/status?ch=main") as reply:
                     return (await reply.json())["transmission"]["output"]
+            observer=asyncio.create_task(trace.sample(status)) if trace else None
             try:
                 async with asyncio.timeout(14):
                     while (await status())["state"]!="live":
@@ -111,11 +118,15 @@ async def station(kind,seconds,stereo):
                 assert info["state"]=="live" and info["channels"]==(2 if stereo else 1)
                 save(folder/"output.json",info)
             finally:
+                if observer:
+                    observer.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):await observer
                 sender.cancel()
                 with contextlib.suppress(asyncio.CancelledError):await sender
     finally:
         await app.close()
         await t.asyncTearDown()
+    if trace: trace.finish()
     cmd,original=checks[0]
     assert cmd["exit"]==int(kind=="silent") and original["first_segment"]==0
     def analysis(path,record):

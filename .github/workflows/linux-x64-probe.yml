@@ -4394,6 +4394,7 @@ jobs:
       actions: read
     env:
       SOURCE: ${{ inputs.candidate_sha }}
+      LIVE_STEREO: ${{ inputs.radio_compare }}
       ORIGINAL: ${{ inputs.radio_base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -4412,6 +4413,8 @@ jobs:
           persist-credentials: false
           path: previous
           sparse-checkout: |
+            addons/radio/studio_hls.py
+            addons/radio/studio_sound.py
             scripts/lib
             scripts/radio-aircheck.py
             scripts/radio-aircheck.html

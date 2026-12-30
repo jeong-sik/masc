@@ -324,8 +324,12 @@ test('a site sees the browser that the person signed in with', async t => {
 })
 
 test('a page that does not finish says that it was reached', async () => {
-  const error = await visit('/next', async (page, at) => page.goto(`${at}/stuck`, { timeout: 1500 }).then(() => null, (error: Record<string, unknown>) => ({ code: error['code'], timeoutMs: error['timeoutMs'], committed: error['committed'], waitUntil: error['waitUntil'], url: error['url'] })), pages.at)
-  assert.deepEqual(error, { code: 'EGO_NAVIGATION_TIMEOUT', timeoutMs: 1500, committed: true, waitUntil: 'load', url: `${pages.at}/stuck` })
+  const seen = await visit('/next', async (page, at) => {
+    const error = await page.goto(`${at}/stuck`, { timeout: 1500 }).then(() => ({}), (error: Record<string, unknown>) => error) as Record<string, unknown>
+    // The error has the address only if the page answers at once, so the page is asked itself.
+    return { code: error['code'], timeoutMs: error['timeoutMs'], committed: error['committed'], waitUntil: error['waitUntil'], there: (await page.info() as { url?: string }).url }
+  }, pages.at)
+  assert.deepEqual(seen, { code: 'EGO_NAVIGATION_TIMEOUT', timeoutMs: 1500, committed: true, waitUntil: 'load', there: `${pages.at}/stuck` })
 })
 
 test('requests of the page are among its events, once', async () => {

@@ -41,9 +41,6 @@ val inspect_pending_inputs : path:string -> (Operation.t list option, Keeper_cha
 
 type request_approvals =
   { request_state : Operation.state
-  ; handed_over : bool
-      (** Only a semantic [Handed_over]. A cancellation may retain
-          approvals too, and an answered operation also succeeds. *)
   ; approval_ids : string list
       (** What its run names ({!Semantic.gate_approval_ids}). *)
   }
@@ -52,7 +49,7 @@ val inspect_request_approvals :
   path:string ->
   operation_id:Operation.Operation_id.t ->
   (request_approvals option, Keeper_chat_operation_store.error) result
-(** Facts about one request from one read-only, schema-checked
+(** Both facts about one request from one read-only, schema-checked
     transaction. [None]: there is no database, or no such request in it. Never
     creates, upgrades or recovers a store, and runs no whole-database integrity
     audit. *)

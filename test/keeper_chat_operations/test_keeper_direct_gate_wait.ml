@@ -97,19 +97,19 @@ let test_an_ended_request_answers_for_its_approval () =
     Keeper_chat_operation_inspection.inspect_request_approvals ~path ~operation_id:original |> ok
     |> Option.map (fun (request : Keeper_chat_operation_inspection.request_approvals) ->
       Operation.State_name.to_wire (Operation.state_name request.request_state),
-      List.mem obligation.Semantic.approval_id request.approval_ids, request.handed_over) in
-  let facts = option (triple string bool bool) in
+      List.mem obligation.Semantic.approval_id request.approval_ids) in
+  let facts = option (pair string bool) in
   with_path (fun path ->
     check facts "no store has the request" None (shown path);
     with_store path (fun store ->
       let operation = admit store in
-      check facts "it runs and has not stopped" (Some ("Running", false, false)) (shown path);
+      check facts "it runs and has not stopped" (Some ("Running", false)) (shown path);
       rejected (Keeper_chat_operation_settlement.hand_over_running store ~now:2. ~operation_id:original
         ~outcome_ref:"it asked for no approval");
       suspend store operation |> ignore;
-      check facts "it waits" (Some ("Queued", true, false)) (shown path);
+      check facts "it waits" (Some ("Queued", true)) (shown path);
       Keeper_chat_operation_settlement.cancel_queued store ~now:4. ~operation_id:original |> ok |> ignore;
-      check facts "it was cancelled" (Some ("Cancelled", true, false)) (shown path)));
+      check facts "it was cancelled" (Some ("Cancelled", true)) (shown path)));
   with_path (fun path -> with_store path (fun store ->
     let operation = admit store in
     Keeper_chat_gate_wait.defer_direct_gate_reconciliation store ~now:3. ~operation_id:original
@@ -117,9 +117,9 @@ let test_an_ended_request_answers_for_its_approval () =
       ~binding:(Semantic.gate_binding ~preparation ~approval_ids:[obligation.approval_id] ~obligations:[]
         ~runtime_suffix:None |> require)
       ~diagnostic:"the approval could not be read" |> ok |> ignore;
-    check facts "it waits, and its stop is not saved whole" (Some ("Queued", true, false)) (shown path);
+    check facts "it waits, and its stop is not saved whole" (Some ("Queued", true)) (shown path);
     Keeper_chat_operation_settlement.cancel_queued store ~now:4. ~operation_id:original |> ok |> ignore;
-    check facts "it was cancelled there" (Some ("Cancelled", true, false)) (shown path)));
+    check facts "it was cancelled there" (Some ("Cancelled", true)) (shown path)));
   with_path (fun path -> with_store path (fun store ->
     let operation = admit store in
     suspend store operation |> ignore;
@@ -127,12 +127,12 @@ let test_an_ended_request_answers_for_its_approval () =
     Keeper_chat_gate_wait.resolve_direct_gate store ~now:4. ~operation_id:original ~resolution |> ok |> ignore;
     claim store |> ignore;
     Keeper_chat_gate_wait.resume_direct_gate store ~now:5. ~operation_id:original ~waiting ~resolution |> ok;
-    check facts "it goes on" (Some ("Running", true, false)) (shown path);
+    check facts "it goes on" (Some ("Running", true)) (shown path);
     Keeper_chat_gate_wait.discharge_direct_gate store ~now:6. ~operation_id:original ~obligation |> ok;
     rejected (Keeper_chat_operation_settlement.hand_over_running store ~now:7. ~operation_id:original
       ~outcome_ref:"nothing is left to hand over");
     Keeper_chat_operation_settlement.succeed_running store ~now:7. ~operation_id:original ~outcome_ref:"answered" |> ok |> ignore;
-    check facts "it finished" (Some ("Succeeded", false, false)) (shown path)));
+    check facts "it finished" (Some ("Succeeded", false)) (shown path)));
   (* The conversation of the request cannot go on, before the run starts or when
      its client refuses it. The request did not fail, it cannot be recorded as
      answered, and the next turn still finds the decision under its name. *)
@@ -150,7 +150,7 @@ let test_an_ended_request_answers_for_its_approval () =
       Keeper_chat_operation_settlement.hand_over_running store ~now:6. ~operation_id:original
         ~outcome_ref:"left to the next turn" |> ok |> ignore);
     with_store path (fun store ->
-      check facts "it was handed over" (Some ("Succeeded", true, true)) (shown path);
+      check facts "it was handed over" (Some ("Succeeded", true)) (shown path);
       check bool "it does not come back" true (claim store = None)))) [ false; true ]
 
 let test_wait_restart_resolution decision () = with_path (fun path ->

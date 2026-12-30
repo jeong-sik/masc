@@ -275,16 +275,18 @@ let approval_handoff ~config ~reads_keeper view =
         ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path) ~keeper_name in
     let* request = Keeper_chat_operation_inspection.inspect_request_approvals ~path ~operation_id
         |> Result.to_option |> Option.join in
-    match request.request_state, request.handed_over, request.approval_ids with
-    | Succeeded _, true, (_ :: _ as ids) -> receiving_turns ~config ~keeper_name ~turn_ref ids
-    | (Queued | Running _), false, _ -> Some { turns = []; pending = true }
-    (* Intake treats failures other than explicit cancellation as ended
-       requests. Their retained decisions can belong to a later turn. *)
-    | Failed { failure = { kind = Turn_cancelled; _ }; _ }, false, _
-    | Failed _, false, []
-    | (Succeeded _ | Cancelled _), false, _ -> Some { turns = []; pending = false }
-    | Failed _, false, (_ :: _ as ids) -> receiving_turns ~config ~keeper_name ~turn_ref ids
-    | Succeeded _, true, [] | (Queued | Running _ | Cancelled _ | Failed _), true, _ -> None
+    match request.approval_ids with
+    | [] -> Some { turns = []; pending = not (Operation.is_terminal request.request_state) }
+    | _ :: _ as ids ->
+        (* These ids are precisely the decisions the request still names.
+           A delivery failure can leave them to another turn just as a
+           successful handover does. An operator cancellation cannot. *)
+        let module Decision = Keeper_scheduling_laws.Decision_line in
+        let at_stage = Keeper_heartbeat_stimulus_intake.request_stage request.request_state in
+        match Decision.whose (Some { at_stage; names = true }) with
+        | A_turn -> receiving_turns ~config ~keeper_name ~turn_ref ids
+        | Not_yet -> Some { turns = []; pending = true }
+        | Nobody -> Some { turns = []; pending = false }
 
 type reply = Text of string | Missing | Ambiguous | Unreadable
 

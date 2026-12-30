@@ -177,6 +177,11 @@ val available_selections
 (** A stable subsequence of the ranked delivery snapshot and whether Slack
     verification held any conversation. No queue entry is consumed. *)
 
+(** Classification shared by decision intake and the read-only history.
+    Stopping the request and failing to deliver its reply leave different
+    owners for a retained decision. *)
+val request_stage : Keeper_chat_operation.state -> Keeper_scheduling_laws.Decision_line.stage
+
 (** [ready_hitl_resolution_peek ~base_path ~keeper_name] returns the first
     queued [Hitl_resolved] whose approval has left the pending map and is for a
     turn ({!Keeper_scheduling_laws.Decision_line.whose}), without

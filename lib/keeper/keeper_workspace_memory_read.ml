@@ -9,7 +9,9 @@ let selector = function
   | `Assoc [ "view", `String "index" ] -> Some Index
   | `Assoc [ "view", `String "conflicts" ] -> Some Conflicts
   | `Assoc [ "view", `String "briefing" ] -> Some Briefing
-  | `Assoc [ "query", `String query ] when String.trim query <> "" -> Some (Search query)
+  | `Assoc [ "query", value ] ->
+    Argument_shape.read Argument_shape.text "query" value
+    |> Result.to_option |> Option.map (fun query -> Search query)
   | `Assoc [ "id", `String id ] when String.trim id <> "" -> Some (Detail id)
   | _ -> None
 
@@ -137,7 +139,7 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
       `Assoc [ "status", `String status; "briefing", briefing ])
   | Search query ->
     (match World_memory_search.find ~reads_keeper ~base_path ~query ~limit:search_limit with
-     | Ok { hits; total_matches; all_terms_count } ->
+     | Ok { terms; hits; total_matches; all_terms_count } ->
        let facts =
          List.filter_map
            (function
@@ -158,7 +160,7 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
        in
        ok_data
          (`Assoc
-            [ "status", `String "available"
+            ([ "status", `String "available"
             ; "query", `String query
             ; "total_matches", `Int total_matches
             ; "all_terms_count", Json_encode.option (fun n -> `Int n) all_terms_count
@@ -166,7 +168,7 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
             ; "truncated", `Bool (total_matches > List.length hits)
             ; "semantic_verification", `String "not_performed"
             ; "matches", `List (List.map hit_json hits)
-            ])
+            ] @ Workspace_memory_terms.search_fields ~query terms))
      | Error e -> err_of e)
   | Detail id ->
     let reads_fact = World_memory_snapshot.shared ~reads_keeper in
@@ -293,8 +295,9 @@ let captured ~input ~payload =
            | Some (`Bool false), Some (`Int n) when n >= 0 && n <= total -> Some (Some n)
            | _ -> None
          in
+         let* terms = Workspace_memory_terms.recorded_world ~query memory in
          let* facts =
-           page (Workspace_memory_terms.world query) all_terms_count
+           page terms all_terms_count
              Set_util.StringSet.empty [] (List.mapi (fun i row -> i, row) rows)
          in
          Some (Search_page {query; all_terms_count; facts})

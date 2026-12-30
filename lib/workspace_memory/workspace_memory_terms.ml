@@ -1,6 +1,33 @@
 let max_query_bytes = 2_048
 let max_words = 16
 
+(* The shared index and the literal matcher split ASCII words. Change
+   only separators in the search input, never the evidence it retrieves.
+   One wide separator becomes one space for whole-phrase matches too. *)
+let for_index text =
+  let length = String.length text in
+  let buffer = lazy (Buffer.create length) in
+  let rec copy start at =
+    if at = length then (
+      if start = 0 then text
+      else
+        let out = Lazy.force buffer in
+        Buffer.add_substring out text start (at - start);
+        Buffer.contents out)
+    else
+      let decoded = String.get_utf_8_uchar text at in
+      let next = at + Uchar.utf_decode_length decoded in
+      if text.[at] <> ' ' && Uucp.White.is_white_space (Uchar.utf_decode_uchar decoded)
+      then (
+        let out = Lazy.force buffer in
+        Buffer.add_substring out text start (at - start);
+        Buffer.add_char out ' ';
+        copy next next)
+      else copy start next
+  in
+  copy 0 0
+;;
+
 let sanitized raw =
   String_util.utf8_safe ~max_bytes:max_query_bytes ~suffix:"" raw
   |> String_util.to_string
@@ -23,22 +50,44 @@ let distinct_words query =
   List.rev words
 ;;
 
-type t = { words : string list; shortened : bool }
+type t = { expression : string; words : string list; shortened : bool }
 
-let bounded query =
-  let all = distinct_words query in
-  { words = List.take max_words all; shortened = List.length all > max_words }
+let bounded expression =
+  let all = distinct_words expression in
+  { expression; words = List.take max_words all; shortened = List.length all > max_words }
 ;;
 
-let world query =
-  let parsed = bounded (sanitized query) in
+let world_expression ~query expression =
+  let parsed = bounded expression in
   if String.length query > max_query_bytes then { parsed with shortened = true }
   else parsed
 ;;
 
+let world query = world_expression ~query (for_index (sanitized query))
+
 let curator query =
-  if String.length query > max_query_bytes then { words = []; shortened = true }
-  else bounded query
+  let expression = for_index query in
+  if String.length query > max_query_bytes then { expression; words = []; shortened = true }
+  else bounded expression
+;;
+
+let searched_as = "searched_as"
+
+let search_fields ~query terms =
+  if terms.shortened || String.equal query terms.expression
+  then []
+  else [ searched_as, `String terms.expression ]
+;;
+
+(* A recorded page without a separate expression used the supplied
+   words. Never reinterpret that evidence with a new word boundary. *)
+let recorded_world ~query row =
+  match List.filter (fun (key, _) -> String.equal key searched_as) row with
+  | [] -> Some (world_expression ~query (sanitized query))
+  | [ _, `String expression ] ->
+    let terms = world query in
+    if String.equal expression terms.expression then Some terms else None
+  | _ -> None
 ;;
 
 type evidence = Omitted | Matched of string list

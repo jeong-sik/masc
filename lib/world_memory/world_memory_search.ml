@@ -277,7 +277,8 @@ let rank words terms (documents, ranking) =
 ;;
 
 type page =
-  { hits : hit list
+  { terms : Terms.t
+  ; hits : hit list
   ; total_matches : int
   ; all_terms_count : int option
   }
@@ -286,14 +287,15 @@ let find ~reads_keeper ~base_path ~query ~limit =
   let query = Terms.world query in
   let terms = query.words in
   let count n = if query.shortened then None else Some n in
+  let empty = { terms = query; hits = []; total_matches = 0; all_terms_count = count 0 } in
   match Fts5_query.words terms with
-  | None -> Ok { hits = []; total_matches = 0; all_terms_count = count 0 }
+  | None -> Ok empty
   | Some words ->
     let* documents = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       World_memory_db.read ~base_path (collect ~reads_keeper words))
     in
     match documents with
-    | None -> Ok { hits = []; total_matches = 0; all_terms_count = count 0 }
+    | None -> Ok empty
     | Some corpus ->
       (* The file and transaction have been closed. Return to the submitter
          before scheduling the CPU work. A submit nested in the I/O job
@@ -303,7 +305,8 @@ let find ~reads_keeper ~base_path ~query ~limit =
         let complete, partial = List.partition (fun row -> row.complete) hits in
         let ranked = List.sort compare_hits complete @ List.sort compare_hits partial in
         let selected = List.take (Int.max 0 (Int.min max_limit limit)) ranked in
-        { hits = List.map (project query) selected
+        { terms = query
+        ; hits = List.map (project query) selected
         ; total_matches = List.length hits
         ; all_terms_count = count (List.length complete)
         })

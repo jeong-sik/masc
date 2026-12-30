@@ -37,22 +37,7 @@ let input selected =
   `Assoc [ "subjects", `List (List.map subject selected); "limits_per_subject", limits ]
 ;;
 
-(* Model text uses Unicode White_Space. The index splits ASCII whitespace.
-   Translate separators only in the query, keeping the exact statements
-   and every other byte for the reader. Most inputs need no copy. *)
-let for_index text =
-  let bytes = lazy (Bytes.of_string text) in
-  let rec walk at =
-    if at < String.length text then (
-      let decoded = String.get_utf_8_uchar text at in
-      let width = Uchar.utf_decode_length decoded in
-      if text.[at] <> ' ' && Uucp.White.is_white_space (Uchar.utf_decode_uchar decoded)
-      then Bytes.fill (Lazy.force bytes) at width ' ';
-      walk (at + width))
-  in
-  walk 0;
-  if Lazy.is_val bytes then Bytes.to_string (Lazy.force bytes) else text
-;;
+let for_index = Workspace_memory_terms.for_index
 
 let originals ~because:(first, rest) selected =
   let problems = Problems.of_list (first :: rest) in

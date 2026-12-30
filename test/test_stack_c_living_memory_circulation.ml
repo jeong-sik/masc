@@ -865,8 +865,9 @@ let test_world_memory_red_team_security_hardening () =
   Out_channel.with_open_bin db_file (fun _ -> ());
   check bool "an unwritten world database is absent" true (Masc.World_memory_db.presence ~base_path:root = Absent);
   check bool "0-byte search_fts returns Ok []" true
-    (Masc.World_memory_search.find ~reads_keeper ~base_path:root ~query:"anything" ~limit:10
-     = Ok { hits = []; total_matches = 0; all_terms_count = Some 0 });
+    (match Masc.World_memory_search.find ~reads_keeper ~base_path:root ~query:"anything" ~limit:10 with
+     | Ok { hits = []; total_matches = 0; all_terms_count = Some 0; terms } -> terms.words = ["anything"]
+     | Ok _ | Error _ -> false);
   check bool "a 0-byte database reads as an empty memory" true
     (Masc.World_memory_snapshot.read ~base_path:root () = Ok Masc.World_memory_snapshot.empty);
   check bool "0-byte read_change_log returns Ok ([], 0)" true

@@ -17,9 +17,11 @@ SPEC.loader.exec_module(trace)
 REPO = "team/project"
 HEAD = "b" * 40
 OLD = "a" * 40
-# Named events from Webhook_protocol for sample/incoming and PR 8.
-FIRST = "webhook:e20f5b4b23f95c3f00def145820f1ad1c9bd45b8430f596940c9184cdb0969c9"
-SECOND = "webhook:317a6d3938848b4ebca64f3687f7ec43488c95eee185fc9f1cea4d9df3ea200b"
+# Independent Webhook_protocol vectors. Delivery IDs are opaque header values.
+A = "0b989ba4-242f-11e5-81e1-c7b6966d2516"
+B = "later-delivery"
+FIRST = "webhook:bad617fac6423207e491859cd41533f54b1c336cc1910fc2a8d5f25ee45ffdae"
+SECOND = "webhook:5885e385e69cc9788a10d10f3df2eefd00865b99fb3554e4fab0cf7a20e73fd8"
 PRIVATE = "private input 보고서"
 
 
@@ -47,27 +49,27 @@ class WakeTrace(unittest.TestCase):
         self.db = sqlite3.connect(self.root / "lane-webhook-inbound.sqlite3")
         self.addCleanup(self.db.close)
         self.db.executescript("""
-            CREATE TABLE observations (event TEXT UNIQUE, installation, binding, delivery, protocol,
+            CREATE TABLE observations (event TEXT UNIQUE, installation, binding, delivery, protocol, github_event,
                 body BLOB, body_digest, test_signal, accepted, at, run, output, revision,
                 UNIQUE (installation, binding, delivery));
             CREATE TABLE redeliveries (event, attempt);
             CREATE TABLE keeper_receivers (event, keeper);
         """)
-        self.retain(21, FIRST)
+        self.retain(A, FIRST)
         self.route(FIRST)
         append(self.log, {"line": "log_started", "id": "e" * 32})
         self.pages = [[review(1, 2, "DISMISSED"), review(2, 4, head=OLD)],
                       [review(3, 5), review(4, 6), review(5, 3, "COMMENTED")]]
         self.head = HEAD
-        self.workflow = ".github/workflows/keeper-review-wake-request.yml"
 
-    def retain(self, run, event, **overrides):
-        delivery = f"github-actions-{run}-8"
-        pr = {"number": 8, "head_sha": HEAD, "title": PRIVATE, **overrides}
-        body = json.dumps({"delivery_id": delivery,
-                           "payload": {"repository": REPO, "pull_request": pr}}).encode()
+    def retain(self, delivery, event, *, repo=REPO, repo_id=12, number=8, action="review_requested", **overrides):
+        pr = {"number": 8, "id": 99, "title": PRIVATE, "body": PRIVATE, "state": "open", "draft": False,
+              "head": {"sha": HEAD, "repo": {"full_name": REPO}},
+              "base": {"repo": {"full_name": REPO, "id": 12}}, **overrides}
+        body = json.dumps({"action": action, "number": number, "repository": {"full_name": repo, "id": repo_id},
+                           "pull_request": pr, "sender": {"login": PRIVATE}}).encode()
         self.db.execute("""INSERT INTO observations VALUES
-            (?, 'sample', 'incoming', ?, 'masc_v1', ?, ?, 0, 1, 5.25, 'app', 'pr', ?)""",
+            (?, 'sample', 'incoming', ?, 'github_v1', 'pull_request', ?, ?, 0, 1, 5.25, 'app', 'pr', ?)""",
                         (event, delivery, body, sha256(body).hexdigest(), event[8:]))
         self.db.execute("INSERT INTO keeper_receivers VALUES (?, 'reviewer')", (event,))
 
@@ -92,20 +94,15 @@ class WakeTrace(unittest.TestCase):
         self.assertEqual(args[0], "api")
         self.assertNotIn(PRIVATE, str(args))
         if args[1] == f"repos/{REPO}/pulls/8":
-            return {"number": 8, "user": {"id": 9}, "head": {"sha": self.head},
-                    "base": {"repo": {"full_name": REPO}, "sha": OLD},
+            return {"number": 8, "id": 99, "user": {"id": 9}, "head": {"sha": self.head},
+                    "base": {"repo": {"full_name": REPO, "id": 12}, "sha": OLD},
                     "state": "closed", "updated_at": "1970-01-01T00:00:47Z"}
         if args[1] == "--paginate":
             self.assertEqual(args[2:], ["--slurp", f"repos/{REPO}/pulls/8/reviews"])
             return self.pages
-        run = int(args[1].split("/")[-1])
-        self.assertEqual(args[1:], [f"repos/{REPO}/actions/runs/{run}"])
-        return {"id": run, "path": self.workflow, "head_sha": HEAD, "event": "pull_request",
-                "repository": {"full_name": REPO}, "head_repository": {"full_name": REPO},
-                "created_at": "1970-01-01T00:00:01Z", "run_attempt": 1,
-                "conclusion": "success", "pull_requests": []}
+        self.fail("Only PR and review reads are allowed")
 
-    def read(self, *runs, success=True, binding="incoming", installation="sample"):
+    def read(self, *deliveries, success=True, binding="incoming", installation="sample"):
         self.db.commit()
         before = self.db.execute("PRAGMA data_version").fetchone()
         out, err = io.StringIO(), io.StringIO()
@@ -113,7 +110,7 @@ class WakeTrace(unittest.TestCase):
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             status = trace.main([REPO, "8", "--base-path", str(self.root.parent),
                                  "--installation", installation, "--binding", binding,
-                                 "--run", *map(str, runs)])
+                                 "--delivery", *deliveries])
         self.assertEqual(before, self.db.execute("PRAGMA data_version").fetchone())
         self.assertNotIn(PRIVATE, out.getvalue() + err.getvalue())
         if not success:
@@ -124,7 +121,7 @@ class WakeTrace(unittest.TestCase):
         return json.loads(out.getvalue())
 
     def test_two_requests_one_shared_turn_and_a_delivery_retry(self):
-        self.retain(22, SECOND)
+        self.retain(B, SECOND)
         self.route(SECOND)
         self.route(FIRST, "already_held")
         self.db.execute("INSERT INTO redeliveries VALUES (?, 2)", (FIRST,))
@@ -133,77 +130,108 @@ class WakeTrace(unittest.TestCase):
         here = self.opened("session#7", FIRST, SECOND)
         append(self.log, {"line": "reset", "at": 8})
         append(self.log, {"line": "closed", "turn": here, "at": 9, "outcome": "completed"})
-        report = self.read(21, 22, 23)
+        report = self.read(A, B, "missing")
         first, second, missing = report["requests"]
         self.assertEqual(first["receipt"]["redeliveries"], 1)
         self.assertEqual(second["receipt"]["redeliveries"], 0)
-        self.assertEqual(first["request_to_receipt_s"], 4.25)
+        self.assertEqual(first["receipt"]["action"], "review_requested")
+        self.assertEqual(first["receipt"]["head"], HEAD)
+        self.assertFalse(first["receipt"]["draft"])
         self.assertEqual(first["receipt"]["passages"][0]["receipt_to_passage_ms"], 25)
         self.assertIsNone(missing["receipt"])
         self.assertNotIn("reviews_before_receipt", missing)
         turn, = report["receiving_turns"]
-        self.assertEqual(turn["run_ids"], [21, 22])
+        self.assertEqual(turn["delivery_ids"], [A, B])
         self.assertEqual((turn["turn_ref"], turn["outcome"]), ("session#7", "completed"))
-        self.assertEqual(turn["receipt_to_open_s"], {"21": 2.25, "22": 2.25})
+        self.assertEqual(turn["receipt_to_open_s"], {A: 2.25, B: 2.25})
         head, = report["by_commit"]
-        self.assertEqual(head["run_ids"], [21, 22])
+        self.assertEqual(head["delivery_ids"], [A, B])
         self.assertEqual([r["id"] for r in head["reviews"]], [1, 3, 4])
         self.assertEqual(first["reviews_before_receipt"], [1])
         self.assertEqual(first["reviews_in_receipt_second"], [3])
 
     def test_tagged_output_receives_a_turn_but_a_literal_escape_is_distinct(self):
-        event = "webhook:916da475fa0e95b26044f21c65d321d2925be23aeace92b374338a8cd4d87707"
+        event = "webhook:7e716409e28c3fd20524b9de7c21c581a8b82296f8ef3d83c107aeaa5e47e2e8"
         self.db.execute("""UPDATE observations SET installation='sample.east', run='app/a:b',
                            output='act:pr', event=?, revision=?""", (event, event[8:]))
         self.db.execute("UPDATE keeper_receivers SET event=?", (event,))
         self.route(event, pointer=".app%2Fa%3Ab/.sample%2Eeast:.act%3Apr", output="act:pr")
         self.opened("session#1", event)
-        turn, = self.read(21, installation="sample.east")["receiving_turns"]
-        self.assertEqual(turn["run_ids"], [21])
+        turn, = self.read(A, installation="sample.east")["receiving_turns"]
+        self.assertEqual(turn["delivery_ids"], [A])
         self.db.execute("UPDATE observations SET run='app%2Fa%3Ab'")
-        self.read(21, installation="sample.east", success=False)
+        self.read(A, installation="sample.east", success=False)
 
     def test_retry_turn_and_a_turn_without_a_close_are_distinct(self):
         opened = self.opened("session#1", FIRST)
         append(self.log, {"line": "closed", "turn": opened, "at": 8, "outcome": "errored"})
         self.opened("session#2", FIRST)
-        result = self.read(21)
+        result = self.read(A)
         self.assertEqual([t["outcome"] for t in result["receiving_turns"]], ["errored", None])
 
     def test_wrong_binding_or_refusal_cannot_prove_delivery(self):
         self.opened("session#1", FIRST)
-        self.assertIsNone(self.read(21, binding="other")["requests"][0]["receipt"])
+        self.assertIsNone(self.read(A, binding="other")["requests"][0]["receipt"])
         self.passage.unlink()
         self.route(FIRST, "refused")
-        self.assertEqual(self.read(21)["receiving_turns"], [])
+        self.assertEqual(self.read(A)["receiving_turns"], [])
 
-    def test_ambiguous_public_history_and_wrong_workflow_fail_closed(self):
-        self.read(21, 21, success=False)
+    def test_ambiguous_public_history_and_wrong_origin_fail_closed(self):
+        self.read(A, A, success=False)
         self.pages[-1].append(review(3, 5))
-        self.read(21, success=False)
+        self.read(A, success=False)
         self.pages[-1].pop()
-        self.workflow = ".github/workflows/keeper-review-wake.yml"
-        self.read(21, success=False)
+        for column, wrong in (("github_event", "pull_request_review"), ("protocol", "masc_v1"),
+                              ("test_signal", 1), ("event", SECOND)):
+            with self.subTest(field=column):
+                self.db.execute(f"UPDATE observations SET {column}=?", (wrong,))
+                self.read(A, success=False)
+                self.db.execute("DELETE FROM observations")
+                self.retain(A, FIRST)
+
+    def test_old_head_groups_only_the_review_for_the_signed_commit(self):
+        self.retain(B, SECOND, head={"sha": OLD}, draft=True, action="edited")
+        report = self.read(B, "missing")
+        self.assertEqual(report["current_head"], HEAD)
+        older, missing = report["requests"]
+        self.assertTrue(older["receipt"]["draft"])
+        self.assertTrue(older["receipt"]["settled"])
+        self.assertEqual(older["receipt"]["passages"], [])
+        self.assertIsNone(missing["receipt"])
+        head, = report["by_commit"]
+        self.assertEqual(head["head"], OLD)
+        self.assertEqual(head["delivery_ids"], [B])
+        self.assertEqual([review["id"] for review in head["reviews"]], [2])
+        self.assertEqual(report["receiving_turns"], [])
+
+    def test_signed_body_must_identify_the_repository_and_pr(self):
+        for mismatch in ({"repo": "someone/else"}, {"repo_id": 13}, {"id": 100}, {"number": 9},
+                         {"base": {"repo": {"full_name": "someone/else"}}},
+                         {"head": {"sha": "invalid"}}, {"draft": "false"}):
+            with self.subTest(mismatch=mismatch):
+                self.db.execute("DELETE FROM observations")
+                self.retain(A, FIRST, **mismatch)
+                self.read(A, success=False)
 
     def test_mismatched_request_and_bad_queue_row_do_not_join(self):
-        self.retain(22, SECOND, head_sha=OLD)
-        self.read(21, 22, success=False)
+        self.retain(B, SECOND, number=9)
+        self.read(A, B, success=False)
         self.route(FIRST, row="patchbay-event:" + SECOND)
-        self.read(21, success=False)
+        self.read(A, success=False)
 
     def test_corruption_and_partial_reads_do_not_look_like_absence(self):
         self.db.execute("UPDATE observations SET body=?", (PRIVATE.encode(),))
-        self.read(21, success=False)
+        self.read(A, success=False)
         self.db.execute("DELETE FROM observations")
-        self.retain(21, FIRST)
+        self.retain(A, FIRST)
         with self.log.open("ab") as file:
             file.write(b'{"line":"opened"')
-        self.read(21, success=False)
+        self.read(A, success=False)
 
     def test_recipient_grant_and_passage_must_belong_to_the_same_keeper(self):
         self.opened("session#1", FIRST)
         self.db.execute("UPDATE keeper_receivers SET keeper='someone-else'")
-        self.read(21, success=False)
+        self.read(A, success=False)
 
     def test_two_keepers_can_receive_the_same_event_in_independent_logs(self):
         self.opened("session#1", FIRST)
@@ -214,7 +242,7 @@ class WakeTrace(unittest.TestCase):
         append(other, {"line": "log_started", "id": "f" * 32})
         append(other, {"line": "opened", "turn_ref": "session#1", "at": 10,
                        "stimuli": [{"kind": "patchbay_event", "event": FIRST}]})
-        turns = self.read(21)["receiving_turns"]
+        turns = self.read(A)["receiving_turns"]
         self.assertEqual({t["keeper"] for t in turns}, {"reviewer", "second"})
 
     def test_a_passage_cannot_choose_a_log_outside_its_keeper(self):
@@ -223,7 +251,7 @@ class WakeTrace(unittest.TestCase):
         (outside / "turns.jsonl").write_bytes(self.log.read_bytes())
         self.db.execute("INSERT INTO keeper_receivers VALUES (?, '../outside')", (FIRST,))
         self.route(FIRST, keeper="../outside")
-        self.read(21, success=False)
+        self.read(A, success=False)
 
 
 if __name__ == "__main__":

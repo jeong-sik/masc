@@ -331,10 +331,11 @@ Goal 필터는 통과 조건과 분기를 지나 신호를 받는 곳까지 따�
 Add-on의 특정 출력을 Keeper 한 명의 받은함에 직접 연결하면 `steer`로 즉시 턴을 요청하고
 진행 중인 턴에도 다음 MASC 도구 응답에서 우선 알릴 수 있습니다.
 
-이 저장소에서는 GitHub Actions가 서명한 Webhook으로 PR 검토 요청을 보냅니다.
-운영자는 Patchbay에서 요청을 받을 Keeper와 깨울 시점을 정합니다.
-[PR 검토 요청 추적 안내](docs/guides/keeper-review-wake.md)에서는 요청을 받은 턴과
-GitHub에 게시된 검토를 각각 확인하는 방법을 설명합니다.
+GitHub 저장소의 `pull_request` Webhook을 `github_v1` 수신 연결에 바로 보낼 수 있습니다.
+[`deliver_when`](docs/guides/lane-webhooks.md#deliver-only-some-events)으로 저장소·동작·초안 여부를 거른 뒤
+Patchbay에서 받을 Keeper와 깨울 시점을 정합니다.
+[PR 검토 요청 추적 안내](docs/guides/keeper-review-wake.md)에서 `X-GitHub-Delivery`로
+요청을 받은 턴과 GitHub에 게시된 검토를 확인하세요.
 
 <details>
 <summary>IT 템플릿에서 승인과 수정 요청이 어디로 가는지 보기</summary>
@@ -630,7 +631,7 @@ MASC 도구와 API로 변경하세요.
 | 아키텍처 명세 살펴보기 | [명세 목록](docs/spec/SPEC-INDEX.md) |
 | 조사·증거·보고서 저장 위치 확인 | [저장 위치 안내(영문)](docs/guides/WORKSPACE-STORAGE.md) |
 | 리뷰와 CI 규칙 확인 | [소스 리뷰 및 CI](docs/CI-REVIEW-WORKFLOW.md) · [에이전트 지침](AGENTS.md) |
-| 이 저장소의 GitHub PR 검토 요청 추적 | [요청부터 수신 턴과 검토 기록까지](docs/guides/keeper-review-wake.md) |
+| GitHub PR 검토 요청 연결과 추적 | [수신 조건부터 Keeper 턴과 검토 기록까지](docs/guides/keeper-review-wake.md) |
 
 ## 라이선스
 

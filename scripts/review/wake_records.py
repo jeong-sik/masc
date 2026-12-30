@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from contextlib import closing
+from dataclasses import dataclass
 from hashlib import sha256
 import json
 import math
@@ -49,25 +50,41 @@ def output_pointer(run, installation, output):
     return f"{owner(run)}/{owner(installation)}:{name}"
 
 
-def retained(db, installation, binding, request):
-    """One snapshot of the named masc_v1 delivery and its recorded replays."""
-    delivery = request["delivery_id"]
+@dataclass(frozen=True)
+class PullIdentity:
+    repo: str
+    repo_id: int
+    number: int
+    pull_id: int
+
+    def matches(self, body):
+        pr = body["pull_request"]
+        repositories = (body["repository"], pr["base"]["repo"])
+        return (all(r["full_name"] == self.repo and type(r["id"]) is int
+                    and r["id"] == self.repo_id for r in repositories)
+                and type(pr["id"]) is int and pr["id"] == self.pull_id
+                and type(body["number"]) is int and body["number"] == self.number
+                and type(pr["number"]) is int and pr["number"] == self.number)
+
+
+def retained(db, installation, binding, target, delivery):
+    """Join the header ID to its signed PR body on this binding only."""
     row = db.execute("""
-        SELECT event, at, protocol, test_signal, accepted, body, body_digest,
+        SELECT event, at, protocol, github_event, test_signal, accepted, body, body_digest,
                revision, run, output
           FROM observations WHERE installation=? AND binding=? AND delivery=?
     """, (installation, binding, delivery)).fetchone()
     if row is None:
         return None
-    require(row["protocol"] == "masc_v1" and row["test_signal"] == 0
-            and row["accepted"] in (0, 1), "unexpected webhook origin")
+    require(row["protocol"] == "github_v1" and row["github_event"] == "pull_request"
+            and row["test_signal"] == 0 and row["accepted"] in (0, 1), "unexpected webhook origin")
     require(sha256(row["body"]).hexdigest() == row["body_digest"], "webhook body changed")
     body = json.loads(row["body"], object_pairs_hook=unique_keys)
-    payload = body["payload"]
-    pr = payload["pull_request"]
-    require(body["delivery_id"] == delivery and payload["repository"] == request["repo"]
-            and type(pr["number"]) is int and pr["number"] == request["pr"]
-            and pr["head_sha"] == request["head"], "webhook and GitHub identities differ")
+    # GitHub signs the body. Headers alone cannot establish the repo, PR or head.
+    pr = body["pull_request"]
+    require(target.matches(body), "webhook and GitHub identities differ")
+    require(type(pr["draft"]) is bool and pr["state"] in ("open", "closed"),
+            "invalid pull request state")
     # Webhook_protocol.named_event_id binds the sender's ID to this binding.
     name = ["lane-webhook-named-v1", installation, binding, delivery]
     encoded = json.dumps(name, ensure_ascii=False, separators=(",", ":")).encode()
@@ -84,7 +101,9 @@ def retained(db, installation, binding, request):
     ref = {"kind": "addon_output", "id": output_pointer(identifier(row["run"]), installation, output),
            "revision_digest": identifier(row["revision"])}
     return ({"event_id": event, "observed_at": timestamp(row["at"]),
-             "handoff_acknowledged": bool(row["accepted"]), "redeliveries": repeats,
+             "action": identifier(body["action"]), "head": pr["head"]["sha"],
+             "draft": pr["draft"], "state": pr["state"],
+             "settled": bool(row["accepted"]), "redeliveries": repeats,
              "passages": []}, ref, output, grantees)
 
 
@@ -159,7 +178,7 @@ def turn_history(path, keeper, requests):
                 attempts[offset] = {
                     "keeper": keeper, "log_id": log_id, "turn_ref": ref,
                     "opened_at": timestamp(row["at"]),
-                    "run_ids": sorted(requests[key] for key in matched),
+                    "delivery_ids": sorted(requests[key] for key in matched),
                     "stimulus_count": len(stimuli), "closed_at": None, "outcome": None,
                 }
         elif row["line"] == "closed":
@@ -176,7 +195,7 @@ def turn_history(path, keeper, requests):
     return list(attempts.values())
 
 
-def read_local(root: Path, installation: str, binding: str, requests: list[dict]):
+def read_local(root: Path, installation: str, binding: str, target: PullIdentity, requests: list[dict]):
     """Only operator-supplied scope and public GitHub identities enter SQLite."""
     by_event = {}
     path = root / "lane-webhook-inbound.sqlite3"
@@ -184,7 +203,7 @@ def read_local(root: Path, installation: str, binding: str, requests: list[dict]
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
         for request in requests:
-            record = retained(db, installation, binding, request)
+            record = retained(db, installation, binding, target, request["delivery_id"])
             request["receipt"] = None
             if record is not None:
                 receipt = record[0]
@@ -194,10 +213,10 @@ def read_local(root: Path, installation: str, binding: str, requests: list[dict]
                 request["receipt"] = receipt
     if not by_event:
         return []
-    run_ids = {r["receipt"]["event_id"]: r["run_id"] for r in requests if r["receipt"]}
+    delivery_ids = {r["receipt"]["event_id"]: r["delivery_id"] for r in requests if r["receipt"]}
     recipients = defaultdict(dict)
     for keeper, event in passages(root / "patchbay-passages", by_event):
-        recipients[keeper][event] = run_ids[event]
+        recipients[keeper][event] = delivery_ids[event]
     turns = []
     for keeper, events in sorted(recipients.items()):
         # A name read from a passage must not select another Keeper's log.

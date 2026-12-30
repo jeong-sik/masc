@@ -1,10 +1,9 @@
 // Takes out what a page needs and a toolkit does not: a box around one thing
 // that shows nothing, and room between things that is the same everywhere.
-import { isBare, type Node, type Screen, type Sides, type Stack, turned, withEach } from './screen.ts'
+import { isBare, isStack, type Node, type Screen, type Sides, type Stack, turned, withEach } from './screen.ts'
 
 const add = (a: Sides, b: Sides): Sides => ({ top: a.top + b.top, right: a.right + b.right, bottom: a.bottom + b.bottom, left: a.left + b.left })
 const isNone = (all: object): boolean => !Object.keys(all).length
-const isStack = (node: Node): node is Stack => node.is === 'row' || node.is === 'column'
 const tenth = (n: number) => Math.round(n * 10) / 10
 
 /** What stands around one thing and gives it nothing but room. */

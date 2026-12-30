@@ -1,7 +1,7 @@
 // The columns of a grid, and the cell that each thing in it came to lie in.
 import type { Area, LayoutBox } from '../eyes/layout.ts'
 import { listed, px } from './looks.ts'
-import type { Track } from './screen.ts'
+import type { Grid, Track } from './screen.ts'
 
 const trackOf = (value: string, came: number): Track => {
   const [, most] = /^minmax\((.*)\)$/s.exec(value) ? listed(value.slice('minmax('.length, -1)) : [undefined, value], is = most ?? value
@@ -13,7 +13,7 @@ const trackOf = (value: string, came: number): Track => {
 }
 const NAMES = /\[[^\]]*\]/g
 /** The columns as they were asked for. A grid that makes as many as there is room for has as many as it came to. */
-export function tracksOf({ style, asked }: LayoutBox): readonly Track[] {
+export function tracksOf({ style, asked }: LayoutBox): Pick<Grid, 'columns' | 'came'> {
   const came = (style['grid-template-columns'] ?? '').replace(NAMES, ' ').match(/[\d.]+(?=px)/g)?.map(Number) ?? []
   const said = listed((asked['grid-template-columns'] ?? '').replace(NAMES, ' ').replace(/\s+/g, ' ').trim(), ' ').flatMap(one => {
     const [, times, of = ''] = /^repeat\(\s*([^,]+),(.*)\)$/s.exec(one) ?? []
@@ -25,7 +25,7 @@ export function tracksOf({ style, asked }: LayoutBox): readonly Track[] {
   const tracks = came.map((w, i): Track => (said[i] === undefined ? { is: 'fill', share: 0, from: 'content' } : trackOf(said[i], w)))
   // One that holds something wide does not get smaller than that, and then the shares are not what was asked for.
   const each = tracks.flatMap((t, i) => (t.is === 'fill' && t.share ? [came[i]! / t.share] : []))
-  return Math.max(...each) - Math.min(...each) > 1 ? tracks.map((t, i) => (t.is === 'fill' && t.share ? { is: 'fill', share: came[i]! } : t)) : tracks
+  return { came, columns: Math.max(...each) - Math.min(...each) > 1 ? tracks.map((t, i) => (t.is === 'fill' && t.share ? { is: 'fill', share: came[i]! } : t)) : tracks }
 }
 
 /** Where the tracks of one side begin and end, from the edge of what they fill. */

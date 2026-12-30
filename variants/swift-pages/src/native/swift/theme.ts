@@ -31,7 +31,7 @@ export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap
     '// The colours and the fonts of this design.', 'import CoreText', 'import SwiftUI', '',
     ...(inks.size ? [...block('extension Color', [...inks].toSorted(([a], [b]) => (a < b ? -1 : 1)).map(([name, hex]) => `static let ${name} = ${literal(hex)}`)), ''] : []),
     ...block('enum Faces', [
-      ...[...used.values()].map(({ name, face: one }) => `static let ${name} = ${call('Face', [quoted(one.postscript), `scale: ${thousandth(one.scale)}`, `middle: ${thousandth(one.middle)}`])}`), '',
+      ...[...used.values()].map(({ name, face: one }) => `static let ${name} = ${call('Face', [quoted(one.postscript), `scale: ${thousandth(one.scale)}`, one.middle !== undefined && `middle: ${thousandth(one.middle)}`])}`), '',
       '/// Call it once as the app starts, or name the files in Info.plist under UIAppFonts.',
       ...block('static func load()', block(`for file in [${[...new Set([...used.values()].map(({ face: one }) => quoted(one.file)))].join(', ')}]`, ['if let url = Bundle.design.url(forResource: file, withExtension: nil) { CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) }'])),
     ]), '',

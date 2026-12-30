@@ -166,7 +166,7 @@ export function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE: Style
       if (!copy.contains(o)) continue
       strip(o)
       if (s.display === 'none') { o.remove(); continue }
-      const around = e.parentElement === twin ? undefined : getComputedStyle(e.parentElement!)
+      const around = e.parentNode === twin ? undefined : getComputedStyle(e.parentElement!)
       paint(o, s, around)
       if (s.opacity !== '1') o.setAttribute('opacity', s.opacity)
       if (s.transform !== 'none' && !e.hasAttribute('transform')) o.setAttribute('transform', s.transform)

@@ -6,7 +6,7 @@ import type { Loss } from '../loss.ts'
 import { folded } from './fold.ts'
 import { liesIn, tracksOf } from './grid.ts'
 import { colourOf, edgeWidths, fitOf, lookOf, type Miss, px } from './looks.ts'
-import { type Along, BARE, type Cell, type End, type Field, type FieldKind, type Free, type Means, type Node, NOWHERE, type Placed, type Run, type Screen, type Sides, type Size, type Stack } from './screen.ts'
+import { type Along, type Cell, type End, type Field, type FieldKind, FILLS, type Free, HUGS, type Means, type Node, NOWHERE, type Placed, PLAINLY, type Run, type Screen, type Sides, type Stack } from './screen.ts'
 import { acrossOf, alongOf, boundsOf, insetsOf, padOf, type Place, ratioOf, sitsIn, sizeOf } from './sizes.ts'
 import { alignOf, displayOf, isFree, isInline, isSized, isWords, type Piece, piecesOf, tidied, typeOf } from './words.ts'
 
@@ -19,9 +19,7 @@ type Own<N> = N extends Node ? Omit<N, keyof Placed> : never
 type Inner = Own<Node>
 interface Holder { readonly at: Area; readonly edges: Sides; readonly hung: { readonly z: number; readonly order: number; readonly free: Free }[] }
 
-const HUGS: Size = { is: 'hug' }, FILLS: Size = { is: 'fill', share: 1 }
 const FLOW: Place = { among: 'flow', x: 'stretch', y: 'start' }, LINE: Place = { among: 'line', x: 'start', y: 'baseline' }, FREE: Place = { among: 'free', x: 'start', y: 'start' }
-const PLAINLY = { least: {}, most: {}, apart: NOWHERE, pushes: {}, look: BARE, pad: NOWHERE, means: {}, over: [], under: [] } as const
 const EMPTY: Own<Stack> = { is: 'column', gap: 0, along: 'start', across: 'stretch', scrolls: false, kids: [] }
 
 /** What a node has beside what all of them have. */
@@ -188,7 +186,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
       const lies = at ? liesIn({ x: at.x - apart.left, y: at.y - apart.top, w: at.w + apart.left + apart.right, h: at.h + apart.top + apart.bottom }, box, inside, { x: gapX, y: gapY }) : { column: 0, row: i, across: 1, down: 1 }
       return { ...lies, x: own.x, y: own.y, node }
     })
-    return { is: 'grid', columns: tracksOf(box), gapX, gapY, cells }
+    return { is: 'grid', ...tracksOf(box), gapX, gapY, cells }
   }
   /** A table is a grid whose columns are as wide as what stands in all its rows makes them, so they are told by the shares that they came to. */
   const tableOf = (box: LayoutBox): Inner => {
@@ -210,7 +208,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
     const columnsOf = (kids: readonly Kid[]): readonly LayoutBox[] => kids.flatMap(kid => (isWords(kid) ? [] : displayOf(kid) === 'table-column' ? Array.from({ length: Number(kid.attributes['span'] ?? 1) || 1 }, () => kid) : displayOf(kid) === 'table-column-group' ? columnsOf(kid.kids) : []))
     const cols = columnsOf(box.kids), wants = (one: LayoutBox | undefined, w: number) => { const size = one && sizeOf(one, 'width', FLOW, () => undefined); return size?.is === 'fixed' && Math.abs(size.px - w) <= 1 }
     const widths = starts.map((x, i) => { const w = tenth((starts[i + 1] ?? right + gapX) - x - gapX); return { w, asked: wants(cols[i], w) || all.some(({ cell, at }) => Math.abs(at.x - x) <= 1 && wants(cell, w)) } }), isOpen = widths.some(one => !one.asked)
-    const grid: Inner = { is: 'grid', columns: widths.map(({ w, asked }) => (asked && isOpen ? { is: 'fixed', px: w } : { is: 'fill', share: w })), gapX, gapY: first && below ? Math.max(0, tenth(below.at.y - first.at.y - first.at.h)) : 0, cells }
+    const grid: Inner = { is: 'grid', columns: widths.map(({ w, asked }) => (asked && isOpen ? { is: 'fixed', px: w } : { is: 'fill', share: w })), came: widths.map(({ w }) => w), gapX, gapY: first && below ? Math.max(0, tenth(below.at.y - first.at.y - first.at.h)) : 0, cells }
     const captions = box.kids.flatMap(kid => (!isWords(kid) && displayOf(kid) === 'table-caption' ? [nodeOf(kid, FLOW)] : [])), at = around(all.map(({ at }) => at))
     return captions.length ? { ...EMPTY, kids: [...captions, { ...PLAINLY, ...(at ? { at } : {}), width: FILLS, height: HUGS, ...grid }] } : grid
   }

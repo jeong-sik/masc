@@ -20,13 +20,22 @@ export interface Typeface {
   readonly file: string
   readonly weight: number
   readonly font: Font
-  /** How many times the size that the design writes its letters are drawn, and how far the middle of them stands above the baseline, for one of that size. */
+  /** How many times the size that the design writes its letters are drawn. */
   readonly scale: number
-  readonly middle: number
+  /** How far the middle of its letters stands above the baseline, for one of that size. None where the design leaves it to the font. */
+  readonly middle?: number
+  /** How far above that the font has the middle of a line by its own numbers, and how high it wants a line to be. */
+  readonly lift: number
+  readonly tall: number
 }
 /** One for every way that a family is set. */
 export const faceKey = ({ families: [first = ''], weight, italic, stretch }: Type): string => [first.toLowerCase(), weight, italic, stretch].join('|')
 
+/** The room over and under the baseline that a font asks for, in em. */
+function roomOf({ bytes, tables }: Font): { readonly above: number; readonly below: number } {
+  const em = bytes.readUInt16BE(tables.get('head')! + 18), hhea = tables.get('hhea')!
+  return { above: bytes.readInt16BE(hhea + 4) / em, below: -bytes.readInt16BE(hhea + 6) / em }
+}
 const WINDOWS = 3, POSTSCRIPT = 6
 function postscriptOf({ bytes, tables }: Font): string {
   const name = tables.get('name')!, texts = name + bytes.readUInt16BE(name + 4)
@@ -88,8 +97,8 @@ export async function dressed(screen: Screen, fonts: Pick<FontFolder, 'find'>): 
     // Letters drawn for one size serve all of them best at the one that most are in.
     const type = [...Map.groupBy(all, t => t.size).values()].toSorted((a, b) => b.length - a.length)[0]![0]!, family = families.get(type.families[0]?.toLowerCase() ?? ''), whole = family && await fonts.find(family, styleFor(family, type))
     if (!whole) { lost.push({ in: 'fonts/', what: `${type.families[0] ?? 'a font'} ${type.weight}`, outcome: 'approximated', say: 'Its file is not in the font folder, so these words are set in the font of the system.' }); return [] }
-    const { postscript, font } = await held(family, whole, type), { scale } = family.level ? levelled(family.level) : { scale: 1 }
-    return [[key, { family: family.family, postscript, file: `${postscript}.${font.bytes.toString('latin1', 0, 4) === 'OTTO' ? 'otf' : 'ttf'}`, weight: type.weight, font, scale, middle: (family.level?.middle ?? 0) * scale }]]
+    const { postscript, font } = await held(family, whole, type), { scale } = family.level ? levelled(family.level) : { scale: 1 }, middle = family.level && family.level.middle * scale, { above, below } = roomOf(font)
+    return [[key, { family: family.family, postscript, file: `${postscript}.${font.bytes.toString('latin1', 0, 4) === 'OTTO' ? 'otf' : 'ttf'}`, weight: type.weight, font, scale, ...(middle === undefined ? {} : { middle }), lift: middle === undefined ? 0 : middle - ((above - below) / 2) * scale, tall: (above + below) * scale }]]
   }))).flat())
 
   const stroked = (node: Node): Node => { const all = withEach(node, stroked); return all.is === 'drawing' ? { ...all, svg: outlined(all.svg, (type, letter) => { const one = drawnBy(stackOf(type), letter); return one && faces.get(faceKey(only(type, one.name))) }) } : all }

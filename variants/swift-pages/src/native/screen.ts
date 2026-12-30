@@ -127,7 +127,8 @@ export type Stack = Placed & {
   readonly scrolls: boolean
   readonly kids: readonly Node[]
 }
-export type Grid = Placed & { readonly is: 'grid'; readonly columns: readonly Track[]; readonly gapX: number; readonly gapY: number; readonly cells: readonly Cell[] }
+/** `came` is how wide each column was on this frame. */
+export type Grid = Placed & { readonly is: 'grid'; readonly columns: readonly Track[]; readonly came: readonly number[]; readonly gapX: number; readonly gapY: number; readonly cells: readonly Cell[] }
 export type Words = Placed & {
   readonly is: 'words'; readonly runs: readonly Run[]; readonly align: End; readonly rows: number
   /** It stays in one line, however long that gets. */
@@ -154,11 +155,16 @@ export interface Screen {
 }
 
 export const NOWHERE: Sides = { top: 0, right: 0, bottom: 0, left: 0 }
+export const HUGS: Size = { is: 'hug' }, FILLS: Size = { is: 'fill', share: 1 }
 export const BARE: Look = { ground: [], edges: {}, corners: [0, 0, 0, 0], shades: [], opacity: 1, cuts: false }
 export const isBare = ({ ground, edges, corners, shades, opacity, cuts, turn }: Look): boolean =>
   !ground.length && !Object.keys(edges).length && corners.every(r => !r) && !shades.length && opacity === 1 && !cuts && !turn
 
-const heldBy = (node: Node): readonly Node[] => [...(node.is === 'row' || node.is === 'column' ? node.kids : node.is === 'grid' ? node.cells.map(cell => cell.node) : []), ...node.under.map(one => one.node), ...node.over.map(one => one.node)]
+/** What a node is where nothing was asked of it. */
+export const PLAINLY = { least: {}, most: {}, apart: NOWHERE, pushes: {}, look: BARE, pad: NOWHERE, means: {}, over: [], under: [] } as const
+export const isStack = (node: Node): node is Stack => node.is === 'row' || node.is === 'column'
+
+const heldBy = (node: Node): readonly Node[] => [...(isStack(node) ? node.kids : node.is === 'grid' ? node.cells.map(cell => cell.node) : []), ...node.under.map(one => one.node), ...node.over.map(one => one.node)]
 /** A node with all that it holds, and all that stands on it. */
 export const nodesIn = (node: Node): readonly Node[] => [node, ...heldBy(node).flatMap(nodesIn)]
 export const nodesOf = ({ body, under, over }: Screen): readonly Node[] => [body, ...[...under, ...over].map(one => one.node)].flatMap(nodesIn)

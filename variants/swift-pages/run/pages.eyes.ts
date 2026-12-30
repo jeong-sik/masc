@@ -7,7 +7,7 @@ import { openFetcher } from '../src/fetch.ts'
 import { findBrowser } from '../src/find-browser.ts'
 import { openFonts } from '../src/fonts.ts'
 import { readFrame } from '../src/frames.ts'
-import { typeFor } from '../src/native/swift/code.ts'
+import { typeFor } from '../src/native/code.ts'
 import { swiftFiles } from '../src/native/swift/files.ts'
 import { screenOf } from '../src/native/tree.ts'
 import { dressed } from '../src/native/typeface.ts'
@@ -31,6 +31,6 @@ for (const name of pages) {
   await put('was.json', JSON.stringify(was))
   await put('lost.txt', [...lost, ...unset].map(l => `${l.outcome} ${l.what}: ${l.say}`).join('\n'))
   await put('was.390.webp', (await hand.make({ ...job, frames: [at390] })).shown[0]!.picture)
-  console.log(name, [...files.keys()].length, 'files', `fonts in ${made.toFixed(0)} ms:`, [...faces.values()].map(f => `${f.file} ${(f.font.bytes.length / 1e6).toFixed(1)}MB scale ${f.scale.toFixed(3)} middle ${f.middle.toFixed(3)}`).join('; '))
+  console.log(name, [...files.keys()].length, 'files', `fonts in ${made.toFixed(0)} ms:`, [...faces.values()].map(f => `${f.file} ${(f.font.bytes.length / 1e6).toFixed(1)}MB scale ${f.scale.toFixed(3)} middle ${f.middle?.toFixed(3)}`).join('; '))
 }
 await browser.close()

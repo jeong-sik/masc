@@ -272,13 +272,13 @@ struct Lines: ViewModifier {
       Rows(line: line, down: baseline - size * face.scale) { content.lineHeight(.exact(points: line)) }
     } else {
       let more = max(0, line - over - under)
-      Rows(line: line, apart: over + under + more, between: more, down: baseline - over) { content.lineSpacing(more) }
+      Rows(line: line, down: baseline - over, apart: over + under + more, between: more) { content.lineSpacing(more) }
     }
   }
 }
 /// Words that take as many times the height of a line as they have lines. The system goes up to the next pixel for each piece of text.
 private struct Rows: Layout {
-  var line: CGFloat, apart: CGFloat?, between: CGFloat = 0, down: CGFloat
+  var line: CGFloat, down: CGFloat, apart: CGFloat?, between: CGFloat = 0
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     let size = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) ?? .zero
     return CGSize(width: size.width, height: ((size.height + between) / (apart ?? line)).rounded() * line)

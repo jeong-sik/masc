@@ -701,42 +701,36 @@ let test_preparation_marker_requires_no_prior_dispatch () =
   Alcotest.(check bool) "a probe did not send the turn before the next preparation failure" true
     (Option.is_some (Internal.guidance_preparation_failure (failure (run ~probe:true true))));
   let module Attempt = Masc.Keeper_official_client_attempt in
-  let enter error =
+  let attempt ~write error =
     Eio_main.run (fun _ ->
       Attempt.run ~event_bus:None ~keeper_name:"dispatch-test"
         ~effect_cell:(Attempt.Effect_cell.create ())
-        (fun ~result_scope:_ _recorder -> Error error))
+        (fun ~result_scope:_ recorder ->
+           if write then recorder.on_prompt_write_start ();
+           Error error))
   in
-  let prepared = enter error in
-  Alcotest.check dispatch_disposition "finalized preparation marker retains local refusal"
-    Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
-    (Attempt.dispatch_evidence prepared ~finalized:prepared.result);
-  let ordinary = Agent_core.Error.Config (Agent_core.Error.InvalidConfig {field="other";detail="not a witness"}) in
-  Alcotest.check dispatch_disposition "finalized Config supersedes the entered client's preparation marker"
-    Masc.Keeper_attempt_dispatch.Dispatched
-    (Attempt.dispatch_evidence prepared ~finalized:(Error ordinary));
-  Alcotest.check dispatch_disposition "unknown transport failure keeps conservative dispatch"
-    Masc.Keeper_attempt_dispatch.Dispatched
-    (Attempt.dispatch_of_client_result (Error (retryable_network_error "partial write or unknown outcome")));
-  Alcotest.check dispatch_disposition "binding refusal is rejected before dispatch"
-    Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
-    (Attempt.dispatch_of_client_result (Error
-         (Agent_core.Error.Api
-            (Llm_provider.Retry.InvalidRequest
-               { message = "auth status: invalid JSON"
-               ; reason = Llm_provider.Retry.Attempt_rejected }))));
+  let rejected =
+    Agent_core.Error.Api
+      (Llm_provider.Retry.InvalidRequest
+         { message = "a later local refusal"
+         ; reason = Llm_provider.Retry.Attempt_rejected })
+  in
   let busy =
     Keeper_provider_refusal.core_error
       (Keeper_provider_refusal.Account_busy { provider = "provider"; account_id = "account" })
   in
-  let before = Attempt.refused_before_dispatch busy in
-  let entered = enter busy in
-  Alcotest.check dispatch_disposition "account admission declined before calling the client"
+  List.iter
+    (fun cause ->
+       Alcotest.check dispatch_disposition "no write even when the error looks remote"
+         Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
+         (attempt ~write:false cause).dispatch;
+       Alcotest.check dispatch_disposition "a write survives even a later local refusal"
+         Masc.Keeper_attempt_dispatch.Dispatched
+         (attempt ~write:true cause).dispatch)
+    [ error; rejected; busy; retryable_network_error "transport result unavailable" ];
+  Alcotest.check dispatch_disposition "admission refused before client setup"
     Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
-    (Attempt.dispatch_evidence before ~finalized:before.result);
-  Alcotest.check dispatch_disposition "the same error from an entered client has no local witness"
-    Masc.Keeper_attempt_dispatch.Dispatched
-    (Attempt.dispatch_evidence entered ~finalized:entered.result)
+    (Attempt.refused_before_dispatch busy).dispatch
 ;;
 
 let test_attempt_loop_retries_provider_wire_failure_same_turn () =

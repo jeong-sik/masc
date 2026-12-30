@@ -1138,39 +1138,6 @@ let native_posture_note = function
   | Runtime_native_tools.Native_full | Runtime_native_tools.Native_none -> Ok []
 ;;
 
-(* A dispatched turn may have effects even if no tool/text notification made
-   it back to MASC. Preserve that uncertainty before mapping its failure into
-   provider evidence. Setup failures submitted no turn and remain rotatable. *)
-let failed_before_turn_start = function
-  | Runtime_codex_error.Timeout { turn_accepted = (Some false | None); _ } -> true
-  (* [turn_accepted = false] on an exit is the same fence as on a time-out:
-     the client died during initialize, account/read or thread/start, before
-     any complete turn/start frame was written (#59302). *)
-  | Runtime_codex_error.Process_exited { turn_accepted = false; _ } -> true
-  (* Read from the thread/start answer, so no turn/start was written. *)
-  | Runtime_codex_error.Thread_not_isolated -> true
-  (* A protocol or RPC failure is only pre-turn when the caller has not
-     written turn/start yet; the fence at the call site ([turn_start_written])
-     is what proves nothing was sent. The same failure after turn/start stays
-     dispatched because that fence fails. *)
-  | Runtime_codex_error.Protocol_error _
-  | Runtime_codex_error.Rpc_error _ -> true
-  | Runtime_codex_error.Timeout { turn_accepted = Some true; _ }
-  | Runtime_codex_error.Process_exited { turn_accepted = true; _ }
-  | Runtime_codex_error.Turn_input_write_failed _
-  | Runtime_codex_error.Reasoning_effort_admission_failed _
-  | Runtime_codex_error.Account_read_failed _
-  | Runtime_codex_error.Invalid_config _
-  | Runtime_codex_error.Spawn_refused _
-  | Runtime_codex_error.Subscription_required _
-  | Runtime_codex_error.Unsupported_server_request _
-  | Runtime_codex_error.Context_window_exceeded _
-  | Runtime_codex_error.Turn_failed _
-  | Runtime_codex_error.Stopped_by_host _
-  | Runtime_codex_error.Turn_interrupted
-  | Runtime_codex_error.Runtime_shutting_down -> false
-;;
-
 (* The spend is the thread's running count, resolved against the previous count
    of the same thread; a repeated frame adds nothing. The newest request's
    [last] rides apart as the context it occupied, the way the Claude Code lane
@@ -1388,7 +1355,7 @@ let retain_undelivered_result ~base_path ~keeper_name ~input_source ~continuatio
   | Keeper_request_source.Sessionless _ -> ()
 ;;
 
-let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~rollover ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
+let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~on_prompt_write_start ~retained_results ~rollover ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
     ~pre_tool_rejects ~base_path ~goal ~goal_blocks
     ~system_prompt ~tools ~loading_plan ~initial_messages ~project_history
     ~on_transmitted_model_input ~hooks
@@ -1434,8 +1401,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       Keeper_native_posture.resolve ~base_path ~keeper_name
         ~posture_source:(Runtime_native_tools.posture_source_of_required required_native_posture)
         (Keeper_native_posture.codex config)
-      |> Keeper_official_client_attempt.before_input
-           ~input_started:!turn_start_written ~on_input_never_sent
     in
     (* Built-in reads do not pass masc: their writers go on the session
        record before the turn runs (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.5).
@@ -1705,7 +1670,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     (* Reported only after the complete turn/start write. A Resume sent none of
        the conversation; the thread holds it. *)
     let report_transmitted_input () =
-      turn_start_written := true;
       prompt_sent_at := Some (Mtime_clock.now ());
       match
         on_transmitted_model_input
@@ -1816,8 +1780,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        with
        | Ok () -> Ok ()
        | Error error -> Error (codex_error_to_core_error ~runtime_id error))
-      |> Keeper_official_client_attempt.before_input
-           ~input_started:!turn_start_written ~on_input_never_sent
     in
     let raw_trace_run =
       Host.start_raw_trace
@@ -1904,10 +1866,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       let refused_at_setup =
         (not !thread_request_transmitted) && refuses_a_setup_request error
       in
-      (* No turn/start was written, so a retained review may move to its next
-         slot (#59302). *)
-      if (refused_at_setup || failed_before_turn_start error) && not !turn_start_written
-      then on_input_never_sent ();
       if Runtime_codex_error.refused_for_spent_usage error
       then
         read_usage_after_quota_refusal ~keeper_name ~quota_scope ~clock ~cwd:process_cwd ~account
@@ -2012,8 +1970,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         in
         let* () =
           on_official_execution_ready ()
-          |> Keeper_official_client_attempt.before_input
-               ~input_started:!turn_start_written ~on_input_never_sent
           |> Claim.before_dispatch claim
         in
         match
@@ -2041,6 +1997,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
            match method_ with
            | Thread_start | Thread_resume -> thread_request_transmitted := true
            | Thread_inject_items | Turn_start | Dynamic_tool_response -> ())
+         ~on_prompt_write_start
          ~on_prompt_sent:report_transmitted_input
          ~on_terminal_http_failure:(fun ~status ~received_at ->
            terminal_http_failure := Some (status, received_at))
@@ -2139,10 +2096,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
     Keeper_official_client_attempt.run ~event_bus ~keeper_name ~effect_cell
       (fun ~result_scope
            { Keeper_official_client_attempt.on_session_settled; on_results_ready;
-             on_failed_execution; response_clock; on_input_never_sent } ->
-      (* Set once a complete turn/start is written. It spans the capacity
-         retries of this attempt. *)
-      let turn_start_written = ref false in
+             on_failed_execution; response_clock; on_prompt_write_start } ->
       let observe_effect_attempted () =
         Keeper_official_client_attempt.Effect_cell.attempted effect_cell
       in
@@ -2194,7 +2148,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
         (* A read in an abandoned attempt cannot certify a tool-only answer
            from the next one. Effect evidence remains cumulative. *)
         Atomic.set successful_tool_completion No_successful_tool_completion;
-        run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~rollover ~official_client_continuation ~context_window
+        run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~on_prompt_write_start ~retained_results ~rollover ~official_client_continuation ~context_window
           ~configured_reasoning_effort
           ~required_native_posture
           ~runtime_id

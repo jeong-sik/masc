@@ -48,6 +48,9 @@ val run_turn :
   (* Called with the method of every context-bearing frame after both payload
       and newline were written, outside the write deadline. A written
       turn/start sets the dispatch fence before this callback runs. *)
+  ?on_prompt_write_start:(unit -> unit) ->
+  (* Runs after admission, immediately before the turn input write. May
+     precede an interrupted write. Must neither raise nor yield. *)
   ?on_prompt_sent:(unit -> unit) ->
   (* Called after the complete turn-input message is written to the CLI.
       This is transport evidence, not provider acceptance. Never called for

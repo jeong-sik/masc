@@ -112,7 +112,7 @@ val observation :
   keeper_name:string ->
   ?turn_id:int ->
   runtime_id:string ->
-  prompt_sent_at:float option ->
+  handoff:Runtime_observation.prompt_handoff ->
   ?failed_execution:Runtime_observation.runtime_observation ->
   execution_result:(Runtime_agent.run_result, Agent_core.Error.t) result ->
   (Runtime_agent.run_result, Agent_core.Error.t) result ->

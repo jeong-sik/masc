@@ -9,7 +9,7 @@ type t =
   ; on_refused : (Turn_record.refused_model_input -> unit) option
   ; mutable handed : window option
   ; mutable in_flight : window option  (** Sent, and not answered yet. *)
-  ; mutable sent_at : float option
+  ; mutable handoff : Runtime_observation.prompt_handoff
   }
 
 let watch ~keeper_name ~runtime_id ?on_window ?on_response ?on_refused () =
@@ -20,7 +20,7 @@ let watch ~keeper_name ~runtime_id ?on_window ?on_response ?on_refused () =
   ; on_refused
   ; handed = None
   ; in_flight = None
-  ; sent_at = None
+  ; handoff = Runtime_observation.Handoff_unobserved
   }
 ;;
 
@@ -37,14 +37,14 @@ let handed_over t =
 ;;
 
 let transmitted t input =
-  t.sent_at <- Some (Time_compat.now ());
+  t.handoff <- Runtime_observation.Client_prompt_sent;
   t.in_flight
   <- (match input with
       | Keeper_official_client_host.Whole_input_transmitted _ -> t.handed
       | Keeper_official_client_host.Held_by_client_session -> None)
 ;;
 
-let sent_at t = t.sent_at
+let handoff t = t.handoff
 
 let take_in_flight t =
   let window = t.in_flight in

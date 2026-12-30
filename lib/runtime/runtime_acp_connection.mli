@@ -158,7 +158,8 @@ val register_stderr_secrets : t -> Runtime_acp_protocol.mcp_http_server option -
 val append_stderr : t -> string -> unit
 
 val send_json :
-  ?before_send:(unit -> (unit, string) result) -> ?request_method:string -> t ->
+  ?before_send:(unit -> (unit, string) result) -> ?on_write_start:(unit -> unit) ->
+  ?request_method:string -> t ->
   Yojson.Safe.t -> (unit, Runtime_acp_error.error) result
 
 val fail_all_pending : t -> string -> unit
@@ -172,7 +173,8 @@ val dispatch_incoming_message : t -> Yojson.Safe.t -> unit
 val log_host_error : t -> Runtime_acp_error.error -> unit
 
 val rpc_call_with_wait :
-  ?before_send:(unit -> (unit, string) result) -> ?on_sent:(unit -> unit) ->
+  ?before_send:(unit -> (unit, string) result) -> ?on_write_start:(unit -> unit) ->
+  ?on_sent:(unit -> unit) ->
   ?on_write_unknown:(unit -> unit) ->
   ?on_result:(Yojson.Safe.t -> unit) -> t -> method_name:string -> params:Yojson.Safe.t ->
   decoder:'a Runtime_acp_protocol.json_decoder ->

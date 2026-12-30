@@ -11,7 +11,10 @@ type prompt =
   ; permission_policy : Runtime_acp_permission.permission_policy
   ; stream : Keeper_acp_stream.stream_projection
   ; before_send : (unit -> (unit, string) result) option
-  ; on_sent : (unit -> unit) option
+  ; on_prompt_write_start : unit -> unit
+      (** Called under the writer lock after admission, before writing. *)
+  ; on_sent : unit -> unit
+      (** Only a completed prompt line can acknowledge its retained input. *)
   }
 
 type ended =

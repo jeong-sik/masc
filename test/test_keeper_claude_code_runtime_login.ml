@@ -6,8 +6,10 @@ let check_pre_dispatch_attempt label ~expected_error attempt =
   (match attempt.Keeper_official_client_attempt.result with
    | Error error -> expected_error error
    | Ok _ -> fail (label ^ " unexpectedly ran"));
+  check bool (label ^ " never entered the prompt writer") true
+    (attempt.dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch);
   check string
-    (label ^ " is proven pre-dispatch")
+    (label ^ " produced no side effect")
     "no_effect_observed"
     (Keeper_provider_attempt_effect.to_string attempt.effect_disposition)
 ;;
@@ -178,7 +180,7 @@ let test_cut_auth_probe_rotates_the_lane_before_dispatch () =
                    error);
               check string "the walk records no dispatch" "rejected_before_dispatch"
                 (Keeper_attempt_dispatch.to_string
-                   (Masc.Keeper_official_client_attempt.dispatch_evidence attempt ~finalized:(Error error)))
+                   (attempt.Keeper_official_client_attempt.dispatch))
           | Error error -> fail (Agent_core.Error.to_string error)
           | Ok _ -> fail "cut auth probe completed the Keeper turn");
          check string "cut auth probe is proven pre-dispatch" "no_effect_observed"
@@ -336,7 +338,7 @@ let test_admission_timeout_before_the_user_write_is_pre_dispatch () =
        | Error error -> fail (Agent_core.Error.to_string error)
        | Ok _ -> fail "a timed-out start unexpectedly completed");
       match
-        Keeper_official_client_attempt.dispatch_evidence attempt ~finalized:attempt.result
+        attempt.Keeper_official_client_attempt.dispatch
       with
       | Masc.Keeper_attempt_dispatch.Rejected_before_dispatch -> "rejected_before_dispatch"
       | Dispatched -> "dispatched")
@@ -372,8 +374,7 @@ let test_startup_refusal_before_the_user_write_is_pre_dispatch () =
          | Ok _ -> fail "a refused start unexpectedly completed");
         check string "dispatch" "rejected_before_dispatch"
           (match
-             Keeper_official_client_attempt.dispatch_evidence attempt
-               ~finalized:attempt.result
+             attempt.Keeper_official_client_attempt.dispatch
            with
            | Masc.Keeper_attempt_dispatch.Rejected_before_dispatch ->
              "rejected_before_dispatch"

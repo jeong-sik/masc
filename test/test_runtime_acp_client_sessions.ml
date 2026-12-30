@@ -826,6 +826,32 @@ let with_muse_session ?(pooled = false) ~writes_journal ~sends_occupancy f =
               failf "new_session failed: %s" (Runtime_acp_error.error_to_string err))))))
 ;;
 
+let test_prompt_writer_boundary () =
+  with_muse_session ~writes_journal:false ~sends_occupancy:true
+    (fun ~sw:_ ~sessions_directory:_ client ~session_id ->
+       let events = ref [] in
+       let observed_start = ref None in
+       let started () =
+         observed_start := Some (Runtime_acp_connection.last_activity client).last;
+         events := "started" :: !events
+       in
+       let ask ?before_send () =
+         Runtime_acp_client.prompt client ~session_id
+           ~blocks:[ Runtime_acp_protocol.Text_block "ping" ]
+           ?before_send ~on_prompt_write_start:started
+           ~on_prompt_sent:(fun () -> events := "complete" :: !events) ()
+       in
+       check bool "local authorization refused" true
+         (Result.is_error (ask ~before_send:(fun () -> Error "fixture refused") ()));
+       check (list string) "refused authorization predates both write events" [] !events;
+       check bool "the following prompt can be sent without an authorization hook"
+         true (Result.is_ok (ask ()));
+       check bool "an in-progress write is not marked sent" true
+         (!observed_start = Some (Runtime_acp_error.Request_write_started "session/prompt"));
+       check (list string) "the unguarded prompt has distinct start and completion events"
+         [ "started"; "complete" ] (List.rev !events))
+;;
+
 (* One prompt to the mock host. Returns the prompt result and the sessions
    directory. *)
 let run_muse_prompt ?prior_context_used ?pooled ~writes_journal ~sends_occupancy () =
@@ -1268,7 +1294,8 @@ let suites =
             test_partial_session_usage_preserves_last_complete_sample
       ] )
   ; ( "muse_usage_journal"
-    , [ test_case "prompt reads its token counts from the host journal" `Quick
+    , [ test_case "prompt writer reports only admitted input" `Quick test_prompt_writer_boundary
+      ; test_case "prompt reads its token counts from the host journal" `Quick
             test_muse_prompt_reads_its_token_counts_from_the_host_journal
       ; test_case "with a pool in the process the journal is read on it" `Quick
             test_muse_prompt_reads_its_journal_on_the_pool

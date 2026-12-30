@@ -482,7 +482,7 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : Ru
                   ; cached_available_models = []
                   ; cached_config_options = []
                   ; activity = Atomic.make
-                      { Runtime_acp_connection.seen = Runtime_acp_error.Request_sent "initialize"; seen_at_ns = Runtime_acp_connection.monotonic_now_ns () }
+                      { Runtime_acp_connection.seen = Runtime_acp_error.Client_started; seen_at_ns = Runtime_acp_connection.monotonic_now_ns () }
                   ; in_flight_external_work = Atomic.make 0
                   ; alive = Atomic.make true
                   ; closed = Atomic.make false
@@ -923,6 +923,7 @@ let prompt
       ~session_id
       ~blocks
       ?before_send
+      ?on_prompt_write_start
       ?on_prompt_sent
       ?on_prompt_delivery_unknown
       ?(permission_policy = Runtime_acp_permission.Allow_all)
@@ -1107,6 +1108,7 @@ let prompt
   let result =
     Fun.protect ~finally:clear_active_turn (fun () ->
       try Runtime_acp_connection.rpc_call_with_wait ?before_send ~on_sent
+            ?on_write_start:on_prompt_write_start
             ?on_write_unknown:on_prompt_delivery_unknown t
             ~method_name:"session/prompt" ~params ~decoder ~wait:wait_prompt with
       | Eio.Cancel.Cancelled _ as exn ->

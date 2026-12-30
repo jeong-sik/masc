@@ -13,7 +13,8 @@ type prompt =
   ; permission_policy : Runtime_acp_permission.permission_policy
   ; stream : Keeper_acp_stream.stream_projection
   ; before_send : (unit -> (unit, string) result) option
-  ; on_sent : (unit -> unit) option
+  ; on_prompt_write_start : unit -> unit
+  ; on_sent : unit -> unit
   }
 
 type ended =
@@ -50,7 +51,7 @@ let send
       ~clock
       ~response_clock
       { host; session_id; blocks; prior_context_used; tools; permission_policy; stream
-      ; before_send; on_sent
+      ; before_send; on_prompt_write_start; on_sent
       }
   =
   let entry = host.entry in
@@ -63,7 +64,8 @@ let send
       Runtime_acp_client.prompt
         entry.client
         ?before_send
-        ?on_prompt_sent:on_sent
+        ~on_prompt_write_start
+        ~on_prompt_sent:on_sent
         ~session_id
         ~blocks
         ~permission_policy

@@ -407,7 +407,7 @@ let run_fixture ?on_protocol_result ?account_home ?(worker_pool = false) ?isolat
     ?(developer_context = []) ?developer_instructions ?context_window ?(cwd = "/tmp")
     ?(admission_timeout_s = 2.0)
     ?on_thread_ready ?on_thread_ready_delay_s ?authorize_input ?on_turn_started_delay_s ?on_stream_event
-    ?on_prompt_sent ?on_terminal_http_failure ?on_context_submission ?on_context_submission_delay_s ?on_reasoning_effort_resolved ?on_speed_resolved ?on_undelivered_tool_result ?(prompt = "Return the fixture marker")
+    ?on_prompt_write_start ?on_prompt_sent ?on_terminal_http_failure ?on_context_submission ?on_context_submission_delay_s ?on_reasoning_effort_resolved ?on_speed_resolved ?on_undelivered_tool_result ?(prompt = "Return the fixture marker")
     ?(images = []) ?output_schema ?(native = Runtime_native_tools.codex_default)
     ?(full_shell_boundary = full_shell_boundary_of_posture native)
     ?(git_author_environment = []) path =
@@ -471,7 +471,7 @@ let run_fixture ?on_protocol_result ?account_home ?(worker_pool = false) ?isolat
       ?authorize_input
       ?on_turn_started
       ?on_stream_event
-      ?on_prompt_sent
+      ?on_prompt_write_start ?on_prompt_sent
       ?on_terminal_http_failure
       ~on_context_submission:(fun event ->
         Option.iter (Eio.Time.sleep clock) on_context_submission_delay_s;

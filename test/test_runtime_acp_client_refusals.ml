@@ -1071,10 +1071,9 @@ let test_a_message_agy_would_cut_is_refused_before_prompt () =
   check bool "the lane walk moves to the next candidate" true
     (Keeper_lane_walk.another_may_serve
        ~dispatch:Masc.Keeper_attempt_dispatch.Rejected_before_dispatch core);
-  check string "the walk records no dispatch" "rejected_before_dispatch"
-    (Keeper_attempt_dispatch.to_string
-       (Masc.Keeper_official_client_attempt.dispatch_of_client_result
-          (Error core)));
+  let attempt = Keeper_official_client_attempt.refused_before_dispatch core in
+  check bool "local rejection has no write" true
+    (attempt.dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch);
   check bool "the route rotates for this binding's admission" true
     (Keeper_runtime_failure_route.route_of_error
        ~boundary:Keeper_runtime_failure_route.Agent_core_execution core

@@ -219,7 +219,7 @@ let run_fixture ?(dynamic_tools = []) ?session_mode
     ?(native = Runtime_native_tools.claude_code_default)
     ?account_home ?(git_author_environment = [])
     ?(admission_timeout_s = 2.0) ?on_session_ready_delay_s
-    ?on_turn_started_delay_s ?on_stream_event ?on_prompt_sent
+    ?on_turn_started_delay_s ?on_stream_event ?on_prompt_write_start ?on_prompt_sent
     ?on_prompt_delivery_unknown ?on_spawned
     ?authorize_input ?on_terminal_received
     ?(worker_pool = false)
@@ -265,7 +265,7 @@ let run_fixture ?(dynamic_tools = []) ?session_mode
       ?on_turn_started
       ?on_terminal_received
       ?on_stream_event
-      ?on_prompt_sent
+      ?on_prompt_write_start ?on_prompt_sent
       ?on_prompt_delivery_unknown
       ?on_spawned
       ~account:(fixture_account ?account_home ())

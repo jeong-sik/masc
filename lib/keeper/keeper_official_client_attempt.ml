@@ -1,10 +1,5 @@
-type invocation =
-  | Not_invoked
-  | Client_invoked
-  | Client_invoked_input_never_sent
-
 type outcome =
-  { invocation : invocation
+  { dispatch : Keeper_attempt_dispatch.t
   ; provider_returned_at : float option
   ; quota_reset_at : float option
   ; result : (Runtime_agent.run_result, Agent_core.Error.t) result
@@ -21,7 +16,7 @@ let result_time ~now t =
 ;;
 
 let refused_before_dispatch error =
-  { invocation = Not_invoked
+  { dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch
   ; provider_returned_at = None
   ; quota_reset_at = None
   ; result = Error error
@@ -30,76 +25,6 @@ let refused_before_dispatch error =
   ; pending_result_receipts = None
   ; effect_disposition = Keeper_provider_attempt_effect.No_effect_observed
   }
-;;
-
-let before_input ~input_started ~on_input_never_sent result =
-  (match result with
-   | Error _ when not input_started -> on_input_never_sent ()
-   | Ok _ | Error _ -> ());
-  result
-;;
-
-(* Whether an official client's attempt error says the binding sent nothing.
-   [Attempt_rejected] is itself that witness: the binding refused the
-   prepared request before sending it ([Retry.invalid_request_reason]). An
-   official client returns it from its own pre-turn admission, such as a
-   Claude Code auth probe that failed (#47787). Every other error keeps the
-   conservative [Dispatched]. Constructors are listed so a new one has to be
-   judged here. *)
-let dispatch_of_error (error : Agent_core.Error.t) =
-  match error with
-  | Agent_core.Error.Api
-      (Llm_provider.Retry.InvalidRequest { reason = Llm_provider.Retry.Attempt_rejected; _ }) ->
-    Keeper_attempt_dispatch.Rejected_before_dispatch
-  | Agent_core.Error.Api
-      (Llm_provider.Retry.InvalidRequest
-         { reason =
-             ( Llm_provider.Retry.Json_parse_error
-             | Llm_provider.Retry.Request_body_refused_by_provider _
-             | Llm_provider.Retry.Refusal_body_not_received
-             | Llm_provider.Retry.Unknown_invalid_request
-             | Llm_provider.Retry.Unclassified_status _ )
-         ; _
-         })
-  | Agent_core.Error.Api
-      ( Llm_provider.Retry.RateLimited _
-      | Llm_provider.Retry.Overloaded _
-      | Llm_provider.Retry.ServerError _
-      | Llm_provider.Retry.AuthError _
-      | Llm_provider.Retry.AuthorizationError _
-      | Llm_provider.Retry.PaymentRequired _
-      | Llm_provider.Retry.NotFound _
-      | Llm_provider.Retry.ContextOverflow _
-      | Llm_provider.Retry.InputCapacity _
-      | Llm_provider.Retry.NetworkError _ | Llm_provider.Retry.Connect_failed _
-      | Llm_provider.Retry.Timeout _ )
-  | Agent_core.Error.Provider _
-  | Agent_core.Error.Agent _
-  | Agent_core.Error.Mcp _
-  | Agent_core.Error.Config _
-  | Agent_core.Error.Serialization _
-  | Agent_core.Error.Io _
-  | Agent_core.Error.Orchestration _
-  | Agent_core.Error.Media _
-  | Agent_core.Error.Internal _
-  | Agent_core.Error.Internal_carried _ -> Keeper_attempt_dispatch.Dispatched
-
-let dispatch_of_client_result = function
-  | Ok _ -> Keeper_attempt_dispatch.Dispatched
-  | Error error ->
-    if Option.is_some (Keeper_internal_error.guidance_preparation_failure error)
-    then Keeper_attempt_dispatch.Rejected_before_dispatch
-    else dispatch_of_error error
-;;
-
-let dispatch_evidence outcome ~finalized =
-  match outcome.invocation with
-  | Not_invoked -> Keeper_attempt_dispatch.Rejected_before_dispatch
-  | Client_invoked -> dispatch_of_client_result finalized
-  | Client_invoked_input_never_sent ->
-    (match finalized with
-     | Ok _ -> dispatch_of_client_result finalized
-     | Error _ -> Keeper_attempt_dispatch.Rejected_before_dispatch)
 ;;
 
 module Effect_cell = struct
@@ -209,20 +134,22 @@ type recorder =
   ; on_results_ready : Keeper_client_tool_outbox.consumption option -> unit
   ; on_failed_execution : Runtime_observation.runtime_observation -> unit
   ; response_clock : Response_clock.t
-  ; on_input_never_sent : unit -> unit
+  ; on_prompt_write_start : unit -> unit
   }
 
 let run ~event_bus ~keeper_name ~effect_cell attempt =
   let settled_session = Atomic.make None in
   let pending_result_receipts = Atomic.make None in
   let failed_execution = Atomic.make None in
-  let input_never_sent = Atomic.make false in
+  (* Only a write of the turn prompt crosses this boundary. Neither client
+     setup nor host acceptance can answer whether the input left. *)
+  let dispatch = Atomic.make Keeper_attempt_dispatch.Rejected_before_dispatch in
   let recorder =
     { on_session_settled = (fun value -> Atomic.set settled_session (Some value))
     ; on_results_ready = (fun value -> Atomic.set pending_result_receipts value)
     ; on_failed_execution = (fun observation -> Atomic.set failed_execution (Some observation))
     ; response_clock = Response_clock.create ()
-    ; on_input_never_sent = (fun () -> Atomic.set input_never_sent true)
+    ; on_prompt_write_start = (fun () -> Atomic.set dispatch Keeper_attempt_dispatch.Dispatched)
     }
   in
   let result =
@@ -231,10 +158,7 @@ let run ~event_bus ~keeper_name ~effect_cell attempt =
         (fun () -> attempt ~result_scope recorder))
   in
   let response = Atomic.get recorder.response_clock in
-  { invocation =
-      (if Atomic.get input_never_sent
-       then Client_invoked_input_never_sent
-       else Client_invoked)
+  { dispatch = Atomic.get dispatch
   ; provider_returned_at = Option.map fst response
   ; quota_reset_at = Option.bind response snd
   ; result

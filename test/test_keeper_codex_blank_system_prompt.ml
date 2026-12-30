@@ -465,7 +465,7 @@ let test_admission_timeout_before_turn_start_is_pre_dispatch () =
         | Ok _ -> fail "a silent app-server completed a turn");
        check string "dispatch" "rejected_before_dispatch"
          (match
-            Keeper_official_client_attempt.dispatch_evidence outcome ~finalized:outcome.result
+            outcome.Keeper_official_client_attempt.dispatch
           with
           | Keeper_attempt_dispatch.Rejected_before_dispatch -> "rejected_before_dispatch"
           | Dispatched -> "dispatched"))
@@ -499,7 +499,7 @@ let test_exit_before_turn_start_is_pre_dispatch () =
         | Ok _ -> fail "an exiting app-server completed a turn");
        check string "dispatch" "rejected_before_dispatch"
          (match
-            Keeper_official_client_attempt.dispatch_evidence outcome ~finalized:outcome.result
+            outcome.Keeper_official_client_attempt.dispatch
           with
           | Keeper_attempt_dispatch.Rejected_before_dispatch -> "rejected_before_dispatch"
           | Dispatched -> "dispatched"))
@@ -507,7 +507,7 @@ let test_exit_before_turn_start_is_pre_dispatch () =
 
 (* A malformed first reply is a [Protocol_error] raised while the client is
    still in [initialize], before any turn/start frame exists. The keeper
-   layer's [turn_start_written] fence is what proves nothing was sent, so a
+   layer's prompt write notification is what proves nothing was sent, so a
    retained review rotates exactly like the exit case above (#59302). *)
 let test_malformed_initialize_reply_is_pre_dispatch () =
   let base_path = temp_workspace () in
@@ -532,7 +532,7 @@ let test_malformed_initialize_reply_is_pre_dispatch () =
         | Ok _ -> fail "a garbling app-server completed a turn");
        check string "dispatch" "rejected_before_dispatch"
          (match
-            Keeper_official_client_attempt.dispatch_evidence outcome ~finalized:outcome.result
+            outcome.Keeper_official_client_attempt.dispatch
           with
           | Keeper_attempt_dispatch.Rejected_before_dispatch -> "rejected_before_dispatch"
           | Dispatched -> "dispatched"))
@@ -566,7 +566,7 @@ let test_initialize_refusal_is_pre_dispatch () =
         | Ok _ -> fail "a refusing app-server completed a turn");
        check string "dispatch" "rejected_before_dispatch"
          (match
-            Keeper_official_client_attempt.dispatch_evidence outcome ~finalized:outcome.result
+            outcome.Keeper_official_client_attempt.dispatch
           with
           | Keeper_attempt_dispatch.Rejected_before_dispatch -> "rejected_before_dispatch"
           | Dispatched -> "dispatched"))

@@ -144,8 +144,8 @@ let acp_error_to_core_error ?response_clock = function
          { provider = "acp"; detail = "ACP client closed" })
   (* The host would cut this message (#41906), so the binding refuses the
      turn before sending it.
-     [Attempt_rejected] moves the walk to the next candidate, records
-     [Rejected_before_dispatch], and rests no account; it is not a size
+     [Attempt_rejected] moves the walk to the next candidate and rests no
+     account. The prompt writer independently records dispatch. This is not a size
      refusal, so the same candidate gets no shorter retry. *)
   | Runtime_acp_error.Message_over_client_limit _ as over ->
     Agent_core.Error.Api

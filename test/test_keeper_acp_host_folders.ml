@@ -1231,7 +1231,7 @@ let test_fork_admission host_switch after_open () =
         check bool "admission checked after initialization" true !revoked;
         check bool "no prompt result" true (Result.is_error outcome.result);
         check bool "explicit pre-dispatch evidence" true
-          (Keeper_official_client_attempt.dispatch_evidence outcome ~finalized:outcome.result
+          (outcome.Keeper_official_client_attempt.dispatch
            = Keeper_attempt_dispatch.Rejected_before_dispatch) in
       let closed =
         run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
@@ -1452,7 +1452,7 @@ let test_host_recheck host_switch ~before_first () =
          | Error error when Keeper_account_refusal.of_core_error error
              = Some Keeper_account_refusal.Operator_turn_refused -> ()
          | _ -> fail "the attempt did not retain the operator's refusal");
-        let dispatch = Keeper_official_client_attempt.dispatch_evidence outcome ~finalized:outcome.result in
+        let dispatch = outcome.Keeper_official_client_attempt.dispatch in
         check bool "do not erase a previous dispatch" true
           (dispatch = if before_first then Keeper_attempt_dispatch.Rejected_before_dispatch
                       else Keeper_attempt_dispatch.Dispatched)

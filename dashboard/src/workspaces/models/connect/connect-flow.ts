@@ -112,7 +112,7 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
     }
     attempts.set(row, attempt)
     const { account } = stateOf(row)
-    attempt.put({ ...(account?.check.kind === 'asking' && { account: { ...account, check: CUT } }), outcome: null, ...start })
+    attempt.put({ ...(account?.check.kind === 'asking' && { account: { ...account, check: { ...account.check, ...CUT } } }), outcome: null, ...start })
     return attempt
   }
 
@@ -128,13 +128,15 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
     if (signal.aborted) return
     const step = settings && stepToAsk(settings, account.name, account.first)
     const say = (check: Check) => put({ account: { ...account, check } })
-    if (!settings || !step) return say(settings ? { kind: 'nothing' } : { kind: 'unasked', message: '' })
+    if (!settings || !step) return say(settings ? { kind: 'nothing', revision: settings.revision } : { kind: 'unasked', message: '' })
+    const { revision } = settings
+    say({ ...ASKING, revision })
     const answers: StepAnswer[] = []
-    const end = await server.check([step], { revision: settings.revision, signal, onAnswer: ({ answer }) => { answers.push(answer) } })
+    const end = await server.check([step], { revision, signal, onAnswer: ({ answer }) => { answers.push(answer) } })
     const [answer] = answers
     if (end.kind === 'stopped') return
-    if (answer) return say({ kind: 'over', heard: { model: step.body.model, answer } })
-    say(end.kind === 'not_asked' ? { kind: 'unasked', message: end.message } : CUT)
+    if (answer) return say({ kind: 'over', revision, heard: { model: step.body.model, answer } })
+    say(end.kind === 'not_asked' ? { kind: 'unasked', revision, message: end.message } : { ...CUT, revision })
   }
 
   async function connect(row: string, { connecting, plan, first }: ToConnect): Promise<KeyResult> {

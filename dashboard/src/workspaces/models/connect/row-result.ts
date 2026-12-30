@@ -111,10 +111,11 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
   const service = serviceOfAccount(stored, name)
   const kept = service?.accounts.find((one) => one.name === name)
   const callers = callersIn(stored, name)
-  const verdict = verdictFor(check, name, stored)
+  const staleCheck = check.revision !== undefined && check.revision !== stored.revision
+  const verdict = staleCheck ? null : verdictFor(check, name, stored)
   const isWaiting = phase.kind !== 'idle'
   const isGoing = phase.kind === 'busy' && phase.act === 'take_back' && agreed !== null
-  const isReplacing = keyFor === check
+  const isReplacing = !staleCheck && keyFor === check
   // Offered too where nobody knows whether it was let in.
   const mayRetry = verdict?.mayGetIn === true || outcome?.kind === 'unheard'
   const back = mayRetry && service && kept && connectable?.way.kind !== 'open' ? wayBackIn(service, kept) : null
@@ -180,7 +181,7 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
           ${toSee !== null && html`<${SeeOrders} order=${toSee} />`}
           ${back?.kind === 'login' && html`<${Press} look=${backLook} isWaiting=${isWaiting} onPress=${() => { void flow.signInAgain(row, name) }}>${say('다시 로그인', 'Sign in again')}<//>`}
           ${back?.kind === 'key' && !isReplacing && html`<${Press} look=${backLook} isWaiting=${isWaiting} onPress=${() => setKeyFor(check)}>${say('키 교체', 'Replace the key')}<//>`}
-          ${verdict && check.kind !== 'asking' && verdict.tone !== 'ok' && html`<${Press} isWaiting=${isWaiting} onPress=${() => { void flow.ask(row, name) }}>${say('다시 테스트', 'Test again')}<//>`}
+          ${(staleCheck || (verdict && check.kind !== 'asking' && verdict.tone !== 'ok')) && html`<${Press} isWaiting=${isWaiting} onPress=${() => { void flow.ask(row, name) }}>${say('다시 테스트', 'Test again')}<//>`}
           ${connected && kept && canTakeOut(stored, name, account.put) && html`<${Press}
             saves=${true} isWaiting=${isWaiting} takesFocus=${removal === 'kept'} onPress=${mustAsk ? () => setRemoval('asks') : takeBack}
           >${say('연결 되돌리기', 'Take it back')}<//>`}

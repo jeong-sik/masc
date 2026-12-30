@@ -2,13 +2,13 @@ import type { ReactNode } from 'react'
 import { html } from '../../lib/html'
 import { formatBinaryBytes as bytes } from './host-storage-card'
 import { formatUnixTs } from './types'
-import type { PoolView, RunningWorker } from './workspace-pool'
+import type { LinkedWorker, PoolView, RunningWorker } from './workspace-pool'
 
 const int = new Intl.NumberFormat('ko-KR')
 const short = (identity: string) => identity.split('/')[0]?.slice(0, 10)
 
-function Gauge({ label, value, total, caption, detail }: {
-  label: string; value: number | null; total: number; caption: string; detail: string
+function Gauge({ label, value, total, caption, detail, prefix }: {
+  label: string; value: number | null; total: number; caption: string; detail: string; prefix: string
 }) {
   return html`
     <div className="fc-meter">
@@ -16,48 +16,36 @@ function Gauge({ label, value, total, caption, detail }: {
       <strong>${caption}</strong>
       ${value === null
         ? html`<div className="fc-track"></div>`
-        : html`<meter aria-label=${label} title=${caption} min="0" max=${total} value=${value}></meter>`}
+        : html`<meter aria-label=${prefix + label} title=${caption} min="0" max=${total} value=${value}></meter>`}
       <span>${detail}</span>
     </div>
   `
+}
+
+export function WorkerMeters({ worker }: { worker: RunningWorker | LinkedWorker }) {
+  const u = worker.usage
+  const memory = u.memory_total - u.memory_available
+  const disk = u.disk_total - u.disk_available
+  const prefix = 'local_shim' in worker ? '' : worker.name + ' '
+  return html`
+    <div className="fc-grid" role="group" aria-label=${`${worker.name} 워커 자원`}>
+      <${Gauge} prefix=${prefix} label="CPU" value=${u.cpu_percent} total=${100}
+        caption=${u.cpu_percent === null ? '측정 불가' : `${u.cpu_percent}%`} detail=${`${worker.cpus} vCPU`} />
+      <${Gauge} prefix=${prefix} label="메모리" value=${memory} total=${u.memory_total}
+        caption=${bytes(memory)} detail=${`${Math.round(100 * memory / u.memory_total)}% · ${bytes(u.memory_available)} 여유`} />
+      <${Gauge} prefix=${prefix} label="디스크" value=${disk} total=${u.disk_total}
+        caption=${bytes(disk)} detail=${`${Math.round(100 * disk / u.disk_total)}% · ${bytes(u.disk_available)} 여유`} />
+    </div>`
 }
 
 export function WorkerResources({ worker, source, canManage, upgrade }: {
   worker: RunningWorker; source: string | null; canManage: boolean; upgrade: ReactNode
 }) {
   const u = worker.usage
-  const running = u.guests?.filter(g => g.state === 'running').length ?? null
-  const slots = Math.min(Math.floor(u.max_cpus / u.guest_cpus), Math.floor(u.max_memory_mib / u.guest_memory_mib))
-  const memory = u.memory_total - u.memory_available
-  const disk = u.disk_total - u.disk_available
   const current = source !== null && u.shim_source === source
   return html`
-    <div className="fc-resources" aria-label="Linux 워커 자원" role="group">
-      <div className="fc-grid">
-        <${Gauge} label="실행 중인 VM" value=${running} total=${slots}
-          caption=${running === null ? '집계 중' : `${running} / ${slots}대`} detail=${`유휴 ${u.idle_sec}초 후 종료`} />
-        <${Gauge} label="CPU" value=${u.cpu_percent} total=${100}
-          caption=${u.cpu_percent === null ? '측정 불가' : `${u.cpu_percent}%`}
-          detail=${`워커 전체 · ${worker.cpus} vCPU`} />
-        <${Gauge} label="메모리" value=${memory} total=${u.memory_total}
-          caption=${bytes(memory)} detail=${`${Math.round(100 * memory / u.memory_total)}% 사용 · ${bytes(u.memory_available)} 여유`} />
-        <${Gauge} label="디스크" value=${disk} total=${u.disk_total}
-          caption=${bytes(disk)} detail=${`${Math.round(100 * disk / u.disk_total)}% 사용 · ${bytes(u.disk_available)} 여유`} />
-      </div>
-      ${u.guests === null
-        ? html`<p>VM 목록을 아직 읽지 못했습니다. 다음 측정에서 다시 확인합니다.</p>`
-        : u.guests.length === 0
-        ? html`<p>지금은 Linux 워커만 켜져 있습니다. Keeper가 파일을 열거나 명령을 실행하면 VM이 켜집니다.</p>`
-        : html`<ul role="list" className="fc-guests">
-            ${u.guests.map(g => html`
-              <li key=${g.keeper}>
-                <strong>${g.keeper === '.install' ? '설치 점검용 VM' : g.keeper}</strong>
-                <span className="sbx-pill" data-tone=${g.state === 'running' ? 'ok' : 'muted'}>
-                  ${g.state === 'running' ? '실행 중' : '종료됨'}
-                </span>
-                ${g.cpus} vCPU · ${bytes(g.memory)} 할당
-              </li>`)}
-          </ul>`}
+    <div className="fc-resources" aria-label="관리 워커 설정" role="group">
+      <strong>관리 워커 설정 · ${worker.name}</strong>
       <div className="fc-build" data-tone=${current ? 'ok' : 'warn'}>
         <strong>${current ? '워커 설정과 서버 빌드 일치' : source ? '워커 설정과 서버 빌드가 다릅니다' : '서버 빌드 미확인'}</strong>
         <span>워커 <code title=${u.shim_source}>${short(u.shim_source)}</code></span>
@@ -69,7 +57,7 @@ export function WorkerResources({ worker, source, canManage, upgrade }: {
             : upgrade)}
       </div>
       <details>
-        <summary>워커 사양과 측정 기준</summary>
+        <summary>관리 워커 사양과 VM 할당 한도</summary>
         <p>${worker.name} · ${worker.cpus} vCPU · ${bytes(worker.memory)} 메모리 · ${bytes(worker.disk)} 디스크</p>
         <p>작업 공간에 총 ${u.max_cpus} vCPU와 ${int.format(u.max_memory_mib)} MiB를 배정합니다.
           VM 한 대의 기본값은 ${u.guest_cpus} vCPU와 ${int.format(u.guest_memory_mib)} MiB입니다.</p>
@@ -85,6 +73,7 @@ export function hostNotice(view: PoolView): string | null {
   const w = view.worker
   if (!w) return view.operation?.phase === 'running' ? null : '이 Mac에서 준비 상태를 확인하고 있습니다.'
   switch (w.state) {
+    case 'operator': return null
     case 'linux': return '이 서버는 Linux에서 실행 중입니다. Linux에서는 KVM을 사용해 Firecracker를 직접 구성하세요. 이 마법사는 Mac용 Lima 워커를 관리합니다.'
     case 'unsupported': return '이 서버에서는 중첩 가상화를 사용할 수 없습니다. 호환되는 Apple Silicon Mac에서 설정하세요.'
     case 'lima_missing': return 'Linux 워커를 실행할 Lima가 없습니다. 이 Mac에 Lima 2 이상을 설치하고 다시 확인하세요.'
@@ -104,7 +93,8 @@ export function hostNotice(view: PoolView): string | null {
 
 export function ResourceStamp({ view, paused }: { view: PoolView; paused: boolean }) {
   return html`<span className="fc-stamp">
-    ${view.refreshing && !paused ? '측정 중…' : view.observed_at === null ? null : `측정 ${formatUnixTs(view.observed_at)}`}
+    ${view.observed_at !== null && `측정 ${formatUnixTs(view.observed_at)}`}
+    ${view.refreshing && !paused && ' 갱신 중…'}
     ${paused && ' · 자동 측정 멈춤'}
   </span>`
 }

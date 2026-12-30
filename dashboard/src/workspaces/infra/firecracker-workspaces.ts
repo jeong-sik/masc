@@ -1,9 +1,9 @@
 import { html } from '../../lib/html'
 import { sessionEpoch } from '../../core'
 import { WorkspaceConsole } from './workspace-console'
-import type { SshPool } from './sandboxes-model'
+import type { MicroVmGuest, SshPool } from './sandboxes-model'
 import { MEASURE_AGAIN } from './sandbox-fleet-read'
-import { poolShimWord, reachabilityWord, type Word } from './sandboxes-words'
+import { poolShimWord, presenceWord, reachabilityWord, type Word } from './sandboxes-words'
 import { formatUnixTs } from './types'
 
 export function poolChannelLabel(pool: SshPool): string | null {
@@ -100,25 +100,48 @@ function WorkspaceGuide() {
   `
 }
 
-export function FirecrackerWorkspaces({ pools, filtering, complete, refreshKey, onSettled }: {
+function DirectGuests({ guests, measuredAt }: { guests: readonly MicroVmGuest[]; measuredAt: number | null }) {
+  const running = guests.filter(g => g.presence.kind === 'known' && g.presence.code === 'running')
+  const partial = guests.some(g => g.presence.kind !== 'known'
+    || !['running', 'absent', 'stopped'].includes(g.presence.code))
+  return html`
+    <section className="fc-direct" aria-label="서버에서 직접 관리하는 Firecracker">
+      <strong>서버에서 직접 관리하는 VM</strong>
+      <span>실행 확인 ${running.length}대 ${partial && '· 일부 미확인'} · 샌드박스 측정 ${formatUnixTs(measuredAt)}</span>
+      <ul>${guests.map((g, i) => html`<li key=${g.guestName ?? i}>
+        <strong>${g.keeper ?? 'Keeper 미확인'}</strong> · ${g.guestName ?? 'VM 이름 미보고'}
+        <span className="sbx-pill" data-tone=${presenceWord(g).tone}>${presenceWord(g).text}</span>
+      </li>`)}</ul>
+    </section>`
+}
+
+export function FirecrackerWorkspaces({ pools, guests = [], measuredAt = null, filtering, complete, refreshKey, onSettled, onOpen }: {
   readonly pools: readonly SshPool[]
+  readonly guests?: readonly MicroVmGuest[]
+  readonly measuredAt?: number | null
+  readonly onOpen?: (keeper: string) => void
   readonly filtering: boolean
   readonly complete: boolean
   readonly refreshKey: number
   readonly onSettled: () => void
 }) {
   const workspaces = pools.filter((pool) => poolChannelLabel(pool) !== null)
+  const direct = guests.filter(g => g.backend.kind === 'known' && g.backend.code === 'firecracker')
   const empty = workspaces.length === 0
-  if (empty && filtering) return null
+  if (empty && filtering && !direct.length) return null
   // The admin API can read the managed worker while the independent fleet
   // inventory is pending. Never offer the empty-fleet guide on a partial read.
   const shellOnly = empty && complete && pools.every(pool => pool.channel === 'SHELL')
   return html`
     <section className=${shellOnly ? 'sbx-fc wka-card sbx-fc-help' : 'sbx-fc wka-card'} aria-label="Firecracker 작업 공간">
-      <strong>Firecracker 작업 공간</strong>
-      <p>필요할 때만 VM을 켭니다. 인터넷은 차단하고, VM이 꺼져도 파일은 Keeper별로 보관합니다.</p>
+      <h2 className="fc-heading">Firecracker 작업 공간</h2>
+      <p>관리 풀은 요청이 오면 오프라인 VM을 켭니다. VM이 꺼져도 파일은 Keeper별로 보관합니다.</p>
+      ${direct.length > 0 && html`<${DirectGuests} guests=${direct} measuredAt=${measuredAt} />`}
       ${!filtering && html`<${WorkspaceConsole} key=${sessionEpoch.value}
+        pools=${pools} complete=${complete} onOpen=${onOpen}
         refreshKey=${refreshKey} onSettled=${onSettled} />`}
+      ${!empty && html`<details className="fc-evidence-log" open=${filtering || undefined}>
+      <summary>SSH 연결과 최근 명령 · 풀 ${workspaces.length}개</summary>
       ${workspaces.map((pool, index) => {
         const reach = reachabilityWord(pool)
         const shim = poolShimWord(pool)
@@ -148,7 +171,8 @@ export function FirecrackerWorkspaces({ pools, filtering, complete, refreshKey, 
           </div>
         `
       })}
-      ${!empty && html`<p>최근 명령과 점검은 서로 다른 게스트의 기록일 수 있습니다.</p>`}
+      <p>최근 명령과 점검은 서로 다른 게스트의 기록일 수 있습니다.</p>
+      </details>`}
       ${(!empty || shellOnly) && html`<${WorkspaceGuide} />`}
     </section>
   `

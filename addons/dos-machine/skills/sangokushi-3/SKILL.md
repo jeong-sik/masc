@@ -84,7 +84,7 @@ field, look for the reason. Typing the answer one key at a time does not change 
 - The number is outside the range in the question.
 - A red option or officer cannot be chosen: used this month, or not possible now.
 - The choice fits nobody there: at 임명, `5` (태수) for 30.계양, whose only officer
-  was its 태수. An empty `enter` went back.
+  was its 태수. Two empty `enter` led to the command prompt.
 - The game refuses the number of a city without an arrow on the map. At `어느 곳의
   정보를 보겠습니까(1-46)?` `["4","6","enter"]` opened 46; 37 has no arrow and was
   asked again four times out of four, one key per call. From the 도시정보 window

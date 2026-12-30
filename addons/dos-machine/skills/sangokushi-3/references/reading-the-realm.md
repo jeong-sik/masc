@@ -8,6 +8,9 @@ running machine. The four screens below took 14 calls, closing them included. Th
 spend no officer's order and show where the campaign can grow. They fit the first
 command prompt of a year and the prompt before an expedition.
 
+What the Keeper recorded on the shared machine, and was not tried again on the copy,
+is marked "Keeper's record" below.
+
 ## Four screens
 
 Each row starts at the command prompt `<군주>님, <번호>.<도시>에 명령을(0-9)?`.
@@ -66,18 +69,27 @@ borders the enemy city 24, was left with one officer and 7,572 soldiers, delegat
 ## Delegated cities
 
 The city where the ruler stands takes direct orders, from the moment he arrives. The
-city he leaves becomes delegated when nobody there can hold it directly. In this
-campaign a 태수 who was 장군 also kept a city direct, and one who was 무관 did not.
+city he leaves became delegated when only 손유 stayed there.
+
+Keeper's record, 30.계양 in 236년: 손익, a 무관, was appointed 태수 again and the `*`
+stayed. 능통, a 장군, was appointed there in 12월; the `*` was gone and 계양 asked for
+orders the same month. One city, one officer of each rank: look at the `*` after an
+appointment.
+
 `2` (인사) → `5` (위임) → `3` (도시단위) only changes the kind of delegation.
 
 ## An enemy city and its neighbours
 
 At `어느 곳의 정보를 보겠습니까(1-46)?` only our cities and the empty ones had
-arrows. 23, 24, 25, 37 and 42 were refused without a message: the soldiers of an
-enemy city are unknown until a spy reports. `4` → `1` (밀정) showed arrows on the
-enemy cities, and takes one officer away for the months he is sent.
+arrows. 23, 24, 25, 37 and 42 were refused without a message. `4` → `1` (밀정) showed
+arrows on the enemy cities, and takes one officer away for the months he is sent.
 
-A siege is fought against the neighbours as well. Two from this campaign:
+A spy did not always bring the number of soldiers. Keeper's record: at 29.장사 in 236년
+11월 it was 27,100, with the officers it belonged to; at 24.양양 in 240년 7월 the list of
+officers opened and the soldiers did not show. Before the attack, look at which of the
+two the city's page shows.
+
+A siege is fought against the neighbours as well. Keeper's record of two:
 
 | Attack | Defenders at the start | After help arrived |
 | --- | --- | --- |

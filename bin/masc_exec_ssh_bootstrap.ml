@@ -553,26 +553,13 @@ let as_root privilege words =
      @ words)
 ;;
 
-(* The tenant that this run makes folders in, where the server looks for them
-   ([Exec_ssh_endpoint.keeper_parent]). A corporation is a folder of its tenant,
-   so there is none without one. *)
-type tenancy =
-  { tenant_id : string
-  ; corporation_id : string option
-  }
-
-let observe_remote_privilege ~tenancy ssh (endpoint : Exec_ssh_endpoint.t) =
-  match tenancy with
-  | Some { tenant_id; corporation_id = _ } ->
+let observe_remote_privilege ~tenant ssh (endpoint : Exec_ssh_endpoint.t) =
+  match tenant with
+  | Some tenant_id ->
     let* home_cmd = pinned_ssh ssh "printf %s \"$HOME\"" in
     let* remote_home = run_capture_stdout home_cmd in
-    let scope =
-      Sandbox_tenancy.Tenant_user_space
-        { tenant_id; remote_home = String.trim remote_home }
-    in
     let* layout =
-      Sandbox_tenancy.plan_ssh_layout ~scope ~endpoint:endpoint.name
-        ~commit:"current"
+      Sandbox_tenancy.plan_ssh_layout ~tenant_id ~remote_home ~endpoint:endpoint.name
     in
     Ok (Remote_user_tenant_space layout)
   | None ->
@@ -615,14 +602,15 @@ let remote_root_mode = 0o755
    that group or others can enter stops that cleanup instead. *)
 let keeper_root_mode = 0o700
 
-let effective_keeper_root ~tenancy (endpoint : Exec_ssh_endpoint.t) keeper =
-  match tenancy with
+(* [tenant] is where this run makes folders, and where the server looks for them
+   ([Exec_ssh_endpoint.keeper_parent]). *)
+let effective_keeper_root ~tenant (endpoint : Exec_ssh_endpoint.t) keeper =
+  match tenant with
   | None -> Ok (Filename.concat endpoint.remote_root keeper)
-  | Some { tenant_id; corporation_id } ->
+  | Some tenant_id ->
     Sandbox_tenancy.keeper_tenant_root
       ~remote_base_root:endpoint.remote_root
       ~tenant_id
-      ~corporation_id
       ~keeper_id:keeper
 ;;
 
@@ -695,12 +683,9 @@ let install_shim ssh ~privilege (endpoint : Exec_ssh_endpoint.t) shim_path =
       run_inherited install
     | Remote_user_tenant_space layout ->
       let tenant_root =
-        match layout.scope with
-        | Sandbox_tenancy.Host_global -> endpoint.remote_root
-        | Sandbox_tenancy.Tenant_user_space { tenant_id; _ } ->
-          Filename.concat
-            (Filename.concat endpoint.remote_root Sandbox_tenancy.tenants_dirname)
-            tenant_id
+        Filename.concat
+          (Filename.concat endpoint.remote_root Sandbox_tenancy.tenants_dirname)
+          layout.tenant_id
       in
       let* config =
         endpoint_shim_config ~shim_conf_path:layout.shim_conf_path
@@ -735,7 +720,7 @@ let install_shim ssh ~privilege (endpoint : Exec_ssh_endpoint.t) shim_path =
           [ "config_temp=$(mktemp " ^ shell_quote conf_tmp_template ^ ")"
           ; "trap 'rm -f \"$config_temp\"' EXIT"
           ; "printf %s " ^ shell_quote config ^ " > \"$config_temp\""
-          ; Printf.sprintf "chmod %04o \"$config_temp\"" layout.shim_conf_mode
+          ; "chmod 0600 \"$config_temp\""
           ; "install -m 0755 " ^ shell_quote remote_temp ^ " "
             ^ shell_quote layout.versioned_shim_path
           ; "ln -sfn " ^ shell_quote layout.versioned_shim_path ^ " "
@@ -777,19 +762,19 @@ let check_sessions ~clock ~cwd ~base_path (endpoint : Exec_ssh_endpoint.t) =
          endpoint.name detail)
 ;;
 
-let validate_keeper_name ~tenancy endpoint keeper =
+let validate_keeper_name ~tenant endpoint keeper =
   let* name =
     Keeper_id.Keeper_name.of_string (String.trim keeper)
     |> Result.map_error (Printf.sprintf "invalid keeper name %S: %s" keeper)
   in
   let keeper = Keeper_id.Keeper_name.to_string name in
-  let* (_ : string) = effective_keeper_root ~tenancy endpoint keeper in
+  let* (_ : string) = effective_keeper_root ~tenant endpoint keeper in
   Ok keeper
 ;;
 
-let provision_keeper_workspace ~tenancy ssh ~privilege
+let provision_keeper_workspace ~tenant ssh ~privilege
     (endpoint : Exec_ssh_endpoint.t) keeper =
-  let* keeper_root = effective_keeper_root ~tenancy endpoint keeper in
+  let* keeper_root = effective_keeper_root ~tenant endpoint keeper in
   let* prepare =
     pinned_ssh ssh
       (prepare_directory_command ~owner:endpoint.user ~privilege ~path:keeper_root
@@ -798,9 +783,9 @@ let provision_keeper_workspace ~tenancy ssh ~privilege
   run_inherited prepare
 ;;
 
-let provision_keeper_identity ~tenancy ssh endpoint ~base_path
+let provision_keeper_identity ~tenant ssh endpoint ~base_path
     (keeper, token_file) =
-  let* keeper_root = effective_keeper_root ~tenancy endpoint keeper in
+  let* keeper_root = effective_keeper_root ~tenant endpoint keeper in
   let gh_dir = Filename.concat keeper_root ".config/gh" in
   let* raw_token = read_regular_file token_file in
   let token =
@@ -889,37 +874,26 @@ let validate_endpoint_for_bootstrap (endpoint : Exec_ssh_endpoint.t) =
     | None -> Ok ()
 ;;
 
-let validate_optional_slug ~label = function
-  | None -> Ok None
-  | Some raw ->
-    Sandbox_tenancy.validate_slug ~label raw |> Result.map Option.some
-;;
-
 let run ~clock ~cwd base_path endpoint_name shim_path replace_host_key tenant
-    corporation keepers keeper_tokens =
+    keepers keeper_tokens =
   let result =
-    let* tenant = validate_optional_slug ~label:"--tenant" tenant in
-    let* corporation = validate_optional_slug ~label:"--corporation" corporation in
+    let* tenant =
+      match tenant with
+      | None -> Ok None
+      | Some raw ->
+        Sandbox_tenancy.validate_slug ~label:"--tenant" raw |> Result.map Option.some
+    in
     let* endpoint =
       Keeper_sandbox_ssh.resolve_endpoint_name ~base_path ~name:endpoint_name
     in
     let* () = validate_endpoint_for_bootstrap endpoint in
-    let* tenancy =
-      match endpoint.tenant, tenant, corporation with
-      | None, None, None -> Ok None
-      | None, None, Some (_ : string) ->
-        Error "--corporation names a folder of a tenant, so it needs --tenant"
-      | None, Some tenant_id, corporation_id -> Ok (Some { tenant_id; corporation_id })
-      | Some configured, _, _ ->
-        if (Option.is_some tenant && tenant <> Some configured.tenant_id)
-           || (Option.is_some corporation && corporation <> configured.corporation_id)
-        then Error "tenant options conflict with the configured endpoint tenant"
-        else
-          Ok
-            (Some
-               { tenant_id = configured.tenant_id
-               ; corporation_id = configured.corporation_id
-               })
+    let* tenant =
+      match endpoint.tenant, tenant with
+      | None, tenant -> Ok tenant
+      | Some configured, Some tenant_id
+        when not (String.equal tenant_id configured.tenant_id) ->
+        Error "--tenant conflicts with the configured endpoint tenant"
+      | Some configured, (None | Some _) -> Ok (Some configured.tenant_id)
     in
     (* Validate all local declarations before writing keys or touching the host. *)
     let* keeper_tokens =
@@ -930,7 +904,7 @@ let run ~clock ~cwd base_path endpoint_name shim_path replace_host_key tenant
            | Error _ ->
              Error "--github-token-file must be KEEPER=PATH"
            | Ok (keeper, token_file) ->
-             let* keeper = validate_keeper_name ~tenancy endpoint keeper in
+             let* keeper = validate_keeper_name ~tenant endpoint keeper in
              let* () = require_regular_file token_file in
              Ok ((keeper, token_file) :: parsed))
         (Ok []) keeper_tokens
@@ -940,7 +914,7 @@ let run ~clock ~cwd base_path endpoint_name shim_path replace_host_key tenant
       List.fold_left
         (fun acc keeper ->
            let* names = acc in
-           let* keeper = validate_keeper_name ~tenancy endpoint keeper in
+           let* keeper = validate_keeper_name ~tenant endpoint keeper in
            Ok (keeper :: names))
         (Ok (List.map fst keeper_tokens)) keepers
       |> Result.map (List.sort_uniq String.compare)
@@ -962,15 +936,14 @@ let run ~clock ~cwd base_path endpoint_name shim_path replace_host_key tenant
     let* ssh =
       Keeper_sandbox_ssh.create ~base_path ~keeper_name:"bootstrap" ~endpoint ()
     in
-    let* privilege = observe_remote_privilege ~tenancy ssh endpoint in
+    let* privilege = observe_remote_privilege ~tenant ssh endpoint in
     let* () =
       match endpoint.tenant, privilege with
-      | Some declared, Remote_user_tenant_space { scope = Tenant_user_space { remote_home; _ }; _ } ->
+      | Some declared, Remote_user_tenant_space { remote_home; _ } ->
         if String.equal declared.remote_home remote_home
         then Ok ()
         else Error "tenant_remote_home does not match the remote account home"
-      | Some _, (Remote_user_is_root | Remote_user_uses_sudo
-                | Remote_user_tenant_space { scope = Host_global; _ })
+      | Some _, (Remote_user_is_root | Remote_user_uses_sudo)
       | None, _ -> Ok ()
     in
     let* () = install_shim ssh ~privilege endpoint shim_path in
@@ -981,12 +954,9 @@ let run ~clock ~cwd base_path endpoint_name shim_path replace_host_key tenant
       | Remote_user_is_root | Remote_user_uses_sudo ->
         let* () = Keeper_sandbox_remote.check_endpoint_preflight ssh in
         Ok None
-      | Remote_user_tenant_space { scope = Host_global; _ } ->
-        Error "tenant installation resolved a host-global layout"
-      | Remote_user_tenant_space { scope = Tenant_user_space { tenant_id; remote_home }; _ } ->
+      | Remote_user_tenant_space { tenant_id; remote_home; _ } ->
         let* configured =
           Exec_ssh_endpoint.make_tenant ~endpoint_name:endpoint.name ~tenant_id ~remote_home
-            ~corporation_id:(Option.bind tenancy (fun tenancy -> tenancy.corporation_id))
         in
         let* runtime =
           Keeper_sandbox_ssh.create ~base_path ~keeper_name:"bootstrap"
@@ -1002,20 +972,20 @@ let run ~clock ~cwd base_path endpoint_name shim_path replace_host_key tenant
       List.fold_left
         (fun acc keeper ->
            let* () = acc in
-           provision_keeper_workspace ~tenancy ssh ~privilege endpoint keeper)
+           provision_keeper_workspace ~tenant ssh ~privilege endpoint keeper)
         (Ok ()) keepers
     in
     let* () =
       List.fold_left
         (fun acc item ->
            let* () = acc in
-           provision_keeper_identity ~tenancy ssh endpoint ~base_path item)
+           provision_keeper_identity ~tenant ssh endpoint ~base_path item)
         (Ok ()) keeper_tokens
     in
     Printf.printf
       "SSH endpoint %s provisioned. shim=%s keepers=%d%s\n%!"
       endpoint.name shim_path (List.length keepers)
-      (match tenancy with None -> "" | Some { tenant_id; _ } -> " tenant=" ^ tenant_id);
+      (match tenant with None -> "" | Some tenant_id -> " tenant=" ^ tenant_id);
     (* The server goes by what the endpoint declares, so the shim and the folders
        of a tenant that only the options name are not in use yet. *)
     (match endpoint.tenant, provisioned_tenant with
@@ -1076,13 +1046,6 @@ let tenant =
   Arg.(value & opt (some string) None & info [ "tenant" ] ~docv:"TENANT" ~doc)
 ;;
 
-let corporation =
-  let doc =
-    "Optional corporation slug isolating Keeper roots under tenants/<tenant>/corps/<corp>/keepers/<keeper>. Needs a tenant, from --tenant or the endpoint's own declaration."
-  in
-  Arg.(value & opt (some string) None & info [ "corporation" ] ~docv:"CORP" ~doc)
-;;
-
 let keeper_tokens =
   let doc =
     "Provision one Keeper GitHub identity from a local token file. Repeat as KEEPER=PATH. Token bytes are sent on SSH stdin and registered locally only for redaction."
@@ -1109,7 +1072,6 @@ let command ~clock ~cwd =
          $ shim
          $ replace_host_key
          $ tenant
-         $ corporation
          $ keepers
          $ keeper_tokens))
 ;;

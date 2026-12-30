@@ -34,7 +34,7 @@ module Keeper_name = struct
         ; Common.webhook_grants_dirname
         ; Common.webhook_installation_keys_dirname
         ] )
-    ; "<remote_root>", Sandbox_tenancy.host_global_dirnames
+    ; "<remote_root>", [ Sandbox_tenancy.tenants_dirname ]
     ]
   ;;
 

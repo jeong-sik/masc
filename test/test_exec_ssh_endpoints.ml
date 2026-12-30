@@ -152,13 +152,12 @@ let test_tenant_roundtrip () =
   let declaration =
     {|tenant_id = "north"
 tenant_remote_home = "/home/fixture"
-tenant_corporation = "research"
 |}
   in
   let endpoint = parse (endpoint_toml "dev" declaration) in
   check string "tenant root" "/srv/masc/playground/tenants/north"
     (Exec_ssh_endpoint.effective_remote_root endpoint);
-  check string "Keeper parent" "/srv/masc/playground/tenants/north/corps/research/keepers"
+  check string "Keeper parent" "/srv/masc/playground/tenants/north/keepers"
     (Exec_ssh_endpoint.keeper_parent endpoint);
   check bool "roundtrip preserves tenant" true
     (Exec_ssh_endpoint.equal endpoint (parse (Exec_ssh_endpoint.to_toml endpoint)));

@@ -165,7 +165,7 @@ sys.exit(status)
             receipt.write_text("retained work")
 
     def test_names_no_keeper_can_have_are_rejected_before_ssh(self):
-        for name in ("tenants", "corps", "TeNaNtS", "CORPS", "docker"):
+        for name in ("tenants", "TeNaNtS", "docker"):
             for flag, value in (("--keeper", name),
                                 ("--github-token-file", f"{name}={self.key}")):
                 with self.subTest(name=name, flag=flag):
@@ -177,12 +177,10 @@ sys.exit(status)
         (self.remote / "use-fixture-home").touch()
         self.make_command("sudo", "exit 127\n")
         for tenant in ("north", "south"):
-            result = self.run_bootstrap(
-                "--tenant", tenant, "--corporation", "research", "--keeper", "keeper-a"
-            )
+            result = self.run_bootstrap("--tenant", tenant, "--keeper", "keeper-a")
             self.assertEqual(result.returncode, 0, result.stderr)
             tenant_root = self.workspace / "tenants" / tenant
-            self.assertTrue((tenant_root / "corps/research/keepers/keeper-a").is_dir())
+            self.assertTrue((tenant_root / "keepers/keeper-a").is_dir())
             config = self.remote / ".config/masc/tenants" / tenant / "endpoints/fixture/shim.conf"
             self.assertIn(f"remote_root={tenant_root}\n", config.read_text())
             self.assertEqual(config.stat().st_mode & 0o777, 0o600)
@@ -222,9 +220,7 @@ sys.exit(status)
     # the options name gives the lines that make the server use it.
     def test_a_tenant_of_the_options_comes_with_its_declaration(self):
         (self.remote / "use-fixture-home").touch()
-        first = self.run_bootstrap(
-            "--tenant", "north", "--corporation", "research", "--keeper", "keeper-a"
-        )
+        first = self.run_bootstrap("--tenant", "north", "--keeper", "keeper-a")
         self.assertEqual(first.returncode, 0, first.stderr)
         declaration = [line for line in first.stdout.splitlines() if line.startswith("tenant_")]
         path = self.root / ".masc/config/runtime.toml"
@@ -232,9 +228,7 @@ sys.exit(status)
         shutil.rmtree(self.workspace)
         second = self.run_bootstrap("--keeper", "keeper-a")
         self.assertEqual(second.returncode, 0, second.stderr)
-        self.assertTrue(
-            (self.workspace / "tenants/north/corps/research/keepers/keeper-a").is_dir()
-        )
+        self.assertTrue((self.workspace / "tenants/north/keepers/keeper-a").is_dir())
         self.assertFalse((self.workspace / "keeper-a").exists())
         self.assertNotIn("tenant_remote_home", second.stdout)
 
@@ -258,13 +252,6 @@ sys.exit(status)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertFalse(self.events.exists())
         self.assertFalse((self.workspace / "keeper-a").exists())
-
-    # The server looks for a Keeper of a corporation inside a tenant only.
-    def test_a_corporation_without_its_tenant_is_rejected_before_ssh(self):
-        result = self.run_bootstrap("--corporation", "research", "--keeper", "keeper-a")
-        self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertFalse(self.events.exists())
-        self.assertFalse(self.workspace.exists())
 
     def test_reinstall_keeps_host_tool_environment(self):
         self.config.write_text(

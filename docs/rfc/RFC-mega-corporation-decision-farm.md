@@ -17,7 +17,7 @@ related: ["goal-candle-ledger", "keeper-reaction-and-queue"]
 
 > **구현 범위** — Horizon N+1 가운데 테넌트 설치 경로와 bootstrap 옵션을 구현했다. RemoteSSH 런타임은 endpoint에 테넌트가 설정되면 해당 shim과 작업 루트를 사용한다. 체크포인트 헤더와 저장 경로는 후속 작업이다.
 
-`[exec.ssh.endpoints.<name>]`에 `tenant_id`와 `tenant_remote_home`을 함께 선언한다. `tenant_corporation`은 선택값이다. `remote_root`는 공통 기준 경로이며, 테넌트의 framed 요청은 그 아래 `tenants/<tenant_id>`를 루트로 사용한다. Keeper 경로는 그 아래 `keepers/<keeper>` 또는 `corps/<tenant_corporation>/keepers/<keeper>`다. Bootstrap은 선언한 홈이 원격 계정의 홈과 일치하는지 확인하고, 설치된 테넌트 shim으로 framed preflight를 통과한 뒤 Keeper 경로를 만든다. 테넌트 선언이 없으면 기존 전역 shim과 작업 경로를 사용한다. 같은 Unix 계정에서 이 경로들은 사용자 공간에서 분리되며, 계정 단위 권한 격리는 별도 Unix 계정이나 MicroVM에서 제공한다. Horizon N과 N+2~N+3도 후속 계획이다.
+`[exec.ssh.endpoints.<name>]`에 `tenant_id`와 `tenant_remote_home`을 함께 선언한다. `remote_root`는 공통 기준 경로이며, 테넌트의 framed 요청은 그 아래 `tenants/<tenant_id>`를 루트로 사용한다. Keeper 경로는 그 아래 `keepers/<keeper>`다. Bootstrap은 선언한 홈이 원격 계정의 홈과 일치하는지 확인하고, 설치된 테넌트 shim으로 framed preflight를 통과한 뒤 Keeper 경로를 만든다. 테넌트 선언이 없으면 기존 전역 shim과 작업 경로를 사용한다. 같은 Unix 계정에서 이 경로들은 사용자 공간에서 분리되며, 계정 단위 권한 격리는 별도 Unix 계정이나 MicroVM에서 제공한다. Horizon N과 N+2~N+3도 후속 계획이다.
 
 ## 1. 적대적 감사 (Adversarial Audit): 현행 MASC 의 11대 구조적 병목
 

@@ -16,8 +16,8 @@ module Keeper_name : sig
         (APFS as installed) would give [Foo] and [foo] one directory.
       - It is not a folder masc keeps beside those of the Keepers: a store in
         [.masc/keepers], the bundles of Docker Keepers in [.masc/playground],
-        a shared folder in [.masc/secrets], the trees of tenants and
-        corporations on an SSH host.
+        a shared folder in [.masc/secrets], the tree of tenants on an
+        SSH host.
       - It does not read as a file of another Keeper in [.masc/keepers]
         ({!Keeper_runtime_root_entry.names_a_root_file}). *)
   val max_length : int

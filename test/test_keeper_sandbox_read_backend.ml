@@ -2107,7 +2107,6 @@ let test_source_refusal_precedes_endpoint_preflight () =
 let test_read_plan_keeps_tenant_workspace () =
   let far_settings = {|tenant_id = "north"
 tenant_remote_home = "/home/fixture"
-tenant_corporation = "research"
 |} in
   let base, config, meta = named_endpoint_reader ~far_settings () in
   Fun.protect ~finally:(fun () -> cleanup_fixture_dir base) @@ fun () ->
@@ -2118,8 +2117,8 @@ tenant_corporation = "research"
     | Error refusal -> Alcotest.fail refusal.detail
     | Ok plan -> plan
   in
-  let expected = Filename.concat far_root "tenants/north/corps/research/keepers/remote-reader" in
-  Alcotest.(check (option string)) "paths resolve under the corporation" (Some expected) plan.workspace_root;
+  let expected = Filename.concat far_root "tenants/north/keepers/remote-reader" in
+  Alcotest.(check (option string)) "paths resolve under the tenant" (Some expected) plan.workspace_root;
   match plan.acquire () with
   | Error refusal -> Alcotest.fail refusal.detail
   | Ok None -> Alcotest.fail "no named endpoint acquired"

@@ -66,7 +66,6 @@ let validate_destination ~host ~user =
 type tenant =
   { tenant_id : string
   ; remote_home : string
-  ; corporation_id : string option
   ; shim_path : string
   ; shim_config : string
   }
@@ -124,25 +123,16 @@ let creation_default endpoints =
   | _ :: _ :: _ -> Error "only one workspace pool can be the default for new Keepers"
 ;;
 
-let make_tenant ~endpoint_name ~tenant_id ~remote_home ~corporation_id =
+let make_tenant ~endpoint_name ~tenant_id ~remote_home =
   let open Result.Syntax in
   let* tenant_id = Sandbox_tenancy.validate_slug ~label:"tenant_id" tenant_id in
   let* remote_home =
     Sandbox_tenancy.validate_remote_abs_dir ~label:"tenant_remote_home" remote_home
   in
-  let* corporation_id =
-    match corporation_id with
-    | None -> Ok None
-    | Some id ->
-      Sandbox_tenancy.validate_slug ~label:"tenant_corporation" id
-      |> Result.map Option.some
-  in
-  let scope = Sandbox_tenancy.Tenant_user_space { tenant_id; remote_home } in
-  let* layout = Sandbox_tenancy.plan_ssh_layout ~scope ~endpoint:endpoint_name ~commit:"current" in
+  let* layout = Sandbox_tenancy.plan_ssh_layout ~tenant_id ~remote_home ~endpoint:endpoint_name in
   Ok
     { tenant_id
     ; remote_home
-    ; corporation_id
     ; shim_path = layout.active_shim_link
     ; shim_config = layout.shim_conf_path
     }
@@ -161,10 +151,7 @@ let keeper_parent endpoint =
   let root = effective_remote_root endpoint in
   match endpoint.tenant with
   | None -> root
-  | Some { corporation_id = None; _ } -> Filename.concat root "keepers"
-  | Some { corporation_id = Some id; _ } ->
-    List.fold_left Filename.concat root
-      [ Sandbox_tenancy.corporations_dirname; id; "keepers" ]
+  | Some _ -> Filename.concat root "keepers"
 ;;
 
 let same_account (left : t) (right : t) =
@@ -179,9 +166,6 @@ let toml_keys_of_tenant (tenant : tenant) =
   [ "tenant_id", Otoml.string tenant.tenant_id
   ; "tenant_remote_home", Otoml.string tenant.remote_home
   ]
-  @ Option.fold ~none:[]
-      ~some:(fun id -> [ "tenant_corporation", Otoml.string id ])
-      tenant.corporation_id
 ;;
 
 let toml_lines_of_tenant tenant =

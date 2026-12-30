@@ -44,8 +44,8 @@ let folders_beside_keepers =
     ; Common.shared_secrets_dirname
     ; Common.webhook_grants_dirname
     ; Common.webhook_installation_keys_dirname
+    ; Sandbox_tenancy.tenants_dirname
     ]
-  @ Sandbox_tenancy.host_global_dirnames
 
 let test_a_folder_beside_the_keepers_is_not_a_keeper_name () =
   List.iter

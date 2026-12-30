@@ -495,14 +495,24 @@ val cancel_matching :
     after primary authority is verified and [Running] schedules have been
     rejected, and before any schedule row turns [Cancelled]. *)
 
+type prune_scope =
+  | All_terminal
+  | Selected_terminal of { schedule_id : string; instance_id : string }
+
+type prune_receipt =
+  { selection : prune_scope
+  ; pruned_count : int
+  ; pruned_wake_count : int
+  }
+
 val prune_completed :
-  ?selection:(string * string) ->
+  scope:prune_scope ->
   Workspace_utils.config ->
-  (state * int, store_error) result
-(** Deletes terminal schedule requests and wake-delivery records with no
-    remaining schedule. A [selection] restricts this to an exact terminal
-    [(schedule_id, schedule_instance_id)] and that schedule's wakes.
-    If neither changes, no ledger write is made. *)
+  (state * prune_receipt, store_error) result
+(** A selected deletion matches a terminal request by both ids and removes
+    only the wake history of its current and recorded earlier instances.
+    [All_terminal] also removes wakes with no remaining schedule id. The receipt counts requests
+    and wakes in the deletion itself, separately from routine retention. *)
 
 type note_submission_id
 val note_submission_id_of_string : string -> (note_submission_id, string) result

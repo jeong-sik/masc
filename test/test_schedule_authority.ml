@@ -124,7 +124,7 @@ let test_mutations cause =
     ; "due refresh", (fun () -> Store.refresh_due config ~now:203.0 ~retention_days |> Result.map ignore)
     ; "startup recovery", (fun () -> Store.recover_running_on_startup config ~now:203.0 |> Result.map ignore)
     ; "retire consumer", (fun () -> Store.cancel_matching config ~should_cancel:(fun _ -> true))
-    ; "prune", (fun () -> Store.prune_completed config |> Result.map ignore)
+    ; "prune", (fun () -> Store.prune_completed ~scope:All_terminal config |> Result.map ignore)
     ; "append note", (fun () -> Store.append_note config ~schedule_id:request.schedule_id
         ~author_id:"operator" ~author_kind:Human_operator ~body:"refuse" ~now:203.0 |> Result.map ignore)
     ]

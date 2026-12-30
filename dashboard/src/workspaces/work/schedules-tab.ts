@@ -1,7 +1,7 @@
 /** Work → 예약. The route owns the scope, the list owns its pagination. */
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { signal } from '@preact/signals-react'
-import { pruneSchedules } from '../../api/dashboard-schedule'
+import { pruneSchedules, type DashboardSchedulePruneResponse } from '../../api/dashboard-schedule'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { VirtualList } from '../../components/primitives/virtual-list'
@@ -267,10 +267,18 @@ function ScheduleLedger({ scope, link, onNavigate }: {
     try {
       let message: string
       if (removesHistory) {
-        const { pruned_count: count } = await pruneSchedules(row && instance
-          ? { scheduleId: row.scheduleId, instanceId: instance } : undefined)
+        let receipt: DashboardSchedulePruneResponse
+        if (kind === 'delete') {
+          if (!row || !instance) throw new Error('삭제할 예약을 다시 확인하세요.')
+          receipt = await pruneSchedules({ kind: 'selected', scheduleId: row.scheduleId, instanceId: instance })
+        } else {
+          receipt = await pruneSchedules({ kind: 'all_terminal' })
+        }
+        const { pruned_count: count, pruned_wake_count: wakes } = receipt
         if (kind === 'delete' && count !== 1) throw new Error('삭제된 예약이 없습니다. 현재 이력을 다시 확인하세요.')
-        message = count > 0 ? `완료된 예약 ${count}건을 정리했습니다.` : '정리할 완료된 예약이 없습니다.'
+        message = count > 0
+          ? `완료된 예약 ${count}건을 정리했습니다.` + (wakes ? ` 실행 기록 ${wakes}건도 삭제했습니다.` : '')
+          : wakes ? `예약이 남아 있지 않은 실행 기록 ${wakes}건을 정리했습니다.` : '정리할 완료된 예약이 없습니다.'
       } else {
         const written = await writeSchedule(kind, row, args)
         if (!written.ok) throw new Error(written.error)

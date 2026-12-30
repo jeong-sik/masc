@@ -791,7 +791,7 @@ let cancel_schedule config ~schedule_id =
 ;;
 
 let prune_schedules config =
-  match Schedule_service.prune config with
+  match Schedule_service.prune ~scope:All_terminal config with
   | Ok _ -> ()
   | Error err -> fail ("prune failed: " ^ Schedule_service.service_error_to_string err)
 ;;

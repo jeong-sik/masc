@@ -1091,13 +1091,40 @@ let cancelled_request_with_wake_receipt config ~schedule_id =
   stored
 ;;
 
+let test_selected_prune_follows_edited_instances () =
+  with_workspace @@ fun config ->
+  let schedule_id = "edited-history" in
+  let original = insert_ok config
+    (make_request ~schedule_id ~recurrence:(Interval { interval_sec = 3600 }) ()) in
+  ignore (store_ok "refresh" (refresh_due config ~now:201.));
+  let started = store_ok "first run" (start_request config ~now:202. ~schedule_id) in
+  ignore (store_ok "settle first run"
+    (accept_running config ~now:203. ~attempt:started.attempt ()));
+  let replacement = { (make_request ~schedule_id ()) with due_at = 500. } in
+  let edited = store_ok "edit" (update_request config ~authority:Operator_authority
+      ~expected_instance_id:original.schedule_instance_id ~runner_tick_sec ~now:204. replacement) in
+  ignore (store_ok "cancel" (cancel_request config ~schedule_id));
+  let delete instance_id =
+    store_ok "selected cleanup" (prune_completed ~scope:(Selected_terminal { schedule_id; instance_id }) config)
+  in
+  let kept, stale = delete original.schedule_instance_id in
+  check int "the old instance cannot remove the current history" 0 stale.pruned_count;
+  check int "first run remains" 1 (List.length kept.wakes);
+  let after, receipt = delete edited.schedule_instance_id in
+  check int "one schedule" 1 receipt.pruned_count;
+  check int "its earlier run is in scope" 1 receipt.pruned_wake_count;
+  check bool "only the selected history was removed" true
+    (after.schedules = [] && (read_state config).wakes = [])
+;;
+
 let test_prune_deletes_terminal_request_and_wake_receipt () =
   with_workspace
   @@ fun config ->
   ignore
     (cancelled_request_with_wake_receipt config ~schedule_id:"prune-completed-wake");
-  let state, pruned = store_ok "prune_completed" (prune_completed config) in
-  check int "terminal request is pruned" 1 pruned;
+  let state, pruned = store_ok "prune_completed" (prune_completed ~scope:All_terminal config) in
+  check int "terminal request is pruned" 1 pruned.pruned_count;
+  check int "one wake record is reported" 1 pruned.pruned_wake_count;
   check int "request row removed" 0 (List.length state.schedules);
   check int "wake receipt removed with it" 0 (List.length state.wakes)
 ;;
@@ -1202,13 +1229,14 @@ let test_prune_removes_orphan_wakes_without_terminal_requests () =
     | _ -> fail "expected schedule ledger object" in
   Workspace_core.write_text config (finished_schedules_path config)
     (Yojson.Safe.to_string without_requests);
-  let result, pruned = store_ok "prune orphan" (prune_completed config) in
-  check int "no terminal request remained" 0 pruned;
+  let result, pruned = store_ok "prune orphan" (prune_completed ~scope:All_terminal config) in
+  check int "no terminal request remained" 0 pruned.pruned_count;
+  check int "the orphan is counted separately from requests" 1 pruned.pruned_wake_count;
   check int "orphan wake was removed" 0 (List.length result.wakes);
   check int "orphan removal writes a new version" (state.version + 1) result.version
 ;;
 
-let test_prune_does_not_bind_orphan_receipt_to_reused_public_id () =
+let test_prune_does_not_bind_orphan_receipt_to_reused_public_id ~selected () =
   with_workspace
   @@ fun config ->
   let old_request =
@@ -1259,11 +1287,23 @@ let test_prune_does_not_bind_orphan_receipt_to_reused_public_id () =
     (store_ok
        "cancel replacement request"
        (cancel_request config ~schedule_id:new_request.schedule_id));
-  let state, pruned = store_ok "prune replacement request" (prune_completed config) in
-  check int "old orphan does not retain replacement request" 1 pruned;
-  check int "replacement request is removed" 0 (List.length state.schedules);
-  check int "orphan wake is removed with its absent owner" 0
-    (List.length state.wakes)
+  let scope =
+    if selected then Selected_terminal
+      { schedule_id = new_request.schedule_id; instance_id = new_request.schedule_instance_id }
+    else All_terminal
+  in
+  let state, receipt = store_ok "prune replacement request" (prune_completed ~scope config) in
+  check int "the replacement request is removed" 1 receipt.pruned_count;
+  check int "no request remains" 0 (List.length state.schedules);
+  if selected then (
+    check int "the selection owns no previous wake" 0 receipt.pruned_wake_count;
+    let after = read_state config in
+    check (list string) "an orphan of the previous registration is outside this deletion"
+      [old_request.schedule_instance_id]
+      (List.map (fun (wake : Schedule_domain.wake_record) -> wake.schedule_instance_id) after.wakes))
+  else (
+    check int "all-terminal cleanup also reports the orphan" 1 receipt.pruned_wake_count;
+    check int "orphan removed" 0 (List.length state.wakes))
 ;;
 
 let rejection_error = function
@@ -1664,6 +1704,8 @@ let suites =
             test_terminal_wakes_are_bounded_per_schedule
       ; test_case "wake list is scoped to its instance, newest first" `Quick
             test_wake_list_is_scoped_to_its_instance_and_newest_first
+      ; test_case "a selected deletion follows the edited request's wake history"
+            `Quick test_selected_prune_follows_edited_instances
       ; test_case "prune deletes terminal request and wake receipt"
             `Quick test_prune_deletes_terminal_request_and_wake_receipt
       ; test_case "find_schedule and notes_for_schedule use prepared indexes"
@@ -1674,8 +1716,9 @@ let suites =
             `Quick test_prune_removes_orphan_wakes_without_terminal_requests
       ; test_case
             "prune scopes wake receipt ownership by schedule instance"
-            `Quick
-            test_prune_does_not_bind_orphan_receipt_to_reused_public_id
+            `Quick (test_prune_does_not_bind_orphan_receipt_to_reused_public_id ~selected:false)
+      ; test_case "a selected deletion keeps an unrelated occurrence with a reused id"
+          `Quick (test_prune_does_not_bind_orphan_receipt_to_reused_public_id ~selected:true)
       ; test_case "contract vocabularies own strings and errors" `Quick
             test_contract_vocabularies_own_strings_and_errors
       ; test_case "notes live in separate append-only jsonl not schedules.json" `Quick

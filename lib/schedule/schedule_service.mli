@@ -102,7 +102,7 @@ val cancel :
     current row before any queued wake is withdrawn. *)
 
 val prune :
-  ?selection:(string * string) ->
+  scope:Schedule_store.prune_scope ->
   Workspace_utils.config ->
-  (Schedule_store.state * int, service_error) result
-(** Deletes all terminal schedules and returns the new state and the number of pruned items. *)
+  (Schedule_store.state * Schedule_store.prune_receipt, service_error) result
+(** Apply the explicit scope and return the committed request and wake counts. *)

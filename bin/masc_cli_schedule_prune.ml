@@ -4,12 +4,13 @@ open Cmdliner
 
 let run base_path =
   let config = Workspace_utils.default_config base_path in
-  match Schedule_service.prune config with
+  match Schedule_service.prune ~scope:All_terminal config with
   | Error err ->
       prerr_endline (Schedule_service.service_error_to_string err);
       1
-  | Ok (_, count) ->
-      Printf.printf "Successfully pruned %d completed schedule(s).\n" count;
+  | Ok (_, receipt) ->
+      Printf.printf "Removed %d completed schedule(s) and %d execution record(s).\n"
+        receipt.pruned_count receipt.pruned_wake_count;
       0
 
 let cmd =

@@ -187,10 +187,12 @@ let prune_never_run_cancelled_wake
                 | Ok [] ->
                   (match
                      Schedule_service.prune
-                       ~selection:(current.schedule_id, current.schedule_instance_id)
+                       ~scope:(Schedule_store.Selected_terminal
+                                 { schedule_id = current.schedule_id
+                                 ; instance_id = current.schedule_instance_id })
                        config
                    with
-                   | Ok (_ : Schedule_store.state * int) -> Ok ()
+                   | Ok _ -> Ok ()
                    | Error err -> Error (Schedule_service.service_error_to_string err))
                 | Ok (_ :: _) -> Ok ()
                 | Error notes_err ->

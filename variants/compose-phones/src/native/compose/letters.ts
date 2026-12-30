@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -72,9 +73,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
+import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
@@ -167,6 +171,18 @@ private fun lettering(
 }
 
 /**
+ * A browser counts the space after the last letter of a line as well. Android does not from version 15 on. Letters
+ * that stand closer than usual would take more room than they do there, and a line that just fits would not.
+ */
+private fun Modifier.counting(tracking: TextUnit): Modifier =
+  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM || tracking.value == 0f) this
+  else layout { words, asked ->
+    val last = ceil(-tracking.toPx()).toInt()
+    val set = words.measure(asked.offset(horizontal = last))
+    layout(asked.constrainWidth(set.width - last), set.height) { set.place(0, 0) }
+  }
+
+/**
  * Words the way the design sets them. \`even\` gives all digits the same width, \`straight\` words never go
  * on in a new line, \`balanced\` lines are about as long as each other, and without \`byWord\` a line can end
  * after any letter of Korean, Chinese or Japanese.
@@ -197,7 +213,7 @@ fun Words(
   BasicText(
     text as? AnnotatedString ?: AnnotatedString(text.toString()),
     // One line needs all of its width, also where someone asks for the least.
-    if (straight) modifier.width(IntrinsicSize.Max) else modifier,
+    (if (straight) modifier.width(IntrinsicSize.Max) else modifier).counting(tracking),
     lettering(face, size, line, ink, tracking, lined, even, italic, align, breaks),
     overflow = if (rows == Int.MAX_VALUE) TextOverflow.Visible else TextOverflow.Ellipsis,
     softWrap = !straight,

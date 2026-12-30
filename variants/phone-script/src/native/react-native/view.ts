@@ -1,6 +1,7 @@
 // Writes the code of a screen for React Native from its tree, and that of the
 // components that it is made of.
 import { camel, capped, type Code, naming, number, typeFor } from '../code.ts'
+import { sideOf, TICK } from '../fields.ts'
 import { ungridded } from '../plain.ts'
 import { BARE, type Component, type Drawing, type Field, type FieldKind, type Free, isBare, isStack, leadOf, type Node, type Run, type Screen, type Sides, type Slot, type Stack, type Type, type Use, type Words } from '../screen.ts'
 import { isPressed } from '../seen.ts'
@@ -131,9 +132,8 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, sheet, c
     const saying = [means.label !== undefined ? says.given('aria-label', means.label, means.made) : hint !== '' && says.given('aria-label', hint, made), test]
     const around = (inside: Code): Code => (beside ? [...beside.behind(), ...inside, ...beside.above()] : inside), kept = () => (keeps === undefined ? keeping(means.label ?? field.called, kind, value, on) : { now: keeps, change: changeOf(keeps, takes) })
     if (kind === 'check' || kind === 'one of') {
-      const { now, change } = kept()
-      miss('a box to tick', 'It is the switch of the system.', 'approximated')
-      return element(use('Switch'), [wearsAt(place, calledOf(field, 'switch'), room), ...saying, `value={${now}}`, `onValueChange={${change}}`])
+      const { now, change } = kept(), side = sideOf(field)
+      return element(use('Tick'), [kind === 'one of' && 'round', side !== TICK && `size={${number(side)}}`, wearsAt(place, calledOf(field, 'tick'), room), ...saying, `isOn={${now}}`, `onChange={${change}}`])
     }
     // The system puts the words of a field in the middle of its height, and has another height for a line of them.
     const box: Style = { ...room, ...wornBy(look, ink), ...(at && field.height.is === 'hug' ? { height: at.h } : {}) }

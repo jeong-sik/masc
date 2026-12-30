@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.selection.selectable
@@ -256,7 +255,7 @@ fun Field(
 @Composable
 fun Tick(isOn: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, round: Boolean = false, name: String = "") {
   val pressed = if (round) Modifier.selectable(isOn, role = Role.RadioButton) { onChange(true) } else Modifier.toggleable(isOn, role = Role.Checkbox, onValueChange = onChange)
-  Spacer(
+  Box(
     modifier
       .then(pressed)
       .then(if (name.isEmpty()) Modifier else Modifier.semantics { contentDescription = name })

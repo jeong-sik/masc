@@ -37,6 +37,8 @@ const LONG = 40
 const MANY = 240
 const REST = 'Spacer(Modifier.weight(1f))', FLEX_REST = 'Spacer(Modifier.flex { grow(1f) })'
 const ALONG = { start: 'Start', center: 'Center', end: 'End', between: 'SpaceBetween', around: 'SpaceAround', evenly: 'SpaceEvenly' } as const
+/** Nothing but what it wears. A Spacer draws none of that where it only says how high it is at least. */
+const blank: Draw = (links, on) => made('Box', [worn(links, on, '') ?? 'Modifier'])
 const SIDES = [['left', 'start'], ['top', 'top'], ['right', 'end'], ['bottom', 'bottom']] as const
 /** Where a component stands is for whoever uses it to say. */
 const OWN: Place = { in: 'own', across: 'start', hugs: false }
@@ -108,7 +110,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, wide: frame, c
   const boxOf = (stack: Stack, kid: Node): Draw => {
     const { is, along, across, height, least } = stack, { self = across, pushes } = kid, isRow = is === 'row', isHug = height.is === 'hug'
     const x = pushedBy(pushes.left, pushes.right, isRow ? alongEnd(along) : endOf(self)), y = pushedBy(pushes.top, pushes.bottom, isRow ? endOf(self) : alongEnd(along)), corner = cornerOf(x, y)
-    const held = viewOf({ ...kid, pushes: {} }, { in: 'box', across: 'start', hugs: isHug, ...roomIn(stack, narrow) }), isReached = isHug && least.height !== undefined && isFill(kid.height) && isFill(kid.width) && isHighSeen(kid)
+    const held = viewOf({ ...kid, pushes: {} }, { in: 'box', hugs: isHug, ...(isRow ? { across: 'start' } : { across, alone: true }), ...roomIn(stack, narrow) }), isReached = isHug && least.height !== undefined && isFill(kid.height) && isFill(kid.width) && isHighSeen(kid)
     return (links, on) => made('Box', [worn(links, on, ''), corner !== 'Alignment.TopStart' && `contentAlignment = ${corner}`, isReached && 'propagateMinConstraints = true'], held)
   }
   const foldsOf = ({ kids: [title, ...rest], folds, gap, across }: Stack): Draw => {
@@ -118,7 +120,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, wide: frame, c
   const stackOf = (stack: Stack): Draw => {
     const [only, second] = stack.kids
     if (stack.folds) return foldsOf(stack)
-    if (!only) return (links, on) => made('Spacer', [worn(links, on, '') ?? 'Modifier'])
+    if (!only) return blank
     // What a component is given can be several things, and nobody knows whether they have to give way to each other.
     if (!second && !stack.scrolls && stack.wraps === undefined && !hasSlot(stack)) return boxOf(stack, only)
     return stack.is === 'column' ? columnOf(stack) : isShared(stack) || (hasSlot(stack) && !stack.scrolls) ? flexOf(stack) : rowOf(stack)
@@ -175,7 +177,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, wide: frame, c
       case 'words': return node.down && (node.height.is !== 'hug' || node.least.height !== undefined) ? (links, on) => words(node)([...links, node.down === 'center' ? '.wrapContentHeight(unbounded = true)' : '.wrapContentHeight(Alignment.Bottom, unbounded = true)'], on) : words(node)
       case 'field': return field(node)
       case 'drawing': return (links, on) => made('Image', [`Drawings.${drawing(node)}`, calling(node), worn(links, on)])
-      case 'picture': return node.picture === undefined ? (links, on) => made('Spacer', [worn(links, on, '') ?? 'Modifier']) : (links, on) => made('Image', [picture(node.picture!), calling(node), worn(links, on), node.fit !== 'contain' && `contentScale = ${scaleOf(node.fit)}`])
+      case 'picture': return node.picture === undefined ? blank : (links, on) => made('Image', [picture(node.picture!), calling(node), worn(links, on), node.fit !== 'contain' && `contentScale = ${scaleOf(node.fit)}`])
     }
   }
   const calling = ({ means }: Node): string => (means.label === undefined || means.silent ? 'null' : says(means.label, means.made))

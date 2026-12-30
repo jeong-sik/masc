@@ -13,12 +13,15 @@ import { FOLDS } from './folds.ts'
 import type { Shown } from './layers.ts'
 import type { Sheet } from './sheet.ts'
 import { theming } from './theme.ts'
+import { TICKS } from './tick.ts'
 import { type Names, writeScreen } from './view.ts'
 
 const written = (code: Code) => `${code.join('\n')}\n`
 /** What a file can take from theme.tsx, and how it is seen there. */
 const THEMED = [['colors', /(?:: |=\{)colors\./], ['fonts', /\(fonts\./], ['lowered', /\.\.\.lowered\(/], ['run', /\.\.\.run\(/], ['set', /\.\.\.set\(/], ['share', /: share\(/], ['Words', /<Words\b/]] as const
 const themedIn = (code: Code): readonly string[] => THEMED.filter(([, says]) => code.some(line => says.test(line))).map(([word]) => word)
+/** What a view can use that is in a file of the design. */
+const OURS: ReadonlyMap<string, string> = new Map([['Folds', './folds'], ['Tick', './tick']])
 /** Styles that the file of every page has. */
 const SHARED = ['screen', 'canvas', 'below', 'held'] as const
 
@@ -40,13 +43,13 @@ export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(),
   const homes = new Map(screen.components.map(one => [one.name, homeOf(one.part)])), themed = new Set<string>()
   const filed = ({ uses }: Sheet, home: string | undefined, views: Code, styles: Code, more: Code = []): string => {
     const code = [...views, ...styles], says = (word: RegExp) => views.some(line => word.test(line)), its = themedIn(code), others = [...homes].filter(([one, from]) => from !== home && says(new RegExp(`<${one}(?![\\p{L}\\p{N}])`, 'u')))
-    const keeps = says(/ = useState\(/), holds = says(/: ReactNode\b/), native = [...new Set([...uses].filter(one => one !== 'Words' && one !== 'Folds')), ...(styles.length ? ['StyleSheet'] : [])]
+    const keeps = says(/ = useState\(/), holds = says(/: ReactNode\b/), native = [...new Set([...uses].filter(one => one !== 'Words' && !OURS.has(one))), ...(styles.length ? ['StyleSheet'] : [])]
     for (const word of its) themed.add(word)
     return written([
       ...(keeps ? [`import { useState${holds ? ', type ReactNode' : ''} } from 'react'`] : holds ? ["import type { ReactNode } from 'react'"] : []),
       `import { ${[...native.toSorted(), ...['StyleProp', 'ImageStyle', 'TextStyle', 'ViewStyle'].filter(one => says(new RegExp(`\\b${one}\\b`))).map(one => `type ${one}`)].join(', ')} } from 'react-native'`, ...more,
       ...(says(/<SvgXml\b/) ? ["import { SvgXml } from 'react-native-svg'"] : []), ...[...Map.groupBy(others, ([, from]) => from)].map(([from, ones]) => `import { ${ones.map(([one]) => one).join(', ')} } from './${from}'`),
-      ...(says(/\bdrawings\./) ? ["import { drawings } from './drawings'"] : []), ...(uses.has('Folds') ? ["import { Folds } from './folds'"] : []), ...(its.length ? [`import { ${its.join(', ')} } from './theme'`] : []), '',
+      ...(says(/\bdrawings\./) ? ["import { drawings } from './drawings'"] : []), ...[...OURS].flatMap(([one, from]) => (uses.has(one) ? [`import { ${one} } from '${from}'`] : [])), ...(its.length ? [`import { ${its.join(', ')} } from './theme'`] : []), '',
       ...views, ...(styles.length ? ['', 'const styles = StyleSheet.create({', ...indented(styles), '})'] : []),
     ])
   }
@@ -75,6 +78,7 @@ export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(),
   if (nodes.some(node => node.is === 'words' && node.balanced)) lost.set('balanced', { in: file, what: 'lines about as long as each other', outcome: 'approximated', say: 'They are on Android. On iOS a line of theirs ends where there is no more room.' })
   files.set('theme.tsx', written(theme.code([...themed])))
   if (uses('Folds')) files.set('folds.tsx', FOLDS)
+  if (uses('Tick')) files.set('tick.tsx', TICKS)
   if (drawings.length) files.set('drawings.ts', written(['/** The drawings of this design, as SVG. */', 'export const drawings = {', ...indented(drawings.map(one => `${one.name}: ${quoted(one.svg)},`)), '} as const']))
   return { files, fonts: theme.worn(), pictures: [...pictures], lost: [...lost.values()] }
 }

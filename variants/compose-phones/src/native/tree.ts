@@ -242,6 +242,8 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
     if (drawing !== undefined) return { is: 'drawing', svg: drawing }
     if (tag === 'img') return { is: 'picture', picture: pictureAt(attributes['src'] ?? ''), fit: fitOf(style['object-fit']) }
     if (tag === 'input' && /^(submit|button|reset)$/.test(attributes['type'] ?? '')) return { ...wordsFrom([{ text: attributes['value'] ?? '', type: typeOf(style, undefined) }], box, 1, inside.w), down: 'center' } as Inner
+    // The styles of the page have another look for one of these that is ticked.
+    if (tag === 'input' && attributes['appearance'] === 'none' && /^(checkbox|radio)$/.test(attributes['type'] ?? '')) { missAt(box)('a box to tick that the page draws itself', 'It looks as it did in this drawing, and nothing changes when it is pressed.', 'approximated'); return EMPTY }
     if (isField(box)) return fieldOf(box, missAt(box))
     // Where nobody knows how far it is, only one that the browser draws in its own way has something in it: its edge.
     if (tag === 'progress' && attributes['value'] === undefined && box.kids.some(part => !isWords(part) && part.kids.length)) missAt(box)('a bar that goes to and fro', 'It stands still and is empty.', 'approximated')

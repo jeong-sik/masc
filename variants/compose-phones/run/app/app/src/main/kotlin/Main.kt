@@ -33,7 +33,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-class Page(val screen: @Composable () -> Unit, val content: @Composable (Modifier) -> Unit)
+class Page(val ground: Color, val screen: @Composable () -> Unit, val content: @Composable (Modifier) -> Unit)
 
 class Main : ComponentActivity() {
     override fun onCreate(saved: Bundle?) {
@@ -103,5 +103,5 @@ private fun Check() {
         ask("done", JSONObject().put("high", high / density.density))
     }
     val page = pages[name] ?: return
-    if (whole) page.screen() else Box(Modifier.fillMaxSize().background(Color.White).verticalScroll(scroll)) { page.content(Modifier.wide(width)) }
+    if (whole) page.screen() else Box(Modifier.fillMaxSize().background(page.ground).verticalScroll(scroll)) { page.content(Modifier.wide(width)) }
 }

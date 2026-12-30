@@ -7,8 +7,8 @@ import { dp, type Links } from './code.ts'
 
 /** The width and the height that there is for something on this frame, and the width on the narrowest phone. */
 export interface Room { readonly w: number; readonly least: number; readonly h?: number }
-/** Where something stands. `hugs` is a column or a box that has no height to give away. The outside of a component is on its `own`: nobody knows what that stands in. */
-export interface Place { readonly in: 'column' | 'flex column' | 'row' | 'flex' | 'grid' | 'box' | 'free' | 'own'; readonly across: Across; readonly hugs: boolean; readonly room?: Room }
+/** Where something stands. `hugs` is a column or a box that has no height to give away. The outside of a component is on its `own`: nobody knows what that stands in. `alone` is a box in the place of a column that has one thing in it. */
+export interface Place { readonly in: 'column' | 'flex column' | 'row' | 'flex' | 'grid' | 'box' | 'free' | 'own'; readonly across: Across; readonly hugs: boolean; readonly alone?: true; readonly room?: Room }
 /** What there is inside of something. The narrowest phone is as wide as this frame times `narrow`. */
 export const roomIn = ({ at, pad, width, height }: Node, narrow: number): Pick<Place, 'room'> => (at ? { room: { w: at.w - pad.left - pad.right, least: at.w * (width.is === 'fixed' ? 1 : narrow) - pad.left - pad.right, ...(height.is === 'fixed' ? { h: at.h - pad.top - pad.bottom } : {}) } } : {})
 
@@ -18,9 +18,9 @@ const hasBreak = (node: Words): boolean => !node.straight && /\s/.test(node.runs
 const canBreak = (node: Node): boolean => (node.is === 'words' ? hasBreak(node) : node.width.is !== 'fixed' && kidsOf(node).some(canBreak))
 
 /** In a column whose things begin at one side it is not seen whether this is as wide as the column, so nothing is said of it. */
-export function isLoose(node: Node, { in: way, across }: Place): boolean {
+export function isLoose(node: Node, { in: way, across, alone }: Place): boolean {
   const { width, least, most, ratio, self } = node
-  if (way !== 'column' || !begins(self ?? across) || width.is !== 'fill' || least.width !== undefined || most.width !== undefined || ratio !== undefined || isOutlined(node)) return false
+  if ((way !== 'column' && !alone) || !begins(self ?? across) || width.is !== 'fill' || least.width !== undefined || most.width !== undefined || ratio !== undefined || isOutlined(node)) return false
   // What takes all of it says so by itself.
   return node.is === 'words' ? node.align === 'start' : node.is === 'column' ? begins(node.across) && !isEmpty(node) : node.is === 'row' ? node.along === 'start' && !node.scrolls && !isEmpty(node) : false
 }

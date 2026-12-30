@@ -34,7 +34,7 @@ struct Face: @unchecked Sendable {
 
 extension String {
   /// How much of all there is something has, in hundredths.
-  init(share done: Double, of all: Double) { self = "\(Int((min(max(done / all, 0), 1) * 100).rounded()))%" }
+  init(share done: Double, of all: Double) { self = "\(Int((Swift.min(Swift.max(done / all, 0), 1) * 100).rounded()))%" }
   /// A whole number without a point.
   init(plain number: Double) { self = Int(exactly: number).map { "\($0)" } ?? "\(number)" }
 }
@@ -121,6 +121,38 @@ extension View {
     overlay(alignment: .topLeading) {
       if shows { words.lineLimit(many ? nil : 1).fixedSize(horizontal: false, vertical: true).allowsHitTesting(false).accessibilityHidden(true) }
     }
+  }
+}
+
+// MARK: - What somebody ticks
+
+/// A box to tick as a browser draws it, or a round one that goes off when another of them goes on.
+struct Tick: ToggleStyle {
+  var isRound = false, side: CGFloat = 13
+  func makeBody(configuration: Configuration) -> some View {
+    let isOn = configuration.isOn, accent = Color(red: 0, green: 117 / 255, blue: 1), rim = isOn ? accent : Color(white: 118 / 255)
+    Canvas { context, _ in
+      func room(_ inset: CGFloat) -> CGRect { CGRect(x: inset, y: inset, width: 13 - 2 * inset, height: 13 - 2 * inset) }
+      context.scaleBy(x: side / 13, y: side / 13)
+      if isRound {
+        context.fill(Path(ellipseIn: room(0)), with: .color(.white))
+        context.stroke(Path(ellipseIn: room(0.5)), with: .color(rim), lineWidth: 1)
+        if isOn { context.fill(Path(ellipseIn: room(2.5)), with: .color(accent)) }
+      } else {
+        context.fill(Path(roundedRect: room(0), cornerRadius: 2), with: .color(rim))
+        if isOn {
+          let hook = Path { $0.addLines([CGPoint(x: 2.9, y: 6.7), CGPoint(x: 5.4, y: 9.2), CGPoint(x: 10.2, y: 3.8)]) }
+          context.stroke(hook, with: .color(.white), lineWidth: 1.9)
+        } else {
+          context.fill(Path(roundedRect: room(1), cornerRadius: 1), with: .color(.white))
+        }
+      }
+    }
+    .frame(width: side, height: side)
+    // A finger needs more room than it takes.
+    .contentShape(Rectangle().inset(by: (side - 44) / 2))
+    .onTapGesture { configuration.isOn = isRound || !isOn }
+    .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
   }
 }
 

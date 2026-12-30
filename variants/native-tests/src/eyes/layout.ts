@@ -3,7 +3,7 @@
 // them lie there, so that somebody who has no browser can lay them out again.
 // Runs inside the laid-out page, so it holds everything it uses.
 import type { Area } from './boxes.ts'
-import { barIn, hintOf, stateOf } from './controls.ts'
+import { barIn, hintOf, seenOf, stateOf } from './controls.ts'
 import { openNumbers } from './numbers.ts'
 import { readRules } from './rules.ts'
 
@@ -282,7 +282,7 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     numbers.meet(s)
     const mark = e.getAttribute(MARK), svg = e instanceof SVGSVGElement, attributes = { ...Object.fromEntries(e.getAttributeNames().filter(name => !name.startsWith(OURS) && !NOWHERE.test(name)).map(name => [name, e.getAttribute(name) ?? ''])), ...stateOf(e), ...hinted(e) }
     // An element in a text has a piece in each of its lines.
-    const isWhole = svg || !/^(inline|contents|ruby)$/.test(s.display) || e.getClientRects().length === 1, style = wears(s, moves.get(e))
+    const isWhole = svg || !/^(inline|contents|ruby)$/.test(s.display) || e.getClientRects().length === 1, style = seenOf(e, wears(s, moves.get(e)))
     return [{
       ...(mark === null ? {} : { mark }), tag: e.localName, ...(isWhole ? { at: areaOf(e.getBoundingClientRect()) } : {}), style, asked: asks(e), attributes,
       ...(svg ? { drawing: drawingOf(e) } : {}), ...behind(style), ...(changing.has(e) ? { changes: true as const } : {}), kids: e instanceof HTMLProgressElement ? barOf(e) : svg || WHOLE.test(e.localName) ? [] : numbers.inside(() => heldIn(e, s)),
@@ -294,4 +294,4 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
   await Promise.all([...pictures].map(async ([address, size]) => { const file = new Image(); file.src = address; await file.decode().catch(() => undefined); Object.assign(size, { w: file.naturalWidth, h: file.naturalHeight }) }))
   return { tag: 'html', at: { x: 0, y: 0, w: innerWidth, h: root.scrollHeight }, style: wears(getComputedStyle(root)), asked: {}, attributes: { lang: root.lang }, kids: page }
 }
-readLayout.uses = [readRules, openNumbers, stateOf, hintOf, barIn]
+readLayout.uses = [readRules, openNumbers, stateOf, seenOf, hintOf, barIn]

@@ -13,9 +13,17 @@ export function stateOf(e: Element): Style {
   }).join(' ').replace(/\s+/g, ' ').trim()
   const named = words((e.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean).map(id => document.getElementById(id))), label = named || e.getAttribute('aria-label') || words((e as Partial<HTMLInputElement>).labels ?? [])
   return {
+    // A browser draws nothing of one that has no look, and leaves all of it to the styles of the page.
+    ...(e instanceof HTMLInputElement && getComputedStyle(e).appearance === 'none' ? { appearance: 'none' } : {}),
     ...(e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement ? { value: e.value } : e instanceof HTMLSelectElement ? { value: e.selectedOptions[0]?.textContent?.trim() ?? '' } : {}),
     ...(e instanceof HTMLInputElement && e.checked ? { checked: '' } : {}), ...(label ? { 'aria-label': label } : {}),
   }
+}
+
+/** What of these styles is seen. A box to tick and a slider that a browser draws have neither a ground nor an edge, whatever the styles say. */
+export function seenOf(e: Element, style: Style): Style {
+  if (!(e instanceof HTMLInputElement) || !/^(checkbox|radio|range)$/.test(e.type) || getComputedStyle(e).appearance === 'none') return style
+  return Object.fromEntries(Object.entries(style).filter(([property]) => !/^(background|border)-/.test(property)))
 }
 
 type Sets = Readonly<Record<string, string>>

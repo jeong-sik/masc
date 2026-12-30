@@ -7,16 +7,22 @@ import { isWords } from '../../src/native/words.ts'
 
 export const AT = 'data-at'
 
-const wordsIn = (box: LayoutBox): readonly Area[] => box.kids.flatMap(kid => (!isWords(kid) ? wordsIn(kid) : kid.at ? [kid.at] : []))
+/** Nobody can ask a browser for the place of words that the styles write. */
+type Known = Area | undefined
+const wordsIn = (box: LayoutBox): readonly Known[] => box.kids.flatMap(kid => (!isWords(kid) ? wordsIn(kid) : kid.at || kid.text.trim() ? [kid.at] : []))
 /** Where every element lies, and the words in it, by the name that `named` reads off it. */
-export function areas(box: LayoutBox, named: (box: LayoutBox) => string | undefined, all = new Map<string, Area>()): ReadonlyMap<string, Area> {
-  const name = named(box), words = around(wordsIn(box))
-  if (name !== undefined && box.at) { all.set(name, box.at); if (words) all.set(`the words of ${name}`, words) }
+export function areas(box: LayoutBox, named: (box: LayoutBox) => string | undefined, all = new Map<string, Known>()): ReadonlyMap<string, Known> {
+  const name = named(box), words = wordsIn(box), known = words.filter(one => one !== undefined)
+  if (name !== undefined && box.at) { all.set(name, box.at); if (words.length) all.set(`the words of ${name}`, known.length === words.length ? around(known) : undefined) }
   for (const kid of box.kids) if (!isWords(kid)) areas(kid, named, all)
   return all
 }
 /** What came to lie elsewhere than on the page. */
-export const awayFrom = (was: ReadonlyMap<string, Area>, is: ReadonlyMap<string, Area>): readonly string[] => [...is].flatMap(([mark, at]) => { const page = was.get(mark); return page && (['x', 'y', 'w', 'h'] as const).every(side => Math.abs(at[side] - page[side]) <= 1) ? [] : [`${mark} ${JSON.stringify(page)} came to ${JSON.stringify(at)}`] })
+export const awayFrom = (was: ReadonlyMap<string, Known>, is: ReadonlyMap<string, Known>): readonly string[] => [...is].flatMap(([mark, at]) => {
+  const page = was.get(mark)
+  if (!at || (!page && was.has(mark))) return []
+  return page && (['x', 'y', 'w', 'h'] as const).every(side => Math.abs(at[side] - page[side]) <= 1) ? [] : [`${mark} ${JSON.stringify(page)} came to ${JSON.stringify(at)}`]
+})
 
 type Way = 'row' | 'column' | 'grid' | 'free'
 const px = (n: number) => `${Math.round(n * 1000) / 1000}px`

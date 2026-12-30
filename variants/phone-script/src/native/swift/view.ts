@@ -1,6 +1,7 @@
 // Writes the code of a screen in SwiftUI from its tree, and that of the
 // components that it is made of.
 import { block, call, type Code, fine, indented, naming, number } from '../code.ts'
+import { sideOf, TICK } from '../fields.ts'
 import { type Across, type Component, type Drawing, type Edges, type End, type Field, type FieldKind, FILLS, type Free, type Grid, type Inset, leadOf, type Made, type Node, type Part, type Row, type Run, type Screen, type Share, type Sides, type Size, type Slot, type Stack, type Track, type Type, type Use, type Words } from '../screen.ts'
 import { isEmpty, isFill, isHighSeen, kidsOf } from '../seen.ts'
 import type { Miss } from '../styles.ts'
@@ -111,7 +112,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
     const says = means.label ? textOf(means.label, means.made) : hint ? textOf(hint, made) : undefined, label = says ? `{ ${says} }` : '{}', change = (what: string, say: string) => missAt(field)(what, say, 'approximated')
     // A component leaves it to whoever uses it to keep what is in its fields.
     if (keeps === undefined) states.push(stateOf(name, kind, value, on))
-    if (kind === 'check' || kind === 'one of') { change('a box to tick', 'It is the switch of the system.'); return changed([`Toggle(isOn: $${name}) ${label}`], ['.labelsHidden()']) }
+    if (kind === 'check' || kind === 'one of') { const side = sideOf(field); return changed([`Toggle(isOn: $${name}) ${label}`], [`.toggleStyle(${call('Tick', [kind === 'one of' && 'isRound: true', side !== TICK && `side: ${number(side)}`])})`]) }
     if (kind === 'range') { change('a slider', 'It is the one of the system.'); return [`${call('Slider', [`value: $${name}`, ends && `in: ${ends.map(number).join('...')}`])}${says ? ` ${label}` : ''}`] }
     if (kind === 'choice' || kind === 'other') change('a field with a list or a picker', 'It is a field to write in. A Menu or a DatePicker can take its place.')
     const isLong = kind === 'long text', set = `.set(${face(type)}, ${number(type.size)}, line: ${number(type.lead)}, ink: ${ink(type.ink)}, typed: .${isLong ? 'many' : 'one'})`, words = [...styled({ text: hint, type: { ...type, ink: hintInk } }), `line: ${number(type.lead)}`], told = textOf(hint, made)

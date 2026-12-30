@@ -34,8 +34,10 @@ A4 = 9
 WHOLE_WIDTH_ON_ONE_PAGE = (1, 0)
 CHART_SIZE = {"width": 640, "height": 360}
 
-NUMBER = re.compile(r"-?(?P<whole>0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)(?:\.(?P<part>\d+))?(?P<percent>%?)")
+NUMBER = re.compile(r"(?P<sign>[-+]?)(?P<whole>0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)(?:\.(?P<part>\d+))?(?P<percent>%?)")
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+# A postal code or a phone number: its zero is part of the name.
+CODE = re.compile(r"0\d+")
 
 Merge = tuple[int, int, int, int]  # first row, first column, rows, columns
 ChartKind = Literal["column", "stacked", "bar", "line", "area", "pie", "heatmap"]
@@ -96,7 +98,20 @@ def read(text: str) -> Value:
     shape = "#,##0" if "," in match["whole"] else "0"
     if match["part"]:
         shape += "." + "0" * len(match["part"])
-    return Number(digits / 100 if match["percent"] else digits, shape + match["percent"])
+    shape += match["percent"]
+    if match["sign"] == "+":
+        shape = f"+{shape};-{shape}"
+    return Number(digits / 100 if match["percent"] else digits, shape)
+
+
+def read_cells(sheet: Sheet) -> list[list[Value]]:
+    """Every row at full width. The names of the columns stay words, and so does a column of codes."""
+    rows = [row + [""] * (sheet.width - len(row)) for row in sheet.rows]
+    codes = {column for column in range(sheet.width) if any(CODE.fullmatch(rows[row][column]) for row in sheet.body)}
+    return [
+        [text if number < sheet.head or column in codes else read(text) for column, text in enumerate(row)]
+        for number, row in enumerate(rows)
+    ]
 
 
 def sheet_name(raw: str, index: int, used: set[str]) -> str:
@@ -206,11 +221,7 @@ class Writer:
                 if len(text) > LONGEST_CELL:
                     raise ValueError(f"a cell of {name} is longer than the {LONGEST_CELL} characters Excel holds")
         page = self.book.add_worksheet(name)
-        rows = [row + [""] * (sheet.width - len(row)) for row in sheet.rows]
-        # What names a column or a row is a word, even when it looks like a number.
-        values: list[list[Value]] = [
-            [text if number < sheet.head else read(text) for text in row] for number, row in enumerate(rows)
-        ]
+        values = read_cells(sheet)
         numbers = number_columns(sheet, values)
         for row, column, down, across in sheet.merged:
             look = self.format(**self.looks(sheet, row, column, numbers))
@@ -219,7 +230,7 @@ class Writer:
             (row + y, column + x)
             for row, column, down, across in sheet.merged for y in range(down) for x in range(across) if (y, x) != (0, 0)
         }
-        first_total = len(rows) - sheet.foot
+        first_total = len(values) - sheet.foot
         for row, cells in enumerate(values):
             for column, value in enumerate(cells):
                 if (row, column) in covered:
@@ -284,15 +295,18 @@ class Writer:
                 case _:
                     series |= {"fill": {"color": color}, "gap": 60}
             chart.add_series(series)
-        chart.set_title({"name": sheet.name, "overlay": False,
+        chart.set_title({"name": "", "overlay": False,
                          "name_font": {"name": FONT, "size": 12, "bold": True, "color": INK}})
+        # set_title would read a name such as "출시!Q4 실적" as the address of a cell.
+        chart.title_name = sheet.name
         if kind == "pie" or sheet.width > 2:
             chart.set_legend({"position": "bottom", "font": words})
         else:
             chart.set_legend({"none": True})
         if kind != "pie":
             amounts = {"num_font": words, "line": {"none": True}, "major_gridlines": {"visible": True, "line": {"color": LINE}}}
-            names = {"num_font": words, "line": {"color": HEAD_LINE}, "major_gridlines": {"visible": False}}
+            # Without text_axis Excel spreads dates out by the days between them.
+            names = {"num_font": words, "line": {"color": HEAD_LINE}, "major_gridlines": {"visible": False}, "text_axis": True}
             if kind == "bar":
                 # Its names stand on the Y axis: the first row on top, as in the
                 # table, and the amounts still under the last one.

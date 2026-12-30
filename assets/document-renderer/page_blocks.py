@@ -364,7 +364,9 @@ def tables(document: dict[str, object]) -> list[workbook.Sheet]:
                         found.append(workbook.Sheet(
                             name=line(caption) or figure or heading or f"Sheet {len(found) + 1}",
                             rows=[[text(cell) for cell in row] for row in grid.rows],
-                            head=grid.head, foot=grid.foot, labels=grid.labels, merged=grid.merged, chart=chart,
+                            # The first row of a chart names its columns, whatever tag it was written with.
+                            head=grid.head if chart is None else max(grid.head, 1),
+                            foot=grid.foot, labels=grid.labels, merged=grid.merged, chart=chart,
                         ))
                 case {"t": "BlockQuote", "c": list(inner)} | {"t": "Div", "c": [_, list(inner)]}:
                     visit(inner, figure, chart)
@@ -520,15 +522,18 @@ def figures_in_a_column(node: object) -> object:
     pandoc writes them side by side into a Word table, where a cell cuts off
     what is wider than itself.
     """
+    def styled(style: str, blocks: list[object]) -> dict[str, object]:
+        return {"t": "Div", "c": [["", [], [["custom-style", style]]], blocks]}
+
     match node:
-        case {"t": "Figure", "c": [shape, [_, list(caption)] as said, list(inner)]}:
+        case {"t": "Figure", "c": [_, [_, list(caption)], list(inner)]}:
             parts = [figures_in_a_column(part) for part in inner]
             pictures = [place for place, part in enumerate(parts) if is_picture(part)]
             if caption and pictures:
                 last = pictures[-1]
-                parts[last] = {"t": "Figure", "c": [shape, said, [parts[last]]]}
+                parts[last:last + 1] = [styled("Captioned Figure", [parts[last]]), styled("Image Caption", caption)]
             elif caption:
-                parts.insert(0, {"t": "Div", "c": [["", [], [["custom-style", "Table Caption"]]], caption]})
+                parts.insert(0, styled("Table Caption", caption))
             return {"t": "Div", "c": [["", [], []], parts]}
         case dict():
             return {key: figures_in_a_column(value) for key, value in node.items()}

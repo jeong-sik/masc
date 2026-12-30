@@ -186,6 +186,7 @@ class WorkerTests(unittest.TestCase):
         for text, value, shape in (
             ("742", "742", "0"), ("1,331", "1331", "#,##0"), ("-0.50", "-0.50", "0.00"),
             ("57.8%", "0.578", "0.0%"), ("1,284.5", "1284.5", "#,##0.0"), ("0", "0", "0"),
+            ("+5", "5", "+0;-0"), ("+3.2%", "0.032", "+0.0%;-0.0%"),
         ):
             with self.subTest(text):
                 self.assertEqual(workbook.read(text), workbook.Number(Decimal(value), shape))
@@ -193,6 +194,14 @@ class WorkerTests(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(workbook.read(text), text)
         self.assertEqual(workbook.read("2026-10-12"), date(2026, 10, 12))
+
+    def test_a_column_of_codes_stays_text_as_a_whole(self) -> None:
+        sheet = workbook.Sheet("지점", [["1", "우편번호", "건수"], ["2025", "06236", "7"], ["2026", "13529"]], head=1)
+        self.assertEqual(workbook.read_cells(sheet), [
+            ["1", "우편번호", "건수"],
+            [workbook.Number(Decimal(2025), "0"), "06236", workbook.Number(Decimal(7), "0")],
+            [workbook.Number(Decimal(2026), "0"), "13529", ""],
+        ])
 
     def test_a_total_is_a_formula_only_when_it_is_the_exact_sum(self) -> None:
         def total(*body: str) -> Decimal | None:
@@ -441,6 +450,8 @@ class PageTests(unittest.TestCase):
         drawn, refused = page_blocks.tables({"meta": {}, "blocks": [figure(drawing, plain), figure(plain)]})
         self.assertEqual((drawn.name, drawn.chart), ("월별 건수", "line"))
         self.assertEqual((refused.name, refused.chart), ("월별 건수", None))
+        # The table marks no head, and the chart took its first row for one.
+        self.assertEqual((drawn.head, refused.head), (1, 0))
         # The Dashboard reads the kind without its case and outer spaces. A page
         # may hold its own drawing under a kind that the Dashboard does not know.
         for kind, chart in (("Bar", "bar"), (" bar ", "bar"), ("donut", None), ("", None)):
@@ -455,8 +466,11 @@ class PageTests(unittest.TestCase):
         def figure(*inner: dict[str, object], caption: str = "건수") -> dict[str, object]:
             return {"t": "Figure", "c": [["", [], []], [None, [para(caption)] if caption else []], list(inner)]}
 
-        def styled(text: str) -> dict[str, object]:
-            return {"t": "Div", "c": [["", [], [["custom-style", "Table Caption"]]], [para(text)]]}
+        def styled(style: str, block: dict[str, object]) -> dict[str, object]:
+            return {"t": "Div", "c": [["", [], [["custom-style", style]]], [block]]}
+
+        def captioned(shown: dict[str, object]) -> list[dict[str, object]]:
+            return [styled("Captioned Figure", shown), styled("Image Caption", para("건수"))]
 
         def parts(block: dict[str, object]) -> list[dict[str, object]]:
             match page_blocks.figures_in_a_column({"meta": {}, "blocks": [block]}):
@@ -466,13 +480,16 @@ class PageTests(unittest.TestCase):
                     self.fail(f"unexpected {other}")
 
         held = table([(1, 1, "값")])
+        above = styled("Table Caption", para("건수"))
+        linked = {"t": "Plain", "c": [{"t": "Link", "c": [["", [], []], picture("a")["c"], ["https://example.org", ""]]}]}
         for name, block, expected in (
-            ("chart and its table", figure(picture("chart"), para("원본"), held), [figure(picture("chart")), para("원본"), held]),
-            ("two pictures", figure(picture("a"), picture("b")), [picture("a"), figure(picture("b"))]),
-            ("table", figure(held), [styled("건수"), held]),
+            ("chart and its table", figure(picture("chart"), para("원본"), held), [*captioned(picture("chart")), para("원본"), held]),
+            ("two pictures", figure(picture("a"), picture("b")), [picture("a"), *captioned(picture("b"))]),
+            ("picture with an address", figure(linked), captioned(linked)),
+            ("table", figure(held), [above, held]),
             ("no caption", figure(picture("a"), held, caption=""), [picture("a"), held]),
             ("in a quotation", {"t": "Div", "c": [["", [], []], [{"t": "BlockQuote", "c": [figure(held)]}]]},
-             [{"t": "BlockQuote", "c": [{"t": "Div", "c": [["", [], []], [styled("건수"), held]]}]}]),
+             [{"t": "BlockQuote", "c": [{"t": "Div", "c": [["", [], []], [above, held]]}]}]),
         ):
             with self.subTest(name):
                 self.assertEqual(parts(block), expected)

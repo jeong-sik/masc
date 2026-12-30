@@ -598,7 +598,11 @@ share a single World search result allowance. The host checks the aggregate
 before searching. It retains the earliest position for each source as each
 search returns, without holding all the rankings at once.
 
-All supplied alternatives count toward the byte and word limits. For
+All supplied alternatives count toward the byte and word limits. The
+Curator charges the original UTF-8 bytes and uses Unicode White_Space
+as word separators for the original query and each alternative. Only
+the index queries use normalized separators. The stored statements and
+the statements supplied to both model steps keep their exact text. For
 the result limit and execution, the Curator compares queries as compiled
 by the memory index. It keeps the first spelling, with the original
 statement first. Keys fold ASCII case and keep the ordered trigram

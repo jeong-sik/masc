@@ -35,11 +35,15 @@ const SAVES_EVERY_MS = 2_000
 
 type EditorState =
   | { readonly kind: 'starting' }
-  | { readonly kind: 'opening' }
-  | { readonly kind: 'open' }
+  /** `slow`: the editor answered and has yet to show the file. */
+  | { readonly kind: 'opening'; readonly slow: boolean }
+  /** `trouble` is what the editor last complained of. */
+  | { readonly kind: 'open'; readonly trouble: string | null }
   | { readonly kind: 'failed'; readonly title: string; readonly detail: string }
-  /** The frame is gone; masc has yet to hear the last of this edit. */
-  | { readonly kind: 'closing' }
+  /** The frame stays until masc says how often the editor has closed so far. */
+  | { readonly kind: 'leaving' }
+  /** The frame is gone; masc has yet to hear the editor close once more than `before`. */
+  | { readonly kind: 'closing'; readonly before: number }
   | { readonly kind: 'closed' }
 
 type OriginPost =
@@ -56,7 +60,7 @@ export interface ExcelEditorModalProps {
   readonly fetchImpl?: typeof fetch
 }
 
-const NO_NEWS: OfficeEditNews = { beingEdited: true, saves: [] }
+const NO_NEWS: OfficeEditNews = { beingEdited: true, closings: 0, saves: [] }
 
 /** The newest content masc has, and why it has no newer one. */
 function kept(saves: readonly OfficeSave[]): {
@@ -93,22 +97,23 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
   const frame = useRef<HTMLIFrameElement>(null)
   const { sha256 } = attachment
   const { copy, missing } = useMemo(() => kept(news.saves), [news])
-  const framed = edit !== null && (state.kind === 'opening' || state.kind === 'open')
+  const framed = edit !== null && (state.kind === 'opening' || state.kind === 'open' || state.kind === 'leaving')
 
   const close = useEffectEvent(onClose)
   const publish = useCallback(async (edited: AttachmentRef) => {
-    if (!publishEdited) return
+    if (!publishEdited || !isEpochCurrent(epoch)) return
     setPost({ kind: 'posting' })
     try {
       await publishEdited(edited, `${name} 편집본`)
       setPost({ kind: 'posted' })
     } catch (cause) {
-      setPost({
-        kind: 'failed',
-        detail: cause instanceof Error ? cause.message : '원글에 편집본을 올리지 못했습니다.',
-      })
+      if (!isEpochCurrent(epoch)) return
+      const detail = cause instanceof Error ? cause.message : '원글에 편집본을 올리지 못했습니다.'
+      setPost({ kind: 'failed', detail })
+      // The window may have been closed while the copy was on its way.
+      if (!dialog.current) pushShellToast(`${name} 편집본을 원글에 올리지 못했습니다: ${detail}`, 'error')
     }
-  }, [name, publishEdited])
+  }, [epoch, name, publishEdited])
 
   // An edit belongs to the account that opened it.
   useEffect(() => sessionEpoch.subscribe((now) => { if (now !== epoch) close() }), [epoch])
@@ -120,7 +125,7 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
       if (controller.signal.aborted || !isEpochCurrent(epoch)) return
       if (started.ok) {
         setEdit(started.value)
-        setState({ kind: 'opening' })
+        setState({ kind: 'opening', slow: false })
       } else {
         setState({ kind: 'failed', title: '엑셀 편집을 시작하지 못했습니다', detail: started.error.message })
       }
@@ -132,7 +137,7 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
   // Listening starts before the frame can load.
   useLayoutEffect(() => {
     if (!edit || !framed) return undefined
-    const timer = window.setTimeout(() => {
+    let timer = window.setTimeout(() => {
       setState({
         kind: 'failed',
         title: '엑셀 편집기가 응답하지 않습니다',
@@ -146,17 +151,24 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
         case 'waiting':
           window.clearTimeout(timer)
           target.postMessage({ kind: 'open', config: edit.configuration }, edit.editor)
+          // A large file takes its time, so this one says so and gives up nothing.
+          timer = window.setTimeout(() => {
+            setState((now) => now.kind === 'opening' ? { kind: 'opening', slow: true } : now)
+          }, EDITOR_WAIT_MS)
           return
         case 'ready':
-          setState({ kind: 'open' })
+          window.clearTimeout(timer)
+          setState((now) => now.kind === 'opening' ? { kind: 'open', trouble: null } : now)
           return
         case 'changed':
           if (data.detail === true) setChanged(true)
           return
         case 'error':
-          setState((now) => now.kind === 'opening'
-            ? { kind: 'failed', title: '편집기가 파일을 열지 못했습니다', detail: describeEditorError(data.detail) }
-            : now)
+          setState((now) => {
+            const detail = describeEditorError(data.detail)
+            if (now.kind === 'opening') return { kind: 'failed', title: '편집기가 파일을 열지 못했습니다', detail }
+            return now.kind === 'open' ? { kind: 'open', trouble: detail } : now
+          })
           return
         default:
           return
@@ -169,8 +181,10 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
     }
   }, [edit, framed])
 
-  const closing = state.kind === 'closing'
-  const closingFailed = closing && !news.beingEdited && missing !== null
+  const leaving = state.kind === 'leaving'
+  const before = state.kind === 'closing' ? state.before : null
+  const closing = leaving || before !== null
+  const closingFailed = before !== null && !news.beingEdited && missing !== null
   const ended = useEffectEvent((edited: AttachmentRef | null) => {
     setState({ kind: 'closed' })
     if (edited) void publish(edited)
@@ -188,10 +202,15 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
       setNewsError(answer.ok ? null : answer.error.message)
       if (answer.ok) {
         setNews(answer.value)
-        // While the frame is there the editor may come back from a lost
-        // connection. It sends the closing save again when masc could not take it.
-        const now = kept(answer.value.saves)
-        if (closing && !answer.value.beingEdited && now.missing === null) {
+        const { beingEdited, closings, saves } = answer.value
+        if (leaving) {
+          setState({ kind: 'closing', before: closings })
+          return
+        }
+        // masc may still tell of a connection lost earlier, so only one more
+        // closing is the last. Its save comes again when masc could not take it.
+        const now = kept(saves)
+        if (before !== null && closings > before && !beingEdited && now.missing === null) {
           ended(now.copy?.file ?? null)
           return
         }
@@ -203,10 +222,10 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [changed, closing, edit, fetchImpl, state.kind])
+  }, [before, changed, closing, edit, fetchImpl, leaving, state.kind])
 
   const leave = () => {
-    if (changed && state.kind === 'open') setState({ kind: 'closing' })
+    if (changed && state.kind === 'open') setState({ kind: 'leaving' })
     else onClose()
   }
   const escape = useEffectEvent((event: KeyboardEvent) => {
@@ -223,6 +242,8 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
 
   if (!canEdit) return null
 
+  const slow = state.kind === 'opening' && state.slow
+  const trouble = state.kind === 'open' ? state.trouble : null
   const retry = () => {
     setEdit(null)
     setChanged(false)
@@ -259,8 +280,16 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
           </div>
         </header>
 
-        ${(copy || missing !== null || newsError) && html`
+        ${(copy || missing !== null || newsError || trouble !== null) && html`
           <div className="hem-status-bar">
+            ${trouble !== null && html`
+              <div className="hem-banner hem-banner--err" role="alert" data-testid="excel-editor-trouble">
+                <div className="hem-banner-copy">
+                  <div className="hem-banner-title">편집기가 문제를 알렸습니다</div>
+                  <div className="hem-banner-detail">${trouble}</div>
+                </div>
+              </div>
+            `}
             ${missing !== null && html`
               <div className="hem-banner hem-banner--err" role="alert" data-testid="excel-editor-save-error">
                 <div className="hem-banner-copy">
@@ -314,7 +343,15 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
           </div>
           ${(state.kind === 'starting' || state.kind === 'opening') && html`
             <div className="hem-state-overlay" role="status">
-              <div className="hem-state-card"><div className="hem-banner-title">엑셀 편집기를 여는 중…</div></div>
+              <div className="hem-state-card">
+                <div className="hem-banner-title">엑셀 편집기를 여는 중…</div>
+                ${slow && html`
+                  <div className="hem-banner-detail">오래 걸리고 있습니다. 큰 파일이면 더 기다려 주세요.</div>
+                  <div className="hem-banner-actions">
+                    <button type="button" className="hem-btn" onClick=${retry}>다시 시도</button>
+                  </div>
+                `}
+              </div>
             </div>
           `}
           ${(closing || state.kind === 'closed') && html`

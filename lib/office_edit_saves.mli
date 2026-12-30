@@ -24,6 +24,9 @@ type t =
     (** What masc heard last of the editor, by the time it heard it. A lost
         connection closes the editor and coming back opens it again, so [false]
         is not the end of the edit. *)
+  ; closings : int
+    (** How often masc heard the editor close. Whoever closes it for good waits
+        for one more than there were before. *)
   ; saves : save list
     (** By the last change in the file, then by when masc heard of it: the
         larger of two files can arrive second. *)

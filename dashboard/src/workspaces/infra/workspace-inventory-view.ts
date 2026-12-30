@@ -6,6 +6,7 @@ import type { SshPool } from './sandboxes-model'
 import type { PoolView } from './workspace-pool'
 import { addPoint, inventory, selectGroups, type Filter, type Inventory, type Order, type Point, type Query } from './workspace-inventory'
 import { WorkerRoutes } from './workspace-routes'
+import { measurementHint } from './workspace-resources'
 import './workspace-inventory.css'
 
 const initial: Query = { filter: 'all', text: '', order: 'state' }
@@ -46,16 +47,17 @@ function History({ at, data }: { at: number | null; data: Inventory }) {
     if (at !== null) setPoints(previous => addPoint(previous, { at, total, partial, locations }))
   }, [at, total, partial, locations])
   const peak = Math.max(1, ...points.map(p => p.total))
+  const latest = at ?? points.at(-1)?.at
   return html`
     <button className="fc-history" type="button" aria-expanded=${open} aria-controls=${id}
       aria-label="VM 대수 측정 기록" onClick=${() => setOpen(!open)}>
       <span>최근 5분 <span aria-hidden="true">${open ? '▴' : '▾'}</span></span>
-      ${points.length < 2 ? html`<strong>${at === null ? '—' : formatUnixTs(at).slice(-8)}</strong>` : html`
+      ${points.length < 2 || latest === undefined ? html`<strong>${latest === undefined ? '—' : formatUnixTs(latest).slice(-8)}</strong>` : html`
       <svg viewBox="0 0 220 32" preserveAspectRatio="none" aria-hidden="true">
         <path d="M0 31H220 M0 16H220" stroke="var(--line-1)" strokeDasharray="3 3" />
         ${points.map(p => {
           const h = p.total ? 4 + 26 * p.total / peak : 3
-          return html`<rect key=${p.at} x=${216 - ((at ?? p.at) - p.at) * 0.715} y=${31 - h}
+          return html`<rect key=${p.at} x=${216 - (latest - p.at) * 0.715} y=${31 - h}
             width="4" height=${h} rx="1" fill=${p.partial ? 'var(--warn-fg)' : p.total ? 'var(--ok-fg)' : 'var(--fg-3)'}>
             <title>${formatUnixTs(p.at)} · ${count(p.total, p.partial)}</title>
           </rect>`
@@ -89,9 +91,10 @@ function Summary({ data, view }: { data: Inventory; view: PoolView }) {
       </div>
       <${History} at=${view.observed_at} data=${data} />
     </div>
-    ${data.registryMissing && html`<p className="fc-unknown">Lima 목록을 읽지 못해 추가 워커를 집계하지 못했습니다.</p>`}
+    ${data.registryMissing && !(view.worker?.state === 'unavailable' && view.worker.reason === 'catalog') &&
+      html`<p className="fc-unknown">Lima 목록을 읽지 못해 추가 워커를 집계하지 못했습니다.</p>`}
     ${data.excluded.map(row => html`<p className="fc-unknown" key=${row.endpoints.join(',')}>
-      <strong>${row.endpoints.join(', ')}</strong> · 집계에서 제외했습니다. ${row.state === 'unverified'
+      <strong>${row.endpoints.join(', ')}</strong> · 집계에서 제외했습니다. ${row.reason ? measurementHint[row.reason] : row.state === 'unverified'
         ? 'Lima 연결 정보와 등록된 사용자·호스트 키를 확인하세요.' : '호스트 키 확인이나 워커 조회를 마치지 못했습니다.'}
     </p>`)}
   `

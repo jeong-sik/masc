@@ -139,14 +139,15 @@ let inspect ~base_path ~(selection : Pool.selection) =
      | _ | exception Yojson.Json_error _ -> Error "worker inspection returned invalid data")
 ;;
 
-let prepare ~task ~base_path ~expected_port ~update =
+let prepare ~task ~base_path ~(selection : Pool.selection) ~update =
+  let expected_port = Pool.expected_port selection in
   let final = ref None in
   let line text =
     match parse_progress text with
     | Some next -> final := None; update next
     | None -> final := Some text
   in
-  let* () = invoke ~base_path ~expected_port (Console task) ~line () in
+  let* () = invoke ~base_path ~expected_port (Console (task, selection.worker_record)) ~line () in
   match !final with
   | Some text -> Pool.receipt text
   | None -> Error "missing guest receipt"

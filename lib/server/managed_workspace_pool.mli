@@ -10,10 +10,15 @@ type local_endpoint = private
 (** A loopback SSH declaration. Only the host helper can establish that
     it belongs to a running local Lima instance and check the pinned key. *)
 
+type worker_record
+(** The existing managed worker record, its absence, or an unsafe read.
+    Web operations carry this precondition all the way to the worker lock. *)
+
 type selection = private
   { pool : Runtime_config_text.workspace_pool
   ; marker : Fs_compat.owned_regular_file_snapshot option
   ; local_endpoints : local_endpoint list
+  ; worker_record : worker_record
   }
 
 val read : base_path:string -> (selection, string) result
@@ -25,8 +30,8 @@ val resume_port : base_path:string -> (int option, string) result
     before resuming. Opting out for new Keepers preserves existing guests. *)
 
 val revision : selection -> string
-(** Compare the displayed choice and any concurrent opt-out, independently
-    of edits to unrelated sections of runtime.toml. *)
+(** Compare the displayed choice, managed worker identity and any concurrent
+    opt-out, independently of unrelated sections of runtime.toml. *)
 
 val expected_port : selection -> int
 (** Zero only if no managed endpoint was selected. *)
@@ -49,7 +54,7 @@ val disable_current :
     lock, including a first installation completed while the CLI was waiting. *)
 
 type web_task = Check_guest | Replace_shim
-type helper = Prepare | Resume | Inspect | Console of web_task
+type helper = Prepare | Resume | Inspect | Console of web_task * worker_record
 
 val with_command :
   base_path:string -> expected_port:int -> helper ->

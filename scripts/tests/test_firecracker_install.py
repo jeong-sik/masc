@@ -161,6 +161,28 @@ class Installation(unittest.TestCase):
             download(url, 2048, size)
         self.assertEqual(json.loads(out.getvalue()), {"step": "kernel", "received": 2048, "total": size})
 
+    def test_web_confirmation_cannot_follow_a_same_port_replacement(self):
+        main = self.host["main"]
+        first = hashlib.sha256(self.record.read_bytes()).hexdigest()
+        other = dict(self.saved, name="masc-fc-000000000002")
+        self.record.write_text(json.dumps(other))
+        second = hashlib.sha256(self.record.read_bytes()).hexdigest()
+        mask = os.umask(0o077)
+        self.addCleanup(os.umask, mask)
+        for flag in ("--events", "--update-shim"):
+            start = Mock(return_value=other)
+            argv = ["setup", "--base-path", str(self.base), "--source", "a" * 40 + "/clean", flag,
+                    "--worker-files", *(str(p.relative_to(self.base)) for p in self.files)]
+            with (patch.dict(main.__globals__, supports_nested=Mock(return_value=True), shutil=Mock(),
+                             prepare=start, update_shim=start), redirect_stdout(io.StringIO())):
+                for old in ("absent", first):
+                    with (patch.object(sys, "argv", [*argv, "--expected-record", old]), self.assertRaises(ValueError)):
+                        main()
+                start.assert_not_called()
+                with patch.object(sys, "argv", [*argv, "--expected-record", second]):
+                    main()
+                start.assert_called_once()
+
     def test_web_setup_distinguishes_an_installation_in_progress(self):
         import fcntl
 

@@ -12,10 +12,37 @@ let receipt text =
   | exception Yojson.Json_error _ -> Error "the worker installer returned no receipt"
 ;;
 
+type worker_record = Missing | Observed of string | Unreadable of string
+
+let worker_record ~base_path =
+  let path = Filename.concat base_path Paths.worker_record in
+  match Fs_compat.load_owned_regular_file_with_snapshot ~single_link:true
+          ~owner_uid:(Unix.geteuid ()) ~ownership_root:(Common.masc_dir_from_base_path ~base_path) path with
+  | Ok None -> Missing
+  | Ok (Some file) -> Observed (Server_dashboard_http_v2_envelope.sha256_hex file.content)
+  | Error error -> Unreadable (Fs_compat.owned_regular_file_read_error_to_string error)
+;;
+
+let record_token = function
+  | Missing -> "absent"
+  | Observed digest -> digest
+  | Unreadable _ -> "unreadable"
+;;
+
 type web_task = Check_guest | Replace_shim
-type helper = Prepare | Resume | Inspect | Console of web_task
+type helper = Prepare | Resume | Inspect | Console of web_task * worker_record
 
 let with_command ~base_path ~expected_port purpose run =
+  let* mode =
+    match purpose with
+    | Prepare -> Ok []
+    | Resume -> Ok [ "--resume" ]
+    | Inspect -> Ok [ "--inspect" ]
+    | Console (_, Unreadable detail) -> Error detail
+    | Console (task, ((Missing | Observed _) as record)) ->
+      let flag = match task with Check_guest -> "--events" | Replace_shim -> "--update-shim" in
+      Ok [ flag; "--expected-record"; record_token record ]
+  in
   let* python =
     Runtime_setup_login_session.python ~binary:(Unix.realpath Sys.executable_name)
     |> Option.to_result ~none:"workspace setup needs Python 3"
@@ -35,12 +62,7 @@ let with_command ~base_path ~expected_port purpose run =
     run ([ python; "-I"; "-B"; path; "--base-path"; base_path; "--source"; source
          ; "--expected-port"; string_of_int expected_port
          ; "--worker-files"; Paths.worker_record; Paths.identity_file; Paths.known_hosts_file ]
-         @ (match purpose with
-             | Prepare -> []
-             | Resume -> [ "--resume" ]
-             | Inspect -> [ "--inspect" ]
-             | Console Check_guest -> [ "--events" ]
-             | Console Replace_shim -> [ "--update-shim" ])))
+         @ mode))
 ;;
 
 let with_selection_lock disabled run =
@@ -83,6 +105,7 @@ type selection =
   { pool : Config.workspace_pool
   ; marker : Fs_compat.owned_regular_file_snapshot option
   ; local_endpoints : local_endpoint list
+  ; worker_record : worker_record
   }
 
 let resume_port ~base_path =
@@ -104,10 +127,11 @@ let read ~base_path =
   let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   let* text = Runtime_config_file.load_file_result path in
   let* pool, endpoints = Config.workspace_pool_and_endpoints text in
-  Ok { pool; marker; local_endpoints = List.filter_map local_endpoint endpoints }
+  Ok { pool; marker; local_endpoints = List.filter_map local_endpoint endpoints
+     ; worker_record = worker_record ~base_path }
 ;;
 
-let revision { pool; marker; _ } =
+let revision { pool; marker; worker_record; _ } =
   let endpoint =
     match pool with
     | No_pool -> "none"
@@ -121,7 +145,8 @@ let revision { pool; marker; _ } =
       Printf.sprintf "%d:%d:%d:%d:%d:%h:%h"
         m.device m.inode m.owner_uid m.permissions m.file_size m.modified_at m.changed_at
   in
-  Server_dashboard_http_v2_envelope.sha256_hex (endpoint ^ "\000" ^ opt)
+  Server_dashboard_http_v2_envelope.sha256_hex
+    (String.concat "\000" [ endpoint; opt; record_token worker_record ])
 ;;
 
 let expected_port { pool; _ } =

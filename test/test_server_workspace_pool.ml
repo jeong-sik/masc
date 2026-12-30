@@ -128,7 +128,8 @@ let opt_out_current () = fixture @@ fun ~sw:_ ~base_path ~file ->
 let update_shim () = fixture @@ fun ~sw ~base_path ~file ->
   let tasks = ref [] in
   let inspect ~base_path:_ ~selection:_ = Error "worker is busy" in
-  let prepare ~task ~base_path:_ ~expected_port ~update =
+  let prepare ~task ~base_path:_ ~selection ~update =
+    let expected_port = Selection.expected_port selection in
     tasks := (task, expected_port) :: !tasks;
     match task with
     | Selection.Check_guest -> Ok 24871
@@ -170,7 +171,8 @@ let lifecycle () = fixture @@ fun ~sw ~base_path ~file ->
   let prepare_started, started = Eio.Promise.create () in
   let guest, finish = Eio.Promise.create () in
   let visited = ref [] in
-  let prepare ~task ~base_path:_ ~expected_port ~update =
+  let prepare ~task ~base_path:_ ~selection ~update =
+    let expected_port = Selection.expected_port selection in
     check bool "ordinary actions never replace the binary" true (task = Selection.Check_guest);
     visited := expected_port :: !visited;
     update { Server_workspace_pool_worker.stage = Kernel; transfer = Some (4096, 8192) };
@@ -240,7 +242,7 @@ remote_root = "/masc-work"
     if not (Eio.Promise.is_resolved measured) then Eio.Promise.resolve resolve entries;
     Ok (`Assoc ["state", `String "empty"; "local_shim", `Bool true; "linked", `List []])
   in
-  let prepare ~task:_ ~base_path:_ ~expected_port:_ ~update:_ = fail "observation must not install" in
+  let prepare ~task:_ ~base_path:_ ~selection:_ ~update:_ = fail "observation must not install" in
   register 54001;
   let c = Pool.create ~sw ~base_path ~inspect ~prepare in
   ignore (read c);
@@ -255,9 +257,31 @@ remote_root = "/masc-work"
     (field "revision" first = field "revision" second)
 ;;
 
+let worker_replacement () = fixture @@ fun ~sw ~base_path ~file:_ ->
+  let inspect ~base_path:_ ~selection:_ = Error "no measurement" in
+  let prepare ~task:_ ~base_path:_ ~selection:_ ~update:_ = fail "must not start a replacement" in
+  let controller = Pool.create ~sw ~base_path ~inspect ~prepare in
+  let path = Filename.concat base_path Managed_workspace_paths.worker_record in
+  let replace name =
+    Fs_compat.mkdir_p (Filename.dirname path);
+    Out_channel.with_open_bin path (fun out ->
+      Yojson.Safe.to_channel out (`Assoc [ "name", `String name; "port", `Int 54321;
+                                          "installed", `Bool true; "base", `String base_path ]));
+    Unix.chmod path 0o600
+  in
+  let old = read controller in
+  replace "masc-fc-000000000001";
+  let first = read controller in
+  check bool "new record supersedes an empty preview" true
+    (Pool.start controller (input old "enable") ~settled:no_execution = Error Pool.Changed);
+  replace "masc-fc-000000000002";
+  check bool "same port and different worker supersedes the previous preview" true
+    (Pool.start controller (input first "enable") ~settled:no_execution = Error Pool.Changed)
+;;
+
 let concurrent_choice () = fixture @@ fun ~sw ~base_path ~file ->
   let inspect ~base_path:_ ~selection:_ = Error "unavailable" in
-  let prepare ~task:_ ~base_path:_ ~expected_port:_ ~update:_ =
+  let prepare ~task:_ ~base_path:_ ~selection:_ ~update:_ =
     checked (Selection.disable_current ~base_path ~publish:(fun ~edit:_ -> fail "no managed endpoint"));
     Ok 23456
   in
@@ -273,6 +297,7 @@ let () =
   run "managed workspace console"
     [ "workspace", [ test_case "read, prepare, inspect progress, opt out and verify" `Quick lifecycle
                    ; test_case "loopback inventory follows changes to the SSH catalog" `Quick catalog_change
+                   ; test_case "same-port worker replacement invalidates confirmation" `Quick worker_replacement
                    ; test_case "worker records and opt-outs are workspace-local" `Quick separate_workspaces
                    ; test_case "explicit CLI opt-out after a concurrent installation" `Quick opt_out_current
                    ; test_case "explicit update and concurrent lease" `Quick update_shim

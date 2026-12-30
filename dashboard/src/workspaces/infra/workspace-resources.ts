@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { html } from '../../lib/html'
 import { formatBinaryBytes as bytes } from './host-storage-card'
 import { formatUnixTs } from './types'
-import type { LinkedWorker, PoolView, RunningWorker } from './workspace-pool'
+import type { LinkedWorker, MeasurementFailure, PoolView, RunningWorker } from './workspace-pool'
 
 const int = new Intl.NumberFormat('ko-KR')
 const short = (identity: string) => identity.split('/')[0]?.slice(0, 10)
@@ -68,6 +68,18 @@ export function WorkerResources({ worker, source, canManage, upgrade }: {
   `
 }
 
+export const measurementHint = {
+  catalog: 'Lima 워커 목록을 읽지 못했습니다. Lima 상태를 확인하세요.',
+  address: '등록된 포트에 해당하는 Lima 워커를 하나로 특정할 수 없습니다.',
+  power: 'Lima 워커가 실행 중이 아닙니다.',
+  login: 'SSH 사용자와 Lima 로그인 사용자가 다릅니다.',
+  pin: '등록된 호스트 키 파일의 주소, 단일 Ed25519 키와 접근 권한을 확인하세요.',
+  identity: 'Lima 로그인 키의 경로와 소유자, 접근 권한을 확인하세요.',
+  timeout: '시간 안에 워커 응답을 받지 못했습니다. 상태 확인을 눌러 다시 측정하세요.',
+  ssh: 'SSH 연결이나 측정기 실행에 실패했습니다. 호스트 키와 워커 서비스를 확인하세요.',
+  sample: '워커의 설정 또는 측정값을 확인할 수 없습니다.',
+} satisfies Record<MeasurementFailure, string>
+
 export function hostNotice(view: PoolView): string | null {
   if (view.selection === 'operator') return `직접 관리하는 기본 연결 ${view.endpoint}을 유지합니다. 이 화면에서 해당 연결을 덮어쓸 수 없습니다.`
   const w = view.worker
@@ -79,7 +91,8 @@ export function hostNotice(view: PoolView): string | null {
     case 'lima_missing': return 'Linux 워커를 실행할 Lima가 없습니다. 이 Mac에 Lima 2 이상을 설치하고 다시 확인하세요.'
     case 'lima_version': return 'Lima 2 이상이 필요합니다. 이 Mac의 Lima를 업데이트한 뒤 다시 확인하세요.'
     case 'missing': return '기존 연결에 맞는 워커 기록을 찾지 못했습니다. 다른 워커를 만들지 않고 파일과 배정을 보존했습니다.'
-    case 'unavailable': return '워커를 확인하지 못했습니다. Mac의 Lima, 워커 연결과 서비스 상태를 확인한 뒤 다시 측정하세요.'
+    case 'unavailable': return w.reason ? measurementHint[w.reason]
+      : '워커를 확인하지 못했습니다. Mac의 Lima, 워커 연결과 서비스 상태를 확인한 뒤 다시 측정하세요.'
     case 'transition': return 'Linux 워커가 상태를 변경하고 있습니다. 잠시 뒤 다시 측정합니다.'
     case 'stopped': return 'Linux 워커가 꺼져 있습니다. 실행 점검을 하면 워커와 점검용 VM을 켭니다.'
     case 'empty':

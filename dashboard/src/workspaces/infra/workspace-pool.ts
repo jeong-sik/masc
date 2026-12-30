@@ -28,15 +28,17 @@ const usage = Schema.Struct({
 }).pipe(Schema.filter(row => fits(row)
   && row.guest_cpus <= row.max_cpus && row.guest_memory_mib <= row.max_memory_mib))
 const host = { name, cpus: positive, memory: positive, disk: positive }
+const failure = Schema.Literal('catalog', 'address', 'power', 'login', 'pin', 'identity', 'timeout', 'ssh', 'sample')
+const reason = Schema.optional(failure)
 const endpoints = Schema.Array(name).pipe(Schema.filter(names => names.length > 0))
 const linkedWorker = Schema.Union(
-  Schema.Struct({ state: Schema.Literal('unverified', 'unavailable'), endpoints }),
+  Schema.Struct({ state: Schema.Literal('unverified', 'unavailable'), endpoints, reason }),
   Schema.Struct({ state: Schema.Literal('running'), ...host, endpoints, usage: resources.pipe(Schema.filter(fits)) }),
 )
 const linked = Schema.optional(Schema.NullOr(Schema.Array(linkedWorker)))
 const linux = { ...host, local_shim: Schema.Boolean, linked }
 const worker = Schema.Union(
-  Schema.Struct({ state: Schema.Literal('linux', 'unsupported', 'lima_missing', 'lima_version', 'unavailable', 'operator'), linked }),
+  Schema.Struct({ state: Schema.Literal('linux', 'unsupported', 'lima_missing', 'lima_version', 'unavailable', 'operator'), linked, reason }),
   Schema.Struct({ state: Schema.Literal('empty', 'missing', 'incomplete'), local_shim: Schema.Boolean, linked }),
   Schema.Struct({ state: Schema.Literal('stopped', 'transition'), ...linux }),
   Schema.Struct({ state: Schema.Literal('running'), ...linux, usage }),
@@ -65,6 +67,7 @@ export type PoolAction = PoolOperation['action']
 export type RunningWorker = Extract<Schema.Schema.Type<typeof worker>, { state: 'running' }>
 export type LinkedWorker = Extract<Schema.Schema.Type<typeof linkedWorker>, { state: 'running' }>
 export type WorkspaceGuest = Schema.Schema.Type<typeof guest>
+export type MeasurementFailure = Schema.Schema.Type<typeof failure>
 
 export function canMonitor(worker: PoolView['worker']): boolean {
   return !!worker && (['running', 'transition', 'stopped', 'unavailable'].includes(worker.state)

@@ -223,7 +223,14 @@ export async function checkSkillMarketplaces({ page, origin, size, capture, choo
   await box('linear').waitFor()
   assert(await box('linear').isChecked())
   assert.deepEqual([...registered.keys()], ['codex-studio'])
-  assert(await tab.evaluate(root => root.contains(document.activeElement)))
+  const holdsFocus = () => tab.evaluate(root => root.contains(document.activeElement))
+  assert(await holdsFocus())
+  // Reading the sources again removes the button that asked for it.
+  const listed = page.waitForResponse(response => new URL(response.url()).pathname === endpoint)
+  await press(button('다시 불러오기'))
+  await listed
+  await box('linear').waitFor()
+  assert(await holdsFocus())
   await press(button('스킬 목록'))
   await tab.locator('button[data-skill-key]').first().waitFor()
 }

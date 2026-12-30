@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CheckCircle2, CircleAlert } from 'lucide-react'
 import { html } from '../../lib/html'
 import { authSession, isEpochCurrent } from '../../core'
@@ -34,6 +34,7 @@ function receiptNote(change: Change, receipt: Receipt) {
 }
 
 export function SkillMarketplaces({ epoch, refreshSkills }: MarketplaceProps) {
+  const section = useRef<HTMLElement>(null)
   const [inventory, setInventory] = useState<Inventory | null>(null)
   const [source, setSource] = useState<Source | null>(null)
   const [initial, setInitial] = useState<Location>()
@@ -52,11 +53,19 @@ export function SkillMarketplaces({ epoch, refreshSkills }: MarketplaceProps) {
   const error = readError || (work.kind === 'failed' ? work.message
     : stale ? '편집 중에 설정이 바뀌었습니다. 다시 불러온 뒤 선택을 확인하세요.' : '')
 
+  // A save disables the control that started it, and reading the sources
+  // again removes it. Without this the focus would fall to the page.
+  const holdFocus = useCallback(() => {
+    if (section.current?.contains(document.activeElement)) section.current.focus({ preventScroll: true })
+  }, [])
+  useLayoutEffect(() => { if (busy) holdFocus() }, [busy, holdFocus])
+
   useEffect(() => {
     // A save may finish while another workspace is open. Consume its receipt
     // exactly once, including when returning before the response arrives.
     if (completed) {
       if (marketWork.peek() !== completed || !current()) return
+      holdFocus()
       setInventory(null)
       setNotice(receiptNote(completed.change, completed.receipt))
       setRequest({ focus: identity(completed.source) })
@@ -64,6 +73,7 @@ export function SkillMarketplaces({ epoch, refreshSkills }: MarketplaceProps) {
       return
     }
     const visit = new AbortController()
+    holdFocus()
     setInventory(null)
     setReadError('')
     void listMarkets(visit.signal).then(result => {
@@ -77,7 +87,7 @@ export function SkillMarketplaces({ epoch, refreshSkills }: MarketplaceProps) {
       setInventory(result.value)
     })
     return () => visit.abort()
-  }, [completed, current, request])
+  }, [completed, current, holdFocus, request])
 
   function navigate(next: Move) {
     marketWork.value = { kind: 'idle' }
@@ -125,7 +135,7 @@ export function SkillMarketplaces({ epoch, refreshSkills }: MarketplaceProps) {
   }
 
   return html`
-    <section className="skill-marketplace" tabIndex=${-1} aria-label="스킬 마켓플레이스">
+    <section ref=${section} className="skill-marketplace" tabIndex=${-1} aria-label="스킬 마켓플레이스">
       ${notice && html`<div className=${notice.warn ? 'sm-issue' : 'sm-note'} role="status">
         <${notice.warn ? CircleAlert : CheckCircle2} size=${17} aria-hidden="true" />${notice.text}
       </div>`}

@@ -22,12 +22,16 @@ export function MarketDialog({ title, close, children, returnTo }: {
       // The same commit can uncheck the last item in the selection filter
       // or disable the editor for a save. Wait until React has removed it.
       queueMicrotask(() => {
-        if (!scope?.isConnected || document.activeElement !== document.body) return
+        // A browser keeps a control that was just disabled as the active
+        // element until it next draws, and only then drops to the page.
+        const lost = () => document.activeElement === document.body
+          || !!document.activeElement?.matches(':disabled')
+        if (!scope?.isConnected || !lost()) return
         const target = returnTo?.current ?? opener
         if (target instanceof HTMLElement && target.isConnected && !target.matches(':disabled')) {
           target.focus({ preventScroll: true })
         }
-        if (document.activeElement === document.body) {
+        if (lost()) {
           const search = scope.querySelector<HTMLInputElement>('.sm-browser input[type="search"]:enabled')
           const fallback = search ?? scope
           fallback.focus({ preventScroll: true })

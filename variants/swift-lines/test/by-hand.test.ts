@@ -38,8 +38,7 @@ test('what cannot be given is refused, and nothing is changed', async t => {
   const { ask, hello, kept, drawn } = await start(t)
   await hello()
   const sheet = await kept.put('<h1>느린 <b>빵</b></h1>'), seen = await drawn.put(facts({ e1: { tag: 'h1' }, e2: { tag: 'b', display: 'inline' } })), by = (give: Given, of: string): SheetEdit => ({ give, of, facts: seen })
-  // Some of what is asked here is no edit at all.
-  const whyNot = async (edit: object) => { const answer = await ask({ ask: 'edit', sheet, parts: [], edits: [edit as SheetEdit] }); return 'no' in answer ? answer.no.why : 'made' }
+  const whyNot = async (edit: SheetEdit) => { const answer = await ask({ ask: 'edit', sheet, parts: [], edits: [edit] }); return 'no' in answer ? answer.no.why : 'made' }
   const refused: readonly SheetEdit[] = [
     // A line of words gives nobody a width, and what sets nothing beside each other has no gap.
     by({ width: 40 }, 'e2'), by({ gap: 4 }, 'e1'),
@@ -49,8 +48,9 @@ test('what cannot be given is refused, and nothing is changed', async t => {
     { give: { opacity: 1 }, of: 'e1', facts: seen, every: true }, by({ opacity: 1 }, 'e9'),
   ]
   for (const edit of refused) assert.equal(await whyNot(edit), 'not_applied', JSON.stringify(edit))
-  // Nobody knows how a thing is widened without the drawing in which it lies.
-  for (const edit of [by({}, 'e1'), by({ opacity: 2 }, 'e1'), { ...by({ opacity: 1 }, 'e1'), only: {} }, { give: { opacity: 1 }, of: 'e1' }]) assert.equal(await whyNot(edit), 'bad_question', JSON.stringify(edit))
+  // Send an incomplete edit to exercise the server's wire validation.
+  const withoutFacts = { give: { opacity: 1 }, of: 'e1' } as SheetEdit
+  for (const edit of [by({}, 'e1'), by({ opacity: 2 }, 'e1'), { ...by({ opacity: 1 }, 'e1'), only: {} }, withoutFacts]) assert.equal(await whyNot(edit), 'bad_question', JSON.stringify(edit))
   assert.equal(await whyNot(by({ opacity: 1 }, 'e1')), 'made')
 })
 
@@ -84,7 +84,7 @@ const finder = (all: readonly MeasuredElement[]) => (name: string): MeasuredElem
 const near = (is: number, wanted: number, what: string) => { assert.ok(Math.abs(is - wanted) < 0.3, `${what} is ${is}, and not ${wanted}`) }
 
 test('an element comes out as a person gave it, whatever its author wrote', PATIENT, async t => {
-  const { told, hello, draft, kept, drawn } = await start(t)
+  const { told, hello, draft, drawn } = await start(t)
   await hello()
   const foundation = await told({ ask: 'read', text: 'foundation a\ncolour\n  ink = #222222\n  crust = #8a4b1f\n  loaf = #8a4b1f\nscale\n  title.size = 31px' })
   const page = { ...await draft(PAGE), foundation, order: ['ink', 'crust', 'loaf', 'title.size'] }, look = async (draft: typeof page) => (await told({ ask: 'draw', draft, frames: ['390'], brief: '' })).frames[0]!.facts
@@ -122,7 +122,8 @@ test('an element comes out as a person gave it, whatever its author wrote', PATI
 
   // What was tried is what comes of it.
   const made = await told({ ask: 'edit', sheet: page.sheet, parts: [], edits })
-  assert.deepEqual((await told({ ask: 'measured', facts: await look({ ...page, sheet: await kept.put(made.sheet) }) })).elements, tried.elements)
+  const savedSheet = (await draft(made.sheet)).sheet
+  assert.deepEqual((await told({ ask: 'measured', facts: await look({ ...page, sheet: savedSheet }) })).elements, tried.elements)
   assert.ok(await drawn.get(tried.picture))
 
   // An element keeps its mark while something is tried, also behind something new.

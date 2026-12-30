@@ -1205,6 +1205,7 @@ export function mountStudio(host, bridge) {
   function compareBars() {
     if (busy || !range || takes || !commitPending()) return
     startTakes(range)
+    ui.takes.querySelector('[data-take=A]').focus({ preventScroll: true })
     message(notices('지금 모습이 A입니다. B를 누르면 복사되니, 고친 뒤 A와 B를 눌러 바꿔 들으세요.'))
   }
   // The song goes on from the same beat with the other version.
@@ -1240,9 +1241,14 @@ export function mountStudio(host, bridge) {
   function endTakes() {
     if (!takes || busy) return
     const { loop: before, range: bars } = takes
-    takes = null
+    const moveFocus = ui.takes.contains(document.activeElement)
+    takes = switched = null
     if (isOver(loop, bars) && !isOver(before, bars)) setLoop(before)
     drawRoll()
+    if (moveFocus) {
+      if (view === 'score') ui.paper.focus({ preventScroll: true })
+      else roll.focus()
+    }
     message(notices())
   }
   function sourceOnly() {
@@ -1582,6 +1588,11 @@ export function mountStudio(host, bridge) {
     checkedDraft(song, next.draft)
     stop(false)
     notePlayer.stop()
+    if (edit.kind === 'tempo') {
+      commit(next.draft)
+      message(notices())
+      return
+    }
     resetLoop()
     picked = []
     entry = null
@@ -2179,6 +2190,7 @@ export function mountStudio(host, bridge) {
     barBoxes.clear()
     ui.score.replaceChildren()
     sourceViewport.clear()
+    takes = switched = null
     if (s.kind === 'audio') {
       waveEditor.open(s.audio)
       return
@@ -2415,6 +2427,13 @@ export function mountStudio(host, bridge) {
       remember()
       return { reimported, changed: [] }
     }
+    // The inactive versions are restored as undo steps, not merged like the
+    // active draft. Close comparison before a changed save can be overwritten.
+    const endedComparison = !!takes && (!isSameState(before, theirs) ||
+      saved.meters.length !== song.meters.length || saved.meters.some((meter, i) =>
+        meter.tick !== song.meters[i].tick || meter.numerator !== song.meters[i].numerator ||
+        meter.denominator !== song.meters[i].denominator))
+    if (endedComparison) takes = switched = null
     past.push(stepHere())
     changeSteps(steps => stepsOnTop(steps, saved, before, theirs), next)
     if (!audio) readProperties()
@@ -2422,20 +2441,22 @@ export function mountStudio(host, bridge) {
     song = saved
     baseline = theirs
     draft = next
+    if (endedComparison) resetLoop()
     render()
     if (!audio) refreshSound()
     remember()
-    return { reimported, changed: audio ? [] : changedTracks(here, next) }
+    return { reimported, endedComparison, changed: audio ? [] : changedTracks(here, next) }
   }
   const apartMessage = '다른 곳에서 이 곡을 저장했는데 여기서 고친 것과 합치지 못했습니다. 고친 것을 실행 취소하면 저장본을 불러옵니다. 남기려면 다른 이름으로 저장하세요.'
   const unreadMessage = '다른 곳에서 이 곡을 저장했는데 아직 불러오지 못했습니다.'
   const lackingMessage = '다시 실행한 편집과 합칠 수 없어, 다른 곳에서 저장한 변경을 뺐습니다. 실행 취소로 되돌릴 수 있습니다.'
   // One save can wait, or have come in, while this state leaves out another.
   const notices = (news) => [news, refused && (refused.saved ? apartMessage : unreadMessage), draft.lacking && lackingMessage].filter(Boolean).join(' ')
-  function tellTaken({ reimported, changed }) {
+  function tellTaken({ reimported, endedComparison, changed }) {
     const names = changed.slice(0, 3).map(({ name }) => name).join(', ') + (changed.length > 3 ? ' 외 ' + (changed.length - 3) + '개' : '')
     message(notices('다른 곳에서 저장한 변경을 불러왔습니다' + (names && ': ' + names) + '.'
-      + (reimported ? ' 원본 파일이 바뀌어 실행 취소 기록은 지웠습니다.' : ' 실행 취소로 되돌릴 수 있습니다.')))
+      + (reimported ? ' 원본 파일이 바뀌어 실행 취소 기록은 지웠습니다.' : ' 실행 취소로 되돌릴 수 있습니다.')
+      + (endedComparison ? ' 다른 곳에서 저장한 변경을 보존하기 위해 마디 비교를 끝냈습니다.' : '')))
   }
   // What comes in from elsewhere waits until no pointer is down, so that the
   // score does not change under a drag.
@@ -3197,7 +3218,7 @@ export function mountStudio(host, bridge) {
       if (free) changeView(view !== 'roll' ? 'roll' : ui.sourceView.hidden ? 'score' : notationView)
       return
     }
-    const take = takes && alone && !e.target.matches('select') && takeNames[takeKeys.indexOf(keyName(e))]
+    const take = song.kind !== 'audio' && takes && alone && !e.target.matches('select') && takeNames[takeKeys.indexOf(keyName(e))]
     if (take) {
       e.preventDefault()
       if (free) editFromRoll(() => chooseTake(take))
@@ -3240,6 +3261,10 @@ export function mountStudio(host, bridge) {
   // itself focused, in which case the transport still needs Space.
   const around = e => { if (e.target !== host && e.target.contains?.(host)) keys(e) }
   host.addEventListener('keydown', keys)
+  const compareFromBody = e => {
+    if (takes && e.target === document.body && keyName(e) === 'b') keys(e)
+  }
+  document.addEventListener('keydown', compareFromBody, true)
   document.addEventListener('keydown', around)
   const stopWatchingWidth = watchScoreWidth(ui.score, () => written?.width, () => {
     written = undefined
@@ -3326,6 +3351,7 @@ export function mountStudio(host, bridge) {
     document.removeEventListener('keydown', takeBack, true)
     host.removeEventListener('keydown', keys)
     document.removeEventListener('keydown', around)
+    document.removeEventListener('keydown', compareFromBody, true)
     host.replaceChildren()
   }
 }

@@ -2,10 +2,10 @@
 // The Swift programs of the music runtime and the sources each one is made of.
 // The installer, CI and the native harnesses all compile from this table, so a
 // source added to a program reaches every one of them.
-import { spawn } from 'node:child_process'
-import { access, chmod, mkdtemp, rename, rm } from 'node:fs/promises'
+import { spawn, spawnSync } from 'node:child_process'
+import { access, chmod, copyFile, mkdtemp, readFile, rename, rm } from 'node:fs/promises'
 import { constants, realpathSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
@@ -83,16 +83,37 @@ export function compileProgram(name, output, { signal, libraries } = {}) {
   })
 }
 
-// A running program is never overwritten: each one is compiled beside its
-// place and renamed into it, and a program already there is left alone.
-export async function installPrograms(directory, { signal, libraries } = {}) {
+// Everything a program is made from, relative to the bundle: its sources, the
+// files the compiler reads beside them, and this file, which holds the command.
+const madeFrom = name => [fileURLToPath(import.meta.url), ...programSources(name),
+  ...['Info.plist', 'alsa/alsa.h', 'alsa/module.modulemap'].map(file => join(here, 'native', file))]
+  .map(path => relative(here, path))
+
+// Most updates change no Swift source, and compiling every program takes
+// minutes. `previous` is the bundle installed before this one: a program that
+// it made from the same files is copied. Any other is left to the compiler, and
+// so is a copy that does not start: an empty or cut file, or one for another
+// processor. A program that starts answers an unknown command with its usage.
+async function copyPrevious(previous, name, built) {
+  for (const file of madeFrom(name)) {
+    const before = await readFile(join(previous, file)).catch(() => null)
+    if (!before?.equals(await readFile(join(here, file)))) return false
+  }
+  try { await copyFile(join(previous, name), built) } catch { return false }
+  await chmod(built, 0o755)
+  return spawnSync(built, ['--usage'], { stdio: 'ignore' }).status !== null
+}
+
+// A running program is never overwritten: each one is made beside its place
+// and renamed into it, and a program already there is left alone.
+export async function installPrograms(directory, { signal, libraries, previous } = {}) {
   for (const name of installedPrograms()) {
     const place = join(directory, name)
     if (await access(place, constants.X_OK).then(() => true, () => false)) continue
     const scratch = await mkdtemp(join(directory, `.${name}.`))
     try {
       const built = join(scratch, name)
-      await compileProgram(name, built, { signal, libraries })
+      if (!previous || !await copyPrevious(previous, name, built)) await compileProgram(name, built, { signal, libraries })
       await chmod(built, 0o755)
       await rename(built, place)
     } finally { await rm(scratch, { recursive: true, force: true }) }
@@ -106,8 +127,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.a
   for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(name, () => stop.abort())
   const [command, name, output, ...rest] = process.argv.slice(2)
   try {
-    if (command === 'install' && name && output === undefined) await installPrograms(name, stop)
+    if (command === 'install' && name && !rest.length) await installPrograms(name, { signal: stop.signal, previous: output })
     else if (command === 'compile' && name && output && !rest.length) await compileProgram(name, output, stop)
-    else throw new Error('usage: native-programs.mjs install DIRECTORY | compile PROGRAM OUTPUT')
+    else throw new Error('usage: native-programs.mjs install DIRECTORY [PREVIOUS] | compile PROGRAM OUTPUT')
   } catch (error) { console.error(error.message); process.exitCode = 1 }
 }

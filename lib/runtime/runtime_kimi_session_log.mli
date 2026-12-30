@@ -131,7 +131,8 @@ type turn_end =
 
 (** Evidence about the main agent's context since the mark. A start, a
     completion without an observed application, or a missing agent ID can
-    invalidate held inputs without proving a replacement. *)
+    invalidate held inputs without proving a replacement. A completion
+    following an observed application adds no evidence even across marks. *)
 type compactions =
   | No_compactions
   | Unconfirmed

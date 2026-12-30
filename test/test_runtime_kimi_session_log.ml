@@ -279,6 +279,33 @@ let test_a_compaction_counts_where_applied () =
     check_compactions "the apply after the response counts for the next prompt" (Log.Applied 1) next)
 ;;
 
+let test_delayed_completion () =
+  with_home (fun home ->
+    let path = record_path home ~workspace ~id:session_id in
+    write_file path (text_of [ metadata_record ~version:"1.5"; binding_record ]);
+    let mark = mark_of home in
+    let began, applied, completed = match compaction_records with
+      | [ began; applied; completed ] -> began, applied, completed
+      | _ -> fail "incomplete compaction fixture"
+    in
+    append_file path (text_of [ began; applied ]);
+    check_compactions "observed installation" (Log.Applied 1) mark;
+    let next = match Log.mark_next_prompt (next_of mark) with
+      | Ok next -> next
+      | Error err -> fail (Log.error_to_string err)
+    in
+    append_file path (text_of [ prompt_record; completed ]);
+    check_compactions "late completion does not clear retention again" Log.No_compactions next;
+    let later = next_of next in
+    append_file path (text_of [ completed ]);
+    check_compactions "one installation covers one completion" Log.Unconfirmed later;
+    let last = next_of later in
+    append_file path (text_of [ applied; began ]);
+    let pending = next_of last in
+    append_file path (text_of [ completed ]);
+    check_compactions "a new start needs its own installation" Log.Unconfirmed pending)
+;;
+
 let test_compaction_ownership () =
   with_home (fun home ->
     let path = record_path home ~workspace ~id:session_id in
@@ -1224,6 +1251,7 @@ let () =
             "only the application confirms a split compaction"
             `Quick
             test_a_compaction_counts_where_applied
+        ; test_case "late completion does not invalidate retained input twice" `Quick test_delayed_completion
         ; test_case "only an unambiguous main application counts" `Quick test_compaction_ownership
         ; test_case "another file cannot reuse the old mark" `Quick test_replacement_rejects_an_old_mark
         ; test_case "slices that cannot be read" `Quick test_unreadable_slices

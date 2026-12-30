@@ -144,7 +144,7 @@ async def exercise():
         cfg=t.data_dir/"station.toml"
         text=cfg.read_text()
         for src,dest in (("Receiver Test FM","MASC Radio"),("Multi-channel receiver tests","보이는 라디오 · 기술 시험 방송"),
-                         ("Main Stream","밤의 주파수"),("Main All Day","미완성 클럽" if dialogue else "방송실의 두 사람" if extended else "새벽 산책"),("DJ Alpha","유진"),("DJ Beta","지호")):
+                         ("Main Stream","밤의 주파수"),("Main All Day","한밤에 열리는 문" if dialogue else "방송실의 두 사람" if extended else "새벽 산책"),("DJ Alpha","유진"),("DJ Beta","지호")):
             text=text.replace(src,dest)
         if dialogue:text=text.replace("Guest Charlie","지호").replace('host-b = "지호"', 'host-b = "예비 진행자"')
         cfg.write_text(text)

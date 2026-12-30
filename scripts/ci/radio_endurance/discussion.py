@@ -4,59 +4,63 @@ import hashlib
 import json
 from models import SegmentKind,AskState
 facts=[
- {"source":"Beach House, Depression Cherry (Sub Pop Records, 2015)",
-  "url":"https://www.subpop.com/releases/beach_house/depression_cherry",
-  "facts":{"3":"Space Song is on the group's fifth album. The band explains that the record returned to simplicity, centering melody and a few instruments."}},
- {"source":"MASC Radio rehearsal desk",
-  "url":"https://github.com/jeong-sik/masc/actions/runs/52805063798",
-  "facts":{"1,2,4,5":"An original fictional exchange written by Codex. Neither a listener story nor the words of the artists. No music or real radio guests."}}
+    {
+        "source": "서울문화포털의 보신각 소개",
+        "url": "https://culture.seoul.go.kr/culture/main/contents.do?menuNo=200147",
+        "details": "새벽과 밤의 타종 횟수, 옛 종의 보관처, 1985년 새 종을 걸고 처음 친 날"
+    },
+    {
+        "source": "서울미래유산의 보신각타종",
+        "url": "https://futureheritage.seoul.go.kr/futureHeritageMeet/futureHeritage/view.do?htNo=2701",
+        "details": "제야의 서른세 번과 조선 시대 새벽에 문을 열던 파루의 관계"
+    },
+    {
+        "source": "MASC Radio rehearsal desk",
+        "url": "https://github.com/jeong-sik/masc/actions/runs/52815116012",
+        "details": "Original Korean adaptation written by Codex from a separate model reading. The guest imagines counting to 29. No bell field recording, music, live approval, or real guest."
+    }
 ]
 parts=[
- [
-  "미완성 클럽, 유진입니다.",
-  "지호 씨, 원고가 세 개예요.",
-  "최종, 진짜 최종, 진짜 진짜 최종.",
-  "전 자꾸 맨 앞에 게 눈에 밟혀요."
- ],
- [
-  "전 수정한 시간부터 볼래요.",
-  "진짜를 두 번이나 붙였다가 좀 민망해서,",
-  "도로 최종이라고 저장했을 수도 있잖아요."
- ],
- [
-  "아, 그게 맨 나중에 쓴 걸 수도 있겠다.",
-  "비치 하우스가 스페이스 송을 실은",
-  "다섯 번째 음반을 내면서 그랬어요.",
-  "멜로디와 악기 몇 개를 중심에 두고,",
-  "다시 단순하게 갔다고요."
- ],
- [
-  "전 그 다시가 좋아요.",
-  "처음부터 한 줄인 거랑,",
-  "열 줄 쓰고 한 줄 남긴 건 다르잖아요."
- ],
- [
-  "그럼 저도 한마디만 남길게요. 진짜."
- ]
+   [
+      "제야의 종을 서른세 번 치는 게,",
+      "옛날 새벽에 도성 문을 열던 파루에서 왔대요.",
+      "전 여태 한 해 마지막 소리라고만 생각했거든요."
+   ],
+   [
+      "저는 그중에 스물아홉 번째가 제일 기다려져요."
+   ],
+   [
+      "왜 하필 스물아홉이에요?"
+   ],
+   [
+      "밤에 문을 닫을 때는 스물여덟 번 쳤대요.",
+      "거기서 한 번 더 울리면,",
+      "아, 지금은 여는 쪽이구나."
+   ],
+   [
+      "그럼 스물여덟까진 제가 셀게요.",
+      "그다음엔 같이 들어요."
+   ]
 ]
 turns=[
- ("F2","유진","start","세 개의 최종"," ".join(parts[0])),
- ("M2","지호","rain","수정한 시간부터"," ".join(parts[1])),
- ("F2","유진","booth","비치 하우스의 다섯 번째 음반"," ".join(parts[2])),
- ("M2","지호","tide","열 줄 쓰고 한 줄 남기기"," ".join(parts[3])),
- ("F2","유진","booth","한마디만 남길게요"," ".join(parts[4])),
+    ("F2","유진","start","제야에 문을 여는 소리"," ".join(parts[0])),
+    ("M2","지호","rain","스물아홉 번째"," ".join(parts[1])),
+    ("F2","유진","booth","왜 하필 스물아홉이에요?"," ".join(parts[2])),
+    ("M2","지호","tide","한 번 더 울리면"," ".join(parts[3])),
+    ("F2","유진","booth","그다음엔 같이 들어요"," ".join(parts[4])),
 ]
 def load_airfiles(out):
     directory=out.parent/"desk"
     proof=json.loads((directory/"candidate.json").read_text())
-    assert (directory/"source.txt").read_text().split()==["57c64d0c67bf7795402129604be8e8bc876c06ef","d48477eba3bc94ff12c252f4a9f1a6e391786b83"]
+    assert (directory/"source.txt").read_text().split()==["11c50736cac70f0ea7f77c43d91381efe4a6aaf4","b8e73d1f1fbc43a8f64a6079b907e4fbf7ae4b7c"]
     assert proof["status"]==["finished"]*5 and proof["same_thread"] and proof["invited"]==2 and proof["open"]==0 and not proof["song_paired"]
+    assert proof["confirmation_required"] and proof["reference_off_air"] and proof["last_reference"]["url"]==facts[0]["url"]
     assert proof["playing"]==[x[-1] for x in turns]
     assert len(proof["recordings"])==5
     outputs=[]
     for i,record in enumerate(proof["recordings"]):
         audio=(directory/f"candidate-spoken_{i:02d}.mp3").read_bytes()
-        assert record["sha256"]==hashlib.sha256(audio).hexdigest()==["9081228bc349cb07d51bfc74e41ba2d9859ad03b68e72765dde0a76429559f5c","1f4452101e3d0111c5d9b84bb54e91ef199819148e39bdbccbb43621e324b7ba","85b3351bb25a6e05297fd10e7470bbd15e35c16ba28b3b6dd16a84635a28bcb6","c9947abf3aba95671fba0e747781b546ac8273b0d511d93caac81fc703ebae50","1b5430e25cdb23b4a0cff4dcf6abf2270534e8b0699bd8fb9c89a933551db88f"][i]
+        assert record["sha256"]==hashlib.sha256(audio).hexdigest()==["2aa3856d0a7d6d7557d5d94d23209bca54fba63838437f416bf54edd93214be4","007429de1d1974065f532c9fe04741b69389a0a9283df9a78918f75f86220e22","ccc09ab617157234043d97ad1256585adca41c13d1c0e372f1e363dcba363928","3937c87fa4b348299d37b83c5b93e705fc5f2841b4e55857fd3fa4b97ae75b9f","fb35bd64f5624bd0427b52239059fc4fd2f8e96d7e6e7b5c9f10b4d7cd8ae97c"][i]
         assert record["text"]==turns[i][-1] and record["style"]==turns[i][0] and record["voice"]==("guest-c" if i%2 else "host-a")
         outputs.append((record,audio))
     (out/"desk.json").write_text(json.dumps(proof,indent=2,ensure_ascii=False))
@@ -95,6 +99,6 @@ def prepare(t, lines, private, out):
     private.write_text('[channels.main]\nprofile="full-hd"\naudio="stereo"\napproved_sha256='+json.dumps(pins)
         +"\n[channels.main.approved_panel_replies]\n"+"".join(f'"{k}" = "{v}"\n' for k,v in replies.items()))
     private.chmod(0o600)
-    (out/"research.json").write_text(json.dumps({"facts":facts,"title":"미완성 클럽","pairs":pairs,"closing":ids[4],"same_thread":True,
+    (out/"research.json").write_text(json.dumps({"facts":facts,"title":"한밤에 열리는 문","pairs":pairs,"closing":ids[4],"same_thread":True,
          "unrelated_approvals":len(set(replies.values())&set(pins))},ensure_ascii=False,indent=2))
     return ids

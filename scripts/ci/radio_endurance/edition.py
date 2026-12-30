@@ -116,7 +116,7 @@ def captions(out):
             for i,label in enumerate(labels):
                 assert bs[i]+.75<bs[i+1] and len(label)<=26
                 subtitles.append(dict(begin=bs[i],end=bs[i+1],speaker=cue["speaker"],text=label,turn=group+1))
-        assert len(subtitles)==16
+        assert len(subtitles)==sum(map(len,discussion.parts))
         assert all(a["end"]<=b["begin"] for a,b in zip(subtitles,subtitles[1:]))
         vtt=["WEBVTT",""]
         for cue in subtitles:

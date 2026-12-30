@@ -28,6 +28,11 @@
   background: var(--bg-3);
   box-shadow: inset 3px 0 var(--info-fg);
 }
+@media (forced-colors: active) {
+  .lw-answer .wk-ask-choice-card[data-selected="true"] {
+    border-inline-start: 3px solid Highlight;
+  }
+}
 .lw-answer .wk-ask-choice-card > .wk-chip {
   position: static;
   height: auto;

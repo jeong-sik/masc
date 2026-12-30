@@ -145,21 +145,21 @@ button.pb-cable-passage-subject {
   text-decoration: underline;
 }
 
-.ap-shell[data-mobile="true"] .pb-cable-passage {
+:where(:root[data-mobile="true"]) .pb-cable-passage {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--sp-1);
 }
 
-.ap-shell[data-mobile="true"] .pb-cable-passage-keeper {
+:where(:root[data-mobile="true"]) .pb-cable-passage-keeper {
   grid-row: 2;
 }
 
-.ap-shell[data-mobile="true"] :is(button.pb-cable-passage-subject, .pb-passage-trace a) {
-  min-height: 44px;
+:where(:root[data-mobile="true"]) :is(button.pb-cable-passage-subject, .pb-passage-trace a) {
+  min-height: var(--mobile-touch-target-min);
 }
 
-.ap-shell[data-mobile="true"] .pb-passage-selection summary {
-  line-height: 44px;
+:where(:root[data-mobile="true"]) .pb-passage-selection summary {
+  line-height: var(--mobile-touch-target-min);
 }
 
 .pb-passage-path {
@@ -172,7 +172,7 @@ button.pb-cable-passage-subject {
 }
 .pb-passage-path span {
   padding: var(--sp-1) var(--sp-2);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--pb-surface-subtle);
   color: var(--pb-ink-soft);
 }

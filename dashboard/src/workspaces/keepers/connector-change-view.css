@@ -51,6 +51,9 @@
 }
 .cc-files button:is(:hover, [aria-pressed="true"]) { background: var(--info-soft); color: var(--info-fg); }
 .cc-files button[aria-pressed="true"] { box-shadow: inset 3px 0 var(--info-fg); }
+@media (forced-colors: active) {
+  .cc-files button[aria-pressed="true"] { border-inline-start: 3px solid Highlight; }
+}
 .cc-files button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .cc-patch { min-width: 0; }
 .cc-path { font-size: var(--fs-12); font-weight: 600; background: var(--bg-1); }

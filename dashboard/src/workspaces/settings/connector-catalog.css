@@ -191,7 +191,7 @@
   align-items: flex-start;
   gap: var(--sp-2);
   margin-top: var(--sp-3);
-  background: color-mix(in srgb, currentColor 6%, transparent);
+  background: color-mix(in oklch, currentColor 6%, transparent);
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius-sm);
   font-size: var(--fs-13);

@@ -1,10 +1,5 @@
 .conn-panel .wka-h { flex-wrap: wrap; gap: var(--sp-2); margin-bottom: 0; }
 
-/* A phone taps the connector links and checks as 44px targets. */
-.ap-shell[data-mobile="true"] :is(.conn-panel .conn-check-button, .conn-activity-heading a, .conn-record a) {
-  min-height: var(--mobile-touch-target-min);
-}
-
 .conn-health {
   border: 1px solid var(--line-1);
   border-radius: var(--radius-md);
@@ -111,8 +106,12 @@
   border: 1px solid transparent;
   padding: var(--sp-1) var(--sp-2);
   min-height: 32px;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
-.conn-check-button:hover { filter: brightness(1.1); }
+.conn-panel .conn-check-button:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--info) 18%, var(--bg-1));
+  border-color: var(--info-border);
+}
 .conn-check-result:empty { display: none; }
 .conn-check-result {
   grid-column: 1 / -1;
@@ -151,4 +150,14 @@
   .conn-tile-top { gap: var(--sp-1); }
   .conn-check { grid-template-columns: minmax(0, 1fr); }
   .conn-panel .conn-check-button { min-height: 38px; }
+}
+
+/* A phone taps the connector links and checks as 44px targets. Placed after
+   the container rules above so 44px always beats the compact 32px/38px floors. */
+:where(:root[data-mobile="true"]) {
+  .conn-panel .conn-check-button,
+  .conn-activity-heading a,
+  .conn-record a {
+    min-height: var(--mobile-touch-target-min);
+  }
 }

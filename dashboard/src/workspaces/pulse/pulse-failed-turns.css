@@ -2,6 +2,11 @@
 
 .pulse-pill-button {
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.pulse-pill-button:hover {
+  background: color-mix(in oklch, currentColor 18%, var(--bg-2));
 }
 
 .pulse-pill-button:focus-visible {
@@ -24,6 +29,7 @@
 .pulse-failed-turns-causes {
   font-family: var(--font-mono);
   font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
   color: var(--fg-2);
 }
 
@@ -49,12 +55,35 @@
 
 .pulse-failed-turn-head {
   width: 100%;
-  padding: var(--sp-1) 0;
+  padding: var(--sp-1) var(--sp-2);
   border: 0;
+  border-radius: var(--radius-sm);
   background: none;
   color: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease);
+}
+
+.pulse-failed-turn-head:hover {
+  background: var(--bg-2);
+}
+
+.pulse-failed-turn-head:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+
+:where(:root[data-mobile="true"]) .pulse-failed-turn-head {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+
+@media (forced-colors: active) {
+  .pulse-failed-turn-head:focus-visible {
+    outline-color: Highlight;
+  }
 }
 
 .pulse-failed-turn-time,

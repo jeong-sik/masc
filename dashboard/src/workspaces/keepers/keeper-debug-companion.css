@@ -24,21 +24,22 @@
 .kp-cleanup input { width: 100%; min-width: 0; box-sizing: border-box; }
 
 /* Keep the composer and transcript mounted while a phone uses the panel.
-   Reply evidence has its own split view. */
-.ap-shell[data-mobile="true"] .kp-chat-shell[data-companion-open="true"]:not([data-reply-evidence-open]) {
+   Reply evidence has its own split view. Keep :root[data-mobile="true"]
+   specificity above keeper-chat-messages.css narrow-viewport shell rules. */
+:root[data-mobile="true"] .kp-chat-shell[data-companion-open="true"]:not([data-reply-evidence-open]) {
   grid-template-rows: minmax(0, 1fr);
 }
 
-.ap-shell[data-mobile="true"] .kp-chat-shell[data-companion-open="true"]:not([data-reply-evidence-open]) > .kp-chat-main {
+:root[data-mobile="true"] .kp-chat-shell[data-companion-open="true"]:not([data-reply-evidence-open]) > .kp-chat-main {
   grid-area: 1 / 1;
   visibility: hidden;
 }
 
-.ap-shell[data-mobile="true"] .kp-chat-shell[data-companion-open="true"]:not([data-reply-evidence-open]) > .kp-companion {
+:root[data-mobile="true"] .kp-chat-shell[data-companion-open="true"]:not([data-reply-evidence-open]) > .kp-companion {
   grid-area: 1 / 1;
 }
 
-.ap-shell[data-mobile="true"] .kp-companion :is(.kp-companion-tab, .kp-cleanup input, .kp-cleanup button, .kp-lifecycle-bar button, .kp-companion-head button) {
+:root[data-mobile="true"] .kp-companion :is(.kp-companion-tab, .kp-cleanup input, .kp-cleanup button, .kp-lifecycle-bar button, .kp-companion-head button) {
   min-height: var(--mobile-touch-target-min);
 }
 
@@ -104,13 +105,27 @@
 .kp-companion-body {
   flex: 1 1 auto;
   overflow-y: auto;
-  overscroll-behavior: contain;
   padding: var(--sp-3);
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
   min-width: 0;
   min-height: 0;
+}
+
+@media (forced-colors: active) {
+  .kp-companion:focus-within {
+    border-top: 2px solid Highlight;
+  }
+
+  .kp-companion-tab:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .kp-companion-tab[aria-selected="true"] {
+    border-bottom-color: Highlight;
+  }
 }
 
 /* SVG Waterfall */

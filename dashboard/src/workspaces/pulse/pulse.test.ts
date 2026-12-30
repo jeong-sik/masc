@@ -2532,4 +2532,75 @@ describe('PulseWorkspace DOM Integration', () => {
     })
     expect(view.queryByTestId('pulse-attn-summary')).toBeNull()
   })
+
+  it('exposes full title tooltips on truncated fleet keeper names and handoff post titles', async () => {
+    const longKeeperName = 'very-long-fleet-keeper-name-for-ellipsis-tooltip-verification'
+    const longHandoffTitle = 'Long handoff post title that truncates with ellipsis in the Pulse handoff strip'
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const json = (data: unknown) =>
+        new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      const operation = graphqlOperation(url, init)
+      if (operation === 'PulseDataShellQuery') {
+        return json({
+          data: {
+            dashboardShell: {
+              generatedAt: '2026-12-07T00:00:00Z',
+              status: { project: 'masc', version: '0.12.0' },
+              scorecard24h: { ...NO_REJECTIONS, turns24h: 1, turns24hCoverage: completeCoverage(1) },
+              keeperDirectory: {
+                configuredKeepers: 1,
+                groups: [{ group: 'Ops', keeperCount: 1, keepers: [longKeeperName] }],
+              },
+            },
+          },
+        })
+      }
+      if (isKeepersRosterGqlUrl(url)) {
+        return json(makeKeepersRosterGqlEnvelope({
+          keepers: [{
+            name: longKeeperName,
+            status: 'running',
+            phase: 'idle',
+            health: 'healthy',
+            attention: { state: 'clear' },
+            paused: false,
+            keepalive_running: true,
+            runtime_id: 'openai',
+          }],
+        }))
+      }
+      if (operation === 'PulseDataBoardPostsQuery') {
+        return json({
+          data: {
+            boardPosts: {
+              edges: [{
+                node: {
+                  id: btoa('BoardPost:b-long'),
+                  postId: 'b-long',
+                  title: longHandoffTitle,
+                  author: longKeeperName,
+                  audience: { __typename: 'BoardAudienceTargets', targets: ['e-masc-the-leader'] },
+                  replyCount: 1,
+                  predecessorCount: 0,
+                },
+              }],
+              unreadableSources: [],
+            },
+          },
+        })
+      }
+      return quietPulseResponse(input, init)
+    }))
+
+    const view = render(html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    await waitFor(() => {
+      const keeperNameEl = view.container.querySelector<HTMLElement>('.pulse-keeper-tile-name')
+      const handoffTitleEl = view.container.querySelector<HTMLElement>('.pulse-handoff-title')
+      expect(keeperNameEl?.getAttribute('title')).toBe(longKeeperName)
+      expect(keeperNameEl?.textContent).toBe(longKeeperName)
+      expect(handoffTitleEl?.getAttribute('title')).toBe(longHandoffTitle)
+      expect(handoffTitleEl?.textContent).toBe(longHandoffTitle)
+    })
+  })
 })

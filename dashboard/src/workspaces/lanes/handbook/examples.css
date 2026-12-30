@@ -27,7 +27,7 @@
   .trace { grid-template-columns: minmax(17rem, 24%) minmax(0, 1fr); }
   .bench, .panel { display: grid; min-width: 0; gap: var(--sp-4); }
   .panel, .bench .pb-route, .wiring .pb-route {
-    padding: var(--pb-lesson-padding, clamp(14px, 2vw, 28px));
+    padding: var(--pb-lesson-padding, clamp(var(--sp-4), 2vw, var(--sp-6)));
     border: 1px solid var(--line-2);
     border-radius: var(--card-radius);
     font-size: var(--fs-14);
@@ -44,7 +44,7 @@
     margin-block-start: var(--sp-5);
     padding-block-start: var(--sp-4);
   }
-  .pb-route .pb-approval-node { padding: 16px; gap: 5px; }
+  .pb-route .pb-approval-node { padding: var(--sp-4); gap: var(--sp-1); }
   .direct .pb-node-edge { border-top: 2px solid currentColor; }
   .direct .pb-node-edge::before {
     content: '';
@@ -64,12 +64,12 @@
   }
   .row { display: flex; gap: var(--sp-3); flex-wrap: wrap; align-items: end; }
   .row label { flex: 1; min-width: min(100%, 13rem); }
-  .panel label:not(.toggle) { display: grid; gap: 6px; }
+  .panel label:not(.toggle) { display: grid; gap: var(--sp-2); }
   .panel select { width: 100%; min-width: 0; }
   fieldset { display: grid; margin: 0; padding: 0; min-width: 0; border: 0; }
-  legend { font-weight: 650; margin-bottom: 3px; }
+  legend { font-weight: 650; margin-bottom: var(--sp-1); }
   .panel fieldset label:not(.toggle), .toggle {
-    display: flex; align-items: center; gap: 9px; cursor: pointer; min-height: 44px;
+    display: flex; align-items: center; gap: var(--sp-2); cursor: pointer; min-height: 44px;
   }
   input[type="checkbox"] { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--cta-bg); }
   p[data-outcome] { padding: var(--sp-3); border-left: 3px solid currentColor; background: var(--bg-2); }
@@ -78,7 +78,7 @@
   [data-verdict="waiting"] :is(h2, span) { color: var(--warn-fg); }
   p:is([data-outcome="matched"], [data-outcome="received"], [data-outcome="reply"], [data-outcome="passed"], [data-outcome="moved"]),
   [data-verdict="approve"] :is(h2, span) { color: var(--ok-fg); }
-  .records button { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; text-align: left; }
+  .records button { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-2) var(--sp-3); text-align: left; }
   .records strong { grid-column: 1 / -1; }
   .records span { text-align: right; }
   .records time { color: var(--fg-3); font-variant-numeric: tabular-nums; }
@@ -101,8 +101,8 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
-    padding: 12px 4px;
+    gap: var(--sp-1);
+    padding: var(--sp-3) var(--sp-1);
     background: var(--look-panel, none), var(--bg-2);
     box-shadow: var(--pb-relief);
   }
@@ -117,22 +117,22 @@
     opacity: 1;
   }
   .wiring select { scroll-margin-block: 4rem; }
-  .wiring select:focus { outline: 3px solid var(--focus); outline-offset: 3px; }
+  .wiring select:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
   @media (any-pointer: coarse) {
     .wiring .chassis .pb-cable-hit { stroke-width: 44px; }
   }
-  .source { position: relative; justify-self: center; min-width: 42%; padding-block-end: 6px; }
+  .source { position: relative; justify-self: center; min-width: 42%; padding-block-end: var(--sp-2); }
   /* Route taps on the whole button face to the output, even beside its
      socket. The transparent layer sits between the SVG and the socket. */
   .source::after { content: ''; position: absolute; inset: 0; z-index: 3; }
   .targets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); }
-  .targets button { padding-block-start: 6px; }
+  .targets button { padding-block-start: var(--sp-2); }
   .targets .pb-sock[data-flashing="true"] { outline: 3px solid var(--ok); outline-offset: 2px; }
 
   @container (max-width: 660px) {
     .direct .pb-node-edge { border-top: none; border-inline-start: 2px solid currentColor; }
     .direct .pb-node-edge::before { inset: -4px auto auto -5px; }
-    .pb-route .pb-approval-node { padding: 10px; }
+    .pb-route .pb-approval-node { padding: var(--sp-3); }
   }
   @container pb-lessons (max-width: 940px) {
     .split { grid-template-columns: minmax(0, 1fr); }
@@ -144,12 +144,18 @@
   @container pb-lessons (max-width: 620px) {
     .wiring .chassis .pb-cable-hit { stroke-width: 44px; }
     .pb-route .pb-approval-branches[data-branch] { grid-template-columns: repeat(2, minmax(0,1fr)); }
-    .targets { gap: 5px; }
+    .targets { gap: var(--sp-1); }
     .jack { font-size: var(--fs-13); }
     .jack strong { text-wrap: balance; }
     .targets strong { min-height: 2lh; }
     .source { min-width: 56%; }
     .row label, .row button { flex: 1 1 100%; }
-    .records { gap: 8px; }
+    .records { gap: var(--sp-2); }
+  }
+  @media (forced-colors: active) {
+    button[aria-pressed="true"] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
   }
 }

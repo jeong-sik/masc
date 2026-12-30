@@ -28,6 +28,18 @@
   --stalled-fg: oklch(0.854 0.113 311);
   --idle: oklch(0.761 0.024 285);
   --idle-fg: oklch(0.827 0.026 285);
+  --k-1: oklch(0.775 0.105 0);
+  --k-2: oklch(0.775 0.105 30);
+  --k-3: oklch(0.775 0.105 60);
+  --k-4: oklch(0.775 0.105 90);
+  --k-5: oklch(0.775 0.105 120);
+  --k-6: oklch(0.775 0.105 150);
+  --k-7: oklch(0.775 0.105 180);
+  --k-8: oklch(0.775 0.105 210);
+  --k-9: oklch(0.775 0.105 240);
+  --k-10: oklch(0.775 0.105 270);
+  --k-11: oklch(0.775 0.105 300);
+  --k-12: oklch(0.775 0.105 330);
   --card-border: var(--line-1);
   --field-border: var(--line-2);
   --button-ghost-border: var(--line-2);

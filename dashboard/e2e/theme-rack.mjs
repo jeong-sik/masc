@@ -313,6 +313,14 @@ async function checkOfficeSettings(page, size, capture) {
     }), 'The connection settings scrolled behind the top bar')
   }
   await capture(page, size + '-rack-connection-settings')
+  if (size === 'phone') {
+    for (const mode of ['NOW', 'STEER']) {
+      const option = timing.getByTestId('pb-wake-' + mode)
+      const target = await option.evaluate(node => parseFloat(getComputedStyle(node).getPropertyValue('--mobile-touch-target-min')))
+      const box = await option.boundingBox()
+      assert.ok(target >= 44 && box && box.height >= target, `Mobile pb-wake-${mode} height must be >= ${target}px`)
+    }
+  }
   const bar = page.getByTestId('pb-draft-bar')
   assert.equal(await bar.count(), 0)
   await timing.getByTestId('pb-wake-STEER').click()

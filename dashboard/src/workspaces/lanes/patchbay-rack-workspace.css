@@ -23,7 +23,7 @@
   padding: var(--sp-2);
   background: var(--pb-surface-subtle);
   border: 1px solid var(--pb-hairline-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
 }
 
 .pb-deck-support {
@@ -204,7 +204,7 @@
   gap: var(--sp-1);
   padding: var(--sp-2);
   border: 1px solid var(--pb-hairline);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   font-size: var(--fs-13);
   color: var(--pb-ink-soft);
 }
@@ -218,7 +218,7 @@
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--pb-hairline);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--pb-surface);
 }
 
@@ -309,4 +309,11 @@
 @container (max-width: 380px) {
   .pb-deck-inspector .pb-cable-passage { grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-1); }
   .pb-deck-inspector .pb-cable-passage-keeper { grid-row: 2; }
+}
+
+@media (forced-colors: active) {
+  .pb-preview-branches [aria-pressed="true"],
+  .pb-guide-path li[aria-current] {
+    border-inline-start: 3px solid Highlight;
+  }
 }

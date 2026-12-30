@@ -160,7 +160,7 @@
 .mg-search-input {
   width: 9.5rem;
   padding: 0.22rem 0.5rem;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: var(--bg-1);
   color: var(--fg-1);
@@ -181,7 +181,7 @@
   font-family: var(--font-mono);
   font-size: 0.74rem;
   padding: 0.24rem 0.48rem;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   cursor: pointer;
 }
 
@@ -255,7 +255,6 @@
   height: 460px;
   user-select: none;
   touch-action: none;
-  overscroll-behavior: contain;
 }
 
 .mg-stage-wrap:focus-visible {
@@ -435,7 +434,7 @@
   bottom: 10px;
   width: 176px;
   height: 112px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-2);
   background: color-mix(in oklch, var(--bg-0) 88%, transparent);
   backdrop-filter: blur(4px);
@@ -586,7 +585,7 @@
   color: var(--fg-2);
   font-size: 0.74rem;
   padding: 0.22rem 0.5rem;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   cursor: pointer;
 }
 
@@ -664,7 +663,7 @@
   flex-direction: column;
   gap: 0.24rem;
   padding: 0.42rem 0.55rem;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--bg-2);
   border: 1px solid var(--line-1);
 }
@@ -723,7 +722,7 @@
 
 .mg-diff-pane {
   padding: 0.55rem 0.7rem;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: var(--bg-1);
   display: flex;
@@ -936,6 +935,7 @@
 }
 
 @media (forced-colors: active) {
+  .mg-seg-btn:is([aria-selected='true'], [aria-pressed='true']) { border-color: Highlight; }
   .mg-atlas-selection-corners, .mg-atlas-selection-ring { stroke: Highlight; }
 }
 

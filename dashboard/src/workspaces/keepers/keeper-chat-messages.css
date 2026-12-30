@@ -168,7 +168,7 @@
 }
 
 .kp-msg-body {
-  max-width: min(var(--chat-measure, 72ch), 100%);
+  max-width: min(var(--chat-measure, 78ch), 100%);
   word-break: keep-all;
   overflow-wrap: anywhere;
   color: var(--fg-1);

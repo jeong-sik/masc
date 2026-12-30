@@ -458,7 +458,7 @@ let test_timeline_cache_windows () =
         ~ordinal ~model:"probe" value |> Result.get_ok
     in
     let save ?opening_request ?client_session ?(source = "fixture") ?(extra_runtime = [])
-        ?(cursor = R.empty_cursors) n observations =
+        ?(encode_window = Window.to_json) ?(cursor = R.empty_cursors) n observations =
       let attempts = S.attempts observations in
       let resolved = S.resolve_turn ~cursor ~observed_at:now attempts in
       let winner = Option.get resolved.turn_reading in
@@ -478,7 +478,7 @@ let test_timeline_cache_windows () =
           ; "runtime", `Assoc (extra_runtime @ runtime)
           ; "usage_trust", `String "trusted"; "usage_resolution", R.to_json winner.resolution
           ; "usage", Keeper_metric_usage.projection winner.resolution
-          ; "cache_window", Window.to_json window ]))
+          ; "cache_window", encode_window window ]))
     in
     (* Same runtime and lane index, different routing run. No losing usage
        enters the three-request window. One unknown write stays unknown. *)
@@ -636,8 +636,27 @@ let test_timeline_cache_windows () =
     save_acp ~client_session:acp ~extra_runtime:["attempt_details_source", `String "acp_antigravity"] 46 turn;
     save_acp ~client_session:resumed ~cursor 47 conversation;
     save ~source:"acp_mistral_vibe" ~client_session:acp 48 turn;
+    (* A legacy receipt gives a candidate without an opening counter. Even
+       an exact fit is insufficient for a session. A directly reported
+       client turn still has its own first root reading. *)
+    let legacy candidate _window =
+      `Assoc [ "kind", `String "client"; "excluded_attempts", `Int 1
+             ; "excluded_readings", `Int 2
+             ; "first", `Assoc [ "input_tokens", `Int candidate
+                               ; "cache_read_input_tokens", `Int 0
+                               ; "cache_creation_input_tokens", `Null ] ]
+    in
+    save ~cursor ~encode_window:(legacy 120) ~source:"codex_app_server" ~client_session:resumed
+      49 conversation;
+    save ~cursor ~encode_window:(legacy 800) 50 conversation;
+    let root =
+      O.Client_request { input_tokens = 24; output_tokens = None; provenance = Measured_request
+                       ; cache = Some { cache_read_input_tokens = Some 12
+                                      ; cache_creation_input_tokens = None } }
+    in
+    save ~source:"claude_code" ~client_session ~opening_request:root 51 turn;
     let page = Client_cache.read_page ~store ~keeper
-        (List.init 48 (fun i -> ref_of (i + 1), now -. 1.)) in
+        (List.init 51 (fun i -> ref_of (i + 1), now -. 1.)) in
     let read n = Client_cache.find page (ref_of n) |> Client_cache.to_json in
     let field n = Client_cache.find page (ref_of n) |> Client_cache.response_field |> fst in
     Alcotest.(check string) "response sums do not change client usage decoding" "request_cache" (field 1);
@@ -685,6 +704,24 @@ let test_timeline_cache_windows () =
     boundaries "aligned" [ 4; 10; 25; 34 ];
     boundaries "discontinuous" [ 6; 13; 14; 15; 16; 24; 26; 27 ];
     boundaries "unverified" [ 5; 8; 9; 11; 12; 22; 23; 28; 29; 30; 31; 32; 33 ];
+    boundaries "unverified" [49; 50];
+    List.iter (fun n ->
+      let row = read n in
+      check "the session increase survives an unbound candidate" 620 row "input_tokens";
+      check "the session read survives an unbound candidate" 500 row "cache_read_input_tokens";
+      check "an excluded attempt remains visible" 1 row "excluded_attempts";
+      check "excluded readings remain visible" 2 row "excluded_readings";
+      Alcotest.(check bool) "an unverified session cannot assert a first request" true
+        (member "first_request" row = `Null);
+      let single =
+        Client_cache.read ~store ~keeper ~turn_ref:(ref_of n) ~captured_at:(now -. 1.)
+        |> Client_cache.to_json
+      in
+      Alcotest.(check bool) "timeline and detail agree on ownership" true
+        (member "first_request" single = `Null && member "turn_boundary" single = `String "unverified"))
+      [49; 50];
+    check "client turn opening is independent of session boundaries" 12
+      (read 51 |> member "first_request") "cache_read_input_tokens";
     check "a replay does not remove the session increase" 469_914 (read 28) "input_tokens";
     check "unattributed input is retained as session spend" 469_914 (read 27) "input_tokens";
     check "unattributed reads are retained once" 435_929 (read 27) "cache_read_input_tokens";

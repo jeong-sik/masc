@@ -413,11 +413,15 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
 
   const ownerTeam = owner && 'teamId' in owner ? owner.teamId : null
   const ownerId = owner && 'slackUserId' in owner ? owner.slackUserId : null
-  /** Everything known of an account on one line: what Slack calls it, then its IDs. A workspace is named once. */
-  const person = ({ teamId, slackUserId }: SlackAccount, keptName: string | null = null) => {
+  /** The names may be from before the account beside this ID became one of another workspace. */
+  const profileOf = ({ teamId, slackUserId }: SlackAccount) => {
     const found = profiles?.get(slackUserId)
-    // The names may be from before the account beside this ID became one of another workspace.
-    const profile = teamId === null || found?.teamId === teamId ? found : undefined
+    return teamId === null || found?.teamId === teamId ? found : undefined
+  }
+  /** Everything known of an account on one line: what Slack calls it, then its IDs. A workspace is named once. */
+  const person = (account: SlackAccount, keptName: string | null = null) => {
+    const { teamId, slackUserId } = account
+    const profile = profileOf(account)
     const name = profile?.displayName ?? profile?.realName ?? keptName
     const realName = profile?.realName ?? null
     const team = teamId ?? profile?.teamId ?? null
@@ -433,8 +437,8 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
     `
   }
   // A name on record stands in for one Slack did not give, so only a bare ID is worth a word.
-  const namesMissing = guests !== null && profiles !== null && accountsOf(guests).some(({ slackUserId }) =>
-    !profiles?.has(slackUserId) && !guests.grants.some(grant => grant.slackUserId === slackUserId && grant.displayName !== null))
+  const namesMissing = guests !== null && profiles !== null && accountsOf(guests).some(account =>
+    !profileOf(account) && !guests.grants.some(grant => grant.slackUserId === account.slackUserId && grant.displayName !== null))
 
   const row = (grant: SlackGuestGrant) => html`
     <li key=${grant.grantId} className="sg-person" data-slack-guest-grant-id=${grant.grantId}>

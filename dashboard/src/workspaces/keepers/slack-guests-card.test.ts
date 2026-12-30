@@ -179,6 +179,7 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
     // The name of an account in another workspace is not the owner's.
     await waitFor(() => expect(view.getAllByTestId('slack-guest-name').map(name => name.textContent)).toEqual(['김손님']))
+    expect(view.getByTestId('slack-names-unread')).toBeTruthy()
     state = 'app_changed'
     act(() => changed())
     await waitFor(() => expect(view.queryByTestId('slack-guest-name')).toBeNull())

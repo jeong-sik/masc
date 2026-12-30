@@ -56,7 +56,7 @@
     <section class="masc-section">
       <h2>요청 경로 구조</h2>
       <div class="masc-diagram">
-        <svg viewBox="0 0 640 120" role="img" aria-label="클라이언트에서 워커까지 요청 흐름">
+        <svg viewBox="0 0 640 120" style="min-width:640px" role="img" aria-label="클라이언트에서 워커까지 요청 흐름">
           <defs>
             <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
               <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--fg-3)"/>
@@ -111,7 +111,7 @@ Proof. intros n. constructor. Qed.</code></pre>
     <section class="masc-section">
       <h2>상태 전이 도해</h2>
       <div class="masc-diagram">
-        <svg viewBox="0 0 420 96" role="img" aria-label="짝수와 홀수 상태 전이">
+        <svg viewBox="0 0 420 96" style="min-width:420px" role="img" aria-label="짝수와 홀수 상태 전이">
           <circle cx="110" cy="48" r="30" fill="none" stroke="var(--brass-1)" stroke-width="2"/>
           <text x="110" y="53" text-anchor="middle" fill="var(--fg-1)" font-size="13">짝수 (Even)</text>
           <circle cx="310" cy="48" r="30" fill="none" stroke="var(--info)" stroke-width="2"/>

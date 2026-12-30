@@ -213,6 +213,22 @@ class WorkerTests(unittest.TestCase):
         self.assertIsNone(total("1", "모름"))
         self.assertIsNone(total("", ""))
 
+    def test_the_axes_of_a_chart_write_what_the_table_wrote(self) -> None:
+        for name, rows, expected in (
+            ("dates and large numbers", [["2026-10-01", "742"], ["2026-10-09", "1,331"]], ("yyyy-mm-dd", "#,##0")),
+            ("percentages", [["10월", "57.8%"], ["11월", "12%"], ["12월", ""]], ("General", "0%")),
+            ("marks between small percentages", [["10월", "0.5%"], ["11월", "1%"]], ("General", "0.00%")),
+            ("marks between close amounts", [["10월", "1,000"], ["11월", "1,003"]], ("General", "#,##0.0")),
+            ("one amount", [["10월", "-1,331"]], ("General", "#,##0")),
+            ("only some dates", [["2026-10-01", "-7"], ["그 뒤", "+5"]], ("General", workbook.PLAIN_SHAPE)),
+            ("names that are numbers", [["10%", "1"], ["20%", "2"]], ("0%", workbook.PLAIN_SHAPE)),
+            ("counts beside percentages", [["10월", "1"], ["11월", "150%"]], ("General", workbook.PLAIN_SHAPE)),
+            ("no amount", [["10월", ""]], ("General", workbook.PLAIN_SHAPE)),
+        ):
+            with self.subTest(name):
+                sheet = workbook.Sheet("추이", [["때", "값"], *rows], head=1)
+                self.assertEqual(workbook.axis_shapes(sheet, workbook.read_cells(sheet)), expected)
+
     def test_a_draft_table_has_one_header_row(self) -> None:
         sheet, = workbook.draft_sheets([{"name": "Sheet 1", "rows": [["이름", "값"], ["가", "1"]]}])
         self.assertEqual((sheet.head, list(sheet.body)), (1, [1]))

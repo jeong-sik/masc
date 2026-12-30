@@ -707,9 +707,13 @@ by the same rule as a write during a model call. The Curator discards the
 sequence before queuing a request.
 
 The check covers subjects, retrieved neighbors and all members of quoted
-conflicts. A row that carries previous claims or a conflict member kept
-only through past departures depends on that Keeper's history. An ordinary
-membership change requires a fresh read of those links. A broken chain,
+conflicts. For a row that carries previous claims, the same journal read
+identifies ordinary predecessors leading to that row. This includes
+intermediate replacements that do not themselves transfer a claim. If one
+returns, the row loses its previous links for this pass. A change outside
+those paths can leave the links in place. With no confirmed path, or for
+a conflict member kept only through past departures, a membership change
+still requires a fresh read. A broken chain,
 a snapshot outside the chain, recovery, or a commit without an
 attested basis invalidates the whole affected store for this pass.
 Source-bound commits always invalidate requests using that store.
@@ -872,7 +876,7 @@ The array order says nothing about which write happened first.
 | `subject` | An ordinary rewrite affected an ID selected for classification. |
 | `neighbor` | A rewrite affected an ordinary source retrieved for comparison. |
 | `conflict` | The request could no longer rely on all members of a quoted conflict. |
-| `previous_claims` | A change to ordinary membership requires checking the prior claim links again. |
+| `previous_claims` | A previous claim's path changed or could not be confirmed after a membership change. |
 | `continuity` | The ordinary writer could not establish uninterrupted retention for this read. |
 | `source_bound` | A store containing file-bound inputs received a commit. |
 

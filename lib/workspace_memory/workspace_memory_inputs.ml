@@ -2,12 +2,15 @@ module Commits = Keeper_memory_commit_notifications
 module Ledger = Workspace_memory_ledger
 module Request = Workspace_memory_request
 module Ids = Set_util.StringSet
+module By_id = Set_util.StringMap
 module Stores = Map.Make (struct
     type t = string * Commits.store
     let compare = Stdlib.compare
   end)
 
-type dependencies = { ids : Ids.t; uses_history : bool }
+type dependencies = { ids : Ids.t; previous : Ids.t }
+let no_dependencies = { ids = Ids.empty; previous = Ids.empty }
+
 type inputs =
   { subjects : dependencies Stores.t
   ; neighbors : dependencies Stores.t
@@ -17,12 +20,13 @@ let none = { subjects = Stores.empty; neighbors = Stores.empty; conflicts = Stor
 
 let include_fact inputs ~uses_history = function
   | Ledger.Source_bound { keeper_id; _ } ->
-    Stores.add (keeper_id, Commits.Source_bound) { ids = Ids.empty; uses_history = false } inputs
+    Stores.add (keeper_id, Commits.Source_bound) no_dependencies inputs
   | Ordinary { keeper_id; claim_sha256 } ->
     let id = Keeper_memory_os_types.ordinary_memory_id_of_digest claim_sha256 in
-    let add = function
-      | None -> Some { ids = Ids.singleton id; uses_history }
-      | Some prior -> Some { ids = Ids.add id prior.ids; uses_history = uses_history || prior.uses_history }
+    let add prior =
+      let { ids; previous } = Option.value prior ~default:no_dependencies in
+      let previous = if uses_history then Ids.add id previous else previous in
+      Some { ids = Ids.add id ids; previous }
     in
     Stores.update (keeper_id, Commits.Ordinary) add inputs
 ;;
@@ -59,9 +63,33 @@ let required ~ledger (batch : Request.batch) =
   List.fold_left include_row { none with conflicts } batch.rows
 ;;
 
+(* Index only paths ending at a readable subject with previous claims.
+   A departed id has one last exit and hence a single current endpoint.
+   If we cannot identify any predecessors, do not assume the path survived. *)
+type paths = { destination : string By_id.t; intact : Ids.t }
+
+let paths predecessors previous =
+  Ids.fold (fun target paths ->
+    match By_id.find_opt target predecessors with
+    | None | Some [] -> paths
+    | Some sources ->
+      let destination = List.fold_left (fun index id -> By_id.add id target index) paths.destination sources in
+      { destination; intact = Ids.add target paths.intact })
+    previous { destination = By_id.empty; intact = Ids.empty }
+;;
+
+let interrupt paths affected =
+  let intact = List.fold_left (fun intact id ->
+    let intact = Ids.remove id intact in
+    match By_id.find_opt id paths.destination with
+    | None -> intact
+    | Some target -> Ids.remove target intact) paths.intact affected in
+  { paths with intact }
+;;
+
 type continuity =
   | Broken
-  | Tracked of { image : Commits.snapshot; remaining : Ids.t; history_stable : bool }
+  | Tracked of { image : Commits.snapshot; remaining : Ids.t; history_stable : bool; paths : paths }
 
 (* A notification can precede or follow the read of this particular
    Keeper. Only the initial read needs this order. No queue or model
@@ -74,23 +102,30 @@ let empty = Collecting Stores.empty
 (* Bound each Keeper's set by the original authorized read. A long
    queue wait can only shrink it, even if the writer never stops. *)
 let capture ~bases (read : Ledger.reconciliation) =
-  let inputs = List.fold_left include_source Stores.empty read.current_facts in
+  let include_current inputs (source : Ledger.pending_fact) =
+    let uses_history = match Ledger.Fact_map.find_opt source.fact read.previous_claims with
+      | Some (_ :: _) -> true
+      | None | Some [] -> false in
+    include_fact inputs ~uses_history source.fact
+  in
+  let inputs = List.fold_left include_current Stores.empty read.current_facts in
   Stores.filter_map (fun (keeper, store) dependencies ->
     match store with
     | Commits.Source_bound -> None
     | Ordinary ->
-      Option.map (fun image -> Tracked { image; remaining = dependencies.ids; history_stable = true })
+      Option.map (fun (basis : Workspace_memory_context.ordinary_basis) ->
+        Tracked { image = basis.image; remaining = dependencies.ids; history_stable = true
+                ; paths = paths basis.predecessors dependencies.previous })
         (Set_util.StringMap.find_opt keeper bases)) inputs
 ;;
 
 let advance read (step : Commits.rewrite) =
   match read with
-  | Tracked { image; remaining; history_stable } when step.before = image ->
+  | Tracked { image; remaining; history_stable; paths } when step.before = image ->
     let remaining = List.fold_left (Fun.flip Ids.remove) remaining step.affected in
-    (* Restoring an earlier version can change which previous
-       claims reach a row without removing the row itself. *)
+    let paths = interrupt paths step.affected in
     let history_stable = history_stable && List.is_empty step.affected in
-    Tracked { image = step.after; remaining; history_stable }
+    Tracked { image = step.after; remaining; history_stable; paths }
   | Tracked _ | Broken -> Broken
 ;;
 
@@ -171,10 +206,11 @@ let losses read inputs =
           | Source_bound -> Source_bound_committed
         in
         Loss.add reason lost
-      | Some (Tracked { remaining; history_stable = false; _ }) ->
+      | Some (Tracked { remaining; history_stable = false; paths; _ }) ->
         (* A conflict member kept only by an earlier departure also
            lacks a current id. Its conflict needs the original history. *)
-        let lost = if required.uses_history then Loss.add Previous_claims_unconfirmed lost else lost in
+        let lost = if Ids.subset required.previous paths.intact then lost
+          else Loss.add Previous_claims_unconfirmed lost in
         if Ids.for_all (fun id -> Ids.mem id remaining) required.ids then lost
         else Loss.add role lost)
       dependencies lost

@@ -9,7 +9,7 @@ val empty : t
 (** Start collecting notices for a new read. *)
 
 val capture :
-  bases:Keeper_memory_commit_notifications.snapshot Set_util.StringMap.t ->
+  bases:Workspace_memory_context.ordinary_basis Set_util.StringMap.t ->
   Workspace_memory_ledger.reconciliation -> captured
 (** Index only the operator's projection, before admitting a request. *)
 

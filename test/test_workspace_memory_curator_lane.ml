@@ -1088,9 +1088,15 @@ let test_collection_overlap () =
   let unconfirmed = Some (Inputs.Continuity_unconfirmed, []) in
   check bool "notices on their own cannot attest to an unchecked read" true
     (middle ~bases:Set_util.StringMap.empty uninterrupted = unconfirmed);
-  let crossed = Set_util.StringMap.singleton keeper_id (landing.revision, upper.after) in
+  (* The basis comes from the actual read. Cross two images in the
+     notice, where we can simulate a faulty publisher independently. *)
+  let keepers_dir = Unix.realpath (Config_dir_resolver.keepers_dir_for_base_path ~base_path) in
+  Atomic.set seen Inputs.empty;
+  Commits.notify_rewrite ~keepers_dir ~keeper_id ~effects:landing.effects
+    ~before:(landing.revision - 1, landing.basis) ~after:(landing.revision, upper.after);
   check bool "a revision cannot be matched to another image in the chain" true
-    (middle ~bases:crossed uninterrupted = unconfirmed);
+    (middle (Atomic.get seen) = unconfirmed);
+  Atomic.set seen uninterrupted;
   ignore (write (Retract { id = Types.memory_id_of_claim route; reason = "change of route" }));
   let restored = add route in
   let final = capture () in
@@ -1100,7 +1106,6 @@ let test_collection_overlap () =
   check bool "the inventory can include every announced line" true (final history = None);
   check bool "a different revision lies outside the announced interval" true
     (final prefix = unconfirmed);
-  let keepers_dir = Unix.realpath (Config_dir_resolver.keepers_dir_for_base_path ~base_path) in
   Commits.notify_committed { keepers_dir; keeper_id; store = Ordinary; revision = restored.revision };
   check bool "a bare recovery at the same revision still breaks the read" true
     (final (Atomic.get seen) = unconfirmed);
@@ -1257,6 +1262,82 @@ let test_evidence_departure change () =
     check bool "fresh reconciliation retires the retraction" true
       (Option.is_none (Ledger.disposition final removed.fact));
     check int "both subjects and surviving source classified" 3 (List.length (Ledger.claims final))
+;;
+
+(* A real revision can pass through a subsequent direct replacement.
+   Both the original and the intermediate can return under their own
+   ids, leaving the current subject in place but changing its ancestry. *)
+let test_previous_claims restored () =
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+  let keeper_id = "crossing" and trace_id = "harbor-duty" in
+  let memory = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let turns = Workspace.keepers_runtime_dir config in
+  Fs_compat.mkdir_p memory;
+  Fs_compat.mkdir_p turns;
+  let first, second = match Masc_test_deps.write_closed_turn_log
+      ~keepers_dir:turns ~keeper_name:keeper_id ~trace_id [1; 2] with
+    | [first; second] -> first, second
+    | _ -> fail "expected two completed source units" in
+  let old = "opens at noon" and via = "opens at noon local time" and current = "opens at twelve UTC" in
+  let prior = "last crossing at sunset" and sibling = "last crossing before sunset" in
+  let id = Types.memory_id_of_claim in
+  let statement claim : Librarian_answer.new_fact =
+    { claim; category = Types.Fact; basis = Observed Transcript; from_units = ["turn"] } in
+  let record = Masc_test_deps.commit_memory_read ~config ~keeper_name:keeper_id ~trace_id ~working_state:Keep in
+  record ~ops:[Add (statement old); Add (statement prior)] first;
+  record ~memory:["open", id old; "close", id prior]
+    ~ops:[Revise { ref_ = "open"; into = statement via };
+          Revise { ref_ = "close"; into = statement sibling }] second;
+  let write = settled_writer ~sw ~clock ~base_path ~config keeper_id in
+  let add claim = ignore (write (Remember { claim; category = Types.Fact; basis = Observed Transcript })) in
+  ignore (write (Supersede { old = id via; claim = current; category = Types.Fact;
+                             basis = Observed Transcript }));
+  seed_peer ~base_path "mooring";
+  let fact claim = Ledger.Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.hex claim } in
+  let selected = List.map (fun claim -> { Ledger.fact = fact claim; claim }) [old; prior] in
+  let decisions = List.map (fun claim -> { Ledger.fact = fact claim; decision = Ledger.Create_claim claim })
+      [old; prior] in
+  let ledger = Ledger.apply (get (Ledger.load ~base_path)) ~selected decisions
+      |> Result.map_error Ledger.apply_error_to_string |> get in
+  get (Ledger.save ~base_path ledger);
+  let visits = Atomic.make [] and asked = Atomic.make false in
+  let unrelated = "a new buoy" in
+  let search subjects =
+    if not (Atomic.exchange asked true) then add unrelated;
+    search_answer (fun _ -> []) subjects
+  in
+  let classify _ body =
+    let open Yojson.Safe.Util in
+    let request = classification_input (user_content body) in
+    let text table local =
+      member table request |> to_list |> List.find (fun row -> member "id" row = local)
+      |> member "claim" |> to_string in
+    let row item =
+      text "facts" (member "id" item),
+      member "previous_claims" item |> to_list |> List.map (text "claims") in
+    let rows = member "new_facts" request |> to_list |> List.map row |> List.sort Stdlib.compare in
+    let seen = Atomic.get visits in
+    Atomic.set visits (rows :: seen);
+    (match seen with
+     | [] -> add (match restored with `Original -> old | `Intermediate -> via)
+     | [_] -> check_inputs base_path (Inputs.Previous_claims_unconfirmed, []) ["previous_claims"]
+     | _ :: _ :: _ -> ());
+    answered body
+  in
+  let server, _ = scene_server ~sw ~net ~clock ~search classify in
+  publish_lane base_path [server.base_url];
+  run_scene ~sw ~clock ~base_path ~config @@ fun () ->
+    let later = match restored with
+      | `Original -> [current, []; unrelated, []]
+      | `Intermediate -> [current, []; unrelated, []; via, [old]] in
+    let sort = List.sort Stdlib.compare in
+    check (list (list (pair string (list string)))) "only an actual interruption changes grouping and links"
+      [sort [current, [old]; sibling, [prior]]; [sibling, [prior]]; sort later]
+      (List.rev (Atomic.get visits));
+    let ledger = get (Ledger.load ~base_path) in
+    List.iter (fun claim ->
+      check bool "the fresh answer reached the ledger" true
+        (Option.is_some (Ledger.disposition ledger (fact claim)))) [current; sibling; unrelated]
 ;;
 
 let test_restored_predecessor () =
@@ -2600,7 +2681,11 @@ let () =
             (test_evidence_departure `Conflict)
         ; test_case "one retraction can affect both retrieved evidence and conflict membership" `Quick
             (test_evidence_departure `Both)
-        ; test_case "a returning predecessor can change a retained subject's previous claims" `Quick
+        ; test_case "a returning original interrupts only its own chain of previous claims" `Quick
+            (test_previous_claims `Original)
+        ; test_case "a returning intermediate redirects the earlier claim to that version" `Quick
+            (test_previous_claims `Intermediate)
+        ; test_case "an unverified path cannot protect a retained subject's previous claims" `Quick
             test_restored_predecessor
         ; test_case "a removed then restored fact still withdraws the search" `Quick
             (test_ordinary_commits `Restored)

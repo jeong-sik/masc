@@ -288,7 +288,7 @@ function identifiers(label: string, ids: readonly string[]) {
 // Several models can share one account or endpoint. Only the actual
 // admission decision knows which queues were occupied on this attempt.
 function queueDetails({ queues, held, postponed }: Schema.Schema.Type<typeof WaitSchema>) {
-  return html`<div>
+  return html`<div key="queues">
     <dt>대기 직전</dt>
     <dd>
       <ul className="kn-curator-queues" aria-label="대기 직전의 실행 대기열">
@@ -332,14 +332,14 @@ const causeWords = new Map<string, string>([
 function inventoryRow(pass: 'current' | 'previous', inventory: Owner['current_inventory']) {
   const when = pass === 'current' ? '이번 수집' : '직전 수집'
   if (inventory?.kind === 'not_collected') {
-    return html`<div><dt>${when}</dt><dd><span role="status">기억 목록을 읽지 못했습니다.</span></dd></div>`
+    return html`<div key=${pass}><dt>${when}</dt><dd><span role="status">기억 목록을 읽지 못했습니다.</span></dd></div>`
   }
   if (inventory?.kind === 'collected' && pass === 'current') {
-    return html`<div><dt>${when}</dt><dd>확인하지 못한 자료가 없습니다.</dd></div>`
+    return html`<div key=${pass}><dt>${when}</dt><dd>확인하지 못한 자료가 없습니다.</dd></div>`
   }
   if (inventory?.kind !== 'partial') return null
   const { ordinary, source_bound, departures, causes } = inventory
-  return html`<div>
+  return html`<div key=${pass}>
     <dt>${when}</dt>
     <dd>
       <span role="status" className="kn-curator-gaps">
@@ -487,23 +487,23 @@ export function CuratorStatus() {
   const current = active ? owner.current_inventory : null
   const currentProgress = active && progress(owner.current_progress)
   const details = Children.toArray([
-    active?.since && html`<div>
+    active?.since && html`<div key="start">
       <dt>단계 시작</dt><dd><${TimeAgo} timestamp=${active.since} mode="both" /></dd>
     </div>`,
-    visit?.kind === 'classify' && html`<div>
+    visit?.kind === 'classify' && html`<div key="coverage">
       <dt>비교 자료</dt><dd>다른 원문 ${count(visit.other_sources)}건${limits(visit.coverage, '이번 분류에서 원문만 검색한 이유')}</dd>
     </div>`,
-    stage && 'slot_id' in stage && html`<div>
+    stage && 'slot_id' in stage && html`<div key="target">
       <dt>실행 대상</dt><dd>${identifiers(stage.kind === 'client' ? '클라이언트 ID' : '모델 후보 ID', [stage.slot_id])}</dd>
     </div>`,
     stage?.kind === 'waiting_for_slot' && stage.at_start && queueDetails(stage.at_start),
     inventoryRow('current', current),
-    retryRead && html`<div>
+    retryRead && html`<div key="retry">
       <dt>다음 점검</dt><dd><span role="note">확인하지 못한 자료를 다시 읽습니다.</span></dd>
     </div>`,
-    active && owner.pending && html`<div><dt>다음 정리</dt><dd>대기 중입니다.</dd></div>`,
+    active && owner.pending && html`<div key="pending"><dt>다음 정리</dt><dd>대기 중입니다.</dd></div>`,
     gaps,
-    owner.set_aside > 0 && html`<div>
+    owner.set_aside > 0 && html`<div key="set-aside">
       <dt>보류</dt><dd>모든 모델이 거절한 기억 ${count(owner.set_aside)}건을 빼 두었습니다.</dd>
     </div>`,
   ])

@@ -371,7 +371,7 @@ export function UploadQueuePanel({
 // ── 2. Mention Delivery & Anchor Badges ───────────────────────────────────
 
 function mentionDeliveryBadge(delivery: MentionDeliveryStatus | null): { readonly label: string; readonly cls: string } {
-  if (!delivery) return { label: '전달 기록 없음', cls: 'kn-badge--warn' }
+  if (!delivery) return { label: '전달 확인 불가', cls: 'kn-badge--warn' }
   switch (delivery.kind) {
     case 'accepted':
     case 'already_accepted':
@@ -516,6 +516,7 @@ export function ArtifactDraftEditor({
   const [commentBody, setCommentBody] = useState('')
   const [commentProposal, setCommentProposal] = useState('')
   const [replyDraftByThread, setReplyDraftByThread] = useState<Readonly<Record<string, string>>>({})
+  const discussionInFlight = useRef(false)
   const [lastMentionDeliveries, setLastMentionDeliveries] = useState<readonly DraftMentionReceipt[]>([])
   const [discussing, setDiscussing] = useState(false)
 
@@ -1227,22 +1228,29 @@ export function ArtifactDraftEditor({
     command: Parameters<typeof sendArtifactDiscussion>[1]['request']['command'],
   ): Promise<boolean> => {
     const cur = draftRef.current
-    if (!cur) return false
+    if (!cur || cur.target.artifact_id !== artifactId || cur.target.generation !== draft?.target.generation
+      || discussionInFlight.current) return false
+    discussionInFlight.current = true
+    setLastMentionDeliveries([])
     setDiscussing(true)
     try {
       const res = await sendArtifactDiscussion(artifactId, {
         target: cur.target,
         request: { id: generateUuidV7(), command },
       })
-      if (!mountedRef.current) return false
+      const latest = draftRef.current
+      if (!mountedRef.current || latest?.target.artifact_id !== artifactId
+        || latest.target.generation !== cur.target.generation) return false
       if (!res.ok) {
         pushShellToast(res.error.message, 'error')
         return false
       }
-      applyDraftView(res.value.view)
-      if (res.value.mention_deliveries.length > 0) {
-        setLastMentionDeliveries(res.value.mention_deliveries)
-      }
+      // Comments and replies can advance without a text revision. If another
+      // view arrived mid-write, read the current thread instead of replacing it.
+      if (latest !== cur || latest.rev > res.value.view.rev) await syncFromServer()
+      else applyDraftView(res.value.view)
+      if (!mountedRef.current || draftRef.current?.target.generation !== cur.target.generation) return false
+      setLastMentionDeliveries(res.value.mention_deliveries)
       return true
     } catch (err) {
       if (mountedRef.current) {
@@ -1250,9 +1258,10 @@ export function ArtifactDraftEditor({
       }
       return false
     } finally {
+      discussionInFlight.current = false
       if (mountedRef.current) setDiscussing(false)
     }
-  }, [artifactId, applyDraftView])
+  }, [artifactId, draft?.target.generation, applyDraftView, syncFromServer])
 
   const submitNewComment = useCallback(async () => {
     if (!commentTargetBlockId || !commentQuote.trim() || !commentBody.trim()) return

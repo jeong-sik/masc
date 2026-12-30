@@ -10,6 +10,7 @@
 import { isArtifactFormat, type ArtifactFormat } from './artifact-format'
 import type { ObserverFrame } from '../core/observer'
 import { type ApiError, apiGet, apiMutate, decodeFailed } from '../core/transport'
+import { confirmDiscussion, type DiscussionSubmission } from './draft-discussion-receipt'
 import { err, ok, type Result } from '../lib/result'
 import {
   DOCUMENT_RENDERER_SETUP_COMMAND,
@@ -1410,36 +1411,31 @@ export async function saveArtifactDraft(
 
 export async function sendArtifactDiscussion(
   artifactId: string,
-  payload: {
-    readonly target: DraftTarget
-    readonly request: { readonly id: string; readonly command: DraftDiscussionCommand }
-  },
+  payload: DiscussionSubmission,
   signal?: AbortSignal,
 ): Promise<Result<DraftDiscussionResponse, ApiError>> {
   const res = await apiMutate<unknown>(
     'POST',
     `/api/v1/artifact-drafts/${encodeURIComponent(artifactId)}/discussion`,
     payload,
-    { signal },
+    {
+      signal,
+      decode: (body, status) => {
+        if (status !== 200) throw new Error('댓글 처리 결과를 확인할 수 없습니다.')
+        return body
+      },
+    },
   )
   if (!res.ok) return res
-  const view = decodeDraftReadView(res.value)
-  if (!view || view.mode !== 'full') {
-    return err(decodeFailed('초안 댓글 응답을 해석할 수 없습니다.'))
+  const raw = res.value
+  const view = decodeDraftReadView(raw)
+  if (!view || view.mode !== 'full' || view.target.artifact_id !== artifactId
+    || !isRecord(raw) || raw.error !== undefined || raw.errors !== undefined || raw.ok === false) {
+    return err(decodeFailed('요청한 문서의 댓글 기록을 확인할 수 없습니다.'))
   }
-  const rawRec = isRecord(res.value) ? res.value : {}
-  const mention_deliveries: DraftMentionReceipt[] = []
-  if (Array.isArray(rawRec.mention_deliveries)) {
-    for (const item of rawRec.mention_deliveries) {
-      const dec = decodeMentionReceipt(item)
-      if (dec) mention_deliveries.push(dec)
-    }
-  }
-  return ok({
-    view,
-    replayed: rawRec.replayed === true,
-    mention_deliveries,
-  })
+  const deliveries = Array.isArray(raw.mention_deliveries) ? raw.mention_deliveries.map(decodeMentionReceipt) : []
+  const result = confirmDiscussion(payload, view, raw.event, raw.replayed, deliveries)
+  return result ? ok(result) : err(decodeFailed('보낸 내용과 기록된 댓글이 일치하는지 확인할 수 없습니다. 문서를 다시 읽어 확인하세요.'))
 }
 
 export async function publishArtifactDraft(

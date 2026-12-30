@@ -16,13 +16,16 @@ const maxInputBytes = 0xffff // length field on the guest channel
 const encoder = new TextEncoder()
 type Write = { type: 'data'; bytes: Uint8Array<ArrayBuffer> } | { type: 'resize'; cols: number; rows: number }
 
-function reason(code: number): string {
+function reason(code: number, wasReady: boolean): string {
   switch (code) {
     case 1000: return '셸이 종료됐습니다.'
     case 4403: return '관리자 세션이나 Keeper 권한이 변경됐습니다.'
     case 4409: return '대상 VM 또는 배정이 변경됐습니다. 워커 상태를 다시 확인하세요.'
     case 4408: return '브라우저나 VM의 응답이 없어 연결을 닫았습니다.'
-    case 4503: return '선택한 VM에 연결할 수 없습니다. VM 상태와 다른 터미널의 사용 여부를 확인하세요.'
+    case 4410: return '1시간 제한으로 연결이 끝났습니다. 마지막 입력의 실행 여부를 확인하세요.'
+    case 4503: return wasReady
+      ? '사용 중이던 VM 연결이 끊겼습니다. 마지막 입력의 실행 여부를 확인하세요.'
+      : '선택한 VM에 연결할 수 없습니다. VM 상태와 다른 터미널의 사용 여부를 확인하세요.'
     default: return '연결이 끊겼습니다. 마지막 입력의 실행 여부를 확인하세요.'
   }
 }
@@ -162,8 +165,8 @@ export function attach(host: HTMLElement, target: Target, update: (status: Termi
         end('예상과 다른 터미널 응답을 받아 종료했습니다.')
       }
     }
-    ws.onclose = e => end(reason(e.code))
-    ws.onerror = () => end('터미널 연결에 실패했습니다. 로그인 상태와 WebSocket 연결을 확인하세요.')
+    ws.onclose = e => end(reason(e.code, active))
+    ws.onerror = () => end(active ? reason(4503, true) : '터미널 연결에 실패했습니다. 로그인 상태와 WebSocket 연결을 확인하세요.')
   } catch (error) {
     dispose()
     throw error

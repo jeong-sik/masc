@@ -6,6 +6,7 @@ import type { SshPool } from './sandboxes-model'
 import type { PoolView } from './workspace-pool'
 import { addPoint, inventory, selectGroups, type Filter, type Inventory, type Order, type Point, type Query } from './workspace-inventory'
 import { WorkerRoutes } from './workspace-routes'
+import { useWorkspaceTerminal } from './workspace-terminal'
 import { WorkspaceCapacityView } from './workspace-capacity'
 import { WorkspaceUsageHistory } from './workspace-history'
 import { measurementHint } from './workspace-resources'
@@ -140,15 +141,16 @@ export interface Bindings {
   onOpen?: (keeper: string) => void
 }
 
-export function WorkspaceInventory({ view, fresh, pools = [], complete = false, onOpen }:
-  Bindings & { view: PoolView; fresh: boolean }) {
+export function WorkspaceInventory({ view, fresh, refresh, pools = [], complete = false, onOpen }:
+  Bindings & { view: PoolView; fresh: boolean; refresh?: () => void }) {
   const [query, set] = useState<Query>(initial)
   const data = inventory(view, pools, complete)
-  if (!data.visible) return null
+  const terminal = useWorkspaceTerminal(view, data.managed, fresh && complete, refresh)
   const groups = selectGroups(data.groups, query)
   const searching = query.text.trim().length > 0
   return html`
-    <div className="fc-inventory">
+    ${terminal.dialog}
+    ${data.visible && html`<div className="fc-inventory">
       <${Summary} data=${data} view=${view} />
       ${view.worker?.state === 'running' && html`<${WorkspaceCapacityView} worker=${view.worker} />`}
       ${data.groups.length > 0 && html`
@@ -158,7 +160,7 @@ export function WorkspaceInventory({ view, fresh, pools = [], complete = false, 
           ${data.partial ? '확인한 범위에 조건과 맞는 VM이 없습니다.' : '조건과 맞는 결과가 없습니다.'}
           <button className="btn-ghost" type="button" onClick=${() => set(initial)}>필터 초기화</button>
         </div>`}
-        ${groups.map(g => html`<${WorkerRoutes} key=${g.host.name} group=${g} view=${view} fresh=${fresh}
+        ${groups.map(g => html`<${WorkerRoutes} key=${g.host.name} group=${g} view=${view} onTerminal=${terminal.open}
           searching=${searching} onOpen=${onOpen} />`)}
       `}
       ${view.worker?.state === 'running' && view.worker.usage.scheduler && html`
@@ -170,5 +172,5 @@ export function WorkspaceInventory({ view, fresh, pools = [], complete = false, 
         <p>요청 수와 유휴 종료 시간은 측정 시점의 값입니다. 새 요청이 오면 종료 시간이 바뀔 수 있습니다. 최근 명령은 이 서버의 Keeper 기록이며 현재 VM보다 앞설 수 있습니다.</p>
         <p>관리 풀의 요청 경로는 이 서버가 보낸 요청과 워커가 같은 VM에 연결한 기록이 맞을 때만 표시합니다. Task는 요청 당시 값이고 Goal은 현재 연결입니다. 서버를 다시 시작하면 이전 요청 경로를 확인할 수 없습니다.</p>
       </details>
-    </div>`
+    </div>`}`
 }

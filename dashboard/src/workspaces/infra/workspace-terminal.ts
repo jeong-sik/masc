@@ -7,6 +7,7 @@ import { html } from '../../lib/html'
 import { KeeperSandboxTerminal } from '../keepers/keeper-sandbox-terminal'
 import type { Connection, Target, TerminalStatus } from './workspace-pty'
 import type { PoolView, WorkspaceGuest } from './workspace-pool'
+import type { WorkerGroup } from './workspace-inventory'
 import './workspace-terminal.css'
 
 const operator = { kind: 'operator' } as const
@@ -82,7 +83,7 @@ function unavailable(view: PoolView, guest: WorkspaceGuest, fresh: boolean): str
   if (worker.usage.scheduler?.capacity.stopping || guest.users === undefined) {
     return '이 VM의 연결 가능 여부가 확인되지 않았습니다.'
   }
-  if (guest.terminal) return '이 VM에 이미 운영자 터미널이 연결돼 있습니다.'
+  if (guest.terminal) return '최근 측정에서 이 VM의 운영자 터미널이 사용 중이었습니다.'
   return null
 }
 
@@ -92,16 +93,31 @@ interface Props {
   view: PoolView
   fresh: boolean
   onClose: () => void
+  refresh?: () => void
 }
 
-function Console({ target, guest, view, fresh, onClose }: Props) {
+function Console({ target, guest, view, fresh, onClose, refresh }: Props) {
   const title = useId()
   const viewport = useRef<HTMLDivElement>(null)
   const start = useRef<HTMLButtonElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
   const [screen, setScreen] = useState<Screen>('watch')
-  const blocked = unavailable(view, guest, fresh)
-  const leave = useCallback(() => setScreen('watch'), [])
+  const [endedAt, setEndedAt] = useState<number | null>()
+  const blocked = guest.terminal && endedAt === view.observed_at
+    ? '연결 종료 후 워커 상태를 다시 확인하고 있습니다.'
+    : unavailable(view, guest, fresh)
+  const leave = () => {
+    if (screen === 'shell') {
+      setEndedAt(view.observed_at)
+      refresh?.()
+    }
+    setScreen('watch')
+  }
+  const dismiss = () => {
+    if (screen === 'shell') refresh?.()
+    onClose()
+  }
   const previous = useRef(screen)
   useLayoutEffect(() => {
     const visible = window.visualViewport
@@ -124,7 +140,11 @@ function Console({ target, guest, view, fresh, onClose }: Props) {
   }, [])
   useEffect(() => {
     if (screen === 'review') cancel.current?.focus()
-    if (screen === 'watch' && previous.current !== 'watch') start.current?.focus()
+    if (screen === 'watch' && previous.current !== 'watch') {
+      const button = start.current
+      if (button && !button.disabled) button.focus()
+      else closeButton.current?.focus()
+    }
     previous.current = screen
   }, [screen])
   useEffect(() => {
@@ -133,11 +153,11 @@ function Console({ target, guest, view, fresh, onClose }: Props) {
   }, [onClose])
   return createPortal(html`
     <div ref=${viewport}>
-    <${DialogOverlay} labelledBy=${title} onClose=${screen === 'review' ? leave : onClose}
+    <${DialogOverlay} labelledBy=${title} onClose=${screen === 'review' ? leave : dismiss}
       overlayClass="fc-term-backdrop" panelClass="fc-term-dialog">
       <header className="fc-term-bar">
         <h2 id=${title}>${target.keeper} · VM 터미널</h2>
-        <button type="button" className="btn-ghost" onClick=${onClose} aria-label="터미널 닫기">닫기</button>
+        <button type="button" ref=${closeButton} className="btn-ghost" onClick=${dismiss} aria-label="터미널 닫기">닫기</button>
         <div className="fc-term-path"><span>${target.worker}</span><span aria-hidden="true">→</span>
           <span>${guest.id ?? target.keeper}</span><code title=${target.generation}>${target.generation.slice(0, 12)}</code>
         </div>
@@ -172,26 +192,41 @@ function Console({ target, guest, view, fresh, onClose }: Props) {
     </div>`, document.body)
 }
 
-export function TerminalButton({ view, guest, fresh }: {
-  view: PoolView; guest: WorkspaceGuest; fresh: boolean
-}) {
-  const [selected, setSelected] = useState<Target | null>(null)
+// The selected session belongs to the inventory, outside any row or
+// filter. Loss of a measurement cannot establish that a pinned VM ended.
+export function useWorkspaceTerminal(view: PoolView, group: WorkerGroup | null, fresh: boolean, refresh?: () => void) {
+  const [selected, setSelected] = useState<{ target: Target; guest: WorkspaceGuest } | null>(null)
   const close = useCallback(() => setSelected(null), [])
   const worker = view.worker
-  if (worker?.state !== 'running' || guest.state !== 'running' || !guest.generation || !guest.operator_console) return null
-  const generation = guest.generation
-  const matches = selected && selected.revision === view.revision && selected.generation === generation
-    && selected.keeper === guest.keeper && selected.worker === worker.name
+  const revision = view.terminal_revision ?? view.revision
+  const open = (guest: WorkspaceGuest) => {
+    if (worker?.state !== 'running' || guest.state !== 'running' || !guest.generation || !guest.operator_console) return
+    setSelected({ guest, target: { worker: worker.name, keeper: guest.keeper, generation: guest.generation, revision } })
+  }
+  const target = selected?.target
+  const current = group?.routes.find(r => r.keeper === target?.keeper && r.guest?.state === 'running')
+  const guest = current?.guest
+  const changed = !!target && (target.revision !== revision || worker?.state === 'stopped' ||
+    (worker?.state === 'running' && worker.name !== target.worker) ||
+    (!!guest?.generation && guest.generation !== target.generation) || guest?.operator_console === false ||
+    !!group?.routes.some(r => r.guest?.generation === target.generation && r.guest.state === 'stopped'))
+  useLayoutEffect(() => { if (changed) close() }, [changed, close])
+  const measured = fresh && current?.kind === 'managed' && !!guest?.generation && !!guest.operator_console
+  const dialog = selected && !changed
+    ? html`<${Console} target=${selected.target} view=${view} guest=${guest ?? selected.guest}
+        fresh=${measured} refresh=${refresh} onClose=${close} />`
+    : null
+  return { open, dialog }
+}
+
+export function TerminalButton({ keeper, onClick }: { keeper: string; onClick: () => void }) {
   return html`
     <button type="button" className="fc-terminal-open" aria-haspopup="dialog"
-      aria-label=${`${guest.keeper} VM 터미널 열기`} onClick=${() => setSelected({
-        worker: worker.name, keeper: guest.keeper, generation, revision: view.revision,
-      })}>
+      aria-label=${`${keeper} VM 터미널 열기`} onClick=${onClick}>
       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor"
         strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
         <rect x="1" y="2" width="14" height="12" rx="2" /><path d="m4 6 2 2-2 2m4.5 0h3" />
       </svg>터미널
     </button>
-    ${matches && html`<${Console} target=${selected} view=${view} guest=${guest} fresh=${fresh} onClose=${close} />`}
   `
 }

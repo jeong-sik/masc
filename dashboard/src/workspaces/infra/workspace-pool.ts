@@ -86,6 +86,7 @@ const operation = Schema.Struct({
 const snapshot = Schema.Struct({
   selection: Schema.Literal('empty', 'disabled', 'default', 'manual', 'operator'),
   endpoint: Schema.NullOr(name), revision: name, source: Schema.NullOr(name),
+  terminal_revision: Schema.optional(name),
   server_started_at: Schema.optional(Schema.Finite), server_pid: Schema.optional(positive),
   refreshing: Schema.Boolean, observed_at: Schema.NullOr(Schema.Finite),
   operation: Schema.NullOr(operation), worker: Schema.NullOr(worker),

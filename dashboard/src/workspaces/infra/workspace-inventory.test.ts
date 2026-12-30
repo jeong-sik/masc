@@ -161,11 +161,13 @@ describe('VM inventory on the administrator screen', () => {
   })
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetAuthStateForTests() })
 
-  const inventoryWith = (overrides: Partial<WorkspaceGuest> = {}, fresh = true, revision = base.revision) => {
+  const refresh = vi.fn()
+  const inventoryWith = (overrides: Partial<WorkspaceGuest> = {}, fresh = true,
+    revision = base.revision, complete = true) => {
     const guest = { ...alpha, operator_console: true, ...overrides }
     const usage = { ...managed.usage, guests: [guest], worker_current: true }
-    const view = { ...base, revision, worker: { ...managed, usage } }
-    return html`<${WorkspaceInventory} view=${view} fresh=${fresh} pools=${pools} complete=${true} />`
+    const view = { ...base, terminal_revision: revision, revision: 'setup-only', worker: { ...managed, usage } }
+    return html`<${WorkspaceInventory} view=${view} fresh=${fresh} refresh=${refresh} pools=${pools} complete=${complete} />`
   }
 
   it('requires a measured operator VM and new consent after an assignment or generation change', async () => {
@@ -191,6 +193,7 @@ describe('VM inventory on the administrator screen', () => {
     })
     channel.dispose.mockClear()
     channel.key.mockClear()
+    refresh.mockClear()
     const open = 'alpha VM 터미널 열기'
     const ui = render(inventoryWith({ operator_console: false }))
     expect(screen.queryByRole('button', { name: /VM 터미널 열기/ })).toBeNull()
@@ -218,25 +221,44 @@ describe('VM inventory on the administrator screen', () => {
     expect(channel.attach).toHaveBeenCalledWith(expect.any(HTMLElement), {
       keeper: alpha.keeper, worker: managed.name, generation: alpha.generation, revision: base.revision,
     }, expect.any(Function))
+    const gap: PoolView = { ...base, revision: 'after-verify', terminal_revision: base.revision,
+      worker: { state: 'unavailable' } }
+    ui.rerender(html`<${WorkspaceInventory} view=${gap} fresh=${false} pools=${pools} complete=${true} />`)
+    expect(screen.queryByRole('button', { name: open })).toBeNull()
+    expect(screen.getByText('직접 입력 중')).toBeTruthy()
+    expect(channel.dispose).not.toHaveBeenCalled()
+    ui.rerender(inventoryWith({}, true, base.revision, false))
+    expect(screen.queryByRole('button', { name: open })).toBeNull()
+    expect(screen.getByText('직접 입력 중')).toBeTruthy()
     await click('Ctrl+C')
     expect(channel.key).toHaveBeenCalledWith('\x03')
     ui.rerender(inventoryWith({ terminal: true }))
     expect(channel.dispose).not.toHaveBeenCalled()
-    ui.rerender(inventoryWith({ generation: 'new-vm' }))
+    expect(channel.attach).toHaveBeenCalledTimes(1)
+    await click('연결 종료')
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '터미널 닫기' }))
     expect(channel.dispose).toHaveBeenCalledTimes(1)
+    expect(start().disabled).toBe(true)
+    ui.rerender(inventoryWith())
+    await click('직접 입력')
+    await click('이 VM에서 입력 허용')
+    await screen.findByText('직접 입력 중')
+    ui.rerender(inventoryWith({ generation: 'new-vm' }))
+    expect(channel.dispose).toHaveBeenCalledTimes(2)
     expect(screen.queryByRole('dialog')).toBeNull()
     await click(open)
     await click('직접 입력')
     ui.rerender(inventoryWith({ generation: 'new-vm' }, true, 'new-configuration'))
     ui.rerender(inventoryWith({ generation: 'new-vm' }))
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(channel.attach).toHaveBeenCalledTimes(1)
+    expect(channel.attach).toHaveBeenCalledTimes(2)
     await click(open)
     await click('직접 입력')
     await click('이 VM에서 입력 허용')
     await screen.findByText('직접 입력 중')
     act(() => { bumpSessionEpoch() })
-    expect(channel.dispose).toHaveBeenCalledTimes(2)
+    expect(channel.dispose).toHaveBeenCalledTimes(3)
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(calls.every(method => method === 'GET')).toBe(true)
     expect(readers.size).toBe(0)

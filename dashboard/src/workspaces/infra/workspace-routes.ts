@@ -74,9 +74,11 @@ function Details({ guest, route, group }: { guest: WorkspaceGuest; route: Route;
   `
 }
 
-type RouteProps = { group: WorkerGroup; view: PoolView; fresh: boolean; onOpen?: (keeper: string) => void }
+type RouteProps = {
+  group: WorkerGroup; onTerminal: (guest: WorkspaceGuest) => void; onOpen?: (keeper: string) => void
+}
 
-function RouteLine({ route, group, view, fresh, onOpen }: RouteProps & { route: Route }) {
+function RouteLine({ route, group, onTerminal, onOpen }: RouteProps & { route: Route }) {
   const { keeper, guest, binding, kind } = route
   const [expanded, setExpanded] = useState(false)
   const id = useId()
@@ -126,8 +128,7 @@ function RouteLine({ route, group, view, fresh, onOpen }: RouteProps & { route: 
           ${kind === 'standby' && binding && html`<a className="fc-watch-link"
             href=${'#' + keeperPath(keeper, 'work-sandbox')}>Keeper 출력 보기 ↗</a>`}
           ${group.managed && kind === 'managed' && running && guest.operator_console && guest.generation && html`
-            <${TerminalButton} key=${JSON.stringify([view.revision, endpoint, keeper])}
-              guest=${guest} view=${view} fresh=${fresh} />`}
+            <${TerminalButton} keeper=${keeper} onClick=${() => onTerminal(guest)} />`}
         </div>
         ${guest && html`<div>
           <span className="fc-label">${running ? 'CPU · 상주 메모리' : '종료 전 할당량'}</span>
@@ -149,7 +150,8 @@ function RouteLine({ route, group, view, fresh, onOpen }: RouteProps & { route: 
     </li>`
 }
 
-export function WorkerRoutes({ group, view, fresh, searching, onOpen }: RouteProps & { searching: boolean }) {
+export function WorkerRoutes({ group, view, onTerminal, searching, onOpen }:
+  RouteProps & { view: PoolView; searching: boolean }) {
   const automatic = view.selection === 'default'
   const { host, managed, routes, running, assigned } = group
   const vcpus = host.usage.guests?.reduce((n, vm) => n + (vm.state === 'running' ? vm.cpus : 0), 0)
@@ -158,7 +160,7 @@ export function WorkerRoutes({ group, view, fresh, searching, onOpen }: RoutePro
   const fold = !searching && standby.length > 3
   const visible = routes.filter(r => r.guest?.state !== 'stopped' && (!fold || r.guest))
   const row = (r: Route) => html`<${RouteLine} key=${r.guest?.generation ?? `${r.kind}:${r.keeper}`}
-    route=${r} group=${group} view=${view} fresh=${fresh} onOpen=${onOpen} />`
+    route=${r} group=${group} onTerminal=${onTerminal} onOpen=${onOpen} />`
   return html`
     <section className="fc-host" aria-label=${`Linux 워커 ${host.name}`}>
       <div className="fc-host-head fc-line">

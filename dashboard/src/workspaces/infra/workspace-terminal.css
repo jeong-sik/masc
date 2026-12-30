@@ -107,6 +107,10 @@
 }
 .fc-pty:focus-within { outline: 2px solid var(--info-fg); outline-offset: 2px; }
 .fc-pty .xterm { height: 100%; }
+/* The viewport can use a different document from the DOM renderer.
+   Give its thumb contrast even when the browser refuses inline CSS. */
+.fc-pty .xterm-scrollable-element > .scrollbar > .slider { background: #758ca0; }
+.fc-pty .xterm-scrollable-element > .scrollbar > .slider:hover { background: #b7c9d8; }
 .fc-shell-keys button {
   border-radius: var(--radius-md);
   background: var(--bg-2);

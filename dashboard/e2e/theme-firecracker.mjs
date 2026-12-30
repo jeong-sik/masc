@@ -30,6 +30,7 @@ export async function terminalFixture(page) {
       if (request.type === 'open') {
         seen.opens.push(request)
         if (seen.changed) return socket.close({ code: 4409, reason: 'changed' })
+        seen.stop = code => socket.close({ code })
         socket.send('ready')
         socket.send(Buffer.from('\x1b[32mguest ready\x1b[0m\r\n$ '))
       } else if (request.type === 'resize') {
@@ -95,14 +96,27 @@ async function exerciseTerminal({ page, size, capture, terminal, consoleView, da
       getComputedStyle(green).color !== getComputedStyle(el).color
   })
   assert(styled, 'ANSI foreground must render under the installed style policy')
+  // A failed measurement or a new setup confirmation must not tear down
+  // the independent socket. Keep typing on the same live shell.
+  const current = data.worker
+  data.worker = { state: 'unavailable' }
+  data.revision = 'after-check'
+  const remeasure = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await remeasure()
+  await consoleView.locator('.fc-inventory').waitFor({ state: 'detached' })
+  assert(await dialog.getByText('직접 입력 중').isVisible())
+  assert.equal(terminal.connections, 1)
   await page.keyboard.type('pwd')
   await action('Enter')
   await rows('/masc-work/builder')
+  data.worker = current
+  await remeasure()
+  await opener.waitFor()
   await action('Ctrl+C')
   await rows('^C')
   await picture('shell')
   assert.deepEqual(terminal.opens, [{ type: 'open', keeper: builder.keeper, generation: builder.generation,
-    revision: data.revision, worker: data.worker.name, confirmed: true }])
+    revision: data.terminal_revision, worker: data.worker.name, confirmed: true }])
   assert.equal(terminal.keys, 'pwd\r\x03')
   assert(terminal.sizes[0]?.cols > 10 && terminal.sizes[0].rows > 2)
   assert(terminal.acks >= 2)
@@ -134,9 +148,19 @@ async function exerciseTerminal({ page, size, capture, terminal, consoleView, da
   await picture('changed')
   await action('출력 보기로 돌아가기')
   await dialog.getByText('workspace verified').waitFor()
+  terminal.changed = false
+  for (const [code, notice] of [[4503, /사용 중이던 VM 연결이 끊겼습니다/], [4410, /1시간 제한으로 연결이 끝났습니다/]]) {
+    await action('직접 입력')
+    await action('이 VM에서 입력 허용')
+    await rows('guest ready')
+    await terminal.stop(code)
+    await dialog.getByText(notice).waitFor()
+    await action('출력 보기로 돌아가기')
+    await dialog.getByText('workspace verified').waitFor()
+  }
   await action('터미널 닫기')
   await dialog.waitFor({ state: 'detached' })
-  assert.equal(terminal.opens.length, 2)
+  assert.equal(terminal.opens.length, 4)
   assert.equal(terminal.keys, 'pwd\r\x03')
 }
 
@@ -167,7 +191,7 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
     disk_total: 15000 * MiB, disk_available: 12470 * MiB }
   const worker = { state: 'running', name: 'masc-fc-scenario', local_shim: true, cpus: 2,
     memory: 3072 * MiB, disk: 16384 * MiB, usage, linked: [] }
-  const data = { worker, selection: 'default', endpoint: 'masc-firecracker', revision: 'example', source,
+  const data = { worker, selection: 'default', endpoint: 'masc-firecracker', revision: 'example', terminal_revision: 'binding', source,
     server_started_at: now - 500, server_pid: 78, operation: null, refreshing: false, observed_at: now }
   let writes = 0
   await page.route(url => url.pathname === '/graphql', route => {

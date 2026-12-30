@@ -92,8 +92,8 @@ let inspect_container_running ?timeout_sec container_name =
   | Error _ as error -> error
 ;;
 
-(* A microvm guest mounts its work volume, the shim, runtime config, and its
-   immutable GitHub identity snapshot -- never the host playground. It still
+(* A microvm guest mounts its work volume, the shim, and its immutable GitHub
+   identity snapshot -- never the host playground. It still
    has no generic secret projection or workspace-state mounts, and no
    seccomp/pids/security-opt flags (container rejects those; the guest kernel
    is the boundary). *)

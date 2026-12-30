@@ -1,7 +1,6 @@
 (* RFC a-secret-goes-only-where-its-reader-is, layer 3: the server's own
    secrets for this installation. The place sits beside .masc/secrets, not
-   inside it: files under .masc/secrets are projected into Docker Keepers,
-   and the config root is mounted into Docker and microVM Keepers. *)
+   inside it: files under .masc/secrets are projected into Docker Keepers. *)
 
 type record =
   | Hive_registry

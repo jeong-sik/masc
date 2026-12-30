@@ -80,7 +80,7 @@ let with_base f =
           Runtime_account_home_layout.accounts_dir
       in
       write_file (bob_credential ~accounts) "bob's login";
-      ensure_dir (Setup.docker_config_host_root ~base_path);
+      ensure_dir (Config_dir_resolver.config_root_path_for_base_path ~base_path);
       f ~base_path ~accounts)
 ;;
 
@@ -109,6 +109,18 @@ let sources_stay_out ~base_path ~accounts sources =
     sources
 ;;
 
+(* A sandbox needs nothing from the server's configuration folder. *)
+let sources_stay_out_of_configuration ~base_path sources =
+  let configuration = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  List.iter
+    (fun (role, source) ->
+      Alcotest.(check bool)
+        (Printf.sprintf "%s %s stays out of the configuration" role (relative ~base_path source))
+        false
+        (reaches ~accounts:configuration source))
+    sources
+;;
+
 let source_of_spec spec =
   match String.split_on_char ':' spec with
   | source :: _ :: _ -> source
@@ -133,17 +145,12 @@ let test_docker_mounts () =
     "every store is mounted"
     (List.length Setup.docker_workspace_state_mounts)
     (List.length stores);
-  let configuration =
-    match Setup.config_mount ~base_path with
-    | Some (source, (_ : string)) -> source
-    | None -> Alcotest.fail "the configuration is not mounted"
+  let sources =
+    ("the playground", Keeper_sandbox.host_root_abs_of_meta ~config meta)
+    :: List.map (fun spec -> "the store", source_of_spec spec) stores
   in
-  sources_stay_out
-    ~base_path
-    ~accounts
-    (("the playground", Keeper_sandbox.host_root_abs_of_meta ~config meta)
-     :: ("the configuration", configuration)
-     :: List.map (fun spec -> "the store", source_of_spec spec) stores)
+  sources_stay_out ~base_path ~accounts sources;
+  sources_stay_out_of_configuration ~base_path sources
 ;;
 
 let test_apple_guest_mounts () =
@@ -170,7 +177,6 @@ let test_apple_guest_mounts () =
       ~guest_size
       ~identity_host_dir
       ~environment:[]
-      ~config_mount:(Setup.config_mount ~base_path)
       ~stable_labels:[]
   with
   | Error failure -> Alcotest.fail (Start.microvm_start_failure_message failure)
@@ -183,9 +189,10 @@ let test_apple_guest_mounts () =
         plan.mounts
     in
     Alcotest.(check int)
-      "the configuration, the identity, the shim and its image's shim config are mounted"
-      4
+      "the identity, the shim and its image's shim config are mounted"
+      3
       (List.length mounted);
+    sources_stay_out_of_configuration ~base_path mounted;
     sources_stay_out
       ~base_path
       ~accounts

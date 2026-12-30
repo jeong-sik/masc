@@ -111,6 +111,5 @@ val requested_apple_plan :
   guest_size:Keeper_microvm_guest_size.t ->
   identity_host_dir:string ->
   environment:(string * string) list ->
-  config_mount:(string * string) option ->
   stable_labels:(string * string) list ->
   (Keeper_microvm_boot_plan.t, microvm_start_failure) result

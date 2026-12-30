@@ -979,7 +979,6 @@ let sandbox_paths_json ~(config : Workspace.config) (meta : keeper_meta) =
       [ "host_workspace", `String host_workspace
       ; "guest_home", `Null
       ; "guest_workspace", `Null
-      ; "guest_config", `Null
       ; "guest_work_volume", `Null
       ]
   | Docker | Micro_vm ->
@@ -993,9 +992,6 @@ let sandbox_paths_json ~(config : Workspace.config) (meta : keeper_meta) =
       [ "host_workspace", `String host_workspace
       ; "guest_home", `Null
       ; "guest_workspace", `String guest_workspace
-      ; ( "guest_config"
-        , `String
-            Keeper_sandbox_runtime.container_masc_config_dir )
       ; ( "guest_work_volume"
         , match meta.sandbox_profile with
           | Micro_vm -> `String Keeper_sandbox_microvm.work_volume_guest_root

@@ -117,8 +117,6 @@ let build_docker_argv ~image ~limits ~container_name ~base_path ~host_root ~croo
     "--workdir"; croot;
     "--network"; "none";
   ]
-  @ Keeper_sandbox_runtime.docker_config_mount_args
-      ~base_path
   @ Keeper_sandbox_runtime.docker_workspace_state_mount_args
       ~base_path
   @ secret_args

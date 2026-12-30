@@ -189,12 +189,13 @@ let run_op ~op ~token ~env ~timeout_sec reference =
      | Process_eio.Stopped signal -> Error (Printf.sprintf "op was stopped by signal %d" signal))
 ;;
 
-(* The token opens the whole vault, so it may not sit where a Keeper sandbox
-   reads: the config root is mounted into Docker and microVM Keepers, and
-   files under .masc/secrets are projected into Docker ones. *)
+(* The token opens the whole vault, so it follows the rule of RFC
+   a-secret-goes-only-where-its-reader-is for every place that holds a secret:
+   outside the config root, and outside .masc/secrets, whose files are
+   projected into Docker Keepers. *)
 let token_file_place_error ~base_path ~secrets_dir token_file =
   let resolved = Exec_policy_paths.resolve_path token_file in
-  let readable_by_keepers =
+  let refused_dirs =
     [ Config_dir_resolver.config_root_path_for_base_path ~base_path; secrets_dir ]
   in
   List.find_map
@@ -203,11 +204,11 @@ let token_file_place_error ~base_path ~secrets_dir token_file =
        then
          Some
            (Printf.sprintf
-              "%s lies under %s, which Keeper sandboxes read; move the token file"
+              "%s lies under %s, where no token may be kept; move the token file"
               Env_config_secret_refs.token_file_toml_key
               dir)
        else None)
-    readable_by_keepers
+    refused_dirs
 ;;
 
 let read_token ~base_path ~secrets_dir token_file =

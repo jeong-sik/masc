@@ -166,21 +166,6 @@ val docker_mount_failure_context_suffix :
 val docker_network_args :
   Keeper_types_profile_sandbox.network_mode -> (string list * string, string) result
 
-(** Where a Keeper's container finds the config root. *)
-val container_masc_config_dir : string
-
-(** Host-side config root mounted into keeper containers: the root the server
-    reads for [base_path]
-    ({!Config_dir_resolver.config_root_path_for_base_path}). *)
-val docker_config_host_root : base_path:string -> string
-
-(** Docker [-v ...] argv fragment that exposes the active config root
-    read-only at {!container_masc_config_dir}. Returns [[]] when the host
-    config root is absent. *)
-val docker_config_mount_args
-  :  base_path:string
-  -> string list
-
 (** Docker [-v ...] specs for the read-only workspace-state subset that keeper
     task worktrees may read through their container-side runtime [.masc]
     projection. This intentionally excludes auth, credentials, locks,

@@ -165,8 +165,8 @@ val candle_toml_path_for_base_path : base_path:string -> string
 
 val operator_dir : base_path:string -> string
 (** [<base-path>/.masc/operator]: files only the operator and the server
-    read. A Keeper's Docker sandbox mounts the config root but not this
-    folder, so a Keeper's own tools do not see what is kept here. *)
+    read. No Keeper sandbox mounts this folder, so a Keeper's own tools do not
+    see what is kept here. *)
 
 val places_toml_path_for_base_path : base_path:string -> string
 (** Canonical [places.toml] path for an explicit workspace: the operator's

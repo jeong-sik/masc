@@ -239,7 +239,7 @@ Keeper 는 도구 하나로 「휴대폰: 회사 안, 12:40 / 노트북: 화면 
 
 ### 3.4 장소: 파일, 화면, 판정
 
-`<base-path>/.masc/operator/places.toml`(운영자와 서버만 읽는 폴더). 설정 폴더(`.masc/config`)에 두지 않는다. Keeper 의 Docker 샌드박스는 설정 폴더를 통째로 꽂지만 이 폴더는 꽂지 않는다(`lib/keeper/keeper_sandbox_runtime_setup.ml` 의 마운트 목록).
+`<base-path>/.masc/operator/places.toml`(운영자와 서버만 읽는 폴더). 설정 폴더(`.masc/config`)에 두지 않는다. Keeper 의 Docker 샌드박스에는 두 폴더 모두 꽂지 않는다(`lib/keeper/keeper_sandbox_runtime_setup.ml` 의 마운트 목록).
 
 ```toml
 [[place]]

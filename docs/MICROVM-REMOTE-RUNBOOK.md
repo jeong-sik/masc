@@ -307,8 +307,7 @@ shim 만 Effect 명령마다 다시 probe 하므로, 바꾸면 재시작 없이 
 `microvm_shim_hash_mismatch` 로 한 번 거절된다. 둘 다 같은 디렉터리의 임시 이름으로
 받아 놓고 `mv` 두 번으로 바꾸면 그 순간이 가장 짧다.
 
-게스트가 마운트하는 것: 설정 디렉터리(읽기 전용, `/tmp/masc-runtime/.masc/config`),
-GitHub identity 스냅샷, 작업 볼륨(위 표의 이름 →
+게스트가 마운트하는 것: GitHub identity 스냅샷, 작업 볼륨(위 표의 이름 →
 `/masc-work`), shim 디렉터리(읽기 전용, `/opt/masc-exec-shim`), 자기 이미지의
 shim 설정 디렉터리(읽기 전용, `/opt/masc-exec-shim-config`), 그리고
 메모리 파일시스템 `/tmp`(`--tmpfs /tmp`). 마지막 것은 관측 상자가

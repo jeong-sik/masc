@@ -407,8 +407,8 @@ let overlaps_config config path stat =
 
 let registry_dirname = "storage"
 
-(* This is the server's own directory, separate from both the Docker config
-   mount and the Keeper exchange folders. Reads never provision it. *)
+(* This is the server's own directory, separate from both the configuration
+   folder and the Keeper exchange folders. Reads never provision it. *)
 let with_registry ~base_path ~create ~absent run =
   Systhread_host.run ~label:__FUNCTION__ @@ fun () ->
   try

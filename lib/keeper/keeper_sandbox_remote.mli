@@ -75,7 +75,7 @@ val of_container_exec :
   t
 (** A guest endpoint. [remote_root] is the guest path of the work volume and
     [gh_config_dir] the guest path of the mounted GitHub identity snapshot.
-    [injected_env] is server-authored env (the guest's config mount) sent
+    [injected_env] is server-authored env (the guest's identity settings) sent
     with every request beyond [GH_CONFIG_DIR], [GIT_TERMINAL_PROMPT] and the
     Keeper's commit names ({!Exec_ssh_protocol.keeper_git_author_env});
     the guest's shim must allowlist those names in its config for them to

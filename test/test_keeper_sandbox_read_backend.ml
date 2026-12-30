@@ -2733,21 +2733,6 @@ let test_docker_refuses_the_policy_lane () =
       (String_util.contains_substring detail "policy"
        && String_util.contains_substring detail "docker")
 
-let test_docker_config_mount_args () =
-  let base = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  let config_root = Filename.concat base ".masc/config" in
-  ensure_dir config_root;
-  Alcotest.(check string) "host config root"
-    config_root
-    (Keeper_sandbox_runtime.docker_config_host_root ~base_path:base);
-  Alcotest.(check (list string)) "config mount"
-    [ "-v"
-    ; config_root ^ ":/tmp/masc-runtime/.masc/config:ro"
-    ]
-    (Keeper_sandbox_runtime.docker_config_mount_args
-       ~base_path:base)
-
 let test_docker_failure_class_is_typed_and_serializes_stable_string () =
   let open Masc.Keeper_sandbox_runtime_classify in
   Alcotest.(check string)
@@ -3706,18 +3691,13 @@ let test_turn_runtime_reuses_single_container () =
      a docker rm, so the second command adopts the container the first one
      created and nothing is removed. *)
   Alcotest.(check int) "docker rm never happens" 0 (count "rm -f ");
-  let container_config_dir =
-    Keeper_sandbox_runtime.container_masc_config_dir
-  in
   let run_line =
     lines
     |> List.find_opt (fun line -> String.starts_with ~prefix:"run -d " line)
     |> Option.value ~default:""
   in
-  Alcotest.(check bool) "turn run mounts config read-only" true
-    (String_util.contains_substring
-       run_line
-       (host_config_dir ^ ":" ^ container_config_dir ^ ":ro"));
+  Alcotest.(check bool) "turn run shares nothing of the configuration folder" false
+    (String_util.contains_substring run_line host_config_dir);
   Alcotest.(check bool) "turn run has a read-only root" true
     (String_util.contains_substring run_line "--read-only");
   Alcotest.(check bool) "turn run mounts /tmp noexec" true
@@ -4777,8 +4757,6 @@ let run_tests ~clock ~domain_mgr ~fs ~net ~restore () =
             test_docker_network_args_follow_masc_policy;
           Alcotest.test_case "docker refuses the policy lane" `Quick
             test_docker_refuses_the_policy_lane;
-          Alcotest.test_case "docker config mount args" `Quick
-            test_docker_config_mount_args;
           Alcotest.test_case "docker failure class is typed and serializes stable string" `Quick
             test_docker_failure_class_is_typed_and_serializes_stable_string;
           Alcotest.test_case "docker workspace state mount exposes safe subset" `Quick

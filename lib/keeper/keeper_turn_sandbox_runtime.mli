@@ -80,8 +80,8 @@ val microvm_remote_endpoint_of_running :
     exec delivers the framed request to the intended shim, with the
     work volume as the remote root, the intended guest identity path as
     [GH_CONFIG_DIR] (and its derived credential config as
-    [GIT_CONFIG_GLOBAL] when the keeper has a configured GitHub identity), and
-    the config env naming the mounted config. Refused for a non-microvm keeper.
+    [GIT_CONFIG_GLOBAL] when the keeper has a configured GitHub identity).
+    Refused for a non-microvm keeper.
     Verifies the process's shared shim readiness. Firecracker requires
     this turn's bound guest generation and credential revision. The vsock
     path belongs to that boot. For Apple, it validates the

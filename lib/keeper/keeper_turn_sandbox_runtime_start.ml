@@ -188,8 +188,6 @@ let prepare_docker ?timeout_sec ~(launch : Keeper_sandbox_docker_launch.t) ~cont
                   ; "--workdir"
                   ; t.container_root
                   ]
-                @ Keeper_sandbox_runtime.docker_config_mount_args
-                    ~base_path:t.config.base_path
                 @ Keeper_sandbox_runtime.docker_workspace_state_mount_args
                     ~base_path:t.config.base_path
                 @ secret_projection.docker_args

@@ -23,7 +23,7 @@ open Keeper_sandbox_microvm_network
    uid:gid] is passed directly), and the host playground itself -- the
    guest's tree is its work volume, which arrives in [mount_args].
 
-   [mount_args] carries what the caller projects -- config, GitHub
+   [mount_args] carries what the caller projects -- the GitHub
    identity, the work volume and the shim. Measured 2026-08-28 against
    masc-keeper-sandbox:local, an Apple guest reads through
    [-v host:container:ro] and takes [--env-file], both in Docker's own

@@ -211,7 +211,7 @@ let observed_apple_volume_names ~base_path ~keeper_name mounts =
    An Apple guest's first
    process is always the shim's agent ({!Keeper_microvm_backend.request_delivery}). *)
 let requested_apple_plan ?work_volume_name ?build_volume_name (t : t) ~network ~image ~guest_size ~identity_host_dir ~environment
-    ~config_mount ~stable_labels =
+    ~stable_labels =
   let open Result.Syntax in
   let volume_name result = Result.map_error (fun detail -> Guest_provisions_unavailable detail) result in
   let* work_volume_name =
@@ -232,11 +232,8 @@ let requested_apple_plan ?work_volume_name ?build_volume_name (t : t) ~network ~
   let container_masc_dir = Keeper_sandbox_runtime_setup.container_masc_dir in
   let identity_destination = Keeper_github_identity.container_config_dir
       ~container_masc_dir ~keeper_name:t.meta.name in
-  let config_mount = match config_mount with
-    | None -> []
-    | Some (source, destination) -> [Plan.Host_dir {source; destination; read_only=true}] in
-  let mounts = config_mount
-    @ [Plan.Host_dir {source=identity_host_dir; destination=identity_destination; read_only=true}
+  let mounts =
+      [ Plan.Host_dir {source=identity_host_dir; destination=identity_destination; read_only=true}
       ; Plan.Named_volume {name=work_volume_name; destination=Keeper_sandbox_microvm.work_volume_guest_root}
       ; Plan.Named_volume {name=build_volume_name; destination=Keeper_sandbox_microvm.build_volume_guest_root}
       ; Plan.Host_dir {source=microvm_shim_host_dir t; destination=Keeper_sandbox_microvm.shim_guest_dir; read_only=true}

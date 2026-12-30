@@ -90,8 +90,8 @@ OAuth 자격 증명은 「Keeper 명령의 env」 모양으로 저장된다. 그
   - 그래서 운영자가 비밀값을 바꾸거나 넣어도, 그 컨테이너를 다시 만들 때까지 Keeper 는 옛 값을 쓴다.
 - `--env-file` 은 `<base>/.masc/tmp` 에 쓰고 나서 지운다(`lib/keeper/keeper_secret_projection.ml:814-855`).
 - Docker 는 컨테이너 설정에 env 를 저장한다. `docker inspect` 로 보인다.
-- 설정 폴더(`<config_root>`)는 Docker Keeper 에 읽기 전용으로 통째로 mount 된다(`lib/keeper/keeper_sandbox_runtime_setup.ml:344-358`). microVM 손님도 받는다(`lib/keeper/keeper_sandbox_microvm_guest_argv.ml:25-27`). 그래서 비밀값은 설정 폴더 안에 두면 안 된다.
-  - `identity` 라는 폴더가 둘 있다. `<config_root>/identity` 는 provider 선언이라 mount 된다. `<base>/.masc/identity` 는 런타임 저장소라 mount 되지 않는다(`lib/keeper/keeper_identity_tools.ml:56-59`).
+- 설정 폴더(`<config_root>`)는 Docker 컨테이너에도 microVM 손님에도 mount 되지 않는다.
+  - `identity` 라는 폴더가 둘 있다. `<config_root>/identity` 는 provider 선언이고 `<base>/.masc/identity` 는 런타임 저장소다. 둘 다 mount 되지 않는다(`lib/keeper/keeper_identity_tools.ml:56-59`).
 
 ### 1.4 운영 수치 (2026-12-20, 이름과 개수만)
 

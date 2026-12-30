@@ -8,6 +8,7 @@ import {
 } from '../../test-support/sandboxes-graphql'
 import { html } from '../../lib/html'
 import { act, render, fireEvent, waitFor } from '@testing-library/react'
+import * as observer from '../../core/observer'
 import { authSession } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { shellToasts } from '../../shell/shell-state'
@@ -43,7 +44,7 @@ describe('the Work tab', () => {
       return Response.json({ keeper: 'alpha', pending: true, note: { ...saved, text: posts ? 'server now' : 'older' } })
     })
     const view = render(html`<${KeeperNextTurnWords} keeperName="alpha" ownership=${{ kind: 'operator' }} />`)
-    const area = view.getByLabelText<HTMLTextAreaElement>('다음 턴에 전할 말 입력')
+    const area = view.getByLabelText('다음 턴에 전할 말 입력') as HTMLTextAreaElement
     await waitFor(() => expect(area.value).toBe('older'))
     fireEvent.input(area, { target: { value: 'draft' } })
     fireEvent.click(view.getByRole('button', { name: '다음 턴에 전하기' }))
@@ -52,6 +53,52 @@ describe('the Work tab', () => {
     expect(area.value).toBe('draft')
     expect(posts).toBe(1)
     expect(shellToasts.peek().some((toast) => toast.tone === 'success')).toBe(false)
+  })
+
+  it.each([true, false])('reconciles a pending note without attributing a lost write or losing later edits (edited=%s)', async (edited) => {
+    let resolve!: (value: Response) => void
+    const read = new Promise<Response>((done) => { resolve = done })
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ ...confirmation, note: { ...saved, text: 'old' } }))
+      .mockResolvedValueOnce(Response.json({}))
+      .mockReturnValueOnce(read)
+    vi.stubGlobal('fetch', fetcher)
+    const view = render(html`<${KeeperNextTurnWords} keeperName="alpha" ownership=${{ kind: 'operator' }} />`)
+    const area = await view.findByDisplayValue('old') as HTMLTextAreaElement
+    fireEvent.input(area, { target: { value: 'draft' } })
+    fireEvent.click(view.getByRole('button', { name: '다음 턴에 전하기' }))
+    await view.findByRole('alert')
+    if (edited) fireEvent.input(area, { target: { value: 'new words' } })
+    await act(async () => resolve(Response.json(confirmation)))
+    await waitFor(() => expect(view.queryByRole('alert')).toBeNull())
+    expect(area.value).toBe(edited ? 'new words' : 'draft')
+    expect(Boolean(view.queryByText('저장되지 않은 초안'))).toBe(edited)
+    expect((view.getByRole('button') as HTMLButtonElement).disabled).toBe(!edited)
+    expect(fetcher).toHaveBeenCalledTimes(3)
+    expect(shellToasts.peek().some((toast) => toast.tone === 'success')).toBe(false)
+  })
+
+  it('ignores an earlier turn read that finishes after a confirmed save, even at the same timestamp', async () => {
+    let emit!: observer.ObserverListener
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation(fn => { emit = fn; return () => {} })
+    let resolve!: (value: Response) => void
+    const read = new Promise<Response>((done) => { resolve = done })
+    const older = { ...confirmation, note: { ...saved, text: 'old' } }
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json(older))
+      .mockReturnValueOnce(read).mockResolvedValueOnce(Response.json(confirmation))
+    vi.stubGlobal('fetch', fetcher)
+    const view = render(html`<${KeeperNextTurnWords} keeperName="alpha" ownership=${{ kind: 'operator' }} />`)
+    const area = await view.findByDisplayValue('old') as HTMLTextAreaElement
+    act(() => emit(observer.observerFrame('message', JSON.stringify({ type: 'keeper_turn_changed', name: 'alpha' }))))
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+    expect(view.queryByText(/마지막 조회 표시 중/)).toBeNull()
+    fireEvent.input(area, { target: { value: 'draft' } })
+    fireEvent.click(view.getByRole('button', { name: '다음 턴에 전하기' }))
+    await waitFor(() => expect(shellToasts.peek().some((toast) => toast.tone === 'success')).toBe(true))
+    await act(async () => resolve(Response.json(older)))
+    expect(area.value).toBe('draft')
+    expect(view.queryByText('저장되지 않은 초안')).toBeNull()
+    expect(fetcher).toHaveBeenCalledTimes(3)
   })
 
   it('lists the task, sandbox and tool calls of a Keeper and sends a note for its next turn', async () => {

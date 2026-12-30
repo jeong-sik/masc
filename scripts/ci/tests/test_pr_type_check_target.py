@@ -89,12 +89,22 @@ class SuiteSelectionTests(unittest.TestCase):
             output = root / "output"
             (root / "pr-paths").write_bytes(b"dashboard/notice.ts\0")
 
-            def select(empty: str, checkout: str) -> tuple[int, str]:
+            selector_args = root / "selector-args"
+            runner = """\
+python3() {
+    printf '%s\\n' "$@" > "$RUNNER_TEMP/selector-args"
+    command python3 "$@"
+}
+"""
+
+            def select(empty: str, checkout: str, into_main: str = "false") -> tuple[int, str]:
                 output.write_text("", encoding="utf-8")
+                selector_args.unlink(missing_ok=True)
                 result = subprocess.run(
-                    ["bash", "-c", step_command("Select Dune suites")], cwd=root,
+                    ["bash", "-c", runner + step_command("Select Dune suites")], cwd=root,
                     env={"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": tmp,
-                         "PROVEN_EMPTY": empty, "SOURCE_OUTCOME": checkout}, capture_output=True,
+                         "PROVEN_EMPTY": empty, "SOURCE_OUTCOME": checkout,
+                         "INTO_MAIN": into_main}, capture_output=True,
                 )
                 return result.returncode, output.read_text(encoding="utf-8")
 
@@ -110,7 +120,11 @@ class SuiteSelectionTests(unittest.TestCase):
 (alias (name runtest) (deps (alias runtest-notice)))
 """, encoding="utf-8")
             (root / "scripts").symlink_to(WORKFLOW.parents[2] / "scripts", target_is_directory=True)
-            self.assertEqual(select("false", "success"), (0, "suites=notice\n"))
+            script = "scripts/ci/pr_targeted_suites.py"
+            for into_main, expected_args in (("false", [script]), ("true", [script, "--into-main"])):
+                with self.subTest(into_main=into_main):
+                    self.assertEqual(select("false", "success", into_main), (0, "suites=notice\n"))
+                    self.assertEqual(selector_args.read_text(encoding="utf-8").splitlines(), expected_args)
 
 
 class TypeCheckTargetTests(unittest.TestCase):

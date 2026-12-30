@@ -181,9 +181,9 @@ main-health issue.
 The operator-authorized `main-scheduled-checks.yml` tries on main what a pull
 request leaves out: every OCaml suite four times a day, unless the last run
 passed on the same commit, and once a day every dashboard screen in Chromium and
-WebKit and the Swift and ALSA probes of the music terminal. A failure goes to
-the open `main-health` issue with the failed cases and a link to the commits
-since the last run that passed.
+WebKit and the Swift and ALSA probes of the music terminal. Failures and
+cancellations go to the open `main-health` issue. The report for OCaml includes
+a comparison against its last passing commit when available.
 
 Ordinary behavior verification dispatches `test.yml` with explicit suites.
 Prefer short, lightweight checks; about

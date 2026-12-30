@@ -148,7 +148,7 @@ export function LaneAddonReadings({ instance, rows, pages = currentPages(instanc
                     실시간 관측 행 ${ownedRows.length}건 · 레인 ${ownedLaneIds.length}개
                   </div>
                   ${ownedRows.slice(0, ROWS_PER_LANE).map((row, rowIndex) => html`
-                    <div key=${String(row.id ?? rowIndex)} style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-1)' }}>
+                    <div key=${String(row.id ?? rowIndex)} style=${{ borderTop: '1px solid var(--line-quiet)', paddingTop: 'var(--sp-1)' }}>
                       ${typeof row.lane_id === 'string' && html`<div className="mono" style=${{ color: 'var(--fg-3)', fontSize: 'var(--fs-11)' }}>${row.lane_id}</div>`}
                       ${typeof row.title === 'string' && html`<div style=${{ fontWeight: 600 }}>${row.title}</div>`}
                       ${typeof row.observed_at === 'number' && html`<div style=${{ color: 'var(--fg-3)', fontSize: 'var(--fs-11)' }}>${formatTimestampKo(row.observed_at)} 기준</div>`}
@@ -167,7 +167,7 @@ export function LaneAddonReadings({ instance, rows, pages = currentPages(instanc
                   ${laneRows.length === 0
                     ? html`<div className="dtable-absent">관측 행 없음</div>`
                     : shown.map((row, rowIndex) => html`
-                        <div key=${String(row.id ?? rowIndex)} style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-1)' }}>
+                        <div key=${String(row.id ?? rowIndex)} style=${{ borderTop: '1px solid var(--line-quiet)', paddingTop: 'var(--sp-1)' }}>
                           ${typeof row.title === 'string' && html`<div style=${{ fontWeight: 600 }}>${row.title}</div>`}
                           ${typeof row.observed_at === 'number' && html`<div style=${{ color: 'var(--fg-3)', fontSize: 'var(--fs-11)' }}>${formatTimestampKo(row.observed_at)} 기준</div>`}
                           <dl style=${{ margin: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 2fr)', gap: 'var(--sp-1)' }}>
@@ -311,7 +311,7 @@ export function buildAction(variant: Json, draft: Readonly<Record<string, string
 export const inputStyle = {
   padding: 'var(--sp-1) var(--sp-2)',
   background: 'var(--input-bg)',
-  border: '1px solid var(--input-border)',
+  border: '1px solid var(--input-edge-border)',
   borderRadius: 'var(--radius-sm)',
 }
 

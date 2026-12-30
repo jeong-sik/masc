@@ -116,7 +116,7 @@ function scopeBadgeSpec(item: EnrichedQuotaScope): {
     case 'spend':
       return {
         label: item.classification.badge,
-        style: { background: 'var(--bg-2)', border: '1px solid var(--line-2)', color: 'var(--fg-2)' },
+        style: { background: 'var(--chip-bg)', border: '1px solid var(--line-quiet)', color: 'var(--fg-2)' },
       }
     case 'unreported':
       if (item.apiUnreportedKind !== null) {
@@ -124,7 +124,7 @@ function scopeBadgeSpec(item: EnrichedQuotaScope): {
           label: apiUnreportedBadgeLabel(item.apiUnreportedKind),
           style: item.apiUnreportedKind === 'local_runtime'
             ? { background: 'var(--ok-soft)', border: '1px solid var(--ok-border)', color: 'var(--ok-fg)' }
-            : { background: 'var(--bg-2)', border: '1px solid var(--line-2)', color: 'var(--fg-2)' },
+            : { background: 'var(--chip-bg)', border: '1px solid var(--line-quiet)', color: 'var(--fg-2)' },
         }
       }
       return {
@@ -334,7 +334,7 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
             <div
               data-testid="quota-detail-runtimes"
               className="rt-info-grid"
-              style=${{ paddingTop: 'var(--sp-2)', borderTop: '1px solid var(--line-1)' }}
+              style=${{ paddingTop: 'var(--sp-2)', borderTop: '1px solid var(--line-quiet)' }}
             >
               <div style=${{ fontSize: 'var(--fs-11)', fontWeight: 600, color: 'var(--fg-2)' }}>모델 상태</div>
               ${scopeRuntimes.map((rt) => {
@@ -410,7 +410,7 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
                           padding: 'var(--sp-2)',
                           borderRadius: 'var(--radius-sm)',
                           background: 'var(--bg-2)',
-                          border: `1px solid ${burn.spent ? 'var(--err-border)' : 'var(--line-1)'}`,
+                          border: `1px solid ${burn.spent ? 'var(--err-border)' : 'var(--line-quiet)'}`,
                           display: 'flex',
                           flexDirection: 'column',
                           gap: 'var(--sp-1)',

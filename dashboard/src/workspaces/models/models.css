@@ -74,7 +74,7 @@
 /* A card is set off by its fill, and what lies in it by a tint of the ink over that fill. */
 .mdl-card, .mdl-job-list {
   --card-fill: var(--card-bg);
-  border: 1px solid color-mix(in oklch, var(--line-1) 70%, transparent);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--card-radius);
   background: var(--card-fill);
 }
@@ -84,7 +84,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-4);
+  padding: var(--card-pad);
   transition: background-color var(--t-fast) var(--ease);
 }
 .mdl-card[data-lit="true"] { box-shadow: inset var(--card-accent-w) 0 0 0 var(--info-border); }
@@ -132,11 +132,11 @@ span.mdl-quiet { padding-inline: 0; cursor: default; }
 /* For a session that may only look it is a plain sentence. */
 .mdl-link:disabled { text-decoration: none; cursor: default; }
 .mdl-more { padding: var(--sp-1) var(--sp-2); border-radius: var(--radius-md); }
-.mdl-fold { padding: var(--sp-3); border: 1px dashed var(--line-2); border-radius: var(--radius-lg); }
+.mdl-fold { padding: var(--sp-3); border: 1px dashed var(--line-quiet); border-radius: var(--radius-lg); }
 /* The names of the jobs that are folded away, each a button, over the one that shows them all. */
 .mdl-unused { display: flex; align-items: center; gap: var(--sp-2); }
 .mdl-unused > .mdl-fold { flex: 1; }
-.mdl-folded { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); border: 1px dashed var(--line-2); border-radius: var(--radius-lg); }
+.mdl-folded { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); border: 1px dashed var(--line-quiet); border-radius: var(--radius-lg); }
 .mdl-folded > .mdl-fold { padding: var(--sp-1); border: 0; }
 .mdl-folded .mdl-toggle { text-align: start; }
 :is(button.mdl-quiet, .mdl-close, .mdl-more, .mdl-fold):hover { background: var(--button-ghost-bg); color: var(--fg-1); }
@@ -157,7 +157,7 @@ span.mdl-quiet { padding-inline: 0; cursor: default; }
   min-inline-size: 148px;
   max-inline-size: 100%;
   padding: var(--sp-2) var(--sp-3);
-  border: 1px solid color-mix(in oklch, var(--line-1) 70%, transparent);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--card-inset-radius);
   background: var(--card-inset-bg);
   color: var(--fg-1);
@@ -237,7 +237,7 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
   min-inline-size: var(--mdl-add-w, 36px);
   min-block-size: 36px;
   margin-inline-start: var(--sp-1);
-  border: 1px dashed var(--line-2);
+  border: 1px dashed var(--line-quiet);
   border-radius: var(--radius-md);
   background: none;
   color: var(--fg-3);
@@ -321,7 +321,7 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
 }
 @container models (max-width: 560px) {
   .mdl-head-says, .mdl-head-acts, .mdl-seek { flex-basis: 100%; }
-  .mdl-card { padding: var(--sp-3); }
+  .mdl-card { padding: var(--card-pad); }
   .mdl-section-acts { flex-basis: 100%; margin-inline-start: 0; }
   .mdl-section-acts > .pm-wrap { order: 1; margin-inline-start: calc(-1 * var(--sp-2)); }
   .mdl-chain { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
@@ -357,7 +357,7 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
 
 :root[data-contrast="high"] :is(.mdl-card, .mdl-job-list, .mdl-step) { border-color: var(--card-border); }
 @media (prefers-contrast: more) {
-  .mdl-card, .mdl-job-list, .mdl-step { border-color: var(--card-border); }
+  :root:not([data-contrast="normal"]) :is(.mdl-card, .mdl-job-list, .mdl-step) { border-color: var(--card-border); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -368,6 +368,9 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
 :root[data-reduce-motion="on"] :is(.mdl-card, button.mdl-step) { transition: none; }
 
 @media (forced-colors: active) {
+  .mdl-card, .mdl-job-list, .mdl-step { border-color: CanvasText; }
+  .mdl-fold, .mdl-folded, .mdl-add { border-color: ButtonBorder; }
+  .mdl-mark { outline: 1px solid CanvasText; outline-offset: -1px; }
   .mdl-card[data-lit="true"], .mdl-card[data-drop="true"] { border-inline-start: 3px solid Highlight; }
   .mdl-step[aria-expanded="true"], .mdl-keeper[aria-expanded="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
 }

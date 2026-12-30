@@ -77,9 +77,9 @@
   flex-shrink: 0;
   padding: var(--sp-0) var(--sp-1);
   border-radius: var(--radius-sm);
-  background: var(--bg-2);
+  background: var(--chip-bg);
   border: 1px solid var(--line-quiet);
-  color: var(--fg-3);
+  color: var(--chip-fg);
   font-size: var(--fs-10);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -94,7 +94,6 @@
   border-radius: var(--radius-md);
   border: 1px solid var(--line-quiet);
   background: var(--bg-2);
-  background-image: var(--look-panel, none);
 }
 .qo-card-head {
   display: flex;
@@ -310,6 +309,9 @@
   font-size: var(--fs-11);
   max-width: 100%;
 }
+.qo-window-strip .qo-wchip:not(.qo-wchip-spent, .qo-wchip-credit, .qo-wchip-dim) {
+  background: var(--bg-1);
+}
 .qo-wchip .qo-limit-window {
   max-width: 12.5rem;
   font-weight: 500;
@@ -510,6 +512,11 @@ rect.qo-part-unsplit-fill { fill: url(#qo-hatch); stroke: var(--qo-unsplit); str
 :root[data-reduce-motion="on"] .qo-provider-row { transition: none; }
 
 @media (forced-colors: active) {
+  .qo-pill,
+  .qo-meta-chip,
+  .qo-wchip {
+    border-color: CanvasText;
+  }
   .qo-swatch, .qo-meter-fill, .qo-acct-cell-fill, .qo-rank-bar > span { forced-color-adjust: none; }
   .qo-meter, .qo-mini-meter { border: 1px solid CanvasText; }
   .qo-part-cache { fill: CanvasText; background: CanvasText; }

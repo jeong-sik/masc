@@ -105,7 +105,7 @@
   box-sizing: border-box;
   color: var(--fg-1);
   background: var(--bg-1);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--radius-md);
   font-size: max(16px, var(--fs-14));
   font-weight: 400;
@@ -123,7 +123,7 @@
 .lw-action {
   gap: var(--sp-3);
   padding-block: var(--sp-4) var(--sp-1);
-  border-block-start: 1px solid var(--line-1);
+  border-block-start: 1px solid var(--line-quiet);
 }
 .lw-editor-head {
   display: grid;
@@ -169,7 +169,7 @@
   min-width: 0;
   overflow-y: auto;
   white-space: pre-line;
-  border-left: 2px solid var(--line-1);
+  border-left: 2px solid var(--line-quiet);
   padding: var(--sp-2) var(--sp-3);
   line-height: 1.8;
   font-size: var(--fs-14);
@@ -182,7 +182,7 @@
 .lw-report .lw-warning { color: var(--warn-fg); }
 .lw-report :is(.lw-seats, .lw-findings) { display: grid; padding-inline-start: 1.4em; font-size: var(--fs-13); }
 .lw-report li { padding-block: var(--sp-2); }
-.lw-report li + li { border-block-start: 1px solid var(--line-1); }
+.lw-report li + li { border-block-start: 1px solid var(--line-quiet); }
 .lw-report li > small { display: block; }
 .lw-report li p { margin-top: var(--sp-1); white-space: pre-line; }
 .lw-findings { max-height: 25em; overflow: auto; }

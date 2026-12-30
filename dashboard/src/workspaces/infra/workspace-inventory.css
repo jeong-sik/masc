@@ -15,7 +15,7 @@
 .fc-inventory summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .fc-inventory .fc-unknown, .fc-inventory .fc-label[data-warn="true"] { color: var(--warn-fg); }
 .fc-summary, .fc-host {
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
   overflow-wrap: anywhere;
 }
@@ -34,7 +34,7 @@
   color: var(--fg-2);
   font-weight: 500;
 }
-.fc-summary > * + :not(.fc-history-log) { border-inline-start: 1px solid var(--line-1); }
+.fc-summary > * + :not(.fc-history-log) { border-inline-start: 1px solid var(--line-quiet); }
 .fc-summary strong { font-size: var(--fs-28); color: var(--fg-1); line-height: 1.2; }
 .fc-summary strong span { font-size: var(--fs-16); color: var(--fg-2); }
 .fc-summary strong[data-active="true"], .fc-route[data-running="true"] .fc-running { color: var(--ok-fg); }
@@ -57,7 +57,7 @@
   align-items: baseline;
   gap: var(--sp-2);
   padding: var(--sp-1) var(--sp-2);
-  border-block-start: 1px solid var(--line-1);
+  border-block-start: 1px solid var(--line-quiet);
 }
 .fc-history-log li > div { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); }
 .fc-history-log time { color: var(--fg-2); margin-inline-end: var(--sp-1); }
@@ -70,7 +70,7 @@
 }
 .fc-filters > div { gap: var(--sp-1); margin-inline-end: auto; }
 .fc-filters :is(button, input, select), .fc-inspect-toggle {
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   padding: var(--sp-1) var(--sp-3);
   font-family: inherit;
@@ -81,6 +81,9 @@
   min-height: 34px;
   min-width: 0;
   max-width: 100%;
+}
+.fc-filters :is(input, select) {
+  border-color: var(--input-edge-border);
 }
 .fc-filters button[aria-pressed="true"] {
   border-color: var(--info-border);
@@ -127,7 +130,7 @@
 .fc-inventory meter::-moz-meter-bar { background: var(--info-fg); }
 
 .fc-routes { margin: 0; padding: 0; list-style: none; }
-.fc-route, .fc-stopped { border-block-start: 1px solid var(--line-1); }
+.fc-route, .fc-stopped { border-block-start: 1px solid var(--line-quiet); }
 .fc-route + .fc-route { border-block-start-style: dashed; }
 .fc-flow {
   display: grid;
@@ -235,4 +238,11 @@
   min-height: var(--mobile-touch-target-min);
   padding-block: max(var(--sp-1), calc((var(--mobile-touch-target-min) - 1lh) / 2));
   touch-action: manipulation;
+}
+
+@media (forced-colors: active) {
+  .fc-filters button[aria-pressed="true"],
+  .fc-inspect-toggle[aria-expanded="true"] {
+    border-color: Highlight;
+  }
 }

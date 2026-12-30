@@ -162,7 +162,7 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
         onClose=${close}
         initialFocusRef=${textInput}
         overlayClass="fixed inset-0 z-[var(--z-modal)] grid place-items-center bg-black/60 p-4"
-        panelClass="max-h-[90dvh] min-w-0 w-full max-w-lg overflow-auto break-keep [overflow-wrap:anywhere] rounded-[var(--r-2)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 shadow-[var(--shadow-3)]"
+        panelClass="max-h-[90dvh] min-w-0 w-full max-w-lg overflow-auto break-keep [overflow-wrap:anywhere] rounded-[var(--r-2)] border border-[var(--dialog-panel-border)] bg-[var(--color-bg-surface)] p-4 shadow-[var(--shadow-3)]"
       >
         <h2 id=${titleId} className="text-base font-semibold">Keeper 방송</h2>
         <p id=${descriptionId} className="mt-1 text-sm text-[var(--fg-2)]">이 작업 공간의 Keeper에게 운영자 이름으로 보냅니다.</p>
@@ -175,7 +175,7 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
         ` : html`
           <label className="mt-3 block" htmlFor=${messageId}>메시지</label>
           <textarea
-            className="mt-1 w-full rounded-[var(--r-1)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-2"
+            className="mt-1 w-full rounded-[var(--r-1)] border border-[var(--input-edge-border)] bg-[var(--input-bg)] px-3 py-2 text-[var(--input-fg)] focus-visible:border-[var(--input-border-focus)]"
             id=${messageId}
             ref=${textInput}
             rows=${4}

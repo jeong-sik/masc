@@ -47,7 +47,7 @@
 .pr-group > h4 {
   margin: 0;
   padding: var(--sp-1) var(--sp-2);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   color: var(--fg-3);
   font-size: var(--fs-11);
   font-weight: 600;
@@ -122,7 +122,7 @@
 .pr-text {
   margin: 0;
   padding: var(--sp-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-0);
   font-size: var(--fs-12);
@@ -134,6 +134,7 @@
 textarea.pr-text {
   width: 100%;
   min-height: 24rem;
+  border-color: var(--input-edge-border);
   resize: vertical;
 }
 

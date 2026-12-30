@@ -37,13 +37,13 @@
 
 .compute-scroll :is(th, td) {
   padding: var(--sp-1) var(--sp-2);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
 }
 
 .compute-detail,
 .compute-settings fieldset {
   min-width: 0;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   padding: var(--sp-2);
 }
 
@@ -65,6 +65,25 @@
 .compute-fields :is(input, select) {
   min-width: 0;
   width: 100%;
+  box-sizing: border-box;
+  min-height: var(--btn-h, 32px);
+  padding: var(--sp-1) var(--sp-2);
+  background: var(--input-bg);
+  color: var(--input-fg);
+  border: 1px solid var(--input-edge-border);
+  border-radius: var(--radius-sm);
+}
+
+.compute-fields :is(input, select):focus-visible {
+  border-color: var(--input-border-focus);
+}
+
+.compute-fields :is(input, select)[aria-invalid="true"] {
+  border-color: var(--err-border);
+}
+
+.compute-fields :is(input, select)[aria-invalid="true"]:focus-visible {
+  border-color: var(--err-fg);
 }
 
 .compute-files {

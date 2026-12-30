@@ -1592,7 +1592,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                       textAlign: 'left',
                       padding: 'var(--sp-2)',
                       background: isSel ? 'var(--bg-4)' : 'var(--bg-2)',
-                      border: '1px solid var(--line-1)',
+                      border: '1px solid var(--line-quiet)',
                       borderRadius: 'var(--radius-sm)',
                       cursor: 'pointer',
                       display: 'flex',
@@ -1942,7 +1942,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                           source: { kind: 'manifest_path', manifestPath, runsOnHost: false },
                         }))
                       }}
-                      style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+                      style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-edge-border)', borderRadius: 'var(--radius-sm)' }}
                     />
                     <datalist id=${createManifestListId}>
                       ${createDraft.packages.filter((entry) => entry.carried === undefined).map((entry) => html`<option key=${entry.manifest_path} value=${entry.manifest_path}></option>`)}
@@ -1988,7 +1988,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                     fileName: prev.fileNameEditedByHand ? prev.fileName : declarationFileNameOf(id),
                   }))
                 }}
-                style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+                style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-edge-border)', borderRadius: 'var(--radius-sm)' }}
               />
             </label>
             <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
@@ -2007,7 +2007,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   setCreateError(null)
                   setCreateDraft((prev) => (prev === null ? null : { ...prev, edited: true, fileName, fileNameEditedByHand: true }))
                 }}
-                style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+                style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-edge-border)', borderRadius: 'var(--radius-sm)' }}
               />
             </label>
             <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
@@ -2026,7 +2026,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   const runId = (e.currentTarget as HTMLInputElement).value
                   updateCreateDraft((prev) => ({ ...prev, runId }))
                 }}
-                style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+                style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-edge-border)', borderRadius: 'var(--radius-sm)' }}
               />
               <datalist id=${createRunListId}>
                 ${knownRunIds.map((runId) => html`<option key=${runId} value=${runId}></option>`)}
@@ -2077,7 +2077,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 setCreateError(null)
                 setCreateDraft((prev) => (prev === null ? null : { ...prev, edited: true, sourceText, tomlEditedByHand: true }))
               }}
-              style=${{ padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)' }}
+              style=${{ padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', border: '1px solid var(--input-edge-border)', borderRadius: 'var(--radius-sm)' }}
             />
           </label>
           </details>
@@ -2154,7 +2154,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             ${readyPackages.length === 0 ? html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>설치된 패키지가 없습니다.</div>` : ''}
           </div>
           ${unverifiedPackages.length > 0 && html`
-            <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)' }}>
+            <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', borderTop: '1px solid var(--line-quiet)', paddingTop: 'var(--sp-2)' }}>
               <div style=${{ fontSize: 'var(--fs-11)', fontWeight: 600 }}>이미지를 확인할 수 없는 패키지 (${unverifiedPackages.length})</div>
               ${unverifiedPackages.map((entry) => html`
                 <div key=${entry.manifest_path} role="status" data-testid="addon-catalog-image-unverified" style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
@@ -2172,14 +2172,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
             </div>
           `}
           ${catalog.issues.length > 0 && html`
-            <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)' }}>
+            <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', borderTop: '1px solid var(--line-quiet)', paddingTop: 'var(--sp-2)' }}>
               <div style=${{ fontSize: 'var(--fs-11)', fontWeight: 600 }}>거절된 매니페스트 (${catalog.issues.length})</div>
               ${catalog.issues.map((entry, idx) => html`<div key=${`i-${idx}`} style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}>⚠ ${entry.path}: ${entry.message}</div>`)}
             </div>
           `}
           ${previewPending && html`<p role="status" className="la-instructions">선택한 패키지의 실행 조건을 확인하고 있습니다.</p>`}
           ${preview && html`
-            <div style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+            <div style=${{ borderTop: '1px solid var(--line-quiet)', paddingTop: 'var(--sp-2)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
               <h3 tabIndex=${-1} ref=${previewHeading}>미리보기 · ${preview.package.title} (${preview.execution.kind})</h3>
               <${ImpactChanges} mode="preview" impact=${preview.impact} />
               ${canAdminAddons
@@ -2199,7 +2199,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                         disabled=${attaching === preview}
                         value=${bindingText}
                         onInput=${(e: SyntheticEvent) => setBindingText((e.target as HTMLTextAreaElement).value)}
-                        style=${{ padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)' }}
+                        style=${{ padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', border: '1px solid var(--input-edge-border)', borderRadius: 'var(--radius-sm)' }}
                       />
                     </label>
                     ${preview.package.binding_schema !== null && html`
@@ -2218,7 +2218,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                         disabled=${attaching === preview}
                         onInput=${(e: SyntheticEvent) => setPreviewRunChoice((e.target as HTMLInputElement).value)}
                         aria-label=${palettePreview ? '등록할 그룹' : '바로 실행할 그룹'} placeholder=${DEFAULT_RUN_ID}
-                        style=${{ flex: 1, minWidth: 0, padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+                        style=${{ flex: 1, minWidth: 0, padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-edge-border)', borderRadius: 'var(--radius-sm)' }}
                       />
                       ${preview.execution.imageIssue !== null && html`
                         <span role="alert" data-testid="addon-attach-image-unverified" style=${{ color: 'var(--err-fg)', fontSize: 'var(--fs-11)', overflowWrap: 'anywhere' }}>

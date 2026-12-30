@@ -590,9 +590,9 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
                 padding: 'var(--sp-0) var(--sp-2)',
                 borderRadius: 'var(--radius-pill)',
                 fontSize: 'var(--fs-11)',
-                border: `1px solid ${(pausedByUser || pausedByVisibility) ? 'var(--warn-border)' : live ? 'var(--ok-border)' : 'var(--line-2)'}`,
-                background: (pausedByUser || pausedByVisibility) ? 'var(--warn-soft)' : live ? 'var(--ok-soft)' : 'var(--bg-2)',
-                color: (pausedByUser || pausedByVisibility) ? 'var(--warn-fg)' : live ? 'var(--ok-fg)' : 'var(--fg-2)',
+                border: `1px solid ${(pausedByUser || pausedByVisibility) ? 'var(--warn-border)' : live ? 'var(--ok-border)' : 'var(--line-quiet)'}`,
+                background: (pausedByUser || pausedByVisibility) ? 'var(--warn-soft)' : live ? 'var(--ok-soft)' : 'var(--chip-bg)',
+                color: (pausedByUser || pausedByVisibility) ? 'var(--warn-fg)' : live ? 'var(--ok-fg)' : 'var(--chip-fg)',
               }}
             >
               ${canReadLogs && !paused && (connecting || (!live && snapshot.kind === 'loading')) && html`<${InlineSpinner} /> `}
@@ -678,7 +678,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
                 e.currentTarget.blur()
               }
             }}
-            style=${{ flex: '1 1 180px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', fontSize: 'var(--fs-12)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--field-radius, var(--radius-md))' }}
+            style=${{ flex: '1 1 180px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', fontSize: 'var(--fs-12)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-edge-border)', borderRadius: 'var(--field-radius, var(--radius-md))' }}
           />
 
           <button

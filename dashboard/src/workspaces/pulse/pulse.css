@@ -121,7 +121,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
-  padding: var(--sp-4);
+  padding: var(--card-pad);
   border-radius: var(--radius-xl);
   border: 1px solid var(--line-quiet);
   background-color: var(--bg-1);
@@ -285,7 +285,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
-  padding: var(--sp-4);
+  padding: var(--card-pad);
   border-radius: var(--radius-xl);
   border: 1px solid var(--line-quiet);
   background: var(--bg-1);
@@ -740,7 +740,7 @@
 .pulse-empty {
   padding: var(--sp-3);
   border-radius: var(--radius-sm);
-  border: 1px dashed var(--line-1);
+  border: 1px dashed var(--line-quiet);
   color: var(--fg-3);
   font-size: var(--fs-12);
   text-align: center;
@@ -763,8 +763,8 @@
 .pulse-keeper-error-row {
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
+  border: 1px solid var(--line-quiet);
+  background: var(--bg-1);
   color: var(--fg-1);
   font-size: var(--fs-12);
   line-height: var(--lh-body);
@@ -783,8 +783,8 @@
 .pulse-keeper-lane {
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
-  background: var(--bg-1);
+  border: 1px solid var(--line-quiet);
+  background: var(--bg-2);
   min-width: 0;
 }
 

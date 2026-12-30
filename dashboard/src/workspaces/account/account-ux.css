@@ -29,7 +29,7 @@
   align-self: stretch;
   padding: var(--sp-3);
   border-radius: var(--radius-md);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-2);
   font-size: var(--fs-13);
 }
@@ -56,9 +56,10 @@
 .ap-world-access dd {
   margin: 0;
   padding: var(--sp-1) var(--sp-2);
+  border: 1px solid transparent;
   border-radius: var(--chip-radius);
   color: var(--fg-2);
-  background: var(--bg-1);
+  background: var(--chip-bg);
   font-size: var(--fs-12);
 }
 
@@ -141,7 +142,7 @@
   min-width: var(--sp-4);
   height: var(--chip-h);
   padding: 0 var(--sp-1);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-xs);
   background: var(--bg-2);
   color: var(--fg-3);
@@ -166,8 +167,8 @@
   height: var(--chip-h);
   padding: 0 var(--chip-pad-x);
   border-radius: var(--chip-radius);
-  background: var(--bg-2);
-  border: 1px solid var(--line-1);
+  background: var(--chip-bg);
+  border: 1px solid var(--line-quiet);
   color: var(--fg-2);
   font-family: var(--font-mono);
   font-size: var(--fs-11);
@@ -228,7 +229,7 @@
   justify-content: space-between;
   gap: var(--sp-2);
   padding: var(--sp-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-2);
   flex-wrap: wrap;
@@ -353,7 +354,33 @@
   transition: none;
 }
 
+:where(:root[data-contrast="high"]) .ap-world-access dd {
+  border-color: var(--line-1);
+}
+
+:where(:root[data-contrast="high"]) .ap-world-access dd[data-decision="allowed"] {
+  border-color: var(--ok-border);
+}
+
+@media (prefers-contrast: more) {
+  :where(:root:not([data-contrast="normal"])) .ap-world-access dd {
+    border-color: var(--line-1);
+  }
+
+  :where(:root:not([data-contrast="normal"])) .ap-world-access dd[data-decision="allowed"] {
+    border-color: var(--ok-border);
+  }
+}
+
 @media (forced-colors: active) {
+  .ap-entry-scope,
+  .ap-world-access dd,
+  .ap-acct-filter-kbd,
+  .ap-acct-filter-count,
+  .ap-provider-row {
+    border-color: CanvasText;
+  }
+
   .ap-acct-row[data-kbd-cursor="true"],
   .ap-provider-row[data-kbd-cursor="true"] {
     outline: 2px solid Highlight;

@@ -1,0 +1,148 @@
+// A screen as a tree that says how it is laid out and not only where things
+// came to lie, in words that every toolkit has: rows and columns, what hugs and
+// what fills. It is what the code for each of them is written from, and goes out
+// as screen.json for whoever writes for one that is not among them.
+import type { Hex } from '../colour.ts'
+import type { Area } from '../eyes/boxes.ts'
+
+/** How much of a side something takes. */
+export type Size =
+  | { readonly is: 'hug' }
+  | { readonly is: 'fixed'; readonly px: number }
+  /** All that there is. In a row or a column it is what the others leave, shared by these numbers. `from` is what it has before that, where it does not begin with nothing. */
+  | { readonly is: 'fill'; readonly share: number; readonly from?: 'content' | number }
+  /** So much of what holds it, from 0 to 1. */
+  | { readonly is: 'part'; readonly of: number }
+
+export interface Sides { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }
+export type End = 'start' | 'center' | 'end'
+export type Across = End | 'stretch' | 'baseline'
+export type Along = End | 'between' | 'around' | 'evenly'
+
+export interface Stop { readonly at: number; readonly colour: Hex }
+export type Paint =
+  | { readonly is: 'colour'; readonly colour: Hex }
+  /** `angle` is in degrees as CSS has it: 0 goes up, 90 to the right. A stop is at a share of the way, or of the piece that `every` so many px comes again. */
+  | { readonly is: 'linear'; readonly angle: number; readonly stops: readonly Stop[]; readonly every?: number }
+  | { readonly is: 'radial'; readonly x: number; readonly y: number; readonly stops: readonly Stop[] }
+  | { readonly is: 'picture'; readonly picture: string; readonly fit: Fit }
+export type Fit = 'cover' | 'contain' | 'fill' | 'none'
+
+export interface Edge { readonly width: number; readonly colour: Hex; readonly dashed: boolean }
+export interface Edges { readonly top?: Edge; readonly right?: Edge; readonly bottom?: Edge; readonly left?: Edge }
+/** From the top left on, as a clock goes. */
+export type Corners = readonly [number, number, number, number]
+/** `blur` as CSS has it, which is twice the standard deviation. */
+export interface Shade { readonly x: number; readonly y: number; readonly blur: number; readonly spread: number; readonly colour: Hex; readonly inside: boolean }
+/** What is done to something once it is laid out. `x` and `y` of `about` are shares of its box. */
+export interface Turn { readonly degrees: number; readonly scale: number; readonly x: number; readonly y: number; readonly about: { readonly x: number; readonly y: number } }
+
+export interface Look {
+  /** The first one lies on top. */
+  readonly ground: readonly Paint[]
+  readonly edges: Edges
+  readonly corners: Corners
+  readonly shades: readonly Shade[]
+  readonly opacity: number
+  /** What is inside it ends at its edge. */
+  readonly cuts: boolean
+  readonly turn?: Turn
+}
+
+/** How words are set. `size`, `lead` and `tracking` are in px. */
+export interface Type {
+  readonly families: readonly string[]
+  readonly size: number
+  readonly weight: number
+  readonly italic: boolean
+  readonly lead: number
+  readonly tracking: number
+  readonly ink: Hex
+  readonly lined: 'under' | 'through' | undefined
+  /** Every digit is as wide as the others. */
+  readonly even: boolean
+}
+export interface Run { readonly text: string; readonly type: Type; /** Where it leads. */ readonly to?: string; readonly ground?: Hex }
+
+/** What something is, for whoever does not see it. */
+export interface Means {
+  readonly heading?: number
+  readonly button?: true
+  readonly link?: string
+  readonly label?: string
+  /** It only decorates. */
+  readonly silent?: true
+}
+
+export interface Bounds { readonly width?: number; readonly height?: number }
+export interface Placed {
+  /** The mark of the element that it was. None for one that the tree needs and the page has not. */
+  readonly mark?: string
+  /** What its author called it, for a name in code. */
+  readonly called?: string
+  /** Where it lay on this frame, without what turns it. */
+  readonly at?: Area
+  readonly width: Size
+  readonly height: Size
+  readonly least: Bounds
+  readonly most: Bounds
+  /** Its width for one of height, where one of them follows from the other. */
+  readonly ratio?: number
+  /** What it keeps free around itself, and at which of its sides it takes all that is left. */
+  readonly apart: Sides
+  readonly pushes: { readonly top?: true; readonly right?: true; readonly bottom?: true; readonly left?: true }
+  /** Across the row or column that it stands in, where it differs from its siblings. */
+  readonly self?: Across
+  readonly look: Look
+  /** What it keeps free inside, with the width of its edges. */
+  readonly pad: Sides
+  readonly means: Means
+  /** What stands on it, and what stands behind what it holds, out of the row or the column. */
+  readonly over: readonly Free[]
+  readonly under: readonly Free[]
+}
+/** Something that stands at the edges of what it lies on. `held` stays on the screen while the page moves. */
+export interface Free { readonly from: { readonly top?: Inset; readonly right?: Inset; readonly bottom?: Inset; readonly left?: Inset }; readonly held: boolean; readonly node: Node }
+export type Inset = { readonly px: number } | { readonly part: number }
+
+export type Track = Size
+export interface Cell { readonly column: number; readonly row: number; readonly across: number; readonly down: number; readonly x: Across; readonly y: Across; readonly node: Node }
+
+export type Stack = Placed & {
+  readonly is: 'row' | 'column'; readonly gap: number; readonly along: Along; readonly across: Across
+  /** What finds no room goes on in the next line, so far below. */
+  readonly wraps?: number
+  /** It is as wide as what holds it, and what it holds goes on to the side. */
+  readonly scrolls: boolean
+  readonly kids: readonly Node[]
+}
+export type Grid = Placed & { readonly is: 'grid'; readonly columns: readonly Track[]; readonly gapX: number; readonly gapY: number; readonly cells: readonly Cell[] }
+export type Words = Placed & {
+  readonly is: 'words'; readonly runs: readonly Run[]; readonly align: End; readonly rows: number
+  /** It stays in one line, however long that gets. */
+  readonly straight: boolean
+  readonly mostRows?: number
+  /** A line ends only between words, also in Korean. */
+  readonly byWord: boolean
+}
+export type Picture = Placed & { readonly is: 'picture'; readonly picture: string | undefined; readonly fit: Fit }
+export type Drawing = Placed & { readonly is: 'drawing'; readonly svg: string }
+export type FieldKind = 'text' | 'long text' | 'choice' | 'check' | 'one of' | 'range' | 'other'
+export type Field = Placed & { readonly is: 'field'; readonly kind: FieldKind; readonly type: Type; readonly value: string; readonly hint: string; readonly on: boolean }
+export type Node = Stack | Grid | Words | Picture | Drawing | Field
+
+export interface Screen {
+  readonly frame: { readonly width: number; readonly height: number; readonly dark: boolean }
+  readonly lang: string
+  /** What shows where the page has nothing. */
+  readonly ground: Hex
+  readonly body: Node
+  /** What stands at the edges of the screen itself. */
+  readonly over: readonly Free[]
+  readonly under: readonly Free[]
+}
+
+export const NOWHERE: Sides = { top: 0, right: 0, bottom: 0, left: 0 }
+export const BARE: Look = { ground: [], edges: {}, corners: [0, 0, 0, 0], shades: [], opacity: 1, cuts: false }
+export const isBare = ({ ground, edges, corners, shades, opacity, cuts, turn }: Look): boolean =>
+  !ground.length && !Object.keys(edges).length && corners.every(r => !r) && !shades.length && opacity === 1 && !cuts && !turn

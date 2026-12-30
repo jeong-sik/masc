@@ -1,0 +1,230 @@
+// Reads the boxes of a page as a tree of rows, columns and grids.
+import type { Hex } from '../colour.ts'
+import type { Area, Box, Words as Said } from '../eyes/boxes.ts'
+import type { Frame } from '../eyes/look.ts'
+import type { Loss } from '../loss.ts'
+import { liesIn, tracksOf } from './grid.ts'
+import { colourOf, edgeWidths, fitOf, lookOf, type Miss, px } from './looks.ts'
+import { type Across, type Along, BARE, type Field, type FieldKind, type Free, type Means, type Node, NOWHERE, type Placed, type Run, type Screen, type Sides, type Size } from './screen.ts'
+import { acrossOf, alongOf, boundsOf, insetsOf, padOf, type Place, ratioOf, sitsIn, sizeOf } from './sizes.ts'
+import { alignOf, displayOf, isFree, isInline, isSized, isWords, type Piece, piecesOf, tidied, typeOf } from './words.ts'
+
+export const SCREEN_JSON = 'screen.json'
+export interface Given { readonly frame: Frame; /** The name of a picture by its address. */ readonly pictureAt: (address: string) => string | undefined }
+
+type Kid = Box | Said
+type Own<N> = N extends Node ? Omit<N, keyof Placed> : never
+/** What a kind of node has beside what all of them have. */
+type Inner = Own<Node>
+interface Holder { readonly at: Area; readonly edges: Sides; readonly hung: { readonly z: number; readonly order: number; readonly free: Free }[] }
+
+const HUGS: Size = { is: 'hug' }, FILLS: Size = { is: 'fill', share: 1 }
+const FLOW: Place = { among: 'flow', x: 'stretch', y: 'start' }, LINE: Place = { among: 'line', x: 'start', y: 'baseline' }, FREE: Place = { among: 'free', x: 'start', y: 'start' }
+const PLAINLY = { least: {}, most: {}, apart: NOWHERE, pushes: {}, look: BARE, pad: NOWHERE, means: {}, over: [], under: [] } as const
+const EMPTY: Inner = { is: 'column', gap: 0, along: 'start', across: 'stretch', scrolls: false, kids: [] }
+
+const tenth = (n: number) => Math.round(n * 10) / 10
+const isBlank = (kid: Kid): boolean => isWords(kid) && !kid.text.trim()
+const middle = ({ y, h }: Area) => y + h / 2
+const around = (all: readonly Area[]): Area | undefined => {
+  if (!all.length) return undefined
+  const x = Math.min(...all.map(a => a.x)), y = Math.min(...all.map(a => a.y))
+  return { x, y, w: Math.max(...all.map(a => a.x + a.w)) - x, h: Math.max(...all.map(a => a.y + a.h)) - y }
+}
+const flipped = (along: Along): Along => (along === 'start' ? 'end' : along === 'end' ? 'start' : along)
+/** One that has no box of its own gives its place to what it holds. */
+const lifted = (kids: readonly Kid[]): readonly Kid[] => kids.flatMap(kid => (isWords(kid) || displayOf(kid) !== 'contents' ? [kid] : lifted(kid.kids)))
+/** It holds what is taken out of the row or the column inside it. */
+const isHolder = ({ style }: Box): boolean => ['position', 'transform', 'rotate', 'scale', 'translate', 'filter', 'backdrop-filter'].some(p => style[p] !== undefined)
+/** It is there for those who do not see the page, or for the page to know something. */
+const isUnseen = ({ style, at }: Box): boolean => isFree({ style } as Box) && ((at !== undefined && at.w <= 1 && at.h <= 1) || Number(style['opacity'] ?? 1) === 0 || style['visibility'] !== undefined)
+
+function meansOf({ tag, attributes, drawing }: Box): Means {
+  const role = attributes['role'], level = role === 'heading' ? Number(attributes['aria-level'] ?? 2) : Number(/^h([1-6])$/.exec(tag)?.[1] ?? 0), title = drawing && /<title[^>]*>([^<]*)</.exec(drawing)?.[1]
+  const label = attributes['aria-label'] ?? (attributes['alt'] || undefined) ?? title, isButton = tag === 'button' || role === 'button' || (tag === 'input' && /^(submit|button|reset)$/.test(attributes['type'] ?? ''))
+  return {
+    ...(level ? { heading: level } : {}), ...(isButton ? { button: true } : {}), ...(tag === 'a' && attributes['href'] !== undefined ? { link: attributes['href'] } : {}), ...(label ? { label } : {}),
+    ...(attributes['aria-hidden'] === 'true' || attributes['alt'] === '' || (isSized({ tag }) && drawing && !label) ? { silent: true } : {}),
+  }
+}
+
+const KINDS: Readonly<Record<string, FieldKind>> = { checkbox: 'check', radio: 'one of', range: 'range', color: 'other', file: 'other', date: 'other', time: 'other' }
+
+export function screenOf(root: Box, { frame, pictureAt }: Given): { readonly screen: Screen; readonly lost: readonly Loss[] } {
+  const lost = new Map<string, Loss>(), order = new Map<Box, number>()
+  const count = (box: Box): void => { order.set(box, order.size); for (const kid of box.kids) if (!isWords(kid)) count(kid) }
+  count(root)
+  const missAt = ({ mark, tag }: Pick<Box, 'mark' | 'tag'>): Miss => (what, say, outcome = 'dropped') => { const one = { in: SCREEN_JSON, what: `${mark ?? tag}: ${what}`, outcome, say }; lost.set(JSON.stringify(one), one) }
+  const page: Holder = { at: { x: 0, y: 0, w: frame.width, h: frame.height }, edges: NOWHERE, hung: [] }, holders: Holder[] = [page]
+
+  const hang = (box: Box): void => {
+    if (isUnseen(box)) { if (isSized(box)) missAt(box)('a control that nobody sees', 'The page hides it and shows its state by its styles. Only the state of this drawing is here.'); return }
+    const held = box.style['position'] === 'fixed', holder = held ? page : holders.at(-1)!
+    holder.hung.push({ z: Number(box.style['z-index'] ?? 0) || 0, order: order.get(box) ?? 0, free: { from: insetsOf(box, holder), held, node: nodeOf(box, FREE) } })
+  }
+  /** Those that no other node will come to: what stands freely among its things, or inside a line of its words. */
+  const hangIn = (kids: readonly Kid[]): void => { for (const kid of kids) if (!isWords(kid)) { if (isFree(kid)) hang(kid); else if (displayOf(kid) === 'inline' && !isSized(kid) || displayOf(kid) === 'contents') hangIn(kid.kids) } }
+  const hungOf = (holder: Holder | undefined): Pick<Placed, 'over' | 'under'> => {
+    const all = (holder?.hung ?? []).toSorted((a, b) => a.z - b.z || a.order - b.order)
+    return { over: all.filter(h => h.z >= 0).map(h => h.free), under: all.filter(h => h.z < 0).map(h => h.free) }
+  }
+
+  // -- Words, and what stands in a line with them. --
+  const wordsFrom = (runs: readonly Run[], { style }: Box, rows: number): Inner => {
+    const clamp = Number(style['-webkit-line-clamp']), dots = style['text-overflow'] === 'ellipsis', straight = style['text-wrap-mode'] === 'nowrap'
+    return { is: 'words', runs, align: alignOf(style), rows, straight, byWord: style['word-break'] === 'keep-all', ...(clamp ? { mostRows: clamp } : straight && dots ? { mostRows: 1 } : {}) }
+  }
+  const rowsIn = (pieces: readonly Piece[], lead: number): number => {
+    const said = pieces.flatMap(p => ('run' in p && p.at ? [p] : [])), area = around(said.map(p => p.at!)), one = said.find(p => p.rows === 1)?.at?.h ?? lead
+    return said.length === 1 ? said[0]!.rows : area && lead ? Math.max(1, Math.round((area.h - one) / lead) + 1) : 1
+  }
+  /** `inside` is the room that the line has. */
+  const lineOf = (kids: readonly Kid[], box: Box, inside: Area): Inner => {
+    const { style } = box, miss = missAt(box), pieces = piecesOf(kids, { style, to: undefined, ground: undefined, lined: undefined }, miss), align = alignOf(style)
+    if (style['text-indent'] !== undefined) miss('a first line that begins further in', 'All of its lines begin at the same place.')
+    if (!pieces.some(p => 'whole' in p)) {
+      const runs = tidied(pieces.flatMap(p => ('run' in p ? [p.run] : [])))
+      return runs.length ? wordsFrom(runs, box, rowsIn(pieces, runs[0]!.type.lead)) : EMPTY
+    }
+    const nodes: Node[] = []
+    let some: Piece[] = [], last: Area | undefined
+    const put = (node: Node) => {
+      const at = node.at, level = at && last && at.y < last.y + last.h && at.y + at.h > last.y, left = !at ? 0 : level ? at.x - last!.x - last!.w : nodes.length || align !== 'start' ? 0 : at.x - inside.x
+      nodes.push({ ...node, apart: { ...node.apart, left: tenth(left), right: 0 } })
+      last = at ?? last
+    }
+    const say = () => {
+      const runs = tidied(some.flatMap(p => ('run' in p ? [p.run] : []))), at = around(some.flatMap(p => ('run' in p && p.at ? [p.at] : [])))
+      if (runs.length) put({ ...PLAINLY, ...(at ? { at } : {}), width: HUGS, height: HUGS, ...wordsFrom(runs, box, rowsIn(some, runs[0]!.type.lead)) })
+      some = []
+    }
+    for (const piece of pieces) if ('run' in piece) some.push(piece); else { say(); put(nodeOf(piece.whole, LINE)) }
+    say()
+    const placed = nodes.flatMap(n => (n.at ? [n.at] : [])), worded = nodes.filter(n => n.is === 'words'), rows = placed.reduce((n, at, i) => (i && at.y >= placed[i - 1]!.y + placed[i - 1]!.h - 1 ? n + 1 : n), 1)
+    if (worded.some(n => n.is === 'words' && n.rows > 1) && nodes.length > 1) miss('words that go around something', 'What stands in their line stands beside all of them here.', 'approximated')
+    const isLevel = placed.length > 1 && placed.every(at => Math.abs(middle(at) - middle(placed[0]!)) < 1.5)
+    // Without words every thing stands where the line put it.
+    const kept = worded.length ? nodes : nodes.map((n, i) => (n.at && rows === 1 ? { ...n, apart: { ...n.apart, top: tenth(n.at.y - inside.y), bottom: i ? 0 : tenth(Math.max(0, inside.y + inside.h - n.at.y - n.at.h)) } } : n))
+    return { is: 'row', gap: 0, along: align, across: isLevel ? 'center' : worded.length ? 'baseline' : 'start', scrolls: false, ...(rows > 1 ? { wraps: 0 } : {}), kids: kept }
+  }
+
+  // -- Blocks above each other. --
+  const flowOf = (box: Box, inside: Area): Inner => {
+    const kids = lifted(box.kids).filter(kid => isWords(kid) || !isFree(kid))
+    if (kids.every(isInline)) return lineOf(kids, box, inside)
+    const groups: (Box | Kid[])[] = []
+    for (const kid of kids) {
+      const last = groups.at(-1)
+      if (!isWords(kid) && !isInline(kid)) groups.push(kid)
+      else if (Array.isArray(last)) last.push(kid)
+      else groups.push([kid])
+    }
+    let below = inside.y
+    const nodes = groups.flatMap((group): readonly Node[] => {
+      if (!Array.isArray(group)) {
+        const node = nodeOf(group, FLOW), gap = node.at ? node.at.y - below : px(group.style['margin-top'])
+        below = node.at ? node.at.y + node.at.h : below + gap + px(group.style['height'])
+        return [{ ...node, apart: { ...node.apart, top: tenth(gap) } }]
+      }
+      if (group.every(isBlank)) return []
+      const inner = lineOf(group, box, { ...inside, y: below }), seen = around(group.flatMap(k => (k.at ? [k.at] : []))), h = inner.is === 'words' ? inner.rows * inner.runs[0]!.type.lead : seen?.h ?? 0, y = seen ? middle(seen) - h / 2 : below, gap = y - below
+      below = y + h
+      return [{ ...PLAINLY, at: { x: inside.x, y: tenth(y), w: inside.w, h: tenth(h) }, width: FILLS, height: HUGS, ...inner, apart: { ...NOWHERE, top: tenth(gap) } }]
+    })
+    // The room below the last one is its own where nothing else asked for it.
+    const last = groups.at(-1), left = inside.y + inside.h - below, own = last && !Array.isArray(last) ? px(last.style['margin-bottom']) : 0, end = nodes.at(-1)
+    if (end && own > 0 && left > 0.5 && box.asked['height'] === undefined) nodes[nodes.length - 1] = { ...end, apart: { ...end.apart, bottom: tenth(Math.min(left, own)) } }
+    return { ...EMPTY, kids: nodes }
+  }
+
+  // -- Rows and columns, grids, and tables. --
+  /** What stands in a row, a column or a grid: every element, and every piece of words between them. */
+  const thingsIn = (box: Box): readonly (Box | readonly Said[])[] => {
+    const things: (Box | Said[])[] = []
+    for (const kid of lifted(box.kids)) {
+      const last = things.at(-1)
+      if (!isWords(kid)) { if (!isFree(kid)) things.push(kid) }
+      else if (Array.isArray(last)) last.push(kid)
+      else things.push([kid])
+    }
+    const orderOf = (thing: Box | Said[]) => (Array.isArray(thing) ? 0 : px(thing.style['order']))
+    return things.filter(thing => !Array.isArray(thing) || !thing.every(isBlank)).toSorted((a, b) => orderOf(a) - orderOf(b))
+  }
+  const thingOf = (thing: Box | readonly Said[], box: Box, place: Place): Node => {
+    if (!Array.isArray(thing)) return nodeOf(thing as Box, place)
+    const at = around((thing as readonly Said[]).flatMap(w => (w.at ? [w.at] : [])))
+    return { ...PLAINLY, ...(at ? { at } : {}), width: HUGS, height: HUGS, ...lineOf(thing as readonly Said[], box, at ?? page.at) }
+  }
+  const scrollsIn = ({ style }: Box): boolean => /auto|scroll/.test(style['overflow-x'] ?? '')
+  const flexOf = (box: Box): Inner => {
+    const { style } = box, direction = style['flex-direction'] ?? 'row', is = direction.startsWith('column') ? 'column' : 'row', across = acrossOf(style['align-items'], 'stretch'), along = alongOf(style['justify-content'])
+    const place: Place = is === 'row' ? { among: 'row', x: 'start', y: across } : { among: 'column', x: across, y: 'start' }, kids = thingsIn(box).map(thing => thingOf(thing, box, place)), back = direction.endsWith('reverse')
+    const [gap, lines] = is === 'row' ? ['column-gap', 'row-gap'] as const : ['row-gap', 'column-gap'] as const
+    if (is === 'column' && style['flex-wrap'] !== undefined) missAt(box)('a column that goes on beside itself', 'All of it stands in one column.')
+    return { is, gap: px(style[gap]), along: back ? flipped(along) : along, across, ...(style['flex-wrap'] !== undefined && is === 'row' ? { wraps: px(style[lines]) } : {}), scrolls: scrollsIn(box), kids: back ? kids.toReversed() : kids }
+  }
+  const gridOf = (box: Box, inside: Area): Inner => {
+    const { style } = box, gapX = px(style['column-gap']), gapY = px(style['row-gap']), place: Place = { among: 'grid', x: acrossOf(style['justify-items'], 'stretch'), y: acrossOf(style['align-items'], 'stretch') }
+    const cells = thingsIn(box).map((thing, i) => {
+      const node = thingOf(thing, box, place), { apart, at } = node, own = Array.isArray(thing) ? place : { x: sitsIn(thing as Box, 'width', place), y: sitsIn(thing as Box, 'height', place) }
+      const lies = at ? liesIn({ x: at.x - apart.left, y: at.y - apart.top, w: at.w + apart.left + apart.right, h: at.h + apart.top + apart.bottom }, box, inside, { x: gapX, y: gapY }) : { column: 0, row: i, across: 1, down: 1 }
+      return { ...lies, x: own.x, y: own.y, node }
+    })
+    return { is: 'grid', columns: tracksOf(box), gapX, gapY, cells }
+  }
+  const SITS: Readonly<Record<string, Across>> = { top: 'start', bottom: 'end', baseline: 'start' }
+  /** The columns of a table are as wide as what stands in all its rows makes them, so they are told by the shares that they came to. */
+  const tableOf = (box: Box): Inner => {
+    const rowsOf = (kids: readonly Kid[]): Box[] => kids.flatMap(kid => (isWords(kid) ? [] : displayOf(kid) === 'table-row' ? [kid] : /^table-.*group$/.test(displayOf(kid)) ? rowsOf(kid.kids) : []))
+    const rows = rowsOf(box.kids).map((row): Node => {
+      const cells = row.kids.filter((kid): kid is Box => !isWords(kid) && displayOf(kid) === 'table-cell'), first = cells[0]?.at, next = cells[1]?.at
+      if (cells.some(c => (c.attributes['rowspan'] ?? '1') !== '1')) missAt(row)('a cell over several rows', 'It stands in the first of them alone.', 'approximated')
+      const kids = cells.map((cell): Node => ({ ...nodeOf(cell, { among: 'row', x: 'start', y: SITS[cell.style['vertical-align'] ?? ''] ?? 'center' }), width: { is: 'fill', share: cell.at?.w ?? 1 } }))
+      return { ...placedOf(row, FLOW, row.at ?? page.at), ...PLAINLY, look: lookOf(row.style, row.at ?? page.at, pictureAt, missAt(row)), width: FILLS, height: HUGS, is: 'row', gap: first && next ? Math.max(0, tenth(next.x - first.x - first.w)) : 0, along: 'start', across: 'center', scrolls: false, kids }
+    })
+    let below = box.at ? box.at.y + padOf(box.style).top : 0
+    return { ...EMPTY, kids: rows.map(row => { const gap = row.at ? row.at.y - below : 0; below = row.at ? row.at.y + row.at.h : below; return { ...row, apart: { ...NOWHERE, top: Math.max(0, tenth(gap)) } } }) }
+  }
+  const fieldOf = ({ tag, attributes, style }: Box): Inner => {
+    const type = attributes['type'] ?? 'text', kind: FieldKind = tag === 'textarea' ? 'long text' : tag === 'select' ? 'choice' : tag === 'input' ? KINDS[type] ?? 'text' : 'other'
+    return { is: 'field', kind, type: typeOf(style, undefined), value: attributes['value'] ?? '', hint: attributes['placeholder'] ?? '', on: attributes['checked'] !== undefined } satisfies Own<Field>
+  }
+
+  // -- Any of them. --
+  const placedOf = (box: Box, place: Place, area: Area): Omit<Placed, 'over' | 'under'> => {
+    const { style, asked, mark, attributes, tag } = box, miss = missAt(box), width = sizeOf(box, 'width', place, miss), height = sizeOf(box, 'height', place, miss), { among } = place, isPicture = /^(img|svg|video|canvas)$/.test(tag)
+    const ratio = ratioOf(box) ?? (isPicture && width.is !== 'fixed' && asked['height'] === undefined && area.h ? area.w / area.h : undefined), sits = among === 'row' ? sitsIn(box, 'height', place) : among === 'column' ? sitsIn(box, 'width', place) : undefined
+    const margin = (side: keyof Sides) => (among === 'free' || (among === 'flow' && (side === 'top' || side === 'bottom')) ? 0 : asked[`margin-${side}`] === 'auto' ? 0 : px(style[`margin-${side}`]))
+    const called = attributes['id'] ?? attributes['class']?.trim().split(/\s+/)[0], look = lookOf(style, area, pictureAt, miss)
+    if (style['position'] === 'sticky') miss('a place that it holds while the page moves', 'It moves with the page.')
+    return {
+      ...(mark === undefined ? {} : { mark }), ...(called ? { called } : {}), ...(box.at ? { at: box.at } : {}), width, height: ratio !== undefined && isPicture ? HUGS : height, least: boundsOf(box, 'min', miss), most: boundsOf(box, 'max', miss),
+      ...(ratio === undefined ? {} : { ratio }), apart: { top: margin('top'), right: margin('right'), bottom: margin('bottom'), left: margin('left') },
+      pushes: Object.fromEntries((['top', 'right', 'bottom', 'left'] as const).filter(side => asked[`margin-${side}`] === 'auto').map(side => [side, true as const])),
+      ...(sits !== undefined && sits !== (among === 'row' ? place.y : place.x) ? { self: sits } : {}), look: style['visibility'] === undefined ? look : { ...look, opacity: 0 }, pad: padOf(style), means: meansOf(box),
+    }
+  }
+  function innerOf(box: Box, inside: Area): Inner {
+    const { tag, drawing, style, attributes } = box, display = displayOf(box)
+    if (drawing !== undefined) return { is: 'drawing', svg: drawing }
+    if (tag === 'img') return { is: 'picture', picture: pictureAt(attributes['src'] ?? ''), fit: fitOf(style['object-fit']) }
+    if (tag === 'input' && /^(submit|button|reset)$/.test(attributes['type'] ?? '')) return wordsFrom([{ text: attributes['value'] ?? '', type: typeOf(style, undefined) }], box, 1)
+    if (isSized(box) && tag !== 'button') return fieldOf(box)
+    return /flex$/.test(display) ? flexOf(box) : /grid$/.test(display) ? gridOf(box, inside) : /^(inline-)?table$/.test(display) ? tableOf(box) : flowOf(box, inside)
+  }
+  function nodeOf(box: Box, place: Place): Node {
+    const { style } = box, area = box.at ?? { x: 0, y: 0, w: px(style['width']), h: px(style['height']) }, pad = padOf(style), placed = placedOf(box, place, area)
+    const holder: Holder | undefined = isHolder(box) ? { at: area, edges: edgeWidths(style), hung: [] } : undefined
+    if (holder) holders.push(holder)
+    const inner = innerOf(box, { x: area.x + pad.left, y: area.y + pad.top, w: area.w - pad.left - pad.right, h: area.h - pad.top - pad.bottom })
+    hangIn(box.kids)
+    if (holder) holders.pop()
+    return { ...placed, ...hungOf(holder), ...inner }
+  }
+
+  const [first] = root.kids, body = first && !isWords(first) ? first : root, top = nodeOf(body, FLOW), WHITE: Hex = '#ffffff'
+  // The canvas takes the colour of html, or else of body.
+  const ground = colourOf(root.style['background-color']) ?? colourOf(body.style['background-color']) ?? WHITE
+  const look = { ...top.look, ground: top.look.ground.filter(paint => paint.is !== 'colour' || paint.colour !== ground) }
+  return { screen: { frame: { width: frame.width, height: frame.height, dark: frame.dark }, lang: root.attributes['lang'] ?? '', ground, body: { ...top, look, apart: { ...top.apart, top: tenth(body.at?.y ?? 0) } }, ...hungOf(page) }, lost: [...lost.values()] }
+}

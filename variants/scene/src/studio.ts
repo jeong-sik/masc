@@ -1,5 +1,6 @@
 // Draws a sheet and tells its author what came of it.
 import { type A11yCheck, evaluateSemanticA11y } from './a11y.ts'
+import { type Box, FREE, PLAIN, readBoxes } from './eyes/boxes.ts'
 import type { Browser } from './eyes/browser.ts'
 import { allOf, asWritten, draw, type Drawing, type Drawn, type Frame, type Region, type Seen, TALLEST } from './eyes/look.ts'
 import { below, type Below, between } from './between.ts'
@@ -12,7 +13,7 @@ import { toWoff2 } from './cut.ts'
 import { find, type Found } from './eyes/found.ts'
 import type { Prints } from './eyes/prints.ts'
 import type { Written } from './eyes/styles.ts'
-import { MARK, type Part } from './expand.ts'
+import { MARK, OURS, type Part } from './expand.ts'
 import { families, type Family } from './faces.ts'
 import {
   type CustomFontAsset, type CustomFontReport, type FontLoadStatus, type FontStore, type Lacking,
@@ -179,6 +180,8 @@ export interface Scaled extends Sized {
 
 export interface Hand {
   make(job: Job): Promise<Made>
+  /** The boxes of a sheet at a frame with how each was asked to lie, for whoever lays them out without a browser. */
+  boxes(job: Job, frame: Frame): Promise<Box>
   /** What a selector finds on a sheet as it is drawn at a frame. Null for a text that is no selector. */
   find(job: Job, frame: Frame, selector: string): Promise<Found | null>
   /** A sheet at one frame alone: what it is remembered by, but for its prints, and its picture. */
@@ -440,6 +443,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         return { picture: await drawing.picture(region, scale), width: Math.round(region.width * scale), height: Math.round(region.height * scale), scale, region }
       },
       async ({ all: [seen] }) => seen),
+    boxes: (job, frame) => once(job, frame, ({ drawing }) => drawing.run(readBoxes, MARK, OURS, PLAIN, FREE)),
     find: (job, frame, selector) => once(job, frame, ({ drawing }) => drawing.run(find, selector, MARK)),
     during: (job, frame, asked) => once(job, frame, stage => inState(stage, asked)),
     under: (job, frame, asked) => once(job, frame, stage => under(stage, asked)),

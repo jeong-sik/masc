@@ -8,7 +8,8 @@ type delivery = Shared_types.Operator_note.delivery =
       }
 
 type note = Shared_types.Operator_note.t =
-  { text : string
+  { note_id : string option
+  ; text : string
   ; created_at : float
   ; created_by : string
   ; delivery : delivery
@@ -28,6 +29,15 @@ type read_error =
   | Read_unknown_keeper of string
   | No_note
   | Malformed of string
+  | Unavailable
+
+type admission_error =
+  | Read_failed of read_error
+  | Assembly_mismatch
+  | Already_consumed
+  | Replaced
+  | Invalid_turn
+  | Stamp_unconfirmed
 
 let write_error_to_string = function
   | Unknown_keeper keeper -> Printf.sprintf "invalid keeper name: %s" keeper
@@ -45,7 +55,17 @@ let write_error_to_string = function
 let read_error_to_string = function
   | Read_unknown_keeper keeper -> Printf.sprintf "invalid keeper name: %s" keeper
   | No_note -> "this keeper has no operator note"
+  | Unavailable -> "operator note could not be read"
   | Malformed detail -> Printf.sprintf "operator note could not be decoded: %s" detail
+;;
+
+let admission_error_to_string = function
+  | Read_failed e -> read_error_to_string e
+  | Assembly_mismatch -> "the assembled operator note does not match the pending note"
+  | Already_consumed -> "another request already consumed the operator note"
+  | Replaced -> "the operator note changed during request assembly"
+  | Invalid_turn -> "invalid operator note turn"
+  | Stamp_unconfirmed -> "operator note stamp unconfirmed, check the stored note before retrying"
 ;;
 
 let filename = "pending-note.json"
@@ -60,20 +80,21 @@ let path_for config keeper =
 let to_json = Shared_types.Operator_note.to_json
 let of_json = Shared_types.Operator_note.of_json
 
-let save config keeper note =
+let save path note =
+  Fs_compat.save_file_atomic_strict path (Yojson.Safe.to_string (to_json note))
+;;
+
+(* Both writers lock the same sidecar across processes. The note itself
+   is atomically replaced and cannot serve as the lock inode. *)
+let with_note_file ~on_failure config keeper f =
   let path = path_for config keeper in
   try
     Fs_compat.mkdir_p (Filename.dirname path);
-    Fs_compat.save_file_atomic path (Yojson.Safe.to_string (to_json note))
+    File_lock_eio.with_lock path (fun () -> f path)
   with
-  | Eio.Cancel.Cancelled _ as error -> raise error
-  | exn -> Error (Printexc.to_string exn)
+  | Sys_error _ | Unix.Unix_error _ | Eio.Io _ | File_lock_eio.Flock_timeout _ ->
+    Error on_failure
 ;;
-
-(* Saving a note and stamping one are single steps against each other. Without
-   that a note saved while the stamp is written would be overwritten by the
-   stamped copy of the note before it. *)
-let with_note_file config keeper f = File_lock_eio.with_mutex (path_for config keeper) f
 
 let write ~config ~keeper ~text ~created_by =
   if not (Keeper_config.validate_name keeper)
@@ -88,10 +109,19 @@ let write ~config ~keeper ~text ~created_by =
     if bytes > cap
     then Error (Too_large { bytes; max_bytes = cap })
     else (
-      let note = { text; created_at = Time_compat.now (); created_by; delivery = Pending } in
-      match with_note_file config keeper (fun () -> save config keeper note) with
-      | Ok () -> Ok note
-      | Error detail -> Error (Write_failed detail)))
+      let note =
+        { note_id = Some (Random_id.uuid_v7 ())
+        ; text
+        ; created_at = Time_compat.now ()
+        ; created_by
+        ; delivery = Pending
+        }
+      in
+      let on_failure = Write_failed "save unconfirmed, check the stored note before retrying" in
+      with_note_file ~on_failure config keeper (fun path ->
+        match save path note with
+        | Ok () -> Ok note
+        | Error _ -> Error on_failure)))
 ;;
 
 let read ~config ~keeper =
@@ -99,6 +129,7 @@ let read ~config ~keeper =
   then Error (Read_unknown_keeper keeper)
   else (
     match Fs_compat.load_file_opt (path_for config keeper) with
+    | exception (Sys_error _ | Unix.Unix_error _ | Eio.Io _) -> Error Unavailable
     | None -> Error No_note
     | Some contents ->
       (match Yojson.Safe.from_string contents with
@@ -106,45 +137,39 @@ let read ~config ~keeper =
          (match of_json json with
           | Ok note -> Ok note
           | Error message -> Error (Malformed message))
-       | exception Yojson.Json_error message -> Error (Malformed message)))
+       | exception Yojson.Json_error _ -> Error (Malformed "invalid JSON")))
 ;;
 
-(* A consumed note stays on disk as the delivery record. Rendering it again
-   would make a one-turn instruction a standing one, which is the shape this
-   store exists to avoid. *)
 let pending ~config ~keeper =
   match read ~config ~keeper with
-  | Ok ({ delivery = Pending; _ } as note) -> Some note
-  | Ok { delivery = Consumed _; _ }
-  | Error (Read_unknown_keeper _ | No_note | Malformed _) -> None
+  | Ok ({ delivery = Pending; _ } as note) -> Ok (Some note)
+  | Ok { delivery = Consumed _; _ } | Error No_note -> Ok None
+  | Error ((Read_unknown_keeper _ | Malformed _ | Unavailable) as e) -> Error e
 ;;
 
 let mark_consumed ~config ~keeper ~note ~absolute_turn =
-  with_note_file config keeper (fun () ->
-    match read ~config ~keeper with
-    (* Nothing to stamp is the ordinary case; anything else means the note is
-       there and unreadable, which the save arm below already reports. *)
-    | Error No_note -> ()
-    | Error ((Read_unknown_keeper _ | Malformed _) as err) ->
-      Log.Keeper.warn
-        ~keeper_name:keeper
-        "operator note consumption stamp skipped: %s"
-        (read_error_to_string err)
-    | Ok ({ delivery = Pending; _ } as stored)
-      when String.equal stored.text note.text
-           && String.equal stored.created_by note.created_by
-           && Float.equal stored.created_at note.created_at ->
-      let consumed = Consumed { at = Time_compat.now (); turn = absolute_turn } in
-      (match save config keeper { stored with delivery = consumed } with
-       | Ok () -> ()
-       | Error detail ->
-         Log.Keeper.warn
-           ~keeper_name:keeper
-           "operator note consumption stamp failed: %s"
-           detail)
-    (* The operator saved another note after [note] was rendered. This request
-       does not carry it, so it stays for the next one. *)
-    | Ok { delivery = Pending | Consumed _; _ } -> ())
+  if not (Keeper_config.validate_name keeper)
+  then Error (Read_failed (Read_unknown_keeper keeper))
+  else
+    match Shared_types.Json_safe_integer.of_json (`Int absolute_turn) with
+    | Error _ -> Error Invalid_turn
+    | Ok turn when turn < 0 -> Error Invalid_turn
+    | Ok turn ->
+      with_note_file ~on_failure:Stamp_unconfirmed config keeper (fun path ->
+        match read ~config ~keeper with
+        | Error error -> Error (Read_failed error)
+        | Ok { delivery = Consumed _; _ } -> Error Already_consumed
+        | Ok ({ delivery = Pending; _ } as stored) ->
+          if Option.equal String.equal stored.note_id note.note_id
+             && String.equal stored.text note.text
+             && String.equal stored.created_by note.created_by
+             && Float.equal stored.created_at note.created_at
+          then (
+            let delivery = Consumed { at = Time_compat.now (); turn } in
+            match save path { stored with delivery } with
+            | Ok () -> Ok ()
+            | Error _ -> Error Stamp_unconfirmed)
+          else Error Replaced)
 ;;
 
 let render note =
@@ -159,4 +184,19 @@ let render note =
           %s"
          note.created_by
          text)
+;;
+
+let admit_request ~config ~keeper ~note ~blocks ~absolute_turn =
+  let rendered =
+    List.filter_map
+      (fun (id, text) ->
+        if Prompt_block_id.equal id Prompt_block_id.Operator_note then Some text else None)
+      blocks
+  in
+  match note, rendered with
+  | None, [] -> Ok ()
+  | Some ({ delivery = Pending; _ } as note), [block]
+    when Option.equal String.equal (render note) (Some block) ->
+    mark_consumed ~config ~keeper ~note ~absolute_turn
+  | Some { delivery = Pending | Consumed _; _ }, _ | None, _ :: _ -> Error Assembly_mismatch
 ;;

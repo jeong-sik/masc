@@ -215,9 +215,12 @@ let handle_keeper_get_subroutes state req request reqd =
          (`Assoc
             [ "error", `String (Keeper_operator_note.read_error_to_string error) ])
          reqd
-     | Error
-         ((Keeper_operator_note.Read_unknown_keeper _
-          | Keeper_operator_note.Malformed _) as error) ->
+     | Error ((Keeper_operator_note.Malformed _ | Keeper_operator_note.Unavailable) as error) ->
+       Http.Response.json_value ~status:`Internal_server_error
+         (`Assoc
+            [ "error", `String (Keeper_operator_note.read_error_to_string error) ])
+         reqd
+     | Error (Keeper_operator_note.Read_unknown_keeper _ as error) ->
        Http.Response.json_value ~status:`Bad_request
          (`Assoc
             [ "error", `String (Keeper_operator_note.read_error_to_string error) ])

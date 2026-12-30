@@ -1,9 +1,11 @@
 (** One instruction, pending or stamped with the turn it was included in.
-    The Keeper store and TUI use the same fields and byte limit. *)
+    The Keeper store and TUI use the same fields and byte limit.
+    [note_id] is absent only for records written before save IDs. *)
 type delivery = Pending | Consumed of { at : float; turn : int }
 
 type t =
-  { text : string
+  { note_id : string option
+  ; text : string
   ; created_at : float
   ; created_by : string
   ; delivery : delivery

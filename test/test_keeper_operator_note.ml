@@ -6,7 +6,9 @@
    becomes permanent — #26729 — so a note that renders twice is the defect,
    not a cosmetic one. *)
 
-module Note = Masc.Keeper_operator_note
+open Masc
+
+module Note = Keeper_operator_note
 
 let keeper = "test-keeper"
 
@@ -48,13 +50,38 @@ let put ?(keeper = keeper) config text =
   | Error error -> Alcotest.failf "write failed: %s" (Note.write_error_to_string error)
 ;;
 
+let pending config =
+  match Note.pending ~config ~keeper with
+  | Ok note -> note
+  | Error error -> Alcotest.fail (Note.read_error_to_string error)
+;;
+
+let path config =
+  Filename.concat
+    (Filename.dirname (Keeper_types_support.keeper_raw_trace_dir config keeper))
+    "pending-note.json"
+;;
+
+let assemble note =
+  [ Prompt_block_id.Operator_note, Option.get (Note.render note) ]
+;;
+
+let admit ?(keeper = keeper) config note absolute_turn =
+  Note.admit_request ~config ~keeper ~note:(Some note) ~blocks:(assemble note) ~absolute_turn
+;;
+
+let admitted = function
+  | Ok () -> ()
+  | Error error -> Alcotest.fail (Note.admission_error_to_string error)
+;;
+
 (* The whole point. A note reaches one turn and no more; the second turn must
    see nothing, because a note that keeps rendering is a standing rule the
    operator never wrote. *)
 let test_renders_once_then_never_again () =
   with_workspace (fun config ->
     ignore (put config "openssl decision landed; task-195 may resume");
-    (match Note.pending ~config ~keeper with
+    (match pending config with
      | None -> Alcotest.fail "first turn must see the note"
      | Some note ->
        Alcotest.(check bool)
@@ -63,33 +90,121 @@ let test_renders_once_then_never_again () =
          (match Note.render note with
           | Some block -> Astring.String.is_infix ~affix:"task-195 may resume" block
           | None -> false);
-       Note.mark_consumed ~config ~keeper ~note ~absolute_turn:17534);
-    match Note.pending ~config ~keeper with
+       admitted (admit config note 17534));
+    match pending config with
     | None -> ()
     | Some _ -> Alcotest.fail "a consumed note must not render on the next turn")
 ;;
 
-(* mark_consumed used to swallow every read error the same way it swallows
-   "there is no note". An unreadable note then left no trace at all, while the
-   save arm beside it reports its failures. *)
-let test_consumption_is_quiet_only_when_there_is_no_note () =
+let test_read_failures_block_the_request () =
   with_workspace (fun config ->
-    let note = put ~keeper:"another-keeper" config "text" in
-    (* No note: the ordinary case, and nothing to report. *)
-    Note.mark_consumed ~config ~keeper ~note ~absolute_turn:1;
-    (match Note.read ~config ~keeper with
-     | Error Note.No_note -> ()
-     | Error other ->
-       Alcotest.failf "expected No_note, got %s" (Note.read_error_to_string other)
-     | Ok _ -> Alcotest.fail "no note was written");
-    (* An invalid keeper name is a read error, not an absent note. It must not
-       reach the same arm. *)
-    Note.mark_consumed ~config ~keeper:"../escape" ~note ~absolute_turn:2;
-    match Note.read ~config ~keeper:"../escape" with
-    | Error (Note.Read_unknown_keeper _) -> ()
-    | Error other ->
-      Alcotest.failf "expected Read_unknown_keeper, got %s" (Note.read_error_to_string other)
-    | Ok _ -> Alcotest.fail "an invalid keeper name must not read a note")
+    let note = put config "text" in
+    Unix.unlink (path config);
+    (match admit config note 1 with
+     | Error (Note.Read_failed Note.No_note) -> ()
+     | _ -> Alcotest.fail "a missing note cannot be stamped");
+    (match admit ~keeper:"../escape" config note 2 with
+     | Error (Note.Read_failed (Note.Read_unknown_keeper _)) -> ()
+     | _ -> Alcotest.fail "reject an invalid keeper before locking");
+    Unix.mkdir (path config) 0o700;
+    (match Note.pending ~config ~keeper with
+     | Error Note.Unavailable -> ()
+     | _ -> Alcotest.fail "an I/O error is not an absent instruction");
+    Unix.rmdir (path config);
+    Out_channel.with_open_bin (path config) (fun ch -> output_string ch "{");
+    (match Note.pending ~config ~keeper with
+     | Error (Note.Malformed _) -> ()
+     | _ -> Alcotest.fail "a damaged note must stop assembly");
+    match admit config note 3 with
+    | Error (Note.Read_failed (Note.Malformed _)) -> ()
+    | _ -> Alcotest.fail "a damaged note after rendering must stop dispatch")
+;;
+
+let test_only_one_request_can_claim_an_instruction () =
+  with_workspace (fun config ->
+    let note = put config "do this once" in
+    let a, b =
+      Eio.Fiber.pair (fun () -> admit config note 22) (fun () -> admit config note 23)
+    in
+    let winner =
+      match a, b with
+      | Ok (), Error Note.Already_consumed -> 22
+      | Error Note.Already_consumed, Ok () -> 23
+      | _ -> Alcotest.fail "exactly one request must consume this note"
+    in
+    match Note.read ~config ~keeper with
+    | Ok { delivery = Note.Consumed { turn; _ }; _ } ->
+      Alcotest.(check int) "winner owns the stamp" winner turn
+    | _ -> Alcotest.fail "missing consumption stamp")
+;;
+
+let test_stamp_failure_blocks_dispatch_without_losing_the_note () =
+  with_workspace (fun config ->
+    let note = put config "recover me" in
+    let lock = File_lock_eio.lock_file_path (path config) in
+    Unix.unlink lock;
+    Unix.mkdir lock 0o700;
+    (match admit config note 1 with
+     | Error Note.Stamp_unconfirmed -> ()
+     | _ -> Alcotest.fail "the request must stop when it cannot acquire the stamp lock");
+    (match Note.write ~config ~keeper ~text:"overwrite" ~created_by:"alice" with
+     | Error (Note.Write_failed _) -> ()
+     | _ -> Alcotest.fail "replacement must use the same lock as admission");
+    Unix.rmdir lock;
+    admitted (admit config (Option.get (pending config)) 2);
+    match Note.read ~config ~keeper with
+    | Ok { text; delivery = Note.Consumed { turn = 2; _ }; _ } ->
+      Alcotest.(check string) "the original note survived" note.text text
+    | _ -> Alcotest.fail "a later request can stamp the pending note")
+;;
+
+let test_assembly_must_carry_one_matching_block () =
+  with_workspace (fun config ->
+    let note = put config "one instruction" in
+    let attempt ?(absolute_turn = 1) note blocks =
+      Note.admit_request ~config ~keeper ~note ~blocks ~absolute_turn
+    in
+    let reject note blocks =
+      match attempt note blocks with
+      | Error Note.Assembly_mismatch -> ()
+      | _ -> Alcotest.fail "no request may carry an unaccounted note"
+    in
+    let block = assemble note in
+    reject (Some note) [];
+    reject (Some note) [ Prompt_block_id.Operator_note, "different instruction" ];
+    reject (Some note) (block @ block);
+    reject None block;
+    (match attempt ~absolute_turn:(-1) (Some note) block with
+     | Error Note.Invalid_turn -> ()
+     | _ -> Alcotest.fail "invalid turn would make the stamp unreadable");
+    admitted (attempt (Some note) block);
+    admitted (attempt None []))
+;;
+
+let test_same_author_and_bytes_in_a_new_save () =
+  with_workspace (fun config ->
+    let old = put config "repeat" in
+    let next = put config "repeat" in
+    (* Isolate identity from clock resolution. *)
+    let earlier = { old with created_at = next.created_at } in
+    (match admit config earlier 1 with
+     | Error Note.Replaced -> ()
+     | _ -> Alcotest.fail "repeated bytes at the same time still belong to a new save");
+    admitted (admit config next 2))
+;;
+
+let test_legacy_record_can_be_consumed_once () =
+  with_workspace (fun config ->
+    let note = put config "old record" in
+    let legacy = { note with note_id = None } in
+    Out_channel.with_open_bin (path config) (fun ch ->
+      output_string ch (Yojson.Safe.to_string (Note.to_json legacy)));
+    let waiting = Option.get (pending config) in
+    Alcotest.(check (option string)) "no invented identity" None waiting.note_id;
+    admitted (admit config waiting 17);
+    match admit config waiting 18 with
+    | Error Note.Already_consumed -> ()
+    | _ -> Alcotest.fail "a legacy stamp must prevent replay")
 ;;
 
 (* Deleting the note on consumption would make these two states identical, and
@@ -97,7 +212,7 @@ let test_consumption_is_quiet_only_when_there_is_no_note () =
 let test_consumption_leaves_a_delivery_record () =
   with_workspace (fun config ->
     let note = put config "note text" in
-    Note.mark_consumed ~config ~keeper ~note ~absolute_turn:4242;
+    admitted (admit config note 4242);
     match Note.read ~config ~keeper with
     | Error error ->
       Alcotest.failf
@@ -116,13 +231,15 @@ let test_a_note_saved_while_the_request_is_built_is_still_delivered () =
   with_workspace (fun config ->
     ignore (put config "deploy to staging");
     let rendered =
-      match Note.pending ~config ~keeper with
+      match pending config with
       | Some note -> note
       | None -> Alcotest.fail "the first note must be pending"
     in
     ignore (put config "stop, do not deploy");
-    Note.mark_consumed ~config ~keeper ~note:rendered ~absolute_turn:7;
-    match Note.pending ~config ~keeper with
+    (match admit config rendered 7 with
+     | Error Note.Replaced -> ()
+     | _ -> Alcotest.fail "the superseded assembly must not be sent");
+    match pending config with
     | Some note ->
       Alcotest.(check string) "the next request carries it" "stop, do not deploy" note.text
     | None -> Alcotest.fail "a note no request carried was marked as delivered")
@@ -136,8 +253,8 @@ let test_no_note_and_consumed_note_are_different_answers () =
      | Error error ->
        Alcotest.failf "expected No_note, got %s" (Note.read_error_to_string error));
     let note = put config "text" in
-    Note.mark_consumed ~config ~keeper ~note ~absolute_turn:1;
-    match Note.read ~config ~keeper, Note.pending ~config ~keeper with
+    admitted (admit config note 1);
+    match Note.read ~config ~keeper, pending config with
     | Ok _, None -> ()
     | Ok _, Some _ -> Alcotest.fail "consumed note must not be pending"
     | Error _, _ -> Alcotest.fail "consumed note must still read")
@@ -149,7 +266,7 @@ let test_writing_replaces_rather_than_queues () =
   with_workspace (fun config ->
     ignore (put config "first");
     ignore (put config "second");
-    match Note.pending ~config ~keeper with
+    match pending config with
     | None -> Alcotest.fail "a fresh note must be pending"
     | Some note -> Alcotest.(check string) "only the latest survives" "second" note.text)
 ;;
@@ -159,9 +276,9 @@ let test_writing_replaces_rather_than_queues () =
 let test_new_note_after_consumption_is_deliverable () =
   with_workspace (fun config ->
     let first = put config "first" in
-    Note.mark_consumed ~config ~keeper ~note:first ~absolute_turn:1;
+    admitted (admit config first 1);
     ignore (put config "second");
-    match Note.pending ~config ~keeper with
+    match pending config with
     | Some note -> Alcotest.(check string) "the new note is pending" "second" note.text
     | None -> Alcotest.fail "a note written after a consumed one must be deliverable")
 ;;
@@ -187,11 +304,13 @@ let test_never_invent_the_creator_or_consume_an_unrelated_note () =
   with_workspace (fun config ->
     let text = "the same instruction" in
     let original = Note.write ~config ~keeper ~text ~created_by:"alice" |> Result.get_ok in
-    Note.mark_consumed ~config ~keeper ~note:{ original with created_by = "other" } ~absolute_turn:7;
+    (match admit config { original with created_by = "other" } 7 with
+     | Error Note.Replaced -> ()
+     | _ -> Alcotest.fail "mismatched author must block the request");
     (match Note.write ~config ~keeper ~text ~created_by:" " with
      | Error Note.Missing_author -> ()
      | Error _ | Ok _ -> Alcotest.fail "cannot store an anonymous operator note");
-    match Note.pending ~config ~keeper with
+    match pending config with
     | Some note -> Alcotest.(check string) "original author still waiting" "alice" note.created_by
     | None -> Alcotest.fail "wrong note was consumed")
 
@@ -214,8 +333,18 @@ let () =
   Alcotest.run
     "keeper operator note"
     [ ( "lifetime"
-      , [ Alcotest.test_case "consumption is quiet only when there is no note" `Quick
-            test_consumption_is_quiet_only_when_there_is_no_note
+      , [ Alcotest.test_case "read failures stop assembly and dispatch" `Quick
+            test_read_failures_block_the_request
+        ; Alcotest.test_case "only one request owns the stamp" `Quick
+            test_only_one_request_can_claim_an_instruction
+        ; Alcotest.test_case "failed admission preserves the note" `Quick
+            test_stamp_failure_blocks_dispatch_without_losing_the_note
+        ; Alcotest.test_case "admission checks the assembled blocks" `Quick
+            test_assembly_must_carry_one_matching_block
+        ; Alcotest.test_case "a new save has its own identity" `Quick
+            test_same_author_and_bytes_in_a_new_save
+        ; Alcotest.test_case "legacy records also resist replay" `Quick
+            test_legacy_record_can_be_consumed_once
         ; Alcotest.test_case "renders once then never again" `Quick
             test_renders_once_then_never_again
         ; Alcotest.test_case "consumption leaves a delivery record" `Quick

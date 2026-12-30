@@ -8,6 +8,7 @@ import {
   formatLosslessJson,
   isHugeText,
   parseApprovalPayload,
+  type UnformattableReason,
 } from '../../components/common/approval-payload-view'
 import { useCopyFeedback } from '../../components/common/use-copy-feedback'
 import { isCommandJsonKey, isSecretJsonKey } from '../../components/primitives/structured-payload'
@@ -104,6 +105,29 @@ export function GateInputPreview({ input, inputMasked, original, ...view }: Inpu
   `
 }
 
+type RawOnlyReason = UnformattableReason | 'forced_raw'
+
+type FormattedView =
+  | { readonly kind: 'formatted'; readonly element: ReactElement }
+  | { readonly kind: 'raw_only'; readonly reason: RawOnlyReason }
+
+const RAW_REASON_TITLE: Readonly<Record<RawOnlyReason, string>> = {
+  not_json: 'JSON 형식이 아니어서 원문 그대로 표시합니다.',
+  duplicate_key: '중복 키가 있어 원문 그대로 표시합니다.',
+  non_plain_key: '표준 키 형식이 아니어서 원문 그대로 표시합니다.',
+  non_object: '객체 형식이 아니어서 원문 그대로 표시합니다.',
+  forced_raw: '원문 그대로 표시합니다.',
+}
+
+interface PreviewViewState {
+  readonly key: string
+  readonly revision: number
+  readonly revealed: boolean
+  readonly mode: 'pretty' | 'raw'
+  readonly wrap: boolean
+  readonly rawExpanded: boolean
+}
+
 function InputPreview({
   masked,
   original,
@@ -118,44 +142,76 @@ function InputPreview({
   readonly original: string | null
 }) {
   const sectionRef = useRef<HTMLElement | null>(null)
-  const payloadKey = `${masked}\0${original ?? ''}`
+  const payloadKey = JSON.stringify([
+    masked,
+    original,
+    whole?.masked ?? null,
+    whole?.original ?? null,
+  ])
 
-  const [revealedState, setRevealedState] = useState<{ readonly key: string; readonly value: boolean } | null>(null)
-  const revealed = original !== null && revealedState?.key === payloadKey && revealedState.value
+  const [viewState, setViewState] = useState<PreviewViewState>(() => ({
+    key: payloadKey,
+    revision: 0,
+    revealed: false,
+    mode: 'pretty',
+    wrap: true,
+    rawExpanded: false,
+  }))
 
-  const [modeState, setModeState] = useState<{ readonly key: string; readonly mode: 'pretty' | 'raw' } | null>(null)
-  const mode: 'pretty' | 'raw' = modeState?.key === payloadKey ? modeState.mode : 'pretty'
+  let activeView = viewState
+  if (viewState.key !== payloadKey) {
+    activeView = {
+      key: payloadKey,
+      revision: viewState.revision + 1,
+      revealed: false,
+      mode: 'pretty',
+      wrap: true,
+      rawExpanded: false,
+    }
+    setViewState(activeView)
+  }
 
-  const [wrapState, setWrapState] = useState<{ readonly key: string; readonly wrap: boolean } | null>(null)
-  const wrap = wrapState?.key === payloadKey ? wrapState.wrap : true
-
-  const [rawExpandedState, setRawExpandedState] = useState<{ readonly key: string; readonly expanded: boolean } | null>(null)
-  const rawExpanded = rawExpandedState?.key === payloadKey ? rawExpandedState.expanded : false
+  const revealed = original !== null && activeView.revealed
+  const mode = activeView.mode
+  const wrap = activeView.wrap
+  const rawExpanded = activeView.rawExpanded
 
   const { feedback: copyFeedback, copy } = useCopyFeedback<string>({ durationMs: 1600, recordFailure: true })
 
-  const formatted = useMemo(() => {
-    if (formatMasked === null) return null
-    if (typeof formatMasked === 'function') return formatMasked(masked)
+  const formattedView: FormattedView = useMemo(() => {
+    if (formatMasked === null) return { kind: 'raw_only', reason: 'forced_raw' }
+    if (typeof formatMasked === 'function') {
+      const element = formatMasked(masked)
+      return element !== null
+        ? { kind: 'formatted', element }
+        : { kind: 'raw_only', reason: 'forced_raw' }
+    }
     const parsed = parseApprovalPayload(masked)
-    if (parsed.kind === 'unformattable') return null
-    return html`<${ApprovalPayloadView} key=${masked} parsed=${parsed} />`
-  }, [formatMasked, masked])
+    if (parsed.kind === 'unformattable') {
+      return { kind: 'raw_only', reason: parsed.reason }
+    }
+    return {
+      kind: 'formatted',
+      element: html`<${ApprovalPayloadView} key=${activeView.revision} parsed=${parsed} />`,
+    }
+  }, [formatMasked, masked, activeView.revision])
+
+  const formatted = formattedView.kind === 'formatted' ? formattedView.element : null
 
   const effectiveDrawRaw = drawRaw ?? drawnText
   const rawText = revealed ? original : masked
   const drawnWire = useMemo(() => effectiveDrawRaw(rawText), [effectiveDrawRaw, rawText])
   const rawIndented = useMemo(() => formatLosslessJson(rawText), [rawText])
 
-  const showPretty = Boolean(formatted) && !revealed && mode === 'pretty'
-  const showSyntaxRaw = Boolean(formatted) && !revealed && mode === 'raw' && rawIndented !== null
+  const showPretty = formatted !== null && !revealed && mode === 'pretty'
+  const showSyntaxRaw = formatted !== null && !revealed && mode === 'raw' && rawIndented !== null
   const isRawWireOnly = !showPretty && !showSyntaxRaw
 
   const showRawExpand = showSyntaxRaw
     ? isHugeText(rawIndented)
     : isRawWireOnly && isHugeText(rawText)
 
-  const copyKey = `${payloadKey}\0${revealed ? '1' : '0'}`
+  const copyKey = `${activeView.revision}:${revealed ? '1' : '0'}`
   const activeCopyFeedback = copyFeedback?.key === copyKey ? copyFeedback : null
   const copyLabel = activeCopyFeedback === null ? '복사' : activeCopyFeedback.ok ? '복사됨' : '복사 안 됨'
 
@@ -183,15 +239,26 @@ function InputPreview({
       data-testid=${testId}
     >
       <div className="aip-bar">
-        <span className="kp-block-sublabel">${label}</span>
+        <div className="aip-bar-left">
+          <span className="kp-block-sublabel">${label}</span>
+          ${!revealed && formattedView.kind === 'raw_only' && html`
+            <span
+              className="aip-badge aip-badge--raw"
+              data-raw-reason=${formattedView.reason}
+              title=${RAW_REASON_TITLE[formattedView.reason]}
+            >
+              원문 표시
+            </span>
+          `}
+        </div>
         <div className="aip-actions">
-          ${formatted && !revealed && html`
+          ${formatted !== null && !revealed && html`
             <div className="ap-viewseg aip-mode-seg" role="group" aria-label="표시 형식">
               <button
                 type="button"
                 className=${`ap-viewbtn aip-seg-btn ${mode === 'pretty' ? 'on' : ''}`}
                 aria-pressed=${mode === 'pretty'}
-                onClick=${() => setModeState({ key: payloadKey, mode: 'pretty' })}
+                onClick=${() => setViewState({ ...activeView, mode: 'pretty' })}
               >
                 보기 좋게
               </button>
@@ -199,7 +266,7 @@ function InputPreview({
                 type="button"
                 className=${`ap-viewbtn aip-seg-btn ${mode === 'raw' ? 'on' : ''}`}
                 aria-pressed=${mode === 'raw'}
-                onClick=${() => setModeState({ key: payloadKey, mode: 'raw' })}
+                onClick=${() => setViewState({ ...activeView, mode: 'raw' })}
               >
                 원문 JSON
               </button>
@@ -210,7 +277,7 @@ function InputPreview({
               type="button"
               className="btn-ghost btn-compact aip-action-btn"
               aria-pressed=${wrap}
-              onClick=${() => setWrapState({ key: payloadKey, wrap: !wrap })}
+              onClick=${() => setViewState({ ...activeView, wrap: !wrap })}
             >
               줄바꿈
             </button>
@@ -220,7 +287,7 @@ function InputPreview({
               type="button"
               className="btn-ghost btn-compact aip-action-btn"
               aria-expanded=${rawExpanded}
-              onClick=${() => setRawExpandedState({ key: payloadKey, expanded: !rawExpanded })}
+              onClick=${() => setViewState({ ...activeView, rawExpanded: !rawExpanded })}
             >
               ${rawExpanded ? '기본 높이' : '전체 높이'}
             </button>
@@ -238,7 +305,7 @@ function InputPreview({
               type="button"
               className="btn-ghost btn-compact aip-action-btn"
               aria-pressed=${revealed}
-              onClick=${() => setRevealedState({ key: payloadKey, value: !revealed })}
+              onClick=${() => setViewState({ ...activeView, revealed: !revealed })}
             >
               ${revealed ? '민감값 숨기기' : '민감값 표시'}
             </button>
@@ -282,7 +349,7 @@ function InputPreview({
           <summary>요청 전체</summary>
           <div className="aip-details-body">
             ${!revealed && parsedWhole && parsedWhole.kind !== 'unformattable' ? html`
-              <${ApprovalPayloadView} key=${wholeText} parsed=${parsedWhole} />
+              <${ApprovalPayloadView} key=${activeView.revision} parsed=${parsedWhole} />
               <details className="aip-details aip-details--nested">
                 <summary>전체 원문</summary>
                 <div className="aip-details-body">

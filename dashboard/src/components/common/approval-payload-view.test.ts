@@ -47,6 +47,8 @@ describe('parseApprovalPayload and formatLosslessJson', () => {
     const shortIds = [...view.container.querySelectorAll('.ap-short-id code')]
       .map((node) => node.getAttribute('title'))
     expect(shortIds).toEqual([fingerprint, scope])
+    expect(view.container.querySelector('[data-field="fingerprint"] dt')?.textContent).toContain('요청 지문')
+    expect(view.container.querySelector('[data-field="scope"] dt')?.textContent).toContain('승인 범위')
 
     // Inline toggle exposes exact wire string token of double-encoded JSON string.
     const rawStrBtn = view.getByRole('button', { name: '문자열 원문' })
@@ -57,6 +59,11 @@ describe('parseApprovalPayload and formatLosslessJson', () => {
     fireEvent.click(view.getByRole('button', { name: '구조 보기' }))
     expect(view.container.querySelector('[data-field="content"] dd')?.textContent)
       .toBe('첫 문단입니다.\n\n둘째 문단입니다.')
+    cleanup()
+
+    // Non-envelope tool arguments with a `scope` field do not receive the envelope-only "승인 범위" label.
+    const searchArgs = render(html`<${ApprovalPayloadView} source=${JSON.stringify({ query: 'foo', scope: 'workspace' })} />`)
+    expect(searchArgs.container.querySelector('[data-field="scope"] dt')?.textContent?.trim()).toBe('scope')
   })
 
   it('rejects duplicate keys (outer or nested) to lossless raw fallback and hardens outsideTextQuestion', () => {
@@ -117,8 +124,8 @@ describe('parseApprovalPayload and formatLosslessJson', () => {
     })
   })
 
-  it('preserves exact 64-bit integer digits, quotes ambiguous strings, and renders explicit empty/null tokens', () => {
-    const json = '{"big":9223372036854775807,"boolStr":"true","empty":"","padded":" x ","arrStr":"[1]","emptyObj":{},"emptyArr":[],"nil":null,"flag":false,"secret":"[REDACTED]"}'
+  it('preserves exact 64-bit integer digits, quotes ambiguous strings and trailing newlines, and renders explicit empty/null tokens', () => {
+    const json = '{"big":9223372036854775807,"boolStr":"true","empty":"","padded":" x ","arrStr":"[1]","plainCmd":"cmd","trailingNlCmd":"cmd\\n","items":["cmd","cmd\\n"],"emptyObj":{},"emptyArr":[],"nil":null,"flag":false,"secret":"[REDACTED]"}'
     const view = render(html`<${ApprovalPayloadView} source=${json} />`)
     const fieldText = (name: string) => view.container.querySelector(`[data-field="${name}"] dd`)?.textContent
 
@@ -127,6 +134,12 @@ describe('parseApprovalPayload and formatLosslessJson', () => {
     expect(fieldText('empty')).toBe('""')
     expect(fieldText('padded')).toBe('" x "')
     expect(fieldText('arrStr')).toBe('"[1]"')
+    expect(fieldText('plainCmd')).toBe('cmd')
+    expect(fieldText('trailingNlCmd')).toBe('"cmd\\n"')
+    expect(fieldText('plainCmd')).not.toBe(fieldText('trailingNlCmd'))
+    const itemPills = [...view.container.querySelectorAll('[data-field="items"] .aip-pill')]
+      .map((node) => node.textContent)
+    expect(itemPills).toEqual(['cmd', '"cmd\\n"'])
     expect(fieldText('emptyObj')).toBe('{}')
     expect(fieldText('emptyArr')).toBe('[]')
     expect(fieldText('nil')).toBe('null')
@@ -163,11 +176,14 @@ describe('parseApprovalPayload and formatLosslessJson', () => {
   })
 
   it('falls back cleanly for depth > 3, malformed outer/inner JSON, non-JSON strings, empty {}, and expands huge payloads without truncation', () => {
-    // Depth > 3 lossless raw fallback.
+    // Depth > 3 lossless raw fallback explicitly marked as raw JSON fallback.
     const deep = '{"l1":{"l2":{"l3":{"l4":{"leaf":9007199254740993}}}}}'
     const deepView = render(html`<${ApprovalPayloadView} source=${deep} />`)
-    expect(deepView.container.querySelector('[data-field="l4"] .aip-text-block')?.textContent)
-      .toContain('"leaf": 9007199254740993')
+    const deepBlock = deepView.container.querySelector('[data-field="l4"] .aip-text-block')
+    expect(deepBlock?.textContent).toContain('"leaf": 9007199254740993')
+    expect(deepBlock?.getAttribute('data-raw-fallback')).toBe('true')
+    expect(deepView.container.querySelector('[data-field="l4"] .aip-badge--raw')?.textContent)
+      .toBe('원문 JSON · 깊이 제한')
     cleanup()
 
     // Invalid nested JSON string renders as plain readable text.
@@ -183,14 +199,30 @@ describe('parseApprovalPayload and formatLosslessJson', () => {
     expect(emptyView.container.textContent).toBe('함께 보내는 값이 없습니다.')
     cleanup()
 
-    // Malformed / non-JSON shell string renders clean <pre> fallback + copy button.
+    // Malformed / non-JSON shell string renders clean <pre> fallback + raw badge + copy button.
     const nonJson = 'curl -H Cookie:[REDACTED] https://example.test; ./run.sh'
     const rawFallback = render(html`
       <${ApprovalInputPreview} source=${nonJson} label="도구 인자" testId="non-json" />
     `)
     expect(rawFallback.container.querySelector('dl')).toBeNull()
     expect(rawFallback.container.querySelector('pre')?.textContent).toBe(nonJson)
+    expect(rawFallback.container.querySelector('.aip-badge--raw')?.textContent).toBe('원문 표시')
+    expect(rawFallback.container.querySelector('.aip-badge--raw')?.getAttribute('data-raw-reason')).toBe('not_json')
     expect(rawFallback.getByRole('button', { name: '복사' })).toBeTruthy()
+    cleanup()
+
+    // Duplicate-key fallback also shows explicit raw-only badge.
+    const dupFallback = render(html`
+      <${GateInputPreview}
+        input=${'{"id":1,"id":2}'}
+        inputMasked=${false}
+        original=${null}
+        label="입력 페이로드"
+        testId="dup-raw"
+      />
+    `)
+    expect(dupFallback.container.querySelector('.aip-badge--raw')?.textContent).toBe('원문 표시')
+    expect(dupFallback.container.querySelector('.aip-badge--raw')?.getAttribute('data-raw-reason')).toBe('duplicate_key')
     cleanup()
 
     // Huge 5000-char payload keeps full text in DOM (zero silent truncation) and toggles height.
@@ -208,7 +240,7 @@ describe('parseApprovalPayload and formatLosslessJson', () => {
     expect(hugeView.getByRole('button', { name: '기본 높이' }).getAttribute('aria-expanded')).toBe('true')
   })
 
-  it('copies masked text while unrevealed, original only while revealed, and resets view state on item switch', async () => {
+  it('copies masked text while unrevealed, original only while revealed, and resets state across A -> B -> A and whole updates', async () => {
     const writeText = vi.fn(async () => {})
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -217,6 +249,8 @@ describe('parseApprovalPayload and formatLosslessJson', () => {
 
     const maskedA = '{"command":"deploy --token [REDACTED]","target":"prod"}'
     const originalA = '{"command":"deploy --token real-secret-A","target":"prod"}'
+    const wholeA1 = { masked: '{"tool":"exec","arguments":"[REDACTED]","seq":1}', original: '{"tool":"exec","arguments":"secret-1","seq":1}' }
+    const wholeA2 = { masked: '{"tool":"exec","arguments":"[REDACTED]","seq":2}', original: '{"tool":"exec","arguments":"secret-2","seq":2}' }
     const maskedB = '{"command":"echo ok","target":"staging"}'
     const originalB = '{"command":"echo secret-B","target":"staging"}'
 
@@ -225,6 +259,7 @@ describe('parseApprovalPayload and formatLosslessJson', () => {
         input=${maskedA}
         inputMasked=${true}
         original=${originalA}
+        whole=${wholeA1}
         label="입력 페이로드"
         testId="state-reset"
       />
@@ -237,6 +272,8 @@ describe('parseApprovalPayload and formatLosslessJson', () => {
     // Toggle to Raw JSON mode and wrap off.
     fireEvent.click(view.getByRole('button', { name: '원문 JSON' }))
     expect(view.getByRole('button', { name: '원문 JSON' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(view.getByRole('button', { name: '줄바꿈' }))
+    expect(view.getByRole('button', { name: '줄바꿈' }).getAttribute('aria-pressed')).toBe('false')
     expect(view.container.querySelector('.aip-raw-code .tok-key')?.textContent).toBe('"command"')
 
     // Reveal original, then copy copies original.
@@ -245,12 +282,36 @@ describe('parseApprovalPayload and formatLosslessJson', () => {
     fireEvent.click(view.getByRole('button', { name: '복사' }))
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(originalA))
 
-    // Switching to another item resets revealed, mode, and copy feedback cleanly.
+    // Updating `whole` alone resets revealed, mode, and wrap back to defaults.
+    view.rerender(html`
+      <${GateInputPreview}
+        input=${maskedA}
+        inputMasked=${true}
+        original=${originalA}
+        whole=${wholeA2}
+        label="입력 페이로드"
+        testId="state-reset"
+      />
+    `)
+    expect(view.container.textContent).not.toContain('real-secret-A')
+    expect(view.container.textContent).not.toContain('secret-2')
+    expect(view.getByRole('button', { name: '보기 좋게' }).getAttribute('aria-pressed')).toBe('true')
+    expect(view.getByRole('button', { name: '민감값 표시' }).getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(view.getByRole('button', { name: '원문 JSON' }))
+    expect(view.getByRole('button', { name: '줄바꿈' }).getAttribute('aria-pressed')).toBe('true')
+
+    // Mutate state on A again, switch to B, then return to A (A -> B -> A round-trip must stay reset).
+    fireEvent.click(view.getByRole('button', { name: '줄바꿈' }))
+    expect(view.getByRole('button', { name: '줄바꿈' }).getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(view.getByRole('button', { name: '민감값 표시' }))
+    expect(view.getByRole('button', { name: '민감값 숨기기' }).getAttribute('aria-pressed')).toBe('true')
+
     view.rerender(html`
       <${GateInputPreview}
         input=${maskedB}
         inputMasked=${true}
         original=${originalB}
+        whole=${null}
         label="입력 페이로드"
         testId="state-reset"
       />
@@ -259,5 +320,21 @@ describe('parseApprovalPayload and formatLosslessJson', () => {
     expect(view.getByRole('button', { name: '보기 좋게' }).getAttribute('aria-pressed')).toBe('true')
     expect(view.getByRole('button', { name: '민감값 표시' }).getAttribute('aria-pressed')).toBe('false')
     expect(view.container.querySelector('[data-field="target"] dd')?.textContent).toBe('staging')
+
+    view.rerender(html`
+      <${GateInputPreview}
+        input=${maskedA}
+        inputMasked=${true}
+        original=${originalA}
+        whole=${wholeA2}
+        label="입력 페이로드"
+        testId="state-reset"
+      />
+    `)
+    expect(view.container.textContent).not.toContain('real-secret-A')
+    expect(view.getByRole('button', { name: '보기 좋게' }).getAttribute('aria-pressed')).toBe('true')
+    expect(view.getByRole('button', { name: '민감값 표시' }).getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(view.getByRole('button', { name: '원문 JSON' }))
+    expect(view.getByRole('button', { name: '줄바꿈' }).getAttribute('aria-pressed')).toBe('true')
   })
 })

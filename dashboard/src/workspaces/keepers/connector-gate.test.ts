@@ -264,6 +264,35 @@ describe('connector timeline Gate decisions', () => {
     expect(preview.querySelector('pre')?.textContent).toBe(input)
   })
 
+  it('shows the held tool name, effect, and sources above arguments for outside_text gates without opening disclosures', async () => {
+    const args = JSON.stringify({ channel_id: 'C08DEPLOY', content: '공지 첫 줄\n\n둘째 줄' })
+    const envelope = JSON.stringify({
+      tool: 'keeper_surface_post',
+      arguments: args,
+      fingerprint: 'a'.repeat(64),
+      effect: 'posts_elsewhere',
+      sources: ['slack_account', 'bot_app'],
+      scope: 'b'.repeat(64),
+    })
+    const view = mountCards({
+      queue: [{ ...request, tool_name: 'outside_text_auto', input: 'RAW_INPUT', input_masked: false, original_input: null }],
+      input: envelope,
+    })
+    const card = within(await view.findByRole('article', { name: request.id }))
+    const summary = card.getByTestId('ct-outside-text')
+    expect(summary.closest('details')).toBeNull()
+    expect(summary.textContent).toContain('keeper_surface_post')
+    expect(summary.textContent).toContain('다른 대화에 게시')
+    expect(summary.textContent).toContain('Slack · 봇')
+
+    const preview = card.getByTestId('ct-tool-args')
+    expect(preview.querySelector('[data-field="channel_id"] dd')?.textContent).toBe('C08DEPLOY')
+    expect(preview.querySelector('[data-field="content"] dd')?.textContent).toBe('공지 첫 줄\n\n둘째 줄')
+    const whole = [...preview.querySelectorAll('details')]
+      .find((details) => details.querySelector(':scope > summary')?.textContent === '요청 전체')!
+    expect(whole.querySelector('pre')?.textContent).toBe(envelope)
+  })
+
   it('offers human decisions for queued manual requests and leaves judging requests read-only', async () => {
     const pending = { ...request, input: {}, input_preview: '{}', input_masked: false, original_input: null }
     const view = mountCards({ queue: [pending, { ...pending, id: 'gate-2', phase: 'judging', summary_status: 'pending' }] })

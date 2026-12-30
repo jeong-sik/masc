@@ -57,3 +57,31 @@ export function outsideTextQuestion(operation: string, inputJson: string | null)
       : [],
   }
 }
+
+export interface OutsideTextEnvelope {
+  readonly held: OutsideTextQuestion | null
+  readonly input: string | null
+  readonly original: string | null
+  readonly whole: { readonly masked: string; readonly original: string | null } | null
+}
+
+/** Resolves an `outside_text` / `outside_text_auto` Gate envelope into its held call's
+ *  arguments, matching original arguments, and whole envelope for disclosure. */
+export function resolveOutsideTextEnvelope(
+  operation: string,
+  maskedInput: string | null,
+  originalInput: string | null,
+  preparsed?: OutsideTextQuestion | null,
+): OutsideTextEnvelope {
+  const held = preparsed !== undefined ? preparsed : outsideTextQuestion(operation, maskedInput)
+  const args = held?.args ?? null
+  if (args === null || maskedInput === null) {
+    return { held, input: maskedInput, original: originalInput, whole: null }
+  }
+  return {
+    held,
+    input: args,
+    original: outsideTextQuestion(operation, originalInput)?.args ?? originalInput,
+    whole: { masked: maskedInput, original: originalInput },
+  }
+}

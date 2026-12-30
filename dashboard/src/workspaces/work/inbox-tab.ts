@@ -120,7 +120,7 @@ import { ApprovalInputPreview, GateInputPreview } from './approval-input-preview
 import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
 import { SettingsLink } from '../settings/settings-link'
 import { cableHandoverText, readCableHandover } from './cable-handover'
-import { outsideTextQuestion } from './outside-text-question'
+import { outsideTextQuestion, resolveOutsideTextEnvelope } from './outside-text-question'
 import { AddonAskDetail, AddonAskRow, placeOfAddonAsk } from './inbox-addon-asks'
 import './inbox.css'
 import { ASK_OVER } from './ask-answer'
@@ -1723,16 +1723,18 @@ export function InboxTab(props: WorkspaceViewProps) {
             `}
             ${selectedEntry.item.rationale && html`<${MarkdownContent} class="wk-prose" text=${selectedEntry.item.rationale} />`}
             ${selectedEntry.item.input && (() => {
-              const heldArgs = selectedEntry.item.outsideText?.args ?? null
-              const originalInput = heldArgs !== null
-                ? (outsideTextQuestion(selectedEntry.item.toolName, selectedEntry.item.originalInput)?.args ?? selectedEntry.item.originalInput)
-                : selectedEntry.item.originalInput
+              const envelope = resolveOutsideTextEnvelope(
+                selectedEntry.item.toolName,
+                selectedEntry.item.input,
+                selectedEntry.item.originalInput,
+                selectedEntry.item.outsideText,
+              )
               return html`
                 <${GateInputPreview} key=${selectedEntry.key}
-                  input=${heldArgs ?? selectedEntry.item.input}
+                  input=${envelope.input!}
                   inputMasked=${selectedEntry.item.inputMasked}
-                  original=${originalInput}
-                  whole=${heldArgs !== null ? { masked: selectedEntry.item.input, original: selectedEntry.item.originalInput } : null}
+                  original=${envelope.original}
+                  whole=${envelope.whole}
                   label="입력 페이로드"
                   testId="inbox-gate-input"
                 />

@@ -24,6 +24,14 @@
   min-width: 0;
 }
 
+.aip-bar-left {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  min-width: 0;
+}
+
 .aip-actions {
   display: inline-flex;
   flex-wrap: wrap;
@@ -270,6 +278,12 @@
   color: var(--info-fg);
 }
 
+.aip-badge--raw {
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+  color: var(--fg-2);
+}
+
 .aip-text-wrap {
   display: flex;
   flex-direction: column;
@@ -303,12 +317,21 @@
   line-height: 1.5;
 }
 
+.aip-text-block[data-raw-fallback="true"] {
+  border-inline-start: 2px solid var(--line-2);
+}
+
 .aip-text-block[data-scrollable="true"] {
   max-height: 22rem;
   overflow: auto;
 }
 
-.aip-text-block[data-expanded="true"] {
+.aip-root[data-density="compact"] .aip-text-block[data-scrollable="true"] {
+  max-height: 12rem;
+}
+
+.aip-text-block[data-expanded="true"],
+.aip-root[data-density="compact"] .aip-text-block[data-expanded="true"] {
   max-height: none;
 }
 
@@ -337,6 +360,7 @@
   font-size: var(--fs-12);
   line-height: 1.35;
   max-width: 100%;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
@@ -398,6 +422,13 @@
   min-width: 0;
 }
 
+.aip-array-head {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
 .aip-array-index {
   font-family: var(--font-mono);
   font-size: var(--fs-11);
@@ -405,6 +436,7 @@
   font-variant-numeric: tabular-nums;
 }
 
+.aip-root .wk-code-preview,
 .aip-root .aip-raw-code {
   margin: 0;
   padding: var(--sp-2) var(--sp-3);
@@ -423,13 +455,22 @@
   overflow-wrap: anywhere;
 }
 
+.aip-root[data-density="compact"] .wk-code-preview,
+.aip-root[data-density="compact"] .aip-raw-code {
+  max-height: 12rem;
+  padding: var(--sp-1) var(--sp-2);
+  font-size: var(--fs-11);
+}
+
 .aip-root .aip-raw-code[data-wrap="false"] {
   white-space: pre;
   overflow-wrap: normal;
 }
 
 .aip-root .aip-raw-code[data-expanded="true"],
-.aip-root .wk-code-preview[data-expanded="true"] {
+.aip-root .wk-code-preview[data-expanded="true"],
+.aip-root[data-density="compact"] .aip-raw-code[data-expanded="true"],
+.aip-root[data-density="compact"] .wk-code-preview[data-expanded="true"] {
   max-height: none;
 }
 
@@ -502,6 +543,7 @@
   }
   .aip-badge--redacted,
   .aip-badge--info,
+  .aip-badge--raw,
   .aip-pill {
     border: 1px solid CanvasText;
   }

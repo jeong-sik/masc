@@ -37,8 +37,6 @@ export const argumentLabels: ReadonlyMap<string, string> = new Map([
   ['tool', '도구'],
   ['effect', '하려는 일'],
   ['sources', '출처'],
-  ['fingerprint', '요청 지문'],
-  ['scope', '승인 범위'],
   ['command', '명령'],
   ['cmd', '명령'],
   ['sql', 'SQL'],
@@ -46,6 +44,11 @@ export const argumentLabels: ReadonlyMap<string, string> = new Map([
   ['surface', '채널'],
   ['arguments', '인자'],
   ['payload', '페이로드'],
+])
+
+const ENVELOPE_LABELS: ReadonlyMap<string, string> = new Map([
+  ['fingerprint', '요청 지문'],
+  ['scope', '승인 범위'],
 ])
 
 const STRICT_JSON_OPTIONS = {
@@ -233,10 +236,12 @@ export interface ScalarPillItem {
   readonly display: string
 }
 
+export type RawJsonFallbackReason = 'max_depth' | 'unstructured'
+
 export type ApprovalArrayItem =
   | { readonly kind: 'object'; readonly entries: readonly ApprovalFieldEntry[] }
   | { readonly kind: 'scalar'; readonly valueKind: ScalarValueKind; readonly display: string }
-  | { readonly kind: 'raw_json'; readonly raw: string; readonly wire: string }
+  | { readonly kind: 'raw_json'; readonly raw: string; readonly wire: string; readonly reason: RawJsonFallbackReason }
 
 export type ApprovalFieldKind =
   | { readonly kind: 'text'; readonly value: string; readonly monospace: boolean }
@@ -255,7 +260,7 @@ export type ApprovalFieldKind =
       readonly fromJsonString: boolean
       readonly rawStringToken?: string
     }
-  | { readonly kind: 'raw_json'; readonly raw: string; readonly wire: string }
+  | { readonly kind: 'raw_json'; readonly raw: string; readonly wire: string; readonly reason: RawJsonFallbackReason }
 
 export interface ApprovalFieldEntry {
   readonly key: string
@@ -279,9 +284,8 @@ function classifyScalarNode(source: string, node: Node): ScalarPillItem {
   if (decoded === '[REDACTED]' && raw === '"[REDACTED]"') {
     return { valueKind: 'redacted', display: '[REDACTED]' }
   }
-  const text = decoded.replace(/(?<!\n)\n+$/, '')
-  if (!readsAsAnother(text) && withCodes(text) === text) {
-    return { valueKind: 'string', display: text }
+  if (!readsAsAnother(decoded) && withCodes(decoded) === decoded) {
+    return { valueKind: 'string', display: decoded }
   }
   return { valueKind: 'string', display: raw }
 }
@@ -349,7 +353,8 @@ function classifyArrayItem(source: string, child: Node, depth: number, maxDepth:
       return { kind: 'object', entries: classifyEntries(source, fields, depth + 1, maxDepth) }
     }
   }
-  return { kind: 'raw_json', raw: formatLosslessJson(wire) ?? wire, wire }
+  const reason: RawJsonFallbackReason = depth > maxDepth ? 'max_depth' : 'unstructured'
+  return { kind: 'raw_json', raw: formatLosslessJson(wire) ?? wire, wire, reason }
 }
 
 function classifyField(
@@ -373,9 +378,8 @@ function classifyField(
     const unwrapped = tryUnwrapJsonString(wire, decoded, depth, maxDepth)
     if (unwrapped !== null) return unwrapped
 
-    const text = decoded.replace(/(?<!\n)\n+$/, '')
-    const safeUnquoted = !readsAsAnother(text) && withCodes(text) === text
-    const shown = safeUnquoted ? text : wire
+    const safeUnquoted = !readsAsAnother(decoded) && withCodes(decoded) === decoded
+    const shown = safeUnquoted ? decoded : wire
     if (shown.includes('\n') || shown.length >= LONG_SCALAR_CHARS) {
       return { kind: 'text', value: shown, monospace: mono || !safeUnquoted }
     }
@@ -406,7 +410,7 @@ function classifyField(
       return { kind: 'pills', items: children.map((child) => classifyScalarNode(source, child)) }
     }
     if (depth > maxDepth) {
-      return { kind: 'raw_json', raw: formatLosslessJson(wire) ?? wire, wire }
+      return { kind: 'raw_json', raw: formatLosslessJson(wire) ?? wire, wire, reason: 'max_depth' }
     }
     return {
       kind: 'nested_array',
@@ -421,7 +425,8 @@ function classifyField(
       return { kind: 'scalar', valueKind: 'empty', display: '{}', monospace: true }
     }
     if (depth > maxDepth || !fields || !hasPlainKeys(fields)) {
-      return { kind: 'raw_json', raw: formatLosslessJson(wire) ?? wire, wire }
+      const reason: RawJsonFallbackReason = depth > maxDepth ? 'max_depth' : 'unstructured'
+      return { kind: 'raw_json', raw: formatLosslessJson(wire) ?? wire, wire, reason }
     }
     return {
       kind: 'nested_object',
@@ -430,7 +435,7 @@ function classifyField(
     }
   }
 
-  return { kind: 'raw_json', raw: formatLosslessJson(wire) ?? wire, wire }
+  return { kind: 'raw_json', raw: formatLosslessJson(wire) ?? wire, wire, reason: 'unstructured' }
 }
 
 function classifyEntries(
@@ -438,13 +443,16 @@ function classifyEntries(
   fields: ReadonlyMap<string, Node>,
   depth: number,
   maxDepth: number,
+  isGateEnvelope = false,
 ): readonly ApprovalFieldEntry[] {
   const entries: ApprovalFieldEntry[] = []
   for (const [key, node] of fields) {
+    const field = classifyField(source, key, node, depth, maxDepth)
+    const envelopeLabel = (isGateEnvelope || field.kind === 'short_id') ? ENVELOPE_LABELS.get(key) : undefined
     entries.push({
       key,
-      label: argumentLabels.get(key) ?? null,
-      field: classifyField(source, key, node, depth, maxDepth),
+      label: argumentLabels.get(key) ?? envelopeLabel ?? null,
+      field,
     })
   }
   return entries
@@ -476,7 +484,8 @@ export function parseApprovalPayload(
     return { kind: 'unformattable', reason: 'non_plain_key' }
   }
   const maxDepth = opts?.maxDepth ?? DEFAULT_MAX_DEPTH
-  return { kind: 'fields', entries: classifyEntries(source, fields, 1, maxDepth) }
+  const isGateEnvelope = fields.has('tool') && fields.has('effect')
+  return { kind: 'fields', entries: classifyEntries(source, fields, 1, maxDepth, isGateEnvelope) }
 }
 
 // ── Syntax-highlighted lossless JSON code block ──────────────────────────
@@ -514,9 +523,11 @@ export function LosslessJsonCode({
 function ExpandableTextBlock({
   text,
   monospace,
+  rawFallback = false,
 }: {
   readonly text: string
   readonly monospace: boolean
+  readonly rawFallback?: boolean
 }) {
   const huge = isHugeText(text)
   const [expanded, setExpanded] = useState(false)
@@ -526,6 +537,7 @@ function ExpandableTextBlock({
       <div
         className="aip-text-block"
         data-mono=${monospace ? 'true' : undefined}
+        data-raw-fallback=${rawFallback ? 'true' : undefined}
         data-scrollable=${huge ? 'true' : undefined}
         data-expanded=${huge && expanded ? 'true' : undefined}
       >
@@ -616,12 +628,19 @@ function FieldRow({ entry }: { readonly entry: ApprovalFieldEntry }) {
             <ol className="aip-array-list">
               ${field.items.map((item, idx) => html`
                 <li key=${idx} className="aip-array-item">
-                  <span className="aip-array-index">#${idx + 1}</span>
+                  <span className="aip-array-head">
+                    <span className="aip-array-index">#${idx + 1}</span>
+                    ${item.kind === 'raw_json' && html`
+                      <span className="aip-badge aip-badge--raw" data-raw-reason=${item.reason}>
+                        ${item.reason === 'max_depth' ? '원문 JSON · 깊이 제한' : '원문 JSON'}
+                      </span>
+                    `}
+                  </span>
                   ${item.kind === 'object'
                     ? html`<${FieldList} entries=${item.entries} />`
                     : item.kind === 'scalar'
                       ? html`<${ScalarValue} valueKind=${item.valueKind} display=${item.display} monospace=${item.valueKind !== 'string'} />`
-                      : html`<${ExpandableTextBlock} text=${item.raw} monospace=${true} />`}
+                      : html`<${ExpandableTextBlock} text=${item.raw} monospace=${true} rawFallback=${true} />`}
                 </li>
               `)}
             </ol>
@@ -629,7 +648,7 @@ function FieldRow({ entry }: { readonly entry: ApprovalFieldEntry }) {
         `
         break
       case 'raw_json':
-        body = html`<${ExpandableTextBlock} text=${field.raw} monospace=${true} />`
+        body = html`<${ExpandableTextBlock} text=${field.raw} monospace=${true} rawFallback=${true} />`
         break
     }
   }
@@ -652,6 +671,13 @@ function FieldRow({ entry }: { readonly entry: ApprovalFieldEntry }) {
             >
               ${showRawString ? '구조 보기' : '문자열 원문'}
             </button>
+          </span>
+        `}
+        ${field.kind === 'raw_json' && html`
+          <span className="aip-dt-meta">
+            <span className="aip-badge aip-badge--raw" data-raw-reason=${field.reason}>
+              ${field.reason === 'max_depth' ? '원문 JSON · 깊이 제한' : '원문 JSON'}
+            </span>
           </span>
         `}
       </dt>

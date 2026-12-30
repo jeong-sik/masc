@@ -157,6 +157,7 @@ async def late(station,start,children):
         try:
             process=await asyncio.create_subprocess_exec(sys.executable,"-B","scripts/radio-aircheck.py",
                "--port",str(station.port),"--channel","main","--seconds","8","--out",target,
+               "--max-channel-silence-seconds",".5","--max-mono-loss-db","1",
                stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
             children.append(process)
             output,log=await asyncio.wait_for(process.communicate(),60)
@@ -166,6 +167,8 @@ async def late(station,start,children):
                 rep=json.loads(output)
                 row["comparison"]=rep["audio_comparison"]
                 row["measurement_seconds"]=rep["measurement_seconds"]
+                row["checks"]=rep["programme_check"]
+                assert row["checks"]["within_limits"]
                 row["video"]=next(v for v in rep["tv"]["streams"] if v["codec_type"]=="video")
         except Exception as exc:
             row["exception"]=repr(exc)
@@ -196,6 +199,19 @@ async def radio(client,station,children):
     # No waits, extra frames or audio conversion in the clock observer.
     from studio_hls import Simulcast
     previous_sample=Simulcast._sample
+    # Measure the deployed path without decoding the signal twice. Hold
+    # each immutable half second once, and collect costs on this sender.
+    from studio_sound import StereoMeter
+    previous_add=StereoMeter.add
+    windows=[]
+    costs=[]
+    def observe_meter(meter,block,end_frame):
+        before=time.thread_time_ns()
+        peak=previous_add(meter,block,end_frame)
+        costs.append(time.thread_time_ns()-before)
+        if not end_frame%meter.window:windows.append(meter.latest)
+        return peak
+    StereoMeter.add=observe_meter
     events=[]
     previous_cue=None
     async def observe_input(simulcast,due,previous,slate):
@@ -282,6 +298,7 @@ async def radio(client,station,children):
             o=s["output"]
             assert o["state"]=="live" and o["playlists"]==links and s["viewers"]>=1
             log_silence(o)
+            assert o["stereo_input"]==windows[o["frames"]//15-1]
             rows.append(dict(at=round(at-start,3),status_ms=round((time.monotonic()-at)*1000,3),frames=o["frames"],
                 source=s["accepted"],painted=s["painted"],skipped=s["skipped"],hold=o["held_frames"],bars=o["slate_frames"],
                 silence=o["silent_blocks"],cap=o["input_fps_limit"],reductions=o["input_reductions"],
@@ -332,6 +349,18 @@ async def radio(client,station,children):
     log_silence(current["output"],final=True)
     await expect("end","closed")
     Simulcast._sample=previous_sample
+    StereoMeter.add=previous_add
+    fees=percentile([x/1000 for x in costs])
+    assert len(windows)==len(costs)//15 and len(windows)>=total*2
+    assert all(r["end_frame"]==15*(i+1) for i,r in enumerate(windows))
+    pops=[r for r in windows if r.get("low")]
+    mean=sum(costs)/1000/len(costs)
+    summary=dict(sha=os.environ["SOURCE"],frames=len(costs),windows=len(windows),signals=len(pops),
+                 matched_status=len(rows),mean_thread_us=mean,thread_us=fees,process_s=sum(costs)/1e9)
+    print("measured channels",summary,flush=True)
+    save("stereo-receipts.json",dict(summary=summary,windows=windows))
+    assert not pops and all(r["low_windows"]==0 and r["last_low"] is None for r in windows)
+    assert all(r["checks"]["within_limits"] for r in recorder_runs)
     save("input-events.json",events)
     print("input hits",len(events),events[:3],events[-1:],flush=True)
     console.stdin.close()

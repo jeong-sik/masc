@@ -45,6 +45,10 @@ async function run(){
       const [label,hz]=command.split("/");
       await desk.waitForFunction(v=>document.querySelector("#now").textContent.includes(v),hz+" Hz");
       const row=await desk.evaluate(()=>({caption:document.querySelector("#now").textContent,
+          meter:document.querySelector("#stereo-input:not([hidden])") ? {
+            db:[...document.querySelectorAll("#stereo-input meter")].map(e=>e.value),
+            low:document.querySelector("#low-input").textContent,history:document.querySelector("#low-history").textContent
+          }:null,
           encoder:document.querySelector("#encoder-state")?.dataset.mode,
           output:document.querySelector("#hls-state").dataset.state,scene:document.querySelector("#sending-scene").textContent}));
       assert.equal(row.output,"live");

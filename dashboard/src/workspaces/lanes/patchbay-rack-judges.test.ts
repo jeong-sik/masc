@@ -3,9 +3,13 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, fireEvent, waitFor, within } from '@testing-library/react'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
+import { inJack, moduleAddrKey, outJack } from '../../lib/patchbay-address'
 import { validatePatchSlug } from '../../lib/patchbay-slug'
 import {
   isPanelSeat,
+  panelWirings,
+  parseInJack,
+  parseOutJack,
   collectionInputs,
   removeUtilityFromPatch,
   renderPatchToml,
@@ -152,87 +156,113 @@ describe('the model graph of a patch', () => {
     expect(cables).toContainEqual(expect.objectContaining({ from: 'panel:workshop.out.settled', to: 'addon:run1/wkbl.in.act:publish_card' }))
   })
 
-  const trioTemplate = () => {
-    const trio = shippedPatchTemplates.find((template) => template.templateId === 'fusion-trio')
-    if (!trio) throw new Error('No panel template to open')
-    return trio
+  function editableFlow() {
+    for (const template of shippedPatchTemplates) {
+      const { patch } = template
+      const [flow] = panelWirings(patch.utilities, patch.cables)
+      if (!flow || flow.seats.length !== patch.utilities.length) continue
+      const { seats, inside, input, output, preset } = flow
+      if (!input || !output) continue
+      const link = (a: PatchbayUtility, b: PatchbayUtility) => inside.find(c =>
+        c.fromJack === outJack(moduleAddrKey({ kind: 'utility', id: a.id }), 'fire')
+        && c.toJack === inJack(moduleAddrKey({ kind: 'utility', id: b.id }), 'trigger'))
+      const final = seats.find(s => s.kind === 'MODEL' && link(s, output))
+      if (!final) continue
+      const brief = seats.find(s => s.kind === 'COLLECT' && link(s, final))
+      if (!brief || brief.kind !== 'COLLECT') continue
+      for (const answers of seats) {
+        if (answers.kind !== 'COLLECT' || answers.id === brief.id || answers.minAnswered !== 1) continue
+        const ids = collectionInputs(answers, seats, inside).answers
+        if (ids.length < 2) continue
+        const first = seats.find(s => s.kind === 'MODEL' && ids.includes(s.id) && link(input, s))
+        if (!first) continue
+        const start = link(input, first)!
+        const join = link(first, answers)!
+        return { template, patch, preset, first, input, output, answers, brief, final, start, join }
+      }
+    }
+    throw new Error('Expected an editable flow with independent replies and a final writing call')
   }
 
   it('keeps the input and output together and lets an ordinary final call be removed', () => {
-    const trio = trioTemplate().patch
-    expect(removeUtilityFromPatch(trio, 'final').utilities.some((u) => u.id === 'final')).toBe(false)
-    for (const id of ['input', 'output']) {
-      expect(trio.utilities.some((u) => u.id === id)).toBe(true)
-      expect(removeUtilityFromPatch(trio, id)).toBe(trio)
-    }
+    const { patch, input, output, final } = editableFlow()
+    expect(removeUtilityFromPatch(patch, final.id).utilities.some(u => u.id === final.id)).toBe(false)
+    for (const { id } of [input, output]) expect(removeUtilityFromPatch(patch, id)).toBe(patch)
   })
 
-  it.each([false, true])('removes the shipped trio only after confirmation, with a second panel = %s', async (paired) => {
-    const trio = trioTemplate().patch
+  it.each([false, true])('removes the selected panel only after confirmation, with a second panel = %s', async (paired) => {
+    const { patch, preset, first, input, final, output } = editableFlow()
+    const peer = `${preset}-b`
     // The second panel shares the seat names and the board. Give it distinct module and cable IDs.
-    const peerJack = (jack: string) => jack.replace('panel:trio.', 'panel:trio-b.').replace('utility:', 'utility:b-')
-    const peerSeats = paired ? trio.utilities.filter(isPanelSeat).map((seat) => ({
-      ...seat, panelPreset: 'trio-b', id: `b-${seat.id}`,
+    const peerJack = (jack: string) => {
+      const endpoint = parseOutJack(jack)?.owner ?? parseInJack(jack)?.target
+      if (endpoint?.kind === 'panel') return jack.replace(moduleAddrKey(endpoint), `panel:${peer}`)
+      if (endpoint?.kind === 'utility') return jack.replace(moduleAddrKey(endpoint), `utility:b-${endpoint.id}`)
+      return jack
+    }
+    const peerSeats = paired ? patch.utilities.filter(isPanelSeat).map((seat) => ({
+      ...seat, panelPreset: peer, id: `b-${seat.id}`,
     })) : []
-    const peerCables = paired ? trio.cables.map((cable) => ({
+    const peerCables = paired ? patch.cables.map((cable) => ({
       ...cable, id: `b-${cable.id}`, fromJack: peerJack(cable.fromJack), toJack: peerJack(cable.toJack),
     })) : []
     const snapshot = makeFixtureSnapshot({ operatorAuthority: true })
     const ordinary = snapshot.patches[0]!
-    const mixed = { bayId: 'mixed', title: 'Review', modules: ['utility:review-gate', 'walk:trio'] }
+    const mixed = { bayId: 'mixed', title: 'Review', modules: ['utility:review-gate', `walk:${preset}`] }
     const kept = { bayId: 'kept', title: 'Release', modules: ['utility:release-gate'] }
     const remaining: PatchbayPatch = {
       ...ordinary, enabled: false,
-      mounted: ['keeper:asker', 'walk:trio', ...(paired ? ['panel:trio-b', 'utility:b-input'] : [])],
+      mounted: ['keeper:asker', `walk:${preset}`, ...(paired ? [`panel:${peer}`, `utility:b-${input.id}`] : [])],
       bays: [mixed, kept],
       utilities: [...ordinary.utilities, ...peerSeats],
       cables: [...ordinary.cables, ...peerCables],
-      walks: [{ id: 'trio', keeper: 'b-1', tools: [], memory: 'digest', review: null, instructions: 'Check changes.' }],
+      walks: [{ id: preset, keeper: 'b-1', tools: [], memory: 'digest', review: null, instructions: 'Check changes.' }],
       judges: [{ id: 'post-check', order: null, instructions: 'Check the post.' }],
       outsideText: [{ keeper: 'b-1', writers: ['guest'], ask: ['runs_code'] }],
     }
     const expected = parseToml(renderPatchToml(remaining))
     const combined: PatchbayPatch = {
       ...remaining,
-      mounted: [...trio.mounted!, 'utility:proposal', ...remaining.mounted!],
+      mounted: [`panel:${preset}`, `utility:${first.id}`, ...remaining.mounted!],
       bays: [
-        { ...mixed, modules: ['panel:trio', ...mixed.modules, 'utility:input'] },
-        { bayId: 'panel', title: 'Panel', modules: ['utility:final', 'utility:output'] },
+        { ...mixed, modules: [`panel:${preset}`, ...mixed.modules, `utility:${input.id}`] },
+        { bayId: 'panel', title: 'Panel', modules: [`utility:${final.id}`, `utility:${output.id}`] },
         kept,
       ],
-      utilities: [...trio.utilities, ...remaining.utilities],
-      cables: [...trio.cables, ...remaining.cables],
+      utilities: [...patch.utilities, ...remaining.utilities],
+      cables: [...patch.cables, ...remaining.cables],
     }
     const saved: Array<{ id: string; toml: string }> = []
     await mountRack({ ...snapshot, patches: [{ ...combined, toml: renderPatchToml(combined) }] }, { savedCalls: saved })
     const rack = within(container)
     const click = (el: Element) => act(async () => { fireEvent.click(el) })
     const seats = () => within(rack.getByTestId('pb-model-seats'))
-    const name = 'trio 흐름 전체 삭제'
+    const name = `${preset} 흐름 전체 삭제`
     const confirm = () => within(seats().getByRole('dialog', { name }))
     expect(seats().queryByRole('button', { name, hidden: true })).toBeNull()
     await startEditing(container)
     await click(rack.getByTestId('pb-model-seats').querySelector('summary')!)
+    const added = 'new-reader'
     await act(async () => {
-      fireEvent.input(within(rack.getByTestId('pb-model-flow-trio')).getByLabelText('모듈 ID'), { target: { value: 'new-reader' } })
+      fireEvent.input(within(rack.getByTestId(`pb-model-flow-${preset}`)).getByLabelText('모듈 ID'), { target: { value: added } })
     })
-    await click(rack.getByTestId('pb-add-compare-trio'))
+    await click(rack.getByTestId(`pb-add-compare-${preset}`))
     await click(seats().getByRole('button', { name }))
     await click(confirm().getByRole('button', { name: '취소' }))
-    expect(rack.getByTestId('pb-model-seat-new-reader')).toBeTruthy()
-    expect(rack.getByTestId('pb-jack-panel:trio.in.deliberate')).toBeTruthy()
-    await click(rack.getByTestId('pb-jack-utility:proposal.out.fire'))
+    expect(rack.getByTestId(`pb-model-seat-${added}`)).toBeTruthy()
+    expect(rack.getByTestId(`pb-jack-panel:${preset}.in.deliberate`)).toBeTruthy()
+    await click(rack.getByTestId(`pb-jack-utility:${first.id}.out.fire`))
     expect(armedStrip()).not.toBeNull()
     await click(seats().getByRole('button', { name }))
     await click(confirm().getByRole('button', { name: '흐름 전체 삭제' }))
     expect(armedStrip()).toBeNull()
-    expect(rack.queryByTestId('pb-model-seat-new-reader')).toBeNull()
-    expect(rack.queryByTestId('pb-jack-panel:trio.in.deliberate')).toBeNull()
+    expect(rack.queryByTestId(`pb-model-seat-${added}`)).toBeNull()
+    expect(rack.queryByTestId(`pb-jack-panel:${preset}.in.deliberate`)).toBeNull()
     if (paired) {
-      expect(seats().getByRole('button', { name: 'trio-b 흐름 전체 삭제' })).toBeTruthy()
-      expect(rack.getByTestId('pb-jack-panel:trio-b.in.deliberate')).toBeTruthy()
+      expect(seats().getByRole('button', { name: `${peer} 흐름 전체 삭제` })).toBeTruthy()
+      expect(rack.getByTestId(`pb-jack-panel:${peer}.in.deliberate`)).toBeTruthy()
     } else {
-      expect(rack.queryByTestId('pb-model-flow-trio')).toBeNull()
+      expect(rack.queryByTestId(`pb-model-flow-${preset}`)).toBeNull()
       expect(rack.getByTestId('pb-add-flow')).toBeTruthy()
     }
     expect(saved).toEqual([])
@@ -250,7 +280,7 @@ describe('the model graph of a patch', () => {
   it('requires confirmation before the last step of an incomplete flow takes its dock and cables with it', async () => {
     const saved: Array<{ id: string; toml: string }> = []
     const snapshot = blankRackSnapshot()
-    const trio = trioTemplate().patch
+    const { patch: example, preset, first, answers, join } = editableFlow()
     const keptBay = { bayId: 'shared', title: 'Shared', modules: ['panel:other'] }
     const kept: PatchbayPatch = {
       ...snapshot.patches[0]!, enabled: false, operatorAuthority: true,
@@ -259,39 +289,39 @@ describe('the model graph of a patch', () => {
     }
     const draft: PatchbayPatch = {
       ...kept,
-      utilities: [...kept.utilities, ...trio.utilities.filter((u) => u.id === 'proposal' || u.id === 'answers')],
-      mounted: ['panel:other', 'panel:trio', 'utility:proposal'],
+      utilities: [...kept.utilities, first, answers],
+      mounted: ['panel:other', `panel:${preset}`, `utility:${first.id}`],
       bays: [
-        { ...keptBay, modules: ['panel:other', 'panel:trio'] },
-        { bayId: 'model', title: 'Model', modules: ['utility:proposal'] },
+        { ...keptBay, modules: ['panel:other', `panel:${preset}`] },
+        { bayId: 'model', title: 'Model', modules: [`utility:${first.id}`] },
       ],
-      cables: trio.cables.filter((c) => c.id === 'proposal-to-answers'
-        || c.fromJack.startsWith('panel:trio.') || c.toJack.startsWith('panel:trio.')),
+      cables: example.cables.filter(c => c === join
+        || parseOutJack(c.fromJack)?.owner.kind === 'panel' || parseInJack(c.toJack)?.target.kind === 'panel'),
     }
-    const single = removeUtilityFromPatch(draft, 'answers')
-    expect(removeUtilityFromPatch(single, 'proposal')).toBe(single)
+    const single = removeUtilityFromPatch(draft, answers.id)
+    expect(removeUtilityFromPatch(single, first.id)).toBe(single)
     await mountRack({ ...snapshot, patches: [{ ...draft, toml: renderPatchToml(draft) }] }, { savedCalls: saved })
     await startEditing(container, 'all')
     const rack = within(container)
     const click = (el: Element) => act(async () => { fireEvent.click(el) })
     const remove = { name: '모듈과 연결 삭제' }
-    const name = 'trio 흐름 전체 삭제'
+    const name = `${preset} 흐름 전체 삭제`
     const confirm = () => within(rack.getByRole('dialog', { name }))
     await click(rack.getByTestId('pb-model-seats').querySelector('summary')!)
-    await click(within(rack.getByTestId('pb-model-seat-answers')).getByRole('button', remove))
-    const row = within(rack.getByTestId('pb-model-seat-proposal'))
+    await click(within(rack.getByTestId(`pb-model-seat-${answers.id}`)).getByRole('button', remove))
+    const row = within(rack.getByTestId(`pb-model-seat-${first.id}`))
     expect(row.queryByRole('button', remove)).toBeNull()
     expect(row.getByText(/마지막 모듈.*흐름 전체 삭제/)).toBeTruthy()
-    const shelf = within(rack.getByTestId('pb-mod-util-proposal'))
-    expect(shelf.queryByRole('button', { name: 'proposal 제거' })).toBeNull()
+    const shelf = within(rack.getByTestId(`pb-mod-util-${first.id}`))
+    expect(shelf.queryByRole('button', { name: `${first.id} 제거` })).toBeNull()
     await click(rack.getByRole('button', { name }))
     await click(confirm().getByRole('button', { name: '취소' }))
-    expect(rack.getByTestId('pb-model-seat-proposal')).toBeTruthy()
-    expect(rack.getByTestId('pb-jack-panel:trio.in.deliberate')).toBeTruthy()
+    expect(rack.getByTestId(`pb-model-seat-${first.id}`)).toBeTruthy()
+    expect(rack.getByTestId(`pb-jack-panel:${preset}.in.deliberate`)).toBeTruthy()
     await click(rack.getByRole('button', { name }))
     await click(confirm().getByRole('button', { name: '흐름 전체 삭제' }))
-    expect(rack.queryByTestId('pb-model-flow-trio')).toBeNull()
-    expect(rack.queryByTestId('pb-jack-panel:trio.in.deliberate')).toBeNull()
+    expect(rack.queryByTestId(`pb-model-flow-${preset}`)).toBeNull()
+    expect(rack.queryByTestId(`pb-jack-panel:${preset}.in.deliberate`)).toBeNull()
     await click(rack.getByTestId('patchbay-save-btn'))
     await waitFor(() => expect(saved).toHaveLength(1))
     expect(parseToml(saved[0]!.toml)).toEqual(parseToml(renderPatchToml(kept)))
@@ -300,31 +330,31 @@ describe('the model graph of a patch', () => {
   it('completes a disabled draft without replacing the existing input or its cable', async () => {
     const saved: Array<{ id: string; toml: string }> = []
     const snapshot = blankRackSnapshot()
-    const trio = trioTemplate().patch
+    const { preset, first, input, start } = editableFlow()
     const partial = {
-      ...snapshot.patches[0]!, enabled: false, operatorAuthority: true, mounted: ['panel:trio'],
-      utilities: trio.utilities.filter((u) => u.id === 'input' || u.id === 'proposal'),
-      cables: trio.cables.filter((c) => c.id === 'input-to-proposal'),
+      ...snapshot.patches[0]!, enabled: false, operatorAuthority: true, mounted: [`panel:${preset}`],
+      utilities: [input, first],
+      cables: [start],
     }
     await mountRack({ ...snapshot, patches: [partial] }, { savedCalls: saved })
     await startEditing(container)
     const rack = within(container)
     await act(async () => { fireEvent.click(rack.getByTestId('pb-model-seats').querySelector('summary')!) })
-    await act(async () => { fireEvent.click(rack.getByTestId('pb-complete-flow-trio')) })
-    expect(rack.queryByTestId('pb-complete-flow-trio')).toBeNull()
-    await act(async () => { fireEvent.click(rack.getByTestId('pb-jack-utility:proposal.out.fire')) })
+    await act(async () => { fireEvent.click(rack.getByTestId(`pb-complete-flow-${preset}`)) })
+    expect(rack.queryByTestId(`pb-complete-flow-${preset}`)).toBeNull()
+    await act(async () => { fireEvent.click(rack.getByTestId(`pb-jack-utility:${first.id}.out.fire`)) })
     await act(async () => { fireEvent.click(rack.getByTestId('pb-jack-utility:output-1.in.trigger')) })
     await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
     const { patch, utilities, cables } = parseToml(saved[0]!.toml)
-    expect(patch).toMatchObject({ mounted: ['panel:trio'], enabled: false })
+    expect(patch).toMatchObject({ mounted: [`panel:${preset}`], enabled: false })
     expect(utilities).toEqual([
-      { id: 'input', kind: 'panel_input', preset: 'trio' },
-      expect.objectContaining({ id: 'proposal', kind: 'model', preset: 'trio' }),
-      { id: 'output-1', kind: 'panel_output', preset: 'trio' },
+      { id: input.id, kind: 'panel_input', preset },
+      expect.objectContaining({ id: first.id, kind: 'model', preset }),
+      { id: 'output-1', kind: 'panel_output', preset },
     ])
     expect(cables).toEqual([
-      expect.objectContaining({ from: 'utility:input.out.fire', to: 'utility:proposal.in.trigger' }),
-      expect.objectContaining({ from: 'utility:proposal.out.fire', to: 'utility:output-1.in.trigger' }),
+      expect.objectContaining({ from: `utility:${input.id}.out.fire`, to: `utility:${first.id}.in.trigger` }),
+      expect.objectContaining({ from: `utility:${first.id}.out.fire`, to: 'utility:output-1.in.trigger' }),
     ])
   })
 
@@ -400,9 +430,9 @@ describe('the model graph of a patch', () => {
     ])
   })
 
-  it('edits the shipped trio in a separate draft and keeps its current values after a refused save', async () => {
-    const trio = trioTemplate()
-    const originalSeats = structuredClone(trio.patch.utilities)
+  it('edits a shipped flow in a separate draft and keeps its current values after a refused save', async () => {
+    const { template, first, answers, final, brief, preset } = editableFlow()
+    const originalSeats = structuredClone(template.patch.utilities)
     const saved: Array<{ id: string; toml: string }> = []
     resetRelayEnvironmentForTest()
     onTestFinished(() => {
@@ -418,15 +448,15 @@ describe('the model graph of a patch', () => {
       return new Response(JSON.stringify({ data: { modelSettings: makeSettings({ orders }) } }),
         { status: 200, headers: { 'content-type': 'application/json' } })
     })
-    await mountRack({ ...blankRackSnapshot(), templates: [trio], patches: [{ ...trio.patch, revision: 'first-copy' }] }, { savedCalls: saved })
+    await mountRack({ ...blankRackSnapshot(), templates: [template], patches: [{ ...template.patch, revision: 'first-copy' }] }, { savedCalls: saved })
     const rack = within(container)
     expect(rack.getByTestId('pb-model-seats').querySelector('textarea')).toBeNull()
     await openPresetMenu()
-    await act(async () => { fireEvent.click(templateItem(trio.templateId)!) })
+    await act(async () => { fireEvent.click(templateItem(template.templateId)!) })
     await act(async () => { fireEvent.click(rack.getByTestId('pb-model-seats').querySelector('summary')!) })
-    const panel = within(rack.getByTestId('pb-model-seat-proposal'))
-    const answers = within(rack.getByTestId('pb-model-seat-answers'))
-    const final = within(rack.getByTestId('pb-model-seat-final'))
+    const panel = within(rack.getByTestId(`pb-model-seat-${first.id}`))
+    const collection = within(rack.getByTestId(`pb-model-seat-${answers.id}`))
+    const writer = within(rack.getByTestId(`pb-model-seat-${final.id}`))
     const order = panel.getByTestId('pb-judge-order')
     await waitFor(() => expect(order.querySelector(`option[value="${chosen}"]`)).not.toBeNull())
     const save = () => act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
@@ -444,20 +474,20 @@ describe('the model graph of a patch', () => {
     await write(timeout, '12.5')
     await write(panel.getByLabelText('최대 출력 토큰 수'), '400')
     await act(async () => { fireEvent.click(panel.getByLabelText('웹 검색과 읽기')) })
-    await write(answers.getByLabelText('최소 응답 수'), '2')
-    await write(final.getByTestId('pb-judge-instructions'), 'Keep the dissenting answer.')
+    await write(collection.getByLabelText('최소 응답 수'), '2')
+    await write(writer.getByTestId('pb-judge-instructions'), 'Keep the dissenting answer.')
     await save()
-    expect(saved[0]?.id).toBe('fusion-trio-1')
+    expect(saved[0]?.id).toBe(`${template.templateId}-1`)
     const { utilities, patch } = parseToml(saved[0]!.toml)
     expect(patch).toMatchObject({ enabled: false, operator_authority: true })
     expect(utilities).toContainEqual(expect.objectContaining({
-      id: 'proposal', order: chosen, instructions: 'Check the cited evidence.', web_tools: true, max_output_tokens: 400, timeout_s: 12.5,
+      id: first.id, order: chosen, instructions: 'Check the cited evidence.', web_tools: true, max_output_tokens: 400, timeout_s: 12.5,
     }))
     expect(utilities).toContainEqual(expect.objectContaining({
-      id: 'final', kind: 'model', instructions: 'Keep the dissenting answer.',
+      id: final.id, kind: 'model', instructions: 'Keep the dissenting answer.',
     }))
-    expect(utilities).toContainEqual({ id: 'answers', kind: 'collect', preset: 'trio', min_answered: 2 })
-    expect(utilities).toContainEqual({ id: 'brief', kind: 'collect', preset: 'trio', min_answered: 1 })
-    expect(trio.patch.utilities).toEqual(originalSeats)
+    expect(utilities).toContainEqual({ id: answers.id, kind: 'collect', preset, min_answered: 2 })
+    expect(utilities).toContainEqual({ id: brief.id, kind: 'collect', preset, min_answered: brief.minAnswered })
+    expect(template.patch.utilities).toEqual(originalSeats)
   })
 })

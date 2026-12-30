@@ -105,6 +105,9 @@ class PageBrowser:
                 "--disable-gpu",
                 "--disable-dev-shm-usage",
                 "--hide-scrollbars",
+                # The compositor animates on its own thread, so a picture could still
+                # show an entrance that the page had already ended.
+                "--disable-threaded-animation",
                 "--no-first-run",
                 "--remote-debugging-pipe",
                 "--user-data-dir=" + self.profile,

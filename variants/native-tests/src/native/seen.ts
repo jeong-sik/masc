@@ -5,9 +5,12 @@ import { type Across, isBare, type Node, type Size } from './screen.ts'
 export const isFill = (size: Size): size is Extract<Size, { is: 'fill' }> => size.is === 'fill'
 export const kidsOf = (node: Node): readonly Node[] => (node.is === 'row' || node.is === 'column' ? node.kids : node.is === 'grid' ? node.cells.map(cell => cell.node) : [])
 export const isEmpty = (node: Node): boolean => (node.is === 'row' || node.is === 'column' || node.is === 'grid') && !kidsOf(node).length
-const isPressed = ({ means }: Node): boolean => means.button === true || means.link !== undefined
+export const isPressed = ({ means }: Node): boolean => means.button === true || means.link !== undefined
 /** Where something stands at the beginning of what holds it. */
 export const begins = (at: Across): boolean => at === 'start' || at === 'stretch'
+
+/** Whether words in it stand on a line. What has none stands on that line with its lower edge. */
+export const hasLine = (node: Node): boolean => node.is === 'words' || node.is === 'slot' || (node.is === 'field' ? !/^(check|one of|range)$/.test(node.kind) : kidsOf(node).some(hasLine))
 
 /** Whether it shows where it ends by itself, whatever it holds. */
 export const isOutlined = (node: Node): boolean => !isBare(node.look) || node.over.length > 0 || node.under.length > 0 || isPressed(node)

@@ -273,16 +273,11 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
   const css = ({ foundation }: Job) => (foundation ? toCss(foundation.read, foundation.values) + ground(foundation.values) : '')
   const written = (job: Job) => [css(job), job.html, ...job.parts.map(p => p.html)].join('\n')
 
-  /**
-   * Lays the sheet out at each frame, brings in the fonts it asks for there, and does the work. The first one can name `more` frames,
-   * which are only seen. The frames are shared out between several pages, which are looked at beside each other. A page for each
-   * frame would take longer: the first look at a page is the slowest. A specimen has one page for all, since each frame can move
-   * its lines further apart for the next.
-   */
-  const drawn = async <T, R>(job: Job, at: (drawing: Drawing, seen: Seen, dress: Laid['dress'], composed: Composed) => Promise<T>, end: (came: Came<T>) => Promise<R>, more?: (first: Seen) => readonly Frame[]): Promise<R> => {
+  /** Puts the sheet up in as many pages as somebody asks for. They share the fonts that it takes. */
+  const putUp = (job: Job) => {
     const activeFonts = job.fonts?.length ? withCustomFonts(fonts, job.fonts) : fonts
     const composed = compose({ html: job.html, lang: job.lang, css: css(job), parts: job.parts, assets: job.assets })
-    const letters = lettersOf([job.html, ...job.parts.map(p => p.html)]), axes = axesIn(written(job)), own = ownIn(job), settled = settledAt(job)
+    const letters = lettersOf([job.html, ...job.parts.map(p => p.html)]), axes = axesIn(written(job)), own = ownIn(job)
     // What each use of a font takes that the words asked for at a frame, in the order that they did.
     const uses = new Map<Frame, Map<string, Worn>>()
     let leads: Leads = new Map()
@@ -313,6 +308,17 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
       }
       return { drawing, dress, see }
     }
+    return { composed, own, uses, lay, leads: () => leads }
+  }
+
+  /**
+   * Lays the sheet out at each frame, brings in the fonts it asks for there, and does the work. The first one can name `more` frames,
+   * which are only seen. The frames are shared out between several pages, which are looked at beside each other. A page for each
+   * frame would take longer: the first look at a page is the slowest. A specimen has one page for all, since each frame can move
+   * its lines further apart for the next.
+   */
+  const drawn = async <T, R>(job: Job, at: (drawing: Drawing, seen: Seen, dress: Laid['dress'], composed: Composed) => Promise<T>, end: (came: Came<T>) => Promise<R>, more?: (first: Seen) => readonly Frame[]): Promise<R> => {
+    const { composed, own, uses, lay, leads } = putUp(job), settled = settledAt(job)
     const beside = crew(job.specimen ? 1 : PAGES, lay, ({ drawing }) => drawing.close()), further: Promise<Seen>[] = []
     let others: readonly Frame[] = []
     const asked = job.frames.map((frame, i) => beside.put(async ({ drawing, dress, see }) => {
@@ -328,10 +334,16 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
     // As if one page had gone through all of them: the frame that was asked for first, those that it named, and the others.
     const inOrder = [...settled, ...job.frames.slice(0, 1), ...others, ...job.frames.slice(1)]
     return end({
-      composed, all: await Promise.all(asked), further: await Promise.all(further), leads,
+      composed, all: await Promise.all(asked), further: await Promise.all(further), leads: leads(),
       dressed: together(new Map(inOrder.flatMap(frame => [...uses.get(frame) ?? []])).values(), own),
       refused: [...new Set(pages.flatMap(({ drawing }) => drawing.refused))],
     })
+  }
+
+  /** Asks it something as it lies at a frame in its fonts. Nobody looks at it for that, so no picture is taken. */
+  const unseen = async <T>(job: Job, frame: Frame, ask: (drawing: Drawing) => Promise<T>): Promise<T> => {
+    const { drawing, dress } = await putUp(job).lay()
+    try { await dress(frame); return await ask(drawing) } finally { await drawing.close() }
   }
 
   /** Lays it out at one frame, and hands it to whoever does something to it there. */
@@ -443,8 +455,8 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         return { picture: await drawing.picture(region, scale), width: Math.round(region.width * scale), height: Math.round(region.height * scale), scale, region }
       },
       async ({ all: [seen] }) => seen),
-    layout: (job, frame) => once(job, frame, ({ drawing }) => drawing.run(readLayout, MARK, OURS, PLAIN, FREE)),
-    find: (job, frame, selector) => once(job, frame, ({ drawing }) => drawing.run(find, selector, MARK)),
+    layout: (job, frame) => unseen(job, frame, drawing => drawing.run(readLayout, MARK, OURS, PLAIN, FREE)),
+    find: (job, frame, selector) => unseen(job, frame, drawing => drawing.run(find, selector, MARK)),
     during: (job, frame, asked) => once(job, frame, stage => inState(stage, asked)),
     under: (job, frame, asked) => once(job, frame, stage => under(stage, asked)),
     after: (job, frame, asked) => once(job, frame, stage => atMoments(stage, asked)),

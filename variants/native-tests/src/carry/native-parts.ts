@@ -7,12 +7,15 @@ import type { LayoutBox } from '../eyes/layout.ts'
 import type { Part } from '../expand.ts'
 import type { Loss } from '../loss.ts'
 import { camel, typeFor } from '../native/code.ts'
+import * as COMPOSE from '../native/compose/code.ts'
+import * as FLUTTER from '../native/flutter/code.ts'
 import { openGifts, signedIn } from '../native/gifts.ts'
 import { ACTION, type Named, parted, usesIn } from '../native/parts.ts'
 import type { Described } from '../native/places.ts'
+import * as REACT_NATIVE from '../native/react-native/code.ts'
 import type { Screen } from '../native/screen.ts'
-import { WORDS } from '../native/swift/code.ts'
-import { NAMES } from '../native/swift/names.ts'
+import { WORDS as SWIFT_WORDS } from '../native/swift/code.ts'
+import * as SWIFT from '../native/swift/names.ts'
 import { SCREEN_JSON } from '../native/tree.ts'
 import { isElement, nodesOf } from '../tree.ts'
 import { type Component, type Components, partAt } from './components/part.ts'
@@ -34,13 +37,13 @@ function describedIn(component: Component, components: Components): Described {
   return { about, holes, slots, looks, shapes }
 }
 
-/** What a component cannot call something that it is given. */
-const TAKEN = new Set([...WORDS, ACTION, 'isTall', 'isWide', 'told'])
+/** What a component cannot be called, and what it cannot call something that it is given: one name serves in every language. */
+const TAKEN = new Set([...SWIFT.NAMES, ...REACT_NATIVE.NAMES, ...COMPOSE.NAMES, ...FLUTTER.NAMES]), WORDS = new Set([...SWIFT_WORDS, ...REACT_NATIVE.WORDS, ...REACT_NATIVE.SHARED, ...COMPOSE.WORDS, ...FLUTTER.WORDS, ...FLUTTER.SHARED, ACTION, ...'children isTall isWide key modifier onChange onClick onPress ref style testID told'.split(' ')])
 const namedIn = (design: string): Named => {
   const own = new Set(['Screen', 'Content', 'Preview'].map(what => `${typeFor(design)}${what}`))
   return {
-    typeFor: called => { const name = typeFor(called); return NAMES.has(name) || own.has(name) ? `${name}View` : name },
-    valueFor: called => { const name = camel(called) ?? 'text'; return TAKEN.has(name) ? `${name}Text` : name },
+    typeFor: called => { const name = typeFor(called); return TAKEN.has(name) || own.has(name) ? `${name}View` : name },
+    valueFor: called => { const name = camel(called) ?? 'text'; return WORDS.has(name) ? `${name}Text` : name },
   }
 }
 

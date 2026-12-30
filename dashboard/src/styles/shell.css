@@ -217,7 +217,7 @@
 .ap-mobile-subtabs {
   flex: none;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--sp-1);
   width: 100%;
@@ -225,7 +225,10 @@
   padding: var(--sp-1) var(--sp-2);
   background: var(--bg-1);
   border-bottom: 1px solid var(--line-1);
-  overflow-x: hidden;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
   min-width: 0;
   z-index: calc(var(--z-sticky) - 1);
 }
@@ -234,12 +237,24 @@
   display: none;
 }
 
+:root:not([data-dashboard-look]) .ap-mobile-subtabs:not([data-keeper-detail-nav]) {
+  background:
+    linear-gradient(to right, var(--bg-1) 30%, transparent) left center / 24px 100%,
+    linear-gradient(to left, var(--bg-1) 30%, transparent) right center / 24px 100%,
+    radial-gradient(farthest-side at 0 50%, var(--scroll-shadow), transparent) left center / 10px 100%,
+    radial-gradient(farthest-side at 100% 50%, var(--scroll-shadow), transparent) right center / 10px 100%,
+    var(--bg-1);
+  background-repeat: no-repeat;
+  background-attachment: local, local, scroll, scroll, scroll;
+}
+
 .ap-mobile-subtabs .ap-select {
   flex: 1 1 auto;
   min-width: 0;
 }
 
 .ap-mobile-subtabs .ap-subtab {
+  flex: none;
   height: auto;
   min-height: var(--mobile-touch-target-min);
   padding: var(--sp-1) var(--sp-2);
@@ -259,6 +274,7 @@
 /* One Keeper on a phone: back, the Keeper's name, then which of its screens. */
 .ap-mobile-subtabs[data-keeper-detail-nav] {
   flex-wrap: nowrap;
+  overflow-x: hidden;
 }
 
 .ap-mobile-subtabs .ap-mobile-back {
@@ -414,6 +430,7 @@
 }
 
 .ap-mobile-subtabs .ap-menu-settings {
+  flex: none;
   justify-content: center;
   min-width: var(--mobile-touch-target-min);
   height: auto;
@@ -620,13 +637,28 @@
 }
 
 .ap-shell[data-mobile="true"] .ap-switcher-menu {
-  width: calc(100vw - 2 * var(--sp-4));
+  width: calc(100vw - 2 * var(--sp-2) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
   min-width: 0;
-  max-height: calc(100dvh - var(--topbar-h) - var(--mobile-touch-target-min) - var(--sp-4) - env(safe-area-inset-bottom, 0px));
+  max-width: min(440px, calc(100vw - 2 * var(--sp-2) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  max-height: min(70dvh, calc(100dvh - var(--topbar-h) - var(--mobile-touch-target-min) - var(--sp-4) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
 }
 
 .ap-prov-popover {
   right: 0;
+}
+
+.ap-shell[data-mobile="true"] .ap-prov-popover {
+  position: fixed;
+  top: auto;
+  margin-top: var(--sp-1);
+  left: max(var(--sp-2), env(safe-area-inset-left, 0px));
+  right: max(var(--sp-2), env(safe-area-inset-right, 0px));
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  max-height: min(65dvh, calc(100dvh - var(--topbar-h) - var(--sp-4) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .ap-popover-section {
@@ -1260,6 +1292,7 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-align: center;
+  white-space: nowrap;
 }
 
 .ap-rail-count {
@@ -1302,9 +1335,10 @@
   transition: opacity 0.2s 0.2s linear;
 }
 
-/* A phone on its side has its notch and rounded corners at the left and right
-   edges. The phone shell keeps its content inside those insets, 0 when upright. */
+/* Keep mobile chrome inside safe-area insets: status bar / Dynamic Island at top,
+   and notch / rounded corners at left and right when held on its side. */
 .ap-shell[data-mobile="true"] {
+  padding-top: env(safe-area-inset-top, 0px);
   padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
 }
 
@@ -1339,7 +1373,7 @@
   padding:
     var(--sp-2)
     max(var(--sp-1), env(safe-area-inset-right, 0px))
-    env(safe-area-inset-bottom, var(--sp-1))
+    max(var(--sp-2), env(safe-area-inset-bottom, 0px))
     max(var(--sp-1), env(safe-area-inset-left, 0px));
 }
 
@@ -1542,6 +1576,8 @@
   align-items: center;
   justify-content: center;
   gap: var(--sp-1);
+  min-height: 48px;
+  padding-block: var(--sp-1) var(--sp-2);
   border: none;
   border-radius: var(--radius-lg);
   background: transparent;
@@ -1573,8 +1609,16 @@
 }
 
 .ap-mobile-count {
-  top: var(--sp-1);
-  right: var(--sp-2);
+  top: var(--sp-0);
+  right: max(var(--sp-0), calc(50% - 29px));
+  left: auto;
+  min-width: 16px;
+  max-width: calc(100% - 2 * var(--sp-0));
+  padding: 0 var(--sp-0);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ap-sheet-backdrop {
@@ -2767,10 +2811,11 @@
   }
 }
 
-:where(:root[data-mobile="true"]) {
+:root[data-mobile="true"] {
   .ap-topbar {
-    padding: 0 var(--sp-2);
-    gap: var(--sp-2);
+    padding: var(--sp-1) var(--sp-2);
+    row-gap: var(--sp-1);
+    column-gap: var(--sp-2);
     height: auto;
     min-height: var(--topbar-h);
   }
@@ -2778,11 +2823,14 @@
      share the bar. The alerts can use another line at their natural width. */
   .ap-topbar-left {
     flex: none;
+    align-items: center;
+    align-self: center;
   }
   .ap-topbar-right {
     flex: 0 1 auto;
     flex-wrap: wrap;
     justify-content: flex-end;
+    gap: var(--sp-1);
   }
   .ap-topbar-right .ap-prov-wrap {
     flex: none;
@@ -2794,6 +2842,8 @@
     /* Scale from the phone's 11px minimum even at the first size step. */
     font-size: var(--fs-11);
   }
+  .ap-switcher-role,
+  .ap-top-label,
   .ap-switcher-principal,
   .ap-switcher-sep,
   .ap-prov-label,

@@ -14,22 +14,25 @@
   min-width: 0;
 }
 
-:root:not([data-dashboard-look]) .ap-l2-bar {
-  background:
-    linear-gradient(to right, var(--bg-1) 30%, transparent) left center / 24px 100%,
-    linear-gradient(to left, var(--bg-1) 30%, transparent) right center / 24px 100%,
-    radial-gradient(farthest-side at 0 50%, var(--scroll-shadow), transparent) left center / 10px 100%,
-    radial-gradient(farthest-side at 100% 50%, var(--scroll-shadow), transparent) right center / 10px 100%,
-    var(--bg-1);
-  background-repeat: no-repeat;
-  background-attachment: local, local, scroll, scroll, scroll;
-}
-
 .ap-l2-bar .ap-seg {
   flex: 0 1 auto;
   max-width: 100%;
   overflow-x: auto;
   overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  background:
+    linear-gradient(to right, var(--bg-2) 30%, transparent) left center / 24px 100%,
+    linear-gradient(to left, var(--bg-2) 30%, transparent) right center / 24px 100%,
+    radial-gradient(farthest-side at 0 50%, var(--scroll-shadow), transparent) left center / 10px 100%,
+    radial-gradient(farthest-side at 100% 50%, var(--scroll-shadow), transparent) right center / 10px 100%,
+    var(--bg-2);
+  background-repeat: no-repeat;
+  background-attachment: local, local, scroll, scroll, scroll;
+}
+
+.ap-l2-bar .ap-seg::-webkit-scrollbar {
+  display: none;
 }
 
 .ap-keeper-l2-bar {
@@ -63,7 +66,7 @@
   display: flex;
   flex-direction: column;
   width: min(640px, calc(100vw - var(--sp-5)));
-  max-height: min(680px, calc(100vh - var(--sp-6)));
+  max-height: min(680px, calc(100dvh - var(--sp-6) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
   background: var(--bg-2);
   color: var(--fg-1);
   border: 1px solid var(--line-2);
@@ -277,8 +280,8 @@
   }
 
   .ap-shortcuts-dialog {
-    width: calc(100vw - var(--sp-4));
-    max-height: calc(100vh - var(--sp-4));
+    width: min(640px, calc(100vw - var(--sp-4) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+    max-height: min(100%, calc(100dvh - var(--sp-4) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
   }
 
   .ap-shortcuts-row {

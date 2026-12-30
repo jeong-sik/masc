@@ -768,10 +768,14 @@
   flex-shrink: 0;
 }
 
-/* A phone's drawer is the whole screen wide, whatever width a wider screen saved, so it
-   has no width to drag or widen; its close button is 44px wide. */
-.ap-shell[data-mobile="true"] .qpeek[data-resizable="true"] {
-  width: 100vw;
+/* A phone's drawer is a fullscreen sheet below the top safe area, whatever width a wider
+   screen saved, so it never slices a wrapped top bar or leaves a dead gap in dive mode. */
+.ap-shell[data-mobile="true"] .qpeek {
+  top: env(safe-area-inset-top, 0px);
+  left: 0;
+  right: 0;
+  width: 100%;
+  border-left: 0;
 }
 
 .ap-shell[data-mobile="true"] .qpeek-actions > button {
@@ -785,7 +789,7 @@
   padding:
     var(--sp-4)
     max(var(--sp-4), env(safe-area-inset-right, 0px))
-    var(--sp-4)
+    max(var(--sp-4), env(safe-area-inset-bottom, 0px))
     max(var(--sp-4), env(safe-area-inset-left, 0px));
   min-width: 0;
 }

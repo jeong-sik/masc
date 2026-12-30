@@ -134,14 +134,50 @@ function readViewportHeight(): number {
 // A phone's short side in CSS px is at most this (an iPhone 13 Pro Max is 428); a
 // tablet's is 744 or more.
 const PHONE_SHORT_SIDE_MAX = 500
+// Narrow desktop / portrait tablet viewports (< 1024px) auto-collapse the rail
+// so a stale desktop preference does not eat 208px out of a 768px tablet.
+const RAIL_AUTO_COLLAPSE_BELOW = 1024
+
+function isCoarsePointer(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia('(pointer: coarse)').matches
+}
 
 // The screen's short side does not turn with the phone, and an on-screen keyboard
 // or a short window does not change it. A browser that reports no screen size (0,
 // as jsdom and some embedded views do) gives null: unknown, so the width decides.
 function readScreenShortSide(): number | null {
   if (typeof window === 'undefined') return null
-  const short = Math.min(window.screen.width, window.screen.height)
-  return Number.isFinite(short) && short > 0 ? short : null
+  const rawShort = Math.min(window.screen.width, window.screen.height)
+  if (!Number.isFinite(rawShort) || rawShort <= 0) return null
+  const rawLong = Math.max(window.screen.width, window.screen.height)
+  const dpr = Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 1
+    ? window.devicePixelRatio
+    : 1
+  const vpShort = Math.min(window.innerWidth, window.innerHeight)
+  const vpLong = Math.max(window.innerWidth, window.innerHeight)
+  // Some Android WebViews / in-app browsers report physical pixels in `window.screen`
+  // (e.g. 1080×2400 at DPR=3 while the CSS viewport is 800×360). Only convert to CSS px
+  // on coarse-pointer touch screens when the CSS viewport physically fits inside the
+  // DPR-normalized screen, so HiDPI desktops, browser zoom, and tablet split views are
+  // never misclassified as phones.
+  if (
+    dpr > 1
+    && isCoarsePointer()
+    && Number.isFinite(vpLong) && vpLong > 0
+    && Number.isFinite(vpShort) && vpShort > 0
+  ) {
+    const cssLong = rawLong / dpr
+    const cssShort = rawShort / dpr
+    if (
+      vpLong <= cssLong + 4
+      && vpShort <= cssShort + 4
+      && (rawShort > vpLong * 1.5 || (rawLong > vpLong * 1.35 && rawShort > vpShort * 1.35))
+    ) {
+      return cssShort
+    }
+  }
+  return rawShort
 }
 
 function readInitialRailExpanded(): boolean {
@@ -151,7 +187,7 @@ function readInitialRailExpanded(): boolean {
     if (stored === '0' || stored === 'false') return false
     if (stored === '1' || stored === 'true') return true
   } catch { /* storage unavailable */ }
-  return window.innerWidth >= 1024
+  return window.innerWidth >= RAIL_AUTO_COLLAPSE_BELOW
 }
 
 export const viewportWidth = signal<number>(readViewportWidth())
@@ -182,6 +218,7 @@ export const isCompactDesktop = computed<boolean>(() => viewportWidth.value <= 1
 export const keeperBarSlot = signal<HTMLElement | null>(null)
 
 export const railPreferredExpanded = signal<boolean>(readInitialRailExpanded())
+const railExpandedInNarrow = signal<boolean>(false)
 
 export type ShellOverlay =
   | null
@@ -206,16 +243,23 @@ export const mobileMoreOpen = signal<boolean>(false)
 
 /**
  * Effective desktop rail expansion:
- * Auto-collapses to `56px` at `<=1440px` whenever Quick-Peek Drawer / Overlay opens
- * so main content never overflows horizontally (`scrollWidth <= clientWidth`).
+ * - Auto-collapses to `56px` on `<1024px` tablet/narrow viewports unless explicitly
+ *   expanded via `toggleRail()` while narrow, ignoring stale desktop `'1'` storage.
+ * - Auto-collapses to `56px` at `<=1440px` whenever Quick-Peek Drawer / Overlay opens
+ *   so main content never overflows horizontally (`scrollWidth <= clientWidth`).
  */
 export const railExpanded = computed<boolean>(() => {
   if (isMobileViewport.value) return false
   if (isCompactDesktop.value && currentShellOverlay.value !== null) return false
+  if (viewportWidth.value < RAIL_AUTO_COLLAPSE_BELOW) return railExpandedInNarrow.value
   return railPreferredExpanded.value
 })
 
 export function toggleRail(): void {
+  if (viewportWidth.peek() < RAIL_AUTO_COLLAPSE_BELOW) {
+    railExpandedInNarrow.value = !railExpandedInNarrow.peek()
+    return
+  }
   const next = !railPreferredExpanded.peek()
   railPreferredExpanded.value = next
   try {
@@ -322,6 +366,7 @@ export function installViewportListener(): () => void {
   let pending: number | null = null
   const display: Screen & Partial<Pick<EventTarget, 'addEventListener' | 'removeEventListener'>> =
     window.screen
+  const visualViewport = window.visualViewport
   const readDisplay = () => {
     screenShortSide.value = readScreenShortSide()
   }
@@ -329,6 +374,9 @@ export function installViewportListener(): () => void {
     batch(() => {
       viewportWidth.value = window.innerWidth
       viewportHeight.value = window.innerHeight
+      if (window.innerWidth >= RAIL_AUTO_COLLAPSE_BELOW && railExpandedInNarrow.peek()) {
+        railExpandedInNarrow.value = false
+      }
       // A window moved to another display takes that display's screen.
       readDisplay()
     })
@@ -346,9 +394,13 @@ export function installViewportListener(): () => void {
   }
   onResize()
   window.addEventListener('resize', onResize, { passive: true })
+  window.addEventListener('orientationchange', onResize, { passive: true })
+  visualViewport?.addEventListener('resize', onResize, { passive: true })
   display.addEventListener?.('change', readDisplay)
   return () => {
     window.removeEventListener('resize', onResize)
+    window.removeEventListener('orientationchange', onResize)
+    visualViewport?.removeEventListener('resize', onResize)
     display.removeEventListener?.('change', readDisplay)
     if (pending !== null) window.cancelAnimationFrame(pending)
   }
@@ -1986,6 +2038,7 @@ export function resetShellStateForTests(): void {
     screenShortSide.value = null
     keeperBarSlot.value = null
     railPreferredExpanded.value = true
+    railExpandedInNarrow.value = false
     activeOverlay.value = null
     commandPaletteOpen.value = false
     commandPaletteMounted.value = false

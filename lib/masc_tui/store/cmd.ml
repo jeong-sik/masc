@@ -317,7 +317,7 @@ type post_request =
       message : string;
       expected_conversation_id : string option option;
     }
-  | Post_sandbox_probe of [ `All | `Keeper of string | `Ssh_pool of string ]
+  | Post_sandbox_probe of Wire_sandbox_probe.request
   | Post_config_patch of config_submission
   | Post_tui_preference of Wire_config.tui_preference_change
   | Post_keeper_turn_interrupt of {
@@ -1001,7 +1001,7 @@ let post_request_path = function
   | Post_auth_keeper_conversation_start _ ->
       Wire_personal_keepers.conversation_path
   | Post_auth_keeper_turn _ -> Wire_personal_keepers.turn_path
-  | Post_sandbox_probe _ -> Wire_infra.infra_sandboxes_probe_path
+  | Post_sandbox_probe request -> Wire_sandbox_probe.path request.target
   | Post_config_patch _ -> Wire_config.config_patch_path
   | Post_tui_preference _ -> Wire_config.tui_preferences_path
   | Post_keeper_turn_interrupt _ -> Wire_turn_interrupt.keeper_turn_interrupt_path
@@ -1129,7 +1129,7 @@ let post_request_body = function
       Wire_personal_keepers.encode_start_conversation ~keeper_id
   | Post_auth_keeper_turn { keeper_id; message; expected_conversation_id } ->
       Wire_personal_keepers.encode_turn ~keeper_id ~message ~expected_conversation_id
-  | Post_sandbox_probe target -> Wire_infra.encode_sandbox_probe_request target
+  | Post_sandbox_probe request -> Wire_sandbox_probe.encode request
   | Post_config_patch { patch; _ } -> Wire_config.encode_patch_request patch
   | Post_tui_preference change ->
       Wire_config.encode_tui_preference_change change

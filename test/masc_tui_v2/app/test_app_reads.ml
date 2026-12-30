@@ -541,6 +541,53 @@ let sandbox_outcome ~requested ~returned typename =
   Alcotest.(check bool) "request settled" true (Option.is_none read.pending);
   read.observation
 
+let test_sandbox_probe_responses () =
+  let open Masc_tui_protocol.Wire_sandbox_probe in
+  let m = Model.initial ~auth_session:Rbac.admin_session () in
+  let request target =
+    Cmd.Post_sandbox_probe { target; expected_workspace = { base_path = "/repo"; masc_root = "/repo/.masc" } }
+  in
+  let named = request (Keeper "alpha") and all = request Fleet in
+  Alcotest.(check string) "no named POST to a fleet-only server"
+    "/api/v1/infra/sandboxes/keeper-probe" (Cmd.post_request_path named);
+  let sent = Cmd.post_request_body named in
+  let open Yojson.Safe.Util in
+  Alcotest.(check string) "named measurement" "alpha" (sent |> member "keeper" |> to_string);
+  Alcotest.(check string) "capture the selected workspace" "/repo/.masc"
+    (sent |> member "expected_workspace" |> member "masc_root" |> to_string);
+  Alcotest.(check string) "explicit full refresh" "all"
+    (Cmd.post_request_body all |> member "scope" |> to_string);
+  let envelope data =
+    `Assoc ["schema_version", `Int 1; "instance_id", `String "instance";
+            "generated_at_unix", `Float 101.; "data", `Assoc data]
+  in
+  let measured keeper = envelope [ "keeper", `String keeper; "status", `String "observed";
+                                   "measured_at_unix", `Float 100. ] in
+  let inventory started = envelope [ "scope", `String "all"; "accepted", `Bool true;
+                                     "refresh_started", `Bool started ] in
+  Test_app_writes.with_writes (fun post ->
+    let reply, _, _ = post m named (measured "alpha") in
+    Alcotest.(check bool) "keeper and measurement time survive the write" true
+      (match reply with
+       | Msg.Reply_sandbox_probe (Ok (Keeper_observed { keeper = "alpha"; measured_at })) ->
+           Float.equal measured_at 100.
+       | _ -> false);
+    List.iter (fun response ->
+      let _, next, reads = post m named response in
+      Alcotest.(check bool) "no expansion of a missing or mismatched observation" true
+        (not (Cmd.reads Cmd.Get_sandboxes reads)
+         && Option.exists (fun (toast : Model.toast) -> toast.level = Model.Toast_warning) next.toast))
+      [ `Assoc ["ok", `Bool true]; measured "another"; inventory true;
+        envelope ["keeper", `String "alpha"; "status", `String "observed"] ]);
+  Test_app_writes.with_writes ~status:202 (fun post ->
+    List.iter (fun (body, expected) ->
+      let reply, _, commands = post m all body in
+      Alcotest.(check bool) "distinguish starting a measurement from joining a running one" true
+        (Cmd.reads Cmd.Get_sandboxes commands && match reply with
+         | Msg.Reply_sandbox_probe (Ok receipt) -> receipt = expected
+         | _ -> false))
+      [inventory true, Fleet_started; inventory false, Fleet_in_progress])
+
 let test_keeper_sandbox_typed_outcomes () =
   let read = sandbox_outcome ~requested:"alpha" ~returned:"alpha" in
   Alcotest.(check bool) "Pending leaves the first observation open for a retry"
@@ -1427,7 +1474,8 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
   in
   let heavy_posts =
     [
-      ("Post_sandbox_probe", Cmd.Post_sandbox_probe `All);
+      ("Post_sandbox_probe", Cmd.Post_sandbox_probe {
+         target = Fleet; expected_workspace = { base_path = "/repo"; masc_root = "/repo/.masc" } });
       ( "Post_config_patch"
       , Cmd.Post_config_patch
           {
@@ -1667,6 +1715,8 @@ let suites =
             `Quick test_tool_series_receipts_share_stream_order
       ; Alcotest.test_case "Planning keeps ordered Goal and Task receipts across refreshes"
             `Quick test_planning_retains_completed_tasks_across_refresh
+      ; Alcotest.test_case "individual and fleet measurement use their own scope"
+            `Quick test_sandbox_probe_responses
       ; Alcotest.test_case "Keeper sandbox GraphQL outcomes survive the command boundary"
             `Quick test_keeper_sandbox_typed_outcomes
       ; Alcotest.test_case "a Keeper sandbox reply survives a late previous workspace reply"

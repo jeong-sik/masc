@@ -45,6 +45,25 @@ val build :
     omitted or failed tool read produces an explicit absence at all levels.
     Only the fleet includes calls whose Keeper was not recorded. *)
 
+type keeper_observation_error =
+  | Missing_keeper
+  | Unreadable_profile of string
+  | Backend_unavailable of { backend : string; detail : string }
+
+val observe_keeper :
+  base_path:string ->
+  keeper:string ->
+  observe:(Exec_ssh_endpoint.t -> ssh_reachability) ->
+  apple_inventory:(unit -> (Keeper_microvm_guest_inventory.t, string) result) ->
+  firecracker_inventory:(unit -> ((string * firecracker_observation) list, string) result) ->
+  now:float ->
+  (keeper_sandbox_detail, keeper_observation_error) result
+(** Refresh the selected Keeper using a single configuration snapshot.
+    A shared endpoint keeps its declared members. No other endpoint is
+    contacted. Guest inventory providers can list the selected backend. *)
+
+val keeper_of_detail : keeper_sandbox_detail -> string
+
 val read_24h_tool_series :
   now:float -> base_path:string -> (Tool_metrics_series.t, string) result
 
@@ -57,5 +76,12 @@ val current : base_path:string -> fleet_snapshot -> fleet_snapshot
 (** The held inventory with what every answer reads anew: the disk, and the
     internet access that each Keeper's file declares, so a saved change shows
     without a probe. A Firecracker row keeps the access of its running guest. *)
+
+val current_details :
+  base_path:string ->
+  (probe_state * keeper_sandbox_detail) list ->
+  (probe_state * keeper_sandbox_detail) list
+(** Same network-mode refresh as [current] for separately observed details.
+    Never measures the host disk or another guest. *)
 
 val find_keeper_sandbox : keeper:string -> fleet_snapshot -> keeper_sandbox_detail option

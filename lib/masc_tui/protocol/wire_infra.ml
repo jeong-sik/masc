@@ -9,7 +9,6 @@ let infra_sandboxes_path = Sandboxes_graphql_query.get_path
 let infra_sandbox_keeper_path ~keeper =
   Keeper_sandbox_graphql_query.get_path ~keeper
 
-let infra_sandboxes_probe_path = "/api/v1/infra/sandboxes/probe"
 let repositories_path = "/api/v1/repositories"
 let repositories_read_path = Repositories_graphql_query.get_path
 let repository_pulls_path = Repository_pulls_graphql_query.get_path
@@ -962,13 +961,6 @@ let decode_keeper_sandbox_read ~observed_at json =
       if String.equal (sandbox_keeper sandbox) keeper then
         Ok (Keeper_sandbox_found { keeper; probe_state; sandbox })
       else Error "sandbox detail belongs to another Keeper"
-
-let encode_sandbox_probe_request = function
-  | `All -> `Assoc [ ("scope", `String "all") ]
-  | `Keeper name ->
-      `Assoc [ ("scope", `Assoc [ ("keeper", `String name) ]) ]
-  | `Ssh_pool pool ->
-      `Assoc [ ("scope", `Assoc [ ("ssh_pool", `String pool) ]) ]
 
 type repo_status =
   | Repo_active

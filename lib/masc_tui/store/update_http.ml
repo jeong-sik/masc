@@ -243,6 +243,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_reply_keeper.purge ~now ~keeper ~submission_id result m
   | Msg.Reply_mcp_clients result ->
       Update_http_runtime.mcp_clients ~now result m
+  | Msg.Reply_sandbox_probe result -> Update_http_infra.sandbox_probe ~now result m
   | Msg.Reply_sandboxes result ->
       Update_http_infra.sandboxes ~now result m
   | Msg.Reply_keeper_sandbox { keeper; result } ->

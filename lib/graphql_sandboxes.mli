@@ -26,13 +26,19 @@ type server_fleet_observation =
   | Server_unavailable of string
   | Server_snapshot of Sandbox_fleet_types.fleet_snapshot
 
+type keeper_observations =
+  base_path:string ->
+  (Sandbox_fleet_types.probe_state * Sandbox_fleet_types.keeper_sandbox_detail) list
+
 val install_server_fleet_reader :
+  ?keepers:keeper_observations ->
   (base_path:string -> server_fleet_observation) -> unit
 (** Register the live server's non-blocking fleet sandbox inventory reader
     from [masc.server] without introducing a library dependency cycle.
     Invoked directly on the caller's request fiber (main domain) so it may
     safely schedule background probes on the server's [Eio.Switch.t]; must
-    remain non-blocking. *)
+    remain non-blocking. [keepers] gives the request the newer individual
+    measurements, if any, without replacing or refreshing the fleet. *)
 
 val make_fields :
   tool_series_stat_typ:('ctx, Tool_metrics_series.stat option) Gql_field_error.Schema.typ ->
@@ -50,5 +56,6 @@ val make_fields :
 module For_testing : sig
   val clear_caches : unit -> unit
   val with_server_fleet_reader :
+    ?keepers:keeper_observations ->
     (base_path:string -> server_fleet_observation) option -> (unit -> 'a) -> 'a
 end

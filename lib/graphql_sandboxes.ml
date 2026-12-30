@@ -15,7 +15,12 @@ type fleet_result =
   | Fleet_ready of fleet_snapshot
   | Fleet_unavailable of string
 
-type fleet_request = fleet_result Lazy.t
+type keeper_observations = base_path:string -> (probe_state * keeper_sandbox_detail) list
+
+type fleet_request =
+  { all : fleet_result Lazy.t
+  ; keepers : (probe_state * keeper_sandbox_detail) list Lazy.t
+  }
 
 type authorized =
   { fleet : fleet_request
@@ -45,12 +50,15 @@ type keeper_sandbox_result =
 (* Server reader hook + standalone warm fallback cache                       *)
 (* ------------------------------------------------------------------------- *)
 
-let server_fleet_reader :
-    (base_path:string -> server_fleet_observation) option Atomic.t =
-  Atomic.make None
+type readers =
+  { inventory : base_path:string -> server_fleet_observation
+  ; individual : keeper_observations option
+  }
 
-let install_server_fleet_reader reader =
-  Atomic.set server_fleet_reader (Some reader)
+let server_fleet_reader : readers option Atomic.t = Atomic.make None
+
+let install_server_fleet_reader ?keepers inventory =
+  Atomic.set server_fleet_reader (Some { inventory; individual = keepers })
 
 let fallback_cache_ttl_sec = 15.0
 let fallback_cache_max_entries = 64
@@ -61,9 +69,10 @@ module For_testing = struct
   let clear_caches () =
     Stdlib.Mutex.protect fallback_cache_mu (fun () -> Hashtbl.clear fallback_cache)
 
-  let with_server_fleet_reader reader f =
+  let with_server_fleet_reader ?keepers reader f =
     let previous = Atomic.get server_fleet_reader in
-    Atomic.set server_fleet_reader reader;
+    Atomic.set server_fleet_reader
+      (Option.map (fun inventory -> { inventory; individual = keepers }) reader);
     Fun.protect
       ~finally:(fun () -> Atomic.set server_fleet_reader previous)
       f
@@ -81,16 +90,16 @@ let probe_error = function
   | Probe_error detail -> Some detail
   | Probe_fresh | Probe_stale | Probe_warming -> None
 
-let read_fleet_internal ~base_path : fleet_result =
+let read_fleet_internal readers ~base_path : fleet_result =
   (* Call the live server reader directly on the request fiber (main domain):
      [Server_dashboard_http_infra_sandboxes.fleet_observation ~sw] is
      already non-blocking (reads the 15s cache and forks [trigger_probe ~sw] on
      the HTTP server's main-domain switch, which offloads the actual probe to
      [Domain_pool_ref]). Invoking it from a [Domain_pool_ref] worker domain
      would violate Eio's single-domain [Switch] ownership invariant. *)
-  match Atomic.get server_fleet_reader with
+  match readers with
   | Some reader -> (
-      match reader ~base_path with
+      match reader.inventory ~base_path with
       | Server_probe_pending -> Fleet_pending
       | Server_unavailable msg -> Fleet_unavailable msg
       | Server_snapshot snapshot -> Fleet_ready snapshot)
@@ -121,7 +130,13 @@ let read_fleet_internal ~base_path : fleet_result =
           Fleet_ready (Sandbox_fleet.current ~base_path base_snap))
 
 let create_request ~base_path : fleet_request =
-  lazy (read_fleet_internal ~base_path)
+  let readers = Atomic.get server_fleet_reader in
+  { all = lazy (read_fleet_internal readers ~base_path)
+  ; keepers = lazy (
+      match readers with
+      | Some { individual = Some read; _ } -> read ~base_path
+      | Some { individual = None; _ } | None -> [])
+  }
 
 let read_keeper_sandbox ~(auth : authorized) ~keeper :
     (keeper_sandbox_result, Gql_field_error.t) result =
@@ -135,31 +150,28 @@ let read_keeper_sandbox ~(auth : authorized) ~keeper :
       Graphql_keeper_access.permitted ~state:auth.authz_state ~caller:auth.caller
         ~scope:Keeper_access_scope.Sandbox_or_stop keeper
     in
-    match Lazy.force auth.fleet with
-    | Fleet_pending ->
-        Ok
-          (Ks_pending
-             { ksm_keeper = keeper
-             ; ksm_message = "Sandbox inventory has not been observed yet"
-             })
-    | Fleet_unavailable msg -> Ok (Ks_unavailable msg)
-    | Fleet_ready snap -> (
-        match Sandbox_fleet.find_keeper_sandbox ~keeper snap with
-        | None ->
-            Ok
-              (Ks_not_found
-                 { ksm_keeper = keeper
-                 ; ksm_message =
-                     Printf.sprintf "sandbox telemetry for keeper %S not found"
-                       keeper
-                 })
-        | Some sandbox ->
-            Ok
-              (Ks_found
-                 { ksf_keeper = keeper
-                 ; ksf_probe_state = Some snap.fs_probe_state
-                 ; ksf_sandbox = sandbox
-                 }))
+    let found probe sandbox =
+      Ok (Ks_found { ksf_keeper = keeper; ksf_probe_state = Some probe; ksf_sandbox = sandbox })
+    in
+    match List.find_opt
+      (fun (_, detail) -> String.equal keeper (Sandbox_fleet.keeper_of_detail detail))
+      (Lazy.force auth.fleet.keepers)
+    with
+    | Some (probe, detail) -> found probe detail
+    | None ->
+        match Lazy.force auth.fleet.all with
+        | Fleet_pending ->
+            Ok (Ks_pending
+                  { ksm_keeper = keeper
+                  ; ksm_message = "Sandbox inventory has not been observed yet" })
+        | Fleet_unavailable msg -> Ok (Ks_unavailable msg)
+        | Fleet_ready snap ->
+            match Sandbox_fleet.find_keeper_sandbox ~keeper snap with
+            | None ->
+                Ok (Ks_not_found
+                      { ksm_keeper = keeper
+                      ; ksm_message = Printf.sprintf "sandbox telemetry for keeper %S not found" keeper })
+            | Some sandbox -> found snap.fs_probe_state sandbox
 
 (* ------------------------------------------------------------------------- *)
 (* GraphQL schema builders (polymorphic in ['ctx])                           *)
@@ -1085,7 +1097,7 @@ let make_fields ~tool_series_stat_typ ~authorize =
       ~args:Arg.[]
       ~resolve:(fun info () ->
         let* auth = authorize info.ctx ~parent:"Query" ~field:"sandboxes" in
-        Ok (inject_fleet_result (Lazy.force auth.fleet)))
+        Ok (inject_fleet_result (Lazy.force auth.fleet.all)))
   ; Schema.io_field "keeperSandbox"
       ~typ:(Schema.non_null ks_result_union)
       ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]

@@ -694,6 +694,20 @@ let invalidate_sandboxes ?keeper t =
   in
   { t with sandboxes = invalidate_sandbox_observation t.sandboxes; keeper_sandboxes }
 
+let invalidate_keeper_sandbox ~keeper ~measured_at:at t =
+  let read = keeper_sandbox_read_for ~keeper t in
+  let current =
+    match read.observation with
+    | Observed.Value { data; freshness = Observed.Fresh; _ } ->
+        Option.exists (function
+          | Wire_infra.Probe_fresh measured -> measured >= at
+          | Probe_stale _ | Probe_warming _ | Probe_error _ -> false) data.probe_state
+    | Observed.Value { freshness = Observed.Stale; _ }
+    | Observed.Failed _ | Observed.Absent | Observed.Unreported | Observed.Loading _ -> false
+  in
+  if current then t
+  else update_keeper_sandbox_read ~keeper (invalidate_read read) t
+
 let invalidate_sandbox_list t =
   (* Host storage changes request the fleet directly. Preserve the current
      roster selection if the route was missing until that request settles. *)

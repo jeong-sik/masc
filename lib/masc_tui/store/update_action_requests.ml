@@ -1142,34 +1142,33 @@ let probe_sandbox ~now (m : Model.t) =
             -> (
               match Model.selected_sandbox_keeper m,
                      m.infra.sandbox_target with
-              | Some k, _ -> Some (`Keeper k, k)
-              | None, Infra_store.Browse_sandboxes -> Some (`All, "all")
+              | Some k, _ -> Some (Wire_sandbox_probe.Keeper k)
+              | None, Infra_store.Browse_sandboxes -> Some Wire_sandbox_probe.Fleet
               | None, Infra_store.Target_keeper _ -> None)
           | Nav.Keepers
             when (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
                  && Nav.equal_keeper_tab m.fleet.keeper_dive_tab
                       Nav.Keeper_work_sandbox -> (
               match Model.selected_keeper_name m with
-              | Some name -> Some (`Keeper name, name)
+              | Some name -> Some (Wire_sandbox_probe.Keeper name)
               | None -> None)
           | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Runtime
           | Nav.Infra ->
               None)
   in
   match target_opt with
-  | Some (target, label) -> (
+  | Some target -> (
       match Rbac.decide m.auth_session Rbac.Admin_only with
       | Rbac.Denied reason -> Notice.denied ~now reason m
       | Rbac.Allowed ->
-      ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make
-             ~ko:("샌드박스 프로브 실행: " ^ label)
-             ~en:("Probing sandbox: " ^ label))
-          m
-      , [
-          Cmd.Http_post
-            { epoch = m.epoch; req = Cmd.Post_sandbox_probe target };
-        ] ))
+          match Model.expected_workspace_of m with
+          | None ->
+              Model.with_toast ~now ~level:Model.Toast_warning
+                (Say.make ~ko:"작업 공간을 확인한 뒤 샌드박스를 측정하세요."
+                  ~en:"Confirm the workspace before measuring the sandbox") m, []
+          | Some expected_workspace ->
+              let req = Cmd.Post_sandbox_probe { target; expected_workspace } in
+              m, [ Cmd.Http_post { epoch = m.epoch; req } ])
   | None -> (m, [])
 
 let refresh_browser_tabs ~now (m : Model.t) =

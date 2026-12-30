@@ -787,6 +787,7 @@ type http_reply =
       result : (Wire_keeper_lifecycle.purge_receipt, http_error) result;
     }
   | Reply_mcp_clients of (Wire_mcp_clients.mcp_clients_snapshot, http_error) result
+  | Reply_sandbox_probe of (Wire_sandbox_probe.receipt, http_error) result
   | Reply_sandboxes of (Wire_infra.sandboxes_fleet_read, http_error) result
   | Reply_keeper_sandbox of {
       keeper : string;

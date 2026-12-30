@@ -1195,11 +1195,14 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       infra = Infra_store.set_tab Nav.Infra_sandboxes Infra_store.empty;
     }
   in
-  let _, cmds_probe = step m_infra (char_key "p") in
+  let _, unknown = step m_infra (char_key "p") in
+  Alcotest.(check bool) "no probe before workspace identity"
+    false (has_cmd (function Cmd.Http_post _ -> true | _ -> false) unknown);
+  let _, cmds_probe = step (identified_workspace m_infra) (char_key "p") in
   Alcotest.(check bool) "Infra Sandboxes [p] emits Post_sandbox_probe" true
     (has_cmd
        (function
-         | Cmd.Http_post { req = Cmd.Post_sandbox_probe _; _ } -> true
+         | Cmd.Http_post { req = Cmd.Post_sandbox_probe { target = Wire_sandbox_probe.Fleet; _ }; _ } -> true
          | _ -> false)
        cmds_probe);
   (* 5. Keepers: active turn interrupt (Esc & Ctrl+X), Copy ([y]), [c] quick chat, Server_offline [s], /model *)

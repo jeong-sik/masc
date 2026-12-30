@@ -225,7 +225,13 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
   let writes = 0
   await page.route(url => url.pathname === '/graphql', route => {
     const request = route.request()
-    if (graphqlOperation(request.url(), { body: request.postData() }) !== 'SandboxesRelayFleetQuery') {
+    const operation = graphqlOperation(request.url(), { body: request.postData() })
+    if (operation === 'DashboardShellPathsQuery') {
+      return route.fulfill({ json: { data: { dashboardShell: {
+        paths: { effectiveBasePath: '/gallery', effectiveMascRoot: '/gallery/.masc' },
+      } } } })
+    }
+    if (operation !== 'SandboxesRelayFleetQuery') {
       return route.fallback()
     }
     return route.fulfill({ json: sandboxesFleetFromLegacy({
@@ -293,9 +299,16 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
       vm('tester', 'microsandbox', 'none')],
     docker_keepers: [{ keeper: 'writer', network_mode: 'none' }, { keeper: 'reviewer', network_mode: 'inherit' }],
   }) }))
-  await page.route(url => url.pathname === '/api/v1/infra/sandboxes/probe', route =>
-    route.fulfill({ json: { schema_version: 1, data: { accepted: true, refresh_started: true, scope: 'all' } } }))
-  await page.getByRole('button', { name: '다시 재기' }).click()
+  const measurements = []
+  await page.route(url => url.pathname === '/api/v1/infra/sandboxes/probe', route => {
+    measurements.push(route.request().postDataJSON())
+    return route.fulfill({ status: 202, json: { schema_version: 1, instance_id: 'gallery',
+      generated_at_unix: now, data: { accepted: true, refresh_started: true, scope: 'all' } } })
+  })
+  await page.getByRole('button', { name: '전체 다시 재기', exact: true }).click()
+  await page.getByTestId('sandbox-microvm').waitFor()
+  assert.deepEqual(measurements, [{ scope: 'all', expected_workspace: { base_path: '/gallery', masc_root: '/gallery/.masc' } }])
+  assert.equal(await page.getByText('전체 측정의 접수 여부를 확인하지 못했습니다.').count(), 0)
   for (const [table, keeper] of [['sandbox-microvm', 'builder'], ['sandbox-docker', 'writer']]) {
     const toggle = page.getByTestId(table).getByRole('switch', { name: keeper + ' 인터넷 접근' })
     await toggle.waitFor()

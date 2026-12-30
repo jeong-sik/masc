@@ -7,6 +7,12 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+val sandbox_probe :
+  now:Clock.Mono.t ->
+  (Wire_sandbox_probe.receipt, Msg.http_error) result ->
+  Model.t ->
+  Model.t * Cmd.t list
+
 val sandboxes :
   now:Clock.Mono.t ->
   (Wire_infra.sandboxes_fleet_read, Msg.http_error) result ->

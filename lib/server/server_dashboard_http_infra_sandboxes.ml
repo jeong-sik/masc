@@ -4,14 +4,41 @@ module Env = Server_dashboard_http_v2_envelope
 open Sandbox_fleet_types
 
 (* Process-local non-blocking cache per base_path *)
+type active = Idle | Measuring_fleet | Measuring_keeper
+
 type cache_entry =
   { mutable snapshot : (float * (fleet_snapshot, string) result) option
-  ; mutable refreshing : bool
+  ; mutable keepers : (probe_state * keeper_sandbox_detail) list
+  ; mutable active : active
+  ; mutable fleet_refresh_waiting : bool
   }
 
 let cache_ttl_sec = 15.0
 let cache_mu = Stdlib.Mutex.create ()
 let cache_tbl : (string, cache_entry) Hashtbl.t = Hashtbl.create 4
+
+(* All updates to these entries run under cache_mu. A named reading
+   neither advances the fleet timestamp nor replaces another Keeper. *)
+let locked_entry base_path =
+  match Hashtbl.find_opt cache_tbl base_path with
+  | Some entry -> entry
+  | None ->
+      let entry = { snapshot = None; keepers = []; active = Idle; fleet_refresh_waiting = false } in
+      Hashtbl.add cache_tbl base_path entry;
+      entry
+
+let recent ~now at = now >= at && now -. at <= cache_ttl_sec
+
+let fresh_keepers ~now keepers =
+  List.filter (fun ((probe : probe_state), _) -> recent ~now probe.measured_at) keepers
+
+let keeper_observations ~base_path =
+  let now = Time_compat.now () in
+  Stdlib.Mutex.protect cache_mu (fun () ->
+    match Hashtbl.find_opt cache_tbl base_path with
+    | None -> []
+    | Some entry -> fresh_keepers ~now entry.keepers)
+  |> Sandbox_fleet.current_details ~base_path
 
 let probe_tcp_rtt ~host ~port ~timeout_sec =
   let started = Mtime_clock.now () in
@@ -115,18 +142,21 @@ let probe_tcp_rtt ~host ~port ~timeout_sec =
       { detail = Printexc.to_string exn; measured_at = Unix.gettimeofday () }
 ;;
 
+let inventory_timeout_sec = 2.0
+
+let apple_inventory () =
+  Keeper_microvm_guest_inventory.read_apple ~timeout_sec:inventory_timeout_sec
+  |> Result.map_error Keeper_microvm_guest_inventory.error_message
+
+let firecracker_inventory ~base_path () =
+  Sandbox_fleet.read_firecracker_inventory ~base_path ~timeout_sec:inventory_timeout_sec
+
+let observe (ep : Exec_ssh_endpoint.t) =
+  probe_tcp_rtt ~host:ep.host ~port:ep.port ~timeout_sec:1.5
+
 let run_background_probe ~base_path =
   let now = Time_compat.now () in
-  let inventory_timeout_sec = 2.0 in
-  let apple_inventory () =
-    Keeper_microvm_guest_inventory.read_apple ~timeout_sec:inventory_timeout_sec
-    |> Result.map_error Keeper_microvm_guest_inventory.error_message in
-  let firecracker_inventory () =
-    Sandbox_fleet.read_firecracker_inventory ~base_path ~timeout_sec:inventory_timeout_sec in
-  let endpoints =
-    Sandbox_fleet.endpoints ~base_path ~observe:(fun ep ->
-      probe_tcp_rtt ~host:ep.host ~port:ep.port ~timeout_sec:1.5)
-  in
+  let endpoints = Sandbox_fleet.endpoints ~base_path ~observe in
   let tool_ser =
     match Sandbox_fleet.read_24h_tool_series ~now ~base_path with
     | res -> Some res
@@ -138,7 +168,7 @@ let run_background_probe ~base_path =
       ~base_path
       ~probe:{ phase = Probe_fresh; measured_at = now }
       ~endpoints
-      ~apple_inventory ~firecracker_inventory
+      ~apple_inventory ~firecracker_inventory:(firecracker_inventory ~base_path)
       ?tool_series:tool_ser
       ~volume_gc_report:(Server_sandbox_volume_gc_report.envelope_json ~base_path ())
       ()
@@ -147,9 +177,10 @@ let run_background_probe ~base_path =
   let snap = {snap with fs_probe_state = {phase = Probe_fresh; measured_at = finished_at}} in
   Stdlib.Mutex.protect cache_mu (fun () ->
     match Hashtbl.find_opt cache_tbl base_path with
-    | Some entry -> entry.snapshot <- Some (finished_at, Ok snap)
-    | None -> ());
-  Tui_dataset_event.announce ~dataset:"infra_sandboxes" ()
+    | Some entry ->
+        entry.snapshot <- Some (finished_at, Ok snap);
+        entry.keepers <- []
+    | None -> ())
 ;;
 
 let record_probe_failure ~base_path exn =
@@ -167,60 +198,114 @@ let record_probe_failure ~base_path exn =
         | Some (_, Error _) | None -> Error detail
       in
       entry.snapshot <- Some (now, snapshot))
-      (Hashtbl.find_opt cache_tbl base_path));
-  Tui_dataset_event.announce ~dataset:"infra_sandboxes" ()
+      (Hashtbl.find_opt cache_tbl base_path))
 ;;
 
-let trigger_probe ~sw ~base_path =
+type admission = Started | In_progress | Keeper_busy
+
+let trigger_probe ~sw ~base_path ~queue_if_busy =
   Eio.Switch.check sw;
-  let clear_refreshing () =
+  let entry, admission =
     Stdlib.Mutex.protect cache_mu (fun () ->
-      match Hashtbl.find_opt cache_tbl base_path with
-      | Some entry -> entry.refreshing <- false
-      | None -> ())
+      let entry = locked_entry base_path in
+      match entry.active with
+      | Measuring_fleet -> entry, In_progress
+      | Measuring_keeper ->
+          if queue_if_busy then entry.fleet_refresh_waiting <- true;
+          entry, Keeper_busy
+      | Idle ->
+          entry.active <- Measuring_fleet;
+          entry, Started)
   in
-  let should_fork =
-    Stdlib.Mutex.protect cache_mu (fun () ->
-      match Hashtbl.find_opt cache_tbl base_path with
-      | Some entry when entry.refreshing -> false
-      | Some entry ->
-        entry.refreshing <- true;
-        true
-      | None ->
-        Hashtbl.replace cache_tbl base_path { snapshot = None; refreshing = true };
-        true)
+  match admission with
+  | In_progress | Keeper_busy -> admission
+  | Started ->
+      let clear () = Stdlib.Mutex.protect cache_mu (fun () -> entry.active <- Idle) in
+      let started = Atomic.make false in
+      (try
+         Eio.Fiber.fork ~sw (fun () ->
+           Atomic.set started true;
+           Fun.protect ~finally:clear (fun () ->
+             Eio.Fiber.yield ();
+             try Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+               run_background_probe ~base_path)
+             with exn -> record_probe_failure ~base_path exn);
+           (* A client responding to this event must see the finished state. *)
+           Tui_dataset_event.announce ~dataset:"infra_sandboxes" ());
+         if not (Atomic.get started) then Eio.Switch.check sw;
+         Started
+       with exn ->
+         if not (Atomic.get started) then clear ();
+         raise exn)
+;;
+
+let measure_keeper ~sw ~base_path ~keeper =
+  let reserved = Stdlib.Mutex.protect cache_mu (fun () ->
+    let entry = locked_entry base_path in
+    match entry.active with
+    | Measuring_fleet | Measuring_keeper -> None
+    | Idle ->
+        entry.active <- Measuring_keeper;
+        Some entry)
   in
-  if should_fork
-  then (
-    let started = Atomic.make false in
-    try
-      Eio.Fiber.fork ~sw (fun () ->
-        Atomic.set started true;
-        (* Put [Eio.Fiber.yield ()] inside [Fun.protect] so cancellation before
-           work starts still releases the single-flight reservation. *)
-        Fun.protect ~finally:clear_refreshing (fun () ->
-          Eio.Fiber.yield ();
-          try Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-            run_background_probe ~base_path)
-          with exn -> record_probe_failure ~base_path exn));
-      if not (Atomic.get started) && Option.is_some (Eio.Switch.get_error sw)
-      then clear_refreshing ()
-    with
-    | exn ->
-      clear_refreshing ();
-      raise exn);
-  should_fork
+  match reserved with
+  | None -> Error (Env.Conflict_cas, "A sandbox measurement is running. Try again after it finishes.")
+  | Some entry ->
+      let release () =
+        let waiting = Stdlib.Mutex.protect cache_mu (fun () ->
+          let waiting = entry.fleet_refresh_waiting in
+          entry.active <- Idle;
+          entry.fleet_refresh_waiting <- false;
+          waiting)
+        in
+        (* A stale read or a settled pool operation can request a fleet pass. *)
+        if waiting && Option.is_none (Eio.Switch.get_error sw) then
+          ignore (trigger_probe ~sw ~base_path ~queue_if_busy:true : admission)
+      in
+      Fun.protect ~finally:release (fun () ->
+        let result =
+          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+            Sandbox_fleet.observe_keeper ~base_path ~keeper ~observe ~apple_inventory
+              ~firecracker_inventory:(firecracker_inventory ~base_path) ~now:(Time_compat.now ()))
+        in
+        match result with
+        | Error Sandbox_fleet.Missing_keeper ->
+            Error (Env.Not_found, "Keeper sandbox declaration not found.")
+        | Error (Sandbox_fleet.Unreadable_profile detail) ->
+            Log.Server.warn "Cannot read sandbox for %s: %s" keeper detail;
+            Error (Env.Store_unavailable, "Cannot read the Keeper sandbox declaration.")
+        | Error (Sandbox_fleet.Backend_unavailable { backend; detail }) ->
+            Error (Env.Store_unavailable, Printf.sprintf "Cannot read %s inventory. %s" backend detail)
+        | Ok detail ->
+            let measured_at = Time_compat.now () in
+            let probe = { phase = Probe_fresh; measured_at } in
+            Stdlib.Mutex.protect cache_mu (fun () ->
+              let others =
+                fresh_keepers ~now:measured_at entry.keepers
+                |> List.filter (fun (_, old) ->
+                     not (String.equal keeper (Sandbox_fleet.keeper_of_detail old)))
+              in
+              entry.keepers <- (probe, detail) :: others);
+            Ok measured_at)
 ;;
 
 let fleet_observation ~sw ~now ~base_path =
-  let cached = Stdlib.Mutex.protect cache_mu (fun () ->
-    Option.bind (Hashtbl.find_opt cache_tbl base_path) (fun entry -> entry.snapshot))
+  let cached, measuring = Stdlib.Mutex.protect cache_mu (fun () ->
+    match Hashtbl.find_opt cache_tbl base_path with
+    | Some entry -> entry.snapshot, entry.active = Measuring_fleet
+    | None -> None, false)
   in
-  match cached with
-  | Some (at, snapshot) when now -. at <= cache_ttl_sec -> Some snapshot
-  | None | Some _ ->
-    ignore (trigger_probe ~sw ~base_path : bool);
-    Option.map snd cached
+  let current = Option.exists (fun (at, _) -> recent ~now at) cached in
+  if not current then
+    ignore (trigger_probe ~sw ~base_path ~queue_if_busy:true : admission);
+  Option.map (fun (_, snapshot) ->
+    if current && not measuring then snapshot
+    else Result.map (fun held ->
+      let probe = held.fs_probe_state in
+      match probe.phase with
+      | Probe_fresh -> { held with fs_probe_state = { probe with phase = Probe_stale } }
+      | Probe_stale | Probe_warming | Probe_error _ -> held) snapshot)
+    cached
 ;;
 
 module Console = Server_workspace_pool
@@ -259,9 +344,24 @@ let reject req reqd reason =
   reply req reqd (Env.error_status code) (Env.error_json ~code message)
 ;;
 
+let refuse_probe req reqd (code, message) =
+  reply req reqd (Env.error_status code) (Env.error_json ~code message)
+
+let with_probe_request ~config req reqd run =
+  let invalid () = refuse_probe req reqd (Env.Invalid_param, "Invalid sandbox probe request.") in
+  Http.Request.read_body_async reqd (fun body ->
+    match Yojson.Safe.from_string body with
+    | exception Yojson.Json_error _ -> invalid ()
+    | input ->
+        match Workspace.validate_expected_workspace ~config input with
+        | Error reason ->
+            let status, body = Server_refusal.expected_workspace_error reason in
+            reply req reqd status body
+        | Ok input -> run ~invalid input)
+
 let add_routes ~sw ~transport_sw ~clock router =
   let controller = controllers ~sw in
-  Graphql_sandboxes.install_server_fleet_reader (fun ~base_path ->
+  Graphql_sandboxes.install_server_fleet_reader ~keepers:keeper_observations (fun ~base_path ->
     match fleet_observation ~sw ~now:(Time_compat.now ()) ~base_path with
     | None -> Graphql_sandboxes.Server_probe_pending
     | Some (Error detail) -> Graphql_sandboxes.Server_unavailable detail
@@ -283,7 +383,7 @@ let add_routes ~sw ~transport_sw ~clock router =
          let config = Mcp_server.workspace_config state in
          let base_path = config.base_path in
          let settled action ~id ~success =
-           ignore (trigger_probe ~sw ~base_path : bool);
+           ignore (trigger_probe ~sw ~base_path ~queue_if_busy:true : admission);
            match action with
            | Console.Verify -> ()
            | Enable | Disable | Update_shim | Update_worker ->
@@ -309,17 +409,38 @@ let add_routes ~sw ~transport_sw ~clock router =
        (Server_route.Token_permission Masc_domain.CanAdmin)
        "/api/v1/infra/sandboxes/probe"
        (fun state _actor req reqd ->
-          let base_path = (Mcp_server.workspace_config state).base_path in
-          Console.refresh (controller base_path);
-          let started = trigger_probe ~sw ~base_path in
-          Http.Response.json_value
-            ~status:`Accepted
-            ~request:req
-            (Env.ok
-               (`Assoc
-                 [ "accepted", `Bool true
-                 ; "refresh_started", `Bool started
-                 ; "scope", `String "all"
-                 ]))
-            reqd)
+         let config = Mcp_server.workspace_config state in
+         let base_path = config.base_path in
+         with_probe_request ~config req reqd (fun ~invalid -> function
+           | `Assoc ["scope", `String "all"] ->
+               (match trigger_probe ~sw ~base_path ~queue_if_busy:false with
+                | Keeper_busy ->
+                    refuse_probe req reqd (Env.Conflict_cas, "A Keeper measurement is running. Try again after it finishes.")
+                | (Started | In_progress) as admission ->
+                    Console.refresh (controller base_path);
+                    reply req reqd `Accepted
+                      (Env.ok (`Assoc
+                        [ "accepted", `Bool true
+                        ; "refresh_started", `Bool (admission = Started)
+                        ; "scope", `String "all" ])))
+           | _ -> invalid ()))
+  (* A named observation must never be routed to a fleet-only handler. *)
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin)
+       "/api/v1/infra/sandboxes/keeper-probe"
+       (fun state _actor req reqd ->
+         let config = Mcp_server.workspace_config state in
+         let base_path = config.base_path in
+         with_probe_request ~config req reqd (fun ~invalid -> function
+           | `Assoc ["keeper", `String keeper]
+             when String.equal keeper (String.trim keeper) && Keeper_config.validate_name keeper ->
+               Server_auth_gate_wrappers.with_keeper_access reqd
+                 ~scope:Server_auth_context.Sandbox_or_stop ~keeper (fun () ->
+                   match measure_keeper ~sw ~base_path ~keeper with
+                   | Error reason -> refuse_probe req reqd reason
+                   | Ok measured_at ->
+                       reply req reqd `OK (Env.ok (`Assoc
+                         [ "status", `String "observed"
+                         ; "keeper", `String keeper
+                         ; "measured_at_unix", `Float measured_at ])))
+           | _ -> invalid ()))
 ;;

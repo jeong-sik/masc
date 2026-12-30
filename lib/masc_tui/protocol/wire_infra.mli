@@ -8,7 +8,6 @@ open Masc_tui_core
 
 val infra_sandboxes_path : string
 val infra_sandbox_keeper_path : keeper:string -> string
-val infra_sandboxes_probe_path : string
 val repositories_path : string
 val repositories_read_path : string
 val repository_pulls_path : string
@@ -332,9 +331,6 @@ val decode_keeper_sandbox_read :
   Yojson.Safe.t ->
   (keeper_sandbox_read, string) result
 (** Decode GraphQL [Query.keeperSandbox]. *)
-
-val encode_sandbox_probe_request :
-  [ `All | `Keeper of string | `Ssh_pool of string ] -> Yojson.Safe.t
 
 (** {1 Repositories & Read-Only Git / Keeper Diffs} *)
 

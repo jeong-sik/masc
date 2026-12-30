@@ -14,8 +14,8 @@ import type { SandboxFleet, SandboxFleetRead } from './sandboxes-model'
 
 const SANDBOXES_KEY = 'infra:sandboxes'
 const SANDBOXES_TTL_MS = 15_000
-/** The button of both screens: the server measures anew, which no notice makes it do. */
-export const MEASURE_AGAIN = '다시 재기'
+export const MEASURE_AGAIN = '전체 다시 재기'
+export const READ_DISK = '다시 재기'
 
 function loadFleet(reason: 'mount' | 'manual'): Promise<unknown> {
   if (!canAccessAdmin(authSession.peek())) return Promise.resolve()
@@ -69,7 +69,7 @@ export function useSandboxFleet(): FleetReading {
 }
 
 /** What stands in place of the screen while there is nothing to draw from. */
-export function FleetReadState({ reading }: { readonly reading: FleetReading }) {
+export function FleetReadState({ reading, measureLabel }: { readonly reading: FleetReading; readonly measureLabel: string }) {
   const { read, mayRead } = reading
   if (!mayRead) return html`<div className="wka-card dtable-absent" data-testid="sandboxes-admin-locked" role="status">관리자만 볼 수 있습니다.</div>`
   switch (read.kind) {
@@ -81,7 +81,7 @@ export function FleetReadState({ reading }: { readonly reading: FleetReading }) 
           ${read.error.kind === 'forbidden'
             ? '관리자만 볼 수 있습니다 (HTTP 403).'
             : read.error.kind === 'timeout'
-              ? `응답 시간이 초과됐습니다. 「${MEASURE_AGAIN}」를 눌러 다시 시도하세요.`
+              ? `응답 시간이 초과됐습니다. 「${measureLabel}」를 눌러 다시 시도하세요.`
               : `읽지 못했습니다: ${read.error.message}`}
         </div>
       `

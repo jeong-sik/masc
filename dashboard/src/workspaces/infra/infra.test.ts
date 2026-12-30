@@ -1,3 +1,4 @@
+import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
 import { act, fireEvent, render } from '@testing-library/react'
@@ -210,6 +211,10 @@ describe('workspaces/infra', () => {
 
   it('draws the Sandboxes and the Disk screens from one read, and has the server measure on refresh', async () => {
     const calls: { url: string; method: string }[] = []
+    const probes: unknown[] = []
+    const accepted = { schema_version: 1, instance_id: 'fixture', generated_at_unix: 1_700_000_001,
+      data: { scope: 'all', accepted: true, refresh_started: true } }
+    let response: unknown = { ok: true }
     const gcObservedAt = Math.floor(Date.now() / 1000) - 3 * 3600
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -279,8 +284,10 @@ describe('workspaces/infra', () => {
             }],
           })
       }
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/workspace')
       if (url === '/api/v1/infra/sandboxes/probe' && method === 'POST') {
-        return jsonResponse({ ok: true })
+        probes.push(JSON.parse(String(init?.body)))
+        return jsonResponse(response, 202)
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -300,11 +307,26 @@ describe('workspaces/infra', () => {
     expect(missing).toContain('ssh_active_sessions')
     expect(missing).toContain('multiplexer telemetry disabled')
 
-    // One button has the server measure and then reads what it holds.
-    const readsBefore = calls.filter((c) => c.method === 'GET').length
-    container.querySelector<HTMLButtonElement>('.refresh-btn')!.click()
-    await vi.waitFor(() => expect(calls.filter((c) => c.method === 'GET').length).toBeGreaterThan(readsBefore))
-    expect(calls.some((c) => c.url === '/api/v1/infra/sandboxes/probe' && c.method === 'POST')).toBe(true)
+    const refresh = () => container.querySelector<HTMLButtonElement>('.refresh-btn')!
+    const click = async () => {
+      const count = calls.filter(c => isSandboxesFleetGqlUrl(c.url)).length
+      await act(async () => {
+        refresh().click()
+        refresh().click()
+      })
+      await vi.waitFor(() => expect(calls.filter(c => isSandboxesFleetGqlUrl(c.url)).length).toBeGreaterThan(count))
+    }
+    await click()
+    expect(container.textContent).toContain('접수 여부를 확인하지 못했습니다')
+    expect(probes).toEqual([{ scope: 'all', expected_workspace: { base_path: '/workspace', masc_root: '/workspace/.masc' } }])
+    response = { ...accepted, data: { ...accepted.data, refresh_started: false } }
+    await click()
+    expect(shellToasts.peek().some(t => t.tone === 'info' && t.message.includes('이미 진행 중'))).toBe(true)
+    expect(container.textContent).not.toContain('접수 여부를 확인하지 못했습니다')
+    response = accepted
+    await click()
+    expect(shellToasts.peek().some(t => t.tone === 'info' && t.message.includes('시작했습니다'))).toBe(true)
+    expect(probes).toHaveLength(3)
 
     // The same read draws the Disk screen: what the last volume pass counted
     // and how long ago, and a failed cleanup that opens by itself.
@@ -536,8 +558,12 @@ describe('workspaces/infra', () => {
 
   it('shows inventory failures only for the backend selected by a Keeper', async () => {
     let guests: readonly Record<string, unknown>[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => isSandboxesFleetGqlUrl(String(input))
-      ? sandboxesGqlResponse({
+    let posts = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (isWorkspacePathsRead(input, init)) return jsonResponse({ data: { dashboardShell: null } })
+      if (String(input) === '/api/v1/infra/sandboxes/probe' && init?.method === 'POST') posts++
+      if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
+      return sandboxesGqlResponse({
           probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_300 },
           shim_parity: { status: 'matched' },
           microvm_guests: guests,
@@ -546,7 +572,7 @@ describe('workspaces/infra', () => {
             { scope: 'firecracker', reason: 'KVM unavailable' },
           ],
         })
-      : jsonResponse({})) as typeof fetch
+    }) as typeof fetch
     const missing = () => container.querySelector('[data-testid="sandbox-unobserved-reasons"]')
 
     render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -562,6 +588,8 @@ describe('workspaces/infra', () => {
     container.querySelector<HTMLButtonElement>('.refresh-btn')!.click()
     await vi.waitFor(() => expect(missing()?.textContent).toContain('KVM unavailable'))
     expect(missing()?.textContent).not.toContain('exit 127')
+    expect(container.textContent).toContain('작업 공간을 확인하지 못해 측정을 요청하지 않았습니다')
+    expect(posts).toBe(0)
   })
 
   it('keeps a pool column whose rows read alike but explain apart on hover', async () => {

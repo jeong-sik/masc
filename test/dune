@@ -5360,10 +5360,15 @@
 (alias
  (name runtest)
  (deps (alias runtest-test_account_login_transport)))
+(library
+ (name admin_route_fixture)
+ (modules admin_route_fixture)
+ (libraries masc_test_deps))
+
 (test
  (name test_server_setup_account_login)
  (modules test_server_setup_account_login)
- (libraries masc_test_deps masc_tui_protocol))
+ (libraries masc_test_deps masc_tui_protocol admin_route_fixture))
 
 (test
  (name test_server_workspace_pool)

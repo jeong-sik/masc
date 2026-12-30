@@ -273,10 +273,10 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
          | _ -> None)
   in
   let probes (m : Model.t) =
-    let _, commands = Update.step ~now:t2 m (Msg.Key_event (char_key "p")) in
+    let _, commands = Update.step ~now:t2 (identified_workspace m) (Msg.Key_event (char_key "p")) in
     commands
     |> List.filter_map (function
-         | Cmd.Http_post { req = Cmd.Post_sandbox_probe target; _ } -> Some target
+         | Cmd.Http_post { req = Cmd.Post_sandbox_probe { target; _ }; _ } -> Some target
          | _ -> None)
   in
   let assert_waiting (m : Model.t) commands =
@@ -611,7 +611,7 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
   Alcotest.(check (list string)) "only the intended detail is fetched" [ "alpha" ]
     (named_reads reads);
   Alcotest.(check bool) "probe runs on the intended keeper" true
-    (probes available = [ `Keeper "alpha" ]);
+    (probes available = [ Wire_sandbox_probe.Keeper "alpha" ]);
   let disappeared, reads = reply ~now:t2 available [ "beta" ] in
   assert_waiting disappeared reads;
   let browsing =
@@ -620,7 +620,27 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
   Alcotest.(check (option string)) "explicit movement selects a browse row" (Some "beta")
     (Model.selected_sandbox_keeper browsing);
   Alcotest.(check bool) "probe follows the selected browse row" true
-    (probes browsing = [ `Keeper "beta" ])
+    (probes browsing = [ Wire_sandbox_probe.Keeper "beta" ]);
+  let observe m keeper =
+    settle m (Msg.Reply_sandbox_probe
+      (Ok (Wire_sandbox_probe.Keeper_observed { keeper; measured_at = 90001. })))
+  in
+  let _, late = observe browsing "alpha" in
+  Alcotest.(check bool) "a late measurement cannot probe or reread another row"
+    false (List.exists (function
+      | Cmd.Http_post _ | Cmd.Http_get { req = (Cmd.Get_sandboxes | Cmd.Get_keeper_sandbox _); _ } -> true
+      | _ -> false) late);
+  let known = { browsing with infra =
+      Infra_store.set_keeper_sandbox ~keeper:"beta" Observed.absent browsing.infra } in
+  let observed, refresh = observe known "beta" in
+  Alcotest.(check (list string)) "a named result supersedes absence" ["beta"] (named_reads refresh);
+  Alcotest.(check bool) "individual refresh preserves the fleet" true
+    (known.infra.sandboxes == observed.infra.sandboxes && not (Cmd.reads Cmd.Get_sandboxes refresh));
+  let joined, waiting = observe observed "beta" in
+  Alcotest.(check (list string)) "the pending detail read is not duplicated" [] (named_reads waiting);
+  let _, next = settle joined (Msg.Reply_keeper_sandbox {
+    keeper = "beta"; result = Ok (Wire_infra.Keeper_sandbox_not_found { keeper = "beta"; message = "older" }) }) in
+  Alcotest.(check (list string)) "an older absence cannot suppress the newer reading" ["beta"] (named_reads next)
 
 (* Infra > Repos lists the selected repository's activity and nothing else:
    an answer or a failure for another repository is dropped, and moving the

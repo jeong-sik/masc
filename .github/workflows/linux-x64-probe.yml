@@ -1338,7 +1338,7 @@ jobs:
 
   radio-recognition:
     if: inputs.target == 'radio-recognition'
-    name: Read each of 24 Korean radio clips independently with two unprompted models
+    name: Listen for names and dates in 16 clips without prompting either speech recognizer
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -1347,7 +1347,7 @@ jobs:
     env:
       SOURCE: ${{ inputs.candidate_sha }}
       AIR_RUN: ${{ inputs.aircheck_run }}
-      READ_DRIVER: e5c8911039ddac2a1fec4418f9dd4bed49298340
+      READ_DRIVER: 78434ad35b26659443f3b7771a4d025cbc236c84
       ASR_VERSION: 96ec4d9823e9d0211944172da35f9f29134af990
       WEIGHTS: 5359861c739e955e79d9a303bcbc70fb988958b1
     steps:
@@ -1362,15 +1362,15 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$AIR_RUN" =~ ^[1-9][0-9]+$ && "$SOURCE" =~ ^[a-f0-9]{40}$ ]]
-          test "$AIR_RUN" = "52839626796"
+          test "$AIR_RUN" = "52844520778"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$AIR_RUN" > "$RUNNER_TEMP/meta.json"
           test "$(jq -r .display_title "$RUNNER_TEMP/meta.json")" = "radio-opening · $SOURCE"
           test "$(jq -r .head_branch "$RUNNER_TEMP/meta.json")" = "verify/radio-aircheck-av"
           test "$(jq -r .conclusion "$RUNNER_TEMP/meta.json")" = success
           test "$(jq -r .head_sha "$RUNNER_TEMP/meta.json")" = "$READ_DRIVER"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18275949767/zip" > "$RUNNER_TEMP/listen.zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18278993632/zip" > "$RUNNER_TEMP/listen.zip"
           cd "$RUNNER_TEMP"
-          echo '53d26a561f3ee75259733051aa8ec82ea6140d8402ecb02f1ca9295130c8ce95  listen.zip' | sha256sum -c -
+          echo 'c025cc4d4148ad30b85e58091c8c39638ba4daee38d1c051834efafa2f022a7d  listen.zip' | sha256sum -c -
           mkdir input
           unzip -q listen.zip 'source.txt' 'clips.json' 'scene-*.mp3' -d input
           test "$(head -1 input/source.txt)" = "$SOURCE"
@@ -1401,7 +1401,7 @@ jobs:
       - name: Compare unprompted speech outputs with the original utterances after decoding
         run: |
           set -euo pipefail
-          python3 -u -B scripts/ci/radio_endurance/reading_asr.py "$RUNNER_TEMP/input" "$RUNNER_TEMP/build/bin/whisper-cli" "$RUNNER_TEMP" "$RUNNER_TEMP/proof" | tee "$RUNNER_TEMP/proof/results.txt"
+          python3 -u -B scripts/ci/radio_endurance/dates_asr.py "$RUNNER_TEMP/input" "$RUNNER_TEMP/build/bin/whisper-cli" "$RUNNER_TEMP" "$RUNNER_TEMP/proof" | tee "$RUNNER_TEMP/proof/results.txt"
       - name: Save transcripts, comparisons and receipts
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

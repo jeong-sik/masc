@@ -127,22 +127,26 @@ it('only names the rate limit and model job of the current installation and atte
     package: { exact_outputs: { author: {}, grade: {} } },
   }
   const reason = { reason: 'provider_unavailable', detail: 'private diagnostic with HTTP 429', until: 2_000_000_000 }
+  const timed = { request_id: 'timed', reason: { reason: 'every_slot_held', until: reason.until + 60 } }
   const draw = (model?: unknown, override: Partial<LaneAddonInstanceRow> = {}) => html`
     <${AddonHostStatus} instance=${{ ...entry, ...override, host_requests: {
-      waiting: [{ request_id: 'original', reason, model }],
+      waiting: [{ request_id: 'original', reason, model }, timed],
     } }} refresh=${refresh} />`
   const actual = { job: 'installed/grade', http_429_observed: true }
   const view = render(draw(actual))
-  const expand = () => {
-    const group = screen.getByText('original').closest('details')!
+  const groupFor = (id: string) => screen.getByText(id).closest('details')!
+  const expand = (id = 'original') => {
+    const group = groupFor(id)
     if (!group.open) fireEvent.click(group.querySelector('summary')!)
     return within(group)
   }
   const detail = expand()
   expect(detail.getByRole('link').getAttribute('href')).toBe('#/models?job=installed%2Fgrade')
   expect(detail.getByText(/HTTP 429/)).toBeTruthy()
-  expect(detail.getByText(/재시도 시각은 정해지지 않았습니다/)).toBeTruthy()
-  expect(view.container.querySelector('time')).toBeNull()
+  expect(detail.getByRole('note')).toBeTruthy()
+  expect(groupFor('original').querySelector('time')).toBeNull()
+  expect(expand('timed').queryByRole('note')).toBeNull()
+  expect(groupFor('timed').querySelector('time')?.dateTime).toBe(new Date(timed.reason.until * 1000).toISOString())
   expect(view.container.textContent).not.toContain('private diagnostic')
   fireEvent.click(screen.getByRole('button', { name: '요청 상태 다시 불러오기' }))
   expect(refresh).toHaveBeenCalledOnce()
@@ -158,7 +162,7 @@ it('only names the rate limit and model job of the current installation and atte
   }
   view.rerender(draw(actual, { runtime_presence: 'retained' }))
   expect(expand().queryByRole('link')).toBeNull()
-  expect(screen.queryByText(/다음 요청 처리/)).toBeNull()
+  expect(expand().queryByRole('note')).toBeNull()
   authSession.value = makeSignedInSession({ role: 'worker' })
   view.rerender(draw(actual))
   expect(expand().queryByRole('link')).toBeNull()

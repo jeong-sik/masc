@@ -15,7 +15,7 @@ function modelReason(value: unknown, rateLimited: boolean) {
     case 'no_admitted_slots': return '사용할 수 있는 모델 연결 없음'
     case 'lane_registry_unavailable': return '모델 연결 목록 확인 필요'
     case 'every_slot_held': return '호출 가능한 모델 대기'
-    case 'provider_unavailable': return rateLimited ? '모델 요청 한도 초과 응답(HTTP 429)' : '모델 연결 대기'
+    case 'provider_unavailable': return rateLimited ? '시도한 모델 연결 중 하나 이상에서 한도 초과(HTTP 429)' : '모델 연결 대기'
     case 'provider_auth_refused': return '계정 인증 확인 필요'
     case 'provider_configuration_refused': return '모델 설정 확인 필요'
     case 'attempt_in_progress': return '기존 요청 처리 중'

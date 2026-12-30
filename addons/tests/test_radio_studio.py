@@ -630,6 +630,14 @@ class LocalStudio(receiver.StationCase):
                 self.assertEqual(discarded, pcm[2 * samples:4 * samples])
                 self.assertEqual(await stream._audio(shortened, at), discarded)
                 self.assertEqual(start.await_count, 3)
+
+                for late_samples, seek in enumerate(("0.000021", "0.000042", "0.000063", "0.000083"), 1):
+                    with self.subTest(late_samples=late_samples):
+                        await stream._audio(None, first)
+                        block = await stream._audio(cue, cue.start + late_samples / 48_000)
+                        args = start.await_args.args
+                        self.assertEqual(args[args.index("-ss") + 1], seek)
+                        self.assertEqual(block, pcm[2 * late_samples:2 * (late_samples + samples)])
         finally:
             await stream.sound.close()
 

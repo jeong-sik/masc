@@ -214,10 +214,11 @@ class Soundtrack:
         self.position = max(0, round((at - cue.start) * RATE))
         # Seek after the pipe input. Only the exact bytes checked above reach
         # the decoder. No filenames, URLs, device inputs or playlists.
+        # FFmpeg's duration parser requires decimal seconds for tiny seeks.
         self.decoder = await asyncio.create_subprocess_exec(
             self.permit.encoder, "-nostdin", "-loglevel", "error", "-xerror",
             "-protocol_whitelist", "pipe", "-f", "mp3", "-threads", "1", "-i", "pipe:0",
-            "-ss", str(self.position / RATE), "-vn", "-ac", str(self.permit.channel.audio_channels), "-ar", str(RATE),
+            "-ss", f"{self.position / RATE:.6f}", "-vn", "-ac", str(self.permit.channel.audio_channels), "-ar", str(RATE),
             "-f", "s16le", "pipe:1", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )

@@ -152,17 +152,24 @@ it('attributes only the last withdrawal and drops its reason on a phase-only rea
   expect(previous()).toContain('쓰기 알림')
   expect(previous()).not.toBe(denied)
   const reasons = () => view.queryByRole('list', { name: '직전 요청을 거둔 이유' })
-  const refresh = async (reason: string, input_checks: string[]) => {
+  const refresh = async (reason: string, input_checks: unknown) => {
     answer = ended({ kind: 'withdrawn', reason, input_checks })
     act(() => { rereadMountedViews() })
     expect(reasons()).toBeNull()
     await view.findByText('직전 정리')
   }
-  await refresh('input_committed', ['neighbor', 'conflict', 'future_input', 'neighbor'])
+  await refresh('input_committed', ['neighbor', 'conflict', 'future_input', 'future_check', 'neighbor'])
   expect(reasons()?.querySelectorAll('li')).toHaveLength(3)
   expect(previous()).toContain('비교하려고 찾은 원문')
   expect(previous()).toContain('인용한 충돌')
   expect(previous()).not.toContain('future_input')
+  for (const malformed of [[], ['subject', null], { source: 'private' }]) {
+    await refresh('input_committed', malformed)
+    expect(reasons()).toBeNull()
+    expect(previous()).toContain('쓰기 알림')
+    expect(previous()).not.toContain('private')
+    expect(view.container.querySelector('.kn-notice--warn')).toBeNull()
+  }
   await refresh('input_committed', ['continuity'])
   expect(reasons()?.querySelectorAll('li')).toHaveLength(1)
   expect(previous()).toContain('저장 이력')

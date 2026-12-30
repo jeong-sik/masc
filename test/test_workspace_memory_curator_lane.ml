@@ -743,24 +743,28 @@ let test_search_loses_its_subject store () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
     let module Commits = Keeper_memory_commit_notifications in
     let keeper_id = "archivist" in
-    let save revision claim =
+    let save now claim =
       match store with
       | Commits.Ordinary -> commit_facts ~base_path ~keeper_id [claim]
       | Source_bound ->
         let module Source = Keeper_memory_source_current in
-        let keepers_dir = Unix.realpath (Config_dir_resolver.keepers_dir_for_base_path ~base_path) in
-        let source = { Source.path = "notes/guide.md"; sha256 = Agent_core_sha256.hex claim } in
-        let updated_at = float_of_int revision in
-        let snapshot : Source.t =
-          { revision; updated_at; trace_id = "curator-source"; invalidations = [];
-            facts = [{ claim; source; first_seen = updated_at }] } in
-        get (Fs_compat.save_file_atomic_strict (Source.path_for_keepers_dir ~keepers_dir ~keeper_id)
-          (Yojson.Safe.to_string (Source.to_json snapshot)));
-        Commits.notify_committed { keepers_dir; keeper_id; store; revision }
+        let meta = get (Masc_test_deps.meta_of_json_fixture
+          (`Assoc ["name", `String keeper_id; "trace_id", `String "curator-source"])) in
+        let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+        let root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
+        let source_path = "guide.txt" in
+        Fs_compat.mkdir_p root;
+        Fs_compat.save_file (Filename.concat root source_path) claim;
+        let ordinary_facts ~keepers_dir =
+          Result.map (function None -> [] | Some (snapshot : Current.t) -> snapshot.facts)
+            (Current.read_for_keepers_dir ~keepers_dir ~keeper_id)
+        in
+        Source.upsert_file_fact ~ordinary_facts ~config ~meta ~keepers_dir ~now ~claim ~source_path ()
+        |> Result.map_error Source.write_error_to_string |> get |> ignore
     in
     let changed = Atomic.make false in
     let search subjects =
-      if not (Atomic.exchange changed true) then save 2 "replacement"
+      if not (Atomic.exchange changed true) then save 2. "replacement"
       else (match store with
         | Ordinary -> check_inputs base_path (Inputs.Continuity_unconfirmed, []) ["continuity"]
         | Source_bound -> check_inputs base_path (Inputs.Source_bound_committed, []) ["source_bound"]);
@@ -770,7 +774,8 @@ let test_search_loses_its_subject store () =
     publish_lane base_path [server.base_url];
     commit_facts ~base_path ~keeper_id:"author" ["original"];
     run_scene ~sw ~clock ~base_path ~config (fun () ->
-      after_pass ~clock base_path (fun () -> save 1 "withdrawn");
+      after_pass ~clock base_path (fun () -> save 1. "withdrawn");
+      check bool "the first source reached search" true (Atomic.get changed);
       check (list (list string)) "only the current subject reaches classification"
         [["original"]; ["replacement"]] (classified ());
       let report = Log_store.recover_file ~path:(Log_store.log_path ~base_path)

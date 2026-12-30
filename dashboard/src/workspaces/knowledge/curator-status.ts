@@ -96,14 +96,20 @@ const inputCheckWords = new Map<string, string>([
   ['source_bound', '파일에 연결된 기억의 저장소가 갱신됐습니다.'],
 ])
 
+// Validate the optional diagnosis separately. A malformed or unrelated
+// extension must not hide the rest of the pass or the current queue.
+const decodeInputChecks = Schema.decodeUnknownResult(Schema.Struct({
+  reason: Schema.Literal('input_committed'),
+  input_checks: Schema.NonEmptyArray(Schema.NonEmptyString),
+}))
+
 const PassEndSchema = Schema.Union(
   Schema.Struct({ kind: Schema.Literal('nothing_pending', 'drained', 'lane_silent') }),
   Schema.Struct({
     kind: Schema.Literal('withdrawn'),
-    reason: Schema.Literal('input_committed'),
-    input_checks: Schema.NonEmptyArray(Schema.NonEmptyString),
+    reason: Schema.optional(Schema.String),
+    input_checks: Schema.optional(Schema.Unknown),
   }),
-  Schema.Struct({ kind: Schema.Literal('withdrawn'), reason: Schema.optional(Schema.String) }),
   Schema.Struct({
     kind: Schema.Literal('not_asked'),
     reason: Schema.Literal('off', 'not_configured', 'no_slots', 'not_published', 'replacing'),
@@ -294,10 +300,13 @@ function ending(last: LastPass): { readonly words: ReactNode; readonly well: boo
   switch (classification.kind) {
     case 'drained': return { words: '읽은 기억의 검토를 마쳤습니다.', well: true }
     case 'nothing_pending': return { words: '읽은 기억 중 새로 분류할 항목이 없었습니다.', well: true }
-    case 'withdrawn': return {
-      words: 'input_checks' in classification ? inputWithdrawal(classification.input_checks)
-        : withdrawalWords.get(classification.reason ?? '') ?? '조건이 바뀌어 진행 중이던 요청을 거두었습니다.',
-      well: true,
+    case 'withdrawn': {
+      const details = decodeInputChecks(classification)
+      return {
+        words: details.ok ? inputWithdrawal(details.value.input_checks)
+          : withdrawalWords.get(classification.reason ?? '') ?? '조건이 바뀌어 진행 중이던 요청을 거두었습니다.',
+        well: true,
+      }
     }
     case 'lane_silent': return { words: '정리에 사용할 모델 응답을 얻지 못했습니다.', well: false }
     case 'not_asked':

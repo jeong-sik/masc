@@ -79,6 +79,7 @@ on:
           - radio-book
           - radio-reopen
           - radio-recognition
+          - radio-decay
           - radio-paths
           - radio-reserve
           - radio-programme
@@ -1368,6 +1369,87 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: speech-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
+  radio-decay:
+    if: inputs.target == 'radio-decay'
+    name: Compare the three dialogue waveforms and re-read the same PCM without digital zero padding
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      AIR_RUN: ${{ inputs.aircheck_run }}
+      PRIOR_RECEIPT: ${{ inputs.radio_sources }}
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      SOURCE_AUDIO: listener
+      ASR_VERSION: 96ec4d9823e9d0211944172da35f9f29134af990
+      WEIGHTS: 5359861c739e955e79d9a303bcbc70fb988958b1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - name: Collect the verified viewing copy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$AIR_RUN" =~ ^[1-9][0-9]+$ && "$SOURCE" =~ ^[a-f0-9]{40}$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$AIR_RUN" --jq .display_title)" = "radio-viewer · $SOURCE"
+          gh run download "$AIR_RUN" --repo "$GITHUB_REPOSITORY" --name "viewer-$SOURCE" --dir "$RUNNER_TEMP/input"
+          test "$(head -1 "$RUNNER_TEMP/input/masc-radio/source.txt")" = "$SOURCE"
+          if test "$PRIOR_RECEIPT" != '{}' && test -n "$PRIOR_RECEIPT"; then
+            [[ "$PRIOR_RECEIPT" =~ ^[0-9]+$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR_RECEIPT" > "$RUNNER_TEMP/meta.json"
+            test "$(jq -r .display_title "$RUNNER_TEMP/meta.json")" = "radio-recognition · $SOURCE"
+            test "$(jq -r .head_branch "$RUNNER_TEMP/meta.json")" = "verify/radio-aircheck-av"
+            test "$(jq -r .status "$RUNNER_TEMP/meta.json")" = completed
+            gh run download "$PRIOR_RECEIPT" --repo "$GITHUB_REPOSITORY" --name "speech-$SOURCE" --dir "$RUNNER_TEMP/earlier"
+            test "$(head -1 "$RUNNER_TEMP/earlier/source.txt")" = "$SOURCE"
+            test "$(tail -1 "$RUNNER_TEMP/earlier/source.txt")" = "$(jq -r .head_sha "$RUNNER_TEMP/meta.json")"
+          fi
+          mkdir "$RUNNER_TEMP/proof"
+          printf '%s\n' "$SOURCE" "$GITHUB_SHA" > "$RUNNER_TEMP/proof/source.txt"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ggml-org/whisper.cpp
+          ref: 96ec4d9823e9d0211944172da35f9f29134af990
+          path: recognizer
+          persist-credentials: false
+      - name: Build the pinned CPU reader and check the two multilingual model files
+        run: |
+          set -euo pipefail
+          test "$(git -C recognizer rev-parse HEAD)" = "$ASR_VERSION"
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends ffmpeg
+          python3 -m venv "$RUNNER_TEMP/measure"
+          "$RUNNER_TEMP/measure/bin/pip" install -q numpy
+          cmake -S recognizer -B "$RUNNER_TEMP/build" -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DGGML_NATIVE=OFF -DBUILD_SHARED_LIBS=OFF
+          cmake --build "$RUNNER_TEMP/build" --target whisper-cli --parallel 3
+          ffmpeg -version > "$RUNNER_TEMP/proof/environment.txt"
+          cd "$RUNNER_TEMP"
+          for which in small large-v3-turbo-q5_0; do
+            curl -fsSL --retry 2 "https://huggingface.co/ggerganov/whisper.cpp/resolve/$WEIGHTS/ggml-$which.bin" -o "ggml-$which.bin"
+          done
+          echo '1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b  ggml-small.bin' | sha256sum -c -
+          echo '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2  ggml-large-v3-turbo-q5_0.bin' | sha256sum -c -
+      - name: Compare unprompted full-track outputs with the original utterances after decoding
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/measure/bin/python3" -u -B scripts/ci/radio_endurance/ears.py "$RUNNER_TEMP/input/masc-radio" "$RUNNER_TEMP/earlier" "$RUNNER_TEMP/proof"
+          python3 -u -B scripts/ci/radio_endurance/without_tail.py "$RUNNER_TEMP/input/masc-radio" "$RUNNER_TEMP/build/bin/whisper-cli" "$RUNNER_TEMP" "$RUNNER_TEMP/proof" | tee "$RUNNER_TEMP/proof/results.txt"
+      - name: Save transcripts, comparisons and receipts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: decay-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error

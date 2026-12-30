@@ -553,7 +553,32 @@ let receipt_ids snapshot = entry_ids snapshot.entries
 
 let contains_receipt snapshot ~receipt_id = Receipts.mem receipt_id snapshot.entries
 
-let words snapshot = List.map fst (Receipts.bindings (Receipts.filter (fun _ -> is_word) snapshot.entries))
+let host_producer_of_entry entry =
+  match entry.json with
+  | `Assoc fields ->
+    (match List.assoc_opt "host_producer_id" fields with
+     | Some (`String id) -> Some id
+     | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) | None -> None)
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> None
+
+(* [load_committed] leaves out every receipt of a live producer, so the
+   results of a run become readable at one moment, when the run ends, and a
+   turn that reads one of them reads them all. One wake is enough for a run,
+   however many tools it called. *)
+let wake_receipts snapshot =
+  let _, ids =
+    Receipts.fold
+      (fun id entry (told, ids) ->
+         if is_word entry then told, ids
+         else
+           match host_producer_of_entry entry with
+           | None -> told, id :: ids
+           | Some producer when Producer_set.mem producer told -> told, ids
+           | Some producer -> Producer_set.add producer told, id :: ids)
+      snapshot.entries
+      (Producer_set.empty, [])
+  in
+  List.rev ids
 
 let contains_call snapshot ~call_id =
   Receipts.exists

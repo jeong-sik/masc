@@ -489,6 +489,104 @@ let test_word_of_a_call_without_a_result_opens_no_turn () =
     check int "a result opens one" 1 (List.length (pending config));
     check int "which reads both" 2 (List.length (Outbox.receipt_ids (snapshot config))))
 
+(* A run whose switch has closed, as a turn's does when it ends or is cut off. *)
+let ended_run config ~results ~words =
+  let module Outbox = Keeper_client_tool_outbox in
+  Eio.Switch.run (fun sw ->
+    let producer =
+      get (Outbox.start_host_producer ~sw ~base_path:config.Workspace.base_path ~keeper_name
+             ~runtime_label:"host" ~turn_count:1
+             ~origin:(Keeper_continuation_channel.unrouted "ended run")) in
+    let arguments = Outbox.Known (`Assoc []) in
+    List.iteri (fun invocation_index call_id ->
+      get (Outbox.retain_host_result producer ~invocation_index ~call_id ~tool_name:"press"
+             ~arguments ~response:(`String call_id))) results;
+    List.iteri (fun index call_id ->
+      get (Outbox.retain_word producer ~invocation_index:(List.length results + index) ~call_id
+             ~tool_name:"press" ~arguments "its effect is unknown")) words)
+
+let calls prefix count = List.init count (Printf.sprintf "%s-%d" prefix)
+
+let test_an_ended_run_takes_one_place_in_the_queue () =
+  with_workspace (fun config _ _ ->
+    let module Intake = Keeper_heartbeat_stimulus_intake in
+    let unread () = List.length (Keeper_client_tool_outbox.receipt_ids (snapshot config)) in
+    ended_run config ~results:(calls "first" 5) ~words:(calls "cut" 3);
+    ended_run config ~results:(calls "second" 4) ~words:[];
+    notify config;
+    let rows = pending config in
+    check int "one place for each run" 2 (List.length rows);
+    pulse config;
+    check bool "a later pass adds none" true (pending config = rows);
+    check int "every result and word waits for the next turn" 12 (unread ());
+    let reconcile selection = get (Intake.reconcile_spent_selection ~config ~keeper_name selection) in
+    check bool "each row can open that turn" true
+      (List.for_all (fun row -> reconcile row = Intake.Selection_actionable) rows);
+    get (Keeper_client_tool_outbox.settle_after_turn (snapshot config)
+           ~stop_reason:(Completed {provider_turn_ordinal=1}));
+    check int "the turn that completes has read them all" 0 (unread ());
+    check bool "and leaves neither row anything to tell" true
+      (List.for_all (fun row -> reconcile row = Intake.Tool_result_hint_retired) rows);
+    pulse config;
+    check int "the queue is empty" 0 (List.length (pending config)))
+
+(* A Keeper was cut off in turn after turn. Its results filled every batch and
+   every place of the queue: posts and schedules waited behind them for hours,
+   and an answer a person sent was refused. *)
+let test_results_of_one_run_do_not_hold_back_other_work () =
+  with_workspace (fun config meta env ->
+    let base_path = config.Workspace.base_path in
+    ended_run config ~results:(calls "press" (Env_config_keeper.KeeperAdmissionBounds.max_events () + 1))
+      ~words:[];
+    let enqueue source =
+      get (Keeper_registry_event_queue.enqueue_durable_result ~base_path keeper_name source) in
+    let unread = snapshot config in
+    List.iter (fun receipt_id ->
+      enqueue
+        { post_id = "keeper-tool-result:" ^ receipt_id; urgency = Immediate
+        ; arrived_at = Time_compat.now ()
+        ; payload = Tool_result_ready
+            { tr_receipt_id = receipt_id
+            ; tr_channel = get (Keeper_client_tool_outbox.receipt_origin unread ~receipt_id) } })
+      (Keeper_client_tool_outbox.receipt_ids unread);
+    enqueue
+      { post_id = "other-work"; urgency = Normal; arrived_at = Time_compat.now ()
+      ; payload = Bootstrap };
+    let intake = Eio.Switch.run (fun sw ->
+      let ctx : _ Keeper_types_profile.context =
+        {config;agent_name="ended-run-test";sw;
+         clock=Eio.Stdenv.clock env;proc_mgr=None;net=None;
+         publication_recovery_provider=Masc_test_deps.non_runtime_publication_recovery_provider} in
+      Keeper_heartbeat_stimulus_intake.heartbeat_event_intake ~ctx ~meta_after_triage:meta) in
+    let wake = match Keeper_client_tool_outbox.wake_receipts unread with
+      | [ receipt_id ] -> "keeper-tool-result:" ^ receipt_id
+      | _ -> fail "one run has one wake" in
+    check (list string) "the turn takes the run's wake and the other work" [ wake; "other-work" ]
+      (List.map (fun (source : Keeper_event_queue.stimulus) -> source.post_id)
+         (Keeper_heartbeat_source_batch.stimuli intake.source_batch));
+    check int "the run gave the other places back" 2 (List.length (pending config));
+    check int "and no result was lost" (List.length (Keeper_client_tool_outbox.receipt_ids unread))
+      (List.length (Keeper_client_tool_outbox.receipt_ids (snapshot config))))
+
+let test_a_failed_turn_holds_the_whole_run () =
+  with_workspace (fun config _ _ ->
+    let base_path = config.Workspace.base_path in
+    ended_run config ~results:(calls "held" 4) ~words:[];
+    notify config;
+    let selection = only_selection config in
+    get (Keeper_client_tool_outbox_wake.after_failure ~entry:(registered ~base_path)
+           ~route:(Keeper_runtime_failure_route.Exhausted_visible_alive
+             { terminal = Provider_attempt_effect_fenced Fenced_effect_attempted })
+           ~selections:[ selection ]);
+    check bool "the row that opened the failed turn retires" true
+      (get (Keeper_heartbeat_stimulus_intake.reconcile_spent_selection ~config ~keeper_name selection)
+       = Keeper_heartbeat_stimulus_intake.Tool_result_hint_retired);
+    pulse config;
+    check int "no other result of the run repeats the turn" 0 (List.length (pending config));
+    ended_run config ~results:(calls "later" 2) ~words:[];
+    pulse config;
+    check int "a later run still opens one" 1 (List.length (pending config)))
+
 let test_paused_owner_keeps_its_result () =
   with_workspace (fun config meta _ ->
     let paused = {meta with Keeper_meta_contract.paused=true} in
@@ -1050,6 +1148,12 @@ let () =
         test_spent_results_leave_in_one_commit;
       test_case "word of a call without a result opens no turn" `Quick
         test_word_of_a_call_without_a_result_opens_no_turn;
+      test_case "an ended run takes one place in the queue" `Quick
+        test_an_ended_run_takes_one_place_in_the_queue;
+      test_case "results of one run do not hold back other work" `Quick
+        test_results_of_one_run_do_not_hold_back_other_work;
+      test_case "a failed turn holds the whole run" `Quick
+        test_a_failed_turn_holds_the_whole_run;
       test_case "paused owner is preserved" `Quick test_paused_owner_keeps_its_result;
       test_case "unreadable result remains pending until owner repair" `Quick test_unreadable_result_is_not_consumed;
       test_case "a shutdown hold waits and the first pass after its release notifies" `Quick

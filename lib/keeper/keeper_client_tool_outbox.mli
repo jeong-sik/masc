@@ -207,8 +207,13 @@ val receipt_ids : snapshot -> string list
 
 val contains_receipt : snapshot -> receipt_id:string -> bool
 
-val words : snapshot -> string list
-(** The receipts that hold word of a call without a result ({!retain_word}). *)
+val wake_receipts : snapshot -> string list
+(** The receipts that each stand for one wake, in snapshot order: every vendor
+    receipt, and for each host producer the first of its results. The results
+    of one host run become readable together when the run ends, and the turn
+    that one of them opens reads them all. Word of a call without a result
+    ({!retain_word}) stands for no wake: work can go on from a result, and the
+    person who stopped that call would see the stopped work start again. *)
 
 val contains_call : snapshot -> call_id:string -> bool
 (** Whether a retained receipt, vendor or host, carries this [call_id]. A

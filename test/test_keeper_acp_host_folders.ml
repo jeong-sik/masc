@@ -1735,13 +1735,14 @@ let test_a_stopped_turn_leaves_word_of_the_call_it_cut host_switch () =
         match Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Unowned_only with
         | Error detail -> fail detail
         | Ok kept ->
+          check (list string) "the word opens no turn by itself" [] (Outbox.wake_receipts kept);
           check (list string) "the word is there when the turn is over" [ "push" ]
             (List.filter_map
                (fun receipt_id ->
                   Option.map
                     (fun (call : Outbox.Summary.t) -> call.tool_name)
                     (Outbox.receipt_summary kept ~receipt_id))
-               (Outbox.words kept))
+               (Outbox.receipt_ids kept))
       in
       ignore
         (Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 15. (fun () ->

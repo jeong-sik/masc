@@ -4,8 +4,9 @@
     Consumers must read the current stores when processing a wake; revisions can
     arrive out of order after concurrent writers release their store locks.
     Ordinary Memory publication recovery may dispatch the same revision again.
-    Wake consumers must treat (keepers_dir, keeper_id, store, revision)
-    idempotently. A completed dispatch is not durable subscriber delivery. *)
+    A plain subscriber can coalesce identical (keepers_dir, keeper_id, store,
+    revision) wakes. A retention subscriber must also compare the proof.
+    A completed dispatch is not durable subscriber delivery. *)
 
 type store = Ordinary | Source_bound
 
@@ -18,6 +19,11 @@ type event =
   ; revision : int
   }
 
+type snapshot = int * Agent_core.Checkpoint_objects.digest
+type retained = private { before : snapshot; after : snapshot }
+(** One ordinary commit the writer confirmed removed no facts. Both
+    revisions and exact file digests are needed for continuity. *)
+
 val subscribe : (event -> unit) -> (unit -> unit)
 (** Register a callback and return an idempotent unsubscribe function. Callbacks
     run synchronously on the committing caller's domain, outside the memory
@@ -26,6 +32,19 @@ val subscribe : (event -> unit) -> (unit -> unit)
 
     An unsubscribe racing an already-started dispatch may leave one in-flight
     callback. A lifecycle owner must also disregard wakes after shutdown. *)
+
+val subscribe_with_retention : (event -> retained option -> unit) -> (unit -> unit)
+(** Same wake, delivery and callback restrictions as [subscribe].
+    A consumer may retain an already captured ordinary input only when
+    [before] matches it exactly. No input can be inferred from a wake.
+    [None] requires invalidating a dependent in-flight request even for
+    a revision previously announced with a proof. *)
+
+val notify_retained :
+  keepers_dir:string -> keeper_id:string -> before:snapshot -> after:snapshot -> unit
+(** Only the ordinary writer can attest that the installed rewrite kept
+    all prior facts. Adjacent versions with different digests are required.
+    Opening and recovery use [notify_committed]. *)
 
 val notify_committed : event -> unit
 (** Called by snapshot persistence owners only, after a successful authoritative

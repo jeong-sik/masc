@@ -295,9 +295,9 @@ let classification_end base_path =
 
 (* Start the owner on the facts already committed, wait for its passes to
    end, then run [body]. *)
-let run_scene ~sw ~clock ~base_path ~config body =
-  Curator.start ~sw ~config;
+let run_scene ?(around_start = fun start -> start ()) ~sw ~clock ~base_path ~config body =
   Fun.protect ~finally:(fun () -> Curator.For_testing.stop ~base_path) (fun () ->
+    around_start (fun () -> Curator.start ~sw ~config);
     await_owner clock (fun () -> Curator.For_testing.is_idle ~base_path);
     body ())
 ;;
@@ -748,6 +748,136 @@ let test_search_loses_its_subject () =
           |> Result.map_error Log_store.error_to_string |> get in
       check int "the obsolete plan never caused an intermediate write" 2
         (List.length report.committed_changes)))
+;;
+
+(* Hold the only HTTP seat until the owner really joins this provider's
+   queue. A new pass would send a different first search after release. *)
+let start_queued ~clock ~base_url ~while_waiting start =
+  let module Exact = Agent_core.Exact_output in
+  let module Admission = Llm_provider.Provider_admission in
+  (* Embedded targets need a registered provider and a model declaration.
+     The binding supplies the loopback address and its own synthetic key. *)
+  let capabilities =
+    { Llm_provider.Capabilities.default_capabilities with
+      supports_response_format_json = true
+    ; supports_structured_output = true
+    ; max_context_tokens = Some 65_536
+    ; max_output_tokens = Some F.fixture_max_output_tokens
+    }
+  in
+  let binding = Llm_provider.Provider_config.make
+      ~kind:Llm_provider.Provider_config.OpenAI_compat ~provider_id:"openai" ~model_id:"curator-fixture"
+      ~base_url ~api_key:"fixture-only" ~request_path:"/v1/chat/completions"
+      ~model_capabilities_override:capabilities
+      ~max_concurrent_requests:1 ~connect_timeout_s:F.fixture_post_connect_timeout_seconds ()
+  in
+  let target : Exact.declared_target =
+    { target_ref = "fixture.queued"; binding; credential = Credential_resolved binding.api_key
+    ; body_timeout_s = Some F.fixture_post_body_timeout_seconds; model_declaration = Declared_model capabilities }
+  in
+  let catalog =
+    Exact.load_resolver_snapshot ~catalog:(Exact.Embedded_with_targets [target]) ()
+    |> Result.map_error Runtime_exact_output_registry.resolver_snapshot_error_to_string |> get
+  in
+  ignore (F.publish_registry ~lane_id:curator_lane_id ~slot_ids:[target.target_ref] catalog);
+  Admission.with_admission ~config:binding (fun () ->
+    start ();
+    await_owner clock (fun () ->
+      match Admission.snapshot_for ~config:binding with
+      | Some usage -> usage.queue_length = 1
+      | None -> false);
+    while_waiting ())
+;;
+
+(* The writer answers its caller before publishing its wake. Return a
+   model response only after the announced line is visible between events.
+   This exercises the actual journal, snapshot and subscriber together. *)
+let test_ordinary_commits scenario () =
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+    let keeper_id = "harbor" in
+    let initial = "Harbor entrance" and fresh = "Harbor hours" and later = "Harbor tide" in
+    let queued = "Harbor map" and peer = "Harbor schedule" in
+    commit_facts ~base_path ~keeper_id:"peer" [peer];
+    let fact = Ledger.Ordinary { keeper_id = "peer"; claim_sha256 = Agent_core_sha256.hex peer } in
+    let ledger = Ledger.apply Ledger.empty ~selected:[{ fact; claim = peer }]
+        [{ fact; decision = Create_claim peer }] |> Result.map_error Ledger.apply_error_to_string |> get in
+    get (Ledger.save ~base_path ledger);
+    Masc_test_deps.ensure_memory_writer ~sw ~config keeper_id;
+    let table = Option.get (Keeper_memory_writers.find ~base_path) in
+    let write action =
+      match Librarian_writers.write table keeper_id ~by:Keeper ~trace:"writer-step" action with
+      | Written c ->
+        await_owner clock (fun () ->
+          match Librarian_writers.observe table keeper_id with
+          | Published (_, Committed last) -> c.revision = last.revision
+          | Published (_, Started _) | Unchecked _ -> false);
+        c
+      | Recovery_required _ | Already_held | Already_done | Already_absent
+      | Refused _ | Not_a_snapshot _ | Unavailable _ -> fail "expected a durable memory change"
+    in
+    let add claim =
+      write (Remember { claim; category = Types.Fact; basis = Observed Transcript })
+    in
+    let start = add initial in
+    let last = ref start in
+    let keepers_dir = Unix.realpath (Config_dir_resolver.keepers_dir_for_base_path ~base_path) in
+    let module Commits = Keeper_memory_commit_notifications in
+    let searches = Atomic.make [] and offered = Atomic.make false in
+    let search subjects =
+      let statements = List.map (fun row -> member "statement" row |> Yojson.Safe.Util.to_string) subjects in
+      let prior = Atomic.get searches in
+      Atomic.set searches (List.sort String.compare statements :: prior);
+      if prior = [] then (
+        let next = add fresh in
+        match scenario with
+        | `Append ->
+          (* Receiving an identical notice twice must not break the chain. *)
+          Commits.notify_retained ~keepers_dir ~keeper_id
+            ~before:((!last).revision, (!last).after) ~after:(next.revision, next.after);
+          ignore (add initial)
+        | `Restored ->
+          ignore (write (Retract { id = Types.memory_id_of_claim initial; reason = "correction" }));
+          ignore (add initial)
+        | `Recovery ->
+          (* Same revision, but the writer no longer attests to this step. *)
+          Commits.notify_committed { keepers_dir; keeper_id; store = Ordinary; revision = next.revision }
+        | `Gap ->
+          (* A delayed notice cannot bridge a missing transition. *)
+          Commits.notify_retained ~keepers_dir ~keeper_id
+            ~before:(next.revision, start.basis) ~after:(next.revision + 1, next.after))
+      else if scenario <> `Append then
+        check_withdrawal base_path Curator.Input_committed "input_committed";
+      search_answer (fun _ -> ["Harbor"]) subjects
+    in
+    let classify _ body =
+      if scenario = `Append && not (Atomic.exchange offered true) then ignore (add later);
+      answered body
+    in
+    let server, assigned = scene_server ~sw ~net ~clock ~search classify in
+    let around_start begin_pass =
+      match scenario with
+      | `Append ->
+        start_queued ~clock ~base_url:server.base_url begin_pass ~while_waiting:(fun () ->
+          last := add queued;
+          check int "no HTTP request before the slot returns" 0 (F.post_count server))
+      | `Restored | `Gap | `Recovery ->
+        publish_lane base_path [server.base_url];
+        begin_pass ()
+    in
+    run_scene ~around_start ~sw ~clock ~base_path ~config @@ fun () ->
+      let plans = List.rev (Atomic.get searches) in
+      match scenario with
+      | `Append ->
+        let batches = [[initial]; [fresh; queued; later]] in
+        check (list (list string)) "each subject is planned once across the two reads" batches plans;
+        check (list (list string)) "writes during the wait, search and classification all get a new pass"
+          batches (assigned ());
+        check int "all five facts reached the ledger" 5 (claim_count base_path)
+      | `Restored | `Gap | `Recovery ->
+        check (list (list string)) "the current subjects require a new plan"
+          [[initial]; [initial; fresh]] plans;
+        check (list (list string)) "no stale generation survives a broken chain" [[initial; fresh]] (assigned ());
+        check int "only the new pass writes" 3 (claim_count base_path)
 ;;
 
 let count_of claims asked = List.length (List.filter (( = ) claims) asked)
@@ -1983,6 +2113,14 @@ let () =
             test_search_reset_and_retry
         ; test_case "a source committed during search replaces the old subject before assignment" `Quick
             test_search_loses_its_subject
+        ; test_case "append and touch preserve pending inputs and queue a fresh read" `Quick
+            (test_ordinary_commits `Append)
+        ; test_case "a removed then restored fact still withdraws the search" `Quick
+            (test_ordinary_commits `Restored)
+        ; test_case "a commit with the expected revision but a different basis withdraws" `Quick
+            (test_ordinary_commits `Gap)
+        ; test_case "a recovery without confirmation withdraws even for an observed revision" `Quick
+            (test_ordinary_commits `Recovery)
         ; test_case "a lane replacement during search withdraws the old plan" `Quick
             test_search_lane_replaced
         ; test_case "the observer can follow an outstanding request and its completion" `Quick

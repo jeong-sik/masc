@@ -3,6 +3,7 @@ include Workspace_memory_inventory
 type t =
   { observed_at : float
   ; keepers : keeper list
+  ; ordinary_bases : Keeper_memory_commit_notifications.snapshot Set_util.StringMap.t
   }
 
 open Result.Syntax
@@ -166,7 +167,7 @@ let departures ~complete (left : Keeper_memory_left.t) =
    Memory writer. *)
 type files =
   { ordinary : Current.t observation
-  ; file : (int * Agent_core.Checkpoint_objects.digest) option
+  ; file : Keeper_memory_commit_notifications.snapshot option
   ; departures : departures observation
   ; unreadable : int
   ; journal : Librarian_archive.journal
@@ -176,7 +177,7 @@ type unread =
   | Snapshot_unread of gap
   | History_unread of
       { ordinary : Current.t observation
-      ; file : (int * Agent_core.Checkpoint_objects.digest) option
+      ; file : Keeper_memory_commit_notifications.snapshot option
       ; detail : string
       }
 
@@ -275,7 +276,7 @@ let inventory_of_files ~had_journal ({ ordinary; file; departures; unreadable; j
 let read_ordinary ~base_path ~keepers_dir ~keeper_id ~had_journal =
   let watch = Keeper_memory_observation.watch ~base_path ~keeper_id in
   match files ~keepers_dir ~keeper_id with
-  | Error (Snapshot_unread gap) -> Unavailable gap, Unavailable gap
+  | Error (Snapshot_unread gap) -> (Unavailable gap, Unavailable gap), None
   | Error (History_unread { ordinary; file; detail }) ->
     let current =
       match Keeper_memory_observation.assess_snapshot watch file
@@ -284,13 +285,20 @@ let read_ordinary ~base_path ~keepers_dir ~keeper_id ~had_journal =
       | None -> ordinary
       | Some gap -> Unavailable gap
     in
-    current, Unavailable { reason = History_read_failed; detail }
+    (current, Unavailable { reason = History_read_failed; detail }), None
   | Ok row ->
-    match Keeper_memory_observation.assess_journal watch row.journal
-          |> writer_gap ~mismatch:Writer_history_mismatch
-               ~detail:"The Memory writer could not confirm the scanned journal." with
-    | Some gap -> Unavailable gap, Unavailable gap
-    | None -> inventory_of_files ~had_journal row
+    let verdict = Keeper_memory_observation.assess_journal watch row.journal in
+    match writer_gap ~mismatch:Writer_history_mismatch
+            ~detail:"The Memory writer could not confirm the scanned journal." verdict with
+    | Some gap -> (Unavailable gap, Unavailable gap), None
+    | None ->
+      let ((current, history) as observed) = inventory_of_files ~had_journal row in
+      let known = function Available _ -> true | Unavailable _ | Missing -> false in
+      let basis =
+        if Option.is_none verdict.warning && known current && known history
+        then row.file else None
+      in
+      observed, basis
 ;;
 
 type original_state =
@@ -360,6 +368,7 @@ let observe_requested ~base_path ~reads_keeper ~sources ~project ~missing ~unava
             then
               read_ordinary ~base_path ~keepers_dir ~keeper_id
                 ~had_journal:(String_set.mem keeper_id journals)
+              |> fst
               |> project wanted
             else Fun.const unavailable
           in
@@ -405,7 +414,7 @@ let observe_statements ~base_path ~reads_keeper ~sources =
 ;;
 
 let read_keeper ~base_path ~keepers_dir ~journals keeper_id =
-  let ordinary, departures =
+  let (ordinary, departures), basis =
     read_ordinary ~base_path ~keepers_dir ~keeper_id ~had_journal:(String_set.mem keeper_id journals)
   in
   { keeper_id
@@ -414,18 +423,23 @@ let read_keeper ~base_path ~keepers_dir ~journals keeper_id =
       (Keeper_memory_source_current.path_for_keepers_dir ~keepers_dir ~keeper_id)
       (fun () -> Keeper_memory_source_current.read_for_keepers_dir ~keepers_dir ~keeper_id)
   ; departures
-  }
+  }, basis
 
 let collect ~base_path =
   let binding = Keeper_memory_writers.binding ~base_path in
   let keepers_dir = binding.keepers_dir in
   let* ids, journals = discover ~keepers_dir in
-  let keepers = List.map (read_keeper ~base_path ~keepers_dir ~journals) ids in
+  let collect_one bases id =
+    let keeper, stamp = read_keeper ~base_path ~keepers_dir ~journals id in
+    Set_util.StringMap.update id (fun _ -> stamp) bases, keeper
+  in
+  let ordinary_bases, keepers = List.fold_left_map collect_one Set_util.StringMap.empty ids in
   if Keeper_memory_writers.current ~base_path binding
-  then Ok { observed_at = Time_compat.now (); keepers }
+  then Ok { observed_at = Time_compat.now (); keepers; ordinary_bases }
   else Error "memory_store_changed"
 
 let keepers t = t.keepers
+let ordinary_bases t = t.ordinary_bases
 (* Different departures can have identical counts and current facts.
    Include their identities only in the local comparison. *)
 let fingerprint t =

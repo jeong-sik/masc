@@ -10,8 +10,10 @@
     {!Keeper_provider_input_snapshot} stores them, so there is one encoding of
     each; no digest leaves this module.
 
-    {!digests_of_parts} reads the same digests from a retained snapshot row,
-    so the last requests of two turns can be compared the same way.
+    {!digests_of_parts} reads the same digests from a retained snapshot row.
+    [Keeper_request_prefix] compares the first native request with an
+    earlier request, including the system prompt separately. It uses one
+    fresh memo and keeps only the structural change for the pair.
 
     {!compare_requests} is pure and linear in the two message counts of the
     pair it compares. Over a whole turn of R requests whose history grows to
@@ -20,8 +22,8 @@
     them happen once per distinct message and once per distinct tool schema
     per turn. {!digest_request} states the full accounting.
 
-    This is ongoing opt-in telemetry, not a temporary migration aid and not a
-    runtime decision input. [Appended] and [Tail_removed] isolate cache misses
+    Within-turn wire telemetry remains opt-in. Neither comparison informs
+    runtime decisions. [Appended] and [Tail_removed] isolate cache misses
     with an unchanged shared message prefix; [Block_dropped] points to window
     or carried-range selection; [Rewritten_in_place] points to projection or
     demotion; [Diverged_at] gives the first still-unexplained coordinate; and

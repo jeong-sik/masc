@@ -18,6 +18,7 @@ type request_capture =
       { runtime_attempt : string * string * int
       ; turn : int
       ; wire : Llm_provider.Request_wire_observer.observation
+      ; observe_first : Keeper_reply_capture.id -> Keeper_request_prefix.t
       }
   | Answered of Keeper_provider_input_snapshot.reservation
 
@@ -26,6 +27,7 @@ type hook_accumulator =
   ; mutable tool_calls : tool_call_detail list
   ; mutable current_turn : int
   ; mutable request_capture : request_capture option
+  ; mutable native_response_seen : bool
   ; mutable tool_surface : tool_surface_metrics
   ; mutable requested_tool_names : string list
   ; mutable prompt_blocks : Turn_record.prompt_block list
@@ -55,6 +57,7 @@ let create ~meta ~tool_surface ~turn_started =
   ; tool_calls = []
   ; current_turn = 0
   ; request_capture = None
+  ; native_response_seen = false
   ; tool_surface
   ; requested_tool_names = []
   ; prompt_blocks = []
@@ -80,11 +83,13 @@ let set_delivered_source_invalidations (acc : hook_accumulator) ~keepers_dir inv
 
 let clear_request_capture acc = acc.request_capture <- None
 
-let prepare_request_capture acc ~runtime_attempt wire =
-  acc.request_capture <- Some (Prepared { runtime_attempt; turn = acc.current_turn; wire })
+let prepare_request_capture acc ~runtime_attempt ~observe_first wire =
+  acc.request_capture <- Some (Prepared { runtime_attempt; turn = acc.current_turn; wire; observe_first })
 ;;
 
 let reserve_response_capture acc ~runtime_attempt ~turn =
+  let first = not acc.native_response_seen in
+  acc.native_response_seen <- true;
   let pending = acc.request_capture in
   clear_request_capture acc;
   match pending with
@@ -92,7 +97,7 @@ let reserve_response_capture acc ~runtime_attempt ~turn =
     when request.turn = turn && runtime_attempt = Some request.runtime_attempt ->
     let id, reservation = Keeper_provider_input_snapshot.reserve request.wire in
     acc.request_capture <- Some (Answered reservation);
-    Some id
+    Some (lazy (if first then request.observe_first id else Keeper_request_prefix.unpaired id))
   | Some (Prepared _ | Answered _) | None -> None
 ;;
 

@@ -224,12 +224,29 @@ let keep_body t ~runtime_id ~body_bytes
     then None
     else projected_messages
   in
+  let wire_system_prompt =
+    Option.bind assembly (fun (assembly : Keeper_context_assembly.t) ->
+      Option.map
+        (fun (issued : Keeper_context_assembly.system_prompt) -> issued.text)
+        assembly.system_prompt)
+  in
   (match t.runtime_attempt, serialized, messages with
-   | Some attempt, Some wire, Some _
+   | Some attempt, Some wire, Some messages
      when String.equal attempt.runtime_id runtime_id && wire.body_bytes = body_bytes ->
      (match attempt.checkpoint_owner, attempt.usage_report with
       | Masc_agent_core, Each_agent_core_response ->
-        Acc.prepare_request_capture accumulator
+        let observe_first =
+          match wire_system_prompt with
+          | None -> Keeper_request_prefix.unpaired
+          | Some system_prompt ->
+            let turn_ref =
+              Ids.Turn_ref.make ~trace_id:(Keeper_id.Trace_id.to_string t.trace_id)
+                ~absolute_turn:t.keeper_turn_id
+            in
+            Keeper_request_prefix.observe ~config:t.config ~keeper:t.keeper_name
+              ~runtime_id ~turn_ref ~system_prompt ~messages ~tools
+        in
+        Acc.prepare_request_capture accumulator ~observe_first
           ~runtime_attempt:(attempt.routing_run_id, runtime_id, attempt.lane_attempt_index) wire
       | Official_client, (Each_agent_core_response | Client_usage_stream)
       | Masc_agent_core, Client_usage_stream -> ())
@@ -253,11 +270,7 @@ let keep_body t ~runtime_id ~body_bytes
                ~outside_text
                proof
                messages)
-       ; wire_system_prompt =
-           Option.bind assembly (fun (assembly : Keeper_context_assembly.t) ->
-             Option.map
-               (fun (issued : Keeper_context_assembly.system_prompt) -> issued.text)
-               assembly.system_prompt)
+       ; wire_system_prompt
        ; wire_tools = tools
        }
        t.evidence

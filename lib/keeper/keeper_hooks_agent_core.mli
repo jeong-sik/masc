@@ -148,7 +148,7 @@ val make_hooks :
   ?current_runtime_attempt:(unit -> (string * string * int) option) ->
   ?current_attempt_usage:(unit -> Keeper_hooks_agent_core_response.attempt_usage option) ->
   ?reserve_response_capture:(runtime_attempt:(string * string * int) option ->
-                             turn:int -> Keeper_reply_capture.id option) ->
+                             turn:int -> Keeper_request_prefix.t Lazy.t option) ->
   ?on_after_turn_response:(response:Agent_core.Types.api_response -> unit) ->
   ?on_agent_core_response_usage:(task_id:string option -> response_id:string -> ordinal:int -> model:string ->
                                  Keeper_usage_resolution.sample option -> unit) ->

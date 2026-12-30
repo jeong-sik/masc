@@ -44,7 +44,6 @@ let cache_miss_input_tokens ~input_tokens ~cache_creation_input_tokens
 (* The fields a request row's cache facts are written under and read back
    from by [request_cache_fields_of_json]. *)
 let runtime_id_field = "runtime_id"
-let request_capture_field = "request_capture_id"
 let request_latency_ms_field = "request_latency_ms"
 let cache_creation_tokens_field = "cache_creation_tokens"
 let cache_read_tokens_field = "cache_read_tokens"
@@ -88,7 +87,7 @@ let assemble ~partial_usage
     ~(usage_projection : Cost_ledger.usage_projection)
     ?operation_id
     ?response_id
-    ?request_capture_id
+    ?request_capture
     ?runtime_attempt
     ?conversation
     ?spend_observation
@@ -207,11 +206,14 @@ let assemble ~partial_usage
     | Cost_ledger.Resolved_delta, _ ->
         [ "routing_run_id", `Null; runtime_id_field, `Null; "lane_attempt_index", `Null ]
   in
+  (* Digesting the first request may queue on a worker. That delay does
+     not belong to the response or its start-to-start interval. *)
+  let now = Time_compat.now () in
   let capture_fields =
     match usage_projection with
     | Cost_ledger.Raw_observation Runtime_usage_scope.Per_request ->
-      (match runtime_attempt, request_capture_id with
-       | Some _, Some id -> [ request_capture_field, Keeper_reply_capture.id_to_json id ]
+      (match runtime_attempt, request_capture with
+       | Some _, Some capture -> Keeper_request_prefix.fields (Lazy.force capture)
        | None, _ | Some _, None -> [])
     | Raw_observation (Turn_total | Conversation_cumulative | Usage_scope_unavailable)
     | Resolved_attempt_delta _ | Resolved_delta -> []
@@ -360,7 +362,6 @@ let assemble ~partial_usage
           (fun issue -> `String (Agent_core.Types.pricing_issue_code issue)) issues) ]
   in
   let cost_usd_source = classify_cost_usd_source ~usage_missing ~cost_usd in
-  let now = Time_compat.now () in
   let usage =
     match partial_usage, usage_projection, usage_missing with
     | Some reading, Cost_ledger.Raw_observation _, true ->
@@ -463,7 +464,7 @@ let emit_cost_event
     ~(usage_projection : Cost_ledger.usage_projection)
     ?operation_id
     ?response_id
-    ?request_capture_id
+    ?request_capture
     ?runtime_attempt
     ?conversation
     ?spend_observation
@@ -499,7 +500,7 @@ let emit_cost_event
       ~usage_projection
       ?operation_id
       ?response_id
-      ?request_capture_id
+      ?request_capture
       ?runtime_attempt
       ?conversation
       ?spend_observation
@@ -564,7 +565,7 @@ let emit_cost_event
    fields the writer reads by the same names. *)
 type request_cache_fields =
   { runtime_id : string option
-  ; request_capture_id : Keeper_reply_capture.id option
+  ; request_capture : Keeper_request_prefix.t option
   ; request_latency_ms : int option
   ; cache_creation_tokens : int option
   ; cache_read_tokens : int option
@@ -607,15 +608,7 @@ let request_cache_fields_of_json (json : Yojson.Safe.t) =
       | `Null -> Ok None
       | _ -> invalid runtime_id_field "a string or null"
     in
-    let* request_capture_id =
-      let* value = optional request_capture_field in
-      match value with
-      | None | Some `Null -> Ok None
-      | Some value ->
-        (match Keeper_reply_capture.id_of_json value with
-         | Ok id -> Ok (Some id)
-         | Error _ -> invalid request_capture_field "a capture identity")
-    in
+    let* request_capture = Keeper_request_prefix.of_fields fields in
     (* Written only when the transport measured a positive latency. *)
     let* request_latency_ms =
       let* value = optional request_latency_ms_field in
@@ -648,7 +641,7 @@ let request_cache_fields_of_json (json : Yojson.Safe.t) =
     in
     Ok
       { runtime_id
-      ; request_capture_id
+      ; request_capture
       ; request_latency_ms
       ; cache_creation_tokens
       ; cache_read_tokens

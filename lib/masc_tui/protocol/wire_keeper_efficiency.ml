@@ -129,6 +129,19 @@ let decode_keeper_efficiency_row ~observed_at
     nonnegative ~what:"keeperEfficiency cachePairedInputTokens"
       r.cache_paired_input_tokens
   in
+  let cache_pair =
+    if cache_paired_input_tokens > input_tokens
+       || Option.exists (fun reads -> cache_paired_read_tokens > reads)
+            (Observed.to_option cache_read_tokens)
+    then None
+    else Prompt_cache_counts.make ~input:cache_paired_input_tokens
+        ~read:(Some cache_paired_read_tokens) ~write:None
+  in
+  let cache_hit_pct = match r.cache_hit_pct with
+    | Some pct when Float.is_finite pct && pct >= 0. && pct <= 100. ->
+      Option.bind cache_pair Prompt_cache_counts.percent
+    | None | Some _ -> None
+  in
   let* cost_subtotal_usd =
     match r.cost_subtotal_usd with
     | None when r.cost_complete -> Error "complete monthly charges require a measured amount"
@@ -148,11 +161,11 @@ let decode_keeper_efficiency_row ~observed_at
        turns;
        input_tokens;
        cache_read_tokens;
-       cache_paired_read_tokens = Some cache_paired_read_tokens;
-       cache_paired_input_tokens = Some cache_paired_input_tokens;
+       cache_paired_read_tokens = Option.map (fun (p : Prompt_cache_counts.t) -> p.read) cache_pair;
+       cache_paired_input_tokens = Option.map (fun (p : Prompt_cache_counts.t) -> p.input) cache_pair;
        cache_creation_tokens;
        output_tokens;
-       cache_hit_pct = observed_of_nullable ~observed_at r.cache_hit_pct;
+       cache_hit_pct = observed_of_nullable ~observed_at cache_hit_pct;
        cost_subtotal_usd;
        cost_complete = r.cost_complete;
        raw_only_turns;

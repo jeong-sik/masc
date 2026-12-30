@@ -4,17 +4,17 @@ open Test_protocol_net_fixture
 
 let test_keeper_efficiency_wire () =
   let t0 = Clock.Mono.of_ns 5_000_000_000L in
-  let make_row ~complete ~total ~keeper ~cache_read ~cache_hit =
+  let make_row ~complete ~total ~keeper ~cache_read ~cache_hit ~paired_read =
     Printf.sprintf
       {|{"keeper":"%s","turns":2,"inputTokens":10000,"outputTokens":200,
          "cacheReadTokens":%s,"cacheCreationTokens":null,
-         "cachePairedReadTokens":400,"cachePairedInputTokens":1000,
+         "cachePairedReadTokens":%d,"cachePairedInputTokens":1000,
          "cacheHitPct":%s,"costSubtotalUsd":0.2,"costComplete":%b,"manualRows":1,"rawOnlyTurns":0,"calls":2,
          "failed":1,"deferred":0,"toolTiming":{"measured":1,"missing":1,"invalid":0,
            "overflowed":false,"rowsComplete":true,"subtotalMs":0.0,"totalMs":%s}}|}
-      keeper cache_read cache_hit complete total
+      keeper cache_read paired_read cache_hit complete total
   in
-  let row_with_total = make_row ~complete:true in
+  let row_with_total = make_row ~complete:true ~paired_read:400 in
   let row = row_with_total ~total:"null" in
   let answer_with ~conflicts ~window_kind ~rows =
     parse_json
@@ -28,7 +28,7 @@ let test_keeper_efficiency_wire () =
   let decode_conflict ?(complete = false) conflicts =
     Wire_keeper_efficiency.decode_efficiency_month ~observed_at:t0
       (answer_with ~conflicts ~window_kind:"MONTH_MTD"
-        ~rows:[make_row ~complete ~total:"null" ~keeper:"first" ~cache_read:"null" ~cache_hit:"null"])
+        ~rows:[make_row ~paired_read:400 ~complete ~total:"null" ~keeper:"first" ~cache_read:"null" ~cache_hit:"null"])
   in
   List.iter (fun n ->
     ignore (expect_err "a conflict needs at least two automatic rows" (decode_conflict n) : string))
@@ -73,13 +73,26 @@ let test_keeper_efficiency_wire () =
       Alcotest.(check bool) "cost complete" true r.cost_complete
   | _ -> Alcotest.fail "expected 1 keeper efficiency row");
   (* A reported percent and the in-progress month. *)
+  let invalid =
+    expect_ok "cache conflicts preserve other monthly measurements"
+      (Wire_keeper_efficiency.decode_efficiency_month ~observed_at:t0
+         (answer ~window_kind:"MONTH_MTD"
+            ~rows:[make_row ~complete:true ~total:"null" ~paired_read:1001
+              ~keeper:"alpha" ~cache_read:"2000" ~cache_hit:"100.0"]))
+  in
+  let rejected = List.hd invalid.keepers in
+  Alcotest.(check (option (float 0.))) "an invalid pair cannot claim 100 percent"
+    None (Observed.to_option rejected.cache_hit_pct);
+  Alcotest.(check (option int)) "an invalid pair cannot reach the group"
+    None rejected.cache_paired_input_tokens;
   let mtd =
     expect_ok "decode an in-progress month"
       (Wire_keeper_efficiency.decode_efficiency_month ~observed_at:t0
          (answer ~window_kind:"MONTH_MTD"
             ~rows:
-              [ row ~keeper:"alpha" ~cache_read:"null" ~cache_hit:"40.0"
-              ; row ~keeper:"beta" ~cache_read:"0" ~cache_hit:"0.0" ]))
+              [ row ~keeper:"alpha" ~cache_read:"null" ~cache_hit:"100.0"
+              ; make_row ~complete:true ~total:"null" ~paired_read:0
+                  ~keeper:"beta" ~cache_read:"0" ~cache_hit:"0.0" ]))
   in
   Alcotest.(check bool) "MONTH_MTD reads as Efficiency_month_mtd" true
     (mtd.window_kind = Some Wire_keeper_efficiency.Efficiency_month_mtd);
@@ -95,6 +108,8 @@ let test_keeper_efficiency_wire () =
         | Observed.Absent -> true
         | Observed.Value _ | Observed.Unreported | Observed.Loading _
         | Observed.Failed _ -> false);
+      Alcotest.(check (option (float 0.01))) "the pair supplies the denominator"
+        (Some 40.) (Observed.to_option a.cache_hit_pct);
       Alcotest.(check (option (float 0.01))) "a zero percent is a value"
         (Some 0.0) (Observed.to_option b.cache_hit_pct)
   | _ -> Alcotest.fail "expected 2 keeper efficiency rows");

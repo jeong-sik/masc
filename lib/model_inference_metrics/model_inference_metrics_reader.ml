@@ -291,7 +291,6 @@ let merge_exact_inference decision cost =
      numbers. An amount or timing on another row cannot certify it. *)
   ; telemetry_reported = decision.telemetry_reported
   ; usage_trust = decision.usage_trust
-  ; usage_anomaly_reasons = decision.usage_anomaly_reasons
   ; coverage_reason = decision.coverage_reason
   ; coverage_stage = decision.coverage_stage
   ; streaming_ttfrc_ms = decision.streaming_ttfrc_ms

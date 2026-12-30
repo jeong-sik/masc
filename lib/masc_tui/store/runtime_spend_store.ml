@@ -400,22 +400,21 @@ let keeper_spend_rows t : keeper_spend_row list =
       raw
 
 let cache_hit_pct_of_spend_rows rows =
-  let paired_input, paired_read, paired_count =
-    List.fold_left
-      (fun (input_total, read_total, count) (row : keeper_spend_row) ->
-        match row.cache_paired_input_tokens, row.cache_paired_read_tokens with
-        | Some input, Some read when input > 0 && read >= 0 && read <= input ->
-            (input_total + input, read_total + read, count + 1)
-        | Some _, Some _ | Some _, None | None, Some _ | None, None ->
-            (input_total, read_total, count))
-      (0, 0, 0) rows
+  let rec sum total = function
+    | [] -> Option.bind total Prompt_cache_counts.percent
+    | (row : keeper_spend_row) :: rest ->
+      let pair = Option.bind row.cache_paired_input_tokens (fun input ->
+        Prompt_cache_counts.make ~input ~read:row.cache_paired_read_tokens ~write:None)
+      in
+      (match total, pair with
+       | _, None -> sum total rest
+       | None, Some _ -> sum pair rest
+       | Some prev, Some counts ->
+         match Prompt_cache_counts.add prev counts with
+         | None -> None
+         | Some _ as next -> sum next rest)
   in
-  if paired_count > 0 then
-    Some (100.0 *. Float.of_int paired_read /. Float.of_int paired_input)
-  else
-    match rows with
-    | [ row ] -> Observed.to_option row.cache_hit_pct
-    | [] | _ :: _ :: _ -> None
+  sum None rows
 
 let grouped_keeper_spend_rows t : company_spend_group list =
   let rows = keeper_spend_rows t in

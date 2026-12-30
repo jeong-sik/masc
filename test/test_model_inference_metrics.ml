@@ -1767,6 +1767,85 @@ let test_buckets_cache_hit_ratio_uses_inclusive_input () =
     ; 1000, 0, Some 0.0, Some (1000, 0, 1)
     ; 0, 0, None, None ]
 
+let test_manual_counter_presence () =
+  let dir = test_dir () in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
+    let now = now_unix () -. 10. in
+    let model = "manual-presence" in
+    let sample n input output price =
+      Cost_ledger.manual_json ~agent:"manual" ~task_id:None ~model
+        ~ts_unix:(now -. float_of_int n) { input; output; price } |> Result.get_ok
+    in
+    write_costs dir [
+      sample 1 None None (Some 0.25);
+      sample 2 (Some 0) None None;
+      sample 3 None (Some 3) None;
+      sample 4 (Some 0) (Some 0) (Some 0.);
+    ];
+    let stats = List.hd (compute ~base_path:dir ~window_minutes:60).models in
+    check int "only a complete manual pair covers usage" 1 stats.usage_sample_count;
+    check (list (triple (option int) (option int) (option (float 0.))))
+      "manual amount and each counter keep their independent presence"
+      [None, None, Some 0.25; Some 0, None, None; None, Some 3, None; Some 0, Some 0, Some 0.]
+      (List.map (fun (e : M.recent_entry) ->
+         e.re_input_tokens, e.re_output_tokens, e.re_cost_usd) stats.recent_entries);
+    check (list (option string)) "a manual pair has no provider trust claim"
+      [Some "missing"; Some "partial"; Some "partial"; None]
+      (List.map (fun (e : M.recent_entry) -> e.re_usage_trust) stats.recent_entries))
+;;
+
+let test_cache_claims_and_observations () =
+  let dir = test_dir () in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
+    let path = make_keeper_dir dir "cache_claims" in
+    let model = "same-sample" and now = recent_hour_bucket_timestamp () in
+    let at n = now -. float_of_int n in
+    let decision n extra =
+      let row = success_entry ~model ~ts:(at n) ~cache_read_tokens:100 () in
+      let fields = Yojson.Safe.Util.to_assoc row in
+      let values = Yojson.Safe.Util.to_assoc (List.assoc "telemetry" fields) in
+      let rest = List.filter (fun (key, _) -> not (List.mem_assoc key extra)) values in
+      `Assoc (("telemetry", `Assoc (extra @ rest)) :: List.remove_assoc "telemetry" fields)
+    in
+    let cost n extra =
+      let row = cost_entry ~model ~ts:(at n) () in
+      `Assoc (extra @ Yojson.Safe.Util.to_assoc row)
+    in
+    let trusted = "usage_trust", `String "trusted" in
+    write_decisions path [
+      success_entry ~model ~ts:(at 1) ~cache_read_tokens:20 ();
+      success_entry ~model ~ts:(at 2) ~cache_read_tokens:0 ~usage_trust:"trusted" ();
+      decision 3 [trusted; "usage_anomaly", `Bool true];
+      decision 4 [trusted; "usage_trust", `String "missing"];
+      decision 5 ["cache_creation_tokens", `String "0"];
+      decision 6 ["cache_read_tokens", `Int 100; "cache_read_tokens", `Int 0];
+      decision 7 ["usage_trust", `String "partial"];
+      decision 8 [trusted; "usage_anomaly_reasons", `List [`String "provider_reset"]];
+      decision 9 [trusted; "cache_creation_tokens", `Int 1];
+      decision 10 ["usage_trust", `String "untrusted"];
+    ];
+    write_costs dir [
+      cost 11 ["cache_read_tokens", `Int 10];
+      cost 12 ["cache_read_tokens", `Int 100; "usage_trust", `String "missing"];
+      cost 13 ["cache_read_tokens", `Int 100; "cache_creation_tokens", `Bool false];
+    ];
+    let agg = compute_with_buckets ~base_path:dir ~window_minutes:60 ~bucket_minutes:60 in
+    check int "all observations remain visible" 13 agg.total_entries;
+    let stats = List.hd agg.models in
+    check (list (option string)) "numbers alone do not imply a trust verdict"
+      [None; Some "trusted"; Some "untrusted"; Some "untrusted"; Some "untrusted"]
+      (List.map (fun (e : M.recent_entry) -> e.re_usage_trust) stats.recent_entries);
+    let check_counts label sample =
+      let counts = Option.map (fun (p : M.cached_input) ->
+        p.ci_input_tokens, p.ci_cache_read_tokens, p.ci_sample_count) sample in
+      check (option (triple int int int)) label (Some (300, 30, 3)) counts
+    in
+    check_counts "only valid readings, including an explicit zero" stats.cached_input;
+    let bucket = List.hd stats.buckets in
+    check_counts "same population in the bucket" bucket.b_cached_input;
+    check (option (float 1e-8)) "bucket cache share" (Some 0.1) bucket.b_cache_hit_ratio)
+;;
+
 let test_paired_cache_aggregate_excludes_missing_reports () =
   let dir = test_dir () in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
@@ -1988,8 +2067,7 @@ let test_raw_measurements_without_report_flags () =
     ; tools_used = []
     ; usage_reported = None
     ; telemetry_reported = None
-    ; usage_trust = None
-    ; usage_anomaly_reasons = []
+    ; usage_trust = Usage_counter_evidence.Not_assessed
     ; coverage_reason = None
     ; coverage_stage = None
     ; streaming_ttfrc_ms = None
@@ -2729,6 +2807,8 @@ let () =
       test_case "single bucket window" `Quick test_buckets_single_bucket;
       test_case "cost totals require complete coverage" `Quick test_cost_totals_require_complete_coverage;
       test_case "sparse entries → distinct buckets" `Quick test_buckets_sparse;
+      test_case "manual omitted counters stay absent" `Quick test_manual_counter_presence;
+      test_case "cache claims are separate from observations" `Quick test_cache_claims_and_observations;
       test_case "paired cache reports survive aggregation and JSON" `Quick test_paired_cache_aggregate_excludes_missing_reports;
       test_case "cache share of inclusive input" `Quick test_buckets_cache_hit_ratio_uses_inclusive_input;
       test_case "compute_with_buckets integration" `Quick test_buckets_with_compute;

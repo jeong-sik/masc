@@ -133,8 +133,9 @@ val observed_usage : t -> Yojson.Safe.t -> observed_usage
     counters. With no such marker, validate each counter separately. *)
 
 val observed_cache_tokens : Yojson.Safe.t -> int option * int option
-(** Cache reads and writes from a reported, usable observation. An
-    ambiguous or invalid counter cannot contribute a measured zero. *)
+(** Raw cache counters from a usable observation. A malformed or duplicate
+    component invalidates the split. Before computing a ratio, validate
+    the partition against the corresponding input with {!Prompt_cache_counts}. *)
 
 val manual_json :
   agent:string -> task_id:string option -> model:string -> ts_unix:float ->

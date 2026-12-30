@@ -24,6 +24,8 @@ type keeper_efficiency_row = {
   cache_creation_tokens : int Observed.t;
   output_tokens : int;
   cache_hit_pct : float Observed.t;
+  (** A present rate is calculated from the paired amounts. Missing rates
+      and invalid partitions do not become observed values. *)
   cost_subtotal_usd : float option;
   cost_complete : bool;
   raw_only_turns : int;

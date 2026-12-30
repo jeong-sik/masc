@@ -570,7 +570,7 @@ let overlap_tests =
                 answers)) )
   ]
 
-(* RFC a-fiber-that-suspends-while-holding-an-os-mutex-fails-at-unlock §6.1
+(* RFC a-fiber-that-suspends-while-holding-an-os-mutex-fails-at-unlock `6.1
    case 8. Before #52362 one Stdlib.Mutex covered all of [read_month]. An
    Os_mutex over the same span fails a single read on every run, with
    nothing overlapping it. The backend is posix, the one masc pins (D6). *)
@@ -1016,10 +1016,23 @@ let cache_and_window_tests =
                ~extra_fields:[ "cache_read_tokens", `Int 150 ]
                (cost_row ~agent:"paired-keeper" ~turn:3 ~input_tokens:100
                   ~output_tokens:50 ~cost_usd:0.10 Resolved));
+          let append turn creation =
+            Dated_jsonl.append costs
+              (CL.to_json
+                 ~extra_fields:(("cache_read_tokens", `Int 90) :: creation)
+                 (cost_row ~agent:"paired-keeper" ~turn ~input_tokens:100
+                    ~output_tokens:0 ~cost_usd:0.1 Resolved))
+          in
+          (* Numeric evidence remains available, but 90 + 11 > 100.
+             A malformed or repeated write is not an omitted write. *)
+          append 4 ["cache_creation_tokens", `Int 11];
+          append 5 ["cache_creation_tokens", `String "0"];
+          append 6 ["cache_creation_tokens", `Int 0; "cache_creation_tokens", `Int 1];
+          append 7 ["usage_trust", `String "trusted"; "usage_anomaly", `Bool true];
           let month = today_month () in
           let check_view label view =
             let row = keeper_row view "paired-keeper" |> Option.get in
-            check (option int) (label ^ " total cache_read_tokens") (Some 1150)
+            check (option int) (label ^ " total cache_read_tokens") (Some 1240)
               row.KE.cache_read_tokens;
             check int (label ^ " cache_paired_read_tokens") 200
               row.KE.cache_paired_read_tokens;
@@ -1034,6 +1047,32 @@ let cache_and_window_tests =
           check_view "fresh" view1;
           let view2 = KE.read_month ~masc_root:root ~month |> Result.get_ok in
           check_view "cached" view2) )
+  ; ( "cache overflow survives more readings and a day cache reload"
+    , `Quick
+    , fun () ->
+        with_masc_root (fun root ->
+          let costs = costs_store root in
+          let append turn input_tokens read =
+            Dated_jsonl.append costs
+              (CL.to_json ~extra_fields:["cache_read_tokens", `Int read]
+                 (cost_row ~agent:"huge" ~turn ~input_tokens
+                    ~output_tokens:0 ~cost_usd:0.1 Resolved))
+          in
+          let month = today_month () in
+          let read () = KE.read_month ~masc_root:root ~month |> Result.get_ok in
+          append 1 max_int (max_int - 1);
+          check bool "one uncached token prevents a perfect hit" true
+            (Option.get (read ()).KE.fleet.KE.cache_hit_pct < 100.);
+          append 2 1 1;
+          append 3 100 100;
+          List.iter (fun label ->
+            let view = read () in
+            let row = keeper_row view "huge" |> Option.get in
+            check bool (label ^ " overflow recorded") true row.KE.cache_pair_overflow;
+            check (option (float 0.)) (label ^ " no clipped keeper rate") None row.KE.cache_hit_pct;
+            check (option (float 0.)) (label ^ " no clipped fleet rate") None
+              view.KE.fleet.KE.cache_hit_pct)
+            ["fresh"; "cached"]) )
   ; ( "resolved Usage_missing makes keeper and fleet cost incomplete"
     , `Quick
     , fun () ->

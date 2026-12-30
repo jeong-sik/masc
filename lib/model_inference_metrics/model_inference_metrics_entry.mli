@@ -203,8 +203,7 @@ type raw_entry =
   ; tools_used : string list
   ; usage_reported : bool option
   ; telemetry_reported : bool option
-  ; usage_trust : string option
-  ; usage_anomaly_reasons : string list
+  ; usage_trust : Usage_counter_evidence.t
   ; coverage_reason : string option
   ; coverage_stage : string option
   ; streaming_ttfrc_ms : float option
@@ -276,11 +275,3 @@ val json_positive_float_field_opt :
 
 val json_int_field_opt : string -> (string * Yojson.Safe.t) list -> int option
 val json_string_field_opt : string -> (string * Yojson.Safe.t) list -> string option
-val json_string_list_field : string -> (string * Yojson.Safe.t) list -> string list
-
-val infer_usage_trust_from_fields :
-  (string * Yojson.Safe.t) list ->
-  usage_reported:bool option ->
-  input_tokens:int option ->
-  output_tokens:int option ->
-  string option * string list

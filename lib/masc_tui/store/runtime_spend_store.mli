@@ -147,9 +147,8 @@ val keeper_spend_rows : Runtime_state.t -> keeper_spend_row list
     A rolling turn sample carries no tool-call count. *)
 
 val cache_hit_pct_of_spend_rows : keeper_spend_row list -> float option
-(** Sum paired cache-read and inclusive-input tokens before dividing. One
-    legacy row may use its own reported ratio; multiple rows without any
-    paired totals return [None] rather than an unweighted mean. *)
+(** Sum only paired cache-read and inclusive-input tokens before dividing.
+    No pair or an overflowing sum leaves the group unmeasured. *)
 
 val grouped_keeper_spend_rows : Runtime_state.t -> company_spend_group list
 (** Canonical SSOT company-grouped Efficiency & Spend rows: companies sorted by

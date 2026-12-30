@@ -57,12 +57,10 @@ let cache_hit_ratio (usage : Turn_record.usage) =
     | Turn_total, Some (Context_estimate | Agent_held_context)
     | (Conversation_cumulative | Usage_scope_unavailable), _ -> None
   in
-  match denominator, usage.cache_read_input_tokens with
-  | Some input, Some read when input > 0 && read >= 0 && read <= input ->
-      (match usage.cache_creation_input_tokens with
-       | Some writes when writes < 0 || writes > input - read -> None
-       | Some _ | None -> Some (float_of_int read /. float_of_int input))
-  | (Some _ | None), _ -> None
+  Option.bind denominator (fun input ->
+    let pair = Prompt_cache_counts.make ~input ~read:usage.cache_read_input_tokens
+        ~write:usage.cache_creation_input_tokens in
+    Option.bind pair Prompt_cache_counts.ratio)
 
 let plain_rate_counts (usage : Turn_record.usage) =
   match request_input usage, usage.output_tokens,

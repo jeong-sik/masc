@@ -219,8 +219,7 @@ type raw_entry =
   ; tools_used : string list
   ; usage_reported : bool option
   ; telemetry_reported : bool option
-  ; usage_trust : string option
-  ; usage_anomaly_reasons : string list
+  ; usage_trust : Usage_counter_evidence.t
   ; coverage_reason : string option
   ; coverage_stage : string option
   ; streaming_ttfrc_ms : float option
@@ -369,8 +368,8 @@ let json_positive_float_field_opt key fields =
 ;;
 
 let json_int_field_opt key (fields : (string * Yojson.Safe.t) list) =
-  match List.assoc_opt key fields with
-  | Some (`Int n) -> Some n
+  match List.filter_map (fun (k, v) -> if String.equal k key then Some v else None) fields with
+  | [ `Int n ] -> Some n
   | _ -> None
 ;;
 
@@ -380,65 +379,4 @@ let json_string_field_opt key (fields : (string * Yojson.Safe.t) list) =
     let trimmed = String.trim s in
     if trimmed = "" then None else Some trimmed
   | _ -> None
-;;
-
-let json_string_list_field key (fields : (string * Yojson.Safe.t) list) =
-  match List.assoc_opt key fields with
-  | Some (`List xs) ->
-    List.filter_map
-      (function
-        | `String s ->
-          let trimmed = String.trim s in
-          if trimmed = "" then None else Some trimmed
-        | _ -> None)
-      xs
-  | _ -> []
-;;
-
-(* ── Usage trust inference ──────────────────────────────── *)
-
-(* [None] means the current row did not establish whether usage was reported.
-   The parser decides whether that omission is valid for its source contract. *)
-let infer_usage_trust_from_fields
-      fields
-      ~(usage_reported : bool option)
-      ~(input_tokens : int option)
-      ~(output_tokens : int option)
-  : string option * string list
-  =
-  let emitted_reasons = json_string_list_field "usage_anomaly_reasons" fields in
-  match json_string_field_opt "usage_trust" fields with
-  | Some trust -> Some trust, emitted_reasons
-  | None ->
-    (match usage_reported with
-     | None -> None, []
-     | Some false -> Some "missing", []
-     | Some true ->
-    (
-      let reasons = ref [] in
-      let add reason =
-        if not (List.mem reason !reasons) then reasons := reason :: !reasons
-      in
-      (match input_tokens with
-       | Some n when n < 0 -> add "negative_input_tokens"
-       | _ -> ());
-      (match output_tokens with
-       | Some n when n < 0 -> add "negative_output_tokens"
-       | _ -> ());
-      (match json_int_field_opt "cache_creation_tokens" fields with
-       | Some n when n < 0 -> add "negative_cache_creation_tokens"
-       | _ -> ());
-      (match json_int_field_opt "cache_read_tokens" fields with
-       | Some n when n < 0 -> add "negative_cache_read_tokens"
-       | _ -> ());
-      (match json_int_field_opt "reasoning_tokens" fields with
-       | Some n when n < 0 -> add "negative_reasoning_tokens"
-       | _ -> ());
-      match List.rev !reasons with
-      | [] ->
-        (match input_tokens, output_tokens with
-         | Some _, Some _ -> Some "trusted", []
-         | None, None -> None, []
-         | Some _, None | None, Some _ -> Some "partial", [])
-      | reasons -> Some "untrusted", reasons))
 ;;

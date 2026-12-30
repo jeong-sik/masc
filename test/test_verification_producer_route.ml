@@ -526,10 +526,13 @@ let released_after_rejection path = with_task (fun config -> with_deletion @@ fu
   check (option string) "no pending replacement" None (previous "supersedes_verification_id");
   check (option string) "rejection to correction" (Some next)
     (check_version config first "rejected" "followed_by_verification_id");
-  let open Yojson.Safe.Util in
-  let verdict = history config first 1 |> member "changes" |> index 0 in
+  let original =
+    let open Yojson.Safe.Util in
+    let verdict = history config first 1 |> member "changes" |> index 0 in
+    (member "verification_id" verdict |> to_string, member "reason" verdict |> to_string)
+  in
   check (pair string string) "the reader can recover the original reason"
-    (first,item.reason) (member "verification_id" verdict |> to_string, member "reason" verdict |> to_string);
+    (first, item.reason) original;
   Printf.printf "released rejection: %s -> %s, two-way link, reason verified, delivery retired\n%!"
     (match path with Voluntary -> "manual twice" | Operator -> "operator" | Unroutable -> "unroutable")
     (if auto_start then "in progress" else "claimed"))

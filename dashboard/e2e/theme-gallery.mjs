@@ -1,6 +1,7 @@
 // From dashboard/: agent-check -- pnpm exec tsx e2e/theme-gallery.mjs
 // One browser process. Each journey and viewport has its own storage and media.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -417,6 +418,48 @@ try {
   // Share the full browser process, with a fresh context for each journey.
   const testPush = values.built && engine === chromium && !values.constitution
   const channel = testPush ? 'chromium' : undefined
+  // Probe only: read the same page's AudioContext before and after the runner gets an output.
+  const probeAudio = async label => {
+    const probe = await engine.launch({ headless: !values.headed, channel })
+    try {
+      const page = await probe.newPage()
+      await page.route(origin + '/audio-check', route => route.fulfill({ contentType: 'text/html', body: '<button>Start</button>' }))
+      await page.goto(origin + '/audio-check')
+      await page.evaluate(() => {
+        document.querySelector('button').onclick = () => {
+          const audio = new AudioContext()
+          const source = audio.createBufferSource()
+          source.buffer = audio.createBuffer(1, audio.sampleRate, audio.sampleRate)
+          source.connect(audio.destination)
+          source.start()
+          window.clock = { audio, initial: audio.state }
+          audio.resume().then(() => { window.clock.resumed = true }, e => { window.clock.reason = e.message })
+        }
+      })
+      await page.click('button')
+      const result = await page.evaluate(async () => {
+        const { audio } = window.clock, since = performance.now()
+        while (audio.currentTime < 0.5 && performance.now() - since < 8000) await new Promise(r => setTimeout(r, 50))
+        return { initial: window.clock.initial, state: audio.state, resumed: window.clock.resumed ?? false, reason: window.clock.reason,
+          currentTime: audio.currentTime, waitedMs: Math.round(performance.now() - since), rate: audio.sampleRate }
+      })
+      console.log('AUDIO_STATE', label, JSON.stringify(result))
+      return result
+    } finally { await probe.close() }
+  }
+  if (engine === firefox) {
+    const without = await probeAudio('without-output')
+    execFileSync('bash', ['-ec', `
+      ls -ld /dev/snd || true
+      sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils >/dev/null
+      pulseaudio --start --exit-idle-time=-1 --log-target=stderr
+      pactl load-module module-null-sink sink_name=dashboard rate=48000
+      pactl set-default-sink dashboard
+      pactl list short sinks
+    `], { stdio: 'inherit' })
+    const present = await probeAudio('with-null-sink')
+    console.log('AUDIO_COMPARE', JSON.stringify({ without: without.currentTime, with: present.currentTime }))
+  }
   browser = await engine.launch({ headless: !values.headed, channel })
   // The built worker is a separate entry point. Keep it out of every
   // screenshot context and use Chromium's local push event for this check.

@@ -1,5 +1,6 @@
 @import './score-surface.css';
 @import './score-tools.css';
+@import './tool-choice.css';
 @import './midi-score.css';
 @import './roll-readout.css';
 @import './composition.css';
@@ -82,8 +83,8 @@
 @container (min-width:781px) or (max-width:480px) {
   .ms-joined {gap:0}
   .ms-joined > * {--start:0;--end:0;margin-inline-start:-1px}
-  .ms-joined > :nth-child(1 of :not([hidden])) {--start:3px;margin-inline-start:0}
-  .ms-joined > :nth-last-child(1 of :not([hidden])) {--end:3px}
+  .ms-joined > :nth-child(1 of :not([hidden],.is-away)) {--start:3px;margin-inline-start:0}
+  .ms-joined > :nth-last-child(1 of :not([hidden],.is-away)) {--end:3px}
   .music-studio .ms-joined > :is(button,select),.music-studio .ms-joined > details > summary {border-radius:var(--start) var(--end) var(--end) var(--start)}
   /* Without a z-index: one would hold a menu in this group down to the level of the buttons below it. */
   .ms-joined > :is(:hover,:focus-visible,[aria-pressed=true],.is-lesson-target) {position:relative}
@@ -105,6 +106,7 @@
 .ms-manual {position:static}
 .ms-manual > div {right:12px;top:calc(100% - 4px);width:min(27rem,calc(100% - 24px));max-width:none;box-sizing:border-box;max-height:min(36rem,70dvh);overflow:auto;overscroll-behavior:contain;gap:14px;line-height:1.55}
 .ms-manual h4 {font-size:12px;color:var(--brass-1);margin:0 0 6px}
+.ms-manual p {margin:0;color:var(--fg-2)}
 .ms-manual dl {display:grid;gap:10px;margin:0}
 .ms-manual dt {display:flex;align-items:center;gap:8px;color:var(--fg-1);font-weight:600}
 .ms-manual dt button {margin-inline-start:auto}

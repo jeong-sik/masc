@@ -51,4 +51,5 @@ const entry = ({ id, title, how, keys }) => `<div><dt>${title}${keys ? ` <kbd>${
   id ? ` <button type="button" data-step="${id}" aria-label="${title} 해 보기">해 보기</button>` : ''}</dt><dd>${how}</dd></div>`
 export const manual = `<details class="ms-popover ms-manual" data-el="manualMenu"><summary title="하려는 일과 단축키 찾기 (?)">사용법</summary><div>
   <button class="ms-primary" data-el="learn" title="연습용 악보에서 음 찍기부터 스케일 연습까지 직접 해 봅니다">처음부터 따라 하며 배우기</button>
+  <p>찾는 버튼이 화면에 없으면 재생 줄의 「버튼 꺼내기」에서 고르세요.</p>
   ${topics.map(([name, entries]) => `<section><h4>${name}</h4><dl>${entries.map(entry).join('')}</dl></section>`).join('')}</div></details>`

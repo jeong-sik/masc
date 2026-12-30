@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import * as engine from '@coderline/alphatab'
 import { embeddedBacking } from '../../tools/alphatex/studio-web/backing-gp.mjs'
+import { takeOut } from './theme-music-buttons.mjs'
 
 // The page's own limit runs in its frames, and a page that is stuck runs none.
 // Firefox before 164 can stick here on PulseAudio (bug 2087988).
@@ -30,6 +31,7 @@ export async function checkBacking(page, app, url, directory, audio, bars) {
     assert.equal(await file.failure(), null)
     return readFile(await file.path())
   }
+  await takeOut(app, 'backing')
   await panel.locator('summary').click()
   await field('file').setInputFiles({ name: 'signal.wav', mimeType: 'audio/wav', buffer: audio })
   await ready()

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import * as engine from '@coderline/alphatab'
 import { focusTransfers, observeGesture } from './studio-gesture.mjs'
+import { takeOut } from './theme-music-buttons.mjs'
 
 const tracks = 12, measures = 64
 function project(title = 'Track scroll', parts = tracks, bars = measures) {
@@ -184,6 +185,7 @@ export async function checkInteraction(page, app, directory, fonts) {
   await lanes.nth(tracks - 1).waitFor({ state: 'attached' })
   await source.locator('svg').first().waitFor()
   assert.equal(await lanes.count(), tracks)
+  await takeOut(app, 'clear')
   const firstInk = await source.locator(':scope > svg path').first().evaluateHandle(path => path)
   try {
     for (const part of [2, 1]) {

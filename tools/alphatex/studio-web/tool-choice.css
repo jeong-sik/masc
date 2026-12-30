@@ -1,0 +1,29 @@
+/* A button that is put away still shows while what it does is on, while its menu is open
+   and while the lesson asks for it. */
+.music-studio .is-away:not(
+  [aria-pressed=true], .is-on, [open], .is-lesson-target, :has(.is-lesson-target),
+  :is([data-el=speedLabel], [data-el=copyTracks]):has(option:checked:not(:first-child)),
+  [data-el=practice]:has([aria-pressed=true])
+) { display: none }
+/* The track and the notes share one line where both fit. */
+.ms-bars { flex: none; display: flex; flex-wrap: wrap; background: var(--bg-2) }
+.ms-bars > .ms-editor-bar { flex: 0 1 auto; border-block: 0 }
+.ms-bars > .ms-score-tools { flex: 1 1 auto; border-block: 0 }
+.ms-bars { border-block-end: 1px solid var(--line-2) }
+.ms-transport > .ms-tool-choice { margin-inline-start: auto }
+.ms-tool-choice > div { width: min(58rem, 94cqi); box-sizing: border-box; max-height: 72dvh; overflow: auto; font-size: 12px; line-height: 1.5; white-space: normal; color: var(--fg-2) }
+.ms-shelf { display: grid; grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr)); gap: 10px 14px }
+.ms-shelf fieldset { min-width: 0; margin: 0; padding: 0; border: 0 }
+.ms-shelf legend { padding: 0 0 3px; color: var(--fg-1); font-weight: 600 }
+.music-studio .ms-shelf label { display: flex; align-items: center; gap: 7px; min-height: var(--ms-control); color: var(--fg-2) }
+.music-studio .ms-shelf label:has(:checked) { color: var(--fg-1) }
+.music-studio .ms-shelf input[type=checkbox] { flex: none; width: 1rem; min-height: 1rem; margin: 0; accent-color: var(--brass-1) }
+@container (max-width: 480px) {
+  .ms-bars > :is(.ms-editor-bar, .ms-score-tools) { flex: 1 1 100% }
+  /* The bar slides sideways. The buttons that change it stand before those that can be put away. */
+  .ms-transport > * { order: 1 }
+  .ms-transport > :is(.ms-view-tabs, .ms-controls, .ms-tool-choice) { order: 0 }
+  .ms-transport > .ms-tool-choice { margin-inline-start: 0 }
+  /* What slides sideways cuts off a menu that is placed inside it. */
+  .ms-document .ms-tool-choice { position: static }
+}

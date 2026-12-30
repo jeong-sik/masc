@@ -18,6 +18,7 @@ import { changedTracks, isSameState, stepsAfterSave, stepsOnTop, stepTo, takenIn
 import { barClip, clearing, clipLength, landing, laneNotes } from './bar-clip.mjs'
 import { barTakes, isSameIn, takeKeys, takeNames } from './bar-takes.mjs'
 import { takeButtons } from './take-buttons.mjs'
+import { toolChoice } from './tool-choice.mjs'
 import { lengthSteps, lengthened, untilNextBeat } from './note-lengths.mjs'
 import { fields, inAnotherKey, sourceEditsFor, scoreBody, checkedDraft, fingering, retuned, keptNotation, notesIn, rewritten, transformed } from './score-draft.mjs'
 import { emptySheet, instrumentFor, playable, sameScoreValue, staffFor, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
@@ -159,13 +160,14 @@ export function mountStudio(host, bridge) {
         <div class="ms-controls ms-joined"><button data-el="stop" title="정지">정지</button><button data-el="play" title="재생 / 일시정지 · Space">재생</button></div>
         <output class="ms-position" data-el="time" aria-label="재생 위치 (마디.박)"></output>
         <button class="ms-tempo" data-el="meter" title="이 마디의 빠르기와 박자 바꾸기"></button><input data-el="seek" type="range" aria-label="재생 위치" min="0">
-        <div class="ms-practice"><label>빠르기<select data-el="speed" aria-label="재생 빠르기"><option value="1">100%</option><option value=".9">90%</option><option value=".8">80%</option><option value=".7">70%</option><option value=".6">60%</option><option value=".5">50%</option></select></label>
+        <div class="ms-practice"><label data-el="speedLabel">빠르기<select data-el="speed" aria-label="재생 빠르기"><option value="1">100%</option><option value=".9">90%</option><option value=".8">80%</option><option value=".7">70%</option><option value=".6">60%</option><option value=".5">50%</option></select></label>
           <button data-el="scales" title="음계를 골라 지판을 보며 메트로놈에 맞춰 칩니다">스케일 연습</button><button data-el="metronome" aria-pressed="false">메트로놈</button><button data-el="countIn" aria-pressed="false" title="재생하기 전에 한 마디를 셉니다">한 마디 세기</button></div>
         <details class="ms-popover ms-loop" data-el="loopMenu"><summary>구간 반복 <span data-el="loopNow">끔</span></summary>
           <div><button data-el="loop" aria-pressed="false">A–B 반복</button>
             <label>A<input data-el="loopA" type="number" min="0" step=".25" value="0" aria-label="반복 시작 (4분음표)"></label>
             <label>B<input data-el="loopB" type="number" min=".25" step=".25" value="4" aria-label="반복 끝 (4분음표)"></label>
             <p>4분음표로 센 자리입니다.<br>마디를 고르면 그 마디로 맞춥니다.</p></div></details>
+        <details class="ms-popover ms-tool-choice" data-el="toolChoice"></details>
       </div>
       <section class="ms-arrangement" aria-label="Arrangement">
         <div class="ms-arr-title">
@@ -178,11 +180,11 @@ export function mountStudio(host, bridge) {
           title="끌거나 ↑↓로 높이 조절 · 두 번 클릭하면 원래 높이" hidden></div>
       </section>
       <section class="ms-edit-zone">
-        <div class="ms-editor-bar">
+        <div class="ms-bars"><div class="ms-editor-bar">
           <h3 data-el="trackHeading"><span data-el="trackName"></span><select data-el="trackChoice" aria-label="편집 트랙" title="편집할 트랙 선택" hidden></select></h3>
           <div class="ms-sound"><select data-el="program" aria-label="악기"></select>
-            <label>볼륨 <input data-el="level" type="range" min="0" max="127"><output data-el="levelText"></output></label>
-            <label>좌우 <input data-el="pan" type="range" min="0" max="127"><output data-el="panText"></output></label></div>
+            <label data-el="levelLabel">볼륨 <input data-el="level" type="range" min="0" max="127"><output data-el="levelText"></output></label>
+            <label data-el="panLabel">좌우 <input data-el="pan" type="range" min="0" max="127"><output data-el="panText"></output></label></div>
           <button data-el="gpEditor" aria-haspopup="dialog" hidden>GP 기보 편집</button>
           <select data-el="profile" aria-label="악보 형식"><option value="score-tab">악보 + TAB</option><option value="tab">TAB</option><option value="score">오선보</option>
             <option value="numbered">숫자보</option><option value="slash">리듬 슬래시</option></select>
@@ -198,11 +200,11 @@ export function mountStudio(host, bridge) {
             <div class="ms-group ms-joined"><button data-el="down" aria-label="낮은 옥타브" title="낮은 옥타브">−8va</button><button data-el="up" aria-label="높은 옥타브" title="높은 옥타브">+8va</button></div>
           </div>
         </div>
-        <div class="ms-score-tools" data-el="scoreTools" hidden></div>
+        <div class="ms-score-tools" data-el="scoreTools" hidden></div></div>
         <div class="ms-edit-row" data-el="editRow">
           <div class="ms-edit-always">
           <div class="ms-group ms-joined"><button data-el="undo" title="실행 취소 (⌘Z·Ctrl+Z)">↶ 실행 취소</button><button data-el="redo" aria-label="다시 실행" title="다시 실행 (⇧⌘Z·Ctrl+Shift+Z)">↷</button></div>
-          <div class="ms-group ms-joined" role="group" aria-label="복사와 붙여넣기">
+          <div class="ms-group ms-joined" data-el="clipboard" role="group" aria-label="복사와 붙여넣기">
             <button data-el="copyNotes" title="고른 음이나 마디 복사 (⌘C·Ctrl+C)">복사</button>
             <button data-el="cutNotes" title="고른 음이나 마디를 잘라내고 쉼표로 남깁니다 (⌘X·Ctrl+X)">잘라내기</button>
             <button data-el="pasteNotes" title="음은 커서에, 마디는 고른 마디부터 덮어씁니다. 다른 트랙을 고르고 누르면 그 트랙에 붙습니다 (⌘V·Ctrl+V)">붙여넣기</button></div>
@@ -3325,6 +3327,7 @@ export function mountStudio(host, bridge) {
         if (active()) bringNewParts()
       })
   } else bringNewParts()
+  toolChoice(ui.toolChoice, host.querySelector('.music-studio'), bridge.buttons)
   const releaseMenus = keepMenusInside(host.querySelector('.music-studio'))
   return () => {
     remember()

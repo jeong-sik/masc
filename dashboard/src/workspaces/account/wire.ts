@@ -2,7 +2,7 @@
  * Strict closed-shape wire parsers & epoch-fenced API clients for `/account`.
  *
  * Covers:
- * - `GET /api/v1/auth/whoami`, `POST /auth/logout`
+ * - `GET /api/v1/auth/whoami`
  * - `GET/POST/DELETE /api/v1/auth/pats`; the sessions of a person, and everybody's sessions and tokens for an
  *   Admin, are in `credentials-wire.ts`
  * - `GET /api/v1/auth/members` + lifecycle (`disable`, `enable`, `grant-admin`, `revoke-admin`, `DELETE`);
@@ -126,10 +126,6 @@ export function decodeWhoami(raw: unknown): WhoamiInfo {
 
 export function fetchWhoami(fetchImpl?: typeof fetch, signal?: AbortSignal): Promise<Result<WhoamiInfo, ApiError>> {
   return apiGet<WhoamiInfo>('/api/v1/auth/whoami', { fetchImpl, signal, decode: decodeWhoami })
-}
-
-export function postLogout(fetchImpl?: typeof fetch): Promise<Result<null, ApiError>> {
-  return apiMutate<null>('POST', '/auth/logout', undefined, { fetchImpl })
 }
 
 // ── Personal Access Tokens (PATs) ───────────────────────────────────────

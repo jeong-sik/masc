@@ -44,7 +44,7 @@ import {
   viewProvenance,
   type ViewProvenance,
 } from '../core/observer'
-import { apiMutate } from '../core/transport'
+import { signOut, signingOut } from './sign-out'
 import { focusNavigationControl, isDismissEscape } from '../lib/keyboard'
 import { hasOpenModalDialog } from '../lib/list-keyboard-shortcuts'
 import { NAV_ACCESS_COPY, NAV_L2_SEGMENT_COPY, NAV_SUBTAB_COPY, currentUiLang, resolveCopy } from '../lib/copy'
@@ -88,7 +88,6 @@ import {
   openCommandPalette,
   openConnectionPanel,
   probeBuildConnectionInfo,
-  pushShellToast,
   toggleIncidentsOverlay,
   toggleNotificationsOverlay,
   unreadIncidentCount,
@@ -185,7 +184,7 @@ function provenanceMeta(prov: ViewProvenance, connected: boolean): {
 
 function AccountWorkspaceSwitcher(): ReactElement {
   const [open, setOpen] = useState(false)
-  const [signingOut, setSigningOut] = useState(false)
+  const epoch = sessionEpoch.value
   const wrapRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
 
@@ -223,23 +222,10 @@ function AccountWorkspaceSwitcher(): ReactElement {
     }
   }, [open])
 
-  const handleSignOut = async () => {
-    if (signingOut) return
-    setSigningOut(true)
-    try {
-      const res = await apiMutate('POST', '/auth/logout')
-      if (!res.ok && res.error.kind !== 'unauthorized') {
-        pushShellToast(`로그아웃 실패: ${res.error.message}`, 'error')
-      } else {
-        pushShellToast('로그아웃되었습니다.', 'info')
-        await bootstrapAuthSession()
-        setOpen(false)
-        navigate(ROUTE.account)
-      }
-    } finally {
-      setSigningOut(false)
-    }
-  }
+  const handleSignOut = () => signOut(epoch, () => {
+    setOpen(false)
+    navigate(ROUTE.account)
+  })
 
   const showWorkspaceInTrigger = targets.length > 1 || Boolean(activeWs?.baseUrl)
   const triggerTitle = session.kind === 'signed_in' && !principal.displayName
@@ -287,10 +273,10 @@ function AccountWorkspaceSwitcher(): ReactElement {
                 <button
                   type="button"
                   className="btn-ghost"
-                  disabled=${signingOut}
+                  disabled=${signingOut.value}
                   onClick=${() => { void handleSignOut() }}
                 >
-                  ${resolveCopy(signingOut ? { ko: '로그아웃 중…', en: 'Signing out…' } : { ko: '로그아웃', en: 'Sign out' })}
+                  ${resolveCopy(signingOut.value ? { ko: '로그아웃 중…', en: 'Signing out…' } : { ko: '로그아웃', en: 'Sign out' })}
                 </button>
               </div>
               <div className="ap-popover-links">

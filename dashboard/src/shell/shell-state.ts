@@ -1798,6 +1798,7 @@ interface ShellToastAction {
 
 export interface ShellToast {
   readonly id: number
+  readonly epoch: number
   readonly message: string
   readonly tone: ShellToastTone
   readonly action?: ShellToastAction
@@ -1873,7 +1874,7 @@ export function pushShellToast(
   action?: ShellToastAction,
 ): number {
   const id = ++toastSeq
-  const combined = [...toastsSignal.peek(), { id, message, tone, action }]
+  const combined = [...toastsSignal.peek(), { id, epoch: currentSessionEpoch(), message, tone, action }]
   const evictedCount = Math.max(0, combined.length - MAX_TOASTS)
   for (let i = 0; i < evictedCount; i += 1) {
     clearShellToastTimer(combined[i]!.id)
@@ -1890,9 +1891,15 @@ export function dismissShellToast(id: number): void {
   toastsSignal.value = toastsSignal.peek().filter((t) => t.id !== id)
 }
 
-function clearShellToasts(): void {
-  for (const id of shellToastTimers.keys()) clearShellToastTimer(id)
-  toastsSignal.value = []
+function clearShellToasts(keepEpoch?: number): void {
+  // A subscriber that saw the change first may already have reported
+  // a write whose outcome cannot be confirmed in the new session.
+  const kept: ShellToast[] = []
+  for (const item of toastsSignal.peek()) {
+    if (item.epoch === keepEpoch) kept.push(item)
+    else clearShellToastTimer(item.id)
+  }
+  if (kept.length !== toastsSignal.peek().length) toastsSignal.value = kept
 }
 
 // ── Observer / Epoch Reactive Bridge ────────────────────────────────────
@@ -1960,7 +1967,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       const overlay = activeOverlay.peek()
       if (overlay?.kind === 'inspect' && overlay.epoch !== epoch) activeOverlay.value = null
       // A toast can name a private item and carry a button for that item.
-      clearShellToasts()
+      clearShellToasts(epoch)
       inboxDecisions.value = null
       pendingApprovals.value = []
       pendingAsks.value = []

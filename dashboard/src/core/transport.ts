@@ -26,6 +26,7 @@ import {
   refreshSessionCsrf,
   resolveWorkspaceUrl,
   SESSION_CSRF_HEADER,
+  SESSION_LOGOUT_PATH,
   sessionEpoch,
   workspaceTargets,
   type AuthSession,
@@ -479,6 +480,7 @@ type IndependentRead =
 type Transfer<T> = ApiRequestOptions<T> & (
   | { kind: 'shared-get'; method: 'GET'; bodyFormat?: 'auto' | 'text' }
   | ({ kind: 'independent-read' } & IndependentRead)
+  | { kind: 'logout'; method: 'POST'; path: typeof SESSION_LOGOUT_PATH }
   | { kind: 'mutation'; method: Exclude<HttpMethod, 'GET'>; readBody?: (response: Response, signal: AbortSignal) => Promise<T> }
 )
 
@@ -833,7 +835,7 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
         return err(httpFailure(response.status, parsedBody))
       }
 
-      if (opts.kind === 'mutation') bumpMutationGenFor(fetchImpl)
+      if (opts.kind === 'mutation' || opts.kind === 'logout') bumpMutationGenFor(fetchImpl)
 
       return decodeWirePayload(response.status, parsedBody, opts, response.headers.get(OBSERVER_INSTANCE_HEADER))
     } finally {
@@ -859,7 +861,9 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
     }
     if (
       !result.ok
-      && (result.error.kind === 'unauthorized' || result.error.kind === 'forbidden')
+      // signOut checks the session after both 204 and 401. A second
+      // whoami here can retire that check before it reports the result.
+      && (result.error.kind === 'forbidden' || (result.error.kind === 'unauthorized' && opts.kind !== 'logout'))
       && authSession.peek().kind === 'signed_in'
       && isEpochCurrent(startEpoch)
       && opts.path !== '/auth/session'
@@ -872,6 +876,10 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
     unsubEpoch()
     if (opts.signal) opts.signal.removeEventListener('abort', onCallerAbort)
   }
+}
+
+export function postLogout(fetchImpl?: typeof fetch): Promise<Result<null, ApiError>> {
+  return executeRequest<null>({ kind: 'logout', method: 'POST', path: SESSION_LOGOUT_PATH, fetchImpl })
 }
 
 export function apiGet<T>(

@@ -288,6 +288,26 @@ describe('core/auth', () => {
     expect(currentSessionEpoch()).toBe(epochBefore + 1)
   })
 
+  it('does not return a different workspace login as confirmation of a local key exchange', async () => {
+    const identity = unfinishedJson({ principal: { kind: 'human', id: 'first' }, role: 'admin' })
+    const login = localOperatorLogin('fixture-key', { fetchImpl: async input => {
+      switch (String(input)) {
+        case '/api/v1/auth/local-login': return jsonResponse({ ok: true })
+        case '/health': return jsonResponse({ account_mode: 'Multi_account' })
+        case '/auth/session': return jsonResponse({ user_id: 'first', csrf_token: 'first-key' })
+        case '/api/v1/auth/whoami': return identity.response
+        default: throw new Error('unexpected request')
+      }
+    } })
+    await vi.waitFor(() => expect(identity.response.bodyUsed).toBe(true))
+    selectWorkspace('elsewhere')
+    const next = makeSignedInSession({ accountId: 'second', workspaceId: 'elsewhere' })
+    authSession.value = next
+    identity.finish()
+    expect((await login).ok).toBe(false)
+    expect(authSession.peek()).toBe(next)
+  })
+
   it('localOperatorLogin validates non-empty key, posts {"key"} same-origin, handles errors/timeouts, and transitions to signed_in', async () => {
     authSession.value = {
       kind: 'signed_out',

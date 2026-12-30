@@ -239,5 +239,47 @@ export async function checkWorldAccess({ page, origin, size, capture }) {
   await gate.waitFor()
   assert.deepEqual(unexpected, [])
   assert.deepEqual(writes, [])
-  console.info(size, 'World access', { visits, catalog, probes, writes, resumed: waiting.approvalId, settingsOpenedSeparately: true })
+  console.info(size, 'World access', { visits, catalog, probes, resumed: waiting.approvalId, settingsOpenedSeparately: true })
+
+  // Exercise both a successful logout and a cookie that has already expired.
+  // Keep the verification pending, then observe the new gate and receipt.
+  await switcher.click()
+  await home.click()
+  await approval.waitFor()
+  await profile.waitFor()
+  const checked = Promise.withResolvers()
+  const logoutStatus = size === 'desktop' ? 204 : 401
+  let posted = false
+  await page.route(on('/auth/logout'), route => {
+    posted = true
+    return route.fulfill({ status: logoutStatus })
+  })
+  await page.route(on('/auth/session'), async route => {
+    if (!posted) return route.fallback()
+    await checked.promise
+    return route.fulfill({ status: 401, body: '' })
+  })
+  await page.route(on('/api/v1/auth/whoami'), route => posted
+    ? route.fulfill({ status: 401, body: '' })
+    : route.fallback())
+  const menu = page.locator('.ap-switcher-menu')
+  if (size === 'desktop') await switcher.click()
+  const surface = size === 'desktop' ? menu : profile
+  const receipt = page.locator('.ap-toast--info')
+  try {
+    await Promise.all([
+      page.waitForRequest(req => posted && on('/auth/session')(new URL(req.url()))),
+      surface.getByRole('button', { name: '로그아웃', exact: true }).click(),
+    ])
+    assert.equal(await receipt.count(), 0)
+  } finally {
+    checked.resolve()
+  }
+  await login.waitFor()
+  await approval.waitFor({ state: 'detached' })
+  await receipt.getByRole('button', { name: '닫기' }).focus()
+  await capture(page, size + '-world-logout')
+  assert.deepEqual(writes, [['POST', '/auth/logout']])
+  assert.deepEqual(unexpected, [])
+  console.info(size, 'Confirmed sign-out after one fixture POST', { writes, logoutStatus })
 }

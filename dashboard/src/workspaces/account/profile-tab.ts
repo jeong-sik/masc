@@ -5,7 +5,6 @@ import { html } from '../../lib/html'
 import { type ReactElement, useEffect, useState, type SyntheticEvent } from 'react'
 import {
   activeWorkspaceId,
-  bootstrapAuthSession,
   currentSessionEpoch,
   isEpochCurrent,
   reconcileDeniedWhoami,
@@ -17,6 +16,7 @@ import {
   type AuthSession,
 } from '../../core/auth'
 import { switchWorkspace } from '../../shell/switch-workspace'
+import { signOut, signingOut } from '../../shell/sign-out'
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
 import { ROLE_WORDS } from './words'
@@ -25,7 +25,7 @@ import { WorldAccessSummary } from './world-access'
 import { AppearancePanel } from './appearance-panel'
 import { MicrophonePanel } from './microphone-panel'
 import { SessionsPanel } from './sessions-panel'
-import { fetchWhoami, formatIdentityProviderName, postLogout, type WhoamiInfo } from './wire'
+import { fetchWhoami, formatIdentityProviderName, type WhoamiInfo } from './wire'
 
 const WRONG_ADDRESS = '이 사이트 안의 주소만 넣을 수 있습니다. /workspace-b처럼 적으세요. //와 \\는 쓸 수 없습니다.'
 
@@ -83,7 +83,6 @@ export function ProfileSessionsTab({
 }): ReactElement {
   const [whoami, setWhoami] = useState<WhoamiInfo | null>(null)
   const [whoamiError, setWhoamiError] = useState<string | null>(null)
-  const [signingOut, setSigningOut] = useState(false)
   const [wsLabel, setWsLabel] = useState('')
   const [wsBaseUrl, setWsBaseUrl] = useState('')
   const [wsError, setWsError] = useState<string | null>(null)
@@ -118,22 +117,6 @@ export function ProfileSessionsTab({
 
   const verifiedWhoami = whoami !== null && whoami.id === session.accountId ? whoami : null
   const accountId = verifiedWhoami?.id ?? session.accountId
-
-  const handleSignOut = async () => {
-    if (signingOut) return
-    setSigningOut(true)
-    try {
-      const res = await postLogout()
-      if (!res.ok && res.error.kind !== 'unauthorized') {
-        pushShellToast(`로그아웃 실패: ${res.error.message}`, 'error')
-        return
-      }
-      pushShellToast('로그아웃되었습니다.', 'info')
-      await bootstrapAuthSession()
-    } finally {
-      setSigningOut(false)
-    }
-  }
 
   const handleAddWorkspace = (event: SyntheticEvent) => {
     event.preventDefault()
@@ -182,10 +165,10 @@ export function ProfileSessionsTab({
           <button
             type="button"
             className="btn-ghost"
-            disabled=${signingOut}
-            onClick=${() => { void handleSignOut() }}
+            disabled=${signingOut.value}
+            onClick=${() => { void signOut(epoch) }}
           >
-            ${signingOut ? '로그아웃하는 중…' : '로그아웃'}
+            ${signingOut.value ? '로그아웃하는 중…' : '로그아웃'}
           </button>
         </header>
 

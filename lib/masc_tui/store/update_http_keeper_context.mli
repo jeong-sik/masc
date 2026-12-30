@@ -26,7 +26,7 @@ val keeper_provider_input_part :
   now:Clock.Mono.t ->
   keeper:string ->
   turn_ref:string ->
-  index:int ->
+  part:Wire_turn_records.provider_input_part ->
   (Wire_turn_records.provider_input_part_content, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list

@@ -253,6 +253,11 @@ let prompt_capture_index_entry_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (e : Keeper_prompt_capture.index_entry) ->
             e.ie_captured_at)
+      ; Schema.field "captureId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Keeper_prompt_capture.index_entry) ->
+            e.ie_capture_id)
       ; Schema.field "blocks"
           ~typ:
             (Schema.non_null

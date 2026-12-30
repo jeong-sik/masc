@@ -383,7 +383,7 @@ type http_reply =
   | Reply_keeper_provider_input_part of {
       keeper : string;
       turn_ref : string;
-      index : int;
+      part : Wire_turn_records.provider_input_part;
       result :
         (Wire_turn_records.provider_input_part_content, http_error) result;
     }

@@ -83,7 +83,7 @@ let keeper_enter_plan ~name ~tab (m : Model.t) : enter_plan =
                       epoch = m.epoch;
                       req =
                         Cmd.Get_keeper_provider_input_part
-                          { keeper = name; turn_ref; index = part.part_index };
+                          { keeper = name; turn_ref; part };
                     };
                 ]
           | _ -> Enter_noop)

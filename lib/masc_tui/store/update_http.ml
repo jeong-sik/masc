@@ -146,8 +146,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_keeper_context.keeper_context_turn_records ~now ~keeper result m
   | Msg.Reply_keeper_provider_input { keeper; turn_ref; result } ->
       Update_http_keeper_context.keeper_provider_input ~now ~keeper ~turn_ref result m
-  | Msg.Reply_keeper_provider_input_part { keeper; turn_ref; index; result } ->
-      Update_http_keeper_context.keeper_provider_input_part ~now ~keeper ~turn_ref ~index result m
+  | Msg.Reply_keeper_provider_input_part { keeper; turn_ref; part; result } ->
+      Update_http_keeper_context.keeper_provider_input_part ~now ~keeper ~turn_ref ~part result m
   | Msg.Reply_keeper_cache_outcome { keeper; turn_ref; result } ->
       Update_http_keeper_context.keeper_cache_outcome ~now ~keeper ~turn_ref result m
   | Msg.Reply_keeper_next_request { keeper; result } ->

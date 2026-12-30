@@ -218,6 +218,12 @@ let decode_turn_records json =
   let* entries_oldest_first =
     decode_list "entries" decode_turn_record_entry raw_entries
   in
+  let* () =
+    if List.for_all (fun (row : turn_record_entry) -> String.equal row.record.keeper keeper)
+         entries_oldest_first
+    then Ok ()
+    else Error "turn record belongs to another Keeper"
+  in
   let entries =
     List.sort
       (fun (a : turn_record_entry) (b : turn_record_entry) ->
@@ -257,7 +263,7 @@ type provider_input_part = {
   part_index : int;
   part_kind : provider_part_kind;
   part_bytes : int;
-  part_sha256 : string;
+  part_sha256 : Agent_core_sha256.t;
 }
 
 type provider_input_manifest = {
@@ -286,6 +292,16 @@ type provider_input_part_content = {
   text : string;
 }
 
+let equal_provider_input_part a b =
+  Int.equal a.part_index b.part_index && a.part_kind = b.part_kind
+  && Int.equal a.part_bytes b.part_bytes
+  && Agent_core_sha256.equal a.part_sha256 b.part_sha256
+
+let require_provider_schema body expected =
+  let* schema = required_nonblank_string body "schema" in
+  if String.equal schema expected then Ok ()
+  else Error "unexpected provider-input schema"
+
 let decode_provider_part json =
   let* part_index = required_nonnegative_int_field json "index" in
   let* kind = required_nonblank_string json "kind" in
@@ -301,15 +317,23 @@ let decode_provider_part json =
     | other -> Error ("unknown provider-input part kind: " ^ other)
   in
   let* part_bytes = required_nonnegative_int_field json "bytes" in
-  let* part_sha256 = required_nonblank_string json "sha256" in
+  let* digest = required_nonblank_string json "sha256" in
+  let* part_sha256 = Agent_core_sha256.of_hex digest
+    |> Result.map_error (fun _ -> "invalid provider-input part sha256") in
   Ok { part_index; part_kind; part_bytes; part_sha256 }
 
 let decode_provider_input_manifest json =
   let* _, body = unwrap_v2_or_raw json in
+  let* () = require_provider_schema body "masc.provider-input-manifest.v1" in
   let* keeper = required_nonblank_string body "keeper" in
   let* trace_id = required_nonblank_string body "trace_id" in
   let* absolute_turn = required_nonnegative_int_field body "absolute_turn" in
   let* turn_ref = required_nonblank_string body "turn_ref" in
+  let* () =
+    let expected = Ids.Turn_ref.make ~trace_id ~absolute_turn in
+    if String.equal turn_ref (Ids.Turn_ref.to_string expected) then Ok ()
+    else Error "provider-input turn_ref disagrees with trace_id and absolute_turn"
+  in
   let* runtime_profile = required_nonblank_string body "runtime_profile" in
   let* captured_at_unix = required_finite_float body "captured_at" in
   let* wire_opt = optional_object_field body "wire" in
@@ -347,6 +371,12 @@ let decode_provider_input_manifest json =
   in
   let* raw_parts = required_list_field body "parts" in
   let* parts = decode_list "parts" decode_provider_part raw_parts in
+  let rec check_order index = function
+    | [] -> Ok ()
+    | p :: rest when Int.equal p.part_index index -> check_order (index + 1) rest
+    | _ :: _ -> Error "invalid provider-input part order"
+  in
+  let* () = check_order 0 parts in
   Ok
     {
       keeper;
@@ -369,12 +399,16 @@ let decode_provider_input_manifest json =
 
 let decode_provider_input_part json =
   let* _, body = unwrap_v2_or_raw json in
+  let* () = require_provider_schema body "masc.provider-input-part.v1" in
   let* keeper = required_nonblank_string body "keeper" in
   let* turn_ref = required_nonblank_string body "turn_ref" in
   let* part_json = required_object_field body "part" in
   let* part = decode_provider_part part_json in
   let* text = required_string_field body "text" in
-  Ok { keeper; turn_ref; part; text }
+  if not (Int.equal part.part_bytes (String.length text)
+          && Agent_core_sha256.equal part.part_sha256 (Agent_core_sha256.digest_string text))
+  then Error "provider-input text differs from the reported part"
+  else Ok { keeper; turn_ref; part; text }
 
 (* --- Cache Outcome --- *)
 

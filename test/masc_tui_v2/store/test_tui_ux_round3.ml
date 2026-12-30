@@ -732,6 +732,70 @@ let sample_tool_call_entry exec_id : Wire_keeper_tool_calls.tool_call_entry =
     file_target = None;
   }
 
+let test_reissued_capture () =
+  let module S = Keeper_context_store in
+  let module W = Wire_prompt_capture in
+  let keeper = "alpha" and trace_id = "trace-1" in
+  let from_ref = "trace-1#1" and to_ref = "trace-1#2" in
+  let record = sample_turn_record ~keeper ~trace_id ~absolute_turn:2 in
+  let page : Wire_turn_records.turn_records_page =
+    { keeper; count = 1; skipped_rows = 0; health = None; stale_reason = None;
+      live_turn_in_progress = false; memory_os = None; entries = [{record;diff_vs_prev=None}] } in
+  let index_entry ref_ number at text : W.prompt_index_entry =
+    let bytes = String.length text in
+    { pie_turn_ref = ref_; pie_trace_id = trace_id; pie_absolute_turn = number;
+      pie_captured_at_unix = at; pie_capture_id = Some text;
+      pie_total_block_bytes = bytes;
+      pie_assembled_bytes = bytes; pie_has_assembled = true;
+      pie_system_prompt_bytes = 0; pie_has_system_prompt = false;
+      pie_ordinary_memory_ids = None;
+      pie_blocks = [{pib_id = Dynamic_context; pib_bytes = bytes;
+                     pib_sha256 = Agent_core_sha256.digest_string text;
+                     pib_destination = Dest_extra_context}] } in
+  let index from_at to_at text =
+    S.apply_prompt_captures ~keeper ~observed_at:t1
+      { pci_keeper = keeper; pci_skipped_rows = 0;
+        pci_entries = [index_entry to_ref 2 to_at text; index_entry from_ref 1 from_at text] } in
+  let capture at text =
+    let bytes = String.length text in
+    S.apply_prompt_capture ~keeper ~turn_ref:to_ref ~observed_at:t2
+      { pc_keeper=keeper; pc_turn_ref=to_ref; pc_trace_id=trace_id; pc_absolute_turn=2;
+        pc_captured_at_unix=at; pc_assembled=Some text; pc_assembled_bytes=bytes;
+        pc_system_prompt=None; pc_system_prompt_partition=None;
+        pc_blocks=[{pcb_id=Dynamic_context; pcb_bytes=bytes; pcb_text=text;
+                    pcb_sha256=Agent_core_sha256.digest_string text;
+                    pcb_destination=Dest_extra_context}] } in
+  let diff ?(text = "one") from_at to_at =
+    let sha256 = Agent_core_sha256.digest_string text in
+    S.apply_prompt_diff ~keeper ~from_ref ~to_ref ~observed_at:t2
+      { pd_keeper=keeper; pd_from_turn_ref=from_ref; pd_to_turn_ref=to_ref;
+        pd_from_captured_at_unix=from_at; pd_to_captured_at_unix=to_at;
+        pd_from_capture_id=Some text; pd_to_capture_id=Some text;
+        pd_summary={pds_from_total_bytes=3; pds_to_total_bytes=3; pds_delta_bytes=0;
+                    pds_blocks_added=0; pds_blocks_removed=0; pds_blocks_changed=0; pds_blocks_unchanged=1};
+        pd_blocks=[Block_diff_unchanged {id=Dynamic_context;bytes=3;sha256;destination=Dest_extra_context}];
+        pd_system_prompt=Carrier_both_absent; pd_assembled=Carrier_same {bytes=3; sha256} } in
+  let expect label text compared state =
+    let ks = S.get_keeper ~keeper state in
+    let body = Option.bind (S.prompt_capture_for_selected_turn ks) (fun c -> c.pc_assembled) in
+    Alcotest.(check (pair (option string) bool)) label (text, compared)
+      (body, Option.is_some (S.prompt_diff_for_selected_turn ks)) in
+  let issued = S.apply_turn_records ~keeper ~observed_at:t0 page S.empty
+    |> index 1. 2. "one" |> capture 2. "one" |> diff 1. 2. in
+  expect "matching capture and ordered comparison" (Some "one") true issued;
+  let new_base = issued |> index 1.5 2. "one" |> diff 1. 2. in
+  expect "a replaced base invalidates only the diff" (Some "one") false new_base;
+  let new_turn = new_base |> diff 1.5 2. |> index 1.5 3. "one" |> capture 2. "one" |> diff 1.5 2. in
+  expect "late detail and comparison for an earlier preparation" None false new_turn;
+  let reissued = new_turn |> capture 3. "one" |> diff 1.5 3. in
+  expect "comparison shown before the same-time replacement" (Some "one") true reissued;
+  let changed = reissued |> index 1.5 3. "two" in
+  expect "same-time replacement clears the old detail and comparison" None false changed;
+  let late = changed |> capture 3. "one" |> diff 1.5 3. in
+  expect "late detail and comparison cannot bind to the replacement" None false late;
+  expect "the matching replacement can still be read and compared" (Some "two") true
+    (late |> capture 3. "two" |> diff ~text:"two" 1.5 3.)
+
 (* TUI-4: Stale turn/part errors for keeper_provider_input,
    keeper_provider_input_part, keeper_cache_outcome, and keeper_tool_calls
    (including Some _, None) leave the selected turn/part intact while still
@@ -767,16 +831,16 @@ let test_keeper_context_error_turn_and_part_guards () =
     {
       part_index = 0;
       part_kind = Wire_turn_records.Part_system_prompt;
-      part_bytes = 64;
-      part_sha256 = "sha0";
+      part_bytes = String.length "instructions";
+      part_sha256 = Agent_core_sha256.digest_string "instructions";
     }
   in
   let part1 : Wire_turn_records.provider_input_part =
     {
       part_index = 1;
       part_kind = Wire_turn_records.Part_message { role = "user" };
-      part_bytes = 32;
-      part_sha256 = "sha1";
+      part_bytes = String.length "part 1 payload";
+      part_sha256 = Agent_core_sha256.digest_string "part 1 payload";
     }
   in
   let manifest_b : Wire_turn_records.provider_input_manifest =
@@ -840,7 +904,7 @@ let test_keeper_context_error_turn_and_part_guards () =
   let m4, _ =
     deliver
       (Msg.Reply_keeper_provider_input_part
-         { keeper; turn_ref = turn_ref_b; index = 1; result = Ok part1_content })
+         { keeper; turn_ref = turn_ref_b; part = part1; result = Ok part1_content })
       m3
   in
   let m5, _ =
@@ -877,6 +941,39 @@ let test_keeper_context_error_turn_and_part_guards () =
       (is_fresh_idle ks.call_evidence)
   in
   assert_all_4_fresh "loaded Turn B / Part 1" m_loaded;
+  let shown m =
+    Keeper_context_store.part_content_for_selected (ks_of m)
+    |> Option.map (fun (c : Wire_turn_records.provider_input_part_content) -> c.text)
+  in
+  let replace_manifest part m =
+    deliver (Msg.Reply_keeper_provider_input
+      { keeper; turn_ref = turn_ref_b; result = Ok { manifest_b with parts = [part0; part] } }) m
+    |> fst
+  in
+  let part_reply part result m =
+    deliver (Msg.Reply_keeper_provider_input_part { keeper; turn_ref = turn_ref_b; part; result }) m
+    |> fst
+  in
+  let old = Some part1_content.text in
+  let check = Alcotest.(check (option string)) in
+  check "freshening an identical manifest retains its part" old
+    (shown (replace_manifest part1 m_loaded));
+  check "a changed role invalidates even the same bytes" None
+    (shown (replace_manifest {part1 with part_kind = Part_message {role="assistant"}} m_loaded));
+  let text = "part 2 payload" in
+  let changed = {part1 with part_sha256 = Agent_core_sha256.digest_string text} in
+  let reissued = replace_manifest changed m_loaded in
+  check "same index and length in another preparation" None (shown reissued);
+  check "late body for the earlier preparation" None
+    (shown (part_reply part1 (Ok part1_content) reissued));
+  let current = part_reply changed (Ok {part1_content with part = changed; text}) reissued in
+  check "new text arrives" (Some text) (shown current);
+  List.iter (fun result ->
+    let next = part_reply part1 result current in
+    check "a stale reply cannot replace the new text" (Some text) (shown next);
+    Alcotest.(check bool) "an earlier failure cannot invalidate the new part" true
+      (is_fresh_idle (ks_of next).part_content))
+    [Ok part1_content; Error err_transport; Error err_403];
 
   let stale_cases : (string * Msg.http_reply) list =
     [
@@ -891,10 +988,10 @@ let test_keeper_context_error_turn_and_part_guards () =
           { keeper; turn_ref = turn_ref_a; result = Error err_404 } );
       ( "provider_input_part Turn B stale Part 0"
       , Msg.Reply_keeper_provider_input_part
-          { keeper; turn_ref = turn_ref_b; index = 0; result = Error err_transport } );
+          { keeper; turn_ref = turn_ref_b; part = part0; result = Error err_transport } );
       ( "provider_input_part stale Turn A Part 1"
       , Msg.Reply_keeper_provider_input_part
-          { keeper; turn_ref = turn_ref_a; index = 1; result = Error err_transport } );
+          { keeper; turn_ref = turn_ref_a; part = part1; result = Error err_transport } );
       ( "cache_outcome stale Turn A transport"
       , Msg.Reply_keeper_cache_outcome
           { keeper; turn_ref = turn_ref_a; result = Error err_transport } );
@@ -1186,6 +1283,8 @@ let () =
           Alcotest.test_case
             "TUI-4 keeper_context error handlers guard turn/part/None and route Workspace_mismatch"
             `Quick test_keeper_context_error_turn_and_part_guards;
+          Alcotest.test_case "Replaced prompt preparations invalidate the affected text and comparison"
+            `Quick test_reissued_capture;
           Alcotest.test_case
             "TUI-5 browser_scene and browser_screenshot error handlers guard tab_id"
             `Quick test_browser_error_tab_id_guards;

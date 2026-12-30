@@ -76,7 +76,7 @@ type get_request =
   | Get_keeper_provider_input_part of {
       keeper : string;
       turn_ref : string;
-      index : int;
+      part : Wire_turn_records.provider_input_part;
     }
   | Get_keeper_cache_outcome of { keeper : string; turn_ref : string }
   | Get_keeper_next_request of { keeper : string }
@@ -841,9 +841,9 @@ let get_request_path = function
       Wire_turn_records.keeper_turn_records_path ~keeper ?limit ?turn_ref ()
   | Get_keeper_provider_input { keeper; turn_ref } ->
       Wire_turn_records.keeper_provider_input_path ~keeper ~turn_ref
-  | Get_keeper_provider_input_part { keeper; turn_ref; index } ->
+  | Get_keeper_provider_input_part { keeper; turn_ref; part } ->
       Wire_turn_records.keeper_provider_input_part_path ~keeper ~turn_ref
-        ~index
+        ~index:part.part_index
   | Get_keeper_cache_outcome { keeper; turn_ref } ->
       Wire_turn_records.keeper_cache_outcome_path ~keeper ~turn_ref
   | Get_keeper_next_request { keeper } ->

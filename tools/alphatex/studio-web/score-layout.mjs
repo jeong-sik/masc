@@ -9,6 +9,9 @@ export { fingersFor, fretAt } from './score-fingering.mjs'
 export const staffSpace = 10, stringSpace = 16
 const margin = 14, clefSpace = 38, noteSpace = 26
 const widthOfQuarter = 60, minBarWidth = 144
+// A bar is as wide as so many steps. An accidental or two more then stay within its width,
+// and the other bars of the row stand still while a note is edited.
+const barWidthStep = 40
 const cap = (value, low, high) => Math.max(low, Math.min(value, high))
 const endOf = note => note.tick + note.duration
 const visibleIn = (note, from, until) => note.tick < until && (note.tick >= from || endOf(note) > from)
@@ -319,7 +322,7 @@ export function scorePage(state, width, style = scoreStyle(state)) {
     let high = 8, low = 0, missing = 0, rise = 0, lower = 0
     for (const bar of bars) {
       bar.left = x
-      const scale = (bar.width + room) / bar.width
+      const scale = (bar.width + room) / bar.anchors.at(-1).x
       for (const point of bar.anchors) point.x = x + bar.lead + bar.signature + point.x * scale
       bar.right = x = bar.anchors.at(-1).x
       for (const column of bar.columns) {
@@ -352,6 +355,9 @@ export function scorePage(state, width, style = scoreStyle(state)) {
     top = bottom + margin
   }
   for (const bar of measure(state, style, compact)) {
+    // A bar that only fits a narrow row without the step keeps its own width. Print has no row here.
+    const stepped = Math.ceil((bar.lead + bar.width) / barWidthStep) * barWidthStep
+    if (stepped + opening(bar).signature <= available) bar.width = stepped - bar.lead
     const next = bar.lead + bar.width
     if (bars.length && (bar.breakBefore || occupied + next + opening(bar, bars.at(-1)).signature > available)) finish()
     Object.assign(bar, opening(bar, bars.at(-1)))
@@ -383,6 +389,11 @@ function preceding(spans, value, field) {
   return spans[low]
 }
 
+// The lines of a row, without what stands on them.
+export const sameFrame = (a, b) => a.bars.length === b.bars.length &&
+  ['top', 'bottom', 'bottomLine', 'tabTop', 'tabBottom', 'left'].every(edge => a[edge] === b[edge]) &&
+  a.bars.at(-1).right === b.bars.at(-1).right
+
 // Everything but the notes and the entry that the look of a page follows from.
 const settingOf = ({ song, pages, sections, profile, track, instrument }, width) =>
   [width, pages, sections, profile, song.id, song.midi, song.ppq, song.meters, song.sheet?.clock, track.id, track.channel,
@@ -390,7 +401,7 @@ const settingOf = ({ song, pages, sections, profile, track, instrument }, width)
 const sameItems = (a, b) => a.length === b.length && a.every((item, i) => item === b[i])
 const sameFinger = (a, b) => a === b || !!a && !!b && a.string === b.string && a.fret === b.fret
 // Notes are never changed in place, so a note is compared as a whole.
-function alike(a, b) {
+export function alike(a, b) {
   if (Object.is(a, b)) return true
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || 'pitch' in a) return false
   const keys = Object.keys(a)
@@ -401,8 +412,8 @@ function alike(a, b) {
 // key have equal dimensions. Measure one of them, then lay out its siblings
 // only as they enter view. A single distant MIDI event or held chord need
 // not create thousands of rest or continuation pages. An edit changes few of
-// them. The others keep the size, and the rows in view the row, that they
-// have in the `previous` layout.
+// them. The others keep the size that they have in the `previous` layout, and
+// the rows in view keep the row, or else each bar in it that looks the same.
 export function scoreLayout(state, width, previous) {
   const { pages, track, entry } = state
   if (!pages) {
@@ -414,13 +425,15 @@ export function scoreLayout(state, width, previous) {
   const before = previous?.kept && sameItems(previous.kept.setting, setting) ? previous.kept : null
   const sameNotes = (a, b) => sameItems(a, b) && a.every(note => sameFinger(before.fingers.get(note.id), fingers.get(note.id)))
   const drawn = new Map([...before?.mounted.values() ?? []].flatMap(block => block.rows.map(row => [row.top, row])))
-  const fingered = row => row.bars.every(bar => bar.columns.every(column => column.heads.every(({ note }) =>
-    sameFinger(before.fingers.get(note.id), fingers.get(note.id)))))
+  const sameBar = (old, bar) => alike(old, bar) && bar.columns.every(column => column.heads.every(({ note }) =>
+    sameFinger(before.fingers.get(note.id), fingers.get(note.id))))
   function keepRows(block) {
     if (!drawn.size) return block
     return { ...block, rows: block.rows.map(row => {
       const old = drawn.get(row.top)
-      return old && alike(old, row) && fingered(row) ? old : row
+      if (!old || !sameFrame(old, row)) return row
+      const bars = row.bars.map((bar, i) => sameBar(old.bars[i], bar) ? old.bars[i] : bar)
+      return sameItems(old.bars, bars) ? old : { ...row, bars }
     }) }
   }
   const holds = (at, { startTick }, { endTick }) => !!at && at.tick >= startTick && at.tick < endTick

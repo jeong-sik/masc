@@ -1,6 +1,6 @@
 // SMuFL symbols use the Bravura face supplied by the Dashboard's score view.
 // Its em spans four spaces. Lines, stems and hit targets stay in SVG units.
-import { fretAt, octaveY, signOf, signX, staffSpace, staffY, stringY, turnX, xAt } from './score-layout.mjs'
+import { alike, fretAt, octaveY, sameFrame, signOf, signX, staffSpace, staffY, stringY, turnX, xAt } from './score-layout.mjs'
 import { attackDynamic } from '../studio-dynamics.mjs'
 import { keyLabel } from './key-signature.mjs'
 
@@ -154,59 +154,61 @@ function groupNode(parent, heads, state) {
   return target
 }
 
-function staffRules(parent, row, page, instrument) {
-  const rules = group(parent, 'ms-sheet-rules'), right = row.bars.at(-1).right
-  const left = row.left
-  const middle = staffY(row, 4)
+function rowRules(parent, row, page, instrument) {
+  const rules = group(parent, 'ms-sheet-rules'), left = row.left
+  if (page.compact) {
+    line(rules, left, row.top + 42, left, row.bottom - 19)
+    return rules
+  }
+  const right = row.bars.at(-1).right
   if (page.staff) {
     for (let degree = 0; degree <= 8; degree += 2) line(rules, left, staffY(row, degree), right, staffY(row, degree))
-    glyph(parent, left + 17, staffY(row, page.clef.line), page.clef.glyph)
+    glyph(rules, left + 17, staffY(row, page.clef.line), page.clef.glyph)
   }
   if (page.tab) {
     instrument.tuning.forEach((_, index) => line(rules, left, stringY(row, index + 1), right, stringY(row, index + 1)))
     const center = (row.tabTop + row.tabBottom) / 2
-    for (const [index, letter] of [...'TAB'].entries()) label(parent, left + 17, center + (index - 1) * 13 + 5, letter, 'ms-sheet-tab')
+    for (const [index, letter] of [...'TAB'].entries()) label(rules, left + 17, center + (index - 1) * 13 + 5, letter, 'ms-sheet-tab')
   }
-  line(parent, left, page.staff ? staffY(row, 8) : row.tabTop, left, page.tab ? row.tabBottom : row.bottomLine, 1.4)
-  for (const bar of row.bars) {
-    if (page.staff) line(parent, bar.right, staffY(row, 8), bar.right, row.bottomLine, 1.4)
-    if (page.tab) line(parent, bar.right, row.tabTop, bar.right, row.tabBottom, 1.4)
-    if (page.staff && !page.clef.drum) {
-      const sign = (x, { degree, alter }) => {
-        glyph(parent, x, staffY(row, degree + page.clef.keyShift), signOf(alter)).dataset.keySign = alter
-      }
-      bar.keySigns.forEach((each, i) => sign(signX(bar, i), each))
-      for (const turn of bar.turns) turn.signs.forEach((each, i) => sign(turnX(bar, turn, i), each))
+  line(rules, left, page.staff ? staffY(row, 8) : row.tabTop, left, page.tab ? row.tabBottom : row.bottomLine, 1.4)
+  return rules
+}
+
+function barRules(parent, row, page, bar) {
+  if (page.staff) line(parent, bar.right, staffY(row, 8), bar.right, row.bottomLine, 1.4)
+  if (page.tab) line(parent, bar.right, row.tabTop, bar.right, row.tabBottom, 1.4)
+  if (page.staff && !page.clef.drum) {
+    const sign = (x, { degree, alter }) => {
+      glyph(parent, x, staffY(row, degree + page.clef.keyShift), signOf(alter)).dataset.keySign = alter
     }
-    if (bar.meterSpace) {
-      const center = page.staff ? middle : (row.tabTop + row.tabBottom) / 2, x = meterX(bar)
-      glyph(parent, x, center - staffSpace, meterText(bar.meter.numerator))
-      glyph(parent, x, center + staffSpace, meterText(bar.meter.denominator))
-    }
+    bar.keySigns.forEach((each, i) => sign(signX(bar, i), each))
+    for (const turn of bar.turns) turn.signs.forEach((each, i) => sign(turnX(bar, turn, i), each))
+  }
+  if (bar.meterSpace) {
+    const center = page.staff ? staffY(row, 4) : (row.tabTop + row.tabBottom) / 2, x = meterX(bar)
+    glyph(parent, x, center - staffSpace, meterText(bar.meter.numerator))
+    glyph(parent, x, center + staffSpace, meterText(bar.meter.denominator))
   }
 }
 
-function compactRules(sheet, row, compact) {
-  const base = row.bottomLine, rules = group(sheet, 'ms-sheet-rules')
-  const start = row.top + 42, end = row.bottom - 19
-  line(rules, row.left, start, row.left, end)
-  let previous
-  for (const bar of row.bars) {
-    line(rules, bar.right, start, bar.right, end)
-    if (bar.meterSpace) {
-      const x = meterX(bar)
-      glyph(sheet, x, base - staffSpace, meterText(bar.meter.numerator))
-      glyph(sheet, x, base + staffSpace, meterText(bar.meter.denominator))
-    }
-    if (compact.part === 'slash') continue
-    for (const column of bar.columns) {
-      const key = compact.keyAt(column.tick)
-      if (key === previous) continue
-      previous = key
-      const name = key ? '1=' + key.tonic + (key.scale === 'minor' ? 'm' : '') : '1=?'
-      const x = column.tick === bar.startTick ? bar.left + 6 : xAt(bar, column.tick) - 8
-      label(sheet, x, row.top + 35, name, 'ms-sheet-fine').setAttribute('text-anchor', 'start')
-    }
+function compactBarRules(parent, row, compact, bar, carry) {
+  const base = row.bottomLine
+  line(group(parent, 'ms-sheet-rules'), bar.right, row.top + 42, bar.right, row.bottom - 19)
+  if (bar.meterSpace) {
+    const x = meterX(bar)
+    glyph(parent, x, base - staffSpace, meterText(bar.meter.numerator))
+    glyph(parent, x, base + staffSpace, meterText(bar.meter.denominator))
+  }
+  if (compact.part === 'slash') return
+  for (const column of bar.columns) {
+    const key = compact.keyAt(column.tick)
+    // Each layout makes its own key objects, so a bar kept from the one before is compared by what the key is.
+    const written = key && key.tonic + ' ' + key.scale
+    if (written === carry.key) continue
+    carry.key = written
+    const name = key ? '1=' + key.tonic + (key.scale === 'minor' ? 'm' : '') : '1=?'
+    const x = column.tick === bar.startTick ? bar.left + 6 : xAt(bar, column.tick) - 8
+    label(parent, x, row.top + 35, name, 'ms-sheet-fine').setAttribute('text-anchor', 'start')
   }
 }
 
@@ -266,74 +268,98 @@ function slashColumn(sheet, row, state, compact, bar, column, x) {
   compactTie(target, bar, column, x, y + 9, head)
 }
 
-function paintSystem(sheet, row, page, source) {
-  const targets = [], ranges = [], state = { ...source, targets }
-  for (const bar of row.bars) {
-    const block = group(sheet, 'ms-sheet-bar')
-    block.dataset.bar = bar.bar
-    ranges.push({ bar, block })
-    box(block, bar.left, row.top, bar.right - bar.left, row.bottom - row.top, 'ms-sheet-range', 4)
-    label(block, bar.left + 11, row.top + 13, bar.bar, 'ms-sheet-bar-number')
-    for (const section of bar.harmony) {
-      const x = section.startTick <= bar.startTick ? bar.left + 28 : xAt(bar, section.startTick)
-      const heading = [section.label, section.chord, keyLabel(section)].filter(Boolean).join(' · ')
-      const text = label(block, x, row.top + 13, heading, 'ms-sheet-harmony')
-      text.setAttribute('text-anchor', 'start')
-      const room = Math.min(bar.right, xAt(bar, section.endTick)) - x - 6
-      if (room > 0 && heading.length * 8 > room) {
-        text.setAttribute('textLength', room)
-        text.setAttribute('lengthAdjust', 'spacingAndGlyphs')
-      }
-    }
-    const beat = state.song.ppq * 4 / bar.meter.denominator
-    for (let i = 1; i < bar.meter.numerator && bar.startTick + beat * i < bar.endTick; i++) {
-      const x = xAt(bar, bar.startTick + beat * i)
-      line(block, x, row.top + 18, x, row.top + 22)
+// What is behind the lines of one bar: its number, its chords and the mark of a selection.
+function paintBlock(parent, row, bar, state) {
+  const block = group(parent, 'ms-sheet-bar')
+  block.dataset.bar = bar.bar
+  box(block, bar.left, row.top, bar.right - bar.left, row.bottom - row.top, 'ms-sheet-range', 4)
+  label(block, bar.left + 11, row.top + 13, bar.bar, 'ms-sheet-bar-number')
+  for (const section of bar.harmony) {
+    const x = section.startTick <= bar.startTick ? bar.left + 28 : xAt(bar, section.startTick)
+    const heading = [section.label, section.chord, keyLabel(section)].filter(Boolean).join(' · ')
+    const text = label(block, x, row.top + 13, heading, 'ms-sheet-harmony')
+    text.setAttribute('text-anchor', 'start')
+    const room = Math.min(bar.right, xAt(bar, section.endTick)) - x - 6
+    if (room > 0 && heading.length * 8 > room) {
+      text.setAttribute('textLength', room)
+      text.setAttribute('lengthAdjust', 'spacingAndGlyphs')
     }
   }
-  if (page.compact) compactRules(sheet, row, page.compact)
-  else staffRules(sheet, row, page, state.instrument)
-  let previousDynamic
-  for (const bar of row.bars) {
-    if (page.staff) staffNotes(sheet, page, state, bar, row)
-    for (const column of bar.columns) {
-      const x = xAt(bar, column.tick)
-      const marking = attackDynamic(column.heads.map(head => head.note), column.tick)
-      if (marking && marking !== previousDynamic) {
-        label(sheet, x, row.bottom - 7, marking.mark, 'ms-sheet-dynamic')
-        previousDynamic = marking
+  const beat = state.song.ppq * 4 / bar.meter.denominator
+  for (let i = 1; i < bar.meter.numerator && bar.startTick + beat * i < bar.endTick; i++) {
+    const x = xAt(bar, bar.startTick + beat * i)
+    line(block, x, row.top + 18, x, row.top + 22)
+  }
+  return block
+}
+
+// What stands on the lines of one bar. `carry` holds what the bars before it in the row
+// have said and this one need not repeat: the dynamic, and the key of a numbered score.
+function paintBar(parent, row, page, bar, state, carry) {
+  const ink = group(parent, '')
+  if (page.compact) compactBarRules(ink, row, page.compact, bar, carry)
+  else barRules(ink, row, page, bar)
+  if (page.staff) staffNotes(ink, page, state, bar, row)
+  for (const column of bar.columns) {
+    const x = xAt(bar, column.tick)
+    const marking = attackDynamic(column.heads.map(head => head.note), column.tick)
+    if (marking && marking !== carry.dynamic) {
+      label(ink, x, row.bottom - 7, marking.mark, 'ms-sheet-dynamic')
+      carry.dynamic = marking
+    }
+    if (page.compact?.part === 'numbered') {
+      numberedColumn(ink, row, state, bar, column, x)
+      continue
+    }
+    if (page.compact?.part === 'slash' && column.heads.length)
+      slashColumn(ink, row, state, page.compact, bar, column, x)
+    if (column.rest) {
+      const { rest } = column
+      const center = rest.fullBar ? (bar.left + bar.signature + bar.right) / 2
+        : column.heads.length ? (x + xAt(bar, column.tick + rest.ticks)) / 2 : x
+      const y = page.compact ? row.bottomLine : page.staff ? staffY(row, rest.denominator === 1 ? 6 : 4) : row.tabTop - 18
+      const glyphCode = 0xe4e3 + Math.log2(rest.denominator)
+      glyph(ink, center, y, String.fromCodePoint(glyphCode))
+      dots(ink, center, y - staffSpace / 2, rest)
+      markTime(ink, center, y - 23, rest)
+    }
+    if (!page.tab || !column.heads.length) continue
+    tabHeads(ink, page, state, bar, row, column, x)
+    if (!page.staff) {
+      const head = column.heads.find(h => h.ticks > 0) ?? column.heads[0], y = row.tabTop - 12
+      glyph(ink, x, y, head.denominator === 1 ? '\ue0a2' : head.denominator === 2 ? '\ue0a3' : '\ue0a4')
+      if (head.denominator > 1) {
+        line(ink, x + 5, y, x + 5, y - 24, 1.3)
+        flag(ink, x + 5, y - 24, head, true)
       }
-      if (page.compact?.part === 'numbered') {
-        numberedColumn(sheet, row, state, bar, column, x)
-        continue
-      }
-      if (page.compact?.part === 'slash' && column.heads.length)
-        slashColumn(sheet, row, state, page.compact, bar, column, x)
-      if (column.rest) {
-        const { rest } = column
-        const center = rest.fullBar ? (bar.left + bar.signature + bar.right) / 2
-          : column.heads.length ? (x + xAt(bar, column.tick + rest.ticks)) / 2 : x
-        const y = page.compact ? row.bottomLine : page.staff ? staffY(row, rest.denominator === 1 ? 6 : 4) : row.tabTop - 18
-        const glyphCode = 0xe4e3 + Math.log2(rest.denominator)
-        glyph(sheet, center, y, String.fromCodePoint(glyphCode))
-        dots(sheet, center, y - staffSpace / 2, rest)
-        markTime(sheet, center, y - 23, rest)
-      }
-      if (!page.tab || !column.heads.length) continue
-      tabHeads(sheet, page, state, bar, row, column, x)
-      if (!page.staff) {
-        const head = column.heads.find(h => h.ticks > 0) ?? column.heads[0], y = row.tabTop - 12
-        glyph(sheet, x, y, head.denominator === 1 ? '\ue0a2' : head.denominator === 2 ? '\ue0a3' : '\ue0a4')
-        if (head.denominator > 1) {
-          line(sheet, x + 5, y, x + 5, y - 24, 1.3)
-          flag(sheet, x + 5, y - 24, head, true)
-        }
-        dots(sheet, x, y, head)
-        markTime(sheet, x, y - 26, head)
-      }
+      dots(ink, x, y, head)
+      markTime(ink, x, y - 26, head)
     }
   }
-  return { node: sheet, ranges, targets }
+  return ink
+}
+
+// Over a row that was drawn before in the same frame, only the bars that differ are drawn.
+// The layout hands on the very object of a bar that still looks the same.
+function paintSystem(node, row, page, source, before) {
+  const carry = {}
+  const { clef } = page, rules = before?.clef === clef ? before.rules : rowRules(node, row, page, source.instrument)
+  if (before && before.rules !== rules) before.rules.replaceWith(rules)
+  const parts = row.bars.map((bar, i) => {
+    const enters = { ...carry }, old = before?.parts[i]
+    if (old?.bar === bar && alike(old.enters, enters)) {
+      Object.assign(carry, old.leaves)
+      return old
+    }
+    const targets = [], state = { ...source, targets }
+    const block = paintBlock(node, row, bar, state), ink = paintBar(node, row, page, bar, state, carry)
+    if (old) {
+      old.block.replaceWith(block)
+      old.ink.replaceWith(ink)
+    } else rules.before(block)
+    return { bar, block, ink, targets, enters, leaves: { ...carry } }
+  })
+  return { node, row, clef, rules, parts }
 }
 
 export function paintScore(root, page, state) {
@@ -346,8 +372,8 @@ export function paintScore(root, page, state) {
   const cursor = group(markers, 'ms-sheet-entry')
   const reach = group(sheet, 'ms-sheet-length')
   let activeRange, picked = new Set()
-  function markBars({ ranges }, range) {
-    for (const { bar, block } of ranges)
+  function markBars({ parts }, range) {
+    for (const { bar, block } of parts)
       block.classList.toggle('is-selected', !!range && range.startTick < bar.endTick && range.endTick > bar.startTick)
   }
   function highlight(range) {
@@ -380,12 +406,27 @@ export function paintScore(root, page, state) {
       }
     }
   }
+  // Index the mounted system only. Scrolling it away drops its DOM
+  // references, and continuations on other systems remain independent.
+  function mount(system) {
+    const byNote = new Map(), targets = system.parts.flatMap(part => part.targets)
+    for (const target of targets) {
+      for (const { id } of target.members) {
+        const matches = byNote.get(id)
+        if (matches) matches.push(target)
+        else byNote.set(id, [target])
+      }
+      if (picked.size) mark(target)
+    }
+    if (activeRange) markBars(system, activeRange)
+    systems.set(system.row.top, { ...system, targets, byNote })
+  }
   // A scroll changes only which systems are mounted. In particular a
   // pointer can still be down on a head when another page comes into view.
   function viewport(next, selection) {
     page = next
-    const keep = new Set(page.rows)
-    for (const [top, system] of systems) if (!keep.has(system.row)) {
+    const rows = new Map(page.rows.map(row => [row.top, row]))
+    for (const [top, system] of systems) if (!rows.has(top) || !sameFrame(rows.get(top), system.row)) {
       system.node.remove()
       systems.delete(top)
     }
@@ -393,30 +434,19 @@ export function paintScore(root, page, state) {
     highlight(selection.range)
     let previous
     for (const row of page.rows) {
-      if (!systems.has(row.top)) {
+      const drawn = systems.get(row.top)
+      if (drawn && drawn.row !== row) mount(paintSystem(drawn.node, row, page, state, drawn))
+      else if (!drawn) {
         const before = previous ? previous.nextElementSibling : music.firstElementChild
         const node = group(music, 'ms-sheet-system')
         if (before) music.insertBefore(node, before)
-        const system = paintSystem(node, row, page, state)
-        // Index the mounted system only. Scrolling it away drops its DOM
-        // references, and continuations on other systems remain independent.
-        const byNote = new Map()
-        for (const target of system.targets) {
-          for (const { id } of target.members) {
-            const matches = byNote.get(id)
-            if (matches) matches.push(target)
-            else byNote.set(id, [target])
-          }
-          if (picked.size) mark(target)
-        }
-        if (activeRange) markBars(system, activeRange)
-        systems.set(row.top, { ...system, row, byNote })
+        mount(paintSystem(node, row, page, state))
       }
       previous = systems.get(row.top).node
     }
   }
   viewport(page, state)
-  // After an edit only the rows that look different are drawn again.
+  // After an edit only the bars that look different are drawn again.
   function update(next, source) {
     state = source
     sheet.setAttribute('width', next.width * state.scale)

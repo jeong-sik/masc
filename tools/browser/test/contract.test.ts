@@ -1,13 +1,18 @@
 // What masc relies on when it drives a browser. See program.ts for running the
 // same checks against ego.
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
+import { setTimeout as pause } from 'node:timers/promises'
+import { findChromium } from '../src/place.ts'
 import { type Program, type Site, program, site } from './program.ts'
 
 let browser: Program, pages: Site
 const SPACE = `masc contract ${process.pid}`
+/** What the page /look saw of the browser it was in, by the word after its question mark. */
+const looks = new Map<string, unknown>()
 const button = (id: string, script = '', more = '') => `<button id="${id}" onclick="${script}" ${more}>${id}</button>`
 
 before(async () => {
@@ -31,6 +36,17 @@ before(async () => {
     '/seen': `<title>seen</title><script>
       window.seen = { webdriver: navigator.webdriver, own: Object.getOwnPropertyNames(navigator),
         left: Object.getOwnPropertyNames(window).filter(name => /playwright|puppeteer|webdriver|^__pw|^cdc_/i.test(name)) }</script>`,
+    '/look': `<title>look</title><script type="module">
+      const gl = document.createElement('canvas').getContext('webgl'), info = gl?.getExtension('WEBGL_debug_renderer_info')
+      await fetch('/looked' + location.search, { method: 'POST', body: JSON.stringify({ webdriver: navigator.webdriver, userAgent: navigator.userAgent,
+        brands: navigator.userAgentData.brands, platform: navigator.userAgentData.platform, languages: navigator.languages, plugins: [...navigator.plugins].map(plugin => plugin.name),
+        chrome: Object.keys(window.chrome ?? {}), navigator: Object.getOwnPropertyNames(navigator), window: Object.getOwnPropertyNames(window).sort(),
+        console: console.debug.toString(), notifications: (await navigator.permissions.query({ name: 'notifications' })).state, renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null }) })
+      document.title = 'looked'</script>`,
+    '/looked': (request, response) => {
+      let body = ''
+      request.setEncoding('utf8').on('data', (chunk: string) => { body += chunk }).on('end', () => { looks.set((request.url ?? '').split('?')[1] ?? '', JSON.parse(body)); response.end() })
+    },
     '/cookie': (request, response) => { response.setHeader('content-type', 'text/html'); response.setHeader('set-cookie', 'session=kept; Max-Age=3600; Path=/'); response.end(`<title>${request.headers.cookie ?? 'signed out'}</title>`) },
   })
 })
@@ -179,6 +195,19 @@ test('keys are real, text comes in and a paste carries its content', async () =>
 test('a site is not told that a program drives the browser', async () => {
   // The page looks by itself, before a script asks it for anything.
   assert.deepEqual(await visit('/seen', async page => page.evaluate('window.seen'), null), { webdriver: false, own: [], left: [] })
+})
+
+test('a site sees the browser that the person signed in with', async t => {
+  if (!browser.own || !browser.shown) { t.skip('compares the window of a Keeper with an ordinary one'); return }
+  await visit('/look?keeper', async page => { await page.waitForFunction("document.title === 'looked'") }, null)
+  // As `masc-browser login` starts it, on a profile of its own.
+  const person = spawn(await findChromium(), [`--user-data-dir=${join(browser.folder, 'person')}`, '--no-first-run', '--no-default-browser-check', `${pages.at}/look?person`], { stdio: 'ignore' })
+  const ended = new Promise(resolve => { person.once('exit', resolve) })
+  try {
+    for (let tries = 0; !looks.has('person') && tries < 300; tries++) await pause(100)
+  } finally { person.kill(); await ended }
+  assert.ok(looks.has('person'), 'the ordinary window did not open the page')
+  assert.deepEqual(looks.get('keeper'), looks.get('person'))
 })
 
 test('a page that does not finish says that it was reached', async () => {

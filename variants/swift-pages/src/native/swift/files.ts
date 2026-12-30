@@ -2,9 +2,10 @@
 // drawings and fonts that they show.
 import { createHash } from 'node:crypto'
 import type { Hex } from '../../colour.ts'
+import { block, type Code, naming, typeFor } from '../code.ts'
 import type { Drawing, Screen } from '../screen.ts'
 import type { Typeface } from '../typeface.ts'
-import { block, type Code, nameFor, naming, typeFor } from './code.ts'
+import { nameFor } from './code.ts'
 import { KIT } from './kit.ts'
 import { theming } from './theme.ts'
 import { writeScreen } from './view.ts'

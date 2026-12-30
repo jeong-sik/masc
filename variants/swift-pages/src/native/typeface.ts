@@ -8,6 +8,7 @@ import { type FontFolder, NO_LETTER, styleFor } from '../fonts.ts'
 import { levelled } from '../level.ts'
 import type { Loss } from '../loss.ts'
 import { type Font, glyphOf, openFont } from '../sfnt.ts'
+import { WEIGHTS } from './code.ts'
 import { renamed } from './named-font.ts'
 import { outlined, typesDrawn } from './outline.ts'
 import { type Node, nodesOf, type Run, type Screen, turned, type Type, withEach } from './screen.ts'
@@ -26,7 +27,6 @@ export interface Typeface {
 /** One for every way that a family is set. */
 export const faceKey = ({ families: [first = ''], weight, italic, stretch }: Type): string => [first.toLowerCase(), weight, italic, stretch].join('|')
 
-const WEIGHTS: Readonly<Record<number, string>> = { 100: 'Thin', 200: 'ExtraLight', 300: 'Light', 400: 'Regular', 500: 'Medium', 600: 'SemiBold', 700: 'Bold', 800: 'ExtraBold', 900: 'Black' }
 const WINDOWS = 3, POSTSCRIPT = 6
 function postscriptOf({ bytes, tables }: Font): string {
   const name = tables.get('name')!, texts = name + bytes.readUInt16BE(name + 4)
@@ -44,7 +44,7 @@ async function held(family: Family, font: Font, { weight, italic, stretch, size 
   if (!Object.keys(axes).length) return { postscript: postscriptOf(font), font }
   const at = (axis: Axis, wanted: number) => { const range = axes[axis]; return range ? { [axis]: Math.min(Math.max(wanted, range[0]), range[1]) } : {} }
   const places = { ...at('wght', weight), ...at('wdth', stretch * 100), ...at('opsz', size) }, wide = 'wdth' in places && stretch !== 1 ? `Width${Math.round(stretch * 100)}` : ''
-  const style = `${wide}${WEIGHTS[weight] ?? `W${weight}`}${italic ? 'Italic' : ''}`, postscript = `${family.family.replace(/[^A-Za-z\d]/g, '')}-${style}`
+  const style = `${wide}${WEIGHTS.find(([one]) => one === weight)?.[1] ?? `W${weight}`}${italic ? 'Italic' : ''}`, postscript = `${family.family.replace(/[^A-Za-z\d]/g, '')}-${style}`
   return { postscript, font: openFont(renamed(openFont(await heldFont(font.bytes, places)), { family: family.family, style, postscript })) }
 }
 

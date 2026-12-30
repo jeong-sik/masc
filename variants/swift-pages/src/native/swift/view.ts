@@ -1,6 +1,7 @@
 // Writes the code of a screen in SwiftUI from its tree.
+import { block, call, type Code, indented, naming, number } from '../code.ts'
 import { type Across, type Drawing, type End, type Field, type Free, type Grid, type Inset, isBare, type Node, type Part, type Run, type Screen, type Sides, type Size, type Stack, type Track, type Type, type Words } from '../screen.ts'
-import { block, call, changed, type Code, indented, nameFor, naming, number, quoted } from './code.ts'
+import { changed, nameFor, quoted } from './code.ts'
 import { type Ink, wornBy } from './looks.ts'
 
 /** What the code calls the things that stand beside it. */

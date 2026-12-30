@@ -1,8 +1,8 @@
 // What something wears, as changes to a SwiftUI view.
 import type { Hex } from '../../colour.ts'
 import type { Area } from '../../eyes/layout.ts'
+import { block, call, type Code, number, thousandth } from '../code.ts'
 import type { Corners, Edge, Look, Paint, Shade } from '../screen.ts'
-import { block, call, type Code, number } from './code.ts'
 
 /** The name or the value of a colour in Swift. */
 export type Ink = (colour: Hex) => string
@@ -17,7 +17,7 @@ export function shapeOf(corners: Corners, at: Pick<Area, 'w' | 'h'> | undefined)
 }
 
 const paintOf = (paint: Paint, ink: Ink, pictureOf: (name: string) => string): Code => {
-  const at = (n: number) => String(Math.round(n * 1000) / 1000), stops = 'stops' in paint ? `[${paint.stops.map(s => `(${ink(s.colour)}, ${at(s.at)})`).join(', ')}]` : ''
+  const stops = 'stops' in paint ? `[${paint.stops.map(s => `(${ink(s.colour)}, ${thousandth(s.at)})`).join(', ')}]` : ''
   switch (paint.is) {
     case 'colour': return [ink(paint.colour)]
     case 'linear': return [call('Slope', [`angle: ${number(paint.angle)}`, paint.every !== undefined && `every: ${number(paint.every)}`, stops])]

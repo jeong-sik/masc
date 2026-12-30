@@ -1,13 +1,13 @@
 // The colours and the fonts of a screen, under names that its code uses.
 import type { Hex } from '../../colour.ts'
+import { block, call, type Code, naming, thousandth, weightName } from '../code.ts'
 import type { Type } from '../screen.ts'
 import { faceKey, type Typeface } from '../typeface.ts'
-import { block, call, type Code, nameFor, naming, quoted } from './code.ts'
+import { nameFor, quoted } from './code.ts'
 import type { Ink } from './looks.ts'
 
-const WEIGHTS: readonly (readonly [number, string, string])[] = [[100, 'thin', 'Thin'], [200, 'ultraLight', 'ExtraLight'], [300, 'light', 'Light'], [400, 'regular', ''], [500, 'medium', 'Medium'], [600, 'semibold', 'SemiBold'], [700, 'bold', 'Bold'], [800, 'heavy', 'ExtraBold'], [900, 'black', 'Black']]
-const thousandth = (n: number) => String(Math.round(n * 1000) / 1000)
-const nearest = (weight: number) => WEIGHTS.toSorted(([a], [b]) => Math.abs(a - weight) - Math.abs(b - weight))[0]!
+/** What SwiftUI calls the weights that others call Thin and Bold. */
+const OWN: Readonly<Record<string, string>> = { Thin: 'thin', ExtraLight: 'ultraLight', Light: 'light', Regular: 'regular', Medium: 'medium', SemiBold: 'semibold', Bold: 'bold', ExtraBold: 'heavy', Black: 'black' }
 
 /** `named` are the colours that the design has a name for. */
 export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap<Hex, string>): { readonly ink: Ink; readonly face: (type: Type) => string; readonly code: () => Code; readonly files: () => ReadonlyMap<string, Buffer> } {
@@ -22,8 +22,8 @@ export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap
   const face = (type: Type): string => {
     const key = faceKey(type), known = used.get(key), one = faces.get(key)
     if (known) return `Faces.${known.name}`
-    if (!one) return `Face.system(.${nearest(type.weight)[1]})`
-    const name = once(`${nameFor(one.family) ?? 'text'}${nearest(one.weight)[2]}`)
+    if (!one) return `Face.system(.${OWN[weightName(type.weight)]})`
+    const name = once(`${nameFor(one.family) ?? 'text'}${weightName(one.weight).replace('Regular', '')}`)
     used.set(key, { name, face: one })
     return `Faces.${name}`
   }

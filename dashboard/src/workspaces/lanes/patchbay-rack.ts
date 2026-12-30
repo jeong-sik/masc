@@ -1191,6 +1191,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
       key=${JSON.stringify([epoch, draft.id])} epoch=${epoch}
       draft=${draft} stored=${stored} dirty=${dirty} isNew=${desk.isNew}
       groups=${groupNameById} disabled=${paused} preferSaved=${showDraftBar}
+      compare=${showDraftBar && !paused && !loading && loadError === null && store.lastRead.epoch === epoch
+        && isSignedInAccountMember(session) && transport.rehearse ? {
+          snapshot, trial: { kind: 'server', account: session.accountId, rehearse: transport.rehearse,
+            revision: stored?.revision ?? null },
+        } : undefined}
       focusRack=${() => rackTitleRef.current?.focus()}
       apply=${(next: PatchbayPatch) => replaceDraft(next, 'restore')}
     />
@@ -1366,6 +1371,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
         <${CableStrip}
           cable=${selectedCable}
           settingsRef=${cableSettingsRef}
+          otherPatches=${!onLivePatch || !draft || store.lastRead.epoch !== epoch ? undefined
+            : loadError !== null ? { kind: 'failed' }
+            : loading || !snapshot ? { kind: 'loading' }
+            : { kind: 'ready', snapshot, currentId: draft.id }}
           inspector=${!inspecting || !draft || !save ? undefined
             : rights.readOnly || viewOnly ? { kind: 'locked', reason: rights.blockedReason }
             : viewing ? { kind: 'view', edit: () => {

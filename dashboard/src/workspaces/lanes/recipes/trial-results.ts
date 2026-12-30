@@ -95,9 +95,7 @@ export function TrialReport({ answer, composition, ports, revise }: {
   readonly answer: Rehearsal; readonly composition: Composition; readonly ports: Ports
   readonly revise: (field: RecipientField) => void
 }) {
-  if (answer.kind === 'blocked') return html`<p role="alert" className="pb-recipe-warn">
-    켤 수 없는 구성이라 시험하지 않았습니다. ${answer.reason}
-  </p>`
+  if (answer.kind !== 'rehearsed') return html`<p role="alert">이 초안의 시험 결과를 확인할 수 없습니다.</p>`
   const primary = column(answer.sample)
   const other = answer.withoutGoal && column(answer.withoutGoal)
   const split = verifierInput(answer.sample.from, ports) ? composition.verdictSplit : null

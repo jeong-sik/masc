@@ -7,6 +7,7 @@ import type { ReadCablePassages } from '../../patchbay/cable-passages'
 import type { PassageEvidence } from '../../patchbay/passage-evidence'
 import { CablePassageLog } from '../../components/patchbay/patchbay-cable-passages'
 import { SaveButton, type SaveButtonProps } from './patchbay-header-buttons'
+import { OtherInputs, type OtherPatches } from './patchbay-other-inputs'
 import type { SavedPassageRoute } from './patchbay-rack-cables'
 import type { ChannelNames } from '../../patchbay/patchbay-channel-filter'
 import { ConnectorFilter, type ReplySettings } from './patchbay-connector-filter'
@@ -88,6 +89,7 @@ export interface CableStripProps {
   readonly cable: PatchbayCable
   readonly settingsRef?: Ref<HTMLDivElement>
   readonly inspector?: CableInspector
+  readonly otherPatches?: OtherPatches
   /** The patch's shape cannot change. */
   readonly locked: boolean
   readonly walks: readonly PatchbayWalk[]
@@ -291,7 +293,13 @@ export function CableStrip(props: CableStripProps) {
         </div>
         <dl className="pb-cable-ends">
           <dt>보냄</dt><dd title=${cable.fromJack}>${shortJackLabel(cable.fromJack, groupNameById, utilById)}</dd>
-          <dt>받음</dt><dd title=${cable.toJack}>${shortJackLabel(cable.toJack, groupNameById, utilById)}</dd>
+          <dt>받음</dt>
+          <dd className="pb-cable-receiving">
+            <span title=${cable.toJack}>${shortJackLabel(cable.toJack, groupNameById, utilById)}</span>
+            ${wakesKeeper && props.otherPatches && html`
+              <${OtherInputs} key=${cable.toJack} read=${props.otherPatches} jack=${cable.toJack} groups=${groupNameById} />
+            `}
+          </dd>
         </dl>
         ${inspector.kind === 'locked' && inspector.reason && html`<p className="pb-cable-hint">${inspector.reason}</p>`}
       ` : html`<span className="pb-route-text pb-route-text--whole" title=${`${cable.fromJack} → ${cable.toJack}`}>

@@ -38,28 +38,70 @@ export function postForApproval(row: TurnApproval, calls: readonly RunCall[]) {
   return found.length === 1 ? found[0] : null
 }
 
-export function DeliveryTrail({ decisions, calls, follow, linked }: {
-  readonly decisions: readonly TurnApproval[]
-  readonly calls?: TurnCalls | null
-  readonly follow?: TurnCalls | null
-  readonly linked?: readonly TurnApproval[]
-}) {
-  if (!decisions.length) return null
+// Keep the short answer and its evidence on precisely the same join.
+// A follow-up can contain other approvals and unrelated posts.
+export function deliveryProofs(decisions: readonly TurnApproval[], calls?: TurnCalls | null,
+  follow?: TurnCalls | null, linked?: readonly TurnApproval[]) {
+  const seen = new Set<string>()
+  const ambiguous = new Set<string>()
+  for (const row of decisions) {
+    if (row.kind !== 'decided' || !row.approvalRef) continue
+    if (seen.has(row.approvalRef)) ambiguous.add(row.approvalRef)
+    seen.add(row.approvalRef)
+  }
+  return decisions.map(row => {
+    const inFollow = linked?.some(item => item.id === row.id) === true
+    const grants = row.kind === 'decided' ? row.steps?.filter(step => step.kind !== 'REQUESTED') ?? [] : []
+    const unused = grants.some(step => step.kind === 'CLOSED_UNUSED')
+    const exact = unused || (row.kind === 'decided' && row.approvalRef && ambiguous.has(row.approvalRef))
+      ? null : postForApproval(row, [...(calls?.entries ?? []), ...(inFollow ? follow?.entries ?? [] : [])])
+    return { row, inFollow, grants, unused, exact }
+  })
+}
+
+type Proof = ReturnType<typeof deliveryProofs>[number]
+
+function lastConfirmed({ row, inFollow, grants, unused, exact }: Proof) {
+  if (row.kind === 'pending') return { stage: 'pending', label: '승인 대기', note: '시간순 기록에서 요청을 열 수 있습니다.' }
+  if (row.decision === 'reject') return { stage: 'rejected', label: '승인 거절', note: '이 요청에 실행 권한이 부여되지 않았습니다.' }
+  if (unused) return { stage: 'unused', label: '승인권 미사용 종료', note: '이 승인권은 사용되지 않았습니다.' }
+  if (exact?.post?.kind === 'posted') return exact.post.hasReceipt
+    ? { stage: 'confirmed', label: receiptLabel(exact), note: '수신자의 열람 여부는 알 수 없습니다.' }
+    : { stage: 'posted', label: receiptLabel(exact), note: '다시 보내기 전에 대상 대화를 확인하세요.' }
+  const last = grants.some(step => step.kind === 'ALLOWED') ? { stage: 'allowed', label: 'Gate 통과' }
+    : grants.some(step => step.kind === 'CONSUMED') ? { stage: 'consumed', label: '승인권 사용' }
+    : inFollow ? { stage: 'received', label: '후속 턴이 판정을 받음' } : { stage: 'approved', label: '승인' }
+  return { ...last, note: row.tool === 'keeper_surface_post'
+    ? '게시 결과 미확인 · 다시 보내기 전에 후속 턴과 대상 대화를 확인하세요.'
+    : '실행 여부는 턴별 기록에서 확인하세요.' }
+}
+
+export function LastApproval({ proof, index, target }: { proof: Proof; index: number; target: string }) {
+  const { stage, label, note } = lastConfirmed(proof)
+  return html`
+    <div className="pb-last-stage" data-last-stage=${stage}>
+      <span>${index + 1} · ${proof.row.tool}</span>
+      <strong>${label}</strong>
+      <span>${note}</span>
+      <button type="button" className="pb-btn" aria-controls=${target}
+        onClick=${() => document.getElementById(target)?.focus()}>근거 보기</button>
+    </div>
+  `
+}
+
+export function DeliveryTrail({ proofs, prefix }: { proofs: readonly Proof[]; prefix: string }) {
+  if (!proofs.length) return null
   return html`
     <section className="pb-delivery" aria-label="승인별 실행과 발신">
       <strong>승인에서 발신까지</strong>
-      ${decisions.map((row, index) => {
+      ${proofs.map(({ row, grants: grant, inFollow, exact, unused }, index) => {
         const decided = row.kind === 'decided' ? row : null
         const steps = decided?.steps ?? []
         const requested = steps.filter(step => step.kind === 'REQUESTED')
-        const grant = steps.filter(step => step.kind !== 'REQUESTED')
-        const inFollow = linked?.some(item => item.id === row.id)
-        const exact = postForApproval(row, [...(calls?.entries ?? []), ...(inFollow ? follow?.entries ?? [] : [])])
-        const stopped = row.kind === 'pending' || row.decision === 'reject'
-          || grant.some(step => step.kind === 'CLOSED_UNUSED')
+        const stopped = row.kind === 'pending' || row.decision === 'reject' || unused
         const posted = row.tool === 'keeper_surface_post'
         return html`
-          <article key=${row.id}>
+          <article key=${row.id} id=${prefix + index} tabIndex=${-1}>
             <div>
               <strong>${index + 1} · ${row.tool}</strong>
               <span>${decided ? decided.decision === 'approve' ? '승인' : '거절' : '승인 대기'} · ${formatTimeHms(row.at)}</span>

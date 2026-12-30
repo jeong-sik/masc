@@ -413,6 +413,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
   assert.deepEqual(queueParts, [['busy', 0, 3], ['ongoing', 4, 10]])
   assert.ok(await fit(), 'The queued receipt and current work fit the trace')
   await reveal(phone ? progress : trace)
+  await trace.locator('[data-last-stage="queued"]').waitFor()
   await capture(page, size + '-run-queued')
   stage = 'active'
   await changed('keeper_runtime_trace')
@@ -423,6 +424,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
   assert.equal(await progress.locator('time').getAttribute('datetime'), new Date(1782522109 * 1000).toISOString())
   assert.ok(await fit(), 'The active receipt and its approval fit the trace')
   await reveal(phone ? trace.locator('[data-stage="request"]') : trace)
+  await trace.locator('[data-last-stage="pending"]').waitFor()
   await capture(page, size + '-run-active')
   stage = 'closed'
   await changed('keeper_queue')
@@ -450,7 +452,10 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
   await reveal(trace)
   await capture(page, size + '-run-trace')
   const chain = trace.getByRole('region', { name: '승인별 실행과 발신' })
+  const confirmed = trace.locator('[data-last-stage="confirmed"]')
+  await confirmed.getByRole('button', { name: '근거 보기' }).click()
   await chain.locator('[data-ack="confirmed"]').waitFor()
+  assert.ok(await chain.getByRole('article').evaluate(el => document.activeElement === el))
   assert.ok([1782522109, 1782522116].every(t => moments.includes(t)),
     'The request and grant should be visible beside the decision and follow-up execution')
   assert.equal(await chain.getByRole('article').count(), 1, 'Exclude other turns from delivery receipts')

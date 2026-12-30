@@ -112,12 +112,24 @@ gate = "not(goal_phase:launch=executing)"|}
     in
     let request = document false in
     let status = Alcotest.(check int) in
+    let compare_saved = ["compare_saved", `Bool true] in
+    let compare_paths ?(revision=`Null) from draft ~before ~after =
+      let response = run ~revision ~extra:compare_saved ~goal_id:(`String goal) from draft in
+      if response.status <> 200 then Alcotest.fail response.body;
+      let body = Yojson.Safe.from_string response.body in
+      check_paths "same event in the saved version" before (paths (U.member "before" body));
+      check_paths "same event in the draft" after (paths (U.member "sample" body))
+    in
     status "requires login" 401 (run ~headers:[] task request).status;
     status "a browser must supply CSRF" 403 (run ~browser:me ~headers:[] task request).status;
     status "the editor account is pinned" 403
       (run ~browser:me ~headers:(("X-Masc-Expected-User-Id", "different") :: changing ~csrf ()) task request).status;
     let read = pat_with router me ~csrf (Plan.effects [Read_state]) in
     status "requires the patch editor" 403 (run ~headers:(Plan.bearer read) task request).status;
+    status "comparison requires editing rights" 403
+      (run ~headers:(Plan.bearer read) ~extra:compare_saved task request).status;
+    status "comparison cannot supply a forged predecessor" 400
+      (run ~extra:(("before", `String request) :: compare_saved) task request).status;
     status "cannot request a model turn" 400 (run ~extra:["runtime_id", `String Plan.runtime] task request).status;
     status "unwired event" 400 (run "domain:tasks.out.task_done" request).status;
     status "unavailable goal" 400 (run ~goal_id:(`String "unknown") task request).status;
@@ -125,6 +137,7 @@ gate = "not(goal_phase:launch=executing)"|}
     check_paths "one path opens, its complement shuts"
       ["gate_shut", ["fallback"]; "wake", ["route"]] (paths linked);
     check_paths "removing only the Goal removes both paths" [] (paths plain);
+    compare_paths task request ~before:[] ~after:(paths linked);
     let approval_routes =
       cable ~extra:{|gate = "approval_clear"|} "yes" task ^
       cable ~extra:{|gate = "not(approval_clear)"|} "no" task in
@@ -255,6 +268,21 @@ exclude_actor = false
     let checked, _ = results (run ~revision:(U.member "revision" saved)
       ~goal_id:(`String goal) task (document true)) in
     check_paths "rehearsing an existing revision" (paths linked) (paths checked);
+    let revision = U.member "revision" saved in
+    (* Keep the cable id and change its source. A removed source is still
+       selectable; no wire may leak into the other version's decision. *)
+    let rewired = Plan.draft ^ cable "route" rejected in
+    compare_paths ~revision task rewired ~before:(paths linked) ~after:[];
+    compare_paths ~revision rejected rewired ~before:[] ~after:["wake", ["route"]];
+    status "the old source is only available for comparison" 400
+      (run ~revision task rewired).status;
+    status "unwired on both sides" 400
+      (run ~revision ~extra:compare_saved approved rewired).status;
+    status "the comparison cannot ignore a concurrent save" 409
+      (run ~revision:(`String (String.make 64 '0')) ~extra:compare_saved task rewired).status;
+    Alcotest.(check bool) "comparison did not deliver" false (get_ok
+      (Keeper_event_queue_persistence.durable_state_exists_result ~base_path:t.base ~keeper_name:keeper));
+    Alcotest.(check bool) "comparison did not record the sample" true ((recorded ()).oldest_at = None);
     let emit event_id links =
       let envelope = Patchbay_producer.envelope (Task_moved {
         event_id; task_id = "release"; move = Submitted (Some "v1");

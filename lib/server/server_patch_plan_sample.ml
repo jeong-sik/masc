@@ -154,7 +154,7 @@ let report input effects =
           "actor", optional input.actor; "goal_id", optional input.goal;
           "effects", `List (List.map projected effects)])
 
-type trial = Selection | Rehearsal
+type trial = Selection | Rehearsal | Compare of Patchbay_toml.patch_doc option
 
 (* Mirror the owner committed by Patchbay_kept_sources for these examples.
    In a fresh example the performer of the move is the Keeper supplied.
@@ -180,23 +180,23 @@ let without_goal : Producer.t -> Producer.t option = function
 
 let preview ~config ~(caller : Server_patch_plan_runtime.caller) ~catalog ~draft ~trial input =
   let* first = event catalog input in
-  let contrast =
-    match trial, input.goal with
-    | Rehearsal, Some _ -> without_goal first
-    | Selection, _ | Rehearsal, None -> None
-  in
   let reading = Runtime_account_access.reading_of_trusted caller.trusted in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     let decide = Patchbay_routing.preview_draft ~config ~reading ~caller:caller.who
-      ~patch:draft ~source:input.source.owner ~owner:(example_owner first) in
-    let run sample producer =
-      match decide producer with
+      ~source:input.source.owner ~owner:(example_owner first) in
+    let run patch sample producer =
+      match decide ~patch producer with
       | None -> Error "The example does not originate at this source. Check its group membership."
       | Some effects -> Ok (report sample effects)
     in
-    let* primary = run input first in
-    let* other = match contrast with
-      | None -> Ok `Null
-      | Some second -> run {input with goal = None} second
+    let* primary = run draft input first in
+    let* other = match trial, input.goal with
+      | Compare (Some previous), _ -> run previous input first
+      | Compare None, _ -> Ok (report input [])
+      | Rehearsal, Some _ ->
+          (match without_goal first with
+           | None -> Ok `Null
+           | Some second -> run draft {input with goal = None} second)
+      | Selection, _ | Rehearsal, None -> Ok `Null
     in
     Ok (primary, other))

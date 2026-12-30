@@ -1,6 +1,7 @@
 // Exercises the built shelf in the same browser process as the other
 // themes. The long route and the channel approval use separate contexts.
 import assert from 'node:assert/strict'
+import { parse } from 'smol-toml'
 import { THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
 import { inJack, moduleAddrKey, outJack } from '../src/lib/patchbay-address.ts'
 import { createEmptyPatch, parseOutJack, renderPatchToml } from '../src/patchbay/patchbay-model.ts'
@@ -264,7 +265,7 @@ export async function checkConnectedWireFocus(wire, shot) {
 
 // A real Add-on output has four choices. Check the panel's edges, not just the viewport:
 // the last choice used to extend over the margin without making the page itself scroll.
-async function checkOfficeSettings(page, size, capture) {
+async function checkOfficeSettings(page, size, capture, origin, office) {
   const inspector = page.getByRole('complementary', { name: '선택한 연결' })
   const timing = inspector.getByRole('group', { name: '전달 시점' })
   const checkFit = async () => {
@@ -313,6 +314,15 @@ async function checkOfficeSettings(page, size, capture) {
     }), 'The connection settings scrolled behind the top bar')
   }
   await capture(page, size + '-rack-connection-settings')
+  const others = inspector.getByTestId('pb-other-inputs')
+  await others.locator('summary').click()
+  const neighbour = others.getByRole('link')
+  assert.equal(await neighbour.getAttribute('target'), '_blank')
+  assert.ok((await neighbour.getAttribute('href')).includes('inbound-docs'))
+  await checkFit()
+  await others.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await capture(page, size + '-rack-other-inputs')
+  await others.locator('summary').click()
   if (size === 'phone') {
     for (const mode of ['NOW', 'STEER']) {
       const option = timing.getByTestId('pb-wake-' + mode)
@@ -357,6 +367,36 @@ async function checkOfficeSettings(page, size, capture) {
   await comparison.locator('[data-change="modify"]').waitFor()
   assert.equal(await comparison.locator('[data-change="add"], [data-change="remove"]').count(), 0)
   await capture(page, size + '-rack-draft-review')
+  const received = []
+  const endpoint = url => url.origin === origin && url.pathname === '/api/v1/auth/patch-plans/rehearse'
+  await page.route(endpoint, async route => {
+    const req = route.request()
+    const body = req.postDataJSON()
+    received.push({ req, body })
+    const sample = { ...body.sample, effects: [{ kind: 'wake', cables: ['docs'] }] }
+    await route.fulfill({ json: { kind: 'compared', sample, before: sample } })
+  }, { times: 1 })
+  await comparison.getByTestId('pb-version-compare').click()
+  const from = office.cables[0].fromJack
+  await comparison.getByTestId('pb-version-source').selectOption(from)
+  await comparison.getByTestId('recipe-trial-run').click()
+  const result = comparison.getByTestId('pb-version-results')
+  await result.waitFor()
+  assert.equal(received.length, 1)
+  const [{ req, body }] = received
+  assert.equal(req.headers()['x-masc-expected-user-id'], 'example')
+  assert.equal(body.patch_id, office.id)
+  assert.equal(body.expected_revision, office.revision)
+  assert.equal(body.compare_saved, true)
+  assert.deepEqual(body.sample, { from, actor: null, goal_id: null })
+  assert.equal(parse(body.draft_toml).cables.find(c => c.id === 'docs').wake, 'steer')
+  const rows = await result.locator('[data-cable="docs"]').allTextContents()
+  assert.equal(rows.length, 2)
+  assert.notEqual(rows[0], rows[1], 'The same cable must resolve to the timing of its own version')
+  assert.ok(await result.evaluate(el => [el, el.closest('.pb-version-trial'), el.closest('dialog')].every(
+    box => box.scrollWidth <= box.clientWidth + 1)))
+  await result.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await capture(page, size + '-rack-draft-trial')
   await page.keyboard.press('Escape')
   await comparison.waitFor({ state: 'detached' })
   assert.ok(await review.evaluate(el => document.activeElement === el))
@@ -486,9 +526,13 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
     if (parseGraphqlRequest(req.url(), { body: req.postData() })?.op !== 'PatchbayRelayQuery') return route.fallback()
     const response = await route.fetch()
     const json = await response.json()
-    json.data.patchbay.patches = [patch, office].map(p => ({ ...p, toml: renderPatchToml(p) }))
+    const neighbour = {
+      ...patch, id: 'inbound-docs', name: '작업 기록 보관',
+      cables: [wire('archive', patch.cables[0].fromJack, 'office-docs', 'approval_clear')],
+    }
+    json.data.patchbay.patches = [patch, office, neighbour].map(p => ({ ...p, toml: renderPatchToml(p) }))
     json.data.patchbay.outJacks = [
-      patch.cables[0].fromJack, outJack('goal:review-chain', 'executing'),
+      patch.cables[0].fromJack, outJack('goal:review-chain', 'executing'), ...office.cables.map(c => c.fromJack),
       ...json.data.patchbay.configuredKeeperNames.map(name => outJack(keeper(name), 'task_submitted')),
       ...['all', 'verdict_approved', 'verdict_rejected', 'verdict_stopped'].map(port => outJack('domain:verifier', port)),
     ].map(jack => ({ jack, produced: true }))
@@ -587,7 +631,7 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   await choose('glass')
   await page.getByTestId('patchbay-patch-select').selectOption(office.id)
   await mode.and(page.locator('[data-mode="view"]')).waitFor()
-  await checkOfficeSettings(page, size, capture)
+  await checkOfficeSettings(page, size, capture, origin, office)
   const connected = page.getByTestId('pb-connected')
   await connected.getByTestId('patchbay-cable-docs').waitFor({ state: 'attached' })
   await checkBanksFit(connected)

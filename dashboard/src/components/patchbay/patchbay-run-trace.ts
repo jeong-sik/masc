@@ -172,7 +172,7 @@ function RunAttempt({ line, from, label, names, read, turn, choice, choose, live
   const progress = turn && !closed && history?.sample?.kind === 'receiving' ? history.sample : null
   const request = [...tools].join(' · ')
   const pending = progress?.pendingTools ? `결과 대기 ${progress.pendingTools}건` : ''
-  return html`
+  const order = html`
     <${RunOrder} observed=${true} values=${{
       input: { value: line.channelId ? `${source} · ${channelText(line.channelId, names)}` : source },
       condition: { value: line.outcome.kind === 'undelivered' ? undeliveredText(line.outcome.reason)
@@ -194,13 +194,26 @@ function RunAttempt({ line, from, label, names, read, turn, choice, choose, live
     ${(turn || queued) && history && html`
       <${WaitBreakdown} read=${read} received=${line.at} turn=${turn} history=${history} />
     `}
-    ${turn && keeper && html`
-      <${TurnEvents} keeper=${keeper} turn=${turn} gate=${gate} calls=${calls} read=${read}
-        comparison=${closed && board && line.event?.history && delivered ? {
-          board, run: { turn: closed, keeper, history: line.event.history, event: line.event.ref, delivered: line.at,
-            gate, calls, mention: bringsOwnerMentions({ fromJack: from }) },
-        } : undefined}
-        selected=${choice.followUp} onSelect=${(ref: string) => choose(passageChoice(line, turn.ref, ref))} />
-    `}
+  `
+  if (!turn || !keeper) return html`
+    <section className="pb-last" aria-label="마지막 확인">
+      <strong>마지막 확인</strong>
+      <div className="pb-last-stage" data-last-stage=${heldAtRead ? 'queued' : line.outcome.kind}>
+        <strong>${line.outcome.kind === 'undelivered' ? undeliveredText(line.outcome.reason)
+          : held ? '이미 받은 사건 · 중복 전달 없음' : heldAtRead ? '대기열에 있음' : '전달됨'}</strong>
+        ${delivered && html`<span>${keeper} · ${queued ? '다음 수신 턴 대기' : '수신 턴 미확인'}</span>`}
+      </div>
+    </section>
+    ${order}
+  `
+  return html`
+    <${TurnEvents} keeper=${keeper} turn=${turn} gate=${gate} calls=${calls} read=${read}
+      comparison=${closed && board && line.event?.history && delivered ? {
+        board, run: { turn: closed, keeper, history: line.event.history, event: line.event.ref, delivered: line.at,
+          gate, calls, mention: bringsOwnerMentions({ fromJack: from }) },
+      } : undefined}
+      selected=${choice.followUp} onSelect=${(ref: string) => choose(passageChoice(line, turn.ref, ref))}>
+      ${order}
+    <//>
   `
 }

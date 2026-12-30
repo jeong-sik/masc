@@ -1,4 +1,4 @@
-import type { ChangeEvent } from 'react'
+import { useId, type ChangeEvent, type ReactNode } from 'react'
 import type { TurnApproval, TurnApprovals } from '../../api/patchbay-turn-approvals'
 import { formatDateTimeKo, formatDuration, SECONDS_PER_MINUTE, unixSecondsToDate } from '../../lib/format-time'
 import { approvalPhaseView, decisionSourceBadge, gateDecisionLabel } from '../../lib/gate-approval-labels'
@@ -7,7 +7,7 @@ import { callSummary, outcomes, useTurnCalls } from './patchbay-turn-calls'
 import type { PassageAttempt } from '../../patchbay/cable-passages'
 import type { PassageEvidence, TurnCalls } from '../../patchbay/passage-evidence'
 import { connectorTimelinePath, inboxItemPath } from '../../routes/paths'
-import { DeliveryTrail, elapsed, receiptLabel, stepLabel } from './patchbay-delivery'
+import { deliveryProofs, DeliveryTrail, elapsed, LastApproval, receiptLabel, stepLabel } from './patchbay-delivery'
 import type { ComparisonInput } from './patchbay-comparison'
 import { RunInputDetails } from './patchbay-run-input'
 import { turnOutcomeLabel } from '../../workspaces/keepers/turn-outcome'
@@ -69,7 +69,8 @@ function callNotes(calls: TurnCalls | null | undefined, scope: string) {
   `
 }
 
-export function TurnEvents({ gate, calls, turn, read, keeper, selected, onSelect, comparison }: {
+export function TurnEvents({ gate, calls, turn, read, keeper, selected, onSelect, comparison, children }: {
+  readonly children?: ReactNode
   readonly comparison?: ComparisonInput
   readonly gate?: TurnApprovals | null
   readonly calls?: TurnCalls | null
@@ -83,6 +84,8 @@ export function TurnEvents({ gate, calls, turn, read, keeper, selected, onSelect
   const next = selected === null ? (byRef.size === 1 ? byRef.values().next().value : undefined) : byRef.get(selected)
   const attempt = next?.attempt
   const nextCalls = useTurnCalls(read, keeper, attempt)
+  const prefix = useId() + '-decision-'
+  const proofs = deliveryProofs(gate?.rows ?? [], calls, nextCalls, next?.decisions)
   const records: Entry[] = [
     { at: turn.start, kind: '수신 턴 시작' },
     ...(gate?.rows ?? []).flatMap(row => row.kind === 'decided' ? (row.steps ?? []).map(step => ({
@@ -110,6 +113,19 @@ export function TurnEvents({ gate, calls, turn, read, keeper, selected, onSelect
     return b.at === null ? -1 : a.at - b.at
   })
   return html`
+    <section className="pb-last" aria-label="마지막 확인">
+      <strong>${proofs.length ? '마지막 확인 · 이 턴의 승인별 기록' : '마지막 확인'}</strong>
+      ${proofs.length ? proofs.map((proof, index) => html`
+        <${LastApproval} key=${proof.row.id} proof=${proof} index=${index} target=${prefix + index} />
+      `) : html`
+        <div className="pb-last-stage" data-last-stage=${turn.closed ? 'closed' : 'started'}>
+          <strong>${turn.closed ? `수신 턴 종료 · ${turnOutcomeLabel(turn.closed.outcome)}` : '수신 턴 시작'}</strong>
+          <span>${gate === undefined ? '승인 조회 중' : gate === null ? '승인 조회 실패' : '승인 기록 · ' + approvalSummary(gate).value}
+          ${turn.closed && ` · 이 턴의 도구 결과 ${callSummary(calls).value}`}</span>
+        </div>
+      `}
+    </section>
+    ${children}
     <header>
       <strong>시간순 기록</strong>
       ${byRef.size > 0 && (!next || byRef.size > 1) && html`
@@ -127,7 +143,7 @@ export function TurnEvents({ gate, calls, turn, read, keeper, selected, onSelect
       `}
       ${attempt && html`<span>후속 턴 · ${callSummary(nextCalls).value}</span>`}
     </header>
-    <${DeliveryTrail} decisions=${gate?.rows ?? []} calls=${calls} follow=${nextCalls} linked=${next?.decisions} />
+    <${DeliveryTrail} proofs=${proofs} prefix=${prefix} />
     ${gate && selected !== null && !next && html`
       <p role="status">선택한 후속 턴을 현재 기록에서 확인할 수 없습니다.</p>
     `}

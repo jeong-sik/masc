@@ -393,6 +393,8 @@ describe('following a saved Keeper input to its own turn', () => {
     await press(rack.getByRole('button', { name: '기록으로 따라가기' }))
     await press(await rack.findByRole('button', { name: 'queued' }))
     const observed = await rack.findByRole('group', { name: '조회 시점의 Keeper' })
+    const stage = () => rack.getByRole('region', { name: '마지막 확인' }).querySelector<HTMLElement>('[data-last-stage]')?.dataset.lastStage
+    expect(stage()).toBe('queued')
     expect(observed.textContent).toMatch(/#99.*직접 요청/)
     expect(observed.textContent).toContain('3건')
     expect(approvals).not.toHaveBeenCalled()
@@ -405,6 +407,7 @@ describe('following a saved Keeper input to its own turn', () => {
     await send(first)
     await waitFor(() => expect(approvals.mock.calls.map(c => c[1])).toEqual([attempt.ref]))
     expect(observed.isConnected).toBe(false)
+    expect(stage()).toBe('started')
     const order = rack.getByRole('list', { name: '이 사건의 실행 순서' })
     expect(order.querySelector('[data-stage="request"]')?.textContent).toContain('결과 대기 1건')
     expect(calls).not.toHaveBeenCalled()
@@ -414,6 +417,7 @@ describe('following a saved Keeper input to its own turn', () => {
     await waitFor(() => expect(calls.mock.calls.map(c => c[1].ref)).toEqual([attempt.ref]))
     expect(approvals.mock.calls.map(c => c[1])).toEqual([attempt.ref, attempt.ref])
     expect(rack.getByRole('list', { name: '이 사건의 실행 순서' }).textContent).not.toContain('결과 대기 1건')
+    expect(stage()).toBe('closed')
     expect(read.mock.calls.map(c => c[6])).toEqual([undefined, event, event, event])
     expect(read.mock.calls.at(-1)?.[7]?.page?.cursor).toBe('pin')
     await reconnect()
@@ -459,6 +463,39 @@ describe('following a saved Keeper input to its own turn', () => {
     expect(elapsed().textContent).toContain(expires ? '턴 시작 대기 16초' : '이전 시도 종료 후 6초')
     expect(elapsed().querySelector('time')?.dateTime).toBe(new Date((at + 16) * 1000).toISOString())
     expect(approvals).toHaveBeenCalledTimes(1)
+  })
+
+  it('never promotes approval, a neighbouring post, or an ambiguous receipt to a confirmed delivery', async () => {
+    const approved = { kind: 'decided', id: 'primary', at, tool: 'keeper_surface_post', decision: 'approve',
+      source: 'auto_judge', continuation: null, approvalRef: '4'.repeat(64) } as const
+    const neighbour = { ...approved, id: 'other', approvalRef: '5'.repeat(64) }
+    const turn = { ref: attempt.ref, start: attempt.start, closed: attempt }
+    const post = (approvalRef: string, hasReceipt: boolean) => ({
+      at: at + 3, tool: approved.tool, outcome: 'succeeded' as const,
+      post: { kind: 'posted' as const, service: 'slack' as const, hasReceipt, approvalRef },
+    })
+    const evidence = (entries: TurnCalls['entries'], sameRef = false) => {
+      const gate = { rows: [approved, sameRef ? { ...approved, id: 'duplicate' } : neighbour],
+        partial: true, queueRead: false, windowMinutes: 10 }
+      const calls = { entries, gap: true, truncated: false, reversed: false }
+      return html`<${TurnEvents} gate=${gate} calls=${calls} turn=${turn} keeper=${keeper}
+        read=${passageEvidence} selected=${null} onSelect=${vi.fn()} />`
+    }
+    const view = render(evidence([post(neighbour.approvalRef, true)]))
+    const last = view.getByRole('region', { name: '마지막 확인' })
+    const statuses = () => [...last.querySelectorAll<HTMLElement>('[data-last-stage]')].map(row => row.dataset.lastStage)
+    expect(statuses()).toEqual(['approved', 'confirmed'])
+    const trail = view.getByRole('region', { name: '승인별 실행과 발신' })
+    const articles = within(trail).getAllByRole('article')
+    await press(within(last).getAllByRole('button', { name: '근거 보기' })[1]!)
+    expect(document.activeElement).toBe(articles[1])
+    expect(articles[1]?.querySelector('[data-ack="confirmed"]')).not.toBeNull()
+    view.rerender(evidence([post(approved.approvalRef, false)]))
+    expect(statuses()).toEqual(['posted', 'approved'])
+    expect(trail.querySelector('[data-ack]')).toBeNull()
+    view.rerender(evidence([post(approved.approvalRef, true)], true))
+    expect(statuses()).toEqual(['approved', 'approved'])
+    expect(trail.querySelector('[data-ack]')).toBeNull()
   })
 
   it('keeps unreported post times out of the chronology and decision interval', async () => {
@@ -650,12 +687,16 @@ describe('following a saved Keeper input to its own turn', () => {
     const picker = await trace.findByRole('combobox')
     expect(calls.mock.calls.map(args => args[1].ref)).toEqual([attempt.ref])
     const pick = (value: string) => act(async () => { fireEvent.change(picker, { target: { value } }) })
+    const stages = () => [...container.querySelectorAll<HTMLElement>('[data-last-stage]')].map(row => row.dataset.lastStage)
+    expect(stages()).toEqual(['approved', 'approved'])
     await pick(last.ref)
+    expect(stages()).toEqual(['received', 'received'])
     expect(trace.getByRole('link').getAttribute('href')).toBe('#' + connectorTimelinePath({
       kind: 'turn', keeper, turnRef: last.ref, from: last.start, until: last.until,
     }))
     expect(await trace.findByText('last-only')).toBeTruthy()
     await pick(first.ref)
+    expect(stages()).toEqual(['received', 'approved'])
     expect(calls.mock.calls.map(args => args[1].ref)).toEqual([attempt.ref, last.ref, first.ref])
     expect(calls.mock.calls[1]![2].aborted).toBe(true)
     expect(trace.queryByText('last-only')).toBeNull()

@@ -88,10 +88,13 @@ export interface DraftTrial extends Omit<PlanBase, 'runtimeId'> {
   readonly sample: PlanSample
   readonly context: PlanExample['context']
   readonly cableIds: ReadonlySet<string>
+  /** Only the server reads the saved document. These ids validate its side of the response. */
+  readonly beforeCableIds?: ReadonlySet<string>
 }
 
 export type Rehearsal =
   | { readonly kind: 'blocked'; readonly reason: string }
+  | { readonly kind: 'compared'; readonly sample: TrialResult; readonly before: TrialResult }
   | { readonly kind: 'rehearsed'; readonly sample: TrialResult; readonly withoutGoal: TrialResult | null }
 
 export type Rehearse = (account: string, request: DraftTrial, signal: AbortSignal) => Promise<Result<Rehearsal, ApiError>>
@@ -223,21 +226,25 @@ function readSample(raw: unknown): TrialResult {
   }
 }
 
-/** Both decisions belong to exactly one submitted draft. A missing
- * comparison is not evidence that a Goal filter kept an event out. */
+/** A second decision changes either the document or the Goal, never both.
+ * An absent decision is not evidence that a route did not fire. */
 export function readRehearsal(raw: unknown, request: DraftTrial): Rehearsal {
   const row = expectWireRecord(raw, context)
   if (row.kind === 'blocked') return { kind: 'blocked', reason: required(row, 'reason') }
-  if (row.kind !== 'rehearsed') throw new Error('이 초안의 시험 결과를 확인할 수 없습니다.')
-  const { sample: asked, cableIds } = request
-  const read = (value: unknown, goal: string | null) => {
+  const { sample: asked, beforeCableIds } = request
+  const read = (value: unknown, goal: string | null, cableIds = request.cableIds) => {
     const trial = readSample(value)
     if (trial.from !== asked.from || trial.actor !== asked.actor || trial.producer !== asked.producer || trial.goalId !== goal
       || trial.effects.some(effect => !effect.cables.length || effect.cables.some(id => !cableIds.has(id)))) {
-      throw new Error('시험 결과의 사건 또는 연결이 초안과 다릅니다.')
+      throw new Error('시험 결과의 사건 또는 연결이 요청한 버전과 다릅니다.')
     }
     return trial
   }
+  if (beforeCableIds) {
+    if (row.kind !== 'compared' || 'without_goal' in row) throw new Error('두 버전의 시험 결과가 필요합니다.')
+    return { kind: 'compared', before: read(row.before, asked.goalId, beforeCableIds), sample: read(row.sample, asked.goalId) }
+  }
+  if (row.kind !== 'rehearsed' || 'before' in row) throw new Error('이 초안의 시험 결과를 확인할 수 없습니다.')
   const paired = asked.goalId !== null && (request.context === 'task' || request.context === 'check' || request.context === 'work')
   if (!paired && row.without_goal !== null) throw new Error('요청하지 않은 비교 결과가 있습니다.')
   return { kind: 'rehearsed', sample: read(row.sample, asked.goalId),
@@ -257,6 +264,7 @@ const sampleFields = (sample: PlanSample) => ({
 
 export const rehearseDraft: Rehearse = (account, request, signal) => apiMutate('POST', `${path}/rehearse`, {
   patch_id: request.patchId, draft_toml: request.draftToml,
+  ...(request.beforeCableIds && { compare_saved: true }),
   expected_revision: request.expectedRevision, sample: sampleFields(request.sample),
 }, { headers: headers(account), signal, decode: raw => readRehearsal(raw, request) })
 

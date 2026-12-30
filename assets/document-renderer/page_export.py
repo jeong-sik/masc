@@ -49,8 +49,9 @@ NAME_MISSING_PICTURES = """(() => {
   }
 })()"""
 
-# A reader of the text cannot see that CSS put two pieces on their own lines.
-SEPARATE_LINES = """(() => {
+# A reader of the text cannot see that CSS put two pieces on their own lines, or
+# side by side with nothing written between them.
+SEPARATE_PIECES = """(() => {
   const phrasing = 'a,abbr,b,bdi,cite,code,data,dfn,em,i,kbd,label,mark,q,s,samp,'
     + 'small,span,strong,sub,sup,time,u,var'
   const joins = (node) => node !== null
@@ -61,15 +62,58 @@ SEPARATE_LINES = """(() => {
     while (next !== null && next.nodeType !== Node.ELEMENT_NODE && !joins(next)) next = next[step]
     return next
   }
+  const within = (low, high, place) => low <= place && place <= high
+  const sameHeight = (box, other) => within(box.top, box.bottom, (other.top + other.bottom) / 2)
+    || within(other.top, other.bottom, (box.top + box.bottom) / 2)
+  const overlaps = (box, other) => box.left < other.right && other.left < box.right
+  // The box of a piece that is written on one line. A piece of several lines
+  // is a column of its own, whatever stands level with its last line.
+  const oneLine = (node) => {
+    const held = document.createRange()
+    const boxes = []
+    const appendTextBoxes = (text) => {
+      if (!text.data.trim()) return
+      held.selectNodeContents(text)
+      for (const box of held.getClientRects()) {
+        if (box.width > 0 && box.height > 0) boxes.push(box)
+      }
+    }
+    // A descendant element's box can cover every line of wrapped text.
+    if (node.nodeType === Node.TEXT_NODE) {
+      appendTextBoxes(node)
+    } else {
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+      for (let text = walker.nextNode(); text !== null; text = walker.nextNode()) {
+        appendTextBoxes(text)
+      }
+    }
+    if (boxes.length === 0) return null
+    const highest = boxes.reduce((first, box) => box.top < first.top ? box : first)
+    const lowest = boxes.reduce((last, box) => box.bottom > last.bottom ? box : last)
+    if (!sameHeight(highest, lowest)) return null
+    return {
+      top: Math.min(...boxes.map((box) => box.top)), bottom: Math.max(...boxes.map((box) => box.bottom)),
+      left: Math.min(...boxes.map((box) => box.left)), right: Math.max(...boxes.map((box) => box.right)),
+    }
+  }
+  // The pieces of a flex row are blocks too, so only where they stand tells.
+  const sideBySide = (left, right) => {
+    const [box, other] = [oneLine(left), oneLine(right)]
+    return box !== null && other !== null && sameHeight(box, other) && !overlaps(box, other)
+  }
   const apart = [...document.body.querySelectorAll(phrasing)].filter((element) => {
     const display = getComputedStyle(element).display
     return element.closest('svg, pre') === null
       && !/^(inline|none|contents|ruby)/.test(display)
   })
+  // Every place is measured before the first change moves the others.
+  const gaps = new Map()
   for (const element of apart) {
-    if (joins(beside(element, 'previousSibling'))) element.before(document.createElement('br'))
-    if (joins(beside(element, 'nextSibling'))) element.after(document.createElement('br'))
+    const [left, right] = [beside(element, 'previousSibling'), beside(element, 'nextSibling')]
+    if (joins(left)) gaps.set(element, sideBySide(left, element))
+    if (joins(right)) gaps.set(right, sideBySide(element, right))
   }
+  for (const [piece, joined] of gaps) piece.before(joined ? ' ' : document.createElement('br'))
 })()"""
 
 # Pandoc takes a first row of <th> for the head only where <tbody> is left out,
@@ -241,7 +285,7 @@ def readable_page(files: dict[str, str], workdir: str) -> tuple[str, dict[str, s
                 kept[page_browser.ORIGIN + prefix + digest] = name
     with open_page(files, workdir) as browser:
         settle(browser)
-        browser.run(SEPARATE_LINES)
+        browser.run(SEPARATE_PIECES)
         browser.run(MARK_TABLE_HEADS)
         browser.run(KEEP_TABLE_SHAPES)
         boxes = browser.run(FIND_DRAWINGS % json.dumps(kept))

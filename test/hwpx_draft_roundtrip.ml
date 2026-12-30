@@ -108,7 +108,8 @@ let export_long_page ~base_path ~save =
     Page_export_format.[ Markdown; Document Export_format.Pdf; Document Export_format.Hwp ]
 
 (* A page with what only a browser can read: a drawing, a folded part, two
-   lines that only CSS separates, a table with merged cells, a chart that is
+   lines that only CSS separates, a line that only CSS puts in one row,
+   a column of two lines beside a short one, a table with merged cells, a chart that is
    written as a table, one in half a column of a tab that is not open, and a
    picture that nobody stored and that has no alternative text. *)
 let export_page_in_every_format ~base_path ~picture ~save =
@@ -117,6 +118,10 @@ let export_page_in_every_format ~base_path ~picture ~save =
       {|<!doctype html><html lang="ko" data-masc-foundation="on"><head><meta charset="utf-8">
 <title>운영 보고</title><style>.kpi span { display: block }</style></head><body>
 <h1>운영 보고</h1><p class="kpi"><span>매출</span><span>12억</span></p>
+<p style="display: flex; gap: 8px"><span>읽는 데 5분</span><span>·</span><span>대상 지점장</span></p>
+<p style="display: flex; align-items: end; gap: 8px; width: 240px"><span style="width: 120px">점검이 두 줄로 길게 이어지는 설명</span><span>끝남</span></p>
+<div style="display: flex; align-items: end; gap: 8px; font: 16px/24px monospace"><span><div style="width: 8ch">Nested column</div></span><span>Done</span></div>
+<div style="position: relative; height: 24px; font: 16px/24px monospace"><span style="position: absolute; top: 0; left: 0">Corner</span><span style="position: absolute; top: 0; left: 4ch">Marker</span></div>
 <svg viewBox="0 0 40 20" width="400" height="200" role="img" aria-label="추이">
 <rect width="40" height="20" fill="#7a1fa2"/></svg>
 <p><img src="/api/v1/attachments/%s?max_px=640" alt="사진" width="200"></p>

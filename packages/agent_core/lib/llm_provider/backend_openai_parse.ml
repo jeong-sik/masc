@@ -643,6 +643,7 @@ let parse_openai_response_result_json_raw
     let model = Cli_common_json.member_str "model" json in
     let delta_usage = delta_usage_of_openai_json json in
     let telemetry =
+      let telemetry = Types.with_reported_model ~model telemetry in
       match member "usage" json with
       | `Null -> telemetry
       | usage ->
@@ -668,7 +669,7 @@ let parse_openai_response_result_json_raw
             (Types.with_reported_cache_usage
                ~cache_creation_input_tokens
                ~cache_read_input_tokens
-               (Some (Types.with_reported_model ~model telemetry)))
+               (Some telemetry))
       }
        | err ->
          (match Openai_error_envelope.of_error_value err with

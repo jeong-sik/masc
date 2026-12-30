@@ -502,7 +502,12 @@ class CouncilTest(unittest.TestCase):
             fixture(store / name, row)
         with self.assertRaises(ValueError):
             case.receipt()
-        fixture(store / "2026-03/02.001.jsonl", row)
+        segment = store / "2026-03/02.001.jsonl"
+        fixture(segment, row)
+        segment.write_bytes(segment.read_bytes().removesuffix(b"\n"))
+        with self.assertRaises(ValueError):
+            case.receipt()
+        fixture(segment, row)
         received = case.receipt()["fusion"]
         self.assertEqual(received["emission_state"], "terminal_pending_emit")
         self.assertEqual(received["reporter"], "ops")
@@ -528,6 +533,9 @@ class CouncilTest(unittest.TestCase):
         self.server.finish()
         log = self.server.base / ".masc/tool_calls/2026-03/02.001.jsonl"
         original = json.loads(log.read_bytes())
+        fixture(log, original, {**original, "trace_id": "other-chat"})
+        with self.assertRaises(ValueError):
+            case.close(verdict())
         for invalid in ({"turn_ref": "other#2"}, {}, [], False, "ops#2"):
             with self.subTest(observation=invalid), self.assertRaises(ValueError):
                 fixture(log, {**original, "tool_observation": invalid})

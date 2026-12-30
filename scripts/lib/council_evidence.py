@@ -348,7 +348,7 @@ def rows(paths: Iterable[Path], needles: tuple[bytes, ...]) -> Iterator[dict]:
         if path.is_file():
             with path.open("rb") as stream:
                 for line in stream:
-                    if any(key in line for key in needles):
+                    if line.endswith(b"\n") and any(key in line for key in needles):
                         yield json.loads(line)
 
 
@@ -401,37 +401,56 @@ def event_turns(base: Path, keeper: str, event_id: str) -> dict[str, FinalTurn]:
     return turns
 
 
-def turn_calls(base: Path, keeper: str, turns: dict[str, FinalTurn],
-               select: Callable[[dict], bool]) -> Iterator[tuple[FinalTurn, dict]]:
-    """Dates locate the journal, never the owner of a call. Include UTC rollover."""
+def turn_calls(base: Path, keeper: str, turns: dict[str, FinalTurn], post_id: str, *,
+               comment_id: str | None = None, tools: tuple[str, ...] = ()) -> Iterator[tuple[FinalTurn, dict]]:
+    """Return tool calls from these turns and uniquely attributed top-level comments on this post."""
     dates = set()
     now = datetime.now(timezone.utc).timestamp()
     for turn in turns.values():
         dates.update(days(turn.opened_at, turn.closed_at if turn.closed_at is not None else now))
     paths = (file for day in sorted(dates)
              for file in tool_call_log_paths(base, base / ".masc/tool_calls" / day.strftime("%Y-%m/%d.jsonl")))
-    traces = tuple(ref.rpartition("#")[0].encode() for ref in turns)
-    for row in rows(paths, traces):
+    # Read claims on the same comment even if the other claimant used a different trace.
+    needles = [(post_id if comment_id is None else comment_id).encode()]
+    if tools:
+        needles.extend(ref.rpartition("#")[0].encode() for ref in turns)
+    claims: dict[str, list[dict]] = {}
+    for row in rows(paths, tuple(needles)):
         if row.get("keeper") != keeper or row.get("record_kind", "tool_call") != "tool_call":
             continue
-        trace, number = row.get("trace_id"), row.get("keeper_turn_id")
-        if type(number) is int and f"{trace}#{number}" in turns and select(row):
-            yield turns[tool_turn_ref(row)], row
+        if row.get("tool") in tools:
+            turn = source_turn(turns, row)
+            if turn is not None:
+                yield turn, row
+        receipt = row.get("board_action_evidence")
+        if row.get("disposition") != "completed" or not isinstance(receipt, dict):
+            continue
+        cid = receipt.get("comment_id")
+        if comment_id is not None and cid != comment_id:
+            continue
+        if receipt == {"schema": "masc.board-action-evidence/v1", "kind": "comment_added",
+                       "post_id": post_id, "comment_id": cid, "parent_id": None, "author": keeper}:
+            claims.setdefault(nonempty(cid), []).append(row)
+    for entries in claims.values():
+        for row in entries:
+            turn = source_turn(turns, row)
+            if turn is not None:
+                require(len(entries) == 1, "Conflicting receipts for the same Board comment")
+                yield turn, row
+
+
+def source_turn(turns: dict[str, FinalTurn], row: dict) -> FinalTurn | None:
+    trace, number = row.get("trace_id"), row.get("keeper_turn_id")
+    if type(number) is not int or f"{trace}#{number}" not in turns:
+        return None
+    return turns[tool_turn_ref(row)]
 
 
 def final_turn(base: Path, comment: dict, run_id: str) -> FinalTurn:
-    expected = {
-        "schema": "masc.board-action-evidence/v1", "kind": "comment_added",
-        "post_id": comment["postId"], "comment_id": comment["commentId"],
-        "parent_id": None, "author": comment["author"],
-    }
     event_id = "pb-fusion-" + run_id.split(":", 1)[1]
     turns = event_turns(base, comment["author"], event_id)
-
-    def wrote_comment(row: dict) -> bool:
-        return row.get("board_action_evidence") == expected and row.get("disposition") == "completed"
-
-    matches = [turn for turn, _ in turn_calls(base, comment["author"], turns, wrote_comment)]
+    matches = [turn for turn, _ in turn_calls(base, comment["author"], turns, comment["postId"],
+                                              comment_id=comment["commentId"])]
     require(len(matches) == 1, "No unique comment receipt for this Fusion event")
     return matches[0]
 

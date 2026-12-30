@@ -59,8 +59,12 @@ let host_wait_reason_json = function
    No provider text or request body is needed to name the job or status. *)
 let host_wait_json request_id reason =
   let model = match reason with
-    | Lane_addon_instance.Exact_waiting { model_attempt = Some { job; http_429_observed }; _ } ->
-        ["model", `Assoc ["job", `String job; "http_429_observed", `Bool http_429_observed]]
+    | Lane_addon_instance.Exact_waiting { model_attempt = Some model; _ } ->
+        ["model", `Assoc [
+          "job", `String model.job;
+          "http_429_observed", `Bool model.http_429_observed;
+          "http_401_observed", `Bool model.http_401_observed;
+          "http_403_observed", `Bool model.http_403_observed]]
     | Exact_waiting { model_attempt = None; _ } | Awaiting_operator | Source_unavailable _ -> [] in
   `Assoc (("request_id", `String request_id) :: ("reason", host_wait_reason_json reason) :: model)
 
@@ -213,18 +217,21 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
              (* A routine reread may find the very same hold. Keep the notice
                 stable through resolution and retire it only on a callable path. *)
              let runner ~before_dispatch ~after_failed_call ~lane_key ~schema ~size_refused request =
-               let model = { Lane_addon_instance.job = lane_key; http_429_observed = false } in
-               model_attempt := Some model;
+               let observed responses =
+                 let saw code = List.exists (fun r ->
+                   r.Keeper_exact_walk_receipt.http_status = Some code) responses in
+                 { Lane_addon_instance.job = lane_key; http_429_observed = saw 429;
+                   http_401_observed = saw 401; http_403_observed = saw 403 } in
+               model_attempt := Some (observed []);
                let+ call = runner ~before_dispatch ~after_failed_call ~lane_key ~schema ~size_refused request in
                revise_wait exact.request_id None;
                fun ~validate ->
                  let execution = call ~validate in
                  (match execution.Lane_addon_exact.outcome with
-                  | Call_refused (Provider_unavailable _) ->
-                      if Keeper_exact_walk_receipt.response_observations execution.receipt
-                         |> List.exists (fun observed -> observed.Keeper_exact_walk_receipt.http_status = Some 429)
-                      then model_attempt := Some { model with http_429_observed = true }
-                  | Call_refused (Provider_auth_refused _ | Provider_configuration_refused _) | Call_ended _ -> ());
+                  | Call_refused _ ->
+                      let responses = Keeper_exact_walk_receipt.response_observations execution.receipt in
+                      model_attempt := Some (observed responses)
+                  | Call_ended _ -> ());
                  execution in
              let result =
                try Eio.Cancel.sub (fun cancellation ->

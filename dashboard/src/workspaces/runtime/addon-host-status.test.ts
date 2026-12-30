@@ -118,7 +118,7 @@ it('keeps retry times attached to their own requests as the host updates', () =>
   expect(screen.queryByText('a')).toBeNull()
 })
 
-it('only names the rate limit and model job of the current installation and attempt', () => {
+it('keeps simultaneous HTTP refusals with the current installation, attempt and model job', () => {
   const refresh = vi.fn()
   authSession.value = makeSignedInSession()
   const entry = {
@@ -126,13 +126,13 @@ it('only names the rate limit and model job of the current installation and atte
     configuration: { id: 'installed', revision: 'b' },
     package: { exact_outputs: { author: {}, grade: {} } },
   }
-  const reason = { reason: 'provider_unavailable', detail: 'private diagnostic with HTTP 429', until: 2_000_000_000 }
+  const reason = { reason: 'provider_unavailable', detail: 'private diagnostic with HTTP 429, HTTP 401, HTTP 403', until: 2_000_000_000 }
   const timed = { request_id: 'timed', reason: { reason: 'every_slot_held', until: reason.until + 60 } }
   const draw = (model?: unknown, override: Partial<LaneAddonInstanceRow> = {}) => html`
     <${AddonHostStatus} instance=${{ ...entry, ...override, host_requests: {
       waiting: [{ request_id: 'original', reason, model }, timed],
     } }} refresh=${refresh} />`
-  const actual = { job: 'installed/grade', http_429_observed: true }
+  const actual = { job: 'installed/grade', http_429_observed: true, http_401_observed: true, http_403_observed: false }
   const view = render(draw(actual))
   const groupFor = (id: string) => screen.getByText(id).closest('details')!
   const expand = (id = 'original') => {
@@ -143,6 +143,8 @@ it('only names the rate limit and model job of the current installation and atte
   const detail = expand()
   expect(detail.getByRole('link').getAttribute('href')).toBe('#/models?job=installed%2Fgrade')
   expect(detail.getByText(/HTTP 429/)).toBeTruthy()
+  expect(detail.getByText(/HTTP 401/)).toBeTruthy()
+  expect(detail.queryByText(/HTTP 403/)).toBeNull()
   expect(detail.getByRole('note')).toBeTruthy()
   expect(groupFor('original').querySelector('time')).toBeNull()
   expect(expand('timed').queryByRole('note')).toBeNull()
@@ -152,13 +154,17 @@ it('only names the rate limit and model job of the current installation and atte
   expect(refresh).toHaveBeenCalledOnce()
 
   // A later pass can still have the same request id, but only its own response counts.
-  view.rerender(draw({ job: 'installed/author', http_429_observed: false }))
+  view.rerender(draw({ job: 'installed/author', http_429_observed: false, http_401_observed: 'true', http_403_observed: true }))
   expect(expand().getByRole('link').getAttribute('href')).toBe('#/models?job=installed%2Fauthor')
-  expect(screen.queryByText(/HTTP 429/)).toBeNull()
+  expect(expand().getByText(/HTTP 403/)).toBeTruthy()
+  expect(screen.queryByText(/HTTP (401|429)/)).toBeNull()
+  view.rerender(draw({ job: 'installed/grade', http_429_observed: true }))
+  expect(expand().getByText(/HTTP 429/)).toBeTruthy()
+  expect(screen.queryByText(/HTTP (401|403)/)).toBeNull()
   for (const model of [undefined, { ...actual, job: 'other/grade' }, { ...actual, job: 'installed/missing' }]) {
     view.rerender(draw(model))
     expect(expand().queryByRole('link')).toBeNull()
-    expect(screen.queryByText(/HTTP 429/)).toBeNull()
+    expect(screen.queryByText(/HTTP (401|403|429)/)).toBeNull()
   }
   view.rerender(draw(actual, { runtime_presence: 'retained' }))
   expect(expand().queryByRole('link')).toBeNull()

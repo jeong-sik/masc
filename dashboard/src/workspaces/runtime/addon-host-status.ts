@@ -40,7 +40,12 @@ function WaitTime({ seconds }: { seconds: number }) {
 }
 
 function NextEvent() {
-  return html`<p role="note">이 요청에는 예약된 재시도가 없습니다. 이 Add-on의 모델 연결이 바뀌거나 워커가 동작을 마치면 요청을 다시 확인합니다. 상태 조회만으로 모델을 호출하지 않습니다.</p>`
+  return html`<div role="note">
+    <p>이 요청에 따로 예약된 재시도는 없습니다. 모델 연결 변경, 워커 동작 완료, 다른 요청의 재시도 시각 도달 등으로 이 Add-on이 대기 목록을 다시 확인합니다. 상태 조회는 모델을 호출하지 않습니다.</p>
+    <p>연결마다 실패 원인이 다를 수 있습니다. ${canAccessAdmin(authSession.value)
+      ? '모델 연결별 인증과 권한도 확인하세요.'
+      : '관리자에게 모델 연결별 인증과 권한 확인을 요청하세요.'}</p>
+  </div>`
 }
 
 function ModelJob({ job, live }: { job: string; live: boolean }) {

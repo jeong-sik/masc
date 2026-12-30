@@ -107,7 +107,12 @@ type host_issue =
   | Ask_record_failed of { request_id : string; detail : string }
   | No_exact_runner
   | No_web_search_runner
-type model_attempt = { job : string; http_429_observed : bool }
+type model_attempt = {
+  job : string;
+  http_429_observed : bool;
+  http_401_observed : bool;
+  http_403_observed : bool;
+}
 type exact_wait = {
   request_id : string;
   output : string;

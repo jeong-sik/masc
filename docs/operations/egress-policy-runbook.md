@@ -4,9 +4,11 @@ The operator runbook for `network_mode = "policy"`.
 
 Docker and microVM guests default to `none`, which disables external networking.
 `inherit` uses the runtime's network. On Apple Container and Firecracker,
-`policy` gives the guest one outbound route through its Keeper's authenticated
-CONNECT proxy. The proxy checks each requested host and port against the
-Keeper's allowlist.
+`policy` gives the guest one route to the outside, through its Keeper's
+authenticated CONNECT proxy. The proxy checks each requested host and port
+against the Keeper's allowlist. On Apple Container the guest can also reach
+some services of the host itself without the proxy; see
+[what the guest reaches on the host](#what-an-apple-guest-reaches-on-the-host).
 
 ## Availability
 
@@ -158,12 +160,27 @@ MASC starts the guest with two network flags.
 MASC reads the gateway from the Keeper's network at boot and uses it as the
 proxy address.
 
+#### What an Apple guest reaches on the host
+
+The allowlist does not cover the host itself. Measured on container 1.6.1
+from a guest on a host-only network, by raw TCP to the gateway address:
+
+| Host service listens on | From the guest |
+|---|---|
+| `127.0.0.1` only, as the MASC server does by default | Not reached |
+| All interfaces (`0.0.0.0` or `*`), such as the macOS AirPlay receiver on port 5000 | Reached, without the proxy or its log |
+
+`inherit` gave the same two answers. Before using `policy` or `inherit`, list
+what the host offers with `lsof -nP -iTCP -sTCP:LISTEN`, and bind what a
+Keeper must not reach to `127.0.0.1`. `none` has no route to the host, and
+neither has a Firecracker `policy` guest, which has no network card.
+
 ### Proxy clients on both backends
 
 Commands receive `http_proxy`, `https_proxy`, `HTTP_PROXY` and `HTTPS_PROXY`.
 The URLs contain proxy credentials. Keep them out of logs and support reports.
 MASC leaves `NO_PROXY` unset. A client that ignores the proxy has no direct
-external route.
+route to an external address.
 
 For a failed CONNECT, check the proxy's HTTP response. A `407` indicates
 missing or invalid authentication. A `403` indicates a rejected request or

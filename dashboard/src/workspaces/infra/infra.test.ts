@@ -427,7 +427,7 @@ describe('workspaces/infra', () => {
     expect(text).toContain('소켓 파일 있음')
     expect(text).not.toContain('소켓 정상')
     expect(text).toContain('불일치')
-    expect(text).toContain('Apple 컨테이너 · 2코어 · 2048MiB · 네트워크 없음')
+    expect(text).toContain('Apple 컨테이너 · 2코어 · 2048MiB · 인터넷 막음')
     // SSH pool OCaml wire fields rendered cleanly
     expect(text).toContain('mac-worker-1')
     expect(text).toContain('dancer@127.0.0.1:2222')

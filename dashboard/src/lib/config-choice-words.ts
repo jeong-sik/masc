@@ -17,9 +17,9 @@ const CHOICES: Readonly<Record<string, Readonly<Record<string, BilingualCopy>>>>
     remote_ssh: { ko: '원격 SSH', en: 'Remote SSH' },
   },
   'keeper.network_mode': {
-    none: { ko: '네트워크 없음', en: 'No network' },
-    inherit: { ko: '실행 환경의 네트워크 따름', en: 'Use the environment’s network' },
-    policy: { ko: '허용 목록만', en: 'Allowed hosts only' },
+    none: { ko: '막음', en: 'Blocked' },
+    inherit: { ko: '제한 없음', en: 'No limit' },
+    policy: { ko: '허용한 주소만', en: 'Allowed hosts only' },
   },
   'keeper.microvm_backend': {
     apple_container: { ko: 'Apple 컨테이너', en: 'Apple container' },

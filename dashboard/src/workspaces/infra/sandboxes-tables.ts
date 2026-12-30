@@ -429,7 +429,7 @@ function dockerColumns(onOpen: (keeper: string) => void): readonly SandboxColumn
     },
     {
       id: 'network',
-      header: '네트워크',
+      header: '인터넷 접근',
       cell: (row) => html`<${WordText} word=${networkWord(row.network)} />`,
       same: { label: '', word: (row) => networkWord(row.network) },
     },

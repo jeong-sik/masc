@@ -182,17 +182,17 @@ const BACKEND_WORDS: Record<MicroVmBackend, Wording> = {
 
 /** `policy` reaches only the hosts runtime.toml allows for the Keeper. */
 const NETWORK_WORDS: Record<NetworkMode, Wording> = {
-  none: { text: '네트워크 없음', tone: 'muted' },
-  inherit: { text: '네트워크 제한 없음', tone: 'muted' },
-  policy: { text: '허용 목록 네트워크', tone: 'muted' },
+  none: { text: '인터넷 막음', tone: 'muted' },
+  inherit: { text: '인터넷 제한 없음', tone: 'muted' },
+  policy: { text: '인터넷은 허용한 주소만', tone: 'muted' },
 }
 
 export function networkWord(network: CodeRead<NetworkMode>): Word {
-  return wordOf(network, NETWORK_WORDS, `네트워크 ${NOT_REPORTED}`)
+  return wordOf(network, NETWORK_WORDS, `인터넷 접근 ${NOT_REPORTED}`)
 }
 
 /** Backend, size and network on one line, e.g. "Apple 컨테이너 · 2코어 ·
- *  2048MiB · 네트워크 제한 없음". The codes go to the tooltip. */
+ *  2048MiB · 인터넷 제한 없음". The codes go to the tooltip. */
 export function guestSpecWord(guest: MicroVmGuest): Word {
   const backend = wordOf(guest.backend, BACKEND_WORDS, `백엔드 ${NOT_REPORTED}`)
   const network = networkWord(guest.network)

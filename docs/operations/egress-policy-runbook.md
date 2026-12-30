@@ -37,7 +37,7 @@ for the execution and isolation boundaries.
 ## 1. Declare what the keeper may reach
 
 In the Keeper's settings on the dashboard, under **접속을 허용한 주소**, which
-stands there once its network is **허용 목록만**, or in the effective
+stands there once its network is **허용한 주소만**, or in the effective
 `<base>/.masc/config/runtime.toml`:
 
 ```toml

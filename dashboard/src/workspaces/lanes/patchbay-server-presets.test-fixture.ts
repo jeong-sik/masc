@@ -21,14 +21,12 @@ for template_id, path in sorted(files):
             gate=utility.get('gate'), branches=utility.get('branches', []))
         if 'preset' in utility:
             row['panelPreset'] = utility['preset']
-        if 'seat' in utility:
-            row['panelMember'] = utility['seat']
-        if utility['kind'] in ('panel_answer', 'panel_judge', 'panel_final'):
+        if utility['kind'] == 'collect':
+            row['minAnswered'] = utility['min_answered']
+        if utility['kind'] in ('model', 'compare'):
             row['modelSeat'] = dict(order=utility.get('order'), instructions=utility['instructions'],
                 webTools=utility.get('web_tools', False), maxOutputTokens=utility.get('max_output_tokens'),
                 timeoutS=utility.get('timeout_s'))
-            if utility['kind'] == 'panel_final':
-                row['modelSeat']['minAnswered'] = utility.get('min_answered', 1)
         utilities.append(row)
     walks = [dict(id=w['id'], keeper=w['keeper'], tools=w.get('tools', []),
         memory=w.get('memory', 'none'), instructions=w.get('instructions', ''), review=w.get('review') or None) for w in data.get('walks', [])]

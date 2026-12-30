@@ -161,6 +161,7 @@ let make_task ?(handoff_context = None) ~task_status () : Masc_domain.task =
     contract = None;
     handoff_context;
     cycle_count = 0;
+    released_rejection_verification_id = None;
     flaw_rejections = [];
     execution_links = Masc_domain.no_execution_links;
   }

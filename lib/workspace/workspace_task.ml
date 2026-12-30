@@ -19,14 +19,6 @@ type task_delete_outcome =
 let receipt_errors receipt = List.filter_map Fun.id
   [receipt.primary_mirror_error; receipt.recovery_error; receipt.post_commit_error]
 
-let retire_rejections (backlog : Masc_domain.backlog) ~task_id =
-  let keep (item : Masc_domain.pending_completion_rejection) =
-    not (String.equal item.task_id task_id)
-  in
-  { backlog with
-    pending_completion_rejections = List.filter keep backlog.pending_completion_rejections;
-    delivered_completion_rejections = List.filter keep backlog.delivered_completion_rejections }
-
 (* The Task and durable cleanup identity are committed together. Receipts are
    retained after domain cleanup. A copy that could not be written is in the
    outcome of the call and not in the receipt, since it can fail after the
@@ -34,7 +26,7 @@ let retire_rejections (backlog : Masc_domain.backlog) ~task_id =
 let settle_task_deletion_locked config backlog (receipt : task_deletion_receipt) task =
   let open Result.Syntax in
   let task_id = Masc_domain.task_deletion_task_id_to_string receipt.deleted_task_id in
-  let backlog = retire_rejections backlog ~task_id in
+  let backlog = Workspace_task_rejection_outbox.retire backlog ~task_id in
   let pending_completion_approvals = List.filter
     (fun (pending : pending_completion_approval) -> not (String.equal pending.task_id task_id))
     backlog.pending_completion_approvals in
@@ -317,12 +309,13 @@ let recover_owned_task_to_todo_r
                    expected_assignee
                    previous_assignee)))
     in
+    let* task = Workspace_task_transition_executor.prepare_release backlog task in
     let tasks =
       Workspace_task_lifecycle.replace_task { task with task_status = Masc_domain.Todo } backlog.tasks
     in
     let observation = release_move ~actor:operator_actor ~task_id ~from_status:task.task_status ~reason ~handoff:None in
     let next, after_primary_commit = Workspace_task_observation.stage_source config
-        {(retire_rejections backlog ~task_id) with tasks} observation in
+        {(Workspace_task_rejection_outbox.retire backlog ~task_id) with tasks} observation in
     let* persistence =
       write_backlog_result ?after_primary_commit config next
       |> Result.map_error (fun message ->
@@ -451,6 +444,7 @@ let release_unroutable_rejected_task_r
               ; updated_by = Some actor
               }
             in
+            let* task = Workspace_task_transition_executor.prepare_release backlog task in
             let tasks =
               Workspace_task_lifecycle.replace_task
                 { task with task_status = Masc_domain.Todo
@@ -460,7 +454,7 @@ let release_unroutable_rejected_task_r
             let observation = release_move ~actor ~task_id ~from_status:task.task_status ~reason
                 ~handoff:(Some handoff_context) in
             let next, after_primary_commit = Workspace_task_observation.stage_source config
-                {(retire_rejections backlog ~task_id) with tasks} observation in
+                {(Workspace_task_rejection_outbox.retire backlog ~task_id) with tasks} observation in
             let* persistence =
               write_backlog_result ?after_primary_commit config next
               |> Result.map_error (fun message ->
@@ -509,6 +503,7 @@ type claim_next_result = Masc_domain.claim_next_result =
       ; priority : int
       ; description : string
       ; contract : Masc_domain.task_contract option
+      ; released_rejection_verification_id : string option
       ; message : string
       }
   | Claim_next_no_unclaimed

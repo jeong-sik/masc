@@ -88,7 +88,8 @@ let predecessor row ~id ~from_status =
           Some None
       | `String parent, `Null when Status.equal from_status Awaiting_verification && distinct parent ->
           Some (Some (Replacement parent))
-      | `Null, `String parent when Status.equal from_status In_progress && distinct parent ->
+      | `Null, `String parent when not (Status.equal from_status Awaiting_verification)
+                                  && distinct parent ->
           Some (Some (Correction parent))
       | _ -> None
 ;;

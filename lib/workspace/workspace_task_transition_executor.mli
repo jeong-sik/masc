@@ -27,13 +27,19 @@ val unreadable_handoff_replaced
     path that overwrites the field records this on its transition row, so an
     unreadable note is recorded when it is replaced (#38219). *)
 
+val prepare_release :
+  Masc_domain.backlog -> Masc_domain.task -> Masc_domain.task Masc_domain.masc_result
+(** Advance the Task's release count and keep just the preceding rejection
+    ID before retiring delivery. Operator recovery and unroutable releases
+    share this step with [build_backlog_update] but supply their own handoff. *)
+
 val build_backlog_update
   :  backlog:Masc_domain.backlog
   -> task:Masc_domain.task
   -> action:Masc_domain.task_action
   -> new_status:Masc_domain.task_status
   -> handoff_context:Masc_domain.task_handoff_context option
-  -> transition_backlog_update
+  -> transition_backlog_update Masc_domain.masc_result
 (** [task] is the authoritative member selected from [backlog]. The returned
     [transitioned_task] is the same immutable value installed in [backlog]:
     submission capture and post-commit notification use that value, including
@@ -50,4 +56,8 @@ val build_backlog_update
     erase the previous owner's note at the one boundary it exists to cross.
     The stored note carries [updated_by] and [updated_at], so a note
     from an earlier owner stays attributable rather than being deleted for
-    being stale. *)
+    being stale.
+
+    A rejected predecessor's ID survives ownership changes and is consumed
+    by the first committed submission or a terminal action. A conflicting
+    release source refuses the transition. *)

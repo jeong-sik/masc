@@ -27,6 +27,7 @@ let make_task ~id ~status : D.task =
   ; contract = None
   ; handoff_context = None
   ; cycle_count = 0
+  ; released_rejection_verification_id = None
   ; flaw_rejections = []
   ; execution_links = Masc_domain.no_execution_links
   }
@@ -164,6 +165,19 @@ let test_wire_lifecycle () =
   List.iter (fun status ->
     let row = D.task_to_yojson (make_task ~id:"task-1" ~status) |> Yojson.Safe.Util.to_assoc in
     Alcotest.(check bool) "canonical task accepted" true (Result.is_ok (decode_backlog (`Assoc row)));
+    let decode ids =
+      let links = List.map (fun id -> "released_rejection_verification_id", id) ids in
+      decode_backlog (`Assoc (links @ row))
+    in
+    let may_have_predecessor = match status with
+      | D.Todo | D.Claimed _ | D.InProgress _ -> true
+      | D.AwaitingVerification _ | D.Done _ | D.Cancelled _ -> false in
+    Alcotest.(check bool) "only a Task awaiting its next submission can keep a released ID"
+      may_have_predecessor (Result.is_ok (decode [`String "previous"]));
+    List.iter (fun ids ->
+      Alcotest.(check bool) "an ambiguous or malformed predecessor is refused" true
+        (Result.is_error (decode ids)))
+      [[`String "a"; `String "b"]; [`Null]; [`String " "]; [`Int 1]];
     Task_status_observation.to_yojson status |> Yojson.Safe.Util.to_assoc
     |> List.iter (fun ((name, _) as field) ->
       Alcotest.(check bool) ("duplicate " ^ name) true

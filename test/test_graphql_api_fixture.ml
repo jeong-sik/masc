@@ -133,6 +133,7 @@ let make_test_task ?(description = "") ?(priority = 2) ?handoff_context
     execution_links = Masc_domain.no_execution_links;
     handoff_context;
     cycle_count = 0;
+    released_rejection_verification_id = None;
     flaw_rejections = [];
   }
 

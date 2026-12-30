@@ -9,7 +9,9 @@ paths directly. With task_id, claims only that exact task when a user, \
 mention, board item, or keeper_tasks_list row identifies it; if that task \
 cannot be claimed (including awaiting_verification, which returns the typed \
 pending-verdict refusal), returns a typed rejection without claiming another \
-task."""
+task. If claimed_task includes released_rejection_verification_id, use \
+masc_task_history with that verification_id, the same task_id and limit=1 \
+to inspect the earlier rejection."""
 
 [[params]]
 name = "task_id"

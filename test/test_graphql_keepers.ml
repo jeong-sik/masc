@@ -1335,6 +1335,7 @@ let seed_held_tasks ~base_path ~config =
     ; execution_links = Masc_domain.no_execution_links
     ; handoff_context = None
     ; cycle_count = 0
+    ; released_rejection_verification_id = None
     ; flaw_rejections = []
     }
   in

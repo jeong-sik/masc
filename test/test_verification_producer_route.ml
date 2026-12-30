@@ -431,22 +431,146 @@ let repeated_rejection_while_read = with_task (fun config -> with_deletion @@ fu
   | Ok _ | Error _ -> fail "missing correction in Task history")
 ;;
 
-let released_after_rejection = with_task (fun config -> with_deletion @@ fun () ->
+let reject config =
   write_host config;
   let verification_id, accepted = submit config true in
   ignore (require accepted);
   ignore (require (W.commit_verdict_r config ~task_id ~verification_id
     ~authority:(D.Human_operator {operator_id="judge"})
     ~verdict:(D.Verdict_rejected {reason="update the figures"; flaws=None}) ()));
-  ignore (require (W.transition_task_r config ~agent_name:owner ~task_id ~action:D.Release ()));
-  ignore (require (W.claim_task_r config ~agent_name:owner ~task_id ~auto_start:true ()));
-  let id, accepted = submit config true in
+  match (W.read_backlog config).pending_completion_rejections with
+  | [item] -> check string "rejected version" verification_id item.verification_id; item
+  | _ -> fail "missing rejection before release"
+;;
+
+let history config id limit =
+  let args = `Assoc ["task_id", `String task_id; "verification_id", `String id; "limit", `Int limit] in
+  match Masc.Task.Tool.dispatch_for_keeper
+      ~read_review:Masc.Verifier_review_publication.read_confirmed ~created_by:"reader"
+      { config; agent_name="reader"; sw=None } ~name:"masc_task_history" ~args with
+  | Some result when Tool_result.is_success result -> Tool_result.data result
+  | Some result -> fail (Tool_result.message result)
+  | None -> fail "missing history tool"
+;;
+
+let check_version config id state =
+  let open Yojson.Safe.Util in
+  let info = history config id 0 |> member "verification" in
+  let field name = member name info |> to_string in
+  check (triple string string string) "exact decision" (task_id,id,state)
+    (field "task_id",field "verification_id",field "state");
+  fun key -> member key info |> to_string_option
+;;
+
+let recover config =
+  ignore (require (W.recover_owned_task_to_todo_r config ~operator_actor:"operator"
+    ~expected_assignee:owner ~task_id ~expected_version:(W.read_backlog config).version
+    ~reason:"handoff" ()))
+;;
+
+type release_path = Voluntary | Operator | Unroutable
+
+let release_rejected config item = function
+  | Voluntary ->
+    ignore (require (W.transition_task_r config ~agent_name:owner ~task_id ~action:D.Release ()))
+  | Operator -> recover config
+  | Unroutable ->
+    (match require (W.release_unroutable_rejected_task_r config ~item
+        ~still_unroutable:(fun () -> Ok true) ()) with
+     | W.Released _ -> ()
+     | W.Producer_became_routable | W.Producer_route_unread _ | W.Rejection_superseded ->
+       fail "unroutable release refused")
+;;
+
+let released_after_rejection path = with_task (fun config -> with_deletion @@ fun () ->
+  let module O = Workspace_task_rejection_outbox in
+  let item = reject config in
+  let first = item.verification_id in
+  (match path with
+   | Voluntary | Unroutable -> ()
+   | Operator ->
+     match O.acknowledge config ~item ~delivery:O.Queued with
+     | Ok O.Acknowledged -> ()
+     | Ok O.Already_retired | Error _ -> fail "missing delivery before recovery");
+  release_rejected config item path;
+  let producer, auto_start = match path with
+    | Voluntary ->
+      ignore (require (W.claim_task_r config ~agent_name:"middle" ~task_id ()));
+      ignore (require (W.transition_task_r config ~agent_name:"middle" ~task_id ~action:D.Release ()));
+      owner, true
+    | Operator -> "successor", false
+    | Unroutable -> "successor", true
+  in
+  let config = W.default_config config.base_path in
+  let task () = List.hd (W.read_backlog config).tasks in
+  check (option string) "released ID persists" (Some first)
+    (task ()).released_rejection_verification_id;
+  ignore (require (W.claim_task_r config ~agent_name:producer ~task_id ~auto_start ()));
+  check bool "the old delivery has no authority after reclaim" true
+    (O.is_retired config ~item);
+  (match require (W.release_unroutable_rejected_task_r config ~item
+       ~still_unroutable:(fun () -> fail "obsolete route was checked") ()) with
+   | W.Rejection_superseded -> ()
+   | W.Released _ | W.Producer_became_routable | W.Producer_route_unread _ ->
+     fail "an old rejection released the new owner");
+  write_host ~producer config;
+  let next, accepted = submit ~producer config true in
   ignore (require accepted);
-  match Masc.Task.History.read ~verification_id:id config ~task_id with
-  | Ok {changes=[submission]; unreadable_rows=0} ->
-    check bool "returning to a released Task cannot restore a retired rejection" true
-      (Yojson.Safe.Util.member "follows_rejected_verification_id" submission = `Null)
-  | Ok _ | Error _ -> fail "missing submission after a release")
+  check (option string) "only the submission now owns the link" None
+    (task ()).released_rejection_verification_id;
+  ignore (require (W.commit_verdict_r config ~task_id ~verification_id:next
+    ~authority:(D.Human_operator {operator_id="judge"}) ~verdict:D.Verdict_approved ()));
+  let previous = check_version config next "approved" in
+  check (option string) "correction to rejection" (Some first)
+    (previous "follows_rejected_verification_id");
+  check (option string) "no pending replacement" None (previous "supersedes_verification_id");
+  check (option string) "rejection to correction" (Some next)
+    (check_version config first "rejected" "followed_by_verification_id");
+  let original =
+    let open Yojson.Safe.Util in
+    let verdict = history config first 1 |> member "changes" |> index 0 in
+    (member "verification_id" verdict |> to_string, member "reason" verdict |> to_string)
+  in
+  check (pair string string) "the reader can recover the original reason"
+    (first, item.reason) original;
+  Printf.printf "released rejection: %s -> %s, two-way link, reason verified, delivery retired\n%!"
+    (match path with Voluntary -> "manual twice" | Operator -> "operator" | Unroutable -> "unroutable")
+    (if auto_start then "in progress" else "claimed"))
+;;
+
+(* The producer, rejection and status can all look identical after recovery.
+   The already captured evidence predates the change in responsibility. *)
+let recovered_while_read = with_task (fun config -> with_deletion @@ fun () ->
+  let race item path =
+    let before = List.hd (W.read_backlog config).tasks in
+    let while_read () =
+      release_rejected config item path;
+      ignore (require (W.claim_task_r config ~agent_name:owner ~task_id ~auto_start:true ()));
+      let fresh = W.read_backlog config in
+      let task = List.hd fresh.tasks in
+      (* Hold the other observations fixed to isolate the release itself. *)
+      Workspace_backlog.write_backlog config
+        {fresh with tasks=[{task with task_status=before.task_status;
+                                      handoff_context=before.handoff_context}]} in
+    let stale, refused = submit ~while_read config true in
+    (match refused with Error error -> overtaken error | Ok _ -> fail "accepted stale evidence");
+    no_request config stale;
+    let next = reject config in
+    check (option string) "a failed submit did not consume the link" (Some item.verification_id)
+      (check_version config next.verification_id "rejected" "follows_rejected_verification_id");
+    next
+  in
+  let next = List.fold_left race (reject config) [Operator; Voluntary; Unroutable] in
+  recover config;
+  ignore (require (W.claim_task_r config ~agent_name:owner ~task_id ()));
+  check (option string) "the newer rejection replaces the earlier ID" (Some next.verification_id)
+    (List.hd (W.read_backlog config).tasks).released_rejection_verification_id;
+  ignore (require (W.transition_task_r config ~agent_name:owner ~task_id ~action:D.Cancel
+    ~reason:"withdrawn" ()));
+  check (option string) "cancel leaves no pending link" None
+    (List.hd (W.read_backlog config).tasks).released_rejection_verification_id;
+  check (option string) "cancel cannot create a successor" None
+    (check_version config next.verification_id "rejected" "followed_by_verification_id"))
 ;;
 
 (* A refused submission takes back the file that was stored for it. *)
@@ -531,7 +655,7 @@ let () = run "verification_producer_route" [
       test_case "the pending request is rejected" `Quick (rejected_while_read ~pending:true);
       test_case "a newer request is rejected" `Quick (rejected_while_read ~pending:false);
       test_case "a new rejection has identical text" `Quick repeated_rejection_while_read;
-      test_case "release retires the previous rejection" `Quick released_after_rejection;
+      test_case "three release paths interrupt evidence capture" `Quick recovered_while_read;
       test_case "the submitted Task is cancelled" `Quick cancelled_while_read;
       test_case "the reading fails" `Quick reading_fails
     ];
@@ -540,6 +664,11 @@ let () = run "verification_producer_route" [
       test_case "stays once the Task awaits it" `Quick commit_reached;
       test_case "stays when a later submission is refused" `Quick refused_beside_an_open_request;
       test_case "goes with a replaced request" `Quick replaced_with_its_files
+    ];
+    "rejection across release", [
+      test_case "owner returns after two releases" `Quick (released_after_rejection Voluntary);
+      test_case "operator recovers delivered work for a new owner" `Quick (released_after_rejection Operator);
+      test_case "unroutable producer hands off to a new owner" `Quick (released_after_rejection Unroutable)
     ];
     "submit", [
       test_case "malformed metadata" `Quick (unresolved malformed);

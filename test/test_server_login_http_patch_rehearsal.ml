@@ -52,6 +52,7 @@ let task_changes agent_name =
     id = task_id; title = "Trial"; description = ""; task_status = Todo;
     priority = 1; files = []; created_at = at; created_by = Some agent_name;
     predecessor_task_id = None; contract = None; execution_links = no_execution_links;
+    released_rejection_verification_id = None;
     handoff_context = None; cycle_count = 0; flaw_rejections = [] } in
   let claimed = Claimed {assignee = agent_name; claimed_at = at} in
   let running = InProgress {assignee = agent_name; started_at = at} in

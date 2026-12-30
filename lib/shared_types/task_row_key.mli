@@ -19,6 +19,7 @@ type t =
   | Created_at
   | Created_by
   | Predecessor_task_id
+  | Released_rejection_verification_id
   | Contract
   | Execution_links
   | Handoff_context

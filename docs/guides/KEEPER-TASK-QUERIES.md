@@ -63,6 +63,22 @@ missing work and submit the result and evidence through `keeper_task_done`.
 
 ## Follow one submission across turns
 
+After a rejection, a release ends delivery to the previous owner. The
+Task keeps the rejected ID separately as `released_rejection_verification_id`.
+Both `keeper_tasks_list` projections and `keeper_task_claim`'s `claimed_task`
+return it when present. Use it as `verification_id` with that same
+`task_id` and `limit=1` to read the original decision and reason.
+The ID alone cannot establish what the new owner read or fixed.
+
+Further claims, starts and releases keep the ID. The next committed
+submission records `follows_rejected_verification_id`, even when the owner
+changed or submitted directly from the claimed state. The rejected
+version's summary then records `followed_by_verification_id`. Cancellation
+clears the ID without a successor. A replacement of a pending submission
+links only to that submission. A failed capture consumes no link.
+An earlier release that kept no ID cannot be reconstructed from a note,
+an assignee or the order of events.
+
 Keep both IDs from each notification, even if a turn receives two versions
 of one Task. For a decision check, call `masc_task_history` with the pair
 and request no change bodies.

@@ -679,6 +679,7 @@ type task = {
      it through unchanged. Distinct from goal linkage (many-to-many side
      registry). *)
   predecessor_task_id: string option;
+  released_rejection_verification_id: string option;
   contract: task_contract option;
   (* Runtime identifiers attached after the task is created, by whichever
      execution picks it up. Separate from [contract] so linking them never
@@ -737,6 +738,13 @@ let task_last_transition_at (task : task) =
   | Claimed { claimed_at; _ } -> claimed_at
   | Todo -> task.created_at
 
+(* Both Task views let a new owner read the exact rejection before submitting.
+   No delivery payload or previous owner's evidence is carried here. *)
+let released_rejection_fields = function
+  | None -> []
+  | Some id -> [row_key Released_rejection_verification_id, `String id]
+;;
+
 (* Manual yojson for task *)
 let task_to_yojson t =
   let status_json = task_status_to_yojson t.task_status in
@@ -791,10 +799,10 @@ let task_to_yojson t =
       with_cycle_count
       @ [ (row_key Flaw_rejections, Flaw_rejection.list_to_yojson rows) ]
   in
-  (* Merge status fields into task *)
+  let fields = with_flaw_rejections @ released_rejection_fields t.released_rejection_verification_id in
   match status_json with
-  | `Assoc status_fields -> `Assoc (with_flaw_rejections @ status_fields)
-  | _ -> `Assoc with_flaw_rejections
+  | `Assoc status_fields -> `Assoc (fields @ status_fields)
+  | _ -> `Assoc fields
 
 (* Listing row for keeper tools: identity, ordering, and claim state without
    the body. A live backlog row averages 2.0 KB of which handoff_context,
@@ -807,6 +815,7 @@ let task_compact_to_yojson t =
     (row_key Priority, `Int t.priority);
     (row_key Created_at, `String t.created_at);
   ] in
+  let base = base @ released_rejection_fields t.released_rejection_verification_id in
   match task_status_to_yojson t.task_status with
   | `Assoc status_fields -> `Assoc (base @ List.remove_assoc (row_key Notes) status_fields)
   | _ -> `Assoc base
@@ -859,7 +868,17 @@ let task_of_yojson json =
     | None -> Ok []
     | Some rows_json -> Flaw_rejection.list_of_yojson rows_json |> corrupt Flaw_rejections
   in
-  let+ task_status = task_status_of_yojson json in
+  let* task_status = task_status_of_yojson json in
+  let+ released_rejection_verification_id =
+    match member Released_rejection_verification_id with
+    | None -> Ok None
+    | Some (`String id) when not (String.equal (String.trim id) "") ->
+      (match task_status with
+       | Todo | Claimed _ | InProgress _ -> Ok (Some id)
+       | AwaitingVerification _ | Done _ | Cancelled _ ->
+         Error "released rejection ID on a submitted or terminal Task")
+    | Some _ -> Error "invalid released rejection ID"
+  in
   { id
   ; title
   ; description
@@ -869,6 +888,7 @@ let task_of_yojson json =
   ; created_at
   ; created_by
   ; predecessor_task_id
+  ; released_rejection_verification_id
   ; contract
   ; execution_links
   ; handoff_context
@@ -1240,8 +1260,8 @@ let stored_task_of_yojson json =
              | Verification_id | Completed_at | Cancelled_by | Cancelled_at) ->
         if List.mem_assoc name rest then Error ("duplicate Task lifecycle field " ^ name)
         else check seen_id rest
-      | Some Flaw_rejections ->
-        (* Two would leave the chain to whichever a reader takes first. *)
+      | Some (Flaw_rejections | Released_rejection_verification_id) ->
+        (* Two would leave the predecessor to whichever a reader takes first. *)
         if List.mem_assoc name rest then Error ("duplicate Task field " ^ name)
         else check seen_id rest
       | Some (Title | Description | Priority | Files | Notes | Reason | Created_at | Created_by
@@ -1377,6 +1397,7 @@ type claim_next_result =
       priority : int;
       description : string;
       contract : task_contract option;
+      released_rejection_verification_id : string option;
       message : string;
     }
   | Claim_next_no_unclaimed

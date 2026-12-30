@@ -123,5 +123,5 @@ val transition_log_event
   -> unit
   -> Yojson.Safe.t
 (** A submission can replace a pending verification or follow a rejected
-    one. These predecessors have distinct fields. Only the active typed
-    rejection from the pre-transition backlog can identify the latter. *)
+    one. These predecessors have distinct fields. The rejection comes from
+    the active relation or the ID the Task kept across a release. *)

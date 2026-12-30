@@ -1085,6 +1085,7 @@ let make_task_fixture ~id ~status : Masc_domain.task =
   ; execution_links = Masc_domain.no_execution_links
   ; handoff_context = None
   ; cycle_count = 0
+  ; released_rejection_verification_id = None
   ; flaw_rejections = []
   }
 

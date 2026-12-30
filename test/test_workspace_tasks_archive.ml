@@ -83,6 +83,7 @@ let test_next_task_number_rejects_unreadable_or_broken_event_history () =
             ; contract = None
             ; handoff_context = None
             ; cycle_count = 0
+            ; released_rejection_verification_id = None
             ; flaw_rejections = []
             ; execution_links = Masc_domain.no_execution_links
             }
@@ -230,6 +231,7 @@ let test_append_archive_tasks () =
       ; contract = None
       ; handoff_context = None
       ; cycle_count = 0
+      ; released_rejection_verification_id = None
       ; flaw_rejections = []
       ; execution_links = Masc_domain.no_execution_links
       }

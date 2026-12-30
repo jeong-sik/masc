@@ -64,6 +64,7 @@ let make_task ~id ~status : D.task =
   ; contract = None
   ; handoff_context = None
   ; cycle_count = 0
+  ; released_rejection_verification_id = None
   ; flaw_rejections = []
   ; execution_links = Masc_domain.no_execution_links
   }

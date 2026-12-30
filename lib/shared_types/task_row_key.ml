@@ -8,6 +8,7 @@ type t =
   | Created_at
   | Created_by
   | Predecessor_task_id
+  | Released_rejection_verification_id
   | Contract
   | Execution_links
   | Handoff_context
@@ -40,6 +41,7 @@ let to_string = function
   | Created_at -> "created_at"
   | Created_by -> "created_by"
   | Predecessor_task_id -> "predecessor_task_id"
+  | Released_rejection_verification_id -> "released_rejection_verification_id"
   | Contract -> "contract"
   | Execution_links -> "execution_links"
   | Handoff_context -> "handoff_context"

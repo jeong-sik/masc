@@ -657,6 +657,7 @@ export function upsertStreamToolCall(
 
 export function toolStatusMeta(
   status: string | undefined,
+  record?: Pick<ChatToolBlock, 'executionId' | 'result'>,
 ): { readonly label: string; readonly tone: 'info' | 'warn' | 'ok' | 'bad' } {
   switch (status) {
     case 'running':
@@ -681,7 +682,12 @@ export function toolStatusMeta(
     case 'settled':
       return { label: '완료', tone: 'ok' }
     default:
-      return { label: status ? status : '실행됨', tone: 'info' }
+      // A saved request can precede approval. An execution id addresses
+      // the original result, but does not tell us its outcome either.
+      if (status?.trim()) return { label: status, tone: 'info' }
+      if (record?.result !== undefined) return { label: '결과 기록', tone: 'info' }
+      if (record?.executionId?.trim()) return { label: '결과 미확인', tone: 'info' }
+      return { label: '실행 미확인', tone: 'info' }
   }
 }
 
@@ -799,9 +805,7 @@ export function extractDelegateCardInfo(tb: ChatToolBlock): DelegateCardInfo | n
   if (operationCount === 0 && operationId) operationCount = 1
   const artifactCount =
     argsObj && Array.isArray(argsObj.artifacts) ? argsObj.artifacts.length : 0
-  const delegateState =
-    (resObj ? (asNonEmptyString(resObj.state) ?? asNonEmptyString(resObj.status)) : null)
-    ?? (argsObj ? asNonEmptyString(argsObj.state) : null)
+  const delegateState = resObj ? (asNonEmptyString(resObj.state) ?? asNonEmptyString(resObj.status)) : null
   const targetTurnAgeSec =
     resObj && typeof resObj.target_turn_age_s === 'number' && Number.isFinite(resObj.target_turn_age_s)
       ? Math.max(0, Math.round(resObj.target_turn_age_s))

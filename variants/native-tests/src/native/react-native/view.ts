@@ -6,7 +6,7 @@ import { ungridded } from '../plain.ts'
 import { BARE, type Component, type Drawing, type Field, type FieldKind, type Free, isBare, isStack, leadOf, type Node, type Run, type Screen, type Sides, type Slot, type Stack, type Type, type Use, type Words } from '../screen.ts'
 import { isPressed } from '../seen.ts'
 import type { Miss } from '../styles.ts'
-import { element, giving, nameFor, NAMES, quoted, SHARED, type Style, type Value, valued } from './code.ts'
+import { element, giving, nameFor, NAMES, quoted, Said, SHARED, type Style, type Value, valued } from './code.ts'
 import { callOf, changeOf, type Drawn, openOf, sayingBy } from './component.ts'
 import { COVERS, layering, ofRoom, PLACES, type Shown } from './layers.ts'
 import { type Sheet, sheeting, wearing } from './sheet.ts'
@@ -147,8 +147,8 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, sheet, c
       const head = [wearsAt(place, called, { ...box, ...padded(field), justifyContent: 'center' }), 'role="combobox"', ...saying, keeps !== undefined && `onPress={${openOf(keeps, takes)}}`]
       return element(use('Pressable'), head, around(element(use('Text'), [wears('chosen', words, set)], [keeps === undefined ? says.shown(value || hint || ' ') : `{${keeps}}`])))
     }
-    // Android keeps room free in a field by itself, and a browser does not make one narrower than it would have it.
-    const inside: Style = { padding: 0, ...padded(field), ...(kind === 'long text' ? { textAlignVertical: 'top' } : {}) }, frame: Style = 'flex' in room || 'flexGrow' in room ? { ...box, minWidth: 0 } : box, { now, change } = kept()
+    // Android keeps room free in a field and around its letters by itself, and a browser does not make one narrower than it would have it.
+    const inside: Style = { padding: 0, includeFontPadding: new Said('false'), ...padded(field), ...(kind === 'long text' ? { textAlignVertical: 'top' } : {}) }, frame: Style = 'flex' in room || 'flexGrow' in room ? { ...box, minWidth: 0 } : box, { now, change } = kept()
     const input = (its: string | undefined, given: Given): Code => element(use('TextInput'), [its, ...given, `value={${now}}`, `onChangeText={${change}}`, ...(hint ? [says.given('placeholder', hint, made), giving('placeholderTextColor', ink(hintInk))] : []), kind === 'long text' && 'multiline'])
     if (!beside) return input(wearsAt(place, called, { ...words, ...frame, ...inside }, set), saying)
     const head = [wearsAt(place, called, frame), test]

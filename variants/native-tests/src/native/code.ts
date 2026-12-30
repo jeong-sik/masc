@@ -26,7 +26,8 @@ export const typeFor = (called: string): string => { const name = camel(called) 
 export const capped = (name: string): string => name[0]!.toUpperCase() + name.slice(1)
 /** What stands above a component in a language that has remarks between signs: what its author says of it. */
 export function remark(about: readonly string[], part: string): Code {
-  const [only = `\`${part}\` of the design.`, ...more] = about.flatMap(text => text.replaceAll('*/', '* /').split('\n').map(line => line.trim()))
+  // Kotlin takes the beginning of a remark inside of another for one more, which nothing ends.
+  const [only = `\`${part}\` of the design.`, ...more] = about.flatMap(text => text.replaceAll('/*', '/ *').replaceAll('*/', '* /').split('\n').map(line => line.trim()))
   return more.length ? ['/**', ...[only, ...more].map(line => ` * ${line}`.trimEnd()), ' */'] : [`/** ${only} */`]
 }
 /** Gives every name once, and a number to those that come again. Many disks take Loaf and loaf for one file. */

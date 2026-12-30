@@ -2579,6 +2579,33 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(outcome=outcome):
                 await trial(outcome)
 
+    async def test_voice_join_at_disk_completion_does_not_schedule_a_second_read(self):
+        from voice_reads import VoiceReads
+
+        loads = VoiceReads()
+        stamp = (3, 5, 7, 19)
+        callers = []
+        count = 0
+
+        def join():
+            callers.append(asyncio.create_task(loads.read("one.mp3", stamp, read)))
+
+        async def read():
+            nonlocal count
+            count += 1
+            if count == 1:
+                # Admit the next listener at completion, before the original
+                # HTTP handler can validate and cache the result.
+                asyncio.get_running_loop().call_soon(join)
+            return stamp, b"ID30123456789ABCDEF"
+
+        first = await loads.read("one.mp3", stamp, read)
+        self.assertIsNotNone(first)
+        self.assertEqual(await callers[0], first)
+        self.assertEqual(count, 1)
+        self.assertEqual(await loads.read("one.mp3", stamp, read), first)
+        self.assertEqual(count, 2, "completed reads do not outlive the last listener")
+
     async def test_simultaneous_voice_ranges_recheck_the_active_file_before_each_reply(self):
         await self.air.speak(actor="host-a", channel="main", text="Here and now", consent=True)
         segment = self.store.current_segment("main")

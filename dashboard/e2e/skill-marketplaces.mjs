@@ -275,12 +275,7 @@ export async function checkSkillMarketplaces({ page, origin, size, capture, choo
     assert(await box('linear').isChecked())
     assert(!await box('figma').isChecked())
     assert.equal(writes.length, savedCount)
-    const focus = await market.evaluate(root => ({
-      inside: root.contains(document.activeElement), tag: document.activeElement?.tagName,
-    }))
-    console.info('Conflict recovery focus', size, { edited, ...focus })
-    assert(focus.inside, 'keyboard focus after closing the conflict banner')
-    if (!edited) assert(await active(market), 'keyboard focus after reapplying')
+    assert(await active(market), edited ? 'keyboard focus after discarding edits' : 'keyboard focus after reapplying')
   }
   await press(button('스킬 목록'))
   await tab.locator('button[data-skill-key]').first().waitFor()

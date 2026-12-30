@@ -1,7 +1,7 @@
 ### Upgrade notes
 
 - 새 버전에서 저장한 MSX 체크포인트는 예전 버전에서 열 수 없습니다. 예전 버전에서 저장한 체크포인트는 새 버전에서 그대로 열립니다.
-- `msx-machine`을 컨테이너로 돌리는 곳은 `masc-lane-msx-machine:0.2.7` 이미지가 필요합니다. 호스트에서 돌리는 `msx-machine-host`는 MASC를 설치하면 함께 바뀝니다.
+- `msx-machine`을 컨테이너로 돌리는 곳은 `masc-lane-msx-machine:0.2.8` 이미지가 필요합니다. 호스트에서 돌리는 `msx-machine-host`는 MASC를 설치하면 함께 바뀝니다.
 
 ### Changed
 

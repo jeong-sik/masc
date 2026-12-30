@@ -1,5 +1,5 @@
 id = "msx-machine"
-revision = "0.2.7"
+revision = "0.2.8"
 title = "MSX machine"
 ui_category = "execution_environment"
 contributions = ["observe"]

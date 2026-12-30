@@ -51,5 +51,7 @@ val append_decision_record :
   ?error:string ->
   ?terminal_reason:Keeper_turn_terminal.t ->
   ?executed_runtime_id:string ->
+  ?at:float ->
   unit ->
   unit
+(** [at] is the time the turn ended, shared with the live pulse. *)

@@ -158,6 +158,8 @@ val append_decision_record :
   ?executed_runtime_id:string ->
   unit ->
   unit
+(** Also count a direct decision in the live pulse at the row's timestamp.
+    The heartbeat loop counts autonomous cycles when it knows their inputs. *)
 
 val turn_mode_of_result : Keeper_agent_run.run_result -> turn_mode
 

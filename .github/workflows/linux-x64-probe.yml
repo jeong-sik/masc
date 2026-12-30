@@ -4684,7 +4684,7 @@ jobs:
 
   radio-opening:
     if: inputs.target == 'radio-opening'
-    name: Exercise private sources on the presenter and reviewer desks
+    name: Read four invitations in the same Korean voice and exercise offline playback
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     permissions:
@@ -4704,13 +4704,10 @@ jobs:
           path: driver
           sparse-checkout: scripts/ci/radio_endurance
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          ref: ${{ inputs.radio_base }}
-          persist-credentials: false
-          path: previous
-          sparse-checkout: addons
-      - name: Replay a cited service notice in the author and reviewer roles
+          node-version: '24'
+      - name: Render the rehearsal passes for four original Korean invitations
         env:
           OPENBLAS_NUM_THREADS: '1'
         run: |
@@ -4720,26 +4717,42 @@ jobs:
           mkdir "$OUT"
           [[ "$ORIGINAL" =~ ^[a-f0-9]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          test "$(git -C previous rev-parse HEAD)" = "$ORIGINAL"
+          test "$ORIGINAL" = "$SOURCE"
           printf '%s\n' "$SOURCE" "$GITHUB_SHA" > "$OUT/source.txt"
           echo "$ORIGINAL" > "$OUT/base.txt"
           sudo timeout 150 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -qq update || true
-          sudo timeout 420 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg
+          sudo timeout 420 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg espeak-ng
           ffmpeg -version > "$OUT/ffmpeg.txt"
           python3 -m venv "$RUNNER_TEMP/radio"
           PY="$RUNNER_TEMP/radio/bin/python"
           "$PY" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
-          "$PY" -m pip freeze > "$OUT/environment.txt"
-          "$PY" -B -m unittest discover -v -s addons/tests -p 'test_radio_web.py' -k test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm 2>&1 | tee "$OUT/ffmpeg-test.txt"
-          grep -E '^Ran 1 test in' "$OUT/ffmpeg-test.txt"
-          grep -Fx 'OK' "$OUT/ffmpeg-test.txt"
-          SCRIPT="$PWD/driver/scripts/ci/radio_endurance/notice.py"
-          (cd previous && "$PY" -B -u "$SCRIPT" "$OUT" previous) 2>&1 | tee "$OUT/previous.txt"
-          "$PY" -B -u "$SCRIPT" "$OUT" candidate 2>&1 | tee "$OUT/candidate.txt"
-          "$PY" -B -m unittest discover -v -s addons/tests -p 'test_radio_desk_*.py' 2>&1 | tee "$OUT/tests.txt"
-          grep -E '^Ran [1-9][0-9]+ tests in' "$OUT/tests.txt"
-          grep -Fx 'OK' "$OUT/tests.txt"
-      - name: Save the exact script versions and desk results
+          export HF_HUB_DISABLE_XET=1 HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DOWNLOAD_TIMEOUT=90
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --only-binary=:all: supertonic==1.3.1
+          "$RUNNER_TEMP/radio/bin/python" -m pip freeze >> "$RUNNER_TEMP/proof/environment.txt"
+          "$RUNNER_TEMP/radio/bin/python" - <<'PY'
+          from huggingface_hub import snapshot_download
+          from pathlib import Path
+          import os
+          dst=Path(os.environ["RUNNER_TEMP"])/"model"
+          version="3cadd1ee6394adea1bd021217a0e650ede09a323"
+          snapshot_download("Supertone/supertonic-3",revision=version,local_dir=dst,max_workers=2,
+              allow_patterns=["LICENSE","config.json","onnx/*","voice_styles/*.json"])
+          (dst.parent/"proof"/"model.txt").write_text("Supertone/supertonic-3 "+version+"\n")
+          PY
+          "$PY" -B -u driver/scripts/ci/radio_endurance/readings.py "$OUT" 2>&1 | tee "$OUT/listen.txt"
+      - name: Exercise playback and reveal the scripts in one isolated browser
+        run: |
+          set -euo pipefail
+          umask 077
+          OUT="$RUNNER_TEMP/proof"
+          cd dashboard
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          pnpm exec playwright --version >> "$OUT/environment.txt"
+          cp ../driver/scripts/ci/radio_endurance/readings.cjs .reading-proof.cjs
+          node .reading-proof.cjs "$OUT"
+      - name: Save the readings and offline checks
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

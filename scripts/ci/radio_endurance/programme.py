@@ -31,44 +31,62 @@ def decode(path,ch=1):
     return np.frombuffer(media("-i",str(path),"-map","0:a:0","-ac",str(ch),"-ar","48000","-f","s16le","pipe:1"),dtype="<i2")
 def render(audio):
     lines=[];start=0
+    if dialogue:
+        clips=discussion.load_airfiles(out)
+        assert len(clips)==len(program)
     for i,(style,name,scene,title,words) in enumerate(program):
         then=time.monotonic()
         file=audio/f"evening_{i:02d}.mp3"
-        cli=[sys.executable,"-B","addons/radio/say_live.py","--model",str(model),"--style",style,"--threads","2","--lang","ko"]
-        scan=json.loads(subprocess.check_output(cli+["--check"],input=words.encode(),timeout=60))
-        assert not scan["refused"],scan
-        wav=subprocess.check_output(cli,input=words.encode(),timeout=90)
-        delay=(1300 if extended else 900) if i==0 else 125
-        pause=2.99 if extended and i==4 else .10
-        filters=f"highpass=f=75,loudnorm=I=-23:TP=-2:LRA=7,aresample=48000,adelay={delay}:all=1,apad=pad_dur={pause},asetpts=N/SR/TB"
-        spacing={}
-        if extended:
-            mono=media("-i","pipe:0","-af","highpass=f=75,loudnorm=I=-23:TP=-2:LRA=7,aresample=48000",
-                "-ac","1","-ar","48000","-f","s16le","pipe:1",content=wav)
-            pcm=np.frombuffer(mono,dtype="<i2")
-            hot=np.flatnonzero(np.abs(pcm.astype(np.int32))>=33)
-            assert hot.size>4800
-            first,last=int(hot[0]),int(hot[-1])+1
-            before=(1400 if i==0 else 440)*48
-            after=(2540 if i==4 else 650 if i==len(program)-1 else 170)*48
-            a=max(0,first-before);b=min(len(pcm),last+after)
-            quiet=np.r_[pcm[:a],pcm[b:]]
-            spacing=dict(leading=before,trailing=after,trimmed_samples=len(quiet),
-                max_removed=int(np.max(np.abs(quiet.astype(np.int32)),initial=0)))
-            assert spacing["max_removed"]<33
-            raw=np.pad(pcm[a:b],(before-(first-a),after-(b-last))).astype("<i2")
-            media("-f","s16le","-ac","1","-ar","48000","-i","pipe:0","-c:a","libmp3lame","-b:a","160k",str(file),
-                content=raw.tobytes())
+        if dialogue:
+            record,mp3=clips[i]
+            file.write_bytes(mp3)
+            file.chmod(0o600)
+            samples=decode(file)
+            assert len(samples)==record["samples"]
+            assert np.max(np.abs(samples))>1024
+            spacing={"unchanged_recording":True}
+            duration=len(samples)/48000
+            line=dict(index=i,spacing=spacing,style=style,speaker=name,title=title,scene=scene,text=words,
+                start=start,seconds=duration,file=file.name,sha256=record["sha256"],desk_recording=i)
+            line["slot"]=math.ceil(duration*30)/30
+            start+=line["slot"]
+            print(line,flush=True)
         else:
-            media("-i","pipe:0","-af",filters,"-ac","1","-ar","48000","-c:a","libmp3lame","-b:a","160k",str(file),content=wav)
-        raw=decode(file)
-        duration=len(raw)/48000
-        assert duration>4 and np.max(np.abs(raw))>1024
-        line=dict(index=i,spacing=spacing,style=style,speaker=name,title=title,scene=scene,text=words,start=start,seconds=duration,
-            file=file.name,sha256=hashlib.sha256(file.read_bytes()).hexdigest(),synthesis_seconds=round(time.monotonic()-then,3))
-        line["slot"]=math.ceil(duration*30)/30
-        start+=line["slot"]
-        print(line,flush=True)
+            cli=[sys.executable,"-B","addons/radio/say_live.py","--model",str(model),"--style",style,"--threads","2","--lang","ko"]
+            scan=json.loads(subprocess.check_output(cli+["--check"],input=words.encode(),timeout=60))
+            assert not scan["refused"],scan
+            wav=subprocess.check_output(cli,input=words.encode(),timeout=90)
+            delay=(1300 if extended else 900) if i==0 else 125
+            pause=2.99 if extended and i==4 else .10
+            filters=f"highpass=f=75,loudnorm=I=-23:TP=-2:LRA=7,aresample=48000,adelay={delay}:all=1,apad=pad_dur={pause},asetpts=N/SR/TB"
+            spacing={}
+            if extended:
+                mono=media("-i","pipe:0","-af","highpass=f=75,loudnorm=I=-23:TP=-2:LRA=7,aresample=48000",
+                    "-ac","1","-ar","48000","-f","s16le","pipe:1",content=wav)
+                pcm=np.frombuffer(mono,dtype="<i2")
+                hot=np.flatnonzero(np.abs(pcm.astype(np.int32))>=33)
+                assert hot.size>4800
+                first,last=int(hot[0]),int(hot[-1])+1
+                before=(1400 if i==0 else 440)*48
+                after=(2540 if i==4 else 650 if i==len(program)-1 else 170)*48
+                a=max(0,first-before);b=min(len(pcm),last+after)
+                quiet=np.r_[pcm[:a],pcm[b:]]
+                spacing=dict(leading=before,trailing=after,trimmed_samples=len(quiet),
+                    max_removed=int(np.max(np.abs(quiet.astype(np.int32)),initial=0)))
+                assert spacing["max_removed"]<33
+                raw=np.pad(pcm[a:b],(before-(first-a),after-(b-last))).astype("<i2")
+                media("-f","s16le","-ac","1","-ar","48000","-i","pipe:0","-c:a","libmp3lame","-b:a","160k",str(file),
+                    content=raw.tobytes())
+            else:
+                media("-i","pipe:0","-af",filters,"-ac","1","-ar","48000","-c:a","libmp3lame","-b:a","160k",str(file),content=wav)
+            raw=decode(file)
+            duration=len(raw)/48000
+            assert duration>4 and np.max(np.abs(raw))>1024
+            line=dict(index=i,spacing=spacing,style=style,speaker=name,title=title,scene=scene,text=words,start=start,seconds=duration,
+                file=file.name,sha256=hashlib.sha256(file.read_bytes()).hexdigest(),synthesis_seconds=round(time.monotonic()-then,3))
+            line["slot"]=math.ceil(duration*30)/30
+            start+=line["slot"]
+            print(line,flush=True)
         lines.append(line)
     (out/"script.json").write_text(json.dumps(lines,ensure_ascii=False,indent=2))
     return lines,math.ceil(start+.35)
@@ -126,7 +144,7 @@ async def exercise():
         cfg=t.data_dir/"station.toml"
         text=cfg.read_text()
         for src,dest in (("Receiver Test FM","MASC Radio"),("Multi-channel receiver tests","보이는 라디오 · 기술 시험 방송"),
-                         ("Main Stream","밤의 주파수"),("Main All Day","방송실의 두 사람" if extended else "새벽 산책"),("DJ Alpha","유진"),("DJ Beta","지호")):
+                         ("Main Stream","밤의 주파수"),("Main All Day","미완성 클럽" if dialogue else "방송실의 두 사람" if extended else "새벽 산책"),("DJ Alpha","유진"),("DJ Beta","지호")):
             text=text.replace(src,dest)
         if dialogue:text=text.replace("Guest Charlie","지호").replace('host-b = "지호"', 'host-b = "예비 진행자"')
         cfg.write_text(text)
@@ -215,7 +233,7 @@ async def exercise():
                     if extended:
                         routes=[asyncio.create_task(feature.receive(out,t.port,length,k)) for k in ("srt","rtmp")]
                 await asyncio.sleep(.45)
-                if sink and line["index"] in (0,5,11):
+                if sink and line["index"] in (0,len(turns)//2,len(turns)-1):
                     clients=await asyncio.to_thread(subprocess.check_output,["pactl","list","short","sink-inputs"])
                     (out/("devices-"+str(line["index"])+".txt")).write_bytes(clients)
                 s=await sample()

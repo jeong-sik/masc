@@ -65,14 +65,49 @@ def captions(out):
         assert len(hot)>500
         a,b=(start+int(hot[0]))/48000,(start+int(hot[-1])+1)/48000
         cues.append(dict(begin=a,end=b,speaker=turn["speaker"],text=turn["text"],title=turn["title"]))
-    stop=(cues[4]["end"],cues[5]["begin"])
-    assert stop[1]-stop[0]>2.80,stop
-    pause=next(span for span in recording["tv"]["intervals_s"]["silence"] if span[1]-span[0]>2
-               and span[0]>=stop[0]-.1 and span[1]<=stop[1]+.1)
-    vtt=["WEBVTT",""]
-    for i,cue in enumerate(cues):
-        vtt.extend([stamp(cue["begin"])+" --> "+stamp(cue["end"]),cue["speaker"]+" · "+cue["text"],""])
-        if i==4:vtt.extend([stamp(pause[0])+" --> "+stamp(pause[1]),"[두 사람이 잠시 쉬어 갑니다]",""])
+    if (out/"desk.json").exists():
+        import discussion
+        assert len(cues)==len(discussion.parts)
+        pause=None
+        subtitles=[]
+        # Coarse read-along boundaries only. Associate manually split clauses
+        # with nearby low-energy regions. No timing claim for individual words.
+        for group,(cue,labels) in enumerate(zip(cues,discussion.parts,strict=True)):
+            assert cue["text"]==" ".join(labels)
+            lo,hi=cue["begin"],cue["end"]
+            weights=np.array([sum(c.isalnum() for c in label) for label in labels])
+            targets=lo+np.cumsum(weights)[:-1]/sum(weights)*(hi-lo)
+            bins=len(pcm)//960
+            frames=pcm[:bins*960].reshape(-1,960)
+            level=np.sqrt(np.mean(frames**2,axis=1))
+            bs=[lo]
+            for i,t in enumerate(targets):
+                left=max(1,round(max(bs[-1]+.85,t-.47)*50))
+                right=min(len(level)-2,round(min(hi-.85*(len(targets)-i),t+.47)*50))
+                valid=np.arange(left,right+1)
+                assert len(valid)>0
+                cost=np.log1p(level[valid])+np.abs(valid/50-t)*1.85
+                at=int(valid[np.argmin(cost)])
+                bs.append((at+.5)/50)
+            bs.append(hi)
+            for i,label in enumerate(labels):
+                assert bs[i]+.75<bs[i+1] and len(label)<=26
+                subtitles.append(dict(begin=bs[i],end=bs[i+1],speaker=cue["speaker"],text=label,turn=group+1))
+        assert len(subtitles)==16
+        assert all(a["end"]<=b["begin"] for a,b in zip(subtitles,subtitles[1:]))
+        vtt=["WEBVTT",""]
+        for cue in subtitles:
+            vtt.extend([stamp(cue["begin"])+" --> "+stamp(cue["end"]),cue["speaker"]+" · "+cue["text"],""])
+        store(out/"phrases.json",subtitles)
+    else:
+        stop=(cues[4]["end"],cues[5]["begin"])
+        assert stop[1]-stop[0]>2.80,stop
+        pause=next(span for span in recording["tv"]["intervals_s"]["silence"] if span[1]-span[0]>2
+                   and span[0]>=stop[0]-.1 and span[1]<=stop[1]+.1)
+        vtt=["WEBVTT",""]
+        for i,cue in enumerate(cues):
+            vtt.extend([stamp(cue["begin"])+" --> "+stamp(cue["end"]),cue["speaker"]+" · "+cue["text"],""])
+            if i==4:vtt.extend([stamp(pause[0])+" --> "+stamp(pause[1]),"[두 사람이 잠시 쉬어 갑니다]",""])
     target=out/"episode.ko.vtt"
     target.write_text("\n".join(vtt)+"\n")
     movie=out/"episode.ko.mp4"
@@ -83,8 +118,16 @@ def captions(out):
     assert media=={k:packet_set(movie,k) for k in media}
     captions=subprocess.check_output(["ffmpeg","-nostdin","-loglevel","error","-xerror","-i",str(movie),
         "-map","0:s","-f","webvtt","pipe:1"]).decode()
-    assert all(s["text"] in captions for s in script) and "두 사람이 잠시" in captions
+    if pause is None:
+        got=[a for a in captions.splitlines() if " · " in a]
+        assert got==[s["speaker"]+" · "+s["text"] for s in subtitles]
+        def times(c):
+            return [sum(float(z)*k for z,k in zip(s.split(":"),(3600,60,1))) for line in c.splitlines() if " --> " in line for s in line.split(" --> ")]
+        a,b=times(captions),times(target.read_text())
+        assert len(a)==len(b)==len(subtitles)*2 and max(abs(x-y) for x,y in zip(a,b))<=.002
+    else:
+        assert all(s["text"] in captions for s in script) and "두 사람이 잠시" in captions
     (out/"readback.vtt").write_text(captions)
     store(out/"episode.json",dict(cues=cues,pause=pause,movie=digest(movie),source=digest(tv),
-        vtt=digest(target),packets=media,subtitles=len(cues)+1))
+        vtt=digest(target),packets=media,subtitles=len(subtitles) if pause is None else len(cues)+1))
     print("captions",media,pause,flush=True)

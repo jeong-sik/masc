@@ -91,7 +91,7 @@ module.exports=async function open(browser,site,out){
      report.turns.push({n,at,expected:line.title,speaker:line.speaker,...seen})
      const visible=await page.locator("#studio-screen").isVisible()
      if(visible)await page.locator("#studio-screen").screenshot({path:path.join(out,"listener-"+n+".png")})
-     if(n===3||n===6||n===9||n===12)await page.screenshot({path:path.join(out,"phone-"+n+".png"),fullPage:true})
+     if(script.length<=6||n===3||n===6||n===9||n===12)await page.screenshot({path:path.join(out,"phone-"+n+".png"),fullPage:true})
      await save()
    },
    async done(){

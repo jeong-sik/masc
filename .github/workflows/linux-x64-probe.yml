@@ -1229,6 +1229,9 @@ jobs:
     name: Measure the public receiver and fallback at playback
     runs-on: ubuntu-24.04
     timeout-minutes: 32
+    permissions:
+      contents: read
+      actions: read
     env:
       SOURCE: ${{ inputs.candidate_sha }}
     steps:
@@ -1261,8 +1264,20 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
           { node --version; "$RUNNER_TEMP/radio/bin/python" --version; pnpm exec playwright --version; ffmpeg -version; } > "$RUNNER_TEMP/proof/environment.txt"
+      - name: Load the five recordings that already passed the rehearsal desk
+        if: inputs.target == 'radio-dialogue'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/52805063798" --jq .conclusion)" = success
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18264165257" --jq .digest)" = "sha256:e8fe5153c554949d0ba7454a7b1e9116dae9d0afd601bde6835ed20b0dc0492e"
+          gh run download 52805063798 --repo "$GITHUB_REPOSITORY" --name "opening-57c64d0c67bf7795402129604be8e8bc876c06ef" --dir "$RUNNER_TEMP/desk"
+          test "$(head -1 "$RUNNER_TEMP/desk/source.txt")" = "57c64d0c67bf7795402129604be8e8bc876c06ef"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --only-binary=:all: numpy==2.3.5
+          "$RUNNER_TEMP/radio/bin/python" -m pip freeze >> "$RUNNER_TEMP/proof/environment.txt"
       - name: Prepare the station's speech model in the disposable runner
-        if: inputs.target == 'radio-programme' || inputs.target == 'radio-feature' || inputs.target == 'radio-dialogue'
+        if: inputs.target == 'radio-programme' || inputs.target == 'radio-feature'
         env:
           HF_HUB_DISABLE_XET: "1"
           HF_HUB_DISABLE_TELEMETRY: "1"

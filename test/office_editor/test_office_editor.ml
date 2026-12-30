@@ -49,9 +49,10 @@ let reads ~authorization = admitted (O.admit_read ~secret ~masc ~authorization ~
 let told = function
   | Ok (_, O.Being_edited) -> "being edited"
   | Ok (_, O.Closed_unchanged) -> "closed unchanged"
-  | Ok (_, O.Saved { file; at; still_open }) ->
-    Printf.sprintf "saved %s at %.3f, still open %b" (Uri.to_string file) at still_open
-  | Ok (_, O.Not_saved { still_open }) -> Printf.sprintf "not saved, still open %b" still_open
+  | Ok (_, O.Saved { file; edited_at; still_open }) ->
+    Printf.sprintf "saved %s of %.3f, still open %b" (Uri.to_string file) edited_at still_open
+  | Ok (_, O.Not_saved { edited_at; still_open }) ->
+    Printf.sprintf "not saved of %.3f, still open %b" edited_at still_open
   | Error refusal -> O.refusal_to_string refusal
 ;;
 
@@ -142,11 +143,11 @@ let saved_at url status =
 let the_file_comes_from_the_known_editor () =
   same
     "the path and query of the message, at the editor masc knows"
-    "saved http://127.0.0.1:8080/cache/files/a/output.xlsx?md5=x&expires=1 at 60.250, still open true"
+    "saved http://127.0.0.1:8080/cache/files/a/output.xlsx?md5=x&expires=1 of 60.250, still open true"
     (hears (saved_at "http://elsewhere.example/cache/files/a/output.xlsx?md5=x&expires=1" 6));
   same
     "a user name in the message goes nowhere"
-    "saved http://127.0.0.1:8080/output.xlsx at 60.250, still open false"
+    "saved http://127.0.0.1:8080/output.xlsx of 60.250, still open false"
     (hears (saved_at "http://name:word@elsewhere.example:99/output.xlsx" 2));
   same
     "an address without a path of its own"
@@ -155,16 +156,21 @@ let the_file_comes_from_the_known_editor () =
 ;;
 
 let each_status_has_one_meaning () =
-  let status number = hears (Printf.sprintf {|{"key":"key-1","status":%d}|} number) in
+  let status number =
+    hears
+      (Printf.sprintf
+         {|{"key":"key-1","status":%d,"lastsave":"1970-01-01T00:01:00.250Z"}|}
+         number)
+  in
   same "1" "being edited" (status 1);
-  same "3" "not saved, still open false" (status 3);
+  same "3" "not saved of 60.250, still open false" (status 3);
   same "4" "closed unchanged" (status 4);
-  same "7" "not saved, still open true" (status 7);
+  same "7" "not saved of 60.250, still open true" (status 7);
   same "5" (refused (O.Unreadable "status 5 has no meaning here")) (status 5);
   same "a save without a file" (refused (O.Unreadable "it names no saved file")) (status 2);
   same
     "a save without its time"
-    (refused (O.Unreadable "it does not say when the file was saved"))
+    (refused (O.Unreadable "it does not say when the file was edited"))
     (hears {|{"key":"key-1","status":6,"url":"http://127.0.0.1:8080/output.xlsx"}|})
 ;;
 

@@ -3,12 +3,20 @@ type outcome =
   | Failed of string
   | Unchanged
 
-type row =
-  { at : float
-  ; document : Agent_core_sha256.t
-  ; editor_name : string
+type save =
+  { edited_at : float
   ; still_open : bool
   ; outcome : outcome
+  }
+
+type event =
+  | Opened
+  | Closed
+  | File of save
+
+type t =
+  { being_edited : bool
+  ; saves : save list
   }
 
 let dirname = Masc_entry.(name Office_edits)
@@ -19,50 +27,72 @@ let path ~base_path (edit : Office_editor.edit) =
     (edit.key ^ ".jsonl")
 ;;
 
-let row_to_json row =
-  let outcome =
-    match row.outcome with
-    | Saved attachment -> "saved", `String (Agent_core_sha256.to_hex attachment)
-    | Failed detail -> "failed", `String detail
-    | Unchanged -> "unchanged", `Bool true
+let save_fields { edited_at; still_open; outcome } =
+  [ "edited_at", `Float edited_at
+  ; "still_open", `Bool still_open
+  ; (match outcome with
+     | Saved attachment -> "saved", `String (Agent_core_sha256.to_hex attachment)
+     | Failed detail -> "failed", `String detail
+     | Unchanged -> "unchanged", `Bool true)
+  ]
+;;
+
+let row_to_json ~heard_at (edit : Office_editor.edit) event =
+  let event =
+    match event with
+    | Opened -> [ "event", `String "opened" ]
+    | Closed -> [ "event", `String "closed" ]
+    | File save -> ("event", `String "file") :: save_fields save
   in
   `Assoc
-    [ "at", `Float row.at
-    ; "document", `String (Agent_core_sha256.to_hex row.document)
-    ; "editor_name", `String row.editor_name
-    ; "still_open", `Bool row.still_open
-    ; outcome
-    ]
+    ([ "heard_at", `Float heard_at
+     ; "document", `String (Agent_core_sha256.to_hex edit.document)
+     ; "editor_name", `String edit.editor_name
+     ]
+     @ event)
 ;;
 
-let digest_field json name =
-  Result.bind (Json_decode_fields.required_string_field json name) (fun hex ->
-    Agent_core_sha256.of_hex hex
-    |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
-      name ^ " is not a SHA-256 digest"))
+let time_field json name =
+  Result.bind
+    (Json_decode_fields.required_nullable_float_field json name)
+    (Option.to_result ~none:(name ^ " is null"))
 ;;
 
-let row_of_json json =
+let save_of_json json =
   let open Result.Syntax in
-  let* at = Json_decode_fields.required_nullable_float_field json "at" in
-  let* at = Option.to_result ~none:"at is null" at in
-  let* document = digest_field json "document" in
-  let* editor_name = Json_decode_fields.required_string_field json "editor_name" in
+  let* edited_at = time_field json "edited_at" in
   let* still_open = Json_decode_fields.required_bool_field json "still_open" in
   let* outcome =
     let field name = Json_decode_fields.member name json in
     match field "saved", field "failed", field "unchanged" with
-    | `String _, `Null, `Null ->
-      Result.map (fun digest -> Saved digest) (digest_field json "saved")
+    | `String hex, `Null, `Null ->
+      Agent_core_sha256.of_hex hex
+      |> Result.map (fun digest -> Saved digest)
+      |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+        "saved is not a SHA-256 digest")
     | `Null, `String detail, `Null -> Ok (Failed detail)
     | `Null, `Null, `Bool true -> Ok Unchanged
-    | _, _, _ -> Error "a row is one of saved, failed and unchanged"
+    | _, _, _ -> Error "a file is one of saved, failed and unchanged"
   in
-  Ok { at; document; editor_name; still_open; outcome }
+  Ok { edited_at; still_open; outcome }
 ;;
 
-let append ~base_path ~edit row =
-  let line = Yojson.Safe.to_string (row_to_json row) ^ "\n" in
+let row_of_json json =
+  let open Result.Syntax in
+  let* heard_at = time_field json "heard_at" in
+  let* event =
+    let* name = Json_decode_fields.required_string_field json "event" in
+    match name with
+    | "opened" -> Ok Opened
+    | "closed" -> Ok Closed
+    | "file" -> Result.map (fun save -> File save) (save_of_json json)
+    | other -> Error ("an unknown event: " ^ other)
+  in
+  Ok (heard_at, event)
+;;
+
+let append ~base_path ~edit ~heard_at event =
+  let line = Yojson.Safe.to_string (row_to_json ~heard_at edit event) ^ "\n" in
   match
     Fs_compat.append_private_jsonl_durable_stable_result (path ~base_path edit) line
     |> Fs_compat.private_jsonl_cursor_success_receipt
@@ -79,12 +109,32 @@ let append ~base_path ~edit row =
   | Error error -> Error (Fs_compat.private_jsonl_transaction_error_to_string error)
 ;;
 
-(* The last save of an open editor and the save of its closing are two requests,
-   and the larger file can arrive second. *)
-let in_order earlier later =
-  match Bool.compare later.still_open earlier.still_open with
-  | 0 -> Float.compare earlier.at later.at
-  | open_first -> open_first
+(* A file that masc fetched while the editor opened again is appended after
+   that opening, though masc heard of it before. *)
+let of_rows rows =
+  let events =
+    List.stable_sort (fun (earlier, _) (later, _) -> Float.compare earlier later) rows
+    |> List.map snd
+  in
+  let being_edited =
+    List.fold_left
+      (fun before event ->
+         match event with
+         | Opened -> true
+         | Closed | File { still_open = false; _ } -> false
+         | File { still_open = true; _ } -> before)
+      false
+      events
+  in
+  let saves =
+    List.filter_map
+      (function
+        | Opened | Closed -> None
+        | File save -> Some save)
+      events
+    |> List.stable_sort (fun earlier later -> Float.compare earlier.edited_at later.edited_at)
+  in
+  { being_edited; saves }
 ;;
 
 let read ~base_path ~edit =
@@ -94,7 +144,7 @@ let read ~base_path ~edit =
     |> Result.map_error Fs_compat.private_jsonl_transaction_error_to_string
   in
   let rec rows line read = function
-    | [] | [ "" ] -> Ok (List.stable_sort in_order (List.rev read))
+    | [] | [ "" ] -> Ok (of_rows (List.rev read))
     | text :: rest ->
       let* row =
         Result.bind (Json_util.parse text) row_of_json

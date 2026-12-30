@@ -64,16 +64,21 @@ val edit_of_ticket : secret:Secret.t -> string -> (edit, refusal) result
     way. *)
 
 type news =
-  | Being_edited
-  | Closed_unchanged
+  | Being_edited  (** Someone joined the edit, for the first time or again. *)
+  | Closed_unchanged  (** Nobody is left and nothing was typed. *)
   | Saved of
       { file : Uri.t
             (** At the editor that masc knows, whatever server the message
                 names. *)
-      ; at : float  (** When the editor saved it, by the editor's clock. *)
+      ; edited_at : float
+            (** The last change in the file, by the editor's clock. Saving the
+                same content again gives the same time. *)
       ; still_open : bool
       }
-  | Not_saved of { still_open : bool }
+  | Not_saved of
+      { edited_at : float
+      ; still_open : bool
+      }
       (** The editor could not write the file. What was typed is not in masc. *)
 
 val news :

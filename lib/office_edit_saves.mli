@@ -1,4 +1,4 @@
-(** What became of each edit of an Excel file, one append-only file per edit
+(** What masc heard of each edit of an Excel file, one append-only file per edit
     in [<base>/.masc/office_edits]. A row names the attachment the edit started
     from, the one a save made of it, and who opened the edit. The files stay:
     nothing else says where an edited copy came from. *)
@@ -6,26 +6,42 @@
 type outcome =
   | Saved of Agent_core_sha256.t  (** The new attachment. *)
   | Failed of string  (** Why no attachment was made. *)
-  | Unchanged  (** What the editor holds is the original, so there is no copy. *)
+  | Unchanged  (** The file is the original, so there is no copy. *)
 
-type row =
-  { at : float
-    (** When the editor saved the file, by the editor's clock; for a row without
-        a file, when masc heard of it. *)
-  ; document : Agent_core_sha256.t
-  ; editor_name : string
+type save =
+  { edited_at : float  (** {!Office_editor.news}: by the editor's clock. *)
   ; still_open : bool  (** Saved from an editor that stays open. *)
   ; outcome : outcome
   }
 
-val append : base_path:string -> edit:Office_editor.edit -> row -> (unit, string) result
+type event =
+  | Opened
+  | Closed  (** With nothing typed, so without a file. *)
+  | File of save
 
-val read : base_path:string -> edit:Office_editor.edit -> (row list, string) result
-(** In the order the editor saved, whatever order masc received the files in.
-    Rows of the closed editor come last: the edit is over when there is one,
-    and a failed one may be followed by another when the editor tries again. *)
+type t =
+  { being_edited : bool
+    (** What masc heard last of the editor, by the time it heard it. A lost
+        connection closes the editor and coming back opens it again, so [false]
+        is not the end of the edit. *)
+  ; saves : save list
+    (** By the last change in the file, then by when masc heard of it: the
+        larger of two files can arrive second. *)
+  }
 
-val row_to_json : row -> Yojson.Safe.t
+val append
+  :  base_path:string
+  -> edit:Office_editor.edit
+  -> heard_at:float
+     (** When the message came, by masc's clock, and not when its file was
+         fetched. *)
+  -> event
+  -> (unit, string) result
+
+val read : base_path:string -> edit:Office_editor.edit -> (t, string) result
+
+val save_fields : save -> (string * Yojson.Safe.t) list
+(** [edited_at], [still_open], and one of [saved], [failed] and [unchanged]. *)
 
 val dirname : string
 (** The directory the files sit in below [<base>/.masc]. *)

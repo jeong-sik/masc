@@ -35,6 +35,10 @@ let connection () =
    editor there would receive them. *)
 let connection_for_dashboard () =
   match connection (), Server_request_authority.current () with
+  | Connected _, (Some _ | None)
+    when Option.is_some (Runtime_account_access.current_multi_account_zone ()) ->
+    (* The table of an account server refuses the host the editor calls. *)
+    Misconfigured "a server with accounts does not open workbooks for editing"
   | Connected { editor; _ }, Some authority
     when String.equal editor.origin.authority.host (Server_request_authority.host authority) ->
     Misconfigured
@@ -120,14 +124,14 @@ let start_edit state request reqd =
        | Error error -> unreadable request reqd error
        | Ok None -> refuse request reqd `Not_found "attachment not found"
        | Ok (Some meta) ->
-         (match meta.content, Attachments.authorize_http_read_meta ~store ~meta with
-          | (Attachment_store.Known _ | Attachment_store.Opaque_binary), Error error ->
-            unreadable request reqd error
-          | (Attachment_store.Known _ | Attachment_store.Opaque_binary), Ok false ->
-            refuse request reqd `Forbidden "this attachment is not yours to read"
-          | Attachment_store.Known (Attachment_store.Document Document_format.Xlsx), Ok true ->
+         (match Attachments.authorize_http_read_meta ~store ~meta with
+          | Error error -> unreadable request reqd error
+          | Ok false -> refuse request reqd `Forbidden "this attachment is not yours to read"
+          | Ok true
+            when meta.content
+                 = Attachment_store.Known (Attachment_store.Document Document_format.Xlsx) ->
             started connected request reqd meta
-          | (Attachment_store.Known _ | Attachment_store.Opaque_binary), Ok true ->
+          | Ok true ->
             refuse request reqd `Unsupported_media_type "only .xlsx files open for editing")))
 ;;
 
@@ -176,28 +180,32 @@ let serve_document request reqd =
               reqd))
 ;;
 
-(* Each row with the attachment it made, to show and to post. *)
-let described_saves ~base_path edit =
-  let open Result.Syntax in
-  let* rows = Office_edit_saves.read ~base_path ~edit in
-  let store = Attachment_store.create ~base_path in
-  let attachment (row : Office_edit_saves.row) =
-    match row.outcome with
-    | Office_edit_saves.Failed _ | Office_edit_saves.Unchanged -> Ok `Null
+(* A copy that cannot be read says so in its own place and hides no other. *)
+let described_save store (save : Office_edit_saves.save) =
+  let attachment =
+    match save.outcome with
+    | Office_edit_saves.Failed _ | Office_edit_saves.Unchanged -> []
     | Office_edit_saves.Saved sha256 ->
-      Attachment_store.get_meta_by_sha256 store ~sha256
-      |> Result.map (Option.fold ~none:`Null ~some:Attachment_store.meta_to_wire_json)
-      |> Result.map_error Attachment_store.get_error_to_string
+      (match Attachment_store.get_meta_by_sha256 store ~sha256 with
+       | Ok (Some meta) -> [ "attachment", Attachment_store.meta_to_wire_json meta ]
+       | Ok None -> [ "attachment_error", `String "the saved attachment is gone" ]
+       | Error error ->
+         Log.Server.error
+           "an edited copy was not read: %s"
+           (Attachment_store.get_error_to_string error);
+         [ "attachment_error", `String "the saved attachment could not be read" ])
   in
-  let rec described done_ = function
-    | [] -> Ok (List.rev done_)
-    | row :: rest ->
-      let* attachment = attachment row in
-      described
-        (`Assoc [ "row", Office_edit_saves.row_to_json row; "attachment", attachment ] :: done_)
-        rest
-  in
-  described [] rows
+  `Assoc (Office_edit_saves.save_fields save @ attachment)
+;;
+
+let described ~base_path edit =
+  Office_edit_saves.read ~base_path ~edit
+  |> Result.map (fun ({ being_edited; saves } : Office_edit_saves.t) ->
+    let store = Attachment_store.create ~base_path in
+    `Assoc
+      [ "being_edited", `Bool being_edited
+      ; "saves", `List (List.map (described_save store) saves)
+      ])
 ;;
 
 let list_saves state request reqd =
@@ -213,12 +221,12 @@ let list_saves state request reqd =
       | Error refusal -> not_admitted request reqd refusal
       | Ok edit ->
         (match
-           Systhread_host.run ~label:__FUNCTION__ (fun () -> described_saves ~base_path edit)
+           Systhread_host.run ~label:__FUNCTION__ (fun () -> described ~base_path edit)
          with
          | Error detail ->
            Log.Server.error "the saves of an edit were not read: %s" detail;
            refuse request reqd `Service_unavailable "the saves of this edit could not be read"
-         | Ok saves -> answer request reqd (`Assoc [ "saves", `List saves ])))
+         | Ok saves -> answer request reqd saves))
 ;;
 
 let http_ok = 200
@@ -273,55 +281,61 @@ let ask_again request reqd =
   refuse request reqd `Service_unavailable "the saved file was not kept"
 ;;
 
-let recorded ~base_path ~at ~still_open (edit : Office_editor.edit) outcome =
-  let row : Office_edit_saves.row =
-    { at; document = edit.document; editor_name = edit.editor_name; still_open; outcome }
-  in
+let recorded ~base_path ~heard_at edit event =
   match
     Systhread_host.run ~label:__FUNCTION__ (fun () ->
-      Office_edit_saves.append ~base_path ~edit row)
+      Office_edit_saves.append ~base_path ~edit ~heard_at event)
   with
   | Ok () -> true
   | Error detail ->
-    Log.Server.error "a save of an edited workbook was not recorded: %s" detail;
+    Log.Server.error "what the editor said of a workbook was not recorded: %s" detail;
     false
 ;;
 
 let hear_news request reqd =
+  let heard_at = Time_compat.now () in
   with_ticket
     ~prefix:Office_editor.saves_prefix
     request
     reqd
     (fun { secret; editor; masc = _ } ~base_path ~ticket ->
+       (* The editor warns its reader when masc does not hear that it opened. *)
+       let heard_when_recorded edit event =
+         if recorded ~base_path ~heard_at edit event
+         then heard request reqd
+         else ask_again request reqd
+       in
        match Office_editor.news ~secret ~editor ~authorization:(authorization request) ~ticket with
        | Error refusal ->
          Log.Server.warn
            "a message about an edited workbook was refused: %s"
            (Office_editor.refusal_to_string refusal);
          not_admitted request reqd refusal
-       | Ok (_, Office_editor.Being_edited) -> heard request reqd
+       | Ok (edit, Office_editor.Being_edited) ->
+         heard_when_recorded edit Office_edit_saves.Opened
        | Ok (edit, Office_editor.Closed_unchanged) ->
-         let at = Time_compat.now () in
-         if recorded ~base_path ~at ~still_open:false edit Office_edit_saves.Unchanged
-         then heard request reqd
-         else ask_again request reqd
-       | Ok (edit, Office_editor.Not_saved { still_open }) ->
+         heard_when_recorded edit Office_edit_saves.Closed
+       | Ok (edit, Office_editor.Not_saved { edited_at; still_open }) ->
          let detail = "the editor could not write the file" in
          Log.Server.error "an edited workbook was not saved: %s" detail;
-         let at = Time_compat.now () in
          let (_ : bool) =
-           recorded ~base_path ~at ~still_open edit (Office_edit_saves.Failed detail)
+           recorded
+             ~base_path
+             ~heard_at
+             edit
+             (Office_edit_saves.File
+                { edited_at; still_open; outcome = Office_edit_saves.Failed detail })
          in
          not_heard request reqd
-       | Ok (edit, Office_editor.Saved { file; at; still_open }) ->
+       | Ok (edit, Office_editor.Saved { file; edited_at; still_open }) ->
          let outcome = taken_from_the_editor ~base_path edit file in
-         let recorded = recorded ~base_path ~at ~still_open edit outcome in
+         let event = Office_edit_saves.File { edited_at; still_open; outcome } in
          (match outcome with
-          | (Office_edit_saves.Saved _ | Office_edit_saves.Unchanged) when recorded ->
-            heard request reqd
-          | Office_edit_saves.Saved _ | Office_edit_saves.Unchanged -> ask_again request reqd
+          | Office_edit_saves.Saved _ | Office_edit_saves.Unchanged ->
+            heard_when_recorded edit event
           | Office_edit_saves.Failed detail ->
             Log.Server.error "an edited workbook was not saved: %s" detail;
+            let (_ : bool) = recorded ~base_path ~heard_at edit event in
             ask_again request reqd))
 ;;
 

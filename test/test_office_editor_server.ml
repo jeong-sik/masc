@@ -87,33 +87,57 @@ let ok = function
   | Error detail -> Alcotest.fail detail
 ;;
 
-let saves_are_read_in_order () =
+let shown ({ being_edited; saves } : Saves.t) =
+  let save ({ edited_at; still_open; outcome } : Saves.save) =
+    Printf.sprintf
+      "%s of %.0f%s"
+      (match outcome with
+       | Saves.Saved _ -> "a copy"
+       | Saves.Failed _ -> "a failure"
+       | Saves.Unchanged -> "the original")
+      edited_at
+      (if still_open then "" else " from closing")
+  in
+  (if being_edited then "being edited" else "closed") :: List.map save saves
+;;
+
+let recorded ~base_path ~edit = shown (ok (Saves.read ~base_path ~edit))
+let same = Alcotest.(check (list string))
+let copy = Saves.Saved (Agent_core_sha256.digest_string "the edited workbook")
+
+(* Each event with the time masc heard of it, in the order masc wrote it. *)
+let after events =
   with_base (fun base_path ->
-    let rows edit =
-      List.map
-        (fun row -> Yojson.Safe.to_string (Saves.row_to_json row))
-        (ok (Saves.read ~base_path ~edit))
-    in
-    let same = Alcotest.(check (list string)) in
-    let row at outcome : Saves.row =
-      { at
-      ; document = edit.document
-      ; editor_name = edit.editor_name
-      ; still_open = true
-      ; outcome
-      }
-    in
-    let first = row 1. (Saves.Failed "the editor answered 500 for the saved file") in
-    let second = row 2. (Saves.Saved (Agent_core_sha256.digest_string "the edited workbook")) in
-    (* The clock of a closing without a file is masc's, which may be behind. *)
-    let last = { (row 0. Saves.Unchanged) with still_open = false } in
-    same "nothing saved yet" [] (rows edit);
-    List.iter (fun row -> ok (Saves.append ~base_path ~edit row)) [ last; second; first ];
-    same
-      "as the editor saved, though the closing arrived first"
-      (List.map (fun row -> Yojson.Safe.to_string (Saves.row_to_json row)) [ first; second; last ])
-      (rows edit);
-    same "another edit has its own" [] (rows { edit with key = "key-2" }))
+    List.iter
+      (fun (heard_at, event) -> ok (Saves.append ~base_path ~edit ~heard_at event))
+      events;
+    same "another edit has its own" [ "closed" ] (recorded ~base_path ~edit:{ edit with key = "key-2" });
+    recorded ~base_path ~edit)
+;;
+
+let file ?(still_open = true) edited_at outcome = Saves.File { edited_at; still_open; outcome }
+
+let the_newest_save_is_the_one_edited_last () =
+  same "nothing heard yet" [ "closed" ] (after []);
+  same
+    "the closing file arrived before a larger one saved earlier"
+    [ "closed"; "a copy of 5"; "a copy of 9 from closing" ]
+    (after [ 1., Saves.Opened; 4., file ~still_open:false 9. copy; 3., file 5. copy ]);
+  same
+    "saving again after a failure changes nothing in the file"
+    [ "being edited"; "a failure of 5"; "a copy of 5" ]
+    (after [ 1., Saves.Opened; 6., file 5. (Saves.Failed "no file"); 7., file 5. copy ])
+;;
+
+let an_edit_opens_again () =
+  same
+    "the connection was lost before anything was typed"
+    [ "being edited"; "a copy of 5" ]
+    (after [ 1., Saves.Opened; 2., Saves.Closed; 3., Saves.Opened; 6., file 5. copy ]);
+  same
+    "it opened again while masc fetched the closing file"
+    [ "being edited"; "a copy of 5 from closing" ]
+    (after [ 1., Saves.Opened; 7., Saves.Opened; 6., file ~still_open:false 5. copy ])
 ;;
 
 (* A workbook as small as the attachment store takes, told apart by [note]. *)
@@ -277,13 +301,9 @@ let report_a_save ~router ~ticket ~editing status =
          [ "key", `String editing.Office_editor.key
          ; "status", `Int status
          ; "url", `String "http://127.0.0.1:1/cache/output.xlsx"
-         ; "lastsave", `String "2026-12-30T11:00:00.000Z"
+         ; "lastsave", `String "1970-01-01T00:01:00.000Z"
          ])
   |> fst
-;;
-
-let outcomes ~base_path ~edit =
-  List.map (fun (row : Saves.row) -> row.still_open, row.outcome) (ok (Saves.read ~base_path ~edit))
 ;;
 
 let the_editor_reads_the_workbook env () =
@@ -304,8 +324,8 @@ let a_save_becomes_a_new_attachment env () =
   let edited = workbook "edited" in
   with_edit env (200, edited) (fun ~base_path ~store ~edit ~ticket ~router ->
     Alcotest.(check int) "heard" 200 (report_a_save ~router ~ticket ~editing:edit 6);
-    match outcomes ~base_path ~edit with
-    | [ (true, Saves.Saved copy) ] ->
+    match (ok (Saves.read ~base_path ~edit)).saves with
+    | [ { still_open = true; outcome = Saves.Saved copy; edited_at = _ } ] ->
       let bytes sha256 = Result.get_ok (Attachment_store.get_bytes_by_sha256 store ~sha256) in
       Alcotest.(check (option string)) "the copy" (Some edited) (bytes copy);
       Alcotest.(check (option string)) "the original" (Some original) (bytes edit.document)
@@ -315,9 +335,7 @@ let a_save_becomes_a_new_attachment env () =
 let a_save_of_the_original_leaves_it_alone env () =
   with_edit env (200, original) (fun ~base_path ~store ~edit ~ticket ~router ->
     Alcotest.(check int) "heard" 200 (report_a_save ~router ~ticket ~editing:edit 2);
-    (match outcomes ~base_path ~edit with
-     | [ (false, Saves.Unchanged) ] -> ()
-     | _ -> Alcotest.fail "the edit ends without a copy");
+    same "no copy" [ "closed"; "the original of 60 from closing" ] (recorded ~base_path ~edit);
     match Attachment_store.get_meta_by_sha256 store ~sha256:edit.document with
     | Ok (Some { retention = Attachment_store.Ephemeral _; _ }) -> ()
     | Ok (Some _ | None) | Error _ -> Alcotest.fail "the original is kept as it was")
@@ -329,9 +347,27 @@ let a_file_that_did_not_come_is_asked_for_again env () =
       "a server error, so the editor sends it again"
       503
       (report_a_save ~router ~ticket ~editing:edit 2);
-    match outcomes ~base_path ~edit with
-    | [ (false, Saves.Failed _) ] -> ()
-    | _ -> Alcotest.fail "the failure is on record")
+    same "on record" [ "closed"; "a failure of 60 from closing" ] (recorded ~base_path ~edit))
+;;
+
+(* What the editor's server sends when a connection is lost and comes back
+   before anything is typed, and when it can write the file only the second
+   time. *)
+let an_edit_goes_on_after_a_lost_connection env () =
+  with_edit env (200, workbook "edited") (fun ~base_path ~store:_ ~edit ~ticket ~router ->
+    let report status =
+      Alcotest.(check int)
+        (Printf.sprintf "status %d is heard" status)
+        200
+        (report_a_save ~router ~ticket ~editing:edit status)
+    in
+    List.iter report [ 1; 4 ];
+    same "nobody is there" [ "closed" ] (recorded ~base_path ~edit);
+    List.iter report [ 1; 7; 6 ];
+    same
+      "back, and saved at the second try"
+      [ "being edited"; "a failure of 60"; "a copy of 60" ]
+      (recorded ~base_path ~edit))
 ;;
 
 let () =
@@ -347,7 +383,10 @@ let () =
       ; ( "ingress"
         , [ case "the editor's host reaches two addresses" the_editors_host_reaches_two_addresses ]
         )
-      ; "saves", [ case "saves are read in order" saves_are_read_in_order ]
+      ; ( "saves"
+        , [ case "the newest save is the one edited last" the_newest_save_is_the_one_edited_last
+          ; case "an edit opens again" an_edit_opens_again
+          ] )
       ; ( "routes"
         , [ case "the editor reads the workbook" (the_editor_reads_the_workbook env)
           ; case "a save becomes a new attachment" (a_save_becomes_a_new_attachment env)
@@ -355,6 +394,9 @@ let () =
           ; case
               "a file that did not come is asked for again"
               (a_file_that_did_not_come_is_asked_for_again env)
+          ; case
+              "an edit goes on after a lost connection"
+              (an_edit_goes_on_after_a_lost_connection env)
           ] )
       ])
 ;;

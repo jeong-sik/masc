@@ -185,10 +185,13 @@ type news =
   | Closed_unchanged
   | Saved of
       { file : Uri.t
-      ; at : float
+      ; edited_at : float
       ; still_open : bool
       }
-  | Not_saved of { still_open : bool }
+  | Not_saved of
+      { edited_at : float
+      ; still_open : bool
+      }
 
 let saved_file ~editor fields =
   match text_field fields "url" with
@@ -208,22 +211,27 @@ let news ~secret ~editor ~authorization ~ticket =
   if not (holds fields "key" edit.key)
   then Error Another_edit
   else (
+    let edited_at () =
+      Option.bind (text_field fields "lastsave") Time_codec.parse_rfc3339_opt
+      |> Option.to_result ~none:(Unreadable "it does not say when the file was edited")
+    in
     let saved ~still_open =
       let* file = saved_file ~editor fields in
-      let* at =
-        Option.bind (text_field fields "lastsave") Time_codec.parse_rfc3339_opt
-        |> Option.to_result ~none:(Unreadable "it does not say when the file was saved")
-      in
-      Ok (Saved { file; at; still_open })
+      let* edited_at = edited_at () in
+      Ok (Saved { file; edited_at; still_open })
+    in
+    let not_saved ~still_open =
+      let* edited_at = edited_at () in
+      Ok (Not_saved { edited_at; still_open })
     in
     let* news =
       match List.assoc_opt "status" fields with
       | Some (`Int 1) -> Ok Being_edited
       | Some (`Int 2) -> saved ~still_open:false
-      | Some (`Int 3) -> Ok (Not_saved { still_open = false })
+      | Some (`Int 3) -> not_saved ~still_open:false
       | Some (`Int 4) -> Ok Closed_unchanged
       | Some (`Int 6) -> saved ~still_open:true
-      | Some (`Int 7) -> Ok (Not_saved { still_open = true })
+      | Some (`Int 7) -> not_saved ~still_open:true
       | Some (`Int other) -> Error (Unreadable (Printf.sprintf "status %d has no meaning here" other))
       | Some _ | None -> Error (Unreadable "it has no status")
     in

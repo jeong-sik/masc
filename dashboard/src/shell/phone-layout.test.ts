@@ -248,15 +248,35 @@ describe('phone layout', () => {
     } finally { stopDesktop() }
   })
 
-  it('tracks visualViewport resize and orientationchange events and releases both on disposal', () => {
-    const visualViewport = new EventTarget()
+  it('ignores iOS WebKit pinch-zoom resizes while tracking real orientationchange/resize and releasing listeners on disposal', () => {
+    const visualViewport = Object.assign(new EventTarget(), { scale: 1 })
+    vi.stubGlobal('screen', { width: 820, height: 1180 })
+    vi.stubGlobal('devicePixelRatio', 2)
+    vi.stubGlobal('visualViewport', visualViewport)
+    vi.stubGlobal('innerWidth', 820)
+    vi.stubGlobal('innerHeight', 1180)
+
+    // Pinch-zoom on iPad portrait (820px -> 410px at scale=2) must NOT flip to mobile shell.
+    const stopTablet = installViewportListener()
+    try {
+      expect(isMobileViewport.value).toBe(false)
+      visualViewport.scale = 2
+      vi.stubGlobal('innerWidth', 410)
+      vi.stubGlobal('innerHeight', 590)
+      visualViewport.dispatchEvent(new Event('resize'))
+      window.dispatchEvent(new Event('resize'))
+      expect(viewportWidth.value).toBe(820)
+      expect(isMobileViewport.value).toBe(false)
+    } finally { stopTablet() }
+
+    // Pinch-zoom on iPhone landscape (844px -> 384px at scale=2.2) must NOT flip isPhoneOnItsSide off.
+    visualViewport.scale = 1
     vi.stubGlobal('screen', { width: 390, height: 844 })
     vi.stubGlobal('devicePixelRatio', 1)
-    vi.stubGlobal('visualViewport', visualViewport)
     vi.stubGlobal('innerWidth', 390)
     vi.stubGlobal('innerHeight', 844)
 
-    const stop = installViewportListener()
+    const stopPhone = installViewportListener()
     try {
       vi.stubGlobal('innerWidth', 844)
       vi.stubGlobal('innerHeight', 390)
@@ -265,20 +285,30 @@ describe('phone layout', () => {
       expect(viewportHeight.value).toBe(390)
       expect(isPhoneOnItsSide.value).toBe(true)
 
-      vi.stubGlobal('innerWidth', 390)
-      vi.stubGlobal('innerHeight', 620)
+      visualViewport.scale = 2.2
+      vi.stubGlobal('innerWidth', 384)
+      vi.stubGlobal('innerHeight', 177)
       visualViewport.dispatchEvent(new Event('resize'))
+      window.dispatchEvent(new Event('resize'))
+      expect(viewportWidth.value).toBe(844)
+      expect(isPhoneOnItsSide.value).toBe(true)
+
+      // Real rotation back to upright at scale=1 updates cleanly.
+      visualViewport.scale = 1
+      vi.stubGlobal('innerWidth', 390)
+      vi.stubGlobal('innerHeight', 844)
+      window.dispatchEvent(new Event('orientationchange'))
       expect(viewportWidth.value).toBe(390)
-      expect(viewportHeight.value).toBe(620)
+      expect(viewportHeight.value).toBe(844)
       expect(isPhoneOnItsSide.value).toBe(false)
-    } finally { stop() }
+    } finally { stopPhone() }
 
     vi.stubGlobal('innerWidth', 844)
     vi.stubGlobal('innerHeight', 390)
     window.dispatchEvent(new Event('orientationchange'))
-    visualViewport.dispatchEvent(new Event('resize'))
+    window.dispatchEvent(new Event('resize'))
     expect(viewportWidth.value).toBe(390)
-    expect(viewportHeight.value).toBe(620)
+    expect(viewportHeight.value).toBe(844)
   })
 
   it('auto-collapses the rail below 1024px on tablets until explicitly toggled, without overwriting desktop preference', () => {

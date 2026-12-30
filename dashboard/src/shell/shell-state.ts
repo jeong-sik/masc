@@ -361,16 +361,26 @@ export function toggleShortcutHelp(): void {
   }
 }
 
+function isPinchZoomed(): boolean {
+  if (typeof window === 'undefined') return false
+  const scale = window.visualViewport?.scale
+  return typeof scale === 'number' && Number.isFinite(scale) && Math.abs(scale - 1) > 0.01
+}
+
 export function installViewportListener(): () => void {
   if (typeof window === 'undefined') return () => {}
   let pending: number | null = null
   const display: Screen & Partial<Pick<EventTarget, 'addEventListener' | 'removeEventListener'>> =
     window.screen
-  const visualViewport = window.visualViewport
   const readDisplay = () => {
+    if (isPinchZoomed()) return
     screenShortSide.value = readScreenShortSide()
   }
   const onResize = () => {
+    // On iOS WebKit, pinch-zoom shrinks `window.innerWidth` inversely with
+    // `visualViewport.scale`, which would flip a tablet or sideways phone across
+    // layout breakpoints while zoomed. Ignore zoom-induced resize events.
+    if (isPinchZoomed()) return
     batch(() => {
       viewportWidth.value = window.innerWidth
       viewportHeight.value = window.innerHeight
@@ -395,12 +405,10 @@ export function installViewportListener(): () => void {
   onResize()
   window.addEventListener('resize', onResize, { passive: true })
   window.addEventListener('orientationchange', onResize, { passive: true })
-  visualViewport?.addEventListener('resize', onResize, { passive: true })
   display.addEventListener?.('change', readDisplay)
   return () => {
     window.removeEventListener('resize', onResize)
     window.removeEventListener('orientationchange', onResize)
-    visualViewport?.removeEventListener('resize', onResize)
     display.removeEventListener?.('change', readDisplay)
     if (pending !== null) window.cancelAnimationFrame(pending)
   }

@@ -36,6 +36,12 @@ type sender_lookup =
   | Message of { channel_id : string; ts : string }
   | Session_stop
 
+val sender_kind :
+  diagnostic:(string -> string) -> Slack_user_directory.lookup_result ->
+  (Slack_user_kind.t, Slack_rest_client.error) result
+(** Messages and reactions classify the same checked profile. Log only a
+    closed reason for an unidentifiable account. Transport errors stay retryable. *)
+
 val lookup_sender_team :
   clock:_ Eio.Time.clock -> user_directory:Slack_user_directory.t option ->
   keeper_name:string -> source:sender_lookup -> user_id:string ->

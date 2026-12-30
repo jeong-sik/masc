@@ -73,7 +73,7 @@ Slack에서 권한을 바꾸면 앱을 다시 설치하고 3번에서 두 토큰
 Slack이 다시 보내면 해당 ID와 일치하는 프로필로 소속을 확인하고 현재의 대화 권한을 검사합니다. 앱을 다시 열면 프로필도 새로 읽습니다.
 
 운영 로그에서 `Slack sender workspace`의 `reason=deadline`은 발신자 소속을 제때 확인하지 못했다는 뜻입니다.
-같은 Keeper와 `event_id`로 이후 접수 기록을 확인하세요. `different_account`나 `incomplete_profile`이면 응답이 다른 계정의 것이거나 소속과 봇 여부를 판단할 정보가 빠진 경우입니다.
+같은 Keeper와 `event_id`로 이후 접수 기록을 확인하세요. 메시지와 이모지 반응 모두 `different_account`는 다른 계정의 응답, `incomplete_profile`은 소속과 봇 여부를 판단할 정보가 빠진 응답을 뜻합니다.
 
 [Slack의 에이전트 전환 안내](https://docs.slack.dev/changelog/2026/08/20/agent-updates/)에 따라
 `features.agent_view`를 씁니다. 예전 `assistant_view`는 2027년 2월에 지원 중단 예정입니다.

@@ -219,14 +219,27 @@ let number t =
   let attempt = t.numbered + 1 in
   (attempt, { t with numbered = attempt })
 
+let waiting_for_file (settings : Wire_models.t) =
+  match settings.file with
+  | Unread _ -> true
+  | Running | Rejected _ | No_model_yet -> false
+
 let try_out since about t =
   match Observed.to_option t.settings with
   | None -> (t, [])
+  | Some settings when waiting_for_file settings ->
+      let why =
+        Say.make ~ko:"바뀐 설정 파일을 읽은 다음에 연결을 테스트하세요."
+          ~en:"Load the changed settings file before testing a connection."
+      in
+      (tell why t, [])
   | Some settings ->
       let steps = Models_check.specs settings since about in
       let attempt, t = number t in
-      ( show (Check (Models_check.start ~attempt since about steps)) t
-      , if steps = [] then [] else [ Models_request.Ask { attempt; steps } ] )
+      let check = Models_check.start ~settings ~attempt since about steps in
+      ( show (Check check) t
+      , if steps = [] then []
+        else [ Models_request.Ask { attempt; revision = check.revision; steps } ] )
 
 let sign_in into ~behind t =
   let attempt, t = number t in
@@ -341,7 +354,20 @@ let seen settings ~follows { account; since } t =
       | Some _ -> (t, [])
       | None -> try_out since (Account account) t)
 
-let arrived ?(after_key_save = false) ~now ~observed_at settings t =
+let arrived ?(after_key_save = false) ~now ~observed_at (settings : Wire_models.t) t =
+  let t, stop =
+    match t.panel with
+    | Some (Check check)
+      when waiting_for_file settings || not (String.equal settings.revision check.revision) ->
+        let stop =
+          match check.progress with Asking -> [ Models_request.Hang_up ] | Over | Broken _ -> []
+        in
+        (close t, stop)
+    | Some
+        ( Check _ | Model _ | Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _
+        | Get_in _ | Joining _ | Disconnect _ | Remove_login _ )
+    | None -> (t, [])
+  in
   let t = follow ~after:settings t in
   let asked = t.asked and stood = t.place.row and earlier = t.save in
   let before = Observed.to_option t.settings in
@@ -356,6 +382,7 @@ let arrived ?(after_key_save = false) ~now ~observed_at settings t =
   in
   let save, requests, landed = Models_save.read settings t.save in
   let t, requests = goes_on settings (save, requests) t in
+  let requests = stop @ requests in
   let then_seen ~follows account =
     let t, asks = seen settings ~follows account t in
     (t, requests @ asks)

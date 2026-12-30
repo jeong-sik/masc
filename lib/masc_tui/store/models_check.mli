@@ -24,6 +24,7 @@ type since =
 
 type line = {
   spec : spec;  (** As it was sent. *)
+  first_account : string option;  (** What the saved settings would call first. *)
   outcome : Wire_model_check.outcome option;  (** [None] until it is known. *)
 }
 
@@ -36,6 +37,7 @@ type progress =
 
 type t = {
   attempt : int;
+  revision : string;
   about : about;
   since : since;
   lines : line list;
@@ -48,9 +50,11 @@ val specs : Wire_models.t -> since -> about -> spec list
     the server counts anything else as another step. Empty when there is nothing
     to ask, such as an account whose service offers no model yet. *)
 
-val start : attempt:int -> since -> about -> spec list -> t
+val start : settings:Wire_models.t -> attempt:int -> since -> about -> spec list -> t
 val heard : Wire_model_check.event -> t -> t
 val ended : may_be_asked:bool -> (unit, Say.t) result -> t -> t
+(** A normal EOF is incomplete if any distinct step has no readable reply. *)
+
 val move : int -> t -> t
 val current : t -> line option
 

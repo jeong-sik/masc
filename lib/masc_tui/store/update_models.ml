@@ -28,7 +28,8 @@ let command (m : Model.t) : Models_request.t -> Cmd.t =
   | Settings (Write { expected_revision; changes }) ->
       post (Cmd.Post_models { expected_revision; changes })
   | Connections -> get Cmd.Get_model_connections
-  | Ask { attempt; steps } -> follow (Cmd.Stream_model_check { attempt; steps })
+  | Ask { attempt; revision; steps } ->
+      follow (Cmd.Stream_model_check { attempt; revision; steps })
   | Sign_in { attempt; into } ->
       let start : Wire_model_login.start =
         { into; rows = login_rows; columns = login_columns m }

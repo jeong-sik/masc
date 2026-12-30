@@ -251,31 +251,25 @@ let test_the_steps_nobody_is_asked_for () =
     | Ok config -> config
     | Error _ -> fail "the file does not load"
   in
-  let step ?effort service model : Schema.order_step =
-    {
-      service = Runtime_service.of_name service;
-      model;
-      effort;
-      thinking = None;
-      accounts = None;
-      request = [];
-    }
+  let step ?effort service model : Screen.spec =
+    { service; model; effort; thinking = None; accounts = None; request = [] }
   in
   let module Server = Server_model_check in
   let settings : Server.settings = { content = file; config } in
   let steps =
     [
       step "codex" "gpt-6.2-sol";
-      step "claude-code" "claude-opus-5-6" ~effort:Effort.Minimal;
+      step "claude-code" "claude-opus-5-6" ~effort:Screen.Effort_minimal;
       step "lost" "small";
     ]
   in
-  let check_id = "019ae144-abc1-7012-9012-abcdef987654" in
   let revision =
     Runtime_config_projection.(config_source_revision_of_text file |> config_source_revision_to_string)
   in
+  let sent = Check.make ~revision steps in
+  let check_id = sent.check_id in
   let parse fields =
-    `Assoc (("steps", `List (List.map Wire.step_to_yojson steps)) :: fields)
+    `Assoc (("steps", Sent.steps_json steps) :: fields)
     |> Yojson.Safe.to_string |> Server.request_of_body
   in
   let request fields =
@@ -288,7 +282,7 @@ let test_the_steps_nobody_is_asked_for () =
   List.iter
     (fun fields -> check bool "incomplete or invalid guard refused" true (Result.is_error (parse fields)))
     [ [ id ]; [ rev ]; [ id; id; rev ]; [ ("check_id", `Null); rev ];
-      [ ("check_id", `String (String.uppercase_ascii check_id)); rev ];
+      [ ("check_id", `String "019AE144-ABC1-7012-9012-ABCDEF987654"); rev ];
       [ id; ("expected_revision", `String "not a revision") ] ];
   let pinned = request [ id; rev ] in
   let changed = { settings with content = file ^ "\n" } in
@@ -319,12 +313,19 @@ let test_the_steps_nobody_is_asked_for () =
         (List.mem "check_id" keys || List.mem "source_revision" keys))
     legacy;
   let heard answer =
-    match Check.decode ~event:"step" answer with
+    match Check.decode sent ~event:"step" answer with
     | Ok event -> event
     | Error reason ->
         failf "the screen cannot read %s: %s" (Yojson.Safe.to_string answer) reason
   in
-  check bool "same outcomes for the original client" true (List.map heard legacy = List.map heard said);
+  let without_identity answer =
+    `Assoc
+      (Yojson.Safe.Util.to_assoc answer
+       |> List.filter (fun (key, _) -> key <> "check_id" && key <> "source_revision"))
+  in
+  check bool "same outcomes for the original client" true (legacy = List.map without_identity said);
+  check bool "an unpinned stream does not finish this check" true
+    (List.for_all (fun event -> Result.is_error (Check.decode sent ~event:"step" event)) legacy);
   match List.map heard said with
   | [
    {

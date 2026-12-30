@@ -81,8 +81,8 @@ let shown : Models_request.t -> string = function
   | Settings (Write { expected_revision; changes }) ->
       Yojson.Safe.to_string (body ~expected_revision changes)
   | Connections -> "read what can be connected"
-  | Ask { attempt; steps } ->
-      Printf.sprintf "ask %d: %s" attempt (Yojson.Safe.to_string (steps_json steps))
+  | Ask { attempt; revision; steps } ->
+      Printf.sprintf "ask %d on %s: %s" attempt revision (Yojson.Safe.to_string (steps_json steps))
   | Sign_in { attempt; into = New_account name | Account { account = name; _ } } ->
       Printf.sprintf "sign in %d: %s" attempt name
   | Hang_up -> "hang up"
@@ -146,7 +146,7 @@ let test_a_login_that_is_here () =
   let store, sent = connected ~service:"codex" "codex-2" ~orders:[ "main" ] store in
   let first = List.hd (steps_of "main") in
   Alcotest.check requests "its first step is asked, on the new account alone"
-    [ Ask { attempt = 1; steps = [ { first with accounts = Some [ "codex-2" ] } ] } ]
+    [ Ask { attempt = 1; revision = "r2"; steps = [ { first with accounts = Some [ "codex-2" ] } ] } ]
     sent;
   Alcotest.(check bool) "the person stands on the account" true
     (store.place.row = Some (account ~service:"codex" "codex-2"));
@@ -173,18 +173,24 @@ let test_only_the_connection_goes_back () =
   let store, _ = Models_store.ask (Change (Set cap)) connecting in
   let store, _ = connected ~service:"codex" "codex-2" ~orders:[ "main" ] store in
   let goes_back store = snd (press (letters "u") store) in
-  let since = (checked store).since in
+  let checking = checked store in
   Alcotest.check requests "the change is not taken back while it is saved" []
     (goes_back store);
   let settings = Fixture.with_account ~service:"codex" "codex-2" Fixture.settings in
   let changed = { settings with revision = "r3"; context_cap = Some 100_000 } in
+  let undo_cap = undo_of_answer [ `Assoc [ ("change", `String "set_context_cap") ] ] in
   let answer : Wire_models_answer.answer =
-    Saved { revision = "r3"; undo = Some undo; keys_left = []; warnings = []; connected = None }
+    Saved { revision = "r3"; undo = Some undo_cap; keys_left = []; warnings = []; connected = None }
   in
-  let store, _ = read changed (fst (Models_store.answered (Ok answer) store)) in
-  Alcotest.(check bool) "the same window is still open" true
-    ((checked store).since = since);
-  Alcotest.check requests "nor once it is" [] (goes_back store)
+  let store, sent = read changed (fst (Models_store.answered (Ok answer) store)) in
+  Alcotest.check requests "the earlier check is stopped" [ Hang_up ] sent;
+  Alcotest.(check bool) "the check of the old file is closed" true
+    (Option.is_none store.panel);
+  Alcotest.check requests "no connection undo from the earlier check" []
+    (goes_back (Models_store.show (Check checking) store));
+  Alcotest.check requests "ordinary undo now takes back only the cap"
+    [ Settings (Write { expected_revision = "r3"; changes = Undo undo_cap }) ]
+    (goes_back store)
 
 (* The settings with the new account could not be read at first. *)
 let test_an_account_that_is_seen_late () =
@@ -196,7 +202,7 @@ let test_an_account_that_is_seen_late () =
   let store, sent = read settings (Models_store.failed failure store) in
   let first = List.hd (steps_of "main") in
   Alcotest.check requests "it is asked for an answer when they are"
-    [ Ask { attempt = 1; steps = [ { first with accounts = Some [ "codex-2" ] } ] } ]
+    [ Ask { attempt = 1; revision = "r2"; steps = [ { first with accounts = Some [ "codex-2" ] } ] } ]
     sent;
   let store, _ = press [ escape ] store in
   Alcotest.check requests "and only once" [] (snd (read settings store))
@@ -225,7 +231,7 @@ let test_a_service_no_order_calls () =
     }
   in
   Alcotest.check requests "it is asked with the model that suits it"
-    [ Ask { attempt = 1; steps = [ spec ] } ]
+    [ Ask { attempt = 1; revision = "r2"; steps = [ spec ] } ]
     sent;
   let store, sent = press [ enter ] store in
   Alcotest.check requests "nobody waits for the answer any more" [ Hang_up ] sent;
@@ -390,7 +396,7 @@ let test_the_first_account () =
   in
   let store, sent = connected ~settings ~service:name name ~orders:[ "main" ] store in
   Alcotest.check requests "the model is asked, on the new account"
-    [ Ask { attempt = 1; steps = [ { first with accounts = Some [ name ] } ] } ]
+    [ Ask { attempt = 1; revision = "r2"; steps = [ { first with accounts = Some [ name ] } ] } ]
     sent;
   Alcotest.(check bool) "and the window says that there is an order now" true
     (match (checked store).since with
@@ -852,7 +858,7 @@ let test_another_login () =
   let _, sent = press [ enter ] store in
   let ember = List.hd (steps_of "긴 글") in
   Alcotest.check requests "and says when that is done"
-    [ Ask { attempt = 1; steps = [ { ember with accounts = Some [ "muse-team-a" ] } ] } ]
+    [ Ask { attempt = 1; revision = "r1"; steps = [ { ember with accounts = Some [ "muse-team-a" ] } ] } ]
     sent;
   let spends_a_key (service : service) =
     let accounts = List.map (fun (a : account) -> { a with billing = Api_key }) service.accounts in
@@ -960,15 +966,45 @@ let test_a_client_with_one_login () =
 let test_an_order_is_asked () =
   let store, sent = press (letters "t") (on (Order "main")) in
   Alcotest.check requests "each step is asked"
-    [ Ask { attempt = 1; steps = steps_of "main" } ]
+    [ Ask { attempt = 1; revision = "r1"; steps = steps_of "main" } ]
     sent;
   let silent : Wire_model_check.outcome =
     Silent { account = "glm-home"; why = Key_refused; message = "refused"; detail = None }
   in
-  let store =
-    told (Models_joining.check_told ~attempt:1 { step = 2; outcome = silent }) store
-    |> told (Models_joining.check_ended ~attempt:1 ~may_be_asked:true (Ok ()))
+  let receive step outcome = told (Models_joining.check_told ~attempt:1 { step; outcome }) in
+  let ended = told (Models_joining.check_ended ~attempt:1 ~may_be_asked:true (Ok ())) in
+  let broken store =
+    match (checked store).progress with
+    | Broken { may_be_asked = true; _ } -> true
+    | Broken { may_be_asked = false; _ } | Over | Asking -> false
   in
+  let reply account : Wire_model_check.outcome = Answered { account; model = None; seconds = 1. } in
+  let finish first =
+    store |> receive 2 silent |> receive 0 (reply first) |> receive 1 (reply "claude-home")
+  in
+  let all = finish "codex-home" in
+  Alcotest.(check bool) "order does not matter" true ((checked (ended all)).progress = Over);
+  Alcotest.(check bool) "a reply for a different account is not complete" true
+    (broken (ended (finish "codex-other")));
+  Alcotest.(check bool) "conflicting duplicates cannot replace the original result" true
+    (broken (ended (receive 2 (reply "glm-home") all)));
+  let changed = { Fixture.settings with revision = "r2" } in
+  let unread = { Fixture.settings with file = Unread { revision = "r2"; is_running = true } } in
+  let waiting, hung_up = read unread store in
+  Alcotest.check requests "unloaded file invalidates the old check" [ Hang_up ] hung_up;
+  Alcotest.check requests "no call before reading the replacement" []
+    (snd (Models_store.try_out Asked_for (Order "main") waiting));
+  let next, stop = read changed store in
+  Alcotest.check requests "changing the file stops a running check" [ Hang_up ] stop;
+  let late = receive 2 silent next in
+  Alcotest.(check bool) "late answer cannot reopen it" true (Option.is_none late.panel);
+  let done_, stop = read changed (ended all) in
+  Alcotest.check requests "no running check to stop" [] stop;
+  Alcotest.(check bool) "finished answers also belong to the old file" true
+    (Option.is_none done_.panel);
+  let asking = receive 2 silent store in
+  let store = ended asking in
+  Alcotest.(check bool) "an early EOF is not completion" true (broken store);
   Alcotest.(check (list bool)) "an answer finds its step" [ false; false; true ]
     (List.map
        (fun (l : Models_check.line) -> Option.is_some l.outcome)
@@ -976,9 +1012,9 @@ let test_an_order_is_asked () =
   let used_up : Wire_model_check.outcome =
     Silent { account = "codex-home"; why = Used_up; message = "used up"; detail = None }
   in
-  let resting =
-    told (Models_joining.check_told ~attempt:1 { step = 0; outcome = used_up }) store
-  in
+  Alcotest.(check bool) "a late step cannot fill in an ended check" true
+    ((checked (receive 0 used_up store)).lines = (checked store).lines);
+  let resting = ended (receive 0 used_up asking) in
   Alcotest.check requests "an account that only rests is not signed in to again" []
     (snd (press (letters "l") resting));
   let store, _ = press [ down; down ] store in
@@ -986,7 +1022,7 @@ let test_an_order_is_asked () =
   Alcotest.check requests "a new key can be given right there" [ Hang_up; Connections ] sent;
   let store, sent = press (letters "t") store in
   Alcotest.check requests "and all can be asked again"
-    [ Ask { attempt = 2; steps = steps_of "main" } ]
+    [ Ask { attempt = 2; revision = "r1"; steps = steps_of "main" } ]
     sent;
   let _, sent = press [ escape ] store in
   Alcotest.check requests "closing the window stops it" [ Hang_up ] sent
@@ -1000,6 +1036,7 @@ let test_a_step_is_asked_on_each_account () =
       Ask
         {
           attempt = 1;
+          revision = "r1";
           steps =
             List.map
               (fun name -> { opus with accounts = Some [ name ] })

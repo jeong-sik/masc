@@ -649,7 +649,7 @@ type stream_post_request =
     }
   | Stream_github_login of { keeper : string }
   | Stream_model_login of { attempt : int; start : Wire_model_login.start }
-  | Stream_model_check of { attempt : int; steps : Wire_models.spec list }
+  | Stream_model_check of { attempt : int; revision : string; steps : Wire_models.spec list }
 
 type voice_cmd =
   | Start_ptt of { device : string option }

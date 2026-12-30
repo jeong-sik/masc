@@ -679,6 +679,7 @@ type stream_post_request =
     }
   | Stream_model_check of {
       attempt : int;
+      revision : string;
       steps : Wire_models.spec list;
     }
 

@@ -228,7 +228,9 @@ let test_a_paste_beside_the_field_of_a_key () =
     }
   in
   let why = Say.literal "no answer" in
-  let asked = Models_check.start ~attempt:1 Got_into (Account "openrouter-home") [] in
+  let asked =
+    Models_check.start ~settings:Fixture.settings ~attempt:1 Got_into (Account "openrouter-home") []
+  in
   let without_a_field : (string * Models_panel.t) list =
     [
       ("while what can be connected is read", Connect (Reading None));

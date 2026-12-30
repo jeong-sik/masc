@@ -43,9 +43,14 @@ type event = {
 
 val path : string
 
-val body : spec list -> Yojson.Safe.t
-(** Of each step one account is asked: the first of its own that is on, or the
-    first of the service's order. *)
+type request = private { check_id : string; revision : string; steps : spec list }
 
-val decode : event:string -> Yojson.Safe.t -> (event, string) result
-(** One event of the answer. They do not come in the order of the steps. *)
+val make : revision:string -> spec list -> request
+(** A new ID for this stream. The server checks the selected file before asking. *)
+
+val body : request -> Yojson.Safe.t
+
+val decode : request -> event:string -> Yojson.Safe.t -> (event, string) result
+(** Match the attempt, file revision and position before reading an outcome.
+    The order of events is unrestricted. The selection of an implicit account
+    is checked by the store against the order as displayed. *)

@@ -14,11 +14,16 @@ type since =
     }
   | Got_into
 
-type line = { spec : spec; outcome : Wire_model_check.outcome option }
+type line = {
+  spec : spec;
+  first_account : string option;
+  outcome : Wire_model_check.outcome option;
+}
 type progress = Asking | Over | Broken of { why : Say.t; may_be_asked : bool }
 
 type t = {
   attempt : int;
+  revision : string;
   about : about;
   since : since;
   lines : line list;
@@ -101,27 +106,73 @@ let specs settings since = function
 
 (* {1 What came of it} *)
 
-let start ~attempt since about specs =
+let start ~(settings : Wire_models.t) ~attempt since about specs =
+  let first_account =
+    match about with
+    | Order name ->
+        let steps =
+          match Models_edit.steps settings (In_order name) with
+          | Ok steps -> Array.of_list steps
+          | Error _ -> [||]
+        in
+        (fun index (spec : spec) ->
+          if index >= Array.length steps || steps.(index).spec <> spec then None
+          else
+            List.find_map
+              (fun (call : call) -> if call.enabled then Some call.account else None)
+              steps.(index).calls)
+    | Step _ | Account _ ->
+        (* Each enabled account is asked separately. *)
+        (fun _ (spec : spec) ->
+          match spec.accounts with
+          | Some [ account ] -> Some account
+          | Some ([] | _ :: _ :: _) | None -> None)
+  in
+  let line index spec = { spec; first_account = first_account index spec; outcome = None } in
   {
     attempt;
+    revision = settings.revision;
     about;
     since;
-    lines = List.map (fun spec -> { spec; outcome = None }) specs;
+    lines = List.mapi line specs;
     progress = (if specs = [] then Over else Asking);
     cursor = 0;
   }
 
 let heard ({ step; outcome } : Wire_model_check.event) t =
   let hear index line =
-    if Int.equal index step then { line with outcome = Some outcome } else line
+    if not (Int.equal index step) then line
+    else
+      let outcome =
+        match line.outcome, outcome with
+        | Some _, _ -> Wire_model_check.Unread "duplicate model check result"
+        | None, (Answered { account; _ } | Silent { account; _ })
+          when line.first_account <> Some account ->
+            Unread "account: not the first enabled account of the selected step"
+        | None, (Answered _ | Silent _ | Cannot_be_asked _ | Unread _) -> outcome
+      in
+      { line with outcome = Some outcome }
   in
-  { t with lines = List.mapi hear t.lines }
+  match t.progress with
+  | Over | Broken _ -> t
+  | Asking -> { t with lines = List.mapi hear t.lines }
 
 let ended ~may_be_asked result t =
-  let progress =
-    match result with Ok () -> Over | Error why -> Broken { why; may_be_asked }
+  let complete line =
+    match line.outcome with
+    | None | Some (Wire_model_check.Unread _) -> false
+    | Some (Answered _ | Silent _ | Cannot_be_asked _) -> true
   in
-  { t with progress }
+  match t.progress, result with
+  | (Over | Broken _), (Ok () | Error _) -> t
+  | Asking, Error why -> { t with progress = Broken { why; may_be_asked } }
+  | Asking, Ok () when List.for_all complete t.lines -> { t with progress = Over }
+  | Asking, Ok () ->
+      let why =
+        Say.make ~ko:"모든 단계의 응답을 확인하지 못했습니다."
+          ~en:"Could not confirm the answers for all steps."
+      in
+      { t with progress = Broken { why; may_be_asked = true } }
 
 let move by t =
   let last = List.length t.lines - 1 in

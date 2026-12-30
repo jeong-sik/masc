@@ -22,17 +22,27 @@ def window(station, now: float) -> tuple[float, float]:
 
 # Include an interrupted performance with a real start. Exclude reservations,
 # zero-length skips and starts in the future after a clock correction.
+# Start the second branch at the indexed music onset. Searching the
+# channel's segment history first costs a full scan on every slot read.
 PLAYS = """played AS (
       SELECT s.rowid AS seq, s.id, s.title, s.track_id, s.started_at
         FROM segments s WHERE s.channel=:channel AND s.kind='track'
          AND s.started_at BETWEEN :since AND :now AND s.ends_at>s.started_at
       UNION ALL
       SELECT s.rowid, s.id, s.title, 'vault:' || p.original_sha256, i.music_at
-        FROM interludes i JOIN segments s ON s.id=i.segment_id
-        JOIN station_plays p ON p.segment_id=s.id
+        FROM interludes i CROSS JOIN segments s ON s.id=i.segment_id
+        CROSS JOIN station_plays p ON p.segment_id=s.id
        WHERE s.channel=:channel AND p.category IN ('original','gap') AND s.started_at IS NOT NULL
          AND i.music_at BETWEEN :since AND :now AND i.music_at<s.ends_at
     )"""
+
+
+def count_starts(store, channel: str, since: float, now: float) -> int:
+    """Song starts including station music, with the same cut as the airplay report."""
+    return store.db.execute(
+        f"WITH {PLAYS} SELECT count(*) FROM played",
+        {"channel": channel, "since": since, "now": now},
+    ).fetchone()[0]
 
 
 def _params(station, channel, now):

@@ -3882,9 +3882,13 @@ For a scheduled presenter, `radio_status.channel.slot_progress` reports
 `slot_start` and `as_of` in Unix seconds, `elapsed_seconds` and `tracks_started`.
 A two-song search includes it in `music_context`. The assigned reviewer sees
 it on the open presenter draft in `radio_scripts`, even before the presenter
-has spoken. Each read counts track starts on this channel in the current
-time slot, including an automatic selection and a track already playing.
-It excludes future starts, zero-length cuts, station spots and queued items.
+has spoken. Each read counts songs that started on this channel since
+the slot began, even across a change of host or a return to the same slot.
+The count follows the airplay report. Automatic picks count from the start
+of playback. A station original or gap song counts from the start of its
+music, even if its spoken introduction began in the previous slot.
+A notice, a cut before or exactly at the first note, and a song still in
+the queue do not count.
 A start counts even if the song is cut short later. A zero count cannot
 guarantee first place. Playback can move on during review or recording.
 Leave current-time announcements and uncertain song order out of recorded copy.

@@ -688,15 +688,8 @@ class ScriptDesk:
         return None
 
     def _slot_progress(self, channel: str, start: int, now: float) -> dict:
-        # Count actual track starts across the channel, including a station
-        # pick already playing before the presenter arrived. The next start
-        # can change while an editor reads the draft.
-        tracks = self.db.execute(
-            """SELECT count(*) FROM segments WHERE channel=? AND kind='track'
-                AND started_at>=? AND started_at<=? AND started_at<ends_at""", (channel, start, now),
-        ).fetchone()[0]
         return {"slot_start": start, "as_of": now, "elapsed_seconds": int(now - start),
-                "tracks_started": tracks}
+                "tracks_started": airplay.count_starts(self.store, channel, start, now)}
 
     def presenter_notes(self, ch: ChannelConfig, actor: str, now: float, *, for_author: bool = False) -> dict:
         window = self._presenter_window(ch, actor, now)

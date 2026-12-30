@@ -7,7 +7,7 @@ import { block, type Code, naming, typeFor } from '../code.ts'
 import type { Miss } from '../looks.ts'
 import { type Drawing, type Node, nodesOf, type Screen } from '../screen.ts'
 import type { Typeface } from '../typeface.ts'
-import { nameFor } from './code.ts'
+import { changed, nameFor } from './code.ts'
 import { KIT } from './kit.ts'
 import { theming } from './theme.ts'
 import { writeScreen } from './view.ts'
@@ -42,7 +42,8 @@ export function swiftFiles({ name, screen, faces, named, tells = false }: Given)
     ...block(`struct ${type}Screen: View`, block('var body: some View', [`ScrollView { ${type}Content() }`, `  .background(${ground})`, ...held.map(line => `  ${line}`)])), '',
     ...block(`struct ${type}Content: View`, [
       ...states, ...(states.length ? [''] : []),
-      ...block('var body: some View', body), ...views.toReversed().flatMap(({ name: view, code }) => ['', ...block(`private var ${view}: some View`, code)]),
+      // A font can have other letters and other spaces for a language, and it is not that of the phone.
+      ...block('var body: some View', screen.lang ? changed(body, [`.typesettingLanguage(Locale.Language(identifier: ${quoted(screen.lang)}))`]) : body), ...views.toReversed().flatMap(({ name: view, code }) => ['', ...block(`private var ${view}: some View`, code)]),
     ]),
   ]))
   files.set('Theme.swift', written(theme.code()))

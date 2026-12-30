@@ -5,7 +5,7 @@ import type { Frame } from '../eyes/look.ts'
 import type { Loss } from '../loss.ts'
 import { folded } from './fold.ts'
 import { liesIn, tracksOf } from './grid.ts'
-import { colourOf, edgeWidths, fitOf, lookOf, type Miss, px } from './looks.ts'
+import { colourOf, edgeWidths, fitOf, lookOf, type Miss, px, UNSAID_OF_WORDS } from './looks.ts'
 import { type Along, type Cell, type End, type Field, type FieldKind, FILLS, type Free, HUGS, leadOf, type Means, type Node, NOWHERE, type Placed, PLAINLY, type Run, type Screen, type Sides, type Stack } from './screen.ts'
 import { acrossOf, alongOf, boundsOf, insetsOf, padOf, type Place, ratioOf, sitsIn, sizeOf } from './sizes.ts'
 import { alignOf, displayOf, isFree, isInline, isSized, isWords, type Piece, piecesOf, tidied, typeOf } from './words.ts'
@@ -55,6 +55,7 @@ function meansOf({ tag, attributes, drawing }: LayoutBox): Means {
   }
 }
 
+const BALANCED = 'lines about as long as each other', FEW = 3
 const KINDS: Readonly<Record<string, FieldKind>> = { checkbox: 'check', radio: 'one of', range: 'range', color: 'other', file: 'other', date: 'other', time: 'other' }
 
 export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readonly screen: Screen; readonly lost: readonly Loss[] } {
@@ -62,6 +63,8 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
   const count = (box: LayoutBox): void => { order.set(box, order.size); for (const kid of box.kids) if (!isWords(kid)) count(kid) }
   count(root)
   const missAt = ({ mark, tag }: Pick<LayoutBox, 'mark' | 'tag'>): Miss => (what, say, outcome = 'dropped') => { const one = { in: SCREEN_JSON, what: `${mark ?? tag}: ${what}`, outcome, say }; lost.set(JSON.stringify(one), one) }
+  /** What is told once for all the words that have it. */
+  const unsaid = new Map<string, readonly string[]>()
   const page: Holder = { at: { x: 0, y: 0, w: frame.width, h: frame.height }, edges: NOWHERE, hung: [] }, holders: Holder[] = [page]
 
   const hang = (box: LayoutBox): void => {
@@ -78,9 +81,11 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
 
   // -- Words, and what stands in a line with them. --
   /** `isOver` is one long word that found no place to go on in the next line. */
-  const wordsFrom = (runs: readonly Run[], { style }: LayoutBox, rows: number, isOver = false): Inner => {
+  const wordsFrom = (runs: readonly Run[], { style, mark, tag }: LayoutBox, rows: number, wide: number, isOver = false): Inner => {
+    for (const [property, what] of UNSAID_OF_WORDS) if (style[property] !== undefined) unsaid.set(what, [...(unsaid.get(what) ?? []), mark ?? tag])
+    if (rows > 1 && style['text-wrap-style'] === 'balance') unsaid.set(BALANCED, [...(unsaid.get(BALANCED) ?? []), mark ?? tag])
     const clamp = Number(style['-webkit-line-clamp']), dots = style['text-overflow'] === 'ellipsis', straight = style['text-wrap-mode'] === 'nowrap'
-    return { is: 'words', runs, align: alignOf(style), rows, straight: straight || isOver, byWord: style['word-break'] === 'keep-all', ...(clamp ? { mostRows: clamp } : straight && dots ? { mostRows: 1 } : {}) }
+    return { is: 'words', runs, align: alignOf(style), rows, wide: tenth(wide), straight: straight || isOver, byWord: style['word-break'] === 'keep-all', ...(clamp ? { mostRows: clamp } : straight && dots ? { mostRows: 1 } : {}) }
   }
   const rowsIn = (pieces: readonly Piece[], lead: number): number => {
     const said = pieces.flatMap(p => ('run' in p && p.at ? [p] : [])), area = around(said.map(p => p.at!)), one = said.find(p => p.rows === 1)?.at?.h ?? lead
@@ -93,27 +98,28 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
     if (!pieces.some(p => 'whole' in p)) {
       const runs = tidied(pieces.flatMap(p => ('run' in p ? [p.run] : [])))
       const rows = runs.length ? rowsIn(pieces, leadOf(runs)) : 0, wide = around(pieces.flatMap(p => ('run' in p && p.at ? [p.at] : [])))?.w ?? 0
-      return runs.length ? wordsFrom(runs, box, rows, rows === 1 && wide > inside.w + 0.5) : EMPTY
+      return runs.length ? wordsFrom(runs, box, rows, wide, rows === 1 && wide > inside.w + 0.5) : EMPTY
     }
-    const nodes: Node[] = []
+    const nodes: Node[] = [], raises: number[] = []
     let some: Piece[] = [], last: Area | undefined
-    const put = (node: Node) => {
+    const put = (node: Node, raised = 0) => {
       const at = node.at, level = at && last && at.y < last.y + last.h && at.y + at.h > last.y, left = !at ? 0 : level ? at.x - last!.x - last!.w : nodes.length || align !== 'start' ? 0 : at.x - inside.x
       nodes.push({ ...node, apart: { ...node.apart, left: tenth(left), right: 0 } })
+      raises.push(raised)
       last = at ?? last
     }
     const say = () => {
       const runs = tidied(some.flatMap(p => ('run' in p ? [p.run] : []))), at = around(some.flatMap(p => ('run' in p && p.at ? [p.at] : [])))
-      if (runs.length) put({ ...PLAINLY, ...(at ? { at } : {}), width: HUGS, height: HUGS, ...wordsFrom(runs, box, rowsIn(some, leadOf(runs))) })
+      if (runs.length) put({ ...PLAINLY, ...(at ? { at } : {}), width: HUGS, height: HUGS, ...wordsFrom(runs, box, rowsIn(some, leadOf(runs)), at?.w ?? 0) })
       some = []
     }
-    for (const piece of pieces) if ('run' in piece) some.push(piece); else { say(); put(nodeOf(piece.whole, LINE)) }
+    for (const piece of pieces) if ('run' in piece) some.push(piece); else { say(); put(nodeOf(piece.whole, LINE), piece.raised) }
     say()
     const placed = nodes.flatMap(n => (n.at ? [n.at] : [])), worded = nodes.filter(n => n.is === 'words'), rows = placed.reduce((n, at, i) => (i && at.y >= placed[i - 1]!.y + placed[i - 1]!.h - 1 ? n + 1 : n), 1)
     if (goesOn && nodes.length > 1) miss('words that go around something', 'What stands in their line stands beside all of them here.', 'approximated')
     const isLevel = placed.length > 1 && placed.every(at => Math.abs(middle(at) - middle(placed[0]!)) < 1.5)
-    // Without words every thing stands where the line put it.
-    const kept = worded.length ? nodes : nodes.map((n, i) => (n.at && rows === 1 ? { ...n, apart: { ...n.apart, top: tenth(n.at.y - inside.y), bottom: i ? 0 : tenth(Math.max(0, inside.y + inside.h - n.at.y - n.at.h)) } } : n))
+    // On the line of the words each stands as far off it as it was set. Without words every thing stands where the line put it.
+    const kept = isLevel ? nodes : worded.length ? nodes.map((n, i) => (Math.abs(raises[i]!) < 0.5 ? n : { ...n, look: { ...n.look, turn: { degrees: 0, scale: 1, x: 0, about: { x: 0.5, y: 0.5 }, ...n.look.turn, y: tenth((n.look.turn?.y ?? 0) - raises[i]!) } } })) : nodes.map((n, i) => (n.at && rows === 1 ? { ...n, apart: { ...n.apart, top: tenth(n.at.y - inside.y), bottom: i ? 0 : tenth(Math.max(0, inside.y + inside.h - n.at.y - n.at.h)) } } : n))
     return { is: 'row', gap: 0, along: align, across: isLevel ? 'center' : worded.length ? 'baseline' : 'start', scrolls: false, ...(rows > 1 ? { wraps: 0 } : {}), kids: kept }
   }
 
@@ -236,7 +242,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
     const { tag, drawing, style, attributes } = box, display = displayOf(box)
     if (drawing !== undefined) return { is: 'drawing', svg: drawing }
     if (tag === 'img') return { is: 'picture', picture: pictureAt(attributes['src'] ?? ''), fit: fitOf(style['object-fit']) }
-    if (tag === 'input' && /^(submit|button|reset)$/.test(attributes['type'] ?? '')) return wordsFrom([{ text: attributes['value'] ?? '', type: typeOf(style, undefined) }], box, 1)
+    if (tag === 'input' && /^(submit|button|reset)$/.test(attributes['type'] ?? '')) return wordsFrom([{ text: attributes['value'] ?? '', type: typeOf(style, undefined) }], box, 1, inside.w)
     if (isSized(box) && tag !== 'button') return fieldOf(box)
     return /flex$/.test(display) ? flexOf(box) : /grid$/.test(display) ? gridOf(box, inside) : /^(inline-)?table$/.test(display) ? tableOf(box) : flowOf(box, inside)
   }
@@ -254,5 +260,9 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
   // The canvas takes the colour of html, or else of body.
   const ground = colourOf(root.style['background-color']) ?? colourOf(body.style['background-color']) ?? WHITE
   const look = { ...top.look, ground: top.look.ground.filter(paint => paint.is !== 'colour' || paint.colour !== ground) }
+  for (const [what, marks] of unsaid) {
+    const all = [...new Set(marks)], more = all.length - FEW
+    lost.set(what, { in: SCREEN_JSON, what: `${all.slice(0, FEW).join(', ')}${more > 0 ? ` and ${more} more` : ''}: ${what}`, outcome: what === BALANCED ? 'approximated' : 'dropped', say: what === BALANCED ? 'A line of theirs ends where there is no more room.' : 'Nothing here says it.' })
+  }
   return { screen: folded({ frame: { width: frame.width, height: frame.height, dark: frame.dark }, lang: root.attributes['lang'] ?? '', ground, body: { ...top, look, apart: { ...top.apart, top: tenth(body.at?.y ?? 0) } }, ...hungOf(page) }), lost: [...lost.values()] }
 }

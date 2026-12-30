@@ -20,11 +20,11 @@ export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap
     return `Color.${name}`
   }
   const face = (type: Type): string => {
-    const key = faceKey(type), known = used.get(key), one = faces.get(key)
+    const one = faces.get(faceKey(type)), known = one && used.get(one.postscript)
     if (known) return `Faces.${known.name}`
     if (!one) return `Face.system(.${OWN[weightName(type.weight)]})`
-    const name = once(`${nameFor(one.family) ?? 'text'}${weightName(one.weight).replace('Regular', '')}`)
-    used.set(key, { name, face: one })
+    const name = once(`${nameFor(one.family) ?? 'text'}${one.style.replace('Regular', '')}`)
+    used.set(one.postscript, { name, face: one })
     return `Faces.${name}`
   }
   const code = (): Code => [

@@ -64,6 +64,8 @@ export interface Type {
   readonly lined: 'under' | 'through' | undefined
   /** Every digit is as wide as the others. */
   readonly even: boolean
+  /** The size that its letters are drawn for, where the font draws them in another way for each and this is not the one that most words have. */
+  readonly drawnFor?: number
 }
 export interface Run {
   readonly text: string
@@ -134,6 +136,8 @@ export type Stack = Placed & {
 export type Grid = Placed & { readonly is: 'grid'; readonly columns: readonly Track[]; readonly came: readonly number[]; readonly gapX: number; readonly gapY: number; readonly cells: readonly Cell[] }
 export type Words = Placed & {
   readonly is: 'words'; readonly runs: readonly Run[]; readonly align: End; readonly rows: number
+  /** How wide the lines came out on this frame. */
+  readonly wide: number
   /** It stays in one line, however long that gets. */
   readonly straight: boolean
   readonly mostRows?: number

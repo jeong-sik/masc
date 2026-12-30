@@ -66,7 +66,7 @@ export function sizeOf(box: LayoutBox, side: Side, place: Place, miss: Miss): Si
   if (along || among === 'line') return HUGS
   const isPushed = ENDS[side].some(end => asked[`margin-${end}`] === 'auto')
   if (among === 'flow') return side === 'width' && !isSized(box) && displayOf(box) !== 'table' ? FILLS : HUGS
-  return sitsIn(box, side, place) === 'stretch' && !isPushed && !isSized(box) ? FILLS : HUGS
+  return sitsIn(box, side, place) === 'stretch' && !isPushed ? FILLS : HUGS
 }
 
 /** The sizes that it does not go below, or above. What is a share of something else is left out where it holds back nothing. */

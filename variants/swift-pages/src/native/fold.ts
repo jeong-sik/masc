@@ -30,8 +30,8 @@ function evened(node: Stack): Stack {
 }
 
 /** Letters in a line that has no height stand around the middle of it. No toolkit has such a line, but each has such a box. */
-function centred({ runs, align, rows, straight, byWord, mostRows, ...placed }: Words): Stack {
-  const letters: Words = { ...PLAINLY, ...(placed.at ? { at: placed.at } : {}), width: placed.width.is === 'hug' ? HUGS : { is: 'fill', share: 1 }, height: HUGS, is: 'words', runs: runs.map(run => ({ ...run, type: { ...run.type, lead: Math.round(run.type.size * 1.2) } })), align, rows, straight, byWord, ...(mostRows === undefined ? {} : { mostRows }) }
+function centred({ runs, align, rows, wide, straight, byWord, mostRows, ...placed }: Words): Stack {
+  const letters: Words = { ...PLAINLY, ...(placed.at ? { at: placed.at } : {}), width: placed.width.is === 'hug' ? HUGS : { is: 'fill', share: 1 }, height: HUGS, is: 'words', runs: runs.map(run => ({ ...run, type: { ...run.type, lead: Math.round(run.type.size * 1.2) } })), align, rows, wide, straight, byWord, ...(mostRows === undefined ? {} : { mostRows }) }
   return { ...placed, is: 'column', height: { is: 'fixed', px: placed.pad.top + placed.pad.bottom }, gap: 0, along: 'center', across: 'stretch', scrolls: false, kids: [letters] }
 }
 

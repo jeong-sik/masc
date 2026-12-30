@@ -16,6 +16,8 @@ const isStill = (node: Node): boolean => node.is === 'words' ? node.straight : n
 
 export function roomOf(node: Node, place: Place): Style {
   const { width, height, least, most, ratio, self, apart, pushes } = node, sits = self ?? place.across, isRow = place.in === 'row'
+  // Where the room beside it is free. A column does not make a view as wide as itself that has an auto margin.
+  const aside = place.in === 'column' && (pushes.left || pushes.right) ? pushes.left && pushes.right ? 'center' : pushes.left ? 'flex-end' : 'flex-start' : undefined
   const one = (side: 'width' | 'height', size: Size): Style => {
     const along = place.in !== 'free' && isRow === (side === 'width')
     switch (size.is) {
@@ -24,14 +26,15 @@ export function roomOf(node: Node, place: Place): Style {
       // What holds words that go on in the next line gives way to the others.
       case 'hug': return along ? (isRow && !isStill(node) ? { flexShrink: 1 } : {}) : place.in !== 'free' && sits === 'stretch' ? { alignSelf: 'flex-start' } : {}
       case 'fill': {
+        if (!along && aside && side === 'width') return { width: '100%' }
         if (!along) return place.in === 'free' || sits === 'stretch' ? {} : { alignSelf: 'stretch' }
         const from = size.from === undefined ? 0 : size.from === 'content' ? 'auto' : typeof size.from === 'number' ? size.from : shareOf(size.from)
         return place.hugs && !isRow ? { flexGrow: size.share } : from === 0 ? { flex: size.share } : { flexGrow: size.share, flexShrink: 1, flexBasis: from }
       }
     }
   }
-  const room: Style = { ...one('width', width), ...one('height', height) }, ends = self === undefined || 'alignSelf' in room ? {} : { alignSelf: said(self) }
-  const margin = (side: 'Top' | 'Right' | 'Bottom' | 'Left'): Style => { const key = side.toLowerCase() as keyof Sides; return pushes[key] ? { [`margin${side}`]: 'auto' } : apart[key] ? { [`margin${side}`]: apart[key] } : {} }
+  const room: Style = { ...one('width', width), ...one('height', height), ...(aside ? { alignSelf: aside } : {}) }, ends = self === undefined || 'alignSelf' in room ? {} : { alignSelf: said(self) }
+  const margin = (side: 'Top' | 'Right' | 'Bottom' | 'Left'): Style => { const key = side.toLowerCase() as keyof Sides; return pushes[key] ? (aside && (key === 'left' || key === 'right') ? {} : { [`margin${side}`]: 'auto' }) : apart[key] ? { [`margin${side}`]: apart[key] } : {} }
   return {
     ...room, ...ends, ...(least.width === undefined ? {} : { minWidth: least.width }), ...(least.height === undefined ? {} : { minHeight: least.height }), ...(most.width === undefined ? {} : { maxWidth: most.width }), ...(most.height === undefined ? {} : { maxHeight: most.height }),
     ...(ratio === undefined ? {} : { aspectRatio: ratio }), ...margin('Top'), ...margin('Right'), ...margin('Bottom'), ...margin('Left'),

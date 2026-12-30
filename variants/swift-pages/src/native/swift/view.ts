@@ -39,8 +39,8 @@ const kidsOf = (node: Node): readonly Node[] => (node.is === 'row' || node.is ==
 const isEmpty = (node: Node): boolean => (node.is === 'row' || node.is === 'column' || node.is === 'grid') && !kidsOf(node).length
 /** It has words that took more than one line, so its width was not its own to choose. */
 const isBroken = (node: Node): boolean => (node.is === 'words' ? node.rows > 1 && !node.straight : kidsOf(node).some(isBroken))
-/** It has no place to go on in another line. */
-const isRigid = (node: Node): boolean => node.width.is === 'fixed' || (node.width.is === 'hug' && (node.is === 'drawing' || (node.is === 'words' && (node.straight || !/\s/.test(node.runs.map(run => run.text).join('').trim())))))
+/** A line of it can end somewhere, and the rest go on in the next one. */
+const hasBreak = (node: Words): boolean => /\s/.test(node.runs.map(run => run.text).join('').trim())
 const hasWords = (node: Node): boolean => node.is === 'words' || kidsOf(node).some(hasWords)
 
 export function paddingOf(sides: Sides): string[] {
@@ -65,13 +65,21 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
   }
 
   // -- Rows, columns and grids --
-  /** A browser leaves it as wide as its room where what it holds has to stick out. SwiftUI would make it, and all around it, wider. */
-  const sticksOut = (node: Node): boolean => {
-    if (node.look.cuts) return true
-    if (node.is !== 'row' || node.scrolls || node.wraps !== undefined || !node.at || !node.kids.every(isRigid)) return false
-    const taken = node.kids.reduce((all, kid) => all + (kid.at?.w ?? 0) + kid.apart.left + kid.apart.right, node.gap * (node.kids.length - 1))
-    return node.at.w - node.pad.left - node.pad.right - taken < frame.width - NARROWEST
+  const leasts = new Map<Node, number>()
+  /** What it holds, and it with its padding, cannot get narrower than this. */
+  const leastIn = (node: Node): number => {
+    const known = leasts.get(node), beside = (kid: Node) => leastOf(kid) + kid.apart.left + kid.apart.right, sum = (all: readonly number[], gap: number) => all.reduce((a, b) => a + b, 0) + gap * Math.max(0, all.length - 1)
+    if (known !== undefined) return known
+    const inside = node.is === 'words' ? (node.straight || !hasBreak(node) ? node.wide : 0)
+      : node.is === 'row' && node.wraps === undefined ? (node.scrolls ? 0 : sum(node.kids.map(beside), node.gap))
+      : node.is === 'row' || node.is === 'column' ? Math.max(0, ...node.kids.map(beside))
+      : node.is === 'grid' ? sum(node.columns.map((track, i) => (track.is === 'fixed' ? track.px : Math.max(0, ...node.cells.filter(cell => cell.column === i && cell.across === 1).map(cell => beside(cell.node))))), node.gapX) : 0
+    leasts.set(node, inside + node.pad.left + node.pad.right)
+    return inside + node.pad.left + node.pad.right
   }
+  const leastOf = (node: Node): number => (node.width.is === 'fixed' ? node.width.px : sticksOut(node) ? 0 : Math.max(node.least.width ?? 0, node.width.is === 'hug' && !kidsOf(node).length ? node.at?.w ?? 0 : leastIn(node)))
+  /** A browser leaves it as wide as its room where what it holds has to stick out, on this frame or on the narrowest phone. SwiftUI would make it, and all around it, wider. */
+  const sticksOut = (node: Node): boolean => node.look.cuts || (node.width.is === 'fill' && node.at !== undefined && (node.at.w * NARROWEST) / frame.width < leastIn(node))
   /** In a column whose things begin at one side it is not seen whether this is as wide as the column, so nothing is said of it. */
   const isLoose = (node: Node, way: Way, across: Across): boolean => {
     if (sticksOut(node)) return false
@@ -154,7 +162,9 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
         if (lower !== undefined) open.push(`min${Name}: ${number(lower)}`)
         else if (name === 'width' && size.is === 'fill' && sticksOut(node)) open.push('minWidth: 0')
         // A view with nothing in it takes all the room by itself.
-        if (size.is === 'fill' && !(upper === undefined && (isBlank || (loose && name === 'width')))) open.push(`max${Name}: ${upper === undefined ? '.infinity' : number(upper)}`)
+        // The row around it gives it its part, and it takes all of that.
+        const reaches = size.is === 'fill' || (size.is === 'part' && way === 'flex' && name === 'width')
+        if (reaches && !(upper === undefined && (isBlank || (loose && name === 'width')))) open.push(`max${Name}: ${upper === undefined ? '.infinity' : number(upper)}`)
       }
     }
     side('width', width)

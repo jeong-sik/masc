@@ -24,12 +24,14 @@ export function isWhole(box: LayoutBox, goesOn: boolean): boolean {
 export const isInline = (kid: LayoutBox | Said): boolean => isWords(kid) || /^(inline|contents|ruby)/.test(displayOf(kid)) || (isSized(kid) && displayOf(kid) === 'inline')
 
 export const familiesOf = (style: Style): string[] => listed(style['font-family'] ?? '').map(name => name.replace(/^["']|["']$/g, ''))
+/** The first colour of what shows through letters that are cut out of it. */
+const behind = (style: Style): Hex | undefined => (style['background-clip'] === 'text' ? /#[0-9a-f]{6}(?:[0-9a-f]{2})?/i.exec(style['background-image'] ?? '')?.[0] as Hex | undefined : undefined)
 /** `tall` is how far its lines are apart where no style says it. */
 export function typeOf(style: Style, tall: number | undefined): Type {
   const size = px(style['font-size']), lead = style['line-height'], line = style['text-decoration-line'] ?? ''
   return {
     families: familiesOf(style), size, weight: Number(style['font-weight'] ?? 400), italic: /italic|oblique/.test(style['font-style'] ?? ''),
-    stretch: px(style['font-stretch'] ?? '100%') / 100, lead: lead === undefined || lead === 'normal' ? tall ?? size * 1.2 : px(lead), tracking: px(style['letter-spacing']), ink: colourOf(style['-webkit-text-fill-color']) ?? colourOf(style['color']) ?? '#00000000',
+    stretch: px(style['font-stretch'] ?? '100%') / 100, lead: lead === undefined || lead === 'normal' ? tall ?? size * 1.2 : px(lead), tracking: px(style['letter-spacing']), ink: behind(style) ?? colourOf(style['-webkit-text-fill-color']) ?? colourOf(style['color']) ?? '#00000000',
     lined: line.includes('underline') ? 'under' : line.includes('line-through') ? 'through' : undefined, even: /tabular-nums/.test(style['font-variant-numeric'] ?? '') || /"tnum"/.test(style['font-feature-settings'] ?? ''),
   }
 }
@@ -41,18 +43,27 @@ export function alignOf(style: Style): End {
 const cased = (text: string, how: string | undefined): string =>
   (how === 'uppercase' ? text.toUpperCase() : how === 'lowercase' ? text.toLowerCase() : how === 'capitalize' ? text.replace(/(^|[\s"'(])(\p{L})/gu, (_, before: string, letter: string) => before + letter.toUpperCase()) : text)
 
-/** A piece of a line: words, or something that stands in it as a whole. */
-export type Piece = { readonly run: Run; readonly at: Area | undefined; readonly rows: number } | { readonly whole: LayoutBox }
+/** Spaces that no reader takes for one between two words, by their share of the size of the letters. */
+const SPACES: readonly (readonly [least: number, space: string])[] = [[0.9, '\u2003'], [0.42, '\u2002'], [0.29, '\u2004'], [0.22, '\u2005'], [0.1, '\u2009']]
+/** No toolkit keeps room free inside a text, and each has these. */
+const spaceOf = (room: number, size: number): string => SPACES.find(([least]) => room >= least * size)?.[1] ?? ''
+
+/** A piece of a line: words, or something that stands in it as a whole, so many px above the line of the others. */
+export type Piece = { readonly run: Run; readonly at: Area | undefined; readonly rows: number } | { readonly whole: LayoutBox; readonly raised: number }
 export interface Around { readonly style: Style; readonly to?: string | undefined; readonly ground?: Hex | undefined; readonly lined?: Type['lined']; readonly raised?: number }
 
+/** How high a capital stands over the line, and half of a small letter, for letters of a size of 1. */
+const CAPITAL = 0.7, HALF_SMALL = 0.25
 /** As far above the line, or below it, as a browser sets it among words of this size. */
-function raisedIn(style: Style, around: Style, miss: Miss): number {
+function raisedIn({ style, tag, at }: LayoutBox, around: Style, miss: Miss): number {
   const said = style['vertical-align'], size = px(around['font-size'])
   if (said === undefined) return 0
   if (said === 'super') return size / 3
   if (said === 'sub') return -size / 5
   if (/^-?[\d.]+px$/.test(said)) return px(said)
   if (said.endsWith('%')) return (px(said) / 100) * px(style['line-height'])
+  // Its middle goes where that of the small letters is.
+  if (said === 'middle') return size * HALF_SMALL - (isSized({ tag }) && tag !== 'button' ? at?.h ?? 0 : px(style['font-size']) * CAPITAL) / 2
   miss('words that stand off the line', `They are set to "${said}", and stand on the line as the others do.`)
   return 0
 }
@@ -65,11 +76,13 @@ export function piecesOf(kids: readonly (LayoutBox | Said)[], around: Around, go
       return [{ run: { text, type: { ...type, lined: type.lined ?? around.lined }, ...(around.to === undefined ? {} : { to: around.to }), ...(around.ground ? { ground: around.ground } : {}), ...(around.raised ? { raised: Math.round(around.raised * 100) / 100 } : {}) }, at: kid.at, rows: kid.rows }]
     }
     if (isFree(kid)) return []
-    if (isWhole(kid, goesOn)) return [{ whole: kid }]
+    const raised = (around.raised ?? 0) + raisedIn(kid, around.style, miss)
+    if (isWhole(kid, goesOn)) return [{ whole: kid, raised }]
     if (kid.style['background-image'] !== undefined) miss('a ground behind words', 'A picture or a gradient lies behind a few words of a line, and nothing here draws it.')
-    if (spaceIn(kid.style)) miss('room beside a few words', 'Nothing keeps it free inside a text.', 'approximated')
-    const lined = typeOf(kid.style, undefined).lined ?? around.lined, raised = (around.raised ?? 0) + raisedIn(kid.style, around.style, miss)
-    return piecesOf(kid.kids, { style: kid.style, to: kid.tag === 'a' ? kid.attributes['href'] ?? around.to : around.to, ground: colourOf(kid.style['background-color']) ?? around.ground, lined, raised }, goesOn, miss)
+    const lined = typeOf(kid.style, undefined).lined ?? around.lined
+    const own = kid.style, size = px(own['font-size']), beside = (side: 'left' | 'right'): readonly Piece[] => { const text = spaceOf(px(own[`margin-${side}`]) + px(own[`padding-${side}`]), size); return text ? [{ run: { text, type: typeOf(own, undefined) }, at: undefined, rows: 1 }] : [] }
+    if (spaceIn(own)) miss('room beside a few words', 'A space of about that width keeps it free.', 'approximated')
+    return [...beside('left'), ...piecesOf(kid.kids, { style: own, to: kid.tag === 'a' ? kid.attributes['href'] ?? around.to : around.to, ground: colourOf(own['background-color']) ?? around.ground, lined, raised }, goesOn, miss), ...beside('right')]
   })
 }
 
@@ -87,6 +100,6 @@ export function tidied(runs: readonly Run[]): Run[] {
     else all.push({ ...run, text })
   }
   const last = all.at(-1)
-  if (last) all[all.length - 1] = { ...last, text: last.text.replace(/[ \n]+$/, '') }
+  if (last) all[all.length - 1] = { ...last, text: last.text.trimEnd() }
   return all.filter(({ text }) => text)
 }

@@ -86,7 +86,10 @@ export function groundOf(style: Style, box: Pick<Area, 'w' | 'h'>, pictureAt: (a
     if (address !== undefined) {
       const picture = pictureAt(address)
       if (picture === undefined) { miss('a picture in its ground', 'The design has no picture of that name.'); return [] }
-      return [{ is: 'picture', picture, fit: size === 'cover' || size === 'contain' ? size : 'none' }]
+      const fit = size === 'cover' || size === 'contain' ? size : 'none', from = listed(style['background-position'] ?? '0% 0%')[i] ?? '0% 0%'
+      if (fit === 'cover' && from !== '50% 50%') miss('which part of a picture is seen', 'Its middle is.', 'approximated')
+      if (fit === 'none' && style['background-repeat'] === undefined) miss('a picture laid in tiles', 'It is there once.', 'approximated')
+      return [{ is: 'picture', picture, fit }]
     }
     if (size !== 'auto') { miss('a ground in tiles', 'It is laid in pieces of its own size, and only its colour is here.'); return [] }
     const paint = gradientOf(image, box)
@@ -143,9 +146,15 @@ export function turnOf(style: Style, { w, h }: Pick<Area, 'w' | 'h'>, miss: Miss
 
 const UNSAID: readonly (readonly [property: string, what: string])[] = [
   ['filter', 'a filter'], ['backdrop-filter', 'a filter on what is behind it'], ['mix-blend-mode', 'a way to blend with what is below'], ['clip-path', 'a cut to a shape'], ['mask-image', 'a mask'],
+  ['float', 'something that others go around'], ['object-position', 'which part of a picture is seen'],
+]
+/** The same for words. What holds them hands these down, so one of them is told once for all the words that have it. */
+export const UNSAID_OF_WORDS: readonly (readonly [property: string, what: string])[] = [
+  ['text-shadow', 'a shadow behind letters'], ['-webkit-text-stroke-width', 'a line around letters'], ['font-variant-caps', 'small capitals'], ['word-spacing', 'more room between words'], ['writing-mode', 'words from top to bottom'],
 ]
 export function lookOf(style: Style, box: Pick<Area, 'w' | 'h'>, pictureAt: (address: string) => string | undefined, miss: Miss): Look {
   for (const [property, what] of UNSAID) if (style[property] !== undefined) miss(what, `Its ${property} is "${style[property].slice(0, 60)}", and nothing here says it.`)
+  if (style['background-clip'] === 'text') miss('letters filled with a gradient or a picture', 'They have the first of its colours.', 'approximated')
   const turn = turnOf(style, box, miss), shades = shadesOf(style)
   return {
     ground: style['background-clip'] === 'text' ? [] : groundOf(style, box, pictureAt, miss), edges: edgesOf(style), corners: cornersOf(style, box), shades,

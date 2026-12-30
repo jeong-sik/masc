@@ -1,6 +1,6 @@
 // The colours and the fonts of a screen for React Native, under names that its code uses.
 import type { Hex } from '../../colour.ts'
-import { type Code, naming, thousandth, weightName } from '../code.ts'
+import { type Code, naming, thousandth } from '../code.ts'
 import type { Type } from '../screen.ts'
 import { faceKey, type Typeface } from '../typeface.ts'
 import { nameFor, quoted, Said, type Value } from './code.ts'
@@ -10,11 +10,11 @@ export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap
   const inks = new Map<string, Hex>(), used = new Map<string, { readonly name: string; readonly face: Typeface }>(), once = naming()
   const ink = (hex: Hex): Value => { const name = nameFor(named.get(hex) ?? ''); if (name === undefined) return hex; inks.set(name, hex); return new Said(`colors.${name}`) }
   const face = (type: Type): string | undefined => {
-    const key = faceKey(type), known = used.get(key), one = faces.get(key)
+    const one = faces.get(faceKey(type)), known = one && used.get(one.postscript)
     if (known) return `fonts.${known.name}`
     if (!one) return undefined
-    const name = once(`${nameFor(one.family) ?? 'text'}${weightName(one.weight).replace('Regular', '')}`)
-    used.set(key, { name, face: one })
+    const name = once(`${nameFor(one.family) ?? 'text'}${one.style.replace('Regular', '')}`)
+    used.set(one.postscript, { name, face: one })
     return `fonts.${name}`
   }
   const code = (): Code => [

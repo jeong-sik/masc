@@ -217,7 +217,7 @@ it('enters a note on the key of a part that has an instrument, and so a channel,
   expect(savedBy(command)).toMatchObject({ edits: [{ kind: 'insert', tick: 0, pitch: 60 }] })
 })
 
-it('refuses a dotted length, inspector change or nudge into an adjacent note on an authored part', async () => {
+it('pushes an adjacent note for a dotted length and refuses an inspector change or nudge into it', async () => {
   const track = source.tracks[0]!
   const part = { ...track, notes: [
     { ...track.notes[0]!, port: 0, tick: 0, duration: 240 },
@@ -228,7 +228,12 @@ it('refuses a dotted length, inspector change or nudge into an adjacent note on 
   select('feel', 'dotted')
   clickNote(68)
   field('setLength').click()
-  expect(field('message').textContent).toContain('겹칩니다')
+  expect(field('duration').value).toBe('0.75')
+  key('t')
+  expect(field('duration').value).toBe('1.25')
+  field('undo').click()
+  field('undo').click()
+  clickNote(68)
   expect(field('duration').value).toBe('0.5')
   key('ArrowRight')
   expect(field('tick').value).toBe('0')
@@ -305,7 +310,7 @@ it('updates the current bar in place and restores editable fields after clearing
   const notes = track.notes.map((note, index) => index === 0 ? note : { ...note, duration: 240 })
   const { field, clickNote, roll, key } = await editor({ ...source, tracks: [{ ...track, notes }], ticks: 3840 })
   const tool = (id: string) => field('scoreTools').querySelector<HTMLButtonElement>('[data-tool=' + id + ']')!
-  const scope = field('scoreTools').querySelector('output[data-tool=scope]')!
+  const scope = field('scoreTools').querySelector('[data-tool=scope]')!
   const bar = scope.firstChild
   const harmony = field('composition').querySelector('[data-compose=scope]')!.firstChild
   const first = bar?.textContent

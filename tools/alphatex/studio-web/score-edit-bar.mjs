@@ -1,0 +1,177 @@
+import { movedTonic, semitonesTo, tonics } from './harmony.mjs'
+import { activeKeys } from './score-numbered.mjs'
+import { updateControl, writeLabel } from './studio-labels.mjs'
+
+const units = [1, 2, 4, 8, 16, 32, 64]
+const meters = ['2/4', '3/4', '4/4', '6/8']
+const written = tonic => tonic.replace('b', '♭').replace('#', '♯')
+const semitones = by => by === 0 ? '같은 조' : Math.abs(by) + '반음 ' + (by < 0 ? '아래' : '위')
+
+// What can be done to the notes or the bars that are picked. The row stays there
+// with a hint when nothing is, so that a click does not shift the score.
+export function scoreEditBar(host, actions) {
+  host.innerHTML = `
+    <output data-edit="scope" aria-label="고른 자리"></output>
+    <span data-edit="hint">음을 누르면 길이와 높이를, 빈 곳이나 마디 번호를 누르면 마디를 여기서 바꿉니다.</span>
+    <div class="ms-group" data-edit="notes" role="group" aria-label="고른 음">
+      <button data-edit="shorter" title="길이를 절반으로 ( [ )">짧게</button>
+      <button data-edit="longer" title="길이를 두 배로 ( ] ) · 음 끝을 끌어도 됩니다">길게</button>
+      <button data-edit="dot" title="점을 붙이거나 뗍니다 ( . )">점</button>
+      <button data-edit="hold" title="다음 박까지 붙임줄로 이어서 울립니다 (T)">다음 박까지 잇기</button>
+      <button data-edit="rest" title="음을 쉼표로 바꿉니다 (R)">쉼표</button>
+      <button data-edit="down" title="반음 내리기 (↓)">반음 ↓</button>
+      <button data-edit="up" title="반음 올리기 (↑)">반음 ↑</button>
+    </div>
+    <div class="ms-group" data-edit="clip" role="group" aria-label="복사와 붙여넣기">
+      <select data-edit="tracks" aria-label="복사할 트랙"><option value="">이 트랙</option><option value="every">모든 트랙</option></select>
+      <button data-edit="copy" title="복사 (⌘C·Ctrl+C)">복사</button>
+      <button data-edit="cut" title="잘라내기 (⌘X·Ctrl+X)">잘라내기</button>
+      <button data-edit="paste" title="고른 마디부터 덮어씁니다. 다른 트랙을 고르고 누르면 그 트랙에 붙습니다 (⌘V·Ctrl+V)">붙여넣기</button>
+      <button data-edit="pasteBetween" title="복사한 만큼 새 마디를 앞에 넣고 붙입니다">사이에 붙여넣기</button>
+    </div>
+    <div class="ms-group" data-edit="bars" role="group" aria-label="고른 마디">
+      <button data-edit="before" title="고른 마디 수만큼 빈 마디를 앞에 넣습니다">＋ 앞에</button>
+      <button data-edit="after" title="고른 마디 수만큼 빈 마디를 뒤에 넣습니다">＋ 뒤에</button>
+      <button data-tool="duplicate" title="고른 마디를 바로 뒤에 한 번 더 넣습니다 (⌘D·Ctrl+D)">한 번 더</button>
+      <button data-edit="remove" title="모든 트랙에서 고른 마디를 지우고 뒤를 당깁니다">마디 삭제</button>
+    </div>
+    <details class="ms-popover" data-edit="meterMenu">
+      <summary>박자 <span data-edit="meterNow"></span></summary>
+      <div>
+        <div class="ms-group" data-edit="meterChoices" role="group" aria-label="자주 쓰는 박자"></div>
+        <form data-edit="meterForm">
+          <label>박자<input data-edit="beats" type="number" required min="1" max="255"> /
+            <select data-edit="unit" aria-label="박자 단위"></select></label>
+          <div class="ms-group"><button type="submit">고른 마디만</button><button type="submit" data-edit="meterOn">여기부터 끝까지</button></div>
+        </form>
+        <p>음 길이는 그대로 두고 마디선을 다시 긋습니다.</p>
+        <form data-edit="tempoForm"><label>BPM<input data-edit="bpm" type="number" min="0" step="any" required></label>
+          <button type="submit">빠르기 적용</button></form>
+      </div>
+    </details>
+    <details class="ms-popover" data-edit="keyMenu">
+      <summary>조 옮기기</summary>
+      <div>
+        <form data-edit="keyForm">
+          <label>지금<select data-edit="keyFrom" aria-label="지금 으뜸음"></select></label><span aria-hidden="true">→</span>
+          <label>바꿀 조<select data-edit="keyTo" aria-label="바꿀 으뜸음"></select></label>
+          <button type="submit">옮기기</button>
+        </form>
+        <output data-edit="keyBy"></output>
+        <p>드럼을 뺀 모든 트랙의 고른 마디를<br>함께 옮깁니다. 이 트랙만 옮기려면<br>「음표 변환」의 이조를 쓰세요.</p>
+      </div>
+    </details>
+    <button data-edit="toBars" title="음 대신 이 음이 있는 마디를 고릅니다">마디 고치기</button>
+    <button data-edit="delete" title="고른 음 지우기 (Delete)">음 삭제</button>`
+  const ui = Object.fromEntries([...host.querySelectorAll('[data-edit]')].map(el => [el.dataset.edit, el]))
+  ui.duplicate = host.querySelector('[data-tool=duplicate]')
+  const menus = [ui.meterMenu, ui.keyMenu]
+  const close = () => { for (const menu of menus) menu.open = false }
+  let state
+  function run(fn, byPointer) {
+    if (state?.busy) return
+    try {
+      fn()
+      close()
+      // After a click the keyboard goes on with the score. A key that pressed
+      // the button stays on it, for the next press.
+      if (byPointer) actions.focus()
+    } catch (error) { actions.message(error.message) }
+  }
+  function on(name, fn) {
+    const el = ui[name]
+    if (el.tagName === 'FORM') el.onsubmit = event => { event.preventDefault(); run(() => fn(event.submitter), true) }
+    else el.onclick = event => run(fn, event.detail > 0)
+  }
+  const everyTrack = () => !ui.tracks.hidden && ui.tracks.value === 'every'
+  const count = () => state.range.lastBar - state.range.firstBar + 1
+  for (const name of ['shorter', 'longer', 'dot']) on(name, () => actions.lengthen(name))
+  on('hold', () => actions.command('tie'))
+  on('rest', () => actions.command('rest'))
+  on('delete', () => actions.command('delete'))
+  on('down', () => actions.transform('transpose', -1))
+  on('up', () => actions.transform('transpose', 1))
+  on('copy', () => actions.copy(everyTrack()))
+  on('cut', () => actions.cut(everyTrack()))
+  on('paste', () => actions.paste())
+  on('pasteBetween', () => actions.paste(true))
+  on('before', () => actions.bars({ kind: 'insert', count: count(), after: false }))
+  on('after', () => actions.bars({ kind: 'insert', count: count(), after: true }))
+  on('duplicate', () => actions.bars({ kind: 'duplicate' }))
+  on('remove', () => actions.bars({ kind: 'delete' }))
+  on('toBars', actions.editBar)
+  ui.unit.append(...units.map(unit => new Option(String(unit), String(unit))))
+  ui.meterChoices.append(...meters.map(text => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = text
+    button.onclick = () => { [ui.beats.value, ui.unit.value] = text.split('/') }
+    return button
+  }))
+  on('meterForm', submit => actions.bars({ kind: 'meter', numerator: ui.beats.valueAsNumber, denominator: Number(ui.unit.value) },
+    submit === ui.meterOn))
+  on('tempoForm', () => actions.bars({ kind: 'tempo', bpm: ui.bpm.valueAsNumber }))
+  const keyAt = tick => activeKeys(state.song, state.sections).findLast(row => row.tick <= tick)?.key ?? null
+  const distance = () => semitonesTo(ui.keyFrom.value, ui.keyTo.value)
+  function showKeys(from, scale) {
+    ui.keyFrom.replaceChildren(...tonics.map(name => new Option(written(name), name)))
+    ui.keyFrom.value = from
+    // One name for each of the twelve keys, spelled for this scale.
+    const names = Array.from({ length: 12 }, (_, by) => by ? movedTonic(from, by, scale) : from)
+    ui.keyTo.replaceChildren(...names.map(name => new Option(written(name), name)))
+    ui.keyTo.value = from
+    writeLabel(ui.keyBy, semitones(0))
+  }
+  ui.keyFrom.onchange = () => showKeys(ui.keyFrom.value, keyAt(state.range.startTick)?.scale ?? 'major')
+  ui.keyTo.onchange = () => writeLabel(ui.keyBy, semitones(distance()))
+  on('keyForm', () => actions.moveKey(distance()))
+  ui.meterMenu.ontoggle = () => {
+    if (!ui.meterMenu.open || !state?.range) return
+    ui.keyMenu.open = false
+    const { song, range } = state, meter = song.meters.findLast(row => row.tick <= range.startTick)
+    ui.beats.value = meter.numerator
+    ui.unit.value = String(meter.denominator)
+    ui.bpm.value = String(Math.round(song.tempos.findLast(row => row.tick <= range.startTick).bpm * 100) / 100)
+  }
+  ui.keyMenu.ontoggle = () => {
+    if (!ui.keyMenu.open || !state?.range) return
+    ui.meterMenu.open = false
+    const key = keyAt(state.range.startTick)
+    showKeys(key?.tonic ?? 'C', key?.scale ?? 'major')
+  }
+  host.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !menus.some(menu => menu.open)) return
+    event.preventDefault()
+    close()
+  })
+  host.addEventListener('focusout', event => { if (event.relatedTarget && !host.contains(event.relatedTarget)) close() })
+  return function draw(next) {
+    if (!next || state?.song.id !== next.song.id || state?.range?.startTick !== next.range?.startTick ||
+      state?.range?.endTick !== next.range?.endTick) close()
+    state = next
+    updateControl(host, { hidden: !next })
+    if (!next) return
+    const { range, picked, writable, canStructure, busy, copied } = next
+    if (host.inert !== busy) host.inert = busy
+    const notes = picked.size > 0, bars = !notes && !!range
+    writeLabel(ui.scope, notes ? '음 ' + picked.size + '개' : bars
+      ? (range.firstBar === range.lastBar ? range.firstBar : range.firstBar + '–' + range.lastBar) + '마디' : '')
+    updateControl(ui.scope, { hidden: !notes && !bars })
+    updateControl(ui.hint, { hidden: notes || bars })
+    updateControl(ui.notes, { hidden: !notes || !writable })
+    updateControl(ui.delete, { hidden: !notes || !writable })
+    updateControl(ui.toBars, { hidden: !notes || !range })
+    updateControl(ui.clip, { hidden: !notes && !bars })
+    updateControl(ui.tracks, { hidden: !bars || next.tracks.length < 2 })
+    updateControl(ui.cut, { hidden: !writable })
+    updateControl(ui.paste, { hidden: notes || !writable, disabled: !copied })
+    updateControl(ui.pasteBetween, { hidden: !bars || !canStructure || copied !== 'bars' })
+    updateControl(ui.bars, { hidden: !bars || !canStructure })
+    updateControl(ui.meterMenu, { hidden: !bars || !canStructure })
+    updateControl(ui.keyMenu, { hidden: !bars || !canStructure })
+    if (bars) {
+      const meter = next.song.meters.findLast(row => row.tick <= range.startTick)
+      writeLabel(ui.meterNow, meter.numerator + '/' + meter.denominator)
+    }
+  }
+}

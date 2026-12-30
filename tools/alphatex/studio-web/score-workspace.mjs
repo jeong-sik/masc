@@ -3,6 +3,7 @@ import { selectionBar } from './proposal-audition.mjs'
 import { scorePages } from './score-bars.mjs'
 import { scoreSurface } from './score-surface.mjs'
 import { scoreTools } from './score-tools.mjs'
+import { scoreEditBar } from './score-edit-bar.mjs'
 import { compositionPanel } from './composition-panel.mjs'
 import { scoreCoach } from './score-coach.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
@@ -12,9 +13,24 @@ import { updateControl, writeLabel } from './studio-labels.mjs'
 const pageBars = 12
 const emptySections = []
 
+// The row above the score takes more lines on a narrow screen once something is
+// picked. Scrolling by what it gains or loses leaves the note under the pointer.
+function holdBelow(row) {
+  const view = row.closest('[data-el=document]')
+  let height = row.offsetHeight
+  const observer = new ResizeObserver(() => {
+    const next = row.offsetHeight
+    if (height && next) view.scrollTop += next - height
+    height = next
+  })
+  observer.observe(row)
+  return () => observer.disconnect()
+}
+
 export function scoreWorkspace(ui, bridge, actions) {
   const surface = scoreSurface(ui.paper, actions)
-  const tools = scoreTools(ui.scoreTools, actions)
+  const tools = scoreTools(ui.scoreTools, actions), editBar = scoreEditBar(ui.editTools, actions)
+  const releaseBelow = holdBelow(ui.editTools)
   const coach = scoreCoach(ui.coach, {
     ...bridge, access: bridge.keeperAccess, arrange: actions.arrange,
     revision: (id, signal) => bridge.command({ op: 'revision', id }, signal),
@@ -64,6 +80,7 @@ export function scoreWorkspace(ui, bridge, actions) {
       current = null
       hideScore()
       tools(null)
+      editBar(null)
       compose.update(null)
       return
     }
@@ -75,6 +92,7 @@ export function scoreWorkspace(ui, bridge, actions) {
     current = { ...state, canSetSection, canStructure, fretboard, instrument: fretboard.instrument,
       sections: sheet?.sections ?? emptySections, values: [...ui.snap.options] }
     tools(current)
+    editBar(current)
     if (view === 'score') drawScore()
     else hideScore()
     if (playing) position(tick, true)
@@ -88,5 +106,6 @@ export function scoreWorkspace(ui, bridge, actions) {
     sounding = selectionBar(current.song, tick, current.horizon)
     if (sounding) harmony({ ...sounding, firstBar: sounding.bar, lastBar: sounding.bar }, tick, true)
   }
-  return { draw, position, stringOf: surface.stringOf, destroy() { compose.destroy(); coach.destroy(); surface.destroy() } }
+  return { draw, position, stringOf: surface.stringOf,
+    destroy() { releaseBelow(); compose.destroy(); coach.destroy(); surface.destroy() } }
 }

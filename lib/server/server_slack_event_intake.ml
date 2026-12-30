@@ -10,7 +10,7 @@ let mention_in_channel ~clock ~(app : Server_slack_gateway_app.gateway_app)
   | Some (Gw.Direct_message | Gw.Group_direct_message | Gw.App_home_messages) -> Ok false
   | None ->
     let diagnostic reason =
-      let event_id = Keeper_slack_conversation.event_id ~channel_id ~ts in
+      let event_id = Keeper_external_attention.slack_message_event_id ~channel_id ~ts in
       Printf.sprintf "Slack mention channel keeper=%s event_id=%s reason=%s"
         app.keeper_name event_id reason
     in
@@ -521,7 +521,7 @@ let handle_ambient ~(app : Server_slack_gateway_app.gateway_app) ~ingress ~dispa
     (* A malformed redelivery must not acknowledge an unfinished original.
        Only a genuinely new empty or oversized message can be ignored. *)
     let recover_or_ignore observation reason =
-      let event_id = Keeper_slack_conversation.event_id ~channel_id ~ts in
+      let event_id = Keeper_external_attention.slack_message_event_id ~channel_id ~ts in
       let* stored = Keeper_external_attention.confirm_original ~base_path:base_dir
           ~keeper_name ~event_id
         |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
@@ -579,7 +579,7 @@ let handle_ambient ~(app : Server_slack_gateway_app.gateway_app) ~ingress ~dispa
          | Some reason ->
            (* The gate is shut. The record names the message by the id it
               would have, and nothing of the message is kept. *)
-           let event_id = Keeper_slack_conversation.event_id ~channel_id ~ts in
+           let event_id = Keeper_external_attention.slack_message_event_id ~channel_id ~ts in
            Patchbay_connector_gate.record_owner_mention ~config ~keeper_name ~channel_id ~event_id
              brought_by (Patchbay_passage.Not_delivered reason);
            ignored

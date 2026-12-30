@@ -122,6 +122,10 @@ val original_message_scope : item -> Connector_memory_scope.t option
 type event = Recorded of item
 
 val event_id_of_dedupe_key : string -> string
+
+val slack_message_event_id : channel_id:string -> ts:string -> string
+(** Opaque ID shared by Slack receipt diagnostics, admission and redelivery. *)
+
 val discord_message_dedupe_key : conversation_id:string -> message_id:string -> string
 
 (** {1 Labels and JSON codecs} *)

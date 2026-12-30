@@ -183,7 +183,7 @@ let lookup_sender_team ~clock ~user_directory ~keeper_name ~source ~user_id =
       let diagnostic reason =
         let receipt =
           match source with
-          | Message { channel_id; ts } -> "event_id=" ^ Keeper_slack_conversation.event_id ~channel_id ~ts
+          | Message { channel_id; ts } -> "event_id=" ^ Keeper_external_attention.slack_message_event_id ~channel_id ~ts
           | Session_stop -> "control=session_stop"
         in
         Printf.sprintf "Slack sender workspace keeper=%s %s method=users.info reason=%s"

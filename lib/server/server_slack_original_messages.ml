@@ -271,7 +271,7 @@ let message_context { channel_id; ts; team_id; user_id } (item : Keeper_external
 
 let with_recorded_contexts ~base_path ~keeper_name entries =
   let key ({ channel_id; ts; _ } as origin) =
-    Keeper_slack_conversation.event_id ~channel_id ~ts, origin
+    Keeper_external_attention.slack_message_event_id ~channel_id ~ts, origin
   in
   let entries = List.map (fun (entry, origin) -> entry, Option.map key origin) entries in
   let event_ids = List.filter_map (fun (_, origin) -> Option.map fst origin) entries in

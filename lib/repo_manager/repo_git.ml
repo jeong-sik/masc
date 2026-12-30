@@ -656,7 +656,8 @@ let parse_branch_ahead_behind value =
        | _ -> Stdlib.Error "git status branch.ab has non-numeric counts")
   | _ -> Stdlib.Error "git status branch.ab is not a +ahead -behind pair"
 
-let branch_status_of_porcelain_v2_z output =
+(* The value of a [# <key> <value>] header of porcelain v2, by key. *)
+let porcelain_v2_headers output =
   let header_value ~key record =
     let prefix = "# " ^ key ^ " " in
     if String.starts_with ~prefix record then
@@ -673,9 +674,14 @@ let branch_status_of_porcelain_v2_z output =
     | _ -> List.rev acc
   in
   let records = headers [] (String.split_on_char '\000' output) in
-  let find key = List.find_map (header_value ~key) records in
+  fun key -> List.find_map (header_value ~key) records
+
+let no_branch_head = "git status --branch printed no branch.head header"
+
+let branch_status_of_porcelain_v2_z output =
+  let find = porcelain_v2_headers output in
   match find "branch.head" with
-  | None -> Stdlib.Error "git status --branch printed no branch.head header"
+  | None -> Stdlib.Error no_branch_head
   | Some head when String.equal head detached_head_marker -> Stdlib.Ok Detached
   | Some name ->
       (match find "branch.upstream", find "branch.ab" with
@@ -698,6 +704,27 @@ let branch_status_at ?(timeout_sec = inspection_timeout_sec) ~local_path () =
   with
   | Stdlib.Error msg -> Stdlib.Error msg
   | Stdlib.Ok output -> branch_status_of_porcelain_v2_z output
+
+let no_commit_yet_args =
+  [ "--no-optional-locks"; "status"; "--porcelain=v2"; "--branch"; "-z"
+  ; "--untracked-files=no"; "--ignore-submodules=all"
+  ]
+
+(* Git prints "(initial)" as [branch.oid] both for a branch without a commit
+   and for one whose ref holds no commit name. The second has "(unknown)" as
+   its [branch.head]. *)
+let no_commit_yet_of_porcelain_v2_z output =
+  let find = porcelain_v2_headers output in
+  match find "branch.oid", find "branch.head" with
+  | Some oid, Some head ->
+      Stdlib.Ok (String.equal oid "(initial)" && not (String.equal head "(unknown)"))
+  | None, _ -> Stdlib.Error "git status --branch printed no branch.oid header"
+  | _, None -> Stdlib.Error no_branch_head
+
+let no_commit_yet_at ?(timeout_sec = inspection_timeout_sec) ~local_path () =
+  match run_git_raw ~cwd:local_path ~env:read_only_git_env ~timeout_sec no_commit_yet_args with
+  | Stdlib.Error msg -> Stdlib.Error msg
+  | Stdlib.Ok output -> no_commit_yet_of_porcelain_v2_z output
 
 type branch_entry = {
   be_name : string;

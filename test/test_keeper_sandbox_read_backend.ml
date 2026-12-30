@@ -1499,7 +1499,7 @@ let test_a_read_asked_on_a_worker_domain_reaches_the_endpoint ~domain_mgr () =
   | Ok (status, content) ->
     Alcotest.(check bool) "the command ended well" true (status = Unix.WEXITED 0);
     Alcotest.(check string) "with the endpoint's bytes" "remote-file-content" content
-  | Error detail -> Alcotest.fail detail
+  | Error failure -> Alcotest.fail (Keeper_sandbox_read_backend.command_failure_to_string failure)
 
 let test_declared_endpoint_root_maps_as_itself () =
   let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> [ "/app" ]) in
@@ -1900,7 +1900,7 @@ let test_origin_lookup_keeps_the_keepers_command_result () =
    with
    | Ok (Unix.WEXITED 10, _) -> ()
    | Ok _ -> Alcotest.fail "wrong command status"
-   | Error detail -> Alcotest.fail detail);
+   | Error failure -> Alcotest.fail (Keeper_sandbox_read_backend.command_failure_to_string failure));
   let failed_at = status 10 in
   write_file shim fake_ssh_success_script;
   attribute ();
@@ -3497,7 +3497,7 @@ let test_turn_refusal_without_capture ~restore () =
   in
   (match search () with
    | Ok (Unix.WEXITED 11, bytes) -> Alcotest.(check string) "failed search payload" "partial" bytes
-   | Error detail -> Alcotest.fail detail
+   | Error failure -> Alcotest.fail (Read.command_failure_to_string failure)
    | Ok _ -> Alcotest.fail "lost admitted command status");
   let read path =
     Read.read_raw_prefix ~turn_sandbox_factory:factory ~config ~meta

@@ -1,4 +1,4 @@
-/* Keeper Files tab (keeper-files-tab.ts): tree | file | outline. */
+/* Keeper Files tab (keeper-files-tab.ts): tree | file | commits and outline. */
 
 .kp-files {
   display: grid;
@@ -18,6 +18,18 @@
 
 .kp-files-file-pane {
   padding: var(--sp-2);
+}
+
+.kp-files-side {
+  display: grid;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+/* The commits and the outline share one column's height. */
+.kp-files-side > .kp-history,
+.kp-files-side > .kp-history + .kp-files-outline-pane {
+  max-height: calc((100dvh - 14rem) / 2);
 }
 
 .kp-files-tree,

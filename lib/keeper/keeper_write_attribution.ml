@@ -240,7 +240,7 @@ let endpoint_failure_reason = function
         ( Directory_missing | Not_a_directory | Enter_failed | Outside_root | Unresolved
         | Root_moved | Git_missing | No_repository | Repository_unreadable | Check_failed
         | File_missing ))
-  | Keeper_sandbox_tree_read.Unreadable _ -> Reason.Checkout_unavailable
+  | Keeper_sandbox_tree_read.(Not_running _ | Unreadable _) -> Reason.Checkout_unavailable
 ;;
 
 let resolve_on_endpoint_with ~ask ~catalog ~host_root ~file_path =

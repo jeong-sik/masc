@@ -475,6 +475,7 @@ let read_endpoint_source ~config ~meta ~resolved =
       ~command_argv:(endpoint_source_argv ~confined ~max_bytes:fetch_bytes)
       ~timeout_sec
       ()
+    |> Result.map_error Keeper_sandbox_read_backend.command_failure_to_string
     |> endpoint_source_read_of_outcome
 ;;
 

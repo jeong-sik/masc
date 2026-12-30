@@ -30,6 +30,10 @@ module Code : sig
     | Workspace_tree_in_sandbox
     | Workspace_keeper_git_not_run
     | Workspace_history_not_in_checkout
+    | Workspace_sandbox_not_running
+    | Workspace_sandbox_not_read
+    | Workspace_sandbox_without_git
+    | Workspace_git_failed
 
   type artifact =
     | Invalid_artifact_request

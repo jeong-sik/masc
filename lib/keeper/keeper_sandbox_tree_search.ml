@@ -409,7 +409,7 @@ let lane_run ~purpose ~config ~meta ~timeout_sec : run =
       ~timeout_sec
       ()
   with
-  | Error detail -> Error (Keeper_sandbox_tree_read.Unreadable detail)
+  | Error failure -> Error (Keeper_sandbox_tree_read.error_of_command_failure failure)
   | Ok (Unix.WEXITED code, output) -> Ok (code, output)
   | Ok ((Unix.WSIGNALED _ | Unix.WSTOPPED _), _) ->
     Error (Keeper_sandbox_tree_read.Unreadable "the command was stopped by a signal")

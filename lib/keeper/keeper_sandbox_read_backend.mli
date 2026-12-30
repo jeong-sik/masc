@@ -204,6 +204,15 @@ val run_command_with_status :
   unit ->
   (Unix.process_status * string, string) result
 
+(** Why a command gave no answer. *)
+type command_failure =
+  | Guest_not_running of string
+      (** The microVM guest was observed absent or stopped. A read never starts one. *)
+  | Command_failed of string
+      (** Everything else. The guest or the endpoint may be up. *)
+
+val command_failure_to_string : command_failure -> string
+
 (** Require the command's exact stdout, including on every admitted nonzero
     exit. Command callers bound production at the source. [purpose] is only
     for the endpoint's lane report and defaults to [Keeper_command]. *)
@@ -217,7 +226,7 @@ val run_command_bytes :
   command_argv:string list ->
   timeout_sec:float ->
   unit ->
-  (Unix.process_status * string, string) result
+  (Unix.process_status * string, command_failure) result
 
 (** [run_command ?exits ~config ~meta ~command_argv
     ~max_bytes ~timeout_sec ()] is a convenience wrapper around

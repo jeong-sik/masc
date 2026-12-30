@@ -869,6 +869,12 @@ a `video=auto` link waits for the channel. On ordinary listening pages
 the request waits for **Visual radio**. The compact popup skips the
 automatic picture and retains its normal Tune In behavior.
 
+On a first visit with an explicit channel, the full player also requests
+the programme while the station loads. It waits for the channel settings
+before using that response. A different item, expired cue, stage, or
+relay break triggers a fresh check. Time spent waiting for the settings
+counts towards the scheduled end of the current item.
+
 The listener paints a 1920 × 1080 picture from the current programme,
 speaker and item already received by the radio player. For a viewport of
 at most 960 physical pixels across it draws at 960 × 540 until the listener

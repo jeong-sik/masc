@@ -56,7 +56,8 @@ type asked_step =
     (** The loaded runtimes by which the orders, the jobs and the media seats
         of the file call the account for the same step. An order with a window
         of its own calls it by another id than the step alone has, and keeps
-        its own mark of what the account last did. *)
+        its own mark of what the account last did. Only the captured revision,
+        provider, account selection, quota scope and dispatch target qualify. *)
   }
 
 type unasked_step =
@@ -66,12 +67,22 @@ type unasked_step =
       ; why : Runtime_account_fault.unread
       }  (** Nothing can call the account. *)
 
+type check_plan
+
+val plan_checks : content:string -> Runtime_schema.config -> check_plan
+(** Capture one catalogue before any step yields. A different loaded file
+    may not inherit the success of a check. The question itself still uses
+    the supplied file, even when it is not running. *)
+
+val checked_revision : check_plan -> Runtime_config_projection.config_source_revision
+
 val runtime_of_step :
-  ?include_in_use:bool ->
-  content:string ->
-  Runtime_schema.config ->
+  check_plan ->
   Runtime_schema.order_step ->
   (asked_step, unasked_step) result
 (** What it takes to ask a step. The file, [content] and what the loader reads
-    of it, need not hold the step; nothing is written or published.
-    [include_in_use] defaults to [true] and looks up related live runtimes. *)
+    of it, need not hold the step. Nothing is written or published. *)
+
+val note_answered : started_at:float -> asked_step -> unit
+(** Record the answering account's usage once, and release the marks of the
+    corresponding candidates of the captured catalogue. *)

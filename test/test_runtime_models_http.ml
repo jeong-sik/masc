@@ -857,7 +857,8 @@ tools-support = true
       match Runtime_toml.parse_string text with
       | Error _ -> fail "the settings do not load"
       | Ok config ->
-        (match Runtime_models_commit.runtime_of_step ~content:text config step with
+        let plan = Runtime_models_commit.plan_checks ~content:text config in
+        (match Runtime_models_commit.runtime_of_step plan step with
          | Ok { runtime; _ } -> Runtime_instance.quota_scope_of_runtime runtime
          | Error _ -> fail "the step comes to no runtime")
     in
@@ -904,10 +905,19 @@ tools-support = true
     says 4 [ {|"lost"|}; "false"; "null"; {|"invalid_credential"|} ])
 ;;
 
+let check_id = "019ae144-abc1-7012-9012-abcdef987654"
+
+let check_own text =
+  Printf.sprintf
+    {|{"check_id":%S,"expected_revision":%S,"steps":[{"service":"own","model":"small"}]}|}
+    check_id
+    (revision text)
+;;
+
 (* An order with a window of its own calls the account by another id, and that
    id has a mark of its own. *)
 let test_an_answer_lifts_the_mark_in_every_order () =
-  with_route (fun { fx; post; events; write; serve; _ } ->
+  with_route (fun { fx; post; events; write; serve; on_disk; _ } ->
     let headers = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
     let text =
       file_at (serve model ^ "/v1")
@@ -942,7 +952,13 @@ steps = [{ service = "own", model = "small" }]
            ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"somebody"))
       called;
     check (list bool) "both orders saw it fail" [ true; true ] (List.map failed called);
-    let answers = events ~path:asks ~headers {|{"steps":[{"service":"own","model":"small"}]}|} in
+    let saved = on_disk () in
+    let answers = events ~path:asks ~headers (check_own saved) in
+    List.iter
+      (fun event ->
+         check string "the submitted check" check_id Json.(member "check_id" event |> to_string);
+         check string "the file in use" (revision saved) Json.(member "source_revision" event |> to_string))
+      answers;
     check
       (list string)
       "the account answers"
@@ -956,7 +972,7 @@ let test_pinned_check_keeps_replacement_refusal () =
   @@ fun () ->
   with_variable "MASC_TEST_NEW_CHECK_KEY" "new-fixture-key"
   @@ fun () ->
-  with_route (fun { fx; post; write; serve; base_path; _ } ->
+  with_route (fun { fx; post; write; serve; base_path; on_disk; _ } ->
     let old_calls = ref 0 in
     let old_endpoint = serve (fun path body -> incr old_calls; model path body) in
     let new_endpoint = serve (fun _ _ -> fail "the replacement must not be called") in
@@ -972,20 +988,18 @@ let test_pinned_check_keeps_replacement_refusal () =
     let headers = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
     let status, loaded = post ~headers (request ~on:before (`List [])) in
     check int (Yojson.Safe.to_string loaded) 200 status;
-    let scope () =
+    let current () =
       match Runtime.get_runtime_by_id "own.small" with
-      | Some runtime -> Runtime_instance.quota_scope_of_runtime runtime
+      | Some runtime -> runtime
       | None -> fail "own.small must be live"
     in
-    let original_scope = scope () in
+    let original_scope = Runtime_instance.quota_scope_of_runtime (current ()) in
+    let saved = on_disk () in
     let settings = match Server_model_check.settings ~base_path with
       | Ok settings -> settings
       | Error why -> fail why
     in
-    let body = Printf.sprintf
-        {|{"check_id":"01912345-6789-7abc-8def-0123456789ab","expected_revision":"%s","steps":[{"service":"own","model":"small"}]}|}
-        (revision before)
-    in
+    let body = check_own saved in
     let check_request = match Server_model_check.request_of_body body with
       | Ok request -> request
       | Error why -> fail why
@@ -999,21 +1013,39 @@ let test_pinned_check_keeps_replacement_refusal () =
     (* Reload the live registry after preparation, before any step is planned. *)
     let status, loaded = post ~headers (request ~on:after (`List [])) in
     check int (Yojson.Safe.to_string loaded) 200 status;
-    let scope = scope () in
+    let status, conflict = post ~path:asks ~headers body in
+    check int "the previous revision cannot start another check" 409 status;
+    check string "settings conflict" "revision_conflict" (code conflict);
+    check int "not even the original was called" 0 !old_calls;
+    let loaded = current () in
+    let scope = Runtime_instance.quota_scope_of_runtime loaded in
+    let candidate = loaded.candidate_backpressure in
+    Runtime_candidate_backpressure.note_failed_attempt ~candidate ~failure:Server_error
+      ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"somebody");
+    let marked () =
+      Option.is_some (Runtime_candidate_backpressure.candidate_backpressure
+        ~now:(Unix.gettimeofday ()) ~candidate)
+    in
+    check bool "the new connection has a failure" true (marked ());
     check bool "the same binding now uses a different credential scope" false
       (Runtime_quota_window.scope_equal original_scope scope);
     Runtime_credential_refusal.note_refused ~scope ~at:(Unix.gettimeofday ())
       Runtime_credential_refusal.Credential_rejected;
+    Fun.protect ~finally:(fun () -> Runtime_credential_refusal.note_answered ~scope)
+    @@ fun () ->
     let answers = ref [] in
-    let env = Option.get (Eio_context.get_env_opt ()) in
+    let env =
+      match Eio_context.get_env_opt () with Some env -> env | None -> fail "no route environment"
+    in
     Server_model_check.run ~env ~say:(fun answer -> answers := answer :: !answers) prepared;
     check bool "the old endpoint was called" true (!old_calls > 0);
     (match !answers with
      | [ answer ] ->
        check bool "the original connection answered" true Json.(member "answered" answer |> to_bool);
-       check string "the answer names the original revision" (revision before)
+       check string "the answer names the original revision" (revision saved)
          Json.(member "source_revision" answer |> to_string)
      | _ -> fail "expected one check result");
+    check bool "the new connection keeps its own failure" true (marked ());
     check bool "the replacement remains refused" true
       (Option.is_some (Runtime_credential_refusal.refused ~scope)))
 ;;

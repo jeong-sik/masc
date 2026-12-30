@@ -1,0 +1,82 @@
+{
+  "base": "6efeb34586f8cee7f854eefc139c0be9dcb83c9c",
+  "head": "9c9697438eaa13de6fba45d9bb76a58f06f074a7",
+  "files": {
+    "studio-web/score-surface.mjs": {
+      "base": "f8cd2e3c34bfed06971b2d227fe47b6b535773b6",
+      "change": "e6ff30d1c3af4650a391679e74fe882ed78d5cb4",
+      "table": [
+        [
+          641,
+          1,
+          "      scroll()"
+        ],
+        [
+          389,
+          1,
+          "    scroll()"
+        ],
+        [
+          334,
+          1,
+          "  if (inspector) viewport.observe(inspector)"
+        ],
+        [
+          316,
+          1,
+          "      if (view) view.readable = undefined"
+        ],
+        [
+          310,
+          2,
+          "  on('scroll', scroll)"
+        ],
+        [
+          192,
+          4,
+          "    if (view && inspector) {",
+          "      if (before && view.height === before.height && view.width === before.width) view.readable = before.readable",
+          "      rememberEdge()",
+          "    }"
+        ],
+        [
+          187,
+          1,
+          "  function scroll() {"
+        ],
+        [
+          110,
+          11,
+          "    rememberEdge()",
+          "  }, { signal: lifetime.signal, passive: true })"
+        ],
+        [
+          108,
+          1,
+          "  documentPane?.addEventListener('scroll', () => {"
+        ],
+        [
+          105,
+          2,
+          "  function rememberEdge() {",
+          "    if (view && state && !drag && (state.picked.size || state.entry)) readableHeight(view)"
+        ],
+        [
+          103,
+          0,
+          "  const documentPane = inspector?.closest('[data-el=document]')"
+        ],
+        [
+          90,
+          4,
+          "  const look = () => view?.width ? view",
+          "    : view = { left: host.scrollLeft, top: host.scrollTop, width: host.clientWidth, height: host.clientHeight }"
+        ],
+        [
+          88,
+          1
+        ]
+      ]
+    }
+  }
+}

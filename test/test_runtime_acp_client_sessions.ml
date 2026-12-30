@@ -67,11 +67,10 @@ let test_parse_wire_updates_and_usage () =
   check (option int) "thought_tokens" (Some 405) usage.thought_tokens;
   check (option int) "total_tokens" (Some 34203) usage.total_tokens;
   let zero = parse_prompt_usage (`Assoc ["usage", `Assoc ["inputTokens",`Int 0; "outputTokens",`Int 0]]) in
-  let latest = Runtime_acp_usage.at_completion ~streamed:usage ~terminal:zero in
-  check (option int) "a final reset cannot erase streaming spend" (Some 15716) latest.input_tokens;
-  let free = Runtime_acp_usage.at_completion ~streamed:Runtime_acp_usage.empty_usage ~terminal:zero in
+  let accept = Runtime_acp_usage.supersedes ~driver:Runtime_acp_driver.Antigravity in
+  check bool "a reset cannot erase streaming spend" false (accept ~previous:usage zero);
   check bool "a zero with no contrary observation remains measured" true
-    (free.input_tokens = Some 0 && free.output_tokens = Some 0)
+    (accept ~previous:Runtime_acp_usage.empty_usage zero)
 ;;
 
 (* Pinned directly to live PR #54358 wire payloads for Antigravity and Mistral Vibe. *)

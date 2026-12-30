@@ -1030,7 +1030,7 @@ let prompt
        then (
          (* Only this frame describes these counts. A cache read from the
             previous frame cannot explain a new input measurement. *)
-         let sample =
+         let update =
            { input_tokens = prompt_tokens
            ; output_tokens = completion_tokens
            ; cached_read_tokens = cached_tokens
@@ -1041,7 +1041,8 @@ let prompt
            ; context_size = !last_context_size
            }
          in
-         streamed_usage := at_completion ~streamed:!streamed_usage ~terminal:sample));
+         if supersedes ~driver:t.driver ~previous:!streamed_usage update
+         then streamed_usage := update));
     on_event event
   in
   let turn_mcp_server_name =
@@ -1085,7 +1086,10 @@ let prompt
              | _ -> Error "expected a session/prompt result object"
            in
            let raw_usage = Runtime_acp_session_update.parse_prompt_usage_of_profile profile json in
-           let counts = Runtime_acp_usage.at_completion ~streamed:!streamed_usage ~terminal:raw_usage in
+           let counts =
+             if supersedes ~driver:t.driver ~previous:!streamed_usage raw_usage
+             then raw_usage else !streamed_usage
+           in
            let merged_usage =
              { counts with context_used = !last_context_used; context_size = !last_context_size }
            in

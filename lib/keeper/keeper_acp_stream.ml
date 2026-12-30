@@ -246,27 +246,17 @@ let make_stream_projection
     ; receipts
     }
   in
-  let has_nonzero_usage = ref false in
+  let previous = ref Runtime_acp_usage.empty_usage in
   let report_usage raw =
-    Option.iter
-      (fun report ->
-         Keeper_acp_usage.client_usage_report
-           ~driver
-           ~official_turn
-           ~response_id:message_id
-           ~model
-           ~conversation_id:session_id
-           ~position
-           raw
-         |> Option.iter (fun sample ->
-           match sample.Keeper_client_usage_report.count with
-           | Running_count { input_tokens = 0; output_tokens = 0; _ } ->
-             if not !has_nonzero_usage then report sample
-           | Running_count _ ->
-             has_nonzero_usage := true;
-             report sample
-           | Count_replaced -> report sample))
-      on_usage_report
+    if Runtime_acp_usage.supersedes ~driver ~previous:!previous raw then (
+      previous := raw;
+      Option.iter
+        (fun report ->
+           Keeper_acp_usage.client_usage_report
+             ~driver ~official_turn ~response_id:message_id ~model
+             ~conversation_id:session_id ~position raw
+           |> Option.iter report)
+        on_usage_report)
   in
   (* What one report of a call says about the attempt. A call that may have
      reached outside holds the attempt until the host says it was work on its own

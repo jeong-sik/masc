@@ -569,18 +569,15 @@ let handle
            ~observation:None
            ~observed_at)
   in
-  (* #32463: the cursor re-baselines on a regressed counter, so the
-     regression shows as Counter_regressed for that reading only. The
-     activity event keeps the turn's resolution; this line is the
-     operator-visible record of each. *)
+  (* The activity event keeps the turn's resolution. Log other attempts'
+     regressions too, without claiming a reset was observed. *)
   List.iter
     (fun (resolved : Keeper_turn_spend.resolved) ->
        match resolved.resolution.status with
        | Keeper_usage_resolution.Counter_regressed ->
          Log.Keeper.warn ~keeper_name:meta.name
            "conversation usage counter went backwards (runtime=%s attempt=%d \
-            observed input=%s); this reading adds no usage and the cursor \
-            re-baselines on the observed value"
+            observed input=%s); this reading adds no usage"
            resolved.runtime_id
            resolved.lane_attempt_index
            (match resolved.resolution.observation with

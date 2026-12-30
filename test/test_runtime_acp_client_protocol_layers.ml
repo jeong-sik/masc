@@ -793,7 +793,7 @@ let test_vibe_session_totals_spend_what_each_prompt_added () =
   in
   let vibe = prompt ~driver:Runtime_acp_driver.Mistral_vibe ~model:"mistral-large-4-0-3" in
   let vibe_spend = spend ~runtime_id:"vibe_acp.acp-vibe-mistral-large-4" in
-  let first = vibe ~position:Keeper_usage_resolution.Fresh ~turn_count:1 [ 400, 20; 1000, 50 ] in
+  let first = vibe ~position:Keeper_usage_resolution.Fresh ~turn_count:1 [ 400, 20; 1000, 50; 0, 0 ] in
   check bool "every Vibe report is the session's running total" true
     (all_scoped Runtime_usage_scope.Conversation_cumulative first);
   let first_spent, cursor =
@@ -801,9 +801,31 @@ let test_vibe_session_totals_spend_what_each_prompt_added () =
   in
   check (list (option int)) "the session's first prompt spends its count" [ Some 1000 ]
     (input_deltas first_spent);
-  let empty = vibe ~position:Keeper_usage_resolution.Resumed ~turn_count:2 [ 0, 0 ] in
-  check int "an empty session total does not propose a new baseline" 0 (List.length empty);
-  let _, cursor = vibe_spend ~cursor empty in
+  let count ~cursor ~position ~turn_count counts =
+    vibe ~position ~turn_count counts |> vibe_spend ~cursor
+  in
+  let seed, seeded = count ~cursor:Keeper_usage_resolution.empty_cursors
+      ~position:Fresh ~turn_count:1 [ 10_000, 500 ] in
+  let empty, still_seeded = count ~cursor:seeded ~position:Resumed ~turn_count:2 [ 0, 0 ] in
+  let next, _ = count ~cursor:still_seeded ~position:Resumed ~turn_count:3 [ 12_000, 600 ] in
+  check (list (option int)) "a reported zero cannot charge the opening count twice"
+    [ Some 10_000; None; Some 2_000 ] (input_deltas (seed @ empty @ next));
+  (match empty with
+   | [ { resolution = { status = Counter_regressed; observation = Some zero; _ }; _ } ] ->
+     check (pair int int) "the zero observation remains visible" (0, 0)
+       (zero.input_tokens, zero.output_tokens)
+   | _ -> fail "a resumed zero is an observation without a delta");
+  let _, missing = count ~cursor:Keeper_usage_resolution.empty_cursors
+      ~position:Resumed ~turn_count:2 [ 0, 0 ] in
+  let without_base, _ = count ~cursor:missing ~position:Resumed ~turn_count:3 [ 12_000, 600 ] in
+  check (list (option int)) "a resumed zero cannot invent a missing baseline"
+    [ None ] (input_deltas without_base);
+  let opening, opened = count ~cursor:Keeper_usage_resolution.empty_cursors
+      ~position:Fresh ~turn_count:1 [ 0, 0 ] in
+  let resumed, _ = count ~cursor:opened ~position:Resumed ~turn_count:2 [ 500, 0 ] in
+  check (list (option int)) "an explicit fresh session can start at zero"
+    [ Some 0; Some 500 ] (input_deltas (opening @ resumed));
+  let _, cursor = count ~cursor ~position:Resumed ~turn_count:2 [ 0, 0 ] in
   let second =
     vibe ~position:Keeper_usage_resolution.Resumed ~turn_count:3 [ 1300, 60; 1600, 80 ]
   in
@@ -841,7 +863,7 @@ let test_vibe_session_totals_spend_what_each_prompt_added () =
   let _, agy_cursor =
     agy_spend ~cursor:Keeper_usage_resolution.empty_cursors agy_first
   in
-  let agy_second = agy ~position:Keeper_usage_resolution.Resumed ~turn_count:2 [ 300, 10 ] in
+  let agy_second = agy ~position:Keeper_usage_resolution.Resumed ~turn_count:2 [ 300, 10; 0, 0 ] in
   let agy_second_spent, _ = agy_spend ~cursor:agy_cursor agy_second in
   check (list (option int)) "a per-prompt host's next prompt spends its own count" [ Some 300 ]
     (input_deltas agy_second_spent)
@@ -1851,7 +1873,7 @@ let suites =
             `Quick test_layer3_mock_session_lifecycle_load_reconfigure_close_and_mode_fail_closed
       ; test_case "Layer 4 prompt overflow classification, zero-usage, config hash & nudge hydration"
             `Quick test_layer4_classify_prompt_error_usage_context_and_process_config_hash
-      ; test_case "Layer 4 SSE framing, InputJsonSnapshot, native tool callbacks & zero-usage suppression"
+      ; test_case "Layer 4 SSE framing, InputJsonSnapshot, native tool callbacks & reported zero usage"
             `Quick test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage
       ; test_case "Vibe session totals spend what each prompt added"
             `Quick test_vibe_session_totals_spend_what_each_prompt_added

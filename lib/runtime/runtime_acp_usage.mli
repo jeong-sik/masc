@@ -16,10 +16,6 @@ val empty_usage : usage
 
 val nonnegative : int option -> int option
 
-val at_completion : streamed:usage -> terminal:usage -> usage
-(** Select one report, without taking a cache split from an older frame.
-    An empty report does not erase an earlier counted stream report. *)
-
 type normalized_usage =
   { input : int option
   ; output : int option
@@ -31,6 +27,11 @@ val normalize_usage : Runtime_acp_driver.driver -> usage -> normalized_usage
 (** Apply the driver's declared wire convention. An inclusive input is
     authoritative even if the cache components conflict with it. In that
     case neither cache component can be used to explain that input. *)
+
+val supersedes : driver:Runtime_acp_driver.driver -> previous:usage -> usage -> bool
+(** Inside one prompt, a reported zero is a reading, but it cannot
+    erase an already counted request. Use the same rule for stream and
+    terminal reports, after applying the driver's accounting convention. *)
 
 val valid_usage_counts : Runtime_acp_driver.usage_count_span -> int option -> int option -> bool
 (** A session baseline requires both primary counts in the same frame.

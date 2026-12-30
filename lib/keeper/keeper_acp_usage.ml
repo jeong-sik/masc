@@ -41,7 +41,9 @@ let usage_scope_of_driver driver =
    primary counts. The stream's [usage_update] frames and the prompt result both
    report through here. The ledger keys a session's running total by its
    conversation and a prompt's total by its response, so if the two read one
-   count under different spans the turn would be settled twice. *)
+   count under different spans the turn would be settled twice. Only the
+   resolver knows whether a zero matches a cursor, starts a new session,
+   or regresses. Keep it observable here. *)
 let client_usage_report
       ~driver
       ~official_turn
@@ -54,16 +56,13 @@ let client_usage_report
   let usage_scope = usage_scope_of_driver driver in
   match measurement ~driver raw with
   | None -> None
-  | Some { usage; _ }
-    when usage_scope = Runtime_usage_scope.Conversation_cumulative
-         && usage.input_tokens = 0 && usage.output_tokens = 0 -> None
   | Some { usage; cache } ->
     Some { Keeper_client_usage_report.official_turn
       ; response_id
       ; model
       ; conversation_id
       ; position
-      ; usage_scope = usage_scope_of_driver driver
+      ; usage_scope
       ; count =
           Keeper_client_usage_report.Running_count
             (Keeper_client_usage_report.counts_of_usage usage ~reported:cache)

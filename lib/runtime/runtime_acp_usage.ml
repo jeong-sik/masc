@@ -28,17 +28,6 @@ let empty_usage =
   }
 ;;
 
-let at_completion ~streamed ~terminal =
-  let counted u =
-    List.exists (Option.exists (fun n -> n > 0))
-      [u.input_tokens; u.output_tokens; u.cached_read_tokens; u.cached_write_tokens]
-  in
-  match terminal.input_tokens, terminal.output_tokens with
-  | None, None -> streamed
-  | Some 0, Some 0 when not (counted terminal) && counted streamed -> streamed
-  | _ -> terminal
-;;
-
 type normalized_usage =
   { input : int option
   ; output : int option
@@ -77,6 +66,16 @@ let normalize_usage driver (u : usage) =
     | None | Some _ -> None, None
   in
   { input; output; cache_read; cache_write }
+;;
+
+let supersedes ~driver ~previous incoming =
+  match normalize_usage driver incoming with
+  | { input = None; output = None; _ } -> false
+  | { input = Some 0; output = Some 0; _ } ->
+    let prior = normalize_usage driver previous in
+    let counted = Option.exists (fun n -> n > 0) in
+    not (counted prior.input || counted prior.output)
+  | _ -> true
 ;;
 
 let valid_usage_counts span input output =

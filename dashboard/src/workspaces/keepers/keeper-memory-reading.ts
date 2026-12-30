@@ -172,8 +172,8 @@ function DeliveryFilter({ counts, selected, select }: {
   const total = deliveryOrder.reduce((n, action) => n + counts[action], 0)
   if (!total && !selected) return null
   return html`<div className="km-delivery">
+    <p>일반 기억 묶음 · ${total}턴 <span className="kp-roster-sub">답변에 미친 영향은 알 수 없습니다.</span></p>
     <div className="km-actions" role="group" aria-label="일반 기억 묶음 전달 방식">
-      <span>일반 기억 묶음 · ${total}턴</span>
       ${deliveryOrder.map(action => (counts[action] > 0 || action === selected) && html`
         <button key=${action} type="button" className="btn-ghost" data-delivery=${action}
           aria-pressed=${action === selected} onClick=${() => select(action === selected ? null : action)}>
@@ -181,7 +181,6 @@ function DeliveryFilter({ counts, selected, select }: {
         </button>`)}
       ${selected && html`<button type="button" className="btn-ghost" onClick=${() => select(null)}>필터 해제</button>`}
     </div>
-    <p className="kp-roster-sub">요청을 만들 때 일반 기억 묶음을 어떻게 처리했는지 보여줍니다. 답변에 미친 영향은 측정하지 않습니다.</p>
   </div>`
 }
 

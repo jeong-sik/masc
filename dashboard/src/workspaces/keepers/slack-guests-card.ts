@@ -611,15 +611,13 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
       ${guestPath?.state === 'open' && html`<${GuestChecks} path=${guestPath} />`}
 
       ${owner?.state === 'active' && html`
-        <p className="kp-roster-sub kp-wrap-text">
-          ${words.sharedMemory}
+        <p className="kp-roster-sub kp-wrap-text">${words.sharedMemory}</p>
+        <div className="ap-acct-actions">
           ${canAccessKeeperPrivateContent(ownership, authSession.value) && html`
-            <a href=${'#' + keeperAddress(keeperName, route, 'memory')} target="_blank" rel="noopener noreferrer">
+            <a className="btn-ghost btn-sm" href=${'#' + keeperAddress(keeperName, route, 'memory')} target="_blank" rel="noopener noreferrer">
               ${words.reviewMemory}
             </a>
           `}
-        </p>
-        <div className="ap-acct-actions">
           <button type="button" className="btn-primary" data-action="take-code" disabled=${busy !== null}
             onClick=${() => { void takeCode() }}>
             ${busy?.kind === 'taking-code' ? words.takingCode : code ? words.takeAnotherCode : words.takeCode}

@@ -325,6 +325,11 @@ it('filters by block decision, keeps per-turn identity and separates searches fr
   view.rerender(show(entries.slice(0, 2)))
   expect(view.queryByRole('combobox')).toBeNull()
   click('필터 해제')
+  // The search-only fact shares the latest turn and has a retrieval there.
+  // Pick the two facts explicitly rather than depending on their tie-break.
+  click('서쪽 바람')
+  expect(refs()).toEqual(['run#6'])
+  click('동쪽 능선')
   expect(refs()).toEqual(['run#6', 'run#5'])
   click('일부 전달 1턴')
   click('자주 찾은 기억')

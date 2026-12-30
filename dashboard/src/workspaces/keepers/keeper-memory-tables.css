@@ -5,7 +5,8 @@
 
 .kp-mem-search {
   width: auto;
-  flex: 1 1 200px;
+  flex: 1 1 8em;
+  min-width: min(8em, 100%);
   max-width: 320px;
 }
 

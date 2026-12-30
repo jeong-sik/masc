@@ -459,4 +459,11 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
     await capture(page, size + '-keeper-memory-' + action)
   }
   assert.equal(bodyReads, readsBeforeExpansion)
+  await reader.getByRole('button', { name: '기억 조립본 보기' }).click()
+  const prepared = reader.locator('.km-scene pre')
+  await prepared.waitFor()
+  assert.equal(await prepared.innerText(), samples.find(item => item.index.absolute_turn === 1).body.blocks[0].text)
+  assert.equal(bodyReads, readsBeforeExpansion + 1)
+  await prepared.scrollIntoViewIfNeeded()
+  await capture(page, size + '-keeper-memory-prepared')
 }

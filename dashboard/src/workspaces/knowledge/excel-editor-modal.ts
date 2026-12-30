@@ -100,20 +100,23 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
   const framed = edit !== null && (state.kind === 'opening' || state.kind === 'open' || state.kind === 'leaving')
 
   const close = useEffectEvent(onClose)
+  const publisher = useRef(publishEdited)
+  useLayoutEffect(() => { publisher.current = publishEdited }, [publishEdited])
+  const isCurrent = useCallback(() =>
+    dialog.current !== null && isEpochCurrent(epoch) && canWriteWorkspaceContent(authSession.peek()), [epoch])
   const publish = useCallback(async (edited: AttachmentRef) => {
-    if (!publishEdited || !isEpochCurrent(epoch)) return
+    const send = publisher.current
+    if (!send || !isCurrent()) return
     setPost({ kind: 'posting' })
     try {
-      await publishEdited(edited, `${name} 편집본`)
-      setPost({ kind: 'posted' })
+      await send(edited, `${name} 편집본`)
+      if (isCurrent()) setPost({ kind: 'posted' })
     } catch (cause) {
-      if (!isEpochCurrent(epoch)) return
+      if (!isCurrent()) return
       const detail = cause instanceof Error ? cause.message : '원글에 편집본을 올리지 못했습니다.'
       setPost({ kind: 'failed', detail })
-      // The window may have been closed while the copy was on its way.
-      if (!dialog.current) pushShellToast(`${name} 편집본을 원글에 올리지 못했습니다: ${detail}`, 'error')
     }
-  }, [epoch, name, publishEdited])
+  }, [isCurrent, name])
 
   // An edit belongs to the account that opened it.
   useEffect(() => sessionEpoch.subscribe((now) => { if (now !== epoch) close() }), [epoch])
@@ -198,7 +201,7 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
     let timer = 0
     const read = async () => {
       const answer = await fetchOfficeEditNews(edit, { signal: controller.signal, fetchImpl })
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || !isCurrent()) return
       setNewsError(answer.ok ? null : answer.error.message)
       if (answer.ok) {
         setNews(answer.value)
@@ -222,9 +225,10 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [before, changed, closing, edit, fetchImpl, leaving, state.kind])
+  }, [before, changed, closing, edit, fetchImpl, isCurrent, leaving, state.kind])
 
   const leave = () => {
+    if (post.kind === 'posting') return
     if (changed && state.kind === 'open') setState({ kind: 'leaving' })
     else onClose()
   }
@@ -274,8 +278,9 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
             <h2 id=${titleId} className="hem-title" title=${name}>${name}</h2>
           </div>
           <div className="hem-controls">
-            <button type="button" className="hem-btn hem-btn--primary" data-testid="excel-editor-close-btn" onClick=${leave}>
-              ${state.kind === 'open' && changed ? '저장하고 닫기' : closing ? '기다리지 않고 닫기' : '닫기'}
+            <button type="button" className="hem-btn hem-btn--primary" data-testid="excel-editor-close-btn" disabled=${post.kind === 'posting'} onClick=${leave}>
+              ${post.kind === 'posting' ? '원글에 올리는 중…'
+                : state.kind === 'open' && changed ? '저장하고 닫기' : closing ? '기다리지 않고 닫기' : '닫기'}
             </button>
           </div>
         </header>

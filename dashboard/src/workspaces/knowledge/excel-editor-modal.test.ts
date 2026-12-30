@@ -139,6 +139,28 @@ describe('<ExcelEditorModal>', () => {
     }
   })
 
+  it('keeps the post result visible while publishing the finished copy', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const masc = server()
+      let finish!: () => void
+      const publish = vi.fn<PublishEditedCopy>(() => new Promise<void>((resolve) => { finish = resolve }))
+      const onClose = await edited(masc.fetchImpl, publish)
+      await closeForGood()
+      hearItClose(masc.now, saved('c'.repeat(64), false, START + 9))
+      await act(() => vi.advanceTimersByTimeAsync(5_000))
+      expect(publish).toHaveBeenCalledOnce()
+      expect(screen.getByTestId<HTMLButtonElement>('excel-editor-close-btn').disabled).toBe(true)
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(onClose).not.toHaveBeenCalled()
+      await act(async () => finish())
+      close()
+      expect(onClose).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('stays open while the editor has lost its connection', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState, type ComponentType } from 'react'
 import { html } from '../../lib/html'
 import type { AttachmentRef } from '../../api/attachments'
 import { fetchOfficeEditorState, type OfficeEditorState } from '../../api/office-editor'
-import { sessionEpoch } from '../../core/auth'
+import { isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { isMoot } from '../../core/transport'
 import { pushShellToast } from '../../shell/shell-state'
 import type { ExcelEditorModalProps } from './excel-editor-modal'
@@ -23,7 +23,7 @@ export function ExcelEditButton({ attachment, publishEdited, fetchImpl }: {
   const epoch = sessionEpoch.value
   const [read, setRead] = useState<{ readonly epoch: number; readonly editor: OfficeEditorState } | null>(null)
   const [Modal, setModal] = useState<ComponentType<ExcelEditorModalProps> | null>(null)
-  const [open, setOpen] = useState(false)
+  const [openEpoch, setOpenEpoch] = useState<number | null>(null)
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
@@ -48,8 +48,9 @@ export function ExcelEditButton({ attachment, publishEdited, fetchImpl }: {
     setLoading(true)
     try {
       const loaded = await import('./excel-editor-modal')
+      if (!isEpochCurrent(epoch)) return
       setModal(() => loaded.ExcelEditorModal)
-      setOpen(true)
+      setOpenEpoch(epoch)
     } catch (cause) {
       pushShellToast(cause instanceof Error ? cause.message : '엑셀 편집 창을 불러오지 못했습니다.', 'error')
     } finally {
@@ -69,13 +70,13 @@ export function ExcelEditButton({ attachment, publishEdited, fetchImpl }: {
       >
         ${loading ? '편집기 불러오는 중…' : '엑셀 편집'}
       </button>
-      ${open && Modal && html`
+      ${openEpoch === epoch && Modal && html`
         <${Modal}
           key=${attachment.sha256}
           attachment=${attachment}
           publishEdited=${publishEdited}
           fetchImpl=${fetchImpl}
-          onClose=${() => setOpen(false)}
+          onClose=${() => setOpenEpoch(null)}
         />
       `}
     <//>

@@ -68,7 +68,13 @@ async function socketOf(place: Home, host: string[]): Promise<Socket> {
   throw new SdkError(`no browser answered at ${place.socket} within ${START_MS}ms`)
 }
 
-export const connect = async (place: Home, host: string[]) => over(await socketOf(place, host))
+/** The running browser. One whose program was replaced since it started ends first, so that an update reaches it. */
+export async function connect(place: Home, host: string[]) {
+  const running = over(await socketOf(place, host))
+  if (!await running.call({ on: 'browser' }, 'stepAside', [])) return running
+  await running.ended
+  return over(await socketOf(place, host))
+}
 export function over(socket: Socket): { call: Call; close: () => void; ended: Promise<void> } {
   const waiting = new Map<number, { resolve: (value: Json | undefined) => void; reject: (error: Error) => void }>()
   let next = 1, gone = false

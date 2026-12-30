@@ -125,7 +125,8 @@
 #                   and masc_exec_ssh_bootstrap.exe; with --machine-workers,
 #                   or a machine worker already in the prefix, also
 #                   masc_dos_addon_worker.exe and masc_msx_addon_worker.exe.
-#                   masc_result_filter.exe is installed when it is there
+#                   masc_result_filter.exe and masc_browser.exe are
+#                   installed when they are there
 #                   (default <repo>/_build/default/bin)
 #   --base-path     workspace whose runtime.toml the new build must accept,
 #                   whose builtin Skills it updates and whose browser Add-on
@@ -340,6 +341,8 @@ browser_addon_exes=()
 cargo_companion_assets=()
 cargo_companion_targets=()
 cargo_companion_exes=()
+node_companion_assets=()
+node_companion_targets=()
 script_companion_assets=()
 script_companion_targets=()
 
@@ -389,7 +392,7 @@ for entry in entries:
     builder = entry.get("builder")
     asset = entry.get("asset_name")
     target = entry.get("build_target")
-    if kind not in ("primary", "companion") or builder not in ("dune", "cargo", "script"):
+    if kind not in ("primary", "companion") or builder not in ("dune", "cargo", "node", "script"):
         print(f"install-local-build: invalid kind/builder in {path}: {entry!r}", file=sys.stderr)
         sys.exit(1)
     if not isinstance(asset, str) or not asset or any(ch in asset for ch in "/\t\r\n "):
@@ -454,6 +457,10 @@ PY
         cargo_companion_assets+=("$asset")
         cargo_companion_targets+=("$target")
         cargo_companion_exes+=("${asset//-/_}.exe")
+        ;;
+      node)
+        node_companion_assets+=("$asset")
+        node_companion_targets+=("$target")
         ;;
       script)
         script_companion_assets+=("$asset")
@@ -690,6 +697,19 @@ if [ "$skip_build" = false ]; then
       step_done
     else
       warn "$cargo_asset was not built; it needs cargo and the toolchain $cargo_crate_dir/rust-toolchain.toml names"
+    fi
+  done
+  # The programs that Node.js runs, each from its scripts/build-<name>.sh.
+  for i in ${node_companion_assets[@]+"${!node_companion_assets[@]}"}; do
+    node_asset="${node_companion_assets[$i]}"
+    node_exe="${node_asset//-/_}.exe"
+    step "$node_asset build"
+    rm -f "$build_dir/$node_exe"
+    if "$repo/scripts/build-$node_asset.sh" &&
+       install -m 755 "$repo/${node_companion_targets[$i]}" "$build_dir/$node_exe"; then
+      step_done
+    else
+      warn "$node_asset was not built; it needs Node.js 22.18 and pnpm"
     fi
   done
 fi
@@ -1398,6 +1418,15 @@ for i in ${cargo_companion_assets[@]+"${!cargo_companion_assets[@]}"}; do
     echo "installed $companion_asset into $prefix"
   elif [ "$companion_asset" = "masc-result-filter" ]; then
     warn "$build_dir has no $companion_exe, so keeper_artifact_read's filter is unavailable or stays at an earlier build"
+  else
+    warn "$build_dir has no $companion_exe, so $companion_asset is unavailable or stays at an earlier build"
+  fi
+done
+for companion_asset in ${node_companion_assets[@]+"${node_companion_assets[@]}"}; do
+  companion_exe="${companion_asset//-/_}.exe"
+  if [ -x "$build_dir/$companion_exe" ]; then
+    install -m 755 "$build_dir/$companion_exe" "$prefix/$companion_asset"
+    echo "installed $companion_asset into $prefix"
   else
     warn "$build_dir has no $companion_exe, so $companion_asset is unavailable or stays at an earlier build"
   fi

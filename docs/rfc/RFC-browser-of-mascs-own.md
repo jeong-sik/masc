@@ -111,10 +111,18 @@ worker 는 하나를 같이 쓴다. 전송 방식의 이름도 `ego_task_space` 
 - 붙여넣기는 사용자의 클립보드를 건드리지 않는다. 대신 페이지가 받는 붙여넣기 이벤트의 `isTrusted` 는 `false` 다.
 - 사용자가 평소 쓰는 브라우저가 아니라서, 사이트마다 한 번은 로그인해야 한다.
 
+### 설치
+
+`masc-browser` 는 masc 와 함께 깔린다. `scripts/build-masc-browser.sh` 가 `playwright-core` 까지 파일 하나로 묶어, 설치한 곳에 `node_modules` 가 없어도 돈다. Node.js 와 Chromium 은 넣지 않고 그 기계에 있는 것을 쓴다.
+
+브라우저는 masc 를 다시 켜도 계속 떠 있다. 그래서 스크립트가 붙을 때마다 브라우저 프로세스가 자기가 켜진 파일을 다시 읽는다. 내용이 바뀌었으면 스스로 끝나고, 새 판이 작업 공간을 다시 연다.
+다른 스크립트가 붙어 있거나 사람이 쓰는 탭이 있으면 끝내지 않는다. 다시 연 탭에는 입력하던 내용이 남지 않기 때문이다. 바로 바꾸려면 `masc-browser quit` 를 쓴다.
+부르는 쪽의 판은 보지 않는다. 다른 곳에 있는 옛 판이 붙어도 떠 있는 브라우저를 그대로 쓴다.
+
 ## 4. 확인
 
 `tools/browser/test/contract.test.ts` 가 실제 Chromium 으로 위 표를 확인한다. 마지막 시험은 `assets/browser/` 의 workflow 스크립트를 그대로 돌린다.
-PR 자동 검사에는 넣지 않았다. 손으로 돌리는 `Manual probe artifacts` 의 `own-browser` 가 Linux 와 macOS 에서 창이 없을 때와 있을 때를 돌린다.
+PR 자동 검사에는 넣지 않았다. 손으로 돌리는 `Manual probe artifacts` 의 `own-browser` 가 Linux 와 macOS 에서 돌린다. 창이 없을 때는 소스로, 창이 있을 때는 설치되는 파일로 돌린다.
 
 아직 모르는 것은 하나다. 자동화된 창을 막는 사이트가 어디인지는 사람이 로그인해 봐야 안다.
 

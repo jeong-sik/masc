@@ -72,6 +72,14 @@ each package that is in it, and the notice of HarfBuzz, to
 Fonts are not carried: the program fetches those that a page names from Google
 Fonts to the machine that draws.
 
+## masc-browser
+
+`masc-browser`, the browser that masc runs itself, holds playwright-core 1.66.1
+(Apache-2.0, [source](https://github.com/microsoft/playwright/tree/v1.66.1)) and
+the npm packages that it brings. `scripts/build-masc-browser.sh` writes their
+names, versions, licences and notices at the end of the program. Chromium is not
+carried: the program starts the one that the machine has.
+
 ## alphaTex terminal companion
 
 `scripts/install-alphatex.sh` installs locked npm packages with their notices:

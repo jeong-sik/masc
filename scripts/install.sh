@@ -514,7 +514,7 @@ uninstall_masc() {
   case "$BASE_PATH" in
     [$' \t\r\f']*|*[$' \t\r\f']|*$'\n'*) die "--base-path begins or ends with a blank, or holds a newline: '$BASE_PATH'" ;;
   esac
-  local uninstall_prefix="$PREFIX" uninstall_base="$BASE_PATH" target name record recorded_base config_dir digest real lexical
+  local uninstall_prefix="$PREFIX" uninstall_base="$BASE_PATH" target name record recorded_base config_dir digest real lexical browser_home
   case "$uninstall_prefix" in '~') uninstall_prefix="$HOME" ;; '~/'*) uninstall_prefix="$HOME/${uninstall_prefix#\~/}" ;; esac
   case "$uninstall_base" in '~') uninstall_base="$HOME" ;; '~/'*) uninstall_base="$HOME/${uninstall_base#\~/}" ;; esac
   case "$uninstall_prefix" in /*) ;; *) uninstall_prefix="$PWD/$uninstall_prefix" ;; esac
@@ -522,7 +522,7 @@ uninstall_masc() {
     die "unfinished installation transaction at $uninstall_prefix/.masc-install-transaction; recover or roll back that installation before uninstalling"
   fi
   local targets=()
-  for name in masc masc-tui masc-deployment-preflight-helper masc-check-runtime-deployment-preflight masc-exec-ssh-bootstrap masc-native-addon-launcher masc-browser-addon-worker masc-addon-worker masc-result-filter; do
+  for name in masc masc-tui masc-deployment-preflight-helper masc-check-runtime-deployment-preflight masc-exec-ssh-bootstrap masc-native-addon-launcher masc-browser-addon-worker masc-addon-worker masc-result-filter masc-browser; do
     target="$uninstall_prefix/$name"
     [ ! -d "$target" ] || [ -L "$target" ] || die "refusing to remove unexpected executable directory: $target"
     targets+=("$target")
@@ -663,6 +663,14 @@ except (OSError, ValueError, KeyError, TypeError):
     [ ! -d "$config_dir/credentials" ] || log "API keys saved in setup stay in $config_dir/credentials; another workspace may use them"
   fi
   log "stop running MASC servers and TUI sessions before uninstalling; no processes will be killed"
+  # tools/browser/cli.ts names the same folder.
+  case "$(uname -s)" in
+    Darwin) browser_home="$HOME/Library/Application Support/masc-browser" ;;
+    *) browser_home="${XDG_DATA_HOME:-$HOME/.local/share}/masc-browser" ;;
+  esac
+  if [ -d "$browser_home" ]; then
+    log "masc's own browser goes on when its program is removed: close its windows, or run '$uninstall_prefix/masc-browser quit' first. Its pages and sign-ins stay in $browser_home; delete that folder to forget them."
+  fi
   for target in "${targets[@]}"; do
     if [ "$DRY_RUN" -eq 1 ]; then
       log "[dry-run] would remove: $target"
@@ -850,6 +858,7 @@ ADDON_LAUNCHER_ASSET="masc-native-addon-launcher-$PLATFORM_SUFFIX"
 BROWSER_ADDON_WORKER_ASSET="masc-browser-addon-worker-$PLATFORM_SUFFIX"
 ADDON_WORKER_ASSET="masc-addon-worker-$PLATFORM_SUFFIX"
 RESULT_FILTER_ASSET="masc-result-filter-$PLATFORM_SUFFIX"
+BROWSER_ASSET="masc-browser-$PLATFORM_SUFFIX"
 DASHBOARD_ASSET="masc-dashboard-$PLATFORM_SUFFIX.tar.gz"
 BUNDLE_HELPER_ASSET="masc-release-dashboard-bundle-$PLATFORM_SUFFIX.py"
 log "platform: $ASSET"
@@ -993,6 +1002,7 @@ ADDON_LAUNCHER_DEST="$PREFIX/masc-native-addon-launcher"
 BROWSER_ADDON_WORKER_DEST="$PREFIX/masc-browser-addon-worker"
 ADDON_WORKER_DEST="$PREFIX/masc-addon-worker"
 RESULT_FILTER_DEST="$PREFIX/masc-result-filter"
+BROWSER_DEST="$PREFIX/masc-browser"
 
 run_masc_with_install_env() {
   MASC_RUNTIME_EVENTS="${MASC_RUNTIME_EVENTS:-0}" "$@"
@@ -1104,6 +1114,9 @@ install_release_companion "$BROWSER_ADDON_WORKER_ASSET" "$BROWSER_ADDON_WORKER_D
 install_release_companion "$ADDON_WORKER_ASSET" "$ADDON_WORKER_DEST"
 # The program keeper_artifact_read's filter runs in, found the same way.
 install_release_companion "$RESULT_FILTER_ASSET" "$RESULT_FILTER_DEST"
+# masc's own browser, which Node.js runs. `masc browser-lane-setup --mode masc`
+# finds it on PATH, and a person signs in with it from a shell.
+install_release_companion "$BROWSER_ASSET" "$BROWSER_DEST"
 
 # The guest exec shim. The release ships one static Linux
 # binary per guest architecture; the guest is arm64 on an Apple Silicon host

@@ -74,7 +74,7 @@ def read_manifest(path):
             raise AssertionError(f'{path}: malformed executable entry {entry!r}')
         if entry['kind'] not in ('primary', 'companion'):
             raise AssertionError(f'{path}: unexpected kind in {entry!r}')
-        if entry['builder'] not in ('dune', 'cargo', 'script'):
+        if entry['builder'] not in ('dune', 'cargo', 'node', 'script'):
             raise AssertionError(f'{path}: unexpected builder in {entry!r}')
         for flag in ('macos_notice', 'glibc_checked', 'otool_checked'):
             if type(entry[flag]) is not bool:
@@ -209,7 +209,8 @@ class CompanionListConsistency(unittest.TestCase):
                     self.assertTrue(entry['glibc_checked'])
                     self.assertTrue(entry['otool_checked'])
                 else:
-                    self.assertTrue(entry['build_target'].startswith('scripts/'))
+                    folder = 'tools/' if entry['builder'] == 'node' else 'scripts/'
+                    self.assertTrue(entry['build_target'].startswith(folder))
                     self.assertFalse(entry['macos_notice'])
                     self.assertFalse(entry['glibc_checked'])
                     self.assertFalse(entry['otool_checked'])

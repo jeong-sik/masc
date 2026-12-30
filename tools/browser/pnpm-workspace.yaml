@@ -1,0 +1,4 @@
+# pnpm 11 and later stop an install when a dependency with a build script is
+# not listed here. The bundler runs without esbuild's postinstall.
+allowBuilds:
+  esbuild: false

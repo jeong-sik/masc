@@ -6,7 +6,6 @@ import { mkdir } from 'node:fs/promises'
 import { homedir, platform } from 'node:os'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
-import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import manifest from './package.json' with { type: 'json' }
 import { connect, over, reach } from './src/client.ts'
@@ -28,7 +27,8 @@ const { values, positionals } = parseArgs({
 // The server passes these variables on (lib/browser_addon_environment.ml), so a login from a shell finds the profile that the Keepers use.
 const place = home(values.home ?? (platform() === 'darwin' ? join(homedir(), 'Library/Application Support/masc-browser') : join(process.env['XDG_DATA_HOME'] || join(homedir(), '.local/share'), 'masc-browser')))
 const shared = ['--home', place.folder, ...(values.browser === undefined ? [] : ['--browser', values.browser]), ...(values.headless ? ['--headless'] : [])]
-const host = [fileURLToPath(import.meta.url), ...shared, 'host']
+const [, self = ''] = process.argv
+const host = [self, ...shared, 'host']
 
 async function run(script: string): Promise<void> {
   const { call, close } = await connect(place, host)
@@ -74,11 +74,10 @@ async function main(): Promise<void> {
   }
 }
 
-try {
-  await main()
+main().then(() => {
   // Playwright leaves handles open in the process that held the browser.
   if (positionals[0] === 'host') process.exit(0)
-} catch (error) {
+}, (error: unknown) => {
   console.error(error instanceof SdkError ? error.message : error)
   if (process.send) process.send({ error: reason(error) }, () => { process.exit(1) }); else process.exitCode = 1
-}
+})

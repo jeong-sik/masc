@@ -680,22 +680,24 @@ below; run it after setup, once a Keeper needs the tool.
 
 - **masc's own browser.** `masc browser-lane-setup --mode masc` connects a Chromium
   that MASC starts itself, for a machine without ego lite or for when ego lite does
-  not answer. It is `tools/browser` of the masc sources and is not in the release:
-  run `pnpm install --prod` there, and name `cli.ts` with `--masc-command`. It needs
+  not answer. Its program, `masc-browser`, is installed beside masc and needs
   Node.js 22.18 or newer and Google Chrome or Chromium. The command writes
   `[browser.live.masc]` with a Space of its own, so nothing else is to be declared.
   The browser has its own profile. Sign in to a site once with
-  `tools/browser/cli.ts login <url>`, which opens that profile in an ordinary
-  window, and close the window afterwards. A profile is open in one browser at a
-  time: while the Keepers' browser runs, close it with `tools/browser/cli.ts quit`
-  first. The next browser command starts it again with its pages. A Keeper is given
-  ego lite while that has a connection, and this browser otherwise.
+  `masc-browser login <url>`, which opens that profile in an ordinary window, and
+  close the window afterwards. A profile is open in one browser at a time: while
+  the Keepers' browser runs, close it with `masc-browser quit` first. The next
+  browser command starts it again with its pages. A Keeper is given ego lite while
+  that has a connection, and this browser otherwise. The browser goes on when the
+  MASC server ends. An installed update reaches it at the next browser command, once
+  no script runs in it and no person has one of its windows. A page that a Keeper
+  left open for a person counts as one; `masc-browser quit` makes it so at once.
 
 ```bash
 # ego lite: a task space in your ego lite
 masc browser-lane-setup --mode ego --base-path "$HOME/masc-workspace"
-# masc's own browser, from a checkout of the masc sources
-masc browser-lane-setup --mode masc --masc-command "$PWD/tools/browser/cli.ts" --base-path "$HOME/masc-workspace"
+# masc's own browser
+masc browser-lane-setup --mode masc --base-path "$HOME/masc-workspace"
 # Web search: which providers have a key (writes nothing)
 masc web-search-setup --base-path "$HOME/masc-workspace"
 # z.ai: search with z.ai alone (reads ZAI_API_KEY from the server's environment)
@@ -1251,7 +1253,10 @@ Homebrew dependencies. The programs that a source checkout installs into the
 same folder (DOS and MSX workers, Pele, AlphaTex) go too, and so do the folders
 that Pele and AlphaTex use: `pele`, `alphatex` and `vst-env` in `share/masc`
 beside the prefix. PATH lines in your shell startup file stay, and the
-uninstaller names the file.
+uninstaller names the file. masc's own browser goes on running, and its pages and
+sign-ins stay in `masc-browser` under `~/Library/Application Support` (macOS) or
+`~/.local/share` (Linux): run `masc-browser quit` first, and delete that folder to
+forget them.
 
 ```bash
 bash ~/masc-install.sh --uninstall --dry-run

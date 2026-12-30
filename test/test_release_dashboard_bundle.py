@@ -224,7 +224,8 @@ class Distribution(unittest.TestCase):
                      "masc-native-addon-launcher-" + self.arch,
                      "masc-browser-addon-worker-" + self.arch,
                      "masc-addon-worker-" + self.arch,
-                     "masc-result-filter-" + self.arch]:
+                     "masc-result-filter-" + self.arch,
+                     "masc-browser-" + self.arch]:
             shutil.copy2(self.binary, mirror / name)
         companions = [(name, self.binary) for name in sorted(bundle.COMPANIONS)]
         runtime = None

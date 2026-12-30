@@ -189,9 +189,9 @@ jobs:
       - name: Without a window
         if: always()
         run: node cli.ts --version && pnpm test
-      - name: With a window
+      - name: As it is installed, with a window
         if: always()
-        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} node test/contract.test.ts --window
+        run: ../../scripts/build-masc-browser.sh && ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} node test/contract.test.ts --built --window
 
   exec-shim-probe:
     if: inputs.target == 'exec-shim-linux-arm64' || inputs.target == 'exec-shim-linux-amd64'
@@ -456,6 +456,10 @@ jobs:
         run: |
           scripts/opam-pin-external-deps.sh --with-compact-protocol --with-bisect
           opam install ./masc.opam --deps-only --locked --with-test --yes
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - run: corepack enable && corepack prepare pnpm@12.26.0 --activate
       - name: Build runtime companions
         run: |
           set -euo pipefail
@@ -472,6 +476,7 @@ jobs:
           test "${#dune_targets[@]}" -gt 0
           opam exec -- dune build --release "${dune_targets[@]}"
           (cd tools/result-filter && rustup toolchain install && cargo build --release --locked)
+          scripts/build-masc-browser.sh
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           git diff --exit-code HEAD --
       - name: Bundle relocatable runtime with release filenames
@@ -607,6 +612,7 @@ jobs:
           compgen -G 'assets/dashboard/assets/masc-sound-*.wasm'
           scripts/build-music-studio.sh
           scripts/build-design-studio.sh
+          scripts/build-masc-browser.sh
       - name: Build the actual Ego runtime path
         env:
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
@@ -673,6 +679,7 @@ jobs:
               fi
             done < "$PROBE_OUT/operational-targets.txt"
             install -m 755 tools/result-filter/target/release/masc-result-filter "$extras/bin/masc_result_filter.exe"
+            install -m 755 tools/browser/dist/masc-browser "$extras/bin/masc_browser.exe"
             cp -R assets/dashboard "$extras/assets/dashboard"
             COPYFILE_DISABLE=1 tar -czf "$PROBE_OUT/dashboard-and-companions.tar.gz" -C "$extras" .
             (cd "$PROBE_OUT" && shasum -a 256 installable-runtime.tar.gz dashboard-and-companions.tar.gz build-receipt.json > SHA256SUMS)

@@ -81,6 +81,15 @@
       "macos_notice": false,
       "glibc_checked": true,
       "otool_checked": true
+    },
+    {
+      "asset_name": "masc-browser",
+      "build_target": "tools/browser/dist/masc-browser",
+      "kind": "companion",
+      "builder": "node",
+      "macos_notice": false,
+      "glibc_checked": false,
+      "otool_checked": false
     }
   ]
 }

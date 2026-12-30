@@ -14,10 +14,13 @@ type t = {
   waiting : Wire_config.tui_preference_change list;
   expected : Wire_config.tui_preference_change list;
   confirmation : confirmation;
+  awaiting_board_sort : bool;
 }
 
 let clean = { disk_unconfirmed = false; lock_unconfirmed = false }
-let empty = { generation = 0; active = None; waiting = []; expected = []; confirmation = clean }
+let empty = { generation = 0; active = None; waiting = []; expected = [];
+              confirmation = clean; awaiting_board_sort = false }
+let awaiting_board_sort t = t.awaiting_board_sort
 let busy t = Option.is_some t.active
 let generation t = t.generation
 let accepts_read ~generation t = not (busy t) && Int.equal generation t.generation
@@ -36,6 +39,7 @@ let start change t =
   { t with generation = id; active = Some active }, active
 
 let choose change t =
+  let t = { t with awaiting_board_sort = t.awaiting_board_sort || field change = `Board_sort } in
   if busy t then { t with waiting = latest change t.waiting }, None
   else
     let t, request = start change t in
@@ -70,13 +74,14 @@ let settle submission result t =
       let generation = t.generation + 1 in
       match result with
       | Error error ->
-          Some ({ empty with generation },
+          Some ({ empty with generation; awaiting_board_sort = t.awaiting_board_sort },
                 Unconfirmed { error; unsent = not (List.is_empty t.waiting) })
       | Ok receipt ->
           let confirmation = record t.confirmation receipt in
           let expected = latest active.change t.expected in
           match t.waiting with
-          | [] -> Some ({ empty with generation; expected }, Confirmed confirmation)
+          | [] -> Some ({ empty with generation; expected; awaiting_board_sort = t.awaiting_board_sort },
+                        Confirmed confirmation)
           | change :: waiting ->
               let t, request = start change { t with waiting; confirmation; expected } in
               Some (t, Send request)
@@ -87,4 +92,4 @@ let observe (prefs : Wire_config.tui_preferences) t =
     | Pref_language lang -> Option.equal Say.equal_lang (Some lang) prefs.language
     | Pref_board_sort sort -> Option.equal String.equal (Some sort) prefs.board_sort
   in
-  { t with expected = [] }, List.for_all matches t.expected
+  { t with expected = []; awaiting_board_sort = false }, List.for_all matches t.expected

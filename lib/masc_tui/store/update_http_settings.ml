@@ -98,14 +98,17 @@ let tui_preferences ~now ~generation
               | None -> m.theme_preset)
           | None -> m.theme_preset
       in
+      let board_sort =
+        if Preference_writes.awaiting_board_sort m.config.preference_writes then
+          Some (Option.value config.saved_board_sort ~default:Wire_board.Sort_recent)
+        else if Option.equal Wire_board.equal_board_sort config.saved_board_sort
+                  m.config.saved_board_sort then
+          None
+        else config.saved_board_sort
+      in
       let knowledge =
-        match config.saved_board_sort with
-        (* Hearing the same saved order again changes nothing. The one the
-           reader chose since then stays, and so does their row. *)
-        | Some sort_by
-          when not
-                 (Option.equal Wire_board.equal_board_sort (Some sort_by)
-                    m.config.saved_board_sort) ->
+        match board_sort with
+        | Some sort_by when not (Wire_board.equal_board_sort sort_by m.knowledge.board_sort_by) ->
             Knowledge_board_store.set_board_sort sort_by m.knowledge
         | Some _ | None -> m.knowledge
       in

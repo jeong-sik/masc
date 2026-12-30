@@ -10,8 +10,8 @@ let admin () = Model.initial ~lang:Say.Lang_ko ~auth_session:Rbac.admin_session 
 let answer (m : Model.t) reply =
   Update.step ~now m (Msg.Http_reply { epoch = m.epoch; reply })
 
-let read (m : Model.t) generation language =
-  let result = Ok { Wire_config.language = Some language; theme = None; board_sort = None;
+let read ?board_sort (m : Model.t) generation language =
+  let result = Ok { Wire_config.language = Some language; theme = None; board_sort;
     reduce_motion = None; hints_visible = None; coalesce_queued_input = None;
     send_on_stop = None; audio_input_device = None; pele_timeout_s = None } in
   fst (answer m (Msg.Reply_tui_preferences { generation; result }))
@@ -140,6 +140,32 @@ let test_unknown () =
      && saves commands = [] && reports Model.Toast_info local
      && not (Preference_writes.busy local.config.preference_writes))
 
+let test_board_sort_recovery () =
+  let recent = Wire_board.board_sort_to_string Wire_board.Sort_recent in
+  let base = read ~board_sort:recent (admin ()) 0 Say.Lang_ko in
+  let choose m = Update_preference.choose ~now (Board_sort Wire_board.Sort_hot) m in
+  let check m first =
+    let result = Error (Msg.Http_error { status = 403; body = ""; api_error = None }) in
+    let pending, commands =
+      answer m (Msg.Reply_tui_preference { submission = only first; result }) in
+    let recovered = read ~board_sort:recent pending (refresh commands) Say.Lang_ko in
+    Alcotest.(check bool) "a recovery read replaces the preview even with the same saved value" true
+      (m.knowledge.board_sort_by = Wire_board.Sort_hot
+       && recovered.knowledge.board_sort_by = Wire_board.Sort_recent
+       && recovered.config.saved_board_sort = Some Wire_board.Sort_recent)
+  in
+  let pending, first = choose base in
+  check pending first;
+  let saving, first = language base Say.Lang_en in
+  let queued, _ = choose saving in
+  check queued first;
+  let worker = Model.initial ~auth_session:Rbac.worker_session () in
+  let worker = read ~board_sort:recent worker 0 Say.Lang_ko in
+  let local, commands = choose worker in
+  let reread = read ~board_sort:recent local 0 Say.Lang_ko in
+  Alcotest.(check bool) "the same server value preserves a session-only choice" true
+    (saves commands = [] && reread.knowledge.board_sort_by = Wire_board.Sort_hot)
+
 let test_unknown_language () =
   let m = admin () in
   let key = "tui.language" in
@@ -156,4 +182,5 @@ let suites =
     [ Alcotest.test_case "Matching changes, commit evidence and warnings" `Quick test_receipts;
       Alcotest.test_case "Rapid changes and delayed reads" `Quick test_ordering;
       Alcotest.test_case "No guessed language" `Quick test_unknown_language;
+      Alcotest.test_case "Failed board sort reconciles its preview" `Quick test_board_sort_recovery;
       Alcotest.test_case "Lost response, session change and local preview" `Quick test_unknown ] ]

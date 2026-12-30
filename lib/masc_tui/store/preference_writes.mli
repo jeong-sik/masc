@@ -9,6 +9,8 @@ type submission = private { id : int; change : Wire_config.tui_preference_change
 val empty : t
 val busy : t -> bool
 val generation : t -> int
+val awaiting_board_sort : t -> bool
+(** Whether an accepted read needs to reconcile a board sort chosen for persistence. *)
 val accepts_read : generation:int -> t -> bool
 
 val choose : Wire_config.tui_preference_change -> t -> t * submission option

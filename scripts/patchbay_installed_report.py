@@ -110,6 +110,7 @@ def installation(evidence, number, record, source):
                picture(folder, preset, 'reopened', '저장 후 다시 연 패치'),
                picture(folder, preset, 'handbook-approval', '매뉴얼 · 다른 대화만 빼고 같은 대화의 승인 요청 확인'),
                picture(folder, preset, 'recipe-verdict', '55번 시연 · 진척 없는 반려와 빈 그룹의 서버 판정'),
+               picture(folder, preset, 'recipe-panels', '업무 조합 · 선택한 패널의 응답 자리와 수신 경로'),
                picture(folder, preset, 'course-branches', '강좌 · 진척 없는 반려에서 두 경로 찾기'),
                picture(folder, preset, 'course-comparison', '강좌 · 목표 연결 미확인으로 분기 입구에서 보류'),
                picture(folder, preset, 'course-modules', '강좌 · 계약 검토와 이체 결과 확인에 필요한 공통 기능')]
@@ -140,6 +141,8 @@ def installation(evidence, number, record, source):
                     'course-comparison'),
         observation('두 업무가 공유하는 확장 제안을 한 번씩 반영하고 외부 연동은 유지', preset,
                     'course-modules', 'course-no-save'),
+        observation('각 패널의 꺼진 초안을 서버에서 시험하고 심의 요청에서 멈추는지 확인', preset,
+                    'recipe-panels', 'recipe-panel-request', 'recipe-no-save'),
         observation('패널 입력과 선택값 너비', preset, 'panel-1440', 'panel-390', 'panel-320', 'panel-unwired'),
         observation('자리 이름 편집과 Tab 이동', preset, 'panel-keyboard'),
         observation('연결 부족 경고 해제와 저장본 유지', preset, 'panel-recovery'),

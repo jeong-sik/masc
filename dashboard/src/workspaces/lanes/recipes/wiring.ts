@@ -2,41 +2,13 @@ import { inJack, moduleAddrKey, outJack, type InPortName } from '../../../lib/pa
 import { validatePatchSlug } from '../../../lib/patchbay-slug'
 import { gateText, parseGate, type Gate, type GateLeaf } from '../../../patchbay/patchbay-gate'
 import {
-  actorExclusion, canConnectJacks, createEmptyPatch, encodeFilterExpr, GOAL_PHASE_OPTIONS, isPanelSeat, newCable, parseInJack, parseOutJack,
+  actorExclusion, canConnectJacks, createEmptyPatch, encodeFilterExpr, GOAL_PHASE_OPTIONS, newCable, parseInJack, parseOutJack,
   nextUniqueSlug, rejectReasonCode, renderPatchToml, verdictBranch, verdictSwitch, wakeOptionsFor,
-  type PatchbayCable, type PatchbayPatch, type PatchbayTemplate, type PatchbayWakeMode,
+  type PatchbayCable, type PatchbayPatch, type PatchbayWakeMode,
 } from '../../../patchbay/patchbay-model'
 import { events, type Recipe, type Signal } from './catalog'
+import { selectedPanel, type Panel, type PanelChoice } from './panels'
 import type { Ports } from './ports'
-
-/** Reuse only the inside of a single panel shipped by the server. No sample
- * recipient, approval rule, tool, or unrelated cable can enter the draft. */
-export function panelsOf(templates: readonly PatchbayTemplate[]) {
-  return templates.flatMap(({ patch, templateId }) => {
-    const first = patch.utilities[0]
-    if (!isPanelSeat(first) || !patch.utilities.every(u => isPanelSeat(u) && u.panelPreset === first.panelPreset)) return []
-    const address = moduleAddrKey({ kind: 'panel', id: first.panelPreset })
-    const seats = new Set(patch.utilities.map(seat => seat.id))
-    const inside = patch.cables.filter(cable => {
-      const from = parseOutJack(cable.fromJack)?.owner
-      const to = parseInJack(cable.toJack)?.target
-      return from?.kind === 'utility' && seats.has(from.id) && to?.kind === 'utility' && seats.has(to.id)
-    })
-    return [{
-      templateId, label: patch.name || templateId, address, utilities: patch.utilities, inside,
-      input: inJack(address, 'deliberate'),
-      settled: outJack(address, 'settled'), degraded: outJack(address, 'degraded'),
-    }]
-  })
-}
-
-export type Panel = ReturnType<typeof panelsOf>[number]
-export interface PanelChoice {
-  readonly route: number
-  readonly templateId: string
-  /** Null sends a missing synthesis to the original recipient. */
-  readonly failureTarget: string | null
-}
 
 /** Only the initiating task, check or verdict can scope a panel to a Goal.
  * Its result carries the panel run, not the Goal. */
@@ -107,7 +79,7 @@ export type RouteActorExclusion =
  */
 export function routeActorExclusion(row: Route, ports: Ports, panel: PanelChoice | null, panels: readonly Panel[]): RouteActorExclusion | null {
   const output = panel?.route === row.key
-    ? panels.find(p => p.templateId === panel.templateId)?.settled
+    ? selectedPanel(panels, panel)?.settled
     : row.source
   if (!output) return null
   const primary = actorExclusion(output, destination(row, ports), null)
@@ -145,7 +117,8 @@ interface RecipientControls {
   readonly count: RecipientCount | null
 }
 export type RecipientField = RecipientTarget | RecipientCount
-export type Field = RecipientField | 'id' | 'goal' | 'panel' | 'split' | `${'include' | 'from' | 'guard' | 'watch'}-${number}`
+export type Field = RecipientField | 'id' | 'goal' | 'panel' | 'panel-route' | 'split'
+  | `${'include' | 'from' | 'guard' | 'watch'}-${number}`
 export interface Composition {
   readonly ok: true
   readonly patch: PatchbayPatch
@@ -183,9 +156,12 @@ export function compose(options: {
   if (!routes.length) return refuse('배선할 연결을 한 개 이상 선택하세요.', 'include-0')
   if (options.goal && !ports.goals.has(options.goal)) return refuse('선택한 목표가 목록에 없습니다. 범위를 다시 정하세요.', 'goal')
   const selected = options.panel
-  const panel = selected && options.panels.find(candidate => candidate.templateId === selected.templateId)
-  if (selected && (!isAdmin || base || !panel || !routes.some(row => row.key === selected.route))) {
+  const panel = selectedPanel(options.panels, selected)
+  if (selected && (!isAdmin || base || !panel)) {
     return refuse('선택한 심의를 사용할 수 없습니다. 심의 설정을 다시 확인하세요.', 'panel')
+  }
+  if (selected && !routes.some(row => row.key === selected.route)) {
+    return refuse('심의를 거칠 연결을 고르세요.', 'panel-route')
   }
   const start: PatchbayPatch = base ?? {
     ...createEmptyPatch(id, recipe.title), description: description(recipe),

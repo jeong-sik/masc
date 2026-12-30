@@ -3,10 +3,11 @@ import { html } from '../../../lib/html'
 import { gateText } from '../../../patchbay/patchbay-gate'
 import { humanGateLabel, WAKE_OPTIONS } from '../../../patchbay/patchbay-model'
 import type { KeeperNowIndex } from '../patchbay-keeper-card'
-import { events } from './catalog'
+import { events, panelPart } from './catalog'
 import type { Ports, Target } from './ports'
 import { deliveryLabel } from './route-editor'
-import { branchOf, type Field, type PanelChoice, type Route } from './wiring'
+import type { PanelChoice } from './panels'
+import { branchOf, type Field, type Route } from './wiring'
 import './wizard.css'
 
 /** A numeric step is the stable key of one selected route, never its position. */
@@ -14,7 +15,7 @@ export type WizardStep = 'plan' | number | 'review'
 
 export function stepForField(field: Field, active: readonly Route[]): WizardStep {
   if (field === 'goal') return 'plan'
-  if (field === 'id' || field === 'panel' || field === 'failure' || field === 'split') return 'review'
+  if (field === 'id' || field === 'panel' || field === 'panel-route' || field === 'failure' || field === 'split') return 'review'
   for (const { key } of active) {
     const fields: Field[] = [`to-${key}`, `otherwise-${key}`, `count-${key}`, `watch-${key}`,
       `guard-${key}`, `from-${key}`, `include-${key}`]
@@ -127,7 +128,7 @@ export function SignalPath({ row, ports, now, go, panel, split }: {
     split && branchOf(row) ? '판정 분기' : null,
     guard,
     row.idleOnly ? '대기 인원 있을 때만' : null,
-    panel?.route === row.key ? '패널 심의' : null,
+    panel?.route === row.key ? panelPart : null,
   ].filter(Boolean)
   const short = group && group.members.length < (row.delivery === 'quorum' ? Number(row.count) : 1)
   const noIdle = group && row.idleOnly && !group.members.some(member => member.status === 'IDLE')

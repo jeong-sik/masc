@@ -829,7 +829,10 @@ let tool tool_name =
 
 let test_panel_templates_run_their_own_questions () =
   let module W = Patchbay_panel_wiring in
-  let patches = List.map preset ["fusion-trio"; "fusion-quorum"; "fusion-council"] in
+  let patches = List.filter_map (fun (doc : Patchbay_toml.patch_doc) ->
+    if List.is_empty (W.presets ~utilities:doc.utilities) then None
+    else Some {doc with enabled = true}) shipped_patches in
+  if List.is_empty patches then Alcotest.fail "no panel template to exercise";
   let route (step : Patchbay_engine.step) event =
     step ~patches ~rosters:[]
       ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens)
@@ -837,22 +840,29 @@ let test_panel_templates_run_their_own_questions () =
   in
   let trigger = route Patchbay_engine.step_trigger in
   let ask board move =
-    trigger (P.Board_moved { event_id = "asked"; board = Some (slug board);
+    trigger (P.Board_moved { event_id = "asked"; board = Some board;
       post_id = "question"; move; actor = Some "writer" })
   in
-  let check_delivery id preset ending =
+  let check_delivery (doc : Patchbay_toml.patch_doc) preset ending port =
+    let expected = List.filter_map (fun (c : S.cable) ->
+      match c.to_jack.target with
+      | FC.Mod_keeper keeper when FC.equal_module_addr c.from_jack.owner (FC.Mod_panel preset)
+        && FC.equal_out_port c.from_jack.port port -> Some keeper
+      | _ -> None) doc.cables in
     let event = P.Panel_finished { event_id = "ended"; preset; subject_key = "question";
       ending; run_id = "run-1"; evidence_digest = "digest-1" } in
-    match route (Patchbay_engine.step_panel_end ~patch_id:id) event with
+    match route (Patchbay_engine.step_panel_end ~patch_id:doc.id) event with
     | [Patchbay_engine.Wake_keeper { patch_id; keeper_name; also_via = []; _ }] ->
-        Alcotest.(check (pair string string)) "only the original panel tells the asker"
-          (id, "asker") (patch_id, keeper_name)
-    | _ -> Alcotest.failf "expected one delivery from %s" id
+        Alcotest.(check (pair string (list string))) "only the requesting patch tells the wired recipient"
+          (doc.id, expected) (patch_id, [keeper_name])
+    | _ -> Alcotest.failf "expected one delivery from %s" doc.id
   in
-  List.iter (fun (doc : Patchbay_toml.patch_doc) ->
-    match ask doc.id P.Post_published with
+  let check_question (doc : Patchbay_toml.patch_doc) (board, preset) =
+    match ask board P.Post_published with
     | [Patchbay_engine.Trigger_panel_deliberate { patch_id; wiring; _ }] ->
         Alcotest.(check string) "only the chosen panel starts" doc.id patch_id;
+        Alcotest.(check bool) "the request reaches the wired panel" true
+          (FC.equal_slug preset (W.preset wiring));
         (match W.plan ~default_order:(Some "my-order") wiring with
          | Error error -> Alcotest.fail (Panel_seat_graph.error_to_string error)
          | Ok plan ->
@@ -864,13 +874,21 @@ let test_panel_templates_run_their_own_questions () =
         Alcotest.(check bool) "the same question has no invented order" true
           (Result.is_error (W.plan ~default_order:None wiring));
         Alcotest.(check bool) "a comment asks no question" true
-          (List.is_empty (ask doc.id (P.Comment_published {comment_id = "reply"})));
-        check_delivery patch_id (W.preset wiring) P.Settled;
-        check_delivery patch_id (W.preset wiring) P.Degraded
-    | _ -> Alcotest.failf "the post must start just the panel of %s" doc.id)
-    patches;
+          (List.is_empty (ask board (P.Comment_published {comment_id = "reply"})));
+        check_delivery doc preset P.Settled FC.Out_panel_settled;
+        check_delivery doc preset P.Degraded FC.Out_panel_degraded
+    | _ -> Alcotest.failf "the post must start just the panel of %s" doc.id
+  in
+  List.iter (fun (doc : Patchbay_toml.patch_doc) ->
+    let questions = List.filter_map (fun (c : S.cable) ->
+      match c.from_jack.owner, c.from_jack.port, c.to_jack.target, c.to_jack.port with
+      | FC.Mod_board (FC.Sub_board board), FC.Out_board_post_published,
+        FC.Mod_panel preset, FC.In_panel_deliberate -> Some (board, preset)
+      | _ -> None) doc.cables in
+    if List.is_empty questions then Alcotest.failf "%s has no question input" doc.id;
+    List.iter (check_question doc) questions) patches;
   Alcotest.(check bool) "other boards do not ask a panel" true
-    (List.is_empty (ask "elsewhere" P.Post_published));
+    (List.is_empty (ask (slug "elsewhere") P.Post_published));
   Alcotest.(check bool) "a task submission does not start a panel" true
     (List.is_empty (trigger (task ~actor:"writer" "task-1" (P.Submitted None))))
 

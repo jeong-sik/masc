@@ -144,6 +144,9 @@ export function moduleAddrKey(addr: ParsedModuleAddr): string {
 const OUT_MARKER = '.out.'
 const IN_MARKER = '.in.'
 
+/** The external jacks are the same for every panel, regardless of its seat graph. */
+export const panelPorts = { input: 'deliberate', settled: 'settled', degraded: 'degraded' } as const
+
 /** The ports a cable can enter a module by, as a jack writes them. */
 export type InPortName =
   | 'inbox'
@@ -154,7 +157,7 @@ export type InPortName =
   | 'trigger'
   | 'refresh'
   | `act:${string}`
-  | 'deliberate'
+  | typeof panelPorts.input
   | 'run'
   | 'connector_turn'
   | 'connector_reply'

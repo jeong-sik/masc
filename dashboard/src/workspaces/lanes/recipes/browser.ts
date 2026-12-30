@@ -8,7 +8,7 @@ import { RecipeFilters, empty, findRecipes } from './filters'
 import { CopyText, Guide, instructions } from './guide'
 import { indexPorts, type Inventory } from './ports'
 import { resourceNote } from './wizard'
-import { panelsOf } from './wiring'
+import { panelsOf } from './panels'
 import './recipes.css'
 
 export interface BrowserProps extends DraftOptions {
@@ -25,7 +25,7 @@ export function RecipeBrowser(props: BrowserProps) {
   const ports = useMemo(() => indexPorts(inventory), [inventory])
   const matches = useMemo(() => new Map(recipes.map(recipe =>
     [recipe, recipe.wires.filter(([kind]) => ports.from.has(kind)).length])), [ports])
-  const panels = useMemo(() => panelsOf(inventory.templates), [inventory.templates])
+  const panels = useMemo(() => props.isAdmin ? panelsOf(inventory.templates) : [], [inventory.templates, props.isAdmin])
   const [filter, setFilter] = useState(empty)
   const [picked, pick] = useState<string | null>(props.initialId ?? null)
   const [detail, showDetail] = useState(!!props.initialId)

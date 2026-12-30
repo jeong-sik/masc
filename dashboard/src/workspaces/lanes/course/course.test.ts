@@ -5,12 +5,13 @@ import * as clipboard from '../../../components/common/copyable-code'
 import { authSession, resetAuthStateForTests } from '../../../core/auth'
 import { inJack } from '../../../lib/patchbay-address'
 import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from '../../../patchbay/patchbay-drafts'
-import { createEmptyPatch } from '../../../patchbay/patchbay-model'
+import { createEmptyPatch, newCable } from '../../../patchbay/patchbay-model'
 import { patchbayCoursePath, patchbayPracticePath } from '../../../routes/paths'
 import { currentRoute, navigate, resetRouterForTests } from '../../../routes/router'
 import { makeSignedInSession } from '../../../test-support/auth-session'
 import { routed } from '../../../test-support/routed-screen'
 import { workspaceEntry } from '../../registry'
+import { panelTemplate } from '../patchbay-panel.test-fixture'
 import { recipes } from '../recipes/catalog'
 import * as activities from './activity'
 import { buildLessonDiagram } from './diagram-model'
@@ -495,6 +496,38 @@ describe('Patchbay course', () => {
     expect(links()).toContain(path('55'))
     expect(counts().jobs).toBe(String(recipes.length))
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('counts requests separately from both kinds of panel results, including a subscription to all results', () => {
+    const [ask, answer, missing, both] = recipes.slice(0, 4)
+    if (!ask || !answer || !missing || !both) throw new Error('Need four distinct exercises')
+    const routes = new Map([
+      [ask, newCable([], 'board:updates.out.post_published', 'panel:checks.in.deliberate')],
+      [answer, newCable([], 'panel:checks.out.settled', 'keeper:reviewer.in.inbox')],
+      [missing, newCable([], 'panel:checks.out.degraded', 'keeper:auditor.in.inbox')],
+      [both, newCable([], 'panel:checks.out.all', 'keeper:observer.in.inbox')],
+    ])
+    const { patch } = panelTemplate('incoming', [{ preset: 'checks', connected: true }])
+    vi.spyOn(activities, 'activity').mockImplementation(recipe => {
+      const task = activity(recipe)
+      if (!task.ok) return task
+      const cable = routes.get(recipe)
+      const cables = cable ? [cable] : [newCable([], 'domain:verifier.out.all', 'keeper:reviewer.in.inbox')]
+      return { ...task, built: { ...task.built, patch: { ...patch, cables } } }
+    })
+    const page = mount()
+    fireEvent.click(page.getByRole('button', { name: /모듈 지도/ }))
+    fireEvent.click(page.getByRole('button', { name: /기본 배선에 쓰인 기능 보기/ }))
+    const inventory = within(page.getByRole('region', { name: '기본 배선 집계' }))
+    const linked = (value: string) => {
+      fireEvent.change(inventory.getByRole('combobox'), { target: { value } })
+      return within(inventory.getByRole('group', { name: '배선에 쓰인 업무' }))
+        .getAllByRole('link').map(a => a.getAttribute('href'))
+    }
+    const path = (id: string) => '#' + patchbayCoursePath(id)
+    expect(linked('panel')).toEqual([path(ask.id)])
+    expect(linked('panelSettled')).toEqual([path(answer.id), path(both.id)])
+    expect(linked('panelDegraded')).toEqual([path(missing.id), path(both.id)])
   })
 
   it('excludes unreadable gate conditions and withholds the feature picker when no selected patch can be read', () => {

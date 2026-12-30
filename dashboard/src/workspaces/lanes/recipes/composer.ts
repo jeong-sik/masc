@@ -4,14 +4,16 @@ import { PATCH_SLUG_MAX_LEN } from '../../../lib/patchbay-slug'
 import { nextUniqueSlug, type PatchbayPatch } from '../../../patchbay/patchbay-model'
 import { ROUTE } from '../../../routes/paths'
 import type { KeeperNowIndex } from '../patchbay-keeper-card'
-import { type Recipe } from './catalog'
+import { events, panelPart, type Recipe } from './catalog'
 import { CopyText, Guide } from './guide'
+import { PanelPreview } from './panel-preview'
+import { selectedPanel, type Panel, type PanelChoice } from './panels'
 import type { Ports } from './ports'
 import { Endpoint } from './endpoint'
 import { RouteEditor } from './route-editor'
 import { Trial, type TrialContext, type TrialInputs } from './trial'
 import { TrialRoute } from './trial-results'
-import { canSplit, compose, newRoute, routeActorExclusion, scopedSignals, type Field, type Panel, type PanelChoice, type RecipientField, type Route } from './wiring'
+import { canSplit, compose, newRoute, routeActorExclusion, scopedSignals, type Field, type RecipientField, type Route } from './wiring'
 import { ChooseAlerts, receiverStatus, SignalPath, stepForField, WizardSteps, type WizardStep } from './wizard'
 
 export interface DraftOptions {
@@ -74,6 +76,8 @@ export function Composer(props: DraftOptions & {
   const returnTo = useRef<Field | null>(null)
   const recipients = useMemo(() => [...ports.targets.values()], [ports])
   const active = routes.filter(row => row.included)
+  const availablePanel = isAdmin && !append ? selectedPanel(panels, panel) : null
+  const panelRoute = panel && active.find(row => row.key === panel.route)
   const routeIndex = active.findIndex(row => row.key === step)
   const current = active[routeIndex]
   const planning = step === 'plan'
@@ -85,8 +89,10 @@ export function Composer(props: DraftOptions & {
   })) : recipients
   const update = (key: number, changes: Partial<Route>) => {
     setRoutes(previous => previous.map(row => row.key === key ? { ...row, ...changes } : row))
-    if (changes.included === false && panel?.route === key) setPanel(null)
-    if (panel?.route === key && changes.target === panel.failureTarget) setPanel({ ...panel, failureTarget: null })
+    if (panel?.route === key) {
+      if (changes.included === false) setPanel({ ...panel, route: null, failureTarget: null })
+      else if (changes.target === panel.failureTarget) setPanel({ ...panel, failureTarget: null })
+    }
   }
   const canScope = active.some(row => scopedSignals.has(row.signal))
   const fillMissing = (chosen: Route) => {
@@ -138,8 +144,8 @@ export function Composer(props: DraftOptions & {
   }
   const choosePanel = (e: Change) => {
     const value = e.currentTarget.value
-    const row = active.find(item => item.key === panel?.route) ?? active[0]
-    setPanel(value && row ? { templateId: value, route: row.key, failureTarget: panel?.failureTarget ?? null } : null)
+    const route = panelRoute?.key ?? (active.length === 1 ? active[0]!.key : null)
+    setPanel(value ? { key: value, route, failureTarget: panel?.failureTarget ?? null } : null)
   }
   const apply = () => {
     if (canApply && !problem && result.ok) props.onDraft(result.patch, append)
@@ -250,33 +256,44 @@ export function Composer(props: DraftOptions & {
             ${(isAdmin && !append && panels.length > 0) || panel ? html`
               <div className="pb-recipe-section">
                 <div className="pb-recipe-controls">
-                  <label>패널 심의
-                    <select name="recipe-panel" value=${panel?.templateId ?? ''} onChange=${choosePanel}
+                  <label>${panelPart}
+                    <select name="recipe-panel" value=${panel?.key ?? ''} onChange=${choosePanel}
                       disabled=${!active.length} data-testid="recipe-panel">
                       <option value="">심의 없이 알림</option>
-                      ${panel && (!isAdmin || !panels.some(p => p.templateId === panel.templateId))
-                        && html`<option value=${panel.templateId} disabled>사용할 수 없는 심의</option>`}
-                      ${isAdmin && panels.map(p => html`<option key=${p.templateId} value=${p.templateId}>${p.label}</option>`)}
+                      ${panel && !availablePanel && html`<option value=${panel.key} disabled>사용할 수 없는 심의</option>`}
+                      ${isAdmin && panels.map(p => html`<option key=${p.key} value=${p.key}
+                        data-template=${p.templateId} data-preset=${p.preset}>${p.label} · ${p.preset} (${p.templateId})</option>`)}
                     </select>
                   </label>
-                  ${panel && isAdmin && html`<label>심의를 거칠 연결
-                    <select value=${panel.route} onChange=${(e: Change) => {
-                      const route = Number(e.currentTarget.value)
-                      const target = active.find(row => row.key === route)?.target
-                      setPanel({ ...panel, route, failureTarget: target === panel.failureTarget ? null : panel.failureTarget })
+                  ${panel && availablePanel && html`<label>심의를 거칠 연결
+                    <select name="recipe-panel-route" data-testid="recipe-panel-route"
+                      value=${panelRoute?.key ?? ''} onChange=${(e: Change) => {
+                      const route = active.find(row => String(row.key) === e.currentTarget.value)
+                      if (route) setPanel({ ...panel, route: route.key,
+                        failureTarget: route.target === panel.failureTarget ? null : panel.failureTarget })
                     }}>
-                      ${active.map(row => html`<option key=${row.key} value=${row.key}>${row.role}</option>`)}
+                      ${!panelRoute && html`<option value="" disabled>연결 선택</option>`}
+                      ${active.map(row => html`<option key=${row.key} value=${row.key} data-source=${row.source}>
+                        ${row.role} · ${events[row.signal]}
+                      </option>`)}
                     </select>
                   </label>`}
-                  ${panel && isAdmin && html`
+                  ${panel && availablePanel && panelRoute && html`
                     <${Endpoint} id="recipe-failure" label="심의 실패를 받을 곳" empty="종합 답과 같은 곳"
-                      choices=${targets.filter(option => option.value !== active.find(row => row.key === panel.route)?.target)}
+                      choices=${targets.filter(option => option.value !== panelRoute.target)}
                       value=${panel.failureTarget ?? ''} onPick=${(value: string) => setPanel({ ...panel, failureTarget: value || null })} />
                   `}
                 </div>
-                ${panel && isAdmin && html`<p>운영자 패치가 됩니다. 답을 종합하지 못한 경우만 따로 보낼 수 있습니다. 다른 그룹을 고르면 한 명에게 보냅니다. 모델과 지시문은 랙에서 바꿀 수 있습니다.</p>`}
+                ${availablePanel && panel && panelRoute && html`
+                  <${PanelPreview} panel=${availablePanel} choice=${panel} row=${panelRoute} ports=${ports} />
+                `}
               </div>
-            ` : recipe.parts.includes('패널 심의') && html`<p>패널 심의에는 운영자 권한과 서버가 제공하는 예제 패치가 필요합니다. 새 패치로 만들 때 선택할 수 있습니다.</p>`}
+            ` : recipe.parts.includes(panelPart) && html`<p>
+              ${example ? '실습은 알림 경로만 확인합니다. 실제 작업공간에서 운영자가 새 패치를 만들 때 패널 구성을 선택할 수 있습니다.'
+                : !isAdmin ? '패널 심의는 운영자가 새 패치를 만들 때 설정합니다.'
+                : append ? '패널을 가져오려면 새 패치로 전환하세요.'
+                : '현재 작업공간에 가져올 수 있는 패널 구성이 없습니다. 알림만 연결할 수 있습니다.'}
+            </p>`}
             <details>
               <summary>판단 순서와 필요 기능</summary>
               <${Guide} recipe=${recipe} ports=${ports} />

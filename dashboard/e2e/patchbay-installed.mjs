@@ -103,6 +103,90 @@ async function measureFields(editor, phase, width) {
   })
 }
 
+function panelChoices(catalog) {
+  return catalog.templates.flatMap(template =>
+    template.patch.utilities.filter(seat => seat.kind === 'PANEL_FINAL').map(final => ({
+      template, final, panels: template.patch.utilities.filter(seat =>
+        seat.kind === 'PANEL_ANSWER' && seat.panelPreset === final.panelPreset),
+    })))
+}
+
+async function rehearse(key, source) {
+  check = key
+  const [response] = await Promise.all([
+    page.waitForResponse(row => row.url() === origin + '/api/v1/auth/patch-plans/rehearse'
+      && row.request().method() === 'POST'),
+    page.getByTestId('recipe-trial-run').click(),
+  ])
+  receipt.httpReadbacks.push({ stage: key, status: response.status() })
+  assert.equal(response.status(), 200)
+  const body = response.request().postDataJSON()
+  const patch = parse(body.draft_toml)
+  const reply = await response.json()
+  assert.equal(reply.kind, 'rehearsed')
+  assert.equal(reply.sample.from, source)
+  assert.equal(patch.patch.enabled, false)
+  return { body, patch, reply }
+}
+
+async function checkRecipePanels(baseline, source) {
+  check = 'recipe-panels'
+  const picker = page.getByTestId('recipe-panel')
+  const preview = page.getByRole('region', { name: '선택한 패널 배선' })
+  const available = await picker.locator('option[data-template]').evaluateAll(items =>
+    items.map(({ dataset, value }) => ({ ...dataset, value })))
+  const choices = panelChoices(baseline)
+  assert.ok(choices.length > 0)
+  assert.equal(available.length, choices.length)
+  receipt.recipePanels = []
+  for (const { template, final, panels } of choices) {
+    check = 'recipe-panels'
+    const preset = final.panelPreset
+    const option = available.find(o => o.template === template.templateId && o.preset === preset)
+    assert.ok(option, 'Missing panel in ' + template.templateId)
+    await picker.selectOption(option.value)
+    const path = page.getByTestId('recipe-panel-route')
+    const selected = await path.evaluate((select, from) =>
+      [...select.options].find(item => item.dataset.source === from)?.value, source)
+    assert.ok(selected)
+    await path.selectOption(selected)
+    await preview.waitFor()
+    assert.equal(await preview.getAttribute('data-template'), template.templateId)
+    assert.equal(await preview.getAttribute('data-preset'), preset)
+    assert.equal(await preview.getAttribute('data-total'), String(panels.length))
+    assert.equal(await preview.getAttribute('data-minimum'), String(final.modelSeat.minAnswered))
+    const toml = await page.locator('.pb-recipe-section').filter({ has: page.locator('.pb-recipe-wires') })
+      .locator('pre').textContent()
+    const draft = parse(toml)
+    assert.equal(draft.patch.enabled, false)
+    assert.equal(draft.patch.operator_authority, true)
+    const declared = template.patch.utilities.filter(u => u.panelPreset === preset).map(u => u.id)
+    const copied = draft.utilities.filter(u => u.preset != null)
+    assert.ok(copied.every(u => u.preset === preset))
+    assert.deepEqual(copied.map(u => u.id).sort(), declared.sort())
+    const request = draft.cables.find(c => c.from === source && c.to === `panel:${preset}.in.deliberate`)
+    assert.ok(request)
+    // Submit the preview through the installed UI. A dry run must stop at
+    // the request, with no manufactured completion or failure to deliver.
+    const trial = page.getByTestId('recipe-trial')
+    await trial.click()
+    await page.getByTestId('recipe-trial-from').selectOption(source)
+    const { body, reply } = await rehearse('recipe-panel-request', source)
+    assert.equal(body.draft_toml, toml)
+    assert.deepEqual(reply.sample.effects.map(e => [e.kind, e.cables]), [['panel', [request.id]]])
+    const result = page.getByTestId('recipe-trial-results')
+    await result.locator(`[data-cable="${request.id}"] [data-effect="panel"]`).waitFor()
+    receipt.recipePanels.push({ templateId: template.templateId, preset, seats: copied.length, request: request.id })
+    await trial.click()
+  }
+  verify('recipe-panel-request', () => assert.equal(receipt.recipePanels.length, choices.length))
+  await preview.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await capture('recipe-panels')
+  await picker.selectOption('')
+  const remaining = await preview.count()
+  verify('recipe-panels', () => assert.equal(remaining, 0))
+}
+
 // Reuse the groups that applying the IT studio actually created. They have
 // no members in this workspace, so a chosen branch must report a shortage.
 async function checkRecipeRoutes(baseline, readback) {
@@ -124,6 +208,7 @@ async function checkRecipeRoutes(baseline, readback) {
     await from.selectOption(domain)
     await id('to-' + index).selectOption(to)
   }
+  await checkRecipePanels(baseline, sources[0])
   check = 'recipe-switch'
   await id('split').check()
   const first = page.getByRole('region', { name: '동료 검토', exact: true })
@@ -149,18 +234,7 @@ async function checkRecipeRoutes(baseline, readback) {
       await id('trial-producer').waitFor()
       assert.equal(await id('trial-actor').count(), 0)
     }
-    const [response] = await Promise.all([
-      page.waitForResponse(row => row.url() === origin + '/api/v1/auth/patch-plans/rehearse'
-        && row.request().method() === 'POST'),
-      id('trial-run').click(),
-    ])
-    receipt.httpReadbacks.push({ stage: key, status: response.status() })
-    assert.equal(response.status(), 200)
-    const body = response.request().postDataJSON()
-    const patch = parse(body.draft_toml)
-    const reply = await response.json()
-    assert.equal(reply.kind, 'rehearsed')
-    assert.equal(reply.sample.from, source)
+    const { body, patch, reply } = await rehearse(key, source)
     if (source === sources[1]) {
       const route = patch.cables.find(c => c.from === source)
       verify('recipe-empty-quorum', () => {
@@ -174,7 +248,6 @@ async function checkRecipeRoutes(baseline, readback) {
       assert.equal(reply.sample.actor, null)
       assert.equal(reply.sample.producer, undefined)
     }
-    assert.equal(patch.patch.enabled, false)
     const got = []
     for (const { kind, cables } of reply.sample.effects) {
       for (const cableId of cables) {
@@ -336,11 +409,10 @@ async function checkCourse(baseline, readback) {
 async function checkPanels(baseline, readback) {
   stage = 'panel-editor'
   check = 'panel-template'
-  const template = catalog => catalog.templates.find(item => item.templateId === 'fusion-trio')
-  const selected = template(baseline)
+  const choice = panelChoices(baseline).find(({ panels }) => panels.length > 0)
+  assert.ok(choice, 'The operator catalog needs an editable panel with an answer and a final judge')
+  const { template: selected, final, panels } = choice
   assert.equal(selected.patch.enabled, false)
-  const panels = selected.patch.utilities.filter(item => item.kind === 'PANEL_ANSWER')
-  const final = selected.patch.utilities.find(item => item.kind === 'PANEL_FINAL')
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.reload({ waitUntil: 'domcontentloaded' })
   await page.getByTestId('pb-preset-menu-btn').click()
@@ -389,7 +461,7 @@ async function checkPanels(baseline, readback) {
   assert.equal(await warning.count(), 0)
   const after = await readback()
   verify('panel-recovery', () => {
-    assert.deepEqual(template(after), selected)
+    assert.deepEqual(after.templates.find(item => item.templateId === selected.templateId), selected)
     assert.deepEqual(after.patches, baseline.patches)
   })
 }

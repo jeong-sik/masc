@@ -5,10 +5,13 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { WAKE_OPTIONS } from '../../src/patchbay/patchbay-model'
 import { activity, grade, ports as coursePorts } from '../../src/workspaces/lanes/course/activity'
 import { traceEvent } from '../../src/workspaces/lanes/course/trace'
 import { exampleOutput, recipePorts } from '../../src/workspaces/lanes/patchbay-recipes.test-fixture'
-import { events, recipes, type Recipe, type Signal } from '../../src/workspaces/lanes/recipes/catalog'
+import { shippedPatchTemplates } from '../../src/workspaces/lanes/patchbay-server-presets.test-fixture'
+import { events, modules, panelPart, recipes, steps, type Recipe, type Signal } from '../../src/workspaces/lanes/recipes/catalog'
+import { panelsOf } from '../../src/workspaces/lanes/recipes/panels'
 import { canSplit, compose, newRoute, scopedSignals, type Route } from '../../src/workspaces/lanes/recipes/wiring'
 
 const suggested = new Set(recipes.flatMap(r => r.wires.map(([signal]) => signal)))
@@ -113,11 +116,44 @@ assert.equal(new Set(inputs.map(item => item.id)).size, inputs.length)
 const comparisons = course.filter(c => c.task.availability === 'busy').flatMap(({ task, input }) =>
   ([true, null] as const).map(idle => ({ task, input: { ...input, course: { idle } } })))
 const allInputs = [...inputs, ...comparisons.map(c => c.input)]
+// Cover each suggested route and each available graph. The member exercises
+// above remain disabled, ordinary patches with no panel preselected.
+const panels = panelsOf(shippedPatchTemplates)
+assert.ok(panels.length, 'No shipped panel to exercise')
+const panelCases = recipes.filter(recipe => recipe.parts.includes(panelPart)).flatMap(recipe =>
+  recipe.wires.flatMap(([signal, role], index) => panels.map((panel, panelIndex) => {
+    const id = `check-${recipe.id}-${index + 1}-${panelIndex + 1}`
+    const route = { ...newRoute(index, role, signal, ports), target: 'keeper:ready' }
+    const options = {
+      recipe, id, ports, routes: [route], base: null, taken: [], panels,
+      panel: { key: panel.key, route: route.key, failureTarget: 'keeper:busy' },
+    }
+    assert.equal(compose({ ...options, isAdmin: false }).ok, false, id + ' · operator permission')
+    const draft = compose({ ...options, isAdmin: true })
+    if (!draft.ok) throw new Error(id + ' · ' + draft.reason)
+    const request = draft.patch.cables.find(c => c.toJack === panel.input)
+    assert.ok(request, id + ' · missing request')
+    const input = { id, source: exampleOutput[signal], toml: draft.patch.toml }
+    return { recipe: recipe.id, role, signal, templateId: panel.templateId, preset: panel.preset,
+      request: request.id, capacity: panel.capacity, minimum: panel.minimum, input }
+  })))
+assert.ok(panelCases.length, 'No panel design was exercised')
 const executable = fileURLToPath(new URL('../../../_build/default/test/patchbay_recipes/patchbay_recipe_replay.exe', import.meta.url))
 const raw = execFileSync(executable, [], {
-  input: JSON.stringify(allInputs), encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
+  input: JSON.stringify({ recipes: allInputs, panels: panelCases.map(item => item.input) }),
+  encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
 })
-const answers: { id: string; trials: Observation[] }[] = JSON.parse(raw)
+const { recipes: answers, panels: observedPanels }: {
+  recipes: { id: string; trials: Observation[] }[]
+  panels: { id: string; request: string; preset: string; settled: string; degraded: string }[]
+} = JSON.parse(raw)
+assert.equal(observedPanels.length, panelCases.length)
+const panelChecks = panelCases.map((item, index) => {
+  const answer = observedPanels[index]!
+  assert.deepEqual(answer, { id: item.input.id, preset: item.preset, request: item.request,
+    settled: 'ready', degraded: 'busy' }, item.templateId + ' · ' + item.role)
+  return { ...item, answer }
+})
 assert.equal(answers.length, allInputs.length)
 for (const [index, input] of allInputs.entries()) {
   const answer = answers[index]!
@@ -128,6 +164,7 @@ const routed = cases.map(({ recipe, signals, split, input }, index) => {
   const trials = answers[index]!.trials.map((observed, i) => verify(recipe, signals[i]!, observed, split))
   return {
     id: recipe.id, area: recipe.area, title: recipe.title, reference: recipe.reference ?? null,
+    parts: recipe.parts, when: recipe.when, steps: recipe.steps, stop: recipe.stop, proof: recipe.proof, wires: recipe.wires,
     split, toml: input.toml, trials,
   }
 })
@@ -192,7 +229,8 @@ const exercises = [...course, ...comparisons].map(({ task, input }, i) => {
       assert.ok(!grade(task, changed, !changed.size, null).match, input.id + ' · accepted a changed answer')
     }
   }
-  return { id: input.id, toml: input.toml, roster, question: task.from, goal: task.goal, trials }
+  return { id: input.id, toml: input.toml, roster, question: task.from, goal: task.goal,
+    labels: Object.fromEntries(task.built.labels), trials }
 })
 const results = routed.slice(0, recipes.length)
 const additional = routed.slice(recipes.length)
@@ -212,5 +250,11 @@ const summary = {
   courseComparisons: exercises.reduce((n, row) => n + row.trials.reduce((total, trial) =>
     total + [trial.enabled, trial.withoutGoal, trial.otherGoal, trial.unreadGoal].filter(Array.isArray).length, 0), 0),
 }
-if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify({ summary, results, additional, groupChecks, exercises }, null, 2) + '\n')
+// Reports can read the same authored requirements and signal names that
+// produced each patch without interpreting TypeScript or guessing from titles.
+if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify({
+  catalog: { modules, events, steps, panelPart, wake: WAKE_OPTIONS },
+  summary, results, additional, groupChecks, exercises, panelChecks,
+}, null, 2) + '\n')
 console.log('Patchbay · Dashboard → TOML → OCaml', summary)
+console.log('Panel draft routes', { panels: panels.length, checks: panelChecks.length })

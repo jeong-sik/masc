@@ -1,12 +1,13 @@
 import { useId, useMemo, useState, type ChangeEvent } from 'react'
 import { html } from '../../../lib/html'
+import { panelPorts } from '../../../lib/patchbay-address'
 import { gateLeaves } from '../../../patchbay/patchbay-gate'
 import {
-  parseFilterExpr, parseInJack, parseOutJack, WAKE_OPTIONS,
+  parseFilterExpr, parseInJack, parseOutJack, shortPortLabel, WAKE_OPTIONS,
   type LaneArchetype, type PatchbayPatch, type PatchbayWakeMode,
 } from '../../../patchbay/patchbay-model'
 import { patchbayCoursePath } from '../../../routes/paths'
-import { recipes, type Part, type Recipe } from '../recipes/catalog'
+import { panelPart, recipes, type Part, type Recipe } from '../recipes/catalog'
 import { activity } from './activity'
 
 const features = {
@@ -22,7 +23,9 @@ const features = {
   addon: 'Add-on 출력',
   action: 'Add-on 동작 요청',
   connector: '커넥터 메시지 수신',
-  panel: '패널 심의',
+  panel: `패널 · ${shortPortLabel(panelPorts.input)}`,
+  panelSettled: `패널 · ${shortPortLabel(panelPorts.settled)}`,
+  panelDegraded: `패널 · ${shortPortLabel(panelPorts.degraded)}`,
   walk: 'Walk 실행 입력',
   schedule: '예약 신호',
 } as const
@@ -35,7 +38,9 @@ const kinds: Record<LaneArchetype, string> = { goal: '목표', pipeline: '파이
 // These are separate questions. Planning to use a model or tool does
 // not imply that a cable in the starting exercise calls it.
 const guidance: Partial<Record<Feature, readonly [Part, string]>> = {
-  panel: ['패널 심의', '모델 심의는 패치 안에 패널과 심판을 배선합니다. 게시판 알림만으로 모델이 호출되지는 않습니다.'],
+  panel: [panelPart, '심의를 시작하는 입력에 연결한 선입니다. 게시판 알림만으로 모델이 호출되지는 않습니다.'],
+  panelSettled: [panelPart, '종합 답을 받는 선입니다. 패널의 전체 출력에 연결한 선도 포함합니다.'],
+  panelDegraded: [panelPart, '종합 답을 내지 못한 경우를 받는 선입니다. 패널의 전체 출력에 연결한 선도 포함합니다.'],
   walk: ['Walk', '업무에서 Walk가 필요해도 실행 요청을 보내는 입력은 따로 연결해야 합니다.'],
   run: ['도구', '성공·실패를 듣는 선과 호출을 실행하는 선은 다릅니다. 실제 실행은 권한과 심판을 확인하세요.'],
   action: ['Add-on', '출력 변화를 듣는 선은 설치한 Add-on에 작업을 요청하지 않습니다.'],
@@ -59,6 +64,14 @@ function wiring(patch: PatchbayPatch) {
     }
     if (to.target.kind === 'group') uses.add('group')
     switch (from.port.kind) {
+      case 'panel_settled': uses.add('panelSettled'); break
+      case 'panel_degraded': uses.add('panelDegraded'); break
+      case 'all':
+        if (from.owner.kind === 'panel') {
+          uses.add('panelSettled')
+          uses.add('panelDegraded')
+        }
+        break
       case 'switch_branch': uses.add('switch'); break
       case 'approval_requested': case 'approval_approved': case 'approval_rejected': uses.add('approval'); break
       case 'tool_succeeded': case 'tool_failed': uses.add('result'); break

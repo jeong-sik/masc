@@ -1137,6 +1137,7 @@ class PanelTurns(ScriptDeskCase):
         self.assertEqual(context["aired_dialogue"]["thread_id"], speech["thread_id"])
         self.assertEqual(context["recent_host_lines"], earlier["channel"]["recent_host_lines"])
         self.assertEqual(context["today"], earlier["channel"]["today"])
+        self.assertEqual(context["slot_progress"], earlier["channel"]["slot_progress"])
         self.assertIsNone(self.store.next_queued())
         self.assertFalse(self.air.scripts.next_song_reserved("main"))
         for who in ("guest-c", "host-b"):

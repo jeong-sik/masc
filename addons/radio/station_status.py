@@ -455,11 +455,10 @@ def status_payload(
         if reserve := air.reserve.status(air, ch, now, actor=actor, include_desk=True,
                                          panel_return=panel_return):
             status["channel"]["music_reserve"] = reserve
-    if actor and actor == active_host and (
-        recent := air.scripts.recent_host_lines(ch, actor, now, for_author=True, with_first=True)
-    ):
-        status["channel"]["recent_host_lines"] = recent
-        if air.story_due(ch, actor, now, recent=recent):
+    if actor and actor == active_host:
+        notes = air.scripts.presenter_notes(ch, actor, now, for_author=True)
+        status["channel"].update(notes)
+        if (recent := notes.get("recent_host_lines")) and air.story_due(ch, actor, now, recent=recent):
             channel_break["prepare_story"] = True
     if not discussion:
         return status
@@ -478,8 +477,9 @@ def status_payload(
     focus["preparable_panelists"] = (
         air.preparable_panelists(ch, active_host, now) if controls_queue and active_host else []
     )
-    if "recent_host_lines" in status["channel"]:
-        focus["recent_host_lines"] = status["channel"]["recent_host_lines"]
+    for key in ("recent_host_lines", "slot_progress"):
+        if key in status["channel"]:
+            focus[key] = status["channel"][key]
     # Follow the same queue page even when older invitations fill the
     # separate live-questions window. A prepared reply is not a question.
     preparing = []

@@ -316,8 +316,9 @@ export function arrangementPanel(panel, port, studio) {
   el.put.onclick = () => {
     try {
       studio.stopAudition()
-      studio.replace(record)
-      status('고른 마디에 바꿔 넣었습니다. 되돌리려면 실행 취소를 누르세요.')
+      const versions = studio.replace(record)
+      status('고른 마디에 바꿔 넣었습니다. ' + (versions
+        ? versions.before + '는 바꾸기 전, ' + versions.after + '는 바꾼 뒤입니다. 두 단추로 바꿔 들으세요.' : '되돌리려면 실행 취소를 누르세요.'))
     } catch (error) { status(error.message) }
   }
   el.apply.onclick = () => {

@@ -35,6 +35,7 @@ export function scoreEditBar(host, actions) {
       <button data-tool="duplicate" title="고른 마디를 바로 뒤에 한 번 더 넣습니다 (⌘D·Ctrl+D)">마디 복제</button>
       <button data-edit="remove" title="모든 트랙에서 고른 마디를 지우고 뒤를 당깁니다">마디 삭제</button>
     </div>
+    <button data-edit="compare" title="고른 마디를 여러 모습으로 고쳐 두고 같은 자리에서 바꿔 듣습니다">A/B 비교</button>
     <details class="ms-popover" data-edit="meterMenu">
       <summary>박자 <span data-edit="meterNow"></span></summary>
       <div>
@@ -117,6 +118,7 @@ export function scoreEditBar(host, actions) {
   on('after', () => actions.bars({ kind: 'insert', count: count(), after: true }))
   on('duplicate', () => actions.bars({ kind: 'duplicate' }))
   on('remove', () => actions.bars({ kind: 'delete' }))
+  on('compare', actions.compare)
   on('toBars', actions.editBar)
   on('convert', actions.convert)
   ui.unit.append(...units.map(unit => new Option(String(unit), String(unit))))
@@ -247,6 +249,7 @@ export function scoreEditBar(host, actions) {
     updateControl(ui.toBars, { hidden: !notes || !range })
     updateControl(ui.pasteBetween, { hidden: copied !== 'bars' })
     updateControl(ui.bars, { hidden: !bars || !canStructure })
+    updateControl(ui.compare, { hidden: !bars || !writable || next.comparing })
     updateControl(ui.meterMenu, { hidden: !bars || !canStructure })
     updateControl(ui.keyMenu, { hidden: !bars || !canStructure })
     updateControl(ui.signMenu, { hidden: !bars || !next.canSetSection })

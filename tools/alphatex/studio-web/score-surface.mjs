@@ -2,6 +2,7 @@ import { noteById, notesFor } from './note-index.mjs'
 import { atTick, paintScore } from './score-engraving.mjs'
 import { watchScoreWidth } from './score-width.mjs'
 import { fretAt, scoreLayout, staffSpace, staffY, stringSpace, stringY, tickAt, xAt } from './score-layout.mjs'
+import { takeKeys } from './bar-takes.mjs'
 import { keyName } from './piano-roll.mjs'
 import { drumChannel } from './harmony.mjs'
 import { shifted } from './note-edits.mjs'
@@ -581,7 +582,7 @@ export function scoreSurface(host, actions) {
       else if (!cell) arrow(...direction, e.shiftKey)
       // Putting a note in goes one step to the right. The other ways start from the note.
       else if (!note && key !== 'ArrowRight') arrow(...direction, false, cell)
-    } else if (key === ' ' || key === 'v') keepTyped()
+    } else if (key === ' ' || key === 'v' || state.comparing && takeKeys.includes(key)) keepTyped()
   })
   const stopWatchingWidth = watchScoreWidth(host, () => width, () => {
     if (state) draw({ ...state, tick: playhead })

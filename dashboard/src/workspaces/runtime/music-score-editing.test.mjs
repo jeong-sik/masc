@@ -309,6 +309,60 @@ it('saves, asks a Keeper for a variation of the selected bars, and puts the answ
   expect(action.mock.calls.some(([kind]) => kind === 'apply_arrangement')).toBe(false)
 })
 
+it('ends the comparison where its bars become other ones, by an undo from before it or by a new bar', async () => {
+  const { host, field, edit, bar, saved } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)])])
+  const take = name => host.querySelector('[data-take=' + name + ']')
+  const higher = () => { press(host, 'a'); edit('up').click() }
+  bar(1)
+  edit('after').click()
+  bar(1)
+  edit('compare').click()
+  take('B').click()
+  higher()
+  take('A').click()
+  for (const [name, hidden] of [['B', false], ['B', false], [null, true]]) {
+    field('undo').click()
+    expect(field('takes').hidden).toBe(hidden)
+    if (name) expect(take(name).getAttribute('aria-pressed')).toBe('true')
+  }
+  expect(field('save').disabled).toBe(true)
+  bar(1)
+  edit('compare').click()
+  take('B').click()
+  higher()
+  bar(1)
+  edit('after').click()
+  expect(field('takes').hidden).toBe(true)
+  // What was heard last is what stays.
+  expect((await saved()).notes).toEqual({ Lead: [[0, 65, 480], [3840, 67, 480]] })
+})
+
+it('goes on comparing at another tempo, and hears B before the page around the Studio does', async () => {
+  const around = vi.fn(event => event.defaultPrevented)
+  document.addEventListener('keydown', around)
+  onTestFinished(() => document.removeEventListener('keydown', around))
+  const { host, field, edit, bar, saved } = await studio([lead([note('a', 0, 64)])])
+  const take = name => host.querySelector('[data-take=' + name + ']')
+  bar(1)
+  edit('compare').focus()
+  edit('compare').click()
+  expect(document.activeElement).toBe(take('A'))
+  document.activeElement.blur()
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', code: 'KeyB', bubbles: true, cancelable: true }))
+  expect(around).toHaveLastReturnedWith(true)
+  expect(take('B').getAttribute('aria-pressed')).toBe('true')
+  press(host, 'a')
+  edit('up').click()
+  bar(1)
+  edit('bpm').value = '90'
+  edit('tempoForm').requestSubmit()
+  expect(field('takes').hidden).toBe(false)
+  take('A').click()
+  const { sheet, notes } = await saved()
+  expect(sheet.clock.tempos[0].bpm).toBeCloseTo(90, 2)
+  expect(notes).toEqual({ Lead: [[0, 64, 480]] })
+})
+
 it('has a Keeper vary bars of drums, and offers the answer only in their place', async () => {
   let record
   const action = vi.fn(async (kind, fields) => {
@@ -318,7 +372,7 @@ it('has a Keeper vary bars of drums, and offers the answer only in their place',
     return record
   })
   const kit = { id: 'kit', name: 'Kit', channel: 9, notes: [note('a', 0, 38), note('b', 960, 36), note('c', 1920, 38)] }
-  const { host, edit, bar, saved } = await studio([kit], {
+  const { host, field, edit, bar, saved } = await studio([kit], {
     arrangements: { action, notify: vi.fn() }, keeperAccess: { list: async () => ({ items: ['music-sensei'], next_offset: null }) },
   })
   bar(1)
@@ -332,6 +386,13 @@ it('has a Keeper vary bars of drums, and offers the answer only in their place',
   // A second set of drums would clash with the one that stays.
   expect([panel('swap').hidden, panel('take').hidden, panel('apply').hidden]).toEqual([false, true, true])
   panel('put').click()
+  // The beat from before is one button away.
+  const take = name => host.querySelector('[data-take=' + name + ']')
+  expect(take('B').getAttribute('aria-pressed')).toBe('true')
+  take('A').click()
+  // As it was saved, so there is nothing to save.
+  expect(field('save').disabled).toBe(true)
+  take('B').click()
   expect((await saved()).notes).toEqual({ Kit: [[0, 38, 240], [480, 42, 240], [1920, 38, 480]] })
 })
 

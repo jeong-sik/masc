@@ -1529,7 +1529,7 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
       field key ~cat:Cat_sandbox_infra ~kind:(enum Sandbox_profile.valid_network_mode_strings)
         ~default_value:
           (Val_string (Sandbox_profile.network_mode_to_string Sandbox_profile.Network_none))
-        ~description:"Sandbox outbound network boundary (none | inherit | policy)"
+        ~description:"Internet access of commands in the sandbox: none blocks it, inherit sets no limit, policy opens the allowed hosts only"
     | Sandbox_image ->
       field key ~cat:Cat_sandbox_infra ~kind:sandbox_image_kind
         ~description:"Container or microVM image reference"

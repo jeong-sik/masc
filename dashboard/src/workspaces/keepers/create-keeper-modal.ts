@@ -66,14 +66,16 @@ interface ProfileFields {
   readonly image: boolean
   readonly endpoint: boolean
   readonly microvmBackend: boolean
+  /** Remote SSH has the network of its machine and nothing to choose. */
+  readonly network: boolean
 }
 
 function fieldsForProfile(profile: string): ProfileFields {
   switch (profile) {
-    case 'docker': return { image: true, endpoint: false, microvmBackend: false }
-    case 'microvm': return { image: true, endpoint: false, microvmBackend: true }
-    case 'remote_ssh': return { image: false, endpoint: true, microvmBackend: false }
-    default: return { image: false, endpoint: false, microvmBackend: false }
+    case 'docker': return { image: true, endpoint: false, microvmBackend: false, network: true }
+    case 'microvm': return { image: true, endpoint: false, microvmBackend: true, network: true }
+    case 'remote_ssh': return { image: false, endpoint: true, microvmBackend: false, network: false }
+    default: return { image: false, endpoint: false, microvmBackend: false, network: false }
   }
 }
 
@@ -320,7 +322,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
       [available.image, shown.image, imageValue.trim()],
       [available.endpoint, shown.endpoint, endpointValue.trim()],
       [available.backend, shown.microvmBackend, backendValue.trim()],
-      [available.network, shown.microvmBackend && networkValue !== '', networkValue],
+      [available.network, shown.network && networkValue !== '', networkValue],
       [available.activation, true, activationValue],
     ]
     const sent = entered.flatMap(([field, isShown, text]) => (field && isShown ? [{ field, text }] : []))
@@ -483,11 +485,11 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
                       ${renderSandboxEditor(fields.backend, `${id}-backend`, backendValue, busy, updateBackend, MICROVM_BACKEND_UNSET)}
                     </div>
                   `}
-                  ${shown.microvmBackend && network && html`
+                  ${shown.network && network && html`
                     <div className="kp-field-row">
                       <label className="kp-roster-name" htmlFor=${`${id}-network`}>${keeperFieldCopy(network).label}</label>
                       ${renderSandboxEditor(network, `${id}-network`, networkValue, busy, updateNetwork,
-                        say('기본값 (네트워크 없음)', 'Default (no network)'),
+                        say('기본값 (막음)', 'Default (blocked)'),
                         choice => networkChoiceFits(network, profileValue.trim(), fields.backend, backendValue.trim(), choice))}
                     </div>
                     ${networkValue === POLICY_NETWORK && html`

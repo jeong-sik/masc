@@ -109,7 +109,7 @@ export function KeeperAllowedHostsCard({ keeperName }: { readonly keeperName: st
       </div>
       <p id=${`${id}-help`}>한 줄에 하나씩 적습니다. <code>github.com</code>은 그 주소만, <code>*.github.com</code>은 그 아래 주소만 허용합니다. 포트를 적지 않으면 443번만 허용하고, 다른 포트는 <code>registry.example.com:8443</code>처럼 적습니다.</p>
       <p>목록은 <code>runtime.toml</code>에 저장합니다. 실행 중인 프록시는 새로 접속할 때마다 이 파일을 읽습니다. 읽지 못하면 마지막으로 읽은 목록을 계속 씁니다.</p>
-      <p>켜져 있는 Keeper를 「허용 목록만」으로 바꿨다면 저장한 뒤 껐다 켜세요. 켤 때 파일을 읽지 못했다면 복구한 뒤 껐다 켜세요.</p>
+      <p>켜져 있는 Keeper를 「허용한 주소만」으로 바꿨다면 저장한 뒤 껐다 켜세요. 켤 때 파일을 읽지 못했다면 복구한 뒤 껐다 켜세요.</p>
       ${missing && html`<div className="ap-error" role="alert">runtime.toml이 없습니다. 파일을 복구한 뒤 목록을 다시 읽어 주세요.</div>`}
       ${(written !== null || edit !== null) && html`
         <textarea

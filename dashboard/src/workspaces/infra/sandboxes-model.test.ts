@@ -85,7 +85,7 @@ describe('decodeSandboxFleetResult', () => {
     expect(guest).toBeDefined()
     expect(presenceWord(guest!)).toEqual({ text: '게스트 있음', tone: 'muted', raw: 'present' })
     expect(guestSpecWord(guest!)).toEqual({
-      text: 'Apple 컨테이너 · 2코어 · 2048MiB · 네트워크 제한 없음',
+      text: 'Apple 컨테이너 · 2코어 · 2048MiB · 인터넷 제한 없음',
       tone: 'muted',
       raw: 'backend=apple_container · network_mode=inherit',
     })

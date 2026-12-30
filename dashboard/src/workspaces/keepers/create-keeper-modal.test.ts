@@ -413,13 +413,37 @@ describe('Keeper creation asks where its commands run', () => {
     }
   })
 
+  it('opens the internet for a new Docker Keeper, and asks remote SSH nothing', async () => {
+    schema([instructions, profile, image, endpoint, network])
+    const { view, create, onCreated, enterRole, chooseDocker } = form()
+    await chooseDocker()
+    enterRole()
+    const access = view.getByRole('combobox', { name: '인터넷 접근' }) as HTMLSelectElement
+    expect([...access.options].map(option => option.value)).toEqual(['', 'none', 'inherit'])
+    fireEvent.change(access, { target: { value: 'inherit' } })
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
+    expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({
+      changes: [withRole, ...docker, set(network, 'inherit')],
+    }))
+
+    fireEvent.change(view.getByRole('combobox', { name: '실행 환경' }), { target: { value: 'remote_ssh' } })
+    expect(view.queryByRole('combobox', { name: '인터넷 접근' })).toBeNull()
+    fireEvent.input(view.getByLabelText('원격 SSH 연결'), { target: { value: 'lab' } })
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(2))
+    expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({
+      changes: [withRole, set(profile, 'remote_ssh'), set(endpoint, 'lab')],
+    }))
+  })
+
   it('uses the advertised host default for policy without writing it to the new Keeper', async () => {
     schema([instructions, profile, image, { ...backend, default_value: 'apple_container' }, network])
     const { view, create, onCreated, enterRole } = form()
     fireEvent.change(await view.findByRole('combobox', { name: '실행 환경' }), { target: { value: 'microvm' } })
     enterRole()
     fireEvent.change(view.getByRole('combobox', { name: '샌드박스 이미지' }), { target: { value: 'base' } })
-    fireEvent.change(view.getByRole('combobox', { name: '네트워크 접근' }), { target: { value: 'policy' } })
+    fireEvent.change(view.getByRole('combobox', { name: '인터넷 접근' }), { target: { value: 'policy' } })
     create()
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith('keeper-alpha'))
     expect(postConfigPatchApi).toHaveBeenCalledWith(expect.objectContaining({
@@ -434,7 +458,7 @@ describe('Keeper creation asks where its commands run', () => {
     enterRole()
     fireEvent.change(view.getByRole('combobox', { name: '샌드박스 이미지' }), { target: { value: 'base' } })
     const runtime = view.getByRole('combobox', { name: 'microVM 런타임' })
-    const access = view.getByRole('combobox', { name: '네트워크 접근' }) as HTMLSelectElement
+    const access = view.getByRole('combobox', { name: '인터넷 접근' }) as HTMLSelectElement
     expect([...access.options].some(option => option.value === 'policy')).toBe(false)
     fireEvent.change(runtime, { target: { value: 'firecracker' } })
     fireEvent.change(access, { target: { value: 'policy' } })

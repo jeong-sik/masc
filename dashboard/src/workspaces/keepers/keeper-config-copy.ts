@@ -83,7 +83,10 @@ const keeperFields = new Map<string, FieldCopy>([
   }],
   ['keeper.skills.names', { label: '스킬', description: '패키지 이름을 쉼표로 구분하세요.' }],
   ['keeper.sandbox_profile', { label: '실행 환경', description: 'Docker, microVM 또는 원격 SSH에서 명령을 실행합니다.' }],
-  ['keeper.network_mode', { label: '네트워크 접근', description: '고른 실행 환경에서 되는 것만 나옵니다. 「허용 목록만」을 고르면 아래 「접속을 허용한 주소」에서 목록을 적습니다.' }],
+  ['keeper.network_mode', {
+    label: '인터넷 접근',
+    description: '샌드박스에서 실행하는 명령이 인터넷에 나갈 수 있는지 정합니다. 「제한 없음」은 실행 환경의 인터넷을 그대로 쓰고, 「허용한 주소만」은 아래 「접속을 허용한 주소」에 적은 곳만 엽니다. 고르지 않으면 Docker와 microVM은 막고 원격 SSH는 제한하지 않습니다. 고른 실행 환경에서 되는 것만 나옵니다.',
+  }],
   ['keeper.sandbox_image', { label: '샌드박스 이미지', description: 'Docker와 microVM은 등록된 이미지 이름이 필요합니다.' }],
   [DOCKER_LIMITS.memory, {
     label: 'Docker 메모리 한도',
@@ -103,7 +106,7 @@ const keeperFields = new Map<string, FieldCopy>([
   }],
   ['keeper.microvm_backend', {
     label: 'microVM 백엔드',
-    description: 'macOS의 기본값은 Apple 컨테이너입니다. 다른 서버에서는 직접 고르세요. Firecracker는 Linux KVM에서 실행합니다. 「허용 목록만」은 프록시를 쓰고 「제한 없음」은 전용 TAP이 필요합니다.',
+    description: 'macOS의 기본값은 Apple 컨테이너입니다. 다른 서버에서는 직접 고르세요. Firecracker는 Linux KVM에서 실행합니다. 「허용한 주소만」은 프록시를 쓰고 「제한 없음」은 전용 TAP이 필요합니다.',
   }],
   ['keeper.microvm_memory', { label: 'microVM 메모리', description: 'microVM 전용입니다. 2g, 512m처럼 적으세요. 비우면 모든 Keeper의 크기를 씁니다.' }],
   ['keeper.microvm_cpus', { label: 'microVM CPU 수', description: 'microVM 전용입니다. 비우면 모든 Keeper의 수를 씁니다.' }],

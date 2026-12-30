@@ -51,6 +51,37 @@ async function checkViews(page, app, width) {
   assert.deepEqual(await score.boundingBox(), before, width + ' the button for the score moved')
 }
 
+// Two versions of a bar change places in the score and stay within reach on a phone.
+async function checkVersions(page, app, { edit, bar, note, directory }) {
+  const version = name => app.locator('[data-take=' + name + ']')
+  const pitch = () => note(0).getAttribute('aria-label')
+  await bar(1)
+  const before = await pitch()
+  await edit('compare').click()
+  await page.keyboard.press('b')
+  await note(0).click()
+  await edit('up').click()
+  const after = await pitch()
+  assert.notEqual(after, before)
+  await page.keyboard.press('a')
+  assert.equal(await version('A').getAttribute('aria-pressed'), 'true')
+  assert.equal(await pitch(), before)
+  await version('B').click()
+  assert.equal(await pitch(), after)
+  await app.locator('[data-el=stop]').click()
+  await app.screenshot({ path: join(directory, 'desktop-music-compare.png'), animations: 'disabled' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  for (const name of ['A', 'B', 'C']) {
+    const box = await version(name).boundingBox()
+    assert(box.x >= 0 && box.x + box.width <= 390 && box.height >= 44, name + ' ' + JSON.stringify(box))
+  }
+  await app.screenshot({ path: join(directory, 'phone-music-compare.png'), animations: 'disabled' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await app.locator('[data-t=end]').click()
+  await version('A').waitFor({ state: 'hidden' })
+  assert.equal(await pitch(), after)
+}
+
 // Follow the whole lesson with a real pointer and keyboard. It reaches note
 // entry, dragging a length, ties, bars, meter, keys, playback and the scales.
 export async function checkLesson(page, app, directory) {
@@ -177,4 +208,5 @@ export async function checkLesson(page, app, directory) {
   await reach(4)
   await lesson('close').click()
   await el('lesson').waitFor({ state: 'hidden' })
+  await checkVersions(page, app, { edit, bar, note, directory })
 }

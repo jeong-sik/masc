@@ -16,6 +16,8 @@ import { trackPanel, trackChoice } from './track-panel.mjs'
 import { editOverlaps, phraseOf, placed, portAt, quantized, shifted, stepOccupancy, stepPortProblem, tieTarget } from './note-edits.mjs'
 import { changedTracks, isSameState, stepsAfterSave, stepsOnTop, stepTo, takenIn } from './song-merge.mjs'
 import { barClip, clearing, clipLength, landing, laneNotes } from './bar-clip.mjs'
+import { barTakes, takeKeys, takeNames } from './bar-takes.mjs'
+import { takeButtons } from './take-buttons.mjs'
 import { lengthSteps, lengthened, untilNextBeat } from './note-lengths.mjs'
 import { fields, inAnotherKey, sourceEditsFor, scoreBody, checkedDraft, fingering, retuned, keptNotation, notesIn, rewritten, transformed } from './score-draft.mjs'
 import { emptySheet, instrumentFor, playable, staffFor, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
@@ -205,7 +207,8 @@ export function mountStudio(host, bridge) {
             <button data-el="cutNotes" title="고른 음이나 마디를 잘라내고 쉼표로 남깁니다 (⌘X·Ctrl+X)">잘라내기</button>
             <button data-el="pasteNotes" title="음은 커서에, 마디는 고른 마디부터 덮어씁니다. 다른 트랙을 고르고 누르면 그 트랙에 붙습니다 (⌘V·Ctrl+V)">붙여넣기</button></div>
           <button data-el="delete" title="고른 음 지우기 (Delete)">음 지우기</button>
-          <select data-el="copyTracks" aria-label="복사하고 잘라낼 트랙" hidden><option value="">이 트랙</option><option value="every">모든 트랙</option></select></div>
+          <select data-el="copyTracks" aria-label="복사하고 잘라낼 트랙" hidden><option value="">이 트랙</option><option value="every">모든 트랙</option></select>
+          <div class="ms-takes" data-el="takes" role="group" aria-label="구간 비교" hidden></div></div>
           <div class="ms-edit-bar" data-el="editTools" role="toolbar" aria-label="고른 음과 마디 편집" hidden></div>
         </div>
         <div data-el="score" class="ms-score" tabindex="0" role="region" title="마디 클릭으로 이동, Shift+클릭으로 구간 반복" aria-label="원본 악보"></div>
@@ -337,7 +340,14 @@ export function mountStudio(host, bridge) {
       const t = all().find(t => t.id === row.part_id), { start_tick: startTick, end_tick: endTick } = row
       if (selectedTrack !== t.id) chooseTrack(t.id)
       const notes = row.notes.map(({ tick, duration, pitch, velocity }) => newNote(t, { tick, duration, pitch, velocity }))
-      replaceBars(inPlace({ startTick, endTick }, [{ t, notes }]), { startTick, endTick })
+      const next = inPlace({ startTick, endTick }, [{ t, notes }])
+      // The bars from before stay as another version, to hear the two in turns.
+      const bars = selectionSpan(timing, startTick, endTick - 1, Math.max(endTick, maxTick))
+      if (!takes && bars) startTakes(bars)
+      const before = takes?.active(), after = isOver(takes?.range, { startTick, endTick }) && takes.free()
+      if (after) takes.choose(after, draft, draft)
+      replaceBars(next, { startTick, endTick })
+      return after ? { before, after } : null
     },
     apply: async row => {
       if (busy || dirty() || pendingValues() || row.project_id !== song.id) throw new Error('현재 편집을 먼저 저장하세요.')
@@ -613,6 +623,7 @@ export function mountStudio(host, bridge) {
       ? barsOf(bars) + '마디' : 'A–B')
   }
   function resetLoop() {
+    takes = null
     loop = null
     practice.reset()
     showLoop()
@@ -855,6 +866,7 @@ export function mountStudio(host, bridge) {
     cut: () => editFromRoll(cutSelection),
     paste: () => editFromRoll(() => pasteNotes()),
     pasteBetween: () => editFromRoll(() => pasteBars(true)),
+    compare: () => editFromRoll(compareBars),
     repeat: duplicateSelection,
     resize(ids, by) {
       if (busy || !track() || sourceOnly()) return
@@ -1066,7 +1078,7 @@ export function mountStudio(host, bridge) {
   function drawNotation() {
     if (!song || song.kind === 'audio' || inspecting || !track()) return
     const state = { song: timing, draft, track: track(), tracks: all(), view, range, rangeAnchor, loop, dirty: dirty(), songEnd, horizon: horizon(),
-      copied: clipboard?.kind, canTie: canTie(), lengthIndex: writtenLength(),
+      copied: clipboard?.kind, comparing: !!takes, canTie: canTie(), lengthIndex: writtenLength(),
       canVary: !!(proposals && bridge.keeperAccess) && !song.id.startsWith('native-'),
       writable: writable(), busy, picked: new Set(picked), entry, step: step(), tick, playing: mode === 'playing',
       profile: ui.profile.value, scale: Number(ui.paperZoom.value),
@@ -1078,6 +1090,7 @@ export function mountStudio(host, bridge) {
     updateControl(ui.delete, { disabled: locked || !picked.length })
     updateControl(ui.copyTracks, { hidden: !!picked.length || !range || state.tracks.length < 2 })
     notation.draw(state)
+    drawTakeButtons(takes, takes && barsOf(takes.range), busy)
     inputs.update(state)
     lesson.update({ ...state, undone: future.length })
   }
@@ -1158,13 +1171,71 @@ export function mountStudio(host, bridge) {
     const kept = keyOnward(sections, songEnd, writtenEnd(scoreSong(song, next), next))
     return kept === sections ? next : { ...next, sheet: { ...next.sheet, sections: kept } }
   }
-  function commit(next) {
-    const state = next.audioEdit ? next : inKeyToTheEnd(keptNotation(next))
+  const settled = next => next.audioEdit ? next : inKeyToTheEnd(keptNotation(next))
+  function commit(next) { takeStep(settled(next)) }
+  // `again` changes where the last step led, instead of adding one.
+  function takeStep(state, again = false) {
     stopTake()
-    past.push(stepTo(draft))
+    if (!again) past.push(stepTo(draft))
     future = []
+    takes?.edited(state)
     applyDraft(state)
     if (song.kind !== 'audio') refreshSound()
+  }
+  // The bars that are compared, and the step that the last changes of version made.
+  let takes = null, switched = null
+  const drawTakeButtons = takeButtons(ui.takes, {
+    choose: name => editFromRoll(() => chooseTake(name)),
+    end: endTakes,
+    select() {
+      if (busy) return
+      picked = []
+      entry = null
+      markRange(selectedTrack, takes.range.startTick, takes.range.endTick - 1)
+      drawRoll()
+    },
+  })
+  const isOver = (span, { startTick, endTick }) => span?.startTick === startTick && span.endTick === endTick
+  function startTakes(bars) {
+    takes = barTakes(bars, draft, { past: past.length, future: future.length, loop })
+    switched = null
+    if (!isOver(loop, bars)) setLoop({ startTick: bars.startTick, endTick: bars.endTick }, tick < bars.startTick || tick >= bars.endTick)
+    drawRoll()
+  }
+  function compareBars() {
+    if (busy || !range || takes || !commitPending()) return
+    startTakes(range)
+    message(notices('지금 모습이 A입니다. B를 누르면 복사되니, 고친 뒤 A와 B를 눌러 바꿔 들으세요.'))
+  }
+  // The song goes on from the same beat with the other version.
+  function chooseTake(name) {
+    if (!takes || busy || !commitPending()) return
+    const there = takes.has(name), left = draft, next = takes.from(name, left)
+    if (next === left) {
+      takes.choose(name, left, left)
+      drawRoll()
+    } else {
+      const state = takes.holds(next) ? next : settled(next)
+      if (song.midi) checkedDraft(song, state)
+      // Going back and forth is one step to undo, and none once the song is as before it.
+      const again = switched?.to === left, from = again ? switched.from : left, isBack = state === from
+      picked = []
+      entry = null
+      takes.choose(name, left, state)
+      if (isBack) past.pop()
+      takeStep(state, again)
+      switched = isBack ? null : { from, to: state }
+    }
+    if (there && mode === 'idle') play()
+  }
+  // What is in the song stays there. The loop goes back to what it was.
+  function endTakes() {
+    if (!takes || busy) return
+    const { loop: before, range: bars } = takes
+    takes = null
+    if (isOver(loop, bars) && !isOver(before, bars)) setLoop(before)
+    drawRoll()
+    message(notices())
   }
   function sourceOnly() {
     if (writable()) return false
@@ -1495,10 +1566,11 @@ export function mountStudio(host, bridge) {
     if (picked.length) return editFromRoll(repeatNotes)
     if (range && !busy) editFromRoll(() => editWholeBars({ kind: 'duplicate' }))
   }
+  const comparedNoMore = '마디가 바뀌어 비교를 끝냈습니다. 지금 들리는 모습이 곡에 남았습니다.'
   function editWholeBars(edit, toEnd = false) {
     if (busy || !range) return
     const bars = toEnd ? { ...range, endTick: Math.max(range.endTick, writtenEnd(timing, draft)) } : range
-    const next = editBars(timing, draft, bars, edit)
+    const next = editBars(timing, draft, bars, edit), compared = takes?.size() > 1
     checkedDraft(song, next.draft)
     stop(false)
     notePlayer.stop()
@@ -1511,7 +1583,7 @@ export function mountStudio(host, bridge) {
     show(tick, high - 12)
     commit(next.draft)
     if (edit.kind === 'delete' && next.start >= maxTick) seek(range.startTick)
-    message(notices())
+    message(notices(compared && comparedNoMore))
     if (edit.kind === 'insert' || edit.kind === 'duplicate') lesson.did('insert')
   }
   // Notes for some tracks in the place of what sounds there between two ticks.
@@ -1570,12 +1642,12 @@ export function mountStudio(host, bridge) {
       })
       return { t, notes: added, fingers }
     })
-    const next = inPlace({ startTick, endTick }, lanes, within)
+    const next = inPlace({ startTick, endTick }, lanes, within), compared = insert && takes?.size() > 1
     if (insert) {
       stop(false)
       resetLoop()
     }
-    message(notices())
+    message(notices(compared && comparedNoMore))
     replaceBars(next, { startTick, endTick })
     if (lanes.some(({ notes }) => notes.length)) lesson.did('paste')
   }
@@ -2335,7 +2407,9 @@ export function mountStudio(host, bridge) {
       remember()
       return { reimported, changed: [] }
     }
-    ;({ past, future } = stepsOnTop({ past: [...past, stepTo(here)], future }, saved, before, theirs))
+    const versions = takes?.states().map(stepTo) ?? []
+    ;({ past, future } = stepsOnTop({ past: [...versions, ...past, stepTo(here)], future }, saved, before, theirs))
+    takes?.saved(past.splice(0, versions.length).map(step => step()), next)
     if (!audio) readProperties()
     refused = undefined
     song = saved
@@ -2427,7 +2501,7 @@ export function mountStudio(host, bridge) {
     const unsaved = dirty() || pending
     const state = { viewport: viewport() }
     if (pending) state.propertyInput = propertyInput
-    if (unsaved) Object.assign(state, { song, baseline, draft, past, future, refused: refused && { draft: refused.draft } })
+    if (unsaved || takes) Object.assign(state, { song, baseline, draft, past, future, takes, refused: refused && { draft: refused.draft } })
     bridge.remember(song.id, state, unsaved)
   }
   async function open(command, { reload = false, signal, restore } = {}) {
@@ -2470,6 +2544,7 @@ export function mountStudio(host, bridge) {
       past = prior.past
       future = prior.future
       refused = prior.refused
+      takes = prior.takes ?? null
       propertyInput = prior.propertyInput
     }
     const state = restore ?? prior?.viewport
@@ -2791,7 +2866,9 @@ export function mountStudio(host, bridge) {
         baseline = initialDraft(result)
         draft = baseline
         refused = undefined
-        ;({ past, future } = stepsAfterSave({ past, future }, song, before, baseline, here))
+        const versions = takes?.states().map(stepTo) ?? []
+        ;({ past, future } = stepsAfterSave({ past: [...versions, ...past], future }, song, before, baseline, here))
+        takes?.saved(past.splice(0, versions.length).map(step => step()), draft)
         render()
         remember()
         message('저장했습니다.')
@@ -3033,14 +3110,18 @@ export function mountStudio(host, bridge) {
   function undo(from, to) {
     if (!busy && from.length) {
       stopTake()
+      const beyond = takes?.leaves(from.length, from === past) && takes
+      if (beyond) takes = null
       to.push(stepTo(draft))
-      applyDraft(from.pop()())
+      const state = from.pop()()
+      takes?.stepped(state)
+      applyDraft(state)
       // A save that waits comes in once the edit that it did not go together with is undone.
       const taken = refused?.saved && takeIn(refused.saved)
       if (taken) return tellTaken(taken)
       if (refused && !refused.saved) void catchUp()
       if (song.kind !== 'audio') refreshSound()
-      const said = notices()
+      const said = notices(beyond && beyond.size() > 1 && '비교를 시작하기 전으로 돌아가서 비교를 끝냈습니다.')
       if (said || ui.message.textContent.endsWith(lackingMessage)) message(said)
     }
   }
@@ -3109,6 +3190,12 @@ export function mountStudio(host, bridge) {
     if (alone && keyName(e) === 'v' && song.kind !== 'audio' && track() && !e.target.matches('select')) {
       e.preventDefault()
       if (free) changeView(view !== 'roll' ? 'roll' : ui.sourceView.hidden ? 'score' : notationView)
+      return
+    }
+    const take = takes && alone && !e.target.matches('select') && takeNames[takeKeys.indexOf(keyName(e))]
+    if (take) {
+      e.preventDefault()
+      if (free) editFromRoll(() => chooseTake(take))
       return
     }
     if (editor && alone && keyName(e) === 'i') {

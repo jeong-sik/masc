@@ -1733,6 +1733,61 @@ it('brings back a tie and a louder note that were undone before a save', async (
     expect.objectContaining({ tick: 0, duration: 480, velocity: 90 }), expect.objectContaining({ tick: 960, duration: 240, velocity: 120 })])
 })
 
+it('changes between versions of a bar while it plays, and keeps them through a save and another page', async () => {
+  const kept = savedSong(midiSourceFromTracks([track(0, 'Bass', 60), track(1, 'Keys', 72)], { ppq: 480 })), drafts = new Map<string, unknown>()
+  const page = async () => {
+    const opened = await studio(kept.open(), 'Bass', kept.reply, drafts)
+    return { ...opened, take: (name: string) => opened.host.querySelector<HTMLButtonElement>('[data-take=' + name + ']')! }
+  }
+  const { host, field, heard, asked, take } = await page(), { pointer } = notesOf(field)
+  const tool = <T extends HTMLElement>(name: string) => host.querySelector<T>('[data-tool=' + name + ']')!
+  tool<HTMLInputElement>('from').value = '1'
+  tool<HTMLInputElement>('until').value = ''
+  tool<HTMLFormElement>('chooseBars').requestSubmit()
+  host.querySelector<HTMLButtonElement>('[data-edit=compare]')!.click()
+  field('play').click()
+  await vi.waitFor(() => expect(heard).toEqual([[60, 72]]))
+  take('B').click()
+  pointer('pointerdown', 68, 150)
+  pointer('pointermove', 68, 130)
+  pointer('pointerup', 68, 130)
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([62, 72]))
+  take('A').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([60, 72]))
+  // The player is not started over, so it stays on the beat.
+  expect(asked.at(-1)!.how).toBe('change')
+  take('B').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([62, 72]))
+  // Listening left nothing to undo but the edit itself, and that is still an edit of B.
+  field('undo').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([60, 72]))
+  expect(take('B').getAttribute('aria-pressed')).toBe('true')
+  field('redo').click()
+
+  take('C').click()
+  pointer('pointerdown', 68, 130)
+  pointer('pointerup', 68, 130)
+  field('delete').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([72]))
+  field('save').click()
+  await vi.waitFor(() => expect(kept.notes()).toEqual([[], [[0, 72]]]))
+  await vi.waitFor(() => expect(field('saved').textContent).toBe('저장됨'))
+  close?.()
+  host.remove()
+
+  const later = await page()
+  expect(later.take('C').getAttribute('aria-pressed')).toBe('true')
+  // Nothing plays yet, so a version starts the song.
+  later.take('B').click()
+  await vi.waitFor(() => expect(later.heard.at(-1)).toEqual([62, 72]))
+  later.take('A').click()
+  await vi.waitFor(() => expect(later.heard.at(-1)).toEqual([60, 72]))
+  later.host.querySelector<HTMLButtonElement>('[data-t=end]')!.click()
+  expect(later.field('takes').hidden).toBe(true)
+  later.field('save').click()
+  await vi.waitFor(() => expect(kept.notes()).toEqual([[[0, 60]], [[0, 72]]]))
+})
+
 it('leaves a drag and a typed value alone when a save comes in', async () => {
   const kept = savedSong(midiSourceFromTracks([track(0, 'Bass', 60), track(1, 'Keys', 72)], { ppq: 480 }))
   const { field, announce, command } = await studio(kept.open(), 'Bass', kept.reply)

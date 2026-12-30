@@ -101,6 +101,11 @@
   color: var(--fg-2);
   font-size: 12px;
 }
+.ms-takes { display: flex; align-items: center; gap: 6px }
+.ms-takes [data-take] { min-width: 2.4rem; font-weight: 600 }
+.ms-takes .is-empty { color: var(--fg-3); border-style: dashed }
+.ms-takes [aria-pressed=true] { color: var(--brass-1); border-color: var(--selection-border); background: var(--selection-bg) }
+.ms-takes [data-t=bars] { font-variant-numeric: tabular-nums }
 /* As high as its buttons even when it holds only the hint: a click on a note
    must not move the score. */
 .ms-edit-bar { flex: 1 1 0; min-width: 0; min-height: var(--ms-control); padding-inline-start: 9px; border-inline-start: 1px solid var(--line-2) }
@@ -115,6 +120,10 @@
 .ms-edit-bar input[type=number] { width: 4.5rem; font-variant-numeric: tabular-nums }
 /* Notes and bars have different buttons. Where they would not both fit beside
    the first ones, they always stand on a line of their own. */
+@container (max-width: 1480px) {
+  .ms-edit-row:has(.ms-takes:not([hidden])) > * { flex: 1 1 100%; min-width: 0 }
+  .ms-edit-row:has(.ms-takes:not([hidden])) .ms-edit-bar { border-inline-start: 0; padding-inline-start: 0 }
+}
 @container (max-width: 1160px) {
   /* Keeps the row of the track to one line on a page of 1024 px. */
   .ms-document .ms-sound select { width: 9.5rem }
@@ -137,6 +146,7 @@
   .music-studio .ms-document.is-scoring .ms-score-surface { flex-basis: max(18rem, 60cqh) }
 }
 @container (max-width: 480px) {
+  .ms-edit-always > .ms-takes { order: -1 }
   /* The row slides sideways. What is used most comes first. */
   .ms-score-tools > .ms-group { order: -2 }
   .ms-score-tools > .ms-note-palette { order: -1 }

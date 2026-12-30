@@ -1,0 +1,100 @@
+// The same bars in up to three versions, to hear them one after the other in one place.
+// One version is in the song at a time, and what is edited there belongs to it. Each of
+// the others is the state that the song was in when it was left, as a step to undo is.
+import { emptySheet, instrumentFor, playable, sameScoreValue, stringsFor, withSection } from '../studio-sheet.mjs'
+import { fields, fingering, keptNotation, notesIn, rewritten } from './score-draft.mjs'
+import { joined } from './section-keys.mjs'
+import { isSameState } from './song-merge.mjs'
+
+export const takeNames = ['A', 'B', 'C']
+export const takeKeys = takeNames.map(name => name.toLowerCase())
+const lanes = ({ tracks, parts }) => [...tracks, ...parts]
+const sameNote = (a, b) => a === b || fields.every(name => a[name] === b[name])
+
+// The notes that a track has in these bars in either state. A note that was moved over
+// the edge of them goes with its version from both sides.
+function laneOf(track, other, range) {
+  const ids = new Set([...notesIn(track, range), ...other ? notesIn(other, range) : []].map(note => note.id))
+  const among = lane => lane?.notes.filter(note => ids.has(note.id)) ?? []
+  return { now: among(track), then: among(other) }
+}
+
+const sectionsIn = (sheet, { startTick, endTick }) => joined((sheet ?? emptySheet).sections.flatMap(row => {
+  const from = Math.max(row.startTick, startTick), until = Math.min(row.endTick, endTick)
+  return from < until ? [{ ...row, startTick: from, endTick: until }] : []
+}))
+
+// The song of `draft` with the notes, strings, keys and chords of these bars as they are
+// in `state`. It is the same object where that changes nothing.
+export function withBarsOf(draft, state, range) {
+  const there = new Map(lanes(state).map(track => [track.id, track])), edits = new Map(), strung = []
+  for (const track of lanes(draft)) {
+    const other = there.get(track.id)
+    if (other === track && draft.sheet === state.sheet) continue
+    const { now, then } = laneOf(track, other, range), left = new Map(then.map(note => [note.id, note]))
+    const changes = now.flatMap(note => {
+      const kept = left.get(note.id)
+      left.delete(note.id)
+      return kept && sameNote(note, kept) ? [] : [[note, kept]]
+    })
+    for (const note of left.values()) changes.push([undefined, note])
+    if (changes.length) edits.set(track, changes)
+    if (then.length) strung.push({ id: track.id, notes: then, strings: stringsFor(state.sheet ?? emptySheet, other) })
+  }
+  let next = edits.size ? keptNotation(rewritten(draft, edits)) : draft
+  for (const { id, notes, strings } of strung) {
+    const track = lanes(next).find(item => item.id === id), instrument = instrumentFor(next.sheet ?? emptySheet, track)
+    const now = stringsFor(next.sheet ?? emptySheet, track)
+    const positions = notes.filter(note => strings.get(note.id) !== now.get(note.id) && playable(instrument, strings.get(note.id), note.pitch))
+      .map(note => ({ id: note.id, string: strings.get(note.id) }))
+    if (positions.length) next = fingering(next, track, positions)
+  }
+  const sections = sectionsIn(state.sheet, range)
+  if (sameScoreValue(sectionsIn(next.sheet, range), sections)) return next
+  const sheet = sections.reduce((all, row) => withSection(all, row, row), withSection(next.sheet ?? emptySheet, range, null))
+  return { ...next, sheet: { ...sheet, sections: joined(sheet.sections) } }
+}
+
+// `past` and `future` are how many steps lead away from here. Beyond them the song was
+// not compared yet, and could have had other bars. `loop` is what was repeated before.
+export function barTakes(range, draft, { past, future, loop }) {
+  const left = new Map([[takeNames[0], draft]])
+  let active = takeNames[0], shown = new WeakMap([[draft, active]])
+  const isIn = (name, state) => withBarsOf(state, left.get(name), range) === state
+  return {
+    range, loop,
+    active: () => active,
+    has: name => left.has(name),
+    free: () => takeNames.find(name => !left.has(name)),
+    size: () => left.size,
+    // The song with this version. One that is not there yet begins as a copy. The state
+    // that was left is used again if it is the same, as it can be the one that is saved.
+    from(name, state) {
+      if (name === active || !left.has(name)) return state
+      const next = withBarsOf(state, left.get(name), range)
+      return next !== state && isSameState(left.get(name), next) ? left.get(name) : next
+    },
+    choose(name, state, next) {
+      left.set(active, state)
+      left.set(name, next)
+      active = name
+      shown.set(next, name)
+    },
+    edited(state) {
+      future = 0
+      shown.set(state, active)
+    },
+    leaves: (steps, back) => steps <= (back ? past : future),
+    // A step can lead to another version. After a save the states are other objects.
+    stepped(state) {
+      active = shown.get(state) ?? [active, ...takeNames].find(name => left.has(name) && isIn(name, state)) ?? active
+      shown.set(state, active)
+    },
+    states: () => [...left.values()],
+    holds: state => [...left.values()].includes(state),
+    saved(states, state) {
+      for (const [i, name] of [...left.keys()].entries()) left.set(name, name === active ? state : states[i])
+      shown = new WeakMap([[state, active]])
+    },
+  }
+}

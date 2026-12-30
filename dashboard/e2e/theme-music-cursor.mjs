@@ -163,7 +163,12 @@ async function checkTrackScroll(page, pick, directory) {
     const length = await scroll.evaluate(el => el.scrollHeight - el.clientHeight)
     assert(length > 0)
     await page.mouse.wheel(0, length + 1)
-    await page.waitForFunction(el => el.scrollTop + el.clientHeight >= el.scrollHeight - 1, viewport)
+    // WebKit glides on for the last pixel after the end is in sight.
+    await page.waitForFunction(el => new Promise(resolve => {
+      const { scrollTop } = el
+      requestAnimationFrame(() => requestAnimationFrame(() =>
+        resolve(scrollTop === el.scrollTop && scrollTop + el.clientHeight >= el.scrollHeight - 1)))
+    }), viewport)
     await last.waitFor({ state: 'attached' })
     const hit = () => last.evaluate(el => {
       const bounds = el.getBoundingClientRect()

@@ -366,6 +366,10 @@
   50% { transform: scaleX(.28); opacity: .85; }
   58%, to { transform: scaleX(0); opacity: 0; }
 }
+@keyframes cb-settle {
+  0%, 65% { height: var(--cb-from); }
+  100% { height: var(--cb-to); }
+}
 @keyframes cb-open {
   from { transform: rotateY(0); }
   to { transform: rotateY(-90deg); }
@@ -376,8 +380,12 @@
     .cb-spread { --cb-duration: .56s; }
     .cb-left { --cb-side: 1; --cb-hinge: right; --cb-bend: 24% 0 0 15% / 7% 0 0 3%; }
     .cb-right { --cb-side: -1; --cb-hinge: left; --cb-bend: 0 24% 15% 0 / 0 7% 3% 0; }
-    /* Absolute grid areas end above the seats. Old pages never size the
-       new spread, receive clicks or take the reader's focus. */
+    .cb-reserve {
+      grid-area: 1 / 1 / 2 / -1;
+      animation: cb-settle var(--cb-duration) ease-in-out both;
+    }
+    /* Absolute grid areas end above the seats. Old pages never receive
+       clicks or take the reader's focus. */
     .cb-outgoing > .cb-paper {
       position: absolute;
       inset: 0;

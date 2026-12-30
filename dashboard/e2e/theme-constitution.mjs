@@ -223,12 +223,21 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
     await capture(page, size + '-constitution-opening', { keepMotion: true })
     await finishTurn(reader)
   } else assert.equal(opening, null, 'Reduced motion should keep the paper still')
-  async function checkTurn(direction, { measureInk = false } = {}) {
+  const paperPosition = paragraph => paragraph.evaluate(el => ({ top: el.offsetTop, height: el.parentElement.offsetHeight }))
+  async function checkTurn(direction, { measureInk = false, before } = {}) {
     const next = direction === 'next'
     const rotation = await pauseTurn(reader, next ? '.cb-right' : '.cb-left')
     if (size !== 'desktop') return assert.equal(rotation, null)
     assert(next ? rotation * opening > 0 : rotation * opening < 0,
       next ? 'The next page must turn from the right' : 'The previous page must turn from the left')
+    if (before) {
+      const { top: originalTop, height: originalHeight } = before
+      const { top: printedTop, height: printedHeight } = await paperPosition(reader.locator('.cb-outgoing .cb-article'))
+      console.info('Constitution outgoing article', { originalTop, printedTop })
+      console.info('Constitution outgoing paper', { originalHeight, printedHeight })
+      assert.equal(printedTop, originalTop, 'A shorter spread squeezed the old illustration and displaced the text')
+      assert.equal(printedHeight, originalHeight, 'The bottom border moved through the old signature')
+    }
     if (measureInk) {
       assert.equal(await reader.locator('.cb-outgoing .cb-article').innerText(),
         next ? second.article.text : last.article.text)
@@ -258,19 +267,19 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
   }), 'Opening a seat should reveal its current Candle record')
   await capture(page, size + '-constitution-seats')
   const landscape = await reader.locator('.cb-spread > .cb-left .cb-landscape').elementHandle()
-  const originalTop = await paper.evaluate(el => el.offsetTop)
+  const before = await paperPosition(paper)
   await hit('다음 조항')
   // The incoming face is edge-on until the front reaches the spine.
   // Seek the turn as soon as React has committed the destination.
   await paper.filter({ hasText: last.article.text }).waitFor({ state: 'attached' })
   assert.equal(new URL(page.url()).hash, `#${ROUTE.knowledgeConstitution}/${last.article.articleId}?record=3`)
   assert(await landscape.evaluate(el => el.isConnected), 'Turning replaced the painted illustration')
+  await checkTurn('next', { measureInk: true, before })
   if (size === 'desktop') {
-    const printedTop = await reader.locator('.cb-outgoing .cb-article').evaluate(el => el.offsetTop)
-    console.info('Constitution outgoing article', { originalTop, printedTop })
-    assert.equal(printedTop, originalTop, 'A shorter spread squeezed the old illustration and displaced the text')
+    const settled = await paperPosition(paper)
+    console.info('Constitution settled height', settled.height)
+    assert(settled.height < before.height, 'The shorter spread did not settle')
   }
-  await checkTurn('next', { measureInk: true })
   const gate = Promise.withResolvers()
   const replies = []
   const graphql = url => url.origin === origin && url.pathname === '/graphql'

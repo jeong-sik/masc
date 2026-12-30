@@ -5,7 +5,7 @@ import { contrastRatio } from '../src/lib/srgb-contrast.ts'
 async function seek(reader, fraction, side) {
   return reader.locator('.cb-spread').evaluate((spread, { fraction, side }) => {
     const motions = spread.getAnimations({ subtree: true }).filter(a =>
-      a instanceof CSSAnimation && ['cb-turn', 'cb-open', 'cb-paper-light', 'cb-page-shadow'].includes(a.animationName))
+      a instanceof CSSAnimation && ['cb-turn', 'cb-open', 'cb-paper-light', 'cb-page-shadow', 'cb-settle'].includes(a.animationName))
     if (!motions.length) return null
     if (fraction === 1) {
       for (const motion of motions) motion.finish()

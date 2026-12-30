@@ -2,7 +2,7 @@ import { Component, createRef } from 'react'
 import { html } from '../../../lib/html'
 
 type Position = { index: number; past: boolean }
-type Turn = { direction: 'back' | 'next'; left: HTMLElement; right: HTMLElement }
+type Turn = { direction: 'back' | 'next'; left: HTMLElement; right: HTMLElement; height: number }
 
 // Copy only the two printed faces. No React handlers, Board subscriptions
 // or seats travel with them. The live reverse side can still receive a reply.
@@ -30,7 +30,10 @@ export class PageTurn extends Component<Position, unknown, Turn | null> {
     const right = spread?.querySelector<HTMLElement>(':scope > .cb-right')
     if (!left || !right) return null
     const earlier = from.past !== past ? past : index < from.index
-    return { direction: earlier ? 'back' : 'next', left: printedFace(left), right: printedFace(right) }
+    return {
+      direction: earlier ? 'back' : 'next', height: left.offsetHeight,
+      left: printedFace(left), right: printedFace(right),
+    }
   }
 
   componentDidUpdate(_from: Position, _state: unknown, turn?: Turn | null) {
@@ -43,6 +46,16 @@ export class PageTurn extends Component<Position, unknown, Turn | null> {
       delete spread.dataset.turn
       holder.replaceChildren()
       if (getComputedStyle(holder).display !== 'contents') return
+    }
+    // Keep the old bottom margin until the moving paper covers the
+    // signature. New content can still grow the grid at any time.
+    const height = spread.querySelector<HTMLElement>(':scope > .cb-left')?.offsetHeight
+    if (height && turn.height > height) {
+      const space = document.createElement('div')
+      space.className = 'cb-reserve'
+      space.style.setProperty('--cb-from', `${turn.height}px`)
+      space.style.setProperty('--cb-to', `${height}px`)
+      holder.append(space)
     }
     holder.append(turn.left, turn.right)
     spread.dataset.turn = turn.direction

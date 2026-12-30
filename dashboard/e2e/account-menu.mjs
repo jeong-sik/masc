@@ -98,6 +98,5 @@ export async function checkAccountMenu({ page, origin, size, capture }) {
   await profile.click()
   await slider.waitFor()
   assert.equal(new URL(page.url()).hash, '#' + ROUTE.accountProfile)
-  await page.unrouteAll({ behavior: 'wait' })
   assert.deepEqual(writes, [])
 }

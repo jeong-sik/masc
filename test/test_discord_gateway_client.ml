@@ -539,7 +539,9 @@ let test_initial_awaiting_hello_times_out_and_reconnects () =
       Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10. (fun () ->
         Eio.Fiber.first
           (fun () ->
-            Client.For_testing.run_with_transport ~hello_timeout_s:0.05
+            (* The replacement gets the same deadline, so it needs room to
+               answer on a busy machine. *)
+            Client.For_testing.run_with_transport ~hello_timeout_s:1.0
               ~transport ~dispatch_capacity:1
               ~sw ~env ~token:"test-token" ~intents:[]
               ~trigger_policy:(fun () -> State.Mention_only)

@@ -3,6 +3,7 @@
 // every other connector with binding rows binds one channel id. Slack keeps no
 // rows: each Keeper answers through its own app.
 
+import { isRecord } from '../../lib/type-guards'
 import { isDiscordSnowflake } from '../../lib/discord-wire'
 import type { GateConnectorBinding, GateConnectorTarget } from '../../api/schemas/gate-connectors'
 
@@ -85,6 +86,61 @@ export function bindRequestBody(form: BindForm): Record<string, string> {
 export function unbindRequestBody(row: GateConnectorBinding | GateConnectorTarget): Record<string, string> {
   if ('target_kind' in row) return { target_kind: row.target_kind, target_id: row.target_id, keeper_name: row.keeper_name }
   return { channel_id: row.channel_id, keeper_name: row.keeper_name }
+}
+
+export type BindingBody = Readonly<Record<string, string>>
+export type BindingAction = 'bind' | 'unbind'
+export type BindingObservation = 'as-written' | 'different' | 'unavailable'
+
+const hasText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
+
+function latest(raw: Record<string, unknown>, connector: string, action: BindingAction, sent: BindingBody): BindingObservation {
+  if (raw.channel !== connector || raw.binding_source !== 'persisted'
+    || raw.binding_store_read_ok !== true || raw.binding_store_error !== '') return 'unavailable'
+  const discord = connector === 'discord'
+  const rows = discord ? raw.configured_targets : raw.configured_bindings
+  if (!Array.isArray(rows)) return 'unavailable'
+  let current: Record<string, unknown> | undefined
+  for (const row of rows) {
+    if (!isRecord(row) || !hasText(row.keeper_name)) return 'unavailable'
+    if (discord) {
+      if ((row.target_kind !== 'channel' && row.target_kind !== 'server') || !hasText(row.target_id)
+        || (row.trigger !== null && !hasText(row.trigger))
+        || (row.unmentioned !== 'passive' && row.unmentioned !== 'wake' && row.unmentioned !== 'ignore')) {
+        return 'unavailable'
+      }
+      if (row.target_kind !== sent.target_kind || row.target_id !== sent.target_id) continue
+    } else {
+      if (!hasText(row.channel_id)) return 'unavailable'
+      if (row.channel_id !== sent.channel_id) continue
+    }
+    if (current) return 'unavailable'
+    current = row
+  }
+  if (action === 'unbind') return current ? 'different' : 'as-written'
+  if (!current || current.keeper_name !== sent.keeper_name) return 'different'
+  if (discord && (current.trigger !== (sent.trigger ?? null) || current.unmentioned !== sent.unmentioned)) {
+    return 'different'
+  }
+  return 'as-written'
+}
+
+/** A connector always returns transport health in the top-level error field.
+ * Only the committed change names the write. Its later read can differ. */
+export function bindingObservation(
+  raw: unknown, connector: string, action: BindingAction, sent: BindingBody,
+): BindingObservation | null {
+  if (!isRecord(raw) || !isRecord(raw.binding_change) || 'error_code' in raw
+    || ('ok' in raw && raw.ok !== true) || ('success' in raw && raw.success !== true)) return null
+  const saved = raw.binding_change
+  const id = sent.target_id ?? sent.channel_id
+  if (saved.state !== 'committed' || saved.connector !== connector || saved.action !== action
+    || !hasText(id) || saved.target_id !== id || saved.target_kind !== (sent.target_kind ?? 'channel')
+    || !hasText(sent.keeper_name) || saved.keeper_name !== sent.keeper_name) return null
+  if (connector === 'discord' && action === 'bind') {
+    if (saved.trigger !== (sent.trigger ?? null) || saved.unmentioned !== sent.unmentioned) return null
+  } else if ('trigger' in saved || 'unmentioned' in saved) return null
+  return latest(raw, connector, action, sent)
 }
 
 // Keep otherwise invisible differences visible when choosing a row to remove.

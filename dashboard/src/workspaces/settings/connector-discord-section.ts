@@ -21,7 +21,7 @@ import type { GateConnectorNameMapping } from '../../api/gate-connectors-read'
 import { ChannelConnectionPill } from '../../components/common/channel-connection'
 import { useCopyFeedback } from '../../components/common/use-copy-feedback'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
-import { apiMutate } from '../../core/transport'
+import { changeBinding, showBindingChange } from './connector-binding-write'
 import { html } from '../../lib/html'
 import { focusNavigationControl, isImeComposing } from '../../lib/keyboard'
 import { pushShellToast } from '../../shell/shell-state'
@@ -484,16 +484,12 @@ export function DiscordConnectorSection({
     setSubmitting(true)
     setMutationError(null)
     try {
-      const res = await apiMutate<unknown>(
-        'POST',
-        `/api/v1/gate/connector/bind?name=${encodeURIComponent(DISCORD_CONNECTOR_ID)}`,
-        body,
-      )
+      const res = await changeBinding(DISCORD_CONNECTOR_ID, 'bind', body)
       if (!isEpochCurrent(startEpoch)) return
-      if (res.ok) onMutated()
+      if (res.refresh) onMutated()
       if (!mountedRef.current || mutationSeqRef.current !== reqSeq) return
       if (!res.ok) {
-        setMutationError(`Discord 연결 추가 실패: ${res.error.message}`)
+        setMutationError(`Discord 연결 · ${res.message}`)
         return
       }
       const resolved = submittedKind === 'server'
@@ -506,7 +502,7 @@ export function DiscordConnectorSection({
       setTrigger('')
       setTriggerUserId('')
       setSearchQuery('')
-      pushShellToast(`Discord ${label} → ${submittedKeeper} 연결을 추가했습니다.`, 'success')
+      showBindingChange(`Discord ${label} → ${submittedKeeper} 연결 설정을 저장했습니다.`, res.observed)
     } finally {
       if (mountedRef.current && isEpochCurrent(startEpoch) && mutationSeqRef.current === reqSeq) {
         inFlightRef.current = false
@@ -524,19 +520,15 @@ export function DiscordConnectorSection({
     setUnbindingKey(rowKey)
     setMutationError(null)
     try {
-      const res = await apiMutate<unknown>(
-        'POST',
-        `/api/v1/gate/connector/unbind?name=${encodeURIComponent(DISCORD_CONNECTOR_ID)}`,
-        unbindRequestBody(target),
-      )
+      const res = await changeBinding(DISCORD_CONNECTOR_ID, 'unbind', unbindRequestBody(target))
       if (!isEpochCurrent(startEpoch)) return
-      if (res.ok) onMutated()
+      if (res.refresh) onMutated()
       if (!mountedRef.current || mutationSeqRef.current !== reqSeq) return
       if (!res.ok) {
-        setMutationError(`Discord 연결 해제 실패: ${res.error.message}`)
+        setMutationError(`Discord 연결 해제 · ${res.message}`)
         return
       }
-      pushShellToast(`Discord ${displayLabel} 연결을 해제했습니다.`, 'success')
+      showBindingChange(`Discord ${displayLabel} 연결을 해제했습니다.`, res.observed)
     } finally {
       if (mountedRef.current && isEpochCurrent(startEpoch) && mutationSeqRef.current === reqSeq) {
         inFlightRef.current = false

@@ -279,6 +279,10 @@ let run ~sw ~has_record_grants ~read_browser_document backend m e =
                          Lane_addon_instance.log_event e Log.Info ~event:"observe" ~outcome:"recovered"
                            "observations resumed"
                    | Error message ->
+                       (* A failed binding leaves the initial walk pending, so
+                          there is no later publication to wake its readers. *)
+                       let refresh_dependents =
+                         refresh_dependents || not e.Lane_addon_instance.started in
                        Lane_addon_instance_record.failed ~refresh_dependents m e (Lifecycle.Worker_failed message);
                        e.Lane_addon_instance.observation_failed <- true;
                        if not (was_failed || e.Lane_addon_instance.stopping) then

@@ -125,7 +125,7 @@ let port ?deliver_reply ?(during_delivery=fun _ -> ()) ?(before_listing = fun _ 
     | Some reply -> reply arguments));
 }
 
-let backend ?action ?deliver_reply ?during_delivery ?before_listing ?page ?exported_tool ?reader_observed ?(before_stop = fun () -> ()) worker : Lane_addon_runtime.For_testing.backend = {
+let backend ?(before_observe = fun () -> ()) ?action ?deliver_reply ?during_delivery ?before_listing ?page ?exported_tool ?reader_observed ?(before_stop = fun () -> ()) worker : Lane_addon_runtime.For_testing.backend = {
   start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id ~package:_ ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
     let connection : Lane_addon_runtime.For_testing.connection = {browser=None;
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
@@ -133,6 +133,7 @@ let backend ?action ?deliver_reply ?during_delivery ?before_listing ?page ?expor
           | Ok image -> Some image | Error detail -> Alcotest.fail detail);
       observe = (fun ~binding:_ ~sources:_ ->
         incr worker.observations;
+        before_observe ();
         match !(worker.observe_error) with
         | Some detail -> Error detail
         | None -> Ok { rows = !(worker.observe_rows) (); coverage = [] });
@@ -206,7 +207,7 @@ let cycles config = match member "cycles" (host_requests config) with `Int n -> 
 let await clock predicate =
   let rec loop () = if predicate () then () else (Eio.Time.sleep clock 0.001; loop ()) in loop ()
 
-let with_installation ?observe_error ?action ?deliver_reply ?during_delivery ?owner_setup ?before_listing ?page ?before_stop ?exported_tool ?reader_observed ?(make_runner = runner) ?(manifest = manifest) ?(declaration = declaration) ?(listing = []) ?(mode = Answer (`Assoc [ "question", `String "Q?" ])) ?(consume = true) f =
+let with_installation ?before_observe ?observe_error ?action ?deliver_reply ?during_delivery ?owner_setup ?before_listing ?page ?before_stop ?exported_tool ?reader_observed ?(make_runner = runner) ?(manifest = manifest) ?(declaration = declaration) ?(listing = []) ?(mode = Answer (`Assoc [ "question", `String "Q?" ])) ?(consume = true) f =
   let root = Filename.temp_dir "lane-host-cycle-" "" |> Unix.realpath in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     let config_root = Filename.concat root ".masc/config" in
@@ -232,7 +233,7 @@ let with_installation ?observe_error ?action ?deliver_reply ?during_delivery ?ow
                 let state = { mode = ref mode; resolutions = ref 0 } in
                 Lane_addon_host_cycle.register_exact_runner (make_runner state);
                 let config = Workspace.default_config root in
-                Lane_addon_runtime.For_testing.with_backend (backend ?action ?deliver_reply ?during_delivery ?before_listing ?page ?before_stop ?exported_tool ?reader_observed worker) (fun () ->
+                Lane_addon_runtime.For_testing.with_backend (backend ?before_observe ?action ?deliver_reply ?during_delivery ?before_listing ?page ?before_stop ?exported_tool ?reader_observed worker) (fun () ->
                   let unsubscribe=match owner_setup with None -> (fun () -> ()) | Some setup -> setup clock config in
                   Fun.protect ~finally:unsubscribe (fun () ->
                   ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
@@ -1636,6 +1637,47 @@ let test_failed_binding_holds_the_first_walk () =
         (text "state" (accepted (call Lane_addon_operation.Action_status request)));
       check int "one admitted action" 1 !actions;
       check int "the original request ran once" 1 !(state.resolutions))
+
+let test_first_binding_failure_wakes_a_reader () =
+  let resume, release = Eio.Promise.create () in
+  let reads = ref 0 in
+  with_installation ~observe_error:"binding refused"
+    ~before_observe:(fun () -> Eio.Promise.await resume)
+    ~reader_observed:(fun id -> if String.equal id "reader" then incr reads)
+    (fun clock config worker _state root ->
+      let entry = List.hd (Lane_addon_instance.entries (Lane_addon_instance.manager config)) in
+      await clock (fun () -> !(worker.observations) = 1);
+      write (Filename.concat root ".masc/reader.toml") {|id="reader-package"
+revision="1"
+title="Read the quiz output"
+contributions=["observe"]
+image="fixture/image"
+command=["fixture"]
+[resources]
+cpus=0.5
+memory_bytes=67108864
+pids=16
+max_reply_bytes=4096
+|};
+      let directory = Filename.concat root ".masc/config/lane-addons" in
+      let reader = Filename.concat directory "reader.toml" in
+      write reader {|id="reader"
+run_id="quiz-world"
+manifest_path="../../reader.toml"
+[binding]
+sources=[{source_id="upstream",kind="lane_output",installation_id="quiz",selection="latest_completed"}]
+|};
+      let reconcile () =
+        ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap) in
+      reconcile ();
+      await clock (fun () -> !reads > 0);
+      let before_failure = !reads in
+      Eio.Promise.resolve release ();
+      await clock (fun () -> entry.observation_failed && !reads > before_failure);
+      check bool "the reader was woken while the upstream was still unbound" false entry.started;
+      check int "no walk was needed to publish the failure" 0 (cycles config);
+      Sys.remove reader;
+      reconcile ())
 
 let test_a_manual_attach_with_grants_is_refused () =
   with_installation (fun clock config _ _ root ->
@@ -3266,6 +3308,8 @@ let () =
     ; ( "grants"
       , [ test_case "a failed binding holds the walk and actions until observation recovers" `Quick
             test_failed_binding_holds_the_first_walk
+        ; test_case "a failed first binding wakes an already attached reader" `Quick
+            test_first_binding_failure_wakes_a_reader
         ; test_case "a manual attach with grants is refused" `Quick test_a_manual_attach_with_grants_is_refused ] )
     ; ( "board reads"
       , [ test_case "a granted board is read oldest first and retained" `Quick

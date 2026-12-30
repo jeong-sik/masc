@@ -140,7 +140,8 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     }
 
     let saveCalls = 0
-    let publishCalls = 0
+    const publications: unknown[] = []
+    const since: (string | null)[] = []
     const savedPayloads: Record<string, unknown>[] = []
 
     const fetchMock = vi.fn<typeof globalThis.fetch>((input, init) => {
@@ -196,13 +197,13 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
         )
       }
       if (url.includes(`/api/v1/artifact-drafts/${ART_ID}/publications`)) {
-        publishCalls += 1
-        if (publishCalls === 1) {
+        publications.push(JSON.parse(String(init?.body)))
+        if (publications.length === 1) {
           return Promise.resolve(
             jsonResponse(
               {
-                status: 'base_uncertain',
-                publication: 2,
+                status: 'base_uncertain', code: 'base_uncertain',
+                target: initialDraft.target, draft_revision: 3, publication: 2,
                 error: 'publication revision 2 succeeded, but draft base update did not complete',
               },
               503,
@@ -211,17 +212,29 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
         }
         return Promise.resolve(
           jsonResponse({
-            status: 'published',
+            status: 'published', draft_revision: 3,
+            artifact: { id: ART_ID, revision: 2, format: 'markdown', body: { _blob: { sha256: 'b'.repeat(64) } } },
             already_current: false,
             target: initialDraft.target,
             base_publication: 2,
             base_sha256: 'b'.repeat(64),
-            rev: 3,
+            rev: 5,
             next_request_id: generateUuidV7(),
-          }),
+          }, 201),
         )
       }
       if (url.includes(`/api/v1/artifact-drafts/${ART_ID}`)) {
+        if (publications.length > 0) {
+          since.push(new URL(url, window.location.origin).searchParams.get('since'))
+          const rev = 3 + publications.length
+          return Promise.resolve(jsonResponse({
+            ...initialDraft, rev,
+            base_publication: publications.length, base_sha256: (publications.length === 1 ? 'a' : 'b').repeat(64),
+            blocks: initialDraft.blocks.map(block => ({
+              ...block, rev, body: { kind: 'paragraph', text: [{ kind: 'text', text: 'peer ' + rev }] },
+            })),
+          }))
+        }
         return Promise.resolve(jsonResponse({ ...initialDraft, rev: saveCalls >= 2 ? 3 : 2 }))
       }
       return Promise.resolve(new Response(null, { status: 404 }))
@@ -293,10 +306,70 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     expect(publishNotice.getAttribute('role')).toBeNull()
     expect(publishAlert).not.toBeNull()
     expect(publishAlert!.contains(publishRetryBtn)).toBe(false)
-    fireEvent.click(publishRetryBtn)
-    await waitFor(() => {
-      expect(onPublished).toHaveBeenCalledWith(2)
+    emitTestObserverFrame({
+      id: 'after-publication', event: 'dashboard_observation_changed',
+      data: { topic: 'artifact_draft', scope: ['artifact', ART_ID] }, raw: '',
     })
+    const peerText = () => (view.getByTestId(`draft-block-input-${b1}`) as HTMLTextAreaElement).value
+    await waitFor(() => expect(peerText()).toBe('peer 4'))
+    fireEvent.click(publishRetryBtn)
+    await waitFor(() => expect(onPublished).toHaveBeenCalledWith(2))
+    expect(publications).toEqual([
+      { target: initialDraft.target, draft_revision: 3 },
+      { target: initialDraft.target, draft_revision: 3, recover_publication: 2 },
+    ])
+    expect(since).toEqual(['3', '4'])
+    expect(peerText()).toBe('peer 5')
+  })
+
+  it.each([
+    'error status', 'new publication with 200', 'different draft version', 'different generation',
+    'different published artifact', 'different hash', 'missing disposition', 'missing next request',
+    'incomplete recovery', 'other recovery version',
+  ])('does not switch documents or offer an unsafe retry on %s', async (fault) => {
+    const target = { artifact_id: ART_ID, generation: generateUuidV7() }
+    const seed = {
+      mode: 'full', target, rev: 3, base_publication: 1, base_sha256: 'a'.repeat(64),
+      blocks: [], threads: [], content: '', next_request_id: generateUuidV7(),
+    }
+    const artifact = { id: ART_ID, revision: 2, format: 'markdown', body: { _blob: { sha256: 'b'.repeat(64) } } }
+    const receipt: Record<string, unknown> = {
+      status: 'published', target, rev: 4, draft_revision: 3, artifact,
+      already_current: false, base_publication: 2, base_sha256: 'b'.repeat(64), next_request_id: generateUuidV7(),
+    }
+    const request = vi.fn<typeof fetch>(async () => {
+      switch (fault) {
+        case 'error status': return jsonResponse(receipt, 503)
+        case 'new publication with 200': return jsonResponse(receipt)
+        case 'different draft version': receipt.draft_revision = 4; break
+        case 'different generation': receipt.target = { ...target, generation: generateUuidV7() }; break
+        case 'different published artifact': receipt.artifact = { ...artifact, id: `artifact-${'b'.repeat(32)}` }; break
+        case 'different hash': receipt.base_sha256 = 'a'.repeat(64); break
+        case 'missing disposition': delete receipt.already_current; break
+        case 'missing next request': delete receipt.next_request_id; break
+        case 'incomplete recovery':
+        case 'other recovery version':
+          return jsonResponse({
+            status: 'base_uncertain', code: 'base_uncertain', error: 'base not confirmed', target,
+            draft_revision: fault === 'incomplete recovery' ? 3 : 4,
+            publication: fault === 'incomplete recovery' ? undefined : 2,
+          }, 503)
+      }
+      return jsonResponse(receipt, 201)
+    })
+    vi.stubGlobal('fetch', request)
+    const onPublished = vi.fn()
+    const refresh = vi.fn()
+    const view = render(html`<${ArtifactDraftEditor}
+      artifactId=${ART_ID} artifactTitle="Draft" artifactRevision=${1} initialDraft=${seed}
+      onPublished=${onPublished} onRefreshPublishedList=${refresh} onClose=${vi.fn()} onNavigate=${vi.fn()}
+    />`)
+    fireEvent.click(await view.findByTestId('artifact-draft-publish-btn'))
+    await view.findByTestId('artifact-draft-publish-notice')
+    expect(view.queryByTestId('artifact-draft-publish-retry')).toBeNull()
+    expect(onPublished).not.toHaveBeenCalled()
+    expect(refresh).not.toHaveBeenCalled()
+    expect(request).toHaveBeenCalledTimes(1)
   })
 
   it('recovers incomplete deltas once and catches up on concurrent invalidations without dropping edits', async () => {
@@ -2474,7 +2547,8 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
           return Promise.resolve(
             jsonResponse(
               {
-                status: 'published',
+                status: 'published', draft_revision: 1,
+                artifact: { id: ART_ID, revision: 2, format: 'markdown', body: { _blob: { sha256: 'b'.repeat(64) } } },
                 already_current: false,
                 base_publication: 2,
                 base_sha256: 'b'.repeat(64),

@@ -3,7 +3,7 @@
 let sanitize_name name =
   Workspace_utils_backend_setup.sanitize_namespace_segment name
 
-let dirname = "external_attention"
+let dirname = Masc_entry.(name External_attention)
 
 let attention_dir base_path =
   Filename.concat

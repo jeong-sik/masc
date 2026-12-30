@@ -34,7 +34,7 @@ type error =
 (* One envelope version is readable: the one this module writes. Any other
    is refused whole, and nothing is saved over it until it is moved aside. *)
 let schema_version = 2
-let filename = "prompt_overrides.json"
+let filename = Masc_entry.(name Prompt_overrides)
 
 let error_to_string = function
   | Invalid_json message -> "invalid JSON: " ^ message

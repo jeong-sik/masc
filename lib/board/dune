@@ -84,6 +84,7 @@
   board_votes_json
   recipient_lookup)
  (libraries
+  masc.masc_entry
   yojson
   uutf
   uucp

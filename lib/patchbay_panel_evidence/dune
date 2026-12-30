@@ -10,6 +10,6 @@
  (public_name masc.patchbay_panel_evidence)
  (wrapped false)
  (modules panel_evidence_store patchbay_panel_receipt)
- (libraries unix yojson fs_compat masc.agent_core.digest masc.panel_core masc.json_field
+ (libraries masc.masc_entry unix yojson fs_compat masc.agent_core.digest masc.panel_core masc.json_field
   masc.patchbay_receipt
   masc.string_util))

@@ -9,7 +9,7 @@ module Block_id_map = Map.Make (struct
     let compare = Draft_block.Block_id.compare
   end)
 
-let dirname = "artifact_drafts"
+let dirname = Masc_entry.(name Artifact_drafts)
 
 let root ~base_path =
   Filename.concat (Common.masc_dir_from_base_path ~base_path) dirname

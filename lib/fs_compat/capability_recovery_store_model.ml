@@ -170,7 +170,7 @@ exception Internal_missing_record
 exception Internal_resource_scope_callback_not_entered
 exception Transition_failed of transition_error
 
-let recovery_directory_leaf = "fs-publication-recovery"
+let recovery_directory_leaf = Masc_entry.(name Fs_publication_recovery)
 let lanes_directory_leaf = "lanes"
 let staging_directory_leaf = "staging"
 let active_directory_leaf = "active"

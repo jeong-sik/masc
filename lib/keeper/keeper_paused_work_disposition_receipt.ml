@@ -45,15 +45,16 @@ open Result.Syntax
    records a new one. #29590 removed [expected_generation] without moving
    either name and wedged 97 of 98 live receipts that way.
 
-   One constant, so a bump cannot land in the schema string and miss the
-   directory. Nothing forces the bump itself: a fixture pin was tried here and
+   The folder's name is in [Masc_entry], so a bump changes both. The tests that
+   build a receipt's path from [store_version] fail when only one moved.
+   Nothing forces the bump itself: a fixture pin was tried here and
    removed, because removing a field and deleting the matching fixture line
    passes it with the version unmoved, and because CI on this repo has started
    after the merge it was meant to gate (#27715). What catches a shape change
    today is the behavioural suite around it, which builds real receipts. *)
 let store_version = "v9"
 let schema = "masc.keeper.paused-work-disposition." ^ store_version
-let store_dirname = "paused-work-dispositions-" ^ store_version
+let store_dirname = Masc_entry.(name Paused_work_dispositions)
 
 let source_of_operation = function
   | Resume_owner -> None

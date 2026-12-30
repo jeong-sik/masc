@@ -18,7 +18,7 @@ let error_message = function
   | Goal_reference (Goal_store.Goal_source_unavailable error) -> Goal_store.unavailable_to_string error
   | Goal_reference (Goal_lock_failed error) -> Masc_domain.masc_error_to_string error
   | Goal_reference (Goal_missing id) -> "Goal does not exist: " ^ id
-let filename = "browser_goal_spaces.json"
+let filename = Masc_entry.(name Browser_goal_spaces)
 
 open Result.Syntax
 let path config = Filename.concat (Workspace.masc_dir config) filename

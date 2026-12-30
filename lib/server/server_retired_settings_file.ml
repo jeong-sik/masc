@@ -1,6 +1,6 @@
 let guide = "docs/guides/upgrade-0.90-to-0.91.ko.md"
 
-let filename = "runtime_params.json"
+let filename = Masc_entry.(name Runtime_params)
 
 let path ~base_path =
   Filename.concat (Common.masc_dir_from_base_path ~base_path) filename

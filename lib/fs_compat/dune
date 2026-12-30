@@ -66,7 +66,7 @@
   capability_write_staging
   capability_write_cleanup
   capability_write_publication)
- (libraries fd_read_exact eio eio.unix eio_main unix yojson uuidm  masc.agent_core.digest optint cstruct
+ (libraries masc.masc_entry fd_read_exact eio eio.unix eio_main unix yojson uuidm  masc.agent_core.digest optint cstruct
   masc_string_util)
  (foreign_stubs
   (language c)

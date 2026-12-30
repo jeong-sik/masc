@@ -11,7 +11,7 @@ let error_to_string = function
 
 let invalid answer = Result.map_error (fun detail -> Invalid_state detail) answer
 let unavailable answer = Result.map_error (fun detail -> Db_unavailable detail) answer
-let database_filename = "world_memory.db"
+let database_filename = Masc_entry.(name World_memory_db)
 
 let db_path ~base_path =
   Filename.concat (Filename.concat base_path Common.masc_dirname) database_filename

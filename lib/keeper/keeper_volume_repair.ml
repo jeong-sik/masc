@@ -44,7 +44,7 @@ type helper_finished =
 type helper_run = unit -> (helper_finished, string) result
 
 let schema = "masc.keeper.volume_repair.v1"
-let store_dirname = "keeper-volume-repairs"
+let store_dirname = Masc_entry.(name Keeper_volume_repairs)
 let backup_suffix = ".pre-repair"
 let backup_path ~image = image ^ backup_suffix
 

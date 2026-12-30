@@ -126,7 +126,7 @@ let run_record_of_json (json : Yojson.Safe.t) : run_record option =
     Some { task_id; agent_name; plan; created_at; updated_at; previous_revision }
   else None
 
-let runs_dirname = "runs"
+let runs_dirname = Masc_entry.(name Runs)
 
 let runs_dir (config : config) =
   Filename.concat (masc_dir config) runs_dirname

@@ -20,6 +20,7 @@
   tool_task_transition_rejection
   workflow_rejection_payload)
  (libraries
+  masc.masc_entry
   masc.shared_types
   yojson
   unix

@@ -405,7 +405,7 @@ let overlaps_config config path stat =
   | None -> false
 ;;
 
-let registry_dirname = "storage"
+let registry_dirname = Masc_entry.(name Storage)
 
 (* This is the server's own directory, separate from both the configuration
    folder and the Keeper exchange folders. Reads never provision it. *)

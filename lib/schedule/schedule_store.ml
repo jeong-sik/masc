@@ -209,8 +209,8 @@ let queued_wake_withdrawal_error_to_string ~schedule_id = function
       schedule_id keeper_name
 ;;
 
-let schedules_filename = "schedules.json"
-let finished_schedules_filename = "schedules-finished.json"
+let schedules_filename = Masc_entry.(name Schedules)
+let finished_schedules_filename = Masc_entry.(name Schedules_finished)
 
 let store_error_to_string = function
   | Schedule_already_exists -> "schedule ID is already in use. Choose a different ID"
@@ -330,7 +330,7 @@ let read_error_to_string = function
    persisted [updated_at] value instead of recomputing it. *)
 let now () = Unix.gettimeofday ()
 
-let schedule_notes_filename = "schedule_notes.jsonl"
+let schedule_notes_filename = Masc_entry.(name Schedule_notes)
 
 let schedules_path config =
   Filename.concat (Workspace_utils.masc_dir config) schedules_filename

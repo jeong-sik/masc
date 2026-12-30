@@ -84,9 +84,6 @@ type stored_evidence =
     [[a-zA-Z0-9:._-]], no leading ['.'], and no [".."] substring. *)
 val validate_run_id : string -> (unit, string) result
 
-(** The store's directory below [<masc_dir>]. *)
-val dirname : string
-
 (** [<masc_dir>/panel/evidence]. Caller supplies the resolved [.masc] root. *)
 val evidence_dir : masc_dir:string -> string
 

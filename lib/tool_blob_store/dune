@@ -17,6 +17,7 @@
   (language c)
   (names tool_blob_open_stubs))
  (libraries
+  masc.masc_entry
    masc.agent_core.digest
   ; History media sources are live blob references.
   masc.agent_core.base

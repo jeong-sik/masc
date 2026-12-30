@@ -33,7 +33,7 @@ let error_to_string = function
         delete it as the Fresh state required entry says" version format
   | Storage_error detail -> detail
 
-let database_filename = "lane-webhook-inbound.sqlite3"
+let database_filename = Masc_entry.(name Lane_webhook_inbound)
 let path_of_base ~base_path =
   Filename.concat (Common.masc_dir_from_base_path ~base_path) database_filename
 let database_path config = path_of_base ~base_path:config.Workspace.base_path

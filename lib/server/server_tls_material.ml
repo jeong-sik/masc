@@ -41,7 +41,7 @@ type t =
 let seconds_per_day = 24 * 3600
 let validity = Ptime.Span.of_int_s (365 * seconds_per_day)
 let renew_before = Ptime.Span.of_int_s (30 * seconds_per_day)
-let tls_dirname = "tls"
+let tls_dirname = Masc_entry.(name Tls)
 let alpn_h2 = "h2"
 let alpn_http1 = "http/1.1"
 

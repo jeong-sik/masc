@@ -1,6 +1,6 @@
 (* See candle_ledger.mli. *)
 
-let file_name = "candle-ledger.jsonl"
+let file_name = Masc_entry.(name Candle_ledger)
 
 let path ~base_path =
   Filename.concat

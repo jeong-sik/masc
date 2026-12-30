@@ -252,7 +252,7 @@ type stored_evidence =
   ; revision_digest : string
   }
 
-let dirname = "panel"
+let dirname = Masc_entry.(name Panel)
 
 let evidence_dir ~masc_dir =
   Filename.concat (Filename.concat masc_dir dirname) "evidence"

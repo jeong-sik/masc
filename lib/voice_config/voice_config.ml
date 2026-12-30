@@ -80,7 +80,7 @@ type t = {
 
 open Result.Syntax
 
-let filename = "voice_config.json"
+let filename = Masc_entry.(name Voice_config)
 
 let voice_config_file_in root =
   Filename.concat (Common.masc_dir_from_base_path ~base_path:root) filename

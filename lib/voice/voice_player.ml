@@ -73,7 +73,7 @@ let remove_audio_file path =
 (** Clean up old audio files (>24 hours) and enforce a size cap. Runs before
     each spoken clip is synthesized. *)
 let cleanup_old_audio_files () =
-  let dir = Filename.concat (masc_base_dir ()) "audio" in
+  let dir = Filename.concat (masc_base_dir ()) Masc_entry.(name Audio) in
   if Fs_compat.is_directory dir
   then (
     let now = Time_compat.now () in

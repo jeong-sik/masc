@@ -395,7 +395,7 @@ let masc_base_dir () =
       "MASC workspace is unresolved; pass --base-path or run inside a workspace"
 
 let ensure_audio_dir () =
-  let dir = Filename.concat (masc_base_dir ()) "audio" in
+  let dir = Filename.concat (masc_base_dir ()) Masc_entry.(name Audio) in
   if not (Sys.file_exists dir) then
     Sys.mkdir dir 0o755
   else if not (Sys.is_directory dir) then
@@ -429,7 +429,7 @@ let clip_extension = function
 
 let clip_attachment_filename format = "voice" ^ clip_extension format
 
-let audio_dirname = "audio"
+let audio_dirname = Masc_entry.(name Audio)
 
 let clip_content_type = function
   | Mp3 -> "audio/mpeg"

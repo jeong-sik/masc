@@ -90,7 +90,7 @@ let private_directory path =
   let st = Unix.lstat path in
   st.st_kind = Unix.S_DIR && st.st_uid = Unix.geteuid () && st.st_perm land 0o077 = 0
 
-let dirname = "keeper-exchange"
+let dirname = Masc_entry.(name Keeper_exchange)
 
 let prepare ~base_path ~keeper =
   if Result.is_error (Keeper_id.Keeper_name.of_string keeper) then Error Invalid_name else

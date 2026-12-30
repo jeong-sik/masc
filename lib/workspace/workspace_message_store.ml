@@ -80,7 +80,7 @@ let committed_names config requested =
   let local = match config.backend with FileSystem _ -> true | Memory _ -> false in
   committed_names_in ~local config requested
 
-let outbox_dirname = "message-mention-outbox"
+let outbox_dirname = Masc_entry.(name Message_mention_outbox)
 let outbox_dir config = Filename.concat (masc_dir config) outbox_dirname
 let with_delivery_mutex config f = File_lock_eio.with_mutex (outbox_dir config) f
 

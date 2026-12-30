@@ -1500,6 +1500,72 @@ let test_http_range_and_video_poster () =
            Alcotest.(check string) "poster and format=png return identical cached PNG" body_p1 body_p2))
 ;;
 
+(* [write ~base_path digest] saves a record that names one of two attachments.
+   Only the other one may be up for deletion. *)
+let check_record_keeps_its_attachment write =
+  with_temp_base_path (fun base_path ->
+    let store = Att.create ~base_path in
+    let put seed =
+      Att.put ~origin:Att.User_upload ~created_by:"op" ~retention:Att.Durable store
+        ~bytes:(make_png ~width:8 ~height:8 ~seed)
+      |> Result.get_ok
+    in
+    let named = put 31 in
+    let orphan = put 32 in
+    write ~base_path (hex named);
+    match
+      Tool_blob_sweep.scan_attachment_reachability ~base_path
+        ~scope:Server_tool_blob_scope.scope
+    with
+    | Error err -> Alcotest.fail err
+    | Ok reach ->
+      Alcotest.(check bool) "the attachment it names is live" true
+        (Digest_set.mem named.sha256 reach.live_sha256s);
+      Alcotest.(check bool) "the other attachment is unreferenced" true
+        (Digest_set.mem orphan.sha256 reach.unreferenced_sha256s))
+;;
+
+let test_gc_keeps_what_a_panel_question_names () =
+  check_record_keeps_its_attachment (fun ~base_path digest ->
+    let question = Printf.sprintf "Is ![[media:%s]] ready to publish?" digest in
+    let usage = Panel_types.reported_usage ~input:1 ~output:1 in
+    let evidence =
+      Panel_types.
+        { question
+        ; panel = [ Answered { model = "reader"; answer = "yes"; usage } ]
+        ; output = Returned (Panel_seat "reader")
+        ; judges = []
+        ; panel_usage = usage
+        ; judge_usage = empty_usage
+        ; tool_trace = empty_tool_trace
+        ; seat_routes = []
+        }
+    in
+    let record =
+      Panel_evidence_store.
+        { run_id = "patchbay-panel:asked"
+        ; preset = "review"
+        ; target = Patchbay_signal_target { patch_id = "p"; cable_id = "c" }
+        ; body = Run_evidence evidence
+        }
+    in
+    let masc_dir = Common.masc_dir_from_base_path ~base_path in
+    (match Panel_evidence_store.write_terminal ~masc_dir record with
+     | Ok _ -> ()
+     | Error err -> Alcotest.fail err))
+;;
+
+let test_gc_keeps_what_an_archived_task_names () =
+  check_record_keeps_its_attachment (fun ~base_path digest ->
+    Fs_compat.save_file
+      (Filename.concat
+         (Common.masc_dir_from_base_path ~base_path)
+         Workspace_utils_paths_backend.archive_filename)
+      (Printf.sprintf
+         "{\"tasks\":[{\"id\":\"task-1\",\"description\":\"![[media:%s]]\"}]}"
+         digest))
+;;
+
 let test_gc_protects_wiki_tasks_goals_and_published_artifact_bodies () =
   with_temp_base_path (fun base_path ->
     let store = Att.create ~base_path in
@@ -1698,6 +1764,8 @@ let () =
         ; Alcotest.test_case "HTTP Range 206/416 streaming and video ?poster=1" `Quick test_http_range_and_video_poster
         ; Alcotest.test_case "HTTP opaque attachment download-only and ephemeral keeper scope" `Quick test_opaque_serve_and_ephemeral_scope
         ; Alcotest.test_case "GC scope non-halt, reachability, and fail-closed sweep" `Quick test_gc_scope_non_halt_and_reachability
+        ; Alcotest.test_case "GC keeps what a panel question names" `Quick test_gc_keeps_what_a_panel_question_names
+        ; Alcotest.test_case "GC keeps what an archived Task names" `Quick test_gc_keeps_what_an_archived_task_names
         ; Alcotest.test_case "GC protects wiki, tasks, goals, and published artifact bodies" `Quick test_gc_protects_wiki_tasks_goals_and_published_artifact_bodies
         ; Alcotest.test_case "MCP masc://attachments/{id} template, BlobResourceContents, and ephemeral scope" `Quick test_mcp_attachment_resource
         ] )

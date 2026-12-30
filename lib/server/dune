@@ -17,6 +17,7 @@
  ; Sqlite3 here has no READONLY open (Masc_sqlite3, #36195).
  (flags :standard -open Masc -open Masc_sqlite3)
  (libraries
+  masc.masc_entry
   cmarkit
   uucp
   uuseg
@@ -170,7 +171,6 @@
   masc.runtime_toml_namespace
   masc.graphql_hive_settings
   masc.graphql_hive_publish
-  masc.patchbay_panel_evidence
   masc.graphql_hive_report
   masc.graphql_persisted_documents
   masc.model_inference_metrics

@@ -336,7 +336,7 @@ let validate_state_json json = Result.map (fun _ -> ()) (state_of_yojson json)
 
 (* {1 Persistence} *)
 
-let verifications_filename = "goal_verifications.json"
+let verifications_filename = Masc_entry.(name Goal_verifications)
 
 let verifications_path config =
   Filename.concat (Workspace_utils.masc_dir config) verifications_filename

@@ -13,7 +13,7 @@ let error_code = function
   | Capture_failed _ -> "execute_output_capture_failed"
   | Persistence_failed _ -> "execute_output_externalization_failed"
 
-let capture_dirname = "execute_output"
+let capture_dirname = Masc_entry.(name Execute_output)
 
 let capture_directory ~base_path =
   Filename.concat (Common.masc_dir_from_base_path ~base_path) capture_dirname

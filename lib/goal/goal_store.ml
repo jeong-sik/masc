@@ -29,7 +29,7 @@ let goals_path = Workspace_goal_membership.goals_path
 let goals_recovery_path config =
   goals_path config ^ Common.recovery_mirror_suffix
 
-let goal_events_filename = "goal_events.jsonl"
+let goal_events_filename = Masc_entry.(name Goal_events)
 
 let goal_events_path config =
   Filename.concat (Workspace_utils.masc_dir config) goal_events_filename

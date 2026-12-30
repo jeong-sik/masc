@@ -12,6 +12,7 @@
   tool_guidance)
  (wrapped false)
  (libraries
+  masc.masc_entry
   masc_core
   masc_log
   fs_compat

@@ -41,7 +41,7 @@ let with_pointer_lock path f =
 let is_directory_path path =
   try Sys.is_directory path with Sys_error _ -> false
 
-let trash_dirname = "_trash"
+let trash_dirname = Masc_entry.(name Trash)
 
 let quarantine_dir_under_trash (config : Workspace.config) ~path ~op =
   let trash_dir = Filename.concat (Workspace_utils.masc_dir config) trash_dirname in

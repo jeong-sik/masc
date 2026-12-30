@@ -216,7 +216,7 @@ let seed_state_if_missing config =
         raise (Initialization_failed (State_seed_lease_refused refusal)))
 ;;
 
-let traces_dirname = "traces"
+let traces_dirname = Masc_entry.(name Traces)
 
 (** Initialize MASC workspace state. On a workspace that is already
     initialized, the server's boot path, it raises a message counter that

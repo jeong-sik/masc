@@ -309,7 +309,7 @@ let use t ~write f =
         f db))
 ;;
 
-let database_filename = "keeper-forks.sqlite3"
+let database_filename = Masc_entry.(name Keeper_forks)
 let store_path directory = Filename.concat directory database_filename
 
 let exists ~directory =

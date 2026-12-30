@@ -1,7 +1,7 @@
 let sanitize_name name =
   Workspace_utils_backend_setup.sanitize_namespace_segment name
 
-let chat_dirname = "keeper_chat"
+let chat_dirname = Masc_entry.(name Keeper_chat)
 
 let chat_dir base_dir =
   Filename.concat (Common.masc_dir_from_base_path ~base_path:base_dir) chat_dirname
@@ -9,7 +9,7 @@ let chat_dir base_dir =
 let chat_path ~base_dir ~keeper_name =
   Filename.concat (chat_dir base_dir) (sanitize_name keeper_name ^ ".jsonl")
 
-let chat_index_dirname = "keeper_chat_index"
+let chat_index_dirname = Masc_entry.(name Keeper_chat_index)
 let chat_index_extension = ".sqlite3"
 
 (* [<masc>/keeper_chat/<keeper>.jsonl] -> [<masc>/keeper_chat_index/<keeper>.sqlite3] *)

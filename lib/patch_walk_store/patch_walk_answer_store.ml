@@ -41,7 +41,7 @@ let review_fits ~(policy : K.policy) review =
   | Unreviewed, Some _ | Passed, None -> false
 
 let answers_dir ~masc_dir =
-  Filename.concat (Filename.concat masc_dir "patchbay") "walk-answers"
+  Filename.concat (Filename.concat masc_dir Masc_entry.(name Patchbay)) "walk-answers"
 
 let key_dir ~masc_dir ~key_hex = Filename.concat (answers_dir ~masc_dir) key_hex
 

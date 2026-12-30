@@ -157,7 +157,7 @@ let error_to_string = function
     Printf.sprintf "scope place unreadable path=%s: %s" path reason
 ;;
 
-let dirname = "tool_blob_maintenance"
+let dirname = Masc_entry.(name Tool_blob_maintenance)
 
 let candidate_snapshot_path ~base_path =
   Filename.concat

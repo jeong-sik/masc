@@ -234,7 +234,7 @@ let check_startup_binary ~base =
       Error (Initialization_failed (Startup_shim_missing error))
     | () -> Ok ())
 
-let recovery_namespace = "microvm-shim-recovery"
+let recovery_namespace = Masc_entry.(name Microvm_shim_recovery)
 
 (* Startup replacement and missing-file creation use the same durable owner.
    Each image's file has its own owner, so a record one image's publication

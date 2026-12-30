@@ -52,7 +52,7 @@ type previous_body =
   ; path : string
   }
 
-let history_dirname = "skill-history"
+let history_dirname = Masc_entry.(name Skill_history)
 
 let previous_body root revision =
   let directory =

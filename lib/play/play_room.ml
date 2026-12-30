@@ -111,7 +111,7 @@ CREATE TABLE IF NOT EXISTS members (
 CREATE TABLE IF NOT EXISTS presence_observation (
  id INTEGER PRIMARY KEY CHECK(id=1), observed_at REAL NOT NULL);
 |}
-let dirname = "play"
+let dirname = Masc_entry.(name Play)
 
 let with_db ~base_path fn =
   let work () =

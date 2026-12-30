@@ -44,7 +44,7 @@ type row =
       ; unavailable : Goal_store.unavailable
       }
 
-let storage_filename = "goal-verification-runs.jsonl"
+let storage_filename = Masc_entry.(name Goal_verification_runs)
 
 (* The token every stored event and every served row carries in [kind]. One
    closed set, spelled once; the parsers below match on exactly these. *)

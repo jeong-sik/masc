@@ -1,6 +1,6 @@
 (* See the interface. *)
 
-let file_name = "keeper_input_marker.key"
+let file_name = Masc_entry.(name Keeper_input_marker_key)
 let key_bytes = 32
 let shown_hex_digits = 12
 let sign = "§"

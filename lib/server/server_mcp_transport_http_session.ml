@@ -231,7 +231,7 @@ let forget_mcp_session session_id =
 
 (* ===== File persistence ===== *)
 
-let sessions_filename = "mcp_transport_sessions.json"
+let sessions_filename = Masc_entry.(name Mcp_transport_sessions)
 
 let sessions_file_path ~base_path () =
   Filename.concat

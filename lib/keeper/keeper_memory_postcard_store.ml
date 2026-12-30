@@ -11,8 +11,8 @@ type reservation = { scope : t; version_id : string; attempt_id : string }
 open Result.Syntax
 let empty = { selected_version_id = None; versions = [] }
 
-let dirname = "memory-postcards"
-let scenes_dirname = "memory-scenes"
+let dirname = Masc_entry.(name Memory_postcards)
+let scenes_dirname = Masc_entry.(name Memory_scenes)
 
 let media_scope ~base_path ~keeper ~collection ~memory_id =
   let root = Common.masc_dir_from_base_path ~base_path in

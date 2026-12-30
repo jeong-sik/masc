@@ -451,7 +451,7 @@ let of_json json =
 
 (* Store *)
 
-let dirname = "workspace-memory"
+let dirname = Masc_entry.(name Workspace_memory)
 
 let directory ~base_path =
   Filename.concat (Filename.concat base_path Common.masc_dirname) dirname

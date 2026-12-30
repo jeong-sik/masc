@@ -39,7 +39,7 @@ let withhold ~message error =
   | Commit_uncertain { id; revision; message = _ } -> Commit_uncertain { id; revision; message }
   | Invalid _ | Missing | Conflict _ -> error
 
-let dirname = "published_artifacts"
+let dirname = Masc_entry.(name Published_artifacts)
 
 let root ~base_path =
   Filename.concat (Common.masc_dir_from_base_path ~base_path) dirname

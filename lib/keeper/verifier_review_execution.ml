@@ -20,7 +20,7 @@ let keeper_name original =
   Keeper_id.Keeper_name.of_string
     ("completion-review-" ^ String.sub digest 0 digest_digits_in_name)
 
-let dirname = "verifier-executions"
+let dirname = Masc_entry.(name Verifier_executions)
 
 let session_root ~base_path original =
   let* digest = V.digest original in

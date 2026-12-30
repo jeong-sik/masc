@@ -140,7 +140,7 @@ type record_acceptance =
 
 exception Candidate_unavailable of string
 
-let dirname = "board_attention_candidates"
+let dirname = Masc_entry.(name Board_attention_candidates)
 
 let candidate_dir base_path =
   Filename.concat

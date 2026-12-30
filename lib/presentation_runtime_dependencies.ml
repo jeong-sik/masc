@@ -1,4 +1,4 @@
-let runtime_tools_dirname = "runtime-tools"
+let runtime_tools_dirname = Masc_entry.(name Runtime_tools)
 
 let environment_dir ~base_path =
   Filename.concat (Filename.concat base_path Common.masc_dirname) (Filename.concat runtime_tools_dirname "presentation")

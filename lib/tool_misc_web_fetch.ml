@@ -583,7 +583,7 @@ let web_artifact_index_append ~dir ~sha256 ~source_url ~title ~bytes
   | Fs_compat.Append_io_error { detail; _ } -> Error detail
   | Sys_error message -> Error message
 
-let artifacts_dirname = "artifacts"
+let artifacts_dirname = Masc_entry.(name Artifacts)
 
 let resolve_base_path = function
   | Some base when String.trim base <> "" -> Ok base

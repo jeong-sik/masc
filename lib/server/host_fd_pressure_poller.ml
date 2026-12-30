@@ -6,7 +6,7 @@
    - Missing files are normal absence. Parse failures are throttled warnings —
      during normal operation the file is *absent* most of the time. *)
 
-let state_filename = "masc-host-pressure.state"
+let state_filename = Masc_entry.(name Masc_host_pressure)
 
 let state_file_path ~base_path =
   Filename.concat

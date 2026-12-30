@@ -30,20 +30,20 @@ let protect ~module_name ~finally_label ~finally f =
       Printexc.raise_with_backtrace ex bt
 
 let masc_dirname = ".masc"
-let current_tasks_dirname = "current_tasks"
-let logs_dirname = "logs"
-let cache_dirname = "cache"
-let patchbay_dirname = "patchbay"
+let current_tasks_dirname = Masc_entry.(name Current_tasks)
+let logs_dirname = Masc_entry.(name Logs)
+let cache_dirname = Masc_entry.(name Cache)
+let patchbay_dirname = Masc_entry.(name Patchbay)
 let owner_lease_dirname = ".masc-owner"
-let searxng_dirname = "searxng"
-let dos_dirname = "dos"
-let msx_dirname = "msx"
+let searxng_dirname = Masc_entry.(name Searxng)
+let dos_dirname = Masc_entry.(name Dos)
+let msx_dirname = Masc_entry.(name Msx)
 
 (* OUTPUT root segment for server-written keeper runtime state (meta json +
    metrics/memory/decisions/receipts sidecars). The SINGLE literal behind both
    keeper-dir SSOT functions; the input/output relocation (RFC) flips this one
    string (e.g. to "runtime/keepers"). *)
-let keepers_runtime_dirname = "keepers"
+let keepers_runtime_dirname = Masc_entry.(name Keepers)
 
 let config_keepers_dirname = "keepers"
 
@@ -121,7 +121,7 @@ let keepers_runtime_dir_of_base ~base_path =
 (* Connector state lives under the runtime root like every other store the
    server writes. The workspace file routes already hide [.masc], and a
    container that keeps [.masc] on a volume keeps the bindings with it. *)
-let connectors_dirname = "connectors"
+let connectors_dirname = Masc_entry.(name Connectors)
 
 type connector_state =
   | Connector_discord
@@ -169,7 +169,7 @@ let keeper_runtime_store_dirname = function
   | Keeper_prompt_captures -> "prompt-captures"
   | Keeper_memory_recall_artifacts -> "memory-recall-artifacts"
   | Keeper_reaction_ledger -> "reaction-ledger"
-  | Keeper_trajectories -> "trajectories"
+  | Keeper_trajectories -> Masc_entry.(name Trajectories)
   | Keeper_shutdown_operations -> ".shutdown-operations"
   | Keeper_configuration_removals -> ".configuration-removals"
 
@@ -228,14 +228,14 @@ let keepers_root_store_dirnames =
 let is_keepers_root_store_dirname name =
   List.mem (String.lowercase_ascii name) keepers_root_store_dirnames
 
-let secrets_dirname = "secrets"
+let secrets_dirname = Masc_entry.(name Secrets)
 
 (* What [.masc/secrets] holds beside the folder of each Keeper. *)
 let shared_secrets_dirname = "base"
 let webhook_grants_dirname = "webhook-keepers"
 let webhook_installation_keys_dirname = "lane-webhooks"
 
-let auth_dirname = "auth"
+let auth_dirname = Masc_entry.(name Auth)
 
 let auth_dir_from_base_path ~base_path =
   Filename.concat (masc_dir_from_base_path ~base_path) auth_dirname
@@ -353,12 +353,12 @@ let chat_operation_store_sidecar_filenames =
   ]
 
 let recovery_mirror_suffix = ".last-good"
-let tui_dirname = "tui"
-let tui_music_dirname = "music"
-let tui_exports_dirname = "exports"
-let tui_account_login_filename = "tui-account-login.json"
-let tui_play_pending_filename = "tui-play-pending.jsonl"
-let tui_artifact_share_pending_filename = "tui-artifact-share-pending.jsonl"
+let tui_dirname = Masc_entry.(name Tui)
+let tui_music_dirname = Masc_entry.(name Music)
+let tui_exports_dirname = Masc_entry.(name Exports)
+let tui_account_login_filename = Masc_entry.(name Tui_account_login)
+let tui_play_pending_filename = Masc_entry.(name Tui_play_pending)
+let tui_artifact_share_pending_filename = Masc_entry.(name Tui_artifact_share_pending)
 
 let is_chat_operation_store_sidecar_file path =
   List.mem (Filename.basename path) chat_operation_store_sidecar_filenames

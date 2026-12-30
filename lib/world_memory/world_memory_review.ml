@@ -74,7 +74,7 @@ let find saved (seq, version) =
     { seq; version; decision = row.choice; generation = row.number; change_id = Some row.token }
 ;;
 
-let dirname = "world_memory_reviews"
+let dirname = Masc_entry.(name World_memory_reviews)
 let root reader = Filename.concat (Workspace.masc_dir reader.config) dirname
 let filename reader = reader.owner ^ ".json"
 let path reader = Filename.concat (root reader) (filename reader)

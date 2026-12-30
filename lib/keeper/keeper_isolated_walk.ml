@@ -6,7 +6,7 @@ type kind = Fork | Patch
 
 type walk_base = string
 
-let forks_dirname = "keeper-fork-walks"
+let forks_dirname = Masc_entry.(name Keeper_fork_walks)
 
 let walks_dir = function
   | Forks {base_path} ->

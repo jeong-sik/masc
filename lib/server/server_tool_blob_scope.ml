@@ -1,5 +1,4 @@
 module M = Tool_blob_maintenance
-module Board = Masc_board_handlers.Board_paths
 module Inventory = Agent_core.Execution_journal_inventory
 
 let tree name = M.Store { name; classification = M.In_scope M.Tree }
@@ -148,218 +147,231 @@ let lane_addons =
     }
 ;;
 
-let workspace =
-  List.map dated_store Dated_jsonl.Store.Root.all
-  @ [ tree Keeper_gate_path.dirname
-    ; M.Store
-        { name = Common.keepers_runtime_dirname
-        ; classification = M.In_scope (M.Classified_tree
-            { classify_file = keeper_file; exclude_directory = keeper_directory })
-        }
-    ; tree Keeper_chat_store.chat_dirname
-      (* The provenance index of each transcript: delivery keys, row ids and
-         digests derived from the transcript, never a blob reference. *)
-    ; no_reference Keeper_chat_store.chat_index_dirname
-    ; tree Workspace_utils_paths_backend.messages_dirname
-    ; execution_tree Workspace_init.traces_dirname
-    ; tree Keeper_msg_async_store.requests_dirname
-      (* Published reports own every revision, whatever chat or logs keep.
-         Their bodies live in [Tool_blob_store] and may embed [Attachment_store]
-         media, so attachment GC dereferences their live body blobs too. *)
-    ; tree_with_blob_bodies Published_artifact_store.dirname
-    ; file (Board.persisted_filename Board.Posts)
-    ; file (Board.persisted_filename Board.Comments)
-    ; lane_addons
-    ; excluded M.Blob_store Tool_blob_store.dirname
-    ; excluded M.Sweep_record Tool_blob_maintenance.dirname
-    ; excluded M.Other_media_store Keeper_memory_postcard_store.dirname
-    ; excluded M.Other_media_store Keeper_memory_postcard_store.scenes_dirname
-    ; excluded M.Other_media_store Attachment_store.dirname
-    ; excluded M.Truncated_copies (Common.keeper_runtime_store_dirname Common.Keeper_trajectories)
-      (* Runtime diagnostic logs may carry formatted or truncated previews; no
-         reader resolves blobs from logs/. *)
-    ; excluded M.Truncated_copies Common.logs_dirname
-    ; excluded M.Operator_config Config_dir_resolver.config_dirname
-    ; excluded M.Repository_mirror Config_dir_resolver.repos_dirname
-      (* Per-Keeper sandbox bundles and git clones; references inside are user
-         or repository text, not MASC tool-blob ownership. *)
-    ; excluded M.Repository_mirror Playground_paths.dirname
-    ; finder_metadata
-    ; unpublished_writes
-    ; M.Names
-        { matches = Runtime_antigravity_home.is_keeper_prepare_lock_name
-        ; reason = M.Writes_no_reference
-        }
-    ; no_reference Workspace_utils_paths_backend.agents_dirname
-    ; no_reference Workspace_utils_paths_backend.state_filename
-    ; no_reference Workspace_utils_paths_backend.archive_filename
-    ; attachment_only Workspace_utils_paths_backend.tasks_dirname
-    ; no_reference Workspace_broadcast.mention_outbox_dirname
-    ; no_reference Workspace_broadcast.mention_outbox_quarantine_dirname
-    ; no_reference (Board.persisted_filename Board.Reactions)
-    ; no_reference (Board.persisted_filename Board.Sub_boards)
-    ; no_reference (Board.persisted_filename Board.Votes)
-      (* Records only deletion decision ids and target post/comment/sub-board
-         ids; its [.lock] sidecar matches via [derived]. *)
-    ; no_reference (Board.persisted_filename Board.Deletion)
-    ; no_reference Common.auth_dirname
-      (* The folder of the persons of a multi-account installation holds their
-         logins, keys, Keeper conversations and the homes of their official
-         clients. None writes a reference. A person's turn gives its client no
-         tool of masc (an empty strict --mcp-config,
-         test_server_preview_keeper_turn), so no
-         output of a masc tool is stored for it. The person MCP answers with
-         the text of its routes. *)
-    ; no_reference Runtime_account_home_layout.accounts_dir
-      (* Operator and Keeper vendor CLI homes under [.masc/official-clients/]
-         (codex, claude, antigravity) hold logins,
-         caches, symlinks, and vendor logs that MASC never resolves blobs from.
-         MASC's own official-client outbox and consumed tool results sit under
-         [keepers/], which remains in scope. *)
-    ; excluded M.Vendor_client_home Runtime_account_home_layout.clients_dir
-    ; no_reference Common.searxng_dirname
-    ; no_reference Common.tui_dirname
-    ; no_reference Common.tui_music_dirname
-    ; no_reference Common.tui_account_login_filename
-    ; no_reference Common.tui_play_pending_filename
-    ; no_reference Common.tui_artifact_share_pending_filename
-    ; no_reference Config_dir_resolver.constitution_dirname
-    ; no_reference Config_dir_resolver.locks_dirname
-    ; no_reference Config_dir_resolver.credentials_dirname
-    ; no_reference Config_dir_resolver.tmp_dirname
-    ; attachment_only Config_dir_resolver.wiki_dirname
-    ; no_reference Config_dir_resolver.microvm_dirname
-    ; no_reference Config_dir_resolver.runtime_dirname
-    ; no_reference Schedule_store.schedules_filename
-    ; no_reference Schedule_store.finished_schedules_filename
-    ; no_reference Schedule_store.schedule_notes_filename
-    ; attachment_only Goal_store.goals_filename
-    ; no_reference Goal_store.goal_events_filename
-    ; no_reference Goal_measurement.filename
-    ; no_reference Goal_verification.verifications_filename
-    ; no_reference Goal_verification_run_registry.storage_filename
-    ; no_reference Goal_criterion_review.filename
-      (* A request record names the text bodies it stored whole by their
-         content address. The sweep counts those references: a body no record
-         names any more becomes a candidate. The record also carries the
-         producer's text, which is not read as markers. *)
-    ; request_records Workspace_verification_store.verifications_dirname
-      (* Binary evidence bodies are files of the request directory. They
-         reference no blob. *)
-    ; no_reference Workspace_verification_store.evidence_body_directory
-    ; no_reference Verification_run_registry.storage_filename
-    ; no_reference Exact_lane_run_registry.storage_filename
-      (* Exact-lane inputs embed Librarian working contexts, HITL tool inputs,
-         and Board attention requests, which can carry tool blob references. *)
-    ; payload_tree Exact_lane_run_registry.payload_dirname
-      (* A row names its deliverable by content address only. The bundle goes
-         to the checker box and is never put in the blob store: a submission
-         is compared with it by packing its own snapshot again. *)
-    ; no_reference Keeper_check_run_record.storage_filename
-    ; attachment_only Artifact_draft_store.dirname
-    ; no_reference Tool_misc_web_fetch.artifacts_dirname
-    ; no_reference Voice_bridge_core.audio_dirname
-    ; no_reference Voice_config.filename
+let classify entry =
+  let name = Masc_entry.name entry in
+  match (entry : Masc_entry.t) with
+  | Gate -> tree name
+  | Keepers ->
+    M.Store
+      { name
+      ; classification = M.In_scope (M.Classified_tree
+          { classify_file = keeper_file; exclude_directory = keeper_directory })
+      }
+  | Keeper_chat -> tree name
+  (* The provenance index of each transcript: delivery keys, row ids and
+     digests derived from the transcript, never a blob reference. *)
+  | Keeper_chat_index -> no_reference name
+  | Messages -> tree name
+  | Traces -> execution_tree name
+  | Keeper_msg_requests -> tree name
+  (* Published reports own every revision, whatever chat or logs keep.
+     Their bodies live in [Tool_blob_store] and may embed [Attachment_store]
+     media, so attachment GC dereferences their live body blobs too. *)
+  | Published_artifacts -> tree_with_blob_bodies name
+  | Board_posts -> file name
+  | Board_comments -> file name
+  | Lane_addons -> lane_addons
+  | Tool_blobs -> excluded M.Blob_store name
+  | Tool_blob_maintenance -> excluded M.Sweep_record name
+  | Memory_postcards -> excluded M.Other_media_store name
+  | Memory_scenes -> excluded M.Other_media_store name
+  | Attachments -> excluded M.Other_media_store name
+  | Trajectories -> excluded M.Truncated_copies name
+  (* Runtime diagnostic logs may carry formatted or truncated previews; no
+     reader resolves blobs from logs/. *)
+  | Logs -> excluded M.Truncated_copies name
+  | Config -> excluded M.Operator_config name
+  | Repos -> excluded M.Repository_mirror name
+  (* Per-Keeper sandbox bundles and git clones; references inside are user
+     or repository text, not MASC tool-blob ownership. *)
+  | Playground -> excluded M.Repository_mirror name
+  | Agents -> no_reference name
+  | Workspace_state -> no_reference name
+  | Tasks_archive -> attachment_only name
+  | Tasks -> attachment_only name
+  | Message_mention_outbox -> no_reference name
+  | Message_mention_outbox_quarantine -> no_reference name
+  | Board_reactions -> no_reference name
+  | Board_sub_boards -> no_reference name
+  | Board_votes -> no_reference name
+  (* Records only deletion decision ids and target post/comment/sub-board
+     ids; its [.lock] sidecar matches via [derived]. *)
+  | Board_deletion -> no_reference name
+  | Auth -> no_reference name
+  (* The folder of the persons of a multi-account installation holds their
+     logins, keys, Keeper conversations and the homes of their official
+     clients. None writes a reference. A person's turn gives its client no
+     tool of masc (an empty strict --mcp-config,
+     test_server_preview_keeper_turn), so no
+     output of a masc tool is stored for it. The person MCP answers with
+     the text of its routes. *)
+  | Accounts -> no_reference name
+  (* Operator and Keeper vendor CLI homes under [.masc/official-clients/]
+     (codex, claude, antigravity) hold logins,
+     caches, symlinks, and vendor logs that MASC never resolves blobs from.
+     MASC's own official-client outbox and consumed tool results sit under
+     [keepers/], which remains in scope. *)
+  | Official_clients -> excluded M.Vendor_client_home name
+  | Searxng -> no_reference name
+  | Tui -> no_reference name
+  | Music -> no_reference name
+  | Tui_account_login -> no_reference name
+  | Tui_play_pending -> no_reference name
+  | Tui_artifact_share_pending -> no_reference name
+  | Constitution -> no_reference name
+  | Locks -> no_reference name
+  | Credentials -> no_reference name
+  | Tmp -> no_reference name
+  | Wiki -> attachment_only name
+  | Microvm -> no_reference name
+  | Runtime -> no_reference name
+  | Schedules -> no_reference name
+  | Schedules_finished -> no_reference name
+  | Schedule_notes -> no_reference name
+  | Goals -> attachment_only name
+  | Goal_events -> no_reference name
+  | Goal_measurements -> no_reference name
+  | Goal_verifications -> no_reference name
+  | Goal_verification_runs -> no_reference name
+  | Goal_criterion_reviews -> no_reference name
+  (* A request record names the text bodies it stored whole by their
+     content address. The sweep counts those references: a body no record
+     names any more becomes a candidate. The record also carries the
+     producer's text, which is not read as markers. *)
+  | Verifications -> request_records name
+  (* Binary evidence bodies are files of the request directory. They
+     reference no blob. *)
+  | Evidence -> no_reference name
+  | Verification_runs -> no_reference name
+  | Exact_lane_runs -> no_reference name
+  (* Exact-lane inputs embed Librarian working contexts, HITL tool inputs,
+     and Board attention requests, which can carry tool blob references. *)
+  | Exact_lane_run_payloads -> payload_tree name
+  (* A row names its deliverable by content address only. The bundle goes
+     to the checker box and is never put in the blob store: a submission
+     is compared with it by packing its own snapshot again. *)
+  | Keeper_check_runs -> no_reference name
+  | Artifact_drafts -> attachment_only name
+  | Artifacts -> no_reference name
+  | Audio -> no_reference name
+  | Voice_config -> no_reference name
+  | Board_attention_candidates -> no_reference name
+  | Board_attention_partitions -> no_reference name
+  | Connector_names -> no_reference name
+  | Execute_output -> no_reference name
+  | External_attention -> no_reference name
+  (* External_activity stores metadata and webhook event IDs, not blob handles. *)
+  | External_activity -> no_reference name
+  | Lane_webhook_inbound -> no_reference name
+  | Keeper_forks -> no_reference name
+  | Keeper_fork_walks -> no_reference name
+  (* Operator-owned shared-folder declarations and S3 credentials. *)
+  | Storage -> no_reference name
+  (* Tool results are joined by [execution_id], never inline blob handles;
+     [Attachment_emitted] carries [att_<64hex>] references. *)
+  | Keeper_chat_events -> attachment_only name
+  | Keeper_turn_events -> attachment_only name
+  | Keeper_input_marker_key -> no_reference name
+  | Keeper_exchange -> no_reference name
+  | Patchbay -> no_reference name
+  | Tls -> no_reference name
+  (* Completion-review execution checkpoints persist [History.Stored] media
+     references pointing into outer [.masc/tool_blobs]. *)
+  | Verifier_executions -> execution_tree name
+  | Web_push -> no_reference name
+  | Connectors -> no_reference name
+  | Cache -> no_reference name
+  | Identity -> no_reference name
+  | Keeper_efficiency -> no_reference name
+  | Keeper_volume_repairs -> no_reference name
+  | Keeper_ask -> no_reference name
+  | Microvm_shim_recovery -> no_reference name
+  | Paused_work_dispositions -> no_reference name
+  | Secrets -> no_reference name
+  | Install_secrets -> no_reference name
+  | Ssh -> no_reference name
+  | Candle_ledger -> no_reference name
+  | Current_tasks -> no_reference name
+  | Trash -> no_reference name
+  | Mcp_transport_sessions -> no_reference name
+  | Masc_host_pressure -> no_reference name
+  | Skills -> no_reference name
+  | Skill_packages -> no_reference name
+  | Dos -> no_reference name
+  | Msx -> no_reference name
+  | Fs_publication_recovery -> no_reference name
+  | Metrics -> no_reference name
+  | Operator -> no_reference name
+  | Packages -> no_reference name
+  | Browser_goal_spaces -> no_reference name
+  | Play -> no_reference name
+  | Presets -> no_reference name
+  | Presets_staging -> no_reference name
+  | Prompt_overrides -> no_reference name
+  | Published_artifact_checks -> no_reference name
+  | Runs -> no_reference name
+  | Tool_metrics -> no_reference name
+  | World_memory_db -> no_reference name
+  | World_memory_reviews -> no_reference name
+  | Workspace_memory -> no_reference name
+  | Runtime_tools -> no_reference name
+  (* A finished request keeps the tool's answer as it was given, so a
+     reference in that answer lives as long as the record. *)
+  | Mcp_tasks -> tree name
+  (* A panel record has no field for a tool result. Its question can quote a
+     Board post, a Task or a Goal, and so the attachments they name. *)
+  | Panel -> attachment_only name
+  (* A receipt keeps the digest of the reply it sent, not the reply. *)
+  | Discord_operator_replies -> no_reference name
+  (* A reading is named after its original's digest but does not own the
+     original: Keeper_media_reading_maintenance removes the reading once
+     no durable record holds the original. *)
+  | Media_readings -> no_reference name
+  (* Skill bodies from before an edit, like the skills themselves. *)
+  | Skill_history -> no_reference name
+  (* The digest of the last schema sent to Hive. *)
+  | Graphql_hive -> no_reference name
+  | Workspace_pool_disabled -> no_reference name
+  (* A server starts beside this file only when it holds no setting. *)
+  | Runtime_params -> no_reference name
+  (* Copies a person saved from the TUI. *)
+  | Exports -> no_reference name
+;;
+
+(* What no store of this build makes: names a grammar recognizes, and names that
+   only a workspace from before still holds. *)
+let others =
+  [ finder_metadata
+  ; unpublished_writes
+  ; M.Names
+      { matches = Runtime_antigravity_home.is_keeper_prepare_lock_name
+      ; reason = M.Writes_no_reference
+      }
     (* The voice session store was deleted; a workspace that ran it still has the
        directory, so the name stays a known writes-no-reference entry. *)
-    ; no_reference "voice_sessions"
-    ; no_reference Keeper_board_attention_candidate.dirname
-    ; no_reference Keeper_board_attention_partition.dirname
-    ; no_reference Keeper_connector_names.dirname
-    ; no_reference Keeper_execute_output_files.capture_dirname
-    ; no_reference Keeper_external_attention.dirname
-    (* External_activity stores metadata and webhook event IDs, not blob handles. *)
-    ; no_reference "external-activity.sqlite3"
-    ; no_reference Lane_webhook_ingress_store.database_filename
-    ; no_reference Keeper_fork_store.database_filename
-    ; no_reference Keeper_isolated_walk.forks_dirname
-      (* Operator-owned shared-folder declarations and S3 credentials. *)
-    ; no_reference Keeper_storage.registry_dirname
-      (* Tool results are joined by [execution_id], never inline blob handles;
-         [Attachment_emitted] carries [att_<64hex>] references. *)
-    ; attachment_only Keeper_chat_event_log.events_dirname
-    ; attachment_only Keeper_chat_event_log.turn_events_dirname
-    ; no_reference Keeper_input_marker.file_name
-    ; no_reference Keeper_host_exchange.dirname
-    ; no_reference Common.patchbay_dirname
-    ; no_reference Server_tls_material.tls_dirname
-    (* Completion-review execution checkpoints persist [History.Stored] media
-       references pointing into outer [.masc/tool_blobs]. *)
-    ; execution_tree Verifier_review_execution.dirname
-    ; no_reference Web_push_file.dir_name
-    ; no_reference Common.connectors_dirname
-    ; no_reference Common.cache_dirname
-    ; no_reference Keeper_identity_tools.identity_dirname
-    ; no_reference Keeper_efficiency.cache_dirname
-    ; no_reference Keeper_volume_repair.store_dirname
-    ; no_reference Keeper_ask_store.dirname
-    ; no_reference Keeper_microvm_shim_readiness.recovery_namespace
-    ; no_reference Keeper_paused_work_disposition_receipt.store_dirname
-    ; no_reference Keeper_secret_projection.secrets_dirname
-    ; no_reference Install_secret_store.dirname
-    ; no_reference Keeper_secret_redaction.ssh_dirname
-    ; no_reference Candle_ledger.file_name
-    ; no_reference Common.current_tasks_dirname
-    ; no_reference Task.Planning_eio.trash_dirname
-      (* Nothing writes this cache any more; a workspace from before still
-         holds the file. *)
-    ; no_reference "trajectory-summary-cache.json"
-      (* Nor the line counts of the dated stores. *)
-    ; no_reference "dated-jsonl-count-cache.json"
-      (* Nor these copies of the tool-call rows. *)
-    ; no_reference "tool_usage"
-    ; no_reference "tool-events"
-      (* Nor these records of Keeper state changes and decisions. *)
-    ; no_reference "transition-audit"
-    ; no_reference "decision_audit"
-      (* Nor this log of what came due in the schedules. *)
-    ; no_reference "schedules"
-      (* Nor these copies of the queue rows that a removed route cancelled. *)
-    ; no_reference "event-queue-bulk-backups"
-    ; no_reference Server_mcp_transport_http_session.sessions_filename
-    ; no_reference Host_fd_pressure_poller.state_filename
-    ; no_reference Builtin_skill_package.skills_dirname
-    ; no_reference Builtin_skill_package.state_dirname
-    ; no_reference Common.dos_dirname
-    ; no_reference Common.msx_dirname
-    ; no_reference Fs_compat.Publication_recovery.directory_leaf
-    ; no_reference Metrics_store_eio.metrics_dirname
-    ; no_reference Operator_pending_confirm.operator_dirname
-    ; no_reference Config_dir_resolver.packages_dirname
-    ; no_reference Browser_goal_space.filename
-    ; no_reference Play_room.dirname
-    ; no_reference Prompt_preset.presets_dirname
-    ; no_reference Prompt_preset.staging_dirname
-    ; no_reference Prompt_override_persistence.filename
-    ; no_reference Published_artifact_check_store.dirname
-    ; no_reference Run_eio.runs_dirname
-    ; no_reference Tool_metrics_store.database_filename
-    ; no_reference World_memory_db.database_filename
-    ; no_reference World_memory_review.dirname
-    ; no_reference Workspace_memory_ledger.dirname
-    ; no_reference Presentation_runtime_dependencies.runtime_tools_dirname
-      (* A finished request keeps the tool's answer as it was given, so a
-         reference in that answer lives as long as the record. *)
-    ; tree Mcp_task_store.dirname
-      (* A panel record holds the question, the answers as free text and what
-         they cost. No type it is made of carries a reference. *)
-    ; no_reference Panel_evidence_store.dirname
-      (* A receipt keeps the digest of the reply it sent, not the reply. *)
-    ; no_reference Server_discord_operator_reply.receipts_dirname
-      (* A reading is named after its original's digest but does not own the
-         original: Keeper_media_reading_maintenance removes the reading once
-         no durable record holds the original. *)
-    ; no_reference Keeper_media_reading.store_dirname
-      (* Skill bodies from before an edit, like the skills themselves. *)
-    ; no_reference Workspace_skill_update.history_dirname
-      (* The digest of the last schema sent to Hive. *)
-    ; no_reference Graphql_hive_publisher.dirname
-    ; no_reference Managed_workspace_paths.preference_filename
-      (* A server starts beside this file only when it holds no setting. *)
-    ; no_reference Server_retired_settings_file.filename
-      (* Copies a person saved from the TUI. *)
-    ; no_reference Common.tui_exports_dirname
-    ]
+  ; no_reference "voice_sessions"
+    (* Nothing writes this cache any more; a workspace from before still
+       holds the file. *)
+  ; no_reference "trajectory-summary-cache.json"
+    (* Nor the line counts of the dated stores. *)
+  ; no_reference "dated-jsonl-count-cache.json"
+    (* Nor these copies of the tool-call rows. *)
+  ; no_reference "tool_usage"
+  ; no_reference "tool-events"
+    (* Nor these records of Keeper state changes and decisions. *)
+  ; no_reference "transition-audit"
+  ; no_reference "decision_audit"
+    (* Nor this log of what came due in the schedules. *)
+  ; no_reference "schedules"
+    (* Nor these copies of the queue rows that a removed route cancelled. *)
+  ; no_reference "event-queue-bulk-backups"
+  ]
+;;
+
+let workspace =
+  List.map dated_store Dated_jsonl.Store.Root.all
+  @ List.map classify Masc_entry.all
+  @ others
 ;;
 
 let config_keepers =

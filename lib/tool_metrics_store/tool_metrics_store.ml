@@ -28,7 +28,7 @@ type store = {
    underlying mutex. The SQLite calls are blocking C calls and do not suspend. *)
 let store_lock = Cross_context_mutex.create ()
 let current_store : store option ref = ref None
-let database_filename = "tool-metrics.sqlite3"
+let database_filename = Masc_entry.(name Tool_metrics)
 
 open Result.Syntax
 

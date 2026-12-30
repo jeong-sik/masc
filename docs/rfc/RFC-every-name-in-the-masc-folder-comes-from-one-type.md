@@ -28,7 +28,7 @@ related: ["storage-cleanup-steps-come-from-one-list-and-leave-a-result"]
 | 이름 | 만드는 곳 | 도구 결과를 가리키는가 |
 |---|---|---|
 | `mcp-tasks` | `Mcp_task_store` | 그럴 수 있다. 끝난 요청의 답을 받은 그대로 저장한다 |
-| `panel` | `Panel_evidence_store` | 아니다. 질문, 자유 글로 쓴 답, 사용량이다. 결과 주소를 담는 타입이 없다 |
+| `panel` | `Panel_evidence_store` | 도구 결과는 아니다. 결과 주소를 담는 타입이 없다. 질문에 옮겨 적힌 글이 첨부를 가리킬 수 있어 첨부만 지킨다 |
 | `discord-operator-replies` | `Server_discord_operator_reply` | 아니다. 보낸 답의 해시와 상태다 |
 | `media-readings` | `Keeper_media_reading` | 아니다. 이름에 원본의 sha256 이 있지만 원본을 붙잡지 않는다. 원본이 사라지면 같이 치운다 |
 | `skill-history` | `Workspace_skill_update` | 아니다. 고치기 전 Skill 본문이다 |
@@ -59,15 +59,17 @@ type t =
 val name : t -> string
 ```
 
-- 의존이 없는 작은 라이브러리로 둔다. `Common` 도 이름 열여섯 개를 갖고 있어서 `masc_core` 보다 아래에 있어야 한다.
+- 의존이 없는 작은 라이브러리로 둔다. `Common` 도 이름을 갖고 있어서 `masc_core` 보다 아래에 있어야 한다.
 - 저장소 모듈의 `dirname`, `filename` 은 `Masc_entry.name Mcp_tasks` 가 된다. 이름 문자열은 `Masc_entry` 에만 있다.
 
 ### 2.2 분류는 모든 경우를 적은 `match` 다
 
 ```ocaml
-let classify : Masc_entry.t -> M.classification = function
-  | Mcp_tasks -> M.In_scope M.Tree
-  | Media_readings -> M.Excluded M.Writes_no_reference
+let classify entry =
+  let name = Masc_entry.name entry in
+  match (entry : Masc_entry.t) with
+  | Mcp_tasks -> tree name
+  | Media_readings -> no_reference name
   | ...
 ```
 
@@ -91,17 +93,17 @@ let classify : Masc_entry.t -> M.classification = function
 
 - 주소를 담는 칸이 없는 저장소는 읽지 않는다. `panel` 이 그렇다.
 - 주소를 담는 칸이 정해진 저장소는 그 칸만 읽는다. 검증 요청 기록(`Request_records`)이 이미 그렇게 한다.
-- `mcp-tasks` 의 답은 도구마다 모양이 다르다. 1단계에서는 `Tree` 로 읽는다. 답에서 주소를 담는 칸을 정하는 일은 2단계에서 한다.
+- `mcp-tasks` 의 답은 도구마다 모양이 다르다. 1단계에서는 `Tree` 로 읽는다. 답에서 주소를 담는 칸을 정하는 일은 3단계와 함께 한다.
 
 ## 3. 단계
 
 | 단계 | 바뀌는 것 | 끝난 것을 아는 방법 |
 |---|---|---|
 | 1 | 빠진 아홉 개를 목록에 넣는다 | 끝난 MCP 요청이 있는 폴더에서 묵은 결과는 지울 수 있게 되고, 요청의 답이 가리키는 결과는 남는다 |
-| 2 | `Masc_entry` 를 만들고 이름을 가진 파일 72개를 옮긴다. 분류를 `match` 로 바꾼다 | 이름 하나를 타입에 넣고 분류를 빼면 CI 의 타입 검사가 실패한다 |
+| 2 | `Masc_entry` 를 만들고 이름 129개와 그것을 쓰는 파일 98개를 옮긴다. 분류를 `match` 로 바꾼다 | 이름 하나를 타입에 넣고 분류를 빼면 CI 의 타입 검사가 실패한다 |
 | 3 | `masc_dir_from_base_path` 가 추상 타입을 돌려준다(117개 파일, 179곳) | 문자열로 잇는 코드가 컴파일되지 않는다 |
 
-2단계와 3단계는 파일을 많이 건드려서 따로 올린다. 1단계만 병합된 동안에는 새 이름이 또 빠질 수 있다.
+2단계와 3단계는 파일을 많이 건드려서 따로 올린다. 3단계가 끝나기 전에는 경로를 문자열로 이은 새 이름이 또 빠질 수 있다.
 
 ## 4. 고르지 않은 것
 

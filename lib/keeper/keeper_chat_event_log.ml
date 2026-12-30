@@ -929,8 +929,8 @@ let sanitize_segment = Workspace_utils_backend_setup.sanitize_namespace_segment
 (* The single spelling of the store's directory name: the journal writer, the
    consistency audit's sweep, and the retention pruner all derive their paths
    from it. *)
-let events_dirname = "keeper_chat_events"
-let turn_events_dirname = "keeper_turn_events"
+let events_dirname = Masc_entry.(name Keeper_chat_events)
+let turn_events_dirname = Masc_entry.(name Keeper_turn_events)
 
 let events_dir ~base_dir =
   Filename.concat (Common.masc_dir_from_base_path ~base_path:base_dir) events_dirname

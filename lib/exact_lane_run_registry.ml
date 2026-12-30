@@ -544,14 +544,14 @@ let completion_error_to_string = function
    output are kept ([payload_source]) rather than the values, and this binary
    reads only this generation. [test_store_version_pins_the_registration_shape]
    holds the row shape and this name together. *)
-let storage_filename = "exact-lane-runs-v7.jsonl"
+let storage_filename = Masc_entry.(name Exact_lane_runs)
 
 (* Next to the log: [<dir>/exact-lane-run-payloads-v7/<run_id>/input-<sha256>.json]
    and [output-<sha256>.json]. The digest is part of the name, so writing a new
    value for a run never replaces the bytes a durable row already names: a
    second registration of one id whose append then fails leaves the first
    registration's file as it was. *)
-let payload_dirname = "exact-lane-run-payloads-v7"
+let payload_dirname = Masc_entry.(name Exact_lane_run_payloads)
 
 type payload_kind =
   | Input_payload

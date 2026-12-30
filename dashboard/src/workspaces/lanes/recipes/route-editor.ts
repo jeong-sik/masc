@@ -1,7 +1,7 @@
 import { useRef, type ChangeEvent } from 'react'
 import { html } from '../../../lib/html'
 import { DEFAULT_GOAL_PHASE, GOAL_PHASE_OPTIONS, parseOutJack, WAKE_OPTIONS } from '../../../patchbay/patchbay-model'
-import { events, type Signal } from './catalog'
+import { events, panelPart, type Signal } from './catalog'
 import { audiences, Endpoint, origins, type Guidance } from './endpoint'
 import { namedOutputs, type Ports, type Target } from './ports'
 import type { Route, RouteActorExclusion } from './wiring'
@@ -180,7 +180,7 @@ export function RouteEditor({ row, ports, exclusion, recipients, change, fillMis
         <input type="checkbox" checked=${row.included} name=${`recipe-include-${row.key}`} data-testid=${`recipe-include-${row.key}`}
           onChange=${(e: Input) => change({ included: e.currentTarget.checked })} />
         <strong>${row.role}</strong>
-        <span>${events[row.signal]}${panel ? ' → 패널 심의' : ''}</span>
+        <span>${events[row.signal]}${panel ? ` → ${panelPart}` : ''}</span>
       </label>`}
       ${row.included && html`
         ${guidance ? html`

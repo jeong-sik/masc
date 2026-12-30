@@ -14,6 +14,7 @@ import { GOAL_PHASES, parseCanonicalGoalPhase, type CanonicalGoalPhase as GoalPh
 import {
   isBlank,
   moduleAddrKey,
+  panelPorts,
   parseModuleAddr,
   splitInJack,
   splitOutJack,
@@ -768,8 +769,8 @@ function parseOutPort(owner: ParsedModuleAddr, name: string): ParsedOutPort | nu
   if (owner.kind === 'panel') {
     switch (name) {
       case 'all': return { kind: 'all' }
-      case 'settled': return { kind: 'panel_settled' }
-      case 'degraded': return { kind: 'panel_degraded' }
+      case panelPorts.settled: return { kind: 'panel_settled' }
+      case panelPorts.degraded: return { kind: 'panel_degraded' }
       default: return null
     }
   }
@@ -914,7 +915,7 @@ function parseInPort(target: ParsedModuleAddr, name: string): ParsedInPort | nul
   }
 
   if (target.kind === 'panel') {
-    return name === 'deliberate' ? { kind: 'panel_deliberate' } : null
+    return name === panelPorts.input ? { kind: 'panel_deliberate' } : null
   }
 
   if (target.kind === 'walk') {
@@ -998,7 +999,7 @@ export function cableDelivery(cable: Pick<PatchbayCable, 'toJack'>):
     case 'group_quorum':
       return { kind: 'keeper' }
     case 'utility_trigger': return { kind: 'port', label: '신호 입력' }
-    case 'panel_deliberate': return { kind: 'port', label: shortPortLabel('deliberate') }
+    case 'panel_deliberate': return { kind: 'port', label: shortPortLabel(panelPorts.input) }
     case 'addon_refresh': return { kind: 'port', label: shortPortLabel('refresh') }
     case 'addon_act': return { kind: 'port', label: '실행 요청' }
     case 'walk_run': return { kind: 'port', label: portLabelOn('walk', 'run') }
@@ -1114,23 +1115,27 @@ function turnlessNodeOf(addr: ParsedModuleAddr, scope: string): TurnlessNode | n
   }
 }
 
-function canReach(
+function reachableFrom(
   startKey: string,
-  targetKey: string,
   adj: ReadonlyMap<string, readonly string[]>,
-): boolean {
+  stopAt?: string,
+): Set<string> {
   const visited = new Set<string>()
   const stack: string[] = [startKey]
   while (stack.length > 0) {
     const cur = stack.pop()!
-    if (cur === targetKey) return true
     if (visited.has(cur)) continue
     visited.add(cur)
+    if (cur === stopAt) break
     for (const next of adj.get(cur) ?? []) {
       if (!visited.has(next)) stack.push(next)
     }
   }
-  return false
+  return visited
+}
+
+function canReach(startKey: string, targetKey: string, adj: ReadonlyMap<string, readonly string[]>) {
+  return reachableFrom(startKey, adj, targetKey).has(targetKey)
 }
 
 function pushAdjEdge(adj: Map<string, string[]>, fromKey: string, toKey: string): void {
@@ -1139,32 +1144,62 @@ function pushAdjEdge(adj: Map<string, string[]>, fromKey: string, toKey: string)
   adj.set(fromKey, list)
 }
 
-/** Panel_seat_graph.validate_preset runs a panel only on a path from
- * the preset's input to its output. Unplugged seats remain in the draft. */
-export function panelAnswerCapacity(
-  preset: string,
+/** Keep only fire → trigger wires within each panel in this patch. The rack
+ * and the recipe picker use the same input-to-output paths for capacity. */
+export function panelWirings(
   utilities: readonly PatchbayUtility[],
   cables: readonly PatchbayCable[],
-): { total: number; connected: number } {
-  const seats = utilities.filter(isPanelSeat).filter((seat) => seat.panelPreset === preset)
-  const panels = seats.filter((seat) => seat.kind === 'PANEL_ANSWER')
-  const input = seats.find((seat) => seat.kind === 'PANEL_INPUT')
-  const output = seats.find((seat) => seat.kind === 'PANEL_OUTPUT')
-  const total = panels.length
-  if (!input || !output) return { total, connected: 0 }
-
-  const ids = new Set(seats.map((seat) => seat.id))
-  const edges = new Map<string, string[]>()
+  onlyPreset?: string,
+) {
+  type Group = {
+    seats: Array<PatchbayUtilityFields & PanelSeatBinding>
+    inside: PatchbayCable[]
+    edges: Map<string, string[]>
+    reverse: Map<string, string[]>
+  }
+  const groups = new Map<string, Group>()
+  const owner = new Map<string, Group>()
+  for (const seat of utilities) {
+    if (!isPanelSeat(seat) || (onlyPreset !== undefined && onlyPreset !== seat.panelPreset)) continue
+    const group: Group = groups.get(seat.panelPreset) ?? { seats: [], inside: [], edges: new Map(), reverse: new Map() }
+    group.seats.push(seat)
+    groups.set(seat.panelPreset, group)
+    owner.set(seat.id, group)
+  }
+  if (!groups.size) return []
   for (const cable of cables) {
     const from = parseOutJack(cable.fromJack)
     const to = parseInJack(cable.toJack)
     if (from?.owner.kind !== 'utility' || from.port.kind !== 'utility_fire'
       || to?.target.kind !== 'utility' || to.port.kind !== 'utility_trigger') continue
-    if (ids.has(from.owner.id) && ids.has(to.target.id)) pushAdjEdge(edges, from.owner.id, to.target.id)
+    const group = owner.get(from.owner.id)
+    if (!group || owner.get(to.target.id) !== group) continue
+    group.inside.push(cable)
+    pushAdjEdge(group.edges, from.owner.id, to.target.id)
+    pushAdjEdge(group.reverse, to.target.id, from.owner.id)
   }
-  const connected = panels.filter(({ id }) =>
-    canReach(input.id, id, edges) && canReach(id, output.id, edges)).length
-  return { total, connected }
+  return Array.from(groups, ([preset, { seats, inside, edges, reverse }]) => {
+    const input = seats.find(s => s.kind === 'PANEL_INPUT')
+    const output = seats.find(s => s.kind === 'PANEL_OUTPUT')
+    const final = seats.find(s => s.kind === 'PANEL_FINAL')
+    const onPath = new Set<string>()
+    if (input && output) {
+      const contributing = reachableFrom(output.id, reverse)
+      for (const id of reachableFrom(input.id, edges)) if (contributing.has(id)) onPath.add(id)
+    }
+    const answers = seats.filter(s => s.kind === 'PANEL_ANSWER')
+    const capacity = { total: answers.length, connected: answers.filter(s => onPath.has(s.id)).length }
+    return { preset, seats, inside, input, output, final, onPath, capacity }
+  })
+}
+
+export function panelAnswerCapacity(
+  preset: string,
+  utilities: readonly PatchbayUtility[],
+  cables: readonly PatchbayCable[],
+): { total: number; connected: number } {
+  const [wiring] = panelWirings(utilities, cables, preset)
+  return wiring?.capacity ?? { total: 0, connected: 0 }
 }
 
 function addScopedTurnlessEdges(
@@ -2085,9 +2120,9 @@ export function shortPortLabel(port: string): string {
     case 'post_published': return '게시글 발행'
     case 'comment_published': return '댓글 발행'
     case 'upvoted': return '추천'
-    case 'deliberate': return '심의 요청'
-    case 'settled': return '심의 완료'
-    case 'degraded': return '심의 미완료'
+    case panelPorts.input: return '심의 요청'
+    case panelPorts.settled: return '심의 완료'
+    case panelPorts.degraded: return '심의 미완료'
     case 'task_submitted':
       return '작업 제출'
     case 'task_created':

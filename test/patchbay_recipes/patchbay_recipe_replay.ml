@@ -157,6 +157,51 @@ let replay row =
   let results = List.map (trial ~owner scene draft) inputs in
   `Assoc ["id", `String id; "trials", `List results]
 
+(* This is the separate, explicit operator path. A request stops at the host.
+   Supply each possible ending independently without running a model. *)
+let panel_trial row =
+  let id = U.member "id" row |> U.to_string in
+  let toml = U.member "toml" row |> U.to_string in
+  let draft = T.parse_toml ~id toml |> Result.map_error T.parse_error_to_string |> or_fail id in
+  if draft.enabled || not (T.has_operator_authority draft) then
+    failwith ("Expected a disabled operator draft: " ^ id);
+  let source = U.member "source" row |> U.to_string |> F.parse_out_jack |> or_fail id in
+  let event = example baseline source in
+  let run (step : Engine.step) patches fact =
+    step ~patches ~rosters:baseline.rosters ~eval_gate:baseline.eval_gate
+      ~owner_of_subject:(fun ~subject_key:_ -> None)
+      ~goal_links:(P.goal_links fact) (P.envelope fact)
+  in
+  let inactive = run Engine.step_trigger [draft] event in
+  if not (List.is_empty inactive) then failwith ("Inactive panel ran: " ^ id);
+  let active = {draft with enabled = true} in
+  match run Engine.step_trigger [active] event with
+  | [Trigger_panel_deliberate { patch_id; wiring; subject_key; cable_id; _ }]
+    when String.equal patch_id id ->
+      let preset = Patchbay_panel_wiring.preset wiring in
+      (* A second patch has the very same preset and result ports. Only the
+         patch whose request finished may receive the event. *)
+      let other = {active with id = id ^ "-peer"} in
+      let finish ending =
+        let result = P.Panel_finished {
+          event_id = "ended"; preset; subject_key; ending;
+          run_id = "example"; evidence_digest = "example";
+        } in
+        let step = Engine.step_panel_end ~patch_id in
+        if not (List.is_empty (run step [other; draft] result)) then
+          failwith ("Result escaped its disabled patch: " ^ id);
+        match run step [other; active] result with
+        | [Wake_keeper {patch_id = owner; keeper_name; also_via = []; _}]
+          when String.equal id owner -> `String keeper_name
+        | _ -> failwith ("Expected one receiver in the requesting patch: " ^ id)
+      in
+      `Assoc [ "id", `String id; "preset", `String (F.slug_to_string preset);
+               "request", `String cable_id;
+               "settled", finish P.Settled; "degraded", finish P.Degraded ]
+  | _ -> failwith ("Expected a single request for the selected panel: " ^ id)
+
 let () =
-  let inputs = Yojson.Safe.from_channel stdin |> U.to_list in
-  Yojson.Safe.to_channel stdout (`List (List.map replay inputs))
+  let input = Yojson.Safe.from_channel stdin in
+  let run name f = `List (U.member name input |> U.to_list |> List.map f) in
+  Yojson.Safe.to_channel stdout
+    (`Assoc ["recipes", run "recipes" replay; "panels", run "panels" panel_trial])

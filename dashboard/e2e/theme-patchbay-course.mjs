@@ -1,6 +1,105 @@
 import assert from 'node:assert/strict'
 import { parse } from 'smol-toml'
+import patchbayQuery from '../src/__generated__/PatchbayRelayQuery.graphql.ts'
 import { patchbayCoursePath, patchbayManualPath, patchbayPracticePath, patchbayRecipePath } from '../src/routes/paths.ts'
+import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { panelTemplate } from '../src/workspaces/lanes/patchbay-panel.test-fixture.ts'
+
+// Only the workspace opened from the course receives these model seats. The
+// course itself never queries a live roster or supplies a fallback template.
+async function checkPanelPicker({ page, course, pick, capture, size }) {
+  const inputs = [
+    panelTemplate('north', [{ preset: 'price', connected: true, order: 'independent-review' }]),
+    panelTemplate('south', [{ preset: 'legal', connected: true }, { preset: 'price', connected: false }]),
+  ]
+  const templates = inputs.map(({ patch, ...template }) => ({
+    ...template, patch: {
+      ...patch, revision: patch.id, mounted: [], bays: [], outsideText: [], judges: [], layout: null, selfRunningLoop: null,
+      utilities: patch.utilities.map(u => ({
+        panelPreset: null, panelMember: null, ...u,
+        modelSeat: u.modelSeat ? { minAnswered: null, ...u.modelSeat } : null,
+      })),
+      cables: patch.cables.map(c => ({
+        ...c, fromJackProduced: true, members: null, review: null, judge: null, passage: null,
+      })),
+      authority: { __typename: 'PatchbayOperatorPatch', editable: true, deletable: true },
+    },
+  }))
+  const workspace = async route => {
+    const request = route.request()
+    if (graphqlOperation(request.url(), { body: request.postData() }) !== patchbayQuery.params.name) {
+      return route.fallback()
+    }
+    const response = await route.fetch()
+    const json = await response.json()
+    json.data.patchbay.templates = templates
+    json.data.patchbay.outJacks = [
+      { jack: 'board:work.out.post_published', produced: true },
+      { jack: 'board:work.out.comment_published', produced: true },
+    ]
+    await route.fulfill({ response, json })
+  }
+  const context = page.context()
+  const graphql = url => url.pathname.endsWith('/graphql')
+  await context.route(graphql, workspace)
+  let live
+  try {
+    const open = context.waitForEvent('page')
+    await pick(course.getByRole('link', { name: /작업공간에서 조합/ }))
+    live = await open
+    await live.setViewportSize(page.viewportSize())
+    const sheet = live.getByRole('dialog', { name: '업무 조합', exact: true })
+    await pick(sheet.getByTestId('recipe-configure'))
+    const destination = sheet.getByTestId('recipe-to-0')
+    const recipients = await destination.locator('option').evaluateAll(options =>
+      options.filter(o => !o.disabled && o.value).map(o => o.value))
+    assert.ok(recipients.length > 1)
+    await destination.selectOption(recipients[0])
+    await pick(sheet.getByTestId('recipe-include-1'))
+    const picker = sheet.getByTestId('recipe-panel')
+    const preview = sheet.getByRole('region', { name: '선택한 패널 배선' })
+    const choose = async (template, preset) => {
+      const option = picker.locator(`option[data-template="${template}"][data-preset="${preset}"]`)
+      await picker.selectOption(await option.getAttribute('value'))
+      await preview.waitFor()
+      assert.equal(await preview.getAttribute('data-template'), template)
+      assert.equal(await preview.getAttribute('data-preset'), preset)
+    }
+    const show = async key => {
+      assert.ok(await preview.evaluate(root => {
+        const area = root.closest('.pb-recipe-scroll')
+        const block = root.offsetHeight > area.clientHeight ? 'start' : 'center'
+        root.scrollIntoView({ block, behavior: 'instant' })
+        const title = root.querySelector('strong').getBoundingClientRect()
+        const bounds = area.getBoundingClientRect()
+        return title.top >= bounds.top - 1 && title.bottom <= bounds.bottom + 1
+          && [root, root.closest('.pb-recipe-section'), root.closest('dialog')]
+            .every(node => node.scrollWidth <= node.clientWidth + 1)
+      }))
+      await capture(live, size + '-course-' + key)
+    }
+    await choose('south', 'price')
+    await sheet.getByTestId('recipe-failure').selectOption(recipients[1])
+    assert.equal(await preview.getByRole('alert').count(), 1)
+    await pick(preview.locator('summary'))
+    const disconnected = preview.locator('li[data-connected=false]')
+    assert.equal(await disconnected.count(), 1)
+    await show('panel-unwired')
+    await choose('north', 'price')
+    assert.equal(await preview.getByRole('alert').count(), 0)
+    assert.equal(await disconnected.count(), 0)
+    if (!await preview.locator('details').evaluate(details => details.open)) await pick(preview.locator('summary'))
+    await preview.getByText(/independent-review/).waitFor()
+    assert.equal(await sheet.getByTestId('recipe-failure').inputValue(), recipients[1])
+    assert.ok(await sheet.getByTestId('recipe-apply').isEnabled())
+    await show('panel-ready')
+    await picker.selectOption('')
+    assert.equal(await preview.count(), 0)
+  } finally {
+    await context.unroute(graphql, workspace)
+    await live?.close()
+  }
+}
 
 /** Navigate through the shell, including a same-tab history move and a full
  * reload. The exercise uses the bundled roster and needs no stubbed trial. */
@@ -256,6 +355,7 @@ export async function checkCourse({ page, size, capture }) {
   await show('library')
   await pick(panel)
   await course.getByRole('link', { name: /Mixture-of-Agents/ }).waitFor()
+  await checkPanelPicker({ page, course, pick, capture, size })
   await pick(course.getByRole('link', { name: '강좌 목록으로' }))
   await course.getByLabel('참고 자료').selectOption('product')
   await course.getByTestId('recipe-search').fill('lineage_state')

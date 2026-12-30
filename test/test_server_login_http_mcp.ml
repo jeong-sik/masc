@@ -744,9 +744,11 @@ let panel_patches_require_an_operator_session () =
     in
     let module Templates = Masc.Patchbay_templates in
     let panel =
-      match List.find_opt (fun (row : Templates.template) -> String.equal row.patch.id "fusion-trio")
-              (Templates.shipped ()).templates with
-      | None -> Alcotest.fail "expected the shipped trio template"
+      let has_seats (row : Templates.template) =
+        not (List.is_empty (Patchbay_panel_wiring.presets ~utilities:row.patch.utilities))
+      in
+      match List.find_opt has_seats (Templates.shipped ()).templates with
+      | None -> Alcotest.fail "expected a shipped patch with panel seats"
       | Some row -> row.patch
     in
     store "panel" (Patchbay_toml.to_toml_string panel);

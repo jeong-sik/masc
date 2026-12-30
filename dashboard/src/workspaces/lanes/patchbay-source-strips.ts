@@ -14,7 +14,7 @@ import {
   type RackJacks,
   type StripLook,
 } from './patchbay-jack-bay'
-import { outJack } from '../../lib/patchbay-address'
+import { outJack, panelPorts } from '../../lib/patchbay-address'
 import {
   humanToolName,
   shortJackLabel,
@@ -114,11 +114,11 @@ export function DomainStrip(props: DomainStripProps) {
   `
 }
 
-const PANEL_OUT_PORTS = ['settled', 'degraded', 'all'] as const
+const PANEL_OUT_PORTS = [panelPorts.settled, panelPorts.degraded, 'all'] as const
 
 export function panelBayPorts(id: string, wired: RackJacks['wired']) {
   const address = panelKey(id)
-  const input = bayInPort(wired, address, 'deliberate', shortPortLabel('deliberate'), 'blue')
+  const input = bayInPort(wired, address, panelPorts.input, shortPortLabel(panelPorts.input), 'blue')
   const out = PANEL_OUT_PORTS.map((port) => bayOutPort(wired, address, port, shortPortLabel(port), 'blue'))
   return { inPorts: [input], outPorts: out }
 }

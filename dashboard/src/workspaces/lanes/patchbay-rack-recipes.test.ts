@@ -5,10 +5,11 @@ import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../cor
 import { readRehearsal, type DraftTrial, type Rehearse, type Rehearsal } from '../../api/patchbay-plan-wire'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { err, ok } from '../../lib/result'
-import { inJack, outJack } from '../../lib/patchbay-address'
-import { parseInJack, parseOutJack, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
+import { inJack, moduleAddrKey, outJack } from '../../lib/patchbay-address'
+import { isPanelSeat, parseInJack, parseOutJack, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { ROUTE } from '../../routes/paths'
 import { shippedPatchTemplates } from './patchbay-server-presets.test-fixture'
+import { panelTemplate } from './patchbay-panel.test-fixture'
 import {
   container, makeMockTransport, mountListening, mountRack,
   patchbayChanged, patchSelect, q, saveButton, setUpRack, storedWithCable,
@@ -39,6 +40,14 @@ function click(id: string) {
 
 function select(id: string, value: string) {
   fireEvent.change(within(container).getByTestId(id), { target: { value } })
+}
+
+function selectPanel(templateId: string, preset: string) {
+  const picker = within(container).getByTestId<HTMLSelectElement>('recipe-panel')
+  const choice = Array.from(picker.options).find(option =>
+    option.dataset.template === templateId && option.dataset.preset === preset)
+  if (!choice) throw new Error(`Panel unavailable in ${templateId}: ${preset}`)
+  select('recipe-panel', choice.value)
 }
 
 async function configure(id: string) {
@@ -472,16 +481,28 @@ describe('choosing work recipes in the rack', () => {
     const transport = makeMockTransport([])
     await mountRack(available(), { transport })
     await configure('64')
+    const template = shippedPatchTemplates.find(t => t.patch.utilities.some(isPanelSeat))
+    const seat = template?.patch.utilities.find(isPanelSeat)
+    if (!template || !seat) throw new Error('Expected a shipped panel')
+    const address = moduleAddrKey({ kind: 'panel', id: seat.panelPreset })
     select('recipe-to-0', 'keeper:coordinator')
+    select('recipe-to-1', 'keeper:auditor')
     const first = within(q('recipe-to-0')!.closest('section')!)
     fireEvent.click(first.getByLabelText('사건 작성자 제외'))
-    select('recipe-panel', 'fusion-trio')
+    selectPanel(template.templateId, seat.panelPreset)
+    expect(q('recipe-panel-route')).toHaveProperty('value', '')
+    expect(q('recipe-apply')).toHaveProperty('disabled', true)
+    expect(q('recipe-failure')).toBeNull()
+    select('recipe-panel-route', '1')
+    expect(q('recipe-apply')).toHaveProperty('disabled', false)
+    click('recipe-include-1')
+    expect(q('recipe-apply')).toHaveProperty('disabled', true)
+    select('recipe-panel-route', '0')
     expect(first.queryByLabelText('사건 작성자 제외')).toBeNull()
     select('recipe-failure', 'keeper:auditor')
     select('recipe-guard-0', 'approval_clear')
     select('recipe-otherwise-0', 'group:builders')
     expect(first.getByLabelText<HTMLInputElement>('대체 경로에서 사건 작성자 제외').checked).toBe(true)
-    click('recipe-include-1')
     click('recipe-apply')
     expect(patchSelect().value).toBe('recipe-64')
     const bar = within(q('pb-draft-bar')!)
@@ -505,12 +526,76 @@ describe('choosing work recipes in the rack', () => {
     const packet = parse(vi.mocked(transport.savePatch).mock.calls[0]![1])
     expect(packet.patch).toMatchObject({ enabled: false, operator_authority: true })
     expect(packet.cables).toEqual(expect.arrayContaining([
-      expect.objectContaining({ from: board, to: inJack('panel:trio', 'deliberate'), gate: 'approval_clear' }),
-      expect.objectContaining({ from: outJack('panel:trio', 'settled'), to: inJack('keeper:coordinator', 'inbox'), exclude_actor: false }),
-      expect.objectContaining({ from: outJack('panel:trio', 'degraded'), to: inJack('keeper:auditor', 'inbox'), exclude_actor: false }),
+      expect.objectContaining({ from: board, to: inJack(address, 'deliberate'), gate: 'approval_clear' }),
+      expect.objectContaining({ from: outJack(address, 'settled'), to: inJack('keeper:coordinator', 'inbox'), exclude_actor: false }),
+      expect.objectContaining({ from: outJack(address, 'degraded'), to: inJack('keeper:auditor', 'inbox'), exclude_actor: false }),
       expect.objectContaining({ from: board, to: inJack('group:builders', 'dispatch_one'), gate: 'not(approval_clear)', exclude_actor: true }),
     ]))
-    expect(packet.utilities).toContainEqual(expect.objectContaining({ kind: 'panel_final', preset: 'trio' }))
+    expect(packet.utilities).toContainEqual(expect.objectContaining({ kind: 'panel_final', preset: seat.panelPreset }))
+  })
+
+  it('takes just one panel from a mixed template and never substitutes another template on reload', async () => {
+    const one = panelTemplate('north', [{ preset: 'price', connected: true }])
+    const two = panelTemplate('south', [
+      { preset: 'legal', connected: true, order: ' audit ' }, { preset: 'price', connected: false },
+    ])
+    const initial = { ...available(), templates: [one, two] }
+    const next: { current: PatchbaySnapshot } = { current: initial }
+    const rack = await mountListening(initial, next)
+    const sheet = await configure('64')
+    select('recipe-to-0', 'keeper:coordinator')
+    click('recipe-include-1')
+    const preview = () => sheet.getByRole('region', { name: '선택한 패널 배선' })
+    const choices = () => Array.from(sheet.getByTestId<HTMLSelectElement>('recipe-panel').options)
+      .filter(o => o.dataset.template).map(o => o.textContent)
+    expect(choices()).toEqual(expect.arrayContaining(['price · 예제 north', 'legal', 'price · 예제 south']))
+    selectPanel('south', 'legal')
+    expect(preview().dataset).toMatchObject({ preset: 'legal', connected: '2' })
+    fireEvent.click(within(preview()).getByText(/자리별 연결과 모델 순서/))
+    expect(within(preview()).getByText('모델 순서 " audit "', { collapseWhitespace: false })).toBeTruthy()
+    expect(within(preview()).getAllByText('작업공간 기본 순서')).toHaveLength(2)
+    selectPanel('south', 'price')
+    expect(preview().dataset).toMatchObject({ template: 'south', preset: 'price', total: '2', connected: '1', minimum: '2' })
+    expect(within(preview()).getByRole('alert')).toBeTruthy()
+    expect(within(preview()).getByText(/연결 끊김/).closest('li')?.dataset.seat).toBe('price-right')
+    expect(q('recipe-apply')).toHaveProperty('disabled', false)
+    next.current = { ...initial, templates: [two, one] }
+    await rack.send(patchbayChanged())
+    expect(preview().dataset.template).toBe('south')
+    next.current = { ...initial, templates: [one] }
+    await rack.send(patchbayChanged())
+    await waitFor(() => expect(q('recipe-apply')).toHaveProperty('disabled', true))
+    expect(sheet.queryByRole('region', { name: '선택한 패널 배선' })).toBeNull()
+    await waitFor(() => expect(choices()).toEqual(['price']))
+    expect(rack.transport.savePatch).not.toHaveBeenCalled()
+    next.current = { ...initial, templates: [] }
+    await rack.send(patchbayChanged())
+    await waitFor(() => expect(q('recipe-panel')?.querySelector('option[data-template]')).toBeNull())
+    expect(q('recipe-apply')).toHaveProperty('disabled', true)
+    next.current = { ...initial, templates: [two, one] }
+    await rack.send(patchbayChanged())
+    await waitFor(() => expect(preview().dataset.template).toBe('south'))
+    selectPanel('north', 'price')
+    expect(within(preview()).queryByRole('alert')).toBeNull()
+    expect(within(preview()).queryByText(/연결 끊김/)).toBeNull()
+    selectPanel('south', 'legal')
+    select('recipe-failure', 'keeper:auditor')
+    click('recipe-apply')
+    expect(rack.transport.savePatch).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.click(saveButton()) })
+    const packet = parse(vi.mocked(rack.transport.savePatch).mock.calls[0]![1])
+    expect(packet.patch).toMatchObject({ enabled: false, operator_authority: true, mounted: ['panel:legal'] })
+    const selected = two.patch.utilities.filter(isPanelSeat).filter(seat => seat.panelPreset === 'legal')
+    expect(packet.utilities).toMatchObject(selected.map(seat => ({ id: seat.id, preset: seat.panelPreset })))
+    expect(packet.utilities).toContainEqual(expect.objectContaining({ id: 'legal-left', order: ' audit ' }))
+    expect(packet.utilities).toContainEqual(expect.objectContaining({ kind: 'panel_final', instructions: 'south · legal' }))
+    const internal = two.patch.cables.filter(c => selected.some(s => outJack('utility:' + s.id, 'fire') === c.fromJack))
+    expect(packet.cables).toMatchObject([
+      ...internal.map(c => ({ from: c.fromJack, to: c.toJack })),
+      { from: board, to: 'panel:legal.in.deliberate' },
+      { from: 'panel:legal.out.settled', to: 'keeper:coordinator.in.inbox' },
+      { from: 'panel:legal.out.degraded', to: 'keeper:auditor.in.inbox' },
+    ])
   })
 
   it('compares the entire edited revision and abandons a stale response, without applying it', async () => {

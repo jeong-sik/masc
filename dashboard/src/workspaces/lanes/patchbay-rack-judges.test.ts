@@ -3,10 +3,13 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, fireEvent, waitFor, within } from '@testing-library/react'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
+import { moduleAddrKey } from '../../lib/patchbay-address'
 import { validatePatchSlug } from '../../lib/patchbay-slug'
 import {
   isPanelSeat,
   panelAnswerCapacity,
+  parseInJack,
+  parseOutJack,
   removeUtilityFromPatch,
   renderPatchToml,
   type PatchbayCable,
@@ -147,81 +150,106 @@ describe('the panel and judges of a patch', () => {
     expect(cables).toContainEqual(expect.objectContaining({ from: 'panel:workshop.out.settled', to: 'addon:run1/wkbl.in.act:publish_card' }))
   })
 
-  const trioTemplate = () => {
-    const trio = shippedPatchTemplates.find((template) => template.templateId === 'fusion-trio')
-    if (!trio) throw new Error('No panel template to open')
-    return trio
+  function directPanel() {
+    for (const template of shippedPatchTemplates) {
+      const { patch } = template
+      const seats = patch.utilities.filter(isPanelSeat)
+      const input = seats.find(s => s.kind === 'PANEL_INPUT')
+      const output = seats.find(s => s.kind === 'PANEL_OUTPUT')
+      const final = seats.find(s => s.kind === 'PANEL_FINAL')
+      const [first, second] = seats.filter(s => s.kind === 'PANEL_ANSWER')
+      if (!input || !output || !final || !first || !second || seats.length !== patch.utilities.length
+        || seats.some(s => s.panelPreset !== final.panelPreset || s.kind === 'PANEL_JUDGE')) continue
+      return { template, patch, preset: final.panelPreset, input, output, final, first, second }
+    }
+    throw new Error('Expected a panel with multiple answers feeding the final judge directly')
+  }
+
+  async function addSeat(button: string) {
+    const rack = within(container)
+    const drawn = () => rack.queryAllByTestId(/^pb-model-seat-/)
+    const existing = new Set(drawn())
+    await act(async () => { fireEvent.click(rack.getByTestId(button)) })
+    const added = drawn().find(item => !existing.has(item))
+    const id = added?.dataset.testid?.slice('pb-model-seat-'.length)
+    if (!id) throw new Error('No new model seat')
+    return id
   }
 
   it('keeps a panel’s input, final judge and output when asked to remove one on its own', () => {
-    const trio = trioTemplate().patch
-    for (const id of ['input', 'final-judge', 'output']) {
-      expect(trio.utilities.some((u) => u.id === id)).toBe(true)
-      expect(removeUtilityFromPatch(trio, id)).toBe(trio)
+    const { patch, input, final, output } = directPanel()
+    for (const { id } of [input, final, output]) {
+      expect(removeUtilityFromPatch(patch, id)).toBe(patch)
     }
   })
 
-  it.each([false, true])('removes the shipped trio only after confirmation, with a second panel = %s', async (paired) => {
-    const trio = trioTemplate().patch
+  it.each([false, true])('removes the selected panel only after confirmation, with a second panel = %s', async (paired) => {
+    const { patch, preset, first, input, final, output } = directPanel()
+    const peer = `${preset}-b`
     // The second panel shares the seat names and the board. Give it distinct module and cable IDs.
-    const peerJack = (jack: string) => jack.replace('panel:trio.', 'panel:trio-b.').replace('utility:', 'utility:b-')
-    const peerSeats = paired ? trio.utilities.filter(isPanelSeat).map((seat) => ({
-      ...seat, panelPreset: 'trio-b', id: `b-${seat.id}`,
+    const peerJack = (jack: string) => {
+      const endpoint = parseOutJack(jack)?.owner ?? parseInJack(jack)?.target
+      if (endpoint?.kind === 'panel') return jack.replace(moduleAddrKey(endpoint), `panel:${peer}`)
+      if (endpoint?.kind === 'utility') return jack.replace(moduleAddrKey(endpoint), `utility:b-${endpoint.id}`)
+      return jack
+    }
+    const peerSeats = paired ? patch.utilities.filter(isPanelSeat).map((seat) => ({
+      ...seat, panelPreset: peer, id: `b-${seat.id}`,
     })) : []
-    const peerCables = paired ? trio.cables.map((cable) => ({
+    const peerCables = paired ? patch.cables.map((cable) => ({
       ...cable, id: `b-${cable.id}`, fromJack: peerJack(cable.fromJack), toJack: peerJack(cable.toJack),
     })) : []
     const snapshot = makeFixtureSnapshot({ operatorAuthority: true })
     const ordinary = snapshot.patches[0]!
-    const mixed = { bayId: 'mixed', title: 'Review', modules: ['utility:review-gate', 'walk:trio'] }
+    const mixed = { bayId: 'mixed', title: 'Review', modules: ['utility:review-gate', `walk:${preset}`] }
     const kept = { bayId: 'kept', title: 'Release', modules: ['utility:release-gate'] }
     const remaining: PatchbayPatch = {
       ...ordinary, enabled: false,
-      mounted: ['keeper:asker', 'walk:trio', ...(paired ? ['panel:trio-b', 'utility:b-input'] : [])],
+      mounted: ['keeper:asker', `walk:${preset}`, ...(paired ? [`panel:${peer}`, `utility:b-${input.id}`] : [])],
       bays: [mixed, kept],
       utilities: [...ordinary.utilities, ...peerSeats],
       cables: [...ordinary.cables, ...peerCables],
-      walks: [{ id: 'trio', keeper: 'b-1', tools: [], memory: 'digest', review: null, instructions: 'Check changes.' }],
+      walks: [{ id: preset, keeper: 'b-1', tools: [], memory: 'digest', review: null, instructions: 'Check changes.' }],
       judges: [{ id: 'post-check', order: null, instructions: 'Check the post.' }],
       outsideText: [{ keeper: 'b-1', writers: ['guest'], ask: ['runs_code'] }],
     }
     const expected = parseToml(renderPatchToml(remaining))
     const combined: PatchbayPatch = {
       ...remaining,
-      mounted: [...trio.mounted!, 'utility:panel-1', ...remaining.mounted!],
+      mounted: [`panel:${preset}`, `utility:${first.id}`, ...remaining.mounted!],
       bays: [
-        { ...mixed, modules: ['panel:trio', ...mixed.modules, 'utility:input'] },
-        { bayId: 'panel', title: 'Panel', modules: ['utility:final-judge', 'utility:output'] },
+        { ...mixed, modules: [`panel:${preset}`, ...mixed.modules, `utility:${input.id}`] },
+        { bayId: 'panel', title: 'Panel', modules: [`utility:${final.id}`, `utility:${output.id}`] },
         kept,
       ],
-      utilities: [...trio.utilities, ...remaining.utilities],
-      cables: [...trio.cables, ...remaining.cables],
+      utilities: [...patch.utilities, ...remaining.utilities],
+      cables: [...patch.cables, ...remaining.cables],
     }
     const saved: Array<{ id: string; toml: string }> = []
     await mountRack({ ...snapshot, patches: [{ ...combined, toml: renderPatchToml(combined) }] }, { savedCalls: saved })
     const rack = within(container)
     const click = (el: Element) => act(async () => { fireEvent.click(el) })
     const seats = () => within(rack.getByTestId('pb-model-seats'))
-    const name = 'trio 패널 전체 삭제'
+    const name = `${preset} 패널 전체 삭제`
     const confirm = () => within(seats().getByRole('dialog', { name }))
     expect(seats().queryByRole('button', { name, hidden: true })).toBeNull()
     await startEditing(container)
     await click(rack.getByTestId('pb-model-seats').querySelector('summary')!)
-    await click(rack.getByTestId('pb-add-judge-trio'))
+    const addedJudge = await addSeat(`pb-add-judge-${preset}`)
     await click(seats().getByRole('button', { name }))
     await click(confirm().getByRole('button', { name: '취소' }))
-    expect(rack.getByTestId('pb-model-seat-judge-1')).toBeTruthy()
-    expect(rack.getByTestId('pb-jack-panel:trio.in.deliberate')).toBeTruthy()
-    await click(rack.getByTestId('pb-jack-utility:panel-1.out.fire'))
+    expect(rack.getByTestId(`pb-model-seat-${addedJudge}`)).toBeTruthy()
+    expect(rack.getByTestId(`pb-jack-panel:${preset}.in.deliberate`)).toBeTruthy()
+    await click(rack.getByTestId(`pb-jack-utility:${first.id}.out.fire`))
     expect(armedStrip()).not.toBeNull()
     await click(seats().getByRole('button', { name }))
     await click(confirm().getByRole('button', { name: '패널 전체 삭제' }))
     expect(armedStrip()).toBeNull()
-    expect(rack.queryByTestId('pb-model-seat-judge-1')).toBeNull()
-    expect(rack.queryByTestId('pb-jack-panel:trio.in.deliberate')).toBeNull()
+    expect(rack.queryByTestId(`pb-model-seat-${addedJudge}`)).toBeNull()
+    expect(rack.queryByTestId(`pb-jack-panel:${preset}.in.deliberate`)).toBeNull()
     if (paired) {
-      expect(seats().getByRole('button', { name: 'trio-b 패널 전체 삭제' })).toBeTruthy()
-      expect(rack.getByTestId('pb-jack-panel:trio-b.in.deliberate')).toBeTruthy()
+      expect(seats().getByRole('button', { name: `${peer} 패널 전체 삭제` })).toBeTruthy()
+      expect(rack.getByTestId(`pb-jack-panel:${peer}.in.deliberate`)).toBeTruthy()
     } else {
       expect(rack.queryByTestId('pb-model-seats')).toBeNull()
     }
@@ -232,9 +260,10 @@ describe('the panel and judges of a patch', () => {
     expect(parseToml(saved[0]!.toml)).toEqual(expected)
   })
 
-  it('adds and wires another panel member and a first judge on the shipped trio', async () => {
+  it('adds and wires another member and a first judge on a shipped panel', async () => {
+    const { template, preset, first, second, input, final } = directPanel()
     const saved: Array<{ id: string; toml: string }> = []
-    await mountRack({ ...blankRackSnapshot(), templates: [trioTemplate()] }, { savedCalls: saved })
+    await mountRack({ ...blankRackSnapshot(), templates: [template] }, { savedCalls: saved })
     const rack = within(container)
     const press = (id: string) => act(async () => { fireEvent.click(rack.getByTestId(id)) })
     const write = (field: HTMLElement, value: string) => act(async () => { fireEvent.input(field, { target: { value } }) })
@@ -243,41 +272,41 @@ describe('the panel and judges of a patch', () => {
       await press(`pb-jack-utility:${to}.in.trigger`)
     }
     await openPresetMenu()
-    await press('pb-template-fusion-trio')
+    await press(`pb-template-${template.templateId}`)
     await act(async () => { fireEvent.click(rack.getByTestId('pb-model-seats').querySelector('summary')!) })
-    await press('pb-add-panel-trio')
-    await press('pb-add-judge-trio')
+    const answerId = await addSeat(`pb-add-panel-${preset}`)
+    const judgeId = await addSeat(`pb-add-judge-${preset}`)
     const seat = (id: string) => within(rack.getByTestId(`pb-model-seat-${id}`))
-    const panel = seat('panel-4')
-    const judge = seat('judge-1')
+    const panel = seat(answerId)
+    const judge = seat(judgeId)
     await write(panel.getByTestId('pb-judge-instructions'), 'Assess cost.')
     await write(judge.getByTestId('pb-judge-instructions'), 'Check the calculation.')
-    await write(panel.getByLabelText('자리 이름'), seat('panel-1').getByLabelText<HTMLInputElement>('자리 이름').value)
+    await write(panel.getByLabelText('자리 이름'), seat(first.id).getByLabelText<HTMLInputElement>('자리 이름').value)
     await press('patchbay-save-btn')
     expect(saved).toEqual([])
     await write(panel.getByLabelText('자리 이름'), 'cost')
     await write(judge.getByLabelText('자리 이름'), 'cost')
-    await wire('input', 'panel-4')
-    await wire('panel-4', 'judge-1')
-    await wire('judge-1', 'final-judge')
-    await act(async () => { fireEvent.click(seat('panel-2').getByRole('button', { name: '자리와 연결 삭제' })) })
+    await wire(input.id, answerId)
+    await wire(answerId, judgeId)
+    await wire(judgeId, final.id)
+    await act(async () => { fireEvent.click(seat(second.id).getByRole('button', { name: '자리와 연결 삭제' })) })
     await press('patchbay-save-btn')
     const { utilities, cables } = parseToml(saved[0]!.toml)
-    expect(utilities).toContainEqual(expect.objectContaining({ id: 'panel-4', kind: 'panel_answer', preset: 'trio',
+    expect(utilities).toContainEqual(expect.objectContaining({ id: answerId, kind: 'panel_answer', preset,
       seat: 'cost', instructions: 'Assess cost.' }))
-    expect(utilities).toContainEqual(expect.objectContaining({ id: 'judge-1', kind: 'panel_judge', preset: 'trio',
+    expect(utilities).toContainEqual(expect.objectContaining({ id: judgeId, kind: 'panel_judge', preset,
       seat: 'cost', instructions: 'Check the calculation.' }))
-    expect(utilities).not.toContainEqual(expect.objectContaining({ id: 'panel-2' }))
-    expect(cables).not.toContainEqual(expect.objectContaining({ from: 'utility:panel-2.out.fire' }))
-    expect(cables).not.toContainEqual(expect.objectContaining({ to: 'utility:panel-2.in.trigger' }))
-    expect(cables).toContainEqual(expect.objectContaining({ from: 'utility:input.out.fire', to: 'utility:panel-4.in.trigger' }))
-    expect(cables).toContainEqual(expect.objectContaining({ from: 'utility:panel-4.out.fire', to: 'utility:judge-1.in.trigger' }))
-    expect(cables).toContainEqual(expect.objectContaining({ from: 'utility:judge-1.out.fire', to: 'utility:final-judge.in.trigger' }))
+    expect(utilities).not.toContainEqual(expect.objectContaining({ id: second.id }))
+    expect(cables).not.toContainEqual(expect.objectContaining({ from: `utility:${second.id}.out.fire` }))
+    expect(cables).not.toContainEqual(expect.objectContaining({ to: `utility:${second.id}.in.trigger` }))
+    for (const [from, to] of [[input.id, answerId], [answerId, judgeId], [judgeId, final.id]]) {
+      expect(cables).toContainEqual(expect.objectContaining({ from: `utility:${from}.out.fire`, to: `utility:${to}.in.trigger` }))
+    }
   })
 
-  it('edits the shipped trio in a separate draft and keeps its current values after a refused save', async () => {
-    const trio = trioTemplate()
-    const originalSeats = structuredClone(trio.patch.utilities)
+  it('edits a shipped panel in a separate draft and keeps its current values after a refused save', async () => {
+    const { template, first, final: terminal } = directPanel()
+    const originalSeats = structuredClone(template.patch.utilities)
     const saved: Array<{ id: string; toml: string }> = []
     resetRelayEnvironmentForTest()
     onTestFinished(() => {
@@ -293,14 +322,14 @@ describe('the panel and judges of a patch', () => {
       return new Response(JSON.stringify({ data: { modelSettings: makeSettings({ orders }) } }),
         { status: 200, headers: { 'content-type': 'application/json' } })
     })
-    await mountRack({ ...blankRackSnapshot(), templates: [trio], patches: [{ ...trio.patch, revision: 'first-copy' }] }, { savedCalls: saved })
+    await mountRack({ ...blankRackSnapshot(), templates: [template], patches: [{ ...template.patch, revision: 'first-copy' }] }, { savedCalls: saved })
     const rack = within(container)
     expect(rack.getByTestId('pb-model-seats').querySelector('textarea')).toBeNull()
     await openPresetMenu()
-    await act(async () => { fireEvent.click(templateItem(trio.templateId)!) })
+    await act(async () => { fireEvent.click(templateItem(template.templateId)!) })
     await act(async () => { fireEvent.click(rack.getByTestId('pb-model-seats').querySelector('summary')!) })
-    const panel = within(rack.getByTestId('pb-model-seat-panel-1'))
-    const final = within(rack.getByTestId('pb-model-seat-final-judge'))
+    const panel = within(rack.getByTestId(`pb-model-seat-${first.id}`))
+    const final = within(rack.getByTestId(`pb-model-seat-${terminal.id}`))
     const order = panel.getByTestId('pb-judge-order')
     await waitFor(() => expect(order.querySelector(`option[value="${chosen}"]`)).not.toBeNull())
     const save = () => act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
@@ -321,15 +350,15 @@ describe('the panel and judges of a patch', () => {
     await act(async () => { fireEvent.change(final.getByLabelText('심의에 필요한 답'), { target: { value: '2' } }) })
     await write(final.getByTestId('pb-judge-instructions'), 'Keep the dissenting answer.')
     await save()
-    expect(saved[0]?.id).toBe('fusion-trio-1')
+    expect(saved[0]?.id).toBe(`${template.templateId}-1`)
     const { utilities, patch } = parseToml(saved[0]!.toml)
     expect(patch).toMatchObject({ enabled: false, operator_authority: true })
     expect(utilities).toContainEqual(expect.objectContaining({
-      id: 'panel-1', order: chosen, instructions: 'Check the cited evidence.', web_tools: true, max_output_tokens: 400, timeout_s: 12.5,
+      id: first.id, order: chosen, instructions: 'Check the cited evidence.', web_tools: true, max_output_tokens: 400, timeout_s: 12.5,
     }))
     expect(utilities).toContainEqual(expect.objectContaining({
-      id: 'final-judge', min_answered: 2, instructions: 'Keep the dissenting answer.',
+      id: terminal.id, min_answered: 2, instructions: 'Keep the dissenting answer.',
     }))
-    expect(trio.patch.utilities).toEqual(originalSeats)
+    expect(template.patch.utilities).toEqual(originalSeats)
   })
 })

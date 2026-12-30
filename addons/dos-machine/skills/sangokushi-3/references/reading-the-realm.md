@@ -37,7 +37,8 @@ many. 44.건녕 was empty as well, with 29,063 gold and 478,767 food. An earlier
 from this campaign says that 44 and 45 connect only through 41.성도.
 
 An officer who moves into an empty city takes it, with no battle. A city can also
-become empty: 46.남해 did when 송겸, its 태수, died.
+become empty: 46.남해 did when 송겸, its 태수, died, and 28.무릉 did when its last
+officer left (below).
 
 27.강릉 and 26.강하 had no arrow to 31, and 28.무릉, which borders it, was delegated
 and asked for no orders. Moving the ruler solved both, inside one month:
@@ -54,6 +55,10 @@ The amounts asked depend on what the city holds. 27.강릉 asked seven, from gol
 next. An empty `enter` there answers no and drops the move without a message: on the
 shared machine three calls with five to seven `enter` in a row lost it that way, and
 one `enter` per call reached the `y`.
+
+A city whose last officer leaves has no ruler any more. On the shared machine 손낭 left
+28 in 3월 and the ruler left it in 4월; in 5월 속령일람 had no 28 and its square on the map
+was white. Second page of 속령일람, before the `y`: does another officer stay?
 
 29.장사 showed an arrow to 31 too. The price was on the same page: 27.강릉, which
 borders the enemy city 24, was left with one officer and 7,572 soldiers, delegated.

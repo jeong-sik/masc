@@ -8,14 +8,22 @@ function seconds(value: unknown): number | null {
   return typeof value === 'number' && value > 0 && Number.isFinite(new Date(value * 1000).getTime()) ? value : null
 }
 
-function modelReason(value: unknown, rateLimited: boolean) {
+function providerWait(attempt: Record<string, unknown> | null) {
+  const responses: string[] = []
+  if (attempt?.http_429_observed === true) responses.push('한도 초과(HTTP 429)')
+  if (attempt?.http_401_observed === true) responses.push('인증 필요(HTTP 401)')
+  if (attempt?.http_403_observed === true) responses.push('접근 거절(HTTP 403)')
+  return responses.length ? '모델 연결 한 곳 이상에서 ' + responses.join(' · ') : '모델 연결 대기'
+}
+
+function modelReason(value: unknown, attempt: Record<string, unknown> | null) {
   switch (value) {
     case 'lane_unconfigured': return '모델 연결 미설정'
     case 'lane_off': return '모델 연결 꺼짐'
     case 'no_admitted_slots': return '사용할 수 있는 모델 연결 없음'
     case 'lane_registry_unavailable': return '모델 연결 목록 확인 필요'
     case 'every_slot_held': return '호출 가능한 모델 대기'
-    case 'provider_unavailable': return rateLimited ? '시도한 모델 연결 중 하나 이상에서 한도 초과(HTTP 429)' : '모델 연결 대기'
+    case 'provider_unavailable': return providerWait(attempt)
     case 'provider_auth_refused': return '계정 인증 확인 필요'
     case 'provider_configuration_refused': return '모델 설정 확인 필요'
     case 'attempt_in_progress': return '기존 요청 처리 중'
@@ -50,7 +58,7 @@ export function hostWaits(instance: LaneAddonInstanceRow): HostWait[] {
     const job = typeof name === 'string' && prefix !== null && name.startsWith(prefix)
       && isRecord(outputs) && Object.hasOwn(outputs, name.slice(prefix.length))
       && isRecord(outputs[name.slice(prefix.length)]) ? name : null
-    const model = modelReason(reason?.reason, job !== null && attempt?.http_429_observed === true)
+    const model = modelReason(reason?.reason, job === null ? null : attempt)
     const label = model ?? (reason?.reason === 'awaiting_operator' ? '사용자 응답 대기'
       : reason?.reason === 'source_unavailable' ? '입력 자료 확인 필요' : '처리 대기')
     return {

@@ -847,36 +847,47 @@ let test_export_reading_retains_typed_provider_wait_without_dispatch () =
          check bool "cycle has a measured boundary" true (Option.is_some entry.last_cycle_at);
          (match entry.exact_waiting with
           | [{Lane_addon_instance.request_id;output;reason=Exact.Provider_refused (Provider_unavailable {detail});
-              model_attempt = Some {job; http_429_observed}}] ->
+              model_attempt = Some {job; http_429_observed; http_401_observed; http_403_observed}}] ->
             check string "original request id" "original-pending" request_id;
             check string "original output" "author" output;
             check string "typed original cause" "fixture 429 in text only" detail;
             check string "the resolved job, not the package" "quiz/author" job;
-            check bool "text alone proves no HTTP status" false http_429_observed
+            check bool "text alone proves no HTTP status" false
+              (http_429_observed || http_401_observed || http_403_observed)
           | [] | _::_ -> fail "typed provider wait was lost")
        | [] | _::_::_ -> fail "one live export was expected");
       check int "observation does not rerun the provider" before !(state.resolutions);
       check int "no fabricated terminal reached the worker" 0 (List.length !(worker.delivered)))
 
-let test_a_rate_limit_belongs_to_one_wait () =
+let test_http_refusals_belong_to_one_wait () =
   let posts = ref (fun () -> fail "fixture server is not listening") in
   let owner_setup clock (config : Workspace.config) =
     let sw = match Eio_context.get_switch_opt () with Some sw -> sw | None -> fail "fixture switch" in
     let net = match Eio_context.get_net_opt () with Some net -> net | None -> fail "fixture network" in
-    let server = F.start_server ~sw ~net ~clock (F.Reply_with (fun _ _ ->
+    let limited = F.start_server ~sw ~net ~clock (F.Reply_with (fun _ _ ->
       `Too_many_requests, {|{"error":{"message":"fixture refusal","type":"rate_limit_error"}}|})) in
-    posts := (fun () -> F.post_count server);
-    let snapshot = F.resolver_snapshot ~source:config.base_path [ { F.id = "limited"; base_url = server.base_url } ] in
-    ignore (F.publish_registry ~lane_id:"quiz/author" ~slot_ids:["limited"] snapshot : Runtime_exact_output_registry.t);
+    let auth = F.start_server ~sw ~net ~clock (F.Reply_with (fun _ _ ->
+      `Unauthorized, {|{"error":{"message":"fixture refusal","type":"authentication_error"}}|})) in
+    let denied = F.start_server ~sw ~net ~clock (F.Reply_with (fun _ _ ->
+      `Forbidden, {|{"error":{"message":"fixture refusal","type":"permission_error"}}|})) in
+    posts := (fun () -> List.map F.post_count [limited; auth; denied]);
+    let snapshot = F.resolver_snapshot ~source:config.base_path
+      [ { F.id = "limited"; base_url = limited.base_url }
+      ; { F.id = "auth"; base_url = auth.base_url }
+      ; { F.id = "denied"; base_url = denied.base_url } ] in
+    ignore (F.publish_registry ~lane_id:"quiz/author" ~slot_ids:["limited"; "auth"; "denied"] snapshot
+      : Runtime_exact_output_registry.t);
     Lane_addon_host_cycle.register_exact_runner (Server_lane_addon_exact.runner ~base_path:config.base_path);
     fun () -> () in
-  let check_wait config reason limited =
+  let check_wait config reason observed =
     match member "waiting" (host_requests config) with
     | `List [ wait ] ->
         let model = member "model" wait in
         check string "the same request" "limited-request" (text "request_id" wait);
         check string "the configured route" "quiz/author" (text "job" model);
-        check bool "this attempt saw HTTP 429" limited (member "http_429_observed" model |> Yojson.Safe.Util.to_bool);
+        List.iter (fun code ->
+          let field = Printf.sprintf "http_%d_observed" code in
+          check bool field observed (member field model |> Yojson.Safe.Util.to_bool)) [429; 401; 403];
         check string "the original reason survives" reason (text "reason" (member "reason" wait));
         check bool "no invented retry time" true (member "until" (member "reason" wait) = `Null)
     | _ -> fail "expected one original wait" in
@@ -884,13 +895,13 @@ let test_a_rate_limit_belongs_to_one_wait () =
     await clock (fun () -> cycles config >= 1);
     check_wait config "provider_unavailable" true;
     let sent = !posts () in
-    check bool "the provider actually received a request" true (sent > 0);
+    check bool "every provider received the request" true (List.for_all (fun n -> n > 0) sent);
     Lane_addon_host_cycle.register_exact_runner (runner state);
     let before = cycles config in
     publish_lane_change ();
     await clock (fun () -> cycles config > before);
     check_wait config "lane_off" false;
-    check int "the host read sent no additional HTTP request" sent (!posts ());
+    check (list int) "the host read sent no additional HTTP request" sent (!posts ());
     check int "the package received no invented result" 0 (List.length !(worker.delivered)))
 
 let test_a_request_that_is_not_final_waits_for_the_next_event () =
@@ -3304,8 +3315,8 @@ let () =
             test_a_request_that_is_not_final_waits_for_the_next_event
         ; test_case "live export preserves original provider wait without dispatch" `Quick
             test_export_reading_retains_typed_provider_wait_without_dispatch
-        ; test_case "a rate limit belongs only to the walk whose provider returned it" `Quick
-            test_a_rate_limit_belongs_to_one_wait
+        ; test_case "a transient wait retains mixed HTTP refusals for just one walk" `Quick
+            test_http_refusals_belong_to_one_wait
         ; test_case "a request listed again after delivery ends the cycle" `Quick
             test_a_request_listed_again_after_delivery_ends_the_cycle
         ; test_case "a refused listing is logged once and when it is over" `Quick

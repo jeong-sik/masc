@@ -76,6 +76,11 @@ type model_attempt = {
   (** A response in this attempt's own generation walk had status 429.
       False also covers a missing response. This neither sets a retry
       time nor says that every provider refused the request. *)
+  http_401_observed : bool;
+  http_403_observed : bool;
+  (** Independent observations on the same walk. A transient outcome can
+      coexist with a 401 or 403. These flags do not identify a slot or
+      determine why access was refused. *)
 }
 
 type exact_wait = {

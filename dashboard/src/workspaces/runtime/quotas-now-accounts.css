@@ -162,7 +162,8 @@ details[open] > .qo-now-acct-line::before { content: '▾'; }
   display: flex;
   align-items: center;
 }
-:where(:root[data-mobile="true"]) .qo-now-acct .qo-now-acct-runtimes > li.rt-info-row {
+:root[data-mobile="true"] .qo-now-acct .qo-now-acct-runtimes > li.rt-info-row {
   flex-direction: column;
   align-items: stretch;
+  gap: var(--sp-2);
 }

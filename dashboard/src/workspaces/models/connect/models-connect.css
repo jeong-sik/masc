@@ -105,6 +105,8 @@
 :where(:root[data-mobile="true"]) .mdl-connect-window { block-size: 100%; }
 :where(:root[data-mobile="true"]) .mdl-plan { --mdl-touch: var(--mobile-touch-target-min); }
 :where(:root[data-mobile="true"]) .mdl-way-head { min-block-size: var(--mobile-touch-target-min); }
+:root[data-mobile="true"] :is(.mdl-dialog .mdl-address-form, .mdl-address-form) { grid-template-columns: minmax(0, 1fr); }
+:root[data-mobile="true"] .mdl-address-form > :is(.mdl-hint, .mdl-form-acts) { grid-column: 1; }
 /* Beside the name, what removes a login would leave the sentences no room. */
 :where(:root[data-mobile="true"]) .mdl-way-line:has(> .mdl-quiet) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 :where(:root[data-mobile="true"]) .mdl-way-line > .mdl-quiet { grid-area: 2 / 1; justify-self: start; margin-inline-start: calc(-1 * var(--sp-2)); }

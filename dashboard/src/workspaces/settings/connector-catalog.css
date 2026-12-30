@@ -65,6 +65,11 @@
   position: fixed;
   z-index: var(--z-modal);
   inset: 0;
+  padding:
+    env(safe-area-inset-top)
+    env(safe-area-inset-right)
+    env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
   background: var(--dialog-overlay-bg);
 }
 
@@ -75,7 +80,7 @@
   flex-direction: column;
   min-width: 0;
   width: min(35rem, calc(100% - 24px));
-  max-height: calc(100dvh - 32px);
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   overflow: hidden;
   overflow-wrap: anywhere;
   background: var(--bg-1);
@@ -213,6 +218,11 @@
   .catalog-history small { font-size: var(--fs-11); }
 }
 
+@media (max-width: 380px) {
+  .catalog-history { grid-template-columns: minmax(0, 1fr); }
+  .catalog-history > div + div { border-inline-start: 0; border-block-start: 1px solid var(--line-1); }
+}
+
 @media (max-width: 359px) {
   .catalog-panel h2 { font-size: var(--fs-16); }
 }
@@ -221,7 +231,16 @@
   .catalog-panel { display: block; overflow-y: auto; }
 }
 
-:where(:root[data-mobile="true"]) {
+:root[data-mobile="true"] {
+  .conn-oauth-filters select { flex: 1 1 100%; }
+  .catalog-panel header .catalog-row:has(label) { flex-wrap: wrap; }
+  .catalog-panel label { flex-basis: 9rem; }
+  .catalog-account { padding: var(--sp-3) var(--sp-2); }
+  .catalog-account time { white-space: nowrap; }
+  .catalog-test { padding-inline: var(--sp-2); }
+  .catalog-account .catalog-row > div { flex: 1; min-width: 0; }
+  .catalog-history > div { padding: var(--sp-2); }
+  .catalog-history small { font-size: var(--fs-11); }
   .catalog-close {
     width: var(--mobile-touch-target-min);
     height: var(--mobile-touch-target-min);

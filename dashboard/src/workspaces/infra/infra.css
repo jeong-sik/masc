@@ -513,6 +513,7 @@
 
 .hst-stores-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
   padding-inline-end: var(--sp-2);
@@ -1089,6 +1090,7 @@
 
 .kst-host-logs-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
@@ -1114,6 +1116,7 @@
 
 .kst-host-instance-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);

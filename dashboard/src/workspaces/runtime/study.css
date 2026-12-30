@@ -193,22 +193,22 @@
 
 /* Leave a glimpse of the current task above the sheet. On short screens
    give that space back to the choices, including when the keyboard is up. */
-:where(:root[data-mobile="true"]) .study-overlay.study-sheet {
+:root[data-mobile="true"] .study-overlay.study-sheet {
   padding: max(env(safe-area-inset-top), clamp(var(--sp-3), 100dvh - 34rem, 10dvh))
     env(safe-area-inset-right) 0 env(safe-area-inset-left);
   align-items: end;
 }
-:where(:root[data-mobile="true"]) .study-overlay.study-sheet.study-expanded {
+:root[data-mobile="true"] .study-overlay.study-sheet.study-expanded {
   padding-top: env(safe-area-inset-top);
 }
-:where(:root[data-mobile="true"]) .study-sheet .study-panel.ap-card {
+:root[data-mobile="true"] .study-sheet .study-panel.ap-card {
   width: 100%;
   height: 100%;
   padding-bottom: max(var(--sp-3), env(safe-area-inset-bottom));
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   border-bottom: none;
 }
-.study-sheet.study-expanded .study-panel.ap-card { border-radius: 0; }
+:root[data-mobile="true"] .study-sheet.study-expanded .study-panel.ap-card { border-radius: 0; }
 .study-sheet .study-panel > header { gap: var(--sp-1); }
 .study-overlay:not(.study-modal) .study-panel > .study-scroll { min-height: min(10rem, 32dvh); }
 .study-overlay:not(.study-modal) .study-steps { flex-wrap: nowrap; overflow-x: auto; }
@@ -465,10 +465,23 @@
 .study-note figcaption a { display: block; }
 .study-pin:only-child { grid-column: 1 / -1; }
 .study-pin code { display: block; overflow-wrap: anywhere; user-select: all; }
-:where(:root[data-mobile="true"]) {
+@media (max-width: 480px) {
+  .study-panel > header:has(.study-placement) {
+    flex-wrap: wrap;
+  }
+}
+
+:root[data-mobile="true"] {
   .study-note figcaption :is(a, summary) { min-height: var(--mobile-touch-target-min); }
-  .study-overlay { padding: var(--sp-2); }
+  .study-overlay {
+    padding:
+      max(var(--sp-2), env(safe-area-inset-top))
+      max(var(--sp-2), env(safe-area-inset-right))
+      max(var(--sp-2), env(safe-area-inset-bottom))
+      max(var(--sp-2), env(safe-area-inset-left));
+  }
   .study-panel.ap-card { padding: var(--sp-3); }
+  .study-panel > header:has(.study-placement) { flex-wrap: wrap; }
   .study-bar { gap: var(--sp-1); padding-inline: var(--sp-2); }
   .study-bar button { padding-inline: var(--sp-2); min-height: 2.75rem; }
   .study-intro:has(> .study-scope-preview) { flex-direction: column; align-items: flex-start; }

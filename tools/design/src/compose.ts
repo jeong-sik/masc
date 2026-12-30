@@ -2,7 +2,7 @@
 // it carries, the parts it is built from, and the markup its author wrote. All
 // of it is one tree, and what is drawn is what leaves.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
-import { type Expanded, expand, MARK, marksIn, OURS, type Part } from './expand.ts'
+import { type Expanded, expand, MARK, marksIn, OURS, type Part, type Signs } from './expand.ts'
 import { type Level, type Levelled, levelled } from './level.ts'
 import { still } from './still.ts'
 import { attributeOf, element, isElement, isStyles, nodesOf, pageOf, text, written } from './tree.ts'
@@ -126,8 +126,8 @@ export function begin(page: Tree.Document, lang: string, first: readonly Tree.El
 }
 
 /** A whole page to draw, and to give away. In its head the foundation comes first, then the parts, then what the author wrote, which wins. */
-export function compose({ html, lang, css, parts, assets }: Sheet): Composed {
-  const page = pageOf(html), head = headOf(page), { told, styles } = expand(bodyOf(page), marksIn(page), parts)
+export function compose({ html, lang, css, parts, assets }: Sheet, signs?: Signs): Composed {
+  const page = pageOf(html), head = headOf(page), { told, styles } = expand(bodyOf(page), marksIn(page), parts, signs)
   head.childNodes.unshift(...onLines(styles.map(({ part, style }) => ({ ...style, attrs: [...style.attrs, { name: 'data-part-style', value: part }] }))))
   const { runs: stilled, fetched: outside } = still(page), fonts = element('style', { 'data-from': 'fonts' })
   begin(page, lang, [element('style', { 'data-from': 'foundation' }, `\n${css}`), fonts])

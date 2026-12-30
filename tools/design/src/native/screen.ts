@@ -14,7 +14,11 @@ export type Size =
   | { readonly is: 'fill'; readonly share: number; readonly from?: 'content' | number | Part }
   | Part
 /** So much of what holds it, from 0 to 1, and so many px more or less than that. */
-export interface Part { readonly is: 'part'; readonly of: number; readonly and?: number }
+export interface Part { readonly is: 'part'; readonly of: number; readonly and?: number; /** In a component, the number that says it. */ readonly by?: Share }
+/** What somebody gives a component under that name, as a share of `of`. */
+export interface Share { readonly takes: string; readonly of: number }
+/** Words of a component: its own letters, and what somebody gives it under a name. */
+export type Made = readonly (string | { readonly takes: string })[]
 
 export interface Sides { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }
 export type End = 'start' | 'center' | 'end'
@@ -80,6 +84,12 @@ export interface Run {
   readonly ground?: Hex
   /** So many px above the line of the others, or below it. */
   readonly raised?: number
+  /** In a component, what it is made of. `text` is what stood there at one of its places. */
+  readonly made?: Made
+  /** In a component, the other fonts that some of what it is given is in, in the order in which they are asked for a letter. */
+  readonly also?: readonly Type[]
+  /** Every letter that a component is given there at any of its places. They go once the fonts are known. */
+  readonly letters?: string
 }
 
 /** How high a line of them is. */
@@ -97,6 +107,10 @@ export interface Means {
   readonly done?: number
   /** It only decorates. */
   readonly silent?: true
+  /** In a component, what `label` is made of, what says `done`, and what a tap does. */
+  readonly made?: Made
+  readonly by?: Share
+  readonly does?: string
 }
 
 export interface Bounds { readonly width?: number; readonly height?: number }
@@ -125,7 +139,20 @@ export interface Placed {
   /** What stands on it, and what stands behind what it holds, out of the row or the column. */
   readonly over: readonly Free[]
   readonly under: readonly Free[]
+  /** The part of the design that stands here. */
+  readonly use?: Use
 }
+/** A part of the design at one of its places. `at` is the mark of the element that names it. Where it `is` a component, that draws the same with what it `gives`. */
+export interface Use { readonly part: string; readonly at: string; readonly is?: string; readonly gives?: Readonly<Record<string, Gift>> }
+/** What a place gives a component. In another component, `made` and `by` say what of it that one was given itself. */
+export type Gift =
+  | { readonly is: 'words'; readonly text: string; readonly made?: Made }
+  | { readonly is: 'number'; readonly number: number; readonly by?: Share }
+  /** What is in a field to begin with, and what that is called there. In another component, `keeps` is the name under which that one has it. */
+  | { readonly is: 'state'; readonly text: string; readonly on: boolean; readonly called?: string; readonly keeps?: string }
+  | { readonly is: 'nodes'; readonly nodes: readonly Node[] }
+  /** Only in another component: what that one is given for a tap. */
+  | { readonly is: 'action'; readonly does: string }
 /** Something that stands at the edges of what it lies on. `held` stays on the screen while the page moves. */
 export interface Free { readonly from: { readonly top?: Inset; readonly right?: Inset; readonly bottom?: Inset; readonly left?: Inset }; readonly held: boolean; readonly node: Node }
 export type Inset = { readonly px: number } | { readonly part: number }
@@ -164,8 +191,31 @@ export type Words = Placed & {
 export type Picture = Placed & { readonly is: 'picture'; readonly picture: string | undefined; readonly fit: Fit }
 export type Drawing = Placed & { readonly is: 'drawing'; readonly svg: string }
 export type FieldKind = 'text' | 'long text' | 'choice' | 'check' | 'one of' | 'range' | 'other'
-export type Field = Placed & { readonly is: 'field'; readonly kind: FieldKind; readonly type: Type; readonly value: string; readonly hint: string; readonly hintInk: Hex; readonly on: boolean; /** What a slider goes from and to. */ readonly ends?: readonly [from: number, to: number] }
-export type Node = Stack | Grid | Words | Picture | Drawing | Field
+export type Field = Placed & { readonly is: 'field'; readonly kind: FieldKind; readonly type: Type; readonly value: string; readonly hint: string; readonly hintInk: Hex; readonly on: boolean; /** What a slider goes from and to. */ readonly ends?: readonly [from: number, to: number]; /** The colour of what is ticked, or drawn out so far, where it is not the one that a browser has for that. */ readonly accent?: Hex; /** In a component, the name under which whoever uses it keeps what is in it, and what `hint` is made of. */ readonly keeps?: string; readonly made?: Made }
+/** Where a component shows what stands in it at each of its places. */
+export type Slot = Placed & { readonly is: 'slot'; readonly takes: string }
+export type Node = Stack | Grid | Words | Picture | Drawing | Field | Slot
+
+/** What whoever uses a component gives it. */
+export type Taken =
+  /** What it says where nobody gives it. `main` is what stands in it without a name. */
+  | { readonly name: string; readonly is: 'words'; readonly otherwise?: string; readonly main?: true }
+  | { readonly name: string; readonly is: 'nodes'; readonly main?: true }
+  /** `whole` where none of its places gives a fraction. */
+  | { readonly name: string; readonly is: 'number'; readonly whole: boolean; readonly otherwise?: number }
+  | { readonly name: string; readonly is: 'state'; readonly of: FieldKind }
+  | { readonly name: string; readonly is: 'action' }
+/** A part of the design as one view with what changes from place to place taken out of it. */
+export interface Component {
+  readonly name: string
+  readonly part: string
+  /** What its author says of it. */
+  readonly about: readonly string[]
+  readonly takes: readonly Taken[]
+  readonly body: Node
+  /** The sides that it fills at some of its places, where it is only as large as what it holds at the others. */
+  readonly fills: readonly ('width' | 'height')[]
+}
 
 export interface Screen {
   readonly frame: { readonly width: number; readonly height: number; readonly dark: boolean }
@@ -178,6 +228,7 @@ export interface Screen {
   /** What stands at the edges of the screen itself. */
   readonly over: readonly Free[]
   readonly under: readonly Free[]
+  readonly components: readonly Component[]
 }
 
 /** As wide as the narrowest phone. */
@@ -194,21 +245,22 @@ export const isStack = (node: Node): node is Stack => node.is === 'row' || node.
 type Own<N> = N extends Node ? Omit<N, keyof Placed> : never
 /** What a kind of node has beside what all of them have. */
 export type Inner = Own<Node>
-export const ownOf = (node: Node): Inner => { const { mark, called, at, width, height, least, most, ratio, apart, pushes, self, look, pad, means, over, under, ...own } = node; return own }
+export const ownOf = (node: Node): Inner => { const { mark, called, at, width, height, least, most, ratio, apart, pushes, self, look, pad, means, over, under, use, ...own } = node; return own }
 export const EMPTY: Own<Stack> = { is: 'column', gap: 0, along: 'start', across: 'stretch', scrolls: false, kids: [] }
 
 const kidsOf = (node: Node): readonly Node[] => (isStack(node) ? node.kids : node.is === 'grid' ? node.cells.map(cell => cell.node) : [])
-const heldBy = (node: Node): readonly Node[] => [...kidsOf(node), ...node.under.map(one => one.node), ...node.over.map(one => one.node)]
+export const heldBy = (node: Node): readonly Node[] => [...kidsOf(node), ...node.under.map(one => one.node), ...node.over.map(one => one.node)]
 /** A node with all that it holds, and all that stands on it. */
-const nodesIn = (node: Node): readonly Node[] => [node, ...heldBy(node).flatMap(nodesIn)]
+export const nodesIn = (node: Node): readonly Node[] => [node, ...heldBy(node).flatMap(nodesIn)]
 export const nodesOf = ({ body, under, over }: Screen): readonly Node[] => [body, ...[...under, ...over].map(one => one.node)].flatMap(nodesIn)
 const freed = (all: readonly Free[], turn: (node: Node) => Node): readonly Free[] => all.map(one => ({ ...one, node: turn(one.node) }))
+const given = (use: Use, turn: (node: Node) => Node): Use => (use.gives ? { ...use, gives: Object.fromEntries(Object.entries(use.gives).map(([name, gift]) => [name, gift.is === 'nodes' ? { ...gift, nodes: gift.nodes.map(turn) } : gift])) } : use)
 /** The node with each that it holds turned into another. */
 export const withEach = (node: Node, turn: (node: Node) => Node): Node => ({
-  ...node, over: freed(node.over, turn), under: freed(node.under, turn),
+  ...node, over: freed(node.over, turn), under: freed(node.under, turn), ...(node.use ? { use: given(node.use, turn) } : {}),
   ...(node.is === 'row' || node.is === 'column' ? { kids: node.kids.map(turn) } : node.is === 'grid' ? { cells: node.cells.map(cell => ({ ...cell, node: turn(cell.node) })) } : {}),
 } as Node)
-export const turned = (screen: Screen, turn: (node: Node) => Node): Screen => ({ ...screen, body: turn(screen.body), over: freed(screen.over, turn), under: freed(screen.under, turn) })
+export const turned = (screen: Screen, turn: (node: Node) => Node): Screen => ({ ...screen, body: turn(screen.body), over: freed(screen.over, turn), under: freed(screen.under, turn), components: screen.components.map(one => ({ ...one, body: turn(one.body) })) })
 
 const NEARLY = 0.5
 const OPAQUE = /^#[\da-f]{6}$/

@@ -1,19 +1,20 @@
 // What something wears, as changes to a SwiftUI view.
 import type { Hex } from '../../colour.ts'
-import type { Area } from '../../eyes/layout.ts'
 import { block, call, type Code, fine, number, thousandth } from '../code.ts'
-import type { Corners, Edge, Look, Paint, Shade, Size } from '../screen.ts'
+import type { Edge, Paint, Placed, Shade, Size } from '../screen.ts'
 import type { Miss } from '../styles.ts'
 
 /** The name or the value of a colour in Swift. */
 export type Ink = (colour: Hex) => string
 
-export function shapeOf(corners: Corners, at: Pick<Area, 'w' | 'h'> | undefined): string {
+/** What has a look, and how large it is or can get. */
+export type Shown = Pick<Placed, 'look' | 'at' | 'width' | 'height'>
+function shapeOf({ look: { corners }, at, width, height }: Shown): string {
   const [a, b, c, d] = corners
   if (!a && !b && !c && !d) return 'Rectangle()'
   if (a !== b || b !== c || c !== d) return call('UnevenRoundedRectangle', [a > 0 && `topLeadingRadius: ${number(a)}`, d > 0 && `bottomLeadingRadius: ${number(d)}`, c > 0 && `bottomTrailingRadius: ${number(c)}`, b > 0 && `topTrailingRadius: ${number(b)}`, 'style: .circular'])
-  // Two round ends stay round where it comes out larger.
-  if (at && a >= Math.min(at.w, at.h) / 2 - 0.5) return Math.abs(at.w - at.h) < 0.5 ? 'Circle()' : 'Capsule(style: .circular)'
+  // Two round ends stay round where it comes out larger. Only what cannot do that is a circle.
+  if (at && a >= Math.min(at.w, at.h) / 2 - 0.5) return width.is === 'fixed' && height.is === 'fixed' && Math.abs(at.w - at.h) < 0.5 ? 'Circle()' : 'Capsule(style: .circular)'
   return `RoundedRectangle(cornerRadius: ${number(a)}, style: .circular)`
 }
 
@@ -51,13 +52,14 @@ export interface Worn {
   readonly above: Code
   readonly whole: Code
 }
-export function wornBy(look: Look, at: Area | undefined, ink: Ink, pictureOf: (name: string) => string, miss: Miss): Worn {
-  const { ground, edges, corners, shades, opacity, cuts, turn } = look, shape = shapeOf(corners, at), isPlain = shape === 'Rectangle()', [first] = ground, inner = shades.filter(s => s.inside), outer = shades.filter(s => !s.inside)
-  const behind: string[] = [], above: string[] = [], whole: string[] = []
+export function wornBy(node: Shown, ink: Ink, pictureOf: (name: string) => string, miss: Miss): Worn {
+  const { ground, edges, shades, opacity, cuts, turn } = node.look, shape = shapeOf(node), isPlain = shape === 'Rectangle()', [first] = ground, inner = shades.filter(s => s.inside), outer = shades.filter(s => !s.inside)
+  // What is cut to a shape already needs no ground in that shape. With one, SwiftUI rounds the ends of what has a colour inside of it as well.
+  const isWhole = isPlain || cuts, behind: string[] = [], above: string[] = [], whole: string[] = []
   if (inner.length && first?.is !== 'colour') miss('a shadow inside it', 'SwiftUI draws one only on a colour, and here is none or something else.')
   if (inner.length && first?.is === 'colour') behind.push(`.background(${ink(first.colour)}${inner.map(s => `.shadow(.inner${shadeOf(s, ink)})`).join('')}, in: ${shape})`)
-  else if (ground.length === 1 && first?.is === 'colour') behind.push(isPlain ? `.background(${ink(first.colour)})` : `.background(${ink(first.colour)}, in: ${shape})`)
-  else if (ground.length) behind.push(...block('.background', [...(ground.length > 1 ? block('ZStack', ground.toReversed().flatMap(one => paintOf(one, ink, pictureOf))) : paintOf(first!, ink, pictureOf)), ...(isPlain ? [] : [`${'  '.repeat(ground.length > 1 ? 0 : 1)}.clipShape(${shape})`])]))
+  else if (ground.length === 1 && first?.is === 'colour') behind.push(isWhole ? `.background(${ink(first.colour)})` : `.background(${ink(first.colour)}, in: ${shape})`)
+  else if (ground.length) behind.push(...block('.background', [...(ground.length > 1 ? block('ZStack', ground.toReversed().flatMap(one => paintOf(one, ink, pictureOf))) : paintOf(first!, ink, pictureOf)), ...(isWhole ? [] : [`${'  '.repeat(ground.length > 1 ? 0 : 1)}.clipShape(${shape})`])]))
   const sides = Object.entries(edges) as readonly (readonly [keyof typeof SIDES, Edge])[], same = sides.length === 4 && sides.every(([, e]) => e.width === sides[0]![1].width && e.colour === sides[0]![1].colour && e.dashed === sides[0]![1].dashed)
   if (same) above.push(`.overlay { ${shape}.${strokeOf(sides[0]![1], ink)} }`)
   else for (const [side, edge] of sides) above.push(`.overlay(alignment: ${SIDES[side][0]}) { ${edge.dashed ? `Dashes(${SIDES[side][1] === 'height' ? '.horizontal' : '.vertical'}, ${ink(edge.colour)}, width: ${number(edge.width)})` : `${ink(edge.colour)}.frame(${SIDES[side][1]}: ${number(edge.width)})`} }`)

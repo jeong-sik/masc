@@ -13,9 +13,17 @@ export function stateOf(e: Element): Style {
   }).join(' ').replace(/\s+/g, ' ').trim()
   const named = words((e.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean).map(id => document.getElementById(id))), label = named || e.getAttribute('aria-label') || words((e as Partial<HTMLInputElement>).labels ?? [])
   return {
+    // A browser draws nothing of one that has no look, and leaves all of it to the styles of the page.
+    ...(e instanceof HTMLInputElement && getComputedStyle(e).appearance === 'none' ? { appearance: 'none' } : {}),
     ...(e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement ? { value: e.value } : e instanceof HTMLSelectElement ? { value: e.selectedOptions[0]?.textContent?.trim() ?? '' } : {}),
     ...(e instanceof HTMLInputElement && e.checked ? { checked: '' } : {}), ...(label ? { 'aria-label': label } : {}),
   }
+}
+
+/** What of these styles is seen. A box to tick and a slider that a browser draws have neither a ground nor an edge, whatever the styles say. */
+export function seenOf(e: Element, style: Style): Style {
+  if (!(e instanceof HTMLInputElement) || !/^(checkbox|radio|range)$/.test(e.type) || getComputedStyle(e).appearance === 'none') return style
+  return Object.fromEntries(Object.entries(style).filter(([property]) => !/^(background|border)-/.test(property)))
 }
 
 type Sets = Readonly<Record<string, string>>
@@ -50,8 +58,8 @@ export function barIn(e: HTMLProgressElement, at: Area, own: readonly { readonly
     const { style: { display: _, ...style }, asked } = asWorn(e, `${usual}; ${css}`, isPlain ? parts.filter(one => one.side === side).map(({ sets }) => sets) : [], read)
     return { tag: side, at: its, style, asked: { ...asked, ...asks }, attributes: {}, kids }
   }
-  // Without a value nobody knows how far it is, and only the part behind is seen.
-  const share = Math.max(0, e.position), valued = (ground: string, its: Area) => (share ? [part('::-webkit-progress-value', `background: ${ground} !important`, { ...its, w: its.w * share }, { width: `${share * 100}%`, height: '100%' }, [])] : [])
+  // Without a value nobody knows how far it is, and only the part behind is seen. One that has not begun has a part of no width.
+  const share = e.position, valued = (ground: string, its: Area) => (share >= 0 ? [part('::-webkit-progress-value', `background: ${ground} !important`, { ...its, w: its.w * share }, { width: `${share * 100}%`, height: '100%' }, [])] : [])
   if (isPlain) return [part('::-webkit-progress-bar', 'background: gray !important', room, { width: '100%', height: '100%' }, valued('green', room))]
   // Its own way is half as high as the bar, with round ends and a fine edge over all of it: ui/native_theme/native_theme_base.cc.
   const half = room.h / 2, lies = { ...room, y: room.y + half / 2, h: half }, edge = part('::edge', 'position: absolute !important; inset: 0 !important; border: 1px solid light-dark(#76767680, #858585) !important; border-radius: 40px !important', lies, {}, [])

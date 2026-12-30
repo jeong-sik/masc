@@ -10,8 +10,10 @@ export type Among = 'flow' | 'row' | 'column' | 'grid' | 'line' | 'free'
 export interface Place { readonly among: Among; /** How what is around it sets it across, where it does not say so itself. */ readonly x: Across; readonly y: Across }
 
 export const FLOW: Place = { among: 'flow', x: 'stretch', y: 'start' }
+export const FREE: Place = { among: 'free', x: 'start', y: 'start' }
 
 const ENDS = { width: ['left', 'right'], height: ['top', 'bottom'] } as const
+const BOTH = ['width', 'height'] as const
 const HUGS: Size = { is: 'hug' }, FILLS: Size = { is: 'fill', share: 1 }
 
 export const acrossOf = (value: string | undefined, usual: Across): Across => {
@@ -101,7 +103,8 @@ export function insetsOf(box: LayoutBox, holder: { readonly at: Area; readonly e
     from[side] = { px: (isPx(said) ? px(said) + margin : came?.[side] ?? px(said)) + edges[side] }
   }
   // Between two sides something of a size of its own keeps to the first, or to where its margins send it.
-  for (const [a, b, size] of [['left', 'right', 'width'], ['top', 'bottom', 'height']] as const) {
+  for (const size of BOTH) {
+    const [a, b] = ENDS[size]
     if (!from[a] || !from[b] || asked[size] === undefined) continue
     const isSent = asked[`margin-${a}`] === 'auto', isMiddle = isSent && asked[`margin-${b}`] === 'auto'
     delete from[isSent && !isMiddle ? a : b]
@@ -111,5 +114,11 @@ export function insetsOf(box: LayoutBox, holder: { readonly at: Area; readonly e
   }
   if (!from.left && !from.right) from.left = { px: (came?.left ?? 0) + edges.left }
   if (!from.top && !from.bottom) from.top = { px: (came?.top ?? 0) + edges.top }
+  // What is as large as all of that goes on beyond one end as far as it begins after the other. What has a limit keeps to its end.
+  for (const size of BOTH) {
+    if (sizeOf(box, size, FREE, () => {}).is !== 'fill' || asked[`max-${size}`] !== undefined) continue
+    const [a, b] = ENDS[size], [has, other] = from[a] ? [a, b] as const : [b, a] as const, far = from[has]!
+    from[other] ??= 'part' in far ? { part: -far.part } : { px: edges[a] + edges[b] - far.px }
+  }
   return from
 }

@@ -18,7 +18,7 @@ const spaceIn = (style: Style): number => ['padding-left', 'padding-right', 'mar
 export function isWhole(box: LayoutBox, goesOn: boolean): boolean {
   const { style, at } = box, edges = edgeWidths(style)
   if (isSized(box)) return true
-  if (goesOn && box.kids.every(isInline)) return false
+  if (goesOn && box.kids.length && box.kids.every(isInline)) return false
   if (/^inline-/.test(displayOf(box))) return true
   return at !== undefined && displayOf(box) === 'inline' && (spaceIn(style) > 0 || edges.top + edges.left > 0 || Number(style['opacity'] ?? 1) < 1)
 }
@@ -63,8 +63,8 @@ const SPACES: readonly (readonly [least: number, space: string])[] = [[0.9, '\u2
 /** No toolkit keeps room free inside a text, and each has these. */
 const spaceOf = (room: number, size: number): string => SPACES.find(([least]) => room >= least * size)?.[1] ?? ''
 
-/** A piece of a line: words, or something that stands in it as a whole, so many px above the line of the others. */
-export type Piece = { readonly run: Run; readonly at: Area | undefined; readonly rows: number } | { readonly whole: LayoutBox; readonly raised: number }
+/** A piece of a line: words, with where the first of several lines begins and the last one ends, or something that stands in it as a whole, so many px above the line of the others. */
+export type Piece = { readonly run: Run; readonly at: Area | undefined; readonly rows: number; readonly from?: number | undefined; readonly to?: number | undefined } | { readonly whole: LayoutBox; readonly raised: number }
 export interface Around { readonly style: Style; readonly to?: string | undefined; readonly ground?: Hex | undefined; readonly lined?: Type['lined']; readonly raised?: number }
 
 /** How high a capital stands over the line, and half of a small letter, for letters of a size of 1. */
@@ -89,7 +89,7 @@ export function piecesOf(kids: readonly (LayoutBox | Said)[], around: Around, go
     if (isWords(kid)) {
       const type = typeOf(around.style, kid.tall), text = cased(kid.text, around.style['text-transform']), lined = type.lined ?? around.lined
       if (lined && LINE.some(property => around.style[property] !== undefined)) miss('the line of underlined words', 'It is as thick and as far from them as the toolkit draws it.', 'approximated')
-      return [{ run: { text, type: { ...type, lined }, ...(around.to === undefined ? {} : { to: around.to }), ...(around.ground ? { ground: around.ground } : {}), ...(around.raised ? { raised: Math.round(around.raised * 100) / 100 } : {}) }, at: kid.at, rows: kid.rows }]
+      return [{ run: { text, type: { ...type, lined }, ...(around.to === undefined ? {} : { to: around.to }), ...(around.ground ? { ground: around.ground } : {}), ...(around.raised ? { raised: Math.round(around.raised * 100) / 100 } : {}) }, at: kid.at, rows: kid.rows, from: kid.from, to: kid.to }]
     }
     if (isFree(kid)) return []
     const raised = (around.raised ?? 0) + raisedIn(kid, around.style, miss)

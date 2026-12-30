@@ -11,7 +11,7 @@ export interface Numbers {
   /** What begins to count in there ends with it. */
   readonly inside: <T>(work: () => T) => T
   readonly written: (e: Element, content: string) => Written
-  /** What stands before a thing of a list whose styles do not write that themselves. */
+  /** What stands before a thing of a list whose styles do not write that themselves, where that is words. */
   readonly point: (e: Element, style: string) => Written
 }
 
@@ -45,7 +45,6 @@ export function openNumbers(): Numbers {
     return { text, left }
   }
 
-  const DOTS: Readonly<Record<string, string>> = { 'disc': '•', 'circle': '◦', 'square': '▪', 'disclosure-closed': '▸', 'disclosure-open': '▾' }
   const nth = (e: Element): number => {
     const list = e.parentElement, all = [...(list?.children ?? [])].filter(one => getComputedStyle(one).display.includes('list-item')), i = all.indexOf(e)
     if (list instanceof HTMLOListElement && list.reversed) return (list.hasAttribute('start') ? list.start : all.length) - i
@@ -69,8 +68,8 @@ export function openNumbers(): Numbers {
     },
     written,
     point(e, style) {
-      const own = QUOTED.exec(style), dot = own ? plain(own[1]!) : DOTS[style], number = dot === undefined ? numbered(nth(e), style) : undefined
-      return dot !== undefined ? { text: dot, left: '' } : number !== undefined ? { text: `${number}.`, left: '' } : { text: '', left: style }
+      const own = QUOTED.exec(style), number = own ? undefined : numbered(nth(e), style)
+      return own ? { text: plain(own[1]!), left: '' } : number === undefined ? { text: '', left: style } : { text: `${number}. `, left: '' }
     },
   }
 }

@@ -9,7 +9,8 @@ import { colourOf, edgeWidths, isHex, isPx, listed, type Miss, partIn, px } from
 
 type Room = Pick<Area, 'w' | 'h'>
 /** The name of a picture by its address. */
-export type PictureAt = (address: string) => string | undefined
+/** `called` is the name for one that no file has yet. */
+export type PictureAt = (address: string, called?: string) => string | undefined
 export interface Ground {
   /** The first one lies on top. */
   readonly ground: readonly Paint[]
@@ -31,12 +32,14 @@ function angleIn(first: string, { w, h }: Room): number | undefined {
   return turned ? Number(turned[1]) * (turned[2] === 'turn' ? 360 : turned[2] === 'rad' ? 180 / Math.PI : 1) : undefined
 }
 
-/** The colours of a gradient, each at its share of a way that is so long. Where one has no place of its own, it stands between its neighbours. */
+/** The colours of a gradient, each at its share of a way that is so long. None stands before the one ahead of it, and where one has no place of its own, it stands between its neighbours. */
 function stopsIn(parts: readonly string[], long: number): Stop[] | undefined {
   const placed: { colour: Hex; at: number | undefined }[] = []
+  let least = -Infinity
   for (const part of parts) {
-    const [colour = '', ...places] = part.split(/\s+/), at = places.map(p => (p.endsWith('%') ? px(p) / 100 : px(p) / long))
-    if (!isHex(colour)) return undefined
+    const [colour = '', ...places] = listed(part, ' '), all = places.map(lengthOf)
+    if (!isHex(colour) || !all.every(one => one !== undefined)) return undefined
+    const at = all.map(one => (least = Math.max(least, long ? inPx(one, long) / long : one.of)))
     placed.push(...(at.length ? at.map(one => ({ colour, at: one })) : [{ colour, at: undefined }]))
   }
   if (placed.length < 2) return undefined
@@ -47,6 +50,21 @@ function stopsIn(parts: readonly string[], long: number): Stop[] | undefined {
     const before = placed.findLastIndex((p, j) => j < i && p.at !== undefined), after = placed.findIndex((p, j) => j > i && p.at !== undefined), a = placed[before]!.at!, b = placed[after]!.at!
     return { colour, at: a + ((b - a) * (i - before)) / (after - before) }
   })
+}
+
+/** What is between two colours, of which a clear one says little. */
+function between(one: Hex, other: Hex, share: number): Hex {
+  const [a, b] = [one, other].map(hex => [1, 3, 5, 7].map(i => parseInt(hex.slice(i, i + 2) || 'ff', 16))) as [number[], number[]], full = a[3]! + (b[3]! - a[3]!) * share
+  return `#${[0, 1, 2].map(i => (full ? (a[i]! * a[3]! * (1 - share) + b[i]! * b[3]! * share) / full : 0)).concat(full === 255 ? [] : full).map(n => Math.round(n).toString(16).padStart(2, '0')).join('')}`
+}
+/** A gradient ends with its box. Of a colour that stands farther out, the end has as much as there is of it by then. */
+function within(stops: readonly Stop[]): readonly Stop[] {
+  const colourAt = (end: number): Hex => {
+    const i = stops.findIndex(s => s.at > end), next = stops[i], last = stops[i - 1]
+    return next && last ? between(last.colour, next.colour, (end - last.at) / (next.at - last.at)) : (next ?? stops.at(-1)!).colour
+  }
+  const inside = stops.filter(s => s.at >= 0 && s.at <= 1), first = inside[0], last = inside.at(-1)
+  return [...(first === stops[0] ? [] : [{ at: 0, colour: colourAt(0) }]), ...inside, ...(last === stops.at(-1) ? [] : [{ at: 1, colour: colourAt(1) }])]
 }
 
 const SHARES: Readonly<Record<string, number>> = { left: 0, top: 0, center: 0.5, right: 1, bottom: 1 }
@@ -61,20 +79,20 @@ function centreIn(first: string, { w, h }: Room): { readonly x: number; readonly
 }
 
 const HEAD = /^(repeating-)?(linear|radial)-gradient\((.*)\)$/s
-function gradientOf(image: string, box: Room): Paint | undefined {
+export function gradientOf(image: string, box: Room): Paint | undefined {
   const [, again, kind, inside = ''] = HEAD.exec(image) ?? []
   if (!kind) return undefined
   const parts = listed(inside), first = parts[0] ?? ''
   if (kind === 'linear') {
     const said = angleIn(first, box), angle = said ?? 180, turn = (angle * Math.PI) / 180, long = Math.abs(box.w * Math.sin(turn)) + Math.abs(box.h * Math.cos(turn)), stops = stopsIn(said === undefined ? parts : parts.slice(1), long)
     if (!stops) return undefined
-    if (!again) return { is: 'linear', angle, stops }
+    if (!again) return { is: 'linear', angle, stops: within(stops) }
     const end = stops.at(-1)!.at
-    return end ? { is: 'linear', angle, stops: stops.map(s => ({ ...s, at: s.at / end })), every: end * long } : undefined
+    return end && !stops[0]!.at ? { is: 'linear', angle, stops: stops.map(s => ({ ...s, at: s.at / end })), every: end * long } : undefined
   }
   // An ellipse that ends at the farthest corner is the usual one. One of another size is drawn as that.
   const hasShape = !isHex(first.split(/\s+/)[0] ?? ''), { x, y, long, circle } = centreIn(hasShape ? first : '', box), stops = again ? undefined : stopsIn(hasShape ? parts.slice(1) : parts, long)
-  return stops && { is: 'radial', x, y, ...(circle === undefined ? { stops } : { stops: stops.map(s => ({ ...s, at: s.at * circle })), circle: true }) }
+  return stops && { is: 'radial', x, y, ...(circle === undefined ? { stops: within(stops) } : { stops: within(stops.map(s => ({ ...s, at: s.at * circle }))), circle: true }) }
 }
 
 // -- Places and sizes --

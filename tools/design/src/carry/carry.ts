@@ -108,7 +108,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   files.set(drawn, handedOn(page))
   if (isPage) files.set(SHEET, opens.page)
   const native = release.phone && await nativeOf({
-    name, phone: release.phone, values: foundation?.values, pictures: new Map(shown.map(({ name: asset, type, data }) => [dataUrl(type, data), pictures.get(asset)!])), svgs,
+    name, phone: release.phone, source: { sheet, lang, parts, components }, values: foundation?.values, pictures: new Map(shown.map(({ name: asset, type, data }) => [dataUrl(type, data), pictures.get(asset)!])), svgs,
   })
   if (isPage && !native) lost.push({ in: SCREEN_JSON, what: 'the page as code for apps', outcome: 'dropped', say: 'It has a size of its own, as a poster, a card or a slide has, and no app shows that as its screen.' })
   for (const [file, data] of native?.files ?? []) files.set(file, data)

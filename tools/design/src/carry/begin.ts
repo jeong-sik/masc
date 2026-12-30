@@ -44,13 +44,13 @@ export interface Begins {
 }
 
 /** The page in an app: it scrolls by itself, and what is to happen where somebody taps is still to be written. */
-function inApps(name: string): string[] {
-  const screen = `${typeFor(name)}Screen`
+function inApps(name: string, parts: readonly Component[], files: ReadonlySet<string>): string[] {
+  const screen = `${typeFor(name)}Screen`, part = parts.map(one => typeFor(one.name)).find(one => files.has(`swift/${one}.swift`))
   return [
     '### On iOS, in SwiftUI',
     'In Xcode 26 or later, choose File, Add Package Dependencies, Add Local, and then this folder. It brings its fonts and pictures, and runs from iOS 18 on.',
     fenced('swift', [`import ${moduleFor(name)}`, '', `${screen}()`]),
-    `Every \`Button {}\` in \`swift/${screen}.swift\` still waits for what it does. A link is one of them, and \`screen.json\` has where it leads.`,
+    `${part ? `Each part of the design is a view of its own, such as \`${part}\` in \`swift/${part}.swift\`, and the page shows them in use. ` : ''}Every \`Button {}\`${part ? ' and every part that takes an \`action\`' : ''} still waits for what it does. A link is one of them, and \`screen.json\` has where it leads.`,
   ]
 }
 
@@ -92,7 +92,7 @@ export function beginning({ name, foundation, components, called, files, address
     `The page is a component${parts.length ? `, and so is each part. \`components/${page}.tsx\` shows them in use` : ''}. The style sheets are loaded once, where the site begins, in this order:`,
     fenced('tsx', [...styles(withNeeds([PAGE], components), false).map(imports), `import { ${page} } from './${name}/components/${page}'`]),
     'In the drawings it stands right in the body. An element between the two, such as the one that React draws in, lays it out the same with `display: contents`.',
-    ...(files.has('Package.swift') ? inApps(name) : []),
+    ...(files.has('Package.swift') ? inApps(name, parts, files) : []),
     ...elsewhere,
   ]
 }

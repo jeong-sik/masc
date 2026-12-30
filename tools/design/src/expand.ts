@@ -53,6 +53,12 @@ function atMost(most: number, what: string): (more: number, by: string | undefin
   }
 }
 
+/** What a place gave a part: words for a hole or for a slot, or an element with words in it. `at` is the mark of the place. */
+export interface Gift { readonly at: string; readonly is: 'hole' | 'slot' | 'element'; readonly name: string }
+/** Writes these words so that whoever reads the page knows what gave them. */
+export type Signs = (words: string, gift: Gift) => string
+const PLAINLY: Signs = words => words
+
 /** A text that markup was written in: the sheet, or a part for one place that names it. */
 interface Scope {
   /** By the place of an element in the text. */
@@ -79,6 +85,8 @@ interface Standing {
   readonly from?: readonly string[]
   /** What is written into data-meant at these, the nearest first. */
   readonly meant?: readonly string[]
+  /** What it was given through, the first one first. */
+  readonly through?: readonly Gift[]
 }
 
 /** These a part need not take. The first says which slot of a part around it the place goes to, and the second is for whoever reads the drawing. */
@@ -86,7 +94,7 @@ const NOT_FOR_IT = new Set(['slot', 'data-meant'])
 export const marksIn = (tree: Tree.Document | Tree.DocumentFragment): ReadonlyMap<number, string> => new Map(elementsIn(tree).map(e => [e.from, e.mark]))
 
 /** Builds what the body holds anew, with every part in its places. Gives the styles of the parts that are used, which belong into the head. */
-export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, texts: readonly Part[]): { readonly told: Expanded; readonly styles: readonly { readonly part: string; readonly style: Tree.Element }[] } {
+export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, texts: readonly Part[], signs: Signs = PLAINLY): { readonly told: Expanded; readonly styles: readonly { readonly part: string; readonly style: Tree.Element }[] } {
   const parts = new Map(texts.map(({ name, html }) => { const tree = partOf(html); return [name, { html, tree, drawn: drawnOf(tree), marks: marksIn(tree), holes: holesIn(tree), slots: new Set([...nodesOf(tree)].flatMap(n => slotOf(n) ?? [])) }] as const }))
   const used = new Set<string>(), unknown = new Set<string>(), circular = new Set<string>(), inDrawing = new Set<string>(), unplaced: Unplaced[] = [], untaken: Untaken[] = []
   const places = new Map<string, Omit<Place, 'draws' | 'bare'>>(), draws = new Map<string, string[]>(), bare = new Map<string, string[]>()
@@ -96,7 +104,12 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
   const write = (text: string): string => { if (by !== undefined) letters(text.length, by); return text }
   // What goes into a hole is counted before the text is put together, which could be longer than any text can be.
   const fill = (text: string, { given }: Scope): string =>
-    given ? write(text).replace(HOLE, (_, name: string, otherwise = '') => write(given.attrs.find(a => a.name === name.toLowerCase())?.value ?? otherwise)) : write(text)
+    given ? write(text).replace(HOLE, (_, name: string, otherwise = '') => {
+      const words = write(given.attrs.find(a => a.name === name.toLowerCase())?.value ?? otherwise)
+      return given.mark === undefined ? words : signs(words, { at: given.mark, is: 'hole', name: name.toLowerCase() })
+    }) : write(text)
+  /** Words that came through slots, signed by each of these. */
+  const signed = (words: string, through: readonly Gift[]): string => through.reduce(signs, words)
   /** An attribute that is one hole is not there where its place has none of that name. An empty one is there: so a page says that a box is ticked. */
   const isUnfilled = (text: string, { given }: Scope) => {
     const name = ONE_HOLE.exec(text)?.[1]?.toLowerCase()
@@ -111,20 +124,22 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
   const markOf = (node: Tree.Element, { marks, given }: Scope) => { const own = marks.get(node.sourceCodeLocation?.startOffset ?? -1); return given ? given.mark && own && `${given.mark}/${own}` : own }
   const says = ({ node, scope }: Standing) => isElement(node) || (isText(node) && !isBlank(fill(node.value, scope)))
   /** What a slot of a part becomes: what was given for it, or else what stands in it. Nothing for all that is no slot. */
-  const comes = (node: Tree.ChildNode, scope: Scope, mark?: string): readonly Standing[] | undefined => {
-    const slot = scope.given && slotOf(node)
-    return slot === undefined || !isElement(node) ? undefined : scope.given!.slots.get(slot) ?? node.childNodes.map(child => ({ node: child, scope, mark }))
+  const comes = (node: Tree.ChildNode, scope: Scope, mark?: string, through: readonly Gift[] = []): readonly Standing[] | undefined => {
+    const { given } = scope, slot = given && slotOf(node)
+    if (slot === undefined || !isElement(node)) return undefined
+    const by = given!.mark === undefined ? [] : [{ at: given!.mark, is: 'slot', name: slot } as const]
+    return given!.slots.get(slot)?.map(one => ({ ...one, through: [...one.through ?? [], ...by] })) ?? node.childNodes.map(child => ({ node: child, scope, mark, through }))
   }
   // Both of these go by a list, since a page can nest deeper than a function can call itself.
   /** What is given to a part, by the slot that it goes to. A slot of the text around it hands on what it was given itself. */
   const givenTo = (place: Tree.Element, scope: Scope): ReadonlyMap<string, readonly Standing[]> => {
-    const slots = new Map<string, Standing[]>(), left: (Pick<Standing, 'node' | 'scope'> & { readonly to: string })[] = []
+    const slots = new Map<string, Standing[]>(), left: (Pick<Standing, 'node' | 'scope' | 'through'> & { readonly to: string })[] = []
     for (const node of place.childNodes.toReversed()) left.push({ node, scope, to: (isElement(node) ? attributeOf(node, 'slot') : undefined) ?? '' })
     for (let next = left.pop(); next; next = left.pop()) {
-      const { node, scope, to } = next, handed = comes(node, scope)
+      const { node, scope, to, through = [] } = next, handed = comes(node, scope, undefined, through)
       nodes(1, by)
-      if (handed) for (const one of handed.toReversed()) left.push({ node: one.node, scope: one.scope, to })
-      else note(slots, to, { node, scope, slotted: true })
+      if (handed) for (const one of handed.toReversed()) left.push({ node: one.node, scope: one.scope, to, through: one.through ?? [] })
+      else note(slots, to, { node, scope, slotted: true, through })
     }
     // Space alone, such as the end of a line between two tags, is nothing that somebody gives.
     return new Map([...slots].filter(([, all]) => all.some(says)))
@@ -136,13 +151,13 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
   body.childNodes = []
   go(written.map(node => ({ node, scope: sheet })), body)
   for (let next = left.pop(); next; next = left.pop()) {
-    const { into, one: { node, scope, mark: outer, slotted, from = [], meant = [] } } = next, { given } = scope
+    const { into, one: { node, scope, mark: outer, slotted, from = [], meant = [], through = [] } } = next, { given } = scope
     by = next.one.by
     nodes(1, by)
-    const shown = comes(node, scope, outer)
+    const shown = comes(node, scope, outer, through)
     if (shown) { go(shown.map(one => ({ ...one, by, from, meant })), into); continue }
     if (!isElement(node)) {
-      const value = isText(node) ? isRaw(into) ? write(node.value) : fill(node.value, scope) : undefined, words = from.length ? value?.replace(/\s+/g, ' ').trim() : undefined
+      const value = isText(node) ? isRaw(into) ? write(node.value) : signed(fill(node.value, scope), through) : undefined, words = from.length ? value?.replace(/\s+/g, ' ').trim() : undefined
       if (isComment(node)) write(node.data)
       into.childNodes.push({ ...node, ...(value === undefined ? {} : { value }), parentNode: into })
       if (words) for (const at of from) note(bare, at, write(words))
@@ -160,7 +175,9 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
       const ours = mark ? [{ name: MARK, value: mark }, ...(outer && given ? [{ name: OF, value: given.of }] : []), ...(meant.length ? [{ name: MEANT, value: write(JSON.stringify(meant)) }] : [])] : []
       const made: Tree.Element = { ...node, attrs: [...attrs, ...ours], childNodes: [], parentNode: into }
       into.childNodes.push(made)
-      go(node.childNodes.map(child => ({ node: child, scope, by })), made)
+      // Words in an element that was given are set as that sets them, and not as the part does.
+      const inside = through.map(one => ({ ...one, is: 'element' as const }))
+      go(node.childNodes.map(child => ({ node: child, scope, by, through: inside })), made)
     } else if (scope.within.includes(name)) circular.add(name)
     else {
       const slots = givenTo(node, scope)
@@ -179,7 +196,7 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
       const why = attrs.find(a => a.name === 'data-meant')
       go(part.drawn.map(child => ({
         node: child, scope: { marks: part.marks, within: [...scope.within, name], given: { mark: at, attrs, slots, of: outer && given ? `${given.of} ${name}` : name } },
-        by: name, mark, from: at ? [...from, at] : from, meant: why ? [why.value, ...meant] : meant,
+        by: name, mark, from: at ? [...from, at] : from, meant: why ? [why.value, ...meant] : meant, through: through.map(one => ({ ...one, is: 'element' as const })),
       })), into)
     }
   }

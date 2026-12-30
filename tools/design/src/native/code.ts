@@ -1,7 +1,7 @@
 // Pieces of code in any language, a line each.
 export type Code = readonly string[]
 
-export const STEP = '  '
+const STEP = '  '
 export const indented = (code: Code): string[] => code.map(line => (line ? STEP + line : line))
 /** `HStack {`, what stands in it, and its end. */
 export const block = (head: string, held: Code, end = '}'): string[] => [`${head} {`, ...indented(held), end]
@@ -22,7 +22,8 @@ export function camel(called: string): string | undefined {
   return /^\p{L}/u.test(name) ? name : undefined
 }
 /** No code begins a name with a digit, so one that does has a word before it. */
-export const typeFor = (called: string): string => { const name = camel(called) ?? camel(`design ${called}`)!; return name[0]!.toUpperCase() + name.slice(1) }
+export const typeFor = (called: string): string => { const name = camel(called) ?? camel(`design ${called}`)!; return capped(name) }
+const capped = (name: string): string => name[0]!.toUpperCase() + name.slice(1)
 /** Gives every name once, and a number to those that come again. Many disks take Loaf and loaf for one file. */
 export function naming(): (wanted: string) => string {
   const taken = new Set<string>()

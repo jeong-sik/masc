@@ -3400,6 +3400,11 @@ export function mountStudio(host, bridge) {
   // Know how it was pressed before turning it off can take it and its focus away.
   function activated(e) {
     if (!e.isTrusted) return
+    // The chooser can keep focus across both keyboard and pointer clicks.
+    if (e.target.parentElement === ui.toolChoice && e.target.matches('summary')) {
+      byKeyboard = e.detail === 0
+      return
+    }
     const button = e.target.closest('button[aria-pressed]')
     if (!button || document.activeElement !== button) return
     byKeyboard = e.detail === 0

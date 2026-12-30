@@ -107,6 +107,11 @@ async function checkChoice(app, { el, directory }) {
   assert(await choice.evaluate(menu => menu.open))
   await app.screenshot({ path: join(directory, 'desktop-music-buttons.png'), animations: 'disabled' })
   await el('toolChoice').locator('summary').click()
+  // The last click handed Space back to playback without moving focus.
+  await page.keyboard.press('Space')
+  assert(!await choice.evaluate(menu => menu.open))
+  await app.locator('[data-el=play][data-mode=playing]').waitFor()
+  await el('stop').click()
 }
 
 // A right click offers what can be done to the note under it, in sight on any screen.

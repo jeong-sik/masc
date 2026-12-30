@@ -608,8 +608,10 @@ it('leaves an input, a drag and an ordinary button visit alone', async () => {
   expect(menu.open).toBe(false)
 })
 
-it('lets Space reopen a menu just closed with Escape when focus never left its summary', async () => {
-  const { field } = await studio([lead([note('a', 0, 67)])])
+it('lets Space reopen the menu after Escape and play again after a click without moving focus', async () => {
+  const play = vi.fn()
+  const { field } = await studio([lead([note('a', 0, 67)])],
+    { createPlayer: () => ({ play, change() {}, move() {}, stop() {}, close() {} }) })
   const menu = field('toolChoice'), trigger = menu.querySelector('summary')
   // Simulate WebKit/Chromium pointer focus with no native focus ring.
   const matches = trigger.matches.bind(trigger)
@@ -620,8 +622,22 @@ it('lets Space reopen a menu just closed with Escape when focus never left its s
   trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
   expect(document.activeElement).toBe(trigger)
   expect(menu.open).toBe(false)
-  const space = new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true })
-  expect(trigger.dispatchEvent(space)).toBe(true)
+  const space = () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true }))
+  const down = (button, ctrlKey = false) => trigger.dispatchEvent(new MouseEvent('mousedown', { button, ctrlKey, bubbles: true, cancelable: true }))
+  expect(space()).toBe(true)
+  down(2)
+  down(0, true)
+  expect(space()).toBe(true)
+  expect(play).not.toHaveBeenCalled()
+  down(0)
+  trigger.click()
+  expect(menu.open).toBe(true)
+  down(0)
+  trigger.click()
+  expect(menu.open).toBe(false)
+  expect(document.activeElement).toBe(trigger)
+  expect(space()).toBe(false)
+  await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(1))
 })
 
 it('shows a button that somebody took out, also when the Studio is opened again', async () => {

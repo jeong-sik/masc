@@ -105,7 +105,9 @@ export function toolChoice(menu, root, kept) {
   // In WebKit a mouse close can leave backward Tab on the summary.
   // Put focus there before the panel disappears. Click still toggles it.
   trigger.addEventListener('mousedown', event => {
-    if (!menu.open || event.defaultPrevented || event.button !== 0 || event.ctrlKey) return
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey) return
+    trigger.removeAttribute('data-key-focus')
+    if (!menu.open) return
     event.preventDefault()
     trigger.focus({ preventScroll: true })
   })

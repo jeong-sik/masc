@@ -4684,7 +4684,7 @@ jobs:
 
   radio-opening:
     if: inputs.target == 'radio-opening'
-    name: Review broadcast notes against the opening heard by the audience
+    name: Exercise private sources on the presenter and reviewer desks
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     permissions:
@@ -4710,7 +4710,7 @@ jobs:
           persist-credentials: false
           path: previous
           sparse-checkout: addons
-      - name: Check an original and three gap song cuts across author and editor views
+      - name: Replay a cited service notice in the author and reviewer roles
         env:
           OPENBLAS_NUM_THREADS: '1'
         run: |
@@ -4733,7 +4733,7 @@ jobs:
           "$PY" -B -m unittest discover -v -s addons/tests -p 'test_radio_web.py' -k test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm 2>&1 | tee "$OUT/ffmpeg-test.txt"
           grep -E '^Ran 1 test in' "$OUT/ffmpeg-test.txt"
           grep -Fx 'OK' "$OUT/ffmpeg-test.txt"
-          SCRIPT="$PWD/driver/scripts/ci/radio_endurance/opening.py"
+          SCRIPT="$PWD/driver/scripts/ci/radio_endurance/notice.py"
           (cd previous && "$PY" -B -u "$SCRIPT" "$OUT" previous) 2>&1 | tee "$OUT/previous.txt"
           "$PY" -B -u "$SCRIPT" "$OUT" candidate 2>&1 | tee "$OUT/candidate.txt"
           "$PY" -B -m unittest discover -v -s addons/tests -p 'test_radio_desk_*.py' 2>&1 | tee "$OUT/tests.txt"

@@ -108,8 +108,11 @@ const show = (url, body) => {
       observe() { observers.push(this); }
       disconnect() { observers = observers.filter(one => one !== this); }
     }});
-  window.window = document.defaultView = window;
-  tab = {window, document, body, loader: 'L' + number, context: vm.createContext(window)};
+  window.window = window;
+  const context = vm.createContext(window);
+  const pageWindow = vm.runInContext('window', context);
+  document.defaultView = pageWindow;
+  tab = {window: pageWindow, document, body, loader: 'L' + number, context};
 };
 // A document that arrives after `answered` ms and takes the place of this one.
 const leave = (url, answered, body) => {

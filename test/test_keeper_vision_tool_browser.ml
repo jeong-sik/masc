@@ -280,7 +280,7 @@ let test_workflow_pictures_reach_the_model () =
         Browser_lane.Answered (`Assoc (!outcome @ ["data",
           `Assoc (("tabId",`Int 73)::("action",`String "workflow")::Pictures.fields taken)]))
       | _ -> failwith "unexpected browser command" in
-    let request = `Assoc ["lane",`String "live";"clientId",`String (Browser_lane.client_id_to_string client_id);
+    let request = `Assoc ["clientId",`String (Browser_lane.client_id_to_string client_id);
       "tabId",`Int 73;"expectedUrl",`String "https://example.org/form";"action",`String "workflow";
       "steps",`List (List.map (fun method_ -> `Assoc ["method",`String method_])
         ["title";"screenshot";"screenshot";"url";"screenshot"])] in

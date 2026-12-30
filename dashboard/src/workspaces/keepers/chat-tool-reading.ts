@@ -3,6 +3,7 @@
  * cards and groups whose open state it keeps.
  */
 
+import { mayBeBrowserRun } from './browser-run'
 import {
   toolStatusMeta,
   type ChatBlockPrefs,
@@ -44,7 +45,8 @@ export function executionKey(executionId: string): string {
 export function readOnOpen(tool: ChatToolBlock): boolean {
   // An inline result can omit the original MCP index. Opening a real
   // execution explicitly should still load its authoritative page.
-  return !tool.inferredName && toolStatusMeta(tool.status).tone !== 'bad'
+  // A browser run that failed says in its original how far it came.
+  return !tool.inferredName && (toolStatusMeta(tool.status).tone !== 'bad' || mayBeBrowserRun(tool.name, tool.args))
 }
 
 export function toolTemplate(tool: ChatToolBlock, reader: ToolReader): ReturnType<typeof connectorTemplate> {

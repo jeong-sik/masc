@@ -12,6 +12,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { browserRun, mayBeBrowserRun } from './browser-run'
+import { BrowserRunView, useWholeAnswer } from './browser-run-view'
 import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
 import { prettyFormatPayload, toolResultMarkdownPreview } from './chat-blocks'
 import { StructuredPreview } from './connector-structured-preview'
@@ -280,6 +282,12 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
     ? connectorPresentation(entry.tool, entry.input, cardOutput, resultState ?? undefined,
       keeperName, executionId, epoch, canAccessAdmin(session))
     : undefined, [allowCards, entry.tool, entry.input, cardOutput, resultState, keeperName, executionId, epoch, session])
+  const answer = completeOutput ? (hydratedLoaded ? resultState.rawContent : entry.output) : undefined
+  const run = useMemo(() => timelineRead ? null : browserRun(entry.tool, entry.input, answer),
+    [timelineRead, entry.tool, entry.input, answer])
+  const mayBeRun = useMemo(() => !timelineRead && mayBeBrowserRun(entry.tool, entry.input),
+    [timelineRead, entry.tool, entry.input])
+  useWholeAnswer(resultState, mayBeRun, maxPages => void loadMorePages(maxPages))
   const markdown = !timelineRead && completeOutput ? toolResultMarkdownPreview(effectiveOutput) : null
   const rawOutput = html`
     <${StructuredPayloadView}
@@ -409,6 +417,12 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
             </div>
           </div>
         </details>
+      `}
+
+      ${run && html`
+        <section className="kp-inspector-section" aria-label="브라우저 실행">
+          <${BrowserRunView} run=${run} workspaceEpoch=${epoch} />
+        </section>
       `}
 
       <!-- Input (Args) -->

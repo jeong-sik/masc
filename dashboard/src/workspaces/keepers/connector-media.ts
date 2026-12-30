@@ -118,6 +118,11 @@ function attachment(raw: unknown, browser: boolean, music: boolean) {
   return parseWorkspaceRasterMime(ref.mime_type) ? { ...ref, kind: 'image' as const } : null
 }
 
+/** The stored picture that a browser tool's answer names. */
+export function browserAttachment(raw: unknown): AttachmentRef | null {
+  return attachment(raw, true, false)
+}
+
 function localMedia(source: 'image' | 'generated' | 'music' | 'browser') {
   return (_: unknown, row: Row | null): AttachmentResult | null => {
     if (!row) return null

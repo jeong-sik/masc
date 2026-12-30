@@ -121,7 +121,7 @@ function checkTime(args: Fields, prior: Previous | null, row: Fields): Timing | 
 }
 
 export function scheduleReceipt(
-  kind: ScheduleWriteKind, prior: Previous | null, args: Fields, response: unknown,
+  kind: ScheduleWriteKind, prior: Previous | null, args: Fields, response: unknown, operator?: string,
 ): Result<ScheduleWritten, string> {
   const id = args.schedule_id
   const unconfirmed = err('예약 원장에서 이 요청의 결과를 확인하지 못했습니다. 다시 보내기 전에 예약을 확인하세요.'
@@ -129,10 +129,10 @@ export function scheduleReceipt(
   if (!text(id) || !isRecord(response) || response.ok !== true || !isRecord(response.data)
     || response.error != null || response.error_code != null
     || (response.success !== undefined && response.success !== true)) return unconfirmed
-  return savedSchedule(kind, prior, args, id, response.data, false, unconfirmed)
+  return savedSchedule(kind, prior, args, id, response.data, false, unconfirmed, operator)
 }
 
-export function duplicateSchedule(args: Fields, response: unknown): Result<ScheduleWritten, string> | null {
+export function duplicateSchedule(args: Fields, response: unknown, operator?: string): Result<ScheduleWritten, string> | null {
   const id = args.schedule_id
   if (!text(id) || !isRecord(response) || response.ok !== false || !isRecord(response.data)
     || (response.success !== undefined && response.success !== false)) return null
@@ -143,15 +143,17 @@ export function duplicateSchedule(args: Fields, response: unknown): Result<Sched
   }
   const review = err('이미 등록된 예약입니다. 현재 초안과 일치하는지 확인하지 못했습니다. 변경하려면 기존 예약을 수정하세요. · ' + id)
   if (!isRecord(data.existing) || data.existing.schedule_instance_id !== data.existing_instance_id) return review
-  return savedSchedule('create', null, args, id, data.existing, true, review)
+  return savedSchedule('create', null, args, id, data.existing, true, review, operator)
 }
 
 function savedSchedule(
   kind: ScheduleWriteKind, prior: Previous | null, args: Fields, id: string, data: Fields,
-  recovered: boolean, unconfirmed: Result<never, string>,
+  recovered: boolean, unconfirmed: Result<never, string>, operator?: string,
 ): Result<ScheduleWritten, string> {
   const row = kind === 'cancel' ? data.schedule : data
   if (!isRecord(row) || row.schedule_id !== id || !text(row.schedule_instance_id)) return unconfirmed
+  if (operator !== undefined && (!text(operator) || !isRecord(row.requested_by)
+    || row.requested_by.kind !== 'human_operator' || row.requested_by.id !== operator)) return unconfirmed
   const instance = row.schedule_instance_id
   if (kind === 'create') {
     if (prior || !instant(row.created_at) || row.edited_at !== null
@@ -169,5 +171,6 @@ function savedSchedule(
   if (row.status !== 'scheduled' || row.cancellation !== null || row.cancelled_at != null
     || !matchesPayload(args, row.payload)) return unconfirmed
   const timing = checkTime(args, prior, row)
-  return timing === null ? unconfirmed : ok({ scheduleId: id, scheduleInstanceId: instance, recovered, timing })
+  if (timing === null || (recovered && timing !== 'checked')) return unconfirmed
+  return ok({ scheduleId: id, scheduleInstanceId: instance, recovered, timing })
 }

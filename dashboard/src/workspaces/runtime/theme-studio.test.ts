@@ -17,6 +17,7 @@ import { RoutedScreen } from '../../test-support/routed-screen'
 import { AddonsTab } from './addons-tab'
 import { AddonSchedulesCard, SCHEDULE_CANCEL_TOOL_PATH, SCHEDULE_CREATE_TOOL_PATH, SCHEDULE_UPDATE_TOOL_PATH } from './addon-schedules-card'
 import { THEME_BRIEF_LIMIT, THEME_STUDIO_PACKAGE } from './theme-studio-contract'
+import { cancelledLane, storedLane } from '../../test-support/lane-schedule'
 import type { LaneAddonInstanceRow } from './types'
 
 const operator = makeSignedInSession()
@@ -35,6 +36,7 @@ interface Fixture {
   worker?: Partial<LaneAddonInstanceRow> | null
   declaration?: Partial<LaneAddonFixtureDeclaration>
   create?: (id: string) => Response
+  edit?: () => void
   cancel?: () => void
   check?: () => Promise<Response>
 }
@@ -66,10 +68,10 @@ function rack({ worker = {}, declaration }: Fixture, retained: boolean) {
 
 function saved(id: string, brief: string, {
   actor = operator.accountId, kind = 'human_operator', installationId = installation,
-  status = 'scheduled', recurrence = daily, due = '2026-12-28T00:00:00Z',
+  instance = `original-${id}`, status = 'scheduled', recurrence = daily, due = '2026-12-28T00:00:00Z',
 } = {}) {
   return gqlScheduleRequestFromRest({
-    schedule_id: id, schedule_instance_id: `original-${id}`, status,
+    schedule_id: id, schedule_instance_id: instance, status,
     requested_at_iso: '2026-12-27T23:59:00Z', due_at_iso: due, next_due_at_iso: status === 'scheduled' ? due : null,
     requested_by: { id: actor, kind }, recurrence, recurrence_kind: recurrence.kind,
     payload_target: `lane:${installationId}`, payload: { kind: 'masc.lane_act',
@@ -116,8 +118,16 @@ function serve(read: () => Response | Promise<Response> = () => schedules(), fix
       if (typeof body.schedule_id !== 'string') throw new Error('Missing schedule id')
       return fixture.create(body.schedule_id)
     }
-    if (path === SCHEDULE_CANCEL_TOOL_PATH) fixture.cancel?.()
-    return Response.json({ ok: true, data: { schedule_id: body.schedule_id } })
+    const now = Date.parse('2026-12-27T23:59:00Z')
+    if (path === SCHEDULE_CANCEL_TOOL_PATH) {
+      fixture.cancel?.()
+      return Response.json({ ok: true, data: cancelledLane(body, operator.accountId, now) })
+    }
+    const editing = path === SCHEDULE_UPDATE_TOOL_PATH
+    if (editing) fixture.edit?.()
+    else if (path !== SCHEDULE_CREATE_TOOL_PATH) return Response.json({}, { status: 404 })
+    const data = storedLane(body, editing ? 'edited' : 'created', operator.accountId, now, Date.parse('2026-12-28T00:00:00Z'), daily)
+    return Response.json({ ok: true, data }, { status: editing ? 200 : 201 })
   })
   return { reads, writes }
 }
@@ -389,12 +399,13 @@ it.each([
 })
 
 it('edits and cancels the signed-in operator’s request without replacing the stored time or showing foreign briefs', async () => {
+  let sunrise = saved('sunrise', '해 뜰 무렵')
   const { writes } = serve(() => schedules(
-    saved('sunrise', '해 뜰 무렵'),
+    sunrise,
     saved('other', 'foreign account', { actor: 'another-operator' }),
     saved('agent', 'foreign caller', { kind: 'automated_actor' }),
     saved('away', 'foreign installation', { installationId: 'elsewhere' }),
-  ))
+  ), { edit: () => { sunrise = saved('sunrise', '아침 안개', { instance: 'edited' }) } })
   const view = openSchedules()
   fireEvent.click(await view.findByLabelText('sunrise 수정'))
   expect(view.container.textContent).not.toContain('foreign')
@@ -409,9 +420,12 @@ it('edits and cancels the signed-in operator’s request without replacing the s
     ...identity, installation_id: installation, action: { kind: 'compose', brief: '아침 안개' },
   } }])
   await waitFor(() => expect(view.queryByTestId('addon-schedule-form')).toBeNull())
+  await waitFor(() => expect(view.container.textContent).toContain('아침 안개'))
   fireEvent.click(view.getByLabelText('sunrise 취소'))
   const cancel = within(view.getByTestId('addon-schedule-cancel-form'))
   fireEvent.input(cancel.getByLabelText('취소 이유'), { target: { value: '일정 중단' } })
   await act(async () => fireEvent.click(cancel.getByRole('button', { name: '예약 취소 확인' })))
-  expect(writes[1]).toEqual({ path: SCHEDULE_CANCEL_TOOL_PATH, body: { ...identity, reason: '일정 중단' } })
+  expect(writes[1]).toEqual({ path: SCHEDULE_CANCEL_TOOL_PATH, body: {
+    schedule_id: 'sunrise', expected_schedule_instance_id: 'edited', reason: '일정 중단',
+  } })
 })

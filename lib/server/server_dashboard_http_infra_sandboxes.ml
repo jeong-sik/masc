@@ -259,7 +259,7 @@ let reject req reqd reason =
   reply req reqd (Env.error_status code) (Env.error_json ~code message)
 ;;
 
-let add_routes ~sw router =
+let add_routes ~sw ~transport_sw ~clock router =
   let controller = controllers ~sw in
   Graphql_sandboxes.install_server_fleet_reader (fun ~base_path ->
     match fleet_observation ~sw ~now:(Time_compat.now ()) ~base_path with
@@ -268,13 +268,14 @@ let add_routes ~sw router =
     | Some (Ok snapshot) ->
       Graphql_sandboxes.Server_snapshot (Sandbox_fleet.with_host_storage ~base_path snapshot));
   router
+  |> Server_workspace_terminal.add_routes ~transport_sw ~clock ~controller
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
        "/api/v1/infra/sandboxes/workspace-pool"
        (fun state _actor req reqd ->
          let base = (Mcp_server.workspace_config state).base_path in
          let refresh = Server_utils.query_param req "refresh" = Some "1" in
          match Console.observe ~refresh (controller base) with
-         | Ok view -> reply req reqd `OK (Env.ok view)
+         | Ok view -> reply req reqd `OK (Env.ok (Server_workspace_terminal.expose_controls view))
          | Error error -> reject req reqd error)
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin)
        "/api/v1/infra/sandboxes/workspace-pool"

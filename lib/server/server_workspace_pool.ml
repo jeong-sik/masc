@@ -304,3 +304,68 @@ let start t input ~settled =
   if background t ~finish work then Ok (operation_json op)
   else Error Unavailable
 ;;
+
+type terminal_target =
+  { worker : string
+  ; keeper : string
+  ; generation : string
+  ; revision : string
+  }
+
+let assigned t target =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    match Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+            ~base_path:t.base_path target.keeper with
+    | Error _ -> false
+    | Ok defaults ->
+      match defaults.sandbox_profile, Keeper_types_profile.normalize_remote_endpoint defaults.remote_endpoint with
+      | Some Remote_ssh, Some name -> String.equal name Config.workspace_pool_name
+      | Some Remote_ssh, None | (None | Some (Docker | Micro_vm)), _ -> false)
+;;
+
+let current t (choice : Pool.selection) target =
+  Option.is_some choice.managed_endpoint
+  && not (running t.operation)
+  && String.equal target.revision (revision t choice)
+;;
+
+let still_assigned t target =
+  match selection t with
+  | Error _ -> false
+  | Ok choice -> assigned t target && locked t (fun () -> current t choice target)
+;;
+
+let observed_terminal target worker =
+  let get key = function
+    | `Assoc fields -> List.assoc_opt key fields
+    | _ -> None
+  in
+  let matches guest =
+    get "state" guest = Some (`String "running")
+    && get "keeper" guest = Some (`String target.keeper)
+    && get "generation" guest = Some (`String target.generation)
+    && get "terminal" guest <> Some (`Bool true)
+    && (match get "users" guest with Some (`Int n) -> n >= 0 | _ -> false)
+  in
+  get "state" worker = Some (`String "running")
+  && get "name" worker = Some (`String target.worker)
+  && match get "usage" worker with
+     | Some usage when get "worker_current" usage = Some (`Bool true) ->
+       (match get "guests" usage with Some (`List rows) -> List.exists matches rows | _ -> false)
+     | Some _ | None -> false
+;;
+
+let terminal_selection t target =
+  let* choice = selection t in
+  if not (Keeper_config.validate_name target.keeper && assigned t target) then Error Protected
+  else
+    let* worker = locked t (fun () ->
+      if not (current t choice target) then Error Changed
+      else match t.sample with
+        | Some { revision; managed_endpoint; result = Ok worker; _ }
+          when String.equal revision target.revision && managed_endpoint = choice.managed_endpoint ->
+          Ok worker
+        | Some _ | None -> Error Changed)
+    in
+    if observed_terminal target worker then Ok choice else Error Changed
+;;

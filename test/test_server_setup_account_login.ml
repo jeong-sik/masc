@@ -69,9 +69,11 @@ let boundaries () = Eio_main.run (fun env ->
         Server_auth.publish_server_state state;
         let router = Server_routes_http_routes_dashboard.add_routes ~sw ~clock:(Eio.Stdenv.clock env)
           (Http_server_eio.Router.create ())
-          |> Server_dashboard_http_infra_sandboxes.add_routes ~sw in
+          |> Server_dashboard_http_infra_sandboxes.add_routes ~sw ~transport_sw:sw ~clock:(Eio.Stdenv.clock env) in
         let pool_path = "/api/v1/infra/sandboxes/workspace-pool" in
+        let terminal = pool_path ^ "/terminal" in
         let paths = ["POST","/api/v1/setup/host-accounts/login";
+          "GET",terminal;
           "GET",pool_path; "POST",pool_path;
           "POST","/api/v1/setup/host-accounts/login/invalid/input";
           "POST","/api/v1/setup/host-accounts/login/invalid/cancel";
@@ -84,6 +86,15 @@ let boundaries () = Eio_main.run (fun env ->
             (request router ~headers:admin_pat ~method_ ~path ~body:"{}");
           check string "player denied" "403"
             (request router ~headers:player ~method_ ~path ~body:"{}")) paths;
+        let terminal_request ?(path = terminal) headers =
+          request router ~headers ~method_:"GET" ~path ~body:""
+        in
+        check string "admin must send Origin" "403" (terminal_request admin_get);
+        let local = Masc_test_rbac_fixture.admin_headers ~origin:"http://localhost:8935" fx in
+        check string "no terminal arguments in the URL" "403" (terminal_request ~path:(terminal ^ "?keeper=a") local);
+        check string "admin needs an actual upgrade" "426" (terminal_request local);
+        let other = Masc_test_rbac_fixture.admin_headers ~origin:"https://example.org" fx in
+        check string "cross-origin credential refused" "403" (terminal_request other);
         List.iter (fun body -> check string "invalid pool action refused before work" "400"
           (request router ~headers:admin_post ~method_:"POST" ~path:pool_path ~body))
           [{|{"action":"run","revision":"v"}|};

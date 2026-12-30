@@ -36,6 +36,25 @@ export function notesFor(notes, ids) {
 const bounds = new WeakMap()
 const blockSize = 32
 
+// Changing note values keeps each ID in its source slot, even when a drag
+// crosses other attacks. Insertions, removals and reorders get new indexes.
+export function replaceNoteValues(notes, changes) {
+  if (!changes.length) return notes
+  const index = positionsOf(notes)
+  const result = notes.slice()
+  let retimed = false
+  for (const [before, after] of changes) {
+    const slot = index.get(before.id)
+    if (notes[slot] !== before || after.id !== before.id)
+      throw new Error('옮길 음표가 바뀌었습니다. 다시 골라 주세요.')
+    result[slot] = after
+    if (before.tick !== after.tick || before.duration !== after.duration) retimed = true
+  }
+  positions.set(result, index)
+  if (!retimed && bounds.has(notes)) bounds.set(result, bounds.get(notes))
+  return result
+}
+
 function boundsOf(notes) {
   const cached = bounds.get(notes)
   if (cached) return cached

@@ -175,7 +175,23 @@ export async function checkStudioCanvases(page, url, size, directory) {
     assert.equal(roll.preset, 'dark')
     assert.deepEqual(roll.samples, palettes.map(p => [p.panel + 'ff', p.text + 'ff']))
     assert.deepEqual(roll.restored, roll.before)
-    if (size === 'desktop') await moveNote(page, studio)
+    if (size === 'desktop') {
+      await moveNote(page, studio)
+      // The selected outline and the pointer must agree after a resize.
+      // Wait for the backing store to follow the new box before dragging.
+      const viewport = page.viewportSize()
+      const before = await studio.locator('.ms-roll canvas').evaluate(canvas => canvas.width)
+      try {
+        await resizeDashboard(page, { width: 970, height: 760 })
+        await page.waitForFunction(previous => {
+          const canvas = document.querySelector('.studio-canvas-host .ms-roll canvas')
+          const box = canvas.getBoundingClientRect()
+          return canvas.width !== previous && canvas.width === Math.round(box.width * devicePixelRatio)
+            && canvas.height === Math.round(box.height * devicePixelRatio)
+        }, before)
+        await moveNote(page, studio)
+      } finally { await resizeDashboard(page, viewport) }
+    }
     await studio.locator('[data-el=scoreView]').click()
     assert.equal(await studio.locator('.ms-roll-readout').isVisible(), false)
     assert.equal(await picked.getAttribute('data-note-id'), 'open')

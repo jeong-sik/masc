@@ -296,6 +296,56 @@ it('shows the snapped roll edit before release, then discards a cancelled move o
   await vi.waitFor(() => expect(kept.notes()).toEqual([[[600, 62]]]))
 })
 
+it('keeps a moved note addressable across distant pages, deletion, undo and reselecting its neighbour', async () => {
+  const events = Array.from({ length: 96 }, (_, i) => [
+    { tick: i * 480, kind: 'channel', bytes: [0x90, 60, 90] },
+    { tick: i * 480 + 240, kind: 'channel', bytes: [0x80, 60, 0] },
+  ]).flat()
+  const kept = savedSong(midiSourceFromTracks([[
+    { tick: 0, kind: 'meta', type: 3, data: [...new TextEncoder().encode('Keys')] },
+    ...events, { tick: 96 * 480, kind: 'meta', type: 0x2f, data: [] },
+  ]], { ppq: 480 }))
+  const { field, files } = await studio(kept.open(), 'Keys', kept.reply)
+  const { pointer, roll } = notesOf(field)
+  const press = (key: string) => roll.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+  const pick = (y: number) => {
+    pointer('pointerdown', 80, y)
+    pointer('pointerup', 80, y)
+  }
+  pick(150)
+  field('velocity').value = '76'
+  field('pitch').value = '62'
+  field('apply').click()
+  field('tick').value = '72'
+  field('apply').click()
+  // The original first note now sounds above the seventy-third one.
+  pick(150)
+  expect(field('tick').valueAsNumber).toBe(72)
+  expect(field('velocity').valueAsNumber).toBe(90)
+  pick(130)
+  expect(field('velocity').valueAsNumber).toBe(76)
+  expect(field('pitch').valueAsNumber).toBe(62)
+  press('Delete')
+  pick(150)
+  press('ArrowUp')
+  field('play').click()
+  await vi.waitFor(() => expect(files.at(-1)?.notes.filter(n => n.start === 72 * 480))
+    .toMatchObject([{ pitch: 61, velocity: 90 }]))
+  field('stop').click()
+  field('undo').click()
+  field('undo').click()
+  pick(130)
+  expect(field('velocity').valueAsNumber).toBe(76)
+  field('undo').click()
+  expect(field('tick').valueAsNumber).toBe(0)
+  field('redo').click()
+  expect(field('tick').valueAsNumber).toBe(72)
+  field('save').click()
+  await vi.waitFor(() => expect(kept.notes()[0]?.filter(([tick]) => tick === 72 * 480).map(([, pitch]) => pitch).sort())
+    .toEqual([60, 62]))
+  expect(kept.notes()[0]).toHaveLength(96)
+})
+
 it('plays, mutes and edits an opened song without asking the host again', async () => {
   const midi = midiSourceFromTracks([track(0, 'Bass', 60), track(1, 'Keys', 72)], { ppq: 480 })
   const { host, field, heard, command } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
@@ -766,6 +816,16 @@ it('refuses a move to a different MIDI port and a split attack and release befor
   expect(field('undo').disabled).toBe(true)
   field('tick').value = '4.5'
   field('insert').click()
+  // A newly written note follows the port at its new tick until saved.
+  pointer('pointerdown', 172, 150)
+  pointer('pointerup', 172, 150)
+  expect(field('tick').valueAsNumber).toBe(4.5)
+  field('tick').value = '3'
+  field('apply').click()
+  field('play').click()
+  await vi.waitFor(() => expect(files.at(-1)?.notes.map(n => [n.start, n.pitch, n.port])).toEqual([[0, 60, 0], [1440, 60, 0]]))
+  field('stop').click()
+  field('undo').click()
   field('play').click()
   await vi.waitFor(() => expect(files.at(-1)?.notes.map(n => [n.pitch, n.port])).toEqual([[60, 0], [60, 2]]))
   field('stop').click()

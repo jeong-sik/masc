@@ -92,7 +92,8 @@ export async function program(): Promise<Program> {
     script: async (body, argument) => {
       const names = ['taskSpace', 'claimTaskSpace', 'takeOverTaskSpace', 'listTaskSpaces', 'profiles']
       const { code, output } = await command('nodejs', '-e',
-        `console.log(${JSON.stringify(MARK)} + JSON.stringify({value: await (${body.toString()})({${names.join(',')}}, ${JSON.stringify(argument)})}))`)
+        // A variable is awaited, because `await (f)(x)` is also a call of a function named await, and ego's Node.js reads it so.
+        `const answer = (${body.toString()})({${names.join(',')}}, ${JSON.stringify(argument)})\nconst value = await answer\nconsole.log(${JSON.stringify(MARK)} + JSON.stringify({value}))`)
       const answer = output.split('\n').find(line => line.startsWith(MARK))
       assert.ok(answer !== undefined, `the script gave no answer (exit ${code}):\n${output}`)
       return (JSON.parse(answer.slice(MARK.length)) as { value: never }).value

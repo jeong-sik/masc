@@ -57,7 +57,9 @@ host 의 Unix socket 은 이 사용자만 들어가는 폴더(0700)에 있다.
 ### 2.4 로그인은 사람이 보통 창에서 한다
 
 `masc-browser login [주소]` 는 같은 프로필을 자동화 없이 연다. 사람이 로그인하고 닫으면 쿠키가 프로필에 남는다.
-자동화된 브라우저라는 것을 사이트에 숨기지 않는다. 사이트가 로그인된 자동화 창도 막으면 그 사이트에서는 쓸 수 없다.
+Keeper 가 쓰는 창도 사이트에는 보통 Chrome 으로 보인다. 사람의 로그인을 담은 사람의 브라우저이고, ego lite 도 그렇게 보인다.
+파이프로 켠 Chromium 은 모든 페이지에 `navigator.webdriver = true` 를 알린다. 그래서 그 표시를 끄고 켠다.
+다른 기기인 척하거나 캡차를 대신 푸는 기능은 없다.
 
 ### 2.5 ego 가 있으면 ego 를 먼저 고른다
 
@@ -124,7 +126,8 @@ worker 는 하나를 같이 쓴다. 전송 방식의 이름도 `ego_task_space` 
 `tools/browser/test/contract.test.ts` 가 실제 Chromium 으로 위 표를 확인한다. 마지막 시험은 `assets/browser/` 의 workflow 스크립트를 그대로 돌린다.
 PR 자동 검사에는 넣지 않았다. 손으로 돌리는 `Manual probe artifacts` 의 `own-browser` 가 Linux 와 macOS 에서 돌린다. 창이 없을 때는 소스로, 창이 있을 때는 설치되는 파일로 돌린다.
 
-아직 모르는 것은 하나다. 자동화된 창을 막는 사이트가 어디인지는 사람이 로그인해 봐야 안다.
+아직 모르는 것은 하나다. 어느 사이트가 막는지는 사람이 로그인해 봐야 안다.
+ego lite 도 막히는 사이트가 있다([hCaptcha](https://github.com/citrolabs/ego-lite/issues/1023), [Instagram](https://github.com/citrolabs/ego-lite/issues/376)).
 
 ## 5. 순서
 

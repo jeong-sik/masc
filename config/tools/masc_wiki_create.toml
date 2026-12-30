@@ -3,8 +3,11 @@ domain = "knowledge"
 description = """
 Create a new wiki page under a name you choose.
 
-Use when recording a \
-finding, experiment result, or pattern that other agents should know about. \
+The wiki holds what anybody who checks would find the same, together with \
+where to check it: how a tool, a library, a service or this codebase behaves, \
+what a document says, what a measurement gave. What loses its meaning without \
+who went through it, when and in what situation belongs in \
+keeper_memory_write. \
 The page name stays fixed. A name that already exists is refused: read that \
 page and call masc_wiki_update to change it, rather than creating a second \
 page on the same subject. The summary becomes the page's line in the wiki \
@@ -52,6 +55,12 @@ name = "body"
 type = "string"
 description = """
 Page body (markdown). Provide either body or body_artifact, not both. \
+The body has a '## Sources' section with at least one line in one of these \
+forms, each optionally followed by a space and a note: \
+'- repo:<repository>@<40-digit commit>:<path>', '- board:<post id>', \
+'- artifact:<published artifact id>@<revision>', '- url:<http or https address>'. \
+The Board post must be one everybody can read and the artifact revision must \
+be published. '- said:<who>' may stand beside them but is not enough alone. \
 Use explicit fenced code language tags (e.g. rocq, ocaml, html, svg, ts, bash) \
 for code/proof snippets, inline `code` for symbols, and pair stateDiagram-v2 or graph TD mermaid \
 FSM/proof diagrams with a Markdown state-transition or property table (see diagram-in-chat skill). \

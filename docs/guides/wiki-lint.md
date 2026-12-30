@@ -14,13 +14,30 @@ lock and calls no model.
 | `unsupported_link` | A link shape the check does not follow: an anchor, a relative path, a `[[wikilink]]`. Reported, not judged. |
 | `orphan` | No other page links to it. A link from the page to itself and a line in `index.md` do not count; `index.md` and `log.md` are not pages. |
 | `orphan_unconfirmed` | No readable page links to it, but some page whose header does not read could. |
-| `missing_sources` | No `## Sources` section with a `repo:`, `board:`, `artifact:` or `url:` line. |
+| `missing_sources` | No `## Sources` section with a line that reads as a source (below). |
 | `hearsay_only` | Its sources are only `said:` lines. |
 | `unreadable_page` | Its header does not read, or the file exists but cannot be opened; `reason` says why. |
 | `revision_log_gap` | `log.md` records an `r<N>` this page never reached. `log_revision` is the highest `N` the log records for the page and `page_revision` is the revision the file carries. The other direction is not a finding: a read takes no lock, so it can see the page of a write in flight before that write's log line. |
 | `revision_log_hole` | The log skips an `r<N>` below the highest one it records for this page; `missing` is the skipped `N`. A page's lines are `r1`, `r2`, … with no skips, so the missing value is a line that reached the page and never reached the log — what an `append_log` that failed leaves. A write in flight only leaves the top of the column empty, never a hole. Two cases are refused rather than guessed: no hole is reported at all when the log has any dropped line (`log_unknown_action` or `log_unreadable_line` above zero), because such a line may carry a revision where it cannot be read; and the column is taken to start at the lowest revision the log records for the page, so a page with no `create` line is not reported forever. |
 
 Links inside code fences, code spans and images are not counted.
+
+## Source lines
+
+`masc_wiki_create` and the lint read the same lines under `## Sources`. A space
+after the colon and a note after the target are allowed.
+
+| Line | Checked when a page is created |
+| --- | --- |
+| `- repo:<repository>@<commit>:<path>` | The commit is a full object id. The repository is not looked into. |
+| `- board:<post id>` | Everybody can read the post. |
+| `- artifact:<id>@<revision>` | That revision is published. |
+| `- url:<address>` | It is an absolute `http` or `https` address. It is not opened. |
+| `- said:<who>` | Nothing. It is hearsay and does not count as a source. |
+
+A new page needs at least one of the first four, and none that breaks its form.
+Whether a source supports the text is not checked. `masc_wiki_update` and the
+dashboard editor do not ask for sources; the lint reports the page instead.
 
 ## How to turn it on
 

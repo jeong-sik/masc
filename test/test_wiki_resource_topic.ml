@@ -22,6 +22,9 @@ let write path content =
   Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc content)
 ;;
 
+(* What [masc_wiki_create] needs beside the text a case is about. *)
+let page_sources = "\n\n## Sources\n- url:https://example.org/page\n"
+
 let read_resource state uri =
   let params = `Assoc [ "uri", `String uri ] in
   Lib.Mcp_server_eio_resource.handle_read_resource_eio
@@ -626,7 +629,7 @@ let test_symlinked_wiki_root_and_log_append_are_rejected () =
               ; "title", `String "Escaped"
               ; "summary", `String "Should fail"
               ; "source", `String "observation"
-              ; "body", `String "attacker body"
+              ; "body", `String ("attacker body" ^ page_sources)
               ])
        in
        check bool "masc_wiki_create rejects symlinked .masc/wiki" true (is_failed create_res);
@@ -694,7 +697,7 @@ let test_symlinked_wiki_root_and_log_append_are_rejected () =
               ; "title", `String "Dangling"
               ; "summary", `String "Must reject dangling symlink"
               ; "source", `String "observation"
-              ; "body", `String "body"
+              ; "body", `String ("body" ^ page_sources)
               ])
        in
        check bool "masc_wiki_create rejects dangling symlink at page path" true
@@ -708,7 +711,7 @@ let test_symlinked_wiki_root_and_log_append_are_rejected () =
               ; "title", `String "Fresh"
               ; "summary", `String "Log append must reject symlink"
               ; "source", `String "observation"
-              ; "body", `String "fresh body"
+              ; "body", `String ("fresh body" ^ page_sources)
               ])
        in
        check bool "masc_wiki_create reports failure when log.md is a symlink" true
@@ -750,7 +753,7 @@ let test_a_page_a_tool_wrote_is_announced () =
                   ; "title", `String "Fresh"
                   ; "summary", `String "Written by a Keeper"
                   ; "source", `String "observation"
-                  ; "body", `String "body"
+                  ; "body", `String ("body" ^ page_sources)
                   ])
          with
          | Some result -> Option.is_some (Tool_result.failure_class result)
@@ -789,7 +792,7 @@ let test_embed_tool_feedback_and_lint () =
        let ctx : Lib.Tool_wiki.context = { base_path = dir; agent_name = "alice" } in
        let body =
          Printf.sprintf
-           "![Live](%s)\n![[media: %s |Absent]]\n<img src=\"/api/v1/media/%s\" />\n## Sources\n- repo:jeong-sik/masc:lib/tool_wiki.ml\n"
+           "![Live](%s)\n![[media: %s |Absent]]\n<img src=\"/api/v1/media/%s\" />\n## Sources\n- repo:jeong-sik/masc@0000000000000000000000000000000000000000:lib/tool_wiki.ml\n"
            live_url missing_sha raw_html_sha
        in
        let created =
@@ -857,6 +860,7 @@ let make_large_markdown ~marker =
   while Buffer.length buf < 70000 do
     Buffer.add_string buf chunk
   done;
+  Buffer.add_string buf page_sources;
   Buffer.add_string buf "마지막 줄(끝 개행 없음)";
   Buffer.contents buf
 ;;
@@ -878,7 +882,10 @@ let test_wiki_body_artifact_roundtrip_and_rejections () =
        let sha_bad = put_blob dir bad_utf8 in
        let sha_empty = put_blob dir "" in
        let sha_oversized = put_blob dir (String.make (max_page_bytes + 1) 'x') in
-       let sha_rendered_overflow = put_blob dir (String.make max_page_bytes 'x') in
+       let sha_rendered_overflow =
+         put_blob dir
+           (String.make (max_page_bytes - String.length page_sources) 'x' ^ page_sources)
+       in
        let missing_sha = String.make 64 'a' in
        let dispatch ?(can_read_artifact_blob = true) name fields =
          match
@@ -1098,7 +1105,7 @@ let test_wiki_body_artifact_roundtrip_and_rejections () =
            ; "title", `String "Inline Page"
            ; "summary", `String "Inline summary"
            ; "source", `String "observation"
-           ; "body", `String "inline without trailing newline"
+           ; "body", `String ("inline" ^ page_sources ^ "no trailing newline")
            ]
        in
        check bool "inline create succeeded" true (Tool_result.is_success inline_created);
@@ -1108,8 +1115,111 @@ let test_wiki_body_artifact_roundtrip_and_rejections () =
          |> Lib.Wiki_page.page_body
        in
        check string "inline body still ends with LF"
-         "inline without trailing newline\n"
+         ("inline" ^ page_sources ^ "no trailing newline\n")
          inline_body)
+;;
+
+let test_a_new_page_names_what_can_be_read_again () =
+  let dir = test_dir () in
+  Eio_main.run
+  @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let forget_board () =
+    Lib.Board_dispatch.reset_for_test ();
+    Lib.Board.reset_global_for_test ()
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      forget_board ();
+      Fs_compat.clear_fs ();
+      Fs_compat.remove_tree dir)
+  @@ fun () ->
+  Masc_test_deps.with_workspace dir
+  @@ fun () ->
+  forget_board ();
+  let ctx : Lib.Tool_wiki.context = { base_path = dir; agent_name = "alice" } in
+  let written = ref 0 in
+  let create sources =
+    incr written;
+    let page = Printf.sprintf "page-%d" !written in
+    let result =
+      match
+        Lib.Tool_wiki.dispatch ctx ~name:"masc_wiki_create"
+          ~args:
+            (`Assoc
+                [ "page", `String page
+                ; "title", `String "Page"
+                ; "summary", `String "One line"
+                ; "source", `String "research"
+                ; "body", `String ("text\n" ^ sources)
+                ])
+      with
+      | Some result -> result
+      | None -> fail "masc_wiki_create not dispatched"
+    in
+    let on_disk = Sys.file_exists (Lib.Tool_wiki.page_path ~base_path:dir page) in
+    check bool "a page is on disk exactly when the call says so" (Tool_result.is_success result)
+      on_disk;
+    match Tool_result.failure_class result with
+    | None -> "written"
+    | Some Tool_result.Workflow_rejection -> "refused"
+    | Some (_ : Tool_result.tool_failure_class) -> "failed"
+  in
+  let source line = "## Sources\n- " ^ line ^ "\n" in
+  let expect outcome what sources = check string what outcome (create sources) in
+  expect "refused" "no section" "";
+  expect "refused" "only what somebody said" (source "said:bob");
+  expect "refused" "one reference that reads beside one that does not"
+    ("## Sources\n- url:https://example.org\n- artifact:/tmp/notes.txt\n");
+  expect "written" "an address with a note" (source "url: https://example.org/a — read today");
+  expect "written" "a file at a commit"
+    (source ("repo:jeong-sik/masc@" ^ String.make 40 'a' ^ ":lib/tool_wiki.ml"));
+  expect "failed" "a post while the Board is not loaded" (source "board:p-0");
+  (match
+     Lib.Board_dispatch.init_jsonl ~base_path:dir
+       ~recipient_lookup:
+         (Lib.Recipient_lookup.make (fun _ ->
+            Ok (Result.to_option (Lib.Board.Agent_id.of_string "dave"))))
+       ()
+   with
+   | Ok () -> ()
+   | Error (Lib.Board_dispatch.Workspace_mismatch _ | Workspace_binding_refused _) ->
+     fail "the Board did not start");
+  let post visibility =
+    match
+      Lib.Board_dispatch.create_post ~author:"carol" ~title:"post" ~content:"@dave a finding"
+        ~post_kind:Lib.Board.Human_post ~visibility ()
+    with
+    | Ok post -> source ("board:" ^ Lib.Board.Post_id.to_string post.id)
+    | Error error -> fail (Lib.Board.Post_publication_failure.to_string error)
+  in
+  expect "refused" "a post nobody wrote" (source "board:p-0");
+  expect "refused" "a post only its recipient can read" (post Lib.Board.Direct);
+  expect "written" "a post everybody can read" (post Lib.Board.Internal);
+  let artifact =
+    let published =
+      let open Result.Syntax in
+      let* request =
+        Lib.Published_artifact.request_of_json
+          (`Assoc
+              [ "title", `String "Report"
+              ; "summary", `String "One line"
+              ; "format", `String "markdown"
+              ; "content", `String "report"
+              ])
+      in
+      Lib.Published_artifact_store.publish ~base_path:dir ~author:"carol" request
+      |> Result.map_error Lib.Published_artifact_store.error_message
+    in
+    match published with
+    | Ok ((artifact : Lib.Published_artifact.t), (_ : Lib.Published_artifact.revision)) ->
+      artifact.id
+    | Error detail -> fail detail
+  in
+  expect "written" "a published revision" (source ("artifact:" ^ artifact ^ "@1"));
+  expect "refused" "a revision not published yet" (source ("artifact:" ^ artifact ^ "@2"));
+  expect "refused" "an artifact nobody published"
+    (source ("artifact:artifact-" ^ String.make 32 'f' ^ "@1"))
 ;;
 
 let () =
@@ -1117,6 +1227,10 @@ let () =
     "wiki_resource_topic"
     [ ( "document contract"
       , [ test_case
+            "a new page names what can be read again"
+            `Quick
+            test_a_new_page_names_what_can_be_read_again
+        ; test_case
             "markdown index follows the tool contract"
             `Quick
             test_markdown_index_follows_the_tool_contract

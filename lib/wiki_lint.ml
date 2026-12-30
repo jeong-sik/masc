@@ -277,12 +277,9 @@ let page_findings ~media_exists ~artifact_exists graph ~has_unreadable page =
   let source_findings =
     match Wiki_graph.sources_of graph page with
     | None -> []
-    | Some { Wiki_sources.references; hearsay } ->
-      if references > 0
-      then []
-      else if hearsay > 0
-      then [ Hearsay_only { page } ]
-      else [ Missing_sources { page } ]
+    | Some { Wiki_sources.references = _ :: _; hearsay = _; unread = _ } -> []
+    | Some { Wiki_sources.references = []; hearsay; unread = _ } ->
+      if hearsay > 0 then [ Hearsay_only { page } ] else [ Missing_sources { page } ]
   in
   let orphan_findings =
     if Wiki_graph.incoming graph page > 0

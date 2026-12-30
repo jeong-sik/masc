@@ -714,6 +714,90 @@ let log_note_for_body (note : Line.t) = function
       | Line.Spans_lines -> "note must be one line"
       | Line.Outer_whitespace -> "note may not start or end with whitespace")
 
+(* A new page names something a reader can read again, and every reference it
+   names is there. Whether a reference supports what the page says is for its
+   readers. An address is not opened, and a repository is not looked into: this
+   workspace may have no copy of it. *)
+let check_reference ~base_path (reference : Wiki_sources.reference) =
+  match reference with
+  | Repo _ | Url _ -> Ok ()
+  | Artifact { id; revision } ->
+    (match Published_artifact_store.read_latest ~base_path ~id with
+     | Ok latest when revision <= latest.revision -> Ok ()
+     | Ok latest ->
+       Error
+         (`Workflow
+            (sprintf "source artifact:%s@%d is not published; its latest revision is %d" id
+               revision latest.revision))
+     | Error (Published_artifact_store.Missing | Invalid _) ->
+       Error (`Workflow (sprintf "source artifact:%s@%d is not published" id revision))
+     | Error ((Conflict _ | Unavailable _ | Commit_uncertain _) as error) ->
+       Error
+         (`Runtime
+            (sprintf "source artifact:%s@%d could not be read: %s" id revision
+               (Published_artifact_store.public_error_message error))))
+  | Board post ->
+    let post_id = Board_types.Post_id.to_string post in
+    (match Board_dispatch.started () with
+     | None -> Error (`Runtime (sprintf "source board:%s: the Board is not loaded" post_id))
+     | Some (_ : Board_dispatch.board_backend) ->
+       (match
+          Board_dispatch.read_post_for_evidence
+            ~reader:Masc_board_handlers.Board_access.Anonymous ~post_id
+        with
+        | Ok (_ : Board.post) -> Ok ()
+        | Error (Board.Read_invalid_id _ | Read_post_not_found _ | Read_comment_not_found _) ->
+          Error
+            (`Workflow (sprintf "source board:%s is not a post every reader can read" post_id))
+        | Error (Read_source_unavailable _ as unavailable) ->
+          Error
+            (`Runtime
+               (sprintf "source board:%s could not be read: %s" post_id
+                  (Board.show_board_error (Board.board_error_of_read_error unavailable))))))
+
+let check_sources ~base_path body =
+  let forms () =
+    String.concat "\n" (List.map (fun form -> "- " ^ form) Wiki_sources.forms)
+  in
+  match Wiki_sources.of_body body with
+  | { unread = _ :: _ as unread; references = _; hearsay = _ } ->
+    Error
+      (`Workflow
+         (sprintf "these lines under ## Sources do not read:\n%s\nWrite each as one of:\n%s"
+            (String.concat "\n" (List.map (fun line -> "- " ^ line) unread))
+            (forms ())))
+  | { unread = []; references = []; hearsay = _ } ->
+    Error
+      (`Workflow
+         (sprintf
+            "a new page needs a ## Sources section with at least one of these lines:\n%s\n\
+             What has nothing to read again belongs in keeper_memory_write."
+            (forms ())))
+  | { unread = []; references = _ :: _ as references; hearsay = _ } ->
+    List.fold_left
+      (fun checked reference ->
+         match checked with
+         | Error _ as refused -> refused
+         | Ok () -> check_reference ~base_path reference)
+      (Ok ()) references
+
+let already_exists page =
+  sprintf "page \"%s\" already exists. Read it and call masc_wiki_update to change it." page
+
+(* A page that is there is answered before its sources are, so that a writer
+   does not look for sources only to learn it. The look under the wiki lock
+   still decides. *)
+let resolve_sourced_body ~can_read_artifact_blob ~page ctx args =
+  let open Result.Syntax in
+  let* body_source = resolve_body_source ~can_read_artifact_blob ctx args in
+  let+ () =
+    match Unix.lstat (page_path ~base_path:ctx.base_path page) with
+    | st when st.Unix.st_kind = Unix.S_REG -> Error (`Workflow (already_exists page))
+    | (_ : Unix.stats) | exception Unix.Unix_error _ ->
+      check_sources ~base_path:ctx.base_path (body_text_of_source body_source)
+  in
+  body_source
+
 (* Create page.
    TEL-OK: the change is written to log.md by [write_page] and handed back to
    the caller; a second line here would restate it. *)
@@ -754,7 +838,7 @@ let handle_create ~can_read_artifact_blob ~tool_name ~start_time ctx args : Tool
   match sent with
   | Error message -> workflow_err ~tool_name ~start_time message
   | Ok (page, title, summary, author, source, tags) ->
-    (match resolve_body_source ~can_read_artifact_blob ctx args with
+    (match resolve_sourced_body ~can_read_artifact_blob ~page ctx args with
      | Error (`Workflow message) -> workflow_err ~tool_name ~start_time message
      | Error (`Runtime message) -> runtime_err ~tool_name ~start_time message
      | Ok body_source ->
@@ -767,11 +851,7 @@ let handle_create ~can_read_artifact_blob ~tool_name ~start_time ctx args : Tool
             let path = page_path ~base_path:ctx.base_path page in
             match Unix.lstat path with
             | st when st.Unix.st_kind = Unix.S_REG ->
-              workflow_err ~tool_name ~start_time
-                (sprintf
-                   "page \"%s\" already exists. Read it and call masc_wiki_update to \
-                    change it."
-                   page)
+              workflow_err ~tool_name ~start_time (already_exists page)
             | _ ->
               runtime_err ~tool_name ~start_time
                 (sprintf

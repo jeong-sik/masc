@@ -110,7 +110,7 @@ let test_wiki_follows_config_not_the_adopted_workspace () =
                [ "page", `String "keeper-workspace-doc"
                ; "title", `String "Keeper Workspace Doc"
                ; "summary", `String "Written through the keeper path"
-               ; "body", `String "written through the keeper path"
+               ; "body", `String "written through the keeper path\n\n## Sources\n- url:https://example.org/page\n"
                ; "source", `String "observation"
                ])
          with

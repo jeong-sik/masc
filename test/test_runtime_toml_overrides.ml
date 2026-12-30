@@ -144,7 +144,7 @@ let test_wiki_contents_switch_turns_the_wiki_paragraph_off () =
          (`Assoc
            [ "page", `String "pm-setlist"; "title", `String "Setlist"
            ; "summary", `String "Usual song order"; "source", `String "research"
-           ; "body", `String "page body" ]));
+           ; "body", `String "page body\n\n## Sources\n- url:https://example.org/page\n" ]));
   (match Keeper_wiki_contents.observe ~base_path with
    | Keeper_wiki_contents.Listed (_ :: _) -> ()
    | Listed [] | Unlisted _ | Off -> fail "the fixture wiki lists its page while the switch is on");

@@ -2298,10 +2298,12 @@ let wiki root name args =
   | Some result -> fail (Tool_result.message result)
   | None -> failf "no wiki tool %s" name
 
+let page_sources = "\n## Sources\n- url:https://example.org/page\n"
+
 let create_page ?(body = "body\n") root page =
   wiki root "masc_wiki_create"
     [ "page", `String page; "title", `String ("Title of " ^ page); "summary", `String "One line"
-    ; "source", `String "research"; "body", `String body ]
+    ; "source", `String "research"; "body", `String (body ^ page_sources) ]
 
 let update_page root page ~base_revision body =
   wiki root "masc_wiki_update"
@@ -2310,7 +2312,13 @@ let update_page root page ~base_revision body =
 let page_versions result =
   member "records" result |> Yojson.Safe.Util.to_list
   |> List.map (fun record ->
-    Printf.sprintf "%s r%d %S" (text "name" record) (Yojson.Safe.Util.to_int (member "revision" record)) (text "body" record))
+    let body = text "body" record in
+    let shown =
+      if String.ends_with ~suffix:page_sources body
+      then String.sub body 0 (String.length body - String.length page_sources)
+      else body
+    in
+    Printf.sprintf "%s r%d %S" (text "name" record) (Yojson.Safe.Util.to_int (member "revision" record)) shown)
 
 let read_wiki clock worker ?after ?since id =
   worker.listing := [ read ?after ?since id "wiki" ];
@@ -2390,7 +2398,7 @@ let test_a_since_read_of_the_wiki_compares_log_minutes () =
 
 let test_wiki_pages_hold_what_fits_the_frame () =
   with_installation ~declaration:wiki_granted (fun clock _config worker _ root ->
-    List.iter (fun page -> create_page ~body:(String.make 1500 'x') root page) [ "one"; "two"; "three" ];
+    List.iter (fun page -> create_page ~body:(String.make 1450 'x') root page) [ "one"; "two"; "three" ];
     worker.on_deliver := (fun arguments ->
       let result = member "result" arguments in
       if text "request_id" arguments = "x1" && member "complete" result = `Bool false then

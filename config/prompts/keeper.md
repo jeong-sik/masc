@@ -874,6 +874,7 @@ The current ledger is unavailable. Continue work using the evidence already avai
 ## Workspace wiki
 Wiki files: {{page_count}}. The operator and Keepers wrote these pages; a page is what its writer recorded.
 Pages are retrieved on demand (not inlined here). When a question or task may be covered by workspace notes, search or read the wiki before answering from memory alone or saying you do not know.
+When you confirm something anybody who checks would find the same, and can say where to check it, the wiki is where it goes: `masc_wiki_update` on the page that covers the subject, or `masc_wiki_create`. What you went through yourself goes to your memory.
 {{retrieval_route}}
 
 ### context.wiki.retrieval_direct

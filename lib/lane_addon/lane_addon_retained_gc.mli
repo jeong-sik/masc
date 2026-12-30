@@ -1,5 +1,5 @@
-(** Reachability-based garbage collection for retained Lane evidence blobs,
-    retained sequence nodes, and unclaimed [native-state] directories.
+(** Reachability-based garbage collection for retained Lane evidence blobs and
+    retained sequence nodes.
 
     No file is deleted by age alone ([no_wall_clock_death]): only digests
     unreachable from live records are eligible for deletion. The grace window
@@ -79,16 +79,3 @@ val delete :
     empties. A file that was written since stays ([protected_in_flight]).
     [domains] and [go_on] are those of {!choose}: [go_on] is asked before each
     file, and its [Error] ends the deletion and comes back. *)
-
-val prune_unclaimed_native_state :
-  lane_addons_root:string ->
-  claimed_owners:Lane_addon_worker_state.owner list ->
-  (string list, string) result
-(** Remove [<lane_addons_root>/native-state/<dir>] directories whose directory
-    name [<dir>] does not match {!Lane_addon_worker_state.native_entry_name}
-    for any owner in [claimed_owners], returning the removed directory names
-    in sorted order.
-
-    Returns [Ok []] when [native-state] does not exist. Refuses symlinks,
-    non-directory top-level entries, and entries or descendants not owned by
-    [Unix.geteuid ()], failing closed before removing any directory. *)

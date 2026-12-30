@@ -13,6 +13,7 @@ import {
   cableSignature,
   classifyCableSignal,
   evaluateGateState,
+  isPanelSeat,
   parseInJack,
   parseOutJack,
   type GateEvalContext,
@@ -104,7 +105,7 @@ function downstreamCablesFromTarget(
       return leavingBy('utility_fire')
     }
 
-    if ('panelPreset' in util) {
+    if (isPanelSeat(util)) {
       return leavingBy('utility_fire')
     }
 

@@ -7,6 +7,7 @@ import { validatePatchSlug } from '../../lib/patchbay-slug'
 import { Instructions, OrderField, orderLabel } from './patchbay-judges'
 import {
   collectionInputs,
+  isModelUtility,
   isPanelSeat,
   missingPanelBoundaries,
   panelStepProblem,
@@ -169,7 +170,7 @@ export function ModelSeats(props: Props) {
               응답 비교는 수집 결과 하나를 받아 구조화된 비교 결과를 만듭니다. 마지막 모듈 하나를 출력에 연결하세요.</span>
             <${AddModule} taken=${presets} onCreate=${props.onCreate} onAdd=${props.onAdd} />
           `}
-          ${seats.some((u) => 'modelSeat' in u) && html`
+          ${seats.some(isModelUtility) && html`
             <span>Claude Code와 Codex 같은 공식 클라이언트에는 웹 검색과 최대 출력 토큰 설정이 적용되지 않습니다.</span>
           `}
           ${presets.map((preset) => html`
@@ -195,7 +196,7 @@ export function ModelSeats(props: Props) {
                     ${stepRemovalControl(step, props)}
                   </div>
                   ${step.kind === 'COLLECT' ? html`<${Collection} step=${step} ...${props} />`
-                    : 'modelSeat' in step && (props.editable ? seatControls(step, props) : seatSummary(step))}
+                    : isModelUtility(step) && (props.editable ? seatControls(step, props) : seatSummary(step))}
                 </div>
               `)}
             </section>

@@ -12,8 +12,10 @@ import { channelFilterLabel, isChannelFilter, NO_CHANNEL_YET, type ChannelNames 
 import { effectFilterLabel, isEffectFilter } from './patchbay-effect-filter'
 import { GOAL_PHASES, parseCanonicalGoalPhase, type CanonicalGoalPhase as GoalPhase } from '../lib/goal-phase-tone'
 import {
+  inJack,
   isBlank,
   moduleAddrKey,
+  outJack,
   panelPorts,
   parseModuleAddr,
   splitInJack,
@@ -216,7 +218,7 @@ export function verdictSwitch(id: string): PatchbayUtility {
     branches: [`${verdictBranch.approved}=verdict:approved`, `${verdictBranch.rejected}=verdict:rejected`] }
 }
 
-export type ModelUtility = Extract<PatchbayUtility, { readonly modelSeat: PatchbayModelSeat }>
+export type ModelUtility = Extract<PatchbayUtility, { readonly kind: 'MODEL' | 'COMPARE' }>
 export type CollectUtility = Extract<PatchbayUtility, { readonly kind: 'COLLECT' }>
 export type PanelStep = ModelUtility | CollectUtility
 
@@ -244,7 +246,20 @@ export function panelStepProblem(
 }
 
 export function isPanelSeat(utility: PatchbayUtility | undefined): utility is PatchbayUtilityFields & PanelSeatBinding {
-  return utility !== undefined && 'panelPreset' in utility
+  switch (utility?.kind) {
+    case 'PANEL_INPUT':
+    case 'MODEL':
+    case 'COLLECT':
+    case 'COMPARE':
+    case 'PANEL_OUTPUT': return true
+    case 'GATE':
+    case 'SWITCH':
+    case undefined: return false
+  }
+}
+
+export function isModelUtility(utility: PatchbayUtility): utility is ModelUtility {
+  return utility.kind === 'MODEL' || utility.kind === 'COMPARE'
 }
 
 /** Disabled drafts can contain just part of a model graph. Keep every existing jack when completing one. */
@@ -1201,17 +1216,18 @@ export function collectionInputs(
   utilities: readonly PatchbayUtility[],
   cables: readonly PatchbayCable[],
 ): { answers: string[]; original: boolean } {
+  const target = inJack(moduleAddrKey({ kind: 'utility', id: collector.id }), 'trigger')
   const byJack = new Map(utilities.filter(isPanelSeat)
     .filter((u) => u.panelPreset === collector.panelPreset)
-    .map((u): [string, typeof u] => [`utility:${u.id}.out.fire`, u]))
+    .map((u): [string, typeof u] => [outJack(moduleAddrKey({ kind: 'utility', id: u.id }), 'fire'), u]))
   const answers = new Set<string>()
   let original = false
   for (const cable of cables) {
-    if (cable.toJack !== `utility:${collector.id}.in.trigger`) continue
+    if (cable.toJack !== target) continue
     const source = byJack.get(cable.fromJack)
     if (!source) continue
     if (source.kind === 'PANEL_INPUT') original = true
-    if ('modelSeat' in source) answers.add(source.id)
+    if (isModelUtility(source)) answers.add(source.id)
   }
   return { answers: [...answers], original }
 }
@@ -1754,7 +1770,7 @@ export function renderPatchToml(patch: PatchbayPatch): string {
         lines.push(`kind = ${quoteTomlString(util.kind.toLowerCase())}`)
         lines.push(`preset = ${quoteTomlString(util.panelPreset)}`)
         if (util.kind === 'COLLECT') lines.push(`min_answered = ${util.minAnswered}`)
-        if ('modelSeat' in util) {
+        if (isModelUtility(util)) {
           const { order, instructions, webTools, maxOutputTokens, timeoutS } = util.modelSeat
           if (order !== null) lines.push(`order = ${quoteTomlString(order)}`)
           lines.push(`instructions = ${quoteTomlString(instructions)}`, `web_tools = ${webTools}`)

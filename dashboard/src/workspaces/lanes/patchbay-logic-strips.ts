@@ -162,7 +162,7 @@ export function UtilityStrip(props: UtilityStripProps) {
     >
       <div className="pb-strip-body" data-pb-zone="top-control">
         <div className="pb-strip-kicker-row">
-          <span className="pb-kicker">${utilityKindLabel(util.kind)}${'panelPreset' in util && ` · ${util.panelPreset}`}</span>
+          <span className="pb-kicker">${utilityKindLabel(util.kind)}${isPanelSeat(util) && ` · ${util.panelPreset}`}</span>
           <div className="pb-strip-head-actions">
             ${foldButton({
               testId: `pb-expand-util-${util.id}`,

@@ -1,6 +1,8 @@
 // From dashboard/: agent-check -- pnpm exec tsx e2e/theme-gallery.mjs
 // One browser process. Each journey and viewport has its own storage and media.
 import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -62,6 +64,7 @@ const fixtures = await themeFixtures()
 process.env.MASC_DASHBOARD_PROXY_TARGET = fixtures.origin
 let vite
 let browser
+let output,outputDone
 const errors = []
 
 async function capture(page, name, { keepMotion = false } = {}) {
@@ -417,7 +420,177 @@ try {
   // Share the full browser process, with a fresh context for each journey.
   const testPush = values.built && engine === chromium && !values.constitution
   const channel = testPush ? 'chromium' : undefined
-  browser = await engine.launch({ headless: !values.headed, channel })
+  const hostedAudio = engine === firefox && process.env.GITHUB_ACTIONS === 'true'
+    && process.platform === 'linux' && process.env.RUNNER_ENVIRONMENT === 'github-hosted'
+  if (hostedAudio) {
+    execFileSync('bash', ['-ec', `
+      echo Existing-output
+      ls -ld /dev/snd || true
+      pactl info || true
+      if ! command -v pulseaudio || ! command -v pactl; then
+        sudo -n apt-get install -y --no-install-recommends --no-remove pulseaudio pulseaudio-utils
+      fi
+      if ! pactl info >/dev/null 2>&1; then
+        pulseaudio --start --exit-idle-time=-1 --log-target=stderr
+      fi
+      pactl load-module module-null-sink sink_name=StudioCI rate=48000 channels=2
+      pactl set-default-sink StudioCI
+      pactl list short sinks
+    `], {stdio:'inherit'})
+    process.env.PULSE_SINK = 'StudioCI'
+    output=spawn('pacat',['--playback','--raw','--format=s16le','--rate=48000','--channels=2','--latency-msec=20','--device=StudioCI','/dev/zero'],{stdio:['ignore','ignore','inherit']})
+    outputDone=once(output,'close')
+    await once(output,'spawn')
+    console.info('Virtual audio sink with an active silent client')
+  }
+  const headless=hostedAudio || !values.headed
+  browser = await engine.launch({ headless, channel })
+  if (hostedAudio) {
+    const reset=()=>setTimeout(()=>{
+      console.error('Firefox did not progress for 150s; stopping this browser')
+      process.exitCode=1
+      setTimeout(()=>process.exit(1),15000).unref()
+      try {
+        execFileSync('bash',['-c',`date; free -m; df -h /dev/shm; pactl list short sinks; pactl list short sink-inputs
+          ps -e -o pid,ppid,comm,stat,wchan:23,etimes,%cpu,rss --sort=-rss|head -22
+          ps -Te -o pid,tid,comm,wchan:23,stat,pcpu --sort=-pcpu|grep -Ei 'Audio|Firefox|Thread|Media|Content|Compositor|pulse'|head -65`],{stdio:'inherit',timeout:5000})
+      }catch{}
+      browser.close().catch(console.error)
+    },150000).unref()
+    let watchdog=reset()
+    const info=console.info
+    console.info=(...args)=>{if (args[0]!=='DAW_BEGIN')watchdog.refresh();info(...args)}
+    browser.on('disconnected',()=>{clearTimeout(watchdog);console.info=info})
+  }
+  if (engine === firefox) {
+    const diagnostics = await browser.newContext()
+    try {
+      const page = await diagnostics.newPage()
+      await page.route(origin + '/audio-check', route => route.fulfill({contentType:'text/html',body:'<button>Start</button>'}))
+      await page.goto(origin + '/audio-check')
+      await page.evaluate(() => {
+        document.querySelector('button').onclick = () => {
+          const audio = new AudioContext()
+          const source = audio.createBufferSource()
+          source.buffer = audio.createBuffer(1,audio.sampleRate,audio.sampleRate)
+          source.connect(audio.destination)
+          source.start()
+          window.clock = {audio, initial:audio.state, start:audio.currentTime}
+          audio.resume().catch(e => {window.clock.reason=e.message})
+        }
+      })
+      await page.click('button')
+      console.log('FIREFOX_OUTPUT', JSON.stringify(await page.evaluate(async () => {
+        const since=performance.now()
+        while (window.clock.audio.currentTime===0 && performance.now()-since<6000) {
+          await new Promise(resolve=>requestAnimationFrame(resolve))
+        }
+        const {audio,initial,start,reason} = window.clock
+        const result = {initial, current:audio.state, reason, start, end:audio.currentTime, wakeMs:performance.now()-since, rate:audio.sampleRate,
+          outputs:(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audiooutput').length}
+        await Promise.race([audio.close(), new Promise(resolve => setTimeout(resolve,1000))])
+        return result
+      })))
+    } finally { await diagnostics.close() }
+  }
+  if(hostedAudio) {
+    const {readdir,readFile}=await import('node:fs/promises')
+    const folder=new URL('../../assets/dashboard/assets/',import.meta.url)
+    const names=await readdir(folder)
+    const asset=async re=>{
+      const list=names.filter(n=>re.test(n))
+      assert.equal(list.length,1)
+      return readFile(new URL(list[0],folder))
+    }
+    const bytes=await asset(/^masc-sound-.*\.wasm$/)
+    const real=await asset(/^worklet-.*\.js$/)
+    const tester=`
+class Quiet extends AudioWorkletProcessor {
+  constructor({processorOptions:{program}}) {
+    super()
+    this.port.postMessage({kind:"constructor"})
+    if(program){
+      const wasm=program instanceof WebAssembly.Module?program:new WebAssembly.Module(program)
+      this.port.postMessage({kind:"module"})
+      const p=this.p=new WebAssembly.Instance(wasm)
+      this.handle=p.exports.sound_new(sampleRate)
+      this.port.postMessage({kind:"instance"})
+    }
+    this.count=0
+  }
+  process(_,output) {
+    if(this.p)this.p.exports.sound_render(this.handle,output[0][0].length)
+    if(++this.count===8)this.port.postMessage({kind:"ready"})
+    return true
+  }
+}
+registerProcessor('quiet',Quiet)`
+    const experiment=async mode=>{
+       const isolated=await browser.newContext()
+       const p=await isolated.newPage()
+       p.setDefaultTimeout(30000)
+       p.on('console',e=>console.log('SOUND_POINT',mode,e.text().slice(0,197)))
+       p.on('crash',()=>console.error('SOUND_CRASH',mode))
+       p.on('pageerror',e=>console.error('SOUND_ERROR',mode,e.message))
+       await p.route(origin+'/test/*',async route=>{
+         const path=new URL(route.request().url()).pathname
+         if(path==='/test/wasm')return route.fulfill({contentType:'application/wasm',body:bytes})
+         if(path==='/test/engine.js')return route.fulfill({contentType:'text/javascript',body:mode==='shipped'?real:tester})
+         return route.fulfill({contentType:'text/html',body:'<button>Audio device</button>'})
+       })
+       await p.goto(origin+'/test/start')
+       await p.evaluate(async mode=>{
+         const context=new AudioContext({latencyHint:'playback'})
+         await context.suspend()
+         const raw=await (await fetch('/test/wasm')).arrayBuffer()
+         const program=mode==='precompiled'?await WebAssembly.compile(raw):mode==='native'?null:raw
+         window.sample={status:'pending',steps:[]}
+         const mark=(label)=>{window.sample.steps.push([label,context.currentTime]);console.info(label,context.currentTime)}
+         document.querySelector('button').onclick=async()=>{
+           try{
+             mark('resume')
+             await Promise.all([context.resume(),context.audioWorklet.addModule('/test/engine.js')])
+             mark('module-loaded')
+             const name=mode==='shipped'?'masc-music-player':'quiet'
+             const node=window.node=new AudioWorkletNode(context,name,{numberOfInputs:0,outputChannelCount:[2],processorOptions:{program}})
+             mark('node-ready')
+             node.port.onmessage=async({data})=>{
+               mark('received-'+data.kind)
+               if(data.kind==='ready'||data.kind==='silent'){
+                 await context.suspend()
+                 mark('suspended')
+                 await context.close()
+                 window.sample.status='completed'
+               }
+               if(data.kind==='failed')window.sample.status='failed'
+             }
+             node.onprocessorerror=()=>{window.sample.status='processorerror'}
+             node.connect(context.destination)
+             mark('connected')
+           }catch(error){window.sample.status=error.name;window.sample.why=error.message;mark('error-'+error.name)}
+         }
+       },mode)
+       console.info('SOUND_START',mode)
+       await p.click('button')
+       await p.waitForFunction(()=>window.sample.status!=='pending')
+       const sample=await p.evaluate(()=>window.sample)
+       console.info('SOUND_DONE '+JSON.stringify({mode,bytes:bytes.length,...sample}))
+       await isolated.close()
+       return sample
+    }
+    for(const mode of ['native','precompiled','raw','shipped','shipped','shipped']){
+       let done
+       const watchdog=setTimeout(()=>{
+         console.error('SOUND_WATCHDOG '+mode)
+         try{execFileSync('bash',['-c','ps -eLo pid,tid,comm:19,wchan:27,stat,pcpu|grep -Ei "Web Content|[Aa]udio|[Mm]edia|[Ff]irefox|pulse|wasm|ThreadPool" |head -65'],{stdio:'inherit',timeout:3500})}catch{}
+         process.exitCode=1
+         browser.close().catch(console.error)
+         setTimeout(()=>process.exit(1),4000).unref()
+       },25000)
+       try{done=await experiment(mode)}finally{clearTimeout(watchdog)}
+       if(mode!=='precompiled')assert.equal(done.status,'completed')
+    }
+  }
   // The built worker is a separate entry point. Keep it out of every
   // screenshot context and use Chromium's local push event for this check.
   if (testPush) {
@@ -475,7 +648,7 @@ try {
   )
   const runtime = {
     browser: engine.name(), channel, version: browser.version(), platform: process.platform, arch: process.arch,
-    built: Boolean(values.built), headed: Boolean(values.headed), journeys: walked,
+    built: Boolean(values.built), headed: !headless, journeys: walked,
   }
   console.info('Theme browser', runtime)
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
@@ -531,6 +704,11 @@ try {
   assert.deepEqual({ missing: [...fixtures.missing], errors }, { missing: [], errors: [] },
     'Check the example responses and the browser scenarios')
 } finally {
+  if(output){
+    if(output.exitCode!==null||output.signalCode)process.exitCode=1
+    else output.kill('SIGTERM')
+    await outputDone
+  }
   await browser?.close()
   fixtures.close()
   await vite?.close()

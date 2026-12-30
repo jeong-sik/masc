@@ -73,10 +73,26 @@ export async function checkLesson(page, app, directory) {
     await filled
   }
   const bar = async number => {
+    await app.evaluate(root=>{
+      window.__lessonClicks=[]
+      if(window.__listens)return
+      window.__listens=true
+      const id=n=>n?.dataset?.tool||n?.dataset?.edit||n?.dataset?.el||n?.nodeName
+      for(const event of ['pointerdown','focusout','focusin','pointerup','click','submit','toggle']){
+        document.addEventListener(event,e=>{
+          const menu=root.querySelector('[data-tool=jump]')
+          window.__lessonClicks.push([event,id(e.target),id(e.relatedTarget),id(document.activeElement),!!menu?.open,
+             root.querySelector('[data-tool=from]')?.value,root.querySelector('[data-tool=until]')?.value])
+        },true)
+      }
+    })
     await open(tool('jump'))
     await tool('from').fill(String(number))
     await tool('until').fill('')
     await tool('chooseBars').locator('button[type=submit]').click()
+    const events=await page.evaluate(()=>window.__lessonClicks)
+    console.info('BAR_NAV '+JSON.stringify({number,events}))
+    assert(events.some(e=>e[0]==='submit'&&e[1]==='chooseBars'),JSON.stringify(events))
     await tool('scope').filter({ hasText: number + '마디' }).waitFor()
     assert(!await tool('jump').evaluate(menu => menu.open))
     // A picked note already displays the same bar number. Jumping to

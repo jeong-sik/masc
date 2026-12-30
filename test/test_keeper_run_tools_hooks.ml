@@ -2085,13 +2085,17 @@ let test_lost_command_replies_retain_their_observations () =
        Eio_main.run @@ fun env ->
        Fs_compat.set_fs (Eio.Stdenv.fs env);
        Log.init ~base_path ();
-       let keeper_name = "command-observer" in
+       let keeper_name = "command-observer" and trace_id = "command-trace" and keeper_turn_id = 5 in
+       (* The row writer reads the active run's cell. Invocation.turn is
+          local to Agent Core, so the recent-turn index cannot use it. *)
+       let turn_ctx_cell = Log.create_turn_ctx_cell () in
+       Log.set_turn_context ~cell:turn_ctx_cell ~trace_id ~session_id:trace_id
+         ~turn:1 ~keeper_turn_id ();
        let hooks =
          Masc.Keeper_hooks_agent_core.make_hooks
            ~config:(Masc.Workspace.default_config base_path)
            ~meta_ref:(ref (make_meta keeper_name))
-           ~turn_ctx_cell:(Log.create_turn_ctx_cell ())
-           ~trace_id:"command-trace" ~keeper_turn_id:5 ()
+           ~turn_ctx_cell ~trace_id ~keeper_turn_id ()
        in
        let post = Option.get hooks.Agent_core.Hooks.post_tool_use in
        let emit planned_index disposition result =
@@ -2102,6 +2106,7 @@ let test_lost_command_replies_retain_their_observations () =
              ~schedule:{ planned_index; batch_index=planned_index; batch_size=1;
                          execution_mode=Agent_core.Tool_contract.Serial }
          in
+         let execution_id = Masc.Keeper_tool_invocation.execution_id invocation in
          Masc.Keeper_tool_invocation.carry invocation (fun carried ->
            { carried with disposition = Some disposition
            ; execution_evidence = Some (`Assoc [Command.evidence_field result]) });
@@ -2109,25 +2114,31 @@ let test_lost_command_replies_retain_their_observations () =
            { invocation; tool_name="Execute"; input=`Assoc []
            ; output=Error { Agent_core.Types.message="no reply"; recoverable=false
                           ; error_class=Some Agent_core.Types.Unknown }
-           ; result_bytes=8; duration_ms=1. }))
+           ; result_bytes=8; duration_ms=1. }));
+         Ids.Execution_id.to_string execution_id
        in
-       emit 0 (Tool_result.Completed ()) (Process (Unix.WEXITED 0));
-       emit 1 (Tool_result.Failed Tool_result.Dependency_unavailable) Effect_unknown;
+       let first = emit 0 (Tool_result.Completed ()) (Process (Unix.WEXITED 0)) in
+       let second = emit 1 (Tool_result.Failed Tool_result.Dependency_unavailable) Effect_unknown in
+       check bool "a repeated provider id still has two executions" false (String.equal first second);
        let rows = match Log.read_recent ~keeper_name () with
          | Ok rows -> rows
          | Error (Log.Index_unavailable detail) -> fail detail
        in
-       let calls = Actions.turns_of_rows ~keeper_name ~max_turns:1 rows
-                   |> List.concat_map (fun (turn : Actions.turn) -> turn.calls) in
-       let results = List.filter_map (fun (call : Actions.call) ->
+       check int "both errors reached the ledger" 2 (List.length rows);
+       let calls = match Actions.turns_of_rows ~keeper_name ~max_turns:1 rows with
+         | [ turn ] ->
+           check int "the Keeper's absolute turn owns the replies" keeper_turn_id turn.turn_id;
+           turn.calls
+         | _ -> fail "missing turn for the two failed replies"
+       in
+       let results = List.map (fun (call : Actions.call) ->
          match call.outcome with
-         | Command_call { result; reply_failed=true; _ } -> Some result
-         | _ -> None) calls in
-       check int "two errors, each with its own command observation" 2 (List.length results);
+         | Command_call { result; reply_failed=true; execution_id=Some id } -> id, result
+         | _ -> fail "a lost reply did not carry its execution and command result") calls in
        check bool "the first process finished before projection failed" true
-         (List.mem (Command.Process (Unix.WEXITED 0)) results);
+         (List.assoc_opt first results = Some (Command.Process (Unix.WEXITED 0)));
        check bool "lost transport was never a refusal" true
-         (List.mem Command.Effect_unknown results))
+         (List.assoc_opt second results = Some Command.Effect_unknown))
 ;;
 
 let rejected_rows_for ?on_tool_result_ready ?(tool_name = "keeper_broadcast") ~stage () =

@@ -97,12 +97,11 @@ let direct_line_role_to_label = function
   | Tool_call | Delegation_receipt -> "tool_call"
 
 let statement (row : Keeper_chat_store.chat_message) =
-  match row.surface with
-  | Some (Surface_ref.Dashboard _) ->
-      let waiting = Option.bind row.delivery_provenance
-          Keeper_chat_delivery_identity.request_before_approval in
-      if Option.is_some row.turn_ref && Option.is_some waiting then Before_approval else Quoted
-  | Some (Slack _ | Discord _ | Agent | Broadcast | Webhook _ | Gate _) | None -> Quoted
+  (* Connector replies already in the regular preview share the same
+     persistence contract. No extra connector history is selected here. *)
+  let waiting = Option.bind row.delivery_provenance
+      Keeper_chat_delivery_identity.request_before_approval in
+  if Option.is_some row.turn_ref && Option.is_some waiting then Before_approval else Quoted
 ;;
 
 (* An operator's reply is an assistant row the Discord reply route writes: the

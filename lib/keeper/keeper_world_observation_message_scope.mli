@@ -57,7 +57,7 @@ val pairs_of_kind : pending_kind -> pending_message list -> (string * string) li
 val has_kind : pending_kind -> pending_message list -> bool
 
 type statement = Quoted | Before_approval
-(** A dashboard quote can precede an approval wait. Neither case
+(** A quote on any channel can precede an approval wait. Neither case
     establishes an action's outcome or the current gate state. *)
 
 type assistant_line =

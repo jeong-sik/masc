@@ -135,6 +135,29 @@ let earlier_pause () =
   Alcotest.(check bool) "a restored pause with identical words is still pre-approval" true
     (reply_role lines = MS.Previous_dashboard_assistant MS.Before_approval)
 
+let connector_pause () =
+  let slack = Masc.Surface_ref.Slack
+      { team_id = Some "T1"; channel_id = "C1"; channel_name = None; thread_ts = None } in
+  let recent key =
+    with_chat @@ fun ~user:_ ~answer ~clear:_ ~activity:_ ~ask ->
+    answer key slack 1;
+    ask "next:782"
+  in
+  let normal = recent (failure_key "prior") and paused = recent (pause "waiting") in
+  Alcotest.(check bool) "the existing Slack quote has pre-approval evidence" true
+    (reply_role paused = MS.Assistant (MS.Own_line MS.Before_approval));
+  Alcotest.(check (list string)) "the submitted text is identical" (contents normal) (contents paused);
+  Alcotest.(check bool) "the model can distinguish the two records" false
+    (String.equal (MS.render_recent_direct_conversation_context normal)
+                  (MS.render_recent_direct_conversation_context paused));
+  with_chat @@ fun ~user ~answer ~clear:_ ~activity ~ask ->
+  user (Some owner) dashboard "prior" question;
+  answer (pause "waiting") slack 1;
+  activity ();
+  let values = contents (ask "next:782") in
+  Alcotest.(check bool) "a connector pause cannot complete a dashboard pair" false
+    (List.mem question values || List.mem response values)
+
 let no_replayed_input () =
   let prior = Keeper_chat_operation.Operation_id.of_string "prior" |> Result.get_ok in
   let run ~goes_on ~other_inputs =
@@ -196,4 +219,6 @@ let suites =
         `Quick no_unverified_exchange
     ; Alcotest.test_case "approval timing survives a long gap" `Quick earlier_pause
     ; Alcotest.test_case "a continuation never revives its own input" `Quick no_replayed_input
-    ; Alcotest.test_case "unreadable records end the lookback" `Quick interrupted_read ] ]
+    ; Alcotest.test_case "unreadable records end the lookback" `Quick interrupted_read
+    ; Alcotest.test_case "existing connector quotes keep timing without widening history"
+        `Quick connector_pause ] ]

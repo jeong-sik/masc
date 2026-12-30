@@ -1145,6 +1145,19 @@ jobs:
               allow_patterns=["LICENSE","config.json","onnx/*","voice_styles/*.json"])
           (dst.parent/"proof"/"model.txt").write_text("Supertone/supertonic-3 "+version+"\n")
           PY
+      - name: Route the disposable receiver to its own virtual sound device
+        if: inputs.target == 'radio-feature'
+        run: |
+          set -euo pipefail
+          sudo timeout 180 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends pulseaudio pulseaudio-utils
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=masc_listener channels=2 rate=48000
+          pactl set-default-sink masc_listener
+          pactl set-sink-volume masc_listener 100%
+          echo "PULSE_SINK=masc_listener" >> "$GITHUB_ENV"
+          pactl list short sinks > "$RUNNER_TEMP/proof/devices.txt"
+          pactl list short sources >> "$RUNNER_TEMP/proof/devices.txt"
+          grep -F 'masc_listener.monitor' "$RUNNER_TEMP/proof/devices.txt"
       - name: Exercise live handover or public stage and replay
         env:
           PROBE: ${{ inputs.target }}

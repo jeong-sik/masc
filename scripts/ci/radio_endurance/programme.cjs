@@ -7,7 +7,7 @@ const assert=require("node:assert/strict");
 const [origin,out,total,site]=process.argv.slice(2);
 const pipe=readline.createInterface({input:process.stdin});
 async function main(){
-  const browser=await chromium.launch();
+  const browser=await chromium.launch(site?{ignoreDefaultArgs:["--mute-audio"]}:{});
   const context=await browser.newContext({locale:"ko-KR",viewport:{width:1400,height:1060},serviceWorkers:"block"});
   const desk=await context.newPage();
   const errors=[],actions=[];

@@ -108,7 +108,7 @@ def compare(lines,audio,preset):
 async def exercise():
     t=MultiChannelWebReceiverTests()
     await t.asyncSetUp()
-    console=recorder=upstream=relay=None
+    console=recorder=upstream=relay=sink=None
     routes=[]
     air_times=[]
     try:
@@ -158,6 +158,15 @@ async def exercise():
             console.stdin.write((name+"\n").encode())
             await console.stdin.drain()
         await expect("ready")
+        if extended:
+            assert os.environ["PULSE_SINK"]=="masc_listener"
+            with (out/"sink.pcm").open("wb") as fd:
+                sink=await asyncio.create_subprocess_exec("parec","--raw","--device=masc_listener.monitor",
+                    "--format=s16le","--channels=1","--rate=48000","--latency-msec=30",stdout=fd)
+            ready=time.monotonic()
+            while (out/"sink.pcm").stat().st_size<48000:
+                assert sink.returncode is None and time.monotonic()-ready<9
+                await asyncio.sleep(.1)
         data=[]
         async with aiohttp.ClientSession() as client:
             async def sample():
@@ -193,11 +202,20 @@ async def exercise():
                     if extended:
                         routes=[asyncio.create_task(feature.receive(out,t.port,length,k)) for k in ("srt","rtmp")]
                 await asyncio.sleep(.45)
+                if sink and line["index"] in (0,5,11):
+                    clients=await asyncio.to_thread(subprocess.check_output,["pactl","list","short","sink-inputs"])
+                    (out/("devices-"+str(line["index"])+".txt")).write_bytes(clients)
                 s=await sample()
                 assert s["output"]["state"]=="live" and s["output"]["sound"]=="air",s
             assert await asyncio.wait_for(recorder.wait(),max(length*2,110))==0
             if routes:await asyncio.gather(*routes)
             s=await sample()
+            if sink:
+                assert sink.returncode is None
+                sink.terminate()
+                terminated=await asyncio.wait_for(sink.wait(),5)
+                (out/"tap-exit.txt").write_text(str(terminated)+"\n")
+                print('monitor recorder stopped on request',terminated,flush=True)
             await send("finish")
             assert await asyncio.wait_for(console.wait(),32)==0
             assert s["output"]["slate_frames"]==0,s
@@ -205,16 +223,20 @@ async def exercise():
         if extended:
             import edition
             await asyncio.to_thread(edition.listener,out)
+            import outside
+            await asyncio.to_thread(outside.compare,out)
             await asyncio.to_thread(feature.verify,out)
             await asyncio.to_thread(edition.captions,out)
             mobile=feature.read(out/"mobile.json")
             assert mobile["selected"]==len(turns),mobile["turns"]
             assert not mobile["programmeGaps"],mobile["programmeGaps"]
+            monitor=feature.read(out/"output-comparison.json")["summary"]
+            assert monitor["count"]>len(turns) and monitor["scores_above_094"]==monitor["count"],monitor
     finally:
         if routes:
             for job in routes:job.cancel()
             await asyncio.gather(*routes,return_exceptions=True)
-        for proc in [recorder,console]:
+        for proc in [sink,recorder,console]:
             if proc is not None and proc.returncode is None:
                 proc.terminate()
                 try:await asyncio.wait_for(proc.wait(),4)

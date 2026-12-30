@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import * as engine from '@coderline/alphatab'
+import { wheel } from './theme-music-interaction.mjs'
 
 const tracks = 12, measures = 64
 function project(title) {
@@ -155,32 +156,26 @@ async function checkTabJump(editor, pick, directory) {
 
 async function checkTrackScroll(page, pick, directory) {
   const scroll = pick('overview').locator('[data-overview=scroll]')
-  const viewport = await scroll.elementHandle()
-  try {
-    const last = scroll.locator('[data-overview=cell][data-track="' + (tracks - 1) + '"][data-bar="1"]')
-    await scroll.hover()
-    const length = await scroll.evaluate(el => el.scrollHeight - el.clientHeight)
-    assert(length > 0)
-    await page.mouse.wheel(0, length + 1)
-    await page.waitForFunction(el => el.scrollTop + el.clientHeight >= el.scrollHeight - 1, viewport)
-    await last.waitFor({ state: 'attached' })
-    const hit = () => last.evaluate(el => {
-      const bounds = el.getBoundingClientRect()
-      const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2
-      return { x, y, top: el.closest('[data-overview=scroll]').scrollTop,
-        visible: el.contains(document.elementFromPoint(x, y)) }
-    })
-    const before = await hit()
-    assert(before.visible)
-    await page.mouse.click(before.x, before.y)
-    assert.equal(await pick('track').inputValue(), String(tracks - 1))
-    assert.equal(await pick('bar').inputValue(), '2')
-    assert.equal(await last.getAttribute('aria-current'), 'true')
-    const after = await hit()
-    assert.deepEqual(after, before)
-    await scroll.screenshot({ path: join(directory, 'desktop-gp-track-end.png') })
-    await page.mouse.wheel(0, -length - 1)
-    await page.waitForFunction(el => el.scrollTop < 1, viewport)
-    console.info('GP last track', { tracks, before, after, home: await scroll.evaluate(el => el.scrollTop) })
-  } finally { await viewport.dispose() }
+  const last = scroll.locator('[data-overview=cell][data-track="' + (tracks - 1) + '"][data-bar="1"]')
+  const length = await scroll.evaluate(el => el.scrollHeight - el.clientHeight)
+  assert(length > 0)
+  await wheel(page, scroll, length + 1)
+  await last.waitFor({ state: 'attached' })
+  const hit = () => last.evaluate(el => {
+    const bounds = el.getBoundingClientRect()
+    const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2
+    return { x, y, top: el.closest('[data-overview=scroll]').scrollTop,
+      visible: el.contains(document.elementFromPoint(x, y)) }
+  })
+  const before = await hit()
+  assert(before.visible)
+  await page.mouse.click(before.x, before.y)
+  assert.equal(await pick('track').inputValue(), String(tracks - 1))
+  assert.equal(await pick('bar').inputValue(), '2')
+  assert.equal(await last.getAttribute('aria-current'), 'true')
+  const after = await hit()
+  assert.deepEqual(after, before)
+  await scroll.screenshot({ path: join(directory, 'desktop-gp-track-end.png') })
+  const [home] = await wheel(page, scroll, -length - 1)
+  console.info('GP last track', { tracks, before, after, home })
 }

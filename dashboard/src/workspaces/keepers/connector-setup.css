@@ -17,7 +17,7 @@
   overflow: hidden;
   background: var(--bg-1);
   color: var(--fg-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-3);
   font-size: var(--fs-14);
@@ -31,7 +31,7 @@
   outline-offset: 1px;
 }
 .cs-panel svg { flex: none; }
-.cs-header { padding: var(--sp-3) var(--cs-pad); border-bottom: 1px solid var(--line-1); }
+.cs-header { padding: var(--sp-3) var(--cs-pad); border-bottom: 1px solid var(--line-quiet); }
 .cs-title, .cs-search, .cs-groups, .cs-item, .cs-section h3, .cs-keeper, .cs-keeper :is(a, button), .cs-empty {
   display: flex;
   align-items: center;
@@ -55,7 +55,7 @@
   margin-block: var(--sp-3);
   color: var(--fg-2);
   background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--radius-md);
 }
 .cs-search:focus-within {
@@ -85,11 +85,16 @@
 .cs-item, .cs-keeper select, .cs-keeper :is(button, a) {
   padding: var(--sp-3);
   color: var(--fg-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-1);
   border-radius: var(--radius-lg);
   font-size: var(--fs-13);
   min-height: 44px;
+}
+.cs-keeper select {
+  border-color: var(--input-edge-border);
+  background: var(--input-bg);
+  color: var(--input-fg);
 }
 .cs-item { justify-content: space-between; overflow-wrap: anywhere; }
 .cs-item strong { font-weight: 590; }

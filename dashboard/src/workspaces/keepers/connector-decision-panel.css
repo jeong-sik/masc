@@ -9,11 +9,16 @@
   font: inherit;
   color: inherit;
   background: var(--bg-1);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-sm);
   padding: var(--sp-2) var(--sp-3);
   min-width: 0;
   box-sizing: border-box;
+}
+.ct-decision :is(input, textarea) {
+  border-color: var(--input-edge-border);
+  background: var(--input-bg);
+  color: var(--input-fg);
 }
 .ct-decision :is(button, summary, a) { cursor: pointer; }
 .ct-decision button:disabled { cursor: default; }
@@ -115,7 +120,7 @@
 .ct-outcome[data-state="withdrawn"] { color: var(--ct-muted); }
 
 .ct-recorded { margin-top: var(--sp-3); }
-.ct-recorded-pair { border-top: 1px solid var(--line-1); padding-block: var(--sp-2); }
+.ct-recorded-pair { border-top: 1px solid var(--line-quiet); padding-block: var(--sp-2); }
 .ct-recorded-pair .ct-selection {
   display: inline-flex;
   align-items: center;
@@ -133,7 +138,7 @@
   flex-direction: column;
   align-items: flex-start;
   gap: var(--sp-1);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   padding-block: var(--sp-2);
   font-size: var(--fs-13);
 }
@@ -151,7 +156,7 @@
   gap: var(--sp-2);
   margin: var(--sp-2) 0;
   padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-sm);
   background: var(--bg-2);
 }

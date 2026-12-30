@@ -5,7 +5,7 @@
   flex: none;
   gap: var(--sp-5);
   padding-inline: var(--sp-4);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   overflow-x: auto;
   overscroll-behavior-inline: contain;
   scrollbar-width: none;
@@ -52,7 +52,7 @@
   gap: var(--sp-2);
   padding: var(--sp-3) var(--sp-4);
   background: var(--bg-1);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
 }
 .cf-bar h1 { margin: 0; font-size: var(--fs-16); font-weight: 700; letter-spacing: -.02em; }
 .cf-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); margin-inline-start: auto; }
@@ -89,7 +89,7 @@
 :root[data-reduce-motion="on"] .cf-view .cf-waiting { animation: none; }
 .cf-news { color: var(--info-fg); font-size: var(--fs-12); font-weight: 700; font-variant-numeric: tabular-nums; }
 
-.cf-faces { display: flex; gap: var(--sp-1); overflow-x: auto; padding: var(--sp-3); border-bottom: 1px solid var(--line-1); }
+.cf-faces { display: flex; gap: var(--sp-1); overflow-x: auto; padding: var(--sp-3); border-bottom: 1px solid var(--line-quiet); }
 .cf-faces button {
   flex: none;
   width: 76px;
@@ -119,7 +119,7 @@
   grid-template-columns: 40px minmax(0, 1fr);
   gap: var(--sp-3);
   padding: var(--sp-4);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
 }
 .cf-post > .kb-root :is(.kb-portrait, .kb-sigil) { width: 40px; height: 40px; border-radius: var(--radius-circle); }
 .cf-body { display: grid; gap: var(--sp-2); min-width: 0; }
@@ -162,7 +162,7 @@
   margin: 0;
   padding: 0;
   background: var(--bg-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
   overflow: hidden;
   list-style: none;
@@ -175,7 +175,7 @@
   transition: background var(--t-fast) var(--ease);
 }
 .cf-subjects li + li {
-  border-top: 1px solid color-mix(in oklch, var(--line-1) 60%, transparent);
+  border-top: 1px solid var(--line-quiet);
 }
 .cf-view .cf-subject {
   display: flex;
@@ -238,7 +238,7 @@
   gap: var(--sp-3);
   padding: var(--sp-3) var(--sp-4);
   background: var(--bg-0);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
 }
 .cf-head > div { min-width: 0; }
 .cf-head h2, .cf-head a { display: flex; align-items: center; gap: var(--sp-2); }
@@ -267,11 +267,11 @@
   padding: 0;
   list-style: none;
   background: var(--bg-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
   overflow: hidden;
 }
-.cf-kind li + li { border-top: 1px solid color-mix(in oklch, var(--line-1) 60%, transparent); }
+.cf-kind li + li { border-top: 1px solid var(--line-quiet); }
 .cf-view .cf-kind li button {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

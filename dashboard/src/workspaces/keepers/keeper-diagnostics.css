@@ -3,7 +3,7 @@
   flex-direction: column;
   gap: var(--sp-1);
   padding-top: var(--sp-2);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   font-size: var(--fs-12);
   line-height: var(--lh-body);
   color: var(--fg-2);
@@ -25,7 +25,7 @@
 .kp-diag-lane {
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-1);
   min-width: 0;
 }

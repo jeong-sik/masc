@@ -15,7 +15,7 @@
 .cp-prose h1 { font-size: 1.5em; }
 .cp-prose h2 { font-size: 1.32em; }
 .cp-prose h3 { font-size: 1.15em; }
-.cp-prose h1, .cp-prose h2 { border-block-end: 1px solid var(--line-1); padding-block-end: .35em; }
+.cp-prose h1, .cp-prose h2 { border-block-end: 1px solid var(--line-quiet); padding-block-end: .35em; }
 .cp-prose :is(h4, h5, h6) { font-size: 1em; }
 :is(.connector-results, .source-payload) .cp-prose p {
   display: block;
@@ -41,7 +41,7 @@
 .cp-prose blockquote {
   margin: .7em 0;
   color: var(--fg-2);
-  border-inline-start: 3px solid var(--line-1);
+  border-inline-start: 3px solid var(--line-quiet);
   padding-inline-start: 1em;
 }
 .cp-prose :not(pre) > code {
@@ -64,23 +64,23 @@
 }
 .cp-prose kbd {
   font-size: 0.875em;
-  background: var(--bg-2);
+  background: var(--chip-bg);
   color: var(--fg-1);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   border-bottom-width: 2px;
   padding: 0.04em 0.32em;
   border-radius: var(--radius-sm);
 }
 .cp-prose .cp-table { overflow: auto; max-width: 100%; margin-block: .7em; }
 .cp-table table { border-collapse: collapse; text-align: start; font-variant-numeric: tabular-nums; font-size: var(--fs-13); }
-.cp-table :is(th,td) { padding: .38em clamp(.45em, 2cqi, 1em); border: 1px solid var(--line-1); min-width: 3em; word-break: keep-all; overflow-wrap: normal; }
+.cp-table :is(th,td) { padding: .38em clamp(.45em, 2cqi, 1em); border: 1px solid var(--line-quiet); min-width: 3em; word-break: keep-all; overflow-wrap: normal; }
 .cp-table th { background: var(--bg-2); text-align: start; }
 .cp-prose > :first-child { margin-block-start: 0; }
 .cp-prose > :last-child { margin-block-end: 0; }
 .cp-prose :is(.rich-code-block,.udiff-shell) { margin-block: .8em; }
 .cp-prose .udiff-pre { max-height: 48dvh; }
 .cp-prose .rich-code-toolbar { flex-wrap: wrap; }
-.cp-prose hr { border: 0; border-block-start: 1px solid var(--line-1); }
+.cp-prose hr { border: 0; border-block-start: 1px solid var(--line-quiet); }
 .cp-row { grid-column: 2 / -1; min-width: 0; }
 .cp-row > .cp-prose { max-height: min(50dvh, 32rem); overflow: auto; }
 .cp-paper {
@@ -88,7 +88,7 @@
   min-width: 0;
   max-height: 60dvh;
   overflow: auto;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-1);
 }

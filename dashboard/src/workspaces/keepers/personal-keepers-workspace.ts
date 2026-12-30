@@ -27,6 +27,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -144,6 +145,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
 
   const mountedRef = useRef(true)
   const rosterRef = useRef<HTMLElement>(null)
+  const stageRef = useRef<HTMLElement>(null)
   useShortcutSearchTarget(rosterRef)
   // Read by the observer subscription, which outlives a render.
   const keeperIdOfEngineRef = useRef<ReadonlyMap<string, string>>(new Map())
@@ -318,6 +320,14 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
     [keepers],
   )
   activeKeeperIdRef.current = activeKeeper?.keeper_id ?? null
+
+  const stageScrollKey = `${activeKeeper?.keeper_id ?? ''}\0${activeTab}`
+  const prevStageScrollKeyRef = useRef(stageScrollKey)
+  useLayoutEffect(() => {
+    if (prevStageScrollKeyRef.current === stageScrollKey) return
+    prevStageScrollKeyRef.current = stageScrollKey
+    if (stageRef.current) stageRef.current.scrollTop = 0
+  }, [stageScrollKey])
 
   useEffect(() => {
     setSelectedRuntimeDraft(activeKeeper?.runtime_id ?? '')
@@ -723,7 +733,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       </aside>
 
       <!-- Right Stage -->
-      <section className="kp-stage" aria-label="개인 Keeper 작업 공간" tabIndex="-1">
+      <section ref=${stageRef} className="kp-stage" aria-label="개인 Keeper 작업 공간" tabIndex="-1">
         ${!activeKeeper
           ? renderEmptyDetail()
           : html`

@@ -20,7 +20,7 @@
 /* Double-framed surface around scannable 1-line lists in Timeline and Chat. */
 .connector-results:is([data-in-timeline], [data-in-chat]):has(.cr-scan-card) {
   background: color-mix(in oklab, var(--bg-0) 60%, var(--bg-1));
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-xl);
   padding: var(--sp-3);
 }
@@ -35,7 +35,7 @@
   --cr-row-open: color-mix(in oklab, var(--info-fg) 7%, var(--bg-1));
 
   background: var(--bg-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
   overflow: hidden;
 }
@@ -57,7 +57,7 @@
 }
 
 .cr-scan-item + .cr-scan-item {
-  border-top: 1px solid color-mix(in oklch, var(--line-1) 55%, transparent);
+  border-top: 1px solid var(--line-quiet);
 }
 
 .cr-scan-row {
@@ -244,11 +244,11 @@ button.cr-status-pill:focus-visible {
   }
 }
 
-.cr-status-pill[data-cat="unknown"] { background: var(--bg-2); color: var(--fg-2); border-color: var(--line-1); }
+.cr-status-pill[data-cat="unknown"] { background: var(--bg-2); color: var(--fg-2); border-color: var(--line-quiet); }
 .cr-status-pill[data-cat="done"] { background: var(--cr-pill-done-bg); color: var(--cr-pill-done-fg); }
 .cr-status-pill[data-cat="resolved"] { background: var(--cr-pill-resolved-bg); color: var(--cr-pill-resolved-fg); }
 .cr-status-pill[data-cat="progress"] { background: var(--cr-pill-progress-bg); color: var(--cr-pill-progress-fg); }
-.cr-status-pill[data-cat="open"] { background: var(--cr-pill-open-bg); color: var(--cr-pill-open-fg); border-color: var(--line-1); }
+.cr-status-pill[data-cat="open"] { background: var(--cr-pill-open-bg); color: var(--cr-pill-open-fg); border-color: var(--line-quiet); }
 .cr-status-pill[data-cat="merged"] { background: var(--cr-pill-merged-bg); color: var(--cr-pill-merged-fg); }
 .cr-status-pill[data-cat="closed"] { background: var(--cr-pill-closed-bg); color: var(--cr-pill-closed-fg); }
 .cr-status-pill[data-cat="warn"] { background: var(--cr-pill-warn-bg); color: var(--cr-pill-warn-fg); }
@@ -269,7 +269,7 @@ button.cr-status-pill:focus-visible {
 .cr-scan-detail {
   padding: var(--sp-3) var(--sp-4) var(--sp-3) calc(var(--sp-3) * 2 + 20px);
   background: var(--cr-row-open);
-  border-top: 1px dashed color-mix(in oklch, var(--line-1) 80%, transparent);
+  border-top: 1px dashed var(--line-quiet);
   display: grid;
   gap: var(--sp-3);
   min-width: 0;
@@ -318,7 +318,7 @@ button.cr-status-pill:focus-visible {
 .cr-scan-facts {
   margin: 0;
   padding-block-start: var(--sp-3);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-2) var(--sp-5);

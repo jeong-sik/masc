@@ -35,7 +35,7 @@ import {
 import { extractObserverTopics, keeperRosterSources, markViewSynced, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { createPreloadableLazy } from '../../lib/lazy-component'
-import { isKeeperTimeline, keeperScreenCopy, parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
+import { isKeeperTimeline, keeperScreenCopy, keeperSegmentOf, parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
 import { isMobileViewport } from '../../shell/shell-state'
 import { registerSubroutePreloader } from '../subroute-preloaders'
 import type { WorkspaceViewProps } from '../types'
@@ -224,6 +224,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
   const mobile = isMobileViewport.value
   const workspaceRef = useRef<HTMLDivElement>(null)
+  const stageRef = useRef<HTMLElement>(null)
   const panelId = useId()
   const scopeBar = useToggleToolbar(scope)
   // The two scopes mount different roster trees. Keep the keyboard on the
@@ -526,6 +527,15 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     setUnchosenName(activeKeeper.name)
   }
 
+  const activeSegment = keeperSegmentOf(activeTab, route.query)
+  const stageScrollKey = `${activeKeeper?.name ?? ''}\0${activeTab}\0${activeSegment ?? ''}`
+  const prevStageScrollKeyRef = useRef(stageScrollKey)
+  useLayoutEffect(() => {
+    if (prevStageScrollKeyRef.current === stageScrollKey) return
+    prevStageScrollKeyRef.current = stageScrollKey
+    if (stageRef.current) stageRef.current.scrollTop = 0
+  }, [stageScrollKey])
+
   const draftScope = keeperChatDraftScope(activeKeeper, session, epoch)
 
   const rosterReadError = keeperReadError(roster)
@@ -749,7 +759,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
           label="Keeper 로스터 너비 조절"
         />
 
-        <section className="kp-stage" aria-label="Keeper 작업 공간" tabIndex="-1">
+        <section ref=${stageRef} className="kp-stage" aria-label="Keeper 작업 공간" tabIndex="-1">
         ${deletionsInDetail && deletions}
         ${noticeInDetail && readNotice}
         ${!activeKeeper

@@ -63,7 +63,7 @@
   position: sticky;
   top: 0;
   align-self: start;
-  border-inline-start: 1px solid var(--line-1);
+  border-inline-start: 1px solid var(--line-quiet);
 }
 .ct-output-overlay {
   position: fixed;
@@ -92,9 +92,9 @@
   padding: var(--sp-2) var(--sp-3);
   background: var(--bg-2);
 }
-.ct-output-shell > header { border-bottom: 1px solid var(--line-1); }
+.ct-output-shell > header { border-bottom: 1px solid var(--line-quiet); }
 .ct-output-shell > header h2 { margin: 0 auto 0 0; font-weight: 650; font-size: var(--fs-16); }
-.ct-output-shell > footer { border-top: 1px solid var(--line-1); overflow-wrap: anywhere; }
+.ct-output-shell > footer { border-top: 1px solid var(--line-quiet); overflow-wrap: anywhere; }
 .ct-output-shell > :is(header,footer) button {
   display: inline-flex;
   align-items: center;

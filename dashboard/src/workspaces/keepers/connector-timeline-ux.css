@@ -135,7 +135,7 @@
   font-family: var(--font-mono);
   font-size: var(--fs-11);
   color: var(--fg-3);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-xs);
   padding-inline: var(--sp-1);
 }

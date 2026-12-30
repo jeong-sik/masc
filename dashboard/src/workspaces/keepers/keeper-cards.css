@@ -5,7 +5,7 @@
   gap: var(--sp-3);
   padding: var(--card-pad);
   border-radius: var(--radius-xl);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-1);
   background-image: var(--look-panel, none);
   box-shadow: var(--look-shadow, none);
@@ -55,7 +55,7 @@
   gap: var(--sp-0);
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-2);
   min-width: 0;
 }

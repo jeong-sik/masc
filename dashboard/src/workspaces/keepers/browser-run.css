@@ -39,13 +39,13 @@
   position: absolute;
   inset-block: var(--number) 0;
   inset-inline-start: calc(var(--number) / 2);
-  border-inline-start: 1px solid var(--line-1);
+  border-inline-start: 1px solid var(--line-quiet);
 }
 
 .browser-run-number {
   box-sizing: border-box;
   block-size: var(--number);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-pill);
   background: var(--bg-2);
   color: var(--fg-1);

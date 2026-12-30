@@ -5,7 +5,7 @@
   flex-direction: column;
   gap: var(--sp-2);
   padding-left: var(--sp-3);
-  border-left: 2px solid color-mix(in oklch, var(--line-2) 68%, transparent);
+  border-left: 2px solid var(--line-quiet);
   min-width: 0;
 }
 
@@ -15,7 +15,7 @@
   gap: var(--sp-2);
   margin-top: var(--sp-2);
   padding-left: var(--sp-3);
-  border-left: 2px solid color-mix(in oklch, var(--line-2) 68%, transparent);
+  border-left: 2px solid var(--line-quiet);
   min-width: 0;
   max-width: 100%;
 }
@@ -23,7 +23,7 @@
 .kp-activity-single {
   align-self: stretch;
   padding-left: var(--sp-3);
-  border-left: 2px solid var(--line-1);
+  border-left: 2px solid var(--line-quiet);
   --card-fill: transparent;
   --subbar-underlay: transparent;
   min-width: 0;
@@ -32,7 +32,7 @@
 .kp-activity-group,
 .kp-tool-subgroup {
   padding: var(--sp-2) var(--sp-3);
-  border: 1px solid color-mix(in oklch, var(--line-1) 68%, transparent);
+  border: 1px solid var(--line-quiet);
   min-width: 0;
 }
 
@@ -41,7 +41,6 @@
   --card-fill: var(--card-bg-quiet);
   --subbar-underlay: transparent;
   background: var(--card-fill);
-  background-image: var(--look-panel, none);
 }
 
 /* A subgroup sits in a message's turn trace, so it is a box inside a card. */
@@ -78,13 +77,12 @@
   flex-direction: column;
   gap: var(--sp-1);
   padding: var(--sp-3);
-  border: 1px solid color-mix(in oklch, var(--line-1) 70%, transparent);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--card-radius);
   box-shadow: var(--shadow-1), inset var(--card-accent-w) 0 0 0 var(--brass-border);
   --card-fill: var(--card-bg);
   --subbar-underlay: transparent;
   background: var(--card-fill);
-  background-image: var(--look-panel, none);
   min-width: 0;
 }
 
@@ -184,7 +182,7 @@
   font-size: var(--fs-12);
   color: var(--fg-2);
   padding: var(--sp-1) var(--sp-2);
-  border-left: 2px solid var(--line-1);
+  border-left: 2px solid var(--line-quiet);
   overflow-wrap: anywhere;
 }
 
@@ -234,7 +232,7 @@
 .kp-open-work-batch-head { color: var(--brass-1); font-weight: 600; }
 .kp-open-work-batch > .kp-open-work {
   padding-left: var(--sp-3);
-  border-left: 1px solid var(--line-1);
+  border-left: 1px solid var(--line-quiet);
 }
 
 .kp-waiting-strip > summary {
@@ -244,7 +242,7 @@
 
 .kp-waiting-strip {
   padding: var(--sp-2) var(--sp-3);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   background: var(--bg-1);
   min-width: 0;
 }

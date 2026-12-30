@@ -93,13 +93,13 @@
   font-variant-numeric: tabular-nums;
 }
 .ct-data-tools input {
-  background: var(--bg-2);
-  color: inherit;
+  background: var(--input-bg);
+  color: var(--input-fg);
   min-width: 0;
   width: min(100%, 12rem);
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--ct-rule);
+  border: 1px solid var(--input-edge-border);
   font-size: var(--fs-13);
 }
 .ct-data .dtable-wrap { max-width: 100%; border: 0; }

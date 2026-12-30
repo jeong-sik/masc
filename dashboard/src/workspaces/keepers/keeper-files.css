@@ -11,7 +11,7 @@
   min-width: 0;
   max-height: calc(100dvh - 14rem);
   overflow: auto;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-1);
 }
@@ -45,7 +45,7 @@
 
 .kp-shared-folders {
   padding: var(--sp-2) 0 var(--sp-1);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   overflow-wrap: anywhere;
   font-size: var(--fs-12);
   color: var(--fg-2);
@@ -174,10 +174,10 @@
 .kp-files-line-input {
   width: 5.5rem;
   padding: var(--sp-0) var(--sp-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--radius-sm);
-  background: var(--bg-2);
-  color: var(--fg-1);
+  background: var(--input-bg);
+  color: var(--input-fg);
   font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
 }
@@ -211,7 +211,7 @@
 
 .kp-files-name {
   padding: var(--sp-0) var(--sp-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--fg-1);
@@ -225,7 +225,7 @@
 
 .kp-files-answer {
   margin-top: var(--sp-2);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
 }
 
 .kp-files-hover {

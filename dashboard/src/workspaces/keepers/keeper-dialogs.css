@@ -128,7 +128,7 @@
 .kp-empty {
   padding: var(--sp-3);
   border-radius: var(--radius-sm);
-  border: 1px dashed var(--line-1);
+  border: 1px dashed var(--line-quiet);
   color: var(--fg-3);
   font-size: var(--fs-12);
   text-align: center;
@@ -140,7 +140,7 @@
   gap: var(--sp-2);
   align-items: center;
   padding: var(--sp-2) 0;
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   min-width: 0;
 }
 

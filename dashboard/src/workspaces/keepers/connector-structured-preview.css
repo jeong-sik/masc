@@ -1,6 +1,6 @@
 .ct-structured {
   min-width: 0;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   overflow: hidden;
   font-size: var(--fs-13);
@@ -25,7 +25,7 @@
 .ct-structured .ct-clamp-toggle { margin-inline-start: 0; padding: 0; font-size: var(--fs-12); font-weight: 400; }
 .ct-structured .ct-table-scroll { overflow: auto; scroll-padding-top: 2.5rem; max-height: 22rem; }
 .ct-structured table { border-collapse: collapse; text-align: start; width: 100%; }
-.ct-structured :is(td,th) { padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--line-1); text-align: start; min-width: 5.5rem; max-width: 24rem; }
+.ct-structured :is(td,th) { padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--line-quiet); text-align: start; min-width: 5.5rem; max-width: 24rem; }
 .ct-structured th { position: sticky; top: 0; background: var(--bg-1); }
 .ct-structured tbody tr:hover { background: var(--ct-active); }
 .ct-original .ct-record-size { margin-inline-start: var(--sp-2); color: var(--ct-muted); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }

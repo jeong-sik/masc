@@ -79,7 +79,7 @@
   align-self: start;
   position: sticky;
   top: 0;
-  border-inline-start: 1px solid var(--line-1);
+  border-inline-start: 1px solid var(--line-quiet);
 }
 .ct-ask-overlay {
   position: fixed;
@@ -114,7 +114,7 @@
   margin: var(--sp-2) auto 0;
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-lg);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-2);
   box-shadow: var(--shadow-2);
   color: var(--fg-1);
@@ -155,14 +155,14 @@
 }
 .ct-ask-dialog svg { flex: none; }
 .ct-ask-head, .ct-ask-history, .ct-ask-compose { padding: var(--sp-4); }
-.ct-ask-head { flex-wrap: wrap; border-bottom: 1px solid var(--line-1); }
+.ct-ask-head { flex-wrap: wrap; border-bottom: 1px solid var(--line-quiet); }
 .ct-ask-head h2 { margin: 0; font-size: var(--fs-16); font-weight: 650; word-break: keep-all; }
 .ct-ask-head bdi, .ct-ask-hint, .ct-ask-send small { font-size: var(--fs-13); color: var(--fg-2); }
 .ct-ask-head button { margin-inline-start: auto; flex: none; }
 .ct-ask-history, .ct-ask-compose { min-height: 0; overflow-y: auto; }
 .ct-ask-overlay :is(.ct-ask-history, .ct-ask-compose) { overscroll-behavior: contain; }
 .ct-ask-hint { margin: 0; }
-.ct-exchange + .ct-exchange { border-block-start: 1px solid var(--line-1); padding-top: var(--sp-4); margin-top: var(--sp-4); }
+.ct-exchange + .ct-exchange { border-block-start: 1px solid var(--line-quiet); padding-top: var(--sp-4); margin-top: var(--sp-4); }
 .ct-ask-prompt {
   white-space: pre-wrap;
   width: fit-content;
@@ -173,7 +173,7 @@
 }
 .ct-citations, .ct-suggestions { flex-wrap: wrap; gap: var(--sp-1); }
 .ct-citations { justify-content: end; margin-bottom: var(--sp-3); }
-.ct-citations button, .ct-suggestions button { border: 1px solid var(--line-1); font-variant-numeric: tabular-nums; }
+.ct-citations button, .ct-suggestions button { border: 1px solid var(--line-quiet); font-variant-numeric: tabular-nums; }
 .ct-answer a[href^="#ct-record-"] {
   color: var(--info-fg);
   text-decoration: underline;
@@ -182,7 +182,7 @@
 }
 .ct-exchange [role="alert"] { color: var(--err-fg); }
 .ct-exchange [role="status"] { color: var(--fg-2); font-size: var(--fs-13); }
-.ct-ask-compose { border-top: 1px solid var(--line-1); max-height: 50dvh; }
+.ct-ask-compose { border-top: 1px solid var(--line-quiet); max-height: 50dvh; }
 .ct-ask-compose summary { color: var(--fg-2); cursor: pointer; font-size: var(--fs-13); padding-block: var(--sp-1); }
 .ct-attachments { margin-bottom: var(--sp-2); }
 .ct-attachments summary { font-weight: 600; color: var(--info-fg); }
@@ -191,7 +191,7 @@
 .ct-attachment-heading button:last-child { flex: none; }
 .ct-attachment-heading span { font-variant-numeric: tabular-nums; color: var(--fg-2); }
 .ct-quote-mode { margin-bottom: var(--sp-2); gap: var(--sp-1); flex-wrap: wrap; }
-.ct-quote-mode button { border: 1px solid var(--line-1); }
+.ct-quote-mode button { border: 1px solid var(--line-quiet); }
 .ct-ask-dialog .ct-quote-mode button[aria-pressed="true"] {
   border-color: var(--info-fg);
   color: var(--fg-1);
@@ -199,14 +199,14 @@
 }
 .ct-quote-mode small { margin-inline-start: auto; }
 .ct-ask-compose:has(.ct-quote-mode button:last-of-type[aria-pressed="true"]) { max-height: 65dvh; }
-.ct-attachments section + section { border-block-start: 1px solid var(--line-1); }
+.ct-attachments section + section { border-block-start: 1px solid var(--line-quiet); }
 .ct-attachments small, .ct-quote-mode small { color: var(--fg-2); font-size: var(--fs-12); }
 .ct-quote-load { flex-wrap: wrap; padding: 0 var(--sp-2) var(--sp-2); }
 .ct-quote-load button { background: var(--bg-2); }
 .ct-quote-text {
   margin: var(--sp-1) 0 var(--sp-2);
   padding: var(--sp-2) var(--sp-3) 0;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-2);
 }
@@ -229,10 +229,10 @@
   box-sizing: border-box;
   margin-block: var(--sp-2);
   padding: var(--sp-3);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--radius-md);
-  background: var(--bg-2);
-  color: var(--fg-1);
+  background: var(--input-bg);
+  color: var(--input-fg);
   font-size: var(--fs-14);
   resize: vertical;
 }

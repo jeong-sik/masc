@@ -21,7 +21,16 @@
 .kp-cleanup dd { margin: 0; text-align: right; }
 .kp-cleanup code { white-space: pre-wrap; user-select: all; }
 .kp-cleanup label { display: grid; gap: var(--sp-1); }
-.kp-cleanup input { width: 100%; min-width: 0; box-sizing: border-box; }
+.kp-cleanup input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--input-edge-border);
+  border-radius: var(--field-radius);
+  background: var(--input-bg);
+  color: var(--input-fg);
+}
 
 /* Keep the composer and transcript mounted while a phone uses the panel.
    Reply evidence has its own split view. Keep :root[data-mobile="true"]
@@ -47,17 +56,11 @@
 .kp-companion {
   display: flex;
   flex-direction: column;
-  border-left: 1px solid var(--line-1);
+  border-left: 1px solid var(--line-quiet);
   background: var(--bg-1);
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
-}
-
-.kp-companion:focus-within {
-  border-left-color: color-mix(in oklab, var(--focus) 55%, var(--line-2));
-  box-shadow: inset 0 2px 0 0 color-mix(in oklch, var(--focus) 45%, transparent);
 }
 
 .kp-companion-head {
@@ -70,7 +73,7 @@
   min-height: 40px;
   flex: none;
   padding: var(--sp-2) var(--sp-3);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   background: var(--bg-2);
 }
 
@@ -79,7 +82,7 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   flex: none;
   min-width: 0;
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   background: var(--bg-2);
 }
 
@@ -133,10 +136,6 @@
 }
 
 @media (forced-colors: active) {
-  .kp-companion:focus-within {
-    border-top: 2px solid Highlight;
-  }
-
   .kp-companion-tab:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: -2px;

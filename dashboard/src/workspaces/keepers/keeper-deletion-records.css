@@ -3,7 +3,7 @@
 .kp-deletions {
   flex: 0 0 auto;
   padding: var(--sp-2) var(--sp-3);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   background: var(--bg-1);
   min-width: 0;
 }
@@ -38,7 +38,7 @@
   align-items: flex-start;
   gap: var(--sp-1);
   padding-bottom: var(--sp-2);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   min-width: 0;
 }
 

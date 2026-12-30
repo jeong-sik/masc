@@ -57,7 +57,7 @@
 .sg-people {
   margin: 0;
   padding: 0;
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   list-style: none;
 }
 
@@ -67,7 +67,7 @@
   align-items: center;
   gap: var(--sp-1) var(--sp-2);
   padding-block: var(--sp-1);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   font-size: var(--fs-12);
 }
 

@@ -14,7 +14,7 @@
   padding-inline: var(--sp-2);
   background: var(--field-bg);
   color: var(--input-fg);
-  border-color: var(--line-2);
+  border-color: var(--line-quiet);
   /* A tap highlight on the old button can be painted over the dialog. */
   -webkit-tap-highlight-color: transparent;
 }
@@ -117,7 +117,7 @@
   --card-fill: var(--bg-1);
   background-image: none;
   border-radius: var(--chat-corner);
-  border-color: var(--line-1);
+  border-color: var(--line-quiet);
   box-shadow: var(--chat-depth, none);
 }
 

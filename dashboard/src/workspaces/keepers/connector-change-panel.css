@@ -19,7 +19,7 @@
 }
 .cc-panel footer {
   padding: var(--sp-3) var(--cs-pad);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   background: var(--bg-2);
   font-size: var(--fs-12);
 }
@@ -34,13 +34,18 @@
 }
 .cc-panel :is(.cc-empty, .cc-feed-state, .cc-kinds) { flex-wrap: wrap; }
 .cc-panel .cc-body :is(select, button, textarea) {
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-1);
   border-radius: var(--radius-md);
   padding: var(--sp-2) var(--sp-3);
   font-size: var(--fs-13);
   font-weight: 500;
   min-height: 38px;
+}
+.cc-panel .cc-body :is(select, textarea) {
+  border-color: var(--input-edge-border);
+  background: var(--input-bg);
+  color: var(--input-fg);
 }
 .cc-panel .cc-body select { appearance: auto; flex: 1; min-width: 0; max-width: 100%; }
 .cc-panel .cc-body button { justify-content: center; white-space: nowrap; }
@@ -49,7 +54,6 @@
   width: 100%;
   min-height: 4rem;
   resize: vertical;
-  color: var(--fg-1);
   font-family: var(--font-mono);
   box-sizing: border-box;
 }
@@ -75,7 +79,7 @@
 .cc-feed {
   padding: var(--sp-3);
   border-radius: var(--radius-lg);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-2);
 }
 .cc-feed-head strong { flex: 1; min-width: 0; }

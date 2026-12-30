@@ -23,11 +23,6 @@
   outline-offset: 2px;
 }
 
-.kp-reply-evidence:focus-within {
-  border-left-color: var(--line-1);
-  box-shadow: none;
-}
-
 .kp-reply-evidence .kp-companion-head h2,
 .kp-reply-evidence h3 {
   margin: 0;
@@ -44,7 +39,7 @@
 .kp-reply-evidence-quote {
   margin: 0;
   padding: var(--sp-2) 0 var(--sp-5);
-  border-block-end: 1px solid var(--line-1);
+  border-block-end: 1px solid var(--line-quiet);
   overflow-wrap: anywhere;
 }
 
@@ -111,7 +106,7 @@
   position: absolute;
   inset: 0.78rem auto -0.78rem calc(var(--stop-size) / 2 - 0.5px);
   width: 1px;
-  background: var(--line-1);
+  background: var(--line-quiet);
 }
 
 .kp-reply-evidence-stop:last-child::after {
@@ -220,7 +215,7 @@
   min-height: 2rem;
   padding: var(--sp-1) 0;
   border: 0;
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   background: transparent;
   color: var(--fg-2);
   font: inherit;
@@ -359,7 +354,7 @@
 .kp-reply-evidence-memory-entry {
   min-width: 0;
   padding-block: var(--sp-2);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
 }
 
 .kp-reply-evidence-memory-entry:last-child {
@@ -426,7 +421,7 @@
   align-items: baseline;
   gap: var(--sp-2);
   padding-block: var(--sp-1);
-  border-block-start: 1px solid color-mix(in oklch, var(--fg-2) 30%, transparent);
+  border-block-start: 1px solid var(--line-quiet);
   scroll-margin-block: var(--sp-2);
 }
 

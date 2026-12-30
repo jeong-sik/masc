@@ -17,7 +17,7 @@
 /* The channels come first; a hairline parts them from the attached services that follow. */
 .kp-channels + .kp-identity {
   padding-inline-start: var(--sp-2);
-  border-inline-start: 1px solid var(--line-1);
+  border-inline-start: 1px solid var(--line-quiet);
 }
 
 .kp-channel-mark {

@@ -1,5 +1,5 @@
 .connector-results ul:has(> .cm-message) {
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-1);
   border-radius: var(--radius-lg);
   overflow: hidden;
@@ -13,7 +13,7 @@
   overflow-wrap: anywhere;
   --mail-color: var(--source-color);
 }
-.cm-message + .cm-message { border-top: 1px solid var(--line-1); }
+.cm-message + .cm-message { border-top: 1px solid var(--line-quiet); }
 .cm-message[data-unread="true"] { box-shadow: inset 3px 0 var(--mail-color); }
 .cm-message[data-open="true"] { background: color-mix(in oklch, var(--bg-2) 55%, var(--bg-1)); }
 @media (forced-colors: active) {
@@ -52,7 +52,7 @@
   color: var(--fg-2);
   padding: var(--sp-0) var(--sp-2);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
 }
 .cm-message[data-unread="true"] .cm-tags span:first-child { color: var(--mail-color); border-color: currentColor; }
 .cm-excerpt {
@@ -66,14 +66,14 @@
   padding-block: var(--sp-3);
   max-height: min(55dvh, 33rem);
   overflow: auto;
-  border-block-start: 1px solid var(--line-1);
+  border-block-start: 1px solid var(--line-quiet);
 }
 .cm-reading { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-2); }
 .cm-plain { font-size: var(--fs-14); line-height: 1.72; white-space: pre-wrap; }
 .cm-attachments span {
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-md);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
 }
 .cm-message .connector-local { justify-self: end; }
 .cm-message .connector-local[aria-expanded="true"] svg { transform: rotate(180deg); }

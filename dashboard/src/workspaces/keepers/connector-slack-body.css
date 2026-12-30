@@ -15,15 +15,15 @@
   margin-inline: 0;
   margin-bottom: 0;
   padding-inline-start: .85em;
-  border-inline-start: 3px solid var(--line-1);
+  border-inline-start: 3px solid var(--line-quiet);
   color: var(--fg-2);
 }
 .csl-body :not(pre) > code {
   font: var(--fs-13) var(--font-mono);
   padding: var(--sp-0) var(--sp-1);
   border-radius: var(--radius-sm);
-  background: var(--bg-2);
-  border: 1px solid var(--line-1);
+  background: var(--chip-bg);
+  border: 1px solid var(--line-quiet);
 }
 .connector-results .csl-body :is(ul,ol) {
   list-style: revert;

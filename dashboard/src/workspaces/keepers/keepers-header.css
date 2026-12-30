@@ -148,7 +148,7 @@
   display: block;
   padding: var(--sp-3) var(--sp-4);
   border-radius: var(--radius-md);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-2);
   color: var(--fg-2);
   font-size: var(--fs-12);
@@ -260,7 +260,7 @@
 }
 
 .kp-status-waiting {
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   padding-top: var(--sp-2);
   font-size: var(--fs-12);
   overflow-wrap: anywhere;

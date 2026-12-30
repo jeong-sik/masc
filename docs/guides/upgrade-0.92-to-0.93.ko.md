@@ -55,7 +55,7 @@
    [trio 예시](../../config/patch-templates/fusion-trio.toml)를 참고해 해당 `patches/<id>.toml`을 직접 고칩니다.
    패치 ID와 패널 이름은 유지합니다. 모델 순서의 이름을 바꿨으면 그 이름을 쓰는 자리의 `order`도 바꿉니다.
    입력과 결과를 받을 곳은 기존 패치에서 확인합니다.
-4. **새 서버를 켠 뒤** 대시보드에서 [패널과 심판의 배선](patchbay-walkthrough.md#패널-심의와-심판-배선하기)을 확인합니다.
+4. **새 서버를 켠 뒤** 대시보드에서 [모델 흐름의 배선](patchbay-walkthrough.md#모델-흐름-배선하기)을 확인합니다.
 
 **0.92.0으로 돌아갈 때** 백업에서 `fusion` 표와 하위 표만 현재 `runtime.toml`에 복원합니다.
 구버전은 모델 자리의 `instructions`를 거절합니다.

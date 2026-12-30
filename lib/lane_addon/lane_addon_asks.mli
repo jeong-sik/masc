@@ -32,6 +32,7 @@ type ask = private
   ; title : string  (** The package title, which surfaces show as the asker. *)
   ; questions : Keeper_ask.question list
   ; context : string option
+  ; study_notes : Shared_types.Study_notes.t list
   ; asked_for : asked_for option  (** [None] is a question for nobody in particular. *)
   ; visibility : Lane_addon_visibility.visibility
   ; asked_at : float
@@ -39,9 +40,11 @@ type ask = private
 
 val ask :
   ask_id:string -> declaration_id:string -> title:string -> questions:Keeper_ask.question list ->
-  ?context:string -> ?asked_for:asked_for -> ?visibility:Lane_addon_visibility.visibility ->
+  ?context:string -> ?study_notes:Shared_types.Study_notes.t list ->
+  ?asked_for:asked_for -> ?visibility:Lane_addon_visibility.visibility ->
   asked_at:float -> unit -> (ask, string) result
-(** At least one question, unique question ids, non-blank ids and title. *)
+(** At least one question, unique question ids, non-blank ids and title.
+    Notes are for the operator alone and cover exactly the asked questions. *)
 
 val questions_of_json : Yojson.Safe.t -> (Keeper_ask.question list, string) result
 (** A package's [questions] array, in the Keeper question wire form. *)

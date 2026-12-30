@@ -944,6 +944,7 @@ let installation_ask_json ?target ~declaration_id (ask_id, ((ask : Lane_addon_as
     ; "keeper", asked_for_json ask.asked_for
     ; "questions", `List (List.map Keeper_ask_operator_projection.ask_question_json ask.questions)
     ; "resolution", Keeper_ask_operator_projection.ask_resolution_json resolution ]
+     @ Shared_types.Study_notes.fields ask.study_notes
      @ match target with
        | None -> []
        | Some (Lane_addon_host_cycle.Study address) -> ["study", study_json address]

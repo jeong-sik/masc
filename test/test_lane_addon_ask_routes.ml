@@ -195,6 +195,44 @@ let test_the_list_shows_open_questions_in_the_keeper_form () =
     check int "bound to another workspace" 409 (fst (call (bound "-other")));
     check int "an unknown parameter" 400 (fst (call "/api/v1/lane-addons/asks?unexpected=quiz")))
 
+let test_open_book_uses_the_recorded_ask () =
+  let module Host = Masc.Lane_addon_host_request in
+  let note id summary = `Assoc [
+      "question_id", `String id; "topic", `String "Ledger"; "summary", `String summary;
+      "quotes", `List [ `String "Only facts go in the ledger." ] ] in
+  let request notes =
+    Host.listing_of_json (`Assoc ["requests", `List [`Assoc [
+        "kind", `String "ask"; "request_id", `String "round"; "study_notes", `List notes;
+        "questions", `List (List.map Ask.question_to_json questions) ]]]) in
+  let original = note "q1" "Plans are separate." in
+  List.iter (fun notes -> check bool "reject unbound or incomplete notes" true (Result.is_error (request notes)))
+    [ []; [note "other" "different"]; [original; original]; [note "q1" "   "] ];
+  let make ?visibility ?asked_for section = match require (request [section]) with
+    | [ Host.Ask { request_id; questions; study_notes; _ } as parsed ] ->
+        check bool "retained host request identity includes the study material" true
+          (Yojson.Safe.equal (member "study_notes" (Host.to_json parsed)) (`List [section]));
+        Asks.ask ~ask_id:request_id ~declaration_id:"quiz" ~title:"Quiz" ~questions ~study_notes
+          ?asked_for ?visibility ~asked_at:1. ()
+    | _ -> fail "missing operator ask" in
+  check bool "no shared note" true (Result.is_error (make ~visibility:Masc.Lane_addon_visibility.Shared original));
+  check bool "no Keeper relay" true (Result.is_error (make ~asked_for:(keeper ~called:true "planner") original));
+  with_routes [] (fun ~config:_ ~store ~fx:_ ~call ~worker ->
+    let recorded = require (make original) in
+    check bool "record" true (Asks.record store recorded = Ok Asks.Recorded);
+    check bool "replay" true (Asks.record store recorded = Ok Asks.Already_recorded);
+    let replacement = require (make (note "q1" "A later revision.")) in
+    check bool "the same id cannot swap reading material" true (Asks.record store replacement = Ok Asks.Id_reused);
+    let endpoint = "/api/v1/lane-addons/asks" in
+    let _, listed = call endpoint in
+    check bool "read the original section back through the operator API" true
+      (match rows listed with
+       | [ row ] -> Yojson.Safe.equal (member "study_notes" row) (`List [ original ])
+       | _ -> false);
+    check (list string) "a member cannot read notes" [] (row_ids (snd (call ~headers:worker endpoint)));
+    let status, _ = call ~body:(answer_body ~ask_id:"round" "a") "/api/v1/lane-addons/ask-answer" in
+    check int "answer without resending notes" 200 status;
+    check (list string) "no longer pending" [] (row_ids (snd (call endpoint))))
+
 let test_scoped_status_is_private_and_closed () =
   with_routes ["first"] (fun ~config ~store:_ ~fx ~call ~worker ->
     let path query = "/api/v1/lane-addons/asks?" ^ query in
@@ -661,6 +699,7 @@ let () =
     [ "routes",
       [ test_case "the list shows open questions in the Keeper form" `Quick
           test_the_list_shows_open_questions_in_the_keeper_form
+      ; test_case "operator open book is immutable and private" `Quick test_open_book_uses_the_recorded_ask
       ; test_case "scoped reads check the operator, query and workspace" `Quick test_scoped_status_is_private_and_closed
       ; test_case "a scoped status omits the private bodies" `Quick test_scoped_status_never_returns_the_question_or_answer
       ; test_case "a scoped read skips other logs" `Quick test_a_scoped_lookup_reads_only_its_own_log

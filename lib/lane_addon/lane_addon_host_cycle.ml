@@ -286,15 +286,17 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
              read_answer (Lane_addon_records.read_records ~config:m.Lane_addon_instance.workspace ~store:m.Lane_addon_instance.store ~grants
                ~github:!github_reader ~measure
                ~max_bytes:(Lane_addon_types.max_reply_bytes e.Lane_addon_instance.package) ~source_id ~start))
-    | Lane_addon_host_request.Ask {request_id; questions; context; keeper} ->
+    | Lane_addon_host_request.Ask {request_id; questions; context; study_notes; keeper} ->
         (match asker with
          | Error reason -> Ok (not_allowed reason)
+         | Ok _ when study_notes <> [] && Option.is_none e.package.presentation.study ->
+             Ok (not_allowed "study notes require a study presentation")
          | Ok declaration_id ->
              let asked_for = Option.map (fun keeper ->
                {Lane_addon_asks.keeper; called = Lane_addon_instance.keeper_called m e
                  ~keeper_name:(Keeper_id.Keeper_name.to_string keeper)}) keeper in
              match Lane_addon_asks.ask ~ask_id:request_id ~declaration_id ~title:e.Lane_addon_instance.package.title ~questions
-                 ?context ?asked_for ~visibility:e.Lane_addon_instance.visibility
+                 ?context ~study_notes ?asked_for ~visibility:e.Lane_addon_instance.visibility
                  ~asked_at:(Time_compat.now ()) () with
              | Error reason -> Ok (not_allowed reason)
              | Ok asked ->

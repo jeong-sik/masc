@@ -14,12 +14,13 @@ type ask =
   ; title : string
   ; questions : Keeper_ask.question list
   ; context : string option
+  ; study_notes : Shared_types.Study_notes.t list
   ; asked_for : asked_for option
   ; visibility : Lane_addon_visibility.visibility
   ; asked_at : float
   }
 
-let ask ~ask_id ~declaration_id ~title ~questions ?context ?asked_for
+let ask ~ask_id ~declaration_id ~title ~questions ?context ?(study_notes = []) ?asked_for
     ?(visibility = Lane_addon_visibility.Operator_only) ~asked_at () =
   let ids = List.map (fun (question : Keeper_ask.question) -> question.question_id) questions in
   if String_util.is_blank ask_id then Error "an installation question requires a non-blank request id"
@@ -28,7 +29,11 @@ let ask ~ask_id ~declaration_id ~title ~questions ?context ?asked_for
   else if questions = [] then Error "an installation question requires at least one question"
   else if List.length (List.sort_uniq String.compare ids) <> List.length ids
   then Error "an installation question names a question id twice"
-  else Ok { ask_id; declaration_id; title; questions; context; asked_for; visibility; asked_at }
+  else if study_notes <> [] && (visibility <> Lane_addon_visibility.Operator_only || Option.is_some asked_for)
+  then Error "study notes are for an operator-only installation asking for itself"
+  else
+    let* () = Shared_types.Study_notes.validate ~question_ids:ids study_notes in
+    Ok { ask_id; declaration_id; title; questions; context; study_notes; asked_for; visibility; asked_at }
 
 let questions_of_json = function
   | `List (_ :: _ as values) ->
@@ -81,7 +86,7 @@ let event_to_json : event -> Yojson.Safe.t = function
        ; "context", (match a.context with None -> `Null | Some context -> `String context)
        ; "visibility", Lane_addon_visibility.visibility_to_json a.visibility
        ; "asked_at", `Float a.asked_at ]
-       @ asked_for)
+       @ Shared_types.Study_notes.fields a.study_notes @ asked_for)
   | Keeper_ask.Answered { ask_id; answers; responder; answered_at } ->
     `Assoc
       [ "kind", `String "answered"; "ask_id", `String ask_id
@@ -115,12 +120,14 @@ let event_of_json : Yojson.Safe.t -> (event, string) result = function
      | "asked" ->
        let* () =
          exact [ "kind"; "ask_id"; "declaration_id"; "title"; "questions"; "context"; "asked_at" ]
-           ~optional:[ "keeper"; "visibility" ]
+           ~optional:[ "keeper"; "visibility"; "study_notes" ]
        in
        let* ask_id = text "ask_id" fields in
        let* declaration_id = text "declaration_id" fields in
        let* title = text "title" fields in
        let* questions = list "questions" Keeper_ask.question_of_json fields in
+       let question_ids = List.map (fun (q : Keeper_ask.question) -> q.question_id) questions in
+       let* study_notes = Shared_types.Study_notes.read ~question_ids (`Assoc fields) in
        let* context =
          match field "context" fields with
          | Some `Null -> Ok None
@@ -138,7 +145,7 @@ let event_of_json : Yojson.Safe.t -> (event, string) result = function
          | None -> Ok Lane_addon_visibility.Operator_only
          | Some _ -> Lane_addon_visibility.visibility_of_fields fields
        in
-       let* a = ask ~ask_id ~declaration_id ~title ~questions ?context ?asked_for ~visibility ~asked_at () in
+       let* a = ask ~ask_id ~declaration_id ~title ~questions ?context ~study_notes ?asked_for ~visibility ~asked_at () in
        Ok (Keeper_ask.Asked a)
      | "answered" ->
        let* () = exact [ "kind"; "ask_id"; "answers"; "responder"; "answered_at" ] in
@@ -287,7 +294,7 @@ let record store (a : ask) =
     (* A replay can deliver a previously recorded answer. Its audience
        must stay inside the one that first asked the question. *)
     if Lane_addon_visibility.visibility_covers a.visibility recorded.visibility
-       && recorded.questions = a.questions && recorded.context = a.context
+       && recorded.questions = a.questions && recorded.context = a.context && recorded.study_notes = a.study_notes
        && same_keeper recorded.asked_for a.asked_for
     then Already_recorded
     else Id_reused

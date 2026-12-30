@@ -95,6 +95,14 @@ describe('the model graph of a patch', () => {
       .toEqual({ answers: ['second', 'first'], original: true })
     expect(collectionInputs(collector, utilities, patch.cables.filter(({ id }) => id !== 'question')))
       .toEqual({ answers: ['first', 'second'], original: false })
+    // A second collection takes the comparison itself and one direct answer.
+    // Neither the earlier collector's other answer nor its question is implicit.
+    const second = { ...collector, id: 'handoff' }
+    expect(collectionInputs(second, [...utilities, second], [
+      ...patch.cables,
+      wire('compare-to-handoff', 'sources', second.id),
+      wire('first-to-handoff', 'first', second.id),
+    ])).toEqual({ answers: ['sources', 'first'], original: false })
     await mountRack({ ...snapshot, templates: [{ templateId: patch.id, patch, groups: [], card: null }] }, { savedCalls })
     const click = async (selector: string) => {
       const el = container.querySelector(selector)

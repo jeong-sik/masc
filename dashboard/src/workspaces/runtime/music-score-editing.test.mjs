@@ -519,6 +519,95 @@ it('mutes the track under a right click, and lets the keyboard walk and leave th
   expect(menu.hidden).toBe(true)
 })
 
+it('visits the transport from a picked note in either editor and comes back without clearing it', async () => {
+  const { host, field } = await studio([lead([note('a', 0, 67)]), second([])])
+  press(host, 'a')
+  const menu = field('toolChoice'), trigger = menu.querySelector('summary')
+  const key = (key, extra = {}) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+    key, bubbles: true, cancelable: true, ...extra,
+  }))
+  for (const view of ['score', 'roll']) {
+    if (view === 'roll') field('rollView').click()
+    const editor = view === 'score' ? field('paper') : field('roll').querySelector('canvas')
+    editor.focus()
+    expect(key('F10', { altKey: true })).toBe(false)
+    expect(document.activeElement).toBe(trigger)
+    expect(menu.open).toBe(false)
+    // The browser opens a details element on Enter. Escape inside the
+    // shelf closes just this menu, even if focus was on a checkbox.
+    menu.open = true
+    menu.querySelector('input[value=metronome]').focus()
+    key('Escape')
+    expect(menu.open).toBe(false)
+    expect(document.activeElement).toBe(trigger)
+    field(view === 'score' ? 'play' : 'seek').focus()
+    key('Escape')
+    expect(document.activeElement).toBe(editor)
+    expect(field('pitch').valueAsNumber).toBe(67)
+    expect(field('apply').disabled).toBe(false)
+    expect(field('undo').disabled).toBe(true)
+  }
+})
+
+it('keeps the note if the original score has hidden the editor during the visit', async () => {
+  const { host, field } = await studio([lead([note('a', 0, 67)])])
+  press(host, 'a')
+  const paper = field('paper')
+  paper.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', altKey: true, bubbles: true, cancelable: true }))
+  const button = field('toolChoice').querySelector('summary')
+  expect(document.activeElement).toBe(button)
+  paper.hidden = true
+  expect(button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))).toBe(false)
+  expect(document.activeElement).toBe(button)
+  expect(field('pitch').valueAsNumber).toBe(67)
+  expect(field('apply').disabled).toBe(false)
+})
+
+it('leaves an input, a drag and an ordinary button visit alone', async () => {
+  const { host, field } = await studio([lead([note('a', 0, 67)])])
+  press(host, 'a')
+  const paper = field('paper'), button = field('toolChoice').querySelector('summary')
+  const key = (key, init) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+    key, bubbles: true, cancelable: true, ...init,
+  }))
+  paper.focus()
+  for (const extra of [{}, { shiftKey: true }, { altKey: true, ctrlKey: true }, { altKey: true, isComposing: true }]) {
+    expect(key('F10', extra)).toBe(true)
+    expect(document.activeElement).toBe(paper)
+  }
+  key('i')
+  expect(document.activeElement).toBe(field('pitch'))
+  expect(key('F10', { altKey: true })).toBe(true)
+  expect(document.activeElement).toBe(field('pitch'))
+  key('Escape')
+  expect(document.activeElement).toBe(paper)
+  const hit = paper.querySelector('[data-note-id=a] rect')
+  hit.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 7 }))
+  key('F10', { altKey: true })
+  expect(document.activeElement).toBe(paper)
+  paper.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 7 }))
+  key('F10', { altKey: true })
+  expect(document.activeElement).toBe(button)
+  paper.focus()
+  button.focus()
+  key('Escape')
+  expect(document.activeElement).toBe(button)
+  const menu = field('toolChoice'), choice = menu.querySelector('input[value=metronome]')
+  const down = buttonNumber => button.dispatchEvent(new MouseEvent('mousedown', {
+    button: buttonNumber, bubbles: true, cancelable: true,
+  }))
+  expect(down(0)).toBe(true)
+  menu.open = true
+  choice.focus()
+  expect(down(2)).toBe(true)
+  expect(document.activeElement).toBe(choice)
+  expect(down(0)).toBe(false)
+  expect(document.activeElement).toBe(button)
+  expect(menu.open).toBe(true)
+  button.click()
+  expect(menu.open).toBe(false)
+})
+
 it('shows a button that somebody took out, also when the Studio is opened again', async () => {
   let kept = {}
   const buttons = { read: () => kept, write: chosen => { kept = chosen } }

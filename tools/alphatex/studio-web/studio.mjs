@@ -3394,7 +3394,7 @@ export function mountStudio(host, bridge) {
   listen(ui.redo, () => undo(future, past))
   // Space presses the button the keyboard went to. On one that was clicked, Space plays.
   let byKeyboard = false
-  const focused = (e) => { byKeyboard = e.target.matches(':focus-visible') }
+  const focused = (e) => { byKeyboard = e.target.matches(':focus-visible, .ms-key-focus') }
   const releaseKey = e => e.target.classList.remove('ms-key-focus')
   // Firefox can still report pointer focus when Enter activates a focused toggle.
   // Know how it was pressed before turning it off can take it and its focus away.
@@ -3463,6 +3463,11 @@ export function mountStudio(host, bridge) {
     }
     // Fields that take text keep these keys for it. A slider does not.
     if (typing) return
+    if (editor && e.key === 'F10' && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault()
+      if (free) focusTools(e.target)
+      return
+    }
     if (alone && keyName(e) === 'v' && song.kind !== 'audio' && track() && !e.target.matches('select')) {
       e.preventDefault()
       if (free) changeView(view !== 'roll' ? 'roll' : ui.sourceView.hidden ? 'score' : notationView, true)
@@ -3560,7 +3565,7 @@ export function mountStudio(host, bridge) {
         if (active()) bringNewParts()
       })
   } else bringNewParts()
-  toolChoice(ui.toolChoice, host.querySelector('.music-studio'), bridge.buttons)
+  const focusTools = toolChoice(ui.toolChoice, host.querySelector('.music-studio'), bridge.buttons)
   const releaseMenus = keepMenusInside(host.querySelector('.music-studio'))
   return () => {
     remember()

@@ -85,6 +85,19 @@ async function checkChoice(app, { el, directory }) {
   }
   await choice.locator('summary').focus()
   await metronome.waitFor({ state: 'hidden' })
+  // After closing with the pointer, move back without setting focus in
+  // script. A Mac may need Option to include buttons in Tab navigation.
+  await takeOut(app, 'metronome')
+  await metronome.click()
+  await putAway(app, 'metronome')
+  const page = app.page()
+  const option = process.platform === 'darwin' && page.context().browser().browserType().name() === 'webkit'
+  await page.keyboard.press(option ? 'Alt+Shift+Tab' : 'Shift+Tab')
+  assert(await metronome.evaluate(button => button === document.activeElement))
+  await page.keyboard.press('Enter')
+  assert.equal(await metronome.getAttribute('aria-pressed'), 'false')
+  await page.keyboard.press(option ? 'Alt+Tab' : 'Tab')
+  await metronome.waitFor({ state: 'hidden' })
   await el('toolChoice').locator('summary').click()
   await app.screenshot({ path: join(directory, 'desktop-music-buttons.png'), animations: 'disabled' })
   await el('toolChoice').locator('summary').click()
@@ -212,6 +225,18 @@ export async function checkLesson(page, app, directory) {
   await el('cancelProperties').click()
   assert(await el('paper').evaluate(node => node === document.activeElement))
   assert(!await el('noteValues').isVisible())
+  // Reach the controls without tabbing backwards past every track.
+  const shelf = el('toolChoice'), button = shelf.locator('summary')
+  await page.keyboard.press('Alt+F10')
+  assert(await button.evaluate(node => node === document.activeElement))
+  await page.keyboard.press('Enter')
+  await shelf.locator('input[value=metronome]').waitFor()
+  await page.keyboard.press('Escape')
+  assert(!await shelf.evaluate(node => node.open))
+  assert(await button.evaluate(node => node === document.activeElement))
+  await page.keyboard.press('Escape')
+  assert(await el('paper').evaluate(node => node === document.activeElement))
+  assert.equal(await el('pitch').inputValue(), '69')
   await page.keyboard.press('Control+z')
   assert.equal(await el('pitch').inputValue(), '67')
   const grip = await el('paper').locator('[data-grip]').first().boundingBox()

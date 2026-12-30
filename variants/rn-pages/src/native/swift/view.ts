@@ -10,7 +10,8 @@ export interface Names {
   readonly ink: Ink
   readonly face: (type: Type) => string
   readonly drawing: (drawing: Drawing) => string
-  readonly picture: (picture: string) => string
+  /** The view that shows the picture of that file. */
+  readonly picture: (file: string) => string
   /** Whether every view tells where it came to lie, for a test. */
   readonly tells: boolean
 }
@@ -68,7 +69,7 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
   const leasts = new Map<Node, number>()
   /** What it holds, and it with its padding, cannot get narrower than this. */
   const leastIn = (node: Node): number => {
-    const known = leasts.get(node), beside = (kid: Node) => leastOf(kid) + kid.apart.left + kid.apart.right, sum = (all: readonly number[], gap: number) => all.reduce((a, b) => a + b, 0) + gap * Math.max(0, all.length - 1)
+    const known = leasts.get(node), way = node.is === 'row' || node.is === 'grid' ? node.is : 'column', beside = (kid: Node) => leastOf(kid, way) + kid.apart.left + kid.apart.right, sum = (all: readonly number[], gap: number) => all.reduce((a, b) => a + b, 0) + gap * Math.max(0, all.length - 1)
     if (known !== undefined) return known
     const inside = node.is === 'words' ? (node.straight || !hasBreak(node) ? node.wide : 0)
       : node.is === 'row' && node.wraps === undefined ? (node.scrolls ? 0 : sum(node.kids.map(beside), node.gap))
@@ -77,12 +78,13 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
     leasts.set(node, inside + node.pad.left + node.pad.right)
     return inside + node.pad.left + node.pad.right
   }
-  const leastOf = (node: Node): number => (node.width.is === 'fixed' ? node.width.px : sticksOut(node) ? 0 : Math.max(node.least.width ?? 0, node.width.is === 'hug' && !kidsOf(node).length ? node.at?.w ?? 0 : leastIn(node)))
-  /** A browser leaves it as wide as its room where what it holds has to stick out, on this frame or on the narrowest phone. SwiftUI would make it, and all around it, wider. */
-  const sticksOut = (node: Node): boolean => node.look.cuts || (node.width.is === 'fill' && node.at !== undefined && (node.at.w * NARROWEST) / frame.width < leastIn(node))
+  const leastOf = (node: Node, way: Way): number => (node.width.is === 'fixed' ? node.width.px : sticksOut(node, way) ? 0 : Math.max(node.least.width ?? 0, node.width.is === 'hug' && !kidsOf(node).length ? node.at?.w ?? 0 : leastIn(node)))
+  /** A browser leaves what stands in a column as wide as that, also where what it holds has to stick out, on this frame or on the narrowest phone. SwiftUI would make it, and all around it, wider.
+   *  In a row or a grid it gets as wide as what it holds in a browser as well. Where a page keeps it from that, it came out narrower on this frame. */
+  const sticksOut = (node: Node, way: Way): boolean => node.look.cuts || (node.width.is === 'fill' && node.at !== undefined && node.at.w * (way === 'column' || way === 'free' ? NARROWEST / frame.width : 1) < leastIn(node) - 1)
   /** In a column whose things begin at one side it is not seen whether this is as wide as the column, so nothing is said of it. */
   const isLoose = (node: Node, way: Way, across: Across): boolean => {
-    if (sticksOut(node)) return false
+    if (sticksOut(node, way)) return false
     const { width, least, most, look, over, under, means, ratio, self } = node, begins = (at: Across) => at === 'start' || at === 'stretch'
     if (way !== 'column' || !begins(self ?? across) || width.is !== 'fill' || least.width !== undefined || most.width !== undefined || ratio !== undefined || !isBare(look) || over.length || under.length || means.button || means.link !== undefined) return false
     // What is spread over a row makes that as wide as it can get.
@@ -137,7 +139,7 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
       case 'column': return columnOf(node)
       case 'grid': return gridOf(node)
       case 'drawing': return [`Image(${quoted(drawing(node))}, bundle: .design).resizable()`]
-      case 'picture': return node.picture === undefined ? ['Color.clear'] : node.fit === 'cover' ? block('Color.clear.overlay', [`Image(file: ${picture(node.picture)}).resizable().scaledToFill()`]) : [`Image(file: ${picture(node.picture)})${node.fit === 'none' ? '' : `.resizable()${node.fit === 'contain' ? '.scaledToFit()' : ''}`}`]
+      case 'picture': return node.picture === undefined ? ['Color.clear'] : node.fit === 'cover' ? block('Color.clear.overlay', [`${picture(node.picture)}.resizable().scaledToFill()`]) : [`${picture(node.picture)}${node.fit === 'none' ? '' : `.resizable()${node.fit === 'contain' ? '.scaledToFit()' : ''}`}`]
       case 'field': return fieldOf(node)
     }
   }
@@ -160,7 +162,7 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
       else if (size.is === 'hug' && isBlank && lower === undefined && ratio === undefined) fixed.push(`${name}: ${number(a + b)}`)
       else {
         if (lower !== undefined) open.push(`min${Name}: ${number(lower)}`)
-        else if (name === 'width' && size.is === 'fill' && sticksOut(node)) open.push('minWidth: 0')
+        else if (name === 'width' && size.is === 'fill' && sticksOut(node, way)) open.push('minWidth: 0')
         // A view with nothing in it takes all the room by itself.
         // The row around it gives it its part, and it takes all of that.
         const reaches = size.is === 'fill' || (size.is === 'part' && way === 'flex' && name === 'width')

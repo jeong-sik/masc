@@ -3,8 +3,8 @@
 // ask for that. Not all of them can move along the axes of a variable font, or
 // go on to the next family for a letter that the first one does not have.
 import { heldFont } from '../cut.ts'
-import { type Axis, families, type Family } from '../faces.ts'
-import { type FontFolder, NO_LETTER, styleFor } from '../fonts.ts'
+import type { Axis, Family } from '../faces.ts'
+import { type Finder, NO_LETTER, styleFor } from '../fonts.ts'
 import { levelled } from '../level.ts'
 import type { Loss } from '../loss.ts'
 import { type Font, glyphOf, openFont } from '../sfnt.ts'
@@ -12,9 +12,12 @@ import { weightName, WEIGHTS } from './code.ts'
 import { renamed } from './named-font.ts'
 import { outlined, typesDrawn } from './outline.ts'
 import { type Node, nodesOf, type Run, type Screen, turned, type Type, withEach } from './screen.ts'
+import { koreanSpace } from './spaces.ts'
 
 export interface Typeface {
   readonly family: string
+  /** Whether the file is one weight that was made of a font that varies. */
+  readonly isMade: boolean
   /** What the file calls itself. */
   readonly postscript: string
   readonly file: string
@@ -50,13 +53,14 @@ function postscriptOf({ bytes, tables }: Font): string {
   return ''
 }
 /** One weight of the family, as its file is where that has no other. */
-async function held(family: Family, font: Font, { weight, italic, stretch, size, drawnFor }: Type): Promise<Pick<Typeface, 'postscript' | 'style' | 'font'>> {
+async function held(family: Family, called: string, isKorean: boolean, font: Font, { weight, italic, stretch, size, drawnFor }: Type): Promise<Pick<Typeface, 'postscript' | 'style' | 'font' | 'isMade'>> {
   const { axes } = family
-  if (!Object.keys(axes).length) { const postscript = postscriptOf(font); return { postscript, style: postscript.split('-')[1] ?? weightName(weight), font } }
+  if (!Object.keys(axes).length) { const postscript = postscriptOf(font); return { postscript, style: postscript.split('-')[1] ?? weightName(weight), font, isMade: false } }
   const at = (axis: Axis, wanted: number) => { const range = axes[axis]; return range ? { [axis]: Math.min(Math.max(wanted, range[0]), range[1]) } : {} }
   const places = { ...at('wght', weight), ...at('wdth', stretch * 100), ...at('opsz', size) }, wide = 'wdth' in places && stretch !== 1 ? `Width${Math.round(stretch * 100)}` : ''
-  const style = `${wide}${WEIGHTS.find(([one]) => one === weight)?.[1] ?? `W${weight}`}${italic ? 'Italic' : ''}${drawnFor ? `${drawnFor}pt` : ''}`, postscript = `${family.family.replace(/[^A-Za-z\d]/g, '')}-${style}`
-  return { postscript, style, font: openFont(renamed(openFont(await heldFont(font.bytes, places)), { family: family.family, style, postscript })) }
+  const style = `${wide}${WEIGHTS.find(([one]) => one === weight)?.[1] ?? `W${weight}`}${italic ? 'Italic' : ''}${drawnFor ? `${drawnFor}pt` : ''}`, postscript = `${called.replace(/[^A-Za-z\d]/g, '')}-${style}`
+  const made = openFont(await heldFont(font.bytes, places))
+  return { postscript, style, font: openFont(renamed(made, { family: called, style, postscript }, isKorean ? koreanSpace(made) : undefined)), isMade: true }
 }
 
 /** Sizes this near each other are served by the same letters. */
@@ -85,17 +89,19 @@ function split(run: Run, stack: readonly Stack[]): readonly Run[] {
 }
 
 export interface Dressed { readonly screen: Screen; readonly faces: ReadonlyMap<string, Typeface>; readonly lost: readonly Loss[] }
-/** The screen with every run in one font, and the words of its drawings as strokes. */
-export async function dressed(screen: Screen, fonts: Pick<FontFolder, 'find'>): Promise<Dressed> {
+/** The screen with every run in one font, and the words of its drawings as strokes. `calls` gives a font that was changed the name that it has from then on. */
+export async function dressed(screen: Screen, fonts: Finder, calls: (family: Family) => string = family => family.family): Promise<Dressed> {
   const nodes = nodesOf(screen), lost: Loss[] = [], stacks = new Map<string, Promise<readonly Stack[]>>()
   const stackKey = ({ families: all, weight, italic }: Type) => [weight, italic, ...all].join('|')
   const asked = nodes.flatMap(node => (node.is === 'words' ? node.runs.map(({ text, type }) => ({ text, type })) : node.is === 'field' ? [{ text: node.value + node.hint, type: node.type }] : node.is === 'drawing' ? typesDrawn(node.svg) : []))
+  // A page that does not say its language is in the one that its words are in.
+  const isKorean = screen.lang ? /^ko\b/i.test(screen.lang) : asked.some(({ text }) => /\p{Script=Hangul}/u.test(text))
   for (const [key, all] of Map.groupBy(asked, ({ type }) => stackKey(type))) stacks.set(key, (async () => {
     const { families: names, weight, italic } = all[0]!.type, stack: Stack[] = []
     let left = [...new Set(all.map(({ text }) => text).join(''))].filter(letter => !NO_LETTER.test(letter))
     for (const name of names) {
       if (stack.length && !left.length) break
-      const family = families.get(name.toLowerCase()), font = family && await fonts.find(family, styleFor(family, { weight, italic }))
+      const family = fonts.familyOf(name), font = family && await fonts.find(family, styleFor(family, { weight, italic }))
       if (family && font) { stack.push({ name, family, font }); left = left.filter(letter => !glyphOf(font, letter)) }
     }
     return stack
@@ -106,17 +112,17 @@ export async function dressed(screen: Screen, fonts: Pick<FontFolder, 'find'>): 
   const spelled = (node: Node): Node => { const all = withEach(node, spelled); return all.is === 'words' ? { ...all, runs: all.runs.flatMap(run => split(run, stackOf(run.type))) } : all }
   const spoken = turned(screen, spelled)
   const wornBy = (all: Screen): readonly Type[] => nodesOf(all).flatMap(node => (node.is === 'words' ? node.runs.map(run => run.type) : node.is === 'field' ? [node.type] : node.is === 'drawing' ? typesDrawn(node.svg).flatMap(({ text, type }) => [...new Set([...text].flatMap(letter => drawnBy(stackOf(type), letter)?.name ?? []))].map(name => only(type, name))) : []))
-  const inRange = (type: Type): number | undefined => { const range = families.get(type.families[0]?.toLowerCase() ?? '')?.axes.opsz; return range && Math.min(Math.max(type.size, range[0]), range[1]) }
+  const inRange = (type: Type): number | undefined => { const range = fonts.familyOf(type.families[0] ?? '')?.axes.opsz; return range && Math.min(Math.max(type.size, range[0]), range[1]) }
   const cuts = new Map([...Map.groupBy(wornBy(spoken), faceKey)].map(([key, all]) => [key, cutsOf(all.flatMap(type => inRange(type) ?? []))] as const))
   const cut = (type: Type): Type => { const size = inRange(type), at = size === undefined ? 0 : cuts.get(faceKey(type))?.findIndex(sizes => sizes.includes(size)) ?? 0; return at > 0 ? { ...type, drawnFor: Math.round(mostOf(cuts.get(faceKey(type))![at]!)) } : type }
   const fitted = (node: Node): Node => { const all = withEach(node, fitted); return all.is === 'words' ? { ...all, runs: all.runs.map(run => ({ ...run, type: cut(run.type) })) } : all.is === 'field' ? { ...all, type: cut(all.type) } : all }
   const said = turned(spoken, fitted), worn = wornBy(said).map(type => (type.drawnFor === undefined ? cut(type) : type))
   const faces = new Map((await Promise.all([...Map.groupBy(worn, faceKey)].map(async ([key, all]): Promise<readonly (readonly [string, Typeface])[]> => {
     // Letters drawn for one size serve all of them best at the one that most are in.
-    const type = [...Map.groupBy(all, t => t.size).values()].toSorted((a, b) => b.length - a.length)[0]![0]!, family = families.get(type.families[0]?.toLowerCase() ?? ''), whole = family && await fonts.find(family, styleFor(family, type))
+    const type = [...Map.groupBy(all, t => t.size).values()].toSorted((a, b) => b.length - a.length)[0]![0]!, family = fonts.familyOf(type.families[0] ?? ''), whole = family && await fonts.find(family, styleFor(family, type))
     if (!whole) { lost.push({ in: 'fonts/', what: `${type.families[0] ?? 'a font'} ${type.weight}`, outcome: 'approximated', say: 'Its file is not in the font folder, so these words are set in the font of the system.' }); return [] }
-    const { postscript, style, font } = await held(family, whole, type), { scale } = family.level ? levelled(family.level) : { scale: 1 }, middle = family.level && family.level.middle * scale, { above, below } = roomOf(font)
-    return [[key, { family: family.family, postscript, file: `${postscript}.${font.bytes.toString('latin1', 0, 4) === 'OTTO' ? 'otf' : 'ttf'}`, weight: type.weight, style, font, scale, ...(middle === undefined ? {} : { middle }), lift: middle === undefined ? 0 : middle - ((above - below) / 2) * scale, tall: (above + below) * scale }]]
+    const { postscript, style, font, isMade } = await held(family, calls(family), isKorean, whole, type), { scale } = family.level ? levelled(family.level) : { scale: 1 }, middle = family.level && family.level.middle * scale, { above, below } = roomOf(font)
+    return [[key, { family: family.family, postscript, file: `${postscript}.${font.bytes.toString('latin1', 0, 4) === 'OTTO' ? 'otf' : 'ttf'}`, weight: type.weight, style, isMade, font, scale, ...(middle === undefined ? {} : { middle }), lift: middle === undefined ? 0 : middle - ((above - below) / 2) * scale, tall: (above + below) * scale }]]
   }))).flat())
 
   const stroked = (node: Node): Node => { const all = withEach(node, stroked); return all.is === 'drawing' ? { ...all, svg: outlined(all.svg, (type, letter) => { const one = drawnBy(stackOf(type), letter); return one && faces.get(faceKey(cut(only(type, one.name)))) }) } : all }

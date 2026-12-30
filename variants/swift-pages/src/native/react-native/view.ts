@@ -2,8 +2,9 @@
 import { type Code, indented, naming, number, typeFor } from '../code.ts'
 import type { Miss } from '../looks.ts'
 import { ungridded } from '../plain.ts'
-import { BARE, type Drawing, type Field, type Free, isBare, isStack, leadOf, type Node, type Picture, type Run, type Screen, type Sides, type Stack, type Type, type Words } from '../screen.ts'
+import { BARE, type Drawing, type Field, type Fit, type Free, isBare, isStack, leadOf, type Node, type Run, type Screen, type Sides, type Stack, type Type, type Words } from '../screen.ts'
 import { element, nameFor, type Style, told, type Value, valued, worded } from './code.ts'
+import { isStriped, stripesOf } from './stripes.ts'
 import { type Ink, padded, type Place, roomOf, said, wornBy } from './style.ts'
 
 /** What the code calls the things that stand beside it. */
@@ -11,11 +12,13 @@ export interface Names {
   readonly ink: Ink
   /** None for words in a font of the system. */
   readonly face: (type: Type) => string | undefined
-  readonly drawing: (drawing: Drawing) => string
-  readonly picture: (picture: string) => string
+  readonly drawing: (drawing: Pick<Drawing, 'svg' | 'called' | 'means'>) => string
+  readonly picture: (file: string) => Shown
   /** Whether every view has a name for a test. */
   readonly tells: boolean
 }
+/** What shows a picture: a file that the app loads, or the text of a drawing. */
+export type Shown = { readonly is: 'file'; readonly source: string } | { readonly is: 'drawing'; readonly xml: string }
 export interface Part { readonly name: string; readonly code: Code }
 export interface Written { readonly page: Code; readonly held: Code; readonly parts: readonly Part[]; readonly styles: Code; /** What of React Native it uses. */ readonly uses: readonly string[] }
 
@@ -24,6 +27,8 @@ const LONG = 40
 const WIDE = 100
 const PLACES = ['top', 'right', 'bottom', 'left'] as const
 const HANGUL = /[\uac00-\ud7a3]/
+/** How an SVG lies in its room where it is not as wide for its height as that. */
+const KEEPS = { cover: 'xMidYMid slice', contain: 'xMidYMid meet', fill: 'none', none: 'xMidYMid meet' } as const
 const RESIZE = { cover: 'cover', contain: 'contain', fill: 'stretch', none: 'center' } as const
 const LINED = { under: 'underline', through: 'line-through' } as const
 /** What to call something where its author did not. */
@@ -120,16 +125,23 @@ export function writeScreen({ body, over, under }: Screen, { ink, face, drawing,
     return viewOf(node, { in: 'free', across: 'start', hugs: false }, { position: 'absolute', ...at })
   }
 
-  /** A picture behind what it holds is a view of its own, and so is what lies on that picture. */
+  /** A picture in a room that its style gives. */
+  const shown = (file: string, fit: Fit | 'repeat', given: Given, once?: () => void): Code => {
+    const one = picture(file)
+    if (one.is === 'file') return element(use('Image'), [`source={${one.source}}`, ...given, fit !== 'cover' && `resizeMode="${fit === 'repeat' ? fit : RESIZE[fit]}"`])
+    if (fit === 'repeat') once?.()
+    return element(use('View'), given, element('SvgXml', [`xml={${one.xml}}`, 'width="100%"', 'height="100%"', `preserveAspectRatio="${KEEPS[fit === 'repeat' ? 'none' : fit]}"`]))
+  }
+  /** A picture behind what it holds is a view of its own, as stripes are, and so is what lies on one of them. */
   const layered = <N extends Node>(node: N): { readonly node: N; readonly layers: Code } => {
-    const { ground } = node.look, lowest = ground.findLastIndex(paint => paint.is === 'picture'), [a, b, c, d] = node.look.corners
-    for (const paint of ground) if (paint.is === 'linear' && paint.every !== undefined) missAt(node)('a gradient that comes again', 'React Native draws one only once, so it is not here.')
+    const { ground } = node.look, lowest = ground.findLastIndex(paint => paint.is === 'picture' || isStriped(paint)), [a, b, c, d] = node.look.corners
     if (lowest < 0) return { node, layers: [] }
     const covers: Style = { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }, round = a || b || c || d ? wornBy({ ...BARE, corners: node.look.corners }, ink) : {}
     return {
       node: { ...node, look: { ...node.look, ground: ground.slice(lowest + 1) } },
       layers: ground.slice(0, lowest + 1).toReversed().flatMap(paint => (paint.is === 'picture'
-        ? element(use('Image'), [`source={${picture(paint.picture)}}`, styled('ground', { ...covers, width: '100%', height: '100%', ...round }), paint.fit !== 'cover' && `resizeMode="${paint.tiled ? 'repeat' : RESIZE[paint.fit]}"`, 'aria-hidden'])
+        ? shown(paint.picture, paint.tiled ? 'repeat' : paint.fit, [styled('ground', { ...covers, width: '100%', height: '100%', ...round }), 'aria-hidden'], () => missAt(node)('a drawing laid in tiles', 'It is there once.', 'approximated'))
+        : isStriped(paint) ? element(use('View'), [styled('shade', { ...covers, ...round, ...(Object.keys(round).length ? { overflow: 'hidden' } : {}) })], element('SvgXml', [`xml={${drawing({ svg: stripesOf(paint, node.at), called: 'stripes', means: {} })}}`, 'width="100%"', 'height="100%"']))
         : element(use('View'), [styled('shade', { ...covers, ...round, ...wornBy({ ...BARE, ground: [paint] }, ink) })]))),
     }
   }
@@ -140,7 +152,7 @@ export function writeScreen({ body, over, under }: Screen, { ink, face, drawing,
     const isPlain = isBare(look) && !layers.length && !hasRoom(pad) && !above.length && !below.length && !isPressed
     if (node.is === 'words' && isPlain && place.in !== 'free') return textOf(node, room, calledOf(node, means.heading ? 'heading' : 'text'), toldBy(node))
     if (node.is === 'field' && !layers.length && !above.length && !below.length) return fieldOf(node, room)
-    if (node.is === 'picture' && node.picture !== undefined && !layers.length && !hasRoom(pad) && !above.length && !below.length && !isPressed) return imageOf(node, { ...room, ...wornBy(look, ink) }, picture(node.picture))
+    if (node.is === 'picture' && node.picture !== undefined && !layers.length && !hasRoom(pad) && !above.length && !below.length && !isPressed) return shown(node.picture, node.fit, [styled(calledOf(node, 'picture'), { ...room, ...wornBy(look, ink) }), ...toldBy(node)])
     // Its own style comes before those of what it holds, as in the code.
     const head = isStack(node) && node.scrolls ? scrolled(node, room) : [styled(calledOf(node, USUAL[node.is]), { ...(isStack(node) ? stackBy(node) : {}), ...room, ...padded(node), ...wornBy(look, ink) }), ...toldBy(node)]
     const code = element(use(isPressed ? 'Pressable' : isStack(node) && node.scrolls ? 'ScrollView' : 'View'), head, [...layers, ...below.flatMap(one => freeOf(one, node)), ...holds(node), ...above.flatMap(one => freeOf(one, node))])
@@ -154,14 +166,13 @@ export function writeScreen({ body, over, under }: Screen, { ink, face, drawing,
     const name = calledOf(node, 'strip'), inside = styled(`${name}Content`, { flexGrow: 1, ...stackBy(node), flexDirection: node.is, ...padded(node) })?.replace('style=', 'contentContainerStyle=')
     return ['horizontal', 'showsHorizontalScrollIndicator={false}', styled(name, { ...room, flexGrow: 0, ...wornBy(node.look, ink) }), inside, ...toldBy(node)]
   }
-  const imageOf = (node: Picture, style: Style, source: string): Code => element(use('Image'), [`source={${source}}`, styled(calledOf(node, 'picture'), style), node.fit !== 'cover' && `resizeMode="${RESIZE[node.fit]}"`, ...toldBy(node)])
   /** What stands in a view of its own. */
   function holds(node: Exclude<Node, { is: 'grid' }>): Code {
     switch (node.is) {
       case 'row': case 'column': return kidsOf(node)
       case 'words': return textOf(node, {}, `${calledOf(node, 'box')}Words`, [])
       case 'drawing': return element('SvgXml', [`xml={${drawing(node)}}`, 'width="100%"', 'height="100%"'])
-      case 'picture': return node.picture === undefined ? [] : element(use('Image'), [`source={${picture(node.picture)}}`, styled('fills', { width: '100%', height: '100%' }), node.fit !== 'cover' && `resizeMode="${RESIZE[node.fit]}"`])
+      case 'picture': return node.picture === undefined ? [] : shown(node.picture, node.fit, [styled('fills', { width: '100%', height: '100%' })])
       case 'field': return fieldOf(node, {})
     }
   }

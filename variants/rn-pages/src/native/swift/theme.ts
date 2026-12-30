@@ -10,7 +10,7 @@ import type { Ink } from './looks.ts'
 const OWN: Readonly<Record<string, string>> = { Thin: 'thin', ExtraLight: 'ultraLight', Light: 'light', Regular: 'regular', Medium: 'medium', SemiBold: 'semibold', Bold: 'bold', ExtraBold: 'heavy', Black: 'black' }
 
 /** `named` are the colours that the design has a name for. */
-export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap<Hex, string>): { readonly ink: Ink; readonly face: (type: Type) => string; readonly code: () => Code; readonly files: () => ReadonlyMap<string, Buffer> } {
+export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap<Hex, string>): { readonly ink: Ink; readonly face: (type: Type) => string; readonly code: () => Code; readonly worn: () => readonly Typeface[] } {
   const inks = new Map<string, Hex>(), used = new Map<string, { readonly name: string; readonly face: Typeface }>(), once = naming()
   const literal = (hex: Hex): string => { const share = hex.length > 7 ? parseInt(hex.slice(7), 16) / 255 : 1; return !share ? 'Color.clear' : `Color(0x${hex.slice(1, 7).toUpperCase()}${share < 1 ? `, opacity: ${Math.round(share * 1000) / 1000}` : ''})` }
   const ink: Ink = hex => {
@@ -38,5 +38,5 @@ export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap
     '/// Where the fonts, the drawings and the pictures lie. In a package it is `Bundle.module`.',
     'extension Bundle { static let design = Bundle.main }',
   ]
-  return { ink, face, code, files: () => new Map([...used.values()].map(({ face: one }) => [one.file, one.font.bytes])) }
+  return { ink, face, code, worn: () => [...used.values()].map(({ face: one }) => one) }
 }

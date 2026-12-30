@@ -5,7 +5,7 @@ import { startBrowser } from '../src/eyes/browser.ts'
 import type { Area, LayoutBox } from '../src/eyes/layout.ts'
 import { openFetcher } from '../src/fetch.ts'
 import { findBrowser } from '../src/find-browser.ts'
-import { openFonts } from '../src/fonts.ts'
+import { openFonts, withCustomFound } from '../src/fonts.ts'
 import { readFrame } from '../src/frames.ts'
 import { typeFor } from '../src/native/code.ts'
 import { reactNativeFiles } from '../src/native/react-native/files.ts'
@@ -23,7 +23,7 @@ for (const name of pages) {
   await fetcher.bring(wantedBy([html], new Map()))
   const job = { html, lang: 'ko', foundation: undefined, parts: [], assets: new Map(), frames: [] }, at390 = readFrame('390')!
   const { screen: read, lost } = screenOf(await hand.layout(job, at390), { frame: at390, pictureAt: () => undefined })
-  const { screen, faces, lost: unset } = await dressed(read, fonts), made = reactNativeFiles({ name, screen, faces, named: new Map(), tells: true })
+  const { screen, faces, lost: unset } = await dressed(read, withCustomFound(fonts, [])), made = reactNativeFiles({ name, screen, faces, named: new Map(), tells: true })
   const put = async (file: string, data: string | Buffer) => { await mkdir(dirname(join(out, name, file)), { recursive: true }); await writeFile(join(out, name, file), data) }
   for (const [file, data] of made.files) await put(file, data)
   for (const face of made.fonts) await put(`../fonts/${face.file}`, face.font.bytes)

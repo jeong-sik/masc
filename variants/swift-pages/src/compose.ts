@@ -49,7 +49,7 @@ export interface Composed {
   readonly missing: readonly string[]
 }
 
-const dataUrl = (type: string, data: Buffer) => `data:${type};base64,${data.toString('base64')}`
+export const dataUrl = (type: string, data: Buffer) => `data:${type};base64,${data.toString('base64')}`
 
 const percent = (n: number) => `${Math.round(n * 1000) / 10}%`
 const even = ({ scale, above, below }: Levelled) => ` size-adjust: ${percent(scale)}; ascent-override: ${percent(above)}; descent-override: ${percent(below)}; line-gap-override: 0%;`

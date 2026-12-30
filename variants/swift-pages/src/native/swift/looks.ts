@@ -24,7 +24,7 @@ const paintOf = (paint: Paint, ink: Ink, pictureOf: (name: string) => string): C
     case 'linear': return [call('Slope', [`angle: ${number(paint.angle)}`, paint.every !== undefined && `every: ${number(paint.every)}`, stops])]
     case 'radial': return [call('Glow', [`x: ${number(paint.x)}`, `y: ${number(paint.y)}`, stops])]
     case 'picture': {
-      const image = `Image(file: ${pictureOf(paint.picture)})`
+      const image = pictureOf(paint.picture)
       // One that covers all of it is larger than it, and would show around it.
       if (paint.fit === 'cover') return [`Color.clear.overlay { ${image}.resizable().scaledToFill() }.clipped()`]
       return [paint.tiled ? `${image}.resizable(resizingMode: .tile)` : paint.fit === 'none' ? `${image}.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).clipped()` : `${image}.resizable()${paint.fit === 'contain' ? '.scaledToFit()' : ''}`]

@@ -337,6 +337,32 @@ export function withCustomFonts(
 
 const CUSTOM_LICENCE = Buffer.from('Custom font asset supplied by the design author.\n', 'utf8')
 
+/** Finds a family by the name that a page has for it, and then its files. */
+export interface Finder { familyOf(name: string): Family | undefined; find(family: Family, style: Style): Promise<Font | undefined> }
+/** Finds uploaded custom fonts ahead of the others, each as a family of its own. */
+export function withCustomFound(base: Pick<FontFolder, 'find'>, customFonts: readonly CustomFontAsset[]): Finder {
+  const all = Map.groupBy(customFonts.flatMap((asset): ParsedCustomFace[] => {
+    const font = customFontOf(asset.data, asset.type)
+    if (!font) return []
+    const weight = asset.weight ?? weightRangeOf(font), [low, high] = parseWeightBounds(weight)
+    return [{ asset, font, weight, low, high, italic: asset.italic ?? false }]
+  }), face => face.asset.family.toLowerCase())
+  const own = new Map([...all].map(([key, faces]): readonly [string, { readonly family: Family; readonly faces: readonly ParsedCustomFace[] }] => {
+    const low = Math.min(...faces.map(f => f.low)), high = Math.max(...faces.map(f => f.high))
+    return [key, { faces, family: {
+      family: faces[0]!.asset.family, category: 'sans serif', korean: false, italic: faces.some(f => f.italic), weights: [...new Set(faces.map(f => f.low))].sort((a, b) => a - b),
+      axes: faces.some(f => f.low !== f.high) ? { wght: [low, high] } : {}, level: undefined,
+    } }]
+  }))
+  return {
+    familyOf: name => own.get(name.toLowerCase())?.family ?? families.get(name.toLowerCase()),
+    async find(family, style) {
+      const mine = own.get(family.family.toLowerCase())
+      return mine?.family === family ? pickCustomFace(mine.faces, { weight: parseWeightBounds(style.weight)[0], italic: style.italic }).font : base.find(family, style)
+    },
+  }
+}
+
 /** Serves uploaded custom fonts ahead of Google Fonts when packaging a release (`carry`). */
 export function withCustomWhole(base: WholeFonts, customFonts: readonly CustomFontAsset[]): WholeFonts {
   if (!customFonts.length) return base

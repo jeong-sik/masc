@@ -11,7 +11,6 @@ import sys
 from contextlib import ExitStack
 from difflib import SequenceMatcher
 from itertools import pairwise
-from math import ceil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -38,9 +37,13 @@ def fingerprints(path: Path, *, audio_only: bool = False) -> tuple[list[str], li
 def packets(path: Path) -> dict[str, list[dict]]:
     rows = json.loads(subprocess.check_output([
         *ANALYSIS, "ffprobe", "-v", "error", "-show_packets", "-show_data_hash", "sha256",
-        "-show_entries", "packet=codec_type,pts_time,data_hash", "-of", "json", str(path),
-    ]))["packets"]
-    return {kind: [p for p in rows if p["codec_type"] == kind] for kind in ("video", "audio")}
+        "-show_entries", "packet=codec_type,pts,pts_time,data_hash:stream=codec_type,time_base", "-of", "json", str(path),
+    ]))
+    assert [t["time_base"] for t in rows["streams"] if t["codec_type"] == "audio"] == ["1/48000"]
+    return {
+        kind: [p for p in rows["packets"] if p["codec_type"] == kind]
+        for kind in ("video", "audio")
+    }
 
 
 def check_audio(
@@ -56,7 +59,7 @@ def check_audio(
     count = len(observed["audio"])
     # A 4 s receiver stops by timestamp, so dropping audio at its head
     # also shortens the expected count. Never accept a lost first block.
-    first_sample = round(float(observed["audio"][0]["pts_time"]) * 48000)
+    first_sample = observed["audio"][0]["pts"]
     assert 0 <= first_sample < 1024 and (picture > 0 or index == 0), ("first AAC sample", first_sample, index, count)
     assert index >= 0 and index + count <= len(audio), (index, count, len(audio))
     expected = [p["data_hash"] for p in audio[index:index + count]]
@@ -104,10 +107,16 @@ def inspect_link(
     assert video.size == len(received[0]) == len(observed["video"]), video
     audio, blocks = check_audio(master, source, observed, video.a, reference[1], received[1])
     receipt["source_aac_index"] = audio
+    receipt["audio"]["first_sample"] = observed["audio"][0]["pts"]
     receipt["audio"].update(
         contiguous_matches=blocks, first_match_s=round(audio * 1024 / 48000, 3),
         matched_s=round(blocks * 1024 / 48000, 3),
     )
+
+
+def audio_packets(seconds: int, start: int) -> int:
+    # An AAC access unit exactly at the receiver's stop is excluded.
+    return (seconds * 48000 - start + 1023) // 1024
 
 
 def compare(folder: Path, fps: int, receipts: list[dict]) -> None:
@@ -135,13 +144,14 @@ def compare(folder: Path, fps: int, receipts: list[dict]) -> None:
         if receipt["name"] in ("rtmp", "rtmp-slow"):
             assert receipt["sender"]["reply_drain_s"] is not None, receipt
             assert receipt["sender"]["forwarded_bytes"] > 0, receipt
+        start = receipt["audio"]["first_sample"] if interrupted else 0
+        assert receipt["audio"]["received"] == audio_packets(seconds, start), receipt
+        assert receipt["video"]["received"] == seconds * fps, receipt
         for kind, rate in (("audio", 48000 / 1024), ("video", fps)):
-            # A receiver cut at 4 s includes only packets whose PTS is
-            # before the cut. A late join may start partway into a block.
-            start = receipt[kind]["first_pts_s"] if interrupted and kind == "audio" else 0
-            assert receipt[kind]["received"] == ceil((seconds - start) * rate), receipt
             assert 0 < receipt[kind]["min_gap_ms"] <= receipt[kind]["max_gap_ms"] < 2000 / rate, receipt
     check_receiver_files(folder, fps)
+    if fps == 30:
+        check_half_block_cut(folder)
 
 
 def check_receiver_files(folder: Path, fps: int) -> None:
@@ -202,6 +212,41 @@ def listener_ports(radio: int, names: tuple[str, ...]) -> dict[str, int]:
         return ports
 
 
+def receiver_command(source: list[str], output: Path, *, interrupted: bool) -> list[str]:
+    # A millisecond MP4 edit list truncates a 512-sample delay to 480.
+    # Keep every 48 kHz tick, including when FFmpeg closes at four seconds.
+    # A normal receiver still runs the command from the operator guide.
+    stop = ["-t", "4", "-movie_timescale", "48000"] if interrupted else []
+    return [
+        "ffmpeg", "-nostdin", "-loglevel", "error", "-n", *source,
+        "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", *stop,
+        str(output),
+    ]
+
+
+def check_half_block_cut(folder: Path) -> None:
+    # A late join with a half-block lead-in ends exactly on the next
+    # packet at 4 s. Shift one byte-identical AAC stream either side of it.
+    with TemporaryDirectory(dir=folder) as tmp:
+        audio = Path(tmp) / "tone.aac"
+        subprocess.run([
+            "ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi",
+            "-i", "sine=frequency=650:sample_rate=48000:duration=4.2", "-c:a", "aac", audio,
+        ], check=True)
+        for start, count in ((504, 188), (512, 187), (520, 187)):
+            ts, mp4 = Path(tmp) / f"{start}.ts", Path(tmp) / f"{start}.mp4"
+            subprocess.run([
+                "ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi",
+                "-i", "color=size=64x36:rate=30:duration=4.2", "-itsoffset", f"{start / 48000:.8f}", "-i", audio,
+                "-c:v", "libx264", "-threads", "1", "-bf", "0", "-c:a", "copy", "-muxdelay", "0", ts,
+            ], check=True)
+            subprocess.run(receiver_command(["-i", str(ts)], mp4, interrupted=True), check=True)
+            observed = packets(mp4)
+            assert len(observed["video"]) == 120
+            assert observed["audio"][0]["pts"] == start
+            assert len(observed["audio"]) == count == audio_packets(4, start)
+
+
 async def receive(script: Path, radio: int, folder: Path, name: str, port: int) -> dict:
     srt = name in SRT
     if srt:
@@ -212,15 +257,13 @@ async def receive(script: Path, radio: int, folder: Path, name: str, port: int) 
     # Close one receiver of each protocol after four seconds. Request
     # more than the fixture lifetime so a sender that keeps recording
     # to disk after receiver loss cannot pass by reaching its time limit.
-    stop = ["-t", "4"] if name in INTERRUPTED else []
     seconds = "60" if name in INTERRUPTED else "16"
     save = [] if name == "rtmp-slow" else ["--save-reference", folder / ("reference-" + name)]
     processes = []
     try:
         listener = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-nostdin", "-loglevel", "error", "-n", *source,
-            "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", *stop,
-            folder / (name + ".mp4"), stderr=asyncio.subprocess.PIPE,
+            *receiver_command(source, folder / (name + ".mp4"), interrupted=name in INTERRUPTED),
+            stderr=asyncio.subprocess.PIPE,
         )
         processes.append(listener)
         sender = await asyncio.create_subprocess_exec(

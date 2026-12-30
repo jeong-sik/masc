@@ -1,0 +1,55 @@
+(** Where a run works. An app has one caret and one focus, and the screen has one
+    front. So a run has the app to itself, and with [front] the screen, too. *)
+
+open Mac_apps.Mac_port
+
+type turns
+(** Who has which app, and who has the screen. *)
+
+val turns : unit -> turns
+
+module Make (Mac : S) : sig
+  type t
+
+  val during : Looks.shared -> Desk.Make(Mac).t -> turns -> front:bool -> (t -> 'a) -> 'a
+  (** Waits until no other run has the screen, if it works in front. When it is
+      over, the app that was in front comes back, and so does the cursor. *)
+
+  val behind_others : t -> (unit -> 'a) -> 'a
+  (** What is done here can bring an app to the front, as when it shows an alert or
+      opens a link, or a window of the run's app over the one that somebody works
+      in. What was there comes back, unless the run works in front or somebody at
+      the Mac has gone to the other app. *)
+
+  val give_way : t -> unit
+  (** The same before all of it is done, for what has come up by now. *)
+
+  val take_turn : t -> int -> unit
+  (** Waits until no other run is in the app with this pid. The one that it had
+      is free then, and its keyboard is where somebody at the Mac had it. *)
+
+  val work_in : t -> window -> (unit, string) result
+  (** From now on in this window. *)
+
+  val place : t -> window option
+  (** The window, as it was when the run came there. *)
+
+  val window : t -> (window, string) result
+  (** The window as it is. *)
+
+  val aim : t -> unchanged:int list -> (Aim.Make(Mac).t, string) result
+
+  val note : t -> unit
+  (** What is on the screen now is not new to the run. Only the first time counts,
+      and to have a turn does it, too. *)
+
+  val is_new : t -> window -> bool
+  (** It has come up on the screen since. *)
+
+  val waited : t -> float
+  (** So many seconds for its turns. *)
+
+  val let_go : Looks.shared -> turns -> unit
+  (** The apps that no run has used for a while are in the back again, for all they
+      know. *)
+end

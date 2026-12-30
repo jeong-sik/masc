@@ -1,0 +1,1909 @@
+(* The worker as the host calls it, on a Mac that is played. The tests look at what reached the app, at which
+   elements and pictures the Keeper gets, and at what the answer says to a program. *)
+
+open Mac_apps.Mac_port
+open Played_mac
+module Worker = Mac_apps_worker.Worker
+module Context = Lane_addon_call_context
+module S = Mcp_protocol.Mcp_types
+
+let check = Alcotest.check
+let bool = Alcotest.bool
+let int = Alcotest.int
+let string = Alcotest.string
+let list = Alcotest.list
+let option = Alcotest.option
+let case name test = Alcotest.test_case name `Quick test
+
+let largest = { Mac_apps_worker.View.edge = 1568; patches = 1568 }
+let limits = { Worker.picture = largest; longest_run = 120.; max_reply_bytes = 1_000_000 }
+
+(* -- What comes back. -- *)
+
+type answer = { words : string; pictures : string list; run : Yojson.Safe.t; refused : bool; whole : S.tool_result }
+
+let answer (result : S.tool_result) =
+  let words = List.filter_map (function S.TextContent { text; _ } -> Some text | _ -> None) result.content in
+  let pictures =
+    List.filter_map (function S.ImageContent { data; _ } -> Some (Base64.decode_exn data) | _ -> None) result.content in
+  { words = String.concat "\n" words; pictures; run = Option.value result.structured_content ~default:`Null;
+    refused = result.is_error = Some true; whole = result }
+
+let has text part = String_util.contains_substring text part
+let last them = List.nth them (List.length them - 1)
+
+(* In a list. What a step did can name an element, too. *)
+let find_line { words; _ } called =
+  List.find_opt (fun line -> String.starts_with ~prefix:"[" line && has line ("] " ^ called))
+    (List.map String.trim (String.split_on_char '\n' words))
+
+let line_of answer called = match find_line answer called with
+  | Some line -> line
+  | None -> Alcotest.failf "no line has %s in:\n%s" called answer.words
+
+let tells answer called = Option.is_some (find_line answer called)
+let number_of answer called = Scanf.sscanf (line_of answer called) "[%d]" Fun.id
+
+let after text part =
+  let rec from at =
+    if at + String.length part > String.length text then Alcotest.failf "there is no %S in %S" part text
+    else if String.sub text at (String.length part) = part then at + String.length part
+    else from (at + 1) in
+  let start = from 0 in
+  String.sub text start (String.length text - start)
+
+(* Where a list says that an element is. *)
+let place_of answer called = Scanf.sscanf (after (line_of answer called) " at ") "%f,%f" (fun x y -> x, y)
+
+let member = Yojson.Safe.Util.member
+let marks picture = List.map Yojson.Safe.Util.to_int (Yojson.Safe.Util.to_list (member "clicks" picture))
+let rows key { run; _ } = Yojson.Safe.Util.to_list (member key run)
+let failed_at { run; _ } = match run with
+  | `Assoc _ -> (match member "failure" run with `Null -> None | failure -> Yojson.Safe.Util.to_int_option (member "index" failure))
+  | _ -> None
+
+let went_well answer =
+  check (option int) ("every step is done: " ^ answer.words) None (failed_at answer);
+  check bool "it is no error" false answer.refused
+
+let stops_at step answer =
+  check (option int) ("a step fails: " ^ answer.words) (Some step) (failed_at answer);
+  check int "those before it are done" step (List.length (rows "completed" answer));
+  check bool "what is done is no error" false answer.refused
+
+(* -- What goes in. -- *)
+
+let step kind more : Yojson.Safe.t = `Assoc (("kind", `String kind) :: more)
+let on number = "element", `Int number
+let there (x, y) = [ "x", `Float x; "y", `Float y ]
+let texts them = `List (List.map (fun it -> `String it) them)
+let click ?(more = []) where = step "click" (where @ more)
+let write text = step "keyboard.type" [ "text", `String text ]
+let press key = step "keyboard.press" [ "key", `String key ]
+let wait milliseconds = step "waitForTimeout" [ "milliseconds", `Int milliseconds ]
+let choose ?from path = step "menu" (("path", texts path) :: Option.to_list (Option.map on from))
+let screenshot = step "screenshot" []
+let area x y width height = "region", `Assoc [ "x", `Int x; "y", `Int y; "width", `Int width; "height", `Int height ]
+
+(* -- Notes, behind a terminal that somebody works in. -- *)
+
+let behind = In_the_back { pid = 10; window = 1 }
+let still = { x = 5.; y = 5. }
+
+module Scene () = struct
+  module Mac = Played_mac.Make ()
+  module Work = Worker.Make (Mac)
+
+  let start ?(limits = limits) () = Work.create limits Mac.clock
+  let worker = start ()
+
+  let by ?(worker = worker) principal tool arguments =
+    answer (Work.answer worker Context.tool_name (Some (Context.to_json ~tool ~arguments:(`Assoc arguments) ~principal)))
+
+  let call ?worker ?(keeper = "ada") tool arguments = by ?worker (Keeper keeper) tool arguments
+  let look ?worker ?keeper ?(more = []) window = call ?worker ?keeper "mac_look" (("window", `Int window) :: more)
+
+  let run ?worker ?keeper ?(front = false) ?(window = Some 1) steps =
+    call ?worker ?keeper "mac_run"
+      (Option.to_list (Option.map (fun window -> "window", `Int window) window)
+       @ (if front then [ "front", `Bool true ] else []) @ [ "steps", `List steps ])
+
+  let pressed : string list ref = ref []
+  let note it () = pressed := !pressed @ [ it ]; Ok ()
+
+  let button ?(by_app = true) ?does name place =
+    let does = Option.value does ~default:(note name) in
+    element "AXButton" (("AXTitle", Text name) :: place) ~does:(if by_app then [ "AXPress", does ] else [])
+
+  let label text place = element "AXStaticText" (("AXValue", Text text) :: place)
+
+  let field ?(takes_text = true) held place =
+    let length = String.length held in
+    element "AXTextArea" (("AXValue", Text held) :: ("AXNumberOfCharacters", Number (Float.of_int length))
+                          :: ("AXSelectedTextRange", Span (length, 0)) :: place)
+      ~takes:(if takes_text then [ "AXSelectedText"; "AXSelectedTextRange"; "AXFocused" ] else [ "AXFocused" ])
+
+  let terminal = Mac.new_app ~pid:7 "Terminal"
+  let (_ : element) = Mac.window terminal ~number:70 ~title:"zsh" { left = 0.; top = 0.; wide = 90.; high = 90. } []
+  let notes = Mac.new_app ~pid:10 ~bundle:"com.example.notes" "Notes"
+  let new_note = button "New" (at 110. 210. 60. 24.)
+  let body = field "Slow bread" (at 110. 250. 600. 500.)
+  let frame = { left = 100.; top = 200.; wide = 800.; high = 600. }
+  let window = Mac.window notes ~number:1 ~title:"Bread" frame [ new_note; label "3 notes" (at 200. 210. 80. 20.); body ]
+
+  let pointer () =
+    List.filter_map (function
+        | Mouse { towards; motion; on_screen; in_window; clicks; held } -> Some (towards, motion, on_screen, in_window, clicks, held)
+        | Wheel _ | Key _ -> None) (Mac.input ())
+  let keys () =
+    List.filter_map (function Key { text; code; held; towards } -> Some (towards, code, text, held) | _ -> None) (Mac.input ())
+  let nothing_is_sent () = check int "nothing reaches an app" 0 (List.length (Mac.input ()) + List.length !pressed)
+end
+
+let held it = match get it "AXValue" with Text text -> text | _ -> ""
+
+(* -- Looking. -- *)
+
+let drawn picture =
+  Scanf.sscanf picture "picture %d of window %d, %fx%f from %f,%f as %dx%d"
+    (fun drawing window wide high _ _ width height -> drawing, window, (wide, high), (width, height))
+
+let sizes = [ 800., 600.; 3000., 2000.; 2000., 300.; 120., 60. ]
+
+(* The place that a list or a picture gives is the one that a step takes, however large the window is. *)
+let a_place_in_a_list_is_the_place_that_is_clicked () =
+  List.iter (fun (wide, high) ->
+      let module S = Scene () in
+      let left = 40. and top = 30. in
+      let thing = { left = left +. (wide *. 0.7); top = top +. (high *. 0.6); wide = 12.; high = 9. } in
+      let place = at thing.left thing.top thing.wide thing.high in
+      let (_ : element) =
+        S.Mac.window S.notes ~number:2 ~title:"Map" { left; top; wide; high } [ S.button ~by_app:false "Here" place ] in
+      let told = S.look 2 in
+      went_well (S.run ~window:(Some 2) [ click (there (place_of told "button \"Here\"")) ]);
+      match S.pointer () with
+      | (_, _, on_screen, in_window, _, _) :: _ ->
+        check bool "it is on the element" true (holds thing on_screen);
+        check bool "and in the window it is there, too" true
+          (holds thing { x = in_window.x +. left; y = in_window.y +. top })
+      | [] -> Alcotest.fail "nothing is clicked") sizes
+
+let a_picture_is_as_large_as_a_model_takes_it () =
+  List.iter (fun (wide, high) ->
+      let module S = Scene () in
+      let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Map" { left = 0.; top = 0.; wide; high } [] in
+      let _, window, whole, (width, height) = drawn (List.hd (S.look 2).pictures) in
+      let squares length = (length + 27) / 28 in
+      check int "of this window" 2 window;
+      check (Alcotest.pair (Alcotest.float 1.) (Alcotest.float 1.)) "all of it, but for a part of a pixel" (wide, high) whole;
+      check bool "no side is too long" true (max width height <= 1568);
+      check bool "nor has it too many squares" true (squares width * squares height <= 1568)) sizes;
+  let module S = Scene () in
+  let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Ask" { left = 0.; top = 0.; wide = 120.; high = 60. } [] in
+  let _, _, _, (width, height) = drawn (List.hd (S.look 2).pictures) in
+  check bool "a small window is large enough to read" true (min width height >= 200)
+
+let a_part_is_as_sharp_as_the_screen () =
+  let module S = Scene () in
+  let told = S.look 1 ~more:[ area 0 0 100 50 ] in
+  let _, _, part, size = drawn (List.hd told.pictures) in
+  check (Alcotest.pair (Alcotest.float 0.) (Alcotest.float 0.)) "of this part" (100., 50.) part;
+  check bool "with more than a pixel for a point" true (fst size > 100 && snd size > 50);
+  check bool "it tells what is there" true (tells told "button \"New\"");
+  check bool "and nothing of the rest" false (has told.words "Slow bread")
+
+(* An answer says how to call for what has no room in it. *)
+let a_long_text_can_be_read_to_its_end () =
+  let module S = Scene () in
+  let whole = String.concat "\n" (List.init 2_000 (Printf.sprintf "%d번째 줄입니다")) in
+  set S.body "AXValue" (Text whole);
+  let number = number_of (S.look 1) "text area" in
+  let is_next line = has line "mac_look {" in
+  let rec read so_far arguments =
+    let lines = String.split_on_char '\n' (S.call "mac_look" arguments).words in
+    let next = List.find_opt is_next lines in
+    let rec text = function
+      | line :: more when String.starts_with ~prefix:"Its text" line -> List.filter (fun line -> not (is_next line)) more
+      | _ :: more -> text more
+      | [] -> Alcotest.fail "there is no text" in
+    let so_far = so_far ^ String.concat "\n" (text lines) in
+    match Option.map (fun line -> Yojson.Safe.from_string ("{" ^ after line "mac_look {")) next with
+    | Some (`Assoc arguments) -> read so_far arguments
+    | Some _ | None -> so_far in
+  check string "nothing is missing" whole (read "" [ "window", `Int 1; on number ]);
+  let name = "Let it rise " ^ String.concat " " (List.init 100 string_of_int) in
+  set S.body "AXTitle" (Text name);
+  check string "and nothing of a long name either" (name ^ "\n" ^ whole) (read "" [ "window", `Int 1; on number ]);
+  add S.window (S.button name (at 720. 300. 100. 100.));
+  let told = S.look 1 in
+  check bool "a list cuts a long name" false (has told.words name);
+  check bool "and one element has all of it" true
+    (has (S.look 1 ~more:[ on (number_of told "button \"Let it rise") ]).words name)
+
+let windows_have_the_numbers_that_the_tools_take () =
+  let module S = Scene () in
+  let (_ : element) =
+    S.Mac.window S.notes ~number:2 ~title:"Recipes" ~on_screen:false { S.frame with left = 300. } [] in
+  let told = S.call "mac_windows" [ "app", `String "com.example.notes" ] in
+  check (list bool) "its windows, and no other" [ true; true; false ]
+    (List.map (has told.words) [ "1 \"Bread\""; "2 \"Recipes\""; "70 \"zsh\"" ]);
+  check bool "all of them" true (has (S.call "mac_windows" []).words "70 \"zsh\"");
+  let _, window, _, _ = drawn (List.hd (S.call "mac_look" [ "app", `String "notes" ]).pictures) in
+  check int "an app stands for the window that it has in front" 1 window
+
+(* One that is built with Electron begins to tell of its page two seconds after it was asked to for the last time.
+   Chrome goes by what a screen reader does, and says all the same that it has no such thing. Both are busy when they
+   are asked first. *)
+let an_app_made_of_web_pages_tells_of_them () =
+  List.iter (fun (question, answer) ->
+      let module S = Scene () in
+      let chat = S.Mac.new_app ~pid:30 "Chat" in
+      let tabs = element "AXGroup" [ "ChromeAXNodeId", Text "1" ] in
+      let window = S.Mac.window chat ~number:3 ~title:"Chat" { S.frame with left = 1_000. } [ tabs ] in
+      let page = element "AXWebArea" (("AXTitle", Text "Chat") :: at 1_000. 200. 800. 600.) in
+      add page (S.button "Send" (at 1_300. 210. 60. 20.));
+      chat.itself.takes <- [ question ];
+      let asked = ref 0 in
+      S.Mac.on_write := (fun _ _ ->
+          incr asked;
+          let this = !asked in
+          if this = 1 then Error No_answer
+          else begin
+            S.Mac.after 2. (fun () -> if !asked = this then add window page);
+            answer
+          end);
+      check bool "it has not heard" false (tells (S.look 3) "button \"Send\"");
+      let told = S.look 3 in
+      went_well (S.run ~window:(Some 3) [ click [ on (number_of told "button \"Send\"") ] ]);
+      check (list string) "what is in the page can be used" [ "Send" ] !S.pressed)
+    [ "AXManualAccessibility", Ok (); "AXEnhancedUserInterface", Error Not_offered ]
+
+(* A thread that comes here first stands still until it may go on. *)
+type gate = { stand : unit -> unit; until_somebody_stands : unit -> unit; go_on : unit -> unit }
+
+let gate () =
+  let arrived = Semaphore.Binary.make false and opens = Semaphore.Binary.make false and passed = ref false in
+  { stand = (fun () ->
+        if not !passed then begin
+          passed := true;
+          Semaphore.Binary.release arrived;
+          Semaphore.Binary.acquire opens
+        end);
+    until_somebody_stands = (fun () -> Semaphore.Binary.acquire arrived);
+    go_on = (fun () -> Semaphore.Binary.release opens) }
+
+let rec comes_true ?(left = 500) it = !it || (left > 0 && (Thread.delay 0.01; comes_true ~left:(left - 1) it))
+
+let an_app_that_hangs_holds_up_nobody_elsewhere () =
+  let module S = Scene () in
+  let chat = S.Mac.new_app ~pid:30 "Chat" in
+  let (_ : element) = S.Mac.window chat ~number:3 ~title:"Chat" S.frame [] in
+  chat.itself.takes <- [ "AXManualAccessibility" ];
+  let gate = gate () in
+  S.Mac.on_write := (fun _ _ -> gate.stand (); Error No_answer);
+  let look ~keeper window seen = Thread.create (fun () -> went_well (S.look ~keeper window); seen := true) () in
+  let ada = look ~keeper:"ada" 3 (ref false) in
+  gate.until_somebody_stands ();
+  let seen = ref false in
+  let bob = look ~keeper:"bob" 1 seen in
+  let is_seen = comes_true seen in
+  gate.go_on ();
+  List.iter Thread.join [ ada; bob ];
+  check bool "another app is seen in the meantime" true is_seen
+
+(* -- Pressing. -- *)
+
+let an_app_presses_its_own_elements () =
+  let module S = Scene () in
+  let told = S.look 1 in
+  went_well (S.run [ click [ on (number_of told "button \"New\"") ] ]);
+  check (list string) "the app is asked" [ "New" ] !S.pressed;
+  check int "no pointer comes" 0 (List.length (S.pointer ()));
+  check int "what was in front still is" 7 !S.Mac.front
+
+let what_an_app_cannot_press_gets_the_pointer () =
+  let module S = Scene () in
+  add S.window (S.button ~by_app:false "Old" (at 300. 210. 60. 20.));
+  let told = S.look 1 in
+  let old = on (number_of told "button \"Old\"") in
+  went_well (S.run [ click [ old ] ~more:[ "count", `Int 2; "modifiers", texts [ "Shift" ] ] ]);
+  let moves = List.map (fun (towards, motion, _, _, clicks, held) -> towards, motion, clicks, held) (S.pointer ()) in
+  check bool "two presses in the window behind" true
+    (moves = [ behind, Down Left, 1, [ Shift ]; behind, Up Left, 1, [ Shift ]; behind, Down Left, 2, [ Shift ];
+               behind, Up Left, 2, [ Shift ] ]);
+  check bool "the cursor stays where it is" true (!S.Mac.pointer = still)
+
+(* A button of a tool bar asks the window with the keyboard who does its work, and nobody answers in the back. *)
+let an_app_in_the_back_does_what_it_does_in_front () =
+  let module S = Scene () in
+  let share = S.button "Share" (at 300. 210. 60. 20.) in
+  share.does <- [ "AXPress", (fun () -> if S.notes.active && S.notes.key then S.note "Share" () else Ok ()) ];
+  add S.window share;
+  went_well (S.run [ click [ on (number_of (S.look 1) "button \"Share\"") ] ]);
+  check (list string) "it shares" [ "Share" ] !S.pressed;
+  check int "what was in front still is" 7 !S.Mac.front;
+  S.notes.hears <- false;
+  S.notes.active <- false;
+  let ran = S.run [ click (there (10., 10.)) ] in
+  check bool "one that minds nothing of it is in doubt" true (member "doubt" (List.hd (rows "completed" ran)) <> `Null)
+
+let an_app_is_in_the_back_again_after_a_while () =
+  let module S = Scene () in
+  let go_on seconds = S.Mac.sleep seconds; S.Work.let_go S.worker in
+  let press () = went_well (S.run [ click (there (10., 10.)) ]) in
+  press ();
+  go_on 30.;
+  check bool "what a run has opened is still there for the next one" true S.notes.active;
+  press ();
+  go_on 45.;
+  check bool "counted from the last one" true S.notes.active;
+  go_on 45.;
+  check bool "nobody goes on" false S.notes.active;
+  press ();
+  check int "a later run is heard, too" 6 (List.length (S.pointer ()));
+  S.Mac.bring_up 10;
+  go_on 100.;
+  check bool "one that somebody works in stays as it is" true S.notes.active;
+  S.Mac.bring_up 7;
+  press ();
+  S.Work.stop S.worker;
+  check bool "none is left when the worker ends" false S.notes.active
+
+(* An alert brings its app up, and a link the browser. *)
+let what_comes_up_by_itself_goes_back () =
+  let module S = Scene () in
+  let mail = S.Mac.new_app ~pid:20 "Mail" in
+  let (_ : element) = S.Mac.window mail ~number:200 ~title:"Inbox" S.frame [] in
+  let number = number_of (S.look 1) "button \"New\"" in
+  let press ~brings_up ~by_hand =
+    S.new_note.does <- [ "AXPress", (fun () ->
+        S.Mac.after 0.1 (fun () ->
+            if by_hand then S.Mac.used_by_hand := !S.Mac.time;
+            S.Mac.bring_up brings_up);
+        Ok ()) ];
+    went_well (S.run [ click [ on number ] ]) in
+  List.iter (fun pid ->
+      press ~brings_up:pid ~by_hand:false;
+      check int "the person has their app again" 7 !S.Mac.front) [ 10; 20 ];
+  press ~brings_up:20 ~by_hand:true;
+  check int "one that somebody goes to stays" 20 !S.Mac.front
+
+(* A system can put a window of an app in the back over the one that somebody works in. *)
+let whoever_works_in_front_has_their_window_on_top_again () =
+  let module S = Scene () in
+  let on_top () = (fst (List.hd !S.Mac.shown)).number in
+  let come_up number =
+    let is_it ((window : window), _) = window.number = number in
+    let it, others = List.partition is_it !S.Mac.shown in
+    S.Mac.shown := it @ others in
+  let number = number_of (S.look 1) "button \"New\"" in
+  S.new_note.does <- [ "AXPress", (fun () -> S.Mac.after 0.1 (fun () -> come_up 1); Ok ()) ];
+  let press () = went_well (S.run [ click [ on number ] ]) in
+  let theirs = snd (S.Mac.with_number 70) in
+  theirs.does <- [ "AXRaise", (fun () -> come_up 70; Ok ()) ];
+  press ();
+  check int "it comes up again" 70 (on_top ());
+  theirs.does <- [];
+  press ();
+  check int "with its app, if it does not by itself" 70 (on_top ());
+  come_up 1;
+  press ();
+  check int "what lay over it before is left there" 1 (on_top ())
+
+let somebody_in_the_same_app_has_the_keyboard_again () =
+  let module S = Scene () in
+  let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Recipes" { S.frame with left = 300. } [] in
+  S.Mac.bring_up 10;
+  went_well (S.run [ click (there (10., 10.)) ]);
+  check int "the press has reached the window" 2 (List.length (S.pointer ()));
+  check (option int) "and theirs has the keyboard afterwards" (Some 2) S.notes.main
+
+let what_only_rests_on_a_thing_needs_the_front () =
+  let module S = Scene () in
+  stops_at 0 (S.run [ step "hover" (there (10., 10.)) ]);
+  S.nothing_is_sent ();
+  went_well (S.run ~front:true [ step "hover" (there (10., 10.)) ])
+
+let what_an_app_may_have_done_is_not_done_again () =
+  let module S = Scene () in
+  add S.window (S.button "Pay" (at 300. 210. 60. 20.) ~does:(fun () -> Error (Code (-25200))));
+  stops_at 0 (S.run [ click [ on (number_of (S.look 1) "button \"Pay\"") ] ]);
+  check int "no pointer comes after it" 0 (List.length (S.pointer ()))
+
+let an_element_that_is_another_by_now_is_not_pressed () =
+  let module S = Scene () in
+  let send = S.button "Send" (at 300. 210. 60. 20.) in
+  add S.window send;
+  let number = number_of (S.look 1) "button \"Send\"" in
+  set send "AXTitle" (Text "Delete");
+  stops_at 0 (S.run [ click [ on number ] ]);
+  S.nothing_is_sent ();
+  (* The answer has told of the new name, so now it is what the Keeper means. *)
+  went_well (S.run [ click [ on number ] ]);
+  check int "it is pressed now" 1 (List.length !S.pressed)
+
+(* What names a row is in a cell of it. *)
+let table_row place inside =
+  let row = element "AXRow" place and cell = element "AXCell" place in
+  List.iter (add cell) inside;
+  add row cell;
+  row
+
+let a_row_is_known_by_the_text_in_it () =
+  let module S = Scene () in
+  let place = at 720. 250. 100. 20. in
+  add S.window (table_row place [ S.label "Rye" place ]);
+  went_well (S.run [ click [ on (number_of (S.look 1) "row \"Rye\"") ] ]);
+  check int "it is pressed" 2 (List.length (S.pointer ()))
+
+(* Some apps name the cell in place of the row, and have rows for the room between others. *)
+let a_row_with_one_cell_is_that_cell () =
+  let module S = Scene () in
+  let place = at 720. 250. 100. 20. in
+  let row = table_row place [ S.button "Eject" place ] in
+  let name_cell name = List.iter (fun cell -> set cell "AXTitle" (Text name)) (inside row) in
+  name_cell "Backup";
+  add S.window row;
+  add S.window (table_row [] []);
+  let told = S.look 1 in
+  let rows = List.filter (fun line -> has line "] row") (String.split_on_char '\n' told.words) in
+  check int "it has one line" 1 (List.length rows);
+  check bool "with the name of its cell" true (tells told "row \"Backup\"" && not (tells told "cell"));
+  name_cell "Photos";
+  stops_at 0 (S.run [ click [ on (number_of told "button \"Eject\"") ] ]);
+  S.nothing_is_sent ()
+
+(* An app can say of every row that it has the focus. *)
+let one_element_has_the_focus () =
+  let module S = Scene () in
+  let place = at 720. 250. 100. 20. in
+  let row = table_row place [ S.label "Rye" place ] in
+  set row "AXFocused" (Flag true);
+  add S.window row;
+  went_well (S.run [ click [ on (number_of (S.look 1) "text area") ] ]);
+  let told = S.look 1 in
+  let has_it called = has (line_of told called) "focused" in
+  check (list bool) "the field that was clicked, and no row" [ true; false ] [ has_it "text area"; has_it "row \"Rye\"" ]
+
+(* Chromium says of what is scrolled out of view that it is at the edge, and one point wide or high. *)
+let what_is_out_of_view_in_a_page_comes_into_view_first () =
+  let module S = Scene () in
+  let send = S.button ~by_app:false "Send" (at 300. 210. 60. 20.) in
+  add S.window send;
+  let first = S.look 1 in
+  let put it place = List.iter (fun (name, value) -> set it name value) place in
+  let scroll_away it ~back =
+    put it (at 300. 200. 60. 1.);
+    it.does <- [ "AXScrollToVisible", (fun () -> put it back; Ok ()) ] in
+  scroll_away send ~back:(at 700. 500. 60. 20.);
+  scroll_away S.body ~back:(at 110. 250. 600. 500.);
+  let is_away it = match frame_of it with Some { high; _ } -> high = 1. | None -> false in
+  S.Mac.on_write := (fun it _ -> if is_away it then Error Not_offered else Ok ());
+  let told = S.look 1 in
+  check (list bool) "a list has neither" [ false; false ] [ tells told "button \"Send\""; tells told "text area" ];
+  went_well (S.run [ click [ on (number_of first "button \"Send\"") ];
+                     step "fill" [ on (number_of first "text area"); "text", `String "Rye" ] ]);
+  check (list bool) "the press goes where it is then" [ true; true ]
+    (List.map (fun (_, _, on_screen, _, _, _) -> on_screen = { x = 730.; y = 510. }) (S.pointer ()));
+  check string "and so does the text" "Rye" (held S.body);
+  scroll_away S.body ~back:(at 110. 250. 600. 500.);
+  check bool "what has the keyboard is told all the same" true (has (line_of (S.look 1) "text area") "focused")
+
+(* A bar stays where it is while a page scrolls below it, and a notice lies over what it tells of. *)
+let what_lies_over_an_element_does_not_get_its_press () =
+  let module S = Scene () in
+  let save = S.button ~by_app:false "Save" (at 720. 250. 100. 20.) and over = S.button "Delete" (at 750. 240. 40. 40.) in
+  List.iter (add S.window) [ save; over ];
+  let number = number_of (S.look 1) "button \"Save\"" in
+  let drag = step "drag" [ "from", `Assoc [ on number ]; "to", `Assoc (there (300., 300.)) ] in
+  List.iter (fun (front, use) -> stops_at 0 (S.run ~front [ use ]))
+    [ false, click [ on number ]; true, click [ on number ]; false, drag; true, step "hover" [ on number ];
+      false, step "scroll" [ on number; "down", `Int 300 ] ];
+  S.nothing_is_sent ();
+  let goes_to label place =
+    let before = List.length (S.pointer ()) in
+    went_well (S.run [ click [ on number ] ]);
+    let ways = List.filteri (fun at _ -> at >= before) (S.pointer ()) in
+    check (list bool) label [ true; true ] (List.map (fun (_, _, on_screen, _, _, _) -> on_screen = place) ways) in
+  let moves it left top = S.Mac.after 0.5 (fun () -> set it "AXPosition" (Place { x = left; y = top })) in
+  moves over 750. 500.;
+  goes_to "it is pressed when that has gone" { x = 770.; y = 260. };
+  set over "AXPosition" (Place { x = 750.; y = 240. });
+  (* The page has scrolled, and its app tells of that by then. *)
+  moves save 720. 400.;
+  goes_to "or where it is itself by then" { x = 770.; y = 410. }
+
+let what_is_in_an_element_or_around_it_does_not_lie_over_it () =
+  let module S = Scene () in
+  let place = at 720. 250. 100. 20. in
+  let row = table_row place [ S.label "Rye" place ] in
+  add S.window row;
+  let open_it = click [ on (number_of (S.look 1) "row \"Rye\"") ] ~more:[ "count", `Int 2 ] in
+  went_well (S.run [ open_it ]);
+  (* Not every app says more than which window it is. *)
+  S.Mac.says_is_there := (fun _ _ -> Some S.window);
+  went_well (S.run [ open_it ]);
+  check int "both times" 8 (List.length (S.pointer ()))
+
+(* Chrome has a group without a name over its tabs, and Safari shows an address as a text over the field for it. A button
+   can have a picture for a name, and what a page shows as a text can be there to be pressed. *)
+let only_what_takes_a_press_is_in_the_way () =
+  let place = at 720. 250. 100. 20. in
+  let is_reached_below (role, has, does) =
+    let module S = Scene () in
+    let over = element role (has @ place) ~does:(List.map (fun action -> action, S.note "over") does) in
+    List.iter (add S.window) [ S.button ~by_app:false "Rye" place; over ];
+    let is_pressed = failed_at (S.run [ click [ on (number_of (S.look 1) "button \"Rye\"") ] ]) = None in
+    check int "nothing goes out for a step that fails" (if is_pressed then 2 else 0) (List.length (S.pointer ()));
+    is_pressed in
+  check (list bool) "what is only drawn there lets it through" [ true; true; true ]
+    (List.map is_reached_below
+       [ "AXGroup", [], []; "AXStaticText", [ "AXValue", Text "rye.example" ], []; "AXImage", [ "AXTitle", Text "Ear" ], [] ]);
+  check (list bool) "and what takes one does not" [ false; false; false ]
+    (List.map is_reached_below
+       [ "AXButton", [], []; "AXGroup", [ "AXTitle", Text "Delete this?" ], [];
+         "AXStaticText", [ "AXValue", Text "Buy" ], [ "AXPress" ] ])
+
+(* A press in the back goes to a window by its number. In front it goes to what is on top. *)
+let a_popover_is_in_the_way_only_in_front () =
+  let module S = Scene () in
+  let place = at 720. 250. 60. 20. in
+  add S.window (S.button ~by_app:false "Save" place);
+  let number = number_of (S.look 1) "button \"Save\"" in
+  add S.window (S.Mac.window S.notes ~number:3 ~listed:false { left = 700.; top = 240.; wide = 150.; high = 90. }
+                  [ S.button "Inside" place ]);
+  went_well (S.run [ click [ on number ] ]);
+  let ways = S.pointer () in
+  check (list bool) "the window gets it" [ true; true ]
+    (List.map (fun (towards, _, _, _, _, _) -> towards = In_the_back { pid = 10; window = 1 }) ways);
+  stops_at 0 (S.run ~front:true [ click [ on number ] ]);
+  check int "and nothing gets the other one" (List.length ways) (List.length (S.pointer ()))
+
+(* What a list says is "Delete", a text without a name, a box with a mark: the same words for another thing. *)
+let what_stands_for_another_thing_by_now_is_not_pressed () =
+  let module S = Scene () in
+  let place = at 720. 250. 100. 20. in
+  let name = S.label "Rye" place in
+  let loud = element "AXCheckBox" (("AXTitle", Text "Loud") :: ("AXValue", Number 0.) :: at 720. 290. 100. 20.)
+      ~does:[ "AXPress", S.note "Loud" ] in
+  add S.window (table_row place [ name; S.button "Delete" place ]);
+  add S.window loud;
+  let first = S.look 1 in
+  let once called ~change use =
+    let number = number_of first called in
+    change ();
+    stops_at 0 (S.run [ use number ]);
+    (* The answer has told what it is now. *)
+    went_well (S.run [ use number ]) in
+  let press number = click [ on number ] in
+  (* A list that scrolls shows another row with what it has. *)
+  once "button \"Delete\"" press ~change:(fun () -> set name "AXValue" (Text "Oat"));
+  once "check box \"Loud\"" press ~change:(fun () -> set loud "AXValue" (Number 1.));
+  check (list string) "each only when it was the one that was read" [ "Delete"; "Loud" ] !S.pressed;
+  once "text area" (fun number -> step "fill" [ on number; "text", `String "Rye" ])
+    ~change:(fun () -> set S.body "AXValue" (Text "Fast bread"));
+  check string "and so for a text" "Rye" (held S.body)
+
+(* An app can be too slow to be asked for all of them before the run begins. *)
+let what_has_changed_before_a_run_is_not_used_later_in_it () =
+  List.iter (fun reading_takes ->
+      let module S = Scene () in
+      let told = S.look 1 in
+      let body = number_of told "text area" in
+      set S.body "AXValue" (Text "Fast bread");
+      S.Mac.reading_takes := reading_takes;
+      stops_at 1 (S.run [ click [ on (number_of told "button \"New\"") ];
+                          step "fill" [ on body; "text", `String "Rye" ] ]);
+      check string "it has the text that nobody has read" "Fast bread" (held S.body)) [ 0.; 0.6 ]
+
+(* A press would turn it back, and the last look shows it as it was before. *)
+let what_another_step_has_turned_on_is_not_turned_off () =
+  let module S = Scene () in
+  let one = element "AXCheckBox" (("AXTitle", Text "One") :: ("AXValue", Number 0.) :: at 720. 250. 100. 20.)
+      ~does:[ "AXPress", S.note "One" ] in
+  add S.window one;
+  add S.window (S.button "All" (at 720. 290. 60. 20.) ~does:(fun () -> set one "AXValue" (Number 1.); Ok ()));
+  let told = S.look 1 in
+  let press called = click [ on (number_of told called) ] in
+  stops_at 1 (S.run [ press "button \"All\""; press "check box \"One\"" ]);
+  check (list string) "it is still on" [] !S.pressed;
+  (* The answer has told that it is. *)
+  went_well (S.run [ press "check box \"One\"" ]);
+  check (list string) "and now it is meant" [ "One" ] !S.pressed
+
+let a_run_goes_on_with_what_it_has_changed_itself () =
+  let module S = Scene () in
+  let play = S.button "Play" (at 300. 210. 60. 20.) in
+  play.does <- [ "AXPress", (fun () -> set play "AXTitle" (Text "Pause"); S.note "Play" ()) ];
+  add S.window play;
+  let number = number_of (S.look 1) "button \"Play\"" in
+  went_well (S.run [ click [ on number ]; click [ on number ] ]);
+  check int "twice" 2 (List.length !S.pressed);
+  add S.window (S.button "Clear" (at 720. 290. 60. 20.) ~does:(fun () -> set S.body "AXValue" (Text ""); Ok ()));
+  let size name is_on top =
+    element "AXRadioButton" (("AXTitle", Text name) :: ("AXValue", Number is_on) :: at 720. top 100. 20.) in
+  let small = size "Small" 1. 320. and large = size "Large" 0. 350. in
+  let choose it other = [ "AXPress", (fun () -> set it "AXValue" (Number 1.); set other "AXValue" (Number 0.); Ok ()) ] in
+  small.does <- choose small large;
+  large.does <- choose large small;
+  List.iter (add S.window) [ small; large ];
+  let told = S.look 1 in
+  let press called = click [ on (number_of told called) ] in
+  went_well (S.run [ press "button \"Clear\""; step "fill" [ on (number_of told "text area"); "text", `String "Rye" ];
+                     press "radio button \"Large\""; press "radio button \"Small\"" ]);
+  check string "the text that it has cleared" "Rye" (held S.body);
+  check bool "and there and back" true (get small "AXValue" = Number 1.)
+
+let nobody_presses_a_number_that_they_were_not_told () =
+  let module S = Scene () in
+  let number = number_of (S.look 1) "button \"New\"" in
+  stops_at 0 (S.run ~keeper:"bob" [ click [ on number ] ]);
+  S.nothing_is_sent ()
+
+let a_disabled_element_is_not_pressed () =
+  let module S = Scene () in
+  set S.new_note "AXEnabled" (Flag false);
+  let number = number_of (S.look 1) "button \"New\"" in
+  stops_at 0 (S.run [ click [ on number ] ]);
+  S.nothing_is_sent ();
+  went_well (S.run ~front:true [ step "hover" [ on number ] ])
+
+(* The same numbers would be another place. *)
+let a_place_in_a_window_of_another_size_is_not_clicked () =
+  let module S = Scene () in
+  let (_ : answer) = S.look 1 in
+  let narrower (window : window) = { window with frame = { window.frame with wide = 500. } } in
+  S.Mac.change 1 narrower;
+  stops_at 0 (S.run [ click (there (400., 20.)) ]);
+  S.nothing_is_sent ();
+  went_well (S.run [ click (there (400., 20.)) ])
+
+let a_place_outside_of_the_window_is_not_clicked () =
+  let module S = Scene () in
+  stops_at 0 (S.run [ click (there (801., 20.)) ]);
+  S.nothing_is_sent ()
+
+(* To bring a row into view the list scrolls, and then the other row is somewhere else. *)
+let a_drag_starts_where_things_are_by_then () =
+  let module S = Scene () in
+  let part_in_view = element "AXScrollArea" (at 110. 300. 200. 100.) in
+  let row name top = element "AXRow" (("AXTitle", Text name) :: at 110. (300. +. top) 200. 20.) in
+  let rye = row "Rye" 30. and oat = row "Oat" 70. and corn = row "Corn" 400. in
+  let scroll by =
+    List.iter (fun row -> match get row "AXPosition" with
+        | Place { x; y } -> set row "AXPosition" (Place { x; y = y -. by })
+        | _ -> Alcotest.fail "a row has a place") [ rye; oat; corn ] in
+  let shows row by = row.does <- [ "AXScrollToVisible", (fun () -> scroll by; Ok ()) ] in
+  List.iter (add part_in_view) [ rye; oat; corn ];
+  add S.window part_in_view;
+  scroll 340.;
+  let corn_is = number_of (S.look 1) "row \"Corn\"" in
+  scroll (-340.);
+  let told = S.look 1 in
+  let rye_is = number_of told "row \"Rye\"" and oat_is = number_of told "row \"Oat\"" in
+  let drag from to_ = step "drag" [ "from", `Assoc [ on from ]; "to", `Assoc [ on to_ ] ] in
+  scroll (-35.);
+  shows oat 25.;
+  went_well (S.run [ drag rye_is oat_is ]);
+  let way = List.map (fun (_, motion, on_screen, _, _, _) -> motion, on_screen) (S.pointer ()) in
+  check bool "from the one to the other, as they are now" true
+    (List.hd way = (Down Left, { x = 210.; y = 350. }) && last way = (Up Left, { x = 210.; y = 390. }));
+  shows corn 315.;
+  stops_at 0 (S.run [ drag rye_is corn_is ]);
+  check int "two that are never in view together are not dragged" (List.length way) (List.length (S.pointer ()))
+
+(* -- A run. -- *)
+
+let a_run_ends_at_the_first_step_that_fails () =
+  let module S = Scene () in
+  let number = number_of (S.look 1) "button \"New\"" in
+  let ran = S.run [ click [ on number ]; click [ on 999 ]; click [ on number ] ] in
+  stops_at 1 ran;
+  check int "nothing after it is done" 1 (List.length !S.pressed);
+  check int "the Keeper sees where that left the window" 1 (List.length ran.pictures)
+
+let the_end_tells_what_is_new () =
+  let module S = Scene () in
+  let row = S.button "Untitled" (at 720. 250. 100. 20.) in
+  S.new_note.does <- [ "AXPress", (fun () -> add S.window row; Ok ()) ];
+  let number = number_of (S.look 1) "button \"New\"" in
+  let ran = S.run [ click [ on number ] ] in
+  let untitled = number_of ran "button \"Untitled\"" in
+  check bool "what was known is not told again" false (has ran.words "Slow bread");
+  went_well (S.run [ click [ on untitled ] ]);
+  check (list string) "its number can be used at once" [ "Untitled" ] !S.pressed;
+  set row "AXTitle" (Text "Rye");
+  let ran = S.run [ wait 10 ] in
+  check int "a change is told under the same number" untitled (number_of ran "button \"Rye\"")
+
+(* A window can have more elements than an answer has room for. *)
+let what_had_no_room_does_not_come_back_as_news () =
+  let module S = Scene () in
+  let name = Printf.sprintf "Row %03d of a long list of things to bake" in
+  let row at_ = S.button (name at_) (at (110. +. Float.of_int (at_ mod 20 * 30)) (260. +. Float.of_int (at_ / 20 * 15)) 25. 12.) in
+  let all = List.init 500 row in
+  List.iter (add S.window) all;
+  let told = S.look 1 in
+  check (list bool) "there is room for the first ones only" [ true; false ] (List.map (has told.words) [ name 0; name 499 ]);
+  let ran = S.run [ wait 10 ] in
+  check bool "none of them is news" false (has ran.words "of a long list");
+  set (last all) "AXTitle" (Text "Row 499 is baked");
+  let ran = S.run [ wait 10 ] in
+  check bool "a change in one is" true (tells ran "button \"Row 499 is baked\"");
+  check bool "and nothing else" false (has ran.words "of a long list")
+
+let the_picture_waits_until_the_app_has_drawn () =
+  let module S = Scene () in
+  let begins = ref infinity in
+  S.new_note.does <- [ "AXPress", (fun () ->
+      begins := !S.Mac.time;
+      S.Mac.after 1.2 (fun () -> S.Mac.drawing := 1);
+      Ok ()) ];
+  S.Mac.grey := (fun _ x _ ->
+      let moves = !S.Mac.time >= !begins && !S.Mac.time < !begins +. 1.2 in
+      if moves && x > 50 then Char.chr (Float.to_int (!S.Mac.time *. 1000.) mod 200) else 'g');
+  let number = number_of (S.look 1) "button \"New\"" in
+  let ran = S.run [ click [ on number ] ] in
+  let drawing, _, _, _ = drawn (last ran.pictures) in
+  check int "it shows the end of it" 1 drawing
+
+let what_never_rests_does_not_hold_a_run_up () =
+  let module S = Scene () in
+  S.Mac.grey := (fun _ x _ -> if x > 50 then Char.chr (Float.to_int (!S.Mac.time *. 1000.) mod 200) else 'g');
+  went_well (S.run [ click (there (10., 10.)); step "waitForQuiet" [] ]);
+  check bool "it goes on after some seconds" true (!S.Mac.time < 30.)
+
+let a_caret_that_blinks_is_no_movement () =
+  let module S = Scene () in
+  S.Mac.grey := (fun _ x _ -> if x = 30 && Float.rem !S.Mac.time 1. > 0.5 then 'z' else 'g');
+  went_well (S.run [ step "waitForQuiet" [] ]);
+  check bool "the run does not wait for it" true (!S.Mac.time < 2.)
+
+let no_step_begins_after_the_longest_time () =
+  let module S = Scene () in
+  let worker = S.start ~limits:{ limits with longest_run = 1. } () in
+  stops_at 1 (S.run ~worker [ wait 1_500; click (there (10., 10.)) ]);
+  S.nothing_is_sent ()
+
+(* -- Text. -- *)
+
+let a_field_takes_a_text_as_a_whole () =
+  let module S = Scene () in
+  S.Mac.put_caret S.body;
+  went_well (S.run [ write "\n굽기 & 식히기" ]);
+  check string "it stands behind what was there" "Slow bread\n굽기 & 식히기" (held S.body);
+  check int "no key is pressed" 0 (List.length (S.keys ()))
+
+let a_text_that_shows_later_is_not_typed_twice () =
+  let module S = Scene () in
+  S.Mac.put_caret S.body;
+  S.Mac.takes_text_after := 0.5;
+  went_well (S.run [ write " rises" ]);
+  check string "it is there once" "Slow bread rises" (held S.body);
+  check int "and not by keys as well" 0 (List.length (S.keys ()));
+  let ran = S.run [ step "fill" [ on (number_of (S.look 1) "text area"); "text", `String "Rye" ] ] in
+  went_well ran;
+  check string "nor is the old one left" "Rye" (held S.body);
+  check bool "and there is no doubt" true (member "doubt" (List.hd (rows "completed" ran)) = `Null)
+
+(* Somebody brings up another app while the keys go in. *)
+let a_text_that_is_cut_off_says_where () =
+  let module S = Scene () in
+  let screen = S.field ~takes_text:false "$ " (at 720. 250. 100. 20.) in
+  add S.window screen;
+  S.Mac.put_caret screen;
+  S.Mac.on_sleep := (fun () -> if List.length (S.keys ()) = 3 then S.Mac.bring_up 7);
+  let ran = S.run ~front:true [ write "make bread" ] in
+  stops_at 0 ran;
+  check int "the rest does not go to the other app" 3 (List.length (S.keys ()));
+  check bool "the Keeper hears how much is there" true
+    (has (Yojson.Safe.Util.to_string (member "message" (member "failure" ran.run))) "3 of the 10")
+
+let an_app_that_takes_only_keys_gets_them () =
+  let module S = Scene () in
+  let screen = S.field ~takes_text:false "$ " (at 720. 250. 100. 20.) in
+  add S.window screen;
+  S.Mac.put_caret screen;
+  went_well (S.run [ write "빵 a!"; press "Enter" ]);
+  check bool "one by one, in the window behind" true
+    (List.map (fun (towards, _, text, held) -> towards, text, held) (S.keys ())
+     = [ behind, "빵", []; behind, " ", []; behind, "a", []; behind, "!", [ Shift ]; behind, "", [] ]);
+  let before = List.length (S.keys ()) in
+  stops_at 0 (S.run [ write "one\ntwo" ]);
+  check int "a line break would be a key of its own, so none is pressed" before (List.length (S.keys ()))
+
+let keys_stay_out_of_another_window () =
+  let module S = Scene () in
+  let elsewhere = S.field "" (at 320. 320. 100. 20.) in
+  let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Other" { S.frame with left = 300. } [ elsewhere ] in
+  S.Mac.put_caret S.body;
+  S.Mac.put_caret elsewhere;
+  S.notes.hears <- false;
+  stops_at 0 (S.run [ write "secret" ]);
+  stops_at 0 (S.run [ press "Meta+w" ]);
+  S.nothing_is_sent ();
+  S.notes.hears <- true;
+  went_well (S.run [ write " rises"; press "Meta+s" ]);
+  check string "the window of the run gets the keyboard" "Slow bread rises" (held S.body);
+  check string "and the other one nothing" "" (held elsewhere)
+
+(* A press that does nothing leaves the caret in another field, and what is typed next goes there. *)
+let a_text_goes_to_the_field_that_was_pressed () =
+  let module S = Scene () in
+  let title = S.field "" (at 720. 250. 100. 20.) in
+  add S.window title;
+  S.Mac.put_caret S.body;
+  let on_the_title = click (there (670., 60.)) in
+  went_well (S.run [ on_the_title; write "Rye" ]);
+  check (list string) "and to no other" [ "Rye"; "Slow bread" ] [ held title; held S.body ];
+  S.Mac.put_caret S.body;
+  S.Mac.caret_stays := true;
+  went_well (S.run [ on_the_title ]);
+  stops_at 1 (S.run [ on_the_title; write "Oat" ]);
+  stops_at 1 (S.run [ on_the_title; press "Backspace" ]);
+  check (list string) "not even when the caret stays there" [ "Rye"; "Slow bread" ] [ held title; held S.body ];
+  check int "nor does a key" 0 (List.length (S.keys ()))
+
+(* The name of a file looks like a field. A press on it chooses the file, and one that brought the caret there would
+   begin another name for it. *)
+let keys_go_to_the_list_that_a_name_is_in () =
+  let module S = Scene () in
+  let files = element "AXOutline" (at 720. 250. 160. 200.) and row = element "AXRow" (at 720. 250. 160. 20.)
+  and name = element "AXTextField" (("AXValue", Text "rye.txt") :: at 720. 250. 160. 20.) ~takes:[ "AXFocused" ] in
+  add S.window files;
+  add files row;
+  add row name;
+  S.Mac.put_caret files;
+  S.Mac.caret_stays := true;
+  let written = ref 0 in
+  S.Mac.on_write := (fun it _ -> if it.id = name.id then incr written; Ok ());
+  went_well (S.run [ click (there (630., 60.)); press "Meta+c" ]);
+  check int "the list gets the key" 1 (List.length (S.keys ()));
+  check int "and the name is left alone" 0 !written
+
+(* So does an item in the list of a combo box, which closes when one is chosen. *)
+let what_is_typed_after_a_choice_goes_to_its_box () =
+  let module S = Scene () in
+  let box = S.field "Rye" (at 720. 250. 100. 20.) in
+  let item = element "AXTextField" (("AXValue", Text "Spelt") :: at 720. 280. 100. 20.) ~takes:[ "AXFocused" ] in
+  List.iter (add S.window) [ box; item ];
+  S.Mac.put_caret box;
+  S.Mac.caret_stays := true;
+  S.Mac.on_press := (fun _ ->
+      item.gone <- true;
+      set S.window "AXChildren" (elements (List.filter (fun it -> it.id <> item.id) (inside S.window))));
+  went_well (S.run [ click (there (630., 90.)); write " bread" ]);
+  check string "the box has it" "Rye bread" (held box)
+
+let fill_replaces_what_is_there () =
+  let module S = Scene () in
+  let size = element "AXSlider" (("AXValue", Number 10.) :: at 720. 250. 100. 20.) ~takes:[ "AXValue"; "AXFocused" ] in
+  let fixed = element "AXTextField" (("AXValue", Text "2026") :: at 720. 290. 100. 20.) in
+  add S.window size;
+  add S.window fixed;
+  let told = S.look 1 in
+  let fill called text = step "fill" [ on (number_of told called); "text", `String text ] in
+  went_well (S.run [ fill "text area" "Rye"; fill "slider" "42" ]);
+  check string "a text" "Rye" (held S.body);
+  check bool "a number" true (get size "AXValue" = Number 42.);
+  stops_at 0 (S.run [ fill "text field" "2027" ]);
+  check string "what takes nothing keeps what it has" "2026" (held fixed);
+  (* The name of a file comes from the disk with its letters taken apart. *)
+  let ran = S.run [ fill "text area" (Uunf_string.normalize_utf_8 `NFD "호밀빵") ] in
+  went_well ran;
+  check bool "the same text is no doubt" true (List.for_all (fun row -> member "doubt" row = `Null) (rows "completed" ran))
+
+let menu entries =
+  let it = element "AXMenu" [] in
+  List.iter (add it) entries;
+  it
+
+let entry ?(enabled = true) ?opens ?does title =
+  let it = element "AXMenuItem" [ "AXTitle", Text title; "AXEnabled", Flag enabled ]
+      ~does:(Option.to_list (Option.map (fun does -> "AXPress", does) does)) in
+  Option.iter (add it) opens;
+  it
+
+(* A page in Chromium, in which somebody writes a message and sends it. What is in the page is one thing, and what its
+   app tells of it another: that follows a moment later. While the page is at rest, the app tells only as it is asked for
+   something in the page, it gets no shortcut from there, and the page scrolls when it shows again. *)
+module Page () = struct
+  include Scene ()
+  module Keys = Mac_apps_worker.Keys
+
+  let of_chromium it = set it "ChromeAXNodeId" (Text (string_of_int it.id)); it
+  let page = of_chromium (element "AXWebArea" (("AXTitle", Text "Chat") :: at 1_000. 200. 800. 600.))
+  let place = at 1_100. 700. 500. 40.
+  let draft =
+    of_chromium (element "AXTextArea" (("AXTitle", Text "Draft") :: place)
+                   ~takes:[ "AXFocused"; "AXValue"; "AXSelectedText"; "AXSelectedTextRange" ])
+  let send = of_chromium (button "Send" (at 1_700. 710. 60. 20.))
+  let frame = { left = 1_000.; top = 200.; wide = 800.; high = 600. }
+  let chat = Mac.new_app ~pid:30 "Chat"
+  let window = Mac.window chat ~number:3 ~title:"Chat" frame [ page ]
+
+  let is_at_rest = ref false
+
+  (* This app has a window over all of it, but for so many points at the right. The page goes on under one that macOS
+     does not take for opaque. *)
+  let cover ?(but_for = 0.) ?(goes_on = false) pid =
+    is_at_rest := but_for = 0. && not goes_on;
+    let over_it = { frame with wide = frame.wide -. but_for } in
+    ignore (Mac.window (Option.get (Mac.app_of pid)) ~number:9 ~title:"Over it" over_it [] : element)
+
+  let lock () = is_at_rest := true; Mac.screen_is := Locked
+
+  let longest_way = 500
+  let scrolled = ref 0 and kept = ref 0  (* points down, and those that wait until the page shows again *)
+  let scrolled_as_told = ref 0
+  let is_blank = ref false  (* there is nothing to see where the page has scrolled to *)
+
+  let is_rich = ref false
+  let text = ref "" and chosen = ref (0, 0) and has_the_caret = ref false
+  let heard = ref ""  (* what the script of the page takes for the text *)
+  let is_ready = ref false and has_arrived = ref false
+  let sent : string list ref = ref []
+  let others : element list ref = ref []  (* what else is in the page *)
+  let bar : element list ref = ref []  (* comes first in the page, and lies over the rest *)
+  let values = ref 0  (* so many were put into the draft as a whole *)
+  let writes : (string -> string) ref = ref Fun.id  (* what the keyboard makes of a letter *)
+
+  let has_now it them = set it "AXChildren" (elements []); List.iter (add it) them
+
+  (* As it is now, for the app to tell later. A rich text has a line break behind its last line, and what is chosen in
+     it is counted without any. *)
+  let telling () =
+    let from, length = !chosen in
+    let breaks = List.length (String.split_on_char '\n' (String.sub !text from length)) - 1 in
+    let told, length = if !is_rich then !text ^ "\n", length - breaks else !text, length in
+    let parts = if !is_rich && !text <> "" then [ label !text place ] else [] in
+    let note = if !has_arrived then [ label "Delivered" (at 1_100. 600. 100. 20.) ] else [] in
+    let has_the_caret = !has_the_caret and is_ready = !is_ready and scrolled = !scrolled in
+    fun () ->
+      scrolled_as_told := scrolled;
+      List.iter (fun (name, value) -> set draft name value)
+        [ "AXValue", Text told; "AXNumberOfCharacters", Number (Float.of_int (String.length told));
+          "AXSelectedTextRange", Span (from, length) ];
+      set send "AXEnabled" (Flag is_ready);
+      has_now draft parts;
+      has_now page (!bar @ draft :: send :: note @ !others);
+      if has_the_caret then Mac.put_caret draft
+
+  let is_asked () = Mac.after 0.05 (telling ())
+  let changes what =
+    what ();
+    if not !is_at_rest then Mac.after 0.15 (telling ())
+
+  let hears now =
+    heard := now;
+    Mac.after 0.6 (fun () -> changes (fun () -> is_ready := !heard <> ""))
+
+  let choose from length =
+    let from = min from (String.length !text) in
+    chosen := (from, min length (String.length !text - from))
+  let choose_all () = choose 0 (String.length !text)
+
+  let write_in it =
+    let from, length = !chosen in
+    let past = from + length in
+    text := String.sub !text 0 from ^ it ^ String.sub !text past (String.length !text - past);
+    choose (from + String.length it) 0;
+    hears !text
+
+  (* Its script does not hear of one that is put into a rich text. *)
+  let put_in now =
+    incr values;
+    text := now;
+    choose (String.length now) 0;
+    if not !is_rich then hears now
+
+  let goes_out () =
+    sent := !sent @ [ !heard ];
+    Mac.after 0.4 (fun () -> changes (fun () -> has_arrived := true))
+
+  let key ~code ~text:letter held =
+    let is_all = Result.fold (Keys.read "Meta+a") ~ok:(fun (all : Keys.t) -> all.code = code) ~error:(Fun.const false) in
+    if List.mem Command held then (if is_all && not !is_at_rest then changes choose_all)
+    else if letter <> "" then changes (fun () -> write_in (!writes letter))
+    else if code = Keys.backspace.code then changes (fun () -> write_in "")
+    else if code = Keys.line_break.code then
+      if List.mem Shift held then changes (fun () -> write_in "\n") else goes_out ()
+
+  let rec is_in_the_page it =
+    it.id = page.id || match get it "AXParent" with Element parent -> is_in_the_page parent | _ -> false
+
+  (* Chromium goes by the order of what is in the page, and finds out what is on top for the next time that it is
+     asked about this place. *)
+  let found_out : element option ref = ref None
+  let says_is_there spot by_order =
+    let is_there it = Option.fold (frame_of it) ~none:false ~some:(fun frame -> holds frame spot) in
+    match by_order, !found_out with
+    | Some it, before when is_in_the_page it ->
+      let on_top = List.find_opt is_there !bar in
+      Mac.after 0.05 (fun () -> found_out := if Option.is_some on_top then on_top else by_order);
+      if Option.fold before ~none:false ~some:is_there then before else by_order
+    | (Some _ | None), _ -> by_order
+
+  let () =
+    chat.itself.takes <- [ "AXManualAccessibility" ];
+    Mac.on_ask := (fun it -> if is_in_the_page it then is_asked ());
+    Mac.says_is_there := says_is_there;
+    Mac.on_key := (fun ~code ~text held -> if !has_the_caret then key ~code ~text held);
+    Mac.on_wheel := (fun ~right:_ ~down ->
+        if !is_at_rest then kept := !kept + down
+        else begin
+          scrolled := max 0 (min longest_way (!scrolled + down));
+          Mac.after 0.5 (telling ())
+        end);
+    Mac.grey := (fun (shown : window) _ y ->
+        if shown.number = 3 && not !is_blank && (y + !scrolled) / 10 mod 2 = 0 then 'A' else 'z');
+    Mac.text_is_at := (fun it ->
+        Option.map (fun (first : frame) -> { first with top = first.top -. Float.of_int !scrolled_as_told })
+          (frame_of it));
+    page.does <- [ "AXScrollToVisible", (fun () -> is_asked (); Ok ()) ];
+    send.does <- [ "AXPress", (fun () -> is_asked (); goes_out (); Ok ()) ];
+    draft.keeps <- Some (fun name value ->
+        is_asked ();
+        match name, value with
+        | "AXFocused", Flag true -> changes (fun () -> has_the_caret := true)
+        | "AXSelectedTextRange", Span (from, length) -> changes (fun () -> choose from length)
+        | "AXValue", Text now -> changes (fun () -> put_in now)
+        (* It says that it takes a text over what is chosen, and leaves everything as it is. *)
+        | _, _ -> ());
+    let all = entry "Select All" ~does:(fun () -> changes choose_all; Ok ()) and bar = element "AXMenuBar" [] in
+    set all "AXMenuItemCmdChar" (Text "A");
+    set all "AXMenuItemCmdModifiers" (Number 0.);
+    add bar (entry "Edit" ~opens:(menu [ all ]));
+    set chat.itself "AXMenuBar" (Element bar)
+
+  let has ~rich now =
+    is_rich := rich;
+    text := now;
+    heard := now;
+    is_ready := now <> "";
+    telling () ()
+
+  (* It was at rest when its app was asked, and comes with the next picture that it draws of itself. *)
+  let has_not_shown () =
+    set window "AXChildren" (elements []);
+    Mac.on_front := (fun pid ->
+        is_at_rest := pid <> chat.pid;
+        if not !is_at_rest then Mac.after 0.3 (fun () -> has_now window [ page ]))
+
+  let comes_after seconds =
+    set window "AXChildren" (elements []);
+    Mac.after seconds (fun () -> has_now window [ page ])
+
+  let look () = look 3
+  let run ?front steps = run ?front ~window:(Some 3) steps
+  let draft_in told = on (number_of told "text area \"Draft\"")
+  let fill now = run [ step "fill" [ draft_in (look ()); "text", `String now ] ]
+end
+
+let doubts answer = List.map (fun row -> member "doubt" row <> `Null) (rows "completed" answer)
+let no_doubt answer = check bool ("there is no doubt: " ^ answer.words) false (List.mem true (doubts answer))
+
+(* Nothing lies over the window, or one of the terminal does, or one of its own app. *)
+let wherever test = List.iter test [ ignore; (fun cover -> cover 7); (fun cover -> cover 30) ]
+
+(* The page keeps a text that comes in as one from its script, unless the field is a plain one. *)
+let a_page_sends_what_was_written () =
+  wherever (fun lay_over ->
+      List.iter (fun (rich, before) ->
+          let module P = Page () in
+          P.has ~rich before;
+          lay_over (fun pid -> P.cover pid);
+          let told = P.look () in
+          let draft = P.draft_in told and send = click [ on (number_of told "button \"Send\"") ] in
+          let goes_well steps = let ran = P.run steps in went_well ran; no_doubt ran in
+          let message = "Rye\n& 호밀빵" in
+          goes_well [ step "fill" [ draft; "text", `String message ]; send;
+                      step "waitForText" [ "text", `String "Delivered" ] ];
+          check (list string) "the message goes out once, and whole" [ message ] !P.sent;
+          goes_well [ click [ draft ]; press "Meta+a"; write "Spelt\nOat"; send ];
+          check (list string) "and so does one that is typed over it" [ message; "Spelt\nOat" ] !P.sent;
+          goes_well [ step "fill" [ draft; "text", `String "" ] ];
+          check string "a draft can be emptied" "" !P.heard)
+        [ true, "Slow\nbread"; true, ""; false, "Slow\nbread"; false, "" ])
+
+let a_rich_text_that_no_key_writes_is_left_alone () =
+  let module P = Page () in
+  P.has ~rich:true "Slow bread";
+  stops_at 0 (P.fill "Rye\tSpelt");
+  check string "it holds what it did" "Slow bread" !P.text;
+  check int "and no value is put into it" 0 !P.values
+
+(* What makes letters into others on their way, as a Korean keyboard may, does not get at a value. *)
+let a_plain_field_of_a_page_ends_with_the_text () =
+  List.iter (fun before ->
+      let module P = Page () in
+      P.has ~rich:false before;
+      P.writes := Fun.const "ㅁ";
+      let ran = P.fill "Rye" in
+      went_well ran;
+      no_doubt ran;
+      check string "it holds the text" "Rye" !P.heard) [ "Slow bread"; "" ]
+
+let a_page_finds_out_what_lies_on_top () =
+  let module P = Page () in
+  P.has ~rich:false "Slow bread";
+  let write_there = [ click [ P.draft_in (P.look ()) ]; write "Rye" ] in
+  went_well (P.run write_there);
+  let presses = List.length (P.pointer ()) in
+  (* It covers the middle of the draft, which has just been pressed there. *)
+  let place = at 1_300. 690. 100. 60. in
+  List.iter (fun over ->
+      P.bar := [ P.of_chromium over ];
+      P.telling () ();
+      stops_at 0 (P.run write_there);
+      check int "it gets no press" presses (List.length (P.pointer ())))
+    [ P.button "Menu" place; P.label "We use cookies" place ];
+  P.bar := [];
+  P.telling () ();
+  went_well (P.run write_there)
+
+let scroll down = step "scroll" (("down", `Int down) :: there (100., 100.))
+
+(* Of a page that draws nothing macOS has the last picture. *)
+let what_a_page_at_rest_does_not_do_is_said () =
+  let module P = Page () in
+  let quiet = step "waitForQuiet" [] in
+  let all = [ scroll 300; screenshot; quiet ] in
+  let goes_well ran = went_well ran; no_doubt ran in
+  P.others := [ P.label "The end of the page" (at 1_100. 1_400. 200. 20.) ];
+  P.has ~rich:false "";
+  P.cover 7 ~but_for:5.;
+  goes_well (P.run all);
+  check int "it scrolls while some of it shows" 300 !P.scrolled;
+  P.Mac.close 9;
+  P.cover 7;
+  (* It is somewhere else since, and tells of that when it is asked where to scroll. *)
+  P.scrolled := 340;
+  stops_at 0 (P.run [ scroll 300 ]);
+  check int "nothing is left to scroll it later" 0 !P.kept;
+  check (list bool) "the picture can be an old one, and that nothing moves says little" [ true; true ]
+    (doubts (P.run [ screenshot; quiet ]));
+  (* An app without such a page draws all the same. *)
+  let (_ : element) = P.Mac.window P.terminal ~number:71 ~title:"log" { left = 0.; top = 0.; wide = 950.; high = 900. } [] in
+  goes_well (P.call "mac_run" [ "window", `Int 1; "steps", `List all ])
+
+(* Under a window of about its own size a page goes on, and nobody but its app hears of that. *)
+let a_covered_page_that_goes_on_scrolls () =
+  List.iter (fun is_blank ->
+      let module P = Page () in
+      P.others := [ P.label "The end of the page" (at 1_100. 1_400. 200. 20.) ];
+      P.has ~rich:false "";
+      P.is_blank := is_blank;
+      P.cover 7 ~goes_on:true;
+      List.iter (fun (down, place) ->
+          went_well (P.run [ scroll down ]);
+          check int (Printf.sprintf "it stands there after %d more" down) place !P.scrolled)
+        [ 300, 300; 300, P.longest_way; 300, P.longest_way; 200 - P.longest_way, 200 ]) [ false; true ]
+
+let a_page_with_nothing_in_view_has_come () =
+  let module P = Page () in
+  P.has_now P.page [ P.label "The end of the page" (at 1_100. 1_400. 200. 20.) ];
+  let (_ : answer) = P.look () in
+  check bool "nobody waits for it" true (!P.Mac.time < 1.)
+
+let a_page_at_rest_is_told_of_as_it_is_now () =
+  List.iter (fun is_locked ->
+      let module P = Page () in
+      (* An editor has one for what an extension shows. *)
+      let page_in_the_page = element "AXWebArea" (at 1_100. 300. 200. 100.) in
+      let note = P.label "Building" (at 1_110. 310. 100. 20.) in
+      add page_in_the_page note;
+      P.others := [ page_in_the_page ];
+      P.has ~rich:false "Slow bread";
+      let element = P.draft_in (P.look ()) in
+      if is_locked then P.lock () else P.cover 7;
+      P.changes (fun () -> P.put_in "Fast bread");
+      check bool "one element" true (has (P.call "mac_look" [ "window", `Int 3; element ]).words "Fast bread");
+      P.changes (fun () -> P.put_in "Rye");
+      let asked = !P.Mac.on_ask in
+      P.Mac.on_ask := (fun it ->
+          asked it;
+          if it.id = page_in_the_page.id then P.Mac.after 0.05 (fun () -> set note "AXValue" (Text "Built")));
+      let told = P.look () in
+      check (list bool) "and all of them, in a page of its own, too" [ true; true ]
+        (List.map (has told.words) [ "Rye"; "Built" ])) [ false; true ]
+
+let a_covered_page_that_goes_on_comes_by_itself () =
+  let module P = Page () in
+  P.has ~rich:false "Slow bread";
+  P.cover 7 ~goes_on:true;
+  P.comes_after 3.;
+  check bool "the first list has it" true (has (P.look ()).words "text area \"Draft\"")
+
+let a_page_that_has_not_shown_comes_in_front () =
+  let module P = Page () in
+  P.has ~rich:false "Slow bread";
+  P.cover 7;
+  P.has_not_shown ();
+  let is_there (answer : answer) = has answer.words "text area \"Draft\"" in
+  check bool "it is in no list" false (is_there (P.look ()));
+  let began = !P.Mac.time in
+  check bool "nor in the next one" false (is_there (P.look ()));
+  check bool "and nobody waits for it again" true (!P.Mac.time -. began < 1.);
+  (* Much later than an app is given to answer. *)
+  P.Mac.sleep 60.;
+  let ran = P.run ~front:true [ step "waitForQuiet" [] ] in
+  went_well ran;
+  check bool "a run in front has it" true (is_there ran);
+  went_well (P.fill "Rye");
+  check string "and it can be used behind the other app" "Rye" !P.heard
+
+let a_password_goes_in_unseen () =
+  let module S = Scene () in
+  let secret = S.field "" (at 720. 250. 100. 20.) in
+  set secret "AXSubrole" (Text "AXSecureTextField");
+  add S.window secret;
+  let number = number_of (S.look 1) "secure text field" in
+  let ran = S.run [ step "fill" [ on number; "text", `String "s3cret" ] ] in
+  went_well ran;
+  check string "the field has it" "s3cret" (held secret);
+  check bool "which is no doubt" true (member "doubt" (List.hd (rows "completed" ran)) = `Null);
+  check bool "a list has a dot for each letter" true (has (line_of (S.look 1) "secure text field") "= \"••••••\"")
+
+(* macOS itself says what a key writes with Control or Option: Control+c is a character of its own, and no c. A menu
+   takes a key with Command only when it says that, too. *)
+let chords =
+  [ "Enter", 36, "", []; "Shift+Tab", 48, "", [ Shift ]; "Meta+s", 1, "", [ Command ];
+    "Meta+Shift+z", 6, "", [ Command; Shift ]; "Meta+S", 1, "", [ Command ]; "?", 44, "?", [ Shift ];
+    "Meta++", 24, "", [ Command; Shift ]; "Control+c", 8, "", [ Control ]; "Alt+f", 3, "", [ Option ];
+    "Control+Alt+ArrowLeft", 123, "", [ Option; Control ] ]
+
+let keys_have_the_names_that_browsers_give_them () =
+  let module S = Scene () in
+  went_well (S.run (List.map (fun (chord, _, _, _) -> press chord) chords));
+  List.iter2 (fun (chord, code, text, held) (_, sent, written, with_) ->
+      check int chord code sent;
+      check string (chord ^ " writes") text written;
+      check bool (chord ^ " with the same keys held") true (List.sort compare held = List.sort compare with_))
+    chords (S.keys ());
+  List.iter (fun chord -> check bool (chord ^ " is no key") true (S.run [ press chord ]).refused) [ "Entr"; "Hyper+x"; "Meta+" ]
+
+(* On a French keyboard an American A is a Q, and Command with it ends the app. A Korean one has Latin letters only with
+   Command, and a Dvorak one can have other ones there than by themselves. *)
+let french = keys "qsdfhgwxcv@bazeryt&é\"'§(-çè)!à$ou^ip ljùkm`;=n,:  <"
+let korean = keys "ㅁㄴㅇㄹㅗㅎㅋㅌㅊㅍ ㅠㅂㅈㄷㄱㅛㅅ" ~with_command:"asdfhgzxcv bqweryt"
+let dvorak = keys "aoeudi;qjk x',.pfy" ~with_command:"asdfhgzxcv bqweryt"
+
+let a_shortcut_is_pressed_where_the_keyboard_has_it () =
+  let module S = Scene () in
+  let screen = S.field ~takes_text:false "" (at 720. 250. 100. 20.) in
+  add S.window screen;
+  S.Mac.put_caret screen;
+  let sends what keyboard steps expected =
+    S.Mac.has_keys := keyboard;
+    let before = List.length (S.keys ()) in
+    went_well (S.run steps);
+    let sent = List.filteri (fun at _ -> at >= before) (S.keys ()) in
+    check bool what true (List.map (fun (_, code, text, held) -> code, text, List.sort compare held) sent = expected) in
+  sends "a French one" french [ press "Meta+a"; press "Meta+Shift+q"; press "Meta+!"; write "a!" ]
+    [ 12, "", [ Command ]; 0, "", [ Command; Shift ]; 28, "", [ Command ]; 12, "a", []; 28, "!", [] ];
+  sends "a Korean one" korean [ press "Meta+a"; press "Control+c"; write "a" ]
+    [ 0, "", [ Command ]; 8, "", [ Control ]; 0, "a", [] ];
+  sends "a Dvorak one" dvorak [ press "Meta+q"; write "q" ] [ 12, "", [ Command ]; 7, "q", [] ];
+  let before = List.length (S.keys ()) in
+  S.Mac.has_keys := french;
+  stops_at 0 (S.run [ press "Meta+/" ]);
+  S.Mac.has_keys := [];
+  stops_at 0 (S.run [ press "Meta+a" ]);
+  check int "and none that could be another shortcut" before (List.length (S.keys ()))
+
+(* -- Menus. -- *)
+
+let an_item_is_chosen_by_its_titles () =
+  let module S = Scene () in
+  let item ?enabled title = entry ?enabled ~does:(S.note title) title in
+  let export = item "Export…" in
+  set export "AXMenuItemCmdChar" (Text "E");
+  set export "AXMenuItemCmdModifiers" (Number 0.);
+  let file = menu [ export; entry ""; item ~enabled:false "Close"; entry "Share" ~opens:(menu [ item "Mail" ]) ] in
+  let bar = element "AXMenuBar" [] in
+  add bar (entry "File" ~opens:file);
+  set S.notes.itself "AXMenuBar" (Element bar);
+  let told = S.look 1 ~more:[ "menu", texts [ "File" ] ] in
+  check bool "it can be read" true (List.for_all (has told.words) [ "Export…"; "Meta+E"; "Close"; "Share" ]);
+  (* People write three dots, and do not mind capitals. *)
+  went_well (S.run [ choose [ "File"; "Export..." ]; choose [ "file"; "Share"; "Mail" ] ]);
+  check (list string) "both are chosen" [ "Export…"; "Mail" ] !S.pressed;
+  List.iter (fun path -> stops_at 0 (S.run [ choose path ])) [ [ "File"; "Close" ]; [ "File"; "Share" ]; [ "File"; "Print" ] ];
+  check int "and nothing else" 2 (List.length !S.pressed)
+
+(* Until Command goes down, the menu bar of an app in the back stands as it did when it was in front. *)
+let an_item_is_chosen_by_how_it_stands_now () =
+  let module S = Scene () in
+  let item title enabled = entry title ~enabled ~does:(S.note title) in
+  let save = item "Save" false and paste = item "Paste" true in
+  let bar = element "AXMenuBar" [] in
+  add bar (entry "File" ~opens:(menu [ save; paste ]));
+  set S.notes.itself "AXMenuBar" (Element bar);
+  S.Mac.on_command := (fun () ->
+      S.Mac.after 0.02 (fun () ->
+          set save "AXEnabled" (Flag (S.notes.active && S.notes.key));
+          set paste "AXEnabled" (Flag false)));
+  went_well (S.run [ choose [ "File"; "Save" ] ]);
+  stops_at 0 (S.run [ choose [ "File"; "Paste" ] ]);
+  check (list string) "what can be chosen, and nothing else" [ "Save" ] !S.pressed
+
+let a_pop_up_button_offers_its_menu () =
+  let module S = Scene () in
+  let size = element "AXPopUpButton" (("AXTitle", Text "Size") :: at 300. 210. 60. 20.) in
+  let offered = menu [ entry "Large" ~does:(S.note "Large") ] in
+  offered.does <- [ "AXCancel", S.note "closed again" ];
+  size.does <- [ "AXPress", (fun () -> S.Mac.after 0.2 (fun () -> add size offered); Ok ()) ];
+  add S.window size;
+  let number = number_of (S.look 1) "pop up button \"Size\"" in
+  went_well (S.run [ choose ~from:number [ "Large" ] ]);
+  check (list string) "it is chosen" [ "Large" ] !S.pressed;
+  stops_at 0 (S.run [ choose ~from:number [ "Huge" ] ]);
+  check (list string) "a menu without the item does not stay open" [ "Large"; "closed again" ] !S.pressed
+
+let the_menu_of_something_else_is_closed_first () =
+  let module S = Scene () in
+  let size = element "AXPopUpButton" (("AXTitle", Text "Size") :: at 300. 210. 60. 20.) in
+  let offered = menu [ entry "Large" ~does:(S.note "Large") ] in
+  let other = menu [ entry "Large" ~does:(S.note "the wrong one") ] in
+  other.does <- [ "AXCancel", S.note "closed" ];
+  add S.notes.itself other;
+  size.does <- [ "AXPress", (fun () -> S.Mac.after 0.2 (fun () -> add S.notes.itself offered); set S.notes.itself "AXChildren"
+      (elements (List.filter (fun it -> it != other) (inside S.notes.itself))); Ok ()) ];
+  add S.window size;
+  let number = number_of (S.look 1) "pop up button \"Size\"" in
+  went_well (S.run [ choose ~from:number [ "Large" ] ]);
+  check (list string) "the item is the one that was meant" [ "closed"; "Large" ] !S.pressed
+
+(* -- Waiting. -- *)
+
+let a_text_that_comes_later_is_waited_for () =
+  let module S = Scene () in
+  S.Mac.after 2. (fun () -> add S.window (S.button "All saved" (at 300. 210. 60. 20.)));
+  let ran = S.run [ step "waitForText" [ "text", `String "saved" ] ] in
+  went_well ran;
+  check bool "and no longer than that" true (!S.Mac.time >= 2. && !S.Mac.time < 5.);
+  went_well (S.run [ click [ on (Scanf.sscanf (after ran.words " in [") "%d]" Fun.id) ] ]);
+  let began = !S.Mac.time in
+  stops_at 0 (S.run [ step "waitForText" [ "text", `String "burnt"; "milliseconds", `Int 1_000 ] ]);
+  check bool "and no longer than the Keeper wants" true (!S.Mac.time -. began < 10.)
+
+let a_run_goes_on_in_the_window_that_opens () =
+  let module S = Scene () in
+  S.new_note.does <- [ "AXPress", (fun () ->
+      S.Mac.after 0.5 (fun () ->
+          let ok = S.button ~by_app:false "OK" (at 310. 310. 60. 20.) in
+          let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"" { left = 300.; top = 300.; wide = 400.; high = 300. } [ ok ] in
+          ());
+      Ok ()) ];
+  let number = number_of (S.look 1) "button \"New\"" in
+  let ran = S.run [ click [ on number ]; step "waitForWindow" []; click (there (20., 30.)) ] in
+  went_well ran;
+  (match S.pointer () with
+   | (towards, _, on_screen, _, _, _) :: _ ->
+     check bool "the place is one of the new window" true
+       (towards = In_the_back { pid = 10; window = 2 } && on_screen = { x = 320.; y = 330. })
+   | [] -> Alcotest.fail "nothing is clicked");
+  let _, window, _, _ = drawn (last ran.pictures) in
+  check int "which the Keeper sees at the end" 2 window;
+  check bool "with its elements" true (tells ran "button \"OK\"");
+  check (list int) "and with the press in it, and not the one before" [ 2 ] (marks (last (rows "pictures" ran)))
+
+(* Whoever opens a file, or a page in a browser, often waits for its title next. *)
+let the_window_that_a_step_has_opened_need_not_open_again () =
+  let module S = Scene () in
+  S.Mac.on_disk := [ { shown_as = "Notes"; file_name = "Notes"; path = "/Applications/Notes.app" } ];
+  S.Mac.starts := (fun _ _ ->
+      if not (S.Mac.is_shown 5) then
+        S.Mac.after 0.5 (fun () -> ignore (S.Mac.window S.notes ~number:5 ~title:"Rye" S.frame [] : element));
+      10);
+  let wait_for title = step "waitForWindow" [ "title", `String title ] in
+  (* The second time it is open already. *)
+  List.iter (fun wait ->
+      went_well (S.run ~window:None [ step "open" [ "app", `String "Notes"; "file", `String "/b/Rye" ]; wait ]))
+    [ wait_for "Rye"; wait_for "Rye"; step "waitForWindow" [] ];
+  S.new_note.does <- [ "AXPress", (fun () -> S.Mac.change 1 (fun window -> { window with title = "Oat" }); Ok ()) ];
+  let number = number_of (S.look 1) "button \"New\"" in
+  let ran = S.run [ click [ on number ]; wait_for "Oat" ] in
+  went_well ran;
+  let _, window, _, _ = drawn (last ran.pictures) in
+  check int "nor one that shows something else now" 1 window;
+  stops_at 1 (S.run [ click (there (10., 10.)); wait_for "Oat" ])
+
+(* To the screen a sheet is a window, and to a Keeper it is a part of the one that it hangs from. *)
+let a_sheet_belongs_to_its_window () =
+  let module S = Scene () in
+  let save = S.button ~by_app:false "Save" (at 420. 420. 60. 20.) in
+  S.new_note.does <- [ "AXPress", (fun () ->
+      add S.window (S.Mac.window S.notes ~number:3 ~listed:false { left = 300.; top = 220.; wide = 400.; high = 300. } [ save ]);
+      Ok ()) ];
+  let number = number_of (S.look 1) "button \"New\"" in
+  let ran = S.run [ click [ on number ]; step "waitForWindow" [] ] in
+  went_well ran;
+  let _, window, _, _ = drawn (last ran.pictures) in
+  check int "the run stays in the window" 1 window;
+  went_well (S.run [ click (there (place_of ran "button \"Save\"")) ]);
+  match S.pointer () with
+  | (towards, _, on_screen, in_window, _, _) :: _ ->
+    check bool "a place in it goes to the sheet" true (towards = In_the_back { pid = 10; window = 3 });
+    check bool "where the sheet has it" true
+      (in_window = { x = on_screen.x -. 300.; y = on_screen.y -. 220. } && holds { left = 420.; top = 420.; wide = 60.; high = 20. } on_screen)
+  | [] -> Alcotest.fail "nothing is clicked"
+
+let an_app_with_a_sheet_is_seen_as_a_whole () =
+  let module S = Scene () in
+  let save = S.button "Save" (at 420. 420. 60. 20.) in
+  add S.window (S.Mac.window S.notes ~number:3 ~listed:false { left = 300.; top = 220.; wide = 400.; high = 300. } [ save ]);
+  let seen = S.call "mac_look" [ "app", `String "Notes" ] in
+  let _, window, _, _ = drawn (List.hd seen.pictures) in
+  check int "in the window that the sheet hangs from" 1 window;
+  check (list bool) "with what is in both" [ true; true ] (List.map (tells seen) [ "button \"New\""; "button \"Save\"" ])
+
+let what_opens_in_another_app_is_named () =
+  let module S = Scene () in
+  let mail = S.Mac.new_app ~pid:20 "Mail" in
+  let reply = S.button "Reply" (at 110. 210. 60. 24.) in
+  S.new_note.does <- [ "AXPress", (fun () ->
+      let (_ : element) = S.Mac.window mail ~number:200 ~title:"Inbox" S.frame [ reply ] in
+      Ok ()) ];
+  let number = number_of (S.look 1) "button \"New\"" in
+  let ran = S.run [ click [ on number ] ] in
+  went_well ran;
+  check bool "with the number that a run takes" true (has ran.words "200 \"Inbox\"")
+
+(* macOS goes on to tell of a window that its app has closed and keeps. *)
+let a_window_that_an_app_keeps_is_not_open () =
+  let module S = Scene () in
+  S.new_note.does <- [ "AXPress", (fun () -> S.Mac.close_and_keep 1; Ok ()) ];
+  let number = number_of (S.look 1) "button \"New\"" in
+  stops_at 1 (S.run [ click [ on number ]; click (there (10., 10.)) ]);
+  check int "nothing is clicked in it" 0 (List.length (S.pointer ()));
+  check bool "it is not among the windows" false (has (S.call "mac_windows" []).words "\"Bread\"");
+  check bool "nor can it be seen" true (S.look 1).refused;
+  S.Mac.show_again 1;
+  went_well (S.look 1)
+
+let a_window_that_closes_ends_the_steps_in_it () =
+  let module S = Scene () in
+  let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Recipes" { S.frame with left = 300. } [] in
+  S.new_note.does <- [ "AXPress", (fun () -> S.Mac.close 1; Ok ()) ];
+  let number = number_of (S.look 1) "button \"New\"" in
+  let ran = S.run [ click [ on number ]; click (there (10., 10.)) ] in
+  stops_at 1 ran;
+  check int "no other window is clicked" 0 (List.length (S.pointer ()));
+  let _, window, _, _ = drawn (last ran.pictures) in
+  check int "the Keeper sees what the app has now" 2 window
+
+(* -- In front. -- *)
+
+let drag = step "drag" [ "from", `Assoc (there (50., 100.)); "to", `Assoc (there (300., 400.)) ]
+
+let front_is_as_if_by_hand () =
+  let module S = Scene () in
+  let in_front = ref 0 in
+  S.Mac.on_press := (fun _ -> in_front := !S.Mac.front);
+  went_well (S.run ~front:true [ drag ]);
+  check int "the app is in front" 10 !in_front;
+  let way = S.pointer () in
+  check bool "everything is done with the real cursor" true (List.for_all (fun (towards, _, _, _, _, _) -> towards = In_front) way);
+  (match way, last way with
+   | (_, Move, first, _, _, _) :: (_, Down Left, _, _, _, _) :: _, (_, Up Left, end_, _, _, _) ->
+     check bool "from the one place to the other" true (first = { x = 150.; y = 300. } && end_ = { x = 400.; y = 600. })
+   | _, _ -> Alcotest.fail "a hand moves to a thing, presses it, and lets go at the end");
+  check int "afterwards the person has their app again" 7 !S.Mac.front;
+  check bool "and their cursor" true (!S.Mac.pointer = still)
+
+(* macOS lets it go by while a window comes out of the Dock. *)
+let an_app_that_does_not_come_up_is_asked_again () =
+  let module S = Scene () in
+  let in_front = ref 0 in
+  S.Mac.on_press := (fun _ -> in_front := !S.Mac.front);
+  S.Mac.unheard := 1;
+  went_well (S.run ~front:true [ click (there (10., 10.)) ]);
+  check int "it is in front when it gets the press" 10 !in_front;
+  check int "and the one that was there is so again" 7 !S.Mac.front
+
+let an_app_that_comes_up_as_it_opens_goes_back () =
+  let module S = Scene () in
+  S.Mac.on_disk := [ { shown_as = "Notes"; file_name = "Notes"; path = "/Applications/Notes.app" } ];
+  S.Mac.starts := (fun _ _ -> S.Mac.bring_up 10; 10);
+  went_well (S.run ~front:true ~window:None [ step "open" [ "app", `String "Notes" ]; click (there (10., 10.)) ]);
+  check int "the person has their app again" 7 !S.Mac.front
+
+let the_screen_goes_back_when_the_window_has_closed () =
+  let module S = Scene () in
+  S.Mac.on_press := (fun _ -> S.Mac.close 1);
+  went_well (S.run ~front:true [ click (there (10., 10.)) ]);
+  check int "their app" 7 !S.Mac.front;
+  check bool "their cursor" true (!S.Mac.pointer = still)
+
+let what_is_beyond_the_screen_is_not_clicked () =
+  let module S = Scene () in
+  S.Mac.edge := { x = 500.; y = infinity };
+  stops_at 0 (S.run ~front:true [ click (there (700., 10.)) ]);
+  check bool "no button goes down where the cursor stays behind" true
+    (List.for_all (fun (_, motion, _, _, _, _) -> motion = Move) (S.pointer ()))
+
+let a_step_that_fails_gives_the_screen_back () =
+  let module S = Scene () in
+  stops_at 1 (S.run ~front:true [ click (there (10., 10.)); click [ on 999 ] ]);
+  check int "their app" 7 !S.Mac.front;
+  check bool "their cursor" true (!S.Mac.pointer = still)
+
+let whoever_takes_the_screen_keeps_it () =
+  let module S = Scene () in
+  let mail = S.Mac.new_app ~pid:20 "Mail" in
+  let (_ : element) = S.Mac.window mail ~number:200 ~title:"Inbox" S.frame [] in
+  S.Mac.after 1. (fun () -> S.Mac.bring_up 20; S.Mac.pointer := { x = 77.; y = 77. });
+  stops_at 1 (S.run ~front:true [ wait 2_000; click (there (10., 10.)) ]);
+  check int "nothing is clicked in what came up" 0 (List.length (S.pointer ()));
+  check int "it stays in front" 20 !S.Mac.front;
+  check bool "with the cursor where the person has it" true (!S.Mac.pointer = { x = 77.; y = 77. })
+
+let what_floats_over_the_app_is_not_clicked () =
+  let module S = Scene () in
+  let (_ : element) =
+    S.Mac.window S.terminal ~number:71 ~title:"notice" ~layer:3 { left = 100.; top = 200.; wide = 50.; high = 50. } [] in
+  List.iter (fun hangs ->
+      S.Mac.hangs := hangs;
+      stops_at 0 (S.run ~front:true [ click (there (10., 10.)) ])) [ []; [ 7 ] ];
+  check int "the click would go there" 0 (List.length (S.pointer ()));
+  went_well (S.run [ click (there (10., 10.)) ])
+
+(* The windows of an app come up a moment after the app itself. *)
+let what_is_about_to_be_uncovered_is_waited_for () =
+  let module S = Scene () in
+  let (_ : element) =
+    S.Mac.window S.terminal ~number:71 ~title:"notice" ~layer:3 { left = 100.; top = 200.; wide = 50.; high = 50. } [] in
+  S.Mac.after 0.4 (fun () -> S.Mac.close 71);
+  went_well (S.run ~front:true [ click (there (10., 10.)) ])
+
+(* Somebody stops the Keeper, and masc ends the worker. The run may be waiting for an app that hangs. *)
+let the_screen_goes_back_when_the_worker_ends () =
+  let module S = Scene () in
+  let number = number_of (S.look 1) "text area" in
+  let gate = gate () in
+  S.Mac.on_write := (fun _ _ -> gate.stand (); Ok ());
+  let steps = [ step "hover" (there (10., 10.)); step "fill" [ on number; "text", `String "Rye" ] ] in
+  let run = Thread.create (fun () -> S.run ~front:true steps) () in
+  gate.until_somebody_stands ();
+  check int "the run has the screen" 10 !S.Mac.front;
+  S.Work.stop S.worker;
+  let is_given_back when_ =
+    check int ("the person has their app " ^ when_) 7 !S.Mac.front;
+    check bool ("and their cursor " ^ when_) true (!S.Mac.pointer = still) in
+  is_given_back "again";
+  gate.go_on ();
+  Thread.join run;
+  is_given_back "still"
+
+let a_button_comes_up_before_the_worker_ends () =
+  let module S = Scene () in
+  let gate = gate () in
+  let is_down () = match List.rev (S.pointer ()) with (_, Down Left, _, _, _, _) :: _ -> true | _ -> false in
+  S.Mac.on_sleep := (fun () -> if is_down () then gate.stand ());
+  let run = Thread.create (fun () -> S.run ~front:true [ drag ]) () in
+  gate.until_somebody_stands ();
+  let has_ended = ref false in
+  let stop = Thread.create (fun () -> S.Work.stop S.worker; has_ended := true) () in
+  Thread.delay 0.05;
+  check bool "the end waits for it" false !has_ended;
+  gate.go_on ();
+  List.iter Thread.join [ stop; run ];
+  let came_up () = match last (S.pointer ()) with
+    | _, Up Left, on_screen, _, _, _ ->
+      check bool "what is dragged comes to where it was to go" true (on_screen = { x = 400.; y = 600. })
+    | _ -> Alcotest.fail "the button stays down" in
+  came_up ();
+  check int "the person has their app again" 7 !S.Mac.front;
+  (match S.run [ click (there (10., 10.)) ] with
+   | (_ : answer) -> Alcotest.fail "a click begins after the end"
+   | exception Mac_apps_worker.Ending.Over -> ());
+  came_up ()
+
+(* -- Several Keepers. -- *)
+
+(* Runs [other] in a thread of its own while the caller's run sleeps for the first time. *)
+let in_the_middle on_sleep other meanwhile =
+  let thread = ref None and asked = ref false in
+  on_sleep := (fun () ->
+      if not !asked then begin
+        asked := true;
+        thread := Some (Thread.create other ());
+        meanwhile ()
+      end);
+  fun () -> Option.iter Thread.join !thread
+
+let runs_in_one_app_take_turns () =
+  let module S = Scene () in
+  add S.window (S.button "Other" (at 300. 210. 60. 20.));
+  let ada = number_of (S.look ~keeper:"ada" 1) "button \"New\"" in
+  let bob = number_of (S.look ~keeper:"bob" 1) "button \"Other\"" in
+  let join = in_the_middle S.Mac.on_sleep (fun () -> went_well (S.run ~keeper:"bob" [ click [ on bob ] ]))
+      (fun () -> Thread.delay 0.05) in
+  went_well (S.run ~keeper:"ada" [ click [ on ada ]; wait 100; click [ on ada ] ]);
+  join ();
+  check (list string) "the second begins after the first" [ "New"; "New"; "Other" ] !S.pressed
+
+let runs_in_two_apps_go_on_together () =
+  let module S = Scene () in
+  let mail = S.Mac.new_app ~pid:20 "Mail" in
+  let (_ : element) = S.Mac.window mail ~number:200 ~title:"Inbox" S.frame [ S.button "Reply" (at 110. 210. 60. 24.) ] in
+  let ada = number_of (S.look ~keeper:"ada" 1) "button \"New\"" in
+  let bob = number_of (S.look ~keeper:"bob" 200) "button \"Reply\"" in
+  let answered = ref false in
+  let other () = went_well (S.run ~keeper:"bob" ~window:(Some 200) [ click [ on bob ] ]); answered := true in
+  let join = in_the_middle S.Mac.on_sleep other (fun () -> ignore (comes_true answered : bool)) in
+  went_well (S.run ~keeper:"ada" [ wait 100; click [ on ada ] ]);
+  join ();
+  check (list string) "the other is done before this one" [ "Reply"; "New" ] !S.pressed
+
+(* -- Opening. -- *)
+
+let an_app_is_opened_by_any_of_its_names () =
+  List.iter (fun name ->
+      let module S = Scene () in
+      let path = "/Applications/Notes.app" in
+      S.Mac.on_disk := [ { shown_as = "메모"; file_name = "Notes"; path }; { shown_as = "메일"; file_name = "Mail"; path = "/m" } ];
+      S.Mac.links := [ "/Links/Notes.app", path ];
+      S.Mac.close 1;
+      S.Mac.starts := (fun app _ ->
+          if app <> path then 0
+          else begin
+            S.Mac.after 1. (fun () ->
+                let (_ : element) = S.Mac.window S.notes ~number:5 ~title:"Bread" S.frame [ S.button "New" (at 110. 210. 60. 24.) ] in
+                ());
+            10
+          end);
+      let ran = S.run ~window:None [ step "open" [ "app", `String name ]; press "Meta+n" ] in
+      went_well ran;
+      let _, window, _, _ = drawn (last ran.pictures) in
+      check int (name ^ ": the run goes on in the window that opens") 5 window;
+      check int "with the next step" 1 (List.length (S.keys ())))
+    [ "메모"; "notes"; "Notes.app"; "com.example.notes"; "/Applications/Notes.app"; "/Links/Notes.app" ]
+
+let an_app_that_nobody_can_mean_is_not_started () =
+  let module S = Scene () in
+  S.Mac.starts := (fun _ _ -> Alcotest.fail "an app is started");
+  let twice = List.map (fun path -> { shown_as = "Editor"; file_name = "Editor"; path }) [ "/Applications/Editor.app"; "/Old/Editor.app" ] in
+  S.Mac.on_disk := twice;
+  let asks name = S.run ~window:None [ step "open" [ "app", `String name ] ] in
+  stops_at 0 (asks "Edtor");
+  let ran = asks "Editor" in
+  stops_at 0 ran;
+  check bool "the Keeper can choose between two" true (List.for_all (fun (it : installed) -> has ran.words it.path) twice)
+
+(* Two folders can have a file of the same name, and only some apps say which one a window shows. *)
+let a_file_opens_in_the_window_that_shows_it () =
+  let file = "/b/my notes.txt" and mine = "file:///b/my%20notes.txt" and another = "file:///a/my%20notes.txt" in
+  let says window = Option.iter (fun url -> set window "AXDocument" (Text url)) in
+  List.iter (fun (of_the_old_one, comes_up, goes_on_in) ->
+      let module S = Scene () in
+      S.Mac.on_disk := [ { shown_as = "Notes"; file_name = "Notes"; path = "/Applications/Notes.app" } ];
+      S.Mac.change 1 (fun window -> { window with title = "my notes.txt" });
+      says S.window of_the_old_one;
+      S.Mac.starts := (fun _ given ->
+          check (option string) "the app gets the file" (Some file) given;
+          Option.iter (fun (title, url) ->
+              S.Mac.after 1. (fun () -> says (S.Mac.window S.notes ~number:5 ~title S.frame []) url)) comes_up;
+          10);
+      let ran = S.run ~window:None [ step "open" [ "app", `String "Notes"; "file", `String file ] ] in
+      match goes_on_in with
+      | None -> stops_at 0 ran
+      | Some (window, is_sure) ->
+        went_well ran;
+        let _, shown, _, _ = drawn (last ran.pictures) in
+        check int "the run goes on in this window" window shown;
+        check bool "and says whether that is sure" is_sure (member "doubt" (List.hd (rows "completed" ran)) = `Null))
+    [ Some another, Some ("my notes.txt", Some mine), Some (5, true);
+      Some another, None, None;
+      Some mine, None, Some (1, true);
+      None, Some ("my notes.txt", None), Some (5, true);
+      None, Some ("Page 1", None), Some (1, false);
+      Some another, Some ("Page 1", None), Some (5, false) ]
+
+(* -- What the answer says to a program. -- *)
+
+let a_picture_bears_the_presses_that_led_to_it () =
+  let module S = Scene () in
+  let ran = S.run [ click (there (10., 10.)); step "screenshot" [ area 0 0 50 50 ]; click (there (700., 500.)); wait 10; screenshot ] in
+  went_well ran;
+  check int "the last one is not sent twice" 2 (List.length ran.pictures);
+  let read picture =
+    let region = member "region" picture in
+    Yojson.Safe.Util.(to_int (member "index" picture), to_int (member "width" region), marks picture) in
+  check (list (Alcotest.triple int int (list int))) "each has the step, its part of the window and its presses"
+    [ 1, 50, [ 0 ]; 4, 800, [ 2 ] ] (List.map read (rows "pictures" ran));
+  let landed = member "landed" (List.hd (rows "completed" ran)) in
+  check (Alcotest.pair (Alcotest.float 0.5) (Alcotest.float 0.5)) "a press is where the picture has it" (10., 10.)
+    Yojson.Safe.Util.(to_number (member "x" landed), to_number (member "y" landed))
+
+let a_step_that_may_not_have_gone_as_meant_says_so () =
+  let module S = Scene () in
+  add S.window (S.button "Open" (at 300. 210. 60. 20.) ~does:(fun () -> Error No_answer));
+  let number = number_of (S.look 1) "button \"Open\"" in
+  S.Mac.grey := (fun _ x _ -> if x > 50 then Char.chr (Float.to_int (!S.Mac.time *. 1000.) mod 200) else 'g');
+  let ran = S.run [ click [ on number ]; step "waitForQuiet" []; wait 10 ] in
+  went_well ran;
+  check (list bool) "an app that does not answer, a window that does not rest, and no other" [ true; true; false ]
+    (List.map (fun row -> member "doubt" row <> `Null) (rows "completed" ran))
+
+let is_for_the_user = function
+  | S.ImageContent { annotations = Some { audience = Some roles; priority = _ }; _ } -> List.mem S.User roles
+  | ImageContent _ -> true
+  | TextContent _ | AudioContent _ | ResourceContent _ | ResourceLinkContent _ -> false
+
+let a_look_says_what_its_picture_shows () =
+  let module S = Scene () in
+  let seen = S.look 1 ~more:[ area 100 50 200 100 ] in
+  went_well seen;
+  check bool "nothing is handed over that only the Keeper looked at" false
+    (List.exists is_for_the_user seen.whole.content);
+  let shown = match rows "pictures" seen with [ picture ] -> picture | _ -> Alcotest.fail "one look is one picture" in
+  let side name = Yojson.Safe.Util.to_int (member name (member "region" shown)) in
+  check (list int) "the part of the window" [ 100; 50; 200; 100 ] (List.map side [ "x"; "y"; "width"; "height" ]);
+  check (list string) "the window and its app" [ "Bread"; "Notes" ]
+    (List.map (fun name -> Yojson.Safe.Util.to_string (member name shown)) [ "title"; "app" ])
+
+let the_last_picture_is_the_one_that_is_kept () =
+  let module S = Scene () in
+  S.Mac.weight := 3_000;
+  S.Mac.on_sleep := (fun () -> incr S.Mac.drawing);
+  let most = 20_000 in
+  let worker = S.start ~limits:{ limits with max_reply_bytes = most } () in
+  let ran = S.run ~worker (List.concat (List.init 8 (fun _ -> [ wait 10; screenshot ]))) in
+  went_well ran;
+  check bool "the host can read the answer" true (Lane_worker_reply.bytes ran.whole <= most);
+  let kept = List.length ran.pictures in
+  check bool "some pictures have room" true (kept > 0 && kept < 9);
+  check (list bool) "a program learns which of them have none" (List.init 9 (fun nth -> nth < 9 - kept))
+    (List.map (fun picture -> member "missing" picture <> `Null) (rows "pictures" ran));
+  let drawing, _, _, _ = drawn (last ran.pictures) in
+  check int "the last one among them" !S.Mac.drawing drawing
+
+(* -- Who may, and whether macOS lets masc. -- *)
+
+let before_anything = snd (Lane_addon_tool_result.failure
+  (Lane_worker_reply.text "" ~is_error:true ~meta:(Lane_addon_tool_result.of_failure Workflow_rejection Proven_pre_effect)))
+
+let is_refused answer =
+  check bool ("it is refused: " ^ answer.words) true answer.refused;
+  check bool "the host hears that nothing was done" true (snd (Lane_addon_tool_result.failure answer.whole) = before_anything)
+
+let what_cannot_be_done_is_refused_before_it_begins () =
+  let module S = Scene () in
+  is_refused (S.by Operator "mac_run" [ "window", `Int 1; "steps", `List [ click (there (10., 10.)) ] ]);
+  is_refused (S.run [ click (there (10., 10.)); step "click" [ "x", `Int 3 ] ]);
+  is_refused (S.run []);
+  is_refused (S.run ~window:None [ click (there (10., 10.)) ]);
+  is_refused (S.run ~window:(Some 404) [ click (there (10., 10.)) ]);
+  is_refused (S.look 404);
+  S.nothing_is_sent ()
+
+let a_missing_permission_names_the_app_that_has_to_get_it () =
+  let module S = Scene () in
+  S.Mac.may_use := false;
+  let ran = S.run [ click (there (10., 10.)) ] in
+  is_refused ran;
+  S.nothing_is_sent ();
+  List.iter (fun answer -> check bool "the app is named" true (has answer.words "Ghostty")) [ ran; S.call "mac_windows" [] ];
+  check int "a picture needs the other permission" 1 (List.length (S.look 1).pictures)
+
+let without_macos_every_tool_says_so () =
+  let module S = Scene () in
+  S.Mac.is_a_mac := false;
+  let worker = S.start () in
+  List.iter is_refused [ S.call ~worker "mac_windows" []; S.look ~worker 1; S.run ~worker [ screenshot ] ];
+  S.nothing_is_sent ()
+
+let () =
+  Alcotest.run "mac apps" [
+    "looking", [
+      case "a place in a list is the place that is clicked" a_place_in_a_list_is_the_place_that_is_clicked;
+      case "a picture is as large as a model takes it" a_picture_is_as_large_as_a_model_takes_it;
+      case "a part is as sharp as the screen" a_part_is_as_sharp_as_the_screen;
+      case "a long text can be read to its end" a_long_text_can_be_read_to_its_end;
+      case "windows have the numbers that the tools take" windows_have_the_numbers_that_the_tools_take;
+      case "an app made of web pages tells of them" an_app_made_of_web_pages_tells_of_them;
+      case "an app that hangs holds up nobody elsewhere" an_app_that_hangs_holds_up_nobody_elsewhere ];
+    "pressing", [
+      case "an app presses its own elements" an_app_presses_its_own_elements;
+      case "what an app cannot press gets the pointer" what_an_app_cannot_press_gets_the_pointer;
+      case "an app in the back does what it does in front" an_app_in_the_back_does_what_it_does_in_front;
+      case "an app is in the back again after a while" an_app_is_in_the_back_again_after_a_while;
+      case "what comes up by itself goes back" what_comes_up_by_itself_goes_back;
+      case "whoever works in front has their window on top again" whoever_works_in_front_has_their_window_on_top_again;
+      case "somebody in the same app has the keyboard again" somebody_in_the_same_app_has_the_keyboard_again;
+      case "what only rests on a thing needs the front" what_only_rests_on_a_thing_needs_the_front;
+      case "what an app may have done is not done again" what_an_app_may_have_done_is_not_done_again;
+      case "an element that is another by now is not pressed" an_element_that_is_another_by_now_is_not_pressed;
+      case "a row is known by the text in it" a_row_is_known_by_the_text_in_it;
+      case "a row with one cell is that cell" a_row_with_one_cell_is_that_cell;
+      case "one element has the focus" one_element_has_the_focus;
+      case "what is out of view in a page comes into view first" what_is_out_of_view_in_a_page_comes_into_view_first;
+      case "what lies over an element does not get its press" what_lies_over_an_element_does_not_get_its_press;
+      case "what is in an element or around it does not lie over it" what_is_in_an_element_or_around_it_does_not_lie_over_it;
+      case "only what takes a press is in the way" only_what_takes_a_press_is_in_the_way;
+      case "a popover is in the way only in front" a_popover_is_in_the_way_only_in_front;
+      case "what stands for another thing by now is not pressed" what_stands_for_another_thing_by_now_is_not_pressed;
+      case "what has changed before a run is not used later in it" what_has_changed_before_a_run_is_not_used_later_in_it;
+      case "what another step has turned on is not turned off" what_another_step_has_turned_on_is_not_turned_off;
+      case "a run goes on with what it has changed itself" a_run_goes_on_with_what_it_has_changed_itself;
+      case "nobody presses a number that they were not told" nobody_presses_a_number_that_they_were_not_told;
+      case "a disabled element is not pressed" a_disabled_element_is_not_pressed;
+      case "a place in a window of another size is not clicked" a_place_in_a_window_of_another_size_is_not_clicked;
+      case "a place outside of the window is not clicked" a_place_outside_of_the_window_is_not_clicked;
+      case "a drag starts where things are by then" a_drag_starts_where_things_are_by_then ];
+    "a run", [
+      case "ends at the first step that fails" a_run_ends_at_the_first_step_that_fails;
+      case "tells what is new at the end" the_end_tells_what_is_new;
+      case "does not bring back as news what had no room" what_had_no_room_does_not_come_back_as_news;
+      case "waits with the picture until the app has drawn" the_picture_waits_until_the_app_has_drawn;
+      case "is not held up by what never rests" what_never_rests_does_not_hold_a_run_up;
+      case "takes a caret that blinks for no movement" a_caret_that_blinks_is_no_movement;
+      case "begins no step after the longest time" no_step_begins_after_the_longest_time ];
+    "text", [
+      case "a field takes it as a whole" a_field_takes_a_text_as_a_whole;
+      case "one that shows later is not typed twice" a_text_that_shows_later_is_not_typed_twice;
+      case "one that is cut off says where" a_text_that_is_cut_off_says_where;
+      case "an app that takes only keys gets them" an_app_that_takes_only_keys_gets_them;
+      case "keys stay out of another window" keys_stay_out_of_another_window;
+      case "it goes to the field that was pressed" a_text_goes_to_the_field_that_was_pressed;
+      case "keys go to the list that a name is in" keys_go_to_the_list_that_a_name_is_in;
+      case "after a choice it goes to the box" what_is_typed_after_a_choice_goes_to_its_box;
+      case "fill replaces what is there" fill_replaces_what_is_there;
+      case "a page sends what was written" a_page_sends_what_was_written;
+      case "a rich text that no key writes is left alone" a_rich_text_that_no_key_writes_is_left_alone;
+      case "a plain field of a page ends with the text" a_plain_field_of_a_page_ends_with_the_text;
+      case "what a page at rest does not do is said" what_a_page_at_rest_does_not_do_is_said;
+      case "a page at rest is told of as it is now" a_page_at_rest_is_told_of_as_it_is_now;
+      case "a page finds out what lies on top" a_page_finds_out_what_lies_on_top;
+      case "a covered page that goes on scrolls" a_covered_page_that_goes_on_scrolls;
+      case "a page with nothing in view has come" a_page_with_nothing_in_view_has_come;
+      case "a covered page that goes on comes by itself" a_covered_page_that_goes_on_comes_by_itself;
+      case "a page that has not shown comes in front" a_page_that_has_not_shown_comes_in_front;
+      case "a password goes in unseen" a_password_goes_in_unseen;
+      case "keys have the names that browsers give them" keys_have_the_names_that_browsers_give_them;
+      case "a shortcut is pressed where the keyboard has it" a_shortcut_is_pressed_where_the_keyboard_has_it ];
+    "menus", [
+      case "an item is chosen by its titles" an_item_is_chosen_by_its_titles;
+      case "an item is chosen by how it stands now" an_item_is_chosen_by_how_it_stands_now;
+      case "a pop up button offers its menu" a_pop_up_button_offers_its_menu;
+      case "the menu of something else is closed first" the_menu_of_something_else_is_closed_first ];
+    "waiting", [
+      case "a text that comes later is waited for" a_text_that_comes_later_is_waited_for;
+      case "a run goes on in the window that opens" a_run_goes_on_in_the_window_that_opens;
+      case "the window that a step has opened need not open again" the_window_that_a_step_has_opened_need_not_open_again;
+      case "a sheet belongs to its window" a_sheet_belongs_to_its_window;
+      case "an app with a sheet is seen as a whole" an_app_with_a_sheet_is_seen_as_a_whole;
+      case "what opens in another app is named" what_opens_in_another_app_is_named;
+      case "a window that an app keeps is not open" a_window_that_an_app_keeps_is_not_open;
+      case "a window that closes ends the steps in it" a_window_that_closes_ends_the_steps_in_it ];
+    "in front", [
+      case "it is as if by hand" front_is_as_if_by_hand;
+      case "a step that fails gives the screen back" a_step_that_fails_gives_the_screen_back;
+      case "the screen goes back when the window has closed" the_screen_goes_back_when_the_window_has_closed;
+      case "an app that does not come up is asked again" an_app_that_does_not_come_up_is_asked_again;
+      case "an app that comes up as it opens goes back" an_app_that_comes_up_as_it_opens_goes_back;
+      case "what is beyond the screen is not clicked" what_is_beyond_the_screen_is_not_clicked;
+      case "whoever takes the screen keeps it" whoever_takes_the_screen_keeps_it;
+      case "what floats over the app is not clicked" what_floats_over_the_app_is_not_clicked;
+      case "what is about to be uncovered is waited for" what_is_about_to_be_uncovered_is_waited_for;
+      case "the screen goes back when the worker ends" the_screen_goes_back_when_the_worker_ends;
+      case "a button comes up before the worker ends" a_button_comes_up_before_the_worker_ends ];
+    "several Keepers", [
+      case "runs in one app take turns" runs_in_one_app_take_turns;
+      case "runs in two apps go on together" runs_in_two_apps_go_on_together ];
+    "opening", [
+      case "an app is opened by any of its names" an_app_is_opened_by_any_of_its_names;
+      case "an app that nobody can mean is not started" an_app_that_nobody_can_mean_is_not_started;
+      case "a file opens in the window that shows it" a_file_opens_in_the_window_that_shows_it ];
+    "the answer", [
+      case "a picture bears the presses that led to it" a_picture_bears_the_presses_that_led_to_it;
+      case "a look says what its picture shows" a_look_says_what_its_picture_shows;
+      case "a step that may not have gone as meant says so" a_step_that_may_not_have_gone_as_meant_says_so;
+      case "the last picture is the one that is kept" the_last_picture_is_the_one_that_is_kept ];
+    "refusals", [
+      case "what cannot be done is refused before it begins" what_cannot_be_done_is_refused_before_it_begins;
+      case "a missing permission names the app that has to get it" a_missing_permission_names_the_app_that_has_to_get_it;
+      case "without macOS every tool says so" without_macos_every_tool_says_so ] ]

@@ -1,0 +1,94 @@
+open Mac_apps.Mac_port
+
+(* The Dock is at 20 and the menu bar at 24. Panels of an app are below. *)
+let highest_layer = 19
+
+(* An app keeps windows that nobody can see, some of one point. *)
+let smallest = 40.
+
+let worth_naming (window : window) =
+  window.layer >= 0 && window.layer <= highest_layer && window.frame.wide >= smallest && window.frame.high >= smallest
+  && (window.on_screen || window.title <> "")
+
+let has_closed number = Printf.sprintf "window %d has closed, or another tab has come before it" number
+let closed number = has_closed number ^ ": a waitForWindow step with a title goes on in another one"
+
+(* In points, on a display that has two of them for each. *)
+let a_pixel = 0.5
+
+(* What of a frame does not lie under another one: above it, below it, and on both sides. *)
+let beside (over : frame) (it : frame) = match Tree.cut over it with
+  | None -> [ it ]
+  | Some under ->
+    let right = under.left +. under.wide and bottom = under.top +. under.high in
+    List.filter (fun { wide; high; left = _; top = _ } -> wide >= a_pixel && high >= a_pixel)
+      [ { it with high = under.top -. it.top }; { it with top = bottom; high = it.top +. it.high -. bottom };
+        { under with left = it.left; wide = under.left -. it.left };
+        { under with left = right; wide = it.left +. it.wide -. right } ]
+
+type mine = { own : window list; parts : window list }
+
+module Make (Mac : S) = struct
+  let elements ~pid = match Mac.read (Mac.app pid) [ "AXWindows" ] with
+    | Ok [ windows ] ->
+      let numbered window = Option.map (fun number -> number, window) (Mac.window_of window) in
+      Ok (List.filter_map numbered (Value.elements windows))
+    | Ok _ -> Ok []
+    | Error trouble -> Error trouble
+
+  let is_among listed (window : window) = match listed with
+    | Ok listed -> List.mem_assoc window.number listed
+    | Error _ -> false
+
+  let is_open ~listed (window : window) =
+    window.on_screen || Mac.is_anywhere window.number || is_among (Lazy.force listed) window
+
+  let find number = match Mac.numbered number with
+    | Some window when is_open ~listed:(lazy (elements ~pid:window.pid)) window -> Some window
+    | Some _ | None -> None
+
+  let on_the_screen () =
+    List.filter (fun (window : window) -> window.on_screen && worth_naming window) (Mac.windows ~on_screen_only:true)
+
+  (* What an app has above the windows of documents is small, or lets see through it, as the Dock does. *)
+  let is_out_of_sight (window : window) =
+    let rec over = function
+      | (other : window) :: more when other.number <> window.number ->
+        if other.layer = 0 then other.frame :: over more else over more
+      | _ :: _ | [] -> [] in
+    let is_covered () =
+      let on_the_displays = List.filter_map (fun display -> Tree.cut display window.frame) (Mac.displays ()) in
+      let uncovered parts frame = List.concat_map (beside frame) parts in
+      List.is_empty (List.fold_left uncovered on_the_displays (over (Mac.windows ~on_screen_only:true))) in
+    match Mac.screen () with
+    | Locked | Asleep -> true
+    | Awake -> not window.on_screen || is_covered ()
+
+  type all = { shown : window list; hidden : window list }
+
+  let read () =
+    let is_hidden (window : window) = not window.on_screen && worth_naming window in
+    { shown = on_the_screen (); hidden = List.filter is_hidden (Mac.windows ~on_screen_only:false) }
+
+  let apps { shown; hidden } =
+    let first_of_its_app firsts (window : window) =
+      if List.exists (fun (first : window) -> first.pid = window.pid) firsts then firsts else window :: firsts in
+    List.rev (List.fold_left first_of_its_app [] (shown @ hidden))
+
+  let of_app ?all pid =
+    let { shown; hidden } = match all with Some all -> all | None -> read () in
+    let mine = List.filter (fun (window : window) -> window.pid = pid) in
+    let listed = lazy (elements ~pid) in
+    (* A document comes before the panels around it. *)
+    let documents, panels = List.partition (fun (window : window) -> window.layer = 0) (mine shown) in
+    let shown = documents @ panels in
+    let is_a_part window = match Lazy.force listed with
+      | Ok _ as listed -> not (is_among listed window)
+      | Error _ -> false in
+    let parts, own = match shown with
+      | [] | [ _ ] -> [], shown
+      | _ :: _ :: _ -> List.partition is_a_part shown in
+    (* An app that lists none of its windows has them all the same. *)
+    let parts, own = if own = [] then [], parts else parts, own in
+    { own = own @ List.filter (is_open ~listed) (mine hidden); parts }
+end

@@ -1,0 +1,24 @@
+(** Several steps in one app, and what the window looks like after them. *)
+
+open Mac_apps.Mac_port
+
+type record = {
+  index : int;  (** Of the step, counted from 0. *)
+  kind : string;
+  said : string;
+  doubt : string option;
+  landing : Aim.landing option;
+}
+
+type stop = { at : int;  (** The step that did not end, counted from 0. *) kind : string; why : string }
+type answer = { parts : Part.t list; completed : record list; stop : stop option }
+
+module Make (Mac : S) : sig
+  val start :
+    Looks.shared -> Eye.Make(Mac).t -> Desk.Make(Mac).t -> Session.turns -> front:bool -> longest:float ->
+    window option -> Steps.t list -> (answer, string) result
+  (** Waits for its turn, does the steps up to the first that fails, and looks at
+      the window. No step begins after [longest] seconds. [Error]: it has done
+      nothing. With [front] the app that was in front comes back afterwards, and
+      so does the cursor. *)
+end

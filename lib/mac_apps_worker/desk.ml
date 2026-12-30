@@ -1,0 +1,80 @@
+open Mac_apps.Mac_port
+
+(* Lists of a window that scrolls name ever new elements. *)
+let most_kept = 10_000
+
+module Make (Mac : S) = struct
+  module Numbers = Hashtbl.Make (struct
+      type t = Mac.element
+      let equal = Mac.same
+      let hash = Mac.hash
+    end)
+
+  type known = { pid : int; element : Mac.element; told : Tree.told option; seen : Tree.told option }
+
+  type t = {
+    numbers : int Numbers.t;
+    known : (int, known) Hashtbl.t;
+    mutable last : int;
+    sizes : (int, int * int) Hashtbl.t;
+    lists : (int, int list) Hashtbl.t;
+    lock : Mutex.t;
+  }
+
+  let create () =
+    { numbers = Numbers.create 256; known = Hashtbl.create 256; last = 0; sizes = Hashtbl.create 8;
+      lists = Hashtbl.create 8; lock = Mutex.create () }
+
+  let locked desk what = Mutex.protect desk.lock what
+
+  let forget desk number =
+    Option.iter (fun { element; _ } -> Numbers.remove desk.numbers element) (Hashtbl.find_opt desk.known number);
+    Hashtbl.remove desk.known number
+
+  let number desk ~pid element =
+    locked desk (fun () -> match Numbers.find_opt desk.numbers element with
+        | Some number -> number
+        | None ->
+          desk.last <- desk.last + 1;
+          forget desk (desk.last - most_kept);
+          Numbers.replace desk.numbers element desk.last;
+          Hashtbl.replace desk.known desk.last { pid; element; told = None; seen = None };
+          desk.last)
+
+  let change desk number change =
+    locked desk (fun () ->
+        Option.iter (fun known -> Hashtbl.replace desk.known number (change known)) (Hashtbl.find_opt desk.known number))
+
+  let tell desk number told = change desk number (fun known -> { known with told = Some told; seen = Some told })
+  let see desk number now = change desk number (fun known -> { known with seen = Some now })
+
+  let known desk number = locked desk (fun () -> Hashtbl.find_opt desk.known number)
+
+  let told desk number = match known desk number with
+    | Some { element; told = Some told; pid = _; seen = _ } -> Some (element, told)
+    | Some _ | None -> None
+
+  let find desk ~pid number = match known desk number with
+    | Some known when known.pid = pid -> told desk number
+    | Some _ | None -> None
+
+  let is_news desk number now = Option.bind (known desk number) (fun known -> known.seen) <> Some now
+
+  let tell_size desk ~window size = locked desk (fun () -> Hashtbl.replace desk.sizes window size)
+  let size desk ~window = locked desk (fun () -> Hashtbl.find_opt desk.sizes window)
+  let tell_list desk ~window numbers = locked desk (fun () -> Hashtbl.replace desk.lists window numbers)
+  let list desk ~window =
+    locked desk (fun () -> Option.value (Hashtbl.find_opt desk.lists window) ~default:[])
+
+  let keep desk windows =
+    locked desk (fun () ->
+        let has_a_window pid = List.exists (fun (window : window) -> window.pid = pid) windows in
+        let gone = Hashtbl.fold (fun number { pid; _ } gone ->
+            if has_a_window pid then gone else number :: gone) desk.known [] in
+        List.iter (forget desk) gone;
+        let is_open number = List.exists (fun (window : window) -> window.number = number) windows in
+        let of_open table =
+          Hashtbl.filter_map_inplace (fun number it -> if is_open number then Some it else None) table in
+        of_open desk.sizes;
+        of_open desk.lists)
+end

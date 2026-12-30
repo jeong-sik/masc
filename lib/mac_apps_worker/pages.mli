@@ -1,0 +1,49 @@
+(** Apps that are web pages inside: those built with Electron, and Chrome. They tell
+    of nothing in a page before somebody has asked them to.
+
+    Chromium puts a page to rest when macOS tells it that nothing of its window shows.
+    Until some of it shows again, the page draws nothing and does not scroll. It tells
+    of what has changed in it only when it is asked for something, and its app does not
+    get the shortcuts that the page makes no use of. One that is at rest when its app is
+    asked for the first time tells of nothing at all before it has shown.
+
+    macOS tells that to nobody else. It goes by what is opaque in the windows above, so
+    a page under a window of about its own size can go on all the same. *)
+
+open Mac_apps.Mac_port
+
+type t
+(** Which apps were asked. *)
+
+val create : unit -> t
+
+val keep : t -> window list -> unit
+(** Forgets the apps that have none of these windows. *)
+
+module Make (Mac : S) : sig
+  val ask : t -> Clock.t -> window -> unit
+  (** The app of this window, once: asking again would put it off. *)
+
+  val may_come : t -> Clock.t -> int -> bool
+  (** The app was asked a moment ago, and its pages can still be on their way. *)
+
+  val has_some : t -> int -> bool
+  (** The app with this pid is one of them. *)
+
+  val has_to_show : t -> int -> unit
+  (** Its page has told of nothing in all that time, so it is at rest. It {!may_come}
+      again from the next {!ask} on that finds some of the window in sight. *)
+
+  val may_rest : t -> window -> string option
+  (** What a Keeper hears of the page in this window, if nothing of the window shows. *)
+
+  val waker : window -> Mac.element -> unit -> unit
+  (** Each time it asks for what is at the place of this element. The page that the
+      element is in tells what has changed in it first, a moment later. *)
+
+  val catch_up : t -> Clock.t -> window -> Mac.element list -> unit
+  (** Lets the page in this window tell what has changed in it, and the pages that
+      these elements are in, if it may be at rest. *)
+
+  val is_of_chromium : Mac.element -> bool
+end

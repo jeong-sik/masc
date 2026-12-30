@@ -1,0 +1,86 @@
+open Mac_apps.Mac_port
+
+type told = { window : int; used : float }  (* the window that the app was told of, and when it was used last *)
+type t = { told : (int, told) Hashtbl.t; lock : Mutex.t }
+
+let create () = { told = Hashtbl.create 8; lock = Mutex.create () }
+
+(* Most Keepers go on much sooner. *)
+let while_ = 60.
+
+let longest_to_notice = 0.5
+let moment = 0.03
+
+let unused active (clock : Clock.t) =
+  let now = clock.now () in
+  Mutex.protect active.lock (fun () ->
+      Hashtbl.fold (fun pid { used; window = _ } unused -> if used +. while_ <= now then pid :: unused else unused)
+        active.told [])
+
+(* In no window and on no screen. *)
+let nowhere = { x = -10_000.; y = -10_000. }
+
+(* CGWindowLevel.h: kCGPopUpMenuWindowLevel. *)
+let level_of_menus = 101
+
+module Make (Mac : S) = struct
+  let ask pid name kind = Value.only kind (Mac.read (Mac.app pid) [ name ])
+
+  let says_so pid = ask pid "AXFrontmost" Value.flag = Some true
+
+  let window_of_the pid name = Option.bind (ask pid name Value.element) Mac.window_of
+  let focused_window pid = window_of_the pid "AXFocusedWindow"
+
+  (* A sheet has the keyboard in place of its window, and only what is in the sheet tells that. *)
+  let has_the_keyboard ({ pid; number; _ } : window) =
+    focused_window pid = Some number || window_of_the pid "AXFocusedUIElement" = Some number
+
+  let shows_a_menu pid =
+    List.exists (fun (window : window) -> window.pid = pid && window.layer = level_of_menus)
+      (Mac.windows ~on_screen_only:true)
+
+  (* The first press in a window without the keyboard does nothing but take it there. This one is on nothing, so that
+     the next one is not the first. *)
+  let press_nowhere ({ pid; number; _ } : window) =
+    let press motion =
+      Mac.mouse (In_the_back { pid; window = number }) motion ~on_screen:nowhere ~in_window:nowhere ~clicks:1 [] in
+    let (_ : bool) = press (Down Left) && press (Up Left) in
+    ()
+
+  let give_keyboard ending window = Ending.movement ending (fun () -> press_nowhere window)
+
+  let go_to active (clock : Clock.t) ending ({ pid; number; on_screen; _ } as window : window) =
+    (* An open menu has the keyboard, and any press beside it would close it. *)
+    let has_it knows = shows_a_menu pid || (knows && has_the_keyboard window) in
+    let take_it knows =
+      if not knows then
+        Mutex.protect active.lock (fun () ->
+            Hashtbl.replace active.told pid { window = number; used = clock.now () });
+      Ending.movement ending (fun () ->
+          if not knows then Mac.tell_active ~pid ~window:number true;
+          press_nowhere window);
+      let hears = Clock.until clock ~every:moment ~most:longest_to_notice (fun () -> says_so pid) in
+      (* The app takes the press after the news. *)
+      clock.sleep moment;
+      hears in
+    on_screen && (let knows = says_so pid in has_it knows || take_it knows)
+
+  let rest active (clock : Clock.t) pid =
+    let now = clock.now () in
+    Mutex.protect active.lock (fun () ->
+        Option.iter (fun told -> Hashtbl.replace active.told pid { told with used = now })
+          (Hashtbl.find_opt active.told pid))
+
+  let leave active pid =
+    let told = Mutex.protect active.lock (fun () ->
+        let told = Hashtbl.find_opt active.told pid in
+        Hashtbl.remove active.told pid;
+        told) in
+    match told with
+    | Some { window; used = _ } when Mac.app_in_front () <> Some pid -> Mac.tell_active ~pid ~window false; true
+    | Some _ | None -> false
+
+  let leave_all active =
+    let told = Mutex.protect active.lock (fun () -> List.of_seq (Hashtbl.to_seq_keys active.told)) in
+    List.iter (fun pid -> ignore (leave active pid : bool)) told
+end

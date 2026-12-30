@@ -222,7 +222,7 @@ opam() {
             with self.subTest(checkout=checkout):
                 result = subprocess.run(
                     ["sh", "-c", runner + command],
-                    env={**os.environ, "GITHUB_SHA": "release-merge",
+                    env={**os.environ, "EXPECTED_SHA": "release-merge",
                          "CHECKOUT_SHA": checkout, "CACHED_MAIN_SHA": "cached-main"},
                     capture_output=True, text=True, check=False,
                 )

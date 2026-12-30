@@ -63,9 +63,13 @@ When `radio_programs` is true, the job also builds the radio's `executables`
 and runs the tests that ask them.
 A change to the radio's Python alone builds those programs and skips the tree.
 A native stack is type-checked once, at its
-top pull request. On a pull request, `type-check` compiles GitHub's merge commit
-for the PR's target branch and logs its SHA. Restoring Dune artifacts from main
-does not change the source checkout. `rocq-proofs` checks proofs and extracted OCaml parity
+top pull request. `type-check` compiles a pull request into main on the main
+commit of the newest saved Dune cache, as `git merge` would join the two, and the
+job summary names that commit. A branch that holds newer main commits keeps
+them. The main build catches a disagreement with a main commit newer than the
+cache. When the two conflict, or main has changed what the job runs since, it
+compiles GitHub's merge commit, as it always does for a stack and a release
+(`scripts/ci/pr_on_built_main.py`). `rocq-proofs` checks proofs and extracted OCaml parity
 of the suites a PR can affect
 when it changes proof inputs or extracted `lib/**/*_laws.ml(i)`. A change to
 `scripts/ci/tests/test_rocq_*.py`, the workflow or its selector runs the

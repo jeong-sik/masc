@@ -84,6 +84,7 @@ on:
           - radio-programme
           - radio-feature
           - radio-viewer
+          - radio-captions
           - radio-rtmp
           - radio-window
           - radio-tail
@@ -774,6 +775,123 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: viewer-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
+  radio-captions:
+    if: inputs.target == 'radio-captions'
+    name: Verify reviewed captions against both original files and open offline players
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      EXTRA: ${{ inputs.radio_sources }}
+      AIR_RUN: ${{ inputs.aircheck_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - name: Retrieve only the matching programme aircheck
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$AIR_RUN" =~ ^[1-9][0-9]+$ && "$SOURCE" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          [[ "$EXTRA" =~ ^[1-9][0-9]+$ ]]
+          OUT="$RUNNER_TEMP/proof"
+          mkdir "$OUT"
+          git rev-parse HEAD > "$OUT/source.txt"
+          git -C driver rev-parse HEAD >> "$OUT/source.txt"
+          for key in feature output; do
+            if [[ "$key" == "feature" ]]; then
+              id="$AIR_RUN"
+              label=paths
+              dir=original
+            else
+              id="$EXTRA"
+              label=radio-output
+              dir=earlier
+            fi
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" > "$RUNNER_TEMP/meta.json"
+            test "$(jq -r .head_branch "$RUNNER_TEMP/meta.json")" = "verify/radio-aircheck-av"
+            test "$(jq -r .conclusion "$RUNNER_TEMP/meta.json")" = success
+            title=$(jq -r .display_title "$RUNNER_TEMP/meta.json")
+            [[ "$title" =~ ^radio-$key\ ·\ ([0-9a-f]{40})$ ]]
+            origin="${BASH_REMATCH[1]}"
+            gh run download "$id" --repo "$GITHUB_REPOSITORY" --name "$label-$origin" --dir "$RUNNER_TEMP/$dir"
+            test "$(head -1 "$RUNNER_TEMP/$dir/source.txt")" = "$origin"
+            test "$(tail -1 "$RUNNER_TEMP/$dir/source.txt")" = "$(jq -r .head_sha "$RUNNER_TEMP/meta.json")"
+            printf '%s %s %s\n' "$key" "$id" "$origin" >> "$OUT/inputs.txt"
+          done
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Compare every PCM sample then verify the viewing copy on disk
+        run: |
+          set -euo pipefail
+          # Separate downloading from unpacking. Reuse partial packages, and try
+          # Ubuntu's official archive with its signed indices if the runner's
+          # default mirror does not finish. Keep apt errors in the artifact.
+          export DEBIAN_FRONTEND=noninteractive
+          apt_opts=(-o Acquire::Retries=1 -o Acquire::http::Timeout=12 -o Acquire::https::Timeout=12 -o Acquire::ForceIPv4=true)
+          packages=(ffmpeg fonts-noto-cjk zip pulseaudio)
+          download(){
+            sudo timeout 90 apt-get -q "${apt_opts[@]}" update &&
+            sudo timeout 160 apt-get -q "${apt_opts[@]}" --download-only -y --no-install-recommends install "${packages[@]}"
+          }
+          {
+            if ! download; then
+              mirror="$RUNNER_TEMP/station.list"
+              printf '%s\n' 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main universe restricted multiverse' \
+                'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble-updates main universe restricted multiverse' \
+                'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu noble-security main universe restricted multiverse' > "$mirror"
+              chmod 644 "$mirror"
+              apt_opts+=(-o "Dir::Etc::sourcelist=$mirror" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0)
+              download
+            fi
+            sudo env DEBIAN_FRONTEND=noninteractive timeout 180 apt-get -q "${apt_opts[@]}" --no-download -y --no-install-recommends install "${packages[@]}"
+          } 2>&1 | tee "$RUNNER_TEMP/proof/packages.log"
+          view="$RUNNER_TEMP/proof"
+          ffmpeg -version > "$view/ffmpeg.txt"
+          python3 -u -B driver/scripts/ci/radio_endurance/caption_export.py "$RUNNER_TEMP/original" "$RUNNER_TEMP/earlier/chromium/matched-late" "$view"
+          cd dashboard
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          engines=(chromium firefox webkit)
+          pnpm exec playwright install --with-deps "${engines[@]}"
+          { node --version; python3 --version; pnpm exec playwright --version; ffmpeg -version; } > "$RUNNER_TEMP/proof/environment.txt"
+          cd ..
+          pulseaudio --start --exit-idle-time=-1
+          node driver/scripts/ci/radio_endurance/caption_view.cjs "$view"
+          cd "$view"
+          zip -qr0 radio-captioned.zip episode
+          unzip -tq radio-captioned.zip
+          sha256sum radio-captioned.zip episode/* > sha256.txt
+      - name: Inspect the standalone exporter with Ruff and Pyright
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/static"
+          "$RUNNER_TEMP/static/bin/pip" install -q ruff pyright
+          "$RUNNER_TEMP/static/bin/ruff" check scripts/radio-caption.py | tee "$RUNNER_TEMP/proof/ruff.txt"
+          "$RUNNER_TEMP/static/bin/pyright" --pythonversion 3.12 scripts/radio-caption.py | tee "$RUNNER_TEMP/proof/pyright.txt"
+      - name: Save the viewing copy and receipts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: captions-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error

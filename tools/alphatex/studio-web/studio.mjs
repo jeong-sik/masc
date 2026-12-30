@@ -29,7 +29,7 @@ import { scoreWorkspace } from './score-workspace.mjs'
 import { scoreLesson, steps } from './score-lesson.mjs'
 import { manual } from './studio-manual.mjs'
 import { fingersFor, fretAt } from './score-fingering.mjs'
-import { noteById, noteCandidates, notesFor, noteInView } from './note-index.mjs'
+import { noteById, noteCandidates, notesFor, noteInView, replaceNoteValues } from './note-index.mjs'
 import { beatFrom, beatUntil, spanOf, struckAt, struckBefore, struckIn, withoutBeats, withRoom } from './note-beats.mjs'
 import { noteTime } from './roll-readout.mjs'
 import { openMidiScore } from './midi-score.mjs'
@@ -1360,13 +1360,13 @@ export function mountStudio(host, bridge) {
       menu = shown
       ui.program.replaceChildren(...instrumentOptions(drums, unset, program))
     }
-    ui.program.value = String(program ?? '')
-    ui.level.value = String(level)
-    ui.pan.value = String(pan)
+    if (ui.program.value !== String(program ?? '')) ui.program.value = String(program ?? '')
+    if (ui.level.value !== String(level)) ui.level.value = String(level)
+    if (ui.pan.value !== String(pan)) ui.pan.value = String(pan)
     // Says why nothing is heard, also where the volume is put away.
     ui.levelLabel.classList.toggle('is-on', level === 0)
     drawSoundText()
-    ui.program.disabled = ui.level.disabled = ui.pan.disabled = busy
+    for (const control of [ui.program, ui.level, ui.pan]) updateControl(control, { disabled: busy })
   }
   function drawSoundText() {
     const side = Number(ui.pan.value) - neutralSound.pan
@@ -1514,9 +1514,9 @@ export function mountStudio(host, bridge) {
   }
   // A note not saved yet plays on the port in force where it is put.
   function onPort(t) {
-    const savedTracks = draft.sourceTie?.tracks ?? song.tracks
-    const saved = draft.tracks.includes(t) && new Set(savedTracks.find(({ id }) => id === t.id)?.notes.map((n) => n.id))
-    return note => saved && !saved.has(note.id) ? { ...note, port: portAt(t, note.tick) } : note
+    if (!draft.tracks.includes(t)) return note => note
+    const saved = (draft.sourceTie?.tracks ?? song.tracks).find(({ id }) => id === t.id)
+    return note => saved && noteById(saved.notes, note.id) ? note : { ...note, port: portAt(t, note.tick) }
   }
   function applyChanges(pairs, finger) {
     const t = track(), ported = onPort(t)
@@ -1532,8 +1532,7 @@ export function mountStudio(host, bridge) {
       return 'invalid_edit'
     }
     message(notices())
-    const edited = new Map(changes)
-    setNotes(t.notes.map((n) => edited.get(n) ?? n), { positions: finger ? [finger] : [] })
+    setNotes(replaceNoteValues(t.notes, changes), { positions: finger ? [finger] : [] })
     previewNote(lead())
     return 'draft_changed'
   }
@@ -2276,14 +2275,14 @@ export function mountStudio(host, bridge) {
   }
   function render() {
     const audio = song?.kind === 'audio'
-    ui.document.hidden = !song || inspecting || audio
-    ui.audio.hidden = !audio || inspecting
-    ui.start.hidden = !!song || inspecting
-    ui.inspect.hidden = !inspecting
+    updateControl(ui.document, { hidden: !song || inspecting || audio })
+    updateControl(ui.audio, { hidden: !audio || inspecting })
+    updateControl(ui.start, { hidden: !!song || inspecting })
+    updateControl(ui.inspect, { hidden: !inspecting })
     showSaveState()
-    ui.fileMenu.hidden = !song || inspecting
+    updateControl(ui.fileMenu, { hidden: !song || inspecting })
     selectAccess?.(inspecting || busy ? undefined : song)
-    ui.warnings.hidden = inspecting || !song?.warnings?.length
+    updateControl(ui.warnings, { hidden: inspecting || !song?.warnings?.length })
     // Inspecting a CPR temporarily covers the editor. Stop polling for
     // proposals without switching the editor to a different project.
     if (inspecting) {
@@ -2298,13 +2297,13 @@ export function mountStudio(host, bridge) {
     }
     if (!song) return
     writeLabel(ui.name, song.title)
-    ui.original.hidden = !audio && !song.source
-    ui.gpTextCopy.hidden = !bridge.notationEngine || song.kind !== 'gp' || !song.source || !gpBinaryFile(song.source.name)
-    ui.exportGp.hidden = song.id.startsWith('native-') || (!song.gpSource && !['phrase', 'midi', 'dawproject'].includes(song.kind))
-    ui.gpEditor.hidden = !bridge.notationEngine || (song.kind === 'gp' ? !score : ui.exportGp.hidden)
-    ui.scoreFromProject.hidden = !canTranscribe || song.kind === 'gp' || ui.exportGp.hidden
-    ui.exportWave.hidden = audio || !bridge.renderWave
-    ui.cprShow.hidden = song.kind !== 'cubase' || !song.source
+    updateControl(ui.original, { hidden: !audio && !song.source })
+    updateControl(ui.gpTextCopy, { hidden: !bridge.notationEngine || song.kind !== 'gp' || !song.source || !gpBinaryFile(song.source.name) })
+    updateControl(ui.exportGp, { hidden: song.id.startsWith('native-') || (!song.gpSource && !['phrase', 'midi', 'dawproject'].includes(song.kind)) })
+    updateControl(ui.gpEditor, { hidden: !bridge.notationEngine || (song.kind === 'gp' ? !score : ui.exportGp.hidden) })
+    updateControl(ui.scoreFromProject, { hidden: !canTranscribe || song.kind === 'gp' || ui.exportGp.hidden })
+    updateControl(ui.exportWave, { hidden: audio || !bridge.renderWave })
+    updateControl(ui.cprShow, { hidden: song.kind !== 'cubase' || !song.source })
     writeLabel(ui.export, audio ? 'WAV 내보내기' : 'MIDI 내보내기')
     if (audio) {
       waveEditor.render(draft.audioEdit, busy, past.length > 0, future.length > 0)
@@ -2321,12 +2320,12 @@ export function mountStudio(host, bridge) {
     ui.trackHeading.style.setProperty('--track', trackColor(Math.max(0, tracks.indexOf(selected))))
     drawSound()
     writeLabel(ui.count, String(all().length))
-    ui.undo.disabled = busy || !past.length
-    ui.redo.disabled = busy || !future.length
-    ui.scoreView.disabled = !track()
-    ui.sourceView.hidden = !score || !song.tracks.some((t) => t.id === selectedTrack)
-    ui.printHost.hidden = !track()
-    ui.printHost.inert = busy
+    updateControl(ui.undo, { disabled: busy || !past.length })
+    updateControl(ui.redo, { disabled: busy || !future.length })
+    updateControl(ui.scoreView, { disabled: !track() })
+    updateControl(ui.sourceView, { hidden: !score || !song.tracks.some((t) => t.id === selectedTrack) })
+    updateControl(ui.printHost, { hidden: !track() })
+    if (ui.printHost.inert !== busy) ui.printHost.inert = busy
     showView()
     // A range goes on repeating when the last note in it is taken away.
     songEnd = writtenEnd(timing, draft)
@@ -2339,8 +2338,8 @@ export function mountStudio(host, bridge) {
       inputs.update(null)
     }
     updateProposalPanel()
-    ui.seek.max = maxTick
-    ui.seek.step = 1
+    if (ui.seek.max !== String(maxTick)) ui.seek.max = String(maxTick)
+    if (ui.seek.step !== '1') ui.seek.step = '1'
     updateArrangement()
     drawRoll()
     updateTime(tick)

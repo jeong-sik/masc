@@ -101,13 +101,14 @@ function paint(canvas, { width, height } = canvas.getBoundingClientRect()) {
   if (!width || !height) return
   const w = Math.round(width * ratio),
     h = Math.round(height * ratio)
+  const resized = canvas.width !== w || canvas.height !== h
   if (canvas.width !== w) canvas.width = w
   if (canvas.height !== h) canvas.height = h
   const ctx = canvas.getContext('2d')
   if (!ctx) return
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
   ctx.clearRect(0, 0, width, height)
-  return { ctx, width, height }
+  return { ctx, width, height, resized }
 }
 function button(text, label, fn) {
   const b = document.createElement('button')
@@ -506,15 +507,19 @@ export function pianoRoll(container, palette, actions) {
   }
   function redraw() {
     if (!state || container.hidden) return
-    const result = paint(canvas)
+    // An edit just wrote the surrounding controls. Reuse the painted size
+    // until resize, but always measure the pointer against its live box.
+    const result = paint(canvas, painted)
     if (!result) return
     const { ctx, width, height } = result,
       { gutter, ruler, bottom, beat, row } = metrics({ width, height })
     if (row <= 0 || beat <= 0) return
-    ctx.font = canvasFont
+    // Resizing the backing store resets the drawing context. Otherwise
+    // setting the same font again can force style calculation in a drag.
+    if (!painted || result.resized) ctx.font = canvasFont
     // The overlays and the button follow the painted ruler.
     if (painted?.ruler !== ruler) container.style.setProperty('--ms-ruler', ruler + 'px')
-    painted = { gutter, beat, ruler }
+    painted = { gutter, beat, ruler, width, height }
     const { ppq, first, high, picked, step, trackIndex } = state
     // A group can move onto the page from either side. Keep the original
     // stacking order even when its members started outside the window.
@@ -586,7 +591,7 @@ export function pianoRoll(container, palette, actions) {
       t = next
     }
     const at = state.entry
-    cursor.hidden = !at || at.tick < first || at.tick >= last || at.pitch > high || at.pitch <= high - rows
+    updateControl(cursor, { hidden: !at || at.tick < first || at.tick >= last || at.pitch > high || at.pitch <= high - rows })
     if (!cursor.hidden) {
       Object.assign(cursor.style, {
         left: gutter + ((at.tick - first) / ppq) * beat + 'px',
@@ -939,7 +944,10 @@ export function pianoRoll(container, palette, actions) {
     if (head.hidden !== hidden) head.hidden = hidden
     if (!hidden) head.style.transform = 'translateX(' + (gutter + ((tick - state.first) / state.ppq) * beat) + 'px)'
   }
-  const observer = new ResizeObserver(redraw)
+  const observer = new ResizeObserver(() => {
+    painted = undefined
+    redraw()
+  })
   observer.observe(canvas)
   return {
     repaint: redraw,

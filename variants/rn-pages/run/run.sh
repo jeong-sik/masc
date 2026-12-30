@@ -1,7 +1,7 @@
 #!/bin/bash
 # The example pages as React Native: written, held against its types, drawn by React Native Web at three widths and held against Chromium.
 set -uo pipefail
-out="$1"; mkdir -p "$out" /tmp/pages; engine="$PWD"; PAGES="${PAGES:-order-desk tasteful-pills tasteful-bakery plain-energy tasteful-incident tasteful-pricing tasteful-brand tasteful-energy plain-essay photos desk}"
+out="$1"; mkdir -p "$out" /tmp/pages; engine="$PWD"; PAGES="${PAGES:-order-desk odd-parts tasteful-pills tasteful-bakery plain-energy tasteful-incident tasteful-pricing tasteful-brand tasteful-energy plain-essay photos desk}"
 log() { echo "$(date +%T) $*" | tee -a "$out/steps.txt"; }
 log "begins"
 # The page maker and the packages take their time side by side.

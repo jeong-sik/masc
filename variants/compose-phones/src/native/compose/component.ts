@@ -7,9 +7,9 @@ import { type Given, made, quoted, templated } from './code.ts'
 /** The place that a component stands at, for a test. */
 export const TOLD = 'told'
 export const tapOf = (action: string): string => (action === ACTION ? 'onClick' : `on${capped(action)}`)
-/** What people write is kept in a state that goes from hand to hand. Of anything else there is what it is now, and what hears of another. */
-export const isWritten = (of: FieldKind): boolean => of !== 'check' && of !== 'one of' && of !== 'range'
-export const changeOf = (state: string, takes: readonly Taken[]): string => `onChange${takes.filter(one => one.is === 'state' && !isWritten(one.of)).length > 1 ? capped(state) : ''}`
+/** Of a tick there is whether it is on, and what hears of a change. What people write, and where they move a slider, is kept in a state that goes from hand to hand. */
+export const isTick = (of: FieldKind): boolean => of === 'check' || of === 'one of'
+export const changeOf = (state: string, takes: readonly Taken[]): string => `onChange${takes.filter(one => one.is === 'state' && isTick(one.of)).length > 1 ? capped(state) : ''}`
 
 /** A Double says so by its point. */
 const decimal = (n: number): string => (Number.isInteger(n) ? `${n}.0` : String(n))
@@ -21,11 +21,7 @@ function paramsOf(taken: Taken, takes: readonly Taken[], scopes: Scopes): readon
   switch (taken.is) {
     case 'words': return [{ name, type: 'String', ...(taken.otherwise === undefined ? {} : { otherwise: quoted(taken.otherwise) }) }]
     case 'number': return [{ name, type: taken.whole ? 'Int' : 'Double', ...(taken.otherwise === undefined ? {} : { otherwise: taken.whole ? String(taken.otherwise) : decimal(taken.otherwise) }) }]
-    case 'state': {
-      if (isWritten(taken.of)) return [{ name, type: 'TextFieldState' }]
-      const type = taken.of === 'range' ? 'Float' : 'Boolean'
-      return [{ name, type }, { name: changeOf(name, takes), type: `(${type}) -> Unit` }]
-    }
+    case 'state': return isTick(taken.of) ? [{ name, type: 'Boolean' }, { name: changeOf(name, takes), type: '(Boolean) -> Unit' }] : [{ name, type: taken.of === 'range' ? 'SliderState' : 'TextFieldState' }]
     case 'action': return [{ name: tapOf(name), type: '() -> Unit', otherwise: '{}' }]
     case 'nodes': { const scope = scopes.get(name); return [{ name, type: `@Composable ${scope === undefined ? '' : `${scope}.`}() -> Unit` }] }
   }
@@ -63,7 +59,7 @@ export const sayingBy = (takes: readonly Taken[]): Says => (text, made) => {
 }
 
 /** Where something is that somebody writes or chooses, with the lines that make it. */
-export interface Kept { readonly before: Code; readonly now: string; /** What hears of another. None for words, whose state hears of them itself. */ readonly change?: string }
+export interface Kept { readonly before: Code; readonly now: string; /** What hears of a change, for a tick. */ readonly change?: string }
 /** What is around one place of a component. */
 export interface Calls {
   readonly use: Use
@@ -71,7 +67,7 @@ export interface Calls {
   /** What the component around it takes. */
   readonly takes: readonly Taken[]
   readonly told: string | undefined
-  readonly keeps: (gift: Extract<Gift, { is: 'state' }>, of: FieldKind) => Kept
+  readonly keeps: (gift: Extract<Gift, { is: 'state' }>, taken: Extract<Taken, { is: 'state' }>) => Kept
   readonly shows: (slot: string, gift: Extract<Gift, { is: 'nodes' }>) => Code
 }
 export function callOf({ name, takes: all }: Component, { use: { gives = {} }, says, takes, told, keeps, shows }: Calls): (modifier: Given) => Code {
@@ -82,7 +78,7 @@ export function callOf({ name, takes: all }: Component, { use: { gives = {} }, s
     if (gift?.is === 'words' && taken.is === 'words' && (gift.made || gift.text !== taken.otherwise)) given.push(`${taken.main ? '' : `${label} `}${says(gift.text, gift.made)}`)
     if (gift?.is === 'number' && taken.is === 'number' && (gift.by || gift.number !== taken.otherwise)) given.push(`${label} ${gift.by ? `${gift.by.takes}${!taken.whole && isWhole(gift.by.takes, takes) ? '.toDouble()' : ''}` : taken.whole ? gift.number : decimal(gift.number)}`)
     if (gift?.is === 'state' && taken.is === 'state') {
-      const its = keeps(gift, taken.of)
+      const its = keeps(gift, taken)
       before.push(...its.before)
       given.push(`${label} ${its.now}`, its.change !== undefined && `${changeOf(taken.name, all)} = ${its.change}`)
     }

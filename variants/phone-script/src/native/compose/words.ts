@@ -1,17 +1,16 @@
 // Words, and the fields that people fill in.
-import type { Code } from '../code.ts'
-import { number } from '../code.ts'
+import { call, type Code, number } from '../code.ts'
 import { type Field, type FieldKind, leadOf, type Node, type Run, type Taken, type Type, type Words } from '../screen.ts'
 import type { Miss } from '../styles.ts'
 import { type Given, type Links, made, nameFor, quoted, sp, worn } from './code.ts'
-import { changeOf, isWritten, type Kept, sayingBy, type Says } from './component.ts'
+import { changeOf, isTick, type Kept, sayingBy, type Says } from './component.ts'
 import type { Ink, Theme } from './theme.ts'
 
 /** Writes something once it is known what its modifier begins with. */
 export type Draw = (links: Links, on: string) => Code
 interface Names { readonly ink: Ink; readonly face: Theme['face']; /** A name that no other value of the screen has. */ readonly once: (wanted: string) => string; /** What the component is given that they are in. */ readonly takes: readonly Taken[] }
 /** What is in a field to begin with. */
-interface Start { readonly called?: string | undefined; readonly text: string; readonly on: boolean }
+interface Start { readonly called?: string | undefined; readonly text: string; readonly on: boolean; readonly ends?: Field['ends'] }
 
 const LINED = { under: 'TextDecoration.Underline', through: 'TextDecoration.LineThrough' } as const
 const ALIGNED = { start: undefined, center: 'TextAlign.Center', end: 'TextAlign.End' } as const
@@ -45,19 +44,19 @@ export function wording({ ink, face, once, takes }: Names, missAt: (node: Node) 
     ])
   }
 
-  const keptBy: Writer['keptBy'] = (keeps, of, { called = '', text, on }) => {
-    if (keeps !== undefined) return { before: [], now: keeps, ...(isWritten(of) ? {} : { change: changeOf(keeps, takes) }) }
-    const isSlider = of === 'range', now = once(nameFor(called) ?? (isWritten(of) || isSlider ? 'field' : 'isOn'))
-    if (isWritten(of)) return { before: [`val ${now} = rememberTextFieldState(${text ? quoted(text) : ''})`], now }
-    return { before: [`var ${now} by remember { ${isSlider ? `mutableFloatStateOf(${number(Number(text) || 0)}f)` : `mutableStateOf(${on})`} }`], now, change: `{ ${now} = it }` }
+  const keptBy: Writer['keptBy'] = (keeps, of, { called = '', text, on, ends }) => {
+    if (keeps !== undefined) return { before: [], now: keeps, ...(isTick(of) ? { change: changeOf(keeps, takes) } : {}) }
+    const now = once(nameFor(called) ?? (isTick(of) ? 'isOn' : 'field'))
+    if (isTick(of)) return { before: [`var ${now} by remember { mutableStateOf(${on}) }`], now, change: `{ ${now} = it }` }
+    return { before: [`val ${now} = ${of === 'range' ? call('rememberSliderState', [`${number(Number(text) || 0)}f`, ends && `trackRange = ${ends.map(end => `${number(end)}f`).join('..')}`]) : `rememberTextFieldState(${text ? quoted(text) : ''})`}`], now }
   }
   const field = (node: Field): Draw => {
     const { kind, value, hint, hintInk, type, on: isOn, ends, means, called, keeps, made: hinted } = node, other = (what: string, say: string) => missAt(node)(what, say, 'approximated')
-    const label = means.label !== undefined ? says(means.label, means.made) : hint ? says(hint, hinted) : undefined, name = label !== undefined && `name = ${label}`, { before, now, change } = keptBy(keeps, kind, { called: means.label ?? called, text: value, on: isOn })
+    const label = means.label !== undefined ? says(means.label, means.made) : hint ? says(hint, hinted) : undefined, name = label !== undefined && `name = ${label}`, { before, now, change } = keptBy(keeps, kind, { called: means.label ?? called, text: value, on: isOn, ends })
     if (kind === 'check' || kind === 'one of') return (links, on) => [...before, ...made('Tick', [now, change, kind === 'one of' && 'round = true', name, worn(links, on)])]
     if (kind === 'range') {
       other('a slider', 'It is the one of Material.')
-      return (links, on) => [...before, ...made('Slider', [now, change, worn(label === undefined ? links : [...links, `.semantics { contentDescription = ${label} }`], on), ends && `valueRange = ${ends.map(end => `${number(end)}f`).join('..')}`])]
+      return (links, on) => [...before, ...made('Slider', [now, `{ ${now}.value = it }`, worn(label === undefined ? links : [...links, `.semantics { contentDescription = ${label} }`], on)])]
     }
     if (kind === 'choice' || kind === 'other') other('a field with a list or a picker', 'It is a field to write in. A menu or a date picker can take its place.')
     return (links, on) => [...before, ...made('Field', [now, face(type), sp(type.size), `line = ${sp(type.lead)}`, ...apart(letters(type), PLAIN), hint !== '' && `hint = ${says(hint, hinted)}`, hint !== '' && `hintInk = ${ink(hintInk)}`, kind === 'long text' && 'many = true', name, worn(links, on)])]

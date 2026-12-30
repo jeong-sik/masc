@@ -13,6 +13,8 @@ export const changeOf = (state: string, takes: readonly Taken[]): string => `onC
 /** What opens a list, which nothing here does by itself. */
 export const openOf = (state: string, takes: readonly Taken[]): string => `onPress${takes.filter(one => one.is === 'action' || (one.is === 'state' && one.of === 'choice')).length > 1 ? capped(state) : ''}`
 
+/** A component passes on what it has, and that can be nothing. */
+const PRESS = '(() => void) | undefined'
 interface Prop { readonly name: string; readonly type: string; readonly otherwise?: string; /** Nobody has to give it. */ readonly isFree?: true }
 function propsOf(taken: Taken, takes: readonly Taken[]): readonly Prop[] {
   const name = propOf(taken)
@@ -20,10 +22,10 @@ function propsOf(taken: Taken, takes: readonly Taken[]): readonly Prop[] {
     case 'words': return [{ name, type: 'string', ...(taken.otherwise === undefined ? {} : { otherwise: quoted(taken.otherwise) }) }]
     case 'number': return [{ name, type: 'number', ...(taken.otherwise === undefined ? {} : { otherwise: String(taken.otherwise) }) }]
     case 'nodes': return [{ name, type: 'ReactNode' }]
-    case 'action': return [{ name, type: '() => void', isFree: true }]
+    case 'action': return [{ name, type: PRESS, isFree: true }]
     case 'state': {
       if (taken.of === 'range') return [{ name, type: 'number' }]
-      if (taken.of === 'choice') return [{ name, type: 'string' }, { name: openOf(taken.name, takes), type: '() => void', isFree: true }]
+      if (taken.of === 'choice') return [{ name, type: 'string' }, { name: openOf(taken.name, takes), type: PRESS, isFree: true }]
       const type = isTicked(taken.of) ? 'boolean' : 'string'
       return [{ name, type }, { name: changeOf(taken.name, takes), type: `(${name}: ${type}) => void` }]
     }

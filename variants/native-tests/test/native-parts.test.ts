@@ -45,7 +45,7 @@ test('a part that no view of its own can draw is written out, and somebody is to
     'both-terms': '<dt>{name}</dt><dd>{value}</dd>', 'fresh-word': '<em>{name}</em>', 'thick-line': '<hr style="height: {high}px">',
     'next-step': '<style>.step { counter-increment: step } .step::before { content: counter(step) }</style><p class="step">{name}</p>',
   }
-  const parts = Object.entries({ ...odd, 'plain-line': '<p>{name}</p>' }).map(([name, html]) => ({ name, html })), html = `<style>* { margin: 0 }</style><dl><both-terms name="빵" value="4,500원"></both-terms></dl><p>오늘은 <fresh-word name="새로 구운"></fresh-word> 빵이 있어요.</p>
+  const parts = Object.entries({ ...odd, 'plain-line': '<p>{name}</p>' }).map(([name, html]) => ({ name, html })), html = `<style>body { font: 16px/1.5 Pretendard, sans-serif } * { margin: 0 }</style><dl><both-terms name="빵" value="4,500원"></both-terms></dl><p>오늘은 <fresh-word name="새로 구운"></fresh-word> 빵이 있어요.</p>
     <thick-line high="2"></thick-line><thick-line high="9"></thick-line><next-step name="반죽을 펴요"></next-step><next-step name="화덕에 넣어요"></next-step><plain-line name="식빵"></plain-line><plain-line name="바게트"></plain-line>`
   const { screen, lost } = await readFrom(hand, html, parts), drawn = new Set(nodesOf(screen).flatMap(({ use }) => (use?.is === undefined ? [] : [use.part])))
   assert.deepEqual([...drawn], ['plain-line'])

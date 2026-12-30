@@ -34,9 +34,9 @@ struct Face: @unchecked Sendable {
 
 extension String {
   /// How much of all there is something has, in hundredths.
-  init(share done: Double, of all: Double) { self = "\\(Int((min(max(done / all, 0), 1) * 100).rounded()))%" }
+  init(share done: Double, of all: Double) { self = "\(Int((min(max(done / all, 0), 1) * 100).rounded()))%" }
   /// A whole number without a point.
-  init(plain number: Double) { self = Int(exactly: number).map { "\\($0)" } ?? "\\(number)" }
+  init(plain number: Double) { self = Int(exactly: number).map { "\($0)" } ?? "\(number)" }
 }
 
 /// A line under words or through them, in their colour or in its own.

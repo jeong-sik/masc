@@ -94,7 +94,8 @@ export function laidAgain(screen: Screen, turns: boolean): string {
       ]
       case 'drawing': return [['line-height:0'], node.svg]
       case 'picture': return [[], '']
-      case 'field': return [[...type(node.type)], text(node.value || node.hint || ' ')]
+      // A control of the browser, as the page has it: what is in it is no word of the page.
+      case 'field': return [[...type(node.type)], node.kind === 'check' || node.kind === 'one of' ? `<input type="${node.kind === 'check' ? 'checkbox' : 'radio'}" style="display:block">` : '<input style="display:block;width:100%;border:0;font:inherit">']
       // Only the body of a component has one, and no page.
       case 'slot': return [[], '']
     }

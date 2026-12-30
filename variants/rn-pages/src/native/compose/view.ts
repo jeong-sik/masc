@@ -2,14 +2,15 @@
 // components that it is made of.
 import type { Area } from '../../eyes/layout.ts'
 import { call, type Code, fine, naming, number } from '../code.ts'
-import { ungridded } from '../plain.ts'
-import { type Across, BARE, type Cell, type Component, type Drawing, type Edges, type End, FILLS, type Free, type Grid, HUGS, isStack, NARROWEST, type Node, NOWHERE, type Row, type Screen, type Slot, type Stack, type Track, type Use } from '../screen.ts'
+import { BARE, type Component, type Drawing, type Edges, type Field, FILLS, type Free, type Grid, HUGS, isStack, NARROWEST, type Node, nodesIn, NOWHERE, type Screen, type Slot, type Stack, type Use } from '../screen.ts'
 import { isEmpty, isFill, isHighSeen, isPressed, kidsOf } from '../seen.ts'
 import type { Miss } from '../styles.ts'
 import { dp, type Links, made, quoted, viewFor, worn } from './code.ts'
 import { callOf, type Drawn, tapOf, TOLD } from './component.ts'
+import { ACROSS_COLUMN, ACROSS_FLEX, ACROSS_ROW, alongEnd, cornerOf, endOf, placedBy, pushedBy } from './ends.ts'
+import { griddedIn, plainly } from './grid.ts'
 import { linksOf, scaleOf } from './looks.ts'
-import { baseOf, heldTo, isHeaped, isLoose, isShared, paddingOf, partOf, type Place, roomIn, sizesOf, softIn } from './room.ts'
+import { heldTo, isHeaped, isLoose, isShared, paddingOf, partOf, type Place, roomIn, sizesOf, softIn } from './room.ts'
 import type { Ink, Theme } from './theme.ts'
 import { type Draw, wording } from './words.ts'
 
@@ -35,10 +36,7 @@ const LONG = 40
 /** Android has a limit for how long a function is, and people have one before that. */
 const MANY = 240
 const REST = 'Spacer(Modifier.weight(1f))', FLEX_REST = 'Spacer(Modifier.flex { grow(1f) })'
-const ACROSS_ROW = { start: 'Top', center: 'CenterVertically', end: 'Bottom' } as const, ACROSS_COLUMN = { start: 'Start', center: 'CenterHorizontally', end: 'End' } as const
 const ALONG = { start: 'Start', center: 'Center', end: 'End', between: 'SpaceBetween', around: 'SpaceAround', evenly: 'SpaceEvenly' } as const
-const ACROSS_FLEX = { start: 'Start', center: 'Center', end: 'End', stretch: 'Stretch', baseline: 'Baseline' } as const
-const X = { start: 'Start', center: 'Center', end: 'End' } as const, Y = { start: 'Top', center: 'Center', end: 'Bottom' } as const
 const SIDES = [['left', 'start'], ['top', 'top'], ['right', 'end'], ['bottom', 'bottom']] as const
 /** Where a component stands is for whoever uses it to say. */
 const OWN: Place = { in: 'own', across: 'start', hugs: false }
@@ -47,27 +45,15 @@ const SCOPES: Readonly<Record<Place['in'], string | undefined>> = { 'column': 'C
 
 /** Where it came to lie, or how large it says it is. */
 const areaOf = ({ at, width, height }: Node): Area | undefined => at ?? (width.is === 'fixed' && height.is === 'fixed' ? { x: 0, y: 0, w: width.px, h: height.px } : undefined)
-const endOf = (at: Across): End => (at === 'center' || at === 'end' ? at : 'start')
-const alongEnd = (along: Stack['along']): End => (along === 'center' || along === 'end' ? along : 'start')
-const cornerOf = (x: End, y: End): string => `Alignment.${x === 'center' && y === 'center' ? 'Center' : Y[y] + X[x]}`
-/** Where something stands across, with what its margins take. */
-const pushedBy = (low: boolean | undefined, high: boolean | undefined, usual: End): End => (low && high ? 'center' : low ? 'end' : high ? 'start' : usual)
 /** What can be larger at some of its places than what it holds says where that stands then. */
 const roomy = ({ body, fills }: Component): Node => ({ ...body, least: { ...Object.fromEntries(fills.map(side => [side, 0])), ...body.least } })
 const hasSlot = ({ kids }: Stack): boolean => kids.some(kid => kid.is === 'slot')
-/** Lines that come more than twice are written once. */
-function again(lines: readonly string[]): string[] {
-  const all: string[] = []
-  for (let i = 0; i < lines.length;) {
-    const other = lines.slice(i).findIndex(one => one !== lines[i]), n = other < 0 ? lines.length - i : other
-    all.push(...(n > 2 ? [`repeat(${n}) { ${lines[i]} }`] : lines.slice(i, i + n)))
-    i += n
-  }
-  return all
-}
+/** What the slider goes from and to that a component has under that name. */
+const endsOf = ({ body }: Component, name: string): Field['ends'] => nodesIn(body).find((one): one is Field => one.is === 'field' && one.keeps === name)?.ends
 
 /** A component with where in it things stand that it is given. */
 interface Slotted extends Drawn { readonly slots: ReadonlyMap<string, Place> }
+interface Known extends Group { readonly drawn: readonly Slotted[] }
 interface Around { readonly names: Names; /** The width of the frame. */ readonly wide: number; readonly componentAt: (name: string) => Slotted; readonly missAt: (node: Node) => Miss; /** The component that this is the view of. */ readonly own?: Component; /** Names that its pieces cannot have. */ readonly taken?: readonly string[] }
 interface Writing { readonly rootOf: (node: Node, place: Place) => Draw; readonly freeOf: (one: Free) => Code; readonly slots: ReadonlyMap<string, Place>; readonly parts: readonly Part[] }
 
@@ -138,41 +124,9 @@ function writing({ names: { ink, face, drawing, picture, tells }, wide: frame, c
     return stack.is === 'column' ? columnOf(stack) : isShared(stack) || (hasSlot(stack) && !stack.scrolls) ? flexOf(stack) : rowOf(stack)
   }
 
-  // -- Grids --
-  const isShare = (track: Track) => track.is === 'fill' && track.share > 0
   const gridOf = (grid: Grid): Draw => {
-    const { came, height, least, gapX, gapY, cells } = grid, count = Math.max(0, ...cells.map(cell => cell.row + cell.down)), wide = grid.columns.length
-    // Columns that no share says anything of take what is left together, on top of what stands in them.
-    const loose = grid.columns.filter(track => track.is === 'fill' && !track.share).length, hasShare = grid.columns.some(isShare)
-    if (!hasShare && loose > 1) missAt(grid)('columns that are as wide as what stands in them', 'They share the room as they did on this frame.', 'approximated')
-    const columns = hasShare || !loose ? grid.columns : grid.columns.map((track, i): Track => (track.is === 'fill' ? { is: 'fill', share: came[i] ?? 1 } : track)), many = columns.filter(isShare).length > 1
-    const share = (n: number, isMany: boolean) => (isMany ? `minmax(0.dp, ${number(n)}.fr)` : `${number(n)}.fr`)
-    const column = (track: Track) => `column(${track.is === 'fixed' ? dp(track.px) : track.is === 'part' ? `${fine(track.of)}f` : isShare(track) && track.is === 'fill' ? share(track.share, many) : 'GridTrackSize.Auto'})`
-    const row = (one: Row) => `row(${one.is === 'fixed' ? dp(one.px) : one.is === 'fill' && one.share ? share(one.share, false) : 'GridTrackSize.Auto'})`
-    const isHigh = height.is !== 'hug' || least.height !== undefined
-    if (isHigh && !grid.rows && count > 1) missAt(grid)('rows that take what is left on top of what stands in them', 'They share the height of the grid instead.', 'approximated')
-    // Nothing here is a row that is never lower than something. What reaches from its top to its bottom is, or else something that nobody sees.
-    const leastOf = ({ row, down }: Cell) => { const one = down === 1 ? grid.rows?.[row] : undefined; return one && one.is !== 'fixed' ? one.least : undefined }, holds = (cell: Cell) => cell.y === 'stretch' && cell.node.height.is !== 'fixed' && leastOf(cell) !== undefined
-    const props = (grid.rows ?? []).flatMap((one, i) => (one.is === 'fixed' || one.least === undefined || cells.some(cell => cell.row === i && holds(cell)) ? [] : [`Spacer(Modifier.gridItem(row = ${i + 1}, column = 1).height(${dp(one.least)}))`]))
-    const rows = grid.rows?.map(row) ?? (isHigh ? Array<string>(count).fill('row(1.fr)') : [])
-    const gap = gapX === gapY ? (gapX ? [`gap(${dp(gapX)})`] : []) : gapX && gapY ? [`gap(row = ${dp(gapY)}, column = ${dp(gapX)})`] : gapX ? [`columnGap(${dp(gapX)})`] : [`rowGap(${dp(gapY)})`], config = [...again(columns.map(column)), ...again(rows), ...gap]
-    // Things find their places by themselves where each takes the next.
-    const isNext = !props.length && cells.every((cell, i) => cell.across === 1 && cell.down === 1 && cell.column === i % wide && cell.row === Math.floor(i / wide))
-    const held = together('GridScope', grid, [...props.map(one => [one]), ...cells.map(cell => {
-      const { x, y, node } = cell, own = reaching(cell), low = holds(cell) ? Math.max(own.least.height ?? 0, leastOf(cell) ?? 0) : undefined, corner = cornerOf(endOf(x), endOf(y)), { pushes } = node, isAt = corner !== 'Alignment.TopStart' && !pushes.left && !pushes.right
-      if (y === 'baseline') missAt(node)('one line of words beside each other', 'In a grid with several rows each stands at the top of its row.', 'approximated')
-      const at = call('gridItem', [...(isNext ? [] : [`row = ${cell.row + 1}`, `column = ${cell.column + 1}`]), cell.down > 1 && `rowSpan = ${cell.down}`, cell.across > 1 && `columnSpan = ${cell.across}`, isAt && `alignment = ${corner}`])
-      return viewOf(low === undefined ? own : { ...own, least: { ...own.least, height: low } }, { in: 'grid', across: 'start', hugs: false }, false, at === 'gridItem()' ? [] : [`.${at}`])
-    })])
+    const { config, props, cells } = griddedIn(grid, missAt), held = together('GridScope', grid, [...props.map(one => [one]), ...cells.map(({ node, at }) => viewOf(node, { in: 'grid', across: 'start', hugs: false }, false, at))])
     return (links, on) => made('Grid', [{ head: 'config =', held: config }, worn(links, on)], held)
-  }
-  /** What reaches to the ends of its cell says so. */
-  const reaching = ({ x, y, node }: Cell): Node => ({ ...node, ...(x === 'stretch' && node.width.is === 'hug' ? { width: FILLS } : {}), ...(y === 'stretch' && node.height.is === 'hug' ? { height: FILLS } : {}) })
-  /** Things above each other, or beside each other, need no grid. */
-  const plainly = (grid: Grid): Node => {
-    const { columns, cells, rows, ...placed } = grid, [cell, second] = cells, { came, gapX, gapY, ...rest } = placed
-    if (cell && !second && columns.length === 1 && !rows) return { ...rest, is: 'column', gap: 0, along: endOf(cell.y), across: cell.x, scrolls: false, kids: [reaching(cell)] }
-    return columns.length === 1 || cells.every(one => one.row === cells[0]!.row && one.down === cells[0]!.down) ? ungridded(grid, (what, say) => missAt(grid)(what, say, 'approximated')) : grid
   }
 
   // -- What stands freely --
@@ -212,35 +166,6 @@ function writing({ names: { ink, face, drawing, picture, tells }, wide: frame, c
     const all = [...(heading === undefined ? [] : ['heading()']), ...(label === undefined || isShown || is === 'field' ? [] : [`contentDescription = ${says(label, its)}`]), ...(done === undefined ? [] : [`progressBarRangeInfo = ProgressBarRangeInfo(${partOf({ is: 'part', of: done, ...(by ? { by } : {}) })}, 0f..1f)`])]
     return all.length ? [`.${whole ? 'clearAndSetSemantics' : holds && heading !== undefined ? 'semantics(mergeDescendants = true)' : 'semantics'} { ${all.join('; ')} }`] : []
   }
-  /** What tells the row, the column or the grid around it how to set it. */
-  const placedBy = (node: Node, { in: way, across, hugs }: Place, isSoft: boolean): Links => {
-    const { width, height, self, pushes } = node, at = self ?? across
-    if (way === 'row') return [
-      ...(isFill(width) ? [`.weight(${number(width.share)}f)`] : isSoft ? ['.weight(1f, fill = false)'] : []),
-      ...(at === 'baseline' ? ['.alignByBaseline()'] : self !== undefined && at !== across && at !== 'stretch' ? [`.align(Alignment.${ACROSS_ROW[endOf(at)]})`] : []),
-    ]
-    if (way === 'column') {
-      // What takes all of the width stands nowhere else.
-      const x = isFill(width) && node.most.width === undefined ? endOf(across) : pushedBy(pushes.left, pushes.right, endOf(at))
-      return [...(isFill(height) && !hugs ? [`.weight(${number(height.share)}f)`] : []), ...(x === endOf(across) ? [] : [`.align(Alignment.${ACROSS_COLUMN[x]})`])]
-    }
-    if (way === 'flex column') {
-      const x = isFill(width) && node.most.width === undefined ? endOf(across) : pushedBy(pushes.left, pushes.right, endOf(at)), from = isFill(height) ? height.from ?? 0 : undefined
-      const all = [...(isFill(height) ? [`grow(${number(height.share)}f)`] : []), ...(typeof from === 'number' ? [`basis(${dp(from + node.apart.top + node.apart.bottom)})`] : []), ...(x === endOf(across) ? [] : [`alignSelf(FlexAlignSelf.${ACROSS_FLEX[x]})`])]
-      return all.length ? [`.flex { ${all.join('; ')} }`] : []
-    }
-    if (way !== 'flex') return []
-    const base = baseOf(node), beside = node.apart.left + node.apart.right, isStiff = (width.is === 'fixed' && !width.gives) || (node.is === 'words' && node.straight)
-    const all = [
-      ...(isFill(width) ? [`grow(${number(width.share)}f)`, ...(typeof base === 'number' ? [`basis(${dp(base)})`] : base === 'content' ? [] : [`basis(${fine(base.of)}f)`])] : width.is === 'part' ? [`basis(${width.and || beside ? `(flexBoxMainAxisMaxPx * ${partOf(width)}).toDp() + ${dp((width.and ?? 0) + beside)}` : partOf(width)})`] : width.is === 'fixed' && width.gives ? [`basis(${dp(width.px + beside)})`] : []),
-      ...(isStiff ? ['shrink(0f)'] : []),
-      // One that has a height of its own is not made higher.
-      ...(at !== across ? [`alignSelf(FlexAlignSelf.${ACROSS_FLEX[at]})`] : across === 'stretch' && !isFill(height) ? ['alignSelf(FlexAlignSelf.Start)'] : []),
-    ]
-    // A picture that is a part of the row is no wider than that, whatever its file has.
-    return [...(all.length ? [`.flex { ${all.join('; ')} }`] : []), ...(width.is === 'part' && (node.is === 'picture' || node.is === 'drawing') ? ['.gives()'] : [])]
-  }
-
   /** Something without what it wears and where it stands. */
   const drawOf = (node: Exclude<Node, Slot>): Draw => {
     switch (node.is) {
@@ -291,7 +216,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, wide: frame, c
   const calledAt = (node: Node, use: Use, { component, slots: inside }: Slotted, place: Place): Draw => {
     const has = new Set(sizesOf(roomy(component), OWN)), sizes = sizesOf(node, place).filter(link => !has.has(link))
     const called = callOf(component, {
-      use, says, takes, told: tells ? toldAt(use.at) : undefined, keeps: ({ keeps, ...start }, of) => keptBy(keeps, of, start),
+      use, says, takes, told: tells ? toldAt(use.at) : undefined, keeps: ({ keeps, ...start }, { name, of }) => keptBy(keeps, of, { ...start, ends: endsOf(component, name) }),
       shows: (slot, { nodes }) => nodes.flatMap(one => viewOf(one, inside.get(slot)!)),
     })
     return (links, on) => called(worn([...links, ...sizes], on))
@@ -304,7 +229,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, wide: frame, c
   function viewOf(whole: Node, place: Place, isSoft = false, outside: Links = []): Code {
     // What it is given has a room of its own at each of its places.
     if (whole.is === 'slot') { const { room, ...its } = place; slots.set(whole.takes, its) }
-    const isUse = whole.use?.is !== undefined, node = whole.is === 'grid' && !isUse ? plainly(whole) : whole, outer = [...outside, ...placedBy(node, place, isSoft), ...paddingOf(node.apart)]
+    const isUse = whole.use?.is !== undefined, node = whole.is === 'grid' && !isUse ? plainly(whole, missAt) : whole, outer = [...outside, ...placedBy(node, place, isSoft), ...paddingOf(node.apart)]
     const alone = isUse || outer.length || node.over.length || node.under.length || wearsOf(node, place).length || paddingOf(node.pad).length ? undefined : aloneIn(node, place)
     if (alone) return viewOf(alone, place)
     const draw = rootOf(node, place), code = draw(outer, 'Modifier')
@@ -314,12 +239,12 @@ function writing({ names: { ink, face, drawing, picture, tells }, wide: frame, c
     return made(name, [worn(outer, 'Modifier', '')])
   }
 
-  return { rootOf: (node, place) => rootOf(node.is === 'grid' && node.use?.is === undefined ? plainly(node) : node, place), freeOf, slots, parts }
+  return { rootOf: (node, place) => rootOf(node.is === 'grid' && node.use?.is === undefined ? plainly(node, missAt) : node, place), freeOf, slots, parts }
 }
 
 /** `taken` are the names that the file of the screen has already. */
 export function writeScreen({ frame, body, over, under, components }: Screen, names: Names, missAt: (node: Node, own?: Component) => Miss, taken: readonly string[]): Written {
-  const groups = new Map<string, Group & { readonly drawn: readonly Slotted[] }>()
+  const groups = new Map<string, Known>()
   /** Whoever uses one has to know where in it things stand, so it is written before that, with all the ways that its part looks. */
   const componentAt = (name: string): Slotted => {
     const { part } = components.find(one => one.name === name)!, known = groups.get(part)

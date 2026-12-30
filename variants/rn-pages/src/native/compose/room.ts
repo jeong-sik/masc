@@ -1,7 +1,7 @@
 // The room that something takes and what it keeps free, as links of a modifier,
 // and what can be seen of that.
 import { call, fine, number } from '../code.ts'
-import { NARROWEST, type Node, type Part, type Sides, type Stack, type Words } from '../screen.ts'
+import { type Across, NARROWEST, type Node, type Part, type Sides, type Stack, type Words } from '../screen.ts'
 import { begins, isEmpty, isFill, isHighSeen, isOutlined, kidsOf } from '../seen.ts'
 import { dp, type Links } from './code.ts'
 

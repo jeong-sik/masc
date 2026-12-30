@@ -2,7 +2,7 @@
 # The example pages as Jetpack Compose on an emulator of Android: each as the module that a release is, all of them in one app.
 set -uo pipefail
 out="$1"; app=/tmp/app; engine="$PWD"; mkdir -p "$out" $app/pages
-PAGES="${PAGES:-$(cat run/pages 2>/dev/null || echo order-desk oven-note desk photos tasteful-bakery tasteful-brand tasteful-energy tasteful-incident tasteful-pills tasteful-pricing tasteful-essay tasteful-poster plain-essay plain-bakery plain-energy)}"
+PAGES="${PAGES:-$(cat run/pages 2>/dev/null || echo order-desk odd-parts oven-note desk photos tasteful-bakery tasteful-brand tasteful-energy tasteful-incident tasteful-pills tasteful-pricing tasteful-essay tasteful-poster plain-essay plain-bakery plain-energy)}"
 API="$(cat run/api 2>/dev/null || echo 36)"
 within() { local most="$1"; shift; "$@" & local it=$!; ( sleep "$most"; kill -9 "$it" 2>/dev/null && echo "$(date +%T) stopped after ${most}s: $*" >> "$out/steps.txt" ) > /dev/null 2>&1 & local dog=$!; wait "$it"; local how=$?; kill "$dog" 2>/dev/null; return $how; }
 log() { echo "$(date +%T) $*" | tee -a "$out/steps.txt"; }

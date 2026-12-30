@@ -60,6 +60,7 @@ function roomier(room: Style, by: number, isTold: boolean): Style {
 
 /** A component with where in it things stand that it is given. */
 interface Slotted extends Drawn { readonly slots: ReadonlyMap<string, Place> }
+interface Known extends Group { readonly drawn: readonly Slotted[] }
 interface Around { readonly names: Names; readonly sheet: Sheet; readonly componentAt: (name: string) => Slotted; readonly missAt: (node: Node) => Miss; /** The component that this is the view of, or else what of a page needs no name of its own. */ readonly own?: Component; readonly page?: readonly Node[]; /** Names that its pieces cannot have. */ readonly taken?: readonly string[] }
 interface Writing { readonly viewOf: (node: Node, place: Place) => Code; readonly freeOf: (one: Free, around: Pick<Node, 'look'>) => Code; readonly slots: ReadonlyMap<string, Place>; readonly parts: readonly Part[]; readonly states: () => Code }
 
@@ -228,7 +229,7 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, sheet, c
 const OUTER: Readonly<Record<string, Drawn['wears']>> = { Text: 'TextStyle', Words: 'TextStyle', TextInput: 'TextStyle', Image: 'ImageStyle' }
 /** `shared` are the names of styles that the file of the page has beside those of its views. */
 export function writeScreen({ body, over, under, components }: Screen, names: Names, missAt: (node: Node, own?: Component) => Miss, shared: readonly string[]): Written {
-  const groups = new Map<string, Group & { readonly drawn: readonly Slotted[] }>()
+  const groups = new Map<string, Known>()
   /** Whoever uses one has to know where in it things stand, so it is written before that, with all the ways that its part looks. */
   const componentAt = (name: string): Slotted => {
     const { part } = components.find(one => one.name === name)!, known = groups.get(part)

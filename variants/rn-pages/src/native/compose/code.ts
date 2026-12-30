@@ -44,8 +44,8 @@ const FROM: Readonly<Record<string, string>> = {
   'androidx.compose.foundation.layout': 'Arrangement Box BoxScope Column ColumnScope FlexAlignItems FlexAlignSelf FlexBox FlexBoxScope FlexDirection FlexJustifyContent FlexWrap Grid GridScope GridTrackSize IntrinsicSize Row RowScope Spacer aspectRatio fillMaxHeight fillMaxSize fillMaxWidth height heightIn offset padding safeDrawingPadding size width widthIn wrapContentHeight',
   'androidx.compose.foundation.shape': 'CircleShape RoundedCornerShape',
   'androidx.compose.foundation.text.input': 'TextFieldState rememberTextFieldState',
-  'androidx.compose.material3': 'Slider',
-  'androidx.compose.runtime': 'Composable mutableFloatStateOf mutableStateOf remember',
+  'androidx.compose.material3': 'Slider SliderState rememberSliderState',
+  'androidx.compose.runtime': 'Composable mutableStateOf remember',
   'androidx.compose.ui': 'Alignment Modifier',
   'androidx.compose.ui.draw': 'alpha clip dropShadow innerShadow',
   'androidx.compose.ui.geometry': 'Offset',
@@ -78,7 +78,7 @@ export function packageFor(design: string): string { const own = design.toLowerC
 export const WORDS: ReadonlySet<string> = new Set('as break class continue do else false for fun if in interface is null object package return super this throw true try typealias typeof val var when while alpha compositingStrategy contentDescription heading progressBarRangeInfo'.split(' '))
 /** What an author called something, as the name of a value. */
 export const nameFor = (called: string): string | undefined => { const name = camel(called); return name !== undefined && WORDS.has(name) ? `${name}One` : name }
-/** These are taken by what every file has before it says a word, and by DesignViews.kt. */
-export const NAMES: ReadonlySet<string> = new Set([...PLACES.keys(), ...'Any Array Boolean Byte Char CharSequence Colors Comparable Design Double Drawings Edge Enum Exception Face Faces Field Float Folds Int Lazy List Long Map Nothing Number Pair Pictures Pinned Result Parts Runs Sequence Set Short Side String Throwable Tick Triple Unit Words'.split(' ')])
+/** These are taken by what every file has before it says a word, and by DesignWords.kt and DesignViews.kt. */
+export const NAMES: ReadonlySet<string> = new Set([...PLACES.keys(), ...'Any Array Boolean Byte Char CharSequence Colors Comparable Design DesignViews DesignWords Double Drawings Edge Enum Exception Face Faces Field Float Folds Int Lazy List Long Map Nothing Number Pair Pictures Pinned Result Parts Runs Sequence Set Short Side String Throwable Tick Triple Unit Words'.split(' ')])
 /** The same as the name of a view. Those begin with a capital. */
 export const viewFor = (called: string): string | undefined => { const name = camel(called) === undefined ? undefined : typeFor(called); return name !== undefined && NAMES.has(name) ? `${name}View` : name }

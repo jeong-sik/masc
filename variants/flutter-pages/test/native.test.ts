@@ -396,7 +396,7 @@ test('the code for apps comes with every file that it asks for, and none of it r
   assert.ok(taken.includes('pictures/oven.png') && taken.includes('pictures/grain.png') && !taken.includes('pictures/unused.png'))
   // Flutter has the pictures and the fonts of a package that are named there, and no others.
   const pubspec = await read('pubspec.yaml'), given = new Map([...pubspec.matchAll(/- family: (\S+)\s+fonts:\s+- asset: (\S+)/g)].map(([, family, file]) => [family!, file!] as const)), pictured = all(pubspec, /^ +- (pictures\/\S+)$/gm)
-  assert.deepEqual([[...given.keys()].toSorted(), pictured.toSorted(), [...given.values(), ...pictured].filter(file => !files.has(file))], [[...new Set(all(await read('lib/src/theme.dart'), /'([\w-]+)'/g))].toSorted(), all(await read('lib/src/pictures.dart'), /AssetImage\('([^']+)'/g).toSorted(), []])
+  assert.deepEqual([[...given.keys()].toSorted(), pictured.toSorted(), [...given.values(), ...pictured].filter(file => !files.has(file))], [[...new Set(files.has('lib/src/theme.dart') ? all(await read('lib/src/theme.dart'), /'([\w-]+)'/g) : [])].toSorted(), all(await read('lib/src/pictures.dart'), /AssetImage\('([^']+)'/g).toSorted(), []])
   // An app that takes what the guide tells it to has every file of ours, and each of them finds what it takes from the others.
   const taking = all(await read('DESIGN.md'), /^import (\{ \w+ \} from '\.\/slow-bread\/react-native\/\w+')$/gm)
   const { metafile } = await build({ absWorkingDir: release, stdin: { contents: taking.map(one => `export ${one}`).join('\n'), resolveDir: folder }, bundle: true, write: false, metafile: true, packages: 'external', jsx: 'automatic', loader: { '.ttf': 'empty', '.png': 'empty' }, logLevel: 'silent' })

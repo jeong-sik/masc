@@ -2,17 +2,18 @@
 // components that it is made of.
 import type { Area } from '../../eyes/layout.ts'
 import { fine, naming, number, thousandth } from '../code.ts'
+import { lying } from '../drawings.ts'
 import { alongEnd, endOf, pushedBy } from '../ends.ts'
-import { ungridded } from '../plain.ts'
-import { canBreak, isHeaped } from '../rows.ts'
-import { type Component, type Drawing, type End, type Field, FILLS, type Free, HUGS, isBare, isStack, NARROWEST, type Node, nodesIn, NOWHERE, type Screen, type Sides, type Slot, type Stack, type Use, type Words } from '../screen.ts'
+import { staysIn, ungridded } from '../plain.ts'
+import { canBreak, isHeaped, unshared } from '../rows.ts'
+import { type Component, type Drawing, type End, type Field, FILLS, type Free, type Grid, HUGS, isBare, isStack, NARROWEST, type Node, nodesIn, NOWHERE, type Screen, type Sides, type Slot, type Stack, type Use, withEach, type Words } from '../screen.ts'
 import { isEmpty, isFill, isHighSeen, isPressed } from '../seen.ts'
 import type { Miss } from '../styles.ts'
-import { alignedAt, apartBy, type Box, boxed, without } from './boxes.ts'
+import { alignedAt, apartBy, type Box, boxed, sideAt, without } from './boxes.ts'
 import { type Dart, linesIn, listed, live, made, px, quoted, several, spread, widgetFor, written } from './code.ts'
 import { callingsOf, callOf, type Drawn, isShown, type Kept, nameIn, sayingBy, type Takes, TOLD } from './component.ts'
 import { ALONG, flexed, isWrap, lineSit, needsLine, sitsIn, usualIn } from './lines.ts'
-import { fitOf, type Paints, wornBy } from './looks.ts'
+import { drawnFit, fitOf, type Paints, wornBy } from './looks.ts'
 import { fills, insets, isApart, isEven, isHugging, isLoose, isReached, isSameWide, isTick, heldTo, leastIn, partOf, type Place, type Room, roomIn, type Said, type Sized, sizesOf, softIn, wholeBy } from './room.ts'
 import type { Theme } from './theme.ts'
 import { wording } from './words.ts'
@@ -47,6 +48,9 @@ const roomy = ({ body, fills: sides }: Component): Node => ({ ...body, least: { 
 const hasSlot = ({ kids }: Stack): boolean => kids.some(kid => kid.is === 'slot')
 /** What the slider goes from and to that a component has under that name. */
 const endsOf = ({ body }: Component, name: string): Field['ends'] => nodesIn(body).find((one): one is Field => one.is === 'field' && one.keeps === name)?.ends
+const inOneLine = (node: Node): Node => (node.is === 'words' && node.rows === 1 ? { ...node, straight: true } : withEach(node, inOneLine))
+/** A column that was as wide as its words in a browser keeps that width. Here the same letters can come out a hair wider, and would go on in the next line. */
+const fitted = (grid: Grid): Grid => { const stays = staysIn(grid); return { ...grid, cells: grid.cells.map(cell => (stays.slice(cell.column, cell.column + cell.across).every(Boolean) ? { ...cell, node: inOneLine(cell.node) } : cell)) } }
 const isSame = (one: Dart | undefined, other: Dart | undefined): boolean => one === other || (one !== undefined && other !== undefined && written(one).join('\n') === written(other).join('\n'))
 
 /** What there is for what something holds, also on the narrowest phone. */
@@ -234,10 +238,18 @@ function writing({ names: { face, drawing, paints, tells }, wide: frame, compone
           return { view: field(node, room === undefined ? padding : insets({ ...rest, top: room, bottom: room })) }
         }
         case 'drawing': case 'picture': {
+          // The box around a drawing says how large it is: it would find a width of its own for its height.
+          if (node.is === 'drawing') {
+            const { fit, x, y } = lying(node.svg), isOver = !look.cuts
+            return { view: made('SvgPicture', { fit: fit !== 'contain' && fitOf(fit), alignment: !(x === 'center' && y === 'center') && sideAt(x, y), allowDrawingOutsideViewBox: isOver && 'true', ...named(node, 'semanticsLabel'), clipBehavior: isOver && 'Clip.none' }, [drawing(node)]) }
+          }
+          const file = node.picture
+          if (file === undefined) return {}
+          const svg = paints.svgs.get(file), fit = svg === undefined ? node.fit : drawnFit(svg, node.fit)
+          if (svg !== undefined) return { view: made('SvgPicture', { fit: fit !== 'contain' && fitOf(fit), ...named(node, 'semanticsLabel') }, [paints.drawing(file)]) }
           const isPlain = !box.padding && !box.limits && !box.behind && !box.above && !above.length && !below.length, sizes = isPlain ? { width: box.width, height: box.height } : {}
-          if (node.is === 'picture' && node.picture === undefined) return {}
           if (isPlain) box = { cuts: box.cuts, corners: box.corners }
-          return { view: node.is === 'drawing' ? made('SvgPicture', { ...sizes, ...named(node, 'semanticsLabel') }, [drawing(node)]) : made('Image', { image: paints.picture(node.picture!), ...sizes, fit: fitOf(node.fit), ...named(node, 'semanticLabel') }) }
+          return { view: made('Image', { image: paints.picture(file), ...sizes, fit: fitOf(fit), ...named(node, 'semanticLabel') }) }
         }
       }
     })()
@@ -255,7 +267,9 @@ function writing({ names: { face, drawing, paints, tells }, wide: frame, compone
     const at = turn && (['x', 'y'] as const).map(name => (turn.about[name] === 0.5 ? 'center' : turn.about[name] === 0 ? 'start' : turn.about[name] === 1 ? 'end' : undefined)) as (End | undefined)[] | undefined
     const about = turn && at && !(at[0] === 'center' && at[1] === 'center') && (at[0] && at[1] ? `Alignment.${{ start: 'top', center: 'center', end: 'bottom' }[at[1]]}${{ start: 'Left', center: 'Center', end: 'Right' }[at[0]]}` : made('Alignment', {}, [thousandth(turn.about.x * 2 - 1), thousandth(turn.about.y * 2 - 1)]))
     const turned = turn ? made('Turned', { degrees: turn.degrees !== 0 && number(turn.degrees), scale: turn.scale !== 1 && thousandth(turn.scale), x: turn.x !== 0 && px(turn.x), y: turn.y !== 0 && px(turn.y), about, child: faint }) : faint
-    return sizedBy(sized, tells && mark !== undefined ? made('Told', { wide: isLoose(node, place) && 'false', high: isFill(height) && !isHighSeen(node) && 'false', child: turned }, [toldAt(mark)]) : turned)
+    // Nobody sees some sizes, and what holds such a thing can make it larger than it was.
+    const isLooseHere = isLoose(node, place) || (place.wide === 'exactly' && isSameWide(node)), isLowHere = !isHighSeen(node) && (isFill(height) || (place.high === 'exactly' && height.is === 'hug'))
+    return sizedBy(sized, tells && mark !== undefined ? made('Told', { wide: isLooseHere && 'false', high: isLowHere && 'false', child: turned }, [toldAt(mark)]) : turned)
   }
   /** What a box holds that neither says nor shows anything, and holds that alone. */
   const aloneIn = (node: Node, place: Place): Node | undefined => {
@@ -264,7 +278,11 @@ function writing({ names: { face, drawing, paints, tells }, wide: frame, compone
     if (width || height || limits || ratio || part || out) return undefined
     const kid = node.kids[0]!, isRow = node.is === 'row', x = isRow ? alongEnd(node.along) : endOf(kid.self ?? node.across), y = isRow ? endOf(kid.self ?? node.across) : alongEnd(node.along)
     if (x !== 'start' || y !== 'start' || Object.values(kid.pushes).some(Boolean)) return undefined
-    return { ...kid, self: place.across, ...(isFill(kid.width) && node.width.is === 'hug' ? { width: HUGS } : {}), ...(isFill(kid.height) && node.height.is === 'hug' ? { height: HUGS } : {}) }
+    // Where all of a room has to be filled, that would show on something that is smaller than the box around it.
+    if ((place.wide === 'exactly' && !isFill(kid.width) && !isSameWide(kid)) || (place.high === 'exactly' && !isFill(kid.height) && (kid.height.is !== 'hug' || isHighSeen(kid)))) return undefined
+    /** It takes the share of the box, where it fills that. */
+    const sizeIn = (name: 'width' | 'height', isAll: boolean) => (isFill(kid[name]) || (isAll && isFill(node[name])) ? node[name] : kid[name])
+    return { ...kid, self: place.across, width: sizeIn('width', place.wide === 'exactly'), height: sizeIn('height', place.high === 'exactly') }
   }
   /** A component has its look from its own view. Only its room there, and what it is given, is said of it. */
   const calledAt = (node: Node, use: Use, { component, slots: inside }: Slotted, place: Place): Dart => {
@@ -275,15 +293,16 @@ function writing({ names: { face, drawing, paints, tells }, wide: frame, compone
     })
     return sizedBy(here, boxed({ width: more('width'), height: more('height'), limits: here.ratio === undefined ? more('limits') : undefined, child: called }))
   }
+  const flat = (grid: Grid): Stack => ungridded(fitted(grid), (what, say) => missAt(grid)(what, say, 'approximated'))
   function rootOf(node: Node, place: Place): Dart {
     if (node.use?.is !== undefined) return calledAt(node, node.use, componentAt(node.use.is), place)
-    if (node.is === 'grid') return rootOf(ungridded(node, (what, say) => missAt(node)(what, say, 'approximated')), place)
-    return node.is === 'slot' ? spread(nameOf(node.takes)) : dressed(node, place)
+    if (node.is === 'grid') return rootOf(flat(node), place)
+    return node.is === 'slot' ? spread(nameOf(node.takes)) : dressed(node.is === 'column' ? unshared(node) : node, place)
   }
   function viewOf(whole: Node, place: Place, isSoft = false): Dart {
     // What it is given has a room of its own at each of its places.
     if (whole.is === 'slot') { const { room, ...its } = place; slots.set(whole.takes, its); return spread(nameOf(whole.takes)) }
-    const isUse = whole.use?.is !== undefined, node = whole.is === 'grid' && !isUse ? ungridded(whole, (what, say) => missAt(whole)(what, say, 'approximated')) : whole, [its, around] = placing(node, place, isSoft)
+    const isUse = whole.use?.is !== undefined, node = whole.is === 'grid' && !isUse ? flat(whole) : whole, [its, around] = placing(node, place, isSoft)
     const alone = isUse || isApart(node.apart) || node.over.length || node.under.length ? undefined : aloneIn(node, its)
     if (alone) return viewOf(alone, place, isSoft)
     const from = kept.length, body = rootOf(node, its)

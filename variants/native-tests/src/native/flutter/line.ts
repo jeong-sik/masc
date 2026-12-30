@@ -38,12 +38,21 @@ class Line extends MultiChildRenderObjectWidget {
   RenderLine createRenderObject(BuildContext context) => RenderLine(_how);
 
   @override
-  void updateRenderObject(BuildContext context, RenderLine renderObject) => renderObject.how = _how;
+  void updateRenderObject(BuildContext context, RenderLine renderObject) =>
+      renderObject.how = _how;
 }
 
 /// What something in a [Line] asks for, where that is not to be as wide as what it holds.
 class Flexed extends ParentDataWidget<LineParentData> {
-  const Flexed({super.key, this.grow = 0, this.from, this.part, this.more = 0, this.across, required super.child});
+  const Flexed({
+    super.key,
+    this.grow = 0,
+    this.from,
+    this.part,
+    this.more = 0,
+    this.across,
+    required super.child,
+  });
 
   /// Its share of what is left.
   final double grow;
@@ -61,7 +70,13 @@ class Flexed extends ParentDataWidget<LineParentData> {
   @override
   void applyParentData(RenderObject renderObject) {
     final data = renderObject.parentData! as LineParentData;
-    final claim = (grow: grow, from: from, part: part, more: more, across: across);
+    final claim = (
+      grow: grow,
+      from: from,
+      part: part,
+      more: more,
+      across: across,
+    );
     if (data.claim == claim) return;
     data.claim = claim;
     renderObject.parent?.markNeedsLayout();
@@ -78,7 +93,13 @@ typedef LineHow = ({
   MainAxisAlignment along,
   CrossAxisAlignment across,
 });
-typedef Claim = ({double grow, double? from, double? part, double more, CrossAxisAlignment? across});
+typedef Claim = ({
+  double grow,
+  double? from,
+  double? part,
+  double more,
+  CrossAxisAlignment? across,
+});
 
 class LineParentData extends ContainerBoxParentData<RenderBox> {
   Claim claim = (grow: 0, from: null, part: null, more: 0, across: null);
@@ -117,12 +138,16 @@ class RenderLine extends RenderBox
 
   @override
   void setupParentData(RenderBox child) {
-    if (child.parentData is! LineParentData) child.parentData = LineParentData();
+    if (child.parentData is! LineParentData) {
+      child.parentData = LineParentData();
+    }
   }
 
   double _baseOf(RenderBox box, Claim claim, double room) {
     final part = claim.part;
-    if (part != null && room.isFinite) return math.max(0.0, room * part + claim.more);
+    if (part != null && room.isFinite) {
+      return math.max(0.0, room * part + claim.more);
+    }
     return claim.from ?? box.getMaxIntrinsicWidth(double.infinity);
   }
 
@@ -160,7 +185,10 @@ class RenderLine extends RenderBox
       return;
     }
     // Nothing gets narrower than its longest word. What one keeps for that the others have to give.
-    final least = {for (final one in row) one: math.min(one.base, one.box.getMinIntrinsicWidth(double.infinity))};
+    final least = {
+      for (final one in row)
+        one: math.min(one.base, one.box.getMinIntrinsicWidth(double.infinity)),
+    };
     final open = [...row];
     while (open.isNotEmpty) {
       final missing = row.fold(-room, (sum, one) => sum + one.width);
@@ -215,7 +243,8 @@ class RenderLine extends RenderBox
           final own = BoxConstraints(minWidth: one.width, maxWidth: one.width);
           one.height = layout(one.box, own).height;
           if (_acrossOf(one) == CrossAxisAlignment.baseline) {
-            one.line = lineOf(one.box, own, TextBaseline.alphabetic) ?? one.height;
+            one.line =
+                lineOf(one.box, own, TextBaseline.alphabetic) ?? one.height;
             above = math.max(above, one.line);
             below = math.max(below, one.height - one.line);
           }
@@ -227,17 +256,28 @@ class RenderLine extends RenderBox
     }
     // One line alone is as high as all of it.
     if (rows.length == 1) heights[0] = constraints.constrainHeight(heights[0]);
-    double longOf(List<_Piece> row) => row.fold(how.spacing * (row.length - 1), (sum, one) => sum + one.width);
+    double longOf(List<_Piece> row) =>
+        row.fold(how.spacing * (row.length - 1), (sum, one) => sum + one.width);
     final widest = rows.fold(0.0, (most, row) => math.max(most, longOf(row)));
-    final isWhole = room.isFinite && (how.size == MainAxisSize.max || rows.length > 1);
+    final isWhole =
+        room.isFinite && (how.size == MainAxisSize.max || rows.length > 1);
     final between = how.runSpacing ?? 0.0;
     final size = constraints.constrain(
-      Size(isWhole ? room : widest, heights.fold(between * math.max(rows.length - 1, 0), (sum, one) => sum + one)),
+      Size(
+        isWhole ? room : widest,
+        heights.fold(
+          between * math.max(rows.length - 1, 0),
+          (sum, one) => sum + one,
+        ),
+      ),
     );
     final placed = <(_Piece, Offset)>[];
     var y = 0.0;
     for (final (i, row) in rows.indexed) {
-      final (first, more) = _spread(math.max(0.0, size.width - longOf(row)), row.length);
+      final (first, more) = _spread(
+        math.max(0.0, size.width - longOf(row)),
+        row.length,
+      );
       var x = first;
       for (final one in row) {
         final down = switch (_acrossOf(one)) {
@@ -248,7 +288,10 @@ class RenderLine extends RenderBox
           CrossAxisAlignment.stretch => 0.0,
         };
         if (_acrossOf(one) == CrossAxisAlignment.stretch) {
-          layout(one.box, BoxConstraints.tightFor(width: one.width, height: heights[i]));
+          layout(
+            one.box,
+            BoxConstraints.tightFor(width: one.width, height: heights[i]),
+          );
           one.height = heights[i];
         }
         placed.add((one, Offset(x, y + down)));
@@ -261,7 +304,11 @@ class RenderLine extends RenderBox
 
   @override
   void performLayout() {
-    final (:size, :placed) = _lay(constraints, ChildLayoutHelper.layoutChild, ChildLayoutHelper.getBaseline);
+    final (:size, :placed) = _lay(
+      constraints,
+      ChildLayoutHelper.layoutChild,
+      ChildLayoutHelper.getBaseline,
+    );
     this.size = size;
     for (final (one, at) in placed) {
       (one.box.parentData! as LineParentData).offset = at;
@@ -269,19 +316,31 @@ class RenderLine extends RenderBox
   }
 
   @override
-  Size computeDryLayout(covariant BoxConstraints constraints) =>
-      _lay(constraints, ChildLayoutHelper.dryLayoutChild, ChildLayoutHelper.getDryBaseline).size;
+  Size computeDryLayout(covariant BoxConstraints constraints) => _lay(
+    constraints,
+    ChildLayoutHelper.dryLayoutChild,
+    ChildLayoutHelper.getDryBaseline,
+  ).size;
 
   @override
-  double? computeDryBaseline(covariant BoxConstraints constraints, TextBaseline baseline) {
-    final (:placed, size: _) = _lay(constraints, ChildLayoutHelper.dryLayoutChild, ChildLayoutHelper.getDryBaseline);
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) {
+    final (:placed, size: _) = _lay(
+      constraints,
+      ChildLayoutHelper.dryLayoutChild,
+      ChildLayoutHelper.getDryBaseline,
+    );
     double? highest;
     for (final (one, at) in placed) {
       final own = _acrossOf(one) == CrossAxisAlignment.stretch
           ? BoxConstraints.tightFor(width: one.width, height: one.height)
           : BoxConstraints(minWidth: one.width, maxWidth: one.width);
       final line = one.box.getDryBaseline(own, baseline);
-      if (line != null) highest = math.min(highest ?? double.infinity, at.dy + line);
+      if (line != null) {
+        highest = math.min(highest ?? double.infinity, at.dy + line);
+      }
     }
     return highest;
   }
@@ -292,9 +351,15 @@ class RenderLine extends RenderBox
 
   @override
   double computeMinIntrinsicWidth(double height) {
-    final all = [for (final box in getChildrenAsList()) box.getMinIntrinsicWidth(double.infinity)];
+    final all = [
+      for (final box in getChildrenAsList())
+        box.getMinIntrinsicWidth(double.infinity),
+    ];
     if (how.runSpacing != null) return all.fold(0.0, math.max);
-    return all.fold(how.spacing * math.max(all.length - 1, 0), (sum, one) => sum + one);
+    return all.fold(
+      how.spacing * math.max(all.length - 1, 0),
+      (sum, one) => sum + one,
+    );
   }
 
   @override
@@ -302,23 +367,28 @@ class RenderLine extends RenderBox
     var sum = how.spacing * math.max(childCount - 1, 0);
     for (final box in getChildrenAsList()) {
       final claim = (box.parentData! as LineParentData).claim;
-      final own = claim.grow > 0 || claim.from == null ? box.getMaxIntrinsicWidth(double.infinity) : 0.0;
+      final own = claim.grow > 0 || claim.from == null
+          ? box.getMaxIntrinsicWidth(double.infinity)
+          : 0.0;
       sum += math.max(own, claim.from ?? 0.0);
     }
     return sum;
   }
 
   @override
-  double computeMinIntrinsicHeight(double width) => computeMaxIntrinsicHeight(width);
+  double computeMinIntrinsicHeight(double width) =>
+      computeMaxIntrinsicHeight(width);
 
   @override
-  double computeMaxIntrinsicHeight(double width) => getDryLayout(BoxConstraints(maxWidth: width)).height;
+  double computeMaxIntrinsicHeight(double width) =>
+      getDryLayout(BoxConstraints(maxWidth: width)).height;
 
   @override
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
       defaultHitTestChildren(result, position: position);
 
   @override
-  void paint(PaintingContext context, Offset offset) => defaultPaint(context, offset);
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
 }
 `

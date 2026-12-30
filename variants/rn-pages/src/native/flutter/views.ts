@@ -44,7 +44,9 @@ class Screen extends StatelessWidget {
     final ends = this.ends;
     final page = SafeArea(child: child);
     Widget staying(List<Widget> all) => Positioned.fill(
-      child: SafeArea(child: Stack(clipBehavior: Clip.none, children: all)),
+      child: SafeArea(
+        child: Stack(clipBehavior: Clip.none, children: all),
+      ),
     );
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
@@ -61,8 +63,14 @@ class Screen extends StatelessWidget {
               ),
             if (under.isNotEmpty) staying(under),
             Padding(
-              padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-              child: SingleChildScrollView(child: ends == null ? page : ColoredBox(color: ground, child: page)),
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(context).bottom,
+              ),
+              child: SingleChildScrollView(
+                child: ends == null
+                    ? page
+                    : ColoredBox(color: ground, child: page),
+              ),
             ),
             if (over.isNotEmpty) staying(over),
           ],
@@ -74,7 +82,13 @@ class Screen extends StatelessWidget {
 
 /// Something to press. Without [onTap] it does nothing yet.
 class Press extends StatelessWidget {
-  const Press({super.key, this.onTap, this.isLink = false, this.label, required this.child});
+  const Press({
+    super.key,
+    this.onTap,
+    this.isLink = false,
+    this.label,
+    required this.child,
+  });
 
   final VoidCallback? onTap;
   final bool isLink;
@@ -91,13 +105,23 @@ class Press extends StatelessWidget {
     label: label,
     excludeSemantics: label != null,
     onTap: label == null ? null : onTap,
-    child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, child: child),
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: child,
+    ),
   );
 }
 
 /// A part of the screen that its title opens and closes.
 class Folds extends StatefulWidget {
-  const Folds({super.key, required this.title, this.isOpen = false, this.spacing = 0, required this.children});
+  const Folds({
+    super.key,
+    required this.title,
+    this.isOpen = false,
+    this.spacing = 0,
+    required this.children,
+  });
 
   final Widget title;
   final bool isOpen;
@@ -167,7 +191,11 @@ class Tick extends StatelessWidget {
 }
 
 class _TickPainter extends CustomPainter {
-  const _TickPainter({required this.isOn, required this.isRound, required this.tint});
+  const _TickPainter({
+    required this.isOn,
+    required this.isRound,
+    required this.tint,
+  });
 
   final bool isOn;
   final bool isRound;
@@ -176,7 +204,10 @@ class _TickPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final unit = size.shortestSide / 13;
-    canvas.translate((size.width - 13 * unit) / 2, (size.height - 13 * unit) / 2);
+    canvas.translate(
+      (size.width - 13 * unit) / 2,
+      (size.height - 13 * unit) / 2,
+    );
     canvas.scale(unit);
     final ink = Paint()..color = isOn ? tint : const Color(0xFF767676);
     final white = Paint()..color = const Color(0xFFFFFFFF);
@@ -188,7 +219,10 @@ class _TickPainter extends CustomPainter {
       return;
     }
     RRect box(double from, double side, double corner) =>
-        RRect.fromRectAndRadius(Rect.fromLTWH(from, from, side, side), Radius.circular(corner));
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(from, from, side, side),
+          Radius.circular(corner),
+        );
     canvas.drawRRect(box(0, 13, 2), ink);
     if (isOn) {
       final hook = Path()
@@ -208,7 +242,9 @@ class _TickPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_TickPainter oldDelegate) =>
-      oldDelegate.isOn != isOn || oldDelegate.isRound != isRound || oldDelegate.tint != tint;
+      oldDelegate.isOn != isOn ||
+      oldDelegate.isRound != isRound ||
+      oldDelegate.tint != tint;
 }
 
 /// Turned, larger or smaller, and moved from where it stands.
@@ -258,15 +294,21 @@ abstract class RenderFitted<T> extends RenderShiftedBox {
   }
 
   BoxConstraints roomIn(BoxConstraints constraints);
-  Size sizeOf(Size held, BoxConstraints constraints) => constraints.constrain(held);
+  Size sizeOf(Size held, BoxConstraints constraints) =>
+      constraints.constrain(held);
   Offset placeOf(Size held, Size size) => Offset.zero;
 
   @override
-  Size computeDryLayout(covariant BoxConstraints constraints) =>
-      sizeOf(child?.getDryLayout(roomIn(constraints)) ?? Size.zero, constraints);
+  Size computeDryLayout(covariant BoxConstraints constraints) => sizeOf(
+    child?.getDryLayout(roomIn(constraints)) ?? Size.zero,
+    constraints,
+  );
 
   @override
-  double? computeDryBaseline(covariant BoxConstraints constraints, TextBaseline baseline) {
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) {
     final child = this.child;
     if (child == null) return null;
     final room = roomIn(constraints);
@@ -296,10 +338,12 @@ class Closer extends SingleChildRenderObjectWidget {
   final EdgeInsets padding;
 
   @override
-  RenderCloser createRenderObject(BuildContext context) => RenderCloser(padding);
+  RenderCloser createRenderObject(BuildContext context) =>
+      RenderCloser(padding);
 
   @override
-  void updateRenderObject(BuildContext context, RenderCloser renderObject) => renderObject.how = padding;
+  void updateRenderObject(BuildContext context, RenderCloser renderObject) =>
+      renderObject.how = padding;
 }
 
 class RenderCloser extends RenderFitted<EdgeInsets> {
@@ -309,48 +353,79 @@ class RenderCloser extends RenderFitted<EdgeInsets> {
   BoxConstraints roomIn(BoxConstraints constraints) => constraints.deflate(how);
 
   @override
-  Size sizeOf(Size held, BoxConstraints constraints) =>
-      constraints.constrain(Size(held.width + how.horizontal, held.height + how.vertical));
+  Size sizeOf(Size held, BoxConstraints constraints) => constraints.constrain(
+    Size(held.width + how.horizontal, held.height + how.vertical),
+  );
 
   @override
   Offset placeOf(Size held, Size size) => how.topLeft;
 
   @override
-  double computeMinIntrinsicWidth(double height) =>
-      math.max(0.0, super.computeMinIntrinsicWidth(math.max(0.0, height - how.vertical)) + how.horizontal);
+  double computeMinIntrinsicWidth(double height) => math.max(
+    0.0,
+    super.computeMinIntrinsicWidth(math.max(0.0, height - how.vertical)) +
+        how.horizontal,
+  );
 
   @override
-  double computeMaxIntrinsicWidth(double height) =>
-      math.max(0.0, super.computeMaxIntrinsicWidth(math.max(0.0, height - how.vertical)) + how.horizontal);
+  double computeMaxIntrinsicWidth(double height) => math.max(
+    0.0,
+    super.computeMaxIntrinsicWidth(math.max(0.0, height - how.vertical)) +
+        how.horizontal,
+  );
 
   @override
-  double computeMinIntrinsicHeight(double width) =>
-      math.max(0.0, super.computeMinIntrinsicHeight(math.max(0.0, width - how.horizontal)) + how.vertical);
+  double computeMinIntrinsicHeight(double width) => math.max(
+    0.0,
+    super.computeMinIntrinsicHeight(math.max(0.0, width - how.horizontal)) +
+        how.vertical,
+  );
 
   @override
-  double computeMaxIntrinsicHeight(double width) =>
-      math.max(0.0, super.computeMaxIntrinsicHeight(math.max(0.0, width - how.horizontal)) + how.vertical);
+  double computeMaxIntrinsicHeight(double width) => math.max(
+    0.0,
+    super.computeMaxIntrinsicHeight(math.max(0.0, width - how.horizontal)) +
+        how.vertical,
+  );
 }
 
 /// Takes a part of a side, and so much more than that.
 class Part extends SingleChildRenderObjectWidget {
-  const Part({super.key, this.width, this.height, this.moreWidth = 0, this.moreHeight = 0, super.child});
+  const Part({
+    super.key,
+    this.width,
+    this.height,
+    this.moreWidth = 0,
+    this.moreHeight = 0,
+    super.child,
+  });
 
   final double? width;
   final double? height;
   final double moreWidth;
   final double moreHeight;
 
-  PartHow get _how => (width: width, height: height, moreWidth: moreWidth, moreHeight: moreHeight);
+  PartHow get _how => (
+    width: width,
+    height: height,
+    moreWidth: moreWidth,
+    moreHeight: moreHeight,
+  );
 
   @override
   RenderPart createRenderObject(BuildContext context) => RenderPart(_how);
 
   @override
-  void updateRenderObject(BuildContext context, RenderPart renderObject) => renderObject.how = _how;
+  void updateRenderObject(BuildContext context, RenderPart renderObject) =>
+      renderObject.how = _how;
 }
 
-typedef PartHow = ({double? width, double? height, double moreWidth, double moreHeight});
+typedef PartHow = ({
+  double? width,
+  double? height,
+  double moreWidth,
+  double moreHeight,
+});
 
 class RenderPart extends RenderFitted<PartHow> {
   RenderPart(super.how);
@@ -358,7 +433,9 @@ class RenderPart extends RenderFitted<PartHow> {
   @override
   BoxConstraints roomIn(BoxConstraints constraints) {
     double? told(double? part, double more, double whole) =>
-        part == null || !whole.isFinite ? null : math.max(0.0, whole * part + more);
+        part == null || !whole.isFinite
+        ? null
+        : math.max(0.0, whole * part + more);
     final wide = told(how.width, how.moreWidth, constraints.maxWidth);
     final high = told(how.height, how.moreHeight, constraints.maxHeight);
     return BoxConstraints(
@@ -372,7 +449,14 @@ class RenderPart extends RenderFitted<PartHow> {
 
 /// Parts of the box around something: how far it stands from a side of that, or how large it is.
 class Parts {
-  const Parts({this.left = 0, this.top = 0, this.right = 0, this.bottom = 0, this.width = 0, this.height = 0});
+  const Parts({
+    this.left = 0,
+    this.top = 0,
+    this.right = 0,
+    this.bottom = 0,
+    this.width = 0,
+    this.height = 0,
+  });
 
   final double left;
   final double top;
@@ -418,12 +502,20 @@ class Pinned extends SingleChildRenderObjectWidget {
   RenderPinned createRenderObject(BuildContext context) => RenderPinned(_how);
 
   @override
-  void updateRenderObject(BuildContext context, RenderPinned renderObject) => renderObject.how = _how;
+  void updateRenderObject(BuildContext context, RenderPinned renderObject) =>
+      renderObject.how = _how;
 }
 
 /// So far, and such a part of a side.
 typedef Far = (double? fixed, double part);
-typedef PinnedHow = ({Far left, Far top, Far right, Far bottom, Far width, Far height});
+typedef PinnedHow = ({
+  Far left,
+  Far top,
+  Far right,
+  Far bottom,
+  Far width,
+  Far height,
+});
 
 class RenderPinned extends RenderFitted<PinnedHow> {
   RenderPinned(super.how);
@@ -440,10 +532,19 @@ class RenderPinned extends RenderFitted<PinnedHow> {
     final right = _told(how.right, across);
     final top = _told(how.top, down);
     final bottom = _told(how.bottom, down);
-    final wide = _told(how.width, across) ?? (left != null && right != null ? across - left - right : null);
-    final high = _told(how.height, down) ?? (top != null && bottom != null ? down - top - bottom : null);
+    final wide =
+        _told(how.width, across) ??
+        (left != null && right != null ? across - left - right : null);
+    final high =
+        _told(how.height, down) ??
+        (top != null && bottom != null ? down - top - bottom : null);
     // However little is left beside it, it has room for its longest word.
-    final room = wide ?? math.max(across - (left ?? 0) - (right ?? 0), child?.getMinIntrinsicWidth(double.infinity) ?? 0.0);
+    final room =
+        wide ??
+        math.max(
+          across - (left ?? 0) - (right ?? 0),
+          child?.getMinIntrinsicWidth(double.infinity) ?? 0.0,
+        );
     return BoxConstraints(
       minWidth: math.max(0.0, wide ?? 0.0),
       maxWidth: math.max(0.0, room),
@@ -457,8 +558,10 @@ class RenderPinned extends RenderFitted<PinnedHow> {
 
   @override
   Offset placeOf(Size held, Size size) => Offset(
-    _told(how.left, size.width) ?? size.width - (_told(how.right, size.width) ?? 0) - held.width,
-    _told(how.top, size.height) ?? size.height - (_told(how.bottom, size.height) ?? 0) - held.height,
+    _told(how.left, size.width) ??
+        size.width - (_told(how.right, size.width) ?? 0) - held.width,
+    _told(how.top, size.height) ??
+        size.height - (_told(how.bottom, size.height) ?? 0) - held.height,
   );
 }
 `

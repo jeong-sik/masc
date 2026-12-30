@@ -23,14 +23,18 @@ function groupsOf(cells: readonly Cell[], from: 'column' | 'row', many: 'across'
   return groups
 }
 
+const isLoose = (track: Track): boolean => track.is === 'hug' || (track.is === 'fill' && !track.share)
+const isOneRow = ({ cells }: Grid): boolean => new Set(cells.map(cell => cell.row)).size < 2
+/** Whether each of its columns is as wide as what stands in it, and stays as wide as that came out on this frame. */
+export const staysIn = (grid: Grid): readonly boolean[] => grid.columns.map(track => !isOneRow(grid) && isLoose(track) && (track.is === 'hug' || grid.columns.some(isShare)))
+
 /** The columns by sizes that are the same in every row. */
-function settled({ columns, came, cells }: Grid, say: Say): readonly Track[] {
-  const isOneRow = new Set(cells.map(cell => cell.row)).size < 2, hasShares = columns.some(isShare)
-  if (isOneRow) return columns.map(track => (track.is !== 'fill' || track.share ? track : hasShares ? { is: 'hug' } : FILLS_FROM_CONTENT))
-  const isLoose = (track: Track) => track.is === 'hug' || (track.is === 'fill' && !track.share)
+function settled(grid: Grid, say: Say): readonly Track[] {
+  const { columns, came } = grid, hasShares = columns.some(isShare), stays = staysIn(grid)
+  if (isOneRow(grid)) return columns.map(track => (track.is !== 'fill' || track.share ? track : hasShares ? { is: 'hug' } : FILLS_FROM_CONTENT))
   // One alone has all the room there is.
   if (columns.some(track => isLoose(track) && (track.is === 'hug' || columns.length > 1))) say('columns that are as wide as what stands in them', 'They stay as wide as they came out on this frame.')
-  return columns.map((track, i) => (!isLoose(track) ? track : track.is === 'fill' && !hasShares ? { is: 'fill', share: came[i] ?? 1 } : { is: 'fixed', px: came[i] ?? 0 }))
+  return columns.map((track, i) => (stays[i] ? { is: 'fixed', px: came[i] ?? 0 } : isLoose(track) ? { is: 'fill', share: came[i] ?? 1 } : track))
 }
 
 /** What some columns beside each other take of a row, with the room between them. */

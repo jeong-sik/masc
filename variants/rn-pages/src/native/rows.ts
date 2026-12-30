@@ -1,6 +1,6 @@
 // Things beside each other, and above each other, that give way to each other in
 // a browser. A toolkit whose rows ask one after the other has to know of them.
-import type { Node, Part, Stack, Words } from './screen.ts'
+import { HUGS, type Node, type Part, type Stack, type Words } from './screen.ts'
 import { isFill, kidsOf } from './seen.ts'
 
 /** It has words that took more than one line, so its width was not its own to choose. */
@@ -11,6 +11,13 @@ export const canBreak = (node: Node): boolean => (node.is === 'words' ? hasBreak
 
 /** Things above each other that share what is left of a height, some of them on top of what they need. In the column of a toolkit they would all be as high as each other. */
 export const isHeaped = ({ is, kids }: Stack): boolean => { const all = kids.flatMap(kid => (isFill(kid.height) ? [kid.height.from] : [])); return is === 'column' && all.length > 1 && all.includes('content') }
+
+const NEARLY = 0.5
+/** Things above each other share what is left of the least height that holds them. Where they are higher than that together nothing is, and each is as high as what it holds. */
+export const unshared = (column: Stack): Stack => {
+  const { is, height, least, at, kids } = column
+  return is === 'column' && height.is === 'hug' && least.height !== undefined && at !== undefined && at.h > least.height + NEARLY ? { ...column, kids: kids.map((kid): Node => (isFill(kid.height) ? { ...kid, height: HUGS } : kid)) } : column
+}
 
 /** What it has before the room is shared. */
 export const baseOf = ({ width, pad, apart }: Node): 'content' | number | Part => { const from = isFill(width) ? width.from ?? 0 : 0, beside = apart.left + apart.right; return typeof from === 'number' ? Math.max(from, pad.left + pad.right) + beside : from }

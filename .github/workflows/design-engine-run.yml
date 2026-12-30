@@ -27,6 +27,8 @@ jobs:
           - { os: ubuntu-24.04, what: flutter-pages }
           - { os: ubuntu-24.04, what: native-tests }
           - { os: ubuntu-24.04, what: rn-pages }
+          - { os: ubuntu-24.04, what: flutter-phones }
+          - { os: macos-26, what: flutter-phones }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

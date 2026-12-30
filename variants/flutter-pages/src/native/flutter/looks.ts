@@ -1,17 +1,21 @@
 // What something wears, as the decorations of a Container. One BoxDecoration has
 // a colour or a gradient, a picture on that, and lines around it. What is more
 // than that, or what Flutter does not draw by itself, comes in Layers.
+import type { Hex } from '../../colour.ts'
 import type { Area } from '../../eyes/layout.ts'
 import { number, thousandth } from '../code.ts'
+import { lying } from '../drawings.ts'
 import type { Corners, Edge, Edges, Fit, Look, Paint, Shade, Sides, Size, Stop } from '../screen.ts'
 import { NOWHERE } from '../screen.ts'
 import type { Miss } from '../styles.ts'
 import { type Dart, listed, made, px } from './code.ts'
 import type { Ink } from './theme.ts'
 
-/** `picture` is that file as Flutter reads it, and `drawing` the same for one that is an SVG. */
-export interface Paints { readonly ink: Ink; readonly picture: (file: string) => Dart; readonly drawing: (file: string) => Dart | undefined }
+/** `picture` is that file as Flutter reads it. It reads no SVG: one of those has its text in `svgs`, and is a `drawing`. */
+export interface Paints { readonly ink: Ink; readonly picture: (file: string) => Dart; readonly drawing: (file: string) => Dart; readonly svgs: ReadonlyMap<string, string> }
 export const fitOf = (fit: Fit): Dart => `BoxFit.${fit}`
+/** An SVG that fills a room of another shape still says itself how it lies there. */
+export const drawnFit = (svg: string, fit: Fit): Fit => (fit === 'fill' ? lying(svg).fit : fit)
 
 // -- Shapes --
 const round = (r: number): Dart => made('Radius.circular', {}, [px(r)])
@@ -30,9 +34,9 @@ const isCircle = (corners: Corners, at: Pick<Area, 'w' | 'h'> | undefined, isFix
 // -- Colours --
 const CLEAR = /^#[\da-f]{6}00$/
 /** A browser mixes a clear colour as if it had none, and Flutter goes through its red, green and blue. So it has those of its neighbours. */
-const cleared = (stops: readonly Stop[]): readonly Stop[] => stops.flatMap((stop, i) => {
+const cleared = (stops: readonly Stop[]): readonly Stop[] => stops.flatMap((stop, i): readonly Stop[] => {
   if (!CLEAR.test(stop.colour)) return [stop]
-  const beside = [stops[i - 1], stops[i + 1]].flatMap(one => (one && !CLEAR.test(one.colour) ? [`${one.colour.slice(0, 7)}00` as const] : []))
+  const beside = [stops[i - 1], stops[i + 1]].flatMap((one): readonly Hex[] => (one && !CLEAR.test(one.colour) ? [`#${one.colour.slice(1, 7)}00`] : []))
   return beside.length ? [...new Set(beside)].map(colour => ({ ...stop, colour })) : [stop]
 })
 const TOWARDS: Readonly<Record<number, readonly [begin: string, end: string]>> = { 0: ['bottomCenter', 'topCenter'], 90: ['centerLeft', 'centerRight'], 180: ['topCenter', 'bottomCenter'], 270: ['centerRight', 'centerLeft'] }
@@ -54,6 +58,8 @@ function givenBy(paint: Exclude<Paint, { is: 'tiles' }>, { ink, picture }: Paint
   if (paint.is === 'picture') return { image: made('DecorationImage', { image: picture(paint.picture), fit: fitOf(paint.fit) }) }
   return { gradient: gradientOf(paint, ink) }
 }
+/** What comes again and again in the end. */
+const pieceOf = (paint: Paint): Paint => (paint.is === 'tiles' ? pieceOf(paint.of) : paint)
 function tilesOf({ of, size, x, y, across, down }: Extract<Paint, { is: 'tiles' }>, paints: Paints, shape: Given, miss: Miss): Dart {
   if (of.is === 'tiles') return tilesOf(of, paints, shape, miss)
   if (size && of.is === 'picture' && (size.width.is === 'hug' || size.height.is === 'hug')) miss('a picture that comes again in a size that follows from its file', 'It is as large as the box on that side.', 'approximated')
@@ -94,7 +100,12 @@ export interface Worn {
 }
 /** `isFixed` is something that never comes out in another size. */
 export function wornBy({ ground, edges, corners, shades, cuts }: Look, at: Area | undefined, isFixed: boolean, paints: Paints, miss: Miss): Worn {
-  const { ink } = paints, low = ground.toReversed(), drawn = low.findIndex(one => one.is === 'picture' && paints.drawing(one.picture) !== undefined), under = drawn < 0 ? low : low.slice(0, drawn)
+  const { ink, svgs } = paints, isDrawing = (paint: Paint) => paint.is === 'picture' && svgs.has(paint.picture), low = ground.toReversed().filter(paint => {
+    if (paint.is !== 'tiles' || !isDrawing(pieceOf(paint))) return true
+    miss('a drawing that comes again and again', 'Flutter repeats a picture, and has no way to do so with an SVG.', 'dropped')
+    return false
+  })
+  const drawn = low.findIndex(isDrawing), under = drawn < 0 ? low : low.slice(0, drawn)
   const outer = shades.filter(s => !s.inside).toReversed(), inner = shades.filter(s => s.inside).toReversed(), radii = radiiOf(corners, at), lines = linesOf(edges, ink, radii !== undefined), isOpaque = covers(under[0])
   const shape: Given = { borderRadius: radii }, layers: { given: Record<string, Dart | undefined | false>; whole?: Dart }[] = [], over: typeof layers = []
   /** What a BoxDecoration draws after what this has can go into the same. */
@@ -122,8 +133,9 @@ export function wornBy({ ground, edges, corners, shades, cuts }: Look, at: Area 
     return second ? made('Layers', {}, [listed(each)]) : each[0]
   }
   const things = drawn < 0 ? [] : low.slice(drawn).map(paint => {
-    const its = paint.is === 'picture' ? paints.drawing(paint.picture) : undefined
-    return made('Positioned.fill', { child: its !== undefined && paint.is === 'picture' ? made('SvgPicture', { fit: paint.fit !== 'contain' && fitOf(paint.fit), excludeFromSemantics: 'true' }, [its]) : made('DecoratedBox', { decoration: paint.is === 'tiles' ? tilesOf(paint, paints, shape, miss) : made('BoxDecoration', { ...givenBy(paint, paints), ...shape }) }) })
+    if (paint.is !== 'picture' || !isDrawing(paint)) return made('Positioned.fill', { child: made('DecoratedBox', { decoration: paint.is === 'tiles' ? tilesOf(paint, paints, shape, miss) : made('BoxDecoration', { ...givenBy(paint, paints), ...shape }) }) })
+    const fit = drawnFit(svgs.get(paint.picture)!, paint.fit)
+    return made('Positioned.fill', { child: made('SvgPicture', { fit: fit !== 'contain' && fitOf(fit), excludeFromSemantics: 'true' }, [paints.drawing(paint.picture)]) })
   })
   const widths = Object.fromEntries(NAMES.map(side => [side, isAbove ? 0 : edges[side]?.width ?? 0])) as Record<Side, number>
   return { ...(layers.length ? { behind: written(layers)! } : {}), ...(over.length ? { above: written(over)! } : {}), ...(radii ? { corners: radii } : {}), kept: isAbove ? NOWHERE : widths, things }

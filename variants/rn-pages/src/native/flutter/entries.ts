@@ -15,8 +15,16 @@ class _OnMaterial extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final whole = Material(type: MaterialType.transparency, child: child);
-    if (Localizations.of<MaterialLocalizations>(context, MaterialLocalizations) != null) return whole;
-    return Localizations.override(context: context, delegates: GlobalMaterialLocalizations.delegates, child: whole);
+    final words = Localizations.of<MaterialLocalizations>(
+      context,
+      MaterialLocalizations,
+    );
+    if (words != null) return whole;
+    return Localizations.override(
+      context: context,
+      delegates: GlobalMaterialLocalizations.delegates,
+      child: whole,
+    );
   }
 }
 

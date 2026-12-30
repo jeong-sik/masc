@@ -52,12 +52,43 @@ export function linesIn(value: Dart): number {
   tall.set(value, all)
   return all
 }
+const isList = (value: Dart): value is Made => typeof value === 'object' && 'given' in value && !value.name && value.given.length > 0
+/** Where the one list is that a call is given, if that has no name and no more than one thing stands after it. It can begin right behind the name of the call. */
+function listIn({ name, given }: Made): number {
+  const at = given.findIndex(([, one]) => isList(one))
+  return name && at >= 0 && at >= given.length - 2 && !given[at]![0] && !given.slice(at + 1).some(([, one]) => isList(one)) ? at : -1
+}
+/** What the formatter of Dart takes for no reason to give something more lines. */
+const SMALL = /^(?:-?\d+(?:\.\d+)?|true|false|null)$/
+/** How many things with a name it is given, and how many are in those, how many lists it holds, and whether it takes several lines however short it is. */
+interface Held { readonly own: number; readonly inner: number; readonly lists: number; readonly isTall: boolean }
+const held = new WeakMap<Made, Held>()
+/** The formatter of Dart counts these, and gives a line of its own to each thing in a call that has names in names, and in a list that has lists or names. */
+function heldIn(value: Made): Held {
+  const known = held.get(value)
+  if (known) return known
+  const all = value.given.flatMap(([name, one]) => (typeof one === 'object' && 'given' in one ? [{ name, one, its: heldIn(one) }] : [])), sum = (of: (its: Held) => number) => all.reduce((n, { its }) => n + of(its), 0)
+  const own = value.name ? value.given.filter(([name, one]) => name && !(typeof one === 'string' && SMALL.test(one))).length : 0, inner = sum(its => its.own + its.inner), lists = sum(its => its.lists) + all.filter(({ one }) => isList(one)).length
+  const isTall = all.some(({ name, one }) => stands(one, name !== '')) || (value.name ? own > 0 && inner > 0 && own + inner > 2 && listIn(value) < 0 : lists > 0), found = { own, inner, lists, isTall }
+  held.set(value, found)
+  return found
+}
+/** Whether it takes several lines however short it is, as something that is given by a name or without one. */
+const stands = (value: Made, isNamed: boolean): boolean => heldIn(value).isTall || (isNamed && isList(value) && value.given.length > 1 && heldIn(value).inner > 0)
+
+interface Beside { readonly before?: string; readonly after?: string; readonly isConst?: boolean; readonly isNamed?: boolean; readonly deep?: number }
 /** The lines of a value that stands so far from the side, with what stands before it and after it. */
-export function written(value: Dart, { before = '', after = '', isConst = false, deep = 0 }: { readonly before?: string; readonly after?: string; readonly isConst?: boolean; readonly deep?: number } = {}): string[] {
+export function written(value: Dart, { before = '', after = '', isConst = false, isNamed = false, deep = 0 }: Beside = {}): string[] {
   const head = before + signOf(value, isConst), line = head + short(value) + after
-  if (typeof value !== 'object' || 'live' in value || !value.given.length || line.length + deep <= WIDE) return [line]
-  const [open, close] = endsOf(value)
-  return [head + open, ...value.given.flatMap(([name, one]) => indented(written(one, { before: name && `${name}: `, after: ',', isConst: value.isConst, deep: deep + STEP.length }))), close + after]
+  if (typeof value !== 'object' || 'live' in value || !value.given.length || (line.length + deep <= WIDE && !stands(value, isNamed))) return [line]
+  const [open, close] = endsOf(value), at = listIn(value)
+  if (at >= 0) {
+    const sayOf = ([name, one]: Made['given'][number]) => `${name && `${name}: `}${signOf(one, value.isConst)}${short(one)}`, first = value.given.slice(0, at), last = value.given.slice(at + 1)
+    const lines = written(value.given[at]![1], { before: head + open + first.map(one => `${sayOf(one)}, `).join(''), after: last.map(one => `, ${sayOf(one)}`).join('') + close + after, isConst: value.isConst, deep })
+    const isShort = [lines[0]!, lines.at(-1)!].every(line => line.length + deep <= WIDE), isFlat = ![...first, ...last].some(([name, one]) => typeof one === 'object' && 'given' in one && stands(one, name !== ''))
+    if (lines.length > 1 && isShort && isFlat) return lines
+  }
+  return [head + open, ...value.given.flatMap(([name, one]) => indented(written(one, { before: name && `${name}: `, after: ',', isConst: value.isConst, isNamed: name !== '', deep: deep + STEP.length }))), close + after]
 }
 /** `return …;` in a function that stands so far from the side. */
 export const returned = (value: Dart, deep: number): Code => written(value, { before: 'return ', after: ';', deep })

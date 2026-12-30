@@ -3,11 +3,15 @@
 import { type Dart, made, quoted, written } from './code.ts'
 
 /** `ko`, `zh-Hant` or `en-US`, as Flutter has them. */
-function localeOf(lang: string): Dart {
+function localeOf(lang: string): Dart | undefined {
   const [language = '', ...more] = lang.split('-'), script = more.find(one => /^[A-Za-z]{4}$/.test(one)), country = more.find(one => /^(?:[A-Za-z]{2}|\d{3})$/.test(one))
-  if (!/^[A-Za-z]{2,3}$/.test(language)) return 'null'
+  if (!/^[A-Za-z]{2,3}$/.test(language)) return undefined
   if (script) return made('Locale.fromSubtags', { languageCode: quoted(language.toLowerCase()), scriptCode: quoted(script[0]!.toUpperCase() + script.slice(1).toLowerCase()), countryCode: country !== undefined && quoted(country.toUpperCase()) })
   return made('Locale', {}, [quoted(language.toLowerCase()), ...(country ? [quoted(country.toUpperCase())] : [])])
+}
+function languageOf(lang: string): string {
+  const locale = localeOf(lang)
+  return locale === undefined ? 'const Locale? _language = null;' : written(locale, { before: 'const _language = ', after: ';', isConst: true }).join('\n')
 }
 /** `lang` is the language of the page, by which a phone chooses among the letters of a font. */
 export const lettersFor = (pack: string, lang: string): string => `// The words of the design, set as a browser sets them. This file goes with every screen of it.
@@ -17,7 +21,7 @@ import 'package:flutter/widgets.dart';
 import 'design_views.dart';
 
 /// The language of the design.
-${written(localeOf(lang), { before: 'const Locale? _language = ', after: ';', isConst: true }).join('\n')}
+${languageOf(lang)}
 
 /// The package that the fonts of the design are in.
 const _package = ${quoted(pack)};
@@ -32,7 +36,8 @@ class Face {
 }
 
 /// A number that a text shows, without a point where it needs none.
-String plain(double number) => number == number.truncateToDouble() ? number.toStringAsFixed(0) : '$number';
+String plain(double number) =>
+    number == number.truncateToDouble() ? number.toStringAsFixed(0) : '$number';
 
 /// How letters look. Those of a line stand in the middle of its height.
 TextStyle lettering(
@@ -101,10 +106,14 @@ class Run {
   final double raised;
 }
 
-const _wholes = r'\\p{Script=Hangul}\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}';
+const _wholes =
+    r'\\p{Script=Hangul}\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}';
 
 /// Where Flutter ends a line inside of a word of Korean, Chinese or Japanese.
-final _inside = RegExp('(?<=[$_wholes])(?=[\\\\p{L}\\\\p{N}])|(?<=[\\\\p{L}\\\\p{N}])(?=[$_wholes])', unicode: true);
+final _inside = RegExp(
+  '(?<=[$_wholes])(?=[\\\\p{L}\\\\p{N}])|(?<=[\\\\p{L}\\\\p{N}])(?=[$_wholes])',
+  unicode: true,
+);
 
 /// Between two letters it keeps them in one line. Nobody sees it.
 const _joiner = '\\u{2060}';
@@ -191,7 +200,9 @@ class Words extends StatelessWidget {
     final text = this.text;
     final runs = text == null ? this.runs : [Run(text)];
     final all = runs.map((run) => run.text).join();
-    final joints = byWord && !straight ? {for (final found in _inside.allMatches(all)) found.start} : const <int>{};
+    final joints = byWord && !straight
+        ? {for (final found in _inside.allMatches(all)) found.start}
+        : const <int>{};
     // The largest letters say where the line is that all of them stand on.
     var tallest = _styleOf(runs.first);
     var from = 0;
@@ -199,7 +210,11 @@ class Words extends StatelessWidget {
     for (final run in runs) {
       final style = _styleOf(run);
       if (style.fontSize! > tallest.fontSize!) tallest = style;
-      final cuts = [for (var i = 0; i < run.text.length; i++) if (joints.contains(from + i)) i, run.text.length];
+      final cuts = [
+        for (var i = 0; i < run.text.length; i++)
+          if (joints.contains(from + i)) i,
+        run.text.length,
+      ];
       from += run.text.length;
       var last = 0;
       final pieces = <String>[];
@@ -214,7 +229,11 @@ class Words extends StatelessWidget {
             baseline: TextBaseline.alphabetic,
             child: Transform.translate(
               offset: Offset(0, -run.raised),
-              child: Text(run.text, style: style, textScaler: TextScaler.noScaling),
+              child: Text(
+                run.text,
+                style: style,
+                textScaler: TextScaler.noScaling,
+              ),
             ),
           ),
         );
@@ -227,7 +246,11 @@ class Words extends StatelessWidget {
             style: style,
             children: [
               for (final (i, piece) in pieces.indexed) ...[
-                if (i > 0) const TextSpan(text: _joiner, style: TextStyle(letterSpacing: 0)),
+                if (i > 0)
+                  const TextSpan(
+                    text: _joiner,
+                    style: TextStyle(letterSpacing: 0),
+                  ),
                 TextSpan(text: piece),
               ],
             ],
@@ -247,7 +270,13 @@ class Words extends StatelessWidget {
       semanticsLabel: joints.isEmpty ? null : all,
     );
     if (straight) shown = _Straight(child: shown);
-    if (balanced) shown = _Balanced(align: align, line: MediaQuery.textScalerOf(context).scale(size) / size * line, child: shown);
+    if (balanced) {
+      shown = _Balanced(
+        align: align,
+        line: MediaQuery.textScalerOf(context).scale(size) / size * line,
+        child: shown,
+      );
+    }
     return heading ? Semantics(header: true, child: shown) : shown;
   }
 }
@@ -262,7 +291,8 @@ class _Straight extends SingleChildRenderObjectWidget {
 
 class _RenderStraight extends RenderProxyBox {
   @override
-  double computeMinIntrinsicWidth(double height) => computeMaxIntrinsicWidth(height);
+  double computeMinIntrinsicWidth(double height) =>
+      computeMaxIntrinsicWidth(height);
 }
 
 /// Has no line much shorter than the others.
@@ -273,7 +303,8 @@ class _Balanced extends SingleChildRenderObjectWidget {
   final double line;
 
   @override
-  RenderObject createRenderObject(BuildContext context) => _RenderBalanced((align: align, line: line));
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderBalanced((align: align, line: line));
 
   @override
   void updateRenderObject(BuildContext context, RenderObject renderObject) {
@@ -293,7 +324,8 @@ class _RenderBalanced extends RenderFitted<({TextAlign align, double line})> {
   BoxConstraints roomIn(BoxConstraints constraints) {
     final child = this.child;
     if (child == null || !constraints.hasBoundedWidth) return constraints;
-    double highIn(double width) => child.getDryLayout(BoxConstraints(maxWidth: width)).height;
+    double highIn(double width) =>
+        child.getDryLayout(BoxConstraints(maxWidth: width)).height;
     final high = highIn(constraints.maxWidth);
     if (_linesIn(high) < 2 || _linesIn(high) > _most) return constraints;
     var least = child.getMinIntrinsicWidth(double.infinity);
@@ -307,12 +339,19 @@ class _RenderBalanced extends RenderFitted<({TextAlign align, double line})> {
         most = width;
       }
     }
-    return BoxConstraints(minHeight: constraints.minHeight, maxWidth: most, maxHeight: constraints.maxHeight);
+    return BoxConstraints(
+      minHeight: constraints.minHeight,
+      maxWidth: most,
+      maxHeight: constraints.maxHeight,
+    );
   }
 
   @override
-  Size sizeOf(Size held, BoxConstraints constraints) =>
-      constraints.constrain(_linesIn(held.height) > 1 && constraints.hasBoundedWidth ? Size(constraints.maxWidth, held.height) : held);
+  Size sizeOf(Size held, BoxConstraints constraints) => constraints.constrain(
+    _linesIn(held.height) > 1 && constraints.hasBoundedWidth
+        ? Size(constraints.maxWidth, held.height)
+        : held,
+  );
 
   @override
   Offset placeOf(Size held, Size size) => Offset(switch (how.align) {

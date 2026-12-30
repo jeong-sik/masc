@@ -14,22 +14,28 @@ class Layers extends Decoration {
   final List<Decoration> all;
 
   @override
-  EdgeInsetsGeometry get padding =>
-      all.fold<EdgeInsetsGeometry>(EdgeInsets.zero, (sum, one) => sum.add(one.padding));
+  EdgeInsetsGeometry get padding => all.fold<EdgeInsetsGeometry>(
+    EdgeInsets.zero,
+    (sum, one) => sum.add(one.padding),
+  );
 
   @override
   bool get isComplex => all.any((one) => one.isComplex);
 
   @override
-  Path getClipPath(Rect rect, TextDirection textDirection) => all.first.getClipPath(rect, textDirection);
+  Path getClipPath(Rect rect, TextDirection textDirection) =>
+      all.first.getClipPath(rect, textDirection);
 
   @override
-  BoxPainter createBoxPainter([VoidCallback? onChanged]) => _LayersPainter(all, onChanged);
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) =>
+      _LayersPainter(all, onChanged);
 }
 
 class _LayersPainter extends BoxPainter {
   _LayersPainter(List<Decoration> all, super.onChanged)
-    : _painters = [for (final one in all) one.createBoxPainter(onChanged ?? () {})];
+    : _painters = [
+        for (final one in all) one.createBoxPainter(onChanged ?? () {}),
+      ];
 
   final List<BoxPainter> _painters;
 
@@ -60,10 +66,12 @@ abstract class _Shaped extends Decoration {
   RRect shapeOf(Rect rect) => (borderRadius ?? BorderRadius.zero).toRRect(rect);
 
   @override
-  Path getClipPath(Rect rect, TextDirection textDirection) => Path()..addRRect(shapeOf(rect));
+  Path getClipPath(Rect rect, TextDirection textDirection) =>
+      Path()..addRRect(shapeOf(rect));
 
   @override
-  BoxPainter createBoxPainter([VoidCallback? onChanged]) => _ShapedPainter(this);
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) =>
+      _ShapedPainter(this);
 }
 
 class _ShapedPainter extends BoxPainter {
@@ -80,7 +88,8 @@ class _ShapedPainter extends BoxPainter {
 }
 
 /// So far from what throws it something of a shadow can be seen.
-double _reachOf(BoxShadow shade) => shade.offset.distance + shade.spreadRadius.abs() + 2 * shade.blurRadius + 2;
+double _reachOf(BoxShadow shade) =>
+    shade.offset.distance + shade.spreadRadius.abs() + 2 * shade.blurRadius + 2;
 
 /// Shadows of something that can be seen through. They fall beside it only.
 class Falls extends _Shaped {
@@ -98,14 +107,18 @@ class Falls extends _Shaped {
         ..addRRect(shape),
     );
     for (final one in shades) {
-      canvas.drawRRect(shape.shift(one.offset).inflate(one.spreadRadius), one.toPaint());
+      canvas.drawRRect(
+        shape.shift(one.offset).inflate(one.spreadRadius),
+        one.toPaint(),
+      );
     }
   }
 }
 
 /// A shadow that falls into something from its edges.
 class InnerShade extends _Shaped {
-  const InnerShade(this.shade, {BorderRadius? borderRadius}) : super(borderRadius);
+  const InnerShade(this.shade, {BorderRadius? borderRadius})
+    : super(borderRadius);
 
   final BoxShadow shade;
 
@@ -141,7 +154,10 @@ class Dashes extends _Shaped {
         final many = math.max(2, (metric.length / (dash + gap)).round());
         for (var i = 0; i < many; i++) {
           final from = metric.length * i / many;
-          canvas.drawPath(metric.extractPath(from, from + dash), _inkOf(border.top));
+          canvas.drawPath(
+            metric.extractPath(from, from + dash),
+            _inkOf(border.top),
+          );
         }
       }
       return;
@@ -155,19 +171,40 @@ class Dashes extends _Shaped {
       final step = way / way.distance;
       final next = (way.distance - dash) / (many - 1);
       for (var i = 0; i < many; i++) {
-        canvas.drawLine(from + step * (next * i), from + step * (next * i + dash), _inkOf(side));
+        canvas.drawLine(
+          from + step * (next * i),
+          from + step * (next * i + dash),
+          _inkOf(side),
+        );
       }
     }
 
     double half(BorderSide side) => side.width / 2;
-    line(border.top, Offset(left, top + half(border.top)), Offset(right, top + half(border.top)));
-    line(border.right, Offset(right - half(border.right), top), Offset(right - half(border.right), bottom));
-    line(border.bottom, Offset(left, bottom - half(border.bottom)), Offset(right, bottom - half(border.bottom)));
-    line(border.left, Offset(left + half(border.left), top), Offset(left + half(border.left), bottom));
+    line(
+      border.top,
+      Offset(left, top + half(border.top)),
+      Offset(right, top + half(border.top)),
+    );
+    line(
+      border.right,
+      Offset(right - half(border.right), top),
+      Offset(right - half(border.right), bottom),
+    );
+    line(
+      border.bottom,
+      Offset(left, bottom - half(border.bottom)),
+      Offset(right, bottom - half(border.bottom)),
+    );
+    line(
+      border.left,
+      Offset(left + half(border.left), top),
+      Offset(left + half(border.left), bottom),
+    );
   }
 
-  static (double, double) _dashOf(BorderSide side) =>
-      side.width < 3 ? (3 * side.width, 2 * side.width) : (2 * side.width, side.width);
+  static (double, double) _dashOf(BorderSide side) => side.width < 3
+      ? (3 * side.width, 2 * side.width)
+      : (2 * side.width, side.width);
 
   static Paint _inkOf(BorderSide side) => Paint()
     ..color = side.color
@@ -224,16 +261,25 @@ class _TilesPainter extends BoxPainter {
   @override
   void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
     final whole = configuration.size!;
-    final one = Size(how.width ?? how.wide * whole.width, how.height ?? how.high * whole.height);
+    final one = Size(
+      how.width ?? how.wide * whole.width,
+      how.height ?? how.high * whole.height,
+    );
     if (one.width < 0.5 || one.height < 0.5) return;
     // The first of them begins at the edge, or before it.
-    final left = how.across ? how.x - (how.x / one.width).ceil() * one.width : how.x;
-    final top = how.down ? how.y - (how.y / one.height).ceil() * one.height : how.y;
+    final left = how.across
+        ? how.x - (how.x / one.width).ceil() * one.width
+        : how.x;
+    final top = how.down
+        ? how.y - (how.y / one.height).ceil() * one.height
+        : how.y;
     final columns = how.across ? ((whole.width - left) / one.width).ceil() : 1;
     final rows = how.down ? ((whole.height - top) / one.height).ceil() : 1;
     final same = configuration.copyWith(size: one);
     canvas.save();
-    canvas.clipRRect((how.borderRadius ?? BorderRadius.zero).toRRect(offset & whole));
+    canvas.clipRRect(
+      (how.borderRadius ?? BorderRadius.zero).toRRect(offset & whole),
+    );
     canvas.translate(offset.dx + left, offset.dy + top);
     for (var j = 0; j < rows; j++) {
       for (var i = 0; i < columns; i++) {
@@ -253,12 +299,21 @@ class _TilesPainter extends BoxPainter {
   }
 }
 
-List<Color> _faded(List<Color> colors, double opacity) => [for (final one in colors) one.withValues(alpha: opacity)];
-List<Color> _scaled(List<Color> colors, double factor) => [for (final one in colors) Color.lerp(null, one, factor)!];
+List<Color> _faded(List<Color> colors, double opacity) => [
+  for (final one in colors) one.withValues(alpha: opacity),
+];
+List<Color> _scaled(List<Color> colors, double factor) => [
+  for (final one in colors) Color.lerp(null, one, factor)!,
+];
 
 /// Colours along an angle: up at 0, and to the right at 90. With [every] they begin again after so much.
 class Slope extends Gradient {
-  const Slope(this.angle, {required super.colors, required super.stops, this.every});
+  const Slope(
+    this.angle, {
+    required super.colors,
+    required super.stops,
+    this.every,
+  });
 
   final double angle;
   final double? every;
@@ -281,15 +336,23 @@ class Slope extends Gradient {
   }
 
   @override
-  Slope scale(double factor) => Slope(angle, colors: _scaled(colors, factor), stops: stops, every: every);
+  Slope scale(double factor) =>
+      Slope(angle, colors: _scaled(colors, factor), stops: stops, every: every);
 
   @override
-  Slope withOpacity(double opacity) => Slope(angle, colors: _faded(colors, opacity), stops: stops, every: every);
+  Slope withOpacity(double opacity) =>
+      Slope(angle, colors: _faded(colors, opacity), stops: stops, every: every);
 }
 
 /// Colours outwards from a point, which is told as parts of the width and of the height, to the farthest corner.
 class Glow extends Gradient {
-  const Glow({required this.x, required this.y, this.isCircle = false, required super.colors, required super.stops});
+  const Glow({
+    required this.x,
+    required this.y,
+    this.isCircle = false,
+    required super.colors,
+    required super.stops,
+  });
 
   final double x;
   final double y;
@@ -297,25 +360,50 @@ class Glow extends Gradient {
 
   @override
   Shader createShader(Rect rect, {TextDirection? textDirection}) {
-    final centre = Offset(rect.left + rect.width * x, rect.top + rect.height * y);
+    final centre = Offset(
+      rect.left + rect.width * x,
+      rect.top + rect.height * y,
+    );
     final across = math.max(centre.dx - rect.left, rect.right - centre.dx);
     final down = math.max(centre.dy - rect.top, rect.bottom - centre.dy);
     if (isCircle || across <= 0) {
-      return ui.Gradient.radial(centre, math.max(0.01, Offset(across, down).distance), colors, stops);
+      return ui.Gradient.radial(
+        centre,
+        math.max(0.01, Offset(across, down).distance),
+        colors,
+        stops,
+      );
     }
     // One that is no circle has the shape of the box around it.
     final flat = Matrix4.translationValues(centre.dx, centre.dy, 0)
       ..multiply(Matrix4.diagonal3Values(1, down / across, 1))
       ..multiply(Matrix4.translationValues(-centre.dx, -centre.dy, 0));
-    return ui.Gradient.radial(centre, across * math.sqrt2, colors, stops, TileMode.clamp, flat.storage);
+    return ui.Gradient.radial(
+      centre,
+      across * math.sqrt2,
+      colors,
+      stops,
+      TileMode.clamp,
+      flat.storage,
+    );
   }
 
   @override
-  Glow scale(double factor) =>
-      Glow(x: x, y: y, isCircle: isCircle, colors: _scaled(colors, factor), stops: stops);
+  Glow scale(double factor) => Glow(
+    x: x,
+    y: y,
+    isCircle: isCircle,
+    colors: _scaled(colors, factor),
+    stops: stops,
+  );
 
   @override
-  Glow withOpacity(double opacity) =>
-      Glow(x: x, y: y, isCircle: isCircle, colors: _faded(colors, opacity), stops: stops);
+  Glow withOpacity(double opacity) => Glow(
+    x: x,
+    y: y,
+    isCircle: isCircle,
+    colors: _faded(colors, opacity),
+    stops: stops,
+  );
 }
 `

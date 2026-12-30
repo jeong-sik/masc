@@ -32,10 +32,13 @@ const HOMES: Readonly<Record<string, readonly string[]>> = {
   'told.dart': ['Told'],
 }
 const PACKAGES: Readonly<Record<string, readonly string[]>> = {
+  'package:flutter/rendering.dart': ['OverflowBoxFit'],
   'package:flutter/widgets.dart': ['AssetImage', 'Color', 'StatefulWidget', 'StatelessWidget'],
   'package:flutter_svg/flutter_svg.dart': ['SvgPicture', 'SvgStringLoader'],
 }
 
+/** A filter that has one of these is left out as a whole. */
+const UNDRAWN = /<(fe(?!(?:GaussianBlur|Offset|Merge|MergeNode)\b)\w+)/
 const REMARK = /^\s*\/\//, STRING = /'(?:[^'\\]|\\.)*'/g, NAME = /[A-Za-z_]\w*/g
 /** What stands in a string by its name. A sign that is only a letter there has another before it. */
 const PUT_IN = /(?<=(?:^|[^\\])(?:\\\\)*)\$(?:\{([^}]*)\}|(\w+))/g
@@ -54,14 +57,14 @@ export function flutterFiles({ name, screen, faces, named, svgs = new Map(), tel
   }
   const lose = (key: string, one: Loss) => lost.set(key, one)
   const missAt = ({ mark, is }: Node, own?: Component): Miss => (what, say, outcome = 'dropped') => { const one = { in: INSIDE + (own ? homeOf(own.part) : file), what: `${mark || own?.part || is}: ${what}`, outcome, say }; lose(JSON.stringify(one), one) }
-  const drawing = (file: string): Dart | undefined => { const svg = svgs.get(file); return svg === undefined ? undefined : `Drawings.${drawings.nameOf({ svg, called: file.replace(/\.\w+$/, ''), means: {} })}` }
+  const drawing = (file: string): Dart => `Drawings.${drawings.nameOf({ svg: svgs.get(file)!, called: file.replace(/\.\w+$/, ''), means: {} })}`
   const picture = (file: string): Dart => {
     if (!pictures.has(file)) pictures.set(file, pictureOnce(nameFor(file.replace(/\.\w+$/, '')) ?? 'picture'))
     if (/\.avif$/.test(file)) lose(file, { in: `pictures/${file}`, what: 'AVIF', outcome: 'approximated', say: 'Android shows it from version 12 on.' })
     return `Pictures.${pictures.get(file)}`
   }
   const names = { screen: `${type}Screen`, content: `${type}Content` }
-  const { page, kept, parts, held, groups } = writeScreen(screen, { face: theme.face, drawing: one => `Drawings.${drawings.nameOf(one)}`, paints: { ink: theme.ink, picture, drawing }, tells }, missAt, Object.values(names).flatMap(one => [one, `_${one}State`]))
+  const { page, kept, parts, held, groups } = writeScreen(screen, { face: theme.face, drawing: one => `Drawings.${drawings.nameOf(one)}`, paints: { ink: theme.ink, picture, drawing, svgs }, tells }, missAt, Object.values(names).flatMap(one => [one, `_${one}State`]))
   if (nodesOf(screen).some(({ means }) => means.link !== undefined)) lose('links', { in: INSIDE + file, what: 'where the links lead', outcome: 'dropped', say: 'Each does nothing yet when it is pressed. screen.json has their addresses.' })
   const whole = made('Screen', { ground: theme.ink(screen.ground), ends: screen.ends && theme.ink(screen.ends), isDark: isDark(screen.ground) && 'true', under: held.under.length > 0 && listed(held.under), over: held.over.length > 0 && listed(held.over), child: made(names.content, {}) })
   const code: Code = [
@@ -75,6 +78,7 @@ export function flutterFiles({ name, screen, faces, named, svgs = new Map(), tel
   const inside = new Map<string, Code>([[file, code], ...groups.map(({ part, drawn }) => [homeOf(part), drawn.flatMap((one, i) => [...(i ? [''] : []), ...widgetOf(one, tells)])] as const)]), themed = theme.code(), drawn = drawings.all()
   if (themed.length) inside.set('theme.dart', themed)
   if (pictures.size) inside.set('pictures.dart', holding('The pictures of this design.', 'Pictures', [...pictures].map(([file, name]) => [name, made('AssetImage', { package: quoted(pack) }, [quoted(`pictures/${file}`)])])))
+  for (const { name, svg } of drawn) { const what = UNDRAWN.exec(svg)?.[1]; if (what) lose(`${name}: a filter`, { in: `${INSIDE}drawings.dart`, what: `${name}: a filter`, outcome: 'dropped', say: `flutter_svg has no ${what}, and draws it without the filter.` }) }
   if (drawn.length) inside.set('drawings.dart', holding('The drawings of this design.', 'Drawings', drawn.map(({ name, svg }) => [name, made('SvgStringLoader', {}, [quoted(svg)])])))
   const own = Object.fromEntries(groups.map(({ part, drawn }) => [homeOf(part), drawn.map(one => one.component.name)])), used = new Set<string>()
   const withImports = (file: string, code: Code): string => {

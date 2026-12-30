@@ -2,12 +2,19 @@
 // and that can name a file as well.
 import { createHash } from 'node:crypto'
 import { naming } from './code.ts'
-import type { Drawing } from './screen.ts'
+import type { Drawing, End, Fit } from './screen.ts'
 
 /** What a drawing is said to be can also be its name, unless that is a sentence. */
 const SHORT = 16
 /** A file can be called that on any disk. */
 const FOR_A_FILE = /^[a-z][a-z\d]{0,39}$/i
+const ENDS = { Min: 'start', Mid: 'center', Max: 'end' } as const
+type Side = keyof typeof ENDS
+/** How a drawing lies in a room of another shape, as it says itself. */
+export function lying(svg: string): { readonly fit: Exclude<Fit, 'none'>; readonly x: End; readonly y: End } {
+  const said = /^<svg\b[^>]*?\spreserveAspectRatio="\s*([^"]*)"/.exec(svg)?.[1] ?? '', [, x = 'Mid', y = 'Mid'] = /^x(Min|Mid|Max)Y(Min|Mid|Max)/.exec(said) ?? []
+  return { fit: said.startsWith('none') ? 'fill' : /\bslice\b/.test(said) ? 'cover' : 'contain', x: ENDS[x as Side], y: ENDS[y as Side] }
+}
 export interface Drawings {
   readonly nameOf: (one: Pick<Drawing, 'svg' | 'called' | 'means'>) => string
   readonly all: () => readonly { readonly name: string; readonly svg: string }[]

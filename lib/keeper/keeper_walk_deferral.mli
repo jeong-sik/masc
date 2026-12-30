@@ -81,6 +81,7 @@ val go_back
   :  t option
   -> emit_runtime_manifest:emit_manifest
   -> tool_results_saved:(unit -> bool)
+  -> stated_paths:Runtime_candidate_standing.stated_path list
   -> failed_path
   -> unit
 

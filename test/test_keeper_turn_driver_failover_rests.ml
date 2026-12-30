@@ -694,13 +694,19 @@ let test_connection_failure_then_check () =
            else if String.equal id dns then Dispatch.turn contact
            else Dispatch.Rejected_before_dispatch) ids);
       let now = Unix.gettimeofday () in
-      List.iter (fun lane ->
+      List.iter (fun (lane : Keeper_walk_order.deferred_runtime_lane) ->
+        let held runtime_id =
+          List.exists (Runtime_candidate_standing.holds_runtime ~now ~runtime_id) lane.stated_paths
+        in
+        Alcotest.(check bool) "only the sibling's check can hold it"
+          (List.mem waiting ids) (held waiting);
+        Alcotest.(check bool) "no quota wait was invented for the count" false (held dns);
         match Masc.Keeper_direct_runtime_continuation.For_testing.retry_start ~now lane with
         | After_stall_interval at ->
           Alcotest.(check (float 0.)) "the interrupted request waits the configured interval"
             (now +. Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec ()) at
-        | Claimable_now | After_path_rest _ ->
-          Alcotest.fail "an interrupted preflight must not be immediately reclaimable")
+        | Claimable_now -> Alcotest.fail "a stalled preflight became immediately claimable"
+        | After_path_rest at -> Alcotest.failf "recovery followed another path's wait until %f" at)
         !deferred;
       result, List.map (fun lane -> lane.Keeper_walk_order.next_runtime_id) !deferred)
   in

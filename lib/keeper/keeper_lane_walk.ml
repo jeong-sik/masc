@@ -418,11 +418,18 @@ let settle walk progress ~idx called error =
   }
 ;;
 
-let go_back walk path =
+let waiting_paths progress waiting =
+  List.rev_append
+    (List.map snd progress.checked_waits_rev)
+    (List.map (fun (wait : _ Keeper_walk_standing.waiting) -> wait.path) waiting)
+;;
+
+let go_back walk progress waiting path =
   Keeper_walk_deferral.go_back
     walk.retry_deferral
     ~emit_runtime_manifest:walk.emit_runtime_manifest
     ~tool_results_saved:walk.tool_results_saved
+    ~stated_paths:(waiting_paths progress waiting)
     path
 ;;
 
@@ -446,11 +453,7 @@ let end_waiting
       (fun (wait : Keeper_runtime_walk_evidence.held) -> wait.runtime_id)
       (checked_waits @ held)
   in
-  let stated_paths =
-    List.rev_append
-      (List.map snd progress.checked_waits_rev)
-      (List.map (fun (wait : _ Keeper_walk_standing.waiting) -> wait.path) waiting)
-  in
+  let stated_paths = waiting_paths progress waiting in
   let lane_error =
     core_error_of_masc_internal_error
       (Provider_paths_waiting { runtime_id = first.runtime_id; release_at = first.until })
@@ -516,7 +519,7 @@ let end_on_last walk ~(before : progress) (failed : failed) waiting =
   | None, Some recovery, Some _ ->
     (* The check learned about this path alone. Recover once using the earlier
        attempt's own route, checkpoint and identity. *)
-    go_back walk recovery.retry_path;
+    go_back walk progress waiting recovery.retry_path;
     end_lane walk progress (with_waits recovery.retry_terminal)
   | None, None, (Some _ | None)
   | None, Some _, None ->
@@ -532,7 +535,7 @@ let end_on_last walk ~(before : progress) (failed : failed) waiting =
        else None
      with
      | None ->
-       go_back walk failed.path;
+       go_back walk progress waiting failed.path;
        end_lane walk progress terminal
      | Some first ->
        let probe_failure =
@@ -690,7 +693,7 @@ let rec ask walk progress ~idx candidate rest =
               ; retry_pacing =
                   (if Keeper_walk_deferral.stalled_before_input failed.path
                    then Keeper_walk_order.Stall_on_same_path else Follow_standing)
-              ; stated_paths = []
+              ; stated_paths = waiting_paths failed.progress waiting
               })
          walk.retry_deferral;
        end_here ()
@@ -700,7 +703,7 @@ let rec ask walk progress ~idx candidate rest =
           nobody could observe, a stalled stream that had shown text for
           example, that is still allowed. After an attempted effect it is not:
           the handler's result may not be saved. *)
-       go_back walk failed.path;
+       go_back walk failed.progress waiting failed.path;
        end_here ()
      | End_turn -> end_here ())
 ;;

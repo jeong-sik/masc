@@ -34,8 +34,8 @@ type deferred_runtime_lane =
         interval before the same path runs again. The durable retry stores
         the resulting [not_before]. A restored hint does not schedule again. *)
   ; stated_paths : Runtime_candidate_standing.stated_path list
-    (** Model paths of a zero-call walk which can be released by a
-        newer report. Restored hints have no in-process observations. *)
+    (** Paths held by a check or by a provider date, including siblings
+        of an interrupted count. Restored hints have no live observations. *)
   }
 
 (** What a candidate of the walk that resumes a hint is to the chain of turns

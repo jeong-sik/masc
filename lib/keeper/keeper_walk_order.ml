@@ -145,10 +145,23 @@ let resumed_walk_order ?keeper_name ~spill hint =
    the rest of every walk. The hint itself is kept, so a lane already resumed
    is resumed again from its hint. *)
 let resumed_runtime_lane ?keeper_name ~spill ~now hint =
-  match
+  let order =
     quota_ordered_runtime_ids ~now ~walk:Keeper_walk_owner.Every_mark_demotes
       (resumed_walk_order ?keeper_name ~spill hint)
-  with
+  in
+  (* A failed count demotes its path. A sibling checked later can then
+     appear first, even though the check itself supplied a release date.
+     Keep that evidence when looking for a genuinely callable alternative. *)
+  let order = match hint.retry_pacing, hint.stated_paths with
+    | Stall_on_same_path, (_ :: _ as waits) ->
+      let held runtime_id =
+        List.exists (Runtime_candidate_standing.holds_runtime ~now ~runtime_id) waits
+      in
+      let waiting, ready = List.partition held order in
+      ready @ waiting
+    | Follow_standing, _ | Stall_on_same_path, [] -> order
+  in
+  match order with
   | head :: rest -> { hint with resumed = Resumed { head; rest } }
   | [] -> hint
 ;;

@@ -143,6 +143,9 @@ let path_ready ~now path =
   Option.is_none (L.ModelPool.active lt now path.independent)
   && Option.is_none (captured_release ~now path)
 
+let holds_runtime ~now ~runtime_id path =
+  String.equal path.runtime_id runtime_id && not (path_ready ~now path)
+
 let walk_release ~now ~waiting_on ~release_at paths =
   (* Recompute the winner first. Seeding the choice with the old path
      would let a stale owner win a tie at the original deadline. *)

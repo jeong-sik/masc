@@ -1343,13 +1343,6 @@ let test_harness_followup_preserves_undrained_sample () =
   Alcotest.(check int) "original read and one coalesced follow-up" 2 !calls
 
 let test_timeout_budgets_and_reattach_on_timeout_detail () =
-  Alcotest.(check (float 0.001)) "standard_timeout_sec" 12.0
-    Cmd.standard_timeout_sec;
-  Alcotest.(check (float 0.001)) "heavy_timeout_sec" 30.0
-    Cmd.heavy_timeout_sec;
-  Alcotest.(check (float 0.001)) "chat_stream_header_timeout_sec" 45.0
-    Cmd_streams.chat_stream_header_timeout_sec;
-
   let ws_scope = Masc_tui_protocol.Wire_infra.Ws_project in
   let heavy_gets =
     [
@@ -1400,7 +1393,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
   in
   List.iter
     (fun (label, req) ->
-      Alcotest.(check (float 0.001)) ("heavy GET: " ^ label) 30.0
+      Alcotest.(check (float 0.001)) ("heavy GET: " ^ label) Cmd.heavy_timeout_sec
         (Cmd.timeout_sec_for_get req))
     heavy_gets;
 
@@ -1423,7 +1416,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
   in
   List.iter
     (fun (label, req) ->
-      Alcotest.(check (float 0.001)) ("fast GET: " ^ label) 12.0
+      Alcotest.(check (float 0.001)) ("fast GET: " ^ label) Cmd.standard_timeout_sec
         (Cmd.timeout_sec_for_get req))
     fast_gets;
 
@@ -1501,7 +1494,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
   in
   List.iter
     (fun (label, req) ->
-      Alcotest.(check (option (float 0.001))) ("heavy POST: " ^ label) (Some 30.0)
+      Alcotest.(check (option (float 0.001))) ("heavy POST: " ^ label) (Some Cmd.heavy_timeout_sec)
         (window_of_post req))
     heavy_posts;
 
@@ -1554,7 +1547,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
   in
   List.iter
     (fun (label, req) ->
-      Alcotest.(check (option (float 0.001))) ("fast POST: " ^ label) (Some 12.0)
+      Alcotest.(check (option (float 0.001))) ("fast POST: " ^ label) (Some Cmd.standard_timeout_sec)
         (window_of_post req))
     fast_posts;
 

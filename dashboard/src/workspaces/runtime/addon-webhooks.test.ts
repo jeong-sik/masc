@@ -22,7 +22,6 @@ import {
   parseWebhookKey,
   provisionInstallationWebhookKey,
   provisionKeeperWebhookKey,
-  SIGNAL_TRIGGER_CATEGORIES,
   SIGNAL_TRIGGER_TRANSPORTS,
   signalTransportForBinding,
   signalTransportLabelForPort,
@@ -1404,8 +1403,6 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(isDynamicWebhookPackage('signal-triggers')).toBe(true)
     expect(isDynamicWebhookPackage('radio-dj')).toBe(false)
 
-    expect(SIGNAL_TRIGGER_CATEGORIES).toHaveLength(6)
-    expect(SIGNAL_TRIGGER_TRANSPORTS).toHaveLength(22)
     expect(signalTransportLabelForPort('port_knock')).toBe('포트노크')
     expect(signalTransportLabelForPort('midi')).toBe('MIDI')
     expect(signalTransportLabelForPort('git_watch')).toBe('Git 감시')

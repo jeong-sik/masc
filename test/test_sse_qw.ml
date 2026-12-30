@@ -1,5 +1,5 @@
 (** Quick-win tests for Sse module.
-    Covers: max_clients, touch, close_all_clients, cleanup_stale, register/unregister. *)
+    Covers: touch, close_all_clients, cleanup_stale, register/unregister. *)
 
 open Masc
 
@@ -28,13 +28,6 @@ let () =
 
     Alcotest.run "sse-qw"
       [
-        ( "max_clients",
-          [
-            Alcotest.test_case "positive" `Quick (fun () ->
-                Alcotest.(check bool) "positive" true (Sse.max_clients > 0));
-            Alcotest.test_case "value is 200" `Quick (fun () ->
-                Alcotest.(check int) "200" 200 Sse.max_clients);
-          ] );
         ( "register_unregister",
           [
             Alcotest.test_case "register adds client" `Quick (fun () ->

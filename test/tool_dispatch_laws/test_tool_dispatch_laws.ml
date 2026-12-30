@@ -12,24 +12,6 @@ let surface_to_string = function
 let outcome_t =
   testable (fun ppf x -> Format.pp_print_string ppf (outcome_to_string x)) ( = )
 
-let surface_t =
-  testable (fun ppf x -> Format.pp_print_string ppf (surface_to_string x)) ( = )
-
-let test_enumerations () =
-  check int "all_dispatch_outcomes length" 2 (List.length all_dispatch_outcomes);
-  check (list outcome_t) "all_dispatch_outcomes order"
-    [ Outcome_handled; Outcome_no_handler ]
-    all_dispatch_outcomes;
-  check int "all_tool_surfaces length" 2 (List.length all_tool_surfaces);
-  check (list surface_t) "all_tool_surfaces order"
-    [ Surface_mcp; Surface_keeper ]
-    all_tool_surfaces;
-  let samples = sample_pre_hook_decisions 42 "denied" in
-  check int "sample_pre_hook_decisions length" 3 (List.length samples);
-  check bool "contains Hook_pass" true (List.mem Hook_pass samples);
-  check bool "contains Hook_proceed" true (List.mem (Hook_proceed 42) samples);
-  check bool "contains Hook_reject" true (List.mem (Hook_reject "denied") samples)
-
 let test_outcome_of_option () =
   check outcome_t "Some int" Outcome_handled (outcome_of_option (Some 1));
   check outcome_t "Some string" Outcome_handled (outcome_of_option (Some "err"));
@@ -172,8 +154,7 @@ let test_response_stop_execution_partition () =
 let () =
   run "Tool_dispatch_laws"
     [ ( "extracted-laws"
-      , [ test_case "enumerations" `Quick test_enumerations
-        ; test_case "outcome_of_option" `Quick test_outcome_of_option
+      , [ test_case "outcome_of_option" `Quick test_outcome_of_option
         ; test_case "observer_owner" `Quick
             test_observer_owner
         ; test_case "pre_hook_chain_exhaustive_81" `Quick

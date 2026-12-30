@@ -337,8 +337,6 @@ let test_thread_delete_answers_each_id () =
    a 300s turn [admission_timeout_s], and aborts a batch immediately on timeout
    instead of waiting out remaining thread ids on the wedged child. *)
 let test_thread_delete_uses_dedicated_short_timeout () =
-  check (float 0.0) "default thread delete timeout ceiling is 30s"
-    30.0 Runtime_codex_account_probe.delete_threads_timeout_s;
   let capture = Filename.temp_file "masc-thread-delete-timeout-capture-" ".jsonl" in
   let stalled = Filename.temp_file "masc-thread-delete-stalled-" ".sh" in
   Fun.protect

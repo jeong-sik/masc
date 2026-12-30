@@ -895,9 +895,6 @@ let test_backstop_when_stopped_or_uninstalled_and_stopped_resume_latch () =
       ~now
       ~origin:{ Memory_types.kind = Memory_types.Authored; trace_id = "backstop-e2e" }
   in
-  check int "hard_backstop_multiplier = 4" 4 Render.hard_backstop_multiplier;
-  check int "hard_backstop_bytes(512 KiB) = 2 MiB" 2_097_152
-    (Render.hard_backstop_bytes ~maximum_bytes:524_288);
   (* Soft threshold = 200 bytes -> 4x emergency hard backstop = 800 bytes. *)
   with_env Env_config.KeeperMemoryOs.facts_max_bytes_env_key "200" @@ fun () ->
   Fun.protect

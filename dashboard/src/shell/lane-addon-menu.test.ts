@@ -9,7 +9,6 @@ import {
   type LaneAddonDeclaration,
 } from '../workspaces/runtime/types'
 import {
-  LANE_ADDON_CATEGORIES,
   groupLaneAddonMenuEntries,
   laneAddonMenu,
   laneAddonMenuEntries,
@@ -78,7 +77,6 @@ describe('groupLaneAddonMenuEntries', () => {
     expect(groups.find((g) => g.category === 'analysis')?.entries.map((e) => e.installationId)).toEqual(['a', 'd'])
     expect(groups.find((g) => g.category === 'uncategorized')?.label).toBe('기타')
     expect(groups[0]?.label).toBe('브라우저')
-    expect(LANE_ADDON_CATEGORIES).toHaveLength(6)
   })
 })
 

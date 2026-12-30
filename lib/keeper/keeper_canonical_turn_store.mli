@@ -17,7 +17,7 @@
       atomically ([DELETE FROM canonical_turns WHERE seq <= cutoff_seq]) when
       {!record_compaction_watermark} or {!record_history_reset} advances the
       cutoff floor, {!commit_turn} enforces a declarative safety retention cap
-      of {!max_retained_turns} ([2000] newest turns) when compaction has not
+      of the [2000] newest turns when compaction has not
       run, [PRAGMA incremental_vacuum(64)] reclaims freed pages post-commit
       whenever rows are pruned, and {!delete_store} removes
       [<keeper_id>.canonical-turns.db] plus [-wal]/[-shm]/[-journal] sidecars
@@ -100,12 +100,6 @@ val db_suffix : string
     [<keepers_dir>/<keeper_id>.canonical-turns.db]. *)
 val db_path : keepers_dir:string -> keeper_id:string -> string
 
-(** Declarative upper bound on canonical turn rows retained in
-    [<keeper_id>.canonical-turns.db] ([2000] newest turns) when compaction has
-    not pruned older rows. Enforced inside {!commit_turn} followed by
-    [PRAGMA incremental_vacuum(64)] whenever rows are pruned. *)
-val max_retained_turns : int
-
 (** Remove [<keepers_dir>/<keeper_id>.canonical-turns.db] together with its
     SQLite sidecars ([-wal], [-shm], [-journal]) off-domain during Keeper
     purge. Idempotent when files are already absent. *)
@@ -125,9 +119,9 @@ val decode_live_blob_references_json : string -> (Yojson.Safe.t option, string) 
     current latest committed [turn_id] atomically inside the same transaction
     (falling back to the latest post-reset compaction watermark's settled
     turn after compaction pruning) so the parent chain remains unbroken across
-    runtime failover and compaction. Enforces [max_retained_turns] (default
-    {!max_retained_turns} = [2000]) and runs [PRAGMA incremental_vacuum(64)]
-    post-commit whenever older rows are pruned. *)
+    runtime failover and compaction. Keeps the newest [max_retained_turns]
+    rows (default [2000]) and runs [PRAGMA incremental_vacuum(64)] post-commit
+    whenever older rows are pruned. *)
 val commit_turn
   :  keepers_dir:string
   -> keeper_id:string

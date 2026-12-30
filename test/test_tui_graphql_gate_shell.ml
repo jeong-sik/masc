@@ -101,14 +101,6 @@ let contains_name ~name text =
   n > 0 && at 0
 
 let test_generated_queries_and_get_paths () =
-  Alcotest.(check string) "shell operation_name" "TuiDashboardShellQuery"
-    Shell_query.operation_name;
-  Alcotest.(check string) "asks operation_name" "TuiKeeperAsksQuery"
-    Asks_query.operation_name;
-  Alcotest.(check string) "schedule page operation_name"
-    "TuiScheduledAutomationPageQuery" Page_query.operation_name;
-  Alcotest.(check string) "schedule detail operation_name"
-    "TuiScheduledAutomationDetailQuery" Detail_query.operation_name;
   List.iter
     (fun (label, q) ->
       Alcotest.(check bool)

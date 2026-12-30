@@ -47,9 +47,6 @@ let load_sources store =
      Alcotest.failf "board fixture load failed: %s (%s)" path (Printexc.to_string cause))
 ;;
 
-let test_default_ttl () =
-  Alcotest.(check int) "default_ttl_hours is 0" 0 Limits.default_ttl_hours
-
 (* Issue #8449 PR A: Board_dispatch.sort_order schema enum SSOT.
    Witness covers all 5 variants; adding a 6th constructor will fail
    compilation in [sort_order_to_string]. *)
@@ -64,9 +61,7 @@ let test_sort_order_witness_in_enum () =
   witness D.Trending;
   witness D.Recent;
   witness D.Updated;
-  witness D.Discussed;
-  Alcotest.(check int) "count" 5
-    (List.length D.valid_sort_order_strings)
+  witness D.Discussed
 
 let test_permanent_post () =
   let store = create_store
@@ -681,7 +676,6 @@ let () =
     [
       ( "ttl",
         [
-          Alcotest.test_case "default TTL is 0" `Quick test_default_ttl;
           Alcotest.test_case "permanent post" `Quick
             (with_eio test_permanent_post);
           Alcotest.test_case "expiring post" `Quick

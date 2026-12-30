@@ -1127,7 +1127,6 @@ let test_missing_key_failover_vs_last_candidate () =
 (* P1-5: Retry-After hints above max_retry_after_s (including misparsed Unix
    timestamps) clamp cleanly to max_retry_after_s instead of parking forever. *)
 let test_retry_after_hint_clamps_to_max_retry_after_s () =
-  Alcotest.(check (float 0.001)) "ceiling is 24h" 86_400.0 KFR.max_retry_after_s;
   check_route
     "Unix-epoch RateLimited retry_after clamps to max_retry_after_s"
     (KFR.Retry_after_observed

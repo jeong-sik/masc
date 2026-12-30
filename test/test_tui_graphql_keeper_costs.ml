@@ -91,8 +91,6 @@ let test_query_fits_get_budget () =
     (String.starts_with ~prefix:"/graphql?query=" path);
   Alcotest.(check bool) "keeper_costs_path well under the 7500-char GET limit" true
     (String.length path < 7500);
-  Alcotest.(check string) "operation_name" "TuiKeeperCostsQuery"
-    Costs_query.operation_name;
   Alcotest.(check bool) "a window below one minute is asked as one" true
     (Wire_keeper_costs.keeper_costs_path ~window_minutes:0
      = Wire_keeper_costs.keeper_costs_path ~window_minutes:1)

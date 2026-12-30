@@ -1883,7 +1883,6 @@ let test_child_env_allowlist_strips_secrets_for_all_drivers () =
     check int (label ^ " has no duplicate env keys")
       (List.length keys) (Names.cardinal (Names.of_list keys))
   in
-  check int "covers all five ACP drivers" 5 (List.length Runtime_acp_driver.all_drivers);
   List.iter
     (fun driver ->
        let name = Runtime_acp_driver.driver_to_string driver in

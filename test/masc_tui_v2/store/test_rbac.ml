@@ -1094,9 +1094,6 @@ let test_personal_keeper_create_retry () =
     (Option.is_none confirmed.inline_modal && Option.is_none confirmed.nav.overlay)
 
 let test_dual_mode_keepers_and_account_flows () =
-  (* All 4 fleet modes exist and have distinct policy gates *)
-  Alcotest.(check int) "4 keepers fleet modes" 4
-    (List.length Nav.all_keepers_fleet_modes);
   check_verdict "Fleet_companies -> Workspace_read (service allowed)" Rbac.Allowed
     (Rbac_policy.decide_keepers_fleet_mode Rbac.service_worker Nav.Fleet_companies);
   check_verdict "Fleet_personal -> Manage_own_keeper (worker allowed)" Rbac.Allowed

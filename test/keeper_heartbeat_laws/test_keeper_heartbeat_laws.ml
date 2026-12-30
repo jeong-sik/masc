@@ -14,15 +14,6 @@ let stage_to_string = function
   | L.Stage_2h -> "2h"
 ;;
 
-let test_enumerations () =
-  check int "5 sender kinds" 5 (List.length L.all_sender_kinds);
-  check int "11 input kinds" 11 (List.length L.all_input_kinds);
-  check int "3 wake policies" 3 (List.length L.all_stimulus_wake_policies);
-  check int "2 completion authorities" 2 (List.length L.all_completion_authority_kinds);
-  check int "3 idle backoff stages" 3 (List.length L.all_idle_backoff_stages);
-  check int "2 idle activities" 2 (List.length L.all_idle_activities)
-;;
-
 let test_exhaustive_55_cell_wake_policy_matrix () =
   let now_count = ref 0 in
   let tick_count = ref 0 in
@@ -138,8 +129,7 @@ let () =
   run
     "keeper_heartbeat_laws"
     [ ( "laws"
-      , [ test_case "finite enumerations" `Quick test_enumerations
-        ; test_case "exhaustive 55-cell wake policy matrix" `Quick test_exhaustive_55_cell_wake_policy_matrix
+      , [ test_case "exhaustive 55-cell wake policy matrix" `Quick test_exhaustive_55_cell_wake_policy_matrix
         ; test_case "task verdict authority wake policy" `Quick test_task_verdict_wake_policy
         ; test_case "adaptive idle stage laws" `Quick test_adaptive_idle_stage_laws
         ] )

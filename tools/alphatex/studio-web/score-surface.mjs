@@ -6,11 +6,12 @@ import { takeKeys } from './bar-takes.mjs'
 import { keyName } from './piano-roll.mjs'
 import { drumChannel } from './harmony.mjs'
 import { shifted } from './note-edits.mjs'
-import { isMenuKey, isMenuPress } from './context-menu.mjs'
+import { isInsertKey, isMenuKey, isMenuPress } from './context-menu.mjs'
 
 const constrain = (value, low, high) => Math.max(low, Math.min(value, high))
 const dragDistance = 5
-const lengthKeys = { '[': 'shorter', ']': 'longer', '.': 'dot' }
+// Guitar Pro has + for a shorter note and - for a longer one.
+const lengthKeys = { '[': 'shorter', ']': 'longer', '.': 'dot', '+': 'shorter', '=': 'shorter', '-': 'longer', _: 'longer' }
 const numberShifts = { '+': 1, '-': -1, '[': -12, ']': 12 }
 const openString = (instrument, string) => instrument.tuning[string - 1] + instrument.capo
 const pitchOn = (instrument, string, fret) => openString(instrument, string) + fret
@@ -607,7 +608,7 @@ export function scoreSurface(host, actions, inspector) {
       return
     }
     if (drag) return
-    if (e.ctrlKey || e.metaKey) {
+    if ((e.ctrlKey || e.metaKey) && !isInsertKey(e)) {
       const edit = { a: () => actions.select(state.track.notes.map(n => n.id)),
         c: actions.copy, x: actions.cut, v: actions.paste, d: actions.repeat }[key]
       if (e.shiftKey) return
@@ -630,24 +631,33 @@ export function scoreSurface(host, actions, inspector) {
       scroll()
       return
     }
-    const command = { r: 'rest', t: 'tie', q: 'quantize', Delete: 'delete', Backspace: 'delete' }[key]
+    // While bars are compared, C is the name of a version. Shift and L repeat what is picked.
+    const inserting = isInsertKey(e)
+    const command = inserting ? 'room' : key === 'c' && state.comparing || key === 'l' && e.shiftKey ? undefined
+      : { r: 'rest', t: 'tie', l: 'tie', q: 'quantize', c: 'again', Delete: e.shiftKey ? 'close' : 'delete',
+        Backspace: e.shiftKey ? 'closeBefore' : 'deleteBefore' }[key]
+    const erasing = key === 'Delete' || key === 'Backspace'
     const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[key]
     const digit = key.length === 1 && key >= '0' && key <= '9'
-    const delta = numberShifts[key]
+    const delta = inserting ? undefined : numberShifts[key]
     if (page.compact?.part === 'numbered' && state.writable && (digit || delta !== undefined)) {
       e.preventDefault()
       if (!e.repeat) enterNumber(key, delta)
     } else if (page.tab && state.writable && digit) {
       e.preventDefault()
       if (!e.repeat) enterDigit(Number(key))
-    } else if (lengthKeys[key] && state.writable && state.picked.size) {
+    } else if (lengthKeys[key] && state.writable && !inserting) {
       e.preventDefault()
-      cancel()
+      // What is being typed changes the picked note first, or goes in with the new length.
+      if (state.picked.size) {
+        if (typed && !typed.invalid) enter()
+        cancel()
+      }
       actions.lengthen(lengthKeys[key])
     } else if (key === 'Enter') {
       e.preventDefault()
       enter()
-    } else if (command === 'delete' && (typed || e.repeat)) {
+    } else if (erasing && (typed || e.repeat)) {
       // A number that is not on the neck is dropped too. Holding the key down
       // must not go on from the number to the note.
       e.preventDefault()

@@ -959,3 +959,52 @@ it('has something to change in a practice score that is in 3/4 and G already, an
   show({ id: 'practice' })
   expect(at()).toBe(10)
 })
+
+const type = (field, ...keys) => {
+  for (const key of keys) {
+    const [name, shiftKey] = key.startsWith('Shift+') ? [key.slice(6), true] : [key, false]
+    field('paper').dispatchEvent(new KeyboardEvent('keydown', { key: name, shiftKey, bubbles: true, cancelable: true }))
+  }
+}
+
+it('strikes the picked note again with C, on its string, over what is there, one undo for each', async () => {
+  const { host, field, saved } = await studio([lead([note('a', 0, 64), note('b', 960, 71)])])
+  press(host, 'a')
+  // The same pitch on the next string.
+  field('paper').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true, cancelable: true }))
+  type(field, 'c', 'c', 'c')
+  field('undo').click()
+  const { notes, sheet } = await saved()
+  expect(notes).toEqual({ Lead: [[0, 64, 480], [480, 64, 480], [960, 64, 480]] })
+  const strings = sheet.staves.find(staff => staff.id === 'lead').positions.map(place => place.string)
+  expect(strings).toHaveLength(3)
+  expect(new Set(strings).size).toBe(1)
+})
+
+it('puts a beat in, repeats the last one there, and ties it on in the length chosen for the next note', async () => {
+  const { host, field, saved } = await studio([lead([note('a', 0, 64), note('b', 480, 67), note('c', 1920, 71)])])
+  field('snap').value = '4'
+  field('snap').dispatchEvent(new Event('change'))
+  press(host, 'b')
+  // A rest as long as b goes before it, and the cursor on the rest. What was struck last is a.
+  type(field, 'Insert', 'c')
+  press(host, 'b')
+  // The copy of b fills the bar. A rest before it pushes it into the next bar, and c with it.
+  type(field, 'c', 'Insert')
+  // Two eighths hold b on up to the bar line. One quarter more would have joined its copy.
+  type(field, '+', 'l', 'l')
+  expect((await saved()).notes).toEqual({ Lead: [[0, 64, 480], [480, 64, 480], [960, 67, 960], [1920, 67, 480], [2400, 71, 480]] })
+})
+
+it('takes out a beat and closes up its bar with Shift, and leaves a rest without', async () => {
+  const { host, field, saved } = await studio([lead([note('a', 0, 64), note('b', 480, 64), note('c', 960, 71), note('d', 1920, 72)])])
+  field('snap').value = '4'
+  field('snap').dispatchEvent(new Event('change'))
+  press(host, 'a')
+  // The cursor stays where a was. b has come there, and leaves a rest.
+  type(field, 'Shift+Delete', 'Delete')
+  press(host, 'd')
+  // With a note picked it is that beat that goes. The next press takes the rest before the bar line.
+  type(field, 'Shift+Backspace', 'Backspace', 'c')
+  expect((await saved()).notes).toEqual({ Lead: [[480, 71, 480], [1440, 71, 480]] })
+})

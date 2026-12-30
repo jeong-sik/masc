@@ -41,6 +41,11 @@ const groups = [
     away('semitone', '반음 ↓ · 반음 ↑', '[data-edit=down],[data-edit=up]'),
     away('again', '음 복제', '[data-edit=repeat]'),
   ]],
+  ['박', [
+    away('beat-again', '되풀이', '[data-edit=again]'),
+    away('beat-in', '박 끼우기', '[data-edit=room]'),
+    away('beat-out', '박 빼기', '[data-edit=close]'),
+  ]],
   ['고른 마디', [
     away('before', '＋ 앞에', '[data-edit=before]'),
     out('after', '＋ 뒤에', '[data-edit=after]'),

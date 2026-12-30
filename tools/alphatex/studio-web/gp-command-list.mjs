@@ -2,6 +2,7 @@ import { gpPlace, property } from './gp-tree.mjs'
 import { durations, editBeat, rhythmicValue } from './gp-rhythm.mjs'
 import { insertActions, insertAtCursor } from './gp-insert-actions.mjs'
 import { tieForward } from './gp-pitches.mjs'
+import { repeatBeat, tieBefore } from './gp-repeat-beat.mjs'
 import { beatMarks, noteMarks, readMark, setMark, stringMark } from './gp-marks.mjs'
 
 const actions = [
@@ -33,6 +34,13 @@ export function writtenCommands({ current, pos, ui, tabs, select, apply, selecti
   for (const [id, label] of [['copyBeats', '선택한 박 복사'], ['cutBeats', '선택한 박 잘라내기'],
     ['pasteBeats', '복사한 박 끼우기'], ['doubleBeats', '선택한 박 앞에 복제'], ['rebar', '마디에 맞춰 박 정리']])
     atSelection(id, label, id, () => passage.command(id), id === 'pasteBeats' && !passage.hasCopy() ? '박 복사 필요' : '')
+  for (const [id, label, keys, plan] of [
+    ['repeatBeat', '이 박을 다음 자리에 되풀이', 'repeat copy last beat', repeatBeat],
+    ['tieBefore', '앞 음에서 이어 붙이기 · 떼기', 'tie hold', tieBefore]])
+    atSelection(id, label, keys, () => {
+      const { change, move } = plan(current, pos)
+      apply(change, move)
+    })
   add('first', '첫 마디로 이동', 'start home', () => select({ bar: 0, beat: 0, note: 0 }))
   add('last', '끝 마디로 이동', 'end', () => select({ bar: score.masterBars.length - 1, beat: 0, note: 0 }))
   for (const action of insertActions)
@@ -57,8 +65,9 @@ export function writtenCommands({ current, pos, ui, tabs, select, apply, selecti
       () => apply(setMark(pos, item.key, !value)), reason)
     else {
       for (const [option, label] of Object.entries(item.options)) {
-        atSelection('mark.' + item.key + '.' + option, item.label + ' · ' + label, keys + ' ' + option,
-          () => apply(setMark(pos, item.key, option)), reason)
+        const on = value === option
+        atSelection('mark.' + item.key + '.' + option, item.label + ' · ' + label + (on ? ' 해제' : ''), keys + ' ' + option,
+          () => apply(setMark(pos, item.key, on ? '' : option)), reason)
       }
       atSelection('clear.' + item.key, item.label + ' 해제', keys + ' clear',
         () => apply(setMark(pos, item.key, '')), value ? '' : '적용된 기호 없음')

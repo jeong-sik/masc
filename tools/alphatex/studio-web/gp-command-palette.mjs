@@ -6,7 +6,11 @@ const fixedKeys = new Set(['r'])
 const letters = Array.from('abcdefghijklmnopqrstuvwxyz').filter(key => !fixedKeys.has(key))
 const allowed = new Set(letters.flatMap(key => [key, 'shift+' + key]))
 const instrumentKey = 'mod+F6'
-const defaults = new Map([['panel.performance', 'shift+f'], ['panel.instrument', instrumentKey]])
+// The letters are those of Guitar Pro 8.
+const defaults = new Map([['panel.performance', 'shift+f'], ['panel.instrument', instrumentKey],
+  ['repeatBeat', 'c'], ['tieBefore', 'l'], ['mark.SlideOut.2', 's'], ['mark.HopoOrigin', 'h'], ['mark.Muted', 'x'],
+  ['mark.PalmMuted', 'p'], ['mark.LetRing', 'i'], ['mark.Vibrato.Slight', 'v'], ['mark.AntiAccent', 'o'],
+  ['mark.HarmonicType.Natural', 'y']])
 function effectiveKeys(bindings) {
   const keys = new Map(bindings)
   for (const [id, key] of defaults)

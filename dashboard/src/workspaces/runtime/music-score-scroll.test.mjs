@@ -402,7 +402,7 @@ it('keeps the picked note when Backspace drops a fret that is not on the neck, a
   host.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', repeat: true, bubbles: true, cancelable: true }))
   expect(actions.command).not.toHaveBeenCalled()
   press('Backspace')
-  expect(actions.command.mock.calls).toEqual([['delete']])
+  expect(actions.command.mock.calls).toEqual([['deleteBefore']])
 })
 
 it('picks the edited attack of a selected note and the original attack after undo', () => {

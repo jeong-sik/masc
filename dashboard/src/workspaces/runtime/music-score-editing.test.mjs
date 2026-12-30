@@ -413,6 +413,21 @@ it('leaves a fret that is being typed alone until something is chosen from the m
   expect((await saved()).notes).toEqual({ Lead: [[0, 69, 960]] })
 })
 
+it.each(['wheel', 'resize'])('does not apply a pending fret when %s dismisses the menu', async type => {
+  const { host, field } = await studio([lead([note('a', 0, 67)])])
+  const paper = field('paper')
+  press(host, 'a')
+  paper.dispatchEvent(new KeyboardEvent('keydown', { key: '5', bubbles: true, cancelable: true }))
+  rightClick(paper.querySelector('[data-note-id=a] rect'))
+  const menu = host.querySelector('.ms-context-menu')
+  expect(menu.hidden).toBe(false)
+  if (type === 'wheel') paper.dispatchEvent(new WheelEvent(type, { bubbles: true }))
+  else window.dispatchEvent(new Event(type))
+  expect(menu.hidden).toBe(true)
+  expect(field('undo').disabled).toBe(true)
+  expect(field('save').disabled).toBe(true)
+})
+
 it('does not apply a pending fret when opening a menu on another note', async () => {
   const { host, field } = await studio([lead([note('a', 0, 67), note('b', 480, 71)])])
   const paper = field('paper')

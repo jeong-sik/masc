@@ -77,8 +77,8 @@ function press(control) {
   control.querySelector(':scope > div :is(input,select,textarea,button)')?.focus()
 }
 
-// `run` has what no button of the Studio does. `run.settle` ends what waited while the menu was
-// open. With the button that was chosen, it says whether that did all there was to do.
+// `run` has what no button of the Studio does. `run.settle` applies pending input
+// when a menu entry is chosen and reports whether that already performed the action.
 export function contextMenu(root, run) {
   const menu = document.createElement('div')
   menu.className = 'ms-context-menu'
@@ -94,7 +94,6 @@ export function contextMenu(root, run) {
     menu.hidden = true
     menu.replaceChildren()
     if (back) from?.focus({ preventScroll: true })
-    else run.settle()
   }
   function draw(kind, place, hears) {
     const find = at => place?.querySelector(at) ?? root.querySelector(at)

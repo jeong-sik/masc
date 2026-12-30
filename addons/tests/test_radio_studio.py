@@ -205,6 +205,47 @@ class ProgrammeLimits(unittest.TestCase):
 
 
 class RecordingWindows(unittest.IsolatedAsyncioTestCase):
+    async def test_early_child_exit_releases_a_stalled_feed_and_its_sibling(self) -> None:
+        script = Path(__file__).resolve().parents[2] / "scripts" / "radio-aircheck.py"
+        record = runpy.run_path(str(script))["record"]
+        spawn = asyncio.create_subprocess_exec
+        children: list[asyncio.subprocess.Process] = []
+        waiting = asyncio.Event()
+        released: set[str] = set()
+
+        async def child(*args: str, **options) -> asyncio.subprocess.Process:
+            stop = "sys.exit(23)" if "tv.mp4" in args else "sys.stdin.buffer.read()"
+            process = await spawn(sys.executable, "-c", f"import sys; sys.stdin.buffer.read(4); {stop}", **options)
+            children.append(process)
+            return process
+
+        class Feed:
+            async def send(self, _base, name, sink, _seconds):
+                try:
+                    if name == "tv":
+                        await waiting.wait()
+                    else:
+                        waiting.set()
+                    sink.write(b"init")
+                    await sink.drain()
+                    # No update will ever arrive after the initialization.
+                    await asyncio.Event().wait()
+                finally:
+                    released.add(name)
+
+        async with asyncio.timeout(5):
+            with patch.object(asyncio, "create_subprocess_exec", new=child):
+                with self.assertRaises(ExceptionGroup) as group:
+                    async with asyncio.TaskGroup() as tasks:
+                        for key in ("radio", "tv"):
+                            tasks.create_task(record("station", key, Path(key + ".mp4"), 120, Feed()))
+        self.assertEqual(len(group.exception.exceptions), 1)
+        self.assertIsInstance(group.exception.exceptions[0], RuntimeError)
+        self.assertEqual(released, {"tv", "radio"})
+        self.assertEqual(len(children), 2)
+        self.assertIn(23, [p.returncode for p in children])
+        self.assertTrue(all(p.returncode is not None for p in children))
+
     async def test_rollover_can_change_either_start_but_not_the_next_fragment(self) -> None:
         code = Path(__file__).resolve().parents[2] / "scripts" / "lib" / "radio_recording_window.py"
         api = runpy.run_path(str(code))

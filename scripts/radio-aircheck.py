@@ -319,6 +319,31 @@ async def monitor_relay(process: asyncio.subprocess.Process, port: int, channel:
     return out_us
 
 
+async def receive(process: asyncio.subprocess.Process, feed: Input, base: str, name: str, seconds: int) -> bytes:
+    """Either end can fail while its peer is waiting for the next fragment."""
+    assert process.stdin is not None and process.stdout is not None
+    sink = process.stdin
+    writer = asyncio.create_task(feed.send(base, name, sink, seconds))
+    reader = asyncio.create_task(process.stdout.read())
+    exited = asyncio.create_task(process.wait())
+    try:
+        done, _ = await asyncio.wait((writer, exited), return_when=asyncio.FIRST_COMPLETED)
+        if writer in done:
+            # FFmpeg can close the input once -t is satisfied. An HTTP
+            # error is a separate capture error, never an early pipe close.
+            with suppress(BrokenPipeError, ConnectionResetError):
+                await writer
+        sink.close()
+        await exited
+        return await reader
+    finally:
+        writer.cancel()
+        reader.cancel()
+        exited.cancel()
+        sink.close()
+        await asyncio.gather(writer, reader, exited, return_exceptions=True)
+
+
 async def record(base: str, name: str, file: Path, seconds: int, feed: Input | None) -> tuple[float, str]:
     started = time.monotonic()
     if feed is not None:
@@ -339,15 +364,10 @@ async def record(base: str, name: str, file: Path, seconds: int, feed: Input | N
     try:
         # A missing segment must not leave a recorder blocked indefinitely.
         async with asyncio.timeout(seconds + 30):
-            if feed is not None:
-                assert process.stdin is not None
-                try:
-                    # FFmpeg can close the input once -t is satisfied.
-                    with suppress(BrokenPipeError, ConnectionResetError):
-                        await feed.send(base, name, process.stdin, seconds)
-                finally:
-                    process.stdin.close()
-            first, _ = await process.communicate()
+            if feed is None:
+                first, _ = await process.communicate()
+            else:
+                first = await receive(process, feed, base, name, seconds)
             if process.returncode:
                 raise RuntimeError(f"Could not record {name}")
     except TimeoutError as exc:

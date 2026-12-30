@@ -842,6 +842,16 @@ for wording or `reselect` with feedback to return a presenter's song. To replace
 `radio_script_revise` with a different `replacement_track_id`, new spoken copy, a fresh `break_note`
 and consent. A new receipt and independent review are required. Listener requests stay bound to their song.
 
+## Simultaneous station reads
+
+When several public listeners ask for the same channel together, the
+station can prepare one JSON body for the group on `/station` or
+`/on-air`. The group closes before reading the station. A poll arriving
+during a slow handover or after a cut gets a fresh read. A browser asking
+for a particular cue, a signed request and a direct local studio never
+join these groups. The receiver still checks each answer against the
+latest schedule and withdrawals.
+
 ## Visual radio for listeners
 
 Choose **Visual radio** (보이는 라디오) on the listening page, or open

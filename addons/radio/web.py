@@ -62,6 +62,7 @@ from studio_output import Output, Permit
 from studio_sound import master as output_master
 from search import Gaps, TrackSearcher
 from site_routes import STATIC_FILES
+from snapshot_reads import PublicReads
 from song_rotation import expand
 from spotify_bridge import SpotifySync
 from store import RadioStore
@@ -666,6 +667,9 @@ def build_app(
         channel = resolve_channel_id(slug(request.query.get("ch", ""), "ch"), require_enabled=True)
         return web.json_response(live_voice.station_context(air, store, channel))
 
+    station_reads = PublicReads()
+    air_reads = PublicReads()
+
     async def handle_station(request: web.Request) -> web.Response:
         local_features: dict[str, str] = {}
         if studios is not None and studio_receiver(request):
@@ -678,12 +682,18 @@ def build_app(
                 local_features["live_voice"] = "preview"
             elif voice is live_voice.LiveFailure.CONFIG:
                 local_features["live_voice"] = "configuration"
-        now = float(air.clock())
         if receiver is not None:
-            receiver.observe(request.headers, now, page=page)
+            receiver.observe(request.headers, float(air.clock()), page=page)
+        body = await station_reads.text(
+            request, lambda: station_payload(request.query.get("ch"), local_features), direct=direct_receiver(request),
+        )
+        return web.json_response(text=body, headers={PAGE_HEADER: page, **package})
+
+    async def station_payload(channel: str | None, local_features: dict[str, str]) -> dict:
+        now = float(air.clock())
         st = config.station
         tz = st.tz()
-        cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
+        cid = resolve_channel_id(channel, require_enabled=True)
         selected = st.channel(cid)
         mode_val = store.mode().value
         is_live = mode_val == PlaybackMode.LIVE.value
@@ -731,7 +741,7 @@ def build_app(
             apple_token_file is not None
             and await asyncio.to_thread(_read_apple_token_safe, apple_token_file) is not None
         )
-        return web.json_response({
+        return {
             "station": {
                 "name": st.name,
                 "motto": st.motto,
@@ -757,7 +767,7 @@ def build_app(
             **({"weather": weather} if is_live and (weather := air.weather.catalog(selected.id, now)) else {}),
             "channels": channels_out,
             "schedule": air.public_channel_schedule(selected, now),
-        }, headers={PAGE_HEADER: page, **package})
+        }
 
     def stage_track(cue: dict | None) -> dict | None:
         # Match the receiver's existing stage priority. A stage audio asset
@@ -891,11 +901,17 @@ def build_app(
         return payload, slot, segment_id
 
     async def handle_on_air(request: web.Request) -> web.Response:
-        cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
+        body = await air_reads.text(
+            request, lambda: air_payload(request.query.get("ch"), request.query.get("cue")),
+            direct=direct_receiver(request),
+        )
+        return web.json_response(text=body)
+
+    async def air_payload(channel: str | None, qid: str | None) -> dict:
+        cid = resolve_channel_id(channel, require_enabled=True)
         payload, slot, _ = await snapshot(cid)
         # A short interjection can end within two HTTP round trips. Only a
         # receiver checking this exact question needs its bytes in the poll.
-        qid = request.query.get("cue")
         if qid and (question := payload.get("playing")) and question["id"] == qid:
             cue = question.get("backchannel")
             if cue and (url := cue.get("audio_url")):
@@ -963,7 +979,7 @@ def build_app(
             if ended := spotify.ended_native_attempt():
                 payload["soloist_ended"] = ended
         voice_buffer.describe(cid, payload)
-        return web.json_response(payload)
+        return payload
 
     async def handle_stage(request: web.Request) -> web.Response:
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)

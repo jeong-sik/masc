@@ -44,6 +44,7 @@ import {
 } from './patchbay-wizard-draft'
 import {
   KEY_EXISTS,
+  KEY_RECEIPT_UNKNOWN,
   KEY_UNCONFIRMED,
   checkKeyTarget,
   credentialFailure,
@@ -486,6 +487,8 @@ export async function connectTrigger(
     registration = { kind: 'occupied', notice: KEY_EXISTS }
   } else if (provisioned.ok) {
     registration = { kind: 'registered' }
+  } else if (provisioned.error.kind === 'decode') {
+    registration = { kind: 'retry', notice: KEY_RECEIPT_UNKNOWN }
   } else {
     const error = provisioned.error
     switch (credentialFailure(error)) {

@@ -2,6 +2,7 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
+import { shellToasts } from '../../shell/shell-state'
 import { PatchbayTriggerWizard } from './patchbay-trigger-wizard'
 import type { WizardWireOutcome } from './patchbay-wizard-wire'
 import { jsonResponse, multiPortWebhookDecl, setUpWebhooks, triggerEditor } from './patchbay-webhooks.test-fixture'
@@ -10,7 +11,10 @@ describe('keys and tokens in the wizard', () => {
   setUpWebhooks()
 
   async function startDiscord(retryStatus: 'accepted' | 409 | 413 | 'occupied' | 'published' | 'partial' | 'changed'
-    | 'switch' | 'gone' | 'leave' | 'wrong receipt' | 'first conflict' | 'another revision' | 'missing now') {
+    | 'switch' | 'gone' | 'leave' | 'wrong receipt' | 'first conflict' | 'another revision' | 'missing now'
+    | 'appears' | 'late inspection') {
+    const before = new Set(shellToasts.peek().map(toast => toast.id))
+    const newToasts = () => shellToasts.peek().filter(toast => !before.has(toast.id))
     const calls: string[] = []
     const editedBaseTexts: string[] = []
     const editor = triggerEditor()
@@ -27,8 +31,9 @@ describe('keys and tokens in the wizard', () => {
       calls.push(`${init?.method ?? 'GET'} ${url}`)
       if (url === '/api/v1/lane-addons/webhooks?installation_id=webhook-hub') {
         inspections++
+        if (retryStatus === 'late inspection') await keyReply
         const published = (fromStart && retryStatus !== 'missing now')
-          || retryStatus === 'published' || (retryStatus === 'occupied' && inspections > 1)
+          || retryStatus === 'published' || ((retryStatus === 'occupied' || retryStatus === 'appears') && inspections > 1)
         const revision = retryStatus === 'changed' || retryStatus === 'another revision' ? '3' : '1'
         return editor.inventory('webhook-hub', 'default', revision.repeat(64), published ? 'ready' : 'missing', retryStatus !== 'partial')
       }
@@ -129,7 +134,7 @@ describe('keys and tokens in the wizard', () => {
     expect(keys).toHaveLength(1)
     expect(keys[0]).toMatchObject({ create_only: true, expected_source_revision: '1'.repeat(64) })
     if (!fromStart) {
-      expect(view.getByTestId('pb-trigger-wizard-done').textContent).toContain('서명 키 등록이 필요합니다')
+      expect(view.getByTestId('pb-trigger-wizard-done').textContent).toContain('서명 키 등록을 확인하지 못했습니다')
       expect(view.getByTestId('pb-trigger-wizard-done').textContent).toContain('temporary keystore lock')
     }
     const press = async (name: string) => {
@@ -139,6 +144,7 @@ describe('keys and tokens in the wizard', () => {
         fireEvent.click(button)
       })
     }
+    const inspect = () => press('키 상태만 확인')
     const retry = () => press('서명 키 다시 저장 후 연결')
     const replace = () => press('이 키로 교체하고 이어가기')
     const expectConnected = () => {
@@ -151,8 +157,9 @@ describe('keys and tokens in the wizard', () => {
       expect(view.getByTestId('pb-wiz-wire-status').getAttribute('data-tone')).toBe('warn')
       expect(view.getByTestId('pb-wiz-wire-status').textContent).toContain('현재 패치가 꺼져')
       expect(view.getByTestId('pb-trigger-wizard-done').textContent).not.toContain('temporary keystore lock')
+      expect(newToasts()).toEqual([])
     }
-    return { view, keys, wiredCalls, retry, replace, release, expectConnected,
+    return { view, keys, wiredCalls, retry, replace, release, expectConnected, inspect, calls, newToasts,
       inspections: () => inspections,
       refresh: (id: number, complete: boolean, moved = false) => view.rerender(wizard(id, complete, moved)) }
   }
@@ -163,6 +170,51 @@ describe('keys and tokens in the wizard', () => {
     expect(flow.inspections()).toBe(1)
     expect(flow.keys).toEqual([flow.keys[0], flow.keys[0]])
     flow.expectConnected()
+  })
+
+  it.each(['accepted', 'published', 'partial', 'appears'] as const)(
+    'lets an operator inspect the key slot without writing it or wiring a cable (%s)', async scenario => {
+      const flow = await startDiscord(scenario)
+      const count = flow.calls.length
+      await flow.inspect()
+      expect(flow.calls.slice(count)).toEqual(['GET /api/v1/lane-addons/webhooks?installation_id=webhook-hub'])
+      expect(flow.newToasts()).toEqual([])
+      expect(flow.keys).toHaveLength(1)
+      expect(flow.wiredCalls).toHaveLength(0)
+      const notice = () => flow.view.getByRole('alert').textContent
+      if (scenario === 'partial') {
+        expect(notice()).toContain('키 상태를 확인할 수 없어')
+        return
+      }
+      if (scenario === 'published') {
+        expect(notice()).toContain('기존 키를 변경하지 않았습니다')
+        expect(flow.view.getByRole('button', { name: '이 키로 교체하고 이어가기' })).toBeTruthy()
+        return
+      }
+      expect(notice()).toContain('등록된 키가 없습니다')
+      await flow.retry()
+      expect(flow.inspections()).toBe(2)
+      if (scenario === 'appears') {
+        expect(flow.keys).toHaveLength(1)
+        expect(flow.wiredCalls).toHaveLength(0)
+        expect(notice()).toContain('기존 키를 변경하지 않았습니다')
+      } else flow.expectConnected()
+    })
+
+  it('drops the late read on pagehide without reviving the key or the connection plan', async () => {
+    const flow = await startDiscord('late inspection')
+    await flow.inspect()
+    const retry = flow.view.getByRole('button', { name: /서명 키 다시 저장/ })
+    expect(retry).toHaveProperty('disabled', true)
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'))
+      flow.release()
+    })
+    expect(flow.inspections()).toBe(1)
+    expect(flow.keys).toHaveLength(1)
+    expect(flow.wiredCalls).toHaveLength(0)
+    expect(flow.view.queryByRole('button', { name: /키 상태만 확인|서명 키 다시 저장|이 키로 교체/ })).toBeNull()
+    expect(flow.view.getByRole('alert').textContent).toContain('입력한 키를 지웠습니다')
   })
 
   it('keeps an unconfirmed key until a complete post-save inventory rules out its declaration', async () => {
@@ -215,8 +267,10 @@ describe('keys and tokens in the wizard', () => {
       expect(wiredCalls).toHaveLength(0)
       expect(keys.map(key => key.create_only)).toEqual(
         scenario === 409 || scenario === 413 || scenario === 'wrong receipt' ? [true, true] : [true])
-      if (scenario === 'partial' || scenario === 'missing now') {
-        expect(view.getByRole('alert').textContent).toContain(scenario === 'partial' ? '키 상태를 확인할 수 없어' : '등록된 키가 없습니다')
+      if (scenario === 'partial' || scenario === 'missing now' || scenario === 'wrong receipt') {
+        const expected = scenario === 'partial' ? '키 상태를 확인할 수 없어'
+          : scenario === 'missing now' ? '등록된 키가 없습니다' : '요청한 연결의 키 등록을 확인하지 못했습니다'
+        expect(view.getByRole('alert').textContent).toContain(expected)
         expect(view.getByRole('button', { name: /서명 키 다시 저장/ })).toHaveProperty('disabled', false)
       } else {
         expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()

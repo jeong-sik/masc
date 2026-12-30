@@ -20,7 +20,7 @@ import type { WizardCompletion } from './patchbay-wizard-connect'
 import { ToggleChip } from './patchbay-wizard-parts'
 
 /** The writes of the last step that change one binding, so only one may run. */
-export type BindingWrite = 'register' | 'replace_key' | 'retry_key'
+export type BindingWrite = 'register' | 'replace_key' | 'retry_key' | 'check_key'
 
 const PROVIDER_NAMES: Readonly<Record<RemoteWebhookProvider, string>> = { github: 'GitHub', linear: 'Linear' }
 

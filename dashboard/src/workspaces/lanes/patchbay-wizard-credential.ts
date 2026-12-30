@@ -15,9 +15,11 @@ import type { TriggerDirection } from './patchbay-wizard-draft'
 
 export type KeyRegistration =
   | { readonly kind: 'registered' }
-  | { readonly kind: 'retry' | 'occupied'; readonly notice: string }
+  | { readonly kind: 'retry' | 'occupied' | 'missing'; readonly notice: string }
 
 export const KEY_EXISTS = '이미 키가 있습니다. 기존 키를 변경하지 않았습니다. 앞선 요청이 저장한 키이거나 예전 키일 수 있습니다. 값을 모르면 이 화면의 키로 교체하세요.'
+export const KEY_MISSING = '지금은 등록된 키가 없습니다. 키와 배선은 변경하지 않았습니다.'
+export const KEY_RECEIPT_UNKNOWN = '응답에서 요청한 연결의 키 등록을 확인하지 못했습니다. 키 상태를 먼저 확인하세요.'
 
 export interface KeyTarget extends WebhookSource {
   readonly direction: TriggerDirection

@@ -1,7 +1,7 @@
 /** Step 3 of the trigger wizard: what was saved, a test signal, and what is left to set up outside. */
 
 import { useEffect, useEffectEvent, useState, type SyntheticEvent } from 'react'
-import { CheckCircle2, Copy, FileJson, Zap } from 'lucide-react'
+import { CheckCircle2, CircleAlert, Copy, FileJson, Zap } from 'lucide-react'
 import { isEpochCurrent } from '../../core/auth'
 import { html } from '../../lib/html'
 import { useLatestRead, useOneWrite } from '../../lib/use-request'
@@ -114,8 +114,6 @@ export function WizardDone(props: WizardDoneProps) {
     if (spent) setFillExample(false)
     change({ registration: { kind: 'registered' }, wireOutcome }, spent ? NO_KEYS : undefined)
     onRefresh()
-    if (providerKeyPending) pushShellToast('임시 키를 저장했습니다. 서비스에서 발급한 키를 등록하세요.', 'info')
-    else pushShellToast('서명 키를 저장했습니다.', 'success')
   }
   const poke = useOneWrite<'poke'>()
   const [pokeReceipt, setPokeReceipt] = useState<PokeWebhookReceipt | null>(null)
@@ -179,12 +177,13 @@ export function WizardDone(props: WizardDoneProps) {
       <${WizardSteps} current=${3} />
 
       <div className="pb-wiz-done-banner" data-tone=${keyProvisioned && !providerKeyPending && summary.tone === 'ok' ? 'ok' : 'warn'}>
-        <${CheckCircle2} size=${18} aria-hidden="true" />
+        <${keyProvisioned && !providerKeyPending ? CheckCircle2 : CircleAlert} size=${18} aria-hidden="true" />
         <div className="pb-wiz-done-copy">
-          <strong>
+          <strong role="status">
             ${registration.kind === 'occupied'
               ? `${words.label} 선언을 저장했습니다. 기존 키를 확인하세요.`
-              : !keyProvisioned ? `${words.label} 선언은 저장됐지만 서명 키 등록이 필요합니다`
+              : registration.kind === 'missing' ? `${words.label} 선언을 저장했습니다. 키를 등록하세요.`
+              : !keyProvisioned ? `${words.label} 선언은 저장했지만 서명 키 등록을 확인하지 못했습니다.`
               : providerKeyPending
                 ? `${choice.shortLabel} 수신 주소 생성됨 · 발급된 키 등록 필요`
                 : `${words.label} 설정과 서명 키를 저장했습니다`}

@@ -26,11 +26,14 @@ vi.mock('./connections-read', async (original) => ({
 beforeEach(() => {
   modelsLine.clear()
   Element.prototype.scrollIntoView = vi.fn()
-  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
     const { pathname } = new URL(input instanceof Request ? input.url : input, document.baseURI)
     switch (pathname) {
       case '/api/v1/setup/host-accounts/unused': return Response.json({ accounts: [] })
-      case '/api/v1/runtime/models/listed': return Response.json({ models: [] })
+      case '/api/v1/runtime/models/listed': {
+        const { account, listing_id, expected_revision } = JSON.parse(String(init?.body))
+        return Response.json({ ok: true, account, listing_id, source_revision: expected_revision, models: [] })
+      }
       default: throw new Error(`Unexpected request to ${pathname}`)
     }
   }))
@@ -87,7 +90,7 @@ it('asks the account on demand, then saves the first order after a failed lookup
   expect(list).not.toHaveBeenCalled()
   expect(noMatch()).toBeNull()
   fireEvent.click(more())
-  expect(list).toHaveBeenCalledWith('desk', expect.any(AbortSignal))
+  expect(list).toHaveBeenCalledWith('desk', withoutModel.revision, expect.any(AbortSignal))
   expect(noMatch()).toBeNull()
   await within(form.getByRole('listbox')).findByText('server busy')
   expect(noMatch()).toBeNull()

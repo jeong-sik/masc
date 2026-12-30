@@ -33,7 +33,7 @@ description = "Free text report. Omit when providing a window."
 [[params]]
 name = "window"
 type = "object"
-description = "Quantity only. Use [start_at, end_at) with RFC 3339 timestamps at whole seconds. Provide either value or unavailable_reason."
+description = "Quantity only. Use a finished [start_at, end_at) with whole-second RFC 3339 timestamps and explicit offsets. Provide either value or unavailable_reason."
 
 [[params.params]]
 name = "unit"

@@ -83,7 +83,7 @@ let latest_for_goal records (goal : Goal_store.goal) : observation =
   match latest rows goal with
   | None -> Ok None
   | Some row ->
-      let+ () = Goal_reading.check goal.measure row.observed_value in
+      let+ () = Goal_reading.check ~recorded_at:row.recorded_at goal.measure row.observed_value in
       Some row
 
 let observation_to_yojson (observation : observation) =
@@ -171,9 +171,10 @@ let record_reading ?observe_commit config ~goal_id ~criterion_revision ~observed
       | Error (_ : error) -> () in
     match
       Goal_store.transact_goal_with_input_state ~effects ~on_primary_commit config ~goal_id (fun state goal ->
+        let recorded_at = Masc_domain.now_iso () in
         if not (String.equal goal.criterion_revision criterion_revision) then
           Ok (goal, Error (Conflict "goal_measurement: success criterion changed"))
-        else match Goal_reading.check goal.measure observed_value with
+        else match Goal_reading.check ~recorded_at goal.measure observed_value with
         | Error why -> Ok (goal, Error (Conflict why))
         | Ok () ->
           let rows = Result.bind (Snapshot.load config) (Snapshot.with_pending state) in
@@ -184,7 +185,7 @@ let record_reading ?observe_commit config ~goal_id ~criterion_revision ~observed
                 ~previous:(Option.map (fun (row : t) -> row.id, row.evidence, row.observed_value) previous)
                 observed_value in
               let item = { id = Random_id.hex ~bytes:16; goal_id; criterion_revision;
-                observed_value; evidence; actor = actor_name; recorded_at = Masc_domain.now_iso () } in
+                observed_value; evidence; actor = actor_name; recorded_at } in
               let changed_content = match previous with
                 | None -> true
                 | Some row -> not (String.equal (content_revision row) (content_revision item)) in

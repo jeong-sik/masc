@@ -229,7 +229,7 @@ let encode ~previous_measurement_bound ~(previous : Goal_document.goal) (goal : 
           review_payload ~phase:goal.phase ~request_id ~criterion_revision verdict)
   | Measured { measurement_id; criterion_revision; observed_value; evidence; by; recorded_at } ->
       let open Result.Syntax in
-      let* () = Goal_reading.check goal.measure observed_value in
+      let* () = Goal_reading.check ~recorded_at goal.measure observed_value in
       let measurement = {criterion_revision; observed_value; evidence; by; recorded_at;
                          turn_work=None; previous_bound=Some previous_measurement_bound} in
       Ok (Goal_document.Measured, measured_payload ~measurement_id ~goal_id:goal.id measurement)

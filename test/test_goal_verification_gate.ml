@@ -529,7 +529,7 @@ let test_quantity_window_measurements () =
     [ "unit", `String unit; "source", `String source; "scope", `String scope;
       "start_at", `String start_at; "end_at", `String end_at; sample ]
   in
-  let day n = Printf.sprintf "2026-12-%02dT00:00:00Z" n in
+  let day n = Printf.sprintf "2020-12-%02dT00:00:00Z" n in
   let number n = "value", `Int n in
   let first = window (day 1) (day 2) (number 0) in
   let zero = send first |> must_succeed "observed zero" in
@@ -541,9 +541,12 @@ let test_quantity_window_measurements () =
   refuse "client-provided baseline" (send ~more:["previous_window", `Assoc []] first);
   List.iter (fun (label, fields) -> refuse label (send fields))
     [ "different metric", window ~unit:"visits" (day 1) (day 2) (number 2393)
+    ; "unfinished period", window (day 1) "9999-01-02T09:00:00+09:00" (number 12)
+    ; "unfinished missing report", window (day 1) "9999-01-02T00:00:00Z"
+        ("unavailable_reason", `String "too early")
     ; "empty period", window (day 1) (day 1) (number 0)
     ; "reversed period", window (day 2) (day 1) (number 0)
-    ; "unknown timezone", window "2026-12-01T00:00:00-00:00" (day 2) (number 0)
+    ; "unknown timezone", window "2020-12-01T00:00:00-00:00" (day 2) (number 0)
     ; "absent value", List.remove_assoc "value" first
     ; "duplicate", number 0 :: first
     ; "unknown", ("unknown", `Null) :: first
@@ -552,7 +555,7 @@ let test_quantity_window_measurements () =
     ; "string value", window (day 1) (day 2) ("value", `String "42") ];
   check string "no rejected write replaced the reading" id
     (json_state (read ()) ["measurement"; "record"; "id"]);
-  let second n = send (window "2026-12-02T09:00:00+09:00" (day 3) (number n))
+  let second n = send (window "2020-12-02T09:00:00+09:00" (day 3) (number n))
     |> must_succeed "adjacent period" in
   check string "zero to eleven" "increased" (json_state (second 11) ["comparison"; "change"]);
   let corrected = second 13 in

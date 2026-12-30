@@ -116,7 +116,10 @@ Here is a fictional daily reader count.
 If the source reports visits only, replace `"value": 0` with
 `"unavailable_reason": "The report does not identify distinct readers"`.
 Only a quantity Goal accepts a window. Its unit must match the reported unit
-exactly. Use a separate Goal for each metric. Specify the aggregation method
+exactly. Both timestamps need a known offset and whole seconds. The end must
+be at or before the server's recording time. Decide in the procedure whether
+a week starts at a release instant or at local midnight. Wait until the
+window closes and the source has settled. Use a separate Goal for each metric. Specify the aggregation method
 and population in the procedure and check the source. MASC cannot decide
 whether a number reported as DAU actually counts distinct users.
 

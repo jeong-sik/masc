@@ -149,15 +149,21 @@ let of_fields json =
   | Some _, None, _ | Some _, Some _, _ | None, None, _ ->
       Error "goal_measurement: supply either observed_value text or a window"
 
-let check measure = function
+let check ~recorded_at measure = function
   | Text _ -> Ok ()
   | Window (w, _) ->
       match measure with
-      | Goal_measure.Quantity { unit; _ } ->
-          if String.equal (w.unit :> string) (unit :> string) then Ok ()
-          else Error "goal_measurement.window: unit differs from the Goal's declared unit"
       | Goal_measure.Count _ | Goal_measure.Done_when _ ->
           Error "goal_measurement.window: a time window requires a quantity Goal"
+      | Goal_measure.Quantity { unit; _ } ->
+          if not (String.equal (w.unit :> string) (unit :> string)) then
+            Error "goal_measurement.window: unit differs from the Goal's declared unit"
+          else
+            (* Replay checks the original commit instant, never the reader's clock. *)
+            match Ptime.of_rfc3339 ~strict:true recorded_at with
+            | Ok (at, Some _, _) when Ptime.compare w.end_at at <= 0 -> Ok ()
+            | Ok (_, Some _, _) -> Error "goal_measurement.window: the interval has not ended yet"
+            | Ok (_, None, _) | Error _ -> Error "goal_measurement.window: invalid recorded_at"
 
 let render = function
   | Text s -> s

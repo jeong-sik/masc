@@ -22,8 +22,9 @@ val of_fields : Yojson.Safe.t -> (t, string) result
 (** Exactly one of [observed_value] (text) or [window] (quantity or
     unavailable reason). The caller validates the enclosing object. *)
 
-val check : Goal_measure.t -> t -> (unit, string) result
-(** A window must name the exact unit of a quantity Goal. *)
+val check : recorded_at:string -> Goal_measure.t -> t -> (unit, string) result
+(** A window must name the exact unit of a quantity Goal and have ended
+    by the instant at which the server recorded it. *)
 
 val display : t -> string
 (** For existing text views. No machine decision reads this rendering. *)

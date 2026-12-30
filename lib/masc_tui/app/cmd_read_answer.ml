@@ -389,20 +389,43 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
   | Get_keeper_memory_health { keeper = Some keeper } ->
       let result = read Wire_keeper_memory_health.decode_keeper_memory_health_single in
       reply (Reply_memory_health_keeper { keeper; result })
-  | Get_keeper_context_turn_records { keeper; _ } ->
-      let result = read Wire_turn_records.decode_turn_records in
+  | Get_keeper_context_turn_records { keeper; turn_ref; _ } ->
+      let asked (page : Wire_turn_records.turn_records_page) =
+        String.equal page.keeper keeper
+        && (match turn_ref, page.entries with
+            | None, _ -> true
+            | Some requested, [item] ->
+                String.equal (Ids.Turn_ref.to_string item.record.turn_ref) requested
+            | Some _, ([] | _ :: _ :: _) -> false)
+      in
+      let result = Wire_turn_records.decode_turn_records
+        |> about asked ~otherwise:"turn records differ from request" |> read in
       reply (Reply_keeper_context_turn_records { keeper; result })
   | Get_keeper_provider_input { keeper; turn_ref } ->
-      let result = read Wire_turn_records.decode_provider_input_manifest in
+      let asked (manifest : Wire_turn_records.provider_input_manifest) =
+        String.equal manifest.keeper keeper && String.equal manifest.turn_ref turn_ref in
+      let result = Wire_turn_records.decode_provider_input_manifest
+        |> about asked ~otherwise:"provider input differs from request" |> read in
       reply (Reply_keeper_provider_input { keeper; turn_ref; result })
-  | Get_keeper_provider_input_part { keeper; turn_ref; index } ->
-      let result = read Wire_turn_records.decode_provider_input_part in
-      reply (Reply_keeper_provider_input_part { keeper; turn_ref; index; result })
+  | Get_keeper_provider_input_part { keeper; turn_ref; part } ->
+      let asked (content : Wire_turn_records.provider_input_part_content) =
+        String.equal content.keeper keeper && String.equal content.turn_ref turn_ref
+        && Wire_turn_records.equal_provider_input_part part content.part in
+      let result = Wire_turn_records.decode_provider_input_part
+        |> about asked ~otherwise:"provider input part differs from selection" |> read in
+      reply (Reply_keeper_provider_input_part { keeper; turn_ref; part; result })
   | Get_keeper_cache_outcome { keeper; turn_ref } ->
-      let result = read Wire_turn_records.decode_cache_outcome in
+      let asked (reading : Keeper_cache_outcome_reading.reading) =
+        String.equal reading.keeper keeper
+        && String.equal (Ids.Turn_ref.to_string reading.turn_ref) turn_ref in
+      let result = Wire_turn_records.decode_cache_outcome
+        |> about asked ~otherwise:"cache outcome differs from request" |> read in
       reply (Reply_keeper_cache_outcome { keeper; turn_ref; result })
   | Get_keeper_next_request { keeper } ->
-      let result = read Wire_turn_forecast.decode_next_request_forecast in
+      let asked (forecast : Wire_turn_forecast.next_request_forecast) =
+        String.equal forecast.keeper keeper in
+      let result = Wire_turn_forecast.decode_next_request_forecast
+        |> about asked ~otherwise:"next request belongs to another Keeper" |> read in
       reply (Reply_keeper_next_request { keeper; result })
   | Get_keeper_prompt_captures { keeper; _ } ->
       let asked (index : Wire_prompt_capture.prompt_capture_index) =
@@ -415,10 +438,17 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       in
       reply (Reply_keeper_prompt_captures { keeper; result })
   | Get_keeper_prompt_capture { keeper; turn_ref } ->
-      let result = read Wire_prompt_capture.decode_prompt_capture in
+      let asked (capture : Wire_prompt_capture.prompt_capture) =
+        String.equal capture.pc_keeper keeper && String.equal capture.pc_turn_ref turn_ref in
+      let result = Wire_prompt_capture.decode_prompt_capture
+        |> about asked ~otherwise:"prompt capture differs from request" |> read in
       reply (Reply_keeper_prompt_capture { keeper; turn_ref; result })
   | Get_keeper_prompt_diff { keeper; from_ref; to_ref } ->
-      let result = read Wire_prompt_capture.decode_prompt_diff in
+      let asked (diff : Wire_prompt_capture.prompt_diff) =
+        String.equal diff.pd_keeper keeper && String.equal diff.pd_from_turn_ref from_ref
+        && String.equal diff.pd_to_turn_ref to_ref in
+      let result = Wire_prompt_capture.decode_prompt_diff
+        |> about asked ~otherwise:"prompt comparison differs from request" |> read in
       reply (Reply_keeper_prompt_diff { keeper; from_ref; to_ref; result })
   | Get_keeper_turn_transcript { keeper; turn_ref } ->
       let asked (transcript : Wire_turn_records.turn_transcript) =

@@ -404,14 +404,15 @@ let selected_turn_ref ks =
       Ids.Turn_ref.to_string e.record.turn_ref)
     (selected_turn_entry ks)
 
+let indexed_capture ks turn_ref =
+  match Observed.to_option ks.prompt_captures with
+  | None -> None
+  | Some idx ->
+      List.find_opt (fun (e : Wire_prompt_capture.prompt_index_entry) ->
+          String.equal e.pie_turn_ref turn_ref) idx.pci_entries
+
 let selected_turn_capture_indexed ks =
-  match (selected_turn_ref ks, Observed.to_option ks.prompt_captures) with
-  | Some tr, Some idx ->
-      List.find_opt
-        (fun (e : Wire_prompt_capture.prompt_index_entry) ->
-          String.equal e.pie_turn_ref tr)
-        idx.pci_entries
-  | Some _, None | None, (Some _ | None) -> None
+  Option.bind (selected_turn_ref ks) (indexed_capture ks)
 
 let prompt_capture_for_selected_turn ks =
   match (selected_turn_ref ks, Observed.to_option ks.prompt_capture) with
@@ -847,7 +848,9 @@ let part_content_for_selected ks =
     Observed.to_option ks.part_content
   with
   | Some tr, Some part, Some (stored_tr, stored_idx, content)
-    when String.equal tr stored_tr && Int.equal part.part_index stored_idx ->
+    when String.equal tr stored_tr && Int.equal part.part_index stored_idx
+         && String.equal tr content.turn_ref
+         && Wire_turn_records.equal_provider_input_part part content.part ->
       Some content
   | _ -> None
 
@@ -1245,21 +1248,28 @@ let apply_provider_input ~observed_at ~keeper ~turn_ref
         | Some cur -> String.equal cur turn_ref
         | None -> true
       in
-      if not matches then ks
+      if not (matches && String.equal keeper mf.keeper && String.equal turn_ref mf.turn_ref)
+      then ks
       else
         let selected_part_idx =
           Text_util.clamp_index (List.length mf.parts) ks.selected_part_idx
         in
-        {
-          ks with
-          provider_input =
-            Observed.settle
-              (Observed.answer ~observed_at (turn_ref, mf))
-              ks.provider_input;
-          provider_input_auth_denied = false;
-          absent_provider_input_ref = None;
-          selected_part_idx;
-        })
+        let next =
+          { ks with
+            provider_input =
+              Observed.settle
+                (Observed.answer ~observed_at (turn_ref, mf))
+                ks.provider_input;
+            provider_input_auth_denied = false;
+            absent_provider_input_ref = None;
+            selected_part_idx;
+          }
+        in
+        (* Repeated preparations reuse the turn and part number. Keep the
+           previous part observation only if the selection is unchanged. *)
+        match selected_provider_part ks, selected_provider_part next with
+        | Some before, Some after when Wire_turn_records.equal_provider_input_part before after -> next
+        | Some _, Some _ | Some _, None | None, _ -> { next with part_content = Observed.unreported })
     t
 
 let mark_provider_input_denied ~at ~keeper ?turn_ref ~reason t =
@@ -1574,28 +1584,23 @@ let mark_tool_result_denied ~at ~keeper ?execution_id ~reason t =
         })
     t
 
-let apply_provider_input_part ~observed_at ~keeper ~turn_ref ~index content t =
+let apply_provider_input_part ~observed_at ~keeper ~turn_ref ~part
+    (content : Wire_turn_records.provider_input_part_content) t =
   update_keeper ~keeper
     (fun ks ->
-      let ref_matches =
-        match selected_turn_ref ks with
-        | Some cur -> String.equal cur turn_ref
-        | None -> true
-      in
-      let idx_matches =
-        match selected_provider_part ks with
-        | Some part -> Int.equal part.part_index index
-        | None -> true
-      in
-      if not (ref_matches && idx_matches) then ks
-      else
-        {
-          ks with
-          part_content =
-            Observed.settle
-              (Observed.answer ~observed_at (turn_ref, index, content))
-              ks.part_content;
-        })
+      match selected_turn_ref ks, selected_provider_part ks with
+      | Some current, Some selected
+        when String.equal current turn_ref && String.equal keeper content.keeper
+             && String.equal turn_ref content.turn_ref
+             && Wire_turn_records.equal_provider_input_part selected part
+             && Wire_turn_records.equal_provider_input_part part content.part ->
+          { ks with
+            part_content =
+              Observed.settle
+                (Observed.answer ~observed_at (turn_ref, part.part_index, content))
+                ks.part_content;
+          }
+      | Some _, Some _ | Some _, None | None, _ -> ks)
     t
 
 let apply_cache_outcome ~observed_at ~keeper ~turn_ref reading t =
@@ -1629,30 +1634,64 @@ let apply_next_request ~observed_at ~keeper forecast t =
       })
     t
 
+(* A preparation can be replaced without changing its turn reference.
+   The index is bounded, so an exact detail read can stand on its own when
+   the turn is outside it. Comparisons always select two indexed turns. *)
+let same_preparation ks (capture : Wire_prompt_capture.prompt_capture) =
+  match indexed_capture ks capture.pc_turn_ref with
+  | None -> true
+  | Some entry ->
+      Float.equal entry.pie_captured_at_unix capture.pc_captured_at_unix
+      && Int.equal (List.compare_lengths entry.pie_blocks capture.pc_blocks) 0
+      && List.for_all2
+           (fun (b : Wire_prompt_capture.prompt_index_block)
+                (c : Wire_prompt_capture.prompt_captured_block) ->
+             Prompt_block_id.equal b.pib_id c.pcb_id && Int.equal b.pib_bytes c.pcb_bytes
+             && Agent_core_sha256.equal b.pib_sha256 c.pcb_sha256)
+           entry.pie_blocks capture.pc_blocks
+
+let same_preparations ks (diff : Wire_prompt_capture.prompt_diff) =
+  let matches turn_ref at =
+    Option.exists (fun (entry : Wire_prompt_capture.prompt_index_entry) ->
+        Float.equal entry.pie_captured_at_unix at) (indexed_capture ks turn_ref)
+  in
+  matches diff.pd_from_turn_ref diff.pd_from_captured_at_unix
+  && matches diff.pd_to_turn_ref diff.pd_to_captured_at_unix
+
 let apply_prompt_captures ~observed_at ~keeper index t =
   update_keeper ~keeper
     (fun ks ->
-      sync_prompt_diff_slot
-        {
-          ks with
+      let ks = sync_prompt_diff_slot
+        { ks with
           prompt_captures =
-            Observed.settle
-              (Observed.answer ~observed_at index)
-              ks.prompt_captures;
+            Observed.settle (Observed.answer ~observed_at index) ks.prompt_captures;
           prompt_captures_absent = false;
           prompt_capture_auth_denied = false;
-        })
+        } in
+      let prompt_capture = match Observed.to_option ks.prompt_capture with
+        | Some (_, c) when not (same_preparation ks c) -> Observed.unreported
+        | Some _ | None -> ks.prompt_capture in
+      let prompt_diff = match Observed.to_option ks.prompt_diff with
+        | Some (_, _, d) when not (same_preparations ks d) -> Observed.unreported
+        | Some _ | None -> ks.prompt_diff in
+      let present turn_ref = Option.is_some (indexed_capture ks turn_ref) in
+      let absent_prompt_capture_ref = match ks.absent_prompt_capture_ref with
+        | Some tr when present tr -> None
+        | Some _ | None -> ks.absent_prompt_capture_ref in
+      let absent_prompt_diff_pair = match ks.absent_prompt_diff_pair with
+        | Some (a,b) when present a && present b -> None
+        | Some _ | None -> ks.absent_prompt_diff_pair in
+      { ks with prompt_capture; prompt_diff; absent_prompt_capture_ref; absent_prompt_diff_pair })
     t
 
-let apply_prompt_capture ~observed_at ~keeper ~turn_ref capture t =
+let apply_prompt_capture ~observed_at ~keeper ~turn_ref
+    (capture : Wire_prompt_capture.prompt_capture) t =
   update_keeper ~keeper
     (fun ks ->
-      let matches =
-        match selected_turn_ref ks with
-        | Some cur -> String.equal cur turn_ref
-        | None -> true
-      in
-      if not matches then ks
+      if not (String.equal keeper capture.pc_keeper && String.equal turn_ref capture.pc_turn_ref
+              && Option.equal String.equal (Some turn_ref) (selected_turn_ref ks)
+              && same_preparation ks capture)
+      then ks
       else
         {
           ks with
@@ -1665,7 +1704,7 @@ let apply_prompt_capture ~observed_at ~keeper ~turn_ref capture t =
         })
     t
 
-let apply_prompt_diff ~observed_at ~keeper ~from_ref ~to_ref diff t =
+let apply_prompt_diff ~observed_at ~keeper ~from_ref ~to_ref (diff : Wire_prompt_capture.prompt_diff) t =
   update_keeper ~keeper
     (fun ks ->
       let matches =
@@ -1673,7 +1712,10 @@ let apply_prompt_diff ~observed_at ~keeper ~from_ref ~to_ref diff t =
         | Some cf, Some ct -> String.equal cf from_ref && String.equal ct to_ref
         | Some _, None | None, (Some _ | None) -> false
       in
-      if not matches then ks
+      if not (matches && String.equal keeper diff.pd_keeper
+              && String.equal from_ref diff.pd_from_turn_ref && String.equal to_ref diff.pd_to_turn_ref
+              && same_preparations ks diff)
+      then ks
       else
         {
           ks with

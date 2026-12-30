@@ -240,18 +240,19 @@ let keeper_provider_input ~now ~keeper ~turn_ref
               ~source:(Health.Source_keeper keeper) ~ko:"제공자 입력 조회"
               ~en:"Provider input fetch" err m)
 
-let keeper_provider_input_part ~now ~keeper ~turn_ref ~index
+let keeper_provider_input_part ~now ~keeper ~turn_ref ~(part : Wire_turn_records.provider_input_part)
     (result : (Wire_turn_records.provider_input_part_content,
        Msg.http_error)
       result)
     (m : Model.t) =
+  let index = part.part_index in
   match result with
   | Ok content ->
       ( {
           m with
           keeper_context =
             Keeper_context_store.apply_provider_input_part ~observed_at:now
-              ~keeper ~turn_ref ~index content m.keeper_context;
+              ~keeper ~turn_ref ~part content m.keeper_context;
         }
       , [] )
   | Error err ->
@@ -262,7 +263,7 @@ let keeper_provider_input_part ~now ~keeper ~turn_ref ~index
       in
       let part_matches =
         match Keeper_context_store.selected_provider_part st with
-        | Some part -> Int.equal part.part_index index
+        | Some current -> Wire_turn_records.equal_provider_input_part current part
         | None -> false
       in
       if not (turn_matches && part_matches) then

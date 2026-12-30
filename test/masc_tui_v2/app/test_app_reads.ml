@@ -1703,6 +1703,97 @@ let test_graphql_forbidden_code_maps_to_403_and_latches () =
   | Ok _ | Error _ ->
       Alcotest.fail "REST path must not be intercepted by GraphQL FORBIDDEN"
 
+let test_keeper_prompt_read_identity () =
+  let module W = Masc_tui_protocol.Wire_turn_records in
+  let body = ref (`Null : Yojson.Safe.t) in
+  with_loopback_executor ~respond:(fun ~meth:_ ~path:_ -> 200, !body)
+  @@ fun _clock _bus exec ->
+  let decoded = function
+    | Ok _ -> true
+    | Error (Msg.Decode_error _) -> false
+    | Error err -> Alcotest.fail (Msg.http_error_detail err) in
+  let reply req json =
+    body := json;
+    match Cmd_read_answer.answer exec ~epoch:Epoch.initial ~path:(Cmd.get_request_path req)
+        ~requested_at:(Clock.Mono.now ()) ~show:(fun _ -> Alcotest.fail "partial read") req with
+    | Msg.Http_reply {reply; _} -> reply
+    | _ -> Alcotest.fail "missing HTTP reply" in
+  let check label req expected json =
+    let accepted =
+      match reply req json with
+      | Msg.Reply_keeper_context_turn_records {result; _} -> decoded result
+      | Msg.Reply_keeper_prompt_capture {result; _} -> decoded result
+      | Msg.Reply_keeper_prompt_diff {result; _} -> decoded result
+      | Msg.Reply_keeper_cache_outcome {result; _} -> decoded result
+      | Msg.Reply_keeper_next_request {result; _} -> decoded result
+      | Msg.Reply_keeper_provider_input {result; _} -> decoded result
+      | Msg.Reply_keeper_provider_input_part {result; _} -> decoded result
+      | _ -> Alcotest.fail "unexpected command reply" in
+    Alcotest.(check bool) label expected accepted in
+  let keeper = "alpha" and turn_ref = "trace-1#2" and other = "trace-1#1" in
+  let compare_owners req make =
+    check "the selected Keeper" req true (make keeper);
+    check "same response from another Keeper" req false (make "beta") in
+  let compare_turns req make =
+    compare_owners req (fun owner -> make owner turn_ref 2);
+    check "another turn of this Keeper" req false (make keeper other 1) in
+  let records = Cmd.Get_keeper_context_turn_records {keeper; limit = Some 10; turn_ref = None} in
+  compare_owners records (fun owner -> `Assoc ["keeper", `String owner; "entries", `List []]);
+  compare_owners (Cmd.Get_keeper_next_request {keeper}) (fun owner -> `Assoc [
+    "keeper", `String owner; "trace_id", `String "trace-1"; "checkpoint_messages", `Int 0;
+    "wake_line_bytes", `Int 14; "walk", `Assoc ["refusal", `String "unavailable"]]);
+  compare_turns (Cmd.Get_keeper_cache_outcome {keeper;turn_ref}) (fun owner turn _ -> `Assoc [
+    "schema", `String "masc.keeper-cache-outcome.v1"; "keeper", `String owner;
+    "turn_ref", `String turn; "unattributed_rows", `Int 0;
+    "outcome", `Assoc ["kind", `String "turn_not_in_ledger"]]);
+  let identity owner turn number =
+    ["keeper", `String owner; "turn_ref", `String turn; "trace_id", `String "trace-1";
+     "absolute_turn", `Int number; "captured_at", `Float 1.] in
+  compare_turns (Cmd.Get_keeper_prompt_capture {keeper; turn_ref}) (fun owner turn number ->
+    `Assoc (identity owner turn number @ [
+      "schema", `String "masc.prompt-capture.v1"; "blocks", `List [];
+      "system_prompt", `Null; "system_prompt_partition", `Null;
+      "assembled", `Null; "assembled_bytes", `Int 0]));
+  let absent = `Assoc ["status", `String "both_absent"] in
+  let diff owner from_ref to_ref = `Assoc [
+    "schema", `String "masc.prompt-diff.v1"; "keeper", `String owner;
+    "from_turn_ref", `String from_ref; "to_turn_ref", `String to_ref;
+    "from_captured_at", `Float 1.; "to_captured_at", `Float 2.;
+    "summary", `Assoc (List.map (fun key -> key, `Int 0)
+      ["from_total_bytes";"to_total_bytes";"delta_bytes";"blocks_added";"blocks_removed";
+       "blocks_changed";"blocks_unchanged"]);
+    "system_prompt", absent; "assembled", absent; "blocks", `List []] in
+  let comparison = Cmd.Get_keeper_prompt_diff {keeper; from_ref = other; to_ref = turn_ref} in
+  compare_owners comparison (fun owner -> diff owner other turn_ref);
+  check "a different comparison base" comparison false (diff keeper "trace-2#1" turn_ref);
+  check "a different target" comparison false (diff keeper other "trace-2#2");
+  let text = "첨부" and digest = "353b76cf0280ba31ff54960b2d7829bfc0d9906b1d0274d2863e7c1568f4cdb9" in
+  let meta ?(index=0) ?(role="user") ?(bytes=String.length text) ?(sha=digest) () =
+    `Assoc ["index", `Int index; "kind", `String "message"; "role", `String role;
+            "bytes", `Int bytes; "sha256", `String sha] in
+  let manifest parts owner turn number =
+    `Assoc (identity owner turn number @ [
+      "schema", `String "masc.provider-input-manifest.v1"; "parts", `List parts;
+      "runtime_profile", `String "test"]) in
+  let request = Cmd.Get_keeper_provider_input {keeper;turn_ref} in
+  let selected = manifest [meta ()] in
+  compare_turns request selected;
+  check "inconsistent turn number" request false (selected keeper turn_ref 3);
+  check "duplicate part number" request false (manifest [meta ();meta ()] keeper turn_ref 2);
+  let part = match W.decode_provider_input_manifest (selected keeper turn_ref 2) with
+    | Ok {parts=[part];_} -> part
+    | Ok _ | Error _ -> Alcotest.fail "missing part" in
+  let content item payload owner turn _ = `Assoc [
+    "schema", `String "masc.provider-input-part.v1"; "keeper", `String owner;
+    "turn_ref", `String turn; "part", item; "text", `String payload] in
+  let request = Cmd.Get_keeper_provider_input_part {keeper;turn_ref;part} in
+  compare_turns request (content (meta ()) text);
+  List.iter (fun (item,payload) ->
+    check "body must match its metadata and the selected part" request false
+      (content item payload keeper turn_ref 2))
+    [meta ~index:1 (), text; meta ~role:"assistant" (), text; meta ~bytes:2 (), text;
+     meta (), "다름"; meta ~sha:"88664882bd6c94940f6094540b103ca61c77cb80261c836b0beb01e18c8ad08f" (), "다름"]
+
 let suites =
   [ ( "reads_across_refreshes"
     , [ Alcotest.test_case "bus_key hash invariant, batch log stream & health readiness"
@@ -1715,6 +1806,8 @@ let suites =
             `Quick test_tool_series_receipts_share_stream_order
       ; Alcotest.test_case "Planning keeps ordered Goal and Task receipts across refreshes"
             `Quick test_planning_retains_completed_tasks_across_refresh
+      ; Alcotest.test_case "Keeper prompt reads bind the actual owner, turn and selected input"
+            `Quick test_keeper_prompt_read_identity
       ; Alcotest.test_case "individual and fleet measurement use their own scope"
             `Quick test_sandbox_probe_responses
       ; Alcotest.test_case "Keeper sandbox GraphQL outcomes survive the command boundary"

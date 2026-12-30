@@ -80,7 +80,7 @@ type provider_input_part = {
   part_index : int;
   part_kind : provider_part_kind;
   part_bytes : int;
-  part_sha256 : string;
+  part_sha256 : Agent_core_sha256.t;
 }
 
 type provider_input_manifest = {
@@ -108,6 +108,10 @@ type provider_input_part_content = {
   part : provider_input_part;
   text : string;
 }
+
+val equal_provider_input_part : provider_input_part -> provider_input_part -> bool
+(** A repeated preparation may reuse the same turn and part number. The role
+    or schema name, length and digest must still describe the selected part. *)
 
 val decode_provider_input_manifest :
   Yojson.Safe.t -> (provider_input_manifest, string) result

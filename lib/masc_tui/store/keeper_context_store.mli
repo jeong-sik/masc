@@ -407,7 +407,7 @@ val apply_provider_input_part :
   observed_at:Clock.Mono.t ->
   keeper:string ->
   turn_ref:string ->
-  index:int ->
+  part:Wire_turn_records.provider_input_part ->
   Wire_turn_records.provider_input_part_content ->
   t ->
   t

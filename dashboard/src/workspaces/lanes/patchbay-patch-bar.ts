@@ -1,6 +1,6 @@
 /** What the header says of the patch on the rack: its head, its place in the patch list and what it is doing. */
 
-import type { Ref, SyntheticEvent } from 'react'
+import { useState, type Ref, type SyntheticEvent } from 'react'
 import type { PopoverMenuControls } from '../../components/primitives/popover-menu'
 import { html } from '../../lib/html'
 import type { AiCover } from './patchbay-ai-cover'
@@ -102,6 +102,11 @@ export function PatchPicker(props: PatchPickerProps) {
   const presetChoice = preset === null ? null : { value: `__preset__:${preset.id}`, label: `${preset.shortLabel} (미리보기)` }
   // The picker is narrow; its closed face cuts a long name, so the whole name is its tooltip.
   const pickedName = presetChoice?.label ?? (draft !== null ? draft.name || draft.id : undefined)
+  // Chrome on macOS closes an open list and opens it again whenever an option's text changes. The lines
+  // change with the clock and with every pass, so the list keeps the ones it was opened with.
+  const [openedWith, setOpenedWith] = useState<ReadonlyMap<string, string> | null>(null)
+  const statusById = openedWith ?? props.statusById
+  const readLines = () => setOpenedWith(props.statusById)
   return html`
     <div className="pb-select-wrap">
       <select
@@ -112,6 +117,9 @@ export function PatchPicker(props: PatchPickerProps) {
         title=${pickedName}
         value=${presetChoice?.value ?? draftChoice}
         disabled=${props.saving || (patches.length === 0 && !isNew && preset === null)}
+        onPointerDown=${readLines}
+        onFocus=${readLines}
+        onKeyDown=${readLines}
         onChange=${(e: SyntheticEvent<HTMLSelectElement>) => props.onSelect(e.currentTarget.value)}
       >
         ${presetChoice !== null && html`
@@ -128,7 +136,7 @@ export function PatchPicker(props: PatchPickerProps) {
           const onRack = draft !== null && preset === null && !isNew && p.id === draft.id
           const shown = onRack ? draft : p
           // The 상태 row beside the list already says how the open patch is doing.
-          const status = onRack ? undefined : props.statusById.get(p.id)
+          const status = onRack ? undefined : statusById.get(p.id)
           // The current owner is shown in full below the picker.
           const label = onRack && p.access?.owner ? null
             : patchOwnerLabel(p.access) ?? (patchRequiresOperatorAuthority(p) ? '운영자 전용' : null)

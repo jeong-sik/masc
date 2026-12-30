@@ -111,12 +111,12 @@ let decode_tagged ~turn_ref json assoc : (fragment, read_error) result =
   else if String.equal kind H.kind_tool_observation
   then (
     let* tool_name = wire (W.wire_string_field H.key_tool_name assoc) in
-    let has_command =
-      Keeper_command_result.is_command tool_name && List.mem_assoc Keeper_command_result.key assoc
-    in
+    let command = Keeper_command_result.of_evidence ~tool:tool_name (Some json) in
     let fields =
-      if has_command then Keeper_command_result.key :: tool_observation_fields
-      else tool_observation_fields
+      match command with
+      | Some _ when List.mem_assoc Keeper_command_result.key assoc ->
+        Keeper_command_result.key :: tool_observation_fields
+      | None | Some _ -> tool_observation_fields
     in
     let* () = wire (W.exact_field_names_result fields assoc) in
     let* token = wire (W.wire_string_field H.key_outcome assoc) in
@@ -124,7 +124,7 @@ let decode_tagged ~turn_ref json assoc : (fragment, read_error) result =
     (* Older accepted calls cannot prove a child exit. A deferred or
        refused call without command evidence need not have started at all. *)
     let command_result =
-      match Keeper_command_result.of_evidence ~tool:tool_name (Some json) with
+      match command with
       | Some Unknown when outcome <> Keeper_librarian.Succeeded -> None
       | observed -> observed
     in

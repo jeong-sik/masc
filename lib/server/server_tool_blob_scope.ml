@@ -57,15 +57,12 @@ let keeper_directory ~root ~path =
   else None
 ;;
 
-let tree_with_blob_bodies name =
-  M.Store { name; classification = M.In_scope M.Tree_with_blob_bodies }
 let request_records name =
   M.Store { name; classification = M.In_scope M.Request_records }
 let payload_tree name = M.Store { name; classification = M.In_scope M.Payload_tree }
 let file name = M.Store { name; classification = M.In_scope M.File }
 let excluded reason name = M.Store { name; classification = M.Excluded reason }
 let no_reference = excluded M.Writes_no_reference
-let attachment_only = excluded M.Attachment_references_only
 
 let finder_metadata = excluded M.Finder_metadata M.finder_metadata_name
 
@@ -165,9 +162,8 @@ let classify entry =
   | Traces -> execution_tree name
   | Keeper_msg_requests -> tree name
   (* Published reports own every revision, whatever chat or logs keep.
-     Their bodies live in [Tool_blob_store] and may embed [Attachment_store]
-     media, so attachment GC dereferences their live body blobs too. *)
-  | Published_artifacts -> tree_with_blob_bodies name
+     Their bodies live in [Tool_blob_store]. *)
+  | Published_artifacts -> tree name
   | Board_posts -> file name
   | Board_comments -> file name
   | Lane_addons -> lane_addons
@@ -187,8 +183,8 @@ let classify entry =
   | Playground -> excluded M.Repository_mirror name
   | Agents -> no_reference name
   | Workspace_state -> no_reference name
-  | Tasks_archive -> attachment_only name
-  | Tasks -> attachment_only name
+  | Tasks_archive -> no_reference name
+  | Tasks -> no_reference name
   | Message_mention_outbox -> no_reference name
   | Message_mention_outbox_quarantine -> no_reference name
   | Board_reactions -> no_reference name
@@ -222,13 +218,13 @@ let classify entry =
   | Locks -> no_reference name
   | Credentials -> no_reference name
   | Tmp -> no_reference name
-  | Wiki -> attachment_only name
+  | Wiki -> no_reference name
   | Microvm -> no_reference name
   | Runtime -> no_reference name
   | Schedules -> no_reference name
   | Schedules_finished -> no_reference name
   | Schedule_notes -> no_reference name
-  | Goals -> attachment_only name
+  | Goals -> no_reference name
   | Goal_events -> no_reference name
   | Goal_measurements -> no_reference name
   | Goal_verifications -> no_reference name
@@ -251,7 +247,7 @@ let classify entry =
      to the checker box and is never put in the blob store: a submission
      is compared with it by packing its own snapshot again. *)
   | Keeper_check_runs -> no_reference name
-  | Artifact_drafts -> attachment_only name
+  | Artifact_drafts -> no_reference name
   | Artifacts -> no_reference name
   | Audio -> no_reference name
   | Voice_config -> no_reference name
@@ -269,8 +265,8 @@ let classify entry =
   | Storage -> no_reference name
   (* Tool results are joined by [execution_id], never inline blob handles;
      [Attachment_emitted] carries [att_<64hex>] references. *)
-  | Keeper_chat_events -> attachment_only name
-  | Keeper_turn_events -> attachment_only name
+  | Keeper_chat_events -> no_reference name
+  | Keeper_turn_events -> no_reference name
   | Keeper_input_marker_key -> no_reference name
   | Keeper_exchange -> no_reference name
   | Patchbay -> no_reference name
@@ -318,9 +314,8 @@ let classify entry =
   (* A finished request keeps the tool's answer as it was given, so a
      reference in that answer lives as long as the record. *)
   | Mcp_tasks -> tree name
-  (* A panel record has no field for a tool result. Its question can quote a
-     Board post, a Task or a Goal, and so the attachments they name. *)
-  | Panel -> attachment_only name
+  (* A panel record has no field for a tool result. *)
+  | Panel -> no_reference name
   (* A receipt keeps the digest of the reply it sent, not the reply. *)
   | Discord_operator_replies -> no_reference name
   (* A reading is named after its original's digest but does not own the

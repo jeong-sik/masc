@@ -406,8 +406,7 @@ val check_ephemeral_pin :
 val evicted_marker_exists : t -> sha256:Agent_core_sha256.t -> bool
 (** Whether an ephemeral LRU eviction marker survives for [sha256]. The prune
     writes the marker after deleting an evicted
-    attachment's pin, metadata and bytes, so [true] names eviction; a purge
-    via {!delete_unreferenced} removes the marker with everything else. *)
+    attachment's pin, metadata and bytes, so [true] names eviction. *)
 
 val readable_by : t -> readers:string list -> meta -> (bool, get_error) result
 (** Whether a caller who goes by the names [readers] may read the attachment of
@@ -422,26 +421,6 @@ val can_keeper_read :
     the shared blob and later evicted its own pin). [Ok false] when absent
     or ephemeral without a pin owned by [keeper]. [Error _] when the metadata
     or the pin could not be read. *)
-
-val list_all_ephemeral_pins : t -> (Set.Make(Agent_core_sha256).t, string) result
-(** Union of all digests currently pinned under [ephemeral/*/].
-    Returns [Ok empty] only when [ephemeral/] does not exist ([ENOENT]).
-    Fails closed with [Error _] on any directory or stat read failure. *)
-
-val list_all_blobs : t -> (Agent_core_sha256.t list, string) result
-(** List the digests of all blobs present under [blobs/00..ff].
-    Fails closed with [Error _] on any directory or stat read failure. *)
-
-val blob_last_modified_at : t -> sha256:Agent_core_sha256.t -> (float option, string) result
-(** Latest filesystem mtime across the regular blob and metadata sidecar files
-    ([Ok None] when both are absent; [Error _] on a non-regular entry or stat
-    failure). Used by GC grace-period gating. *)
-
-val delete_unreferenced : t -> sha256:Agent_core_sha256.t -> (bool, string) result
-(** Delete the blob, metadata sidecar, cached thumbnails, and derived document
-    renditions for [sha256]. Callers pass only digests a reachability scan found
-    unreferenced; this function does not check references itself. [Ok true] when
-    a blob or sidecar existed, [Ok false] when neither did. *)
 
 val renditions_dir : t -> sha256:Agent_core_sha256.t -> string
 (** Directory [<root>/renditions/<aa>/<sha256>] of a source document. Does not

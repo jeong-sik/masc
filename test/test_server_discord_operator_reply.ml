@@ -243,13 +243,8 @@ let test_files_reply () =
       different [ text_field "content" ""; attachment_ids [ id ]; as_voice ];
       (* A known operation is answered from its receipt. Its files are not read
          again, so a replay still works after the file is gone. *)
-      (match
-         Attachment_store.delete_unreferenced
-           (Attachment_store.create ~base_path:root) ~sha256:stored.sha256
-       with
-       | Ok true -> ()
-       | Ok false -> fail "the stored file was already gone"
-       | Error detail -> fail detail);
+      Attachment_files.remove (Attachment_store.create ~base_path:root)
+        ~sha256:stored.sha256;
       check string "replayed without the file" "delivered"
         (submit_json ~sw ~root ~send body |> state 200));
     check (list (pair string (list string))) "one send, with the file"

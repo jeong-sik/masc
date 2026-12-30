@@ -86,6 +86,5 @@ val extract_bare_media_digests : string -> Agent_core_sha256.t list
     escapes of tab, carriage return and form feed count as spaces, as the
     reader's code-span blanking and the JSON decoder make them. So a reference a reader
     resolves on decoded Markdown is also found on the raw bytes of the
-    Markdown, HTML, JSON or JSONL file that stores it, and attachment GC keeps
-    its blob. Canonical [att_<64-hex>] ids are left to
+    Markdown, HTML, JSON or JSONL file that stores it. Canonical [att_<64-hex>] ids are left to
     [Attachment_store.referenced_sha256_of_json_text]. Sorted, deduplicated. *)

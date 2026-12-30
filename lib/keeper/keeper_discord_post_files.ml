@@ -160,9 +160,7 @@ let held ~base_path ~keeper files =
    can be evicted by the Keeper's own later files while the post waits for an
    operator, and the approved replay would find nothing to send, so the files
    become durable here. A post refused by any earlier check never gets here
-   and leaves its files as they were. Durable bytes stay alive while the
-   pending gate record names them; attachment GC reads canonical ids anywhere
-   in that tree. *)
+   and leaves its files as they were. Nothing deletes durable bytes. *)
 let promoted ~base_path ~keeper files =
   let digests =
     match files with

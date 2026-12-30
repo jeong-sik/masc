@@ -3,15 +3,14 @@
       GET/HEAD, ETag/304, security headers, [?download=1], [?format=png],
       [?max_px=], [/meta], 400/404/413/415/422)
     - [GET /api/v1/media/<id>] delegation to [Attachment_store] + legacy fallback
-    - [Server_tool_blob_scope] & [Tool_blob_sweep] non-halting GC + attachment
-      reachability scan
+    - [Tool_blob_sweep] leaving attachments alone, and telling which records
+      name one
     - [Mcp_server_eio_resource] [masc://attachments/<id>] BlobResourceContents *)
 
 module Att = Attachment_store
 module Routes = Server_routes_http_routes_attachments
 module Voice_routes = Server_routes_http_routes_voice
 module Http = Masc.Http_server_eio
-module Digest_set = Set.Make (Agent_core_sha256)
 
 let hex (meta : Att.meta) = Agent_core_sha256.to_hex meta.sha256
 
@@ -930,194 +929,6 @@ let test_opaque_serve_and_ephemeral_scope () =
     Alcotest.(check int) "admin refused worker person-keeper ephemeral via /api/v1/media/<sha256> 403" 403 st_media_sha_admin_private)
 ;;
 
-let test_gc_scope_non_halt_and_reachability () =
-  with_temp_base_path (fun base_path ->
-    let store = Att.create ~base_path in
-    let p_chat = make_png ~width:8 ~height:8 ~seed:1 in
-    let p_comment = make_png ~width:8 ~height:8 ~seed:11 in
-    let p_eph = make_png ~width:8 ~height:8 ~seed:2 in
-    let p_orphan = make_png ~width:8 ~height:8 ~seed:3 in
-    let m_chat =
-      Att.put ~origin:Att.User_upload ~created_by:"op" ~retention:Att.Durable store ~bytes:p_chat
-      |> Result.get_ok
-    in
-    let m_comment =
-      Att.put ~origin:Att.User_upload ~created_by:"op" ~retention:Att.Durable store ~bytes:p_comment
-      |> Result.get_ok
-    in
-    let m_eph =
-      Att.put
-        ~origin:Att.Tool_capture
-        ~created_by:"keeper:k1"
-        ~retention:(Att.Ephemeral { keeper = "k1" })
-        store
-        ~bytes:p_eph
-      |> Result.get_ok
-    in
-    let m_orphan =
-      Att.put ~origin:Att.User_upload ~created_by:"op" ~retention:Att.Durable store ~bytes:p_orphan
-      |> Result.get_ok
-    in
-    let masc_dir = Common.masc_dir_from_base_path ~base_path in
-    (* Reference m_chat inside keeper_chat/k1.jsonl *)
-    let chat_dir = Filename.concat masc_dir Masc.Keeper_chat_store.chat_dirname in
-    Fs_compat.mkdir_p chat_dir;
-    Fs_compat.save_file
-      (Filename.concat chat_dir "k1.jsonl")
-      (Printf.sprintf "{\"role\":\"user\",\"attachments\":[{\"attachment_id\":\"%s\"}]}\n" m_chat.id);
-    (* Reference m_comment inside board_comments.jsonl to verify classification & reachability *)
-    let comments_file =
-      Filename.concat
-        masc_dir
-        (Masc_board_handlers.Board_paths.persisted_filename Masc_board_handlers.Board_paths.Comments)
-    in
-    Fs_compat.save_file
-      comments_file
-      (Printf.sprintf "{\"id\":\"c1\",\"post_id\":\"p1\",\"body\":\"see %s\"}\n" m_comment.id);
-    (* Scope check: ZERO unclassified entries (including board_comments.jsonl)! *)
-    (match
-       Tool_blob_maintenance.unclassified_entries ~base_path Server_tool_blob_scope.scope
-     with
-     | Ok entries ->
-       let names = List.map Tool_blob_maintenance.unclassified_entry_to_string entries in
-       Alcotest.(check (list string))
-         "no unclassified entries with attachments/ and board_comments.jsonl"
-         []
-         names
-     | Error err -> Alcotest.fail (Tool_blob_maintenance.error_to_string err));
-    (* Attachment reachability scan *)
-    (match
-       Tool_blob_sweep.scan_attachment_reachability ~base_path ~scope:Server_tool_blob_scope.scope
-     with
-     | Error err -> Alcotest.fail err
-     | Ok reach ->
-       Alcotest.(check int) "total attachment blobs" 4 reach.total_blobs;
-       Alcotest.(check bool)
-         "chat-referenced blob is live"
-         true
-         (Digest_set.mem m_chat.sha256 reach.live_sha256s);
-       Alcotest.(check bool)
-         "board_comments.jsonl-referenced blob is live"
-         true
-         (Digest_set.mem m_comment.sha256 reach.live_sha256s);
-       Alcotest.(check bool)
-         "ephemeral-pinned blob is live"
-         true
-         (Digest_set.mem m_eph.sha256 reach.live_sha256s);
-       Alcotest.(check bool)
-         "orphan blob is unreferenced"
-         true
-         (Digest_set.mem m_orphan.sha256 reach.unreferenced_sha256s);
-       Alcotest.(check bool)
-         "chat-referenced blob not unreferenced"
-         false
-         (Digest_set.mem m_chat.sha256 reach.unreferenced_sha256s));
-    (* Grace period retains fresh unreferenced blob *)
-    (match
-       Tool_blob_sweep.sweep_attachments
-         ~min_age_seconds:3600.0
-         ~base_path
-         ~scope:Server_tool_blob_scope.scope
-         ()
-     with
-     | Error err -> Alcotest.fail err
-     | Ok rep ->
-       Alcotest.(check int) "fresh orphan not deleted" 0 rep.deleted;
-       Alcotest.(check int) "fresh orphan retained within grace" 1 rep.retained_within_grace);
-    (* Age m_orphan and m_comment past grace period; sweep deletes only m_orphan *)
-    let age_blob meta =
-      let sha256 = hex meta in
-      let shard = String.sub sha256 0 2 in
-      let old_ts = Unix.gettimeofday () -. 7200.0 in
-      let bpath = Filename.concat (Filename.concat (Filename.concat (Att.root_dir store) "blobs") shard) sha256 in
-      let mpath = Filename.concat (Filename.concat (Filename.concat (Att.root_dir store) "meta") shard) (sha256 ^ ".json") in
-      Unix.utimes bpath old_ts old_ts;
-      Unix.utimes mpath old_ts old_ts
-    in
-    age_blob m_orphan;
-    age_blob m_comment;
-    (match
-       Tool_blob_sweep.sweep_attachments
-         ~min_age_seconds:3600.0
-         ~base_path
-         ~scope:Server_tool_blob_scope.scope
-         ()
-     with
-     | Error err -> Alcotest.fail err
-     | Ok rep ->
-       Alcotest.(check int) "aged orphan deleted" 1 rep.deleted;
-       Alcotest.(check bool) "not blocked" false rep.blocked_by_unclassified);
-    Alcotest.(check bool) "orphan removed" true (Att.get_bytes_by_sha256 store ~sha256:m_orphan.sha256 = Ok None);
-    Alcotest.(check bool) "referenced chat blob survived" true (Att.get_bytes_by_sha256 store ~sha256:m_chat.sha256 = Ok (Some p_chat));
-    Alcotest.(check bool) "board_comments.jsonl blob survived" true (Att.get_bytes_by_sha256 store ~sha256:m_comment.sha256 = Ok (Some p_comment));
-    Alcotest.(check bool) "ephemeral-pinned blob survived" true (Att.get_bytes_by_sha256 store ~sha256:m_eph.sha256 = Ok (Some p_eph));
-    (* The sweep of tool results leaves every attachment, however old. *)
-    let p_orphan2 = make_png ~width:8 ~height:8 ~seed:4 in
-    let m_orphan2 =
-      Att.put ~origin:Att.User_upload ~created_by:"op" ~retention:Att.Durable store ~bytes:p_orphan2
-      |> Result.get_ok
-    in
-    age_blob m_orphan2;
-    (match
-       Tool_blob_sweep.scan
-         ~unused_seconds:0.0
-         ~base_path
-         ~scope:Server_tool_blob_scope.scope
-     with
-     | Error err -> Alcotest.fail (Tool_blob_sweep.error_to_string err)
-     | Ok (report, unused) ->
-       Alcotest.(check (list string)) "the sweep reads every entry" [] report.unclassified;
-       Seq.iter
-         (fun part -> ignore (part () : Tool_blob_sweep.deletion))
-         (Tool_blob_sweep.delete unused));
-    Alcotest.(check bool) "an attachment nothing names stays" true
-      (Att.get_bytes_by_sha256 store ~sha256:m_orphan2.sha256 = Ok (Some p_orphan2));
-    (* Fail-closed: an unreadable ephemeral dir ends the attachment sweep and deletes 0 *)
-    let p_orphan3 = make_png ~width:8 ~height:8 ~seed:5 in
-    let m_orphan3 =
-      Att.put ~origin:Att.User_upload ~created_by:"op" ~retention:Att.Durable store ~bytes:p_orphan3
-      |> Result.get_ok
-    in
-    age_blob m_orphan3;
-    let eph_k1_dir = Filename.concat (Filename.concat (Att.root_dir store) "ephemeral") "k1" in
-    Unix.chmod eph_k1_dir 0o000;
-    Fun.protect
-      ~finally:(fun () -> try Unix.chmod eph_k1_dir 0o700 with Unix.Unix_error _ -> ())
-      (fun () ->
-         match
-           Tool_blob_sweep.sweep_attachments
-             ~min_age_seconds:0.0
-             ~base_path
-             ~scope:Server_tool_blob_scope.scope
-             ()
-         with
-         | Error _ -> ()
-         | Ok _ ->
-           Alcotest.fail "sweep_attachments must fail closed on an unreadable ephemeral dir");
-    Alcotest.(check bool)
-      "orphan3 survived fail-closed unreadable ephemeral dir"
-      true
-      (Att.get_bytes_by_sha256 store ~sha256:m_orphan3.sha256 = Ok (Some p_orphan3));
-    (* Fail-closed: unreadable consumer dir aborts sweep_attachments and deletes nothing *)
-    Unix.chmod chat_dir 0o000;
-    Fun.protect
-      ~finally:(fun () -> try Unix.chmod chat_dir 0o755 with Unix.Unix_error _ -> ())
-      (fun () ->
-         match
-           Tool_blob_sweep.sweep_attachments
-             ~min_age_seconds:0.0
-             ~base_path
-             ~scope:Server_tool_blob_scope.scope
-             ()
-         with
-         | Error _ -> ()
-         | Ok _ -> Alcotest.fail "sweep_attachments must fail closed on unreadable consumer dir");
-    Alcotest.(check bool)
-      "orphan3 survived fail-closed unreadable dir"
-      true
-      (Att.get_bytes_by_sha256 store ~sha256:m_orphan3.sha256 = Ok (Some p_orphan3)))
-;;
-
 let test_mcp_attachment_resource () =
   with_router ~operator_keepers:[ "op-keeper" ]
     (fun ~env:_ ~fx ~base_path ~state ~router:_ ~worker:_ ~player:_ ->
@@ -1489,260 +1300,48 @@ let test_http_range_and_video_poster () =
            Alcotest.(check string) "poster and format=png return identical cached PNG" body_p1 body_p2))
 ;;
 
-(* [write ~base_path digest] saves a record that names one of two attachments.
-   Only the other one may be up for deletion. *)
-let check_record_keeps_its_attachment write =
+let test_the_sweep_of_tool_results_leaves_attachments () =
   with_temp_base_path (fun base_path ->
-    let store = Att.create ~base_path in
-    let put seed =
-      Att.put ~origin:Att.User_upload ~created_by:"op" ~retention:Att.Durable store
-        ~bytes:(make_png ~width:8 ~height:8 ~seed)
+    let attachments = Att.create ~base_path in
+    let bytes = make_png ~width:8 ~height:8 ~seed:1 in
+    let unnamed =
+      Att.put ~origin:Att.User_upload ~created_by:"op" ~retention:Att.Durable attachments ~bytes
       |> Result.get_ok
     in
-    let named = put 31 in
-    let orphan = put 32 in
-    write ~base_path (hex named);
-    match
-      Tool_blob_sweep.scan_attachment_reachability ~base_path
-        ~scope:Server_tool_blob_scope.scope
-    with
-    | Error err -> Alcotest.fail err
-    | Ok reach ->
-      Alcotest.(check bool) "the attachment it names is live" true
-        (Digest_set.mem named.sha256 reach.live_sha256s);
-      Alcotest.(check bool) "the other attachment is unreferenced" true
-        (Digest_set.mem orphan.sha256 reach.unreferenced_sha256s))
-;;
-
-let test_gc_keeps_what_a_panel_question_names () =
-  check_record_keeps_its_attachment (fun ~base_path digest ->
-    let question = Printf.sprintf "Is ![[media:%s]] ready to publish?" digest in
-    let usage = Panel_types.reported_usage ~input:1 ~output:1 in
-    let evidence =
-      Panel_types.
-        { question
-        ; panel = [ Answered { model = "reader"; answer = "yes"; usage } ]
-        ; output = Returned (Panel_seat "reader")
-        ; judges = []
-        ; panel_usage = usage
-        ; judge_usage = empty_usage
-        ; tool_trace = empty_tool_trace
-        ; seat_routes = []
-        }
+    let (Tool_output.Stored _) =
+      Tool_blob_store.put
+        (Tool_blob_store.create ~base_path)
+        ~bytes:"a result nothing names"
+        ~mime:"text/plain"
     in
-    let record =
-      Panel_evidence_store.
-        { run_id = "patchbay-panel:asked"
-        ; preset = "review"
-        ; target = Patchbay_signal_target { patch_id = "p"; cable_id = "c" }
-        ; body = Run_evidence evidence
-        }
+    let report, deletion =
+      Tool_result_sweep.sweep_ok ~base_path ~scope:Server_tool_blob_scope.scope
     in
-    let masc_dir = Common.masc_dir_from_base_path ~base_path in
-    (match Panel_evidence_store.write_terminal ~masc_dir record with
-     | Ok _ -> ()
-     | Error err -> Alcotest.fail err))
+    Alcotest.(check (list string)) "the sweep knows every entry" [] report.unclassified;
+    Alcotest.(check int) "the unnamed tool result goes" 1 deletion.deleted;
+    Alcotest.(check bool) "the unnamed attachment stays" true
+      (Att.get_bytes_by_sha256 attachments ~sha256:unnamed.sha256 = Ok (Some bytes)))
 ;;
 
-let test_gc_keeps_what_an_archived_task_names () =
-  check_record_keeps_its_attachment (fun ~base_path digest ->
-    Fs_compat.save_file
-      (Filename.concat
-         (Common.masc_dir_from_base_path ~base_path)
-         Workspace_utils_paths_backend.archive_filename)
-      (Printf.sprintf
-         "{\"tasks\":[{\"id\":\"task-1\",\"description\":\"![[media:%s]]\"}]}"
-         digest))
-;;
-
-let test_gc_protects_wiki_tasks_goals_and_published_artifact_bodies () =
+(* In a stored record JSON escapes hide the end of a media reference: an escaped
+   quote right after the URL, an escaped newline between an unclosed [![[] and
+   the embed. *)
+let test_a_record_names_an_attachment_in_every_form () =
   with_temp_base_path (fun base_path ->
-    let store = Att.create ~base_path in
-    let p_wiki = make_png ~width:8 ~height:8 ~seed:21 in
-    let p_task = make_png ~width:8 ~height:8 ~seed:22 in
-    let p_goal = make_png ~width:8 ~height:8 ~seed:23 in
-    let p_artifact = make_png ~width:8 ~height:8 ~seed:24 in
-    let p_orphan = make_png ~width:8 ~height:8 ~seed:25 in
-    let p_bare_embed = make_png ~width:8 ~height:8 ~seed:26 in
-    let p_bare_url = make_png ~width:8 ~height:8 ~seed:27 in
-    let p_bare_json_embed = make_png ~width:8 ~height:8 ~seed:28 in
-    let put bytes =
-      Att.put ~origin:Att.User_upload ~created_by:"op" ~retention:Att.Durable store ~bytes
-      |> Result.get_ok
-    in
-    let m_wiki = put p_wiki in
-    let m_task = put p_task in
-    let m_goal = put p_goal in
-    let m_artifact = put p_artifact in
-    let m_orphan = put p_orphan in
-    let m_bare_embed = put p_bare_embed in
-    let m_bare_url = put p_bare_url in
-    let m_bare_json_embed = put p_bare_json_embed in
-    let masc_dir = Common.masc_dir_from_base_path ~base_path in
-    (* 1. Wiki Markdown page referencing m_wiki *)
-    let wiki_dir = Filename.concat masc_dir Config_dir_resolver.wiki_dirname in
-    Fs_compat.mkdir_p wiki_dir;
-    Fs_compat.save_file
-      (Filename.concat wiki_dir "visual-guide.md")
-      (Printf.sprintf
-         "---\ntitle: Visual Guide\n---\n\n![Diagram](/api/v1/attachments/%s)\n"
-         m_wiki.id);
-    (* 1b. Wiki page naming m_bare_embed only by the bare 64-hex Obsidian form
-       the wiki lint accepts *)
-    Fs_compat.save_file
-      (Filename.concat wiki_dir "bare-embed.md")
-      (Printf.sprintf
-         "---\ntitle: Bare Embed\n---\n\n![[media:%s|chart]]\n"
-         (hex m_bare_embed));
-    (* 2. Task JSON referencing m_task *)
-    let tasks_dir = Filename.concat masc_dir Workspace_utils_paths_backend.tasks_dirname in
-    Fs_compat.mkdir_p tasks_dir;
-    Fs_compat.save_file
-      (Filename.concat tasks_dir "task-1.json")
-      (Printf.sprintf
-         "{\"id\":\"task-1\",\"description\":\"See ![Shot](/api/v1/attachments/%s)\"}\n"
-         m_task.id);
-    (* 2b. Task JSON naming two blobs only by bare forms that JSON escaping
-       hides from a line-based reader: an escaped quote right after the media
-       URL, and an escaped newline after an unclosed [![[] before the embed. *)
-    Fs_compat.save_file
-      (Filename.concat tasks_dir "task-2.json")
-      (Printf.sprintf
-         "{\"id\":\"task-2\",\"description\":\"<img src=\\\"/api/v1/media/%s\\\">\\n![[draft\\n![[media:%s]]\"}\n"
-         (hex m_bare_url)
-         (hex m_bare_json_embed));
-    (* 3. Goals file referencing m_goal *)
-    Fs_compat.save_file
-      (Filename.concat masc_dir Goal_store.goals_filename)
-      (Printf.sprintf "{\"goals\":[{\"id\":\"g1\",\"note\":\"%s\"}]}\n" m_goal.id);
-    (* 4. Published artifact HTML body stored in Tool_blob_store referencing m_artifact *)
-    let req =
-      Masc.Published_artifact.request_of_json
-        (`Assoc
-          [ "title", `String "Visual Report"
-          ; "summary", `String "Artifact referencing attachment in Tool_blob_store body"
-          ; "format", `String "html"
-          ; ( "content"
-            , `String
-                (Printf.sprintf
-                   "<!doctype html><html><body><img src=\"/api/v1/attachments/%s\"></body></html>"
-                   m_artifact.id) )
-          ])
-      |> Result.get_ok
-    in
-    (match
-       Eio_main.run (fun _env ->
-         Masc.Published_artifact_store.publish ~base_path ~author:"tester" req)
-     with
-     | Ok _ -> ()
-     | Error err ->
-       Alcotest.fail
-         ("publish failed: " ^ Masc.Published_artifact_store.error_message err));
-    (* Scope remains 100% classified and Tool_blob_sweep.scan succeeds on Markdown wiki dir *)
-    (match
-       Tool_blob_sweep.scan ~unused_seconds:0.0 ~base_path ~scope:Server_tool_blob_scope.scope
-     with
-     | Ok (report, _) ->
-       Alcotest.(check (list string)) "observe unclassified empty" [] report.unclassified
-     | Error err -> Alcotest.fail (Tool_blob_sweep.error_to_string err));
-    (* Reachability protects wiki, tasks, goals, and published artifact body blobs *)
-    (match
-       Tool_blob_sweep.scan_attachment_reachability
-         ~base_path
-         ~scope:Server_tool_blob_scope.scope
-     with
-     | Error err -> Alcotest.fail err
-     | Ok reach ->
-       Alcotest.(check int) "total attachment blobs" 8 reach.total_blobs;
-       Alcotest.(check bool)
-         "wiki-referenced blob is live"
-         true
-         (Digest_set.mem m_wiki.sha256 reach.live_sha256s);
-       Alcotest.(check bool)
-         "task-referenced blob is live"
-         true
-         (Digest_set.mem m_task.sha256 reach.live_sha256s);
-       Alcotest.(check bool)
-         "goal-referenced blob is live"
-         true
-         (Digest_set.mem m_goal.sha256 reach.live_sha256s);
-       Alcotest.(check bool)
-         "published-artifact body blob is live"
-         true
-         (Digest_set.mem m_artifact.sha256 reach.live_sha256s);
-       Alcotest.(check bool)
-         "bare Obsidian media embed keeps its blob live"
-         true
-         (Digest_set.mem m_bare_embed.sha256 reach.live_sha256s);
-       Alcotest.(check bool)
-         "bare /api/v1/media URL before an escaped quote keeps its blob live"
-         true
-         (Digest_set.mem m_bare_url.sha256 reach.live_sha256s);
-       Alcotest.(check bool)
-         "bare embed after an escaped newline keeps its blob live"
-         true
-         (Digest_set.mem m_bare_json_embed.sha256 reach.live_sha256s);
-       Alcotest.(check bool)
-         "orphan blob is unreferenced"
-         true
-         (Digest_set.mem m_orphan.sha256 reach.unreferenced_sha256s));
-    let age_blob meta =
-      let sha256 = hex meta in
-      let shard = String.sub sha256 0 2 in
-      let old_ts = Unix.gettimeofday () -. 7200.0 in
-      let bpath =
-        Filename.concat (Filename.concat (Filename.concat (Att.root_dir store) "blobs") shard) sha256
-      in
-      let mpath =
-        Filename.concat
-          (Filename.concat (Filename.concat (Att.root_dir store) "meta") shard)
-          (sha256 ^ ".json")
-      in
-      Unix.utimes bpath old_ts old_ts;
-      Unix.utimes mpath old_ts old_ts
+    let digest = String.make 64 'a' in
+    let names text =
+      Tool_blob_sweep.names_stored_bytes
+        ~base_path
+        ~path:(Filename.concat (Common.masc_dir_from_base_path ~base_path) "record.json")
+        (`Assoc [ "text", `String text ])
     in
     List.iter
-      age_blob
-      [ m_wiki
-      ; m_task
-      ; m_goal
-      ; m_artifact
-      ; m_orphan
-      ; m_bare_embed
-      ; m_bare_url
-      ; m_bare_json_embed
+      (fun (form, text) -> Alcotest.(check bool) form true (names text))
+      [ "canonical id", "see /api/v1/attachments/att_" ^ digest
+      ; "media URL in an HTML attribute", "<img src=\"/api/v1/media/" ^ digest ^ "\">"
+      ; "embed after an unclosed one", "![[draft\n![[media:" ^ digest ^ "]]"
       ];
-    (match
-       Tool_blob_sweep.sweep_attachments
-         ~min_age_seconds:3600.0
-         ~base_path
-         ~scope:Server_tool_blob_scope.scope
-         ()
-     with
-     | Error err -> Alcotest.fail err
-     | Ok rep ->
-       Alcotest.(check int) "only aged orphan deleted" 1 rep.deleted;
-       Alcotest.(check bool) "not blocked" false rep.blocked_by_unclassified);
-    Alcotest.(check bool) "orphan deleted" true (Att.get_bytes_by_sha256 store ~sha256:m_orphan.sha256 = Ok None);
-    Alcotest.(check bool) "wiki blob survived" true (Att.get_bytes_by_sha256 store ~sha256:m_wiki.sha256 = Ok (Some p_wiki));
-    Alcotest.(check bool) "task blob survived" true (Att.get_bytes_by_sha256 store ~sha256:m_task.sha256 = Ok (Some p_task));
-    Alcotest.(check bool) "goal blob survived" true (Att.get_bytes_by_sha256 store ~sha256:m_goal.sha256 = Ok (Some p_goal));
-    Alcotest.(check bool)
-      "artifact body blob survived"
-      true
-      (Att.get_bytes_by_sha256 store ~sha256:m_artifact.sha256 = Ok (Some p_artifact));
-    Alcotest.(check bool)
-      "bare embed blob survived"
-      true
-      (Att.get_bytes_by_sha256 store ~sha256:m_bare_embed.sha256 = Ok (Some p_bare_embed));
-    Alcotest.(check bool)
-      "bare media URL blob survived"
-      true
-      (Att.get_bytes_by_sha256 store ~sha256:m_bare_url.sha256 = Ok (Some p_bare_url));
-    Alcotest.(check bool)
-      "bare JSON embed blob survived"
-      true
-      (Att.get_bytes_by_sha256 store ~sha256:m_bare_json_embed.sha256 = Ok (Some p_bare_json_embed)))
+    Alcotest.(check bool) "a digest on its own names nothing" false (names digest))
 ;;
 
 let () =
@@ -1754,10 +1353,8 @@ let () =
         ; Alcotest.test_case "start and seek streamed media" `Quick test_streamed_media_range
         ; Alcotest.test_case "HTTP Range 206/416 streaming and video ?poster=1" `Quick test_http_range_and_video_poster
         ; Alcotest.test_case "HTTP opaque attachment download-only and ephemeral keeper scope" `Quick test_opaque_serve_and_ephemeral_scope
-        ; Alcotest.test_case "GC scope non-halt, reachability, and fail-closed sweep" `Quick test_gc_scope_non_halt_and_reachability
-        ; Alcotest.test_case "GC keeps what a panel question names" `Quick test_gc_keeps_what_a_panel_question_names
-        ; Alcotest.test_case "GC keeps what an archived Task names" `Quick test_gc_keeps_what_an_archived_task_names
-        ; Alcotest.test_case "GC protects wiki, tasks, goals, and published artifact bodies" `Quick test_gc_protects_wiki_tasks_goals_and_published_artifact_bodies
+        ; Alcotest.test_case "the sweep of tool results leaves attachments" `Quick test_the_sweep_of_tool_results_leaves_attachments
+        ; Alcotest.test_case "a record names an attachment in every form" `Quick test_a_record_names_an_attachment_in_every_form
         ; Alcotest.test_case "MCP masc://attachments/{id} template, BlobResourceContents, and ephemeral scope" `Quick test_mcp_attachment_resource
         ] )
     ]

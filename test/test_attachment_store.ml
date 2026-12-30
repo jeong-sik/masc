@@ -1,6 +1,6 @@
 (** Unit tests for [Attachment_store]: magic-byte sniffing, active-content and
     MIME-spoofing rejection, dimension parsing, deduplication, integrity checks,
-    ephemeral LRU pruning & durable promotion, reachability ID extraction, and
+    ephemeral LRU pruning & durable promotion, ID extraction, and
     image derivatives. *)
 
 module A = Attachment_store
@@ -282,9 +282,8 @@ let test_security_rejections () =
      | Error (A.Unsupported_or_unknown_format _) -> ()
      | Ok _ | Error _ -> Alcotest.fail "expected Unsupported_or_unknown_format");
     (* Nothing was written to blobs/ *)
-    match A.list_all_blobs store with
-    | Ok blobs -> Alcotest.(check int) "no blobs stored on rejection" 0 (List.length blobs)
-    | Error err -> Alcotest.fail err)
+    Alcotest.(check int) "no blobs stored on rejection" 0
+      (List.length (Attachment_files.blobs store)))
 ;;
 
 (* Text has no signature: bytes no signature names are text only by the
@@ -665,11 +664,10 @@ let test_ephemeral_lru_and_promotion () =
       (A.evicted_marker_exists store ~sha256:m2.sha256);
     Alcotest.(check bool) "no marker for the survivor" false
       (A.evicted_marker_exists store ~sha256:m3.sha256);
-    (match A.list_all_ephemeral_pins store with
-     | Ok pinned ->
-       Alcotest.(check bool) "newest 2 ephemeral pins remain" true
-         (Digests.equal pinned (Digests.of_list [ m3.sha256; m4.sha256 ]))
-     | Error err -> Alcotest.fail err);
+    Alcotest.(check bool) "newest 2 ephemeral pins remain" true
+      (Digests.equal
+         (Digests.of_list (Attachment_files.pins store ~keeper:"alpha"))
+         (Digests.of_list [ m3.sha256; m4.sha256 ]));
     (* Storing the same bytes again makes the older marker stale. *)
     let m2_again = put_eph ~now:500.0 p2 in
     Alcotest.(check bool) "re-stored bytes clear the marker" false
@@ -677,10 +675,7 @@ let test_ephemeral_lru_and_promotion () =
     Alcotest.(check bool) "the re-store evicted the oldest pin" true
       (A.evicted_marker_exists store ~sha256:m3.sha256);
     Alcotest.(check (option string)) "re-stored blob readable" (Some p2)
-      (Result.to_option (A.get_bytes_by_sha256 store ~sha256:m2_again.sha256) |> Option.join);
-    ignore (A.delete_unreferenced store ~sha256:m2_again.sha256);
-    Alcotest.(check bool) "purge removes the marker" false
-      (A.evicted_marker_exists store ~sha256:m2_again.sha256));
+      (Result.to_option (A.get_bytes_by_sha256 store ~sha256:m2_again.sha256) |> Option.join));
   (* Multi-keeper identical ephemeral capture: both keepers pin same bytes;
      even after first keeper's pin is evicted, second keeper can still read. *)
   with_temp_base_path (fun base_path ->
@@ -925,25 +920,7 @@ let test_put_opaque_and_fail_closed_pins () =
          ~bytes:"<svg onload='alert(1)'></svg>"
      with
      | Error (A.Forbidden_mime "image/svg+xml") -> ()
-     | Ok _ | Error _ -> Alcotest.fail "put_opaque must reject active SVG");
-    (* Fail-closed list_all_ephemeral_pins when an ephemeral dir is unreadable *)
-    let png = make_png ~width:4 ~height:4 ~seed:88 in
-    ignore
-      (A.put
-         ~origin:A.Tool_capture
-         ~created_by:"keeper:locked"
-         ~retention:(A.Ephemeral { keeper = "locked" })
-         store
-         ~bytes:png
-       |> Result.get_ok);
-    let locked_dir = Filename.concat (Filename.concat (A.root_dir store) "ephemeral") "locked" in
-    Unix.chmod locked_dir 0o000;
-    Fun.protect
-      ~finally:(fun () -> try Unix.chmod locked_dir 0o755 with Unix.Unix_error _ -> ())
-      (fun () ->
-         match A.list_all_ephemeral_pins store with
-         | Error _ -> ()
-         | Ok _ -> Alcotest.fail "list_all_ephemeral_pins must fail closed on unreadable dir"))
+     | Ok _ | Error _ -> Alcotest.fail "put_opaque must reject active SVG"))
 ;;
 
 let test_reference_scan_boundaries () =
@@ -1669,7 +1646,7 @@ let test_eviction_sweeps_stale_marker_on_put () =
       | Error err -> Alcotest.fail (A.put_error_to_string err)
     in
     (* Find three seeds whose sha256 share a two-hex shard. Each probe is
-       stored with a large pin budget and then purged. *)
+       stored with a large pin budget and then removed. *)
     let shard_table : (string, int list) Hashtbl.t = Hashtbl.create 256 in
     let picked = ref None in
     let probe = ref 0 in
@@ -1683,7 +1660,7 @@ let test_eviction_sweeps_stale_marker_on_put () =
       let next = seed :: prev in
       Hashtbl.replace shard_table shard next;
       if List.length next = 3 then picked := Some (shard, next);
-      ignore (A.delete_unreferenced store ~sha256:m.sha256)
+      Attachment_files.remove store ~sha256:m.sha256
     done;
     match !picked with
     | None -> Alcotest.fail "no three same-shard PNG seeds found in 1500 probes"
@@ -1742,7 +1719,7 @@ let test_eviction_sweep_unlink_error_is_reported_not_raised () =
          let next = seed :: prev in
          Hashtbl.replace seed_of_shard shard next;
          if List.length next = 3 then picked := Some (shard, next);
-         ignore (A.delete_unreferenced store ~sha256:m.sha256)
+         Attachment_files.remove store ~sha256:m.sha256
        | Error err -> Alcotest.fail (A.put_error_to_string err))
     done;
     match !picked with

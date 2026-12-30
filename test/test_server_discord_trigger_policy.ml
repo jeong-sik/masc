@@ -2587,9 +2587,9 @@ let test_discord_documents_sound_video_and_replay_scope () =
   check string "selected file matches new-turn data" (List.hd edited.files).id csv.id;
   check int "one transfer" 1 !transfers;
   let blobs () =
-    match Attachment_store.list_all_blobs (Attachment_store.create ~base_path) with
-    | Error detail -> fail detail
-    | Ok ids -> List.map Attachment_store.id_of_sha256 ids |> List.sort String.compare
+    Attachment_files.blobs (Attachment_store.create ~base_path)
+    |> List.map Attachment_store.id_of_sha256
+    |> List.sort String.compare
   in
   let before = blobs () in
   let during_transfer _ = bound := false; "unit,cost\na,4\nb,1" in

@@ -15,7 +15,7 @@ related: ["storage-cleanup-steps-come-from-one-list-and-leave-a-result"]
 
 ## 1. 문제
 
-도구 결과와 첨부 파일을 지우기 전에 서버는 `<base-path>/.masc` 바로 아래 이름을 모두 목록과 맞춰 본다. 목록은 `lib/server/server_tool_blob_scope.ml` 의 `workspace` 다. 모르는 이름이 하나라도 있으면 아무것도 지우지 않는다. 모르는 저장소가 결과를 가리키고 있을 수 있어서다. 이 판단은 맞다. 서버는 아직 하루에 한 번 세기만 한다. 서버가 실제로 지우는 일은 `RFC-the-server-deletes-tool-results-nothing-uses.md` 가 정한다.
+도구 결과를 지우기 전에 서버는 `<base-path>/.masc` 바로 아래 이름을 모두 목록과 맞춰 본다. 목록은 `lib/server/server_tool_blob_scope.ml` 의 `workspace` 다. 모르는 이름이 하나라도 있으면 아무것도 지우지 않는다. 모르는 저장소가 결과를 가리키고 있을 수 있어서다. 이 판단은 맞다. 서버는 아직 하루에 한 번 세기만 한다. 서버가 실제로 지우는 일은 `RFC-the-server-deletes-tool-results-nothing-uses.md` 가 정한다.
 
 문제는 목록이 빠져도 아무도 알려 주지 않는 것이다.
 
@@ -28,7 +28,7 @@ related: ["storage-cleanup-steps-come-from-one-list-and-leave-a-result"]
 | 이름 | 만드는 곳 | 도구 결과를 가리키는가 |
 |---|---|---|
 | `mcp-tasks` | `Mcp_task_store` | 그럴 수 있다. 끝난 요청의 답을 받은 그대로 저장한다 |
-| `panel` | `Panel_evidence_store` | 도구 결과는 아니다. 결과 주소를 담는 타입이 없다. 질문에 옮겨 적힌 글이 첨부를 가리킬 수 있어 첨부만 지킨다 |
+| `panel` | `Panel_evidence_store` | 아니다. 결과 주소를 담는 타입이 없다 |
 | `discord-operator-replies` | `Server_discord_operator_reply` | 아니다. 보낸 답의 해시와 상태다 |
 | `media-readings` | `Keeper_media_reading` | 아니다. 이름에 원본의 sha256 이 있지만 원본을 붙잡지 않는다. 원본이 사라지면 같이 치운다 |
 | `skill-history` | `Workspace_skill_update` | 아니다. 고치기 전 Skill 본문이다 |

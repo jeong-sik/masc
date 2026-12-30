@@ -1,9 +1,9 @@
 ; Media_ref_scan — reads workspace media references (attachment and media
 ; URLs, Obsidian media embeds) out of Markdown and HTML.
 ;
-; It sits below masc so attachment GC (masc.masc_tool_blob_store) reads the
-; same grammar as the wiki and published-artifact readers in masc. A reference
-; the wiki lint accepts is then a reference the GC keeps.
+; It sits below masc so masc.masc_tool_blob_store, which tells whether a record
+; names an attachment, reads the same grammar as the wiki and published-artifact
+; readers in masc.
 
 (include_subdirs no)
 

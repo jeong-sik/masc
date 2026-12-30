@@ -389,10 +389,25 @@ let test_office_cache_pages_and_gc () =
     Alcotest.(check bool) "old key removed" false (Sys.file_exists (key_dir old_key));
     Alcotest.(check bool) "old scaled page reclaimed by prune" false (Sys.file_exists old_scaled_path);
     Alcotest.(check bool) "new key kept" true (Sys.file_exists (key_dir new_key));
-    (* delete_unreferenced cleans renditions/<aa>/<sha>/ completely. *)
-    ignore
-      (Attachment_store.delete_unreferenced store ~sha256:src_sha);
-    Alcotest.(check bool) "renditions dir removed on GC" false (Sys.file_exists rdir))
+    (* A source its Keeper's next file pushes out takes its renditions along. *)
+    let capture bytes =
+      match
+        Attachment_store.put_opaque
+          ~ephemeral_max_entries:1
+          ~origin:Attachment_store.Tool_capture
+          ~created_by:"keeper:alpha"
+          ~retention:(Attachment_store.Ephemeral { keeper = "alpha" })
+          store
+          ~bytes
+      with
+      | Ok (_ : Attachment_store.meta) -> ()
+      | Error error -> Alcotest.fail (Attachment_store.put_error_to_string error)
+    in
+    capture src_bytes;
+    Alcotest.(check bool) "renditions stay with a stored source" true (Sys.file_exists rdir);
+    capture "the next file";
+    Alcotest.(check bool) "the evicted source takes its renditions along" false
+      (Sys.file_exists rdir))
 ;;
 
 let test_hwp_prerendered_and_on_demand_pdf () =

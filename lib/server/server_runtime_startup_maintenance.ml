@@ -476,7 +476,7 @@ let prune_settled_verifier_executions ?now ~base_path ~days () =
   then Ok 0
   else (
     let masc_root = Common.masc_dir_from_base_path ~base_path in
-    let exec_root = Filename.concat masc_root "verifier-executions" in
+    let exec_root = Filename.concat masc_root Masc_entry.(name Verifier_executions) in
     match Fs_compat.inspect_owned_directory_chain ~ownership_root:base_path exec_root with
     | Error rejection ->
       Error (Fs_compat.owned_directory_chain_rejection_to_string rejection)

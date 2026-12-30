@@ -67,8 +67,8 @@ type startup_reconciliation =
   | Busy of { lock : string }
 type replacement = Replaced of { backup : string } | Already_current
 
-let skills_dirname = "skills"
-let state_dirname = "skill-packages"
+let skills_dirname = Masc_entry.(name Skills)
+let state_dirname = Masc_entry.(name Skill_packages)
 (* Three directories beside the receipts. The staging directory holds one
    fresh holder per operation, with the tree at HOLDER/NAME: a release being
    built, a tree on its way to the backups directory, or an earlier backup

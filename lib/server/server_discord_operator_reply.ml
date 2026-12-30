@@ -220,7 +220,7 @@ let decode_receipt contents =
     | _ -> invalid_receipt
   with Yojson.Json_error _ -> invalid_receipt
 
-let receipts_dirname = "discord-operator-replies"
+let receipts_dirname = Masc_entry.(name Discord_operator_replies)
 
 let receipt_path ~root operation_id =
   Filename.concat (Filename.concat root receipts_dirname)

@@ -28,5 +28,7 @@ val health_json : unit -> Yojson.Safe.t
     with the closed label vocabulary of these producers are visible.
     Unlabelled startup cells and missing samples supply no rows.
     [http_refusals] breaks down a subset of failed HTTP visits by status
-    group and usage coverage. It never increases the number of visits.
+    group and usage coverage. Only a non-2xx generation response counts.
+    A status assigned while decoding the body cannot supply this evidence.
+    This subset never increases the number of visits.
     All families read the same store the OTLP exporter reads. *)

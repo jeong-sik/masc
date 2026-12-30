@@ -1,16 +1,22 @@
 module Observation = Exact_lane_slot_observation
 module Cli = Keeper_lane_cli_oneshot
-type t = { owner : Runtime_schema.exact_lane_owner option; mutable visits : Observation.t list option }
+type t = { owner : Runtime_schema.exact_lane_owner option; mutable visits : Observation.live list option }
 let create ?owner () = {owner;visits=None}
 let key : t Eio.Fiber.key = Eio.Fiber.create_key ()
 let with_capture capture run = Eio.Fiber.with_binding key capture run
-let observations capture = Option.map (fun visits ->
-  List.rev_map (fun visit -> match capture.owner with
-    | None -> visit | Some owner -> Observation.with_owner owner visit) visits) capture.visits
+let project capture f =
+  Option.map (List.rev_map (fun (row : Observation.live) ->
+    match capture.owner with
+    | None -> f row
+    | Some owner -> f { row with visit = Observation.with_owner owner row.visit }))
+    capture.visits
+let observations capture = project capture (fun row -> row.visit)
+let live_observations capture = project capture Fun.id
 let record observations = match Eio.Fiber.get key with
   | None -> ()
   | Some capture -> capture.visits <- Some
       (List.rev_append observations (Option.value capture.visits ~default:[]))
+let without_response visit = record [ { Observation.visit; http_status = None } ]
 let flow attempt run = match run () with
   | result -> record (Observation.of_result result); result
   | exception exn ->
@@ -26,17 +32,21 @@ let cli_outcome ~slot_id outcome = match Eio.Fiber.get key with
   | Some capture ->
     let rec update = function
       | [] -> []
-      | (visit:Observation.t)::rest ->
-        if visit.slot_id=slot_id then
-          Observation.cli ~slot_id ~started_at:visit.started_at ~finished_at:visit.finished_at
-            ~generation_dispatched:visit.generation_dispatched ~outcome :: rest
-        else visit::update rest in
+      | (row : Observation.live) :: rest ->
+        let visit = row.visit in
+        if visit.slot_id = slot_id then
+          let decided =
+            Observation.cli ~slot_id ~started_at:visit.started_at ~finished_at:visit.finished_at
+              ~generation_dispatched:visit.generation_dispatched ~outcome
+          in
+          { row with visit = decided } :: rest
+        else row :: update rest in
     capture.visits <- Option.map update capture.visits
-let http_not_sent ~slot_id rejection = record [Observation.http_not_sent ~slot_id rejection]
+let http_not_sent ~slot_id rejection = without_response (Observation.http_not_sent ~slot_id rejection)
 let cli_not_run failure =
-  record [Observation.cli ~slot_id:(slot_of_failure failure) ~started_at:None ~finished_at:None
+  without_response (Observation.cli ~slot_id:(slot_of_failure failure) ~started_at:None ~finished_at:None
     ~generation_dispatched:false
-    ~outcome:(Observation.Cli_failed (Keeper_exact_walk_failure.cli_observation failure))]
+    ~outcome:(Observation.Cli_failed (Keeper_exact_walk_failure.cli_observation failure)))
 let cli_capture () =
   let started=ref [] in
   let observe event =
@@ -46,14 +56,14 @@ let cli_capture () =
   let finish ~slot_id ~outcome =
     let started_at=List.assoc_opt slot_id !started in
     started := List.remove_assoc slot_id !started;
-    record [Observation.cli ~slot_id ~started_at
+    without_response (Observation.cli ~slot_id ~started_at
       ~finished_at:(Option.map (fun _ -> Time_compat.now ()) started_at)
-      ~generation_dispatched:(Option.is_some started_at) ~outcome] in
+      ~generation_dispatched:(Option.is_some started_at) ~outcome) in
   let failed failure = finish ~slot_id:(slot_of_failure failure)
     ~outcome:(Observation.Cli_failed (Keeper_exact_walk_failure.cli_observation failure)) in
   let interrupted () = List.iter (fun (slot_id,at) ->
-    record [Observation.cli ~slot_id ~started_at:(Some at) ~finished_at:None
-      ~generation_dispatched:true ~outcome:Unresolved]) !started in
+    without_response (Observation.cli ~slot_id ~started_at:(Some at) ~finished_at:None
+      ~generation_dispatched:true ~outcome:Unresolved)) !started in
   observe,finish,failed,interrupted
 let captured_cli ~runtime_id run =
   let observe,finish,failed,interrupted=cli_capture () in

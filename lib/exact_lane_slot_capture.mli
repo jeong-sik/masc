@@ -5,6 +5,11 @@ type t
 val create : ?owner:Runtime_schema.exact_lane_owner -> unit -> t
 val with_capture : t -> (unit -> 'a) -> 'a
 val observations : t -> Exact_lane_slot_observation.t list option
+
+val live_observations : t -> Exact_lane_slot_observation.live list option
+(** The same ordered visits, with the status from the generation receipt
+    while the walk is in memory. No status for a CLI or an unsent request. *)
+
 val flow : Agent_core.Exact_output.flow_attempt ->
   (unit -> (('a,'b) Agent_core.Exact_output.validated_flow_success,
             ('c,'b) Agent_core.Exact_output.validated_flow_error) result) ->

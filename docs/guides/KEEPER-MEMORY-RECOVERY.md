@@ -38,7 +38,9 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
   `memory_model_usage.http_refusals`에서 `lane`, `operation`, `coverage`별로
   `status_group`이 `429`인 행의 증가량을 본다. `other`는 크기 거절을 포함한
   그 밖의 HTTP 거절이다. 이 수는 `visits`의 HTTP 실패에 이미 들어 있다.
-  상태 코드가 없는 실패, 대기 중인 요청, 다시 사용한 거절은 포함하지 않는다.
+  한도 소진으로 분류된 HTTP 429도 429에 포함한다. HTTP 200 본문의
+  오류가 429로 해석돼도 HTTP 거절에 넣지 않는다. 응답 상태가 없는 실패,
+  대기 중인 요청, 다시 사용한 거절도 제외한다.
   같은 계정의 `librarian_exact` 실행 기록으로 일반 기억과 World의 실패 원인을
   채우지 않는다. 이전 서버에 집계가 없으면 원인은 알 수 없다.
 - `output_over_reserve`는 제공자가 출력 한도로 답변을 끝냈다는 뜻이다.

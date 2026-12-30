@@ -65,29 +65,25 @@ let status_label group =
   "status_group", (match group with Too_many_requests -> "429" | Other_status -> "other")
 ;;
 
-let record labels (visit : Slot.t) =
+let record labels ({ visit; http_status } : Slot.live) =
   let transport =
     match visit.binding with
     | Http _ | Http_unobserved -> Http_model
     | Official_client -> Cli_model
   in
-  let outcome, refusal =
+  let outcome : outcome =
     match visit.outcome with
-    | Slot.Accepted -> Accepted, None
-    | Semantic_rejected -> Rejected, None
-    | Admission_rejected _ -> Not_admitted, None
+    | Slot.Accepted -> Accepted
+    | Semantic_rejected -> Rejected
+    | Admission_rejected _ -> Not_admitted
     | Execution_failed cause ->
-      if Failure.api_observation_is_output_limit cause then Output_limit, None
-      else Failed, Failure.api_refusal_status cause
+      if Failure.api_observation_is_output_limit cause then Output_limit else Failed
     | Cli_failed cause ->
-      let outcome =
-        match Failure.cli_failure_kind cause with
-        | Held_until_reset -> Held
-        | Domain_rejected -> Rejected
-        | Client_unavailable | Client_failed -> Failed
-      in
-      outcome, None
-    | Slot.Unresolved -> Unresolved, None
+      (match Failure.cli_failure_kind cause with
+       | Held_until_reset -> Held
+       | Domain_rejected -> Rejected
+       | Client_unavailable | Client_failed -> Failed)
+    | Slot.Unresolved -> Unresolved
   in
   let add measure n =
     let name, detail = counter measure in
@@ -97,14 +93,16 @@ let record labels (visit : Slot.t) =
   in
   let dispatched coverage =
     add coverage 1;
-    (* Busy can include failures without an HTTP status. Only a typed
-       refusal on a dispatched HTTP visit contributes to this subset. *)
-    match transport, refusal with
-    | Http_model, Some status ->
+    (* A quota response can lose its status during classification. Conversely
+       an error in a successful body can receive a synthetic status. The
+       generation receipt belongs to the same attempt as the usage above. *)
+    match transport, http_status with
+    | Http_model, Some status
+      when outcome = Failed && not (Llm_provider.Http_client.is_success_status status) ->
       let group = if status = 429 then Too_many_requests else Other_status in
       let labels = labels @ [ snd (counter coverage); status_label group ] in
       Otel_metric_store.inc_counter Keeper_metrics.(to_string MemoryModelHttpRefusals) ~labels ()
-    | Http_model, None | Cli_model, _ -> ()
+    | (Http_model | Cli_model), (Some _ | None) -> ()
   in
   match visit.generation_dispatched, visit.usage with
   | false, _ -> add Not_dispatched 1
@@ -129,7 +127,7 @@ let observe operation walk =
   let capture = Capture.create () in
   Fun.protect
     ~finally:(fun () ->
-      Option.iter (List.iter (record (labels operation))) (Capture.observations capture))
+      Option.iter (List.iter (record (labels operation))) (Capture.live_observations capture))
     (fun () -> Eio.Fiber.with_binding scope operation (fun () -> Capture.with_capture capture walk))
 ;;
 

@@ -172,7 +172,15 @@ export async function checkMusicScore(page, choose, directory, size, journey) {
     console.info(size, 'Music Studio staff, TAB, selected bar and entry cursor', THEME_PRESETS)
     await choose('dark')
     await checkStudioCanvases(page, url, size, directory)
-    if (size === 'desktop') await checkStudioPage(page, { prefix, url, serveScore, directory })
+    if (size === 'desktop') {
+      const { checkStudioPage: checkPackaged } = await import('./daw-page.mjs')
+      const errors = []
+      for (const run of [checkPackaged]) {
+        try { await run(page, { prefix, url, serveScore, directory }) }
+        catch (error) { errors.push(error); console.error('DAW_SUITE_FAILED', run.name, error) }
+      }
+      if (errors.length) throw new AggregateError(errors, 'Studio suite failed')
+    }
   } finally {
     await score.evaluate(({ host, surface, face }) => {
       surface.destroy()

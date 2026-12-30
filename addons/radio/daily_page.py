@@ -127,6 +127,25 @@ def _gaps(timeline, channel, start, end):
         yield through, end, previous, None
 
 
+def _presenter_timing(row):
+    """Split the final approved draft at the receipt and queue entry, without inferring a read time."""
+    revision = row["presenter_revision"]
+    if revision is None:
+        return "", (None, None, None, None)
+    delivered = row["review_delivered_at"]
+    queued = row["queued_at"]
+    wait = round(row["started_at"] - queued, 3)
+    if delivered is None:
+        note = "검수 전달 시각 미확인"
+        delivery = recording = None
+    else:
+        delivery = round(delivered - row["submitted_at"], 3)
+        recording = round(queued - delivered, 3)
+        note = f"제출부터 검수 전달까지 {delivery:g}초 · 전달부터 녹음 등록까지 {recording:g}초"
+    return (paragraph(f"방송까지 · {revision}판", f"{note} · 등록부터 방송까지 {wait:g}초"),
+            (revision, delivery, recording, wait))
+
+
 class Book:
     def __init__(self, edition):
         self.edition = edition
@@ -257,8 +276,10 @@ class Book:
             seconds = round(row["ends_at"] - row["started_at"], 2)
             body = (paragraph("방송한 말", row["words"]) + paragraph("앞선 발언에 대한 회고", row["observation"])
                     + paragraph("이번에 바꾼 점", row["adjustment"]))
-            voices.append(card(channel, at[:5], person, f"{at} – {until} · {seconds:g}초", body))
-            spoken.append([channel, at, until, seconds, person, row["words"], row["observation"], row["adjustment"]])
+            timing, stages = _presenter_timing(row)
+            voices.append(card(channel, at[:5], person, f"{at} – {until} · {seconds:g}초", body + timing))
+            spoken.append([channel, at, until, seconds, person, row["words"], row["observation"], row["adjustment"],
+                           *stages])
             if row["question"]:
                 start = self.when(row["question_at"], "%m.%d %H:%M:%S")
                 elapsed = row["started_at"] - row["question_end"]
@@ -274,8 +295,10 @@ class Book:
                      pairs, ("채널", "순서", "질문 시작", "진행", "질문", "답변 시작", "패널", "답변", "간격(초)"), dialogue)
         self.section("playlist", "선곡표", "방송국에서 시작한 곡과 그 직전 소개입니다. 개인 기기의 재생 성공 여부는 별도로 확인합니다.",
                      songs, ("채널", "시작", "종료 또는 예정", "상태", "담당", "가수", "곡명", "서비스", "링크", "소개 시각", "소개"), tracks)
-        self.section("spoken", "방송 원고", "송출을 마친 멘트만 실었습니다. 시간은 방송국 기록이며 재생 기기에서 측정한 결과와 구별하세요.",
-                     voices, ("채널", "시작", "종료", "길이(초)", "출연자", "송출한 말", "회고", "바꾼 점"), spoken)
+        self.section("spoken", "방송 원고", "끝까지 나간 멘트입니다. 진행 원고의 검수 전달은 알림 수신이 확인된 시각입니다. "
+                     "녹음 등록까지 검수 대기와 음성 제작이 포함됩니다. 방송 시작은 방송국의 기록입니다.",
+                     voices, ("채널", "시작", "종료", "길이(초)", "출연자", "송출한 말", "회고", "바꾼 점",
+                              "판본", "제출부터 검수 전달(초)", "검수 전달부터 녹음 등록(초)", "녹음 등록부터 방송(초)"), spoken)
         return len(pairs), len(tracks)
 
     def review(self, reviews):
@@ -298,7 +321,8 @@ class Book:
             cards.append(card(row["channel"], submitted[-8:-3], f'{by} · {row["revision"]}판',
                               f"{result}{timing}　{editor}", body))
             rows.append([row["channel"], submitted, by, row["revision"], result, reviewed, editor, row["feedback"], elapsed])
-        self.section("reviews", "제작 검수", "진행 원고의 판정과 편집 의견입니다. 미방송 패널 답변과 신청 사연은 제외했습니다.",
+        self.section("reviews", "제작 검수", "진행 원고의 판정과 편집 의견입니다. 승인 기록까지 걸린 시간에는 음성 제작이 포함될 수 있습니다. "
+                     "미방송 패널 답변과 신청 사연은 제외했습니다.",
                      cards, ("채널", "제출", "작성자", "판본", "판정", "판정 시각", "검수자", "의견", "경과(초)"), rows)
 
     def materials(self, air):

@@ -161,6 +161,23 @@ _AIR = """
            CASE WHEN q.ends_at<=:cut THEN q.text END question,
            max(coalesce(q.ends_at, s.ends_at), coalesce(v.ends_at, s.ends_at), s.ends_at) AS complete_at,
            json_extract(r.copy_json, '$.panel_report') report,
+           CASE WHEN s.is_panel=0 AND d.author=s.speaker AND r.submitted_at<=r.reviewed_at
+                     AND r.reviewed_at<=s.created_at AND s.created_at<=s.started_at
+                     AND json_extract(r.copy_json, '$.request_id') IS NULL
+                     AND json_type(r.copy_json, '$.panel_reply') IS NULL
+                     AND json_type(r.copy_json, '$.newsroom') IS NULL THEN r.revision END AS presenter_revision,
+           r.submitted_at, s.created_at AS queued_at,
+           -- A redelivery can replace the invitation without changing the revision.
+           -- Match the accepted receipt, never the first or last signal by time.
+           (SELECT CASE WHEN count(*)=1 THEN max(g.delivered_at) END FROM signals g
+             WHERE g.receipt_id=r.review_event_id AND g.receipt_id!='superseded'
+               AND g.binding='script_review' AND g.kind='radio_script_review' AND g.terminal_error IS NULL
+               AND g.coalesce_key='script:'||r.script_id AND g.created_at BETWEEN r.submitted_at AND g.delivered_at
+               AND g.delivered_at<=r.reviewed_at
+               AND CASE WHEN json_valid(g.payload_json) THEN
+                   json_extract(g.payload_json,'$.script_id')=r.script_id
+                   AND json_extract(g.payload_json,'$.revision')=r.revision
+                   AND json_extract(g.payload_json,'$.channel')=s.channel END) AS review_delivered_at,
            CASE WHEN s.is_panel=0 AND json_extract(r.copy_json, '$.request_id') IS NULL
                 THEN json_extract(r.copy_json, '$.self_review.observation') END observation,
            CASE WHEN s.is_panel=0 AND json_extract(r.copy_json, '$.request_id') IS NULL

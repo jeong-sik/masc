@@ -91,6 +91,29 @@ describe('artifact-drafts API helpers & decoders', () => {
       target: { artifact_id: ART_ID, generation: generateUuidV7() },
     })
     expect(wrongGen).toBeNull()
+    const deletion: DraftDeltaView = {
+      ...noopMoveDelta, from_rev: 2, rev: 3, changed_blocks: [], deleted_blocks: [bMid],
+      block_order: [b1, b2],
+    }
+    expect(applyDraftDelta(afterNoop!, deletion)?.blocks.map(b => b.id)).toEqual([b1, b2])
+    const malformed: DraftDeltaView[] = [
+      { ...deletion, from_rev: 1 },
+      { ...deletion, rev: 1 },
+      { ...deletion, deleted_blocks: [] },
+      { ...deletion, block_order: [b1, b1] },
+      { ...deletion, deleted_blocks: [bMid, bMid] },
+      { ...deletion, changed_blocks: [makeBlock(bMid, 'also reinserted', 3)] },
+      { ...deletion, changed_blocks: [makeBlock(b2, 'future', 4)] },
+      { ...deletion, changed_blocks: [{ ...makeBlock(b2, 'orphan', 3), parent: bMid }] },
+      { ...deletion, changed_blocks: [{ ...makeBlock(b2, 'bad parent', 3), parent: b1 }] },
+    ]
+    for (const delta of malformed) expect(applyDraftDelta(afterNoop!, delta)).toBeNull()
+    expect(afterNoop!.blocks.map(b => b.id)).toEqual([b1, bMid, b2])
+    expect(decodeDraftReadView({ ...deletion, block_order: [b1, null, b2] })).toBeNull()
+    expect(decodeDraftReadView({ ...deletion, deleted_blocks: [false] })).toBeNull()
+    expect(decodeDraftReadView({ ...deletion, block_order: [b1, b2, bMid] })).toBeNull()
+    expect(decodeDraftReadView({ ...deletion, block_order: [b1, b2, b1] })).toBeNull()
+    expect(decodeDraftReadView({ ...deletion, from_rev: 4 })).toBeNull()
   })
 
   it('matches Artifact_draft SSE invalidation frames strictly by artifact id', () => {
@@ -155,9 +178,9 @@ describe('artifact-drafts API helpers & decoders', () => {
     expect(decodeDraftReadView({ mode: 'full', blocks: 'not-an-array' })).toBeNull()
     const baseView = {
       mode: 'full',
-      target: { artifact_id: 'artifact-1', generation: 'g1' },
+      target: { artifact_id: ART_ID, generation: generateUuidV7() },
       base_publication: 1,
-      base_sha256: 'abc',
+      base_sha256: 'a'.repeat(64),
       rev: 1,
       blocks: [],
       content: '',
@@ -179,6 +202,17 @@ describe('artifact-drafts API helpers & decoders', () => {
       answers: [],
     }
     expect(decodeDraftReadView({ ...baseView, threads: [baseThread] })).not.toBeNull()
+    const full = { ...baseView, threads: [] }
+    expect(decodeDraftReadView({ ...full, mode: 'unrecognized' })).toBeNull()
+    expect(decodeDraftReadView({ ...full, next_request_id: undefined })).toBeNull()
+    expect(decodeDraftReadView({ ...full, content: null })).toBeNull()
+    expect(decodeDraftReadView({ ...full, threads: {} })).toBeNull()
+    const root = { ...makeBlock(generateUuidV7(), ''), body: { kind: 'toggle', summary: [] } }
+    const child = { ...root, id: generateUuidV7(), parent: root.id }
+    expect(decodeDraftReadView({ ...full, blocks: [root, child] })).not.toBeNull()
+    expect(decodeDraftReadView({ ...full, blocks: [root, root] })).toBeNull()
+    expect(decodeDraftReadView({ ...full, blocks: [child] })).toBeNull()
+    expect(decodeDraftReadView({ ...full, blocks: [{ ...root, parent: child.id }, child] })).toBeNull()
     expect(
       decodeDraftReadView({
         ...baseView,
@@ -236,7 +270,7 @@ describe('artifact-drafts API helpers & decoders', () => {
     expect(decodeDraftBlockBody({ kind: 'youtube', id: 'abc', start_sec: '10' })).toBeNull()
     expect(
       decodeDraftBlock({
-        id: 'b1',
+        id: generateUuidV7(),
         parent: 42,
         body: { kind: 'paragraph', text: [{ kind: 'text', text: 'ok' }] },
         rev: 1,

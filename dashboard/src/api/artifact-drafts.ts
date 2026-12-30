@@ -22,7 +22,7 @@ import {
 import { isRecord } from '../lib/type-guards'
 import { asCount, asSafeInt } from '../lib/json-coerce'
 import { isCanonicalUuidV7, uuidV7 } from '../lib/uuid'
-import { isWorkspaceAttachmentId } from '../lib/keeper-media'
+import { isValidPublishedArtifactId, isWorkspaceAttachmentId, isWorkspaceMediaSha256 } from '../lib/keeper-media'
 
 export interface DraftTarget {
   readonly artifact_id: string
@@ -660,7 +660,7 @@ function decodeTarget(raw: unknown): DraftTarget | null {
   if (!isRecord(raw)) return null
   const artifact_id = asStr(raw.artifact_id)
   const generation = asStr(raw.generation)
-  if (!artifact_id || !generation) return null
+  if (!isValidPublishedArtifactId(artifact_id) || !isCanonicalUuidV7(generation)) return null
   return { artifact_id, generation }
 }
 
@@ -783,17 +783,13 @@ export function decodeDraftBlockBody(raw: unknown): DraftBlockBody | null {
 
 export function decodeDraftBlock(raw: unknown): DraftBlock | null {
   if (!isRecord(raw)) return null
-  const id = asStr(raw.id)
-  let parent: string | null = null
-  if (raw.parent !== null && raw.parent !== undefined) {
-    parent = asStr(raw.parent)
-    if (parent === null) return null
-  }
+  const { id, parent } = raw
+  if (!isCanonicalUuidV7(id) || (parent !== null && !isCanonicalUuidV7(parent)) || parent === id) return null
   const body = decodeDraftBlockBody(raw.body)
-  const rev = asSafeInt(raw.rev)
+  const rev = asCount(raw.rev)
   const edited_by = asStr(raw.edited_by)
   const edited_at = asStr(raw.edited_at)
-  if (!id || !body || rev === null || edited_by === null || edited_at === null) return null
+  if (!body || rev === null || !edited_by?.trim() || !edited_at?.trim()) return null
   return { id, parent, body, rev, edited_by, edited_at }
 }
 
@@ -998,40 +994,69 @@ export function decodePublishedArtifactSummary(raw: unknown): PublishedArtifactS
   }
 }
 
+// A full block tree has unique IDs and each parent chain reaches a root through
+// toggles. Resolve each chain once, independently of the response order.
+function validBlockTree(blocks: readonly DraftBlock[], revision: number): boolean {
+  const byId = new Map(blocks.map(block => [block.id, block]))
+  if (byId.size !== blocks.length) return false
+  const resolved = new Set<string>()
+  for (const block of blocks) {
+    if (block.rev > revision) return false
+    if (resolved.has(block.id)) continue
+    let node = block
+    const path = new Set<string>()
+    while (node.parent !== null && !resolved.has(node.id)) {
+      if (path.has(node.id)) return false
+      path.add(node.id)
+      const parent = byId.get(node.parent)
+      if (parent?.body.kind !== 'toggle') return false
+      node = parent
+    }
+    resolved.add(node.id)
+    for (const id of path) resolved.add(id)
+  }
+  return true
+}
+
+function blockIds(raw: unknown): string[] | null {
+  if (!Array.isArray(raw) || !raw.every(isCanonicalUuidV7) || new Set(raw).size !== raw.length) return null
+  return raw
+}
+
 export function decodeDraftReadView(raw: unknown): DraftReadView | null {
-  if (!isRecord(raw)) return null
+  if (!isRecord(raw) || (raw.mode !== 'full' && raw.mode !== 'delta')) return null
   const target = decodeTarget(raw.target)
-  const base_publication = asSafeInt(raw.base_publication)
-  const base_sha256 = asStr(raw.base_sha256)
-  const rev = asSafeInt(raw.rev)
-  const next_request_id = asStr(raw.next_request_id) ?? generateUuidV7()
-  if (!target || base_publication === null || !base_sha256 || rev === null) return null
+  const base_publication = asCount(raw.base_publication)
+  const base_sha256 = raw.base_sha256
+  const rev = asCount(raw.rev)
+  const next_request_id = raw.next_request_id
+  if (!target || !base_publication || !isWorkspaceMediaSha256(base_sha256)
+    || rev === null || !isCanonicalUuidV7(next_request_id) || !Array.isArray(raw.threads)) return null
 
   const threads: DraftThread[] = []
-  if (Array.isArray(raw.threads)) {
-    for (const t of raw.threads) {
-      const dec = decodeThread(t)
-      if (!dec) return null
-      threads.push(dec)
-    }
+  for (const thread of raw.threads) {
+    const dec = decodeThread(thread)
+    if (!dec) return null
+    threads.push(dec)
   }
 
   const exports = decodeDraftExportReceiptList(raw.exports, true)
-  if (!exports) return null
+  if (!exports || exports.some(item => item.draft_revision > rev)) return null
 
   if (raw.mode === 'delta') {
-    const from_rev = asSafeInt(raw.from_rev)
-    if (from_rev === null || !Array.isArray(raw.changed_blocks) || !Array.isArray(raw.deleted_blocks) || !Array.isArray(raw.block_order)) {
-      return null
-    }
+    const from_rev = asCount(raw.from_rev)
+    const deleted_blocks = blockIds(raw.deleted_blocks)
+    const block_order = blockIds(raw.block_order)
+    if (from_rev === null || from_rev > rev || !deleted_blocks || !block_order
+      || !Array.isArray(raw.changed_blocks)) return null
+    const survivors = new Set(block_order)
+    if (deleted_blocks.some(id => survivors.has(id))) return null
     const changed_blocks: DraftBlock[] = []
     for (const b of raw.changed_blocks) {
       const dec = decodeDraftBlock(b)
-      if (!dec) return null
+      if (!dec || dec.rev > rev || !survivors.delete(dec.id)) return null
       changed_blocks.push(dec)
     }
-    const deleted_blocks = raw.deleted_blocks.filter((x): x is string => typeof x === 'string')
-    const block_order = raw.block_order.filter((x): x is string => typeof x === 'string')
     return {
       mode: 'delta',
       target,
@@ -1055,7 +1080,8 @@ export function decodeDraftReadView(raw: unknown): DraftReadView | null {
     if (!dec) return null
     blocks.push(dec)
   }
-  const content = asStr(raw.content) ?? blocks.map((b) => renderDraftBlockToMarkdown(b.body)).join('\n\n')
+  const content = asStr(raw.content)
+  if (content === null || !validBlockTree(blocks, rev)) return null
   return {
     mode: 'full',
     target,
@@ -1195,6 +1221,9 @@ export function applyDraftDelta(current: DraftFullView, delta: DraftDeltaView): 
   if (
     current.target.artifact_id !== delta.target.artifact_id
     || current.target.generation !== delta.target.generation
+    || delta.from_rev !== current.rev || delta.rev < current.rev
+    || (delta.rev === current.rev && (delta.changed_blocks.length > 0 || delta.deleted_blocks.length > 0
+      || delta.block_order.some((id, index) => current.blocks[index]?.id !== id)))
   ) {
     return null
   }
@@ -1202,18 +1231,25 @@ export function applyDraftDelta(current: DraftFullView, delta: DraftDeltaView): 
   for (const b of current.blocks) {
     byId.set(b.id, b)
   }
-  for (const delId of delta.deleted_blocks) {
-    byId.delete(delId)
+  const removed = new Set<string>()
+  for (const id of delta.deleted_blocks) {
+    if (!byId.delete(id)) return null
+    removed.add(id)
   }
-  for (const ch of delta.changed_blocks) {
-    byId.set(ch.id, ch)
+  const changed = new Set<string>()
+  for (const block of delta.changed_blocks) {
+    if (changed.has(block.id) || removed.has(block.id)) return null
+    changed.add(block.id)
+    byId.set(block.id, block)
   }
   const ordered: DraftBlock[] = []
   for (const id of delta.block_order) {
     const found = byId.get(id)
     if (!found) return null
+    byId.delete(id)
     ordered.push(found)
   }
+  if (byId.size !== 0 || !validBlockTree(ordered, delta.rev)) return null
   return {
     mode: 'full',
     target: delta.target,
@@ -1253,8 +1289,8 @@ export async function openArtifactDraft(
   )
   if (!res.ok) return res
   const view = decodeDraftReadView(res.value)
-  if (!view || view.mode !== 'full') {
-    return err(decodeFailed('초안 열기 응답을 해석할 수 없습니다.'))
+  if (!view || view.mode !== 'full' || view.target.artifact_id !== artifactId) {
+    return err(decodeFailed('요청한 문서의 초안을 확인할 수 없습니다.'))
   }
   return ok(view)
 }
@@ -1271,8 +1307,9 @@ export async function fetchArtifactDraft(
   const res = await apiGet<unknown>(path, { signal: opts?.signal })
   if (!res.ok) return res
   const view = decodeDraftReadView(res.value)
-  if (!view) {
-    return err(decodeFailed('초안 조회 응답을 해석할 수 없습니다.'))
+  if (!view || view.target.artifact_id !== artifactId
+    || (view.mode === 'delta' && (view.target.generation !== opts?.generation || view.from_rev !== opts?.since))) {
+    return err(decodeFailed('요청한 문서의 초안과 변경 내역을 확인할 수 없습니다.'))
   }
   return ok(view)
 }

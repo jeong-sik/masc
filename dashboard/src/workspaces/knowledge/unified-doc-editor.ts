@@ -502,6 +502,7 @@ export function ArtifactDraftEditor({
   const [remoteChangedDirtyIds, setRemoteChangedDirtyIds] = useState<readonly string[]>([])
   const saving = artifactSaveInFlight(artifactId)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [syncError, setSyncError] = useState<string | null>(null)
   const [conflictState, setConflictState] = useState<PendingConflictState | null>(null)
 
   // Block slash inserter
@@ -555,6 +556,7 @@ export function ArtifactDraftEditor({
     proposal: commentProposal,
   }
   const syncInFlightRef = useRef(false)
+  const syncRequestedRef = useRef(false)
 
   const applyDraftView = useCallback((next: DraftFullView) => {
     // Reads can be answered out of order. An older one would show text that was saved over.
@@ -621,50 +623,71 @@ export function ArtifactDraftEditor({
     return () => ctrl.abort()
   }, [artifactId, artifactRevision, loadOrOpen, applyDraftView])
 
-  // Delta sync helper triggered by SSE `Artifact_draft` invalidation
+  const readChanges = useCallback(async (cur: DraftFullView) => {
+    const ownsRead = () => mountedRef.current && draftRef.current?.target.artifact_id === artifactId
+      && draftRef.current.target.generation === cur.target.generation
+    const res = await fetchArtifactDraft(artifactId, {
+      generation: cur.target.generation,
+      since: cur.rev,
+    })
+    if (!ownsRead()) return
+    if (!res.ok && res.error.kind !== 'decode') {
+      setSyncError(res.error.message)
+      return
+    }
+    let next: DraftFullView | null = res.ok
+      ? res.value.mode === 'full' ? res.value : applyDraftDelta(cur, res.value)
+      : null
+    if (!next) {
+      // Never infer deletions from an incomplete block order. Recover once from a full read.
+      const full = await fetchArtifactDraft(artifactId)
+      if (!ownsRead()) return
+      if (!full.ok || full.value.mode !== 'full') {
+        setSyncError(full.ok ? '문서 전체를 불러오지 못했습니다.' : full.error.message)
+        return
+      }
+      next = full.value
+    }
+    if (next.target.generation === cur.target.generation && next.rev < cur.rev) {
+      setSyncError('현재 편집 중인 버전보다 이전 문서가 도착했습니다.')
+      return
+    }
+    const latest = draftRef.current
+    if (!latest || (latest.target.generation === next.target.generation && latest.rev > next.rev)) return
+    setSyncError(null)
+    const dirtyNow = dirtyRef.current
+    const prevById = new Map(latest.blocks.map((b) => [b.id, b]))
+    const newlyConflicting: string[] = []
+    for (const b of next.blocks) {
+      const prev = prevById.get(b.id)
+      if (dirtyNow[b.id] !== undefined && (!prev || prev.rev !== b.rev)) newlyConflicting.push(b.id)
+    }
+    if (newlyConflicting.length > 0) {
+      setRemoteChangedDirtyIds((prev) => Array.from(new Set([...prev, ...newlyConflicting])))
+    }
+    applyDraftView(next)
+  }, [artifactId, applyDraftView])
+
+  // Any invalidations while reading need one more read from the newly applied revision.
   const syncFromServer = useCallback(async () => {
-    const cur = draftRef.current
-    if (!cur || syncInFlightRef.current) return
+    syncRequestedRef.current = true
+    if (syncInFlightRef.current) return
     syncInFlightRef.current = true
     try {
-      const res = await fetchArtifactDraft(artifactId, {
-        generation: cur.target.generation,
-        since: cur.rev,
-      })
-      if (!mountedRef.current || !res.ok) return
-      let nextFull: DraftFullView | null = null
-      if (res.value.mode === 'full') {
-        nextFull = res.value
-      } else {
-        const applied = applyDraftDelta(cur, res.value)
-        if (applied) {
-          nextFull = applied
-        } else {
-          // Fallback to full GET if block_order / generation diverged
-          const fullRes = await fetchArtifactDraft(artifactId)
-          if (!mountedRef.current || !fullRes.ok || fullRes.value.mode !== 'full') return
-          nextFull = fullRes.value
-        }
+      while (syncRequestedRef.current && mountedRef.current) {
+        const cur = draftRef.current
+        if (!cur || cur.target.artifact_id !== artifactId) return
+        syncRequestedRef.current = false
+        await readChanges(cur)
       }
-      if (!nextFull) return
-      // Detect any remote updates to blocks the user currently has dirty edits on
-      const dirtyNow = dirtyRef.current
-      const prevById = new Map(cur.blocks.map((b) => [b.id, b]))
-      const newlyConflicting: string[] = []
-      for (const b of nextFull.blocks) {
-        const prev = prevById.get(b.id)
-        if (dirtyNow[b.id] !== undefined && (!prev || prev.rev !== b.rev)) {
-          newlyConflicting.push(b.id)
-        }
-      }
-      if (newlyConflicting.length > 0) {
-        setRemoteChangedDirtyIds((prev) => Array.from(new Set([...prev, ...newlyConflicting])))
-      }
-      applyDraftView(nextFull)
     } finally {
       syncInFlightRef.current = false
     }
-  }, [artifactId, applyDraftView])
+  }, [artifactId, readChanges])
+
+  useEffect(() => {
+    if (draft && syncRequestedRef.current && !syncInFlightRef.current) void syncFromServer()
+  }, [draft, syncFromServer])
 
   useEffect(() => {
     return subscribeObserverFrames((frame) => {
@@ -1558,6 +1581,12 @@ export function ArtifactDraftEditor({
       </div>
 
       ${saveError && html`<div className="kn-notice kn-notice--err" role="alert" data-testid="artifact-draft-save-error">${saveError}</div>`}
+      ${syncError && html`
+        <div className="kn-notice kn-notice--err" role="alert" data-testid="draft-sync-error">
+          변경 내역을 확인하지 못했습니다. ${syncError}
+          <button type="button" className="btn-ghost" data-testid="draft-sync-retry" onClick=${() => void syncFromServer()}>다시 읽기</button>
+        </div>
+      `}
 
       ${exportNotice && html`
         <div

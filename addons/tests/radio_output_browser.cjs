@@ -487,6 +487,27 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     assert(sequence, "The live playlist has no media sequence");
     report.mediaSequence = Number(sequence[1]);
     assert(report.mediaSequence > 0);
+    // The transient warning has cleared. Cross-check the downloaded
+    // frame ranges against the station independently of the live meter.
+    await desk.click("#silence-count");
+    await desk.waitForSelector("#silence-list [data-state=unreadable]");
+    const save = desk.waitForEvent("download");
+    await desk.click("#silence-save");
+    const file = path.join(screens, "silences.json");
+    await (await save).saveAs(file);
+    const log = JSON.parse(await fs.readFile(file, "utf8"));
+    assert.equal(log.fps, steady.output.fps);
+    assert.deepEqual(log.recent, steady.output.silence_history.recent);
+    assert.equal(log.completed, steady.output.silence_history.completed);
+    const history = log.recent;
+    const denied = history.find(row => row.state === "unapproved");
+    const lost = history.find(row => row.state === "unreadable");
+    assert(denied && lost && denied.end_frame < lost.start_frame);
+    assert(Math.abs((denied.end_frame - denied.start_frame) / log.fps - 4) < .35);
+    assert(Math.abs((lost.end_frame - lost.start_frame) / log.fps - 2) < .35);
+    assert.equal(await desk.locator("#silence-list li").count(), history.length);
+    await capture(desk, "input-silences");
+    await desk.click("#silence-count");
     const watching = await checkReturn(desk, steady.output);
     assert.equal(await command("revoke"), "revoked");
     assert.equal((await desk.request.get(origin + links.tv)).status(), 404);
@@ -507,6 +528,9 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await stopOnFirstPicture();
     await desk.click("#toggle");
     assert(await desk.isHidden("#encoder-state"));
+    assert(await desk.isHidden("#silences"));
+    assert.equal(await desk.locator("#silence-list li").count(), 0);
+    assert.equal(await desk.getAttribute("#silence-save", "href"), null);
     assert(!(await desk.isChecked("#separate-jpeg")));
     await monitor.waitForSelector("#studio-screen", { state: "hidden" });
     assert.equal(await monitor.getAttribute("#studio-watch", "aria-pressed"), "false");

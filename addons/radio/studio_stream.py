@@ -92,7 +92,7 @@ class Transmission:
         if not self.ended and (current is None or current.number == previous):
             await self.advanced.wait()
 
-    def readings(self) -> dict[str, object]:
+    def readings(self, *, seen_silences: int | None = None) -> dict[str, object]:
         now = time.monotonic()
         return {
             "accepted": self.accepted, "viewers": self.confirmed, "bytes": self.octets,
@@ -101,7 +101,7 @@ class Transmission:
             "painted": self.painted, "skipped": self.skipped,
             "last_paint_ms": round((now - self.last_ack) * 1000) if self.last_ack is not None else None,
             "paint_delay_ms": self.last_delay,
-            "output": self.output.report() if self.output else None,
+            "output": self.output.report(seen_silences=seen_silences) if self.output else None,
         }
 
     def invalidate(self) -> None:
@@ -121,11 +121,14 @@ class Transmission:
 
     async def publish(self, socket: web.WebSocketResponse) -> None:
         next_read = 0.0
+        seen_silences: int | None = None
         due = time.monotonic()
         while not self.ended and not socket.closed:
             started = time.monotonic()
             programme = self.programme
-            request = self.readings()
+            request = self.readings(seen_silences=seen_silences)
+            if self.output and self.accepted:
+                seen_silences = self.output.silence_count
             if programme is None or not self.current(programme) or started >= next_read:
                 try:
                     self.programme = programme = self.read()

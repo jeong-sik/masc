@@ -289,6 +289,15 @@ body[data-engaged] #toggle::before { border-radius: 1px; background: currentColo
 #hls-level { min-width: 10ch; text-align: right; font: 600 .83rem var(--digits); }
 #hls-links { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 #hls-links a { padding: 10px 14px; background: var(--panel); border-radius: 8px; font-weight: 650; }
+#silences { margin-top: 12px; border: 1px solid var(--edge); border-radius: 8px; background: var(--panel); }
+#silences summary { padding: 10px 12px; cursor: pointer; color: var(--gold); font-weight: 650; }
+#silences p { padding: 0 12px; }
+#silence-list { list-style: none; padding: 0; margin: 6px 12px 0; }
+#silence-list li { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 8px 0; border-top: 1px solid var(--edge); }
+#silence-list time { font: 500 .8rem var(--digits); color: var(--ink); }
+#silence-list span { grid-column: 1 / -1; }
+#silence-list [data-state=unreadable] span { color: var(--red); }
+#silence-save { display: inline-block; padding: 10px 12px; color: var(--mint); text-decoration: underline; }
 #return-feed { margin-top: 10px; border-top: 1px solid var(--edge); }
 #return-title { padding: 12px 0 4px; }
 #return-state { color: var(--mint); }

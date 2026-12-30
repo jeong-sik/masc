@@ -10,7 +10,7 @@ import tempfile
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 from studio_output import STUDIO, Output, Permit, Picture
 from studio_sound import RATE, Soundtrack, pcm_samples, peak_dbfs, reap
@@ -26,6 +26,7 @@ SEGMENT_SECONDS = 2
 # private screens or user input waiting for the publisher's first new JPEG.
 CUT_WAIT = SEGMENT_SECONDS
 WINDOW = 6
+SILENCE_HISTORY_LIMIT = 12
 PLAYLISTS = ("tv.m3u8", "radio.m3u8")
 SEGMENT = re.compile(r"(tv|radio)-[0-9]+\.m4s")
 INIT = re.compile(r"init_(tv|radio)\.mp4")
@@ -82,6 +83,14 @@ async def _start(
     )
 
 
+class Silence(TypedDict):
+    """A half-open range of zero PCM blocks, split at changes of input state."""
+
+    start_frame: int
+    end_frame: int
+    state: str
+
+
 class Simulcast:
     """One publisher, one directory, no paths supplied by the browser."""
 
@@ -113,6 +122,9 @@ class Simulcast:
         self.silent_blocks = 0
         self.silent_run = 0
         self.max_silent_run = 0
+        self.silence_count = 0
+        self._recent: tuple[Silence, ...] = ()
+        self._quiet: tuple[int, str] | None = None
         self.last_interval: dict[str, int] | None = None
         self._at_interval = (0, 0, 0)
         self.peak_dbfs: float | None = None
@@ -128,8 +140,8 @@ class Simulcast:
             return STUDIO.fps
         return self.picture.fps
 
-    def report(self) -> dict[str, object]:
-        return {
+    def report(self, *, seen_silences: int | None = None) -> dict[str, object]:
+        result: dict[str, object] = {
             "state": self.state, "sound": self.sound.state, "frames": self.frames,
             **self.permit.channel.format(),
             "held_frames": self.held_frames, "pcm_peak_dbfs": self.peak_dbfs,
@@ -144,6 +156,21 @@ class Simulcast:
             "playlists": {name.split(".")[0]: self.base + name for name in PLAYLISTS}
             if self.state == State.LIVE else None,
         }
+        # The status endpoint always gets a complete snapshot. A publisher
+        # need not receive the same history with every JPEG request.
+        if seen_silences != self.silence_count:
+            result["silence_history"] = {"completed": self.silence_count, "recent": self._recent}
+        return result
+
+    def _silence(self, state: str | None) -> None:
+        if self._quiet is not None:
+            start, previous = self._quiet
+            if previous == state:
+                return
+            done = Silence(start_frame=start, end_frame=self.frames, state=previous)
+            self._recent = (done, *self._recent[:SILENCE_HISTORY_LIMIT - 1])
+            self.silence_count += 1
+        self._quiet = (self.frames, state) if state is not None else None
 
     def _meter(self, block: bytes) -> None:
         # The block at the encoder input. True peak and programme loudness
@@ -157,7 +184,8 @@ class Simulcast:
             self.peak_dbfs = peak_dbfs(pcm_samples(block))
             self.silent_run = 0
 
-    def _delivered(self, number: int | None, previous: int | None, block: bytes, late: float) -> None:
+    def _delivered(self, number: int | None, previous: int | None, block: bytes, late: float,
+                   *, same_cue: bool = True) -> None:
         # Count only complete pairs passed to the encoder. A new input
         # means the console submitted another JPEG, even for a still.
         if number is None:
@@ -165,6 +193,10 @@ class Simulcast:
         elif number == previous:
             self.held_frames += 1
         self._meter(block)
+        # A cut during I/O can replace a decoded block with silence. Do not
+        # attribute that block to the old recording, even if it was denied.
+        reason = "slate" if number is None else self.sound.state if same_cue else "cut"
+        self._silence(reason if self.silent_run else None)
         self.frames += 1
         self.encoder_late = max(0.0, late)
         self.max_encoder_late = max(self.max_encoder_late, self.encoder_late)
@@ -237,6 +269,7 @@ class Simulcast:
             self.state = State.FAILED
             LOG.exception("Local HLS stopped on %s. The studio feed is independent.", self.channel)
         finally:
+            self._silence(None)
             await self.sound.close()
 
     async def _next(self, until: float, previous: int | None = None) -> Frame | None:
@@ -307,7 +340,8 @@ class Simulcast:
                 await process.stdin.drain()
                 await loop.sock_sendall(sender, block)
                 number = current.number if current else None
-                self._delivered(number, previous, block, loop.time() - (due + 1 / self.picture.fps))
+                self._delivered(number, previous, block, loop.time() - (due + 1 / self.picture.fps),
+                                same_cue=current is not None and current.programme.cue == self.sound.cue)
                 previous = number
                 if self.state == State.STARTING and all((folder / name).is_file() for name in PLAYLISTS):
                     self.state = State.LIVE

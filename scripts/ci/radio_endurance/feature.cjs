@@ -26,7 +26,7 @@ async function exercise(browser,name,width,height){
     await page.goto(pathToFileURL(path.join(show,"index.html")).href);
     const info=JSON.parse(await fs.readFile(path.join(show,"cues.json"),"utf8")), cues=info.chapters;
     assert([5,12].includes(cues.length));
-    const subtitles=cues.length+(info.episode?1:0)
+    const subtitles=info.club?info.episode.subtitles:cues.length+(info.episode?1:0)
     await page.waitForFunction(desired=>document.querySelectorAll(".step").length===desired&&
       [...document.images].every(n=>n.complete&&n.naturalWidth>0)&&document.querySelector("#tv").readyState>0&&
       [...document.querySelectorAll("video,audio")].every(p=>p.readyState>0),cues.length,{timeout:18000});
@@ -98,13 +98,16 @@ async function exercise(browser,name,width,height){
           return {n:track.cues.length,shown:track.activeCues[0]?.text};
         });
         assert.equal(row.captions.n,subtitles);
-        assert(row.captions.shown.includes(cue.text));
+        if(info.club){
+          assert(cue.phrases.some(p=>row.captions.shown===p.speaker+" · "+p.text))
+        }else assert(row.captions.shown.includes(cue.text));
         await page.evaluate(()=>document.querySelector("#tv").textTracks[0].mode="hidden");
       }
     }
-    if(cues.length===12){
-      const start=cues[4].from_s;
-      await page.locator(".step").nth(4).click()
+    if(cues.length===12||info.club){
+      const which=info.club?2:4
+      const start=cues[which].from_s;
+      await page.locator(".step").nth(which).click()
       await page.waitForFunction(t=>{const p=document.querySelector("#tv");return !p.paused&&!p.seeking&&p.currentTime>t+.2;},start);
       const previous=await measure();
       let cursor=previous.at
@@ -132,7 +135,42 @@ async function exercise(browser,name,width,height){
         row.routes.push(m)
       }
     }
-    if(info.episode){
+    if(info.club){
+      await page.click("#av")
+      await page.click("#last-line")
+      await page.waitForFunction(t=>{
+        const p=document.getElementById("tv")
+        return !p.paused&&!p.seeking&&p.currentTime>t+.25&&document.querySelector("#story").dataset.turn==="5"
+      },cues[4].from_s,{timeout:8000})
+      row.closing=await measure()
+      assert.equal(row.closing.words,cues[4].text)
+      assert(row.closing.at<cues[4].to_s&&row.closing.onlyOne===1&&row.closing.pageWidth<=width)
+      await page.evaluate(()=>document.getElementById("tv").pause())
+      await image("closing")
+      row.cues=await page.evaluate(async()=>{
+        const video=document.getElementById("tv"),track=video.textTracks[0]
+        track.mode="showing"
+        const items=[]
+        for(const c of track.cues){
+          const target=(c.startTime+c.endTime)/2
+          await new Promise((ok,fail)=>{
+             const deadline=setTimeout(()=>fail(Error("seek timeout")),5000)
+             video.addEventListener("seeked",()=>{clearTimeout(deadline);ok()},{once:true})
+             video.currentTime=target
+          })
+          await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))
+          items.push([track.activeCues[0]?.text,document.querySelector("#words .current")?.textContent,
+                    document.querySelector("#person").textContent,video.paused,video.currentTime])
+        }
+        return items
+      })
+      assert.equal(row.cues.length,subtitles)
+      const expected=cues.flatMap(q=>q.phrases)
+      for(const [i,[reading,now,speaker,paused,t]] of row.cues.entries()){
+        let q=expected[i]
+        assert(reading===q.speaker+" · "+q.text&&now===q.text&&speaker===q.speaker&&paused&&q.begin<=t&&t<=q.end)
+      }
+    }else if(info.episode){
       await page.click("#av")
       await page.click("#listen-pause")
       await page.waitForFunction(t=>{
@@ -177,7 +215,8 @@ async function exercise(browser,name,width,height){
   } finally {await save();await context.close()}
 }
 async function main(){
-  const feature=JSON.parse(await fs.readFile(path.join(show,"cues.json"),"utf8")).chapters.length===12
+  const play=JSON.parse(await fs.readFile(path.join(show,"cues.json"),"utf8"))
+  const feature=play.club||play.chapters.length===12
   for(const name of feature?["chromium","firefox","webkit"]:["chromium"]){
     const browser=await engines[name].launch();
     try{

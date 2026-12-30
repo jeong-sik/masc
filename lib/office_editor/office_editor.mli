@@ -28,13 +28,19 @@ module Origin : sig
 end
 
 type edit =
-  { ticket : string  (** Names this edit in the addresses the editor calls. *)
+  { document : Agent_core_sha256.t  (** The workbook the edit starts from. *)
   ; key : string
         (** Names the document inside the editor. The editor opens the same key
             with what was last typed into it, so an edit never reuses one. *)
   ; title : string
   ; editor_name : string  (** Shown to the others who edit the file. *)
   }
+
+val ticket : secret:Secret.t -> edit -> string
+(** The edit itself, signed by masc, in characters a path takes as they are.
+    It names the edit in the addresses the editor calls, so masc keeps no list
+    of open edits and a restart forgets none. It is no credential: the
+    editor's server has to sign the request that brings it. *)
 
 val documents_prefix : string
 val saves_prefix : string
@@ -49,6 +55,7 @@ type refusal =
   | Unsigned
   | Wrong_signature
   | Unreadable of string
+  | Not_a_ticket  (** masc did not sign it, or signed it with another secret. *)
   | Not_from_the_editor  (** Signed, but it is a browser's configuration. *)
   | Another_document
   | Another_edit
@@ -56,8 +63,12 @@ type refusal =
 val refusal_to_string : refusal -> string
 
 val admit_read :
-  secret:Secret.t -> masc:Origin.t -> authorization:string option -> edit -> (unit, refusal) result
-(** Whether the editor's server asks for the workbook of this edit. *)
+  secret:Secret.t -> masc:Origin.t -> authorization:string option -> ticket:string -> (edit, refusal) result
+(** The edit whose workbook the editor's server asks for. *)
+
+val edit_of_ticket : secret:Secret.t -> string -> (edit, refusal) result
+(** The edit a ticket names, for a caller that has shown who it is in another
+    way. *)
 
 type news =
   | Being_edited
@@ -72,6 +83,10 @@ type news =
       (** The editor could not write the file. What was typed is not in masc. *)
 
 val news :
-  secret:Secret.t -> editor:Origin.t -> authorization:string option -> edit -> (news, refusal) result
-(** What the editor's server says about this edit. Only the signed content of
+  secret:Secret.t
+  -> editor:Origin.t
+  -> authorization:string option
+  -> ticket:string
+  -> (edit * news, refusal) result
+(** What the editor's server says about the edit of this ticket. Only the signed content of
     the header counts, not the body beside it. *)

@@ -3,4 +3,4 @@
 
 (test
  (name test_office_editor)
- (libraries alcotest base64 digestif masc.office_editor uri yojson))
+ (libraries masc.agent_core.digest alcotest base64 digestif masc.office_editor uri yojson))

@@ -18,8 +18,14 @@ let masc = origin "http://masc.internal:8935"
 let editor = origin "http://127.0.0.1:8080"
 
 let edit : O.edit =
-  { ticket = "ticket-1"; key = "key-1"; title = "예산.xlsx"; editor_name = "Member" }
+  { document = Agent_core_sha256.digest_string "a workbook"
+  ; key = "key-1"
+  ; title = "예산.xlsx"
+  ; editor_name = "Member"
+  }
 ;;
+
+let ticket = O.ticket ~secret edit
 
 (* A token the way the editor's server writes one, signed here without the
    module under test. *)
@@ -33,37 +39,72 @@ let token ?(key = key) content =
 let from_editor payload = token (Printf.sprintf {|{"payload":%s}|} payload)
 
 let admitted = function
-  | Ok () -> "admitted"
+  | Ok (admitted : O.edit) ->
+    if Agent_core_sha256.equal admitted.document edit.document then "this file" else "another file"
   | Error refusal -> O.refusal_to_string refusal
 ;;
 
-let reads ~authorization = admitted (O.admit_read ~secret ~masc ~authorization edit)
+let reads ~authorization = admitted (O.admit_read ~secret ~masc ~authorization ~ticket)
 
 let told = function
-  | Ok O.Being_edited -> "being edited"
-  | Ok O.Closed_unchanged -> "closed unchanged"
-  | Ok (O.Saved { file; still_open }) ->
+  | Ok (_, O.Being_edited) -> "being edited"
+  | Ok (_, O.Closed_unchanged) -> "closed unchanged"
+  | Ok (_, O.Saved { file; still_open }) ->
     Printf.sprintf "saved %s, still open %b" (Uri.to_string file) still_open
-  | Ok (O.Not_saved { still_open }) -> Printf.sprintf "not saved, still open %b" still_open
+  | Ok (_, O.Not_saved { still_open }) -> Printf.sprintf "not saved, still open %b" still_open
   | Error refusal -> O.refusal_to_string refusal
 ;;
 
 let hears payload =
-  told (O.news ~secret ~editor ~authorization:(from_editor payload) edit)
+  told (O.news ~secret ~editor ~authorization:(from_editor payload) ~ticket)
 ;;
 
 let refused refusal = O.refusal_to_string refusal
 let same = Alcotest.(check string)
-let own_file = {|{"url":"http://masc.internal:8935/api/v1/office-editor/documents/ticket-1"}|}
+
+let file_of ticket =
+  Printf.sprintf {|{"url":"http://masc.internal:8935/api/v1/office-editor/documents/%s"}|} ticket
+;;
+
+let own_file = file_of ticket
 
 let the_editor_reads_its_file () =
-  same "this file" "admitted" (reads ~authorization:(from_editor own_file));
+  same "this file" "this file" (reads ~authorization:(from_editor own_file));
   same
     "the file of another ticket"
     (refused O.Another_document)
-    (reads
-       ~authorization:
-         (from_editor {|{"url":"http://masc.internal:8935/api/v1/office-editor/documents/ticket-2"}|}))
+    (reads ~authorization:(from_editor (file_of (O.ticket ~secret { edit with key = "key-2" }))))
+;;
+
+(* A restart of masc keeps nothing in memory, and the edit goes on. *)
+let a_ticket_carries_its_edit () =
+  match O.edit_of_ticket ~secret ticket with
+  | Error refusal -> Alcotest.fail (O.refusal_to_string refusal)
+  | Ok read ->
+    same "the key" edit.key read.key;
+    same "the title" edit.title read.title;
+    same "who edits" edit.editor_name read.editor_name;
+    same
+      "the workbook"
+      (Agent_core_sha256.to_hex edit.document)
+      (Agent_core_sha256.to_hex read.document)
+;;
+
+let a_ticket_of_someone_else_opens_nothing () =
+  let opened ticket = admitted (O.edit_of_ticket ~secret ticket) in
+  let other_secret =
+    match O.Secret.of_string (String.make 32 'x') with
+    | Some secret -> secret
+    | None -> failwith "a 32-byte secret is long enough"
+  in
+  let body, proof =
+    match String.split_on_char '.' ticket, String.split_on_char '.' (O.ticket ~secret { edit with key = "key-2" }) with
+    | [ body; _ ], [ _; proof ] -> body, proof
+    | _, _ -> failwith "a ticket has two parts"
+  in
+  same "another secret" (refused O.Not_a_ticket) (opened (O.ticket ~secret:other_secret edit));
+  same "the proof of another edit" (refused O.Not_a_ticket) (opened (body ^ "." ^ proof));
+  same "no proof" (refused O.Not_a_ticket) (opened body)
 ;;
 
 let others_read_nothing () =
@@ -86,7 +127,7 @@ let a_configuration_is_no_pass () =
        same
          "saving"
          (refused O.Not_from_the_editor)
-         (told (O.news ~secret ~editor ~authorization edit))
+         (told (O.news ~secret ~editor ~authorization ~ticket))
      | Some _ | None -> Alcotest.fail "the configuration carries no token")
   | _ -> Alcotest.fail "the configuration is not an object"
 ;;
@@ -147,6 +188,8 @@ let () =
     [ ( "reading"
       , [ case "the editor's server reads the file of its ticket" the_editor_reads_its_file
         ; case "nobody else reads it" others_read_nothing
+        ; case "a ticket carries its edit" a_ticket_carries_its_edit
+        ; case "a ticket of someone else opens nothing" a_ticket_of_someone_else_opens_nothing
         ; case "a browser's configuration is no pass" a_configuration_is_no_pass
         ] )
     ; ( "news"

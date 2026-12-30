@@ -727,6 +727,41 @@ it('opens the numbers of a picked note in the score for one edit, and folds them
   expect((await saved()).notes).toEqual({ Lead: [[0, 69, 480]] })
 })
 
+it('edits the selected note from its score label, cancels drafts and leaves bar selection alone', async () => {
+  const { host, field, saved, bar } = await studio([lead([note('a', 0, 67), note('b', 600, 69)])])
+  const focus = () => document.activeElement
+  const enter = (name, value) => {
+    field(name).value = String(value)
+    field(name).dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  const details = field('noteDetails')
+  expect(details.hidden).toBe(true)
+  press(host, 'b')
+  field('noteName').click()
+  expect([details.hidden, field('noteValues').hidden, focus()]).toEqual([false, false, field('pitch')])
+  expect(field('tick').valueAsNumber).toBe(1.25)
+  enter('velocity', 45)
+  field('cancelProperties').click()
+  expect([field('velocity').valueAsNumber, focus(), field('undo').disabled]).toEqual([90, field('paper'), true])
+  press(host, 'a')
+  field('pickedTime').click()
+  expect([field('tick').valueAsNumber, field('pitch').valueAsNumber]).toEqual([0, 67])
+  enter('pitch', 65)
+  field('apply').click()
+  expect([field('noteValues').hidden, focus()]).toEqual([true, field('paper')])
+  field('rollView').click()
+  expect(details.hidden).toBe(true)
+  field('scoreView').click()
+  field('noteName').click()
+  expect([focus(), field('pitch').valueAsNumber]).toEqual([field('pitch'), 65])
+  field('cancelProperties').click()
+  bar(1)
+  expect(details.hidden).toBe(true)
+  field('noteName').click()
+  expect(field('noteValues').hidden).toBe(true)
+  expect((await saved()).notes).toEqual({ Lead: [[0, 65, 480], [600, 69, 480]] })
+})
+
 it('saves the fret that is being typed, without another key to put it in', async () => {
   const { host, field, command } = await studio([lead([note('a', 0, 67)])])
   const saves = () => command.mock.calls.filter(([request]) => request.op === 'save')

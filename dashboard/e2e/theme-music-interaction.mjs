@@ -370,6 +370,8 @@ export async function checkInteraction(page, app, directory, fonts) {
   }
   await page.waitForFunction(sent => sent.played, preview)
   await preview.dispose()
+  // The original Guitar Pro track can be heard and copied, but not edited in place.
+  assert(!await el('noteDetails').isVisible())
   assert.deepEqual(fonts, loaded, 'The preview must use the instruments loaded with the score')
   assert.equal(await el('copyNotes').isEnabled(), true)
   const panel = el('composition').locator('.ms-composition')

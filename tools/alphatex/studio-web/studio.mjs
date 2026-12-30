@@ -219,6 +219,8 @@ export function mountStudio(host, bridge) {
           <p data-el="unavailable" role="status" hidden></p>
           <div class="ms-roll" data-el="roll"></div>
           <div class="ms-inspector" data-el="properties" role="group" aria-label="음표 속성"><span class="ms-note-name" data-el="noteName"></span>
+            <button type="button" data-el="noteDetails" class="ms-note-details" hidden aria-keyshortcuts="I" title="고른 음의 높이, 시작, 길이와 세기를 편집합니다 (I)">
+              <span data-el="pickedTime"></span><span>속성 I</span></button>
             <button data-el="insert" title="음을 넣고 다음 자리로 갑니다 (Enter)">음 넣기 ↵</button>
             <button data-el="rest" title="고른 음을 쉼표로 바꾸거나 음 하나 길이만큼 건너뜁니다 (R)">쉼표 R</button>
             <span data-el="entryHint"></span>
@@ -1846,7 +1848,8 @@ export function mountStudio(host, bridge) {
       if (box.value !== value || (typed !== null && box.validity.badInput)) box.value = value
       if (box.readOnly !== readOnly) box.readOnly = readOnly
     }
-    noteClock.describe(!!propertyInput)
+    const showDetails = view === 'score' && !!n && editable
+    noteClock.describe(!!propertyInput, showDetails ? { tick: n.tick, count: chosen.length } : null)
     const locked = busy || !editable
     const disabled = locked || !n
     for (const button of [ui.apply, ui.quantize]) updateControl(button, { disabled })
@@ -1855,17 +1858,24 @@ export function mountStudio(host, bridge) {
     updateControl(ui.rest, { disabled: locked })
     showSaveState(!!propertyInput)
     drawNotation()
-    labelEntry(n, at)
+    labelEntry(n, at, showDetails)
   }
   // The place that the next key works on, in the words of the instrument. The string of a
   // note is known only once the score is drawn.
-  function labelEntry(n, at) {
+  function labelEntry(n, at, showDetails) {
     const frets = view === 'score' && track().channel !== 9 && ['score-tab', 'tab'].includes(ui.profile.value)
     const instrument = frets && instrumentFor(draft.sheet, track())
     const string = frets && (n ? notation.stringOf(n.id) : entry?.string)
     const fret = string ? fretAt(instrument, string, at.pitch) : null
     writeLabel(ui.noteName, picked.length > 1 ? picked.length + '개 음' : !n && !entry ? '고른 음 없음'
       : (fret === null ? '' : string + '번 줄 ' + fret + '프렛 · ') + pitchName(at.pitch))
+    // The score label opens the fields even with the toolbar button put away.
+    const details = ui.noteDetails
+    if (showDetails && ui.noteName.parentNode !== details) {
+      details.prepend(ui.noteName)
+      ui.properties.scrollLeft = 0
+    } else if (!showDetails && ui.noteName.parentNode === details) details.before(ui.noteName)
+    updateControl(details, { hidden: !showDetails, disabled: busy })
     writeLabel(ui.entryHint, view !== 'score' || n || !writable() ? ''
       : ui.profile.value === 'numbered' ? '1~7로 음을 고르고 Enter나 화살표로 넣으세요.'
         : !frets ? '넣을 자리를 누르고 Enter를 누르세요.'
@@ -3133,6 +3143,7 @@ export function mountStudio(host, bridge) {
   listen(ui.rest, enterRest)
   listen(ui.setLength, () => resizeNotes(() => step()))
   listen(ui.quantize, quantizeNotes)
+  listen(ui.noteDetails, inspectNote)
   listen(ui.apply, () => finishProperties(false))
   listen(ui.cancelProperties, () => finishProperties(true))
   // After a click the keyboard goes on with the score. A key that pressed the button stays

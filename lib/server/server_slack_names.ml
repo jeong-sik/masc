@@ -132,6 +132,56 @@ let channel_before_ack ~clock read =
   read_within ~clock ~seconds:timeout_sec (fun () -> read ~timeout_sec)
 ;;
 
+module Channels = Keeper_slack_channel_names
+
+type mention_channels =
+  { directory : Channels.directory
+  ; read : channel_id:string -> (bool, Slack_rest_client.error) result
+  }
+
+(* A Slack retry can arrive while conversations.info is still on the wire.
+   The app owns the request and the channel fact. A socket event only owns
+   its wait. Neither a cancelled waiter nor a late response can start a turn. *)
+let mention_channels ~sw ~directory ~fetch =
+  let pending = Hashtbl.create 0 and lock = Eio.Mutex.create () in
+  let locked f = Eio.Mutex.use_rw ~protect:true lock f in
+  let lookup ~channel_id =
+    let finally () =
+      Eio.Cancel.protect (fun () -> locked (fun () -> Hashtbl.remove pending channel_id))
+    in
+    Fun.protect ~finally @@ fun () ->
+    (* Publish the promise before starting the HTTP request. *)
+    Eio.Fiber.yield ();
+    if Channels.confirmed_channel directory ~channel_id then Ok true
+    else Result.map (Channels.confirm_channel directory ~channel_id) (fetch ~channel_id)
+  in
+  let read ~channel_id =
+    Eio.Switch.check sw;
+    let answer =
+      locked (fun () ->
+        match Hashtbl.find_opt pending channel_id with
+        | Some answer -> answer
+        | None ->
+          let answer = Eio.Fiber.fork_promise ~sw (fun () -> lookup ~channel_id) in
+          Hashtbl.add pending channel_id answer;
+          answer)
+    in
+    Eio.Promise.await_exn answer
+  in
+  { directory; read }
+;;
+
+let verify_mention_channel ~clock ~keeper_name ~team_id ~channel_id { directory; read } =
+  let current () =
+    Option.exists (fun active -> active == directory) (Channels.for_app ~keeper_name ~team_id)
+  in
+  if not (current ()) then Some (Ok false)
+  else if Channels.confirmed_channel directory ~channel_id then Some (Ok true)
+  else
+    let result = read_within ~clock ~seconds:(read_seconds ()) (fun () -> read ~channel_id) in
+    if current () then result else Some (Ok false)
+;;
+
 (* The writer's own workspace, asked of Slack when a person's message or
    mention names none ({!Slack_writer_team.of_message}). A message that shares a file
    has come with neither [user_team] nor [team] (#60466). Without the
@@ -235,5 +285,6 @@ let open_directories ~sw ~base_dir ~keeper_name ~(checked : Server_slack_open_ca
       Keeper_slack_channel_names.learn app ~conversation_types ~fetch_page);
   if granted "usergroups:read" then
     learn "user groups" (fun () ->
-      Keeper_slack_usergroup_names.learn ~base_dir ~keeper_name ~fetch:fetch_groups)
+      Keeper_slack_usergroup_names.learn ~base_dir ~keeper_name ~fetch:fetch_groups);
+  app
 ;;

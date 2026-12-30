@@ -776,8 +776,9 @@ type conversation_type =
   | Private_channel  (** Needs [groups:read]. *)
 
 type users_conversations_ok = {
-  channels : (string * string) list;
-      (** [(id, name)] of each channel on the page that has both. *)
+  channels : conversation_info_ok list;
+      (** Conversations with IDs. The DM flags and the optional display
+          name are independent, as in [conversations.info]. *)
   next_cursor : string option;  (** [None] on the last page. *)
 }
 

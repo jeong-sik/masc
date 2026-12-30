@@ -58,13 +58,29 @@ val user_directory :
   clock:_ Eio.Time.clock -> fetch:(user_id:string -> Slack_user_directory.profile_result) ->
   Slack_user_directory.t
 
+type mention_channels
+
+val mention_channels :
+  sw:Eio.Switch.t -> directory:Masc.Keeper_slack_channel_names.directory ->
+  fetch:(channel_id:string ->
+    (Slack_rest_client.conversation_info_ok, Slack_rest_client.error) result) ->
+  mention_channels
+(** Lookups belong to this app opening. No event, writer or admission
+    accompanies a read that finishes after the socket stops waiting. *)
+
+val verify_mention_channel :
+  clock:_ Eio.Time.clock -> keeper_name:string -> team_id:string -> channel_id:string ->
+  mention_channels -> (bool, Slack_rest_client.error) result option
+(** A known channel needs no Web API call. On a miss the event waits only
+    for its remaining read time. [None] leaves the event for redelivery. *)
+
 val open_directories :
   sw:Eio.Switch.t -> base_dir:string -> keeper_name:string ->
   checked:Server_slack_open_call.checked_bot ->
   fetch_page:(types:Slack_rest_client.conversation_type -> cursor:string option ->
     (Slack_rest_client.users_conversations_ok, Slack_rest_client.error) result) ->
   fetch_groups:(unit -> (Slack_rest_client.usergroup list, Slack_rest_client.error) result) ->
-  unit
+  Masc.Keeper_slack_channel_names.directory
 (** On app open, fetch only the directories covered by the verified bot
     token's grants. A missing header skips these optional reads. The local
     channel cache still has the lifetime of the app's switch. *)

@@ -427,7 +427,9 @@ when = "writer:guest;slack_mention:C1,G2:U1,U2"
 
 목록으로 들어온 요청은 기존 게이트와 답장 검토를 거치며 개인 MCP, 코드 실행, 다른 도구를 사용하지 않습니다. Keeper의 대화와 기억은 공유될 수 있으므로 답장 내용 확인이 필요하면 **답장 검토**를 설정하세요. 주인과 초대 손님은 기존 권한으로 대화합니다.
 
-멘션 이벤트에 대화 종류가 없으면 Slack의 [conversations.info](https://docs.slack.dev/reference/methods/conversations.info/)로 같은 채널인지, 일대일 DM과 그룹 DM이 모두 아닌지 확인합니다. 확인할 수 없는 요청은 받지 않습니다. 이때 필요한 봇 권한은 공개 채널의 `channels:read` 또는 비공개 채널의 `groups:read`입니다. 개인 Slack MCP 권한은 이 확인에 쓰이지 않습니다.
+멘션 이벤트에 대화 종류가 없으면 앱을 열 때 [users.conversations](https://docs.slack.dev/reference/methods/users.conversations/)에서 확인한 채널 정보를 먼저 씁니다. 같은 앱과 워크스페이스에서 해당 ID의 `is_im`과 `is_mpim`이 모두 `false`여야 합니다. 이름만 알거나 종류가 불분명하면 [conversations.info](https://docs.slack.dev/reference/methods/conversations.info/)로 확인합니다. 이때 필요한 봇 권한은 공개 채널의 `channels:read` 또는 비공개 채널의 `groups:read`입니다. 개인 Slack MCP 권한은 이 확인에 쓰이지 않습니다.
+
+**멘션했는데 타임라인에 접수가 없을 때** 운영 로그의 `Slack mention channel`에서 Keeper와 `event_id`를 확인하세요. 같은 원문의 재전송은 같은 식별자를 씁니다. `deadline`은 채널 확인을 기다리다 수신 확인을 보류했다는 뜻입니다. 앱은 채널 조회를 마치고 Slack이 재전송하면 허용 목록을 다시 확인합니다. 조회만 끝나도 답장이 나가지는 않습니다. `lookup_refused`면 해당 채널의 봇 읽기 권한을 확인하세요. 앱을 다시 열면 채널 정보도 새로 받습니다.
 
 **저장과 대기 중인 요청**. Patchbay로 멤버나 채널을 바꾸면 해당 목록으로 대기 중이던 요청은 중단됩니다. 멤버 한 명만 추가하거나 패치를 껐다 켜도 그렇습니다. 다시 원래 목록으로 저장해도 이전 요청은 이어지지 않습니다. 작성자, 채널, 멤버의 순서만 바꾸거나 패치 설명만 고치면 기존 요청은 유지됩니다. 진행 중인 답장을 받아야 한다면 답장이 끝난 뒤 저장하세요.
 

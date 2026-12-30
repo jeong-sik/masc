@@ -67,9 +67,15 @@ let object_field name json =
   | Some _ | None -> None
 ;;
 
-let string_list_field name json =
+let list_field name json =
   match field name json with
-  | Some (`List items) ->
+  | Some (`List items) -> Some items
+  | Some _ | None -> None
+;;
+
+let string_list_field name json =
+  match list_field name json with
+  | Some items ->
     List.fold_right
       (fun item acc ->
          match item, acc with
@@ -78,8 +84,6 @@ let string_list_field name json =
          | ( ( `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ )
            , (Some _ | None) ) -> None)
       items (Some [])
-  | Some
-      ( `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ )
   | None -> None
 ;;
 

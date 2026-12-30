@@ -26,10 +26,13 @@ let test_only_granted_directories_are_read_at_open () =
       Ok [ { Slack_rest_client.usergroup_id = group_id; handle = Some "dev"; group_name = None } ]
     in
     Eio.Switch.run (fun sw ->
-      Server_slack_names.open_directories ~sw ~base_dir ~keeper_name ~checked:{ identity; granted_scopes }
-        ~fetch_page ~fetch_groups;
+      let directory =
+        Server_slack_names.open_directories ~sw ~base_dir ~keeper_name ~checked:{ identity; granted_scopes }
+          ~fetch_page ~fetch_groups
+      in
       check bool "the app still has a local cache" true
-        (Option.is_some (Keeper_slack_channel_names.for_app ~keeper_name ~team_id)));
+        (Option.exists (fun current -> current == directory)
+           (Keeper_slack_channel_names.for_app ~keeper_name ~team_id)));
     check bool "the cache closes with this app" true
       (Option.is_none (Keeper_slack_channel_names.for_app ~keeper_name ~team_id));
     List.rev !channel_reads, !group_reads

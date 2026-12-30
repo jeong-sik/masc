@@ -341,8 +341,11 @@ let workspace =
       (* A finished request keeps the tool's answer as it was given, so a
          reference in that answer lives as long as the record. *)
     ; tree Mcp_task_store.dirname
-      (* Panel answers are model text and may repeat a reference. *)
-    ; tree Panel_evidence_store.dirname
+      (* A panel record holds the question, the answers as free text and what
+         they cost. No type it is made of carries a reference. *)
+    ; no_reference Panel_evidence_store.dirname
+      (* A receipt keeps the digest of the reply it sent, not the reply. *)
+    ; no_reference Server_discord_operator_reply.receipts_dirname
       (* A reading is named after its original's digest but does not own the
          original: Keeper_media_reading_maintenance removes the reading once
          no durable record holds the original. *)

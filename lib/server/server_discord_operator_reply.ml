@@ -220,8 +220,10 @@ let decode_receipt contents =
     | _ -> invalid_receipt
   with Yojson.Json_error _ -> invalid_receipt
 
+let receipts_dirname = "discord-operator-replies"
+
 let receipt_path ~root operation_id =
-  Filename.concat (Filename.concat root "discord-operator-replies")
+  Filename.concat (Filename.concat root receipts_dirname)
     (Agent_core_sha256.hex (Keeper_operation_id.to_string operation_id) ^ ".jsonl")
 
 let update ~root ~path decide =

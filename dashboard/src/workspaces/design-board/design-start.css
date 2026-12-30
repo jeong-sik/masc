@@ -1,5 +1,5 @@
 .db-start-toggle {
-  margin-left: auto;
+  margin-left: var(--sp-2);
 }
 
 .db-start {

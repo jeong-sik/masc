@@ -264,16 +264,6 @@
   .db-properties .db-paint dd {
     font-size: clamp(var(--fs-16), 5cqi, var(--fs-20));
   }
-
-  .db-hand:has(.db-inspect) .db-ready {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding: var(--sp-1);
-  }
-
-  .db-hand:has(.db-inspect) .db-ready-word {
-    flex: none;
-  }
 }
 
 @media (forced-colors: active) {

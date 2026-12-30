@@ -1,4 +1,4 @@
-/** Map the point at the tip of a held pin to the pixels of the original drawing. */
+/** Map the point at the sharp corner of a held pin to the pixels of the original drawing. */
 import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react'
 import { html } from '../../lib/html'
 import { isAtMostShifted } from '../../lib/keyboard'
@@ -37,6 +37,9 @@ function travel({ currentTarget, clientX, clientY }: PointerEvent<HTMLButtonElem
 }
 
 const between = (point: number, start: number, end: number) => Math.max(start, Math.min(point, end))
+
+/** The pin reaches this far to the right of its place. Where the page ends sooner, it leans to the left. */
+const PIN_ROOM = 26
 
 interface Grip {
   readonly id: number
@@ -95,28 +98,32 @@ export function PinInHand({ shot, scale, at, onMove, measured, reveal }: {
   const target = (held: Grip, { clientX, clientY }: Pick<Grip, 'clientX' | 'clientY'> = held) => {
     const box = pin.current?.parentElement?.getBoundingClientRect()
     if (!box) return null
-    // Pointer capture can continue far outside the stage. Keep the tip
+    // Pointer capture can continue far outside the stage. Keep the corner
     // on the visible sheet while the pointer controls scrolling speed.
     const { area } = held
     const x = clientX - held.left, y = clientY - held.top
     return placeOn(shot, box, area ? between(x, area.left, area.right - 1) : x,
       area ? between(y, area.top, area.bottom - 1) : y)
   }
+  const leans = (x: number) => (shot.width - x) * scale < PIN_ROOM
   const preview = (held: Grip) => {
     const to = target(held)
     if (!to || !pin.current || (to.x === held.shown.x && to.y === held.shown.y)) return
     held.shown = to
     pin.current.style.transform = `translate(${(to.x - at.x) * scale}px, ${(to.y - at.y) * scale}px)`
+    pin.current.toggleAttribute('data-turned', leans(to.x))
   }
   const release = (event: PointerEvent<HTMLButtonElement>) => {
     if (grip.current?.id !== event.pointerId) return
     grip.current.pull?.end()
     event.currentTarget.style.transform = ''
+    event.currentTarget.toggleAttribute('data-turned', leans(at.x))
     grip.current = null
   }
   return html`
     <button
-      ref=${pin} type="button" className="db-pin" data-in-hand="true" aria-label="핀. 화살표 키로 옮기고 엔터로 말을 고릅니다"
+      ref=${pin} type="button" className="db-pin" data-in-hand="true" data-turned=${leans(at.x) || undefined}
+      aria-label="핀. 화살표 키로 옮기고 엔터로 말을 고릅니다"
       style=${{ left: at.x * scale, top: at.y * scale }}
       onPointerDown=${(event: PointerEvent<HTMLButtonElement>) => {
         if (event.button !== 0 || grip.current) return

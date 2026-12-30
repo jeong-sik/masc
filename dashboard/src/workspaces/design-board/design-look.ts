@@ -164,19 +164,18 @@ export function DesignZoom({ stand }: { stand: Stand }) {
     </div>`
 }
 
+/** A pin as it lies on the page: round, with one sharp corner. */
+export const BUBBLE = 'M4 20v-8a8 8 0 1 1 8 8z'
+
 export function DesignPinToggle({ stand }: { stand: Stand }) {
   const hidden = stand.pinsHidden
   const label = hidden ? '핀 보이기' : '핀 숨기기'
   return html`
     <button
-      type="button" className="db-sign db-sign-labeled" aria-pressed=${hidden}
+      type="button" className="db-sign db-sign-labeled db-pin-toggle" aria-pressed=${hidden}
       aria-label=${label} title=${`${label} (H)`} onClick=${stand.togglePins}
     >
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        ${hidden
-          ? html`<path d="M18.5 5.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM13.6 7.8 5 20M4 4l16 16" />`
-          : html`<path d="M18.5 5.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM13.6 7.8 5 20" />`}
-      </svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d=${hidden ? `${BUBBLE}M4 4l16 16` : BUBBLE} /></svg>
       <span aria-hidden="true">${label}</span>
     </button>`
 }
@@ -185,6 +184,6 @@ export function DesignHelpToggle({ stand }: { stand: Stand }) {
   return html`
     <button
       type="button" className="db-sign db-sign-text db-help-toggle" aria-expanded=${stand.helpOpen}
-      aria-label="단축키 안내" title="단축키 안내 (?)" onClick=${stand.toggleHelp}
-    >?</button>`
+      title="쓰는 법과 단축키 (?)" onClick=${stand.toggleHelp}
+    >쓰는 법</button>`
 }

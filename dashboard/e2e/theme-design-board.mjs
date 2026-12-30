@@ -419,9 +419,9 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
   console.info('DESIGN_REMOVED Back discarded the missing design and its remarks')
 }
 
-/** The tip of a pin, from the corner of its box. */
-const TIP = { x: 10, y: 40 }
-/** Where the tip of a pin is on the drawing, from what the person sees. */
+/** The sharp corner of a pin, from the top left of its box. */
+const TIP = { x: 0, y: 24 }
+/** Where that corner of a pin is on the drawing, from what the person sees. */
 const tipOf = (pin, shot) => pin.evaluate((button, { shot, tip }) => {
   const handle = button.getBoundingClientRect()
   const sheet = button.parentElement.getBoundingClientRect()
@@ -439,7 +439,7 @@ async function dragToEdge({ page, pin, shot, properties }) {
     const sheet = button.parentElement.getBoundingClientRect()
     const stage = button.closest('.db-stage')
     return {
-      x: handle.left + handle.width / 2, bottom: stage.getBoundingClientRect().top + stage.clientHeight - 8,
+      x: handle.left + handle.width / 2, bottom: stage.getBoundingClientRect().top + stage.clientHeight + 8,
       tip, size: sheet.height / height, top: stage.scrollTop, height, started: performance.now(),
     }
   }, { height: shot.height, tip: TIP.y })

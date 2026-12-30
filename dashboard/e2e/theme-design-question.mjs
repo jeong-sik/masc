@@ -41,23 +41,28 @@ export async function drawQuestionSheets(browser) {
   const sheets = [sheet('list', 'night'), sheet('next', 'night'), sheet('list', 'noon')]
   const drafts = sheets.map(() => [])
   const files = new Map()
-  const titles = new Map()
+  const boxes = new Map()
   for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
     const { width, height } = viewport
     const tab = await browser.newPage({ viewport })
     try {
       for (const [index, html] of sheets.entries()) {
         await tab.setContent(html)
-        const bottom = await tab.locator('h1').evaluate(async title => {
+        const title = await tab.locator('h1').evaluate(async title => {
           await document.fonts.ready
-          return title.getBoundingClientRect().bottom
+          const { x, y, width, height } = title.getBoundingClientRect()
+          const { fontFamily, fontSize, fontWeight } = getComputedStyle(title)
+          return { box: { x, y, width, height }, words: title.textContent, font: { family: fontFamily, size: parseFloat(fontSize), weight: Number(fontWeight) } }
         })
         const bytes = await tab.screenshot({ type: 'png', scale: 'css' })
         // The frame dimensions in the PNG header must match what the worker advertises.
         assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [width, height])
         const picture = await sha256(bytes)
         files.set(picture, { type: 'image/png', bytes })
-        titles.set(picture, bottom)
+        boxes.set(picture, [
+          { mark: 'e1', tag: 'body', label: '', x: 0, y: 0, width, height },
+          { mark: 'e2', tag: 'h1', label: title.words, around: 0, ...title.box, font: title.font },
+        ])
         drafts[index].push({ width, height, picture, glance: picture, frame: String(width) })
       }
       console.info('Design question sheets:', sheets.length, 'drawn at', width, 'by', height)
@@ -65,7 +70,7 @@ export async function drawQuestionSheets(browser) {
       await tab.close()
     }
   }
-  return { files, drafts, titles }
+  return { files, drafts, boxes }
 }
 
 /** All of it is in the window, and nothing lies on it or cuts it off. This is asked before a click, since Playwright
@@ -77,6 +82,9 @@ function fullyVisible(element) {
     .every(([at, down]) => element.contains(document.elementFromPoint(at, down)))
 }
 const inSight = target => target.evaluate(fullyVisible)
+
+/** A panel takes nothing while it comes up. */
+const settled = panel => panel.evaluate(async element => { await Promise.all(element.getAnimations().map(({ finished }) => finished)) })
 
 /** A strap cuts off what of its label stands out over the edge. */
 const wholeLabel = strap => strap.evaluate(element => {
@@ -140,7 +148,7 @@ async function reachLastSentence(page, row, sentences) {
 
 export async function checkDesignQuestion({ page, origin, size, capture, sheets }) {
   const installation = 'studio', owner = 'dawn'
-  const { files, drafts: [list, next, noon], titles } = sheets
+  const { files, drafts: [list, next, noon], boxes } = sheets
   const asked = (design, [one, other], round) => ({
     design, owner, brief: '동네 리그 일정', frames: one.map(({ frame }) => frame),
     drafts: [aDraft(2, other, { who: owner }), aDraft(1, one, { who: owner })],
@@ -165,6 +173,10 @@ export async function checkDesignQuestion({ page, origin, size, capture, sheets 
   })
   await page.route(url => url.origin === origin && url.pathname.startsWith('/api/v1/lane-addons/'), async route => {
     const request = route.request()
+    const { action } = request.postDataJSON()?.arguments ?? {}
+    if (action?.kind === 'elements') {
+      return route.fulfill({ json: { status: 'confirmed', result: { elements: boxes.get(action.picture), colours: [], sizes: [] } } })
+    }
     const answer = await studio.fetch(request.url(), { body: request.postData() })
     if (answer === undefined) return route.fallback()
     return route.fulfill({ status: answer.status, json: await answer.json() })
@@ -193,18 +205,36 @@ export async function checkDesignQuestion({ page, origin, size, capture, sheets 
       assert(await inSight(reason), 'Why the Keeper asks must be in the window')
     }
     // Who sees nothing but words does not know that there are drafts below them.
-    const lies = await board.locator(`figure[data-draft="${order[0]}"] img.db-page[src]`).evaluate((image) => {
+    const drawn = board.locator(`figure[data-draft="${order[0]}"] img.db-page[src]`)
+    const lies = await drawn.evaluate((image) => {
       const { top, width } = image.getBoundingClientRect()
       return { top, page: image.naturalWidth, scale: width / image.naturalWidth }
     })
-    const title = titles.get(shown[order[0]].find(({ width }) => width === lies.page).picture)
+    const [, title] = boxes.get(shown[order[0]].find(({ width }) => width === lies.page).picture)
     const room = (await board.locator('.db-beam').boundingBox()).y - lies.top
-    assert(room >= title * lies.scale, 'The title of the first draft must be in the window')
+    assert(room >= (title.y + title.height) * lies.scale, 'The title of the first draft must be in the window')
+
+    // A press on a picture asks for words, and leaves the answers and the pictures where they can be seen.
+    const position = { x: (title.x + title.width / 2) * lies.scale, y: (title.y + title.height / 2) * lies.scale }
+    await (size === 'phone' ? drawn.tap({ position }) : drawn.click({ position }))
+    const bigger = named('더 크게')
+    await bigger.waitFor()
+    await settled(board.locator('.db-pin-editor'))
+    for (const target of [bigger, board.locator('.db-clip').first()]) assert(await inSight(target), 'A place on a picture must leave its words and the answers in the window')
+    const stage = await board.locator('.db-stage').boundingBox(), whole = await board.boundingBox()
+    assert(stage.height >= whole.height / 2, 'The words about a place must leave half of the window for the pictures')
+    console.info(size, 'design question', what, 'words about a place', { stage: Math.round(stage.height), whole: Math.round(whole.height) })
+    await keep('place')
+    await press(named('요소 속성'))
+    await board.getByRole('region', { name: '요소 속성' }).waitFor()
+    await keep('properties')
+    await press(named('요소 속성'))
+    await press(named('그만두기'))
+    await bigger.waitFor({ state: 'detached' })
 
     await press(named('다 별로입니다'))
     const hand = board.locator('.db-hand')
-    // It takes nothing while it comes up.
-    await hand.evaluate(async element => { await Promise.all(element.getAnimations().map(({ finished }) => finished)) })
+    await settled(hand)
     const row = board.getByRole('group', { name: '자주 하는 말' })
     const sentences = row.getByRole('button')
     const scale = named('글자 크기')

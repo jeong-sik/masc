@@ -52,6 +52,8 @@ export interface ByHand {
 export interface Hands {
   readonly tool: Signal<Tool>
   readonly origin: Signal<Origin>
+  /** Whether the numbers of an element lie open beside the words about it, on a question. */
+  readonly numbers: Signal<boolean>
   /** Whether a gift counts at every place of a part. */
   readonly every: Signal<boolean>
   /** Whether it counts only on screens like the one on display. */
@@ -244,7 +246,7 @@ function openHand({ line, shelf, elements, store }: Parts, design: string, draft
 export function openHands(parts: Parts): Hands {
   const drafts = new Map<string, ByHand>()
   return {
-    tool: signal<Tool>('say'), origin: signal<Origin>('page'), every: signal(false), narrow: signal(false),
+    tool: signal<Tool>('say'), origin: signal<Origin>('page'), numbers: signal(false), every: signal(false), narrow: signal(false),
     of(design, draft) {
       const key = JSON.stringify([design, draft])
       const hand = drafts.get(key) ?? openHand(parts, design, draft)

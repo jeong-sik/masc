@@ -16,7 +16,7 @@ import { RoutedScreen } from '../../test-support/routed-screen'
 import { DesignBoard } from './design-board'
 
 const shots = [{ frame: '390', width: 390, height: 900, picture: '4'.repeat(64), glance: '4'.repeat(64) }]
-// The cushion puts its pin at y=450, and the sample heading is higher up.
+// The button on the drafts puts its pin at y=450, and the sample heading is higher up.
 const elements = answers.elements.elements.map(box => ({ ...box, y: box.y + 410 }))
 const [around, heading] = elements
 

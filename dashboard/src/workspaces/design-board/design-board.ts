@@ -1,8 +1,9 @@
 /** The design board of one installation: people compare drafts there and choose. */
 
 import { signal, type Signal } from '@preact/signals-react'
-import { useEffect, useState, type KeyboardEvent } from 'react'
+import { Suspense, useEffect, useState, type KeyboardEvent } from 'react'
 import './design-board.css'
+import { ErrorBoundary } from '../../components/common/error-boundary'
 import { authSession, currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { followReads } from '../../core/observer-notice'
@@ -10,6 +11,7 @@ import { resourceCache, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
+import { createPreloadableLazy } from '../../lib/lazy-component'
 import { isRecord } from '../../lib/type-guards'
 import { entityPath, ROUTE } from '../../routes/paths'
 import type { ResolvedRoute } from '../../routes/router'
@@ -155,8 +157,16 @@ function workerOf(addons: Observed<LaneAddonsPayload>, installationId: string): 
 
 const numberIn = (text: string | undefined) => (text !== undefined && /^[1-9]\d{0,8}$/.test(text) ? Number(text) : undefined)
 
+const guide = createPreloadableLazy(async () => (await import('./design-guide')).DesignGuide)
+
 function DesignScreen({ board, query }: { board: Board; query: ResolvedRoute['query'] }) {
   const { ask, design } = query
+  if (query.guide !== undefined) return html`
+    <${ErrorBoundary} label="디자인 스튜디오 설명서" severity="recoverable">
+      <${Suspense} fallback=${html`<div className="db-alone"><p role="status">설명서를 여는 중입니다.</p></div>`}>
+        <${guide.Component} installationId=${board.installationId} />
+      <//>
+    <//>`
   if (ask !== undefined) return html`<${DesignAsked} key=${ask} board=${board} ask=${ask} />`
   if (design === undefined) return html`<${DesignWaiting} board=${board} />`
   const round = numberIn(query.round)

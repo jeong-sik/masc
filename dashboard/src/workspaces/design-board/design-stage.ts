@@ -3,10 +3,12 @@
 import { useEffect, useState, type ChangeEvent, type ReactNode } from 'react'
 import './design-stage.css'
 import { html } from '../../lib/html'
+import { designGuideLink } from '../../routes/paths'
 import type { Shot } from './design-answers'
 import { useBench } from './design-by-hand-stage'
 import { received } from './design-leaf'
 import { PANEL, scaleFor } from './design-lie'
+import { BUBBLE } from './design-look'
 import { Near } from './design-near'
 import { usePinch } from './design-pinch'
 import type { DraftPage, Shelf } from './design-pictures'
@@ -29,7 +31,7 @@ const SHORTCUTS: readonly (readonly [string, string])[] = [
   ['+ / - / 0', '확대 · 축소 · 맞춤'],
   ['⌘ · Ctrl + 휠', '가리킨 곳에서 확대 · 축소'],
   ['요소 선택', '시안을 누르거나 요소 속성에서 선택'],
-  ['?', '단축키 안내 열기 · 닫기'],
+  ['?', '쓰는 법 열기 · 닫기'],
 ]
 const PROPOSING: typeof SHORTCUTS = [['요소 끌기', '옮길 자리 제안 (Esc 취소)']]
 const CHANGING: typeof SHORTCUTS = [
@@ -164,15 +166,22 @@ function OverlayControls({ stand, compare, primary }: { stand: Stand; compare: S
     </div>`
 }
 
-function ShortcutHelp({ isChangeable, onClose }: { isChangeable: boolean; onClose: () => void }) {
+/** What to do on this screen, one step after the other, and the keys that go with it. The handbook opens beside it: here the
+ *  person may have marked something that is not handed in yet. */
+function Help({ steps, isChangeable, installationId, onClose }: {
+  steps: readonly string[]; isChangeable: boolean; installationId: string; onClose: () => void
+}) {
   return html`
-    <aside className="db-help-popover" role="region" aria-label="단축키 안내">
+    <aside className="db-help-popover" role="region" aria-label="쓰는 법">
       <div className="db-help-head">
-        <h2>단축키</h2>
-        <button type="button" className="db-sign" aria-label="단축키 안내 닫기" title="닫기 (Esc)" onClick=${onClose}>
+        <h2>쓰는 법</h2>
+        <button type="button" className="db-sign" aria-label="쓰는 법 닫기" title="닫기 (Esc)" onClick=${onClose}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
         </button>
       </div>
+      ${steps.length > 0 && html`<ol>${steps.map(step => html`<li key=${step}>${step}</li>`)}</ol>`}
+      <a href=${`#${designGuideLink(installationId)}`} target="_blank" rel="noopener noreferrer">설명서 전체 보기 ↗</a>
+      <h3>단축키</h3>
       <dl className="db-help-list">
         ${[...SHORTCUTS, ...(isChangeable ? CHANGING : PROPOSING)].map(([keys, label]) => html`
           <div key=${keys}>
@@ -243,7 +252,7 @@ function Seam({ stand, place, names }: { stand: Stand; place: number; names: str
 }
 
 /** Puts a pin in the middle of what is in view of a draft, for whoever does not point with a finger. */
-function Cushion({ stand, sheet, pinning }: { stand: Stand; sheet: DraftSheet; pinning: Pinning }) {
+function SayHere({ stand, sheet, pinning }: { stand: Stand; sheet: DraftSheet; pinning: Pinning }) {
   const { draft, shot } = sheet
   if (shot === undefined) return null
   const put = () => {
@@ -255,8 +264,8 @@ function Cushion({ stand, sheet, pinning }: { stand: Stand; sheet: DraftSheet; p
     if (at !== null) pinning.put({ draft, ...at }, { to: 'say' })
   }
   return html`
-    <button type="button" className="db-cushion" aria-label="그림에 말 남기기" title="그림에 말 남기기" onClick=${put}>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.5 5.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM13.6 7.8 5 20" /></svg>
+    <button type="button" className="db-say-here" aria-label="그림에 말 남기기" title="그림에 말 남기기" onClick=${put}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d=${`${BUBBLE}M12 9v6M9 12h6`} /></svg>
     </button>`
 }
 
@@ -267,13 +276,15 @@ export const besideDrafts = ({ hasSide }: Stand, { pointed }: Pinning) =>
 /** The comparison behind the curtain is visible but cannot take a pin. */
 export const selectableSheets = ({ overlayPair, standing }: Stand) => overlayPair ? [overlayPair[1]] : standing
 
-export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, children }: {
+export function DesignStage({ shelf, sheets, tall, stand, pinning, steps, foot, children }: {
   shelf: Shelf
   sheets: readonly Sheet[]
   /** The height of the longest page, in CSS pixels. */
   tall: number
   stand: Stand
   pinning: Pinning
+  /** What a person does on this screen, in that order. */
+  steps: readonly string[]
   /** What holds a draft at its foot, by its turn. */
   foot: (index: number) => ReactNode
   /** What stands above the drafts. */
@@ -382,7 +393,10 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
           key=${place} stand=${stand} place=${place}
           names=${stand.standing.slice(place, place + 2).map(index => sheets[index]?.name).join(', ')}
         />`)}
-      ${front !== undefined && html`<${Cushion} stand=${stand} sheet=${front} pinning=${pinning} />`}
-      ${stand.helpOpen && html`<${ShortcutHelp} isChangeable=${pinning.tool !== null} onClose=${stand.closeHelp} />`}
+      ${front !== undefined && html`<${SayHere} stand=${stand} sheet=${front} pinning=${pinning} />`}
+      ${stand.helpOpen && html`
+        <${Help}
+          steps=${steps} isChangeable=${pinning.tool !== null} installationId=${pinning.board.installationId} onClose=${stand.closeHelp}
+        />`}
     </div>`
 }

@@ -1,7 +1,9 @@
 /** Leaving a word at a place of a picture: the pins in the page, and what the beam offers for the place pointed at. */
 
-import { computed, type ReadonlySignal } from '@preact/signals-react'
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { computed, type ReadonlySignal, type Signal } from '@preact/signals-react'
+import {
+  useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode,
+} from 'react'
 import './design-pinning.css'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
@@ -15,7 +17,7 @@ import { ChangeElement, ToolSwitch } from './design-by-hand-panel'
 import { Handles } from './design-by-hand-stage'
 import { middleOn, type Measurements, type Point } from './design-elements'
 import { shotOf, type Lot } from './design-frames'
-import { ElementProperties, useInspection, type Inspection } from './design-inspect'
+import { aboutIn, ElementProperties, nameOf, useInspection, type Inspection } from './design-inspect'
 import { hearerOf, useStanding } from './design-mail'
 import { PinInHand, revealAfterLayout, type Reveal } from './design-pin-handle'
 import { saidBy, type Left } from './design-pins'
@@ -23,15 +25,15 @@ import { conversation } from './design-request'
 import type { Stand } from './design-stand'
 import { guardSecondTap, type Tap, type useTouch } from './design-touch'
 
-/** The words that lie ready, each with the glass of its pin's head. */
+/** The words that lie ready, each with the colour of its dot. */
 const READY = [
-  { say: '더 크게', glass: 'topaz' },
-  { say: '더 작게', glass: 'sapphire' },
-  { say: '답답합니다', glass: 'amethyst' },
-  { say: '빼 주세요', glass: 'onyx' },
-  { say: '이대로 두세요', glass: 'emerald' },
+  { say: '더 크게', hue: 'amber' },
+  { say: '더 작게', hue: 'blue' },
+  { say: '답답합니다', hue: 'violet' },
+  { say: '빼 주세요', hue: 'red' },
+  { say: '이대로 두세요', hue: 'green' },
 ] as const
-export const glassOf = (say: string) => READY.find(ready => ready.say === say)?.glass
+export const hueOf = (say: string) => READY.find(ready => ready.say === say)?.hue
 
 type Place = Omit<Word, 'say'> & Pick<Shot, 'picture'>
 
@@ -290,12 +292,12 @@ export function DesignPins({ pinning, draft, shot, scale, grip }: {
   return html`
     ${wordsOn(words, draft, shot.frame).map(word => html`
       <button
-        key=${word.key} type="button" className="db-pin" data-glass=${glassOf(word.say)} data-way=${word.way.kind}
+        key=${word.key} type="button" className="db-pin" data-hue=${hueOf(word.say)} data-way=${word.way.kind}
         data-by=${word.by === undefined ? undefined : 'keeper'} data-turned=${turned(word, shot, scale)}
         aria-label=${saidBy(word)} title=${word.by} aria-expanded=${word.key === open}
         style=${{ left: word.x * scale, top: word.y * scale }}
         onClick=${() => point(word.key === open ? null : { kind: 'word', word })}
-      ><span>${word.say}</span><i aria-hidden="true" /></button>`)}
+      ><i aria-hidden="true" /><span>${word.say}</span></button>`)}
     ${pointed?.kind === 'place' && here && (pinning.tool === 'change' ? grasp && html`
       <${Handles}
         key=${pointed.pin} grasp=${grasp} grip=${grip} shot=${shot} at=${pointed.place} scale=${scale} reveal=${pinning.reveal}
@@ -320,6 +322,24 @@ function Close({ onClose }: { onClose: () => void }) {
     </button>`
 }
 
+/** Over the words of a question: what they are about. Its numbers are a press away, and stay open for the next place. */
+function About({ item, say, numbers, children }: {
+  item: MeasuredElement | undefined
+  /** Said after the name of the element, or after "this place". */
+  say: string
+  /** `undefined` where they cannot be folded away. */
+  numbers?: Signal<boolean>
+  children?: ReactNode
+}) {
+  return html`
+    <div className="db-about">
+      <h2>${item ? html`「<span title=${nameOf(item)}>${nameOf(item)}</span>」` : '이 자리'}에 ${say}</h2>
+      ${item && numbers && html`
+        <button type="button" aria-expanded=${numbers.value} onClick=${() => { numbers.value = !numbers.value }}>요소 속성</button>`}
+      ${children}
+    </div>`
+}
+
 function NewWord({ pinning, inspection, arrangement, tap, cancelPending, hearer, onSay, onClose }: {
   pinning: Pinning
   inspection: Inspection; arrangement: Arrangement | null
@@ -342,6 +362,12 @@ function NewWord({ pinning, inspection, arrangement, tap, cancelPending, hearer,
   }, [])
   const change = arrangement && arrangement.open.value
   const changed = inspection?.kind === 'changed'
+  // Whoever answers a question chooses between pictures. There the words come first. A move is told by its numbers.
+  const { origin, numbers } = pinning.board.hands
+  const isAsked = pinning.tool === null
+  const found = inspection?.kind === 'found' ? inspection.item : undefined
+  const isFolded = isAsked && !change && !numbers.value && (found !== undefined || inspection?.kind === 'reading')
+  const suggest = arrangement && html`<${ArrangeToggle} arrangement=${arrangement} />`
   const ready = !cancelPending && !changed && (change ? arrangement.ready.value : own.trim() !== '')
   const submit = () => {
     if (ready) onSay([arrangement?.words.peek(), own.trim()].filter(Boolean).join('\n'))
@@ -349,6 +375,7 @@ function NewWord({ pinning, inspection, arrangement, tap, cancelPending, hearer,
   return html`
     <div className="db-hand db-pin-editor" role="group" aria-label="이 자리에 남길 말" onClickCapture=${guardSecondTap(tap)}>
       <${ToolSwitch} pinning=${pinning} />
+      ${isAsked && html`<${About} item=${found} say="남길 말" numbers=${change ? undefined : numbers}>${suggest}<//>`}
       ${changed
         ? html`<p className="db-inspect" role="status">그림이 바뀌었습니다. 메모를 남길 위치를 다시 골라 주세요.</p>`
         : cancelPending ? html`
@@ -359,14 +386,13 @@ function NewWord({ pinning, inspection, arrangement, tap, cancelPending, hearer,
               note.current?.focus({ preventScroll: true })
             }}>이동 취소</button>
           </div>`
-        : html`<${ElementProperties} inspection=${inspection} origin=${pinning.board.hands.origin} move=${change ? arrangement?.edit : undefined}
-            preview=${arrangement?.preview}>
-            ${arrangement && html`<${ArrangeToggle} arrangement=${arrangement} />`}
-          <//>`}
+        : !isFolded && html`
+          <${ElementProperties} inspection=${inspection} origin=${origin} move=${change ? arrangement?.edit : undefined}
+            preview=${arrangement?.preview}>${!isAsked && suggest}<//>`}
       ${change ? html`<${ArrangeOptions} arrangement=${arrangement} />`
         : html`<div className="db-ready">
-        ${READY.map(({ say, glass }) => html`
-          <button key=${say} type="button" disabled=${changed || !!cancelPending} className="db-ready-word" data-glass=${glass}
+        ${READY.map(({ say, hue }) => html`
+          <button key=${say} type="button" disabled=${changed || !!cancelPending} className="db-ready-word" data-hue=${hue}
             onClick=${() => onSay(say)}>
             <i aria-hidden="true" />${say}
           </button>`)}
@@ -389,7 +415,7 @@ function NewWord({ pinning, inspection, arrangement, tap, cancelPending, hearer,
     </div>`
 }
 
-function LeftWord({ pinning: { board, design, takeBack: onTakeBack, send: onSend }, word, inspection, onClose }: {
+function LeftWord({ pinning: { board, design, tool, takeBack: onTakeBack, send: onSend }, word, inspection, onClose }: {
   pinning: Pinning; word: Left; inspection: Inspection; onClose: () => void
 }) {
   const { say, by, way } = word
@@ -427,10 +453,14 @@ function LeftWord({ pinning: { board, design, takeBack: onTakeBack, send: onSend
   }
   const trouble = stayed !== null ? `빼지 못했습니다. ${stayed}`
     : way.kind === 'lost' || way.kind === 'refused' ? `아직 남기지 못했습니다. ${way.say}` : standing.say
+  const { origin, numbers } = board.hands
+  const isAsked = tool === null
+  const about = inspection?.kind === 'found' ? aboutIn(inspection.path, word) : undefined
   return html`
     <div ref=${words} className="db-hand db-said" role="group" aria-label="남긴 말" tabIndex=${-1}>
-      <${ElementProperties} inspection=${inspection} origin=${board.hands.origin} word=${word} />
-      <p className=${glassOf(say) === undefined ? 'db-quote' : 'db-verdict'}>${say}</p>
+      ${isAsked && about && html`<${About} item=${about} say="남긴 말" numbers=${numbers} />`}
+      ${(!isAsked || !about || numbers.value) && html`<${ElementProperties} inspection=${inspection} origin=${origin} word=${word} />`}
+      <p className=${hueOf(say) === undefined ? 'db-quote' : 'db-verdict'}>${say}</p>
       ${inspection && inspection.kind !== 'found' && inspection.kind !== 'changed'
         && way.kind === 'kept' && way.pin.on && html`<p className="db-quote">「${way.pin.on}」</p>`}
       ${way.kind === 'kept' && html`<p className="db-quiet">${by !== undefined && `${by} · `}${formatRelativeTime(way.pin.at)}</p>`}

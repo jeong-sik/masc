@@ -201,6 +201,10 @@
   line-height: 1.2;
 }
 
+.db-title > .db-guide-link {
+  margin-left: auto;
+}
+
 .db-table > .db-key {
   margin-top: var(--sp-4);
 }

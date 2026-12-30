@@ -367,7 +367,7 @@ button.db-clip:not(:disabled):active {
   pointer-events: none;
 }
 
-/* ── Keyboard shortcut legend popover ── */
+/* ── How the screen is used ── */
 
 .db-help-popover {
   position: absolute;
@@ -403,6 +403,28 @@ button.db-clip:not(:disabled):active {
 .db-help-head .db-sign {
   width: 36px;
   height: 36px;
+}
+
+.db-help-popover > ol {
+  display: grid;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-3);
+  padding: 0 0 0 1.5em;
+  font-size: var(--fs-14);
+  list-style: decimal;
+}
+
+.db-help-popover > a {
+  color: var(--db-ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.db-help-popover > h3 {
+  margin: var(--sp-4) 0 var(--sp-2);
+  font-size: var(--fs-13);
+  font-weight: 700;
 }
 
 .db-help-list {

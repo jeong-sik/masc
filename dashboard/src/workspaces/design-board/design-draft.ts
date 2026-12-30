@@ -26,6 +26,12 @@ import { useSheets } from './design-sheets'
 import { besideDrafts, DesignStage, selectableSheets } from './design-stage'
 import { troubleIn, type Design } from './design-store'
 
+const STEPS = [
+  '고칠 요소를 누릅니다.',
+  '「말 남기기」로 적으면 그린 Keeper에게 바로 갑니다. 「직접 고치기」에서는 옮기고 크기와 색을 바꿉니다.',
+  '직접 고쳤으면 「새 시안으로 만들기」를 누릅니다. 큰 변경은 「수정 요청」으로 맡깁니다.',
+]
+
 /** In the order in which they stand there. */
 const PROMISES: Readonly<Record<DraftPromise['verdict'], string>> = {
   broken: '깨진 약속', not_measured: '재지 못한 약속', not_comparable: '판정하지 못한 약속', kept: '지킨 약속',
@@ -119,7 +125,7 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
       : html`<span className="db-clip">${name}</span>`
   }
   return html`
-    <${DesignStage} shelf=${shelf} sheets=${sheets} tall=${tall} stand=${stand} pinning=${pinning} foot=${foot}>
+    <${DesignStage} shelf=${shelf} sheets=${sheets} tall=${tall} stand=${stand} pinning=${pinning} steps=${STEPS} foot=${foot}>
       <div className="db-versions" data-writing=${open === 'revision' || undefined}
         data-inspecting=${pinning.pointed !== null || undefined}>
         <h1>${versionName(design, draft.n)}</h1>

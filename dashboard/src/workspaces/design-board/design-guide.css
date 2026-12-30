@@ -1,0 +1,60 @@
+/* A sheet of paper on the mat. */
+.db-guide {
+  max-width: 52rem;
+  margin-top: var(--sp-4);
+  padding: clamp(var(--sp-4), 3cqi, var(--sp-6));
+  color: var(--db-ink);
+  background: var(--db-beam);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-2);
+  font-size: var(--fs-16);
+  word-break: keep-all;
+}
+
+/* The board takes the space around every paragraph and list. */
+.db-room .db-guide > :is(p, ul, ol, .markdown-table-scroll, .rich-code-preview) {
+  margin-block: 0.9em;
+}
+
+.db-room .db-guide > :first-child {
+  margin-block-start: 0;
+}
+
+.db-room .db-guide > :last-child {
+  margin-block-end: 0;
+}
+
+.db-room .db-guide :is(ul, ol) {
+  padding-inline-start: 1.5em;
+}
+
+.db-guide > h2 {
+  margin-block: 2em 0.5em;
+}
+
+.db-guide > h3 {
+  margin-block: 1.5em 0.4em;
+}
+
+.db-guide .markdown-table-scroll,
+.db-guide .markdown-table-scroll > table {
+  background: transparent;
+  border-color: var(--db-soft);
+  font-size: var(--fs-14);
+}
+
+.db-guide .markdown-table-scroll > table :is(th, td) {
+  min-width: 9em;
+  background: transparent;
+  color: inherit;
+  border-color: var(--db-soft);
+  vertical-align: top;
+}
+
+.db-guide .markdown-table-scroll > table th {
+  background: var(--db-soft);
+}
+
+.db-guide a {
+  color: inherit;
+}

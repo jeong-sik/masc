@@ -118,7 +118,7 @@
   transition: opacity var(--t-slow) var(--ease-inout);
 }
 
-/* ── Labeled frame, zoom, pin-visibility and shortcut buttons ── */
+/* ── Labeled frame, zoom, pin-visibility and help buttons ── */
 
 .db-sign-labeled,
 .db-sign-text {
@@ -167,9 +167,9 @@
   text-align: end;
 }
 
-.db-help-toggle {
-  font-size: var(--fs-14);
-  font-weight: 700;
+/* Filled, it would hide the line through it. */
+.db-sign.db-pin-toggle[aria-pressed="true"] svg {
+  fill: none;
 }
 
 /* ── The answers about all of them ── */

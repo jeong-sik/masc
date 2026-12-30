@@ -260,7 +260,7 @@ describe('design-board UX interactions', () => {
     return { installation, studio }
   }
 
-  it('renders visible frame labels, overlay sliders, zoom controls, pin toggle, and shortcut legend on DesignDraft', async () => {
+  it('renders visible frame labels, overlay sliders, zoom controls, pin toggle, and help on DesignDraft', async () => {
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(808)
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
     const shots = (fill: string) => [
@@ -328,11 +328,11 @@ describe('design-board UX interactions', () => {
     const curtain = document.querySelector<HTMLElement>('.db-curtain-line')
     expect(curtain?.style.left).toBe('546px')
 
-    // Toggle keyboard shortcut legend with ? and close with Escape.
+    // Open the help with ? and close with Escape.
     fireEvent.keyDown(document.body, { key: '?', code: 'Slash', shiftKey: true })
-    expect(await screen.findByRole('region', { name: '단축키 안내' })).toBeTruthy()
+    expect(await screen.findByRole('region', { name: '쓰는 법' })).toBeTruthy()
     fireEvent.keyDown(document.body, { key: 'Escape' })
-    expect(screen.queryByRole('region', { name: '단축키 안내' })).toBeNull()
+    expect(screen.queryByRole('region', { name: '쓰는 법' })).toBeNull()
   })
 
   function draftWithReader(): KeptDesign {

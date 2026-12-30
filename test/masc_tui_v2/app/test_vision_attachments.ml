@@ -230,7 +230,7 @@ let test_wire_attachment_sniff_and_paths () =
       check (option string) "plain non-file text is not a media file" None
         (Wire_attachment.resolve_local_media_file "hello world screenshot.png"));
   let upload_id = Random_id.uuid_v7 () and bytes = "new file" in
-  let upload_json = Test_app_fixture.uploaded_file ~upload_id ~bytes in
+  let upload_json = Tui_upload_fixture.uploaded_file ~upload_id ~bytes in
   let decode = Wire_attachment.decode_upload_response ~upload_id ~bytes in
   let outer = Yojson.Safe.Util.to_assoc upload_json in
   let data = List.assoc "data" outer in
@@ -244,8 +244,8 @@ let test_wire_attachment_sniff_and_paths () =
   reject (replace outer "ok" (`Bool false));
   reject (`Assoc (("ok", `Bool false) :: outer));
   reject (replace outer "error" (`String "blocked"));
-  reject (Test_app_fixture.uploaded_file ~upload_id:(Random_id.uuid_v7 ()) ~bytes);
-  reject (Test_app_fixture.uploaded_file ~upload_id ~bytes:"old file");
+  reject (Tui_upload_fixture.uploaded_file ~upload_id:(Random_id.uuid_v7 ()) ~bytes);
+  reject (Tui_upload_fixture.uploaded_file ~upload_id ~bytes:"old file");
   List.iter (fun (key, value) ->
     let wrong = replace (Yojson.Safe.Util.to_assoc data) key value in
     reject (replace outer "data" wrong))

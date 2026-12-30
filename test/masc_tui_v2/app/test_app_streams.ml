@@ -553,7 +553,7 @@ let test_local_file_upload_confirmation () =
         (match Random_id.parse_uuid_v7 upload_id with
          | Error e -> Alcotest.fail e | Ok _ -> ());
         posted := (upload_id, request_body) :: !posted;
-        Some (!status, uploaded_file ~upload_id ~bytes:request_body)
+        Some (!status, Tui_upload_fixture.uploaded_file ~upload_id ~bytes:request_body)
     | _ -> Alcotest.fail "unexpected upload route"
   in
   let path = Filename.temp_file "masc-attachment" ".png" in
@@ -602,7 +602,7 @@ let test_suspended_chat_send () =
     Alcotest.(check string) "upload path" "/api/v1/attachments" path;
     posted := request_body :: !posted;
     let upload_id = Option.get (upload_header !headers) in
-    Some (201, uploaded_file ~upload_id ~bytes:request_body)
+    Some (201, Tui_upload_fixture.uploaded_file ~upload_id ~bytes:request_body)
   in
   with_loopback_exchange ~on_headers ~exchange @@ fun clock _ exec ->
   let token c = Cmd_executor.execute exec (Cmd.Set_bearer_token (Some (String.make 16 c))) in

@@ -116,13 +116,13 @@ async function posted(view, csrf, title) {
   const written = await ask(view, csrf, '/graphql', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      query: 'mutation Post($input: CreateBoardPostInput!) { createBoardPost(input: $input) { __typename ... on BoardPostCreated { post { id } } ... on BoardPostCreationUnconfirmed { detail } ... on BoardWriteFailed { detail } } }',
+      query: 'mutation Post($input: CreateBoardPostInput!) { createBoardPost(input: $input) { __typename ... on BoardPostCreated { post { postId } } ... on BoardPostCreationUnconfirmed { detail } ... on BoardWriteFailed { detail } } }',
       variables: { input: { title, body: 'A workbook to edit', attachmentIds: [id] } },
     }),
   })
   const { data, errors } = JSON.parse(written.bytes)
   assert.equal(data?.createBoardPost?.__typename, 'BoardPostCreated', JSON.stringify(errors ?? data))
-  return { id, post: data.createBoardPost.post.id }
+  return { id, post: data.createBoardPost.post.postId }
 }
 
 async function boardPost(view, csrf, post) {
@@ -257,7 +257,7 @@ try {
   failed = true
   await attempt('take failure screenshot', () => view?.screenshot({ path: join(folder, 'failed.png') }))
   await attempt('read save records', async () => console.error('masc recorded', JSON.stringify([...await records()])))
-  if (editor) await attempt('read editor logs', () => docker('logs', '--tail', '60', editor.id))
+  if (editor) await attempt('read editor logs', () => console.error(docker('logs', '--tail', '60', editor.id)))
   throw error
 } finally {
   await attempt('close browser', () => browser?.close())

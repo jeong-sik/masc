@@ -1122,9 +1122,8 @@ let post_request_body = function
   | Post_model_listing { account } -> Wire_model_listing.body ~account
   | Post_ma_setup_account_key { integration_id; key } ->
       Wire_account.encode_key_register ~integration_id ~key
-  | Post_setup_account_verify { subject; model; effort; thinking; request_id = _ } ->
-      Wire_account.encode_account_verify ~provider_account_id:subject.provider_account_id ~model
-        ~effort ~thinking
+  | Post_setup_account_verify request ->
+      Wire_account.Verification.request_json (Account_store.verification_target request)
   | Post_setup_login_start { attempt = _; integration_id; terminal_size } ->
       Wire_setup_login.encode_setup_account_login_start ~integration_id ?terminal_size ()
   | Post_setup_login_input { input; _ } ->

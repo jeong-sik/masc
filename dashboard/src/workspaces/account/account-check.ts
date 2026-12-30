@@ -37,17 +37,27 @@ function names<T extends object>(table: T, key: string): key is keyof T & string
   return Object.hasOwn(table, key)
 }
 
-/** Reads the answer to the check it came back on. The server spells the id of
-    the Runtime, so a Runtime it recorded is compared with the one it checked,
-    and no id is made here. The provider's own model is kept apart. */
-export function readChecked(json: unknown): Checked | null {
-  if (!isRecord(json) || !isRecord(json.verification)) return null
-  const { verification, runtime } = json
+function only(value: Record<string, unknown>, fields: readonly string[]): boolean {
+  return Object.keys(value).every(key => fields.includes(key))
+}
+
+/** The request, selected model and observed model are distinct. The
+    service may use an alias, and only the server spells the runtime ID. */
+export function readChecked(json: unknown, expected: CheckRequest): Checked | null {
+  if (!isRecord(json) || !only(json, ['request', 'verification', 'runtime'])
+    || !isRecord(json.request) || !isRecord(json.verification)) return null
+  const { request, verification, runtime } = json
+  if (!only(request, ['provider_account_id', 'model', 'effort', 'thinking'])
+    || !isNonBlank(request.provider_account_id) || request.provider_account_id !== expected.provider_account_id
+    || !isNonBlank(request.model) || request.model !== expected.model
+    || request.effort !== expected.effort || request.thinking !== expected.thinking
+    || !only(verification, ['schema', 'runtime_id', 'model', 'observed_model', 'status', 'checks', 'failure'])) return null
   const { runtime_id: checkedId } = verification
   if (verification.schema !== contract.schema || !isNonBlank(checkedId)) return null
 
   const { model, observed_model: observed, status, checks, failure } = verification
   if (!isNonBlank(model) || (observed !== null && !isNonBlank(observed)) || !isRecord(checks)) return null
+  if (!only(checks, ['response', 'tool_called', 'tool_roundtrip'])) return null
   const agrees = (rule: typeof contract.success) =>
     status === rule.status && rule.evidence.some(row =>
       row.response === checks.response && row.identified === (observed !== null)
@@ -56,12 +66,14 @@ export function readChecked(json: unknown): Checked | null {
 
   if (failure === null) {
     if (observed === null || !agrees(contract.success) || !isRecord(runtime) || runtime.runtime_id !== checkedId) return null
+    if (!only(runtime, ['runtime_id', 'record'])) return null
     const { record } = runtime
     if (typeof record !== 'string' || !names(contract.records, record)) return null
     return { kind: 'passed', made: contract.records[record], selectedModel: model, observedModel: observed }
   }
 
   if (runtime !== null || !isRecord(failure) || failure.detail !== null || !isNonBlank(failure.code)) return null
+  if (!only(failure, ['code', 'message', 'detail'])) return null
   const { code, message } = failure
   const reason = isNonBlank(message) ? message : null
   if (names(contract.failures, code)) {

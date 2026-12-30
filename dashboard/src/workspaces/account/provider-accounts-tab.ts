@@ -160,7 +160,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
         {
           timeoutMs: checkDeadlineMs,
           decode: (raw) => {
-            const checked = readChecked(raw)
+            const checked = readChecked(raw, request)
             if (checked === null) throw new Error(resolveCopy({ ko: '서버의 검증 결과를 읽지 못했습니다.', en: 'The result of the check could not be read.' }))
             return checked
           },

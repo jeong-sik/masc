@@ -40,8 +40,13 @@ const CODEX_INTEGRATION_GQL = {
   calls: { __typename: 'PersonIntegrationCallsAllowed', allowed: true },
 } as const
 
-function verifiedBody(runtimeId: string) {
+const codexCheck = (provider_account_id: string) => ({
+  provider_account_id, model: 'gpt-5-codex', effort: null, thinking: null,
+})
+
+function verifiedBody(runtimeId: string, account: string) {
   return {
+    request: codexCheck(account),
     verification: {
       schema: 'masc.runtime_verification.v1',
       runtime_id: runtimeId,
@@ -127,7 +132,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
           }
           return jsonResponse(newAccount)
         }
-        if (url === '/api/v1/setup/accounts/verify') return jsonResponse(verifiedBody('pa-codex-01.gpt-5-codex'))
+        if (url === '/api/v1/setup/accounts/verify') return jsonResponse(verifiedBody('pa-codex-01.gpt-5-codex', 'pa-codex-01'))
         return jsonResponse({ ok: true })
       }
       const operation = graphqlOperation(url, init)
@@ -640,7 +645,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
       const url = String(input)
       if (url === '/api/v1/setup/accounts/verify' && init?.method === 'POST') {
         verifyBodies.push(JSON.parse(String(init.body)))
-        return jsonResponse(verifiedBody('login-once.gpt-5-codex'))
+        return jsonResponse(verifiedBody('login-once.gpt-5-codex', 'login-once'))
       }
       if (url === '/api/v1/setup/accounts/login' && init?.method === 'POST') {
         const body = new ReadableStream<Uint8Array>({
@@ -739,7 +744,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     await vi.waitFor(() => expect(banner()).toContain('second login refused'))
     const warning = banner()
     const previousToasts = shellToasts.peek()
-    finish(outcome === 'verified' ? jsonResponse(verifiedBody('login-a.gpt-5-codex')) : jsonResponse({ error: 'earlier check failed' }, 503))
+    finish(outcome === 'verified' ? jsonResponse(verifiedBody('login-a.gpt-5-codex', 'login-a')) : jsonResponse({ error: 'earlier check failed' }, 503))
     await vi.waitFor(() => expect(buttonNamed(row('login-a'), '다시 로그인')?.disabled).toBe(false))
     expect(banner()).toBe(warning)
     expect(shellToasts.peek()).toEqual(previousToasts)
@@ -758,6 +763,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
 
     const verifyPayloads: unknown[] = [
       {
+        request: codexCheck('pa-codex-01'),
         verification: {
           schema: 'masc.runtime_verification.v1',
           runtime_id: 'pa-codex-01.gpt-5-codex',
@@ -774,6 +780,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
         runtime: null,
       },
       {
+        request: codexCheck('pa-codex-01'),
         verification: {
           schema: 'masc.runtime_verification.v1',
           runtime_id: 'pa-codex-01.gpt-5-codex',
@@ -789,8 +796,8 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
         },
         runtime: null,
       },
-      { ok: true },
-      verifiedBody('pa-codex-01.gpt-5-codex'),
+      verifiedBody('other.gpt-5-codex', 'other'),
+      verifiedBody('pa-codex-01.gpt-5-codex', 'pa-codex-01'),
     ]
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -846,7 +853,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     expect(shellToasts.value.some((t) => t.tone === 'success')).toBe(false)
     expect(shellToasts.value.at(-1)?.tone).toBe('error')
 
-    // 3. HTTP 200 with malformed payload -> fail-closed error banner + error toast, NO green success
+    // 3. HTTP 200 with a valid result for another account -> fail-closed error banner + error toast, NO green success
     await clickVerify()
     await vi.waitFor(() => {
       const alert = container.querySelector('[role="alert"]')

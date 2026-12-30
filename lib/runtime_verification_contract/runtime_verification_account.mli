@@ -42,7 +42,11 @@ val status_name : t -> string
 val code_name : Runtime_verification_contract.code -> string
 
 val recorded_json : runtime_id:string -> recorded -> Yojson.Safe.t
-val of_json : Yojson.Safe.t -> (t, string) result
-(** The answer to the request it came back on. The server spells the id of the
-    runtime, so a reader compares the two ids of an answer with each other, and
-    makes none itself. *)
+val answer_json : request -> verification:Yojson.Safe.t -> runtime:Yojson.Safe.t -> Yojson.Safe.t
+(** Echo the account and choices checked by the server. Only the member
+    projection of the measurement belongs in [verification]. *)
+
+val of_json : expected:request -> Yojson.Safe.t -> (t, string) result
+(** Check the submitted choices, independently of the model the server
+    selected or the one the provider reported. Only the server constructs
+    runtime IDs. *)

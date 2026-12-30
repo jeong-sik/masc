@@ -27,6 +27,7 @@
   masc.masc_core
   masc.masc_eio_context
   masc.runtime
+  masc.runtime_verification_contract
   masc.server
   unix
   yojson))

@@ -256,15 +256,6 @@ let decode_person_integrations_snapshot json =
 module Verification = Runtime_verification_account
 type account_verify_response = Verification.t
 
-let encode_account_verify ~provider_account_id ~model ~effort ~thinking =
-  Verification.request_json
-    {
-      Verification.provider_account_id = String.trim provider_account_id;
-      model = String.trim model;
-      effort;
-      thinking;
-    }
-
 let decode_account_verify_response = Verification.of_json
 
 (* ---- Key Account Registration, Replacement & Removal ---- *)

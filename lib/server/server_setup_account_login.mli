@@ -69,7 +69,9 @@ val status : owner:owner -> base_path:string ->
     the readiness check of the [runtime-verify] command: a model answer and a
     tool round trip, within 120 seconds.
 
-    The answer is [{"verification": ..., "runtime": ...}].
+    The answer is [{"request": ..., "verification": ..., "runtime": ...}].
+    [request] identifies the account on which the call ran and the requested
+    choices. A configured alias may select a different model name.
     [verification] is {!Runtime_verification.to_member_json}: the detail of a
     failure goes to the server log, since it can name a path of the server.
     When the call passes, what was asked is a Runtime of the person: the first

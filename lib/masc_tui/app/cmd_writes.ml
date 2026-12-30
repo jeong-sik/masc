@@ -185,7 +185,8 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       let result = read Wire_account.decode_key_register_response in
       say (Reply_ma_setup_account_key_register { integration_id; result })
   | Post_setup_account_verify request ->
-      let result = read Wire_account.decode_account_verify_response in
+      let expected = Account_store.verification_target request in
+      let result = read (Wire_account.decode_account_verify_response ~expected) in
       say (Reply_setup_account_verify { request; result })
   | Post_setup_login_start { attempt; _ } ->
       start_setup_login t ~epoch ~attempt ~path ~body ~say

@@ -1,7 +1,7 @@
 // Unit and interaction tests for Design Board UX quick wins.
 
 import { signal } from '@preact/signals-react'
-import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as images from '../../components/attachments/validation'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
@@ -413,7 +413,8 @@ describe('design-board UX interactions', () => {
     fireEvent.input(screen.getByLabelText('수정할 내용'), { target: { value: '위치를 옮겨 주세요' } })
     fireEvent.click(screen.getByRole('button', { name: '수정 요청 보내기' }))
 
-    expect((await screen.findByRole('alert')).textContent).toContain('저장된 기록을 쓰지 못했습니다.')
+    const request = within(screen.getByRole('group', { name: '시안 수정 요청' }))
+    expect((await request.findByRole('alert')).textContent).toContain('저장된 기록을 쓰지 못했습니다.')
     expect(messages).toHaveLength(0)
     expect(screen.getByLabelText<HTMLTextAreaElement>('수정할 내용').value).toBe('위치를 옮겨 주세요')
     expect(screen.getByLabelText<HTMLSelectElement>('의견을 줄 Keeper').value).toBe('flour')

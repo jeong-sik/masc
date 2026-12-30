@@ -22,8 +22,8 @@ async function output(page,native) {
 const fs=require("node:fs"),path=require("node:path")
 const {pathToFileURL}=require("node:url")
 const out=process.argv[2],kit=process.argv[3],origin=pathToFileURL(path.join(kit,"index.html")).href
-const cases=["bell.mp4","club.mp4","station.mp4","bell.m4a","draft.m4a","station.m4a","club.m4a","correction.mp3"]
-const deadlines={"bell.mp4":26,"club.mp4":39,"station.mp4":93,"bell.m4a":24.627,"draft.m4a":46.409,"correction.mp3":16.656}
+const cases=["bus.mp4","bus.m4a","bell-radio.m4a","bell.mp4","club.mp4","station.mp4","bell.m4a","draft.m4a","station.m4a","club.m4a","correction.mp3"]
+const deadlines={"bus.mp4":40,"bus.m4a":40,"bell-radio.m4a":26,"bell.mp4":26,"club.mp4":39,"station.mp4":93,"bell.m4a":24.627,"draft.m4a":46.409,"correction.mp3":16.656}
 const report={engines:{},problems:[],network:[]}
 const save=()=>fs.writeFileSync(path.join(out,"observations.json"),JSON.stringify(report,null,2))
 const limit=async(p,d)=>{let t;try{return await Promise.race([p,new Promise((_,r)=>{t=setTimeout(()=>r(Error("action exceeded "+d)),d)})])}finally{clearTimeout(t)}}
@@ -39,6 +39,22 @@ async function selected(browser,engine,width,height){
   p.setDefaultTimeout(8000)
   const arrive=async()=>{await p.goto(origin,{waitUntil:"domcontentloaded"});await p.waitForSelector("a.primary")}
   await arrive()
+  await p.waitForFunction(()=>document.querySelector('.lead img')?.naturalWidth===960)
+  const dims=await p.evaluate(()=>[innerWidth,document.documentElement.scrollWidth])
+  assert.ok(dims[1]<=dims[0]+1,"layout "+dims)
+  if(width===1300){
+    const binary=fs.readFileSync(path.join(out,"reaction.original.mp3")).toString("base64")
+    result.reaction=await p.evaluate(async binary=>{
+      const decoded=[]
+      const data=Uint8Array.from(atob(binary),c=>c.charCodeAt(0))
+      for(const hz of [44100,48000]){
+        const context=new OfflineAudioContext(1,hz,hz)
+        const buf=await context.decodeAudioData(data.slice().buffer)
+        decoded.push({hz:buf.sampleRate,samples:buf.length,seconds:buf.duration,logged:buf.duration>=1})
+      }
+      return decoded
+    },binary)
+  }
   await p.screenshot({path:path.join(out,engine+"-"+width+".png"),fullPage:true})
   result.screen=true
   for(const s of await p.locator("summary").all()){
@@ -90,11 +106,63 @@ async function selected(browser,engine,width,height){
       await native.evaluate(v=>{v.currentTime=v.duration*.72})
       await p.waitForFunction(()=>{let v=document.querySelector('video,audio');return v&&!v.seeking&&v.currentTime>v.duration*.72+.1})
       item.seek=await native.evaluate(v=>v.currentTime)
-      if(file==="bell.mp4"||file==="draft.m4a"){
+      if(file==="bus.mp4"||file==="bell.mp4"||file==="draft.m4a"){
         await native.evaluate(v=>v.pause())
         await p.screenshot({path:path.join(out,engine+"-"+width+"-"+file+".png")})
         await native.evaluate(v=>v.play())
       }
+      if(!file.endsWith(".mp3")){
+        const where=file.startsWith("bus.")?7:1
+        const texts=p.locator("#transcript button")
+        const total=await texts.count()
+        assert.ok(total>=5)
+        // Verify the playing offset against the separately downloaded VTT.
+        const vtt=file.startsWith('bell-r')||file==='bell.mp4'?'bell-tv.vtt':file.split('.')[0]+'.vtt'
+        const records=fs.readFileSync(path.join(kit,vtt),'utf8').trim().split(/\r?\n\r?\n/).slice(1)
+        assert.equal(records.length,total)
+        const [time,...parts]=records[where].split(/\r?\n/)
+        const expected=time.split(' --> ')[0].split(':').reduce((a,b)=>60*a+(+b),0)
+        await native.evaluate(v=>v.pause())
+        await texts.nth(where).focus()
+        await p.keyboard.press('Enter')
+        await p.waitForFunction(({i,t})=>{
+           const v=document.querySelector('#screen video,#screen audio')
+           return v&&!v.paused&&!v.seeking&&v.currentTime>t+.025&&
+             document.querySelectorAll('#transcript button')[i].getAttribute('aria-current')==='true'
+        },{i:where,t:expected})
+        const focus=await native.evaluate(v=>{v.pause();return v.currentTime})
+        const display=await p.locator('#words').textContent()
+        assert.equal(display,parts.join(" "))
+        assert.ok(focus>=expected&&focus-expected<1)
+        const layout=await p.locator('dialog').evaluate(el=>[el.clientWidth,el.scrollWidth,el.getBoundingClientRect().x])
+        assert.ok(layout[1]<=layout[0]+2&&layout[2]>=0,"dialog overflow "+layout)
+        item.transcript={where,total,expected,position:focus,display,layout}
+      }
+      const match=({ 'club.mp4':'club.m4a','bus.mp4':'bus.m4a','station.mp4':'station.m4a','bell.mp4':'bell-radio.m4a',
+        'club.m4a':'club.mp4','bus.m4a':'bus.mp4','station.m4a':'station.mp4','bell-radio.m4a':'bell.mp4'})[file]
+      if(match){
+        const stop=await native.evaluate(v=>{v.pause();v.muted=true;return v.currentTime})
+        let previous=await native.elementHandle()
+        await p.locator("#flip").click()
+        await p.waitForFunction(([tail,at])=>{
+          const v=document.querySelector('#screen video,#screen audio')
+          return v&&v.currentSrc.endsWith('/'+tail)&&v.readyState>=2&&v.paused&&!v.seeking&&v.muted&&Math.abs(v.currentTime-at)<.09
+        },[match,stop])
+        assert.ok(await previous.evaluate(v=>v.paused&&!v.hasAttribute("src")))
+        await previous.dispose()
+        const second=await native.evaluate(v=>{v.muted=false;return v.currentTime})
+        await native.evaluate(v=>v.play())
+        await p.waitForFunction(t=>document.querySelector('#screen video,#screen audio').currentTime>t+.055,second)
+        const back=await native.evaluate(v=>v.currentTime)
+        await p.locator("#flip").click()
+        await p.waitForFunction(([tail,at])=>{
+          const v=document.querySelector('#screen video,#screen audio')
+          return v&&v.currentSrc.endsWith('/'+tail)&&v.readyState>=2&&!v.paused&&!v.seeking&&!v.muted&&v.currentTime>at+.07
+        },[file,back])
+        const last=await native.evaluate(v=>v.currentTime)
+        assert.ok(last-back<2,"long switch "+(last-back))
+        item.switch={match,stop,second,back,last,drift:Math.abs(stop-second)}
+      }else assert.ok(await p.locator("#flip").isHidden())
       let old=await native.elementHandle()
       if(file.endsWith("m4a"))await p.keyboard.press("Escape")
       else await p.locator("#close").click()
@@ -122,7 +190,7 @@ async function run(){
  save()
  assert.deepEqual(report.network,[])
  assert.deepEqual(report.problems,[])
- for(const take of report.engines.chromium.views[0].clicks)assert.ok(take.monitor.nonzero>0&&take.monitor.peak>0&&take.monitor.frames>0)
+ for(const engine of Object.values(report.engines))for(const take of engine.views[0].clicks)assert.ok(take.monitor.nonzero>0&&take.monitor.peak>0&&take.monitor.frames>0)
  for(const result of Object.values(report.engines))for(const view of result.views)assert.ok(view.screen&&view.clicks.length===cases.length&&view.readings.length===16)
 }
 run().catch(e=>{console.error(e);save();process.exitCode=1})

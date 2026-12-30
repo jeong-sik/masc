@@ -66,7 +66,22 @@ requests=[
   "digest": "sha256:0f0109648187ccdc67b08249951b35fbc612de8b51eaafcdf66fb3fc439b4c90",
   "files": {
    "bell.mp4": "episode.ko.mp4",
-   "bell-tv.vtt": "episode.ko.vtt"
+   "bell-tv.vtt": "episode.ko.vtt",
+   "bell-radio.m4a": "recording/radio.m4a"
+  }
+ },
+ {
+  "label": "bus",
+  "id": 18270962139,
+  "run": 52823250753,
+  "commit": "e619b81a42af53e47c3bbb8cd9d466280f95fc46",
+  "driver": "f0a0a308893f2293632519ebcc648a38785d22ee",
+  "digest": "sha256:4bd9e9d95d64d4e136bbd73918b7e54bab2e32f536d29a63e50c44413e550cf2",
+  "files": {
+   "bus.mp4": "episode.ko.mp4",
+   "bus.m4a": "recording/radio.m4a",
+   "bus.vtt": "episode.ko.vtt",
+   "bus-still.png": "received-2.png"
   }
  }
 ]
@@ -85,7 +100,17 @@ for entry in requests:
     p.unlink()
 (root/"index.html").write_bytes(Path(__file__).with_name("room.html").read_bytes().rstrip(b"\n"))
 files={p.name:sha(p) for p in root.iterdir()}
-assert len(files)==15
+assert len(files)==20
 (root/"measurements.json").write_text(json.dumps({"sha256":files},indent=2))
 proof=root.parent/"proof"
+# Measure the short response in isolation without adding a copy to the programme.
+scratch=root.parent/"separate.zip"
+with scratch.open("wb") as z:
+    subprocess.run(["gh","api","repos/"+os.environ["GITHUB_REPOSITORY"]+"/actions/artifacts/18270292791/zip"],stdout=z,check=True)
+assert "sha256:"+sha(scratch)=="sha256:b4ea0bdcd072e89725a07cf7539f364be309bc048558f0cd04ea5799f73bd86f"
+with ZipFile(scratch) as z:
+    clip=z.read("candidate-spoken_02.mp3")
+    assert hashlib.sha256(clip).hexdigest()=="442bc46ee716ffd2150e25034d0ceff3b371cb28390bdc5e7ae6eccdf51a4a3f"
+    (proof/"reaction.original.mp3").write_bytes(clip)
+scratch.unlink()
 (proof/"local.json").write_text(json.dumps(files,indent=2))

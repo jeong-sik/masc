@@ -1,5 +1,5 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
- <meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; media-src 'self' file:; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+ <meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' file:; media-src 'self' file:; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
  <title>마이크를 건네는 순간 · MASC 라디오 시청실</title>
  <style>
  *{box-sizing:border-box}html{background:#10171c;color:#faf6ea;color-scheme:dark;font:16px/1.65 -apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic',system-ui,sans-serif}
@@ -23,11 +23,59 @@
  audio,video{display:block;width:100%;background:#050809}video{aspect-ratio:16/9;max-height:65vh}audio{min-height:54px;background:none}
  .again{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;justify-content:space-between;margin-top:.9rem;color:#c5d0d9;font-size:.9rem}
  @media(max-width:760px){section{grid-template-columns:1fr}.actions a{padding:.55rem .8rem}header,.over{font-size:12px}}
+ .lead{display:grid;grid-template-columns:1.05fr 1fr;gap:1.35rem;align-items:center}
+ .lead img{display:block;width:100%;border-radius:10px;aspect-ratio:16/9}
+ .lead p{margin-bottom:0}.lead .actions{margin-top:.9rem}
+ [hidden]{display:none!important}
+ dialog{max-height:94dvh}
+ .player{display:grid;grid-template-columns:minmax(0,1fr) minmax(215px,31%);gap:1rem}
+ dialog[open]:has(audio){width:min(94vw,780px)}
+ dialog:has(audio) .player{grid-template-columns:1fr}
+ .player:has(#captions[hidden]){display:block}
+ #captions{display:flex;flex-direction:column;min-height:0;min-width:0}
+ #captions h3{font-size:.86rem;color:#9ce2ce;margin:0 0 .25rem}
+ #words{font-size:clamp(1rem,1.5vw,1.15rem);font-weight:600;min-height:3.15em;line-height:1.55;color:#f6f1e6;margin:.45rem 0 0;letter-spacing:-.02em}
+ #screen:has(audio)+#words{font-size:1.2rem}
+ #transcript{position:relative;overflow:auto;max-height:min(42vh,380px);scrollbar-color:#668789 #17232b;overscroll-behavior:contain;padding:.25rem}
+ #transcript button{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.67rem;align-items:baseline;width:100%;padding:.48rem .64rem;line-height:1.45;text-align:left;font-weight:500;color:#c4d2d9;background:transparent;border:1px solid transparent;font-size:.92rem}
+ #transcript button time{font:600 12px/1.6 ui-monospace,monospace;color:#ffbc78}
+ #transcript button:hover{border-color:#80bbaa}
+ #transcript button[aria-current=true]{color:#fffdf5;background:#25474a;border-color:#457275}
+ #transcript button:focus-visible{outline-offset:-2px}
+ .again{margin-top:.55rem}.again button{font-size:.88rem}
+ .again a{padding:.4rem;display:inline-block}
+ @media(max-width:760px){
+   .lead,.player{grid-template-columns:minmax(0,1fr);gap:.85rem}
+   #transcript{max-height:24vh}.again{gap:.4rem;font-size:.8rem}.again button{padding:.48rem .58rem}
+   #hint{order:3;width:100%}#words,#screen:has(audio)+#words{font-size:1.02rem}
+   .control{margin-bottom:.7rem}.over{letter-spacing:0}
+ }
+ @media(max-height:520px){#transcript{max-height:13rem}.control{margin-bottom:.5rem}}
  </style></head><body>
  <header><strong>MASC　/　RADIO</strong><span>2026.12.31　서울 · 리허설</span></header>
  <h1>마이크를 건네는 순간</h1>
- <p>진행자가 묻지 않고 멈춘 자리에서, 손님은 무슨 말을 꺼낼까요? 같은 장면을 여는 네 가지 첫마디와 두 사람의 대담을 들어 보세요.</p>
- <section><article class="feature">
+ <p>진행자가 묻지 않고 멈춘 자리에서, 손님은 무슨 말을 꺼낼까요? 대담 네 편과 첫마디 열여섯 개를 준비했습니다. 재생 중에 대사를 고르거나 같은 자리에서 영상과 라디오를 오가 보세요.</p>
+ <section>
+ <article class="feature">
+ <div class="over"><span>첫차보다 먼저　/　2023년 겨울의 서울</span><span>40초</span></div>
+ <div class="lead">
+  <img width="960" alt="방송 부스의 진행자 유진이 천천히요? 하고 되묻는 장면" src="bus-still.png">
+  <div>
+   <h2>안 뛰어도 되는 십오 분</h2>
+   <p>첫차가 십오 분 빨라졌습니다. 유진은 도착 시각부터 당겨 봅니다. 지호는 버스에서 내린 다음이 더 마음에 걸립니다.</p>
+   <div class="actions"><a href="bus.mp4" class="primary">자막 영상 보기</a><a href="bus.m4a">라디오로 듣기</a><a href="bus.vtt">자막</a></div>
+   <div class="meta">1080p30 · 1,200프레임 · 자막 18개 · -23.65 LUFS</div>
+  </div>
+ </div>
+ <details><summary>대본과 취재 근거 보기</summary>
+ <p class="utterance"><strong>유진</strong><span>이천이십삼 년 일월, 서울 상계동에 새벽 세 시 오십 분에 출발하는 팔일사육 번 버스가 생겼어요. 첫차가 십오 분 빨라졌대서, 전 도착 시각부터 십오 분 당겨 봤거든요.</span></p>
+ <p class="utterance"><strong>지호</strong><span>그런데 어떤 분한텐 오히려 천천히 갈 수 있는 시간이더라고요.</span></p>
+ <p class="utterance"><strong>유진</strong><span>천천히요?</span></p>
+ <p class="utterance"><strong>지호</strong><span>갈아탈 때요. 그달 엠비시가 버스에서 만난 승객 한 분은, 이제 환승할 때 뛰지 않아도 돼서 한결 여유롭다고 하셨어요.</span></p>
+ <p class="utterance"><strong>유진</strong><span>아, 안 뛰어도 되는 십오 분. 이듬해 서울시가 공개한 설문엔 차 안이 붐빈다는 얘기, 배차 간격을 줄여 달라는 얘기도 나왔어요. 첫차 얘길 하러 왔다가, 전 이제 두 번째 버스가 궁금해졌어요.</span></p>
+ <p><a rel="noreferrer" href="https://imnews.imbc.com/replay/2023/nwdesk/article/6446918_36199.html">MBC 뉴스데스크의 2023년 1월 18일 취재</a>에서 당시 첫차 출발 시각과 한 승객이 달라졌다고 말한 점을 확인했습니다. <a rel="noreferrer" href="https://news.seoul.go.kr/traffic/archives/511129?listPage=8">서울시가 이듬해 공개한 탑승객 설문</a>에 혼잡과 배차 간격에 관한 의견이 나옵니다. 현재 운행 시각은 별도로 확인해야 합니다. 유진과 지호는 가상 인물입니다.</p></details>
+ </article>
+ <article class="feature">
  <div class="over"><span>첫마디 비교</span><span>네 장면　/　16개 녹음</span></div>
  <h2>질문을 빼면 대화가 더 쉬워질까</h2>
  <p>같은 네 장면을 네 가지 지침으로 썼습니다. 먼저 들어 보고 마음에 드는 한마디를 골라 보세요. 선택한 뒤 원문과 지침을 확인할 수 있습니다.</p>
@@ -38,7 +86,7 @@
  <div class="over"><span>새 대본　/　한밤에 열리는 문</span><span>원고 2종</span></div>
  <h2>왜 하필 스물아홉이에요?</h2>
  <p>한 해가 저무는 밤, 지호가 서른세 번 가운데 유독 한 번을 기다립니다. 유진은 그 까닭이 궁금합니다.</p>
- <div class="actions"><a class="primary" href="bell.mp4">자막 영상 · 26초</a><a href="bell.m4a">다듬은 대담 · 24.6초</a><a href="draft.m4a">모델 초고 · 46.4초</a><a href="bell.vtt">음성 자막</a><a href="bell-tv.vtt">영상 자막</a></div>
+ <div class="actions"><a class="primary" href="bell.mp4">자막 영상 · 26초</a><a href="bell-radio.m4a">라디오</a><a href="bell.m4a">다듬은 대담 · 24.6초</a><a href="draft.m4a">모델 초고 · 46.4초</a><a href="bell.vtt">음성 자막</a><a href="bell-tv.vtt">영상 자막</a></div>
  <div class="meta">초고는 radio-dj의 운영 지침을 사용해 GLM이 썼습니다. 같은 자료로 Codex가 대담을 다시 썼습니다.</div>
  <details><summary>두 대본과 근거 보기</summary><h3>다듬은 대담</h3><p class="utterance"><strong>유진</strong><span>제야의 종을 서른세 번 치는 게, 옛날 새벽에 도성 문을 열던 파루에서 왔대요. 전 여태 한 해 마지막 소리라고만 생각했거든요.</span></p><p class="utterance"><strong>지호</strong><span>저는 그중에 스물아홉 번째가 제일 기다려져요.</span></p><p class="utterance"><strong>유진</strong><span>왜 하필 스물아홉이에요?</span></p><p class="utterance"><strong>지호</strong><span>밤에 문을 닫을 때는 스물여덟 번 쳤대요. 거기서 한 번 더 울리면, 아, 지금은 여는 쪽이구나.</span></p><p class="utterance"><strong>유진</strong><span>그럼 스물여덟까진 제가 셀게요. 그다음엔 같이 들어요.</span></p>
  <h3>모델 초고</h3><p class="utterance"><strong>유진</strong><span>제야의 종이 서른세 번인 건 새벽에 문을 열던 파루에서 온 숫자래요. 일 년을 닫는 밤에 열던 쪽을 쓰는 셈이에요.</span></p><p class="utterance"><strong>지호</strong><span>여는 숫자로 한 해를 닫는다니, 그 반전이 좋아요. 저는 오히려 밤에 문을 닫던 인정 종 스물여덟 번이 끌리네요.</span></p><p class="utterance"><strong>유진</strong><span>닫는 종이라니 오늘 처음 듣는 각이에요. 그런데 지금 보신각에 걸린 종은 팔십오 년에 새로 만든 종이고, 조선 때 종은 국립중앙박물관에 보관돼 있어요.</span></p><p class="utterance"><strong>지호</strong><span>팔십오 년 종이었을 줄은 몰랐어요. 첫 타종이 걸고 바로 다음 날 광복절이었다니, 여는 종이 여는 날에 처음 울린 셈이라 나쁘지 않네요.</span></p><p class="utterance"><strong>유진</strong><span>저는 결국 여는 쪽에 서게 됐어요. 다음 제야엔 서른셋을 세면서, 이 종이 밤을 닫는 게 아니라 새해 문을 미리 열어 두는 소리라고 생각할게요.</span></p>
@@ -65,50 +113,160 @@
  <details><summary>정정 원고와 출처</summary><p>미즈호은행 소식에서 한 가지 바로잡습니다. 현금자동입출금기는 계속 열려 있다고 전해 드렸는데요. 연휴에 쉬는 곳도 있고, 기기마다 이용 시간이 다릅니다. 가시려는 곳의 운영 시간을 은행의 연말연시 안내에서 먼저 확인해 주세요.</p><p><a rel="noreferrer" href="https://www.mizuhobank.co.jp/oshirase/nenmatsu2026.html">미즈호은행의 공식 안내</a>에서 기기별 운영 시간과 휴무 예외를 확인했습니다.</p></details>
  </article>
  </section>
- <footer><p>모든 인물 대화는 연습용입니다. 모델 초고와 첫마디 비교에는 GLM이 쓴 대사를, 세 영상과 정정 원고에는 Codex가 작성한 대사를 사용했습니다. Supertonic 3 한국어 합성 음성으로 녹음했습니다. 음악과 현장음은 들어 있지 않습니다. 수신 화면에 보이는 방송 상태는 녹화 당시의 시험국입니다.</p>
+ <footer><p>모든 인물 대화는 연습용입니다. 모델 초고와 첫마디 비교에는 GLM이 쓴 대사를, 네 영상과 정정 원고에는 Codex가 작성한 대사를 사용했습니다. Supertonic 3 한국어 합성 음성으로 녹음했습니다. 음악과 현장음은 들어 있지 않습니다. 수신 화면에 보이는 방송 상태는 녹화 당시의 시험국입니다.</p>
  <p>압축을 풀고 이 파일을 브라우저에서 여세요. 미디어는 오프라인에서 재생할 수 있습니다. 근거 자료를 열 때만 인터넷 연결이 필요합니다.　<a href="measurements.json">수치와 파일 해시</a></p></footer>
  <dialog id="listen-now" aria-labelledby="item-title">
   <div class="control"><h2 id="item-title"></h2><button type="button" id="close" autofocus>닫기</button></div>
-  <div id="screen"></div>
-  <div class="again"><span id="hint" role="status"></span><a href="bell.mp4" id="file" download>파일 저장</a></div>
+  <div class="player">
+   <div class="main"><div id="screen"></div><p id="words"></p>
+    <div class="again"><button type="button" id="flip" hidden></button><span id="hint" role="status"></span><a href="bell.mp4" id="file" download>파일 저장</a></div>
+   </div>
+   <div id="captions" hidden><h3 id="captitle">대사로 이동</h3><div id="transcript" role="group" aria-labelledby="captitle"></div></div>
+  </div>
  </dialog>
  <script>
  const popup=document.getElementById('listen-now')
  const stage=document.getElementById('screen')
  const hint=document.getElementById('hint')
  const label=document.getElementById('item-title')
+ const flip=document.getElementById('flip')
+ const captions=document.getElementById('captions')
+ const words=document.getElementById('words')
+ const transcript=document.getElementById('transcript')
+ const texts={"club.vtt":[[0.254,1.99,"유진 · 미완성 클럽, 유진입니다."],[1.99,4.19,"유진 · 지호 씨, 원고가 세 개예요."],[4.19,6.79,"유진 · 최종, 진짜 최종, 진짜 진짜 최종."],[6.79,8.906,"유진 · 전 자꾸 맨 앞에 게 눈에 밟혀요."],[9.275,11.27,"지호 · 전 수정한 시간부터 볼래요."],[11.27,14.29,"지호 · 진짜를 두 번이나 붙였다가 좀 민망해서,"],[14.29,16.694,"지호 · 도로 최종이라고 저장했을 수도 있잖아요."],[17.051,19.19,"유진 · 아, 그게 맨 나중에 쓴 걸 수도 있겠다."],[19.19,22.35,"유진 · 비치 하우스가 스페이스 송을 실은"],[22.35,24.43,"유진 · 다섯 번째 음반을 내면서 그랬어요."],[24.43,26.85,"유진 · 멜로디와 악기 몇 개를 중심에 두고,"],[26.85,28.496,"유진 · 다시 단순하게 갔다고요."],[28.905,30.41,"지호 · 전 그 다시가 좋아요."],[30.41,31.99,"지호 · 처음부터 한 줄인 거랑,"],[31.99,34.593,"지호 · 열 줄 쓰고 한 줄 남긴 건 다르잖아요."],[34.971,37.073,"유진 · 그럼 저도 한마디만 남길게요. 진짜."]],"station.vtt":[[1.304,8.446,"유진 · 마스크 라디오, 방송실의 두 사람. 지호 씨, 출근 시간보다 삼 분 일찍 도착하면 그 삼 분은 누구 거예요?"],[9.151,16.435,"지호 · 제 거죠. 근데 이상하게 책상에 앉으면 바로 일을 해요. 잠깐만요. 그럼 여태 누구한테 준 거지."],[17.102,24.578,"유진 · 그 삼 분을 바이올린 듣는 데 쓴 사람이 있어요. 이천칠 년 일월 십이일, 미국 워싱턴의 한 지하철역 출구에서요."],[25.263,33.882,"지호 · 아, 조슈아 벨이 연주한 날. 저는 그 얘기만 나오면 좀 억울해요. 그냥 지나쳤으면 제가 음악을 모르는 사람이 될 것 같아서."],[34.559,44.428,"유진 · 워싱턴 포스트 기사를 보면, 사십삼 분 동안 천구십칠 명이 지나갔어요. 일 분 이상 발을 멈춘 사람은 일곱 명. 우리도 잠깐만 멈춰 볼게요."],[44.43,47.491,"[두 사람이 잠시 쉬어 갑니다]"],[47.497,52.168,"지호 · 어, 저 벌써 시계 봤어요. 일 분은커녕 몇 초도 가만히 못 있겠는데요."],[52.774,59.429,"유진 · 삼 초쯤 지났어요. 그날 처음 멈춘 사람도 휴대전화로 시간을 확인했대요. 존 데이비드 모텐슨 씨요."],[60.222,63.688,"지호 · 아까 삼 분 일찍 왔다는 분이죠. 그분은 어디서 들었어요?"],[64.387,68.772,"유진 · 벽에 기대서요. 한 번 지나치고, 도로 돌아와서 그 삼 분을 다 듣고 갔대요."],[69.45,75.416,"지호 · 저는 유리문 건너편 카페에서 일하던 분이 자꾸 생각나요. 그분은 벌써 출근을 했잖아요."],[76.051,83.008,"유진 · 조지 틴들리 씨요. 발끝은 가게 안에 딱 붙여 놓고, 상체만 복도 쪽으로 쭉 내밀고 연주를 지켜봤대요."],[83.988,91.602,"지호 · 아, 그분은 발끝만 근무 중이었네요. 저도 내일 삼 분 일찍 가면, 책상에 가방만 먼저 출근시킬래요."]],"bell.vtt":[[0,9.067,"유진 · 제야의 종을 서른세 번 치는 게, 옛날 새벽에 도성 문을 열던 파루에서 왔대요. 전 여태 한 해 마지막 소리라고만 생각했거든요."],[9.067,12.33,"지호 · 저는 그중에 스물아홉 번째가 제일 기다려져요."],[12.33,13.829,"유진 · 왜 하필 스물아홉이에요?"],[13.829,20.738,"지호 · 밤에 문을 닫을 때는 스물여덟 번 쳤대요. 거기서 한 번 더 울리면, 아, 지금은 여는 쪽이구나."],[20.738,24.627,"유진 · 그럼 스물여덟까진 제가 셀게요. 그다음엔 같이 들어요."]],"draft.vtt":[[0,8.034,"유진 · 제야의 종이 서른세 번인 건 새벽에 문을 열던 파루에서 온 숫자래요. 일 년을 닫는 밤에 열던 쪽을 쓰는 셈이에요."],[8.034,16.268,"지호 · 여는 숫자로 한 해를 닫는다니, 그 반전이 좋아요. 저는 오히려 밤에 문을 닫던 인정 종 스물여덟 번이 끌리네요."],[16.268,26.932,"유진 · 닫는 종이라니 오늘 처음 듣는 각이에요. 그런데 지금 보신각에 걸린 종은 팔십오 년에 새로 만든 종이고, 조선 때 종은 국립중앙박물관에 보관돼 있어요."],[26.932,36.757,"지호 · 팔십오 년 종이었을 줄은 몰랐어요. 첫 타종이 걸고 바로 다음 날 광복절이었다니, 여는 종이 여는 날에 처음 울린 셈이라 나쁘지 않네요."],[36.757,46.409,"유진 · 저는 결국 여는 쪽에 서게 됐어요. 다음 제야엔 서른셋을 세면서, 이 종이 밤을 닫는 게 아니라 새해 문을 미리 열어 두는 소리라고 생각할게요."]],"bell-tv.vtt":[[0.269,2.39,"유진 · 제야의 종을 서른세 번 치는 게,"],[2.39,5.35,"유진 · 옛날 새벽에 도성 문을 열던 파루에서 왔대요."],[5.35,8.662,"유진 · 전 여태 한 해 마지막 소리라고만 생각했거든요."],[9.042,11.713,"지호 · 저는 그중에 스물아홉 번째가 제일 기다려져요."],[12.309,13.431,"유진 · 왜 하필 스물아홉이에요?"],[13.81,16.77,"지호 · 밤에 문을 닫을 때는 스물여덟 번 쳤대요."],[16.77,18.39,"지호 · 거기서 한 번 더 울리면,"],[18.39,20.387,"지호 · 아, 지금은 여는 쪽이구나."],[20.749,22.77,"유진 · 그럼 스물여덟까진 제가 셀게요."],[22.77,24.016,"유진 · 그다음엔 같이 들어요."]],"bus.vtt":[[0.26,3.19,"유진 · 이천이십삼 년 일월, 서울 상계동에"],[3.19,4.79,"유진 · 새벽 세 시 오십 분에 출발하는"],[4.79,6.83,"유진 · 팔일사육 번 버스가 생겼어요."],[6.83,8.45,"유진 · 첫차가 십오 분 빨라졌대서,"],[8.45,11.729,"유진 · 전 도착 시각부터 십오 분 당겨 봤거든요."],[12.471,14.13,"지호 · 그런데 어떤 분한텐 오히려"],[14.13,16.066,"지호 · 천천히 갈 수 있는 시간이더라고요."],[16.321,17.321,"유진 · 천천히요?"],[17.471,18.49,"지호 · 갈아탈 때요."],[18.49,21.43,"지호 · 그달 엠비시가 버스에서 만난 승객 한 분은,"],[21.43,23.75,"지호 · 이제 환승할 때 뛰지 않아도 돼서"],[23.75,25.401,"지호 · 한결 여유롭다고 하셨어요."],[25.805,28.03,"유진 · 아, 안 뛰어도 되는 십오 분."],[28.03,30.11,"유진 · 이듬해 서울시가 공개한 설문엔"],[30.11,31.81,"유진 · 차 안이 붐빈다는 얘기,"],[31.81,34.45,"유진 · 배차 간격을 줄여 달라는 얘기도 나왔어요."],[34.45,36.13,"유진 · 첫차 얘길 하러 왔다가,"],[36.13,38.504,"유진 · 전 이제 두 번째 버스가 궁금해졌어요."]]}
+ const items=[
+   ['bus.mp4','bus.m4a','bus.vtt'],
+   ['bell.mp4','bell-radio.m4a','bell-tv.vtt'],
+   ['club.mp4','club.m4a','club.vtt'],
+   ['station.mp4','station.m4a','station.vtt'],
+   [null,'draft.m4a','draft.vtt'],
+   [null,'bell.m4a','bell.vtt'],
+   [null,'correction.mp3',null]
+ ]
+ const clock=s=>Math.floor(s/60)+':'+('0'+Math.floor(s%60)).slice(-2)
+ let frame=0
+ function silence(){
+   cancelAnimationFrame(frame)
+   const media=stage.firstElementChild
+   if(!media)return
+   stage.replaceChildren()
+   media.pause()
+   media.removeAttribute('src')
+   media.load()
+ }
+ function openMedia(path,title,offset=0,stayPaused=false,volume=1,muted=false){
+   const entry=items.find(([v,a])=>v===path||a===path)
+   if(!entry)return
+   const [video,audio,timing]=entry
+   const isVideo=video===path
+   const partner=isVideo?audio:video
+   const lines=texts[timing]||[]
+   const media=document.createElement(isVideo?'video':'audio')
+   let selected=-1
+   silence()
+   const here=()=>stage.firstElementChild===media
+   media.setAttribute('aria-labelledby','item-title')
+   media.controls=true
+   media.playsInline=true
+   media.volume=volume
+   media.muted=muted
+   media.preload='auto'
+   const view=isVideo?'영상':video?'라디오':path==='draft.m4a'?'모델 초고':path==='bell.m4a'?'편집 대본':'정정 원고'
+   label.textContent=title+'　/　'+view
+   document.getElementById('file').href=path
+   flip.hidden=!partner
+   flip.disabled=true
+   flip.textContent=isVideo?'라디오로 듣기':'영상으로 보기'
+   flip.onclick=()=>{
+     if(!here()||!partner||!media.readyState)return
+     openMedia(partner,title,media.currentTime,media.paused,media.volume,media.muted)
+   }
+   captions.hidden=!lines.length
+   words.hidden=!lines.length
+   transcript.replaceChildren()
+   words.textContent=''
+   function play(){
+     media.play().catch(()=>{if(here()&&!media.error)hint.textContent='재생 버튼을 눌러 주세요.'})
+   }
+   const buttons=lines.map(([start,end,line],i)=>{
+     const btn=document.createElement('button')
+     const time=document.createElement('time')
+     time.textContent=clock(start)
+     const detail=document.createElement('span')
+     detail.textContent=line
+     btn.append(time,detail)
+     btn.type='button'
+     btn.addEventListener('click',()=>{
+       if(!here())return
+       media.currentTime=start
+       paint()
+       play()
+     })
+     transcript.append(btn)
+     return btn
+   })
+   function paint(){
+     if(!here())return
+     const t=media.currentTime
+     const i=lines.findIndex(([a,b])=>a<=t&&t<b)
+     if(i===selected)return
+     if(selected>=0)buttons[selected].removeAttribute('aria-current')
+     selected=i
+     words.textContent=i<0?'':lines[i][2]
+     if(i>=0){
+       const active=buttons[i]
+       active.setAttribute('aria-current','true')
+       if(!transcript.matches(':focus-within,:hover')){
+         const target=active.offsetTop-(transcript.clientHeight-active.offsetHeight)/2
+         transcript.scrollTop=Math.max(0,target)
+       }
+     }
+   }
+   function follow(){
+     if(!here())return
+     paint()
+     if(!media.paused&&!media.ended)frame=requestAnimationFrame(follow)
+   }
+   for(const event of ['timeupdate','seeking','seeked','pause','ended'])media.addEventListener(event,paint)
+   media.addEventListener('playing',()=>{
+     if(!here())return
+     hint.textContent=lines.length?'대사를 눌러 그곳부터 재생':'한국어 합성 음성'
+     cancelAnimationFrame(frame)
+     follow()
+   })
+   media.addEventListener('error',()=>{
+     if(here())hint.textContent='파일이 같은 폴더에 있는지 확인하세요. 기기의 재생 앱으로도 열 수 있습니다.'
+   })
+   media.addEventListener('loadedmetadata',()=>{
+     if(!here())return
+     if(offset>0)media.currentTime=Math.min(offset,media.duration)
+     if(stayPaused)hint.textContent='같은 위치에서 일시 정지'
+     flip.disabled=false
+     paint()
+   },{once:true})
+   hint.textContent='재생을 준비합니다.'
+   stage.replaceChildren(media)
+   if(!popup.open)popup.showModal()
+   media.src=path
+   if(!stayPaused)play()
+ }
  document.querySelectorAll('article .actions a').forEach(link=>{
    const path=link.getAttribute('href')
-   const isVideo=path.endsWith('.mp4')
-   if(!isVideo&&!path.endsWith('.m4a')&&!path.endsWith('.mp3'))return
-   if(!('showModal' in popup))return
+   if(!items.some(([v,a])=>v===path||a===path)||!('showModal' in popup))return
    link.setAttribute('aria-haspopup','dialog')
    link.addEventListener('click',event=>{
      if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0)return
      event.preventDefault()
-     label.textContent=link.closest('article').querySelector('h2').textContent+'　/　'+link.textContent
-     document.getElementById('file').href=path
-     const media=document.createElement(isVideo?'video':'audio')
-     media.setAttribute('aria-labelledby','item-title')
-     media.controls=true
-     media.playsInline=true
-     hint.textContent='재생을 준비합니다.'
-     media.addEventListener('playing',()=>{hint.textContent=isVideo?'한국어 자막 포함':'한국어 합성 음성'})
-     media.addEventListener('error',()=>{hint.textContent='파일이 같은 폴더에 있는지 확인하세요. 기기의 재생 앱으로도 열 수 있습니다.'})
-     stage.replaceChildren(media)
-     popup.showModal()
-     media.src=path
-     media.play().catch(()=>{if(stage.contains(media)&&!media.error)hint.textContent='재생 버튼을 눌러 주세요.'})
+     openMedia(path,link.closest('article').querySelector('h2').textContent)
    })
  })
  document.getElementById('close').onclick=()=>popup.close()
  popup.addEventListener('close',()=>{
-   const media=stage.firstElementChild
-   if(!media)return
-   media.pause()
-   media.removeAttribute('src')
-   media.load()
-   stage.replaceChildren()
+   if(popup.open)return
+   silence()
+   transcript.replaceChildren()
+   flip.onclick=null
+   words.textContent=''
  })
  </script>
  </body></html>

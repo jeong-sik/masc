@@ -421,7 +421,7 @@ describe('what each account may do with a Keeper', () => {
         return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
       }
       if (url.includes('/api/v1/keepers/turn/interrupt')) {
-        return json({ ok: true, interrupted: true })
+        return json({ signalled: true, interrupt_token: 'cbd9ed04-5dfa-434c-8cfb-8d6a759034e2', chat_control_token: 'next' })
       }
       if (graphqlOperation(url, init) === 'KeeperToolApprovalModesQuery') {
         return json({
@@ -468,7 +468,7 @@ describe('what each account may do with a Keeper', () => {
       status: 'running',
       phase: 'running',
       paused: false,
-      active_turn: { lane: 'chat_operation', started_at_unix: 1_700_000_000 },
+      active_turn: { lane: 'chat_operation', started_at_unix: 1_700_000_000, interrupt_token: 'cbd9ed04-5dfa-434c-8cfb-8d6a759034e2' },
     })
     const workerHdr = render(
       html`<${KeeperHeader} keeper=${activeTurnKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,

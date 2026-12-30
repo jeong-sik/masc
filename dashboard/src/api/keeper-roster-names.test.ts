@@ -150,13 +150,19 @@ describe('Keepers & KeeperTurns Relay GraphQL contract', () => {
         },
       },
     })
+    const chat = turnOf('chat', 'RECEIVING_RESPONSE')
     const turns = mapRelayKeeperTurnsSnapshot({
       observerInstanceId: 'obs-1',
       waitingErrors: [],
-      keepers: [turnOf('talking', 'RECEIVING_RESPONSE'), turnOf('working', 'TOOL_OBSERVED')],
+      keepers: [turnOf('talking', 'RECEIVING_RESPONSE'), turnOf('working', 'TOOL_OBSERVED'),
+        { ...chat, turn: { ...chat.turn, lane: 'CHAT_OPERATION' } }],
     }, 1)
     expect(turns.ok).toBe(true)
     if (!turns.ok) return
+    // Explicitly stopping a visible turn and steering an autonomous one have different targets.
+    expect(turns.value.rows.get('chat')?.active?.interrupt_token).toBe('int-chat')
+    expect(turns.value.rows.get('chat')?.autonomous_interrupt_token).toBeNull()
+    expect(turns.value.rows.get('talking')?.active?.interrupt_token).toBe('int-talking')
     expect(turns.value.rows.get('talking')?.active?.preview?.activity).toBe('streaming')
     expect(turns.value.rows.get('working')?.active?.preview?.activity).toBe('tool')
   })

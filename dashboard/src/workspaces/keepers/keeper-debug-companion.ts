@@ -28,6 +28,7 @@ import { say } from '../models/words'
 import { KeeperConfigComparison } from './keeper-config-comparison'
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { RefreshButton } from '../../components/primitives/refresh-button'
+import { failedAction, type KeeperActionNotice } from './keeper-lifecycle-feedback'
 import { KeeperCheckpointActions } from './checkpoint-actions'
 import {
   canAccessKeeperChat,
@@ -233,7 +234,8 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const [providerInput, setProviderInput] = useState<{ readonly turnRef: string; readonly value: ProviderInputSnapshot } | null>(null)
   const [checkpoints, setCheckpoints] = useState<CheckpointInventoryData | null>(null)
   const [compaction, setCompaction] = useState<KeeperMemoryInternalsLive['compaction'] | null>(null)
-  const [contextStatus, setContextStatus] = useState<string | null>(null)
+  const [contextStatus, setContextStatus] = useState<KeeperActionNotice | null>(null)
+  const contextAction = useRef(0)
   const [contextError, setContextError] = useState<string | null>(null)
   const [contextUnread, setContextUnread] = useState<Unread>('loading')
 
@@ -270,6 +272,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   useEffect(() => {
     if (prevKeeperRef.current === keeperName) return
     prevKeeperRef.current = keeperName
+    contextAction.current += 1
     traceSeqRef.current += 1
     contextSeqRef.current += 1
     turnArtifactSeqRef.current += 1
@@ -623,40 +626,28 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     })
   }
 
-  const handleClearHistory = async () => {
-    const cur = authSession.peek()
-    if (!canAccessKeeperPrivateContent(ownership, cur)) return
-    const targetKeeper = keeperName
+  const changeContext = async (action: 'clear' | 'reset') => {
+    if (!canAccessKeeperPrivateContent(ownership, authSession.peek())) return
     const startEpoch = currentSessionEpoch()
-    setContextStatus('대화 컨텍스트 초기화 중…')
-    const res = await clearKeeperHistoryAction(targetKeeper, 'operator_debug_companion_clear')
-    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
-    if (!res.ok) {
-      setContextStatus(`Clear 실패: ${res.error.message}`)
-      return
+    const seq = ++contextAction.current
+    const current = () => mountedRef.current && seq === contextAction.current
+      && activeKeeperRef.current === keeperName && isEpochCurrent(startEpoch)
+    const clear = action === 'clear'
+    const label = clear ? 'Clear Context' : 'Reset Keeper'
+    setContextStatus({ tone: 'info', text: clear ? '대화 컨텍스트 초기화 중…' : 'Keeper 리셋 중…' })
+    const result = await (clear
+        ? clearKeeperHistoryAction(keeperName, 'operator_debug_companion_clear')
+        : resetKeeperAction(keeperName)).catch(() => undefined)
+    if (!current()) return
+    if (result?.ok && result.value.kind === 'applied') {
+      setContextStatus({ tone: 'success', text: clear ? '컨텍스트가 초기화되었습니다.' : 'Keeper 리셋이 완료되었습니다.' })
+      selectedTurnRefRef.current = null
+      setSelectedTurnRef(null)
+    } else {
+      const notice = failedAction(label, result?.ok === false ? result.error : undefined)
+      setContextStatus(notice)
+      if (notice.tone === 'bad') return
     }
-    setContextStatus('컨텍스트가 초기화되었습니다.')
-    selectedTurnRefRef.current = null
-    setSelectedTurnRef(null)
-    void loadContext()
-    props.onMutated?.()
-  }
-
-  const handleResetKeeper = async () => {
-    const cur = authSession.peek()
-    if (!canAccessKeeperPrivateContent(ownership, cur)) return
-    const targetKeeper = keeperName
-    const startEpoch = currentSessionEpoch()
-    setContextStatus('Keeper 리셋 중…')
-    const res = await resetKeeperAction(targetKeeper)
-    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
-    if (!res.ok) {
-      setContextStatus(`Reset 실패: ${res.error.message}`)
-      return
-    }
-    setContextStatus('Keeper 리셋이 완료되었습니다.')
-    selectedTurnRefRef.current = null
-    setSelectedTurnRef(null)
     void loadContext()
     props.onMutated?.()
   }
@@ -966,12 +957,14 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                   Current: ${currentCheckpoint} · History: ${countText(checkpoints?.history.length ?? contextUnread)}
                   ${checkpoints !== null && checkpoints.unreadable_history > 0 ? ` · 이전 체크포인트 ${checkpoints.unreadable_history}개는 읽지 못했습니다` : ''}
                 </div>
-                ${contextStatus && html`<div className="kp-pill" data-tone="info">${contextStatus}</div>`}
+                ${contextStatus && html`<div className="kp-pill"
+                  role=${contextStatus.tone === 'warn' || contextStatus.tone === 'bad' ? 'alert' : 'status'}
+                  data-tone=${contextStatus.tone === 'success' ? 'ok' : contextStatus.tone}>${contextStatus.text}</div>`}
                 <${KeeperCheckpointActions}
                   key=${JSON.stringify([epoch, activeWorkspaceId.value, keeperName, ownershipKey])}
                   keeper=${keeperName} ownership=${ownership} inventory=${tab === 'context' ? checkpoints : null}
                   workspace=${activeWorkspaceId.value} epoch=${epoch}
-                  clear=${handleClearHistory} reset=${handleResetKeeper}
+                  clear=${() => changeContext('clear')} reset=${() => changeContext('reset')}
                   refresh=${(applied: boolean) => {
                     void loadContext()
                     if (applied) props.onMutated?.()

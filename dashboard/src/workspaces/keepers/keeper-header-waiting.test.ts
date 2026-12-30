@@ -74,7 +74,7 @@ describe('the Keeper header on a phone on its side', () => {
     const size = { width: viewportWidth.value, height: viewportHeight.value, short: screenShortSide.value }
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ error: { message: '연결 끊김' } }, { status: 500 }))
     const active_turn = {
-      lane: 'chat_operation', started_at_unix: 10,
+      lane: 'chat_operation', started_at_unix: 10, interrupt_token: 'cbd9ed04-5dfa-434c-8cfb-8d6a759034e2',
       preview: {
         status_text: '', activity: 'waiting', open_activities: null, preparation: null, work_context: null,
         text_tail: '', last_tool: null, last_failure: null, runtime_id: 'rt-1', updated_at_unix: 11, revision: null,
@@ -88,7 +88,7 @@ describe('the Keeper header on a phone on its side', () => {
       const view = render(html`<${KeeperHeader} keeper=${{ ...keeper([]), active_turn }} activeTab="chat" compact=${true}
         onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`)
       fireEvent.click(bar.querySelector<HTMLButtonElement>('[data-interrupt="true"]')!)
-      await waitFor(() => expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('요청이 실패했습니다'))
+      await waitFor(() => expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('결과 미확인'))
       expect(bar.querySelector('[role="alert"]')).toBeNull()
     } finally {
       act(() => { viewportWidth.value = size.width; viewportHeight.value = size.height; screenShortSide.value = size.short; keeperBarSlot.value = null })

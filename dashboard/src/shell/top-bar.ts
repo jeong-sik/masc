@@ -668,17 +668,25 @@ export function TopBar(): ReactElement {
   // A phone on its side has a bar too short for a row of tabs under it and room in
   // its top bar, so the tabs sit there. One Keeper keeps them below: its top bar is hidden.
   const tabsInBar = isPhoneOnItsSide.value && !keeperDetail
-  // A row too long for the bar scrolls; the open tab is brought into view.
+  // A row too long for the bar scrolls; the open tab is brought into view in both
+  // portrait and landscape mobile layouts.
   useLayoutEffect(() => {
     const nav = barTabsRef.current
-    const active = nav?.querySelector('[aria-current="page"]')
+    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]')
     if (!nav || !active) return
-    const past = active.getBoundingClientRect().right - nav.getBoundingClientRect().right
-    if (past > 0) nav.scrollLeft += past
-  }, [tabsInBar, route.path])
+    const navRect = nav.getBoundingClientRect()
+    const activeRect = active.getBoundingClientRect()
+    const pastRight = activeRect.right - navRect.right
+    if (pastRight > 0) {
+      nav.scrollLeft += pastRight
+    } else {
+      const pastLeft = navRect.left - activeRect.left
+      if (pastLeft > 0) nav.scrollLeft = Math.max(0, nav.scrollLeft - pastLeft)
+    }
+  }, [mobile, tabsInBar, route.path])
   const mobileSubtabs = mobile && subtabs.length > 0 && !isDesignBoard(route) ? html`
     <nav
-      ref=${tabsInBar ? barTabsRef : undefined}
+      ref=${barTabsRef}
       className="ap-mobile-subtabs"
       aria-label=${`${navLabel} ${resolveCopy(NAV_ACCESS_COPY.subtabsSuffix, lang)}`}
       aria-keyshortcuts=${mobilePicker ? undefined : 'ArrowLeft ArrowRight Home End'}

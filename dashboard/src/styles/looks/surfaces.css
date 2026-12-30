@@ -101,13 +101,15 @@
 /* Phones have no rail. Give the space left between the account and actions
    to the picture. It can shrink to zero when status alerts need that space. */
 :root[data-dashboard-look]:where([data-mobile="true"]) .ap-topbar-left:where(:not(:has(+ .ap-mobile-subtabs))) {
-  flex: 1 0 auto;
+  flex: 1 1 auto;
   gap: 0;
 
   &::after {
     content: "";
     flex: 1 1 0;
-    align-self: stretch;
+    align-self: center;
+    height: var(--mobile-touch-target-min);
+    max-height: var(--topbar-h);
     max-width: calc(var(--topbar-h) * 3.5);
     margin-inline: auto;
     pointer-events: none;

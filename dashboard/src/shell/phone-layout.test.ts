@@ -7,8 +7,11 @@ import {
   installViewportListener,
   isMobileViewport,
   isPhoneOnItsSide,
+  railExpanded,
+  railPreferredExpanded,
   resetShellStateForTests,
   screenShortSide,
+  toggleRail,
   viewportHeight,
   viewportWidth,
 } from './shell-state'
@@ -153,5 +156,226 @@ describe('phone layout', () => {
     expect(container.querySelector('.ap-mobile-title-tail')).toBeNull()
     expect(keeperBarSlot.value).toBeNull()
     container.remove()
+  })
+
+  it('normalizes physical-pixel Android WebView screens in landscape without misclassifying HiDPI desktops or tablet split view', () => {
+    const coarseMatchMedia = (query: string) => ({ matches: query === '(pointer: coarse)' })
+    const fineMatchMedia = () => ({ matches: false })
+
+    vi.stubGlobal('screen', { width: 1080, height: 2400 })
+    vi.stubGlobal('devicePixelRatio', 3)
+    vi.stubGlobal('innerWidth', 800)
+    vi.stubGlobal('innerHeight', 360)
+    vi.stubGlobal('matchMedia', coarseMatchMedia)
+
+    const stopAndroid = installViewportListener()
+    try {
+      expect(screenShortSide.value).toBe(360)
+      expect(isMobileViewport.value).toBe(true)
+      expect(isPhoneOnItsSide.value).toBe(true)
+
+      vi.stubGlobal('screen', { width: 1440, height: 3120 })
+      vi.stubGlobal('devicePixelRatio', 3.5)
+      vi.stubGlobal('innerWidth', 891)
+      vi.stubGlobal('innerHeight', 411)
+      window.dispatchEvent(new Event('resize'))
+      expect(screenShortSide.value).toBeCloseTo(1440 / 3.5, 5)
+      expect(isMobileViewport.value).toBe(true)
+      expect(isPhoneOnItsSide.value).toBe(true)
+
+      vi.stubGlobal('screen', { width: 720, height: 1600 })
+      vi.stubGlobal('devicePixelRatio', 2)
+      vi.stubGlobal('innerWidth', 800)
+      vi.stubGlobal('innerHeight', 360)
+      window.dispatchEvent(new Event('resize'))
+      expect(screenShortSide.value).toBe(360)
+      expect(isMobileViewport.value).toBe(true)
+      expect(isPhoneOnItsSide.value).toBe(true)
+    } finally { stopAndroid() }
+
+    // MacBook Pro 14" at 125% browser zoom (dpr=2.5, fine pointer, 900x600 window).
+    vi.stubGlobal('screen', { width: 1512, height: 982 })
+    vi.stubGlobal('devicePixelRatio', 2.5)
+    vi.stubGlobal('innerWidth', 900)
+    vi.stubGlobal('innerHeight', 600)
+    vi.stubGlobal('matchMedia', fineMatchMedia)
+
+    const stopDesktop = installViewportListener()
+    try {
+      expect(screenShortSide.value).toBe(982)
+      expect(isMobileViewport.value).toBe(false)
+      expect(isPhoneOnItsSide.value).toBe(false)
+
+      // Windows 4K laptop at 250% scaling (dpr=2.5, fine pointer, 900x550 window).
+      vi.stubGlobal('screen', { width: 1536, height: 864 })
+      vi.stubGlobal('devicePixelRatio', 2.5)
+      vi.stubGlobal('innerWidth', 900)
+      vi.stubGlobal('innerHeight', 550)
+      window.dispatchEvent(new Event('resize'))
+      expect(screenShortSide.value).toBe(864)
+      expect(isMobileViewport.value).toBe(false)
+      expect(isPhoneOnItsSide.value).toBe(false)
+
+      // MacBook Pro 14" at 100% zoom with a narrow portrait window (550x590): stays upright mobile, never sideways.
+      vi.stubGlobal('screen', { width: 1512, height: 982 })
+      vi.stubGlobal('devicePixelRatio', 2)
+      vi.stubGlobal('innerWidth', 550)
+      vi.stubGlobal('innerHeight', 590)
+      window.dispatchEvent(new Event('resize'))
+      expect(screenShortSide.value).toBe(982)
+      expect(isMobileViewport.value).toBe(true)
+      expect(isPhoneOnItsSide.value).toBe(false)
+
+      // Coarse-pointer iPad Split View (820x1180 @ 2x, 430x768) and Surface Pro (1440x960 @ 2x, 800x600).
+      vi.stubGlobal('matchMedia', coarseMatchMedia)
+      vi.stubGlobal('screen', { width: 820, height: 1180 })
+      vi.stubGlobal('devicePixelRatio', 2)
+      vi.stubGlobal('innerWidth', 430)
+      vi.stubGlobal('innerHeight', 768)
+      window.dispatchEvent(new Event('resize'))
+      expect(screenShortSide.value).toBe(820)
+      expect(isMobileViewport.value).toBe(true)
+      expect(isPhoneOnItsSide.value).toBe(false)
+
+      vi.stubGlobal('screen', { width: 1440, height: 960 })
+      vi.stubGlobal('devicePixelRatio', 2)
+      vi.stubGlobal('innerWidth', 800)
+      vi.stubGlobal('innerHeight', 600)
+      window.dispatchEvent(new Event('resize'))
+      expect(screenShortSide.value).toBe(960)
+      expect(isMobileViewport.value).toBe(false)
+      expect(isPhoneOnItsSide.value).toBe(false)
+    } finally { stopDesktop() }
+  })
+
+  it('ignores iOS WebKit pinch-zoom resizes while tracking real orientationchange/resize and releasing listeners on disposal', () => {
+    const visualViewport = Object.assign(new EventTarget(), { scale: 1 })
+    vi.stubGlobal('screen', { width: 820, height: 1180 })
+    vi.stubGlobal('devicePixelRatio', 2)
+    vi.stubGlobal('visualViewport', visualViewport)
+    vi.stubGlobal('innerWidth', 820)
+    vi.stubGlobal('innerHeight', 1180)
+
+    // Pinch-zoom on iPad portrait (820px -> 410px at scale=2) must NOT flip to mobile shell.
+    const stopTablet = installViewportListener()
+    try {
+      expect(isMobileViewport.value).toBe(false)
+      visualViewport.scale = 2
+      vi.stubGlobal('innerWidth', 410)
+      vi.stubGlobal('innerHeight', 590)
+      visualViewport.dispatchEvent(new Event('resize'))
+      window.dispatchEvent(new Event('resize'))
+      expect(viewportWidth.value).toBe(820)
+      expect(isMobileViewport.value).toBe(false)
+    } finally { stopTablet() }
+
+    // Pinch-zoom on iPhone landscape (844px -> 384px at scale=2.2) must NOT flip isPhoneOnItsSide off.
+    visualViewport.scale = 1
+    vi.stubGlobal('screen', { width: 390, height: 844 })
+    vi.stubGlobal('devicePixelRatio', 1)
+    vi.stubGlobal('innerWidth', 390)
+    vi.stubGlobal('innerHeight', 844)
+
+    const stopPhone = installViewportListener()
+    try {
+      vi.stubGlobal('innerWidth', 844)
+      vi.stubGlobal('innerHeight', 390)
+      window.dispatchEvent(new Event('orientationchange'))
+      expect(viewportWidth.value).toBe(844)
+      expect(viewportHeight.value).toBe(390)
+      expect(isPhoneOnItsSide.value).toBe(true)
+
+      visualViewport.scale = 2.2
+      vi.stubGlobal('innerWidth', 384)
+      vi.stubGlobal('innerHeight', 177)
+      visualViewport.dispatchEvent(new Event('resize'))
+      window.dispatchEvent(new Event('resize'))
+      expect(viewportWidth.value).toBe(844)
+      expect(isPhoneOnItsSide.value).toBe(true)
+
+      // Real rotation back to upright at scale=1 updates cleanly.
+      visualViewport.scale = 1
+      vi.stubGlobal('innerWidth', 390)
+      vi.stubGlobal('innerHeight', 844)
+      window.dispatchEvent(new Event('orientationchange'))
+      expect(viewportWidth.value).toBe(390)
+      expect(viewportHeight.value).toBe(844)
+      expect(isPhoneOnItsSide.value).toBe(false)
+    } finally { stopPhone() }
+
+    vi.stubGlobal('innerWidth', 844)
+    vi.stubGlobal('innerHeight', 390)
+    window.dispatchEvent(new Event('orientationchange'))
+    window.dispatchEvent(new Event('resize'))
+    expect(viewportWidth.value).toBe(390)
+    expect(viewportHeight.value).toBe(844)
+  })
+
+  it('auto-collapses the rail below 1024px on tablets until explicitly toggled, without overwriting desktop preference', () => {
+    vi.stubGlobal('screen', { width: 768, height: 1024 })
+    vi.stubGlobal('devicePixelRatio', 1)
+    vi.stubGlobal('innerWidth', 768)
+    vi.stubGlobal('innerHeight', 1024)
+    railPreferredExpanded.value = true
+
+    const stop = installViewportListener()
+    try {
+      expect(isMobileViewport.value).toBe(false)
+      expect(railExpanded.value).toBe(false)
+
+      // Explicit toggle in narrow tablet viewport expands rail without clearing desktop preference.
+      toggleRail()
+      expect(railExpanded.value).toBe(true)
+      expect(railPreferredExpanded.value).toBe(true)
+
+      // Widening back to desktop clears the temporary narrow override and respects desktop preference.
+      vi.stubGlobal('innerWidth', 1280)
+      vi.stubGlobal('innerHeight', 900)
+      window.dispatchEvent(new Event('resize'))
+      expect(railExpanded.value).toBe(true)
+
+      // Shrinking back to tablet auto-collapses again.
+      vi.stubGlobal('innerWidth', 768)
+      vi.stubGlobal('innerHeight', 1024)
+      window.dispatchEvent(new Event('resize'))
+      expect(railExpanded.value).toBe(false)
+    } finally { stop() }
+  })
+
+  it('scrolls the active sub-tab into view inside portrait .ap-mobile-subtabs', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    holdPhone(360, 780)
+    navigate('/knowledge/board')
+
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.matches('[data-testid="mobile-subtabs"]')) {
+        return { left: 0, right: 360, top: 50, bottom: 103, width: 360, height: 53, x: 0, y: 50, toJSON: () => ({}) } as DOMRect
+      }
+      if (this.matches('a[data-subtab="wiki"]')) {
+        return { left: 320, right: 420, top: 54, bottom: 98, width: 100, height: 44, x: 320, y: 54, toJSON: () => ({}) } as DOMRect
+      }
+      if (this.matches('a[data-subtab="board"]')) {
+        return { left: -40, right: 30, top: 54, bottom: 98, width: 70, height: 44, x: -40, y: 54, toJSON: () => ({}) } as DOMRect
+      }
+      return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
+    })
+
+    try {
+      await act(async () => { render(h(TopBar, {}), { container }) })
+      const nav = container.querySelector<HTMLElement>('[data-testid="mobile-subtabs"]')!
+      expect(nav).not.toBeNull()
+      expect(container.querySelector('.ap-topbar [data-testid="mobile-subtabs"]')).toBeNull()
+
+      nav.scrollLeft = 0
+      await act(async () => { navigate('/knowledge/wiki') })
+      expect(nav.scrollLeft).toBe(60)
+
+      await act(async () => { navigate('/knowledge/board') })
+      expect(nav.scrollLeft).toBe(20)
+    } finally {
+      rectSpy.mockRestore()
+      container.remove()
+    }
   })
 })

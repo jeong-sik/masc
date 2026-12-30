@@ -106,6 +106,10 @@
 }
 
 /* The stops occupy the padding below the label. Leave the inset focus ring clear. */
+:root[data-dashboard-look="metro"] .ap-mobile-tab {
+  padding-bottom: calc(var(--sp-2) + var(--sp-0));
+}
+
 :root[data-dashboard-look="metro"] :is(.ap-subtab, .ap-mobile-tab).is-active:not(:focus-visible)::after {
   content: '';
   position: absolute;
@@ -117,6 +121,11 @@
     radial-gradient(circle at calc(100% - 2px) 50%, var(--bg-1) 0.7px, var(--fg-1) 1px 1.8px, transparent 2px),
     linear-gradient(var(--info) 0 0) center / calc(100% - 4px) 2px no-repeat;
   pointer-events: none;
+}
+
+:root[data-dashboard-look="metro"] .ap-mobile-tab.is-active:not(:focus-visible)::after {
+  inset-inline: var(--sp-3);
+  bottom: var(--sp-0);
 }
 
 :root[data-dashboard-look="metro"] .btn-primary:not(.ap-danger-solid, :disabled, :focus-visible) {

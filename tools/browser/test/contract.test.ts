@@ -40,8 +40,8 @@ before(async () => {
     '/next': '<title>Next</title><h1>Next page</h1>',
     '/covered': `<title>untouched</title>${button('under', "document.title = 'pressed'", 'style="position:absolute;left:0;top:0"')}
       <div id="veil" style="position:absolute;inset:0;background:#eee"></div>`,
-    '/way': `<title>untouched</title><style>#menu, button { position: absolute } #list { display: none; position: absolute; left: 0; top: 30px; width: 500px; height: 400px; background: #ddd } #menu:hover #list { display: block }</style>
-      <div style="height:3000px"></div><div style="position:absolute;left:0;top:700px">${button('start', '', 'style="left:300px;top:40px"')}<div id="menu" style="left:250px;top:200px;width:300px;height:30px">menu<div id="list"></div></div>
+    '/way': `<title>untouched</title><style>#menu, button { position: absolute } #list { display: none; position: absolute; left: 0; top: 100%; width: 500px; height: 400px; background: #ddd } #menu:hover #list { display: block }</style>
+      <div style="height:3000px"></div><div style="position:absolute;left:0;top:700px">${button('start', '', 'style="left:300px;top:40px"')}<div id="menu" style="left:250px;top:70px;width:300px;height:180px">menu<div id="list"></div></div>
       ${button('end', "document.title = 'pressed'", 'style="left:350px;top:330px"')}</div><script>
       scrollTo(0, 700)
       window.trail = []; addEventListener('pointermove', event => { for (const { clientX: x, clientY: y } of event.getCoalescedEvents()) trail.push({ x, y, open: getComputedStyle(document.querySelector('#list')).display === 'block' }) }, true)</script>`,

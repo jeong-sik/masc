@@ -347,32 +347,7 @@ let theme ~now (m : Model.t) (opt : Theme.preset option) =
   let preset =
     match opt with Some p -> p | None -> next_theme_preset m.theme_preset
   in
-  let config =
-    m.config
-    |> Config_store.apply_tui_pref_op ~observed_at:now ~full_key:"tui.theme"
-         (Wire_config.Set_scalar
-            { table = "tui"; key = "theme"; value = Theme.preset_name preset })
-    |> Config_store.unstage_patch ~full_key:"tui.theme"
-  in
-  let next =
-    { m with theme_preset = preset; cli_theme_override = false; config }
-    |> Model.with_toast ~now ~level:Model.Toast_info
-         (Say.concat ~sep:": "
-            [
-              Say.make ~ko:"테마 변경" ~en:"Theme";
-              Theme.preset_label preset;
-            ])
-  in
-  ( next
-  , [
-      Cmd.Http_post
-        {
-          epoch = m.epoch;
-          req =
-            Cmd.Post_tui_preference
-              (Wire_config.Pref_theme (Some (Theme.preset_name preset)));
-        };
-    ] )
+  Update_preference.choose ~now (Theme preset) m
 
 let lang ~now (m : Model.t) (opt : Say.lang option) =
   let lang =
@@ -383,28 +358,7 @@ let lang ~now (m : Model.t) (opt : Say.lang option) =
         | Say.Lang_ko -> Say.Lang_en
         | Say.Lang_en -> Say.Lang_ko)
   in
-  let lang_s = match lang with Say.Lang_ko -> "ko" | Say.Lang_en -> "en" in
-  let config =
-    m.config
-    |> Config_store.apply_tui_pref_op ~observed_at:now
-         ~full_key:"tui.language"
-         (Wire_config.Set_scalar
-            { table = "tui"; key = "language"; value = lang_s })
-    |> Config_store.unstage_patch ~full_key:"tui.language"
-  in
-  let next =
-    { m with lang; cli_lang_override = false; config }
-    |> Model.with_toast ~now ~level:Model.Toast_info
-         (Say.make ~ko:"언어: 한국어" ~en:"Language: English")
-  in
-  ( next
-  , [
-      Cmd.Http_post
-        {
-          epoch = m.epoch;
-          req = Cmd.Post_tui_preference (Wire_config.Pref_language lang);
-        };
-    ] )
+  Update_preference.choose ~now (Language lang) m
 
 let score ~now (m : Model.t) (index : int) =
   match loaded_alphatex_sources m with

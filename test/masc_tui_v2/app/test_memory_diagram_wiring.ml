@@ -1393,7 +1393,7 @@ let test_visibility_enter_refresh_and_resize () =
   let m_configured, _ =
     Update.step ~now:now0 m_failed
       (Msg.Http_reply
-         { epoch = m_failed.epoch; reply = Msg.Reply_tui_preferences (Ok preferences) })
+         { epoch = m_failed.epoch; reply = Msg.Reply_tui_preferences { generation = 0; result = Ok preferences } })
   in
   let m_retry, retry_cmds =
     Update.step ~now:now0 m_configured (Msg.Key_event (key_char "r"))

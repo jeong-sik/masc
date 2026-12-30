@@ -1109,8 +1109,8 @@ let suites =
               let is_pref_post pred cmds =
                 List.exists
                   (function
-                    | Cmd.Http_post { req = Cmd.Post_tui_preference ch; _ } ->
-                        pred ch
+                    | Cmd.Http_post { req = Cmd.Post_tui_preference submission; _ } ->
+                        pred submission.change
                     | _ -> false)
                   cmds
               in
@@ -1135,12 +1135,28 @@ let suites =
                 true (Theme.equal_preset m_ent.theme_preset Theme.Paper_light);
               Alcotest.(check int) "Enter on tui.theme leaves dirty_count = 0" 0
                 (Config_store.dirty_count m_ent.config);
-              Alcotest.(check bool) "Enter emits Pref_theme paper_light" true
+              Alcotest.(check bool) "Enter waits for the active save" false
+                (is_pref_post (fun _ -> true) cmds_ent);
+              let confirm (m : Model.t) cmds =
+                let submission =
+                  List.find_map (function
+                    | Cmd.Http_post { req = Cmd.Post_tui_preference submission; _ } -> Some submission
+                    | _ -> None) cmds |> Option.get
+                in
+                let result = Ok (Wire_config.Preference_unchanged
+                  { revision = Runtime_commit_wire.config_source_revision_of_text "[tui]";
+                    warnings = [] }) in
+                Update.step ~now:t1 m
+                  (Msg.Http_reply { epoch = m.epoch; reply = Msg.Reply_tui_preference { submission; result } })
+              in
+              let m_ent, next = confirm m_ent cmds_r in
+              Alcotest.(check bool) "Enter emits Pref_theme paper_light after the previous save" true
                 (is_pref_post
                    (function
                      | Wire_config.Pref_theme (Some "paper_light") -> true
                      | _ -> false)
-                   cmds_ent);
+                   next);
+              let m_ent, _ = confirm m_ent next in
               let m_l, cmds_l =
                 Update.step ~now:t1 m_ent
                   (Msg.Key_event (key Keymap.Input.Left))

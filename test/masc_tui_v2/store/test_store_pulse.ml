@@ -860,7 +860,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
       (Msg.Http_reply
          {
            epoch = m_cli.epoch;
-           reply = Msg.Reply_tui_preferences (Ok server_prefs);
+           reply = Msg.Reply_tui_preferences { generation = 0; result = Ok server_prefs };
          })
   in
   Alcotest.(check bool) "UX-09 CLI --lang ko survives Reply_tui_preferences" true
@@ -888,7 +888,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
          {
            epoch = m.epoch;
            reply =
-             Msg.Reply_tui_preferences (Ok { server_prefs with board_sort = Some "hot" });
+             Msg.Reply_tui_preferences { generation = 0; result = Ok { server_prefs with board_sort = Some "hot" } };
          })
   in
   let m_hot, cmds = saved_hot m_board in

@@ -222,8 +222,9 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   | Post_config_patch submission ->
       let result = read Wire_config.decode_patch_response in
       say (Reply_config_patch { submission; result })
-  | Post_tui_preference _ ->
-      acknowledge Ack_toast_only None (Say.make ~ko:"TUI 설정 저장됨" ~en:"Preferences saved")
+  | Post_tui_preference submission ->
+      let result = read (Wire_config.decode_tui_preference_receipt submission.change) in
+      say (Reply_tui_preference { submission; result })
   | Post_keeper_turn_interrupt { keeper; target; expected_control_token } ->
       let result = read (Wire_turn_interrupt.decode_turn_interrupt_response ~keeper ~target ~expected_control_token) in
       say (Reply_turn_interrupt { keeper; target; result })

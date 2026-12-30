@@ -85,7 +85,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_world_memory
   | Cmd.Get_runtime_resolved
   | Cmd.Get_tools_catalog _
-  | Cmd.Get_tui_preferences
+  | Cmd.Get_tui_preferences _
   | Cmd.Get_efficiency
   | Cmd.Get_keeper_turn_records _
   | Cmd.Get_keeper_context_turn_records _

@@ -66,6 +66,8 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_chat_queue _ | Cmd.Get_chat_status _
   | Cmd.Get_addon_impact _ | Cmd.Get_addon_logs _ ->
       None, Key_read (epoch, path, requested_at)
+  | Cmd.Get_tui_preferences generation ->
+      scoped (Printf.sprintf "#preferences=%d" generation)
   | Cmd.Get_auth_provider_accounts generation | Cmd.Get_auth_integrations generation ->
       scoped (Printf.sprintf "#account-read=%d" generation)
   (* Status responses own individual forms. A passive refresh must not
@@ -170,7 +172,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_repository_detail _
   | Cmd.Get_repository_activity _
   | Cmd.Get_system_logs _
-  | Cmd.Get_tui_preferences
   | Cmd.Get_config_schema _
   | Cmd.Get_verification_evidence _
   | Cmd.Get_verification_summary

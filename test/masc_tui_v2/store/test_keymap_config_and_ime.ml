@@ -537,7 +537,7 @@ let test_pillar1_keeper_config_and_settings_lr () =
   Alcotest.(check bool) "Settings wide Right steps schema-backed tui.theme live"
     true (m_set_r.theme_preset <> theme_before);
   Alcotest.(check int)
-    "Settings wide Right auto-unstages live-persisted tui.theme (dirty=0)" 0
+    "Settings wide Right keeps the immediate preference out of the Ctrl+S patch" 0
     (Config_store.dirty_count m_set_r.config);
   Alcotest.(check bool) "Settings wide Right emits Post_tui_preference" true
     (has_cmd
@@ -553,13 +553,26 @@ let test_pillar1_keeper_config_and_settings_lr () =
     "Settings wide Left back to original reverts live theme_preset" true
     (m_set_l.theme_preset = theme_before);
   Alcotest.(check bool)
-    "Settings wide Left back to original emits Post_tui_preference revert"
-    true
+    "Settings wide Left queues the revert behind the first POST"
+    false
     (has_cmd
        (function
          | Cmd.Http_post { req = Cmd.Post_tui_preference _; _ } -> true
          | _ -> false)
        cmds_revert);
+  let first = List.find_map (function
+    | Cmd.Http_post { req = Cmd.Post_tui_preference submission; _ } -> Some submission
+    | _ -> None) cmds_pref |> Option.get in
+  let result = Ok (Wire_config.Preference_unchanged
+    { revision = Runtime_commit_wire.config_source_revision_of_text "saved"; warnings = [] }) in
+  let _, sent = Update.step ~now:Clock.Mono.zero m_set_l (Msg.Http_reply
+    { epoch = m_set_l.epoch; reply = Msg.Reply_tui_preference { submission = first; result } }) in
+  Alcotest.(check bool) "Settings sends the exact revert once the first POST settles" true
+    (has_cmd (function
+       | Cmd.Http_post { req = Cmd.Post_tui_preference submission; _ } ->
+           submission.change = Wire_config.Pref_theme (Some (Theme.preset_name theme_before))
+           && submission.id <> first.id
+       | _ -> false) sent);
   (* Narrow Settings (68 cols): 1-pane inspector ←/→ steps enum directly *)
   let base_narrow = populated_model ~cols:68 ~rows:28 ~lang:Say.Lang_en () in
   let m_sn, _ = step base_narrow (char_key ~ctrl:true ",") in

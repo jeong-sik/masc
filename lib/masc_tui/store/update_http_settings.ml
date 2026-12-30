@@ -25,11 +25,65 @@ let after_preset_restore ~name restore (m : Model.t) =
       Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_presets };
     ] )
 
-let tui_preferences ~now
+let tui_preference ~now ~submission result (m : Model.t) =
+  match Preference_writes.settle submission result m.config.preference_writes with
+  | None -> m, []
+  | Some (preference_writes, step) ->
+      let config = { m.config with preference_writes;
+        preferences = Observed.invalidate m.config.preferences } in
+      let next = { m with config } in
+      let refresh =
+        Cmd.Http_get { epoch = m.epoch;
+          req = Cmd.Get_tui_preferences (Preference_writes.generation preference_writes) }
+      in
+      match step with
+      | Send request ->
+          next, [ Cmd.Http_post { epoch = m.epoch; req = Cmd.Post_tui_preference request } ]
+      | Confirmed { disk_unconfirmed; lock_unconfirmed } ->
+          let level, notice = match disk_unconfirmed, lock_unconfirmed with
+            | false, false ->
+                Model.Toast_success, Say.make ~ko:"TUI 설정 저장 확인" ~en:"Preferences confirmed"
+            | true, false ->
+                Model.Toast_warning, Say.make ~ko:"TUI 설정 반영됨 · 디스크 저장 미확인"
+                  ~en:"Preferences applied · durability unconfirmed"
+            | false, true ->
+                Model.Toast_warning, Say.make ~ko:"TUI 설정 반영됨 · 파일 잠금 해제 미확인"
+                  ~en:"Preferences applied · lock release unconfirmed"
+            | true, true ->
+                Model.Toast_warning, Say.make ~ko:"TUI 설정 반영됨 · 디스크 저장과 파일 잠금 해제 미확인"
+                  ~en:"Preferences applied · durability and lock release unconfirmed"
+          in
+          Model.with_toast ~now ~level notice next, [ refresh ]
+      | Unconfirmed { error; unsent } ->
+          let context = Say.make ~ko:"TUI 설정 저장" ~en:"Save TUI preferences" in
+          let next, cmds =
+            Update_incident.record_http_incident ~now ~source:Health.Source_client_http
+              ~context error next
+          in
+          let notice =
+            match Msg.write_outcome error with
+            | Msg.Write_refused -> Say.make ~ko:"TUI 설정 저장 거절됨" ~en:"Preference save refused"
+            | Msg.Write_unknown -> Say.make ~ko:"TUI 설정 저장 미확인" ~en:"Preference save unconfirmed"
+          in
+          let notice =
+            if not unsent then notice
+            else Say.concat ~sep:" · "
+              [ notice; Say.make ~ko:"대기 중인 변경은 전송하지 않았습니다"
+                          ~en:"Queued changes were not sent" ]
+          in
+          Model.with_toast ~now ~level:Model.Toast_warning notice next, cmds @ [ refresh ]
+
+let tui_preferences ~now ~generation
     (result : (Wire_config.tui_preferences, Msg.http_error) result) (m : Model.t) =
-  match result with
+  if not (Preference_writes.accepts_read ~generation m.config.preference_writes) then m, []
+  else match result with
   | Ok prefs ->
-      let config = Config_store.apply_preferences ~observed_at:now prefs m.config in
+      let preference_writes, as_confirmed =
+        Preference_writes.observe prefs m.config.preference_writes
+      in
+      let config =
+        Config_store.apply_preferences ~observed_at:now prefs { m.config with preference_writes }
+      in
       let lang =
         if m.cli_lang_override then m.lang
         else match prefs.language with Some l -> l | None -> m.lang
@@ -55,7 +109,17 @@ let tui_preferences ~now
             Knowledge_board_store.set_board_sort sort_by m.knowledge
         | Some _ | None -> m.knowledge
       in
+      let config =
+        Config_store.sync_live_tui_values ~theme_preset ~lang
+          ~board_sort:(Wire_board.board_sort_to_string knowledge.board_sort_by) config
+      in
       let next = { m with config; lang; theme_preset; knowledge } in
+      let next =
+        if as_confirmed then next
+        else Model.with_toast ~now ~level:Model.Toast_warning
+          (Say.make ~ko:"지금 읽은 설정이 저장 직후의 값과 다릅니다."
+             ~en:"The current preferences differ from the confirmed changes.") next
+      in
       (next, View_fetches.board_reads_for_new_filter ~before:m next)
   | Error err ->
       Update_reply_failure.read_err_reply ~now

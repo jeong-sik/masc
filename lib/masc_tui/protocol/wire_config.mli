@@ -42,6 +42,18 @@ type tui_preference_change =
 val decode_tui_preferences : Yojson.Safe.t -> (tui_preferences, string) result
 val encode_tui_preference_change : tui_preference_change -> Yojson.Safe.t
 
+type tui_preference_receipt =
+  | Preference_committed of Runtime_commit_wire.Commit.t
+  | Preference_unchanged of {
+      revision : Runtime_commit_wire.config_source_revision;
+      warnings : Runtime_commit_wire.config_lock_warning list;
+    }
+
+val decode_tui_preference_receipt :
+  tui_preference_change -> Yojson.Safe.t -> (tui_preference_receipt, string) result
+(** The receipt must identify the submitted field and value. An unchanged
+    file has an observed revision and no new commit. *)
+
 (** {1 Config Schema ([/api/v1/config/schema])} *)
 
 (** The Settings tab a field is changed in. *)

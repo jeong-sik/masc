@@ -145,7 +145,7 @@ type get_request =
       limit : int option;
       level : Wire_infra.log_level option;
     }
-  | Get_tui_preferences
+  | Get_tui_preferences of int
   | Get_config_schema of Wire_config.config_target
   (* Wave 3: Harness, Verification Evidence, Activity/Trace, Code, Memory, Keeper Logs & Identity *)
   | Get_harness_health
@@ -340,7 +340,7 @@ type post_request =
     }
   | Post_sandbox_probe of Wire_sandbox_probe.request
   | Post_config_patch of config_submission
-  | Post_tui_preference of Wire_config.tui_preference_change
+  | Post_tui_preference of Preference_writes.submission
   | Post_keeper_turn_interrupt of {
       keeper : string;
       target : keeper_turn_interrupt_target;

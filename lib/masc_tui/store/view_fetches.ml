@@ -621,7 +621,10 @@ let fetches_for_overlay ~force (m : Model.t) =
         | None -> false
       in
       []
-      |> add_if (needs_fetch ~force m.config.preferences) Cmd.Get_tui_preferences
+      |> add_if
+           (not (Preference_writes.busy m.config.preference_writes)
+            && needs_fetch ~force m.config.preferences)
+           (Cmd.Get_tui_preferences (Preference_writes.generation m.config.preference_writes))
       |> add_if
            (schema_target_mismatch || needs_fetch ~force m.config.schema)
            (Cmd.Get_config_schema m.config.target)
@@ -2105,7 +2108,7 @@ let selected_wiki_page_fetch (m : Model.t) =
 let bootstrap_fetches (m : Model.t) =
   let core_reqs =
     [
-      Cmd.Get_tui_preferences;
+      Cmd.Get_tui_preferences (Preference_writes.generation m.config.preference_writes);
       Cmd.Get_dashboard_shell;
       Cmd.Get_keepers_roster;
       Cmd.Get_asks { keeper = None; include_resolved = false };

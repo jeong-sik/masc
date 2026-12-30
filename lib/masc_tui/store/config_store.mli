@@ -70,9 +70,9 @@ type t = {
   active_tab : Nav.settings_tab;
   target : Wire_config.config_target;
   preferences : Wire_config.tui_preferences Observed.t;
+  preference_writes : Preference_writes.t;
   saved_board_sort : Wire_board.board_sort option;
-      (** The order that is saved, as the server last said or Settings last
-          set it. [preferences] can hold the one on screen instead. *)
+      (** Last observed sort order. A preview never replaces a server observation. *)
   schema : Wire_config.config_schema Observed.t;
   field_meta : Wire_config.field_entity_meta String_map.t;
   search_query : string;
@@ -172,7 +172,7 @@ val mark_dry_run_loading : t -> t
 val awaits_preview : generation:int -> Wire_config.patch_request -> t -> bool
 val mark_save_in_flight : t -> t
 val clear_in_flight : t -> t
-(** Reset in-flight [Save_in_flight] and [Dry_run_loading] states back to idle
+(** Drop pending preference writes and reset [Save_in_flight] and [Dry_run_loading]
     when leaving an epoch whose replies are abandoned, preserving staged
     [dirty_fields]. *)
 
@@ -228,13 +228,6 @@ val inspector_fields : t -> Wire_config.schema_field list
     server schema section and [search_query = ""]. *)
 val is_tui_pref_key : string -> bool
 val selected_field : t -> Wire_config.schema_field option
-val apply_tui_pref_op :
-  observed_at:Clock.Mono.t ->
-  full_key:string ->
-  Wire_config.patch_op ->
-  t ->
-  t
-
 val stage_patch : full_key:string -> Wire_config.patch_op -> t -> t
 val unstage_patch : full_key:string -> t -> t
 val clear_dirty : t -> t

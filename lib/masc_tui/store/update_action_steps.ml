@@ -59,17 +59,6 @@ let open_models (m : Model.t) =
     in
     Nav_jump.jump_to_workspace ~return_from:m { m with runtime } Nav.Runtime
 
-let schema_has_field_key (config : Config_store.t) key =
-  match Observed.to_option config.schema with
-  | None -> false
-  | Some s ->
-      List.exists
-        (fun (sec : Wire_config.schema_section) ->
-          List.exists
-            (fun (f : Wire_config.schema_field) -> String.equal f.full_key key)
-            sec.fields)
-        s.sections
-
 let schema_field_by_key (config : Config_store.t) key =
   match Observed.to_option config.schema with
   | None -> None
@@ -81,122 +70,37 @@ let schema_field_by_key (config : Config_store.t) key =
             sec.fields)
         s.sections
 
-let op_of_schema_field_original (f : Wire_config.schema_field) =
-  match f.value with
-  | Wire_config.Val_string value ->
-      Some (Wire_config.Set_scalar { table = f.table; key = f.key; value })
-  | Wire_config.Val_bool value ->
-      Some (Wire_config.Set_bool { table = f.table; key = f.key; value })
-  | Wire_config.Val_int _
-  | Wire_config.Val_float _
-  | Wire_config.Val_string_list _
-  | Wire_config.Val_structured _
-  | Wire_config.Val_secret _
-  | Wire_config.Val_null ->
-      None
-
 let apply_staged_tui_pref_if_needed ~now ~key (m : Model.t)
     (config : Config_store.t) : (Model.t * Cmd.t list) option =
-  if not (Config_store.is_tui_pref_key key) then None
-  else
-    let op_opt, was_staged =
-      match Config_store.String_map.find_opt key config.dirty_fields with
-      | Some op -> (Some op, true)
-      | None -> (
-          (* Stepping a tui.* field back to its original schema value calls
-             unstage_patch, so synthesize the original value op to live-revert
-             theme/language/board_sort and persist via Post_tui_preference. *)
-          match schema_field_by_key config key with
-          | Some f -> (op_of_schema_field_original f, false)
-          | None -> (None, false))
-    in
-    match op_opt with
-    | None -> None
-    | Some op ->
-        let config1 =
-          Config_store.apply_tui_pref_op ~observed_at:now ~full_key:key op config
-        in
-        let m1 = { m with config = config1 } in
-        let m2, cmds =
-          match op with
-          | Wire_config.Set_scalar { value; _ } when String.equal key "tui.theme"
-            -> (
-              match Theme.preset_of_name value with
-              | Some preset ->
-                  ( { m1 with theme_preset = preset; cli_theme_override = false }
-                  , [
-                      Cmd.Http_post
-                        {
-                          epoch = m.epoch;
-                          req =
-                            Cmd.Post_tui_preference
-                              (Wire_config.Pref_theme
-                                 (Some (Theme.preset_name preset)));
-                        };
-                    ] )
-              | None -> (m1, []))
-          | Wire_config.Set_scalar { value; _ }
-            when String.equal key "tui.language" ->
-              let lang =
-                if String.equal (String.lowercase_ascii (String.trim value)) "en"
-                then Say.Lang_en
-                else Say.Lang_ko
-              in
-              ( { m1 with lang; cli_lang_override = false }
-              , [
-                  Cmd.Http_post
-                    {
-                      epoch = m.epoch;
-                      req =
-                        Cmd.Post_tui_preference (Wire_config.Pref_language lang);
-                    };
-                ] )
-          | Wire_config.Set_scalar { value; _ }
-            when String.equal key "tui.board_sort" -> (
-              match Wire_board.board_sort_of_string value with
-              | Some sort ->
-                  let norm = Wire_board.board_sort_to_string sort in
-                  ( {
-                      m1 with
-                      knowledge =
-                        Knowledge_board_store.set_board_sort sort m1.knowledge;
-                    }
-                  , [
-                      Cmd.Http_post
-                        {
-                          epoch = m.epoch;
-                          req =
-                            Cmd.Post_tui_preference
-                              (Wire_config.Pref_board_sort norm);
-                        };
-                    ] )
-              | None -> (m1, []))
-          | Wire_config.Set_scalar _
-          | Wire_config.Set_bool _
-          | Wire_config.Set_int _
-          | Wire_config.Set_float _
-          | Wire_config.Set_string_array _
-          | Wire_config.Remove_key _ ->
-              (m1, [])
-        in
-        let persisted_live = cmds <> [] in
-        let config2 =
-          if persisted_live then
-            (* Live Post_tui_preference updates are already persisted (and their
-               in-memory schema value was updated by apply_tui_pref_op), so
-               unstage them to prevent a false Esc discard trap. *)
-            if was_staged then Config_store.unstage_patch ~full_key:key m2.config
-            else m2.config
-          else if (not was_staged) || schema_has_field_key m2.config key then
-            m2.config
-          else Config_store.unstage_patch ~full_key:key m2.config
-        in
-        Some
-          ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make ~ko:"TUI 환경설정이 적용되었습니다"
-                 ~en:"TUI preference updated")
-              { m2 with config = config2 }
-          , cmds )
+  match key with
+  | "tui.theme" | "tui.language" | "tui.board_sort" ->
+      let value =
+        match Config_store.String_map.find_opt key config.dirty_fields with
+        | Some (Wire_config.Set_scalar { value; _ }) -> Some value
+        | Some (Set_bool _ | Set_int _ | Set_float _ | Set_string_array _ | Remove_key _) -> None
+        | None ->
+            (* A step back to the original value may have unstaged it. *)
+            Option.bind (schema_field_by_key config key) (fun f ->
+              match f.value with
+              | Wire_config.Val_string value -> Some value
+              | Val_bool _ | Val_int _ | Val_float _ | Val_string_list _ | Val_structured _
+              | Val_secret _ | Val_null -> None)
+      in
+      let choice = Option.bind value (fun value ->
+        match key with
+        | "tui.theme" -> Option.map (fun x -> Update_preference.Theme x) (Theme.preset_of_name value)
+        | "tui.language" -> Option.map (fun x -> Update_preference.Language x) (Say.lang_of_code value)
+        | "tui.board_sort" ->
+            Option.map (fun x -> Update_preference.Board_sort x) (Wire_board.board_sort_of_string value)
+        | _ -> None)
+      in
+      Some (match choice with
+        | Some choice -> Update_preference.choose ~now choice { m with config }
+        | None ->
+            Model.with_toast ~now ~level:Model.Toast_warning
+              (Say.make ~ko:"알 수 없는 설정값입니다. 저장하지 않았습니다."
+                 ~en:"Unknown preference value. Nothing was sent.") m, [])
+  | _ -> None
 
 let submit_settings_config ~now ~dry_run (m : Model.t) =
   match Rbac.decide m.auth_session Rbac.Admin_only with

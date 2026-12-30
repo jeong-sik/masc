@@ -62,6 +62,7 @@ type t = {
   active_tab : Nav.settings_tab;
   target : Wire_config.config_target;
   preferences : Wire_config.tui_preferences Observed.t;
+  preference_writes : Preference_writes.t;
   saved_board_sort : Wire_board.board_sort option;
   schema : Wire_config.config_schema Observed.t;
   field_meta : Wire_config.field_entity_meta String_map.t;
@@ -115,6 +116,7 @@ let empty =
     active_tab = Nav.Settings_general_ui;
     target = Wire_config.Target_runtime;
     preferences = Observed.unreported;
+    preference_writes = Preference_writes.empty;
     saved_board_sort = None;
     schema = Observed.unreported;
     field_meta = String_map.empty;
@@ -907,33 +909,6 @@ let sync_live_tui_values ?theme_preset ?lang ?board_sort t =
           ~value:(Wire_config.Val_string v) t2
     | Some _ | None -> t2
   in
-  let preferences =
-    match t3.preferences with
-    | Observed.Value v ->
-        let p = v.data in
-        let p =
-          match theme_str with
-          | Some s when not (String_map.mem "tui.theme" t3.dirty_fields) ->
-              { p with theme = Some s }
-          | Some _ | None -> p
-        in
-        let p =
-          match lang with
-          | Some l when not (String_map.mem "tui.language" t3.dirty_fields) ->
-              { p with language = Some l }
-          | Some _ | None -> p
-        in
-        let p =
-          match board_sort_str with
-          | Some s when not (String_map.mem "tui.board_sort" t3.dirty_fields) ->
-              { p with board_sort = Some s }
-          | Some _ | None -> p
-        in
-        Observed.map (fun _ -> p) t3.preferences
-    | Observed.Loading _ | Observed.Absent | Observed.Unreported
-    | Observed.Failed _ ->
-        t3.preferences
-  in
   let live_theme_fallback =
     match theme_str with
     | Some _ as s when not (String_map.mem "tui.theme" t3.dirty_fields) -> s
@@ -944,7 +919,7 @@ let sync_live_tui_values ?theme_preset ?lang ?board_sort t =
     | Some _ as l when not (String_map.mem "tui.language" t3.dirty_fields) -> l
     | Some _ | None -> t3.live_lang_fallback
   in
-  { t3 with preferences; live_theme_fallback; live_lang_fallback }
+  { t3 with live_theme_fallback; live_lang_fallback }
 
 let field_meta_map_of_list pairs =
   List.fold_left
@@ -1097,7 +1072,7 @@ let clear_in_flight t =
     | Save_in_flight _ -> Save_idle
     | Save_idle | Save_succeeded _ | Save_failed _ -> t.save_state
   in
-  { t with dry_run_preview; save_state }
+  { t with dry_run_preview; save_state; preference_writes = Preference_writes.empty }
 
 let apply_patch_response ?target ~dry_run ~ops (resp : Wire_config.patch_response) t =
   let req_target = Option.value target ~default:t.target in
@@ -1230,25 +1205,16 @@ let general_ui_fallback_schema_fields t : Wire_config.schema_field list =
   let obs_prefs = Observed.to_option t.preferences in
   let prefs = Option.value obs_prefs ~default:default_tui_preferences in
   let theme_val =
-    match
-      Option.bind obs_prefs (fun p ->
-          Option.bind p.theme canonical_theme_name_opt)
-    with
+    match Option.bind t.live_theme_fallback canonical_theme_name_opt with
     | Some name -> name
-    | None -> (
-        match Option.bind t.live_theme_fallback canonical_theme_name_opt with
-        | Some name -> name
-        | None -> Theme.preset_name Theme.Midnight)
+    | None ->
+        Option.bind prefs.theme canonical_theme_name_opt
+        |> Option.value ~default:(Theme.preset_name Theme.Midnight)
   in
   let lang_val =
-    let live_lang =
-      match Option.bind obs_prefs (fun p -> p.language) with
-      | Some _ as l -> l
-      | None -> t.live_lang_fallback
-    in
-    match live_lang with
-    | Some Say.Lang_en -> "en"
-    | Some Say.Lang_ko | None -> "ko"
+    match t.live_lang_fallback with
+    | Some lang -> Say.lang_code lang
+    | None -> Say.lang_code (Option.value prefs.language ~default:Say.Lang_ko)
   in
   let hints_val = Option.value prefs.hints_visible ~default:true in
   let reduce_val = Option.value prefs.reduce_motion ~default:false in
@@ -1395,90 +1361,6 @@ let expand_or_enter t =
 let selected_field t =
   let fs = inspector_fields t in
   List.nth_opt fs (Text_util.clamp_index (List.length fs) t.selected_field_index)
-
-let apply_tui_pref_op ~observed_at ~full_key op t =
-  let prefs0 =
-    match Observed.to_option t.preferences with
-    | Some p -> p
-    | None ->
-        {
-          default_tui_preferences with
-          theme =
-            (match t.live_theme_fallback with
-            | Some _ as s -> s
-            | None -> default_tui_preferences.theme);
-          language =
-            (match t.live_lang_fallback with
-            | Some _ as l -> l
-            | None -> default_tui_preferences.language);
-        }
-  in
-  let prefs, schema_sync_opt =
-    match op with
-    | Wire_config.Set_scalar { value; _ } ->
-        if String.equal full_key "tui.theme" then
-          let canonical =
-            match Theme.preset_of_name value with
-            | Some p -> Theme.preset_name p
-            | None -> value
-          in
-          ( { prefs0 with theme = Some canonical }
-          , Some ("tui.theme", Wire_config.Val_string canonical) )
-        else if String.equal full_key "tui.language" then
-          let lang =
-            if String.equal (String.lowercase_ascii (String.trim value)) "en"
-            then Say.Lang_en
-            else Say.Lang_ko
-          in
-          ( { prefs0 with language = Some lang }
-          , Some ("tui.language", Wire_config.Val_string (Say.lang_code lang)) )
-        else if String.equal full_key "tui.board_sort" then
-          match Wire_board.board_sort_of_string value with
-          | Some sort ->
-              let norm = Wire_board.board_sort_to_string sort in
-              ( { prefs0 with board_sort = Some norm }
-              , Some ("tui.board_sort", Wire_config.Val_string norm) )
-          | None -> (prefs0, None)
-        else if String.equal full_key "tui.audio_input_device" then
-          ({ prefs0 with audio_input_device = Some value }, None)
-        else (prefs0, None)
-    | Wire_config.Set_bool { value; _ } ->
-        if String.equal full_key "tui.hints_visible" then
-          ({ prefs0 with hints_visible = Some value }, None)
-        else if String.equal full_key "tui.reduce_motion" then
-          ({ prefs0 with reduce_motion = Some value }, None)
-        else (prefs0, None)
-    | Wire_config.Set_int _
-    | Wire_config.Set_float _
-    | Wire_config.Set_string_array _
-    | Wire_config.Remove_key _ ->
-        (prefs0, None)
-  in
-  let live_theme_fallback =
-    if String.equal full_key "tui.theme" then prefs.theme
-    else t.live_theme_fallback
-  in
-  let live_lang_fallback =
-    if String.equal full_key "tui.language" then prefs.language
-    else t.live_lang_fallback
-  in
-  let saved_board_sort =
-    if String.equal full_key "tui.board_sort" then
-      Option.bind prefs.board_sort Wire_board.board_sort_of_string
-    else t.saved_board_sort
-  in
-  let next =
-    {
-      t with
-      preferences = Observed.settle (Observed.answer ~observed_at prefs) t.preferences;
-      saved_board_sort;
-      live_theme_fallback;
-      live_lang_fallback;
-    }
-  in
-  match schema_sync_opt with
-  | Some (fk, v) -> update_schema_field_value ~full_key:fk ~value:v next
-  | None -> next
 
 let with_dirty_fields dirty_fields t =
   {

@@ -591,7 +591,14 @@ type http_reply =
       result : (Wire_infra.system_log_entry list, http_error) result;
     }
   (* Config & Generic Mutations *)
-  | Reply_tui_preferences of (Wire_config.tui_preferences, http_error) result
+  | Reply_tui_preferences of {
+      generation : int;
+      result : (Wire_config.tui_preferences, http_error) result;
+    }
+  | Reply_tui_preference of {
+      submission : Preference_writes.submission;
+      result : (Wire_config.tui_preference_receipt, http_error) result;
+    }
   | Reply_config_schema of {
       target : Wire_config.config_target;
       meta : (string * Wire_config.field_entity_meta) list;

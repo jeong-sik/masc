@@ -517,8 +517,9 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
   | Get_system_logs { level; limit = _ } ->
       let result = read Wire_infra.decode_system_log_snapshot in
       reply (Reply_system_logs { level; result })
-  | Get_tui_preferences ->
-      reply (Reply_tui_preferences (read Wire_config.decode_tui_preferences))
+  | Get_tui_preferences generation ->
+      let result = read Wire_config.decode_tui_preferences in
+      reply (Reply_tui_preferences { generation; result })
   | Get_config_schema target ->
       (* The schema body and its per-field group metadata travel in one reply,
          so a later response for the same target replaces both wholesale. *)

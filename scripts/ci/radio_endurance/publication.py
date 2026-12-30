@@ -7,7 +7,7 @@ out,tag=Path(sys.argv[1]),sys.argv[2]
 sys.path.insert(0,str(Path("addons/tests").resolve()))
 from radio_script_desk_case import ScriptDeskCase,EDITOR
 from unittest.mock import patch
-import news_wire
+import news_wire,aiohttp
 def media(*args,source=None):
     return subprocess.check_output(["ffmpeg","-v","error","-nostdin","-xerror","-threads","1","-filter_threads","1",*args],input=source)
 def read_pcm(dest):
@@ -167,7 +167,13 @@ class Desk(ScriptDeskCase):
             native=news_wire._publisher_bytes
             async def observe(url):
                 self.assertEqual(url,page["url"])
-                data=await native(url)
+                trace=aiohttp.TraceConfig()
+                async def status(session,ctx,params):
+                    summary["http"]=params.response.status
+                trace.on_request_end.append(status)
+                session=aiohttp.ClientSession
+                with patch.object(aiohttp,"ClientSession",side_effect=lambda **options:session(trace_configs=[trace],**options)):
+                    data=await native(url)
                 stats.append(dict(at=datetime.now(kst).isoformat(),http=200,bytes=len(data),sha256=hashlib.sha256(data).hexdigest()))
                 return data
             with patch("news_wire._publisher_bytes",side_effect=observe) as get:

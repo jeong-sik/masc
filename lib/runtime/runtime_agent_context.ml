@@ -73,6 +73,7 @@ type config =
         runs under its own budgets. On a binding measured before dispatch it
         is one window over both permit waits, the count-tokens request's and
         the stream's. The keeper passes its no-progress threshold. *)
+  ; count_dispatch : Llm_provider.Count_tokens_sync.dispatch option
   ; permit_wait : Llm_provider.Provider_admission.permit_wait Atomic.t option
     (** The cell a bounded wait for the provider's admission permit writes
         as it begins and ends ({!Agent_core.Agent.options.permit_wait}). The
@@ -163,6 +164,7 @@ let default_config
   ; body_timeout_s = None
   ; call_timeout_s = None
   ; admission_timeout_s = None
+  ; count_dispatch = None
   ; permit_wait = None
   ; max_tokens = None
   ; temperature = provider_cfg.temperature
@@ -265,6 +267,7 @@ let agent_options ~(config : config) ~transport : Agent_core.Agent.options =
   ; body_timeout_s = config.body_timeout_s
   ; call_timeout_s = config.call_timeout_s
   ; admission_timeout_s = config.admission_timeout_s
+  ; count_dispatch = config.count_dispatch
   ; permit_wait = config.permit_wait
   ; hooks =
       (match config.hooks with

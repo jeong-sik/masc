@@ -872,6 +872,11 @@ let test_provider_paths_waiting_keeps_retained_review_rotating () =
           ~read_usage_after_account_refusal:(fun _ -> ())
           ~attempt_continuation ~on_attempt_error:on_runtime_attempt_error
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+          ~contact_of:(fun ~attempt ->
+            if attempt > 0 then Masc.Keeper_attempt_dispatch.Turn_request
+            else match first_dispatch with
+              | Masc.Keeper_attempt_dispatch.Dispatched -> Masc.Keeper_attempt_dispatch.Scope_probe
+              | Rejected_before_dispatch -> Masc.Keeper_attempt_dispatch.Local)
           ~composed_request_of:(fun ~attempt ->
             if attempt = 0 then Masc.Keeper_composed_request.Scope_probe_only
             else Masc.Keeper_composed_request.Not_composed)

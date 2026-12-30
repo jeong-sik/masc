@@ -87,6 +87,7 @@ val measure
   -> ?timeout_s:float
   -> next_stage:'clock Eio.Time.clock next_stage
   -> ?permit_wait:Provider_admission.permit_wait Atomic.t
+  -> ?count_dispatch:Count_tokens_sync.dispatch
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> serialized
   -> (measured, Count_tokens_sync.completion_request_error) result

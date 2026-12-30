@@ -66,7 +66,7 @@ type 'value attempted =
   { result : ('value, Agent_core.Error.t) result
   ; checkpoint_after : Agent_core.Checkpoint.t option
   ; effect_disposition : Keeper_provider_attempt_effect.t
-  ; dispatch : Keeper_attempt_dispatch.t
+  ; contact : Keeper_attempt_dispatch.contact
   ; composed : Keeper_composed_request.t
   ; observed_at : float
   ; quota_reset_at : float option
@@ -93,6 +93,7 @@ type ('candidate, 'value) t =
       dispatch:Keeper_attempt_dispatch.t
       -> Agent_core.Error.t
       -> Runtime_attempt_dispatch.continuation
+        (** Reads the turn input dispatch. A remote check alone has not sent the turn. *)
   ; allow_retry : runtime_id:string -> attempt:int -> Agent_core.Error.t -> bool
   ; tool_results_saved : unit -> bool
     (** Whether the attempt that just failed saved tool results. *)
@@ -101,6 +102,7 @@ type ('candidate, 'value) t =
       runtime_id:string
       -> attempt:int
       -> dispatch:Keeper_attempt_dispatch.t
+      -> input_dispatch:Keeper_attempt_dispatch.t
       -> Agent_core.Error.t
       -> unit
   ; on_lane_terminal_error : lane_terminal_error -> unit
@@ -120,8 +122,9 @@ type ('candidate, 'value) t =
     only when no [Untried] candidate is left to defer to, [tool_results_saved]
     reads [true], and the failure's route passes with time. A turn that started
     [From_runtime_retry] also defers to itself when it reads [false] and the
-    connection did not open, or when a scope check alone learned a provider
-    wait. Neither sent the turn. An attempt fenced with
+    connection did not open, a count stalled before generation, or a
+    preflight check alone learned a provider wait. These paths did not
+    send the turn. A later wait preserves the earlier path's recovery. An attempt fenced with
     [Observation_unavailable] defers to itself on the same terms, even with
     candidates left: the fence stops the hand-over, not the resume. *)
 val run : ('candidate, 'value) t -> 'candidate list -> ('value, Agent_core.Error.t) result

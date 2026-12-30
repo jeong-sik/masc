@@ -198,6 +198,8 @@ type options =
         that window. The non-streaming path's whole-call bound is
         [call_timeout_s]. Requires [clock].
         @since 0.231.15 *)
+  ; count_dispatch : Llm_provider.Count_tokens_sync.dispatch option
+    (** Tracks native input measurement calls independently of generation. *)
   ; permit_wait : Llm_provider.Provider_admission.permit_wait Atomic.t option
     (** The caller's cell a bounded wait for a provider admission permit
         writes as it begins and ends, on every route ({!Pipeline.stage_route}

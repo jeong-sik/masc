@@ -220,16 +220,21 @@ let run_watched
       ; cooperative_yield_probe = yield_probe ctx ~state config
       }
     in
-    (match
-       Keeper_provider_stall.run_unless_stalled
-         ~clock
-         ~threshold_sec:ctx.provider_call_deadline_sec
-         ~probe:ctx.provider_progress_probe
-         ~lease_phase
-         ~permit_wait
-         (fun () ->
-            Keeper_attempt_run.run ?continuation_checkpoint ctx ~state ~witness ~host config)
-     with
+    let outcome =
+      Keeper_provider_stall.run_unless_stalled
+        ~clock
+        ~threshold_sec:ctx.provider_call_deadline_sec
+        ~probe:ctx.provider_progress_probe
+        ~lease_phase
+        ~permit_wait
+        (fun () ->
+           Keeper_attempt_run.run ?continuation_checkpoint ctx ~state ~witness ~host config)
+    in
+    (* The transport opens its entry before invoking either backend. A
+       deadline may interrupt a call or replace its result, never its entry. *)
+    if Runtime_agent.invoked_transport capture then
+      Keeper_attempt_dispatch.Native.note_transport ctx.native_dispatch;
+    (match outcome with
      | Finished { result; at; evidence } ->
        ctx.provider_returned_at := Some at;
        result, evidence

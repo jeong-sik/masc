@@ -227,14 +227,12 @@ let consume ~base_path ~keeper_name ~operation_id admission =
    re-reads that rest while the retry cools. Claiming a retry on a resting path
    re-issues a refused call in a tight loop (the chat lane retry storm of the
    2026-09-10 drain investigation).
-   A connection that did not open marks no path (#38403), so the walk head
-   still serves after it. When that head is the runtime that could not
-   connect, the retry waits the stall retry interval, the wait the heartbeat
-   lane takes after the same failure with no suffix to hand over
-   ([After_stall_interval]). No path standing releases it early: the path
-   never received the request, so its standing says nothing about this
-   host's network. A suffix whose head is another candidate is claimable at
-   once, as the heartbeat lane continues on it. *)
+   A connection that never opened or a broken token count may leave the
+   same path immediately callable. The walk marks those unsent stalls at
+   deferral. Each repeat waits the configured stall interval, as long as
+   the operation owns its checkpoint. There is no separate retry limit for
+   a count. After a handoff only an explicitly untried path can take
+   the turn at once. A new head after demotion can be an earlier failure. *)
 type retry_start =
   | Claimable_now
   | After_path_rest of float
@@ -258,12 +256,17 @@ let retry_start_walking ?keeper_name ~spill ~now (lane : Keeper_walk_order.defer
   | Some (Keeper_walk_rest.Wait_until { release_at; waiting_on = _; basis = _ }) ->
     After_path_rest release_at
   | Some (Keeper_walk_rest.Dispatch_now { runtime_id }) ->
-    if Keeper_runtime_failure_route.route_connection_not_opened route
-       && String.equal runtime_id lane.failed_runtime_id
-    then
+    let stall () =
       After_stall_interval
         (now +. Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec ())
-    else Claimable_now
+    in
+    (match lane.retry_pacing with
+     | Keeper_walk_order.Follow_standing -> Claimable_now
+     | Stall_before_retry -> stall ()
+     | Stalled_handoff ->
+       (match Keeper_walk_order.resumed_member lane runtime_id with
+        | Untried -> Claimable_now
+        | Retry_of_tried | Failed_last -> stall ()))
   | None -> Claimable_now
 
 (* A Keeper's deferred retry walks as that Keeper: its spread order and, for an

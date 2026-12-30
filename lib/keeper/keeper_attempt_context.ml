@@ -70,6 +70,7 @@ type try_provider_ctx =
   ; preserve_thinking : bool option
   ; continues : Keeper_turn_log_store.continuation
   ; agent_core_checkpoint : Agent_core.Checkpoint.t option
+  ; native_dispatch : Keeper_attempt_dispatch.Native.t
   ; provider_returned_at : float option ref
   ; on_request_evidence : (Request_observation.evidence -> unit) option
   ; native_retired_history_cut : Keeper_direct_native_continuation.retired_history_cut option

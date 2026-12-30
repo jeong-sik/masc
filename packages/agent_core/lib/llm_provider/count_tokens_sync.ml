@@ -14,10 +14,20 @@ let count_tokens_url (config : Provider_config.t) =
 
 include Measurement_types
 
+type dispatch = bool Atomic.t
+
+let create_dispatch () = Atomic.make false
+let was_dispatched = Atomic.get
+let note_dispatch cell () =
+  Atomic.set cell true;
+  Ok ()
+;;
+
 type count_dispatch_error =
   | Count_failed of Input_token_count.error * measurement_transport_stage
 
 let post_count_request
+      ?count_dispatch
       ?connection_cache
       ?clock
       ?timeout_s
@@ -45,6 +55,7 @@ let post_count_request
       (headers @ auth_headers)
   in
   Http_client.post_sync_once_with_evidence
+    ?before_send:(Option.map note_dispatch count_dispatch)
     ?cache:connection_cache
     ?clock
     ?body_timeout_s:timeout_s
@@ -62,6 +73,7 @@ let post_count_request
 ;;
 
 let count_anthropic_staged
+      ?count_dispatch
       ?connection_cache
       ?clock
       ?timeout_s
@@ -82,6 +94,7 @@ let count_anthropic_staged
             , Measurement_before_dispatch ))
      | body ->
        post_count_request
+         ?count_dispatch
          ?connection_cache
          ?clock
          ?timeout_s
@@ -152,6 +165,7 @@ let gemini_count_tokens_body
 ;;
 
 let count_gemini_staged
+      ?count_dispatch
       ?connection_cache
       ?clock
       ?timeout_s
@@ -168,6 +182,7 @@ let count_gemini_staged
     Error (Count_failed (Input_token_count.Transport error, Measurement_before_dispatch))
   | Ok body ->
     post_count_request
+      ?count_dispatch
       ?connection_cache
       ?clock
       ?timeout_s
@@ -188,6 +203,7 @@ let supports_completion_request_measurement (config : Provider_config.t) =
 ;;
 
 let measure_completion_request_staged
+      ?count_dispatch
       ?connection_cache
       ?clock
       ?timeout_s
@@ -209,6 +225,7 @@ let measure_completion_request_staged
      | Error error -> before_dispatch (Output_token_resolution_failed error)
      | Ok output_token_receipt ->
        count_anthropic_staged
+         ?count_dispatch
          ?connection_cache
          ?clock
          ?timeout_s
@@ -229,6 +246,7 @@ let measure_completion_request_staged
      | Error error -> before_dispatch (Output_token_resolution_failed error)
      | Ok output_token_receipt ->
        count_gemini_staged
+         ?count_dispatch
          ?connection_cache
          ?clock
          ?timeout_s
@@ -247,9 +265,9 @@ let measure_completion_request_staged
             }))
 ;;
 
-let measure_completion_request ?connection_cache ?clock ?timeout_s ~net request =
+let measure_completion_request ?count_dispatch ?connection_cache ?clock ?timeout_s ~net request =
   match
-    measure_completion_request_staged ?connection_cache ?clock ?timeout_s ~net request
+    measure_completion_request_staged ?count_dispatch ?connection_cache ?clock ?timeout_s ~net request
   with
   | Ok measurement -> Ok measurement
   | Error (Completion_request_failed (error, _)) -> Error error

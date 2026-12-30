@@ -78,6 +78,10 @@ val stated_wait :
 val path_ready : now:float -> stated_path -> bool
 (** Have all independent and replaceable waits for this path ended? *)
 
+val holds_runtime : now:float -> runtime_id:string -> stated_path -> bool
+(** Whether this particular runtime is still held by the captured wait,
+    including a provider date not present in the current standing. *)
+
 val walk_release :
   now:float -> waiting_on:string -> release_at:float -> stated_path list -> string * float
 (** Only paths of the original walk can release it early. Equal dates

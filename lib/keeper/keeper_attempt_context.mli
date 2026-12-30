@@ -161,6 +161,7 @@ type try_provider_ctx =
   ; continues : Keeper_turn_log_store.continuation
         (** {!Keeper_turn_reads.continues}. *)
   ; agent_core_checkpoint : Agent_core.Checkpoint.t option
+  ; native_dispatch : Keeper_attempt_dispatch.Native.t
   ; provider_returned_at : float option ref
         (** Only the winning attempt or watchdog supplies the observation time. *)
   ; on_request_evidence : (Request_observation.evidence -> unit) option

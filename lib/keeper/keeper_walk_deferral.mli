@@ -57,9 +57,15 @@ type failed_path =
   ; runtime_id : string
   ; route : Keeper_runtime_failure_route.route
   ; error : Agent_core.Error.t
+  ; contact : Keeper_attempt_dispatch.contact
   ; sent_before : bool
     (** An earlier attempt of the walk may have sent the turn. *)
   }
+
+(** A failed connection, or a stalled token count that never reached
+    generation. This classifies just this path. An earlier generation can
+    still rule out reusing the original checkpoint. *)
+val stalled_before_input : failed_path -> bool
 
 (** A chat operation whose last callable candidate failed goes back to that
     candidate. A turn that saved a checkpoint resumes from it when the failure
@@ -67,14 +73,15 @@ type failed_path =
     previous one, so resumes cannot outnumber the tool rounds the operation
     ran. A turn that saved none goes back to where it started. One that
     resumed a runtime retry and whose request was not sent waits on that same
-    checkpoint: the provider received nothing, so the attempt is no evidence
-    about the operation. One that ran the admitted input and stalled runs it
+    checkpoint. A stalled count can reach the provider but cannot
+    execute the turn. One that ran the admitted input and stalled runs it
     again. A cycle-restarting lane starts a new turn that regains progress
     with its first tool, so it never resumes here. *)
 val go_back
   :  t option
   -> emit_runtime_manifest:emit_manifest
   -> tool_results_saved:(unit -> bool)
+  -> stated_paths:Runtime_candidate_standing.stated_path list
   -> failed_path
   -> unit
 

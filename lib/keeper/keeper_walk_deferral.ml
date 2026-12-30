@@ -42,6 +42,7 @@ type failed_path =
   ; runtime_id : string
   ; route : Route.route
   ; error : Agent_core.Error.t
+  ; contact : Keeper_attempt_dispatch.contact
   ; sent_before : bool
   }
 
@@ -83,7 +84,15 @@ let emit_same_path
     Keeper_runtime_manifest.Runtime_routed
 ;;
 
-let defer_same_path ~emit_runtime_manifest ~operation_id ~on_deferred failed basis =
+let stalled_before_input failed =
+  Route.route_connection_not_opened failed.route
+  ||
+  match failed.contact with
+  | Keeper_attempt_dispatch.Input_count -> Route.route_is_stall failed.route
+  | Local | Scope_probe | Turn_request -> false
+;;
+
+let defer_same_path ~emit_runtime_manifest ~operation_id ~on_deferred ~stated_paths failed basis =
   Log.Keeper.info
     "deferred operation %s to the path it failed on (runtime_id=%s assignment=%s route=%s \
      basis=%s)"
@@ -106,7 +115,12 @@ let defer_same_path ~emit_runtime_manifest ~operation_id ~on_deferred failed bas
     ; later_runtime_ids = []
     ; failure = failed.error
     ; resumed = Keeper_walk_order.Not_resumed
-    ; stated_paths = []
+    ; retry_pacing =
+        (match basis with
+         | Request_not_sent -> Keeper_walk_order.Stall_before_retry
+         | Checkpoint_saved ->
+           if stalled_before_input failed then Stall_before_retry else Follow_standing)
+    ; stated_paths
     }
 ;;
 
@@ -130,7 +144,7 @@ let report_input_restart ~(emit_runtime_manifest : emit_manifest) ~operation_id 
     Keeper_runtime_manifest.Runtime_routed
 ;;
 
-let go_back t ~emit_runtime_manifest ~tool_results_saved failed =
+let go_back t ~emit_runtime_manifest ~tool_results_saved ~stated_paths failed =
   match t with
   | None | Some { continuation = Restart_cycle; on_deferred = _ } -> ()
   | Some { continuation = Resume_operation_checkpoint { operation_id; start }; on_deferred } ->
@@ -139,13 +153,13 @@ let go_back t ~emit_runtime_manifest ~tool_results_saved failed =
     if tool_results_saved ()
     then (
       if Route.route_resumes_on_same_path failed.route
-      then defer_same_path ~emit_runtime_manifest ~operation_id ~on_deferred failed Checkpoint_saved)
+      then defer_same_path ~emit_runtime_manifest ~operation_id ~on_deferred ~stated_paths failed Checkpoint_saved)
     else (
       match start with
       | From_runtime_retry ->
-        if (not failed.sent_before) && Route.route_connection_not_opened failed.route
+        if (not failed.sent_before) && stalled_before_input failed
         then
-          defer_same_path ~emit_runtime_manifest ~operation_id ~on_deferred failed Request_not_sent
+          defer_same_path ~emit_runtime_manifest ~operation_id ~on_deferred ~stated_paths failed Request_not_sent
       | From_admitted_input { on_input_restart } ->
         (* Nothing saved and nothing resumed means nothing to resume from: the
            operation runs again from its admitted input. *)
@@ -190,6 +204,7 @@ let wait_for_release
       ; later_runtime_ids = others
       ; failure
       ; resumed = Keeper_walk_order.Not_resumed
+      ; retry_pacing = Keeper_walk_order.Follow_standing
       ; stated_paths
       }
   | Some

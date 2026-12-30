@@ -82,6 +82,7 @@ let build
        [call_timeout_s]. *)
   ; admission_timeout_s = Some ctx.provider_call_deadline_sec
   ; call_timeout_s = Some ctx.provider_call_deadline_sec
+  ; count_dispatch = Some (Keeper_attempt_dispatch.Native.count_dispatch ctx.native_dispatch)
   ; permit_wait = Some permit_wait
     (* Agent Core gives the provider lease back before the tools it runs and
        takes it again for the next model turn, so the stall watchdog counts

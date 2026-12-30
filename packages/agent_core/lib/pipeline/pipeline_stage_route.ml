@@ -536,7 +536,7 @@ let measure ~clock ~binding ~provider ~strategy
   let* measured =
     Complete.measure_request ~net:agent.net ?clock
       ?timeout_s:agent.options.body_timeout_s ~next_stage
-      ?permit_wait:agent.options.permit_wait serialized
+      ?permit_wait:agent.options.permit_wait ?count_dispatch:agent.options.count_dispatch serialized
     |> Result.map_error
          (measurement_error ~binding ~constraint_:(Complete.serving_constraint prepared) ~provider)
   in

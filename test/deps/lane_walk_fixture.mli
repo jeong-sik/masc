@@ -27,6 +27,7 @@ val walk
         -> Agent_core.Error.t
         -> unit)
   -> ?on_lane_terminal_error:(Masc.Keeper_lane_walk.lane_terminal_error -> unit)
+  -> ?contact_of:(attempt:int -> Masc.Keeper_attempt_dispatch.contact)
   -> ?composed_request_of:(attempt:int -> Masc.Keeper_composed_request.t)
   -> ?provider_answered:('value -> bool)
   -> ?quota_scope_of:('candidate -> Runtime_quota_window.scope option)

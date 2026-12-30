@@ -79,22 +79,13 @@ type finished =
   ; answered_by : Runtime_instance.t
   ; checkpoint_after : Agent_core.Checkpoint.t option
   ; effect_disposition : Keeper_provider_attempt_effect.t
-  ; dispatch : Keeper_attempt_dispatch.t
+  ; contact : Keeper_attempt_dispatch.contact
   ; returned_at : float option  (** When the provider answered, if it did. *)
   ; composed : Keeper_composed_request.t
         (** The last request this candidate composed. *)
   }
 
 val run : Runtime_account_access.api_sealed -> turn -> candidate -> finished
-
-val dispatch_of_result :
-  request_serialized:bool ->
-  (Runtime_agent.run_result, Agent_core.Error.t) result ->
-  Keeper_attempt_dispatch.t
-(** [Rejected_before_dispatch] when no request of the attempt was serialized
-    for sending and it ended with a refusal the pipeline's route stage makes
-    before sending ([Attempt_rejected], [InputCapacity], [ContextOverflow],
-    [InvalidConfig]); [Dispatched] otherwise. *)
 
 val live_progress :
   base_path:string ->

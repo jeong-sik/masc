@@ -28,10 +28,9 @@ module For_testing : sig
   (** When a deferred chat retry becomes claimable (RFC-provider-path-rest
       §3.4), and what holds it until then. [After_path_rest]: the walk head
       rests until then, and the Owner re-reads that rest while the retry
-      cools. [After_stall_interval]: the connection did not open, which marks
-      no path, and the walk would call the runtime that could not connect
-      again, so the retry waits the stall retry interval and no path standing
-      releases it early. The walk here names no Keeper and keeps to the
+      cools. [After_stall_interval] applies to an unsent stall (including
+      an interrupted input count) when the next walk would call the same
+      runtime. No path standing releases this wait early. The walk here names no Keeper and keeps to the
       assignment; a deferred retry walks as its Keeper. *)
   type retry_start =
     | Claimable_now

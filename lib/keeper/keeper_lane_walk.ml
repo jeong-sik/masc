@@ -126,7 +126,7 @@ type 'value attempted =
   { result : ('value, Agent_core.Error.t) result
   ; checkpoint_after : Agent_core.Checkpoint.t option
   ; effect_disposition : Keeper_provider_attempt_effect.t
-  ; dispatch : Keeper_attempt_dispatch.t
+  ; contact : Keeper_attempt_dispatch.contact
   ; composed : Keeper_composed_request.t
   ; observed_at : float
   ; quota_reset_at : float option
@@ -157,25 +157,19 @@ type ('candidate, 'value) t =
       runtime_id:string
       -> attempt:int
       -> dispatch:Keeper_attempt_dispatch.t
+      -> input_dispatch:Keeper_attempt_dispatch.t
       -> Agent_core.Error.t
       -> unit
   ; on_lane_terminal_error : lane_terminal_error -> unit
   ; emit_runtime_manifest : Keeper_walk_deferral.emit_manifest
   }
 
-(* An attempt that may have sent the turn. Only a walk which never sent the
-   input can resume from its original checkpoint after a scope check. Checking
-   another candidate can still reveal a wait after dispatch, so the walk keeps
-   the last such attempt apart from those later checks. *)
-type delivery_failure =
-  { sent_path : Keeper_walk_deferral.failed_path
-  ; sent_terminal : lane_terminal_error
+(* A later preflight wait must not hide the path that can be retried.
+   A stalled count provides that path without dispatching the turn. *)
+type recovery =
+  { retry_path : Keeper_walk_deferral.failed_path
+  ; retry_terminal : lane_terminal_error
   }
-
-type turn_dispatch =
-  | Turn_not_sent
-  | Connection_not_opened of delivery_failure
-  | Turn_may_have_been_sent of delivery_failure
 
 (* What the walk carries from one candidate to the next.
 
@@ -193,13 +187,14 @@ type turn_dispatch =
    [untried_asked]: the walk called a candidate its hint left untried. A walk
    that resumes no hint always has, for every candidate of it is [Untried].
 
-   [input_dispatched]: a provider received the turn, not only a scope check.
-   Until then the next candidate's preparation failure stays eligible for
-   recovery. *)
+   [input_dispatched] records entry into a generation transport. Even a
+   failed connection counts here for preparation authority. [may_have_sent]
+   excludes a connection that never opened. Neither includes a count. *)
 type progress =
   { observed_overflow : lane_terminal_error option
   ; untried_asked : bool
-  ; turn_dispatch : turn_dispatch
+  ; recovery : recovery option
+  ; may_have_sent : bool
   ; input_dispatched : bool
   ; checked_waits_rev :
       (Keeper_runtime_walk_evidence.held * Runtime_candidate_standing.stated_path) list
@@ -208,7 +203,8 @@ type progress =
 let nothing_asked =
   { observed_overflow = None
   ; untried_asked = false
-  ; turn_dispatch = Turn_not_sent
+  ; recovery = None
+  ; may_have_sent = false
   ; input_dispatched = false
   ; checked_waits_rev = []
   }
@@ -319,7 +315,7 @@ let fenced_error ~runtime_id ~effect_disposition ~reject_count error =
    error if the walk ends on it, and [progress] already counts it. *)
 type failed =
   { path : Keeper_walk_deferral.failed_path
-  ; dispatch : Keeper_attempt_dispatch.t
+  ; input_dispatch : Keeper_attempt_dispatch.t
   ; check_wait : float option
   ; terminal : lane_terminal_error
   ; progress : progress
@@ -334,16 +330,10 @@ let settle walk progress ~idx called error =
       ~read_usage:(fun () -> walk.read_usage_after_account_refusal candidate)
       ~report:(walk.on_attempt_error ~runtime_id:attempt.runtime_id ~attempt:idx)
       ~is_last:(List.is_empty rest)
-      ~composed:answer.composed
-      ~dispatch:answer.dispatch
+      ~contact:answer.contact
       ~observed_at:answer.observed_at
       ~quota_reset_at:answer.quota_reset_at
       error
-  in
-  let sent_before =
-    match progress.turn_dispatch with
-    | Turn_may_have_been_sent _ -> true
-    | Turn_not_sent | Connection_not_opened _ -> false
   in
   let path =
     { Keeper_walk_deferral.assignment_id = walk.lane_id
@@ -351,7 +341,8 @@ let settle walk progress ~idx called error =
     ; runtime_id = attempt.runtime_id
     ; route = failure.route
     ; error = failure.error
-    ; sent_before
+    ; contact = answer.contact
+    ; sent_before = progress.may_have_sent
     }
   in
   let terminal =
@@ -370,21 +361,16 @@ let settle walk progress ~idx called error =
     }
   in
   let turn_went_out =
-    match failure.dispatch, answer.composed with
-    | Keeper_attempt_dispatch.Dispatched, (Composed _ | Not_composed) -> true
-    | Keeper_attempt_dispatch.Dispatched, Scope_probe_only
-    | Rejected_before_dispatch, (Composed _ | Scope_probe_only | Not_composed) -> false
+    failure.input_dispatch = Keeper_attempt_dispatch.Dispatched
   in
-  let turn_dispatch =
-    match failure.check_wait with
-    | None when turn_went_out ->
-      let delivery = { sent_path = path; sent_terminal = terminal } in
-      if not (Keeper_runtime_failure_route.route_connection_not_opened failure.route)
-      then Turn_may_have_been_sent delivery
-      else if sent_before
-      then progress.turn_dispatch
-      else Connection_not_opened delivery
-    | Some _ | None -> progress.turn_dispatch
+  let may_have_sent =
+    turn_went_out && not (Keeper_runtime_failure_route.route_connection_not_opened failure.route)
+  in
+  let recovery =
+    if may_have_sent
+       || (not progress.may_have_sent && Keeper_walk_deferral.stalled_before_input path)
+    then Some { retry_path = path; retry_terminal = terminal }
+    else progress.recovery
   in
   let observed_overflow =
     match progress.observed_overflow with
@@ -418,24 +404,32 @@ let settle walk progress ~idx called error =
       :: progress.checked_waits_rev
   in
   { path
-  ; dispatch = failure.dispatch
+  ; input_dispatch = failure.input_dispatch
   ; check_wait = failure.check_wait
   ; terminal
   ; progress =
       { observed_overflow
       ; untried_asked = progress.untried_asked || untried_called
-      ; turn_dispatch
+      ; recovery
+      ; may_have_sent = progress.may_have_sent || may_have_sent
       ; input_dispatched = progress.input_dispatched || turn_went_out
       ; checked_waits_rev
       }
   }
 ;;
 
-let go_back walk path =
+let waiting_paths progress waiting =
+  List.rev_append
+    (List.map snd progress.checked_waits_rev)
+    (List.map (fun (wait : _ Keeper_walk_standing.waiting) -> wait.path) waiting)
+;;
+
+let go_back walk progress waiting path =
   Keeper_walk_deferral.go_back
     walk.retry_deferral
     ~emit_runtime_manifest:walk.emit_runtime_manifest
     ~tool_results_saved:walk.tool_results_saved
+    ~stated_paths:(waiting_paths progress waiting)
     path
 ;;
 
@@ -459,11 +453,7 @@ let end_waiting
       (fun (wait : Keeper_runtime_walk_evidence.held) -> wait.runtime_id)
       (checked_waits @ held)
   in
-  let stated_paths =
-    List.rev_append
-      (List.map snd progress.checked_waits_rev)
-      (List.map (fun (wait : _ Keeper_walk_standing.waiting) -> wait.path) waiting)
-  in
+  let stated_paths = waiting_paths progress waiting in
   let lane_error =
     core_error_of_masc_internal_error
       (Provider_paths_waiting { runtime_id = first.runtime_id; release_at = first.until })
@@ -524,22 +514,20 @@ let end_on_last walk ~(before : progress) (failed : failed) waiting =
   let with_waits (terminal : lane_terminal_error) =
     { terminal with held; checked_waits = checked_waits progress }
   in
-  match progress.observed_overflow, before.turn_dispatch, failed.check_wait with
+  match progress.observed_overflow, before.recovery, failed.check_wait with
   | Some overflow, _, _ -> end_lane walk progress (with_waits overflow)
-  | None, (Turn_may_have_been_sent delivery | Connection_not_opened delivery), Some _ ->
+  | None, Some recovery, Some _ ->
     (* The check learned about this path alone. Recover once using the earlier
        attempt's own route, checkpoint and identity. *)
-    go_back walk delivery.sent_path;
-    end_lane walk progress (with_waits delivery.sent_terminal)
-  | None, Turn_not_sent, (Some _ | None)
-  | None, (Turn_may_have_been_sent _ | Connection_not_opened _), None ->
+    go_back walk progress waiting recovery.retry_path;
+    end_lane walk progress (with_waits recovery.retry_terminal)
+  | None, None, (Some _ | None)
+  | None, Some _, None ->
     let terminal = with_waits failed.terminal in
     let turn_unsent =
-      match progress.turn_dispatch with
-      | Turn_not_sent | Connection_not_opened _ ->
-        (not (walk.tool_results_saved ()))
-        && not (Keeper_runtime_failure_route.route_connection_not_opened failed.path.route)
-      | Turn_may_have_been_sent _ -> false
+      not progress.may_have_sent
+      && not (walk.tool_results_saved ())
+      && not (Keeper_walk_deferral.stalled_before_input failed.path)
     in
     (match
        if turn_unsent
@@ -547,7 +535,7 @@ let end_on_last walk ~(before : progress) (failed : failed) waiting =
        else None
      with
      | None ->
-       go_back walk failed.path;
+       go_back walk progress waiting failed.path;
        end_lane walk progress terminal
      | Some first ->
        let probe_failure =
@@ -600,7 +588,7 @@ let next_step walk (failed : failed) ~is_last ~settled_only_here ~left_behind ~c
          the walk still has its own eligibility. *)
       true
     | Retry_after_observed _ | Rotate_now _ | Exhausted_visible_alive _ ->
-      another_may_serve ~dispatch:failed.dispatch error
+      another_may_serve ~dispatch:failed.input_dispatch error
   in
   Runtime_walk_laws.next_step
     (is_untried walk)
@@ -651,7 +639,7 @@ let rec ask walk progress ~idx candidate rest =
         (Keeper_walk_standing.demoted walk.standing called.rest)
     in
     let settled_only_here =
-      match walk.attempt_continuation ~dispatch:failed.dispatch failed.path.error with
+      match walk.attempt_continuation ~dispatch:failed.input_dispatch failed.path.error with
       | Runtime_attempt_dispatch.Next_may_dispatch -> false
       | Original_must_resolve -> true
     in
@@ -702,7 +690,10 @@ let rec ask walk progress ~idx candidate rest =
               ; later_runtime_ids = List.map runtime_id_of later
               ; failure = lane_error
               ; resumed = Keeper_walk_order.Not_resumed
-              ; stated_paths = []
+              ; retry_pacing =
+                  (if Keeper_walk_deferral.stalled_before_input failed.path
+                   then Keeper_walk_order.Stalled_handoff else Follow_standing)
+              ; stated_paths = waiting_paths failed.progress waiting
               })
          walk.retry_deferral;
        end_here ()
@@ -712,7 +703,7 @@ let rec ask walk progress ~idx candidate rest =
           nobody could observe, a stalled stream that had shown text for
           example, that is still allowed. After an attempted effect it is not:
           the handler's result may not be saved. *)
-       go_back walk failed.path;
+       go_back walk failed.progress waiting failed.path;
        end_here ()
      | End_turn -> end_here ())
 ;;

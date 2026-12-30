@@ -636,6 +636,7 @@ let dispatch_sync_request
 
 let post_sync_once_with_evidence
       ?cache
+      ?before_send
       ?clock
       ?connect_timeout_s
       ?body_timeout_s
@@ -650,6 +651,7 @@ let post_sync_once_with_evidence
   | Ok request ->
     dispatch_sync_request
       ?cache
+      ?before_send
       ?clock
       ?connect_timeout_s
       ?body_timeout_s

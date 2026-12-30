@@ -239,10 +239,12 @@ val post_sync_once
 
 (** Evidence-bearing transport variant. It performs the same sole POST as
     {!post_sync_once}, while also returning opaque canonical response-header
-    evidence in one typed receipt. The public wrapper calls this function once
-    and discards that evidence; neither path retries. *)
+    evidence in one typed receipt. [before_send] runs after validation,
+    connection and final admission as in {!dispatch_sync_request}. The
+    public wrapper discards the evidence. Neither path retries. *)
 val post_sync_once_with_evidence
   :  ?cache:Http_connection.cache
+  -> ?before_send:(unit -> (unit, Http_error.http_error) result)
   -> ?clock:_ Eio.Time.clock
   -> ?connect_timeout_s:float
   -> ?body_timeout_s:float

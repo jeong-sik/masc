@@ -28,7 +28,7 @@ let answered t ~observed_at =
 type failure =
   { error : Agent_core.Error.t
   ; route : Route.route
-  ; dispatch : Keeper_attempt_dispatch.t
+  ; input_dispatch : Keeper_attempt_dispatch.t
   ; release_at : float option
   ; check_wait : float option
   }
@@ -206,7 +206,7 @@ let learn t ~walk_owner ~read_usage ~observed_at ~quota_reset_at ~route error =
 ;;
 
 (* When the attempt sent no turn and learned a wait. *)
-let check_wait t ~dispatch ~composed ~observed_at ~route error =
+let check_wait t ~contact ~observed_at ~route error =
   (* A sibling can learn a reset while the probe is in flight. Its refusal may
      carry no date. Only a provider-stated time holds the unsent turn, never
      the local observation's expiry. *)
@@ -221,25 +221,24 @@ let check_wait t ~dispatch ~composed ~observed_at ~route error =
     | Some _ as until -> until
     | None -> Option.map (fun delay -> observed_at +. delay) retry_after
   in
-  match (route : Route.route), (composed : Keeper_composed_request.t) with
-  | Route.Wait_for_stated_release { release_at; _ }, (Scope_probe_only | Composed _ | Not_composed)
+  match (route : Route.route), (contact : Keeper_attempt_dispatch.contact) with
+  | Route.Wait_for_stated_release { release_at; _ }, (Local | Scope_probe | Input_count)
     -> Some release_at
+  | Route.Wait_for_stated_release _, Turn_request -> None
   | ( Route.Retry_after_observed
         { retry_class =
             ( Route.Rate_limited
             | Route.Hard_quota (Route.Payment_refused | Route.Provider_quota_refused) )
         ; retry_after
         }
-    , Scope_probe_only ) -> probe_release retry_after
+    , (Scope_probe | Input_count) ) -> probe_release retry_after
   | ( Route.Retry_after_observed { retry_class = Route.Rate_limited; retry_after = Some delay }
-    , Not_composed )
-    when dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch ->
-    (* A dated preflight refusal left the pending input unsent. [Not_composed]
-       alone does not prove that the host was never called. *)
+    , Local ) ->
+    (* A dated refusal before any request left the turn unsent. *)
     Option.bind
       (Route.usable_retry_after (Some delay))
       (fun seconds -> probe_release (Some seconds))
-  | Route.Rotate_now _, Scope_probe_only when Keeper_scope_probe.refused_without_reason error ->
+  | Route.Rotate_now _, Scope_probe when Keeper_scope_probe.refused_without_reason error ->
     probe_release None
   | ( Route.Retry_after_observed
         { retry_class =
@@ -247,7 +246,7 @@ let check_wait t ~dispatch ~composed ~observed_at ~route error =
             | Route.Hard_quota (Route.Payment_refused | Route.Provider_quota_refused) )
         ; retry_after = Some _ | None
         }
-    , (Composed _ | Not_composed) )
+    , (Local | Turn_request) )
   | ( Route.Retry_after_observed
         { retry_class =
             ( Route.Provider_capacity
@@ -259,9 +258,9 @@ let check_wait t ~dispatch ~composed ~observed_at ~route error =
             | Route.Local_admission_timeout )
         ; retry_after = Some _ | None
         }
-    , (Scope_probe_only | Composed _ | Not_composed) )
+    , (Local | Scope_probe | Input_count | Turn_request) )
   | ( (Route.Rotate_now _ | Route.Exhausted_visible_alive _)
-    , (Scope_probe_only | Composed _ | Not_composed) ) -> None
+    , (Local | Scope_probe | Input_count | Turn_request) ) -> None
 ;;
 
 let settle_failure
@@ -270,8 +269,7 @@ let settle_failure
       ~read_usage
       ~report
       ~is_last
-      ~composed
-      ~dispatch
+      ~contact
       ~observed_at
       ~quota_reset_at
       reported
@@ -286,28 +284,31 @@ let settle_failure
      refused the turn locally. Both error observers need to distinguish it from
      a refusal sent back by the probe itself. *)
   let dispatch =
-    match route, (composed : Keeper_composed_request.t) with
-    | Route.Wait_for_stated_release _, Scope_probe_only ->
+    match route, (contact : Keeper_attempt_dispatch.contact) with
+    | Route.Wait_for_stated_release _, Scope_probe ->
       Keeper_attempt_dispatch.Rejected_before_dispatch
-    | Route.Wait_for_stated_release _, (Not_composed | Composed _)
+    | Route.Wait_for_stated_release _, (Local | Input_count | Turn_request)
     | ( ( Route.Retry_after_observed _
         | Route.Rotate_now _
         | Route.Exhausted_visible_alive _ )
-      , (Scope_probe_only | Not_composed | Composed _) ) -> dispatch
+      , (Local | Scope_probe | Input_count | Turn_request) ) ->
+      Keeper_attempt_dispatch.provider contact
   in
+  let input_dispatch = Keeper_attempt_dispatch.turn contact in
+  let report = report ~dispatch ~input_dispatch in
   match learn t ~walk_owner ~read_usage ~observed_at ~quota_reset_at ~route reported with
   | error, route, release_at ->
     (* Read before the report, which can outlive a short wait. A past release
        makes the retry claimable immediately. *)
-    let check_wait = check_wait t ~dispatch ~composed ~observed_at ~route error in
-    report ~dispatch error;
-    { error; route; dispatch; release_at; check_wait }
+    let check_wait = check_wait t ~contact ~observed_at ~route error in
+    report error;
+    { error; route; input_dispatch; release_at; check_wait }
   | exception (Eio.Cancel.Cancelled _ as cancelled) ->
     let backtrace = Printexc.get_raw_backtrace () in
     (* In a fiber the report runs shielded from that cancellation, so a report
        that suspends cannot raise a new [Cancelled] over the original. *)
     (match Fs_compat.execution_context () with
-     | Fs_compat.Eio_fiber -> Eio.Cancel.protect (fun () -> report ~dispatch reported)
-     | Fs_compat.Non_eio -> report ~dispatch reported);
+     | Fs_compat.Eio_fiber -> Eio.Cancel.protect (fun () -> report reported)
+     | Fs_compat.Non_eio -> report reported);
     Printexc.raise_with_backtrace cancelled backtrace
 ;;

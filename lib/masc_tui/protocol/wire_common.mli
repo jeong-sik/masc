@@ -41,6 +41,13 @@ val optional_nonblank_string : Yojson.Safe.t -> string -> (string option, string
 val required_string_list : Yojson.Safe.t -> string -> (string list, string) result
 val optional_string_list : Yojson.Safe.t -> string -> (string list, string) result
 
+(** Check the raw [ok] flag and conflicting error fields on a mutation.
+    The caller must also check the operation and its target. *)
+val require_write_ok : Yojson.Safe.t -> (unit, string) result
+
+(** The field must contain exactly the nonblank value sent on the wire. *)
+val require_string_value : Yojson.Safe.t -> string -> string -> (unit, string) result
+
 val decode_enum :
   field:string -> (string -> 'a option) -> Yojson.Safe.t -> ('a, string) result
 

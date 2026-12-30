@@ -288,8 +288,33 @@ let preset_jobs_warnings runtime =
   | other ->
       Error (Printf.sprintf "exact_output_registry.status: unknown value %S" other)
 
+let preset_names obj key =
+  let* items = required_string_list obj key in
+  if List.exists (fun item -> String.equal (String.trim item) "") items then
+    Error (key ^ " contains a blank name")
+  else Ok items
+
+let decode_preset_saved ~name json =
+  let* () = require_write_ok json in
+  let* preset = required_object_field json "preset" in
+  let* () = require_string_value preset "name" (String.trim name) in
+  let* _ = required_nonblank_string preset "created_at" in
+  let* _ = required_string_field preset "description" in
+  let* _ = required_nonnegative_int_field preset "assignment_count" in
+  let* _ = required_nonnegative_int_field preset "lane_count" in
+  let* _ = preset_names preset "keepers" in
+  let* count = required_nonnegative_int_field preset "override_count" in
+  let* keys = preset_names preset "override_keys" in
+  if Int.equal count (List.length keys) then Ok ()
+  else Error "override_count does not match override_keys"
+
+let decode_preset_deleted ~name json =
+  let* () = require_write_ok json in
+  require_string_value json "deleted" (String.trim name)
+
 let preset_runtime_outcome rep =
   let* runtime = required_object_field rep "runtime" in
+  let* () = require_string_value runtime "effect" "runtime_commit" in
   let* status = required_nonblank_string runtime "status" in
   match status with
   | "unchanged" -> Ok Preset_runtime_unchanged
@@ -306,33 +331,38 @@ let preset_restore_skip json =
   let* reason = required_nonblank_string json "reason" in
   Ok (key, reason)
 
-let decode_preset_restore_report json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* rep =
-    match optional_object_field body "report" with
-    | Ok (Some r) -> Ok r
-    | Ok None -> Ok body
-    | Error _ as err -> err
+(* The server names the backup. Validate it as a preset name, without
+   assuming the server uses a particular reserved name. *)
+let backup_name report =
+  let* name = required_string_field report "autosave" in
+  let allowed = function
+    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '.' | '_' | '-' -> true
+    | _ -> false
   in
-  let* restored = required_nonblank_string rep "restored" in
-  let autosave =
-    match optional_string_field rep "autosave" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "_autosave"
-  in
+  if name = "" || name = "." || name = ".." || not (String.for_all allowed name)
+  then Error "invalid autosave preset name"
+  else Ok name
+
+let decode_preset_restore_report ~name json =
+  let* () = require_write_ok json in
+  let* rep = required_object_field json "report" in
+  let restored = String.trim name in
+  let* () = require_string_value rep "restored" restored in
+  let* autosave = backup_name rep in
   let* runtime_outcome = preset_runtime_outcome rep in
-  let part name =
+  let part name effect =
     let* part = required_object_field rep name in
-    let* applied = required_list_field part "applied" in
+    let* () = require_string_value part "effect" effect in
+    let* applied = preset_names part "applied" in
     let* skipped = required_list_field part "skipped" in
     let* skipped =
       decode_list (name ^ ".skipped") preset_restore_skip skipped
     in
     Ok (List.length applied, skipped)
   in
-  let* overrides_applied_count, overrides_skipped = part "prompt_overrides" in
+  let* overrides_applied_count, overrides_skipped = part "prompt_overrides" "immediate" in
   let* instructions_applied_count, instructions_skipped =
-    part "instructions"
+    part "instructions" "keeper_restart"
   in
   Ok
     {

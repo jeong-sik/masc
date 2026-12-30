@@ -447,15 +447,34 @@ describe('Settings → presets', () => {
     expect(container.querySelector('[data-testid="preset-restore-drafts"]')?.textContent).toContain('keeper.worldview')
   })
 
-  it('reads the lists again when a save answers 2xx without the preset', async () => {
-    const server = serve(() => jsonResponse({ ok: true }))
-    openPresets()
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-save-form"]')).not.toBeNull())
-    await typeInto('새 프리셋 이름', 'night')
-    const listingReads = server.reads('/api/v1/presets')
-    click('[data-testid="preset-save"]')
-    await vi.waitFor(() => expect(server.reads('/api/v1/presets')).toBeGreaterThan(listingReads))
-    expect(container.querySelector('[data-testid="preset-refusal"]')).toBeNull()
+  it.each([{ ok: true }, { ok: true, preset: manifest('other') }])(
+    'keeps the draft and refreshes without replay for an unconfirmed save %j', async answer => {
+      const server = serve(() => jsonResponse(answer))
+      openPresets()
+      await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-save-form"]')).not.toBeNull())
+      await typeInto('새 프리셋 이름', 'night')
+      await typeInto('새 프리셋 설명', 'keep me')
+      const listingReads = server.reads('/api/v1/presets')
+      click('[data-testid="preset-save"]')
+      await vi.waitFor(() => expect(server.reads('/api/v1/presets')).toBeGreaterThan(listingReads))
+      await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-refusal"]')).not.toBeNull())
+      expect(server.posts).toHaveLength(1)
+      expect(container.querySelector<HTMLInputElement>('input[aria-label="새 프리셋 이름"]')?.value).toBe('night')
+      expect(container.querySelector<HTMLInputElement>('input[aria-label="새 프리셋 설명"]')?.value).toBe('keep me')
+      expect(shellToasts.value.at(-1)?.tone).toBe('warning')
+    },
+  )
+
+  it('rejects a completed restore for a different preset without replay', async () => {
+    const server = serve(() => jsonResponse(restored('other', committedRuntime)))
+    await open('default')
+    click('[data-testid="preset-restore"]')
+    await flushUi()
+    click('[data-testid="preset-restore-go"]')
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-refusal"]')).not.toBeNull())
+    expect(container.querySelector('[data-testid="preset-restore-report"]')).toBeNull()
+    expect(server.posts).toHaveLength(1)
+    expect(shellToasts.value.at(-1)?.tone).toBe('warning')
   })
 
   it('invalidates runtime editors after a preset commits runtime.toml', async () => {

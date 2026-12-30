@@ -9,14 +9,14 @@ import { committedRuntime, manifest, restored } from './presets-wire.test-fixtur
 
 describe('presets at the wire boundary', () => {
   it('refuses words it does not know', () => {
-    expect(() => decodePresetRestored(restored('default', { status: 'partial' }))).toThrow()
+    expect(() => decodePresetRestored('default', restored('default', { status: 'partial' }))).toThrow()
   })
 
   it('reads a restore report, a committed runtime with its warnings included', () => {
-    const plain = decodePresetRestored(restored('default'))
+    const plain = decodePresetRestored('default', restored('default'))
     expect(plain.report.runtime).toEqual({ status: 'unchanged' })
     expect(plain.report.instructions.skipped).toEqual([{ key: 'muse', reason: 'keeper TOML not found' }])
-    const committed = decodePresetRestored(restored('default', committedRuntime)).report.runtime
+    const committed = decodePresetRestored('default', restored('default', committedRuntime)).report.runtime
     if (committed.status !== 'committed') throw new Error(`expected committed, got ${committed.status}`)
     expect(committed.commit).toEqual(committedRuntime.commit)
     expect(committed.commit.warnings).toEqual([{ code: 'runtime_config_lock_release_unconfirmed', detail: 'flock release returned EIO' }])
@@ -25,18 +25,35 @@ describe('presets at the wire boundary', () => {
 
   it('rejects an incomplete commit and a contradictory runtime application receipt', () => {
     const { source_revision: _revision, ...withoutRevision } = committedRuntime.commit
-    expect(() => decodePresetRestored(restored('default', {
+    expect(() => decodePresetRestored('default', restored('default', {
       ...committedRuntime, commit: withoutRevision,
     }))).toThrow('report.runtime.commit')
-    expect(() => decodePresetRestored(restored('default', {
+    expect(() => decodePresetRestored('default', restored('default', {
       ...committedRuntime, exact_output_registry: { status: 'unpublished', requires_restart: true, reason: null },
     }))).toThrow('report.runtime.exact_output_registry')
   })
 
   it('reads the save and delete answers and refuses ok:false', () => {
-    expect(decodePresetSaved({ ok: true, preset: manifest('night') }).preset.name).toBe('night')
-    expect(decodePresetDeleted({ ok: true, deleted: 'night' }).deleted).toBe('night')
-    expect(() => decodePresetSaved({ ok: false, error: 'preset night already exists' })).toThrow()
+    expect(decodePresetSaved('night', { ok: true, preset: manifest('night') }).preset.name).toBe('night')
+    expect(decodePresetDeleted('night', { ok: true, deleted: 'night' }).deleted).toBe('night')
+    expect(() => decodePresetSaved('night', { ok: false, error: 'preset night already exists' })).toThrow()
+  })
+
+  it('rejects mismatched receipts, inconsistent counts, missing backups and invalid effects', () => {
+    expect(() => decodePresetSaved('other', { ok: true, preset: manifest('night') })).toThrow()
+    expect(() => decodePresetSaved('night', { ok: true, preset: manifest('night', { override_count: 0 }) })).toThrow()
+    expect(() => decodePresetDeleted('other', { ok: true, deleted: 'night' })).toThrow()
+    expect(() => decodePresetDeleted('night', { ok: true, error: 'failed', deleted: 'night' })).toThrow()
+    const original = restored('night')
+    expect(() => decodePresetRestored('other', original)).toThrow()
+    for (const change of [
+      { autosave: undefined }, { autosave: ' ' }, { autosave: '../other' },
+      { instructions: original.report.prompt_overrides },
+      { prompt_overrides: { ...original.report.prompt_overrides, applied: [''] } },
+      { runtime: { status: 'unchanged' } },
+    ]) {
+      expect(() => decodePresetRestored('night', { ok: true, report: { ...original.report, ...change } })).toThrow()
+    }
   })
 
   it('accepts the names the server accepts', () => {

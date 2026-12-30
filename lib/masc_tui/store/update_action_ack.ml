@@ -275,7 +275,7 @@ let keeper_group_create ~now ~modal_submission_id ~group_id result (m : Model.t)
       in
       (match Msg.write_outcome err with
        | Msg.Write_refused -> next, cmds
-       | Msg.Write_applied | Msg.Write_unknown ->
+       | Msg.Write_unknown ->
            (* A 2xx GraphQL reply can itself contain an error. Only a matching
               group ID confirms creation, even if the file now exists. *)
            let next = Model.with_toast ~now ~level:Model.Toast_error label next in

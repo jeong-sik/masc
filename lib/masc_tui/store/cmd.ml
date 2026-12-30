@@ -580,7 +580,11 @@ type post_request =
       modal_submission_id : int option;
     }
   | Post_preset_save of { name : string; description : string }
-  | Post_preset_create of { name : string; description : string }
+  | Post_preset_create of {
+      submission_id : int option;
+      name : string;
+      description : string;
+    }
   | Post_preset_restore of { name : string }
   | Post_preset_delete of { name : string }
   | Post_lane_addon_declaration_save of {
@@ -1341,7 +1345,7 @@ let post_request_body = function
   | Post_prompt_override { write; _ } -> Wire_prompts.write_body write
   | Post_wiki_page { save; _ } -> Wire_wiki.wiki_save_body save
   | Post_preset_save { name; description }
-  | Post_preset_create { name; description } ->
+  | Post_preset_create { name; description; _ } ->
       Wire_presets.encode_preset_save ~name ~description
   | Post_preset_restore { name } | Post_preset_delete { name } ->
       Wire_presets.encode_preset_name ~name

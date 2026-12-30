@@ -394,8 +394,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_settings.preset_detail ~now ~name result m
   | Msg.Reply_preset_restore { name; result } ->
       Update_http_settings.preset_restore ~now ~name result m
-  | Msg.Reply_preset_mutation { label; result } ->
-      Update_reply_runtime.preset ~now ~label result m
+  | Msg.Reply_preset_mutation { submission_id; label; result } ->
+      Update_reply_runtime.preset ~now ~submission_id ~label result m
   | Msg.Reply_exact_lane_run_detail { run_id; result } ->
       Update_http_runtime.exact_lane_run_detail ~now ~run_id result m
   | Msg.Reply_goal_confirmation { goal_id; result } ->

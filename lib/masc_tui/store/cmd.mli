@@ -604,7 +604,11 @@ type post_request =
       modal_submission_id : int option;
     }
   | Post_preset_save of { name : string; description : string }
-  | Post_preset_create of { name : string; description : string }
+  | Post_preset_create of {
+      submission_id : int option;
+      name : string;
+      description : string;
+    }
   | Post_preset_restore of { name : string }
   | Post_preset_delete of { name : string }
   (* Lane Add-ons & Browser Operator *)

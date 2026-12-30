@@ -25,7 +25,6 @@ type preset_restore =
   | Restore_sent
   | Restore_failed of string
   | Restore_unknown of string
-  | Restore_unread of string
   | Restore_done of Wire_presets.preset_restore_report
 
 (* The picture the screen route last answered for a machine view (#49804).

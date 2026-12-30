@@ -255,13 +255,10 @@ let http_error_retryable = function
 
 type write_outcome =
   | Write_refused
-  | Write_applied
   | Write_unknown
 
 let write_outcome err =
   match err with
-  (* Only a 2xx answer is decoded. *)
-  | Decode_error _ -> Write_applied
   | Workspace_mismatch _
   | Transport
       ( Health.Connect_refused
@@ -273,7 +270,8 @@ let write_outcome err =
     when (status >= 400 && status < 500)
          || Option.is_some (server_starting_of_error err) ->
       Write_refused
-  (* A proxy may have written a 5xx. *)
+  (* An unreadable 2xx and a proxy's 5xx both lack a usable receipt. *)
+  | Decode_error _
   | Http_error _
   | Transport
       ( Health.Timeout
@@ -1032,6 +1030,7 @@ type http_reply =
       result : (Wire_presets.preset_restore_report, http_error) result;
     }
   | Reply_preset_mutation of {
+      submission_id : int option;
       label : Say.t;
       result : (unit, http_error) result;
     }

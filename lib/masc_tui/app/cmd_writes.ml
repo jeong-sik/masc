@@ -125,9 +125,9 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   let oauth_changed keeper label =
     say (Reply_oauth_mutation { keeper; label; result = ack () })
   in
-  let preset_changed name ~ko ~en =
+  let preset_changed ~submission_id name ~ko ~en decode =
     let label = Say.make ~ko:(ko ^ ": " ^ name) ~en:(en ^ ": " ^ name) in
-    say (Reply_preset_mutation { label; result = ack () })
+    say (Reply_preset_mutation { submission_id; label; result = read (decode ~name) })
   in
   let addon_changed instance_id ~refresh_addons ~ko ~en =
     let label = Say.make ~ko:(ko ^ ": " ^ instance_id) ~en:(en ^ ": " ^ instance_id) in
@@ -509,12 +509,18 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
         if Executor_state.sender_is_current t ~epoch ~sender then
           say (Reply_wiki_save { modal_submission_id; save; result })
       end
-  | Post_preset_save { name; _ } -> preset_changed name ~ko:"프리셋 저장" ~en:"Preset saved"
-  | Post_preset_create { name; _ } -> preset_changed name ~ko:"프리셋 생성" ~en:"Preset created"
+  | Post_preset_save { name; _ } ->
+      preset_changed ~submission_id:None name ~ko:"프리셋 저장" ~en:"Preset saved"
+        Wire_presets.decode_preset_saved
+  | Post_preset_create { name; submission_id; _ } ->
+      preset_changed ~submission_id name ~ko:"프리셋 생성" ~en:"Preset created"
+        Wire_presets.decode_preset_saved
   | Post_preset_restore { name } ->
-      let result = read Wire_presets.decode_preset_restore_report in
+      let result = read (Wire_presets.decode_preset_restore_report ~name) in
       say (Reply_preset_restore { name; result })
-  | Post_preset_delete { name } -> preset_changed name ~ko:"프리셋 삭제" ~en:"Preset deleted"
+  | Post_preset_delete { name } ->
+      preset_changed ~submission_id:None name ~ko:"프리셋 삭제" ~en:"Preset deleted"
+        Wire_presets.decode_preset_deleted
   | Post_lane_addon_declaration_save
       { mode; file_name; source_text; expected_source_revision; submission_id } ->
       let result =

@@ -6,13 +6,10 @@
 
 import type { ApiErrorKind } from '../../core'
 
-export type WriteFailure = 'applied' | 'refused' | 'unknown'
+export type WriteFailure = 'refused' | 'unknown'
 
 export function failureOutcome(kind: ApiErrorKind): WriteFailure {
   switch (kind) {
-    // Transport decodes only a 2xx answer.
-    case 'decode':
-      return 'applied'
     // The server answered that it did not do it.
     case 'unauthorized':
     case 'forbidden':
@@ -21,7 +18,8 @@ export function failureOutcome(kind: ApiErrorKind): WriteFailure {
     case 'conflict_cas':
     case 'validation':
       return 'refused'
-    // No answer, or a 5xx that a proxy may have written: the server may have done it.
+    // An unreadable 2xx or a lost answer cannot tell us what the server did.
+    case 'decode':
     case 'server':
     case 'network':
     case 'timeout':

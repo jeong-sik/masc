@@ -271,7 +271,7 @@ let restore_out t =
   | Some (name, Runtime_state.Restore_sent) -> Some name
   | Some
       ( _
-      , ( Runtime_state.Restore_asked | Runtime_state.Restore_failed _ | Runtime_state.Restore_unknown _ | Runtime_state.Restore_unread _
+      , ( Runtime_state.Restore_asked | Runtime_state.Restore_failed _ | Runtime_state.Restore_unknown _
         | Runtime_state.Restore_done _ ) )
   | None ->
       None

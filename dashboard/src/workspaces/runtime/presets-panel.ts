@@ -12,11 +12,8 @@
  *   the choice is still there after leaving the page.
  * - A restore changes prompt overrides and the `_autosave` preset, so both
  *   the preset list and the prompt catalog are read again afterwards.
- * - Transport decodes only a 2xx answer, so an answer that fails to decode is
- *   a change the server made: the lists are read again and the operator is
- *   told the answer was unreadable, not that the change failed. When no
- *   answer came back (network, timeout, a 5xx), the outcome is unknown: the
- *   lists are read again and the operator is told so.
+ * - Without a usable receipt, re-read the lists, leave the user's draft
+ *   intact and ask them to check the outcome before resubmitting.
  * - After any write the preset on screen when the answer arrives is read
  *   again, so the detail never shows what a save or restore just replaced.
  *   Refresh reads the list, that preset and the prompt catalog again, and
@@ -258,8 +255,6 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
     switch (failureOutcome(res.error.kind)) {
       case 'refused':
         return { kind: 'refused', why: `실행하지 못했습니다: ${res.error.message}` }
-      case 'applied':
-        return { kind: 'unreadable', why: `서버가 요청을 받았지만 응답을 읽지 못했습니다 (${res.error.message}). ${readNote}` }
       case 'unknown':
         return { kind: 'unknown', why: `결과를 알 수 없습니다 (${res.error.message}). ${readNote}` }
     }
@@ -268,7 +263,7 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
   const save = async (target: TakenName, replace: boolean) => {
     if (!canAccessAdmin(authSession.peek())) return
     if (!beginWrite(epoch, { target: target.name, action: '저장' })) return
-    const res = await apiMutate<PresetSaved>('POST', replace ? '/api/v1/presets' : '/api/v1/presets/create', target, { decode: decodePresetSaved })
+    const res = await apiMutate<PresetSaved>('POST', replace ? '/api/v1/presets' : '/api/v1/presets/create', target, { decode: input => decodePresetSaved(target.name, input) })
     if (epoch !== sessionEpoch.peek()) return
     if (!res.ok && res.error.kind === 'conflict_cas') {
       finishWrite(epoch, { taken: target })
@@ -282,7 +277,7 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
       pushShellToast(`${out.value.preset.name} 프리셋에 지금 상태를 ${replace ? '덮어썼습니다' : '저장했습니다'}.${out.listsRead ? '' : LISTS_UNREAD}`, 'success')
     } else {
       endUnsettled(epoch, { target: target.name, action: '저장' }, out)
-      if (out.kind !== 'unreadable') return
+      return
     }
     setName('')
     setDescription('')
@@ -293,7 +288,7 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
   const restore = async (target: string) => {
     if (!canAccessAdmin(authSession.peek())) return
     if (!beginWrite(epoch, { target, action: '복원' })) return
-    const res = await apiMutate<PresetRestored>('POST', '/api/v1/presets/restore', { name: target }, { decode: decodePresetRestored })
+    const res = await apiMutate<PresetRestored>('POST', '/api/v1/presets/restore', { name: target }, { decode: input => decodePresetRestored(target, input) })
     if (epoch !== sessionEpoch.peek()) return
     if (res.ok && res.value.report.runtime.status === 'committed') {
       announceRuntimeTomlWritten()
@@ -315,7 +310,7 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
   const remove = async (target: string) => {
     if (!canAccessAdmin(authSession.peek())) return
     if (!beginWrite(epoch, { target, action: '삭제' })) return
-    const res = await apiMutate<PresetDeleted>('POST', '/api/v1/presets/delete', { name: target }, { decode: decodePresetDeleted })
+    const res = await apiMutate<PresetDeleted>('POST', '/api/v1/presets/delete', { name: target }, { decode: input => decodePresetDeleted(target, input) })
     if (epoch !== sessionEpoch.peek()) return
     setUnreadableDelete(null)
     const out = await settle(res, false)
@@ -325,7 +320,7 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
       pushShellToast(`${out.value.deleted} 프리셋을 삭제했습니다.${out.listsRead ? '' : LISTS_UNREAD}`, 'success')
     } else {
       endUnsettled(epoch, { target, action: '삭제' }, out)
-      if (out.kind !== 'unreadable') return
+      return
     }
     setSelected(current => (current === target ? null : current))
   }

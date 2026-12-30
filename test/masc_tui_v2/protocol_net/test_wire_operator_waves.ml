@@ -917,21 +917,66 @@ let test_wave4_layer3_wire_codecs () =
         [ { Wire_presets.job = "librarian_exact"; on_now = false; lacks = None }
         ; { job = "verifier_exact"; on_now = true; lacks = Some Lacks_able_account }
         ]);
+  let decode = Wire_presets.decode_preset_restore_report ~name:"baseline" in
+  let simple = parse_json {|{
+    "ok":true,
+    "report":{
+      "restored":"baseline", "autosave":"before",
+      "prompt_overrides":{"effect":"immediate","applied":[],"skipped":[]},
+      "instructions":{"effect":"keeper_restart","applied":[],"skipped":[]},
+      "runtime":{"effect":"runtime_commit","status":"unchanged"}
+    }
+  }|} in
+  let replace key value = function
+    | `Assoc fields -> `Assoc ((key, value) :: List.remove_assoc key fields)
+    | _ -> Alcotest.fail "expected object"
+  in
+  let report = Yojson.Safe.Util.member "report" simple in
+  let changed key value = replace "report" (replace key value report) simple in
+  let names = Yojson.Safe.Util.member "instructions" report in
+  let without_backup = `Assoc (List.remove_assoc "autosave" (Yojson.Safe.Util.to_assoc report)) in
+  List.iter (fun body ->
+      Alcotest.(check bool) "no inferred restore or invented backup" true (Result.is_error (decode body)))
+    [ report; replace "ok" (`Bool false) simple; replace "error" (`String "refused") simple;
+      changed "restored" (`String "other"); replace "report" without_backup simple;
+      changed "autosave" (`String "  "); changed "autosave" (`Int 42); changed "autosave" (`String "../other");
+      changed "instructions" (replace "applied" (`List [ `Null ]) names);
+      changed "instructions" (replace "effect" (`String "immediate") names) ];
+  let actual = expect_ok "valid restore" (decode simple) in
+  Alcotest.(check string) "the server names the backup" "before" actual.autosave;
+  let save = Wire_presets.decode_preset_saved ~name:"baseline" in
+  let saved = parse_json {|{"ok":true,"preset":{"name":"baseline","description":"",
+      "created_at":"2026-10-07T02:15:46Z","override_count":1,"override_keys":["keeper.worldview"],
+      "keepers":[],"assignment_count":0,"lane_count":0}}|} in
+  let manifest = Yojson.Safe.Util.member "preset" saved in
+  let bad_count = replace "preset" (replace "override_count" (`Int 0) manifest) saved in
+  let wrong = replace "preset" (replace "name" (`String "other") manifest) saved in
+  ignore (expect_ok "save" (save saved));
+  List.iter (fun body ->
+      Alcotest.(check bool) "save requires this preset and consistent counts" true
+        (Result.is_error (save body)))
+    [ wrong; bad_count; simple; replace "success" (`Bool false) saved ];
+  let delete = Wire_presets.decode_preset_deleted ~name:"baseline" in
+  ignore (expect_ok "delete" (delete (parse_json {|{"ok":true,"deleted":"baseline"}|})));
+  Alcotest.(check bool) "another preset was deleted" true
+    (Result.is_error (delete (parse_json {|{"ok":true,"deleted":"other"}|})));
   let prep =
     expect_ok "decode_preset_restore_report"
-      (Wire_presets.decode_preset_restore_report
+      (decode
          (parse_json
             {|{
               "ok": true,
               "report": {
                 "restored": "baseline",
                 "autosave": "_autosave",
-                "prompt_overrides": { "applied": ["a"], "skipped": [] },
+                "prompt_overrides": { "effect": "immediate", "applied": ["a"], "skipped": [] },
                 "instructions": {
+                  "effect": "keeper_restart",
                   "applied": ["alpha"],
                   "skipped": [{ "key": "beta", "reason": "no keeper TOML" }]
                 },
                 "runtime": {
+                  "effect": "runtime_commit",
                   "status": "committed",
                   "commit": {
                     "durability": "unconfirmed",

@@ -927,7 +927,6 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
               ( _
               , ( Runtime_state.Restore_asked
                 | Runtime_state.Restore_failed _
-                | Runtime_state.Restore_unread _
                 | Runtime_state.Restore_done _ ) )
           | None ->
               (* The next server may hold another preset of that name. *)
@@ -1516,7 +1515,6 @@ let step_unguarded ~now (m : Model.t) msg =
           | Runtime_state.Restore_sent
           | Runtime_state.Restore_failed _
           | Runtime_state.Restore_unknown _
-          | Runtime_state.Restore_unread _
           | Runtime_state.Restore_done _ ) )
     | None ->
         next0

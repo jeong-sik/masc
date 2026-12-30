@@ -109,5 +109,9 @@ val decode_preset_detail_read :
 
 val decode_preset_detail : Yojson.Safe.t -> (preset_detail, string) result
 
+val decode_preset_saved : name:string -> Yojson.Safe.t -> (unit, string) result
+
+val decode_preset_deleted : name:string -> Yojson.Safe.t -> (unit, string) result
+
 val decode_preset_restore_report :
-  Yojson.Safe.t -> (preset_restore_report, string) result
+  name:string -> Yojson.Safe.t -> (preset_restore_report, string) result

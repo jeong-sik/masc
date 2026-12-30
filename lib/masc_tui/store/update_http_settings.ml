@@ -527,14 +527,4 @@ let preset_restore ~now ~name
                  ~ko:("복원 결과 미확인: " ^ name ^ " · 프리셋 상세를 보세요")
                  ~en:("Restore not confirmed: " ^ name ^ " · see its detail"))
               next
-          , cmds @ reads )
-      | Msg.Write_applied ->
-          let next, reads =
-            after_preset_restore ~name (Runtime_state.Restore_unread reason) next
-          in
-          ( Model.with_toast ~now ~level:Model.Toast_warning
-              (Say.make
-                 ~ko:("복원함, 답은 읽지 못함: " ^ name ^ " · 프리셋 상세를 보세요")
-                 ~en:("Restored, answer not read: " ^ name ^ " · see its detail"))
-              next
           , cmds @ reads ))

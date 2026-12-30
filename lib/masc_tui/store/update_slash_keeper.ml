@@ -733,7 +733,7 @@ let preset ~now (m : Model.t) (act : Slash.preset_action) =
           Cmd.Http_post
             {
               epoch = m.epoch;
-              req = Cmd.Post_preset_create { name; description };
+              req = Cmd.Post_preset_create { name; description; submission_id = None };
             };
         ] )
   | Slash.Preset_restore name -> Update_action_steps.restore_preset ~now ~name m

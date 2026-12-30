@@ -1603,10 +1603,28 @@
       if (error?.name === "NotAllowedError" || !retryPlayer(mySeq)) requestGesture();
     }
     if (route?.hasNext || route?.startupVideo) directStartup = window.setTimeout(failed, providers.readyMs);
-    if (repeat) scheduleCut(clock, finishInterval, updated => {
+    function followCut(updated) {
       clock = updated;
       if (directAudio !== directElement) directAudio.cutAfter(clock.end - clock.position());
-    });
+    }
+    if (repeat) scheduleCut(clock, finishInterval, followCut);
+
+    // A range can load successfully but fail to decode at the first seek.
+    // A second press would repeat the same seek. Read that station file
+    // once from the beginning and start its decoded audio at live time.
+    let recovering = false;
+    function mediaFailed(error) {
+      if (mySeq !== seq || !tuned || !directAudioActive || recovering || directAudio !== directElement) return;
+      if (!TRACK_PATH_RE.test(url) || directAudioPlaying || !directInput || ctx?.state !== "running"
+          || error?.name === "NotAllowedError" || !Number.isFinite(clock.end)
+          || !window.RadioStationAudio.canRecover(directElement)) return failed(error);
+      if (clock.position() >= clock.end) return finishInterval();
+      recovering = true;
+      releaseDirectMedia();
+      if (!directStartup) directStartup = window.setTimeout(failed, providers.readyMs);
+      scheduleCut(clock, finishInterval, followCut);
+      bufferRecording();
+    }
     const startPlay = async () => {
       if (mySeq !== seq || !tuned || !directAudioActive) return;
       const starting = directAudio;
@@ -1619,13 +1637,13 @@
           new Promise((resolve) => window.setTimeout(resolve, 1200)),
         ]);
         if (mySeq !== seq || !tuned || !directAudioActive || starting !== directAudio) return;
-        if (repeat && clock.position() >= clock.end) return finishInterval();
+        if ((repeat || recovering) && clock.position() >= clock.end) return finishInterval();
         if (ctx.state !== "running") {
           requestGesture();
           if (starting !== directElement) return;
         }
       }
-      if (repeat && clock.position() >= clock.end) return finishInterval();
+      if ((repeat || recovering) && clock.position() >= clock.end) return finishInterval();
       // An announced interlude belongs to this listener. Always start with
       // the disclosure, even if a failed provider used up part of the song.
       if (directAnnounced) {
@@ -1644,7 +1662,7 @@
           directAudio.play();
           directAudio.cutAfter(clock.end - clock.position());
         }
-        if (mySeq !== seq || !tuned || !directAudioActive) return;
+        if (mySeq !== seq || !tuned || !directAudioActive || starting !== directAudio) return;
         clearStartup();
         const remaining = clock.end - clock.position();
         if (repeat && remaining <= 0) return finishInterval();
@@ -1661,7 +1679,8 @@
         // A substitute song or another recording has already taken its place.
         youtube.replacedBy(route?.promo ? route.key : null);
       } catch (error) {
-        if (directAudioActive) failed(error);
+        if (starting === directElement) mediaFailed(error);
+        else if (starting === directAudio) failed(error);
         return;
       }
       meter.refresh();
@@ -1695,12 +1714,15 @@
       }
     };
     const canBuffer = directAnnounced?.once && directInput
-      && route.track.seconds > 0 && route.track.seconds <= 300;
-    function bufferInterval() {
+      && window.RadioStationAudio.canBuffer(route.track.seconds);
+    function bufferRecording() {
       const interval = new window.RadioStationAudio.Recording(ctx, {
         output: () => inputFor(bus),
         onRunning() {
-          if (directAudio === interval) syncIntervalCut();
+          if (directAudio !== interval) return;
+          if (!recovering) return syncIntervalCut();
+          if (!catchUpMedia(interval, clock)) return finishInterval();
+          interval.cutAfter(clock.end - clock.position());
         },
       });
       directAudio = interval;
@@ -1708,6 +1730,7 @@
       interval.load(url).then(loaded => {
         if (directAudio !== interval || mySeq !== seq || !tuned) return;
         if (loaded) startPlay();
+        else if (recovering) failed();
         else {
           releaseDirectMedia();
           stream(false);
@@ -1722,7 +1745,7 @@
       directElement.loop = repeat && !directAnnounced;
       directElement.src = url;
       directElement.onended = onEnded;
-      directElement.onerror = failed;
+      directElement.onerror = mediaFailed;
       if (directElement.readyState >= 1) return startPlay();
       function ready() {
         if (cancelDirectLoad !== cancel) return;
@@ -1734,7 +1757,7 @@
             || directElement.readyState >= 1 || ctx.state !== "running") return;
         if (clock.position() >= clock.end) return finishInterval();
         releaseDirectMedia();
-        bufferInterval();
+        bufferRecording();
       }
       function cancel() {
         directElement.removeEventListener("loadedmetadata", ready);
@@ -1752,7 +1775,7 @@
         ctx.addEventListener?.("statechange", hidden);
       }
     }
-    if (canBuffer && document.visibilityState === "hidden" && ctx.state === "running") bufferInterval();
+    if (canBuffer && document.visibilityState === "hidden" && ctx.state === "running") bufferRecording();
     else stream(canBuffer);
   }
 

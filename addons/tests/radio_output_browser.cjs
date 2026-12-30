@@ -69,13 +69,23 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
         if (this instanceof AnalyserNode && args[0] === this.context.destination) window.bus = this;
         return connect.apply(this, args);
       };
-      window.signal = () => {
+      window.signal = target => {
         if (!window.bus) return null;
         const samples = new Float32Array(window.bus.fftSize);
         window.bus.getFloatTimeDomainData(samples);
         const energy = samples.reduce((sum, x) => sum + x * x, 0);
         const cycles = samples.filter((x, i) => x > 0 && samples[i - 1] <= 0).length;
-        return { starts: window.starts, contextTime: window.bus.context.currentTime,
+        let fraction = 0;
+        if (target && energy) {
+          let sine = 0, cosine = 0;
+          for (const [index, sample] of samples.entries()) {
+            const angle = 2 * Math.PI * target * index / window.bus.context.sampleRate;
+            sine += sample * Math.sin(angle);
+            cosine += sample * Math.cos(angle);
+          }
+          fraction = 2 * (sine ** 2 + cosine ** 2) / (energy * samples.length);
+        }
+        return { starts: window.starts, contextTime: window.bus.context.currentTime, fraction,
           rms: Math.sqrt(energy / samples.length), cycles, size: samples.length, rate: window.bus.context.sampleRate };
       };
     });
@@ -186,10 +196,14 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     return (await desk.request.get(origin + "/studio/status?ch=main")).json();
   }
   const signal = page => page.evaluate(() => window.signal());
-  const expectTone = (page, hz) => page.waitForFunction(target => {
-    const s = window.signal();
-    return s && s.rms > 0 && Math.abs(s.cycles - target * s.size / s.rate) <= 1;
-  }, hz);
+  async function expectTone(page, hz) {
+    const sample = await page.waitForFunction(target => {
+      const s = window.signal(target);
+      if (s && s.rms > .001 && s.fraction > .8 && Math.abs(s.cycles - target * s.size / s.rate) <= 1) return s;
+    }, hz);
+    try { return await sample.jsonValue(); }
+    finally { await sample.dispose(); }
+  }
   try {
     await publicPage.goto(publicOrigin + "/?ch=main");
     await publicPage.waitForSelector("#air-screen:visible");
@@ -430,14 +444,17 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     // that failure instead of losing it to an unhandled read rejection.
     const recording = command("record").catch(error => error);
     await capture(desk, "simulcast");
-    await expectTone(publicPage, 2000);
-    report.independent = await signal(publicPage);
+    report.independent = await expectTone(publicPage, 2000);
     await desk.waitForSelector("#hls-sound[data-sound=unapproved]");
     await desk.waitForFunction(() => document.getElementById("hls-peak").value === -60);
     await capture(desk, "simulcast-muted");
-    await expectTone(publicPage, 1000);
-    await desk.waitForSelector("#hls-sound[data-sound=air]");
-    await desk.waitForSelector("#hls-sound[data-sound=unreadable]");
+    // Observe the independent listener and the short-lived private
+    // warning in parallel. The following speech is not the test tone.
+    [report.master] = await Promise.all([
+      expectTone(publicPage, 1000),
+      desk.waitForSelector("#hls-sound[data-sound=air]")
+        .then(() => desk.waitForSelector("#hls-sound[data-sound=unreadable]")),
+    ]);
     await publicPage.setViewportSize({ width: 1440, height: 960 });
     await publicPage.waitForFunction(() => document.getElementById("studio-screen")
       .getAttribute("aria-label")?.includes("지금은 보이는 라디오"));

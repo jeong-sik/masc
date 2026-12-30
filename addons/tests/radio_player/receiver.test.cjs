@@ -546,6 +546,121 @@ test("only the instrumental repeats and no part continues after the song", async
   assert.deepEqual(audio.plays, [0, 6]);
 });
 
+function firstSeek(t, file = {}) {
+  const requests = [];
+  const r = timedReceiver({
+    fetch: async (url, options) => {
+      requests.push({ url, ...options });
+      return { ok: true, status: 200, headers: { get: () => "24" }, arrayBuffer: async () => new ArrayBuffer(24), ...file };
+    },
+  });
+  t.after(() => r.radio.stop());
+  let reject;
+  r.audio.play = () => new Promise((_, stop) => { reject = stop; });
+  const live = (elapsed, remaining = 60 - elapsed) => ({
+    state: "live", channel: { id: "main" }, playing: { ...song(elapsed), duration: 60, remaining },
+  });
+  r.radio.sync(live(.4));
+  function decodeError() {
+    r.audio.error = { code: 3 };
+    const failed = r.audio.onerror;
+    failed();
+    // Removing the failed element's source rejects its pending play as well.
+    reject(Object.assign(new Error(), { name: "AbortError" }));
+    return failed;
+  }
+  return { ...r, requests, live, decodeError };
+}
+
+test("a failed local MP3 seek rejoins once at live time, including the time spent decoding", async t => {
+  const r = firstSeek(t);
+  assert.equal(r.audio.currentTime, .4);
+  const lateError = r.decodeError();
+  await flush();
+  assert.equal(r.requests.length, 1);
+  assert.equal(r.requests[0].url, "/track/local:sample01");
+  assert.equal(r.requests[0].redirect, "error");
+  assert.equal(r.requests[0].cache, "no-store");
+  r.advance(1.2);
+  r.decodes.shift()(speech(60));
+  await flush();
+  lateError();
+  assert.equal(r.starts.length, 1);
+  const [{ offset, source }] = r.starts;
+  assert.equal(offset, 1.6);
+  assert.equal(source.to, r.mixer.input("music"));
+  assert.equal(source.until, 59.6);
+  assert.equal(r.elements.hear.hidden, true);
+  r.radio.sync(r.live(1.6, 3));
+  assert.ok(Math.abs(source.until - 4.2) < .0001);
+  r.radio.toggleTune();
+  assert.ok(source.stopped && source.disconnected);
+  assert.equal(r.timers.size, 0);
+});
+
+test("a resumed context rejoins the live offset and retires the old recovered source", async t => {
+  const r = firstSeek(t);
+  const running = new Set();
+  r.context.addEventListener = (kind, fn) => { if (kind === "statechange") running.add(fn); };
+  r.context.removeEventListener = (kind, fn) => { if (kind === "statechange") running.delete(fn); };
+  r.decodeError();
+  await flush();
+  r.decodes.shift()(speech(60));
+  await flush();
+  r.context.state = "suspended";
+  r.advance(5);
+  r.context.state = "running";
+  for (const fn of [...running]) fn();
+  assert.equal(r.starts.length, 2);
+  assert.ok(r.starts[0].source.disconnected && r.starts[0].source.stopped);
+  assert.equal(r.starts[1].offset, 5.4);
+  assert.equal(r.starts[1].source.until, 54.6);
+  r.radio.stop();
+  assert.equal(running.size, 0);
+});
+
+test("a cancelled, expired or timed out local decode cannot start sound later", async t => {
+  for (const stop of ["tune", "station", "elapsed", "timeout"]) {
+    const r = firstSeek(t);
+    const late = r.decodeError();
+    await flush();
+    const finish = r.decodes.shift();
+    if (stop === "tune") r.radio.toggleTune();
+    if (stop === "station") r.radio.sync({ state: "waiting", channel: { id: "cinema" }, playing: null });
+    if (stop === "timeout") r.fire(8000);
+    if (stop === "elapsed") r.advance(61);
+    finish(speech(60));
+    late();
+    await flush();
+    assert.equal(r.starts.length, 0, stop);
+    assert.equal(r.requests.length, 1);
+    assert.equal(r.requests[0].signal.aborted, true, stop);
+  }
+});
+
+test("local seek recovery stays within the file and permission bounds", async t => {
+  for (const options of [{ status: 206 }, { ok: false, status: 404 },
+    { headers: { get: () => String(8 * 1024 * 1024 + 1) } }, { headers: { get: () => null } }]) {
+    let reads = 0;
+    const r = firstSeek(t, { ...options, arrayBuffer: async () => { reads++; return new ArrayBuffer(24); } });
+    r.decodeError();
+    await flush();
+    assert.equal(r.requests.length, 1);
+    assert.equal(reads, 0);
+    assert.equal(r.decodes.length, 0);
+    assert.equal(r.starts.length, 0);
+    assert.equal(r.elements.hear.hidden, false);
+  }
+  for (const [code, at, duration] of [[2, .4, 60], [4, .4, 60], [3, 0, 60], [3, .4, 301]]) {
+    const r = firstSeek(t);
+    Object.assign(r.audio, { error: { code }, currentTime: at, duration });
+    r.audio.onerror();
+    await flush();
+    assert.equal(r.requests.length, 0);
+    assert.equal(r.starts.length, 0);
+  }
+});
+
 test("muted and zero-volume media errors still select a working rendition at live time", async () => {
   for (const fault of ["local", "vault", "startup", "seek"]) {
     const { radio, audio, elements, advance, fire } = timedReceiver();

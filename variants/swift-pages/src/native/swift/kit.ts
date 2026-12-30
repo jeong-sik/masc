@@ -279,7 +279,7 @@ struct Lines: ViewModifier {
 }
 /// Words that take as many times the height of a line as they have lines. The system goes up to the next pixel for each piece of text.
 private struct Rows: Layout {
-  var line: CGFloat, down: CGFloat, apart: CGFloat?, between: CGFloat = 0
+  var line: CGFloat, down: CGFloat, apart: CGFloat? = nil, between: CGFloat = 0
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     let size = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) ?? .zero
     return CGSize(width: size.width, height: ((size.height + between) / (apart ?? line)).rounded() * line)

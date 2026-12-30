@@ -8,6 +8,7 @@ import { html } from '../../lib/html'
 import {
   Fragment,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type SyntheticEvent,
@@ -48,6 +49,8 @@ import { failureOutcome } from '../runtime/write-outcome'
 import {
   bootKeeperAction,
   deleteKeeperAction,
+  prepareKeeperDeletion,
+  type KeeperDeletionTarget,
   interruptKeeperTurnAction,
   pauseKeeperAction,
   resumeKeeperAction,
@@ -217,7 +220,8 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const [statusMessage, setStatusMessage] = useState<KeeperActionNotice | null>(null)
   const changing = useRef(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
-  const [capturedDeletePhase, setCapturedDeletePhase] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<KeeperDeletionTarget | null>(null)
+  const deleteGeneration = useRef(0)
   const [deleteConfirmName, setDeleteConfirmName] = useState('')
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const deleting = useRef(false)
@@ -239,9 +243,26 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     initialFocus: () => deleteInputRef.current,
   })
 
+  const prepareDelete = async () => {
+    const generation = ++deleteGeneration.current
+    setDeleteOpen(true)
+    setDeleteTarget(null)
+    setDeleteConfirmName('')
+    setDeleteError(null)
+    const target = await prepareKeeperDeletion(keeper.name, keeper.phase)
+    if (!mountedRef.current || generation !== deleteGeneration.current) return
+    if (target.ok) setDeleteTarget(target.value)
+    else setDeleteError(target.error.message)
+  }
+
+  useEffect(() => {
+    if (deleteTarget) deleteInputRef.current?.focus()
+  }, [deleteTarget])
+
   const closeDeleteModal = () => {
+    deleteGeneration.current++
     setDeleteOpen(false)
-    setCapturedDeletePhase(null)
+    setDeleteTarget(null)
     setDeleteConfirmName('')
     setDeleteError(null)
   }
@@ -272,6 +293,14 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const canAdminLifecycle = canAdminOperatorKeeper(keeper.ownership, session)
   const canEmergencyShutdown = canShutdownKeeper(keeper.ownership, session)
   const epoch = sessionEpoch.value
+  // Even if the second path read outlives this dialog, it cannot submit
+  // for a closed dialog, another Keeper or a changed lifecycle phase.
+  const liveDeletion = useRef<KeeperDeletionTarget | null>(null)
+  useLayoutEffect(() => {
+    liveDeletion.current = canAdminLifecycle && !pending && deleteTarget?.name === keeper.name
+      && deleteTarget.phase === keeper.phase && deleteTarget.epoch === epoch ? deleteTarget : null
+    return () => { liveDeletion.current = null }
+  }, [keeper.name, keeper.phase, canAdminLifecycle, pending, epoch, deleteTarget])
   const approvalModesObs = resourceCache.observe<KeeperToolApprovalModesData>(TOOL_APPROVAL_MODES_KEY).value
   const names = callNames.value
   const identityConnections = readKeeperIdentityConnections()
@@ -373,10 +402,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
           danger: true,
           separatorBefore: !canEmergencyShutdown && canInterruptTurn && booted && keeper.active_turn === null,
           disabled: busyAction !== null || pending,
-          onSelect: () => {
-            setCapturedDeletePhase(keeper.phase)
-            setDeleteOpen(true)
-          },
+          onSelect: () => void prepareDelete(),
         }]
       : []),
   ]
@@ -428,7 +454,9 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     const cur = authSession.peek()
     if (!canAdminOperatorKeeper(keeper.ownership, cur) || pending || deleting.current || changing.current) return
     const targetKeeper = keeper.name
-    if (deleteConfirmName.trim() !== targetKeeper) return
+    if (!deleteTarget || liveDeletion.current !== deleteTarget
+      || deleteConfirmName.trim() !== targetKeeper) return
+    const generation = deleteGeneration.current
     const startEpoch = currentSessionEpoch()
     const remember = captureDeletionDrafts(targetKeeper, keeperChatDraftScope(keeper, cur, startEpoch), startEpoch)
     deleting.current = true
@@ -436,12 +464,16 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     setStatusMessage(null)
     setDeleteError(null)
     try {
-      const res = await deleteKeeperAction(targetKeeper)
+      const res = await deleteKeeperAction(deleteTarget, () =>
+        mountedRef.current && deleteGeneration.current === generation && liveDeletion.current === deleteTarget)
       if (!isEpochCurrent(startEpoch)) return
       if (!res.ok) {
         if (failureOutcome(res.error.kind) !== 'refused') unconfirmedDeletion(targetKeeper)
         if (!mountedRef.current) return
         setBusyAction(null)
+        if (generation !== deleteGeneration.current) return
+        setDeleteTarget(null)
+        setDeleteConfirmName('')
         const msg = failureOutcome(res.error.kind) === 'refused'
           ? `삭제 거절 · ${res.error.message}`
           : '삭제 접수 여부를 확인할 수 없습니다. 다시 보내기 전에 삭제 기록을 확인하세요.'
@@ -489,15 +521,21 @@ export function KeeperHeader(props: KeeperHeaderProps) {
         <ul>
           ${PURGE_ARTIFACTS.map((item) => html`<li key=${item}>${item}</li>`)}
         </ul>
+        ${deleteTarget ? html`
+          <p className="ov-sub">작업 공간 <code>${deleteTarget.workspace.base_path}</code> · MASC <code>${deleteTarget.workspace.masc_root}</code></p>
+        ` : deleteError
+          ? html`<button type="button" className="btn-ghost" onClick=${() => void prepareDelete()}>삭제 대상 다시 확인</button>`
+          : html`<p role="status">삭제할 작업 공간을 확인하고 있습니다.</p>`}
         <${TargetLockedAction}
           target=${{
-            workspaceId: activeWorkspaceId.value,
-            keeper: keeper.name,
-            requestId: `purge:${keeper.name}`,
-            revision: capturedDeletePhase ?? keeper.phase,
+            workspaceId: deleteTarget?.workspaceId ?? activeWorkspaceId.value,
+            keeper: deleteTarget?.name ?? keeper.name,
+            requestId: `purge:${deleteTarget?.name ?? keeper.name}`,
+            revision: (deleteTarget ? deleteTarget.phase : keeper.phase) ?? 'unknown',
           }}
-          currentRevision=${keeper.phase}
-          onRefresh=${() => setCapturedDeletePhase(keeper.phase)}
+          lockedEpoch=${deleteTarget?.epoch}
+          currentRevision=${keeper.phase ?? 'unknown'}
+          onRefresh=${() => void prepareDelete()}
         >
           <input
             ref=${deleteInputRef}
@@ -505,6 +543,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
             className="kp-input"
             placeholder=${`확인하려면 "${keeper.name}" 입력`}
             aria-label="삭제 확인 Keeper 이름"
+            disabled=${!deleteTarget || deleteTarget.name !== keeper.name || busyAction !== null}
             value=${deleteConfirmName}
             onInput=${(e: SyntheticEvent) => setDeleteConfirmName((e.currentTarget as HTMLInputElement).value)}
             onKeyDown=${(e: ReactKeyboardEvent) => {
@@ -518,7 +557,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
           <button
             type="button"
             className="kp-btn-danger"
-            disabled=${deleteConfirmName.trim() !== keeper.name || busyAction !== null}
+            disabled=${!deleteTarget || deleteTarget.name !== keeper.name || deleteConfirmName.trim() !== keeper.name || busyAction !== null}
             onClick=${() => void handleConfirmDelete()}
           >
             영구 삭제 실행

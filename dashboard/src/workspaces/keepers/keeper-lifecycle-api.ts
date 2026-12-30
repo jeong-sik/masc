@@ -1,12 +1,14 @@
 /** Start, stop, pause, interrupt, clear and delete a Keeper. */
 
-import { authSession, canWriteWorkspaceContent, sessionEpoch } from '../../core/auth'
-import { err, type Result } from '../../lib/result'
-import { readWorkspacePrecondition, type ExpectedWorkspace } from '../work/types'
+import { activeWorkspaceId, authSession, canManageWorkspaceContent, canWriteWorkspaceContent, sessionEpoch } from '../../core/auth'
+import { err, ok, type Result } from '../../lib/result'
+import { fetchDashboardShellPaths } from '../../api/dashboard-shell-paths'
+import type { ExpectedWorkspace } from '../work/types'
 import { apiMutate, type ApiError } from '../../core/transport'
 import { decodeKeeperPurgeResponse, type KeeperPurgeResponse } from '../../api/keeper-deletions'
 import { isUuid, randomUuid } from '../../lib/uuid'
 import { failureOutcome } from '../runtime/write-outcome'
+import type { KeeperRosterItem } from './types'
 import { decodeKeeperReceipt, type KeeperCommand, type KeeperReceipt } from './keeper-lifecycle-receipt'
 
 // Keep the original operation through lost replies and header remounts.
@@ -14,25 +16,47 @@ import { decodeKeeperReceipt, type KeeperCommand, type KeeperReceipt } from './k
 const resumes = new Map<string, { operation: string; scope: string }>()
 sessionEpoch.subscribe(() => resumes.clear())
 
+interface ControlTarget {
+  readonly epoch: number
+  readonly actor: string
+  readonly workspaceId: string
+  readonly sessionWorkspaceId: string
+  readonly reportedWorkspaceId: string | undefined
+  readonly workspace: ExpectedWorkspace
+}
+
+export interface KeeperDeletionTarget extends ControlTarget {
+  readonly name: string
+  readonly phase: KeeperRosterItem['phase']
+}
+
 // Keep the final session check and the send in the same turn. A read failure
 // here means no write was submitted, even when the read itself timed out.
 async function inWorkspace<T>(
-  send: (workspace: ExpectedWorkspace, actor: string) => Promise<Result<T, ApiError>>,
+  send: (target: ControlTarget) => Promise<Result<T, ApiError>>,
 ): Promise<Result<T, ApiError>> {
   const unavailable = () => err<ApiError>({
     kind: 'validation', code: 'workspace_unavailable', status: null, retryable: false,
     message: '현재 계정과 작업 공간을 확인할 수 없어 요청을 보내지 않았습니다. 화면을 새로 고쳐 주세요.',
   })
   const epoch = sessionEpoch.peek()
+  const workspaceId = activeWorkspaceId.peek()
   const before = authSession.peek()
   if (before.kind !== 'signed_in' || !canWriteWorkspaceContent(before)) return unavailable()
-  const target = await readWorkspacePrecondition().catch(() => null)
+  // Confirming a purge needs the effective paths again, even before a
+  // workspace notice arrives. Skip the shared precondition's cache.
+  const target = await fetchDashboardShellPaths().catch(() => null)
   const live = authSession.peek()
-  if (!target?.ok || !target.value.base_path.startsWith('/') || !target.value.masc_root.startsWith('/')
+  if (!target?.ok || !target.value.effective_base_path.startsWith('/') || !target.value.effective_masc_root.startsWith('/')
+    || workspaceId !== activeWorkspaceId.peek()
     || epoch !== sessionEpoch.peek() || live.kind !== 'signed_in' || !canWriteWorkspaceContent(live)
     || before.accountId !== live.accountId || before.workspaceId !== live.workspaceId
     || before.reportedWorkspaceId !== live.reportedWorkspaceId || before.role !== live.role) return unavailable()
-  return send(target.value, live.accountId)
+  return send({
+    epoch, workspaceId, actor: live.accountId,
+    sessionWorkspaceId: live.workspaceId, reportedWorkspaceId: live.reportedWorkspaceId,
+    workspace: { base_path: target.value.effective_base_path, masc_root: target.value.effective_masc_root },
+  })
 }
 
 function payload(name: string, command: KeeperCommand) {
@@ -56,7 +80,7 @@ type Change = Exclude<KeeperCommand, { action: 'interrupt' | 'resume' }> | { act
 
 function change(name: string, requested: Change) {
   const prior = resumes.get(name)
-  return inWorkspace(async (workspace, actor) => {
+  return inWorkspace(async ({ workspace, actor }) => {
     const scope = JSON.stringify([actor, workspace.base_path, workspace.masc_root])
     let pinned = prior
     let command: KeeperCommand
@@ -113,12 +137,27 @@ export async function interruptKeeperTurnAction(name: string, token: string) {
   })
 }
 
-export function deleteKeeperAction(name: string) {
-  return inWorkspace(workspace => apiMutate<KeeperPurgeResponse>('POST', '/api/v1/dashboard/agents/purge', {
-    agent_name: name,
-    expected_target_kind: 'keeper',
-    expected_workspace: workspace,
-  }, { decode: raw => decodeKeeperPurgeResponse(raw, name) }))
+export function prepareKeeperDeletion(name: string, phase: KeeperRosterItem['phase']) {
+  return inWorkspace<KeeperDeletionTarget>(async target => ok({ ...target, name, phase }))
+}
+
+export function deleteKeeperAction(target: KeeperDeletionTarget, stillConfirmed: () => boolean) {
+  return inWorkspace<KeeperPurgeResponse>(async current => {
+    if (!stillConfirmed() || !canManageWorkspaceContent(authSession.peek())
+      || current.actor !== target.actor || current.epoch !== target.epoch
+      || current.workspaceId !== target.workspaceId || current.sessionWorkspaceId !== target.sessionWorkspaceId
+      || current.reportedWorkspaceId !== target.reportedWorkspaceId
+      || current.workspace.base_path !== target.workspace.base_path
+      || current.workspace.masc_root !== target.workspace.masc_root) {
+      return err({ kind: 'validation', code: 'target_changed', status: null, retryable: false,
+        message: '삭제 대상이나 작업 공간이 바뀌었습니다. 대상을 다시 확인해 주세요.' })
+    }
+    return apiMutate<KeeperPurgeResponse>('POST', '/api/v1/dashboard/agents/purge', {
+      agent_name: target.name,
+      expected_target_kind: 'keeper',
+      expected_workspace: target.workspace,
+    }, { decode: raw => decodeKeeperPurgeResponse(raw, target.name) })
+  })
 }
 
 export function clearKeeperHistoryAction(name: string, reason: string) {

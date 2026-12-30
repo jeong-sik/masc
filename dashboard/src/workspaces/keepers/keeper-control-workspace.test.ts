@@ -5,7 +5,7 @@ import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
 import {
-  bootKeeperAction, clearKeeperHistoryAction, deleteKeeperAction, pauseKeeperAction,
+  bootKeeperAction, clearKeeperHistoryAction, deleteKeeperAction, pauseKeeperAction, prepareKeeperDeletion,
   resetKeeperAction, resumeKeeperAction, shutdownKeeperAction,
 } from './keeper-lifecycle-api'
 import { setUpKeeperScreens } from './keeper-screens.test-fixture'
@@ -33,7 +33,9 @@ describe('Keeper controls in the current workspace', () => {
     await shutdownKeeperAction('alpha')
     await clearKeeperHistoryAction('alpha', 'operator')
     await resetKeeperAction('alpha')
-    await deleteKeeperAction('alpha')
+    const target = await prepareKeeperDeletion('alpha', 'offline')
+    if (!target.ok) throw new Error(target.error.message)
+    await deleteKeeperAction(target.value, () => true)
     const expected_workspace = { base_path: '/active', masc_root: '/active/.masc' }
     expect(calls).toEqual([
       { path: '/api/v1/keepers/alpha/boot', body: { expected_workspace } },
@@ -62,7 +64,7 @@ describe('Keeper controls in the current workspace', () => {
         }
         return workspacePathsReply('/old')
       })
-      const result = condition === 'relative' ? await deleteKeeperAction('alpha') : await resetKeeperAction('alpha')
+      const result = condition === 'relative' ? await prepareKeeperDeletion('alpha', 'offline') : await resetKeeperAction('alpha')
       expect(result).toMatchObject({ ok: false, error: { kind: 'validation', code: 'workspace_unavailable' } })
       expect(calls).toEqual([])
     },

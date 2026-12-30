@@ -169,8 +169,33 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     return desk.locator("#return-playback video").elementHandle();
   }
 
-  async function automaticPicture() {
+  async function pictureModules() {
+    // Discover the full transitive import graph in a fresh context with no
+    // hints. A changed dependency should not quietly add a round trip.
     const page = await open(publicOrigin);
+    try {
+      await page.goto(publicOrigin + "/?ch=main");
+      await page.waitForSelector("#air-screen:visible");
+      const paths = [];
+      page.on("request", request => {
+        const url = new URL(request.url());
+        if (url.origin === publicOrigin && request.resourceType() === "script") paths.push(url.pathname);
+      });
+      await page.evaluate(async () => { await import("/air_screen.mjs"); });
+      assert(paths.includes("/air_screen.mjs"));
+      return paths.sort();
+    } finally {
+      await page.close();
+    }
+  }
+
+  async function automaticPicture(modules) {
+    const page = await open(publicOrigin);
+    const early = [];
+    page.on("request", request => {
+      const path = new URL(request.url()).pathname;
+      if (modules.includes(path)) early.push(path);
+    });
     // Hold the station and the final painting dependency independently.
     // A listener can still cancel before a single pixel has arrived.
     let configure, paint;
@@ -185,7 +210,15 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
         Boolean(document.createElement("link").relList.supports?.("modulepreload")));
       if (!supported) configure();
       await drawing;
-      if (supported) assert(await page.isHidden("#air-screen"));
+      if (supported) {
+        const hints = await page.evaluate(() => Array.from(document.querySelectorAll("link[rel=modulepreload]"),
+          link => new URL(link.href).pathname));
+        assert.deepEqual(hints.sort(), modules);
+        await Promise.all(modules.filter(path => !early.includes(path))
+          .map(path => page.waitForRequest(publicOrigin + path)));
+        assert.deepEqual(early.slice().sort(), modules);
+        assert(await page.isHidden("#air-screen"));
+      }
       configure();
       const toggle = page.locator("#air-screen");
       await page.click("#air-screen[aria-pressed=true]");
@@ -198,7 +231,8 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
       assert.equal(await toggle.getAttribute("aria-pressed"), "false");
       await toggle.click();
       await page.waitForSelector("#studio-screen[aria-label]:visible");
-      report.automatic = { supported, starts: await page.evaluate(() => window.starts) };
+      assert.deepEqual(early.sort(), modules);
+      report.automatic = { supported, modules, starts: await page.evaluate(() => window.starts) };
       assert.equal(report.automatic.starts, 0);
     } finally {
       configure();
@@ -259,11 +293,12 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     finally { await sample.dispose(); }
   }
   try {
-    await automaticPicture();
+    const modules = await pictureModules();
+    await automaticPicture(modules);
     const pictureRequests = [];
     publicPage.on("request", request => {
       const file = new URL(request.url()).pathname;
-      if (/^\/(air_screen|art|booth|director|frame|layers)\.(js|mjs)$/.test(file)) pictureRequests.push(file);
+      if (modules.includes(file)) pictureRequests.push(file);
     });
     await publicPage.goto(publicOrigin + "/?ch=main");
     await publicPage.waitForSelector("#air-screen:visible");
@@ -282,7 +317,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await publicPage.waitForSelector("#studio-screen[aria-label]:visible");
     report.firstPublicFrameMs = Math.round(performance.now() - first);
     report.pictureRequests = pictureRequests;
-    assert.equal(pictureRequests.length, new Set(pictureRequests).size);
+    assert.deepEqual(pictureRequests.slice().sort(), modules);
     report.canvas = await publicPage.locator("#studio-screen").evaluate(el => [el.width, el.height]);
     assert.deepEqual(report.canvas, [1920, 1080]);
     await capture(publicPage, "visual-receiver");

@@ -889,6 +889,73 @@ sha256="{digest}"
         self.assertIn(credit["note"], intro["text"])
         self.assertEqual((await self.boundary())["track_id"], self.track["id"])
 
+    async def test_only_confident_youtube_siblings_become_recording_links(self):
+        from search import Videos
+        from test_radio_canonical_recordings import ScriptedProgram
+
+        track_id = "apple:82797334"
+        video_id = "DCCWVk1fgpY"
+        video = {"id": video_id, "artist": "Suzanne Vega",
+                 "title": "Tom's Diner (Live At Royal Albert Hall/1986)",
+                 "raw_title": "Suzanne Vega - Tom's Diner (Live At Royal Albert Hall/1986)",
+                 "channel": "Suzanne Vega", "seconds": 158}
+        for tier in ("tier_2", "tier_swapped", "tier_1", "tier_isrc"):
+            with self.subTest(tier=tier):
+                store = RadioStore(self.home / tier)
+                self.addCleanup(store.close)
+                store.upsert_track(
+                    track_id=track_id, source=TrackSource.APPLE_MUSIC, artist="Suzanne Vega",
+                    title="Tom's Diner (Live in Amagansett, New York 8/29/03)", seconds=203,
+                    isrc="USA6W0522013",
+                )
+                search = TrackSearcher(
+                    store, yt_dlp="yt-dlp", allow_youtube=True, allow_live_network=True,
+                    recording_decider=ScriptedProgram({video_id: tier}),
+                )
+                expected = {track_id, video_id} if tier in ("tier_1", "tier_isrc") else {track_id}
+                with patch.object(search, "_fetch_youtube_candidates", return_value=Videos([video])):
+                    bundle = await search.resolve_track_bundle_async(track_id, country="KR", force=True)
+                self.assertEqual({item["id"] for item in bundle}, expected)
+                self.assertEqual(store.get_resolution(track_id)["status"],
+                                 "resolved" if video_id in expected else "single_source")
+
+    async def test_station_introduction_strips_upload_packaging(self):
+        self.track = self.store.upsert_track(
+            track_id=self.track["id"], source=TrackSource.YOUTUBE, seconds=221,
+            artist="Mariya Takeuchi「September」▼Concert tickets on sale▼See the description",
+            title="Exit Music (For A Film) (Live in London) (Official Lyric Video) lyrics",
+            channel="Example Records",
+        )
+        await self.history()
+        await self.gap()
+        intro = await self.boundary()
+        self.assertIn("Mariya Takeuchi, Exit Music (For A Film) (Live in London).", intro["text"])
+
+    async def test_station_does_not_announce_a_channel_fallback(self):
+        self.track = self.store.upsert_track(
+            track_id=self.track["id"], source=TrackSource.YOUTUBE, seconds=221,
+            artist="Example Records", title="September (Official Audio)",
+            channel="Example Records",
+        )
+        await self.history()
+        await self.gap()
+        self.assertIsNone(self.air.reserve.hint(self.air, "main", self.now))
+        self.assertEqual((await self.boundary())["title"], "bumper")
+
+    async def test_station_uses_a_matching_credit_for_a_channel_fallback(self):
+        self.track = self.store.upsert_track(
+            track_id=self.track["id"], source=TrackSource.YOUTUBE, seconds=221,
+            artist="Example Records", title="September (Official Audio)",
+            channel="Example Records",
+        )
+        await self.history()
+        self.configure(credits={self.track["id"]: {
+            "match": "Example Records - September (Official Audio)",
+            "artist": "Mariya Takeuchi", "title": "September",
+        }})
+        await self.gap()
+        self.assertIn("Mariya Takeuchi, September.", (await self.boundary())["text"])
+
     async def test_changed_catalog_label_cannot_speak_a_stale_credit(self):
         await self.history()
         self.configure(credits={self.track["id"]: {"match": "Different artist - Different song",

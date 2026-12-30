@@ -37,6 +37,8 @@ CHART_SIZE = {"width": 640, "height": 360}
 NUMBER = re.compile(r"(?P<sign>[-+]?)(?P<whole>0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)(?:\.(?P<part>\d+))?(?P<percent>%?)")
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 DAY_SHAPE = "yyyy-mm-dd"
+# Every digit a number has. XlsxWriter would tie a bare General to the first cell's shape.
+PLAIN_SHAPE = "General;-General"
 # A postal code or a phone number: its zero is part of the name.
 CODE = re.compile(r"0\d+")
 
@@ -177,11 +179,32 @@ def plottable(sheet: Sheet, values: list[list[Value]]) -> bool:
 
 def axis_shapes(sheet: Sheet, values: list[list[Value]]) -> tuple[str, str]:
     """How a chart writes the names and the amounts of its table on the axes."""
-    days = all(isinstance(values[row][0], date) for row in sheet.body)
+    names = {shape_of(values[row][0]) for row in sheet.body}
     amounts = [cell for row in sheet.body for cell in values[row][1:] if isinstance(cell, Number)]
-    # The largest amount is the one that needs its commas.
-    largest = max(amounts, key=lambda amount: abs(amount.value), default=None)
-    return DAY_SHAPE if days else "General", largest.shape if largest else "General"
+    return names.pop() if len(names) == 1 else "General", amount_shape(amounts)
+
+
+def shape_of(value: Value) -> str:
+    match value:
+        case Number(_, shape):
+            return shape
+        case date():
+            return DAY_SHAPE
+        case str():
+            return "General"
+
+
+def amount_shape(amounts: list[Number]) -> str:
+    """One shape for the marks of an axis, which stand between the amounts of the table."""
+    shares = ["%" in amount.shape for amount in amounts]
+    commas = any("," in amount.shape for amount in amounts)
+    if any(shares) != all(shares) or not (any(shares) or commas):
+        return PLAIN_SHAPE
+    values = [amount.value * 100 if any(shares) else amount.value for amount in amounts]
+    spread = max(values) - min(values) or max(values)
+    # About ten marks cover the spread, so they need one digit below its first.
+    decimals = max(0, 1 - spread.adjusted())
+    return ("#,##0" if commas else "0") + ("." + "0" * decimals if decimals else "") + ("%" if any(shares) else "")
 
 
 class Writer:

@@ -150,9 +150,13 @@ let standing ~rests passed =
   else Not_every_slot_resting
 ;;
 
-(* The move to the called slot is recorded while its seat is held, so a
-   raise there returns the seat as a raise in the visit does. *)
-let visit_called ~visit ~on_advance ~last_failure choice =
+type ('value, 'failure, 'stop) admission =
+  | Held_after_wait of float
+  | Step_ended of ('value, 'failure, 'stop) visit_end
+
+(* The check and the move both run under the grant. A raise in either
+   returns the seat just as a raise in the visit does. *)
+let visit_called ~stated_until ~visit ~on_advance ~last_failure choice =
   let next = choice.called.slot in
   let run () =
     match last_failure with
@@ -163,8 +167,12 @@ let visit_called ~visit ~on_advance ~last_failure choice =
        | Error stop -> Stop stop)
   in
   match choice.seat with
-  | None -> run ()
-  | Some seat -> Fun.protect ~finally:(fun () -> Provider_admission.release_seat seat) run
+  | None -> Step_ended (run ())
+  | Some seat ->
+    Fun.protect ~finally:(fun () -> Provider_admission.release_seat seat) (fun () ->
+      match stated_until next with
+      | None -> Step_ended (run ())
+      | Some until -> Held_after_wait until)
 ;;
 
 let walk
@@ -209,7 +217,7 @@ let walk
     | [] -> Exhausted { passed = List.rev passed; standing = standing ~rests passed }
     | (first :: rest) as offered ->
       (* Observe the walk's own decisions, without asking about each
-         candidate's standing or resolving its seat a second time. *)
+         candidate's standing or resolving its seat again for the report. *)
       let describe report queues =
         let held_count =
           List.fold_left (fun n -> function Held _ -> n + 1 | Failed _ -> n) 0 passed
@@ -217,8 +225,21 @@ let walk
         let postponed_count = List.length ready + List.length resting - List.length offered in
         report (map_wait (fun placed -> placed.slot) { queues; held_count; postponed_count })
       in
+      (* The admission callback runs exactly when the offer has no free
+         seat, before queuing. The grant can come much later. *)
+      let waited = ref false in
+      let before_wait queues =
+        waited := true;
+        Option.iter (fun report -> describe report queues) on_wait
+      in
+      let stated_until slot =
+        if !waited then
+          Runtime_candidate_standing.stated_until ~now:(now ())
+            ~quota_scope_of ~candidate_backpressure_of slot
+        else None
+      in
       let choice, stopped =
-        match choose_or_stop ~seats ~on_wait:(Option.map describe on_wait) ~await_stop first rest with
+        match choose_or_stop ~seats ~on_wait:(Some before_wait) ~await_stop first rest with
         | Next_call choice -> choice, None
         | Next_stop stop -> { called = first; full = []; seat = None }, Some stop
       in
@@ -232,12 +253,12 @@ let walk
       let after visit_end =
         Law.after_visit same_place remaining held choice.called choice.full visit_end
       in
-      let visit_end =
+      let admission =
         match stopped with
-        | Some stop -> Stop stop
+        | Some stop -> Step_ended (Stop stop)
         | None ->
-          (match visit_called ~visit ~on_advance ~last_failure choice with
-           | visit_end -> visit_end
+          (match visit_called ~stated_until ~visit ~on_advance ~last_failure choice with
+           | admission -> admission
            | exception raised ->
              (* A visit that is cut ends the walk too. Nothing else tells the
                 lane's run why the walk had gone past the busy slots. *)
@@ -245,22 +266,30 @@ let walk
              List.iter on_pass (as_full choice.full);
              Printexc.raise_with_backtrace raised backtrace)
       in
-      let decided =
-        match after visit_end with
-        | Law.Goes_on (failure, _ :: _) as goes_on ->
-          (* The call is over and slots remain. The caller hears so here,
-             because the next step may wait for a seat without a limit. *)
-          (match on_failed ~failed:failure with
-           | Ok () -> goes_on
-           | Error stop -> after (Stop stop))
-        | (Law.Goes_on (_, []) | Law.Answered _ | Law.Stopped _) as ended -> ended
-      in
-      (match decided with
-       | Law.Answered (value, busy) -> Answered { slot; value; passed = ended_past busy }
-       | Law.Stopped (stop, busy) -> Stopped { slot; stop; passed = ended_past busy }
-       | Law.Goes_on (failure, remaining) ->
-         let passed = pass passed (Failed { slot; failure }) in
-         step ~remaining ~last_failure:(Some failure) ~passed)
+      match admission with
+      | Held_after_wait until ->
+        let passed = pass passed (Held { slot; until }) in
+        let remaining =
+          List.filter (fun p -> not (Law.spent same_place held choice.called p)) remaining
+        in
+        step ~remaining ~last_failure ~passed
+      | Step_ended visit_end ->
+        let decided =
+          match after visit_end with
+          | Law.Goes_on (failure, _ :: _) as goes_on ->
+            (* The call is over and slots remain. The caller hears so here,
+               because the next step may wait for a seat without a limit. *)
+            (match on_failed ~failed:failure with
+             | Ok () -> goes_on
+             | Error stop -> after (Stop stop))
+          | (Law.Goes_on (_, []) | Law.Answered _ | Law.Stopped _) as ended -> ended
+        in
+        (match decided with
+         | Law.Answered (value, busy) -> Answered { slot; value; passed = ended_past busy }
+         | Law.Stopped (stop, busy) -> Stopped { slot; stop; passed = ended_past busy }
+         | Law.Goes_on (failure, remaining) ->
+           let passed = pass passed (Failed { slot; failure }) in
+           step ~remaining ~last_failure:(Some failure) ~passed)
   in
   step
     ~remaining:(List.mapi (fun place slot -> { place; slot }) slots)

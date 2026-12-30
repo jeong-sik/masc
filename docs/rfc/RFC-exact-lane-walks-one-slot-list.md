@@ -191,7 +191,7 @@ resting slot =
 **정렬.**
 1. 적힌 순서에서 시작한다. hard cut 뒤 `order = "random_entry"` 인 lane 은 걷기마다 뽑은 슬롯에서 한 바퀴 돈 순서에서 시작한다(`RFC-a-lane-is-a-ring-of-slots-and-its-order-picks-where-a-walk-enters` §3.5).
 2. Keeper 선호 순서를 입힌다. 선호 저장소는 id 로 읽으므로 CLI id 도 받는다.
-3. provider 가 말한 시각(quota scope 의 리셋, 그 slot 이 받은 Retry-After) 전의 slot 은 이번 걸음에서 부르지 않는다. 목록에는 남는다(`Runtime_candidate_standing.split_exact`).
+3. provider 가 말한 시각(quota scope 의 리셋, 그 slot 이 받은 Retry-After) 전의 slot 은 이번 걷기에서 부르지 않는다. `Held`로 기록하고 남은 후보에서 뺀다(`Runtime_candidate_standing.split_exact`).
 4. masc 가 정한 쉼은 안정 분할(stable partition)로 뒤로 보낸다. 쉬지 않는 slot 이 적힌 순서대로 먼저, 쉬는 slot 이 적힌 순서대로 뒤에 온다.
 5. 쉬는 slot 은 쉬지 않는 slot 이 이 걸음에 하나도 남지 않았을 때만 고른다(3.6, Q10).
 6. 걸음마다 남은 slot 을 다시 정렬한다.
@@ -215,7 +215,7 @@ LiteLLM 은 cooldown 중인 deployment 를 후보에서 잠시 뺀다. masc 는 
 0. 고르는 대상은 쉬지 않는 slot 이다. 쉬지 않는 slot 이 하나도 남지 않았을 때만 쉬는 slot 이 대상이 된다. 남지 않았다는 것은 모두 불러서 실패했거나 처음부터 없었다는 뜻이다(Q10).
 1. 대상의 앞에서부터, 기다리지 않고 자리를 받을 수 있는 첫 slot 을 부른다. 「기다리지 않고」는 빈 자리가 있고 그 줄에 앞선 요청이 없다는 뜻이다.
 2. 그 앞의 slot 은 바쁠 뿐이다. 아무것도 묻지 않았으므로 남겨 둔다. 부른 slot 이 실패하면 남은 slot 에서 다시 고른다. 부른 slot 이 답하거나 걷기를 멈추면 그때 `Seats_full` 로 적는다. 부르는 도중에 걷기가 끊겨도 run 기록에 그렇게 적는다.
-3. 대상이 모두 꽉 찼으면 대상의 줄에 같이 선다. 쉬는 slot 의 자리가 비어 있어도 그 slot 은 부르지 않는다. 각 줄에는 그 요청의 admission class 로 선다. 처음 자리를 받은 slot 을 부른다.
+3. 대상이 모두 꽉 찼으면 대상의 줄에 같이 선다. 쉬는 slot 의 자리가 비어 있어도 그 slot 은 부르지 않는다. 각 줄에는 그 요청의 admission class 로 선다. 처음 자리를 받은 slot 에 대해 `Runtime_candidate_standing.stated_until`로 제공자가 정한 시각을 다시 확인한다. 기다리는 동안 다른 요청이 알린 시각이 아직 지나지 않았으면 자리를 돌려주고 그 위치만 `Held`로 기록한다. 앞에서 바빴던 후보를 포함해 남은 목록에서 다시 고른다. 호출과 `on_advance`가 없으므로 다음 이동에는 마지막 실제 실패를 쓴다. 제공자가 시각을 주지 않았거나 그 시각에 도달했으면 받은 자리에서 호출한다.
 4. 받은 자리는 그 걸음이 끝날 때 돌려준다. 걷기가 그 slot 에 닿기 전에 끝나면 walker 가 돌려준다.
 
 규칙 0 은 2026-12-07 에 더했다. 그 전에는 쉬는 slot 도 맨 뒤에서 같이 골랐다.

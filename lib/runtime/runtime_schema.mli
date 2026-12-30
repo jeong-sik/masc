@@ -839,6 +839,9 @@ val empty_media_overrides : media_overrides
 val runtime_of_seat : media_overrides -> media_seat -> string option
 (** The runtime the seat calls: the first of its step. *)
 
+val shows_seat_call : media_overrides -> media_seat -> enabled:bool -> runtime_id:string -> bool
+(** A seat shows its selected runtime and the accounts that are off. *)
+
 val step_of_seat : media_overrides -> media_seat -> answered_step option
 (** MASC finds a model for a seat without one by itself. *)
 

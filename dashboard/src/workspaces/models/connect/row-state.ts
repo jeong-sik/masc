@@ -33,8 +33,8 @@ export type Check = (
 /** The account a row has in hand. */
 export interface RowAccount {
   readonly name: string
-  /** What the server said of connecting it here. `null` for one that was here before. */
-  readonly connected: Connected | null
+  /** The saved connection or a person accepting a candidate after a lost reply. */
+  readonly connected: Connected | { readonly kind: 'confirmed_by_user' } | null
   readonly put: Put
   /** What it is asked for while nothing calls it. */
   readonly first: FirstModel | null
@@ -65,7 +65,7 @@ export type RowOutcome =
   /** No answer came, and the settings do not tell whether it was done. */
   | { readonly kind: 'unheard'; readonly act: 'sign_in' | 'sign_in_again' | 'replace_key' | 'connect' | 'take_back' }
   /** No answer came to a connection, and this account is new since. Only the person can say whether it is theirs. */
-  | { readonly kind: 'perhaps'; readonly account: string; readonly put: Put; readonly first: FirstModel | null }
+  | { readonly kind: 'perhaps'; readonly account: string; readonly selected: SelectedAccount; readonly put: Put; readonly first: FirstModel | null }
   | { readonly kind: 'taken_back'; readonly warnings: readonly BilingualCopy[] }
 
 /** What stays of an outcome once its row has moved on: only what the person is asked. */

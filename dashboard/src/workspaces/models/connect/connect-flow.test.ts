@@ -19,7 +19,10 @@ const ROW = 'service/glm'
 const FIRST = { model: 'glm-5.4', effort: 'high' }
 const BY_KEY = { connecting: { service: 'glm', with: { key: KEY } }, plan: { kind: 'called', orders: ['main'] }, first: null } as const
 const BEGIN = { ...BY_KEY, plan: { kind: 'begin', first: FIRST }, first: FIRST } as const
-const DONE = { kind: 'done', value: { account: 'glm-2', warnings: [] } } as const
+const DONE = {
+  kind: 'done',
+  value: { kind: 'saved', account: 'glm-2', revision: 'r2', orders: ['main'], jobs: [], seats: [], warnings: [] },
+} as const
 
 const glm = (...accounts: string[]): ModelStep =>
   makeStep('glm', 'glm-5.4', { effort: 'high', calls: accounts.map((account) => ({ account, enabled: true, standing: null })) })
@@ -69,7 +72,10 @@ function start(first: ModelSettings, connects: readonly (() => ReturnType<typeof
 /** The server connects the account, and its settings are these from then on. */
 const connects = (to: () => { now: ModelSettings }, after: ModelSettings) => async () => {
   to().now = after
-  return DONE
+  const orders = after.orders.filter(order => order.steps.some(
+    step => step.calls.some(call => call.account === DONE.value.account),
+  )).map(order => order.name)
+  return { kind: 'done', value: { ...DONE.value, revision: after.revision, orders } } as const
 }
 
 it('keeps a pasted key in the request alone, whatever comes back', async () => {
@@ -93,6 +99,32 @@ it('keeps a pasted key in the request alone, whatever comes back', async () => {
   expect(row()).toEqual({ phase: { kind: 'idle' }, account: null, outcome: { kind: 'taken_back', warnings: [] }, finishedLogin: null })
   expect(seen.length).toBeGreaterThan(8)
   expect(seen.join()).not.toContain(KEY)
+})
+
+it.each(['receipt', 'lost reply'])('confirms the first connection before a model order exists (%s)', async (reply) => {
+  const before = makeSettings({ revision: 'r1', running: false, defaultOrder: null, orders: [] })
+  const after = {
+    ...before, revision: 'r2', services: [makeService('glm', [makeAccount('glm-2', 0)])],
+  }
+  const receipt = connects(() => settings, after)
+  const { settings, flow, row, server, sent } = start(before, [async () => {
+    const done = await receipt()
+    return reply === 'receipt' ? done : { kind: 'unheard', message: 'network' }
+  }])
+
+  const result = await flow.connect(ROW, { ...BY_KEY, plan: { kind: 'left_out' } })
+  expect(sent().map(([, , changes]) => changes)).toEqual([[]])
+  if (reply === 'lost reply') {
+    expect(result).toBe('unconfirmed')
+    expect(row()?.outcome).toMatchObject({ kind: 'perhaps', account: 'glm-2' })
+    await flow.settle(ROW, true)
+    expect(row()?.account?.connected).toMatchObject({ kind: 'confirmed_by_user' })
+  } else {
+    expect(result).toBe('accepted')
+    expect(row()?.account?.connected).toMatchObject({ kind: 'saved' })
+  }
+  expect(row()?.account?.check).toEqual({ kind: 'nothing', revision: after.revision })
+  expect(server.check).not.toHaveBeenCalled()
 })
 
 it('asks the new account by the whole step that calls it', async () => {
@@ -155,6 +187,70 @@ it.each(lateAnswers)('hides a late window retest from an earlier settings revisi
   await act(async () => { fireEvent.click(retry()) })
   expect(check.mock.calls[2]?.[1].revision).toBe(AFTER.revision)
   expect(view.container.querySelector('.mdl-verdict')?.getAttribute('data-tone')).toBe('ok')
+})
+
+it.each([
+  ['old or missing reading', BEFORE],
+  ['newer revision', { ...AFTER, revision: 'r3' }],
+  ['settings that did not load', { ...AFTER, running: false }],
+  ['a refused first account', { ...AFTER, running: false, orders: [], defaultOrder: null, refusal: 'refused' }],
+  ['an unread first account', { ...AFTER, running: false, orders: [], defaultOrder: null, changedRevision: 'r3' }],
+  ['a name also used on another service', { ...AFTER, services: [...AFTER.services, makeService('other', [makeAccount('glm-2', 0)])] }],
+  ['unrelated account', having('r2', ['glm-1', 'another'], [glm('glm-1', 'another')])],
+  ['different service', { ...AFTER, services: [makeService('other', [makeAccount('glm-2', 0)])] }],
+  ['different callers', having('r2', ['glm-1', 'glm-2'], [glm('glm-1')])],
+] as const)('does not spend a model call when the connection read shows %s', async (_reason, read) => {
+  const { settings, server, flow, row, sent } = start(BEFORE, [async () => {
+    settings.now = read
+    return DONE
+  }])
+  expect(await flow.connect(ROW, BY_KEY)).toBe('unconfirmed')
+  expect(sent()).toHaveLength(1)
+  expect(server.check).not.toHaveBeenCalled()
+  expect(row()).toMatchObject({ account: null, outcome: { kind: 'unheard', act: 'connect' } })
+})
+
+it('a reply naming a previously connected account cannot trigger an automatic check', async () => {
+  const { settings, server, flow } = start(BEFORE, [async () => {
+    settings.now = AFTER
+    return { kind: 'done', value: { ...DONE.value, account: 'glm-1' } }
+  }])
+  expect(await flow.connect(ROW, BY_KEY)).toBe('unconfirmed')
+  expect(server.check).not.toHaveBeenCalled()
+})
+
+it('asks again only on the settings where the person recognized the candidate', async () => {
+  for (const changed of [true, false]) {
+    const { settings, server, flow, row } = start(BEFORE, [async () => {
+      settings.now = AFTER
+      return { kind: 'unheard', message: '' }
+    }])
+    expect(await flow.connect(ROW, BY_KEY)).toBe('unconfirmed')
+    expect(row()?.outcome?.kind).toBe('perhaps')
+    if (changed) settings.now = { ...AFTER, revision: 'r3' }
+    await flow.settle(ROW, true)
+    expect(server.check).toHaveBeenCalledTimes(changed ? 0 : 1)
+    if (changed) expect(row()?.outcome).toEqual({ kind: 'unheard', act: 'connect' })
+    else expect(row()?.account?.connected).toEqual({ kind: 'confirmed_by_user' })
+  }
+})
+
+it('matches an unplaced server by label even when its account ID differs', async () => {
+  const blank = makeSettings({ running: false, defaultOrder: null })
+  const local = makeAccount('own-server', 0, { label: 'Local', billing: 'LOCAL' })
+  const saved = { ...blank, revision: 'r2', services: [makeService('own-server', [local], { kind: 'API' })] }
+  const { settings, server, flow, row, onFailed } = start(blank, [async () => {
+    settings.now = saved
+    return { kind: 'done', value: { ...DONE.value, account: local.name, orders: [] } }
+  }])
+  const result = await flow.connect(ROW, {
+    connecting: { label: local.label, with: { address: 'http://localhost:8080/v1', key: null } },
+    plan: { kind: 'left_out' }, first: null,
+  })
+  expect(result).toBe('accepted')
+  expect(onFailed).not.toHaveBeenCalled()
+  expect(row()?.account).toMatchObject({ name: local.name, put: null, check: { kind: 'nothing', revision: 'r2' } })
+  expect(server.check).not.toHaveBeenCalled()
 })
 
 it('makes the first order in the save that connects the first account, and not once somebody made one', async () => {

@@ -533,9 +533,9 @@ let job_views ~now ~step_of ~described ~asked readings (settings : Runtime_schem
 
 (* A seat calls the first account that is on, and no other after it. The ones
    that are off are shown, as in an order. *)
-let without_uncalled runtime_id (step : step) =
+let without_uncalled media seat (step : step) =
   let is_shown (call : call) =
-    (not call.enabled) || Option.equal String.equal runtime_id (Some call.runtime_id)
+    Runtime_schema.shows_seat_call media seat ~enabled:call.enabled ~runtime_id:call.runtime_id
   in
   { step with calls = List.filter is_shown step.calls }
 ;;
@@ -565,7 +565,7 @@ let seat_views ~now ~step_of readings (media : Runtime_schema.media_overrides) =
        let step =
          Runtime_schema.step_of_seat media seat
          |> Option.map (step_of ~place:(Runtime_schema.Seat seat) 0)
-         |> Option.map (without_uncalled (Runtime_schema.runtime_of_seat media seat))
+         |> Option.map (without_uncalled media seat)
        in
        let answers_now, (_ : float option) =
          Option.to_list step

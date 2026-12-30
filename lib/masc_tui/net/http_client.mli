@@ -116,7 +116,8 @@ val classify_response :
   ?retry_after_s:float -> endpoint -> status:int -> body:string -> (string, http_error) result
 (** Map HTTP status + body into [Ok body], [Error (Workspace_mismatch ...)] on
     [409] workspace mismatch, or [Error (Http_error ...)]. A retry delay is
-    retained on [429] and typed server-starting refusals. *)
+    retained on [429] and typed server-starting refusals. Ambiguous JSON
+    supplies no error code, workspace identity or retry instruction. *)
 
 val sanitize_timeout_path : string -> string
 (** Sanitize an endpoint path or URL for timeout diagnostics: strip ASCII
@@ -302,6 +303,7 @@ val get_json :
   path:string ->
   decode:(Yojson.Safe.t -> ('a, string) result) ->
   ('a, http_error) result
+(** Decode a complete, unambiguous JSON body. Parse errors omit its text. *)
 
 (** {1 Binary Attachment Upload & Fetch ([/api/v1/attachments])} *)
 

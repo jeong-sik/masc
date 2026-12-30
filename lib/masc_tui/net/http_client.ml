@@ -337,12 +337,9 @@ let default_max_body_bytes = 16 * 1024 * 1024
 let parse_api_error_opt body =
   if String.length body > Wire_common.max_error_json_parse_bytes then None
   else
-    match Yojson.Safe.from_string body with
-    | json -> (
-        match Wire_common.decode_api_error json with
-        | Ok err -> Some err
-        | Error _ -> None)
-    | exception Yojson.Json_error _ -> None
+    match Wire_common.parse_response_json body with
+    | Ok json -> Result.to_option (Wire_common.decode_api_error json)
+    | Error _ -> None
 
 let is_success_status status = status >= 200 && status <= 299
 
@@ -838,13 +835,8 @@ let send_raw ~io ~clock ?timeout_sec ?max_body_bytes ?accept_gzip ?extra_headers
   |> Result.map (fun (resp : Masc_http_client.response) -> resp.body)
 
 let decode_body ~decode body =
-  match Yojson.Safe.from_string body with
-  | json -> (
-      match decode json with
-      | Ok v -> Ok v
-      | Error msg -> Error (Decode_error msg))
-  | exception Yojson.Json_error msg ->
-      Error (Decode_error ("invalid JSON: " ^ msg))
+  Result.bind (Wire_common.parse_response_json body) decode
+  |> Result.map_error (fun message -> Decode_error message)
 
 let get_raw ~io ~clock ?(timeout_sec = default_raw_timeout_sec)
     ?(max_body_bytes = default_max_body_bytes) ?(extra_headers = []) ep ~path =
@@ -1085,11 +1077,12 @@ let terminal_attachment_error_reason ~status ~body =
     | Some (`Assoc ufields) -> string_field ufields "kind"
     | Some _ | None -> None
   in
-  if not (status = 404 || status = 422 || status = 503) then None
+  if not (status = 404 || status = 422 || status = 503)
+     || String.length body > Wire_common.max_error_json_parse_bytes then None
   else
-    match Yojson.Safe.from_string body with
-    | exception Yojson.Json_error _ -> None
-    | `Assoc fields -> (
+    match Wire_common.parse_response_json body with
+    | Error _ -> None
+    | Ok (`Assoc fields) -> (
         match string_field fields "code", string_field fields "error" with
         | Some "page_out_of_range", Some msg when status = 404 -> Some msg
         | Some "document_refused", Some msg when status = 422 -> Some msg
@@ -1099,7 +1092,7 @@ let terminal_attachment_error_reason ~status ~body =
                     (Some "image_missing") ->
             Some msg
         | Some _, Some _ | Some _, None | None, Some _ | None, None -> None)
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    | Ok (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) ->
         None
 
 let get_raw_limited ~io ~clock ~max_body_bytes ep ~path =

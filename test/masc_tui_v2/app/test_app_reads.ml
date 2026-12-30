@@ -1630,6 +1630,36 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
     (Cmd_streams.chat_reattach_delay ~acceptance:running ~terminal_seen:false
        ~reattaches:1 stream_idle_timeout)
 
+let test_ambiguous_direct_http_reads () =
+  let respond ~meth:_ ~path =
+    match path with
+    | "/bad" -> 200, `Assoc [ "result", `Assoc [ "ok", `Bool true; "ok", `Bool false ] ]
+    | "/good" -> 200, `Assoc [ "result", `Assoc [ "ok", `Bool true ] ]
+    | _ ->
+        let extra = if String.equal path "/ambiguous" then [ "kind", `String "busy" ] else [] in
+        503, `Assoc
+          [ "code", `String "document_renderer_unavailable"; "error", `String "image missing"
+          ; "unavailable", `Assoc (("kind", `String "image_missing") :: extra) ]
+  in
+  with_loopback_executor ~respond @@ fun clock _ exec ->
+  let ep = Executor_state.current_endpoint exec in
+  let seen = ref 0 in
+  let decode _ = incr seen; Ok () in
+  let get path = Http_client.get_json ~io:exec.io ~clock ep ~path ~decode in
+  (match get "/bad" with
+   | Error (Http_client.Decode_error _) -> ()
+   | Error _ | Ok () -> Alcotest.fail "expected a rejected response");
+  Alcotest.(check int) "not delivered to the caller" 0 !seen;
+  Alcotest.(check bool) "unambiguous body decoded" true (Result.is_ok (get "/good"));
+  Alcotest.(check int) "delivered once" 1 !seen;
+  let page path = Http_client.get_raw_limited ~io:exec.io ~clock ~max_body_bytes:1024 ep ~path in
+  (match page "/ambiguous" with
+   | Error (Http_client.Retry_after _) -> ()
+   | Error _ | Ok _ -> Alcotest.fail "a repeated renderer decision cannot stop retries");
+  match page "/permanent" with
+  | Error (Http_client.Unavailable_reason _) -> ()
+  | Error _ | Ok _ -> Alcotest.fail "a confirmed missing image should stop retries"
+
 let test_ambiguous_http_responses () =
   let calls = ref 0 in
   let decode _ = incr calls; Ok () in
@@ -1858,6 +1888,8 @@ let suites =
             `Quick test_roster_replies_survive_an_older_epoch_finishing_last
       ; Alcotest.test_case "Harness follow-up keeps the last settled read"
             `Quick test_harness_followup_preserves_undrained_sample
+      ; Alcotest.test_case "direct JSON reads and renderer retries ignore ambiguous replies"
+            `Quick test_ambiguous_direct_http_reads
       ; Alcotest.test_case "ambiguous HTTP responses never reach the operation decoder"
             `Quick test_ambiguous_http_responses
       ; Alcotest.test_case "GraphQL FORBIDDEN extensions.code maps to HTTP 403 and latches auth_denied"

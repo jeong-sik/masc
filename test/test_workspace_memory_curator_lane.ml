@@ -2688,11 +2688,19 @@ let test_assignment_history () =
        check string "the actual committed timestamp" committed_at
          (history |> member "latest" |> member "committed_at" |> Yojson.Safe.Util.to_string)
      | _ -> fail "expected two assignment commits");
-    after_pass ~clock base_path (fun () -> commit_facts ~base_path ~keeper_id:"writer" []);
+    (* An empty snapshot alone is not a retraction. The Librarian must
+       publish the reason why this supporting fact left its store. *)
+    after_pass ~clock base_path (fun () ->
+      retract_fixture ~base_path ~config ~keeper_id:"writer" "First";
+      ignore (Curator.request ~base_path));
     check_progress "reconciliation alone" (0, 0) (last_progress base_path);
     check int "a claim was removed" 2 (claim_count base_path);
     let report = Log_store.recover_file ~path |> Result.map_error Log_store.error_to_string |> get in
-    check int "the removal also reached the log" 4 (List.length report.committed_changes);
+    (match report.committed_changes with
+     | [_; _; _; last] ->
+       check string "the fourth change is the retraction" "claim_retracted"
+         (last.payload |> member "kind" |> Yojson.Safe.Util.to_string)
+     | _ -> fail "expected exactly three assignments and one retraction");
     check bool "a removal leaves the last assignment in place" true
       (history = assignment_history base_path));
   run_owner (fun () ->

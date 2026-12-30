@@ -17,6 +17,7 @@ import { byId, LessonList, ModulePlan, PracticeList } from './library'
 import { useProgress } from './progress'
 import { toggled } from './requirements'
 import { lessons } from './syllabus'
+import { WiringInventory } from './wiring-inventory'
 import '../patchbay-theme.css'
 import '../patchbay-menus.css'
 import '../recipes/recipes.css'
@@ -236,6 +237,7 @@ function Course({ id, storageKey }: { readonly id?: string; readonly storageKey:
           ${section === 'lessons' && html`<${LessonList} solved=${solved} />`}
           ${section === 'practice' && html`<${PracticeList} solved=${solved} filter=${filter} update=${update}
             selection=${selection} compare=${() => show('modules')} />`}
+          ${section === 'modules' && html`<${WiringInventory} chosen=${chosen} />`}
           ${section === 'modules' && html`<${ModulePlan} selected=${selected} select=${plan} open=${open}
             selection=${selection} />`}
           <aside className="pc-box pc-stack">

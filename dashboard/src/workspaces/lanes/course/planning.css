@@ -89,3 +89,39 @@
 @media (forced-colors: active) {
   :is(.pc-pick, .pc-assume):has(:checked) { border-color: Highlight; }
 }
+
+.pc-wiring { min-width: 0; }
+.pc-course .pc-wiring > button { width: 100%; justify-content: flex-start; }
+.pc-course .pc-wiring > button[aria-expanded="true"] { color: var(--pb-blue); }
+.pc-inventory {
+  margin-block-start: var(--sp-2);
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--pb-surface);
+  padding: var(--sp-3);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.pc-inventory label { display: grid; gap: var(--sp-1); min-width: 0; }
+.pc-course .pc-inventory select { width: min(100%, 25rem); min-width: 0; }
+.pc-inventory-links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: var(--sp-2);
+  max-block-size: 40dvh;
+  overflow: auto;
+  padding: var(--sp-1);
+  scroll-padding: var(--sp-1);
+}
+.pc-inventory-links a {
+  display: flex;
+  align-items: center;
+  min-height: var(--mobile-touch-target-min, 44px);
+  padding: var(--sp-2);
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: var(--radius-md);
+  color: var(--pb-blue);
+  font-size: var(--fs-14);
+}
+.pc-course .pc-inventory-links a:hover { text-decoration: underline; }
+.pc-inventory summary { cursor: pointer; }

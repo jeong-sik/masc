@@ -14,7 +14,7 @@ export async function checkCourse({ page, size, capture }) {
     await capture(page, size + '-course-' + name)
     const wider = await course.evaluate(view => [
       document.documentElement, view,
-      ...view.querySelectorAll('.pc-main,.pc-box,.pc-diagram,.pc-diagram-stage,.pc-diagram-bar,.pc-target-card,.pc-card-head,.pc-socket-copy,.pc-wire-head,.pc-wire-badges,.pc-flow-item,.pc-flow-node,.pc-flow-wire,.pc-actions,.pc-choice,.pc-list a,.pb-recipe-scroll,.pb-recipe-actions,.pb-trial-row,.pc-controls,.pc-deltas,.pc-delta'),
+      ...view.querySelectorAll('.pc-main,.pc-box,.pc-diagram,.pc-diagram-stage,.pc-diagram-bar,.pc-target-card,.pc-card-head,.pc-socket-copy,.pc-wire-head,.pc-wire-badges,.pc-flow-item,.pc-flow-node,.pc-flow-wire,.pc-actions,.pc-choice,.pc-list a,.pb-recipe-scroll,.pb-recipe-actions,.pb-trial-row,.pc-controls,.pc-deltas,.pc-delta,.pc-wiring,.pc-inventory,.pc-inventory-links'),
     ].filter(node => node.clientWidth && node.scrollWidth > node.clientWidth + 1).map(node => node.className))
     assert.deepEqual(wider, [], 'Some of the exercise is out of reach: ' + name)
   }
@@ -283,6 +283,22 @@ export async function checkCourse({ page, size, capture }) {
     return top >= screen.top - 1 && bottom <= screen.bottom + 1
   }))
   await show('modules')
+  const wiring = course.getByRole('region', { name: '기본 배선 집계' })
+  const feature = wiring.getByRole('combobox')
+  const openWiring = button(/기본 배선에 쓰인 기능 보기/)
+  const closeWiring = button(/기본 배선에 쓰인 기능 접기/)
+  await pick(openWiring)
+  const switchJob = wiring.getByRole('link', { name: /^55 / })
+  assert.equal(await switchJob.getAttribute('href'), '#' + patchbayCoursePath('55'))
+  await toTop(wiring)
+  await show('wiring')
+  await feature.selectOption('fusion')
+  assert.equal(await wiring.getByRole('group', { name: '배선에 쓰인 업무' }).count(), 0)
+  await pick(wiring.locator('summary'))
+  assert.equal(await wiring.getByRole('link', { name: /^64 / }).getAttribute('href'), '#' + patchbayCoursePath('64'))
+  await toTop(wiring)
+  await show('planned-fusion')
+  await pick(closeWiring)
   await pick(button(/업무를 골라 비교/))
   await pick(button(/^초기화$/))
   const chooseJob = async (id, query) => {
@@ -312,6 +328,19 @@ export async function checkCourse({ page, size, capture }) {
   assert.equal(await selected.getAttribute('data-covered'), '1')
   await course.getByRole('list', { name: '선택한 업무' }).evaluate(n => n.scrollIntoView({ block: 'center', behavior: 'instant' }))
   await show('job-requirements')
+  await pick(openWiring)
+  await feature.selectOption('result')
+  const transfer = wiring.getByRole('link', { name: /^47 / })
+  assert.equal(await transfer.getAttribute('href'), '#' + patchbayCoursePath('47'))
+  assert.equal(await wiring.getByRole('group', { name: '배선에 쓰인 업무' }).getByRole('link').count(), 1)
+  await feature.selectOption('run')
+  assert.equal(await wiring.getByRole('group', { name: '배선에 쓰인 업무' }).count(), 0)
+  await feature.selectOption('idle')
+  assert.equal(await wiring.getByRole('link', { name: /^01 / }).count(), 1)
+  await toTop(wiring)
+  await show('wiring-selected')
+  await pick(closeWiring)
+  assert.equal(await selected.getAttribute('data-covered'), '1')
   await pick(course.getByRole('link', { name: /이체 결과가 불명/ }))
   await course.getByTestId('course-lesson').waitFor()
   assert.equal(new URL(page.url()).hash, '#' + patchbayCoursePath('47'))

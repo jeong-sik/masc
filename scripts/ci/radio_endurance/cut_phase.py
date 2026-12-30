@@ -144,7 +144,8 @@ async def radio(client,station,children):
     assert last["output"]["state"]=="live"
     save("final.json",last)
     await expect("end","closed")
-    assert await console.wait()==0
+    console.stdin.close()
+    assert await asyncio.wait_for(console.wait(),12)==0
     Simulcast._sample=previous_sample
     save("events.json",events)
     save("windows.json",rows)
@@ -253,4 +254,18 @@ async def main():
                 try:await asyncio.wait_for(p.wait(),4)
                 except TimeoutError:p.kill();await p.wait()
         await station.asyncTearDown()
-asyncio.run(main())
+if len(sys.argv)==3 and sys.argv[2]=="read":
+    def read(name):return json.loads((out/(name+".json")).read_text())
+    events=read("events")
+    changes=read("cuts")
+    details=read("schedule")
+    last=read("final")
+    history=read("console")
+    assert len(changes)==len(events)==count+1 and len(details)==count
+    assert len(history["history"])==7 and history["errors"]==[]
+    assert last["output"]["state"]=="live" and last["output"]["frames"]>=total*30
+    assert read("startup")["output"]["width"]==1920
+    assert all(c["minute"]==i+1 and c["hz"]==tone[i%3] for i,c in enumerate(changes))
+    analyse(events,details,last)
+else:
+    asyncio.run(main())

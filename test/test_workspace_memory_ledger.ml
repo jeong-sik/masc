@@ -1104,6 +1104,43 @@ let test_absence_preserves_unreadable_ordinary_stores () =
        keeper "empty" ~ordinary:(Context.Available (ordinary []))] =
      Ledger.Complete {facts=0; absent=0; available_stores=1; missing_stores=1})
 
+let test_reconciliation_uses_its_own_observation () =
+  let require = function Ok value -> value | Error detail -> Alcotest.fail detail in
+  let base_path = Filename.temp_dir "workspace-reconcile" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let file = source_ref "writer" "map.md" "Old path" in
+  let other = ordinary_ref "visitor" "Still here" in
+  let ledger wording description reason =
+    ledger_json ~claims:["c", wording] ~conflicts:["x", description]
+      [ file, claim_member "c"
+      ; other, excluded reason
+      ; ordinary_ref "reader" "Another path", conflict_member "x"
+      ; ordinary_ref "reviewer" "No path", conflict_member "x" ]
+    |> decode in
+  let original = ledger "Old path" "Routes" "Private" in
+  Ledger.save ~base_path original |> require;
+  let observed = Ledger.load ~base_path |> require in
+  let planned = Ledger.reconcile_detailed observed [] in
+  Alcotest.(check (list string)) "the prepared batch would retract the claim"
+    ["c"] planned.retracted_claims;
+  List.iter (fun intervening ->
+    Ledger.save ~base_path intervening |> require;
+    Alcotest.(check bool) "even a change with the same group sizes invalidates the batch"
+      true (Result.is_error (Ledger.commit_reconciliation ~base_path planned));
+    let kept = Ledger.load ~base_path |> require in
+    Alcotest.check json "a stale retraction cannot erase the writer's update"
+      (Ledger.to_json intervening) (Ledger.to_json kept))
+    [ ledger "New path" "Routes" "Private"
+    ; ledger "Old path" "New dispute" "Private"
+    ; ledger "Old path" "Routes" "New reason" ];
+  let latest = Ledger.load ~base_path |> require in
+  let current = Ledger.reconcile_detailed latest [] in
+  let saved = Ledger.commit_reconciliation ~base_path current |> require in
+  Alcotest.check json "the fresh reconciliation applied" (Ledger.to_json Ledger.empty)
+    (Ledger.to_json saved.ledger);
+  Alcotest.check json "the change survived reload" (Ledger.to_json saved.ledger)
+    (Ledger.to_json (Ledger.load ~base_path |> require))
+
 let test_corroboration_stage_recomputes_on_shrink () =
   let sb_claim = "Release port is 8935" in
   let writer_sb : Ledger.pending_fact =
@@ -1186,6 +1223,8 @@ let () =
             test_unavailable_store_keeps_its_facts
         ; Alcotest.test_case "corroboration stage recomputes honestly on shrink" `Quick
             test_corroboration_stage_recomputes_on_shrink
+        ; Alcotest.test_case "reconciliation cannot overwrite a concurrent change" `Quick
+            test_reconciliation_uses_its_own_observation
         ; Alcotest.test_case "a molted fact keeps its support" `Quick
             test_a_molted_fact_keeps_its_support
         ; Alcotest.test_case "a later departure belongs to the same Keeper" `Quick

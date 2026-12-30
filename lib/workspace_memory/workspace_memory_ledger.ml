@@ -92,7 +92,8 @@ type reconciliation =
   }
 
 type detailed_reconciliation =
-  { reconciliation : reconciliation
+  { observed_ledger : t
+  ; reconciliation : reconciliation
   ; retracted_claims : string list
   ; shrank_claims : provenance_change list
   ; dissolved_conflicts : string list
@@ -834,7 +835,8 @@ let reconcile_detailed t keepers =
          | order -> order)
     |> List.map fst
   in
-  { reconciliation = { ledger; current_facts; new_facts; vanished; previous_claims }
+  { observed_ledger = t
+  ; reconciliation = { ledger; current_facts; new_facts; vanished; previous_claims }
   ; retracted_claims
   ; shrank_claims
   ; dissolved_conflicts
@@ -847,6 +849,21 @@ let reconcile_detailed t keepers =
   }
 
 let reconcile t keepers = (reconcile_detailed t keepers).reconciliation
+
+(* Preparation of the activity log can yield. The entries then belong to
+   exactly this transition, not to a fresh fold over a later ledger. Compare
+   bindings, not tree shapes: the observed value can predate a round trip. *)
+let commit_reconciliation ~base_path detailed =
+  let { claims; conflicts; dispositions } = detailed.observed_ledger in
+  let+ ledger =
+    update ~base_path (fun latest ->
+      if String_map.equal String.equal claims latest.claims
+         && String_map.equal String.equal conflicts latest.conflicts
+         && Fact_map.equal ( = ) dispositions latest.dispositions
+      then Ok detailed.reconciliation.ledger
+      else Error "workspace ledger changed during reconciliation")
+  in
+  { detailed.reconciliation with ledger }
 
 type ordinary_absence_counts = {
   facts : int;

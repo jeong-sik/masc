@@ -2766,12 +2766,29 @@ let test_assignment_history () =
      | _ -> fail "expected two assignment commits");
     (* An empty snapshot alone is not a retraction. The Librarian must
        publish the reason why this supporting fact left its store. *)
-    after_pass ~clock base_path (fun () ->
-      retract_fixture ~base_path ~config ~keeper_id:"writer" "First";
-      ignore (Curator.request ~base_path));
+    let before = Ledger.to_json (get (Ledger.load ~base_path)) in
+    let held = path ^ ".saved" in
+    Unix.rename path held;
+    Unix.mkdir path 0o700;
+    Fun.protect ~finally:(fun () -> Unix.rmdir path; Unix.rename held path) (fun () ->
+      after_pass ~clock base_path (fun () ->
+        retract_fixture ~base_path ~config ~keeper_id:"writer" "First";
+        ignore (Curator.request ~base_path));
+      (match (snapshot base_path).classification with
+       | Some (Curator.Host_failed (Reading, _)) -> ()
+       | _ -> fail "reconciliation must report the unavailable log");
+      check bool "reconciliation will run on the next tick" true
+        (snapshot base_path).observation_retry;
+      check bool "log preparation failed before any retraction was saved" true
+        (Yojson.Safe.equal before (Ledger.to_json (get (Ledger.load ~base_path))));
+      check bool "failure leaves the assignment receipt alone" true
+        (history = assignment_history base_path));
+    tick ~clock base_path;
     check_progress "reconciliation alone" (0, 0) (last_progress base_path);
     check int "a claim was removed" 2 (claim_count base_path);
+    after_pass ~clock base_path (fun () -> ignore (Curator.request ~base_path));
     let report = Log_store.recover_file ~path |> Result.map_error Log_store.error_to_string |> get in
+    check int "no retraction left open" 0 (List.length report.incomplete_batches);
     (match report.committed_changes with
      | [_; _; _; last] ->
        check string "the fourth change is the retraction" "claim_retracted"
@@ -2951,7 +2968,8 @@ let () =
         ; test_case "late classification" `Quick test_late_classification
         ; test_case "reset during the second half" `Quick test_reset_mid_split
         ; test_case "a valid answer only counts after publication" `Quick test_recording_failure
-        ; test_case "assignment history belongs to the current owner" `Quick test_assignment_history
+        ; test_case "assignment history survives a blocked retraction until owner restart" `Quick
+            test_assignment_history
         ; test_case
             "the Librarian's Memory lane alone starts no curator request"
             `Quick

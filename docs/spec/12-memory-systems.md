@@ -837,6 +837,13 @@ when one snapshot failure also prevented the history read.
 The diagnostic contains no Keeper names, paths or store errors.
 A standalone snapshot can be readable with bounded history.
 
+When a departure has log entries, the Curator prepares that log batch
+before saving the corresponding ledger changes. If preparation fails, the
+old ledger still contains the support, so a later observation can retry
+the removal. If another writer changed the ledger, the Curator rejects the
+pending transition under the writer lock and aborts its log batch. A final
+log append that fails after the ledger save can still leave the two apart.
+
 The operator's `current_progress` follows one pass. Its `subjects` count
 comes from that read's operator-visible facts awaiting classification,
 including those waiting for a tick or set aside. A new wake does not

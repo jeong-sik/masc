@@ -1356,13 +1356,32 @@ module Status = struct
     | Replacement_in_progress -> "replacing"
   ;;
 
-  let input_check = function
-    | Inputs.Subject_affected -> `String "subject"
-    | Neighbor_affected -> `String "neighbor"
-    | Conflict_unconfirmed -> `String "conflict"
-    | Previous_claims_unconfirmed -> `String "previous_claims"
-    | Continuity_unconfirmed -> `String "continuity"
-    | Source_bound_committed -> `String "source_bound"
+  let interruption = function
+    | Inputs.Read_unverified -> `String "read_unverified"
+    | Notice_without_proof -> `String "notice_without_proof"
+    | Disconnected_notices -> `String "disconnected_notices"
+    | Read_outside_chain -> `String "read_outside_chain"
+    | Predecessor_mismatch -> `String "predecessor_mismatch"
+  ;;
+
+  (* The set of failed checks already contains each distinct interruption
+     once. Older readers see one continuity check regardless of the count. *)
+  let input_checks (first, rest) =
+    let add loss (checks, breaks) =
+      let simple code = `String code :: checks, breaks in
+      match loss with
+      | Inputs.Subject_affected -> simple "subject"
+      | Neighbor_affected -> simple "neighbor"
+      | Conflict_unconfirmed -> simple "conflict"
+      | Previous_claims_unconfirmed -> simple "previous_claims"
+      | Source_bound_committed -> simple "source_bound"
+      | Continuity_unconfirmed why ->
+        let checks = if List.is_empty breaks then `String "continuity" :: checks else checks in
+        checks, interruption why :: breaks
+    in
+    let checks, breaks = List.fold_right add (first :: rest) ([], []) in
+    let details = if List.is_empty breaks then [] else ["continuity_checks", `List breaks] in
+    ("input_checks", `List checks) :: details
   ;;
 
   let step_end_to_json = function
@@ -1379,8 +1398,7 @@ module Status = struct
         | Read_scope_changed -> "read_scope_changed", []
         | Pass_retired -> "pass_retired", []
         | Lane_changed -> "lane_changed", []
-        | Input_committed (first, rest) ->
-          "input_committed", [ "input_checks", `List (List.map input_check (first :: rest)) ]
+        | Input_committed losses -> "input_committed", input_checks losses
       in
       `Assoc (("kind", `String "withdrawn") :: ("reason", `String reason) :: detail)
     | Lane_silent -> `Assoc [ "kind", `String "lane_silent" ]

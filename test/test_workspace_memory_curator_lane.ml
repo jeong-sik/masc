@@ -321,7 +321,7 @@ let tick ~clock base_path =
   after_pass ~clock base_path (fun () -> Curator.retry_pending_observations ~base_path)
 ;;
 
-let check_withdrawal ?(checks = []) base_path expected reason =
+let check_withdrawal ?(checks = []) ?(interruptions = []) base_path expected reason =
   match Curator.Status.read ~base_path with
   | Ok (Some status) ->
     let ended = Option.map (fun (pass : Curator.pass) -> pass.outcome) status.last_pass in
@@ -339,6 +339,13 @@ let check_withdrawal ?(checks = []) base_path expected reason =
           (member "input_checks" result |> to_list |> List.map to_string);
         ["input_checks"; "kind"; "reason"]
     in
+    let keys = match interruptions with
+      | [] -> keys
+      | _ :: _ ->
+        check (list string) "only the failed retention checks" interruptions
+          (member "continuity_checks" result |> to_list |> List.map to_string);
+        "continuity_checks" :: keys
+    in
     check (list string) "no source or account identity in the reason" keys
       (to_assoc result |> List.map fst |> List.sort String.compare)
   | Ok None | Error _ -> fail "missing last pass during the replacement"
@@ -346,6 +353,12 @@ let check_withdrawal ?(checks = []) base_path expected reason =
 
 let check_inputs base_path losses checks =
   check_withdrawal ~checks base_path (Curator.Input_committed losses) "input_committed"
+;;
+
+let check_interruption base_path why code =
+  let losses = Inputs.Continuity_unconfirmed why, [] in
+  check_withdrawal ~checks:["continuity"] ~interruptions:[code] base_path
+    (Curator.Input_committed losses) "input_committed"
 ;;
 
 let check_read_failure ~base_path ~inventory =
@@ -891,7 +904,7 @@ let test_search_loses_its_subject store () =
     let search subjects =
       if not (Atomic.exchange changed true) then save 2. "replacement"
       else (match store with
-        | Ordinary -> check_inputs base_path (Inputs.Continuity_unconfirmed, []) ["continuity"]
+        | Ordinary -> check_interruption base_path Notice_without_proof "notice_without_proof"
         | Source_bound -> check_inputs base_path (Inputs.Source_bound_committed, []) ["source_bound"]);
       search_answer (fun _ -> []) subjects
     in
@@ -941,7 +954,7 @@ let test_replaced_subject phase () =
          | `Classification -> ());
         [peer]
       | [_] ->
-        check_inputs base_path (Inputs.Continuity_unconfirmed, []) ["continuity"];
+        check_interruption base_path Notice_without_proof "notice_without_proof";
         (match phase with
          | `Search -> replace last; [peer]
          | `Classification | `Same_subject -> [peer]
@@ -1085,9 +1098,9 @@ let test_collection_overlap () =
   check bool "a read may precede every unrelated addition" true (first uninterrupted = None);
   check bool "an addition already in the read cannot withdraw its own row" true
     (middle uninterrupted = None);
-  let unconfirmed = Some (Inputs.Continuity_unconfirmed, []) in
+  let unconfirmed why = Some (Inputs.Continuity_unconfirmed why, []) in
   check bool "notices on their own cannot attest to an unchecked read" true
-    (middle ~bases:Set_util.StringMap.empty uninterrupted = unconfirmed);
+    (middle ~bases:Set_util.StringMap.empty uninterrupted = unconfirmed Read_unverified);
   (* The basis comes from the actual read. Cross two images in the
      notice, where we can simulate a faulty publisher independently. *)
   let keepers_dir = Unix.realpath (Config_dir_resolver.keepers_dir_for_base_path ~base_path) in
@@ -1095,7 +1108,7 @@ let test_collection_overlap () =
   Commits.notify_rewrite ~keepers_dir ~keeper_id ~effects:landing.effects
     ~before:(landing.revision - 1, landing.basis) ~after:(landing.revision, upper.after);
   check bool "a revision cannot be matched to another image in the chain" true
-    (middle (Atomic.get seen) = unconfirmed);
+    (middle (Atomic.get seen) = unconfirmed Read_outside_chain);
   Atomic.set seen uninterrupted;
   ignore (write (Retract { id = Types.memory_id_of_claim route; reason = "change of route" }));
   let restored = add route in
@@ -1105,15 +1118,30 @@ let test_collection_overlap () =
     (middle history = Some (Inputs.Subject_affected, []));
   check bool "the inventory can include every announced line" true (final history = None);
   check bool "a different revision lies outside the announced interval" true
-    (final prefix = unconfirmed);
+    (final prefix = unconfirmed Read_outside_chain);
   Commits.notify_committed { keepers_dir; keeper_id; store = Ordinary; revision = restored.revision };
   check bool "a bare recovery at the same revision still breaks the read" true
-    (final (Atomic.get seen) = unconfirmed);
+    (final (Atomic.get seen) = unconfirmed Notice_without_proof);
   Atomic.set seen prefix;
   ignore (add "wharf");
   let current = capture () in
   check bool "missing transitions break even a matching final image" true
-    (current (Atomic.get seen) = unconfirmed)
+    (current (Atomic.get seen) = unconfirmed Disconnected_notices);
+  Commits.notify_committed { keepers_dir; keeper_id; store = Ordinary; revision = restored.revision };
+  check bool "a later recovery does not change why the read broke" true
+    (current (Atomic.get seen) = unconfirmed Disconnected_notices);
+  (* Two more stores lack a proof. Both fail the same check, independent
+     of the ferry's earlier gap. All three stores belong to one read. *)
+  let stores = ["port"; "starboard"] in
+  List.iter (fun keeper_id -> commit_facts ~base_path ~keeper_id [keeper_id]) stores;
+  let combined = capture () in
+  let arrival read keeper_id =
+    Inputs.observe { keepers_dir; keeper_id; store = Ordinary; revision = 1 } None read
+  in
+  check bool "one interruption of each kind survives across stores" true
+    (combined (List.fold_left arrival (Atomic.get seen) stores)
+     = Some (Inputs.Continuity_unconfirmed Notice_without_proof,
+             [Inputs.Continuity_unconfirmed Disconnected_notices]))
 ;;
 
 let test_ordinary_commits scenario () =
@@ -1157,11 +1185,13 @@ let test_ordinary_commits scenario () =
         | `Gap ->
           (* A delayed notice cannot bridge a missing transition. *)
           Commits.notify_rewrite ~keepers_dir ~keeper_id ~effects:next.effects
-            ~before:(next.revision, start.basis) ~after:(next.revision + 1, next.after))
+            ~before:(next.revision, start.basis) ~after:(next.revision + 1, next.after);
+          Commits.notify_committed { keepers_dir; keeper_id; store = Ordinary; revision = next.revision })
       else (match scenario with
         | `Continuous -> ()
         | `Restored -> check_inputs base_path (Inputs.Subject_affected, []) ["subject"]
-        | `Recovery | `Gap -> check_inputs base_path (Inputs.Continuity_unconfirmed, []) ["continuity"]);
+        | `Recovery -> check_interruption base_path Notice_without_proof "notice_without_proof"
+        | `Gap -> check_interruption base_path Predecessor_mismatch "predecessor_mismatch");
       search_answer (fun _ -> ["Harbor"]) subjects
     in
     let classify _ body =

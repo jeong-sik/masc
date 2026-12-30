@@ -87,14 +87,21 @@ let interrupt paths affected =
   { paths with intact }
 ;;
 
+type interruption =
+  | Read_unverified
+  | Notice_without_proof
+  | Disconnected_notices
+  | Read_outside_chain
+  | Predecessor_mismatch
+
 type continuity =
-  | Broken
+  | Broken of interruption
   | Tracked of { image : Commits.snapshot; remaining : Ids.t; history_stable : bool; paths : paths }
 
 (* A notification can precede or follow the read of this particular
    Keeper. Only the initial read needs this order. No queue or model
    wait keeps the stream, nor can a later proof repair a gap. *)
-type stream = Gap | Writes of Commits.rewrite * Commits.rewrite list
+type stream = Gap of interruption | Writes of Commits.rewrite * Commits.rewrite list
 type captured = continuity Stores.t
 type t = Collecting of stream Stores.t | Installed of captured
 let empty = Collecting Stores.empty
@@ -126,7 +133,8 @@ let advance read (step : Commits.rewrite) =
     let paths = interrupt paths step.affected in
     let history_stable = history_stable && List.is_empty step.affected in
     Tracked { image = step.after; remaining; history_stable; paths }
-  | Tracked _ | Broken -> Broken
+  | Tracked _ -> Broken Predecessor_mismatch
+  | Broken _ -> read
 ;;
 
 (* Work backwards to the exact image confirmed by the open writer.
@@ -139,11 +147,13 @@ let join captured stream =
       if step.after = image then List.fold_left advance read suffix
       else if step.before = image then List.fold_left advance read (step :: suffix)
       else match prior with
-        | [] -> Broken
+        | [] -> Broken Read_outside_chain
         | earlier :: rest -> find (step :: suffix) earlier rest
     in
     find [] last earlier
-  | None, _ | Some Broken, _ | Some (Tracked _), Gap -> Broken
+  | Some (Broken _ as read), _ -> read
+  | (None | Some (Tracked _)), Gap why -> Broken why
+  | None, Writes _ -> Broken Read_unverified
 ;;
 
 let install ~during_read captured =
@@ -166,14 +176,18 @@ let observe (event : Commits.event) (rewrite : Commits.rewrite option) read =
       | None, Some step -> Writes (step, [])
       | Some (Writes (last, earlier)), Some step when last.after = step.before ->
         Writes (step, last :: earlier)
-      | Some (Gap | Writes _), _ | None, None -> Gap
+      | Some (Gap _ as gap), _ -> gap
+      | Some (Writes _), Some _ -> Gap Disconnected_notices
+      | (None | Some (Writes _)), None -> Gap Notice_without_proof
     in
     Collecting (update append streams)
   | Installed stores ->
     let apply prior step =
       match prior, step with
-      | Some current, Some step -> advance current step
-      | None, _ | Some _, None -> Broken
+      | Some (Broken _ as read), _ -> read
+      | Some (Tracked _ as read), Some step -> advance read step
+      | (None | Some (Tracked _)), None -> Broken Notice_without_proof
+      | None, Some _ -> Broken Read_unverified
     in
     Installed (update apply stores)
 ;;
@@ -183,7 +197,7 @@ type loss =
   | Neighbor_affected
   | Conflict_unconfirmed
   | Previous_claims_unconfirmed
-  | Continuity_unconfirmed
+  | Continuity_unconfirmed of interruption
   | Source_bound_committed
 
 type losses = loss * loss list
@@ -193,16 +207,16 @@ module Loss = Set.Make (struct type t = loss let compare = Stdlib.compare end)
    explain a retired request. Keep all failed roles at this check. *)
 let losses read inputs =
   let lookup key = match read with
-    | Collecting _ -> Some Broken
+    | Collecting _ -> Some (Broken Read_unverified)
     | Installed stores -> Stores.find_opt key stores
   in
   let check role dependencies lost =
     Stores.fold (fun ((_, store) as key) required lost ->
       match lookup key with
       | None | Some (Tracked { history_stable = true; _ }) -> lost
-      | Some Broken ->
+      | Some (Broken why) ->
         let reason = match store with
-          | Commits.Ordinary -> Continuity_unconfirmed
+          | Commits.Ordinary -> Continuity_unconfirmed why
           | Source_bound -> Source_bound_committed
         in
         Loss.add reason lost

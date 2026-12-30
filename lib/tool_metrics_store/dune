@@ -10,6 +10,7 @@
  (flags (:standard -open Masc_sqlite3))
  (preprocess (pps ppx_enumerate))
  (libraries
+  masc.masc_entry
   fs_compat
   masc.config
   masc.sample_rank

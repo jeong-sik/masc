@@ -32,7 +32,7 @@ let producer_host_root ~base_path ~producer =
 (* The two directories under the masc directory this store writes. The sweep
    scope names them: a request record is scanned for the content addresses it
    holds, and the evidence bodies are files that reference no blob. *)
-let verifications_dirname = "verifications"
+let verifications_dirname = Masc_entry.(name Verifications)
 
 let active_verifications_dir base_path =
   let base_path = project_root_of_base_path base_path in
@@ -302,7 +302,7 @@ let producer_host_reader {producer; root} ~worker ~relative =
    read stands (tests, host-profile keepers); with one, every artifact read --
    snapshot and size pre-check alike -- goes through it, so the two can never
    disagree about where a file is. *)
-let evidence_body_directory = "evidence"
+let evidence_body_directory = Masc_entry.(name Evidence)
 
 let is_plain_segment segment =
   not (String.equal segment "")

@@ -53,7 +53,7 @@ type agent_metrics = {
 (** Config type alias for clarity *)
 type config = Workspace_utils.config
 
-let metrics_dirname = "metrics"
+let metrics_dirname = Masc_entry.(name Metrics)
 
 (** Get metrics directory *)
 let metrics_dir (config : config) =

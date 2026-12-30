@@ -1,6 +1,6 @@
 module Digest_set = Set.Make (Agent_core_sha256)
 
-let dirname = "attachments"
+let dirname = Masc_entry.(name Attachments)
 let renditions_dirname = "renditions"
 let id_prefix = "att_"
 let url_prefix = "/api/v1/attachments/"

@@ -192,6 +192,7 @@
   graphql_patchbay_signals
   graphql_patch_edits)
  (libraries
+  masc.masc_entry
   masc.sse_queue_inventory
   masc.draft_block
   masc.keeper_cost_coverage

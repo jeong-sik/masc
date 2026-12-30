@@ -9,4 +9,4 @@
  (name masc_candle_store)
  (public_name masc.masc_candle_store)
  (wrapped false)
- (libraries masc_candle masc_core fs_compat masc_log eio eio.unix unix))
+ (libraries masc.masc_entry masc_candle masc_core fs_compat masc_log eio eio.unix unix))

@@ -2,7 +2,7 @@
 
 module Day = Keeper_efficiency_day
 
-let saved_dirname = "keeper-efficiency"
+let saved_dirname = Masc_entry.(name Keeper_efficiency)
 let saved_schema = "masc.keeper-efficiency-cache/v13"
 
 (* Batch saves by the size of the source read since the last checkpoint.

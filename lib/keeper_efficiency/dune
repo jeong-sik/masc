@@ -13,6 +13,7 @@
  (preprocess
   (pps ppx_enumerate))
  (libraries
+  masc.masc_entry
   dated_jsonl
   fs_compat
   masc_core

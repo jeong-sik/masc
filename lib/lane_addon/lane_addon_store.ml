@@ -17,7 +17,7 @@ let create ~root =
     synced_directories = Hashtbl.create 16;
     sequence_mutex = Mutex.create (); sequences = Hashtbl.create 4 }
 let root t = t.root
-let name_in_masc_dir = "lane-addons"
+let name_in_masc_dir = Masc_entry.(name Lane_addons)
 let directory ~masc_dir = Filename.concat masc_dir name_in_masc_dir
 let of_config config = create ~root:(directory ~masc_dir:(Workspace.masc_dir config))
 let protect f =

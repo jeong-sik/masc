@@ -1,7 +1,7 @@
 type 'a context = 'a Tool_operator.context
 
 
-let operator_dirname = "operator"
+let operator_dirname = Masc_entry.(name Operator)
 
 let operator_dir config =
   Filename.concat (Workspace.masc_dir config) operator_dirname

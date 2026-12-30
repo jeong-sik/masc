@@ -65,6 +65,7 @@
   workspace_goal_index
   nickname)
  (libraries
+  masc.masc_entry
   masc.patchbay_task_input
   masc.subscriber_list
   masc_types

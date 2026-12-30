@@ -1,6 +1,6 @@
 (* See the interface. *)
 
-let dir_name = "web_push"
+let dir_name = Masc_entry.(name Web_push)
 
 let run ~path transaction =
   match transaction () with

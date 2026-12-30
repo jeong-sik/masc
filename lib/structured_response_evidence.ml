@@ -14,7 +14,7 @@ type attempt =
 let invocation_id = Artifact_id.generate
 
 let record_path ~base_path id =
-  let traces = Filename.concat (Config_dir_resolver.masc_root ~base_path) "traces" in
+  let traces = Filename.concat (Config_dir_resolver.masc_root ~base_path) Masc_entry.(name Traces) in
   Filename.concat (Filename.concat traces "structured-output")
     (Artifact_id.to_string id ^ ".jsonl")
 ;;

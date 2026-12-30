@@ -1,6 +1,6 @@
 (* Goal and Task refer to the same physical lock keys. Workspace lies
    below Goal_store and must be able to check them at publication. *)
-let goals_filename = "goals.json"
+let goals_filename = Masc_entry.(name Goals)
 
 let goals_path config =
   Filename.concat (Workspace_utils.masc_dir config) goals_filename

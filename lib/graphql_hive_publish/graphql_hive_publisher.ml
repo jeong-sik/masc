@@ -95,7 +95,7 @@ type running =
 let current_running : running Atomic.t = Atomic.make Not_started
 let install_running running = Atomic.set current_running running
 let running () = Atomic.get current_running
-let dirname = "graphql-hive"
+let dirname = Masc_entry.(name Graphql_hive)
 let sdl_sha256 sdl = Digestif.SHA256.(to_hex (digest_string sdl))
 
 let pair_to_json { target; sdl_sha256 } =

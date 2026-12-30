@@ -273,7 +273,7 @@ let make_head_preview ~max_bytes bytes =
   let length = min (String.length bytes) (max 0 max_bytes) in
   sanitize_utf8_slice (String.sub bytes 0 length)
 
-let dirname = "tool_blobs"
+let dirname = Masc_entry.(name Tool_blobs)
 
 let create ~base_path =
   {

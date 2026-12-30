@@ -28,6 +28,7 @@
   schedule_runner
   schedule_runner_status)
  (libraries
+  masc.masc_entry
    masc.agent_core.digest
   (re_export masc_schedule_contract)
   fs_compat

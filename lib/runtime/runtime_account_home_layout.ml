@@ -4,14 +4,14 @@ type client =
   | Codex_home
   | Claude_home
 
-let clients_dir = "official-clients"
+let clients_dir = Masc_entry.(name Official_clients)
 
 let client_dir = function
   | Codex_home -> "codex"
   | Claude_home -> "claude"
 ;;
 
-let accounts_dir = "accounts"
+let accounts_dir = Masc_entry.(name Accounts)
 
 let person_runtime_root ~base_path ~namespace =
   List.fold_left

@@ -2,7 +2,7 @@ type t = Connected | Departed
 
 type lock = Held
 
-let play_dir ~base_path = Filename.concat (Common.masc_dir_from_base_path ~base_path) "play"
+let play_dir ~base_path = Filename.concat (Common.masc_dir_from_base_path ~base_path) Masc_entry.(name Play)
 
 (* One path spelling, so aliases of the base directory share the same
    in-process gate; POSIX record locks alone do not exclude own threads. *)

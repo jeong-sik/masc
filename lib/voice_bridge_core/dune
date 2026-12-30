@@ -6,6 +6,7 @@
  (wrapped false)
  (modules voice_bridge_core voice_bridge_transport)
  (libraries
+  masc.masc_entry
   eio
   fs_compat
   masc.config

@@ -23,6 +23,7 @@
  (wrapped false)
  (private_modules goal_document goal_measurement_snapshot)
  (libraries
+  masc.masc_entry
   masc_types
   (re_export masc.goal_phase)
   ; A Goal's criterion carries the typed measure.

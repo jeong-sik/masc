@@ -233,7 +233,7 @@ let ensure_schema db =
       err
 
 let with_store ~base_path ~write ?(create_file = write) ~missing f =
-  let path = Filename.concat (Common.masc_dir_from_base_path ~base_path) "external-activity.sqlite3" in
+  let path = Filename.concat (Common.masc_dir_from_base_path ~base_path) Masc_entry.(name External_activity) in
   let prepare () =
     (if create_file then
        match Unix.openfile path [Unix.O_CREAT; Unix.O_EXCL; Unix.O_WRONLY; Unix.O_CLOEXEC] 0o600 with

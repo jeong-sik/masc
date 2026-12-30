@@ -52,7 +52,7 @@ let to_yojson item =
     ; "recorded_at", `String item.recorded_at
     ]
 
-let filename = "goal_measurements.json"
+let filename = Masc_entry.(name Goal_measurements)
 
 let path config =
   Filename.concat (Workspace_utils.masc_dir config) filename

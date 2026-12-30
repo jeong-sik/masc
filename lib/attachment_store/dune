@@ -12,6 +12,7 @@
  (wrapped false)
  (modules attachment_store attachment_range)
  (libraries
+  masc.masc_entry
   eio
   masc.agent_core.digest
   masc_compression

@@ -39,16 +39,16 @@ let expected_workspace_error_message = function
   | Invalid_workspace_precondition -> "invalid expected_workspace precondition"
   | Workspace_precondition_failed -> "workspace precondition failed"
 
-let agents_dirname = "agents"
+let agents_dirname = Masc_entry.(name Agents)
 let agents_dir config = Filename.concat (masc_dir config) agents_dirname
 (* Segment names for the task store, exposed so a reader holding only a
    masc_dir string composes the same path this accessor does. *)
-let tasks_dirname = "tasks"
+let tasks_dirname = Masc_entry.(name Tasks)
 let backlog_filename = "backlog.json"
 let tasks_dir config = Filename.concat (masc_dir config) tasks_dirname
-let messages_dirname = "messages"
+let messages_dirname = Masc_entry.(name Messages)
 let messages_dir config = Filename.concat (masc_dir config) messages_dirname
-let state_filename = "state.json"
+let state_filename = Masc_entry.(name Workspace_state)
 let state_path config = Filename.concat (masc_dir config) state_filename
 
 (* A committed message is filed as
@@ -81,7 +81,7 @@ let message_seq_of_filename name =
         | Some seq when seq > 0 -> Some seq
         | Some _ | None -> None)
 let backlog_path config = Filename.concat (tasks_dir config) backlog_filename
-let archive_filename = "tasks-archive.json"
+let archive_filename = Masc_entry.(name Tasks_archive)
 let archive_path config = Filename.concat (masc_dir config) archive_filename
 
 (* Keeper OUTPUT directory (server-written state + sidecars). The

@@ -302,7 +302,7 @@ let message_file = Store.message_file
 
 let mention_outbox_dirname = Store.outbox_dirname
 
-let mention_outbox_quarantine_dirname = "message-mention-outbox-quarantine"
+let mention_outbox_quarantine_dirname = Masc_entry.(name Message_mention_outbox_quarantine)
 
 let mention_outbox_quarantine_dir config =
   Filename.concat (masc_dir config) mention_outbox_quarantine_dirname

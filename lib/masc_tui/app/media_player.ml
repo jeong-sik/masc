@@ -89,7 +89,7 @@ let find_soundfont ?(getenv = Sys.getenv_opt)
        | Some bp when not (String.equal (String.trim bp) "") ->
            [
              Filename.concat
-               (Filename.concat (Common.masc_dir_from_base_path ~base_path:bp) "music")
+               (Filename.concat (Common.masc_dir_from_base_path ~base_path:bp) Common.tui_music_dirname)
                "sonivox.sf2";
              Filename.concat (Filename.concat bp "assets") "sonivox.sf2";
            ]
@@ -107,7 +107,7 @@ let find_soundfont ?(getenv = Sys.getenv_opt)
              Filename.concat h ".local/share/masc/sonivox.sf2";
              Filename.concat h ".local/bin/sonivox.sf2";
              Filename.concat
-               (Filename.concat (Common.masc_dir_from_base_path ~base_path:h) "music")
+               (Filename.concat (Common.masc_dir_from_base_path ~base_path:h) Common.tui_music_dirname)
                "sonivox.sf2";
            ]
        | None -> [])

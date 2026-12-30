@@ -6,6 +6,7 @@
  (wrapped false)
  (modules voice_address voice_config)
  (libraries
+  masc.masc_entry
   eio
   unix
   uri

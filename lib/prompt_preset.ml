@@ -105,7 +105,7 @@ let is_valid_name name =
        name
 ;;
 
-let presets_dirname = "presets"
+let presets_dirname = Masc_entry.(name Presets)
 
 let presets_dir ~base_path =
   Filename.concat (Config_dir_resolver.masc_root ~base_path) presets_dirname
@@ -538,7 +538,7 @@ let remove_quietly dir =
   | Ok () | Error _ -> ()
 ;;
 
-let staging_dirname = "presets-staging"
+let staging_dirname = Masc_entry.(name Presets_staging)
 
 (* Holders for presets being written, beside [presets/] so the list never
    reads one and on the same file system so a holder's directory can be

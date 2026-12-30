@@ -240,7 +240,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
-      if (!isDismissEscape(event)) return
+      if (event.repeat || !isDismissEscape(event)) return
       if (hasOpenModalDialog(undefined, { excluding: drawerRef.current })) return
       const activeEl = document.activeElement
       if (

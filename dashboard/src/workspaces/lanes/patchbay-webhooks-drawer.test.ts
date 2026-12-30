@@ -982,6 +982,8 @@ describe('the webhook drawer', () => {
     expect(onDrawerClose).not.toHaveBeenCalled()
 
     view.getByTestId('fg-native-dialog').removeAttribute('open')
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape', repeat: true }) })
+    expect(onDrawerClose).not.toHaveBeenCalled()
     await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }) })
     expect(onDrawerClose).toHaveBeenCalledTimes(1)
   })

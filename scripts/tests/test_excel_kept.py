@@ -108,9 +108,25 @@ class Kept(unittest.TestCase):
         before = workbook(self.folder / "table.xlsx", CELLS, table=rows.format(icon) + columns.format(fills))
         after = workbook(self.folder / "bare.xlsx", CELLS, table=rows.format("") + columns.format(""))
         self.assertEqual({
-            "filters": (("S", "1", "iconFilter", "iconId=1", "iconSet=3Arrows"),),
+            "filters": (("S", "A1:B3", "1", "iconFilter", "iconId=1", "iconSet=3Arrows"),),
             "tables": (("S", "T", "column 2", "calculatedColumnFormula", "A2*2"),),
         }, {o.feature: o.lost for o in kept.compare(before, after) if o.lost})
+
+    def test_what_a_rule_paints_with_is_lost(self) -> None:
+        rule = '<conditionalFormatting sqref="A1"><cfRule type="expression" dxfId="0"><formula>A1&gt;0</formula></cfRule></conditionalFormatting>'
+        styles = PLAIN + "<dxfs><dxf>{}</dxf></dxfs>"
+        red = '<font><b/><i val="0"/></font><fill><patternFill><bgColor rgb="FFFF0000"/></patternFill></fill>'
+        before = workbook(self.folder / "red.xlsx", CELLS, rule, styles=styles.format(red))
+        after = workbook(self.folder / "plain.xlsx", CELLS, rule, styles=styles.format(""))
+        lost = {o.feature: o.lost for o in kept.compare(before, after) if o.lost}
+        self.assertEqual({"conditional formats": (("S", "A1", "expression", "", "A1>0", "fill FF0000", "font b"),)}, lost)
+
+    def test_a_rule_that_carries_its_own_paint_is_the_same_rule(self) -> None:
+        paint = '<font><b/></font><fill><patternFill patternType="solid">{}<bgColor rgb="FFFF0000"/></patternFill></fill>'
+        rule = '<conditionalFormatting sqref="A1"><cfRule type="expression"{}><formula>A1&gt;0</formula>{}</cfRule></conditionalFormatting>'
+        before = workbook(self.folder / "by-number.xlsx", CELLS, rule.format(' dxfId="0"', ""), styles=PLAIN + f"<dxfs><dxf>{paint.format('')}</dxf></dxfs>")
+        after = workbook(self.folder / "inside.xlsx", CELLS, rule.format("", f"<dxf>{paint.format('<fgColor rgb=&quot;FFFF0000&quot;/>'.replace('&quot;', chr(34)))}</dxf>"))
+        self.assertEqual({}, {o.feature: o.lost for o in kept.compare(before, after) if o.lost})
 
     def test_a_kind_of_element_that_nothing_compares_is_named(self) -> None:
         before = workbook(self.folder / "controls.xlsx", CELLS, '<controls><control shapeId="1"/></controls>')

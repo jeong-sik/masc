@@ -1,12 +1,16 @@
 """Say what an Excel file still has after an editor saved it.
 
-    python3 -I scripts/harness/excel/kept.py <before.xlsx> <after.xlsx>
+    python3 -I scripts/harness/excel/kept.py [--nothing-lost] <before.xlsx> <after.xlsx> [Z1=1]
+
+A cell and its value after the files must be in the saved one. With
+--nothing-lost a lost fact is a failure too, and not only told.
 
 Each feature is read as a set of facts ("this cell has this comment"), so a
 feature that moved, changed or lost one of two is seen, not only one that went.
 The parts of the file may be named and ordered differently: only facts count.
 """
 
+import argparse
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 import hashlib
@@ -265,10 +269,11 @@ def filters(book: Book, sheet: Sheet) -> Iterator[Fact]:
     """The filters of the sheet and of its tables, and what each lets through."""
     for part in (sheet.part, *linked(book, sheet.part, "table")):
         for kept_rows in (f for f in part.root if local(f.tag) == "autoFilter"):
-            yield (kept_rows.attrib["ref"],)
+            where = kept_rows.attrib["ref"]
+            yield (where,)
             for column in under(kept_rows, "filterColumn"):
                 conditions = (node for node in column.iter() if node is not column)
-                yield from ((column.attrib["colId"], local(n.tag), *(f"{k}={v}" for k, v in sorted(n.attrib.items()))) for n in conditions)
+                yield from ((where, column.attrib["colId"], local(n.tag), *(f"{k}={v}" for k, v in sorted(n.attrib.items()))) for n in conditions)
 
 
 def input_rules(book: Book, sheet: Sheet) -> Iterator[Fact]:
@@ -277,13 +282,38 @@ def input_rules(book: Book, sheet: Sheet) -> Iterator[Fact]:
         yield area(rule), rule.get("type", "none"), *("".join(part.itertext()).strip() for part in said_as)
 
 
+TURNED_OFF = frozenset({"0", "false", "none"})
+
+
+def painted(book: Book, rule: ET.Element) -> Iterator[str]:
+    """How a rule paints a cell: written inside the rule, or by number in the styles."""
+    formats = [part for part in rule if local(part.tag) == "dxf"]
+    if not formats and "dxfId" in rule.attrib:
+        formats = [list(next(under(book.styles, "dxfs")))[int(rule.attrib["dxfId"])]]
+    for part in (part for paint in formats for part in paint):
+        match local(part.tag):
+            case "font":
+                yield from (f"font {local(n.tag)}" for n in part if local(n.tag) in ("b", "i", "u", "strike") and n.get("val", "1") not in TURNED_OFF)
+                yield from (f"font {ink}" for n in part if local(n.tag) == "color" and (ink := color(book, n)))
+            case "fill":
+                grounds = {local(n.tag): n for n in under(part, "fgColor", "bgColor")}
+                ground = grounds.get("bgColor", grounds.get("fgColor"))
+                yield from (f"fill {ink}" for n in [ground] if n is not None and (ink := color(book, n)))
+            case "border":
+                yield from (f"border {local(side.tag)} {side.attrib['style']}" for side in part if side.get("style", "none") != "none")
+            case "numFmt":
+                yield f"number {part.get('formatCode', '')}"
+            case _:
+                pass
+
+
 def conditional_formats(book: Book, sheet: Sheet) -> Iterator[Fact]:
     for rules in under(sheet.part.root, "conditionalFormatting"):
         for rule in under(rules, "cfRule"):
             tests = ["".join(part.itertext()).strip() for part in rule if local(part.tag) in ("formula", "f")]
             inks = [ink for part in under(rule, "colorScale", "dataBar") for c in under(part, "color", "fillColor") if (ink := color(book, c))]
             icons = [icon.get("iconSet", "3TrafficLights1") for icon in under(rule, "iconSet")]
-            yield area(rules), rule.get("type", ""), rule.get("operator", ""), *tests, *inks, *icons
+            yield area(rules), rule.get("type", ""), rule.get("operator", ""), *tests, *inks, *icons, *sorted(painted(book, rule))
 
 
 def comments(book: Book, sheet: Sheet) -> Iterator[Fact]:
@@ -439,13 +469,22 @@ def says(path: Path, cell: str, value: str) -> bool:
 
 
 if __name__ == "__main__":
-    for outcome in compare(Path(sys.argv[1]), Path(sys.argv[2])):
+    arguments = argparse.ArgumentParser(description="Say what an Excel file still has after an editor saved it.")
+    arguments.add_argument("--nothing-lost", action="store_true")
+    arguments.add_argument("before", type=Path)
+    arguments.add_argument("after", type=Path)
+    arguments.add_argument("edit", nargs="?")
+    asked = arguments.parse_args()
+    outcomes = compare(asked.before, asked.after)
+    for outcome in outcomes:
         print(f"{outcome.feature}: kept {outcome.had - len(outcome.lost)} of {outcome.had}")
         for fact in outcome.lost:
             print("   lost", " | ".join(fact)[:200])
-    if missing := gone(Path(sys.argv[1]), Path(sys.argv[2])):
+    if missing := gone(asked.before, asked.after):
         print("no longer in the file:", ", ".join(missing))
-    if len(sys.argv) > 3:
-        cell, _, value = sys.argv[3].partition("=")
-        if not says(Path(sys.argv[2]), cell, value):
+    if asked.edit is not None:
+        cell, _, value = asked.edit.partition("=")
+        if not says(asked.after, cell, value):
             sys.exit(f"the edit {cell}={value} is not in the saved file")
+    if asked.nothing_lost and any(outcome.lost for outcome in outcomes):
+        sys.exit("the saved file lost something")

@@ -19,6 +19,7 @@ on:
           - page-frame
           - own-browser
           - excel-keeps
+          - excel-editor
 
       dashboard_browser:
         description: Browser for dashboard-looks and page-frame only
@@ -224,6 +225,33 @@ jobs:
         if: always()
         with:
           name: excel-keeps
+          path: excel
+          if-no-files-found: error
+
+  excel-editor:
+    if: inputs.target == 'excel-editor'
+    name: Edit an Excel file in ONLYOFFICE from another host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Install the browser and get the files
+        run: |
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm --dir dashboard install --frozen-lockfile
+          pnpm --dir dashboard exec playwright install --with-deps chrome
+          scripts/harness/excel/public_files.sh excel/before
+      - name: Open, edit, save, and compare
+        run: node dashboard/e2e/excel-editor.mjs excel/after excel/before/ExcelPivotTableSample.xlsx excel/before/SimpleMacro.xlsm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: excel-editor
           path: excel
           if-no-files-found: error
 

@@ -25,11 +25,7 @@ Object.defineProperty(globalThis, 'performance', {value: {now: () => clock.now}}
 
 class Heard {
   listeners = [];
-  addEventListener(type, run, options) {
-    const added = {type, run};
-    this.listeners.push(added);
-    options.signal?.addEventListener('abort', () => { this.listeners = this.listeners.filter(one => one !== added); });
-  }
+  addEventListener(type, run) { this.listeners.push({type, run}); }
   removeEventListener(type, run) { this.listeners = this.listeners.filter(one => one.type !== type || one.run !== run); }
   hear(event) { for (const {type, run} of this.listeners) if (type === event.type) run({...event, currentTarget: this}); }
 }
@@ -64,7 +60,8 @@ class Element {
 
 // What the case sees of the run once the process ends.
 const seen = {pressed: [], askedOnTheWay: 0};
-process.on('exit', () => console.log('seen ' + JSON.stringify(seen)));
+process.on('exit', () => console.log('seen ' + JSON.stringify({...seen,
+  listening: [tab.window, tab.document].flatMap(one => one.listeners).map(one => one.type)})));
 
 const events = [];
 let requests = 0, documents = 0, onTheWay = false, observers = [], page, tab;
@@ -106,7 +103,7 @@ const show = (url, body) => {
     setTimeout: (run, ms) => later(ms, run),
     clearTimeout: item => { clock.due = clock.due.filter(one => one !== item); },
     // The document's ID is its number in every byte.
-    crypto: {getRandomValues: array => array.fill(number)}, AbortController,
+    crypto: {getRandomValues: array => array.fill(number)},
     MutationObserver: class {
       constructor(run) { this.run = run; }
       observe() { observers.push(this); }

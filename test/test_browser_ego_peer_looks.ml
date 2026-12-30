@@ -32,6 +32,8 @@ let run_on ~page steps =
   let seen = match List.find_opt (String.starts_with ~prefix:"seen ") (String.split_on_char '\n' !output) with
     | Some line -> Yojson.Safe.from_string (after ~prefix:"seen " line)
     | None -> fail "the stand-in did not say what it saw" in
+  check (list string) "the page listens to nothing for the run any more" []
+    (List.map text (Util.to_list (field "listening" seen)));
   match result with
   | Ok receipt -> {receipt;finished=true;seen}
   | Error (Live.Observed_failure {receipt;_}|Live.Partial_failure {receipt;_}) -> {receipt;finished=false;seen}
@@ -215,7 +217,7 @@ let test_a_click_says_what_took_it () =
 (* A top-level [let] or [class] of the page hides the window's own name. *)
 let test_a_page_may_use_the_same_names () =
   let run = run_on ~page:(panel_page ^ {js|
-vm.runInContext('let scrollX, scrollY, innerWidth, innerHeight, performance, AbortController; class Node {}', tab.context);
+vm.runInContext('let scrollX, scrollY, innerWidth, innerHeight, performance; class Node {}', tab.context);
 |js}) [look ["zoom",`Int 1]; click []; quiet 5000] in
   check bool "every step ran" true run.finished;
   check string "the picture has its place and the click on it" "[1]"

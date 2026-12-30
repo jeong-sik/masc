@@ -364,14 +364,16 @@ let handle_set_client = (fun state _agent_name req reqd ->
           Http.Response.json_value ~compress:true ~request:req payload reqd))
 ;;
 
+let json_object body_str =
+  match Yojson.Safe.from_string body_str with
+  | exception Yojson.Json_error detail -> Error detail
+  | `Assoc _ as body -> Ok body
+  | _ -> Error "the request body is not an object"
+;;
+
 let answer_json_object req reqd run =
   Http.Request.read_body_async reqd (fun body_str ->
-    let answer =
-      match Yojson.Safe.from_string body_str with
-      | exception Yojson.Json_error detail -> Error detail
-      | `Assoc _ as body -> run body
-      | _ -> Error "the request body is not an object"
-    in
+    let answer = Result.bind (json_object body_str) run in
     match answer with
     | Error message ->
       Http.Response.json_value ~status:`Bad_request ~compress:true ~request:req
@@ -396,16 +398,48 @@ let revoke_in_body body =
    one: it deletes a credential the login route wrote, and an operator token
    the TUI carries is the one allowed to begin that flow. Not scoped to the
    install -- the token belongs to the Keeper the request names. *)
+let disconnect_request body_str =
+  let open Result.Syntax in
+  let* body = json_object body_str in
+  let* () =
+    match body with
+    | `Assoc fields ->
+        Json_decode_fields.object_members ~context:"OAuth disconnect"
+          ~required:[ "keeper"; "provider" ] ~optional:[ "account"; "revoke" ] fields
+    | _ -> Error "expected an OAuth disconnect request"
+  in
+  let* keeper = Json_decode_fields.required_string_field body "keeper" in
+  let* provider_id = Json_decode_fields.required_string_field body "provider" in
+  let* account = Server_keeper_oauth.account_in_body body in
+  let* revoke =
+    match Json_util.assoc_member_opt "revoke" body with
+    | None -> Ok false
+    | Some _ -> Json_decode_fields.required_bool_field body "revoke"
+  in
+  Ok (keeper, provider_id, account, revoke)
+;;
+
 let handle_disconnect ~clock state _agent_name req reqd =
   let config = Mcp_server.workspace_config state in
-  answer_json_object req reqd (fun body ->
-    match string_field body "keeper", string_field body "provider" with
-    | Some keeper, Some provider_id ->
-      Result.bind (Server_keeper_oauth.account_in_body body) (fun account ->
-        Result.bind (revoke_in_body body) (fun revoke ->
-          Server_keeper_oauth.disconnect ~clock ~config ~keeper ~provider_id ~account ~revoke
-            ~now:(Time_compat.now ()) ()))
-    | _ -> Error "keeper and provider are required")
+  Http.Request.read_body_async reqd (fun body_str ->
+    let refused message =
+      Http.Response.json_value ~status:`Bad_request ~compress:true ~request:req
+        (`Assoc [ "error", `String message ]) reqd
+    in
+    match disconnect_request body_str with
+    | Error message -> refused message
+    | Ok (keeper, provider_id, account, revoke) ->
+        match Server_keeper_oauth.disconnect ~clock ~config ~keeper ~provider_id ~account ~revoke
+                ~now:(Time_compat.now ()) () with
+        | Error (Keeper_identity_tools.Detach_refused message) -> refused message
+        | Error (Keeper_identity_tools.Detach_unconfirmed reason) ->
+            Log.Server.warn "OAuth detachment incomplete for %s/%s: %s" keeper provider_id reason;
+            Http.Response.json_value ~status:`Internal_server_error ~compress:true ~request:req
+              (`Assoc
+                [ "error_code", `String "disconnect_unconfirmed"
+                ; "error", `String "Detachment may be incomplete. Check the attached services before retrying."
+                ]) reqd
+        | Ok payload -> Http.Response.json_value ~compress:true ~request:req payload reqd)
 ;;
 
 (* Whom a login can be given to. Admin, like giving it: the answer says which

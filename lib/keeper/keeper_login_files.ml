@@ -241,6 +241,14 @@ let store_renewed ~(provider : Provider.t) attachment (tokens : Keeper_oauth_flo
   | Pending.Unreadable_place problem -> Error (place_unread problem)
 ;;
 
+let cleared_env_names ~(provider : Provider.t) ~account =
+  let places = Provider.places provider ~account in
+  match provider.credential_source with
+  | Provider.Operator_bearer -> [ places.Provider.expiry_env ]
+  | Provider.Oauth_exchange | Provider.Github_cli _ | Provider.No_credential ->
+      [ places.Provider.token_env; places.Provider.expiry_env ]
+;;
+
 let clear_its_own ~base_path ~keeper_name ~(provider : Provider.t) ~account =
   let places = Provider.places provider ~account in
   let scope = Secrets.Keeper_secret in
@@ -249,15 +257,11 @@ let clear_its_own ~base_path ~keeper_name ~(provider : Provider.t) ~account =
       ~container_path:places.Provider.refresh_file
   in
   let* () =
-    match provider.credential_source with
-    (* The operator filed this bearer and owns it. Detaching takes the
-       Keeper's tools away, not the operator's secret. *)
-    | Provider.Operator_bearer -> Ok ()
-    | Provider.Oauth_exchange | Provider.Github_cli _ | Provider.No_credential ->
-      Secrets.delete_env_entry ~base_path ~keeper_name ~scope ~name:places.Provider.token_env
-  in
-  let* () =
-    Secrets.delete_env_entry ~base_path ~keeper_name ~scope ~name:places.Provider.expiry_env
+    List.fold_left
+      (fun cleared name ->
+        let* () = cleared in
+        Secrets.delete_env_entry ~base_path ~keeper_name ~scope ~name)
+      (Ok ()) (cleared_env_names ~provider ~account)
   in
   Store.delete_binding
     ~path:(client_binding_path ~base_path ~keeper_name ~provider_id:provider.id ~account)

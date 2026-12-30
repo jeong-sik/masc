@@ -340,8 +340,7 @@ let save_binding ?issuer ~path binding =
 
 let remove_file path =
   guard_io (fun () ->
-    (try Sys.remove path with
-     | Sys_error _ when not (Sys.file_exists path) -> ());
+    (try Unix.unlink path with Unix.Unix_error (Unix.ENOENT, _, _) -> ());
     Ok ())
 ;;
 

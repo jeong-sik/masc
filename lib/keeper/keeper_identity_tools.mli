@@ -131,19 +131,24 @@ type local_detachment = private {
       (** The Keeper used a login that others may still use. That login is where
           it was; only this Keeper's use of it is gone. *)
 }
+
+type detachment_error =
+  | Detach_refused of string
+  | Detach_unconfirmed of string
+
 val detach_local :
   base_path:string ->
   keeper_name:string ->
   provider:Keeper_oauth_provider.t ->
   account:Keeper_oauth_account.t ->
   revoke:bool ->
-  (local_detachment, string) result
+  (local_detachment, detachment_error) result
 (** Retire the scope before reading the refresh token and removing local
     credential entries, the client record and the catalog, under the existing
     publication owner. [revoke] says that the caller will ask the service to
-    revoke the login; for a login that other Keepers use too that is an [Error],
-    before anything is deleted. Any other error
-    can follow earlier deletions. The returned token is solely for the server's
+    revoke the login. [Detach_refused] precedes retirement, including when
+    other Keepers still use that login. [Detach_unconfirmed] is an error
+    after retirement started and may follow earlier deletions. The returned token is solely for the server's
     best-effort revocation outside the lock; it must never be serialized. *)
 
 (** How the provider is reached: the MCP session, and the two OAuth hops a

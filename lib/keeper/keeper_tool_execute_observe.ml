@@ -5,7 +5,7 @@ type t =
   ; route : unit -> Keeper_sandbox_shell_ir_target.observe_route
   ; dispatch :
       Masc_exec.Sandbox_target.t
-      -> ( Masc_exec.Exec_dispatch.dispatch_result
+      -> ( Masc_exec.Exec_dispatch.observed_result
          , Keeper_tooling.Execute_shell_ir.dispatch_error )
          result
   ; outcome : Keeper_gate.observation option ref
@@ -100,7 +100,10 @@ let observe t () : Keeper_gate.observation =
           | Refused refusal_kind ->
             drop_files
               (Keeper_gate.Observed_refused
-                 { status = result.status; stderr = result.stderr; refusal_kind })
+                 { status = Masc_exec.Exec_dispatch.process_status result.status
+                 ; stderr = result.stderr
+                 ; refusal_kind
+                 })
           | Partly_refused refusal_kind ->
             drop_files (Keeper_gate.Observed_partly_refused { refusal_kind })
           | Unavailable ->

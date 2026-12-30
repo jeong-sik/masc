@@ -22,7 +22,7 @@ val create
   -> route:(unit -> Keeper_sandbox_shell_ir_target.observe_route)
   -> dispatch:
        (Masc_exec.Sandbox_target.t
-        -> ( Masc_exec.Exec_dispatch.dispatch_result
+        -> ( Masc_exec.Exec_dispatch.observed_result
            , Keeper_tooling.Execute_shell_ir.dispatch_error )
            result)
   -> t
@@ -47,11 +47,11 @@ val dispatch_authorized
   -> on_output_chunk:([ `Stdout of string | `Stderr of string ] -> unit)
   -> dispatch:
        (unit
-        -> ( Masc_exec.Exec_dispatch.dispatch_result
+        -> ( Masc_exec.Exec_dispatch.observed_result
            , Keeper_tooling.Execute_shell_ir.dispatch_error )
            result
            option)
-  -> ( Masc_exec.Exec_dispatch.dispatch_result
+  -> ( Masc_exec.Exec_dispatch.observed_result
      , Keeper_tooling.Execute_shell_ir.dispatch_error )
      result
      option

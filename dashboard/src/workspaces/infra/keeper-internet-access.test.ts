@@ -131,9 +131,11 @@ describe('internet access changed from the list of sandboxes', () => {
     postPatch.mockResolvedValue(err({
       kind: 'conflict_cas', status: 409, code: 'conflict_cas', message: 'the file changed', retryable: false,
     } satisfies ApiError))
-    const { view, choice } = open()
+    const { choice } = open()
     fireEvent.change(await choice('dock'), { target: { value: 'none' } })
-    await view.findByText(/the file changed/)
+    await vi.waitFor(() => expect(shellToasts.value).toEqual([
+      expect.objectContaining({ tone: 'error', message: expect.stringContaining('the file changed') }),
+    ]))
     expect((await choice('dock')).value).toBe('inherit')
   })
 
@@ -142,9 +144,27 @@ describe('internet access changed from the list of sandboxes', () => {
     fireEvent.change(await choice('listed'), { target: { value: 'none' } })
     await vi.waitFor(() => expect(shellToasts.value).toHaveLength(1))
     expect(files.listed).toBe('none')
-    act(() => shellToasts.value[0]!.action!.run())
+    const first = shellToasts.value[0]!
+    act(() => first.action!.run())
     await vi.waitFor(() => expect(files.listed).toBe('policy'))
     expect((await choice('listed')).value).toBe('policy')
+    // The new notice takes the place of the one that was answered.
+    await vi.waitFor(() => expect(shellToasts.value[0]?.id).not.toBe(first.id))
+    expect(shellToasts.value).toHaveLength(1)
+  })
+
+  it('says so when a change is not taken back, also after the screen was left', async () => {
+    const { view, choice } = open()
+    fireEvent.change(await choice('apple'), { target: { value: 'inherit' } })
+    await vi.waitFor(() => expect(shellToasts.value).toHaveLength(1))
+    view.unmount()
+    postPatch.mockResolvedValue(err({
+      kind: 'conflict_cas', status: 409, code: 'conflict_cas', message: 'the file changed', retryable: false,
+    } satisfies ApiError))
+    act(() => shellToasts.value[0]!.action!.run())
+    await vi.waitFor(() => expect(shellToasts.value).toContainEqual(
+      expect.objectContaining({ tone: 'error', message: expect.stringContaining('the file changed') })))
+    expect(files.apple).toBe('inherit')
   })
 
   // Microsandbox starts with no internet only, and a Firecracker row tells its guest and not the file.

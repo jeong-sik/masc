@@ -10,7 +10,7 @@ import {
 import { apiMutateV2, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core'
 import { configChoiceWord } from '../../lib/config-choice-words'
 import { isRecord } from '../../lib/type-guards'
-import { pushShellToast } from '../../shell/shell-state'
+import { dismissShellToast, pushShellToast } from '../../shell/shell-state'
 import type { NetworkMode } from './sandboxes-model'
 
 /** A choice made here. The row shows it until a measurement that began after the save has arrived: one that was already
@@ -26,6 +26,9 @@ const NO_CHOICES: Choices = new Map()
 
 /** Longer than a plain notice: this one can be answered. */
 const UNDO_MS = 10_000
+
+/** A failure stays until it is closed: it may be answered from another screen, where no row shows the old value. */
+const UNTIL_CLOSED = 0
 
 export interface InternetAccess {
   /** The choices that the last measurement does not have yet, by Keeper. */
@@ -48,14 +51,12 @@ async function writeInternetAccess(keeper: string, to: NetworkMode): Promise<str
   return written.ok ? null : written.error.message
 }
 
-export function useInternetAccess(measuredAt: number | null): {
-  readonly access: InternetAccess
-  readonly problem: string | null
-} {
+export function useInternetAccess(measuredAt: number | null): InternetAccess {
   const epoch = sessionEpoch.value
   const [choices, setChoices] = useState(NO_CHOICES)
-  const [problem, setProblem] = useState<string | null>(null)
   const latest = useRef(NO_CHOICES)
+  /** The notice of each Keeper's last saved choice. The next one takes its place, and its way back with it. */
+  const notices = useRef(new Map<string, number>())
 
   const put = useCallback((next: Choices) => {
     latest.current = next
@@ -82,7 +83,6 @@ export function useInternetAccess(measuredAt: number | null): {
 
   useEffect(() => {
     put(NO_CHOICES)
-    setProblem(null)
   }, [epoch, put])
 
   // A new measurement is here.
@@ -97,24 +97,25 @@ export function useInternetAccess(measuredAt: number | null): {
     if (before?.stage === 'saving') return
     const mine = currentSessionEpoch()
     set(keeper, { to, stage: 'saving' })
-    setProblem(null)
     void (async () => {
       const trouble = await writeInternetAccess(keeper, to)
       if (!isEpochCurrent(mine)) return
       if (trouble !== null) {
         set(keeper, before)
-        setProblem(`${keeper}의 인터넷 접근을 바꾸지 못했습니다: ${trouble}`)
+        pushShellToast(`${keeper}의 인터넷 접근을 바꾸지 못했습니다: ${trouble}`, 'error', UNTIL_CLOSED)
         return
       }
       set(keeper, { to, stage: 'saved' })
+      const earlier = notices.current.get(keeper)
+      if (earlier !== undefined) dismissShellToast(earlier)
       // Arrow keys change a closed picker in some browsers, and the row does not offer the allowed list once it is left.
-      pushShellToast(
+      notices.current.set(keeper, pushShellToast(
         `${keeper}의 인터넷 접근: ${configChoiceWord(KEEPER_NETWORK_FIELD, to)}. 다음 턴부터 적용됩니다.`,
         'success', UNDO_MS, { label: '되돌리기', run: () => choose(keeper, to, from) },
-      )
+      ))
       await measure()
     })()
   }, [measure, set])
 
-  return { access: useMemo(() => ({ choices, choose }), [choices, choose]), problem }
+  return useMemo(() => ({ choices, choose }), [choices, choose])
 }

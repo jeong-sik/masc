@@ -226,7 +226,6 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
       </header>
 
       ${problem !== null && html`<div role="alert" className="ap-error">${problem}</div>`}
-      ${internet.problem !== null && html`<div role="alert" className="ap-error">${internet.problem}</div>`}
       ${mayRead && html`<${FirecrackerWorkspaces} pools=${fleet?.pools ?? []}
         visiblePools=${filteredPools} filtering=${filterActive}
         guests=${filteredGuests} measuredAt=${measuredAt} onOpen=${openKeeperSandboxConfig}
@@ -286,14 +285,14 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
           `}
           ${usesMicroVm && shimNeedsAction(fleet.shim) && html`<${ShimNotice} shim=${fleet.shim} />`}
           ${usesMicroVm && html`
-            <${MicroVmTable} guests=${filteredGuests} access=${internet.access} onOpen=${openKeeperSandboxConfig} emptyText=${noneFound} />
+            <${MicroVmTable} guests=${filteredGuests} access=${internet} onOpen=${openKeeperSandboxConfig} emptyText=${noneFound} />
           `}
           <${ShimsNotPlaced} items=${fleet.shimsNotPlaced} />
           ${fleet.pools.length > 0 && html`
             <${SshPoolTable} pools=${filteredPools} onOpen=${openKeeperSandboxConfig} emptyText=${noneFound} />
           `}
           ${fleet.docker.length > 0 && html`
-            <${DockerTable} keepers=${filteredDocker} access=${internet.access} onOpen=${openKeeperSandboxConfig} emptyText=${noneFound} />
+            <${DockerTable} keepers=${filteredDocker} access=${internet} onOpen=${openKeeperSandboxConfig} emptyText=${noneFound} />
           `}
           <${MissingList} items=${missing} />
         </div>

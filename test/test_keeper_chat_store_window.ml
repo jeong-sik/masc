@@ -139,6 +139,105 @@ let test_recent_direct_context_renders_prior_reply_and_tool_evidence () =
       Alcotest.(check bool) "tool args are not prompt evidence" false
         (String_util.contains_substring rendered {|{"limit":20}|}))
 
+let with_direct_calls f =
+  with_eio_fs (fun () ->
+    let base_dir = temp_base_path "direct-tools" in
+    Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
+      let meta = make_meta "tool-preview" in
+      let keeper_name = meta.name and config = Masc.Workspace.default_config base_dir in
+      let surface = Masc.Surface_ref.Dashboard { session_id = None } in
+      let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+      let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:1 in
+      let delivery_key = failure_key "original" in
+      let call index call_name : K.tool_call =
+        { call_id = "same-provider-call"; call_name;
+          execution_id = Some (Ids.Execution_id.of_string ("step-" ^ string_of_int index));
+          args = {|{"private":"not for the prompt"}|} }
+      in
+      let names = ["keeper_skill"] @ List.init 32 (fun _ -> "Execute") @ ["Read"; "Execute"; "Execute"] in
+      K.append_user_message_once ~base_dir ~keeper_name ~delivery_key ~surface
+        ~content:"Which change shipped?" () |> Result.get_ok |> ignore;
+      K.append_assistant_message_once ~base_dir ~keeper_name ~delivery_key ~surface ~turn_ref
+        ~tool_calls:(List.mapi call names) ~content:"Verified the change." () |> Result.get_ok |> ignore;
+      let rows = K.load_all ~base_dir ~keeper_name in
+      let recent limit = MS.collect_recent_direct_conversation ~limit ~config ~meta () in
+      f ~rows ~recent ~names))
+
+let read_sequence (line : MS.recent_direct_line) =
+  let open Yojson.Safe.Util in
+  let json = Yojson.Safe.from_string line.content in
+  Alcotest.(check (list string)) "no tool payload in the prompt" ["sequence"]
+    (to_assoc json |> List.map fst);
+  member "sequence" json |> to_list |> List.map (fun run ->
+    Alcotest.(check (list string)) "only names and counts" ["count"; "tool"]
+      (to_assoc run |> List.map fst |> List.sort String.compare);
+    member "tool" run |> to_string, member "count" run |> to_int)
+
+let test_recent_direct_tool_sequences () =
+  let open Alcotest in
+  with_direct_calls @@ fun ~rows ~recent ~names ->
+  let pure limit = MS.recent_direct_conversation_of_messages ~limit rows in
+  List.iter (fun limit ->
+    check bool "reverse read agrees with full history" true (recent limit = pure limit))
+    [0; 1; 2; 3; 8];
+  check (list string) "only the reply fits" ["assistant"] (recent_roles (recent 1));
+  check (list string) "the question survives a long tool run" ["user"; "tool_call"; "assistant"]
+    (recent_roles (recent 3));
+  match recent 3, recent 2 with
+  | [question; tools; reply], [at_limit; _] ->
+      check string "which user input" "Which change shipped?" question.content;
+      check string "which response" "Verified the change." reply.content;
+      check bool "retained writer provenance" true
+        (MS.writers (recent 3) = MS.writers (MS.recent_direct_conversation_of_messages [ List.hd rows ]));
+      let runs = read_sequence tools in
+      let steps = list (pair string int) in
+      check steps "the same name in two runs stays separate"
+        ["keeper_skill", 1; "Execute", 32; "Read", 1; "Execute", 2] runs;
+      check steps "the last available line holds the whole run" runs (read_sequence at_limit);
+      check (list string) "each committed name in its original place" names
+        (List.concat_map (fun (name, count) -> List.init count (fun _ -> name)) runs)
+  | _ -> fail "expected the answer, evidence and original question"
+
+let test_recent_direct_tool_boundaries () =
+  let open Alcotest in
+  let module D = Keeper_chat_delivery_identity in
+  with_direct_calls @@ fun ~rows ~recent:_ ~names:_ ->
+  let stored = List.filter (fun (row : K.chat_message) -> row.role = K.Role.Tool) rows in
+  let one = List.nth stored 0 and two = List.nth stored 1 and three = List.nth stored 2 in
+  let preview rows = MS.recent_direct_conversation_of_messages ~limit:8 rows in
+  let distinct label row =
+    check (list string) label ["tool_call"; "tool_call"] (recent_roles (preview [one; row]))
+  in
+  let provenance = Option.get two.delivery_provenance in
+  distinct "different delivery"
+    { two with delivery_provenance = Some { provenance with delivery_key = failure_key "another" } };
+  distinct "different turn"
+    { two with turn_ref = Some (Ids.Turn_ref.make ~trace_id:"other" ~absolute_turn:1) };
+  distinct "unknown turn" { two with turn_ref = None };
+  distinct "different channel" { two with surface = Some Masc.Surface_ref.Agent };
+  distinct "different conversation" { two with conversation_id = Some "elsewhere" };
+  distinct "uncommitted row" { two with execution_id = None };
+  distinct "delivery without execution"
+    { two with delivery_provenance = Some { provenance with transcript_slot = D.Tool_delivery { ordinal = 1 } } };
+  distinct "unrelated execution" { two with execution_id = one.execution_id };
+  distinct "same execution twice"
+    { two with execution_id = one.execution_id; delivery_provenance = Some { provenance with
+        transcript_slot = D.Tool_call { ordinal = 1; execution_id = Option.get one.execution_id } } };
+  distinct "skipped ordinal" three;
+  distinct "delegation has a position for its receipt" { two with tool_call_name = Some "masc_keeper_delegate" };
+  check (list string) "an omitted row still separates calls" ["tool_call"; "tool_call"]
+    (recent_roles (preview [one; { one with content = "" }; two]));
+  let long prefix (row : K.chat_message) =
+    { row with tool_call_name = Some (prefix ^ String.make 230 'x') }
+  in
+  let a = long "a" one and b = long "b" two and c = long "c" three in
+  match preview [a; b; c] with
+  | [first; last] ->
+      check (option string) "split before exceeding the line limit" a.tool_call_name (Some first.content);
+      check (list (pair string int)) "no clipping inside a sequence"
+        [Option.get b.tool_call_name, 1; Option.get c.tool_call_name, 1] (read_sequence last)
+  | _ -> fail "expected two bounded tool lines"
+
 let test_recent_direct_context_omits_transport_failure_as_self_reply () =
   let base_dir = temp_base_path "keeper-chat-recent-failure" in
   Fun.protect
@@ -797,6 +896,10 @@ let suites =
   ; ( "recent context"
     , [ Alcotest.test_case "recent context renders reply and tool evidence" `Quick
             test_recent_direct_context_renders_prior_reply_and_tool_evidence
+      ; Alcotest.test_case "ordered direct tools leave room for the question" `Quick
+            test_recent_direct_tool_sequences
+      ; Alcotest.test_case "direct tools never cross delivery or execution boundaries" `Quick
+            test_recent_direct_tool_boundaries
       ; Alcotest.test_case "recent context omits transport failure as reply" `Quick
             test_recent_direct_context_omits_transport_failure_as_self_reply
       ; Alcotest.test_case "recent context omits voice audio self echo" `Quick

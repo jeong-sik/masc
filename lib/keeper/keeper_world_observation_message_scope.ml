@@ -229,14 +229,6 @@ let recent_direct_line ?current_input (m : Keeper_chat_store.chat_message) =
       | Keeper_chat_store.Role.System | Keeper_chat_store.Role.Request_failure -> None)
 ;;
 
-let recent_direct_conversation_of_messages
-      ?current_input
-      ?(limit = default_recent_direct_limit)
-      messages
-  =
-  List.filter_map (recent_direct_line ?current_input) messages |> List_util.take_last limit
-;;
-
 module Executions = Map.Make (String)
 
 (* The dashboard may also show connector conversations. Never carry their
@@ -254,6 +246,62 @@ let delegation_address (row : Keeper_chat_store.chat_message) =
     let* execution = row.execution_id in
     let* turn = row.turn_ref in
     Some (Ids.Execution_id.to_string execution, turn)
+;;
+
+module Sequence = Keeper_direct_tool_sequence
+
+(* Both the in-memory view and the reverse store scan count the same
+   lines. A sequence occupies its slot from the first call seen. Even
+   when that was the final free slot, earlier calls can belong to it. *)
+type selection = {
+  left : int;
+  pending : Sequence.t option;
+  selected : (recent_direct_line * (string * Ids.Turn_ref.t) option) list;
+}
+
+let selection limit = { left = limit; pending = None; selected = [] }
+
+let finish lines =
+  match lines.pending with
+  | None -> lines.selected
+  | Some calls ->
+      let line = { role = Tool_call; speaker_label = None; content = Sequence.content calls } in
+      (line, None) :: lines.selected
+
+let select lines ~row line =
+  let open Private_jsonl_scan in
+  match line with
+  | None ->
+      (* An omitted row still separates runs. *)
+      let selected = finish lines in
+      if lines.left <= 0 then Stop selected
+      else Continue { lines with selected; pending = None }
+  | Some (line : recent_direct_line) ->
+      match Sequence.prepend ~max_bytes:recent_direct_content_max_len ~later:lines.pending
+              ~name:line.content row with
+      | Extended calls -> Continue { lines with pending = Some calls }
+      | First _ | Separate when lines.left <= 0 -> Stop (finish lines)
+      | First calls ->
+          Continue { left = lines.left - 1; pending = Some calls; selected = finish lines }
+      | Separate ->
+          let selected = (line, delegation_address row) :: finish lines in
+          if lines.left <= 1 then Stop selected
+          else Continue { left = lines.left - 1; pending = None; selected }
+;;
+
+let recent_direct_conversation_of_messages
+      ?current_input
+      ?(limit = default_recent_direct_limit)
+      messages
+  =
+  let rec take lines = function
+    | [] -> finish lines
+    | row :: older ->
+        match select lines ~row (recent_direct_line ?current_input row) with
+        | Stop selected -> selected
+        | Continue next -> take next older
+  in
+  if limit <= 0 then [] else List.map fst (take (selection limit) (List.rev messages))
 ;;
 
 (* Resolve one batch after the session boundary and transcript selection.
@@ -335,15 +383,12 @@ let collect_recent_direct_conversation
   (* Only a row of this conversation that is a direct line counts towards the
      limit. A burst of addressed copies or passive rows must not displace the
      last exchange. *)
-  let take conversation (wanted, lines) ~at (row : Keeper_chat_store.chat_message) =
-    if wanted <= 0 || at < Keeper_session_record.chat_start conversation
-    then Private_jsonl_scan.Stop lines
-    else (
-      match recent_direct_line ?current_input row with
-      | Some line
-        when Keeper_session_record.holds_row conversation ~turn:row.turn_ref ~chat_at:(Some at) ->
-        Private_jsonl_scan.Continue (wanted - 1, (line, delegation_address row) :: lines)
-      | Some (_ : recent_direct_line) | None -> Private_jsonl_scan.Continue (wanted, lines))
+  let take conversation lines ~at (row : Keeper_chat_store.chat_message) =
+    if limit <= 0 || at < Keeper_session_record.chat_start conversation
+    then Private_jsonl_scan.Stop (finish lines)
+    else if Keeper_session_record.holds_row conversation ~turn:row.turn_ref ~chat_at:(Some at)
+    then select lines ~row (recent_direct_line ?current_input row)
+    else select lines ~row None
   in
   match
     Keeper_session_record.conversation ~trace_id:meta.runtime.trace_id
@@ -356,9 +401,10 @@ let collect_recent_direct_conversation
     (match Keeper_chat_store.open_transcript ~base_dir:config.base_path ~keeper_name:meta.name with
      | Ok None -> []
      | Ok (Some transcript) ->
-       (match Keeper_chat_store.fold_back transcript ~init:(limit, []) ~f:(take conversation) with
-        | Ok (Reached_end (_, lines) | Stopped lines) ->
-          with_delegation_receipts ~config ~keeper_name:meta.name ~conversation lines
+       let receipts = with_delegation_receipts ~config ~keeper_name:meta.name ~conversation in
+       (match Keeper_chat_store.fold_back transcript ~init:(selection limit) ~f:(take conversation) with
+        | Ok (Reached_end lines) -> receipts (finish lines)
+        | Ok (Stopped lines) -> receipts lines
         (* The dropped read is reported, and the turn goes on without the lines. *)
         | Error (_ : string) -> [])
      | Error (_ : string) -> [])

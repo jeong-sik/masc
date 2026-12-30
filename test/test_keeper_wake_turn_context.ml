@@ -1669,6 +1669,44 @@ let with_direct_delegations f =
   f ~config ~base_path ~record ~turn ~add ~log ~shown
 ;;
 
+let test_direct_receipt_between_sequences () =
+  let open Masc in
+  let module Scope = Keeper_world_observation_message_scope in
+  let module Chat = Keeper_chat_store in
+  let module Delivery = Keeper_chat_delivery_identity in
+  with_direct_delegations @@ fun ~config:_ ~base_path ~record ~turn ~add:_ ~log ~shown ->
+  let keeper_name = meta.name and surface = Surface_ref.Dashboard { session_id = None } in
+  let delivery_key = Delivery.Operation (Delivery.Request_id.of_string "request" |> Result.get_ok) in
+  let tool id call_name : Chat.tool_call =
+    { call_name; call_id = "reused"; execution_id = Some (Ids.Execution_id.of_string id);
+      args = {|{"prompt":"private assignment"}|} }
+  in
+  let calls side = List.init 16 (fun i -> tool (side ^ string_of_int i) "Execute") in
+  let tool_calls = calls "left" @ [tool "dispatch" "masc_keeper_delegate"] @ calls "right" in
+  Chat.append_user_message_once ~base_dir:base_path ~keeper_name ~delivery_key ~surface
+    ~content:"Please review" () |> Result.get_ok |> ignore;
+  Chat.append_assistant_message_once ~base_dir:base_path ~keeper_name ~delivery_key ~surface
+    ~turn_ref:(turn 1) ~tool_calls ~content:"Dispatched" () |> Result.get_ok |> ignore;
+  log 1 "dispatch" "review-op";
+  (match shown () with
+   | [ { role = User _; _ }; { role = Tool_call; _ };
+       { role = Delegation_receipt; content; _ }; { role = Tool_call; _ };
+       { role = Assistant _; _ } ] ->
+       let start = String.index content '{' in
+       let json = Yojson.Safe.from_string (String.sub content start (String.length content - start)) in
+       let open Yojson.Safe.Util in
+       check string "dispatch still points to the recorded operation" "review-op"
+         (json |> member "delegation_receipt" |> member "operation_id" |> to_string)
+   | _ -> fail "surrounding tool calls displaced or absorbed the delegated operation");
+  check bool "tool arguments remain outside the preview" false
+    (contains ~needle:"private assignment" (Scope.render_recent_direct_conversation_context (shown ())));
+  let chat_end = match Chat.open_transcript ~base_dir:base_path ~keeper_name with
+    | Ok (Some transcript) -> transcript.rows_end
+    | Ok None -> fail "no transcript" | Error detail -> fail detail in
+  Masc_test_deps.clear_session_record record ~next_turn:(turn 2) ~chat_end;
+  check bool "no grouped tool names or receipts across a clear" true (shown () = [])
+;;
+
 let test_direct_delegation_receipts () =
   let open Masc in
   let module Scope = Keeper_world_observation_message_scope in
@@ -2128,7 +2166,9 @@ let () =
         ; test_case "recent actions follow whole turns across a clear" `Quick
           test_recent_calls_follow_turn_boundaries
         ; test_case "untraced occurrences use adjacency in the ledger" `Quick
-          test_untraced_indexed_call_occurrences ] );
+          test_untraced_indexed_call_occurrences
+        ; test_case "a receipt stays separate from long tool sequences" `Quick
+          test_direct_receipt_between_sequences ] );
       ( "threaded turn decision",
         [
           test_case "stimulus decision renders wake reason" `Quick

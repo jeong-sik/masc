@@ -212,7 +212,7 @@ val make_schedule_create :
 val encode_schedule_create : schedule_create_request -> Yojson.Safe.t
 (** Body for [POST /api/v1/tools/masc_schedule_create]. *)
 
-type first_due_check = Checked | Zone_unavailable of string
+type first_due_check = Checked | Calendar_unverified of string
 
 type schedule_receipt = private {
   created_instance : string;
@@ -222,11 +222,12 @@ type schedule_receipt = private {
 val decode_schedule_create :
   schedule_create_request -> Yojson.Safe.t -> (schedule_receipt, string) result
 (** Check the creation against the submitted id, Keeper, message, rule and
-    first run. The server may have a zone file the terminal lacks. *)
+    first run. A regional clock can differ on the two hosts. A repeat submission
+    with an unverified time must preserve the operator's draft. *)
 
 type schedule_outcome =
   | Registered of schedule_receipt
-  | Already_registered of schedule_receipt
+  | Already_registered
   | Review_existing
   | Id_reserved
 

@@ -93,6 +93,33 @@ let create () =
   Alcotest.(check bool) "a server-only zone warns without inviting a duplicate creation" true
     (reports Model.Toast_warning after && after.inline_modal = None)
 
+let clocks () =
+  let id, number, waiting = draft () in
+  let post_at timezone =
+    let rule = `Assoc [ "kind", `String "daily"; "hour", `Int 9; "minute", `Int 0;
+                        "second", `Int 0; "timezone", `String timezone ] in
+    let req = post_for id number Next_occurrence
+        (Daily { hour = 9; minute = 0; second = 0; timezone }) in
+    req, answer ~schedule_id:id ~rule ~due:36000.
+  in
+  let regional, saved = post_at "America/New_York" in
+  with_writes ~status:201 (fun post ->
+    let _, result, _ = post waiting regional saved in
+    Alcotest.(check bool) "server and client regional clocks can differ. Show a warning" true
+      (reports Model.Toast_warning result && result.inline_modal = None);
+    let fixed, different = post_at "UTC" in
+    let _, result, _ = post waiting fixed different in
+    Alcotest.(check bool) "a fixed clock disagreement cannot confirm the request" true
+      (reports Model.Toast_warning result && Option.is_some result.inline_modal));
+  with_writes ~status:400 (fun post ->
+    let existing = Yojson.Safe.Util.member "data" saved in
+    let response = `Assoc [ "ok", `Bool false; "data", `Assoc [
+      "status", `String "error"; "error_kind", `String "schedule_already_exists";
+      "existing_instance_id", `String "version-1"; "schedule_id", `String id; "existing", existing ]] in
+    let _, result, _ = post waiting regional response in
+    Alcotest.(check bool) "a duplicate cannot prove a draft with a different first day" true
+      (reports Model.Toast_warning result && Option.is_some result.inline_modal))
+
 let recover () =
   let schedule_id, id, m = draft () in
   let make number delay = post_for schedule_id number (After_seconds delay) One_shot in
@@ -142,5 +169,6 @@ let refused () =
 let suites =
   [ "schedule_receipts",
     [ Alcotest.test_case "only the saved draft, recipient and first run confirm a schedule" `Quick create;
+      Alcotest.test_case "regional clocks and a new first day on retry" `Quick clocks;
       Alcotest.test_case "recover only the earlier draft after losing the response" `Quick recover;
       Alcotest.test_case "an untyped error stays refused" `Quick refused ] ]

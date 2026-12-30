@@ -1110,7 +1110,7 @@ let queued_wake_withdrawal_json failure =
 
 (* Keep actionable schedule and Keeper queue facts in structured refusals.
    Match each error explicitly so new errors have a deliberate wire mapping. *)
-let refusal_of_service_error (err : Schedule_service.service_error) =
+let refusal_of_service_error ?on_duplicate (err : Schedule_service.service_error) =
   let message = Schedule_service.service_error_to_string err in
   let typed kind facts = Typed_refusal { kind; message; facts } in
   match err with
@@ -1194,9 +1194,10 @@ let refusal_of_service_error (err : Schedule_service.service_error) =
       [ "schedule_id", `String schedule_id
       ; "withdrawal", queued_wake_withdrawal_json failure
       ]
+  | Schedule_service.Store_error Schedule_store.Schedule_already_exists ->
+    (match on_duplicate with None -> Refusal message | Some reconcile -> reconcile ())
   | Schedule_service.Store_error
-      ( Schedule_store.Schedule_already_exists
-      | Schedule_store.Schedule_not_found
+      ( Schedule_store.Schedule_not_found
       | Schedule_store.Invalid_initial_status _
       | Schedule_store.Invalid_timing _
       | Schedule_store.Running_wake_absent _
@@ -1583,17 +1584,17 @@ let handle_write
       | Some keeper_name ->
         ctx.admit_keeper_wake_creation ctx.config ~keeper_name write_request
     in
-    match target, written with
-    | New_row { schedule_id = Some schedule_id },
-      Error (Schedule_service.Store_error Schedule_store.Schedule_already_exists) ->
-      Error (duplicate_schedule ~config:ctx.config ~keeper_caller ~caller ~schedule_id ~payload)
-    | (New_row _ | Stored_row _), (Ok _ | Error _) -> Ok written
+    let on_duplicate =
+      match target with
+      | New_row { schedule_id = Some schedule_id } ->
+        Some (fun () -> duplicate_schedule ~config:ctx.config ~keeper_caller ~caller ~schedule_id ~payload)
+      | New_row { schedule_id = None } | Stored_row _ -> None
+    in
+    Result.map_error (refusal_of_service_error ?on_duplicate) written
   in
   match result with
   | Error refusal -> refusal_result ~tool_name ~start_time refusal
-  | Ok (Error err) ->
-    refusal_result ~tool_name ~start_time (refusal_of_service_error err)
-  | Ok (Ok request) -> ok ~tool_name ~start_time (schedule_request_json request)
+  | Ok request -> ok ~tool_name ~start_time (schedule_request_json request)
 ;;
 
 let handle_create ~keeper_caller ~tool_name ~start_time ctx args =

@@ -897,7 +897,7 @@ let encode_schedule_create (req : schedule_create_request) =
      ]
     @ due @ settings)
 
-type first_due_check = Checked | Zone_unavailable of string
+type first_due_check = Checked | Calendar_unverified of string
 
 type schedule_receipt = {
   created_instance : string;
@@ -913,9 +913,15 @@ let check_first_due (req : schedule_create_request) ~requested_at ~due_at =
   in
   let calendar ?from_date () =
     match Schedule_recurrence.calendar_occurrence ?from_date ~now:requested_at req.repeat with
-    | Ok expected -> compare_due expected
+    | Ok expected when Float.equal expected due_at -> Ok Checked
+    | Ok _ ->
+        (match req.repeat with
+         | Daily { timezone; _ } | Cron { timezone; _ } when Schedule_calendar.is_region timezone ->
+             Ok (Calendar_unverified timezone)
+         | One_shot | Interval _ | Daily _ | Cron _ ->
+             Error "the first due time differs from the submitted rule")
     | Error (Schedule_calendar.Unavailable_zone { timezone; _ }) ->
-        Ok (Zone_unavailable timezone)
+        Ok (Calendar_unverified timezone)
     | Error Schedule_calendar.No_future_occurrence ->
         Error "the calendar has no matching occurrence"
   in
@@ -969,7 +975,7 @@ let decode_schedule_create req json =
 
 type schedule_outcome =
   | Registered of schedule_receipt
-  | Already_registered of schedule_receipt
+  | Already_registered
   | Review_existing
   | Id_reserved
 
@@ -988,5 +994,6 @@ let decode_schedule_conflict (req : schedule_create_request) json =
     | Error _ -> Ok Id_reserved
     | Ok instance ->
         match decode_created_row req (member "existing" data) with
-        | Ok receipt when String.equal receipt.created_instance instance -> Ok (Already_registered receipt)
+        | Ok { first_due = Checked; created_instance } when String.equal created_instance instance ->
+            Ok Already_registered
         | Ok _ | Error _ -> Ok Review_existing

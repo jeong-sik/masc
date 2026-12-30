@@ -40,6 +40,12 @@ let key text =
 
 let valid_key text = Option.is_some (key text)
 
+let is_region text =
+  match key text with
+  | Some (Region _) -> true
+  | Some (Fixed _) | None -> false
+;;
+
 type clock =
   { local_day : int -> int
   ; first : local:int -> int option

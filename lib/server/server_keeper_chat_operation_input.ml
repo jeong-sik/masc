@@ -292,8 +292,15 @@ let operation_succeeded ~base_path ~keeper_name request_id =
 (* The history can hold a reply as if it had been sent. Say so when its
    delivery is recorded as failed and no later input could. A read that fails
    leaves the lines out: the turn still answers its own input. *)
-let undelivered_replies ~base_path ~keeper_name =
-  match Keeper_owner_registry.undelivered_replies ~base_path ~keeper_name with
+let undelivered_replies ~base_path ~keeper_name ~conversation =
+  (* The next message can have a different reply-to id or author. Only
+     the conversation that missed a reply can be told about it. *)
+  let in_conversation ~source =
+    let open Result.Syntax in
+    let* previous = Keeper_chat_operation_payload.source_of_json source in
+    Ok (Keeper_continuation_channel.same_conversation conversation previous.continuation_channel)
+  in
+  match Keeper_owner_registry.undelivered_replies ~base_path ~keeper_name ~in_conversation with
   | Ok replies -> List.filter_map Keeper_input_entry.undelivered_reply replies
   | Error error ->
     Log.Server.warn "the undelivered replies were not read (keeper=%s): %s" keeper_name
@@ -442,7 +449,8 @@ let assemble_payload ~resolved_base_path ?connector_source ?batch ~recorded
   in
   let undelivered_replies =
     match connector_source with
-    | Some (base_path, _) -> undelivered_replies ~base_path ~keeper_name
+    | Some (base_path, _) ->
+      undelivered_replies ~base_path ~keeper_name ~conversation:source.continuation_channel
     | None -> []
   in
   let turn_instructions =

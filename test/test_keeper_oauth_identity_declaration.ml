@@ -361,6 +361,19 @@ let test_keywords_are_read_and_a_non_word_is_rejected () =
   expect_rejected ~why:"gives one string instead of a list"
     (with_top_level_keys [ {|keywords = "지라"|} ])
 
+(* The group a service is offered in. A misspelled one is an error in the file
+   and not a service that moved to the end of the list. *)
+let test_category_is_read_and_an_unknown_one_is_rejected () =
+  let category contents =
+    Option.map Keeper_oauth_provider.category_id
+      (load_or_fail contents).Keeper_oauth_provider.category
+  in
+  check (Alcotest.option str) "absent is no group" None (category atlassian_toml);
+  check (Alcotest.option str) "the group" (Some "planning")
+    (category (with_top_level_keys [ {|category = "planning"|} ]));
+  expect_rejected ~why:"names a group that no screen has"
+    (with_top_level_keys [ {|category = "plannning"|} ])
+
 let test_reads_the_shipped_declaration () =
   let provider = load_or_fail (shipped_atlassian ()) in
   check str "label" "Atlassian" provider.Keeper_oauth_provider.label;
@@ -549,6 +562,8 @@ let suites =
             `Quick test_github_cli_source_requires_a_host
       ; Alcotest.test_case "github_cli source with a host is accepted"
             `Quick test_github_cli_source_with_a_host_is_accepted
+      ; Alcotest.test_case "a category is read and an unknown one is rejected"
+            `Quick test_category_is_read_and_an_unknown_one_is_rejected
       ; Alcotest.test_case "keywords are read and a non-word is rejected"
             `Quick test_keywords_are_read_and_a_non_word_is_rejected
       ; Alcotest.test_case "reads the shipped Atlassian file" `Quick

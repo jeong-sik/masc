@@ -11,6 +11,7 @@
 
 id = "fireflies"
 label = "Fireflies"
+category = "communication"
 mcp_url = "https://mcp.fireflies.ai/mcp"
 
 access_token_env = "FIREFLIES_ACCESS_TOKEN"

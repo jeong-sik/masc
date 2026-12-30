@@ -11,6 +11,7 @@
 
 id = "render"
 label = "Render"
+category = "development"
 mcp_url = "https://mcp.render.com/mcp"
 
 access_token_env = "RENDER_ACCESS_TOKEN"

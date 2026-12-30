@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactEleme
 import { html } from '../../lib/html'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
+import { categoryName, groupByCategory, type ServiceCategory } from '../../lib/service-category'
 import { isMobileViewport } from '../../shell/shell-state'
 import { LinkedItemAbsent, MasterDetail } from '../primitives/master-detail'
 import { IdentityMark } from './identity-mark'
@@ -13,6 +14,7 @@ interface Service {
   readonly provider_label?: string
   readonly mcp_url?: string
   readonly keywords?: readonly string[]
+  readonly category?: ServiceCategory
   readonly enabled?: boolean
   readonly tools?: readonly string[]
   readonly attached?: boolean
@@ -132,10 +134,12 @@ export function OAuthServiceList<T extends Service>(props: Props<T>) {
   }
 
   // Every word typed must be found, as in Add connection: "구글 캘린더" finds
-  // Google Calendar through its keywords, not only "google calendar".
+  // Google Calendar through its keywords, not only "google calendar". The name of a group finds the whole group.
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
   const matches = available.filter(entry => {
-    const words = [entry.provider, entry.provider_label ?? '', ...(entry.keywords ?? [])].map(word => word.toLowerCase())
+    const words = [
+      entry.provider, entry.provider_label ?? '', ...(entry.keywords ?? []), entry.category ? categoryName(entry.category) : '',
+    ].map(word => word.toLowerCase())
     return terms.every(term => words.some(word => word.includes(term)))
   })
 
@@ -171,6 +175,7 @@ export function OAuthServiceList<T extends Service>(props: Props<T>) {
     </div>
   `
 
+  // `list-style: none` drops the list role in Safari, so each list states it.
   const picker = () => html`
     <div className="ap-service-head">
       <h4>서비스 추가</h4>
@@ -193,13 +198,20 @@ export function OAuthServiceList<T extends Service>(props: Props<T>) {
         ${terms.length > 0 && (matches.length ? `검색 결과 ${matches.length}개` : '일치하는 서비스가 없습니다.')}
       </span>
     </div>
-    <ul className="ap-service-choices" aria-label="추가할 서비스">
-      ${matches.map(service => html`
-        <li key=${service.provider}>
-          <button type="button" className="ap-service-item" onClick=${() => pick(service.provider)}>
-            <${IdentityMark} brand providerId=${service.provider} providerLabel=${labelOf(service)} />
-            <span className="ap-service-name">${labelOf(service)}</span>
-          </button>
+    <ul className="ap-service-choices" role="list" aria-label="추가할 서비스">
+      ${groupByCategory(matches).map(({ name, services }) => html`
+        <li key=${name}>
+          <h5>${name}</h5>
+          <ul role="list" aria-label=${name}>
+            ${services.map(service => html`
+              <li key=${service.provider}>
+                <button type="button" className="ap-service-item" onClick=${() => pick(service.provider)}>
+                  <${IdentityMark} brand providerId=${service.provider} providerLabel=${labelOf(service)} />
+                  <span className="ap-service-name">${labelOf(service)}</span>
+                </button>
+              </li>
+            `)}
+          </ul>
         </li>
       `)}
     </ul>

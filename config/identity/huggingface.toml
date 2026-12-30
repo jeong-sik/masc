@@ -11,6 +11,7 @@
 
 id = "huggingface"
 label = "Hugging Face"
+category = "ai"
 mcp_url = "https://huggingface.co/mcp"
 
 access_token_env = "HUGGINGFACE_ACCESS_TOKEN"

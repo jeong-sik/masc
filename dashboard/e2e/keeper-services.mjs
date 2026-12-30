@@ -21,9 +21,17 @@ const providers = [
   service('googledocs', 'Google Docs', [account('default', 6)], { enabled: false }),
   service('linear', 'Linear', [account('default', 38)]),
   service('slack', 'Slack', [account('default', 12)], { mcp_url: 'https://mcp.slack.com/mcp' }),
-  ...[['notion', 'Notion'], ['jira', 'Jira'], ['figma', 'Figma'], ['sentry', 'Sentry'], ['datadog', 'Datadog'],
-    ['stripe', 'Stripe'], ['asana', 'Asana'], ['airtable', 'Airtable'], ['hubspot', 'HubSpot'], ['vercel', 'Vercel']]
-    .map(([id, label]) => service(id, label)),
+  ...Object.entries({
+    documents: { notion: 'Notion', airtable: 'Airtable', dropbox: 'Dropbox', gitbook: 'GitBook' },
+    planning: { atlassian: 'Atlassian', asana: 'Asana', todoist: 'Todoist' },
+    design: { figma: 'Figma', canva: 'Canva', miro: 'Miro' },
+    development: { vercel: 'Vercel', cloudflare: 'Cloudflare', postman: 'Postman' },
+    monitoring: { sentry: 'Sentry', datadog: 'Datadog', grafana: 'Grafana', pagerduty: 'PagerDuty' },
+    customers: { hubspot: 'HubSpot', zendesk: 'Zendesk', customerio: 'Customer.io' },
+    payments: { stripe: 'Stripe', paypal: 'PayPal' },
+  }).flatMap(([category, services]) =>
+    Object.entries(services).map(([id, label]) => service(id, label, [], { category }))),
+  service('own', 'Our own service'),
 ]
 
 /** What the messenger and secret screens of the same Keeper read. */
@@ -84,7 +92,8 @@ export async function checkKeeperServices({ page, origin, size, capture }) {
 
   await list.getByRole('button', { name: /서비스 추가/ }).click()
   const offered = detail.getByRole('list', { name: '추가할 서비스' })
-  await offered.getByRole('button', { name: 'Notion' }).waitFor()
+  await offered.getByRole('list', { name: '문서 · 파일', exact: true }).getByRole('button', { name: 'Notion' }).waitFor()
+  assert.deepEqual(await cutOff(detail), [])
   assert.equal(await detail.getByRole('searchbox').evaluate(input => input === document.activeElement), !phone,
     'A phone does not raise its keyboard over the services')
   await capture(page, size + '-keeper-service-add')

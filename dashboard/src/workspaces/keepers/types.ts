@@ -1,6 +1,7 @@
 import type { KeeperGroupObservation } from '../../lib/keeper-group'
 import type { OAuthClientSetup } from '../../lib/oauth-client-setup'
 import type { OAuthAppRequirement, OAuthProviderApp } from '../../lib/oauth-provider-apps'
+import type { ServiceCategory } from '../../lib/service-category'
 import type { DiscordReplyOrigin } from './discord-reply'
 import type { ToolPresentationPage } from './tool-result-presentation'
 import type { RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
@@ -762,6 +763,8 @@ export interface KeeperAttachedProvider {
   readonly client_group?: string
   /** Other words the declaration gives for finding it, such as 캘린더. */
   readonly keywords?: readonly string[]
+  /** The group it is offered in. */
+  readonly category?: ServiceCategory
   /** Whether the `default` account is attached; [tools] are its tools. */
   readonly attached: boolean
   readonly enabled?: boolean

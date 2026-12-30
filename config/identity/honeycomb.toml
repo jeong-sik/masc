@@ -12,6 +12,7 @@
 
 id = "honeycomb"
 label = "Honeycomb"
+category = "monitoring"
 mcp_url = "https://mcp.honeycomb.io/mcp"
 
 access_token_env = "HONEYCOMB_ACCESS_TOKEN"

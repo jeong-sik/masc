@@ -10,6 +10,7 @@
 
 id = "notion"
 label = "Notion"
+category = "documents"
 mcp_url = "https://mcp.notion.com/mcp"
 
 access_token_env = "NOTION_ACCESS_TOKEN"

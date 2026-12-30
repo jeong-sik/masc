@@ -13,6 +13,7 @@
 
 id = "mongodb"
 label = "MongoDB"
+category = "data"
 mcp_url = "https://mcp.mongodb.com/mcp"
 
 access_token_env = "MONGODB_ACCESS_TOKEN"

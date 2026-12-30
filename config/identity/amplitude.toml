@@ -12,6 +12,7 @@
 
 id = "amplitude"
 label = "Amplitude"
+category = "data"
 mcp_url = "https://mcp.amplitude.com/mcp"
 
 access_token_env = "AMPLITUDE_ACCESS_TOKEN"

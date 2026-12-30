@@ -12,6 +12,7 @@
 
 id = "calcom"
 label = "Cal.com"
+category = "planning"
 mcp_url = "https://mcp.cal.com"
 
 access_token_env = "CALCOM_ACCESS_TOKEN"

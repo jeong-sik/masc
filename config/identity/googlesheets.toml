@@ -3,6 +3,7 @@ id = "googlesheets"
 client_group = "google"
 client_setup = "group"
 label = "Google Sheets"
+category = "documents"
 keywords = ["구글", "시트", "스프레드시트", "spreadsheet"]
 mcp_url = "https://sheetsmcp.googleapis.com/mcp/v1"
 

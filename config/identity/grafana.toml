@@ -12,6 +12,7 @@
 
 id = "grafana"
 label = "Grafana"
+category = "monitoring"
 mcp_url = "https://mcp.grafana.com/mcp"
 
 access_token_env = "GRAFANA_ACCESS_TOKEN"

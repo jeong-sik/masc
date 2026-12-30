@@ -11,6 +11,7 @@
 
 id = "pagerduty"
 label = "PagerDuty"
+category = "monitoring"
 mcp_url = "https://mcp.pagerduty.com/mcp"
 
 access_token_env = "PAGERDUTY_ACCESS_TOKEN"

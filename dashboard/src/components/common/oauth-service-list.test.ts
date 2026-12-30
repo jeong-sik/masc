@@ -1,8 +1,12 @@
 // @vitest-environment happy-dom
 import { act, fireEvent, render, within } from '@testing-library/react'
+import { readdirSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { parse as parseToml } from 'smol-toml'
 import { describe, expect, it, vi } from 'vitest'
 import { parseRemoteMcp } from '../../../dev/remote-mcp'
 import { html } from '../../lib/html'
+import { serviceCategoryOf } from '../../lib/service-category'
 import { heldUnderAnyAccount, OAuthServiceList } from './oauth-service-list'
 import { remoteMcpClients } from './remote-mcp-setup'
 
@@ -135,6 +139,43 @@ describe('OAuthServiceList search', () => {
 
     fireEvent.input(search, { target: { value: '구글 linear' } })
     expect(shown()).toEqual([])
+  })
+})
+
+describe('OAuthServiceList groups', () => {
+  it('offers the services by category, and one declared without a category last', () => {
+    const offered = [
+      { provider: 'own', provider_label: 'Own service' },
+      { provider: 'stripe', provider_label: 'Stripe', category: 'payments' as const },
+      { provider: 'gmail', provider_label: 'Gmail', category: 'communication' as const },
+      { provider: 'slack', provider_label: 'Slack', category: 'communication' as const },
+    ]
+    const view = render(html`<${OAuthServiceList} providers=${offered} renderActions=${() => html`<button>연결</button>`} />`)
+    const ui = within(view.container)
+    fireEvent.click(ui.getByRole('button', { name: /서비스 추가/ }))
+    const groups = () => within(ui.getByRole('list', { name: '추가할 서비스' })).getAllByRole('list')
+      .map(group => within(group).getAllByRole('button').map(choice => choice.querySelector('.ap-service-name')?.textContent))
+    expect(groups()).toEqual([['Gmail', 'Slack'], ['Stripe'], ['Own service']])
+    // A group with nothing found takes no room.
+    const search = (value: string) =>
+      fireEvent.input(ui.getByRole('searchbox', { name: '추가할 서비스 검색' }), { target: { value } })
+    search('slack')
+    expect(groups()).toEqual([['Slack']])
+    // The words over a group find what stands under it.
+    search('결제')
+    expect(groups()).toEqual([['Stripe']])
+    search('메일 slack')
+    expect(groups()).toEqual([['Slack']])
+  })
+})
+
+describe('the categories of the shipped services', () => {
+  it('are all ones that the list has a group for', () => {
+    const folder = resolve(__dirname, '../../../../config/identity')
+    const files = readdirSync(folder).filter(file => file.endsWith('.toml'))
+    expect(files.length).toBeGreaterThan(0)
+    const unknown = files.filter(file => serviceCategoryOf(parseToml(readFileSync(resolve(folder, file), 'utf8')).category) === undefined)
+    expect(unknown).toEqual([])
   })
 })
 

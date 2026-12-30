@@ -11,6 +11,7 @@
 
 id = "postman"
 label = "Postman"
+category = "development"
 mcp_url = "https://mcp.postman.com/mcp"
 
 access_token_env = "POSTMAN_ACCESS_TOKEN"

@@ -1,6 +1,7 @@
 # https://developers.intercom.com/docs/guides/mcp
 id = "intercom"
 label = "Intercom (US)"
+category = "customers"
 keywords = ["인터콤", "미국", "고객 지원", "support", "conversations"]
 mcp_url = "https://mcp.intercom.com/mcp"
 

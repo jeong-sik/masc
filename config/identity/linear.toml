@@ -10,6 +10,7 @@
 
 id = "linear"
 label = "Linear"
+category = "planning"
 mcp_url = "https://mcp.linear.app/mcp"
 
 access_token_env = "LINEAR_ACCESS_TOKEN"

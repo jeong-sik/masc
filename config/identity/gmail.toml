@@ -3,6 +3,7 @@ id = "gmail"
 client_group = "google"
 client_setup = "group"
 label = "Gmail"
+category = "communication"
 keywords = ["구글", "메일", "지메일", "이메일", "email", "inbox"]
 mcp_url = "https://gmailmcp.googleapis.com/mcp/v1"
 

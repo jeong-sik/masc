@@ -10,6 +10,7 @@
 
 id = "replicate"
 label = "Replicate"
+category = "ai"
 mcp_url = "https://mcp.replicate.com/mcp"
 
 access_token_env = "REPLICATE_ACCESS_TOKEN"

@@ -12,6 +12,7 @@
 
 id = "activepieces"
 label = "ActivePieces"
+category = "ai"
 mcp_url = "https://mcp.activepieces.com/mcp"
 
 access_token_env = "ACTIVEPIECES_ACCESS_TOKEN"

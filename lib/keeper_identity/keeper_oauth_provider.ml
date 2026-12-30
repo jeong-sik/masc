@@ -73,10 +73,23 @@ type oauth = {
   allow_missing_callback_iss : bool;
 }
 
+type category =
+  | Communication
+  | Planning
+  | Documents
+  | Design
+  | Development
+  | Monitoring
+  | Data
+  | Customers
+  | Payments
+  | Ai
+
 type t = {
   id : string;
   client_group : string;
   label : string;
+  category : category option;
   oauth : oauth;
   keywords : string list;
   mcp_url : string;
@@ -222,6 +235,40 @@ let optional_string_field pairs key =
   | Some (S_string value) -> Result.map Option.some (non_empty ~key value)
   | Some (S_int _ | S_array _ | S_other _) ->
     Error (Wrong_type { field = key; expected = "a string" })
+
+let category_id = function
+  | Communication -> "communication"
+  | Planning -> "planning"
+  | Documents -> "documents"
+  | Design -> "design"
+  | Development -> "development"
+  | Monitoring -> "monitoring"
+  | Data -> "data"
+  | Customers -> "customers"
+  | Payments -> "payments"
+  | Ai -> "ai"
+;;
+
+let categories =
+  [ Communication; Planning; Documents; Design; Development; Monitoring; Data; Customers; Payments; Ai ]
+;;
+
+(* A misspelled group is refused: read as absent, it would move the service to
+   the end of the list without a word. *)
+let category_field pairs =
+  let* declared = optional_string_field pairs "category" in
+  match declared with
+  | None -> Ok None
+  | Some id ->
+    (match List.find_opt (fun category -> String.equal (category_id category) id) categories with
+     | Some category -> Ok (Some category)
+     | None ->
+       Error
+         (Wrong_type
+            { field = "category"
+            ; expected = "one of " ^ String.concat ", " (List.map category_id categories)
+            }))
+;;
 
 (* Names a field inside [table] the way the operator sees it in the file. *)
 let within table = function
@@ -509,7 +556,7 @@ let load_with_setup_reader ~read_client_setup ~file_name ~contents =
   | Ok (Otoml.TomlTable pairs) ->
     let* () =
       only_fields
-        ~known:[ "id"; "client_group"; "label"; "client_name"; "oauth"; "keywords"
+        ~known:[ "id"; "client_group"; "label"; "category"; "client_name"; "oauth"; "keywords"
                ; "mcp_url"; "access_token_env"; "expires_at_env"; "refresh_token_file"
                ; "renew_before_sec"; "credential_source"; "credential_source_host"
                ; "callback"; "client_setup"; "authorize_params"; "rest"; "works_on"
@@ -533,6 +580,7 @@ let load_with_setup_reader ~read_client_setup ~file_name ~contents =
         Error (Wrong_type { field = "client_group"; expected = "one path component" })
     in
     let* label = string_field pairs "label" in
+    let* category = category_field pairs in
     let* oauth = registration_fields pairs in
     let* keywords = string_list_field pairs "keywords" in
     (* Absent is the OAuth exchange, and every other spelling is an error
@@ -615,6 +663,7 @@ let load_with_setup_reader ~read_client_setup ~file_name ~contents =
         { id
         ; client_group
         ; label
+        ; category
         ; oauth
         ; keywords
         ; mcp_url

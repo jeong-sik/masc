@@ -970,6 +970,26 @@ let test_callback_completion_page_signals_opener_under_csp () =
   check Alcotest.bool "error page emits no script element" false
     (contains_sub ~sub:"<script" err_body)
 
+(* The add list groups by what this answer says of a service nobody has
+   connected yet. *)
+let test_an_offered_service_names_its_category () =
+  let category id =
+    match
+      Oauth.attached_tools_json ~base_path:(base_path ()) ~reads_keeper:(Fun.const true)
+        ~keeper:"alpha" ()
+    with
+    | `List rows ->
+      (match List.find_opt (fun row -> member row "provider" = Some (`String id)) rows with
+       | Some row ->
+         check Alcotest.bool (id ^ " is not connected") true
+           (member row "attached" = Some (`Bool false));
+         member row "category"
+       | None -> Alcotest.failf "%s missing from attached_tools_json" id)
+    | _ -> Alcotest.fail "attached_tools_json is not a list"
+  in
+  check Alcotest.bool "stripe" true (category "stripe" = Some (`String "payments"));
+  check Alcotest.bool "linear" true (category "linear" = Some (`String "planning"))
+
 let test_listings_expose_client_group () =
   let base_path = base_path () in
   let find_row key id = function
@@ -1071,6 +1091,8 @@ let () =
             `Quick test_request_authority_keeps_local_callbacks_local;
           Alcotest.test_case "callback completion HTML emits CSP-safe opener signal and close"
             `Quick test_callback_completion_page_signals_opener_under_csp;
+          Alcotest.test_case "an offered service names its category"
+            `Quick test_an_offered_service_names_its_category;
           Alcotest.test_case "listings expose client_group for Google Workspace services"
             `Quick test_listings_expose_client_group;
         ] );

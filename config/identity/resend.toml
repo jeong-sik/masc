@@ -12,6 +12,7 @@
 
 id = "resend"
 label = "Resend"
+category = "communication"
 mcp_url = "https://mcp.resend.com"
 
 access_token_env = "RESEND_ACCESS_TOKEN"

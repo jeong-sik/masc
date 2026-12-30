@@ -55,6 +55,15 @@ let test_every_shipped_declaration_reads () =
   | [] -> Alcotest.fail "no provider is declared; the screen would be empty"
   | _ :: _ -> ()
 
+(* A shipped service without a group is offered after all the others, where
+   nobody looks for it. *)
+let test_every_shipped_service_is_offered_in_a_group () =
+  Alcotest.(check (list string)) "services without a category" []
+    (List.filter_map
+       (fun (p : Provider.t) ->
+         if Option.is_none p.Provider.category then Some p.Provider.id else None)
+       (providers ()))
+
 let test_no_two_providers_share_an_access_token_entry () =
   no_duplicates ~what:"access_token_env"
     (List.map
@@ -437,6 +446,8 @@ let () =
     [ ( "the set as shipped",
         [ Alcotest.test_case "every declaration reads" `Quick
             test_every_shipped_declaration_reads;
+          Alcotest.test_case "every service is offered in a group" `Quick
+            test_every_shipped_service_is_offered_in_a_group;
           Alcotest.test_case "no two share an access token entry" `Quick
             test_no_two_providers_share_an_access_token_entry;
           Alcotest.test_case "no two share an expiry entry" `Quick

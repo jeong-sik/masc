@@ -12,6 +12,7 @@
 
 id = "granola"
 label = "Granola"
+category = "communication"
 mcp_url = "https://mcp.granola.ai/mcp"
 
 access_token_env = "GRANOLA_ACCESS_TOKEN"

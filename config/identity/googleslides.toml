@@ -3,6 +3,7 @@ id = "googleslides"
 client_group = "google"
 client_setup = "group"
 label = "Google Slides"
+category = "documents"
 keywords = ["구글", "슬라이드", "프레젠테이션", "presentation"]
 mcp_url = "https://slidesmcp.googleapis.com/mcp/v1"
 

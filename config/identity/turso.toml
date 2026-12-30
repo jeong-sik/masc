@@ -11,6 +11,7 @@
 
 id = "turso"
 label = "Turso"
+category = "data"
 mcp_url = "https://mcp.turso.ai/mcp"
 
 # Measured 2026-11-02: registration refuses a redirect URI on a public https

@@ -12,6 +12,7 @@
 
 id = "customerio"
 label = "Customer.io"
+category = "customers"
 mcp_url = "https://mcp.customer.io/mcp"
 
 access_token_env = "CUSTOMERIO_ACCESS_TOKEN"

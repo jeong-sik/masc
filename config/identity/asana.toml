@@ -16,6 +16,7 @@
 
 id = "asana"
 label = "Asana"
+category = "planning"
 keywords = ["아사나", "작업", "프로젝트", "tasks"]
 mcp_url = "https://mcp.asana.com/v2/mcp"
 

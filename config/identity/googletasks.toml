@@ -3,6 +3,7 @@ id = "googletasks"
 client_group = "google"
 client_setup = "group"
 label = "Google Tasks"
+category = "planning"
 keywords = ["구글", "태스크", "할일", "할 일", "작업", "todo"]
 mcp_url = "https://tasksmcp.googleapis.com/mcp/v1"
 

@@ -3,6 +3,7 @@ id = "googledrive"
 client_group = "google"
 client_setup = "group"
 label = "Google Drive"
+category = "documents"
 keywords = ["구글", "드라이브", "파일", "files"]
 mcp_url = "https://drivemcp.googleapis.com/mcp/v1"
 

@@ -4,6 +4,7 @@ import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { decodeOAuthClientSetup } from '../../lib/oauth-client-setup'
 import { decodeProviderApps, registrationClientNames } from '../../lib/oauth-provider-apps'
 import type { Result } from '../../lib/result'
+import { serviceCategoryOf } from '../../lib/service-category'
 import { type ApiError, apiGet } from '../../core/transport'
 import type { KeeperAttachedAccount, KeeperAttachedProvider, SharedLogin } from './types'
 import { isRecord } from '../../lib/type-guards'
@@ -55,6 +56,7 @@ function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedPro
       keywords: Array.isArray(p.keywords)
         ? p.keywords.filter((x): x is string => typeof x === 'string')
         : undefined,
+      category: serviceCategoryOf(p.category),
       attached: p.attached === true,
       enabled: typeof p.enabled === 'boolean' ? p.enabled : undefined,
       tools: Array.isArray(p.tools)

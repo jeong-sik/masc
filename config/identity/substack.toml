@@ -11,6 +11,7 @@
 
 id = "substack"
 label = "Substack"
+category = "design"
 mcp_url = "https://mcp.substack.com/api/v1/mcp"
 
 access_token_env = "SUBSTACK_ACCESS_TOKEN"

@@ -145,6 +145,23 @@ type oauth = private {
           still strictly rejected. *)
 }
 
+(** What a person looks for a service under. A screen that offers many services
+    groups them by it. *)
+type category =
+  | Communication  (** Chat, mail, contacts and meeting notes. *)
+  | Planning  (** Calendars, tasks and issues. *)
+  | Documents  (** Documents, sheets and files. *)
+  | Design  (** Drawing tools, and tools that make a site and its content. *)
+  | Development  (** Code, builds and hosting. *)
+  | Monitoring  (** Errors, metrics and incidents. *)
+  | Data  (** Databases, search and product analytics. *)
+  | Customers  (** Sales, support, marketing and hiring. *)
+  | Payments
+  | Ai  (** Models, search for agents and automation. *)
+
+val category_id : category -> string
+(** The spelling in a declaration and on the wire. *)
+
 type t = private {
   id : string;
       (** One path component, checked when the declaration is read. The
@@ -159,6 +176,8 @@ type t = private {
           providers behind the same one can share it. The Google Workspace
           resources use one Cloud project's app per account. *)
   label : string;  (** what a screen calls this provider *)
+  category : category option;
+      (** Absent when the declaration names none, such as an operator's own. *)
   oauth : oauth;
   keywords : string list;
       (** Other words a person types when looking for this provider: its

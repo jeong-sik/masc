@@ -697,8 +697,12 @@ let refresh_tools ~clock ~(config : Workspace.config) ~keeper ~provider_id ~acco
       ])
 ;;
 
-let keywords_json (provider : Provider.t) =
-  `List (List.map (fun word -> `String word) provider.Provider.keywords)
+(* What a person finds a service by among the ones on offer. *)
+let finding_fields (provider : Provider.t) =
+  ("keywords", Json_encode.string_list provider.Provider.keywords)
+  :: (match provider.Provider.category with
+      | Some category -> [ "category", `String (Provider.category_id category) ]
+      | None -> [])
 ;;
 
 (* Every login of the service that Keepers can share, also one that this
@@ -849,9 +853,9 @@ let attached_tools_json ?request_authority ~base_path ~reads_keeper ~keeper () =
                 ([ "provider", `String id
                  ; "provider_label", `String provider.Provider.label
                  ; "client_group", `String provider.Provider.client_group
-                 ; "keywords", keywords_json provider
                  ; "attached", `Bool false
                  ]
+                 @ finding_fields provider
                  @ account_fields
                  @ client_setup_fields provider
                  @ row_callback_fields ?request_authority provider
@@ -862,9 +866,9 @@ let attached_tools_json ?request_authority ~base_path ~reads_keeper ~keeper () =
                 ([ "provider", `String id
                  ; "provider_label", `String provider.Provider.label
                  ; "client_group", `String provider.Provider.client_group
-                 ; "keywords", keywords_json provider
                  ; "attached", `Bool true
                  ]
+                 @ finding_fields provider
                  @ account_fields
                  @ client_setup_fields provider
                  @ row_callback_fields ?request_authority provider

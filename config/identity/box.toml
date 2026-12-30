@@ -13,6 +13,7 @@
 
 id = "box"
 label = "Box"
+category = "documents"
 mcp_url = "https://mcp.box.com/mcp"
 
 access_token_env = "BOX_ACCESS_TOKEN"

@@ -3,6 +3,7 @@ id = "googlecalendar"
 client_group = "google"
 client_setup = "group"
 label = "Google Calendar"
+category = "planning"
 keywords = ["구글", "캘린더", "일정", "달력", "ical", "schedule"]
 mcp_url = "https://calendarmcp.googleapis.com/mcp/v1"
 

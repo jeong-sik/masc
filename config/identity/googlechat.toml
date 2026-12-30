@@ -3,6 +3,7 @@ id = "googlechat"
 client_group = "google"
 client_setup = "group"
 label = "Google Chat"
+category = "communication"
 keywords = ["구글", "채팅", "메신저", "messenger"]
 mcp_url = "https://chatmcp.googleapis.com/mcp/v1"
 

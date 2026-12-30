@@ -12,6 +12,7 @@
 
 id = "dropbox"
 label = "Dropbox"
+category = "documents"
 mcp_url = "https://mcp.dropbox.com/mcp"
 
 access_token_env = "DROPBOX_ACCESS_TOKEN"

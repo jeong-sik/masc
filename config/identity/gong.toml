@@ -11,6 +11,7 @@
 
 id = "gong"
 label = "Gong"
+category = "customers"
 mcp_url = "https://mcp.gong.io/mcp"
 
 access_token_env = "GONG_ACCESS_TOKEN"

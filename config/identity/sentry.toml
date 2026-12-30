@@ -10,6 +10,7 @@
 
 id = "sentry"
 label = "Sentry"
+category = "monitoring"
 mcp_url = "https://mcp.sentry.dev/mcp"
 
 access_token_env = "SENTRY_ACCESS_TOKEN"

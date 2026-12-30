@@ -12,6 +12,7 @@
 
 id = "datadog"
 label = "Datadog"
+category = "monitoring"
 mcp_url = "https://mcp.datadoghq.com/v1/mcp"
 
 # Seen 2026-11-03: registration accepted a client that named this server's

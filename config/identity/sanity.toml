@@ -11,6 +11,7 @@
 
 id = "sanity"
 label = "Sanity"
+category = "design"
 mcp_url = "https://mcp.sanity.io/mcp"
 
 access_token_env = "SANITY_ACCESS_TOKEN"

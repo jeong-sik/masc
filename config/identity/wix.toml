@@ -11,6 +11,7 @@
 
 id = "wix"
 label = "Wix"
+category = "design"
 mcp_url = "https://mcp.wix.com/mcp"
 
 access_token_env = "WIX_ACCESS_TOKEN"

@@ -12,6 +12,7 @@
 
 id = "attio"
 label = "Attio"
+category = "customers"
 mcp_url = "https://mcp.attio.com/mcp"
 
 access_token_env = "ATTIO_ACCESS_TOKEN"

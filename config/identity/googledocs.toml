@@ -3,6 +3,7 @@ id = "googledocs"
 client_group = "google"
 client_setup = "group"
 label = "Google Docs"
+category = "documents"
 keywords = ["구글", "문서", "document"]
 mcp_url = "https://docsmcp.googleapis.com/mcp/v1"
 

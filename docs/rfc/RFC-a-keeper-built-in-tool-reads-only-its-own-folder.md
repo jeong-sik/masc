@@ -229,7 +229,7 @@ Codex `full` 의 거절 목록은 이 네 가지뿐이다. 서버가 쓰는 비�
   - `:workspace` 는 시스템 임시 폴더를 쓰기로 연다. 다른 클라이언트는 작업 폴더의 지시와 설정을 읽고, 거기 적힌 프로그램을 띄우기도 한다. 그래서 MASC 가 만든 폴더는 그 안에서 따로 막는다. 막으면 셸은 그 폴더를 읽거나 쓰거나 이름을 바꾸지 못하고, 없을 때 만들지도 못한다(codex-cli 0.180.0, macOS, 2026-12-26). 폴더는 Codex 를 띄우기 전에 만든다. 없는 폴더를 Linux 의 `bwrap` 가 어떻게 가리는지는 재지 않았다.
   - `":workspace_roots" = "write"`(S2). 더 구체적인 항목이 이긴다.
   - Keeper HOME(MASC 사용자 폴더 안)도 `"write"` 로 다시 연다. 셸이 돌리는 도구가 HOME 에 캐시와 설정을 둔다. 명령에는 `shell_environment_policy.set.HOME` 으로 이 폴더를 준다.
-  - 명령은 이름에 `KEY`·`SECRET`·`TOKEN` 이 든 환경 변수를 물려받지 않는다. `shell_environment_policy.ignore_default_excludes=false` 를 준다. Codex 는 계정의 키를 환경 변수로 받는다. 이 값이 없으면 명령이 그 키를 그대로 물려받아, 막아 둔 로그인 파일 대신 `env` 로 읽는다(codex-cli 0.180.0, macOS, 2026-12-30). 계정 `config.toml` 이 `shell_environment_policy.set` 으로 명령에 준 값은 남는다.
+  - 명령은 이름에 `KEY`·`SECRET`·`TOKEN` 이 든 환경 변수를 물려받지 않는다. `shell_environment_policy.ignore_default_excludes=false` 를 준다. Codex 는 계정의 키를 환경 변수로 받는다. 이 값이 없으면 명령이 그 키를 그대로 물려받아, 막아 둔 로그인 파일 대신 `env` 로 읽는다(codex-cli 0.180.0, macOS, 2026-12-30). 계정 `config.toml` 이 `shell_environment_policy.set` 으로 명령에 준 값은 남는다. 이름에 세 낱말이 없는 키(예: `env_key = "MYCORP_PAT"`)는 걸러지지 않아 명령이 물려받는다.
   - Codex 자신의 HOME 은 다른 폴더이고 거절된 채로 둔다. Codex 는 세션을 열 때 사용자의 셸을, 저장소 안에서는 git 을 샌드박스 밖에서 스스로 돌린다. 둘은 HOME 의 파일이 가리키는 프로그램을 띄운다(codex-cli 0.180.0, macOS, 2026-12-26). 그래서 명령이 쓰는 폴더를 Codex 의 HOME 으로 주지 않는다.
   - Codex 설치 폴더를 감싸는 가장 가까운 항목이 거절 폴더 `R` 이면(Linux·macOS 동일 적용):
     - 설치 폴더가 `R` 과 같으면(실행 파일이 `R` 바로 안에 있으면) `R` 을 다시 열지 않고 클라이언트를 띄우기 전에 `Invalid_config` 로 거절한다. `R` 을 열면 `auth.json`·`config.toml` 같은 형제 파일이 드러난다.

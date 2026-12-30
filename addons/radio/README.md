@@ -852,6 +852,11 @@ for a particular cue, a signed request and a direct local studio never
 join these groups. The receiver still checks each answer against the
 latest schedule and withdrawals.
 
+On a cold voice request, simultaneous reads of the same name and file
+revision share the disk operation. Every listener still needs an active
+cue and a current file immediately before the server answers. Range
+selection and the response remain separate for each listener.
+
 ## Visual radio for listeners
 
 Choose **Visual radio** (보이는 라디오) on the listening page, or open

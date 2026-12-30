@@ -2531,6 +2531,113 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(song["track"]["seconds"], self.track["seconds"])
             await self.air.tick(self.now)
 
+    async def test_cancelling_a_public_listener_does_not_strand_its_group(self):
+        from aiohttp.streams import EMPTY_PAYLOAD
+        from aiohttp.test_utils import make_mocked_request
+
+        from snapshot_reads import PublicReads
+
+        groups = PublicReads()
+
+        async def trial(outcome):
+            ready, complete = asyncio.Event(), asyncio.Event()
+            calls = 0
+
+            async def read():
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    ready.set()
+                    await complete.wait()
+                    if outcome == "fail":
+                        raise ValueError("station changed")
+                return {"read": calls}
+
+            def ask():
+                request = make_mocked_request("GET", "/on-air?ch=main", payload=EMPTY_PAYLOAD)
+                return asyncio.create_task(groups.text(request, read, direct=False))
+
+            async with asyncio.timeout(5):
+                first, leaving, listening = ask(), ask(), ask()
+                await ready.wait()
+                leaving.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await leaving
+                if outcome == "cancel":
+                    first.cancel()
+                complete.set()
+                if outcome == "success":
+                    self.assertEqual(json.loads(await first), {"read": 1})
+                else:
+                    with self.assertRaises(ValueError if outcome == "fail" else asyncio.CancelledError):
+                        await first
+                expected = 1 if outcome == "success" else 2
+                self.assertEqual(json.loads(await listening), {"read": expected})
+                self.assertEqual(json.loads(await ask()), {"read": expected + 1})
+
+        for outcome in ("success", "fail", "cancel"):
+            with self.subTest(outcome=outcome):
+                await trial(outcome)
+
+    async def test_simultaneous_voice_ranges_recheck_the_active_file_before_each_reply(self):
+        await self.air.speak(actor="host-a", channel="main", text="Here and now", consent=True)
+        segment = self.store.current_segment("main")
+        path = self.store.audio_dir / segment["audio_file"]
+        url = "/voice/" + path.name
+        read = radio_web.VoiceReads.read
+        cases = ({}, {"Range": "bytes=0-3"}, {"Range": "bytes=4-"}, {"Range": "bytes=9000000-"})
+
+        async def trial(action):
+            ready, done, all_present = asyncio.Event(), asyncio.Event(), asyncio.Event()
+            joined = loads = 0
+
+            async def observed(group, name, stamp, load):
+                nonlocal joined
+                joined += 1
+                if joined == len(cases):
+                    all_present.set()
+
+                async def finish():
+                    nonlocal loads
+                    loads += 1
+                    value = await load()
+                    if loads == 1:
+                        ready.set()
+                        await done.wait()
+                    return value
+
+                return await read(group, name, stamp, finish)
+
+            content = ("ID3voice-" + action).encode()
+            path.write_bytes(content)
+            with patch.object(radio_web.VoiceReads, "read", new=observed):
+                replies = asyncio.gather(*(self.client.get(url, headers=options) for options in cases))
+                try:
+                    await asyncio.gather(ready.wait(), all_present.wait())
+                    self.assertEqual(loads, 1)
+                    if action == "replace":
+                        path.write_bytes(b"ID3replacement voice")
+                        self.assertEqual(await (await self.client.get(url)).read(), b"ID3replacement voice")
+                    elif action == "expire":
+                        self.now = segment["ends_at"]
+                finally:
+                    done.set()
+                full, prefix, tail, invalid = await replies
+                if action == "play":
+                    self.assertEqual([full.status, prefix.status, tail.status, invalid.status], [200, 206, 206, 416])
+                    self.assertEqual(await full.read(), content)
+                    self.assertEqual(await prefix.read() + await tail.read(), content)
+                else:
+                    self.assertEqual([r.status for r in await replies], [404] * len(cases))
+                if action == "replace":
+                    self.assertEqual(await (await self.client.get(url)).read(), b"ID3replacement voice")
+                    self.assertEqual(loads, 2)
+
+        async with asyncio.timeout(10):
+            for outcome in ("play", "replace", "expire"):
+                with self.subTest(outcome=outcome):
+                    await trial(outcome)
+
     async def test_public_burst_reads_once_per_channel_without_sharing_local_capabilities(self):
         await self.air.speak(actor="host-a", channel="main", text="On air", consent=True)
         await self.air.speak(actor="host-b", channel="cinema", text="At the movies", consent=True)

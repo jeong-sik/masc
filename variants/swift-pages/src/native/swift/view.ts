@@ -137,7 +137,7 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
       case 'column': return columnOf(node)
       case 'grid': return gridOf(node)
       case 'drawing': return [`Image(${quoted(drawing(node))}, bundle: .design).resizable()`]
-      case 'picture': return node.picture === undefined ? ['Color.clear'] : node.fit === 'cover' ? block('Color.clear.overlay', [`Image(${quoted(picture(node.picture))}, bundle: .design).resizable().scaledToFill()`]) : [`Image(${quoted(picture(node.picture))}, bundle: .design).resizable()${node.fit === 'contain' ? '.scaledToFit()' : ''}`]
+      case 'picture': return node.picture === undefined ? ['Color.clear'] : node.fit === 'cover' ? block('Color.clear.overlay', [`Image(file: ${picture(node.picture)}).resizable().scaledToFill()`]) : [`Image(file: ${picture(node.picture)})${node.fit === 'none' ? '' : `.resizable()${node.fit === 'contain' ? '.scaledToFit()' : ''}`}`]
       case 'field': return fieldOf(node)
     }
   }

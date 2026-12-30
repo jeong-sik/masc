@@ -7,7 +7,7 @@ import { block, type Code, naming, typeFor } from '../code.ts'
 import type { Miss } from '../looks.ts'
 import { type Drawing, type Node, nodesOf, type Screen } from '../screen.ts'
 import type { Typeface } from '../typeface.ts'
-import { changed, nameFor } from './code.ts'
+import { changed, nameFor, quoted } from './code.ts'
 import { KIT } from './kit.ts'
 import { theming } from './theme.ts'
 import { writeScreen } from './view.ts'
@@ -36,7 +36,7 @@ export function swiftFiles({ name, screen, faces, named, tells = false }: Given)
     files.set(`${CATALOG}/${own}.imageset/Contents.json`, contents({ images: [{ filename: `${own}.svg`, idiom: 'universal' }], properties: { 'preserves-vector-representation': true } }))
     return own
   }
-  const { body, views, states, held } = writeScreen(screen, { ink: theme.ink, face: theme.face, drawing, picture: picture => picture, tells }, missAt), ground = theme.ink(screen.ground)
+  const { body, views, states, held } = writeScreen(screen, { ink: theme.ink, face: theme.face, drawing, picture: quoted, tells }, missAt), ground = theme.ink(screen.ground)
   files.set(file, written([
     'import SwiftUI', '',
     ...block(`struct ${type}Screen: View`, block('var body: some View', [`ScrollView { ${type}Content() }`, `  .background(${ground})`, ...held.map(line => `  ${line}`)])), '',

@@ -306,7 +306,18 @@ extension View {
   func set(_ face: Face, _ size: CGFloat, line: CGFloat, ink: Color) -> some View { font(face.font(size)).foregroundStyle(ink).modifier(Lines(face: face, size: size, line: line)) }
 }
 
-// MARK: - Grounds, edges and colours
+// MARK: - Grounds, edges, colours and pictures
+
+extension Image {
+  /// A picture that lies in the app as a file. An asset catalog takes neither WebP nor AVIF.
+  init(file: String) {
+#if canImport(UIKit)
+    self.init(uiImage: UIImage(named: file, in: .design, with: nil) ?? UIImage())
+#else
+    self.init(nsImage: Bundle.design.url(forResource: file, withExtension: nil).flatMap(NSImage.init(contentsOf:)) ?? NSImage())
+#endif
+  }
+}
 
 extension Color {
   /// \`0xRRGGBB\`, as the design writes its colours.

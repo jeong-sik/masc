@@ -86,10 +86,12 @@ export function groundOf(style: Style, box: Pick<Area, 'w' | 'h'>, pictureAt: (a
     if (address !== undefined) {
       const picture = pictureAt(address)
       if (picture === undefined) { miss('a picture in its ground', 'The design has no picture of that name.'); return [] }
-      const fit = size === 'cover' || size === 'contain' ? size : 'none', from = listed(style['background-position'] ?? '0% 0%')[i] ?? '0% 0%'
-      if (fit === 'cover' && from !== '50% 50%') miss('which part of a picture is seen', 'Its middle is.', 'approximated')
-      if (fit === 'none' && style['background-repeat'] === undefined) miss('a picture laid in tiles', 'It is there once.', 'approximated')
-      return [{ is: 'picture', picture, fit }]
+      const from = listed(style['background-position'] ?? '0% 0%')[i % sizes.length] ?? '0% 0%', repeats = listed(style['background-repeat'] ?? 'repeat')[i % sizes.length] ?? 'repeat'
+      const fit = size === 'cover' || size === 'contain' ? size : size === '100% 100%' ? 'fill' : 'none', tiled = fit === 'none' && repeats === 'repeat'
+      if (fit === 'none' && size !== 'auto') miss('how large a picture behind it is', `The styles say ${size}. Here it is as large as its file.`, 'approximated')
+      if (fit === 'none' && !tiled && repeats !== 'no-repeat') miss('a picture that comes again to one side', 'It is there once.', 'approximated')
+      if (fit === 'cover' ? from !== '50% 50%' : fit === 'none' && !tiled && from !== '0% 0%') miss('where a picture behind it stands', fit === 'cover' ? 'Its middle is seen.' : 'It begins at the top left.', 'approximated')
+      return [{ is: 'picture', picture, fit, ...(tiled ? { tiled } : {}) }]
     }
     if (size !== 'auto') { miss('a ground in tiles', 'It is laid in pieces of its own size, and only its colour is here.'); return [] }
     const paint = gradientOf(image, box)

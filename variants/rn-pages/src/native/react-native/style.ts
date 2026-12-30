@@ -49,7 +49,7 @@ export function padded({ pad, look: { edges } }: Pick<Node, 'pad' | 'look'>): St
 }
 
 const percent = (n: number) => `${Math.round(n * 1000) / 10}%`
-/** None for one that has to be a view of its own: a picture, and a gradient that comes again. */
+/** None for a picture, which is a view of its own, and for a gradient that comes again. */
 export const gradientOf = (paint: Paint): string | undefined =>
   (paint.is === 'linear' && paint.every === undefined ? `linear-gradient(${Math.round(paint.angle * 100) / 100}deg, ${paint.stops.map(s => `${s.colour} ${percent(s.at)}`).join(', ')})`
     : paint.is === 'radial' ? `radial-gradient(ellipse farthest-corner at ${percent(paint.x)} ${percent(paint.y)}, ${paint.stops.map(s => `${s.colour} ${percent(s.at)}`).join(', ')})` : undefined)

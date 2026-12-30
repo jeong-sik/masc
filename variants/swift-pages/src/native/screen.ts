@@ -26,7 +26,8 @@ export type Paint =
   /** `angle` is in degrees as CSS has it: 0 goes up, 90 to the right. A stop is at a share of the way, or of the piece that `every` so many px comes again. */
   | { readonly is: 'linear'; readonly angle: number; readonly stops: readonly Stop[]; readonly every?: number }
   | { readonly is: 'radial'; readonly x: number; readonly y: number; readonly stops: readonly Stop[] }
-  | { readonly is: 'picture'; readonly picture: string; readonly fit: Fit }
+  /** One in tiles has its own size, and comes again to the side and below. */
+  | { readonly is: 'picture'; readonly picture: string; readonly fit: Fit; readonly tiled?: true }
 export type Fit = 'cover' | 'contain' | 'fill' | 'none'
 
 export interface Edge { readonly width: number; readonly colour: Hex; readonly dashed: boolean }

@@ -120,17 +120,31 @@ export function writeScreen({ body, over, under }: Screen, { ink, face, drawing,
     return viewOf(node, { in: 'free', across: 'start', hugs: false }, { position: 'absolute', ...at })
   }
 
-  function viewOf(node: Node, place: Place, at: Style = {}): Code {
-    if (node.is === 'grid') return viewOf(ungridded(node, (what, say) => missAt(node)(what, say, 'approximated')), place, at)
-    const { look, pad, over: above, under: below, means } = node, room: Style = { ...at, ...roomOf(node, place) }, isPressed = means.button === true || means.link !== undefined
-    const isPlain = isBare(look) && !hasRoom(pad) && !above.length && !below.length && !isPressed
+  /** A picture behind what it holds is a view of its own, and so is what lies on that picture. */
+  const layered = <N extends Node>(node: N): { readonly node: N; readonly layers: Code } => {
+    const { ground } = node.look, lowest = ground.findLastIndex(paint => paint.is === 'picture'), [a, b, c, d] = node.look.corners
+    for (const paint of ground) if (paint.is === 'linear' && paint.every !== undefined) missAt(node)('a gradient that comes again', 'React Native draws one only once, so it is not here.')
+    if (lowest < 0) return { node, layers: [] }
+    const covers: Style = { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }, round = a || b || c || d ? wornBy({ ...BARE, corners: node.look.corners }, ink) : {}
+    return {
+      node: { ...node, look: { ...node.look, ground: ground.slice(lowest + 1) } },
+      layers: ground.slice(0, lowest + 1).toReversed().flatMap(paint => (paint.is === 'picture'
+        ? element(use('Image'), [`source={${picture(paint.picture)}}`, styled('ground', { ...covers, width: '100%', height: '100%', ...round }), paint.fit !== 'cover' && `resizeMode="${paint.tiled ? 'repeat' : RESIZE[paint.fit]}"`, 'aria-hidden'])
+        : element(use('View'), [styled('shade', { ...covers, ...round, ...wornBy({ ...BARE, ground: [paint] }, ink) })]))),
+    }
+  }
+
+  function viewOf(whole: Node, place: Place, at: Style = {}): Code {
+    if (whole.is === 'grid') return viewOf(ungridded(whole, (what, say) => missAt(whole)(what, say, 'approximated')), place, at)
+    const { node, layers } = layered(whole), { look, pad, over: above, under: below, means } = node, room: Style = { ...at, ...roomOf(node, place) }, isPressed = means.button === true || means.link !== undefined
+    const isPlain = isBare(look) && !layers.length && !hasRoom(pad) && !above.length && !below.length && !isPressed
     if (node.is === 'words' && isPlain && place.in !== 'free') return textOf(node, room, calledOf(node, means.heading ? 'heading' : 'text'), toldBy(node))
-    if (node.is === 'field' && !above.length && !below.length) return fieldOf(node, room)
-    if (node.is === 'picture' && node.picture !== undefined && !hasRoom(pad) && !above.length && !below.length && !isPressed) return imageOf(node, { ...room, ...wornBy(look, ink) }, picture(node.picture))
+    if (node.is === 'field' && !layers.length && !above.length && !below.length) return fieldOf(node, room)
+    if (node.is === 'picture' && node.picture !== undefined && !layers.length && !hasRoom(pad) && !above.length && !below.length && !isPressed) return imageOf(node, { ...room, ...wornBy(look, ink) }, picture(node.picture))
     // Its own style comes before those of what it holds, as in the code.
     const head = isStack(node) && node.scrolls ? scrolled(node, room) : [styled(calledOf(node, USUAL[node.is]), { ...(isStack(node) ? stackBy(node) : {}), ...room, ...padded(node), ...wornBy(look, ink) }), ...toldBy(node)]
-    const code = element(use(isPressed ? 'Pressable' : isStack(node) && node.scrolls ? 'ScrollView' : 'View'), head, [...below.flatMap(one => freeOf(one, node)), ...holds(node), ...above.flatMap(one => freeOf(one, node))])
-    if (code.length <= LONG || node === body || node === page) return code
+    const code = element(use(isPressed ? 'Pressable' : isStack(node) && node.scrolls ? 'ScrollView' : 'View'), head, [...layers, ...below.flatMap(one => freeOf(one, node)), ...holds(node), ...above.flatMap(one => freeOf(one, node))])
+    if (code.length <= LONG || whole === body || whole === page) return code
     const name = oncePart(typeFor(node.called ?? node.is))
     parts.push({ name, code })
     return [`<${name} />`]

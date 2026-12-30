@@ -30,7 +30,7 @@ export function scoreEditBar(host, actions) {
       <button data-edit="up" title="반음 올리기 (↑)">반음 ↑</button>
       <button data-edit="repeat" title="고른 음을 바로 뒤 박부터 한 번 더 넣습니다 (⌘D·Ctrl+D)">음 복제</button>
     </div>
-    <div class="ms-group ms-joined" data-edit="beats" role="group" aria-label="박">
+    <div class="ms-group ms-joined" data-edit="beat" role="group" aria-label="박">
       <button data-edit="again" title="방금 넣은 음이나 고른 음을 바로 뒤에 한 번 더 넣습니다 (C)">되풀이</button>
       <button data-edit="room" title="쉼표를 끼우고 뒤의 음을 밉니다 (${insertKey})">박 끼우기</button>
       <button data-edit="close" title="박을 빼고 그 마디의 뒤를 당깁니다 (${takeKey})">박 빼기</button>
@@ -253,7 +253,7 @@ export function scoreEditBar(host, actions) {
     updateControl(ui.original, { hidden: writable })
     updateControl(ui.convert, { hidden: canStructure || notes && writable })
     updateControl(ui.notes, { hidden: !notes || !writable })
-    updateControl(ui.beats, { hidden: !notes && !bars || !writable })
+    updateControl(ui.beat, { hidden: !notes && !bars || !writable })
     updateControl(ui.hold, { disabled: !next.canTie })
     updateControl(ui.toBars, { hidden: !notes || !range })
     updateControl(ui.pasteBetween, { hidden: copied !== 'bars' })

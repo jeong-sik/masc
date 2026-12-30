@@ -410,10 +410,12 @@ def measure(file: Path, seconds: int, source: dict, *, video: bool) -> dict:
         tracks["audio"].update(sound)
     # Decode once for both the meter and the audio comparison. Hash a
     # separate, unfiltered output. Loudness processing changes the samples.
-    visual = ["-map", "0:v:0", "-vf", f"blackdetect=d={WINDOW['black']}:pic_th=0.98:pix_th=0.1,"
-              "metadata=mode=print:key=lavfi.black_start,metadata=mode=print:key=lavfi.black_end,"
-              f"freezedetect=n=-60dB:d={WINDOW['freeze']}",
-              "-fps_mode:v", "passthrough"]
+    video_filters = (
+        f"blackdetect=d={WINDOW['black']}:pic_th=0.98:pix_th=0.1,"
+        "metadata=mode=print:key=lavfi.black_start,metadata=mode=print:key=lavfi.black_end,"
+        f"freezedetect=n=-60dB:d={WINDOW['freeze']}"
+    )
+    visual = ["-map", "0:v:0", "-vf", video_filters, "-fps_mode:v", "passthrough"]
     meter = subprocess.run([
         *_ANALYSIS, "ffmpeg", "-nostdin", "-nostats", "-xerror", "-progress", "pipe:1",
         "-threads", "1", "-filter_threads", "1", *_LOCAL_MP4, "-i", str(file), *(visual if video else []),

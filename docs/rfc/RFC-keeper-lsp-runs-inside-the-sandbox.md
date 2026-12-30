@@ -302,7 +302,7 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 
 - media reader 는 세션을 열기 전에 `Keeper_gate.decide ~intent:Request_effect` 를 부른다(§1.5). Execute 의 Effect 요청도 Gate 를 거친다.
 - 언어 서버는 Effect 상자에서 Keeper 가 쓴 코드를 돌릴 수 있다(§1.3). Gate 를 건너뛰면 `keeper_code_query` 가 judge 를 비켜 가는 Effect 길이 된다.
-- 그래서 Keeper 도구의 세션도 같은 Gate 호출을 거친다.
+- 그래서 Keeper 도구의 세션도 같은 Gate 호출을 거친다. 언어 서버를 띄우지 않고 [이름이나 파일만으로 묻는 길](RFC-keeper-code-question-takes-a-name.md)은 `Grep` 과 같은 읽기라서 거치지 않는다.
   - Gate 요청에는 서버 argv 와 cwd 를 싣는다. Always Allow 와 exact rule 은 지금처럼 Gate 안에서 통한다.
   - operation 이름은 `keeper_code_query` 다. 미뤄진 호출은 Keeper 가 다시 부르지 않는다. host 가 `keeper_code_query` 의 승인된 호출을 같은 입력으로 replay 한다(media reader `Keeper_media_reading_producer.replay` 와 같은 모양).
   - Gate 가 저장하는 입력은 질문 전체(document root, path, line, symbol, 질문 종류)다. 서버 argv 와 cwd 만으로는 replay 할 수 없다. 저장한 입력을 replay 에 쓰고, 바뀐 argv·cwd 로 실행하지 않는다.
@@ -360,7 +360,7 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
     - 운영 Keeper 설정을 2026-12-01 에 읽어 셌다. microVM Keeper 18명 가운데 6명이 `base`, 12명이 `ocaml` 이다. remote_ssh 13명은 컨테이너를 띄우지 않는다.
     - `base` 이미지는 언어 toolchain 을 넣지 않는다고 스스로 적는다. toolchain 은 Keeper 마다 `sandbox_image` 로 고른다(`sandbox-images/base/Dockerfile:9-11`, `:36-39`).
     - 그래서 「모두 깐다」를 `base` 에 그대로 적용하면 그 약속과 부딪친다.
-  - **이미지: 언어 이미지에만 넣는다(운영자 결정 2026-12-01).** 지금은 `ocaml` 이미지다. `base` 에는 넣지 않는다. `base` 의 약속은 그대로다.
+  - **이미지: 언어 이미지에만 넣는다(운영자 결정 2026-12-01).** 지금은 `ocaml` 이미지다. `base` 에는 넣지 않는다. `base` 의 약속은 그대로다. 언어 서버가 아닌 Ctags 는 [따로 정한다](RFC-keeper-code-question-takes-a-name.md).
     - `base` Keeper 의 질문은 `Server_unavailable` 로 끝난다(D2). 이유는 답에 보인다. 답에는 언어, 찾지 못한 실행 파일이나 interpreter, 그 Keeper 의 `sandbox_image` 이름, 「이 이미지에서 그 실행 파일을 찾지 못했다」는 문장이 실린다.
     - 그 문장은 D3 의 lease 전 명령이 낸 결과에서 나온다. 이미지 이름은 답에 싣는 값일 뿐이다. 이름이 `base` 인지로 갈래를 고르지 않는다. 그래서 서버가 들기 전의 옛 `ocaml` 빌드를 쓰는 Keeper 도 같은 답을 받는다(`lib/keeper/keeper_sandbox_image_catalog.mli:3-18`).
     - 첫 주 기록(§2-4)에서 이미지마다 `Server_unavailable` 수를 센다.

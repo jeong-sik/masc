@@ -1,6 +1,6 @@
 import { parseUniqueJson } from '../../lib/json-unique'
 import { isNonBlank, isRecord } from '../../lib/type-guards'
-import { transitionReceipt } from './goal-transition'
+import { transitionReceipt, type GoalDelivery } from './goal-transition'
 import type { GoalItem } from './types'
 
 interface ExpectedVerification {
@@ -99,18 +99,21 @@ export function previousReferences(value: unknown, goalId: string, expected: Exp
   return references && [...references]
 }
 
-export function proofReceipt(value: unknown, goalId: string, request: ProofRequest): string | null {
+export function proofReceipt(
+  value: unknown, goalId: string, request: ProofRequest,
+): { requestId: string; delivery: GoalDelivery } | null {
   const receipt = transitionReceipt(value, goalId, request.action)
-  if (!receipt || receipt.goal.phase !== 'verifying') return null
+  if (!receipt || receipt.step.phase !== 'Verifying' || 'noop' in receipt.result) return null
   const { verification } = receipt.result
   if (!isRecord(verification) || verification.goal_id !== goalId) return null
   const { completion, submitted_evidence: submitted } = verification
   if (!isRecord(completion) || completion.state !== 'proof_pending' || !isNonBlank(completion.request_id)
+    || completion.request_id !== completion.request_id.trim()
     || !isRecord(completion.criterion) || completion.criterion.revision !== request.expected_verification.criterion_revision) return null
   if (request.evidence_refs !== undefined) {
     const references = submittedReferences(submitted)
     if (!references || references.size !== request.evidence_refs.length) return null
     if (request.evidence_refs.some(ref => !references.has(ref))) return null
   }
-  return completion.request_id
+  return { requestId: completion.request_id, delivery: receipt.delivery }
 }

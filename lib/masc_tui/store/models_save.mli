@@ -76,6 +76,12 @@ type since =
   | As_before  (** They are still those it was made on, so it is not saved. *)
   | Moved_on  (** They have changed, and do not say all that was asked for. *)
 
+(** Why nobody knows whether it was saved. *)
+type doubt =
+  | No_reply
+  | Existing_account
+      (** The reply to a [Connect] named an account that was there before it. *)
+
 type why =
   | Refused of {
       refusals : refusal list;
@@ -104,7 +110,8 @@ type progress =
   | Unanswered of {
       sent : sent;
       since : since;
-    }  (** No answer came. What was sent may have been saved. *)
+      doubt : doubt;
+    }  (** What was sent may have been saved, and no answer says so. *)
 
 type kept = {
   changes : Wire_models_write.undo;

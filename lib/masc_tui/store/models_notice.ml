@@ -141,7 +141,21 @@ let stopped settings action = function
         };
       ]
 
-let unanswered (store : Models_store.t) (sent : sent) since =
+let existing_account ~is_earlier =
+  if is_earlier then
+    urgent
+      ~ko:
+        "앞서 선택한 계정을 연결할 때 이미 있던 계정이 응답에 왔습니다. 현재 계정 목록을 \
+         확인하세요."
+      ~en:
+        "The reply for the previously selected account named an existing account. Check \
+         the account list."
+  else
+    urgent
+      ~ko:"이미 있던 계정이 응답에 왔습니다. 현재 계정 목록을 확인하세요."
+      ~en:"The reply named an existing account. Check the account list."
+
+let no_reply (store : Models_store.t) (sent : sent) since =
   let could_not_read = Models_store.could_not_read store in
   let now = no_answer ~could_not_read sent.action since in
   let says =
@@ -151,7 +165,11 @@ let unanswered (store : Models_store.t) (sent : sent) since =
   let urgent =
     match since with Not_read -> could_not_read | As_before | Moved_on -> true
   in
-  [ { urgent; says } ]
+  { urgent; says }
+
+let unanswered store sent since = function
+  | No_reply -> [ no_reply store sent since ]
+  | Existing_account -> [ existing_account ~is_earlier:false ]
 
 let saved { what; warnings } =
   let done_ : Models_sentence.t = { urgent = false; says = what } in
@@ -241,8 +259,8 @@ let of_store ~clock (store : Models_store.t) : Models_sentence.t list =
       | None, Stopped { action; why } ->
           stopped settings action (left_to_say settings store action why)
           @ and_the_save_before action
-      | None, Unanswered { sent; since } ->
-          unanswered store sent since @ and_the_save_before sent.action
+      | None, Unanswered { sent; since; doubt } ->
+          unanswered store sent since doubt @ and_the_save_before sent.action
       | None, (Sending { action; _ } | Rereading { action; _ } | Settling { action; _ }) ->
           [ on_its_way action ]
       | None, Quiet -> (
@@ -321,7 +339,8 @@ let setback settings (store : Models_store.t) ({ what; is_earlier } : Models_sto
   | Account (Not_saved why) ->
       let says = Say.concat ~sep:" " (not_the_account :: Option.to_list why) in
       [ { urgent = true; says } ]
-  | Account No_answer -> [ no_answer_about_an_account ~is_earlier ]
+  | Account (Unconfirmed No_reply) -> [ no_answer_about_an_account ~is_earlier ]
+  | Account (Unconfirmed Existing_account) -> [ existing_account ~is_earlier ]
 
 let of_change settings (store : Models_store.t) =
   match store.told, store.setback, store.save.progress with
@@ -334,7 +353,7 @@ let of_change settings (store : Models_store.t) =
     , Stopped
         { action; why = (Overtaken | File_changed | Obstacle _ | Not_saved _) as why } ) ->
       stopped settings action why
-  | None, None, Unanswered { sent; since } -> unanswered store sent since
+  | None, None, Unanswered { sent; since; doubt } -> unanswered store sent since doubt
   (* It was said on the list before the panel was opened. *)
   | None, None, Stopped { why = Refused _; _ }
   | None, None, (Quiet | Sending _ | Rereading _ | Settling _) ->

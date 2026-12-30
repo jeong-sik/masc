@@ -23,6 +23,7 @@ type sent = {
 }
 
 type since = Not_read | As_before | Moved_on
+type doubt = No_reply | Existing_account
 
 type why =
   | Refused of { refusals : refusal list; on : string }
@@ -43,7 +44,7 @@ type progress =
       joined : joined option;
     }
   | Stopped of { action : action; why : why }
-  | Unanswered of { sent : sent; since : since }
+  | Unanswered of { sent : sent; since : since; doubt : doubt }
 
 type kept = { changes : Wire_models_write.undo; left : string; did : Say.t }
 type history = { back : kept list; again : kept list }
@@ -110,7 +111,7 @@ let unanswered reason (sent : sent) t =
   match sent.action, t.waiting with
   | Read_file, Connect _ :: _ -> stop sent.action (Not_saved (Some reason)) t
   | (Change _ | Connect _ | Go _ | Read_file), _ ->
-      stands sent.action (Unanswered { sent; since = Not_read }) t
+      stands sent.action (Unanswered { sent; since = Not_read; doubt = No_reply }) t
 
 let afresh = function
   | Change edit -> Change (Models_edit.afresh edit)
@@ -306,10 +307,10 @@ let read (settings : Wire_models.t) t =
       if has_it settings ~on ~saved_as then
         has_landed action (with_what_it_took settings action ~before ~saved_as t)
       else stays t
-  | Unanswered { sent; since = _ } ->
+  | Unanswered { sent; since = _; doubt } ->
       let looked since =
         let waiting = without_go t.waiting in
-        stays { t with progress = Unanswered { sent; since }; waiting }
+        stays { t with progress = Unanswered { sent; since; doubt }; waiting }
       in
       if String.equal settings.revision sent.on then looked As_before
       else if have_it settings sent then has_landed sent.action (found sent t)
@@ -405,11 +406,8 @@ let answered settings answer t =
       match answer with
       | Ok (Saved { connected = Some { account; _ }; _ })
         when Option.is_some (Models_words.account_named before account) ->
-          let why =
-            Say.make ~ko:"이미 있던 계정이 응답에 왔습니다. 현재 계정 목록을 확인하세요."
-              ~en:"The reply named an existing account. Check the account list."
-          in
-          (unanswered why sent t, [ Read ])
+          let progress = Unanswered { sent; since = Not_read; doubt = Existing_account } in
+          (stands action progress t, [ Read ])
       | Ok (Saved { revision; undo; keys_left; warnings; connected }) ->
           let t =
             {

@@ -233,11 +233,25 @@ let test_only_the_committed_account_is_checked () =
   no_call (joined "codex-2" ~orders:[ "main" ] pending) saved;
   no_call (joined "codex-2" ~orders:("trial" :: codex_orders) pending) saved;
   let old = joined "codex-home" ~orders:codex_orders pending in
-  Alcotest.(check bool) "an existing account is not a new connection" true
-    (match old.save.progress with
-     | Unanswered _ -> true
-     | Quiet | Sending _ | Rereading _ | Settling _ | Stopped _ -> false);
-  Alcotest.check requests "no automatic check or second connection" [] (snd (read saved old))
+  let is_open_again (store : Models_store.t) =
+    match open_now store, store.setback with
+    | ( Connect (Open _)
+      , Some { what = Account (Unconfirmed Existing_account); is_earlier = false } ) ->
+        true
+    | _ -> false
+  in
+  let says = Models_notice.in_panel Fixture.settings in
+  let reason = Say.literal "it took too long" in
+  let no_reply =
+    told (Models_store.answered (Error { Models_save.reason; may_be_saved = true })) pending
+  in
+  Alcotest.(check bool) "an existing account leads back to the window" true (is_open_again old);
+  Alcotest.(check bool) "which does not say that no reply came" true
+    (says old <> [] && says old <> says no_reply);
+  let after, sent = read saved old in
+  Alcotest.check requests "no automatic check or second connection" [] sent;
+  Alcotest.(check bool) "and the reason is still said" true
+    (is_open_again after && says after = says old)
 
 let deepseek_model = "deepseek-v4.1"
 

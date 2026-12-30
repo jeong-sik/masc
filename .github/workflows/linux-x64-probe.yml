@@ -38,6 +38,7 @@ on:
           - radio-comment
           - radio-panel
           - radio-withdraw
+          - radio-opening
           - radio-stereo
           - radio-stall-cuts
           - radio-burst
@@ -4646,6 +4647,69 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: withdraw-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
+
+  radio-opening:
+    if: inputs.target == 'radio-opening'
+    name: Review broadcast notes against the opening heard by the audience
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      ORIGINAL: ${{ inputs.radio_base }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.radio_base }}
+          persist-credentials: false
+          path: previous
+          sparse-checkout: addons
+      - name: Compare the two script desks on the same four earlier lines
+        env:
+          OPENBLAS_NUM_THREADS: '1'
+        run: |
+          set -euo pipefail
+          umask 077
+          OUT="$RUNNER_TEMP/proof"
+          mkdir "$OUT"
+          [[ "$ORIGINAL" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git -C previous rev-parse HEAD)" = "$ORIGINAL"
+          printf '%s\n' "$SOURCE" "$GITHUB_SHA" > "$OUT/source.txt"
+          echo "$ORIGINAL" > "$OUT/base.txt"
+          sudo timeout 150 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -qq update || true
+          sudo timeout 420 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg espeak-ng
+          ffmpeg -version > "$OUT/ffmpeg.txt"
+          python3 -m venv "$RUNNER_TEMP/radio"
+          PY="$RUNNER_TEMP/radio/bin/python"
+          "$PY" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          SCRIPT="$PWD/driver/scripts/ci/radio_endurance/opening.py"
+          (cd previous && "$PY" -B -u "$SCRIPT" "$OUT" previous) 2>&1 | tee "$OUT/previous.txt"
+          "$PY" -B -u "$SCRIPT" "$OUT" candidate 2>&1 | tee "$OUT/candidate.txt"
+          "$PY" -B -m unittest discover -v -s addons/tests -p 'test_radio_desk*.py' 2>&1 | tee "$OUT/tests.txt"
+          grep -E '^Ran [1-9][0-9]+ tests in' "$OUT/tests.txt"
+          grep -Fx 'OK' "$OUT/tests.txt"
+      - name: Save the exact script versions and desk results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: opening-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error

@@ -86,7 +86,7 @@ export async function checkBacking(page, app, url, directory, audio, bars) {
   assert.deepEqual(back.markers[1], { bar: 1, position: 0.5, seconds: 1.3 })
   const play = app.locator('[data-el=play]')
   await play.click()
-  await field('cursor').evaluate(node => new Promise((resolve, reject) => {
+  const moving = field('cursor').evaluate(node => new Promise((resolve, reject) => {
     const limit = performance.now() + 15000
     function frame() {
       if (node.getAttribute('visibility') === 'visible' && Number(node.getAttribute('x1')) > 85) return resolve()
@@ -95,6 +95,12 @@ export async function checkBacking(page, app, url, directory, audio, bars) {
     }
     frame()
   }))
+  moving.catch(() => {})
+  if (await Promise.race([moving.then(() => false), new Promise(r => setTimeout(r, 20000, true))])) {
+    const { hangReport } = await import('./hang-report.mjs')
+    await hangReport(page)
+    process.exit(7)
+  }
   if (await play.getAttribute('data-mode') === 'playing') await play.click()
   await field('remove').click()
   assert(await field('sound').isHidden())

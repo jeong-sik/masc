@@ -103,7 +103,7 @@ jobs:
       - name: Give Firefox a sound output
         if: inputs.dashboard_browser == 'firefox'
         run: |
-          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils
+          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils gdb
           pulseaudio --start --exit-idle-time=-1 --log-target=stderr
           pactl load-module module-null-sink sink_name=dashboard rate=48000
           pactl set-default-sink dashboard

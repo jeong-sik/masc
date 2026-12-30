@@ -75,6 +75,12 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
   const projects = new Map()
   const page = await context.newPage()
+  await page.addInitScript(() => {
+    window.__audio = []
+    window.AudioContext = class extends window.AudioContext {
+      constructor(...args) { super(...args); window.__audio.push(this) }
+    }
+  })
   page.on('pageerror', error => errors.push(error.message))
   let song
   try {

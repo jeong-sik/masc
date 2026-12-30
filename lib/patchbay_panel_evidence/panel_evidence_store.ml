@@ -282,8 +282,10 @@ type stored_evidence =
   ; revision_digest : string
   }
 
+let dirname = "panel"
+
 let evidence_dir ~masc_dir =
-  Filename.concat (Filename.concat masc_dir "panel") "evidence"
+  Filename.concat (Filename.concat masc_dir dirname) "evidence"
 
 let evidence_path ~masc_dir ~run_id =
   let* () = String_util.require_non_blank ~field:"masc_dir" masc_dir in

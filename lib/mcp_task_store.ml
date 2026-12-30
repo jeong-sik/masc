@@ -74,8 +74,10 @@ let validate_task_id id =
   then Ok id
   else Error (Invalid_task_id id)
 
+let dirname = "mcp-tasks"
+
 let store_dir ~base_path =
-  Filename.concat (Common.masc_dir_from_base_path ~base_path) "mcp-tasks"
+  Filename.concat (Common.masc_dir_from_base_path ~base_path) dirname
 
 let record_path ~base_path task_id =
   Filename.concat (store_dir ~base_path) (task_id ^ ".json")

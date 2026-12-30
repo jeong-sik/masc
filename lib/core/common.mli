@@ -338,6 +338,10 @@ val tui_dirname : string
 val tui_music_dirname : string
 (** The TUI music player's directory below [<base>/.masc]. *)
 
+val tui_exports_dirname : string
+(** Where the TUI saves a copy of an artifact, below [<base>/.masc], when there
+    is no Downloads folder. *)
+
 val tui_account_login_filename : string
 (** The TUI's pending account login below [<base>/.masc]. *)
 

@@ -8,6 +8,9 @@
     deployment check does not pass, until the values are written in
     runtime.toml and the file is gone. *)
 
+val filename : string
+(** The file's name below [<base>/.masc]. *)
+
 val check : base_path:string -> (unit, string) result
 (** [Ok ()] when there is no file, or it is blank or holds no setting.
     [Error] names the settings it holds, or says why it cannot be read, and

@@ -229,10 +229,10 @@ let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
       `Assoc [ ("kind", `String "board_comment_published") ]
   | Patchbay_signal.Board_upvoted ->
       `Assoc [ ("kind", `String "board_upvoted") ]
-  | Patchbay_signal.Fusion_settled ->
-      `Assoc [ ("kind", `String "fusion_settled") ]
-  | Patchbay_signal.Fusion_degraded ->
-      `Assoc [ ("kind", `String "fusion_degraded") ]
+  | Patchbay_signal.Panel_settled ->
+      `Assoc [ ("kind", `String "panel_settled") ]
+  | Patchbay_signal.Panel_degraded ->
+      `Assoc [ ("kind", `String "panel_degraded") ]
   | Patchbay_signal.Walk_ended Patchbay_signal.Walk_answered ->
       `Assoc [ ("kind", `String "walk_ended"); ("ending", `String "answered") ]
   | Patchbay_signal.Walk_ended (Patchbay_signal.Walk_blocked reason) ->
@@ -417,8 +417,8 @@ let trigger_fact_of_yojson ~ctx j =
   | "board_comment_published" ->
       only_kind fields Patchbay_signal.Board_comment_published
   | "board_upvoted" -> only_kind fields Patchbay_signal.Board_upvoted
-  | "fusion_settled" -> only_kind fields Patchbay_signal.Fusion_settled
-  | "fusion_degraded" -> only_kind fields Patchbay_signal.Fusion_degraded
+  | "panel_settled" -> only_kind fields Patchbay_signal.Panel_settled
+  | "panel_degraded" -> only_kind fields Patchbay_signal.Panel_degraded
   | "walk_ended" -> (
       let* ending = require_string ~ctx fields "ending" in
       let named field of_name =

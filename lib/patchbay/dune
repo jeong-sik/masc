@@ -27,7 +27,7 @@
   patchbay_tool_path
   patchbay_dock
   patchbay_reseat
-  patchbay_fusion_wiring
+  patchbay_panel_wiring
   patchbay_json
   patchbay_passage
   patchbay_loop
@@ -56,7 +56,7 @@
   masc.patchbay_task_input
   masc.masc_board
   masc.patchbay_stage
-  masc.fusion_core
+  masc.panel_core
   ; Goal ids in filters and gates follow the rule the Goal store uses.
   ; The rule has its own library so this one stays below the Goal library.
   masc.goal_id_rule

@@ -1,0 +1,140 @@
+(** 심판. 패널 답들을 judge 모델에 넘겨 구조화 종합({!Panel_types.judge_synthesis})을 받는다.
+
+    Judge 출력 계약은 **단일 tier**다. [apply_panel_judge_output_contract]는
+    capability를 읽지 않고 [Keeper_structured_output_schema.without_response_format]를
+    무조건 적용한다 —
+    [response_format = Off]. 계약은 프롬프트의
+    [config/prompts/panel.judge.md] [output] 슬롯 지시와
+    {!Panel_judge_parse.output_schema}를 함께 싣고, 응답은 같은 typed field
+    정의에서 나온 {!Panel_judge_parse.of_string}을 통과해야 하며 위반은
+    [Parse_error]로 fail-loud한다.
+
+    2026-07-26까지 이 문서는 "AGENT_CORE capability facts가 native structured output을
+    허용하면 JsonSchema를 싣는다(Native tier)"와 "tier 결정은 로그로 관측"을
+    적고 있었다. 구현에는 그 분기도 tier 로그도 없다.
+
+    실패 형태는 마크다운 펜스 자체가 아니다. {!Panel_judge_parse.of_string}은
+    Yojson 에 넘기기 전에 [strip_fences] 로 선두 ``` / ```json 펜스와 후행 펜스를
+    벗기므로, 응답 전체가 펜스 블록 하나면 파싱은
+    통과한다. 벗겨지지 않는 경우는 둘뿐이다 — 펜스 앞에 산문이 붙어 첫 3바이트가
+    ``` 이 아니거나, 펜스 뒤에 개행이 없어 [String.index_opt s '\n'] 이 [None]
+    이라 원문이 그대로 나가는 경우. 라이브 Keeper 관측(event-queue-v12.json
+    last_settlement, 2026-07-25T10:44Z, ``Invalid token '```json``)은 Yojson 이
+    펜스를 봤다는 뜻이므로 이 둘 중 하나이며, 어느 쪽인지는 tier 기록이 없어
+    settlement 만으로는 가려지지 않는다. *)
+
+(** 질문 + 패널 답들로 심판 프롬프트를 구성한다. JSON 지침은 등록된
+    [panel.judge.output] asset, 필드·타입 schema는 {!Panel_judge_parse.output_schema}에서 온다. *)
+val compose_prompt : question:string -> panel:Panel_types.panel_outcome list -> string
+
+(** 심판 모델을 실행해 구조화 종합을 받는다.
+
+    [judge_model]: 자리에 적힌 순서 이름. [question]/[panel]로 프롬프트를
+    구성해 실행하고, [apply_panel_judge_output_contract](capability 를 읽지 않고
+    무조건 [response_format = Off])를 적용한 응답 텍스트를
+    {!Panel_judge_parse.of_string}으로 파싱한다.
+    [web_tools=true]면 심판 에이전트에 web_search/web_fetch를 주입한다.
+    [max_tokens]는 출력 토큰 예산이다. 생략하면 Runtime_agent 기본값을 보존한다.
+    [timeout_s]는 응답 데드라인(초)이며 에이전트의 [body_timeout_s]로 집행된다.
+    생략하면 Provider transport가 선언한 값이 그대로 유일한 데드라인으로 남는다 —
+    preset은 그 위에 얹는 요청 단위 override지 두 번째 SSOT가 아니다.
+    빌드/실행/빈응답/파싱 실패는 [Error (msg, usage)]. [Masc_agent_core_bridge.run_safe]는
+    예외/취소만 관측한다. 성공 시 종합 + 소비
+    토큰 [usage]를 반환하고(panel과 대칭),
+    실패 시에도 usage를 동반한다 — 응답을 받은 뒤 실패(빈 응답/파싱 실패)는 소비분을,
+    호출 전 빌드 실패와 실행 뒤 미보고를 구분한다. 이로써
+    파싱 실패한 심판의 비용이 실행 합계에 남는다.
+
+    [judge_model]은 자리에 적힌 순서 이름이다 ({!Panel_seat.resolve}). 후보를 차례로 시도하고 처음 파싱을 통과한 종합에서 멈춘다. 빌드·실행·
+    빈 응답·파싱 실패는 모두 다음 후보로 넘어가고, 전부 실패하면 마지막 실패를
+    돌려준다. usage 는 답한 시도와 실패한 시도가 쓴 토큰의 합이다. 그 이름의 순서가
+    없으면 [Unknown_route] 이고 후보를 시도하지 않는다.
+
+    공식 클라이언트 후보(Claude Code·Codex·Antigravity)는 Agent 를 빌드하지 않고
+    {!Official_client_oneshot.run_panelist}로 한 턴을 돈다. [base_dir]는 그 클라이언트가
+    spawn 되는 디렉터리다. 출력 계약과 [timeout_s] 우선순위는 HTTP 후보와 같다. 이
+    후보도 보고된 사용량을 보존한다. [max_tokens]와 [web_tools]를 실을 곳이
+    없으며, 도구 기록은 [Official_client_uninstrumented] gap 으로 남는다.
+
+    [seat_route]를 주면 이 자리의 경로 기록(누가 답했고 누구를 거쳤나)을 한 번 보낸다.
+    [judge_role]이 자리 정체성이다. *)
+val run
+  :  base_dir:string
+  -> sw:Eio.Switch.t
+  -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  -> ?max_tokens:int
+  -> ?timeout_s:float
+  -> judge_system_prompt:string
+  -> judge_model:string
+  -> question:string
+  -> panel:Panel_types.panel_outcome list
+  -> web_tools:bool
+  -> ?tool_trace:
+       (Panel_types.tool_trace_actor * (Panel_types.tool_trace -> unit))
+  -> ?seat_route:(Panel_types.judge_role * (Panel_types.seat_route -> unit))
+  -> unit
+  -> ( Panel_attribution.checked * Panel_types.usage
+     , Panel_types.judge_failure * Panel_types.usage )
+     result
+
+(** [attach_usage parsed usage]는 심판 응답 파싱 결과에 그 호출이 소비한 [usage]를 성공·
+    실패 양 분기 모두에 묶는다. 파싱 실패 시 usage를 버리면 실행 합계가 그 비용을
+    빠뜨리므로(적대 리뷰 #22087 §1), 이 부착을 단일 지점으로 강제한다. 순수. *)
+val attach_usage
+  :  ('a, string) result
+  -> Panel_types.usage
+  -> ( 'a * Panel_types.usage
+     , Panel_types.judge_failure * Panel_types.usage )
+     result
+
+(** 연결한 원문과 앞 심판이 실제로 인용한 패널을 구별해 전달합니다.
+    원문을 받지 못한 심판은 앞 종합문에서 확인된 출처만 인용할 수 있습니다. *)
+val compose_meta_prompt
+  :  question:string
+  -> panel:Panel_types.panel_outcome list
+  -> priors:(string * Panel_attribution.checked) list
+  -> string
+
+(** JOJ meta 심판을 실행한다. [run]과 동일한 빌드/실행/usage/파싱 경로이며, 프롬프트만
+    [compose_meta_prompt ~priors]로 구성한다([priors]는 자리 배선이 이은 앞 심판들이 낸
+    (정체성, 종합) 쌍). 성공 시 reconcile된 종합 + meta 심판 usage를 반환한다(호출자가
+    다른 심판의 usage와 [Panel_types.add_usage]로 합산). 실패는 [run]과 동일하게
+    [Error (msg, usage)] — meta 심판이 태운 토큰도 실행 합계에 남는다. *)
+val run_meta
+  :  base_dir:string
+  -> sw:Eio.Switch.t
+  -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  -> ?max_tokens:int
+  -> ?timeout_s:float
+  -> judge_system_prompt:string
+  -> judge_model:string
+  -> question:string
+  -> panel:Panel_types.panel_outcome list
+  -> priors:(string * Panel_attribution.checked) list
+  -> web_tools:bool
+  -> ?tool_trace:
+       (Panel_types.tool_trace_actor * (Panel_types.tool_trace -> unit))
+  -> ?seat_route:(Panel_types.judge_role * (Panel_types.seat_route -> unit))
+  -> unit
+  -> ( Panel_attribution.checked * Panel_types.usage
+     , Panel_types.judge_failure * Panel_types.usage )
+     result
+
+module For_testing : sig
+  val parse_response :
+    scope:Panel_attribution.scope ->
+    record_invalid:(Agent_core.Error.t -> string) ->
+    string -> Panel_types.usage ->
+    ( Panel_attribution.checked * Panel_types.usage
+    , Panel_types.judge_failure * Panel_types.usage ) result
+
+  val apply_output_contract
+    :  Llm_provider.Provider_config.t
+    -> (Llm_provider.Provider_config.t, string) result
+
+  val failure_of_core_error
+    :  runtime_id:string
+    -> prefix:string
+    -> Agent_core.Error.t
+    -> Panel_types.judge_failure
+end

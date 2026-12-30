@@ -113,7 +113,7 @@ val save :
 (** Validates [id], creates the config root and takes the patches lock.
     Inside the lock it reads the stored file, checks [replaces] against it,
     parses [toml], checks [caller] with {!Patchbay_toml.authorize_write},
-    checks approval rules, Fusion wiring and, of an enabled patch, the Keepers
+    checks approval rules, panel wiring and, of an enabled patch, the Keepers
     and the judges that its tool cables name: the Keeper must exist, and so must
     the judge's model order. It writes with {!Patchbay_toml.save_atomic}.
 

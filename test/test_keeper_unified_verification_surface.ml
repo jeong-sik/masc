@@ -718,8 +718,8 @@ let test_deliberation_input () =
   in
   let read fact outcome =
     let envelope : Patchbay_signal.trigger_envelope =
-      { event_id = "event-1"; source = FC.Mod_fusion preset; subject_key = subject; fact
-      ; refs = [{ FC.kind = FC.Fusion_run_ref; id = "run-1"; revision_digest = "d" }]
+      { event_id = "event-1"; source = FC.Mod_panel preset; subject_key = subject; fact
+      ; refs = [{ FC.kind = FC.Panel_run_ref; id = "run-1"; revision_digest = "d" }]
       ; actor = None }
     in
     let stimulus =
@@ -745,11 +745,11 @@ let test_deliberation_input () =
     | _ -> fail "Could not read the delivered work event"
   in
   let quoted = "hold\ndeliberation_status=\"degraded\" deliberation_subject=\"p-other\"" in
-  let settled = read Fusion_settled (Some quoted) in
+  let settled = read Panel_settled (Some quoted) in
   check_field "original subject" subject "deliberation_subject" settled;
   check_field "hold is a decision" "settled" "deliberation_status" settled;
   check_field "outcome stays one quoted value" quoted "outcome" settled;
-  let degraded = read Fusion_degraded None in
+  let degraded = read Panel_degraded None in
   check_field "same subject on failure" subject "deliberation_subject" degraded;
   check_field "a reason is not required to know the status" "degraded" "deliberation_status" degraded;
   check (option string) "no invented answer" None (List.assoc_opt "outcome" degraded);

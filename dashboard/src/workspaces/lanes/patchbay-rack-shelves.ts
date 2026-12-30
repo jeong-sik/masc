@@ -27,7 +27,7 @@ import {
   CHECK_OUT_PORTS,
   CONNECTOR_OUT_PORTS,
   OPERATOR_OUT_PORTS,
-  fusionKey,
+  panelKey,
   groupKey,
   keeperKey,
   scheduleKey,
@@ -50,7 +50,7 @@ import { ShelfMoreCue } from './patchbay-shelf-cue'
 import type { ShelfModules } from './patchbay-shelf-modules'
 import type { ShelfView } from './patchbay-shelf-view'
 import {
-  DomainStrip, domainBayPorts, FusionStrip, fusionBayPorts, ScheduleStrip, scheduleBayPorts, ToolsStrip, toolBayPorts,
+  DomainStrip, domainBayPorts, PanelStrip, panelBayPorts, ScheduleStrip, scheduleBayPorts, ToolsStrip, toolBayPorts,
 } from './patchbay-source-strips'
 import { WalkCreateForm, type WalkChange } from './patchbay-walk-form'
 import type { WalkLaw } from '../../patchbay/patchbay-walk-law'
@@ -160,7 +160,7 @@ function SourceZone(props: TopShelfProps) {
   const domainKeys = [...modules.sources, ...modules.goalSources].map((source) => source.address)
   const { tools } = modules
   const toolKeys = modules.allTools.map(toolKey)
-  if (domainKeys.length + modules.schedules.length + modules.fusions.length + modules.topAddons.length === 0 && tools === null) {
+  if (domainKeys.length + modules.schedules.length + modules.panels.length + modules.topAddons.length === 0 && tools === null) {
     return null
   }
   return html`
@@ -188,8 +188,8 @@ function SourceZone(props: TopShelfProps) {
         ${modules.schedules.map((id) => html`
           <${ScheduleStrip} key=${scheduleKey(id)} look=${lookOf(props, scheduleKey(id))} jacks=${jacks} id=${id} />
         `)}
-        ${modules.fusions.map((id) => html`
-          <${FusionStrip} key=${fusionKey(id)} look=${lookOf(props, fusionKey(id))} jacks=${jacks} id=${id} />
+        ${modules.panels.map((id) => html`
+          <${PanelStrip} key=${panelKey(id)} look=${lookOf(props, panelKey(id))} jacks=${jacks} id=${id} />
         `)}
         ${modules.topAddons.map((addon) => addonStrip(props, addon, 'top'))}
         ${tools !== null && html`
@@ -370,7 +370,7 @@ export function shelfJacks(direction: 'in' | 'out', top: TopShelfProps, bottom: 
     ...modules.walks.flatMap(walk => walkBayPorts({
       walk, walks: top.walks.all, cables, jacks, wired: modules.wired.has(walkKey(walk.id)),
     }) ?? []),
-    ...modules.fusions.map(id => fusionBayPorts(id, wired)),
+    ...modules.panels.map(id => panelBayPorts(id, wired)),
   ]
   if (direction === 'in') return [
     ...cables.map(cable => cable.toJack),

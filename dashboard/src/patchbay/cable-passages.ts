@@ -14,7 +14,7 @@ export type CablePassageOutcome =
   | { readonly kind: 'delivered' }
   /**
    * Nothing was added: the Keeper's queue already held the event, or a turn had taken it; or the event had
-   * already started the Add-on action or the Fusion deliberation.
+   * already started the Add-on action or the panel deliberation.
    */
   | { readonly kind: 'already_held' }
   /** `detail` is what the receiver said when it refused. Null for every other reason. */

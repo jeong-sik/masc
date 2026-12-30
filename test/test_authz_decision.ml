@@ -462,7 +462,6 @@ let invocation =
       ; "Board_trigger", Board_trigger
       ; "Retry", Retry
       ; "Resume", Resume
-      ; "Fusion", Fusion
       ; "Vision", Vision
       ; "Verifier", Verifier
       ; "Autonomous", Autonomous

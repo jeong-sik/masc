@@ -7,7 +7,7 @@ open Alcotest
    not something to repair. The walk advances per slot and keeps every
    failure in order.
 
-   The runtime fixture is the fusion panel one: a stub HTTP binding and a
+   The runtime fixture is the panel one: a stub HTTP binding and a
    claude-code binding whose CLI is /usr/bin/true, enough to classify ids
    without executing a client. Each official-client account declares
    [max-concurrent], as an account in an exact lane must, so a walk over
@@ -313,7 +313,7 @@ let test_walk_advances_and_keeps_every_failure_in_order () =
     let runner ~runtime:{Runtime_instance.id=runtime_id;_} ~system_prompt:_ ~output_schema:_ ~prompt:_ =
       if String.equal runtime_id official_client_runtime
       then Ok {|{"verdict":"pass"}|}
-      else Error (Masc.Fusion_official_client.Setup_failure "spawn failed")
+      else Error (Masc.Official_client_oneshot.Setup_failure "spawn failed")
     in
     (* Both ids classify as official clients only when configured; the walk
        still records the refusal of the unknown one and advances. *)
@@ -336,7 +336,7 @@ let test_walk_advances_and_keeps_every_failure_in_order () =
 
 let test_walk_exhaustion_returns_every_failure () =
   with_runtime (fun () ->
-    let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ = Error (Masc.Fusion_official_client.Setup_failure "quota") in
+    let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ = Error (Masc.Official_client_oneshot.Setup_failure "quota") in
     Eio_main.run @@ fun env ->
     match walk ~runner ~env ~base_dir:"/tmp" [ official_client_runtime; "nope.not-configured" ] with
     | Ok _ -> fail "every slot must fail"
@@ -346,7 +346,7 @@ let test_walk_exhaustion_returns_every_failure () =
          , Cli_oneshot.Unknown_runtime { runtime_id = second_id } ) ->
          check string "first failure is the runner's" official_client_runtime first_id;
          check bool "runner cause is kept" true
-           (cause = Masc.Fusion_official_client.Setup_failure "quota");
+           (cause = Masc.Official_client_oneshot.Setup_failure "quota");
          check string "second failure is the refusal" "nope.not-configured" second_id
        | _ -> fail "failures must keep walk order and class")
     | Error failures -> failf "expected two failures, got %d" (List.length failures))
@@ -856,12 +856,12 @@ let test_acp_final_usage_sees_the_answer_once () =
       Runtime_credential_refusal.note_refused ~scope ~at:(Float.succ (Time_compat.now ()))
         Runtime_credential_refusal.Credential_rejected in
     Fun.protect ~finally:(fun () -> Runtime_credential_refusal.note_answered ~scope) @@ fun () ->
-    (match Masc.Fusion_official_client.run_with_images ~on_usage
-       ~caller:Masc.Fusion_official_client.Operator ~images:[]
+    (match Masc.Official_client_oneshot.run_with_images ~on_usage
+       ~caller:Masc.Official_client_oneshot.Operator ~images:[]
        ~base_dir:dir ~runtime:original ~system_prompt:"" ~prompt:"Judge this." () with
      | Ok _ -> ()
      | Error error -> failf "ACP fixture: %s"
-         (Masc.Fusion_official_client.failure_detail ~runtime_id:b error));
+         (Masc.Official_client_oneshot.failure_detail ~runtime_id:b error));
     check int "one final usage record" 1 !callbacks;
     check bool "a callback's newer refusal survives" true
       (Option.is_some (Runtime_credential_refusal.refused_at ~scope)))
@@ -911,7 +911,7 @@ let test_real_rate_is_candidate_only_across_walks () =
       (codex_script ~marker ~terminal:(codex_error_terminal "serverOverloaded"));
     (match walk_slots ~codex_tools:`None ~env ~base_dir:dir [c] with
      | None, [Cli_oneshot.Execution_failed
-         { cause = Masc.Fusion_official_client.Codex_failure
+         { cause = Masc.Official_client_oneshot.Codex_failure
              (Runtime_codex_error.Turn_failed { codex_error_info = Some Server_overloaded; _ }); _ }] -> ()
      | _ -> fail "the isolated client must reach the turn and report overload");
     check bool "overload creates no ownerless failure or rate" true
@@ -939,7 +939,7 @@ let test_dispatch_observer_keeps_actual_runtime () =
       | Cli_oneshot.Raw_response _ -> () in
     (match Cli_oneshot.run ~observe ~base_dir:dir ~runtime_id:a1 ~system_prompt:""
        ~requirement ~prompt:"Judge this." () with
-     | Error (Cli_oneshot.Execution_failed {cause=Masc.Fusion_official_client.Claude_failure
+     | Error (Cli_oneshot.Execution_failed {cause=Masc.Official_client_oneshot.Claude_failure
          (Runtime_claude_error.Quota_blocked _); _}) -> ()
      | Error _ | Ok _ -> fail "default transport must execute the admitted original runtime");
     let replacement = runtime_exn a1 in
@@ -1028,19 +1028,19 @@ let test_claude_answer_before_reap ~interrupt () =
     let observed = ref [] in
     write_file ~path:claude_cli ~perm:0o700
       (claude_script ~marker ~body:(claude_answer "done") |> mark_at_eof ~finished);
-    let on_usage (usage : Fusion_types.usage) =
+    let on_usage (usage : Panel_types.usage) =
       observed := (Sys.file_exists finished, Option.is_none (candidate_state runtime),
                    (usage.input_tokens, usage.output_tokens))
                   :: !observed;
       if interrupt then raise Masc.Keeper_registry_types.Operator_interrupt in
-    (match Masc.Fusion_official_client.run_with_images ~on_usage
-       ~caller:Masc.Fusion_official_client.Operator ~images:[]
+    (match Masc.Official_client_oneshot.run_with_images ~on_usage
+       ~caller:Masc.Official_client_oneshot.Operator ~images:[]
        ~base_dir:dir ~runtime ~system_prompt:"" ~prompt:"Judge this." () with
      | Ok _ -> check bool "interruption must propagate" false interrupt
      | exception Masc.Keeper_registry_types.Operator_interrupt ->
        check bool "interruption came from final usage" true interrupt
      | Error error -> failf "Claude adapter failed: %s"
-         (Masc.Fusion_official_client.failure_detail ~runtime_id:a1 error));
+         (Masc.Official_client_oneshot.failure_detail ~runtime_id:a1 error));
     check bool "success survives cleanup" true (Option.is_none (candidate_state runtime));
     check bool "Claude reached EOF" true (Sys.file_exists finished);
     check (list (triple bool bool (pair (option int) (option int)))) "one answer before final usage and EOF"
@@ -1056,17 +1056,17 @@ let test_claude_refusal_usage ~measured ~broken () =
       (if measured then claude_assistant "partial" ^ "\n" else "")
       ^ rejection ~usage:true () in
     write_file ~path:claude_cli ~perm:0o700 (claude_script ~marker ~body);
-    let on_usage (usage : Fusion_types.usage) =
+    let on_usage (usage : Panel_types.usage) =
       let held = Runtime_quota_window.is_exhausted ~scope ~now:(Time_compat.now ()) in
       events := (held, usage.input_tokens, usage.output_tokens) :: !events;
       if broken then failwith "simulated usage observer failure" in
-    (match Masc.Fusion_official_client.run_with_images ~on_usage
-       ~caller:Masc.Fusion_official_client.Operator ~images:[]
+    (match Masc.Official_client_oneshot.run_with_images ~on_usage
+       ~caller:Masc.Official_client_oneshot.Operator ~images:[]
        ~base_dir:dir ~runtime ~system_prompt:"" ~prompt:"Judge this." () with
-     | Error (Masc.Fusion_official_client.Claude_failure
+     | Error (Masc.Official_client_oneshot.Claude_failure
                 (Runtime_claude_error.Quota_blocked _)) -> ()
      | Error error -> failf "quota replaced by %s"
-         (Masc.Fusion_official_client.failure_detail ~runtime_id:a1 error)
+         (Masc.Official_client_oneshot.failure_detail ~runtime_id:a1 error)
      | Ok _ -> fail "a refusal cannot be an answer");
     check (list (triple bool (option int) (option int))) "report only measured spend after the refusal"
       (if measured then [true, Some 9, Some 1] else []) (List.rev !events))
@@ -1087,12 +1087,12 @@ let test_success_observation_precedes_usage_rebind () =
         (Runtime_quota_window.is_exhausted ~scope:original_scope ~now:(Time_compat.now ()));
       load_config (fixture ~claude_cli:replacement_cli ());
       seed_candidate (runtime_exn a1) in
-    (match Masc.Fusion_official_client.run_with_images ~on_usage
-       ~caller:Masc.Fusion_official_client.Operator ~images:[]
+    (match Masc.Official_client_oneshot.run_with_images ~on_usage
+       ~caller:Masc.Official_client_oneshot.Operator ~images:[]
        ~base_dir:dir ~runtime:original ~system_prompt:"" ~prompt:"Judge this." () with
      | Ok _ -> ()
      | Error error -> failf "original adapter failed: %s"
-         (Masc.Fusion_official_client.failure_detail ~runtime_id:a1 error));
+         (Masc.Official_client_oneshot.failure_detail ~runtime_id:a1 error));
     check int "final usage observed once" 1 !callbacks;
     check bool "callback replacement keeps its own standing" true
       (Option.is_some (candidate_state (runtime_exn a1)));
@@ -1160,7 +1160,7 @@ let test_a_message_the_client_would_cut_moves_the_walk_on_without_a_rest () =
     ; max_bytes = Runtime_acp_driver.antigravity_message_max_bytes
     }
   in
-  let acp_over = Masc.Fusion_official_client.Acp_failure
+  let acp_over = Masc.Official_client_oneshot.Acp_failure
       (Runtime_acp_error.Message_over_client_limit over)
   in
   let failure = Cli_oneshot.Execution_failed { runtime_id = "agy.gemini"; cause = acp_over } in
@@ -1169,7 +1169,7 @@ let test_a_message_the_client_would_cut_moves_the_walk_on_without_a_rest () =
   let now = Time_compat.now () in
   check bool "the refusal leaves no standing" true
     (Option.is_none
-       (Masc.Fusion_official_client.For_testing.acp_standing_of_error ~now
+       (Masc.Official_client_oneshot.For_testing.acp_standing_of_error ~now
           (Runtime_acp_error.Message_over_client_limit over)));
   with_runtime (fun () ->
     Eio_main.run @@ fun env ->
@@ -1199,7 +1199,7 @@ let test_codex_session_budget_and_acp_quota_refusal () =
   in
   let codex_session_budget =
     mk_exec "codex.gpt-5-6"
-      (Masc.Fusion_official_client.Codex_failure
+      (Masc.Official_client_oneshot.Codex_failure
          (Runtime_codex_error.Turn_failed
             { detail = "session budget exceeded"
             ; codex_error_info =
@@ -1209,7 +1209,7 @@ let test_codex_session_budget_and_acp_quota_refusal () =
   in
   let codex_usage_limit =
     mk_exec "codex.gpt-5-6"
-      (Masc.Fusion_official_client.Codex_failure
+      (Masc.Official_client_oneshot.Codex_failure
          (Runtime_codex_error.Turn_failed
             { detail = "usage limit exceeded"
             ; codex_error_info =
@@ -1218,7 +1218,7 @@ let test_codex_session_budget_and_acp_quota_refusal () =
             }))
   in
   let acp runtime ?(code = -32000) ?data message =
-    mk_exec runtime (Masc.Fusion_official_client.Acp_failure
+    mk_exec runtime (Masc.Official_client_oneshot.Acp_failure
       (Runtime_acp_error.rpc_error ~method_name:"session/prompt" ~code ~message ~data))
   in
   let provider_code value = `Assoc [ "code", `String value ] in

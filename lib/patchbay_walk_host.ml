@@ -393,13 +393,13 @@ let take ~ground ~config ~masc_dir ~exits ~headline ~rejection ~key ~walk ~revie
     ~(event : Patchbay_signal.trigger_envelope) first rest =
   let* ground = ground () in
   let* text =
-    Patchbay_fusion_brief.read ~config ~headline ~event ?rejection first rest
+    Patchbay_panel_brief.read ~config ~headline ~event ?rejection first rest
     |> Result.map_error
-         (fun ({ pointer; cause } : Patchbay_fusion_brief.unread) ->
+         (fun ({ pointer; cause } : Patchbay_panel_brief.unread) ->
            Printf.sprintf "%s %s gave no text: %s"
              (Patchbay_first_class.payload_ref_kind_to_string pointer.kind)
              pointer.id
-             (Patchbay_fusion_brief.cause_to_string cause))
+             (Patchbay_panel_brief.cause_to_string cause))
   in
   let* taken = taken_of ~ground walk reviewer in
   let* policy = policy_of taken in

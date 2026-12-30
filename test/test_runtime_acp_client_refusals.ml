@@ -674,7 +674,7 @@ let test_acp_rpc_error_classification_pool_preservation_and_scopes () =
          | Agent_core.Error.Provider (Llm_provider.Error.ProviderReportedError _) -> true
          | _ -> false);
        check bool "description does not change provider standing" true
-         (Fusion_official_client.For_testing.acp_standing_of_error ~now:100.0 error
+         (Official_client_oneshot.For_testing.acp_standing_of_error ~now:100.0 error
           |> Option.is_none);
        check bool "description does not change session recovery" true
          (Keeper_acp_runtime.For_testing.session_failure_of_acp_error error
@@ -799,12 +799,12 @@ let test_acp_rpc_error_classification_pool_preservation_and_scopes () =
     (Keeper_acp_runtime.For_testing.should_evict_persistent_child_on_error
        (Runtime_acp_error.Timeout
           (Runtime_timeout_payload.of_acp ~stage:"session/prompt" ~timeout_s:120.0)));
-  (* Fusion official client standing classification for ACP & Antigravity *)
+  (* Panel official client standing classification for ACP & Antigravity *)
   let check_standing label obs pred =
     check bool label true (pred obs)
   in
   check_standing "ACP quota standing -> Hard_quota with resets_at from retry_after"
-    (Fusion_official_client.For_testing.acp_standing_of_error ~now:100.0 resource_exhausted_quota_err)
+    (Official_client_oneshot.For_testing.acp_standing_of_error ~now:100.0 resource_exhausted_quota_err)
     (function
       | Some (Runtime_candidate_standing.Hard_quota { resets_at = Some 400.0; _ }) -> true
       | _ -> false);
@@ -819,14 +819,14 @@ let test_acp_rpc_error_classification_pool_preservation_and_scopes () =
   in
   let dated_quota_err = quota_until_ms 1_798_416_000_000 in
   check_standing "ACP quota that states its reset -> Hard_quota until that moment"
-    (Fusion_official_client.For_testing.acp_standing_of_error ~now:100.0 dated_quota_err)
+    (Official_client_oneshot.For_testing.acp_standing_of_error ~now:100.0 dated_quota_err)
     (function
       | Some (Runtime_candidate_standing.Hard_quota { resets_at = Some 1798416000.; _ }) -> true
       | _ -> false);
   List.iter
     (fun (label, ms) ->
        check_standing (label ^ " -> Hard_quota without a date")
-         (Fusion_official_client.For_testing.acp_standing_of_error ~now:1_798_000_000.0
+         (Official_client_oneshot.For_testing.acp_standing_of_error ~now:1_798_000_000.0
             (quota_until_ms ms))
          (function
            | Some (Runtime_candidate_standing.Hard_quota { resets_at = None; _ }) -> true
@@ -837,13 +837,13 @@ let test_acp_rpc_error_classification_pool_preservation_and_scopes () =
   check bool "a dated quota refusal preserves persistent ACP child" false
     (Keeper_acp_runtime.For_testing.should_evict_persistent_child_on_error dated_quota_err);
   check_standing "ACP rate standing -> Rate_limited"
-    (Fusion_official_client.For_testing.acp_standing_of_error ~now:100.0 rate_err)
+    (Official_client_oneshot.For_testing.acp_standing_of_error ~now:100.0 rate_err)
     (function Some (Runtime_candidate_standing.Rate_limited _) -> true | _ -> false);
   check_standing "ACP 401 standing -> Credential_refused"
-    (Fusion_official_client.For_testing.acp_standing_of_error ~now:100.0 auth_err)
+    (Official_client_oneshot.For_testing.acp_standing_of_error ~now:100.0 auth_err)
     (function Some (Runtime_candidate_standing.Credential_refused _) -> true | _ -> false);
   check_standing "ACP other standing -> None"
-    (Fusion_official_client.For_testing.acp_standing_of_error ~now:100.0 other_err)
+    (Official_client_oneshot.For_testing.acp_standing_of_error ~now:100.0 other_err)
     Option.is_none;
   (* Per-driver ACP quota scopes via Runtime_quota_window.scope_of_acp_client *)
   let source =

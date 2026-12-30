@@ -505,12 +505,12 @@ describe('choosing work recipes in the rack', () => {
     const packet = parse(vi.mocked(transport.savePatch).mock.calls[0]![1])
     expect(packet.patch).toMatchObject({ enabled: false, operator_authority: true })
     expect(packet.cables).toEqual(expect.arrayContaining([
-      expect.objectContaining({ from: board, to: inJack('fusion:trio', 'deliberate'), gate: 'approval_clear' }),
-      expect.objectContaining({ from: outJack('fusion:trio', 'settled'), to: inJack('keeper:coordinator', 'inbox'), exclude_actor: false }),
-      expect.objectContaining({ from: outJack('fusion:trio', 'degraded'), to: inJack('keeper:auditor', 'inbox'), exclude_actor: false }),
+      expect.objectContaining({ from: board, to: inJack('panel:trio', 'deliberate'), gate: 'approval_clear' }),
+      expect.objectContaining({ from: outJack('panel:trio', 'settled'), to: inJack('keeper:coordinator', 'inbox'), exclude_actor: false }),
+      expect.objectContaining({ from: outJack('panel:trio', 'degraded'), to: inJack('keeper:auditor', 'inbox'), exclude_actor: false }),
       expect.objectContaining({ from: board, to: inJack('group:builders', 'dispatch_one'), gate: 'not(approval_clear)', exclude_actor: true }),
     ]))
-    expect(packet.utilities).toContainEqual(expect.objectContaining({ kind: 'fusion_final', preset: 'trio' }))
+    expect(packet.utilities).toContainEqual(expect.objectContaining({ kind: 'panel_final', preset: 'trio' }))
   })
 
   it('compares the entire edited revision and abandons a stale response, without applying it', async () => {

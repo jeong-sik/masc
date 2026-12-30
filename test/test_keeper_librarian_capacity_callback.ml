@@ -123,10 +123,10 @@ let test_named_provider_input_refusals () =
 let test_native_context_receipt_flags () =
   let module Shared = Keeper_exact_walk_failure in
   let runtime_id = Fixture.cli_primary_runtime in
-  let codex tool_effect_attempted = Fusion_official_client.Codex_failure
+  let codex tool_effect_attempted = Official_client_oneshot.Codex_failure
     (Runtime_codex_error.Context_window_exceeded
       {message="original Codex context refusal";tool_effect_attempted;response_emitted=false}) in
-  let claude tool_effect_attempted response_emitted = Fusion_official_client.Claude_failure
+  let claude tool_effect_attempted response_emitted = Official_client_oneshot.Claude_failure
     (Runtime_claude_error.Context_window_exceeded
       {message="original Claude context refusal";tool_effect_attempted;response_emitted}) in
   List.iter (fun (cause,expected) ->
@@ -218,7 +218,7 @@ let test_a_failed_run_names_the_last_visited_slot ~base_path ~registry () =
   let cli_calls = ref [] in
   let cli_runner ~runtime:{Runtime_instance.id=runtime_id;_} ~system_prompt:_ ~output_schema:_ ~prompt:_ =
     cli_calls := !cli_calls @ [runtime_id];
-    Error (Fusion_official_client.Setup_failure "fixture failure") in
+    Error (Official_client_oneshot.Setup_failure "fixture failure") in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   Runtime.run_best_effort ~cli_runner ~base_path ~keepers_dir ~keeper_id input;
   Alcotest.(check int) "the HTTP slot was sent the request" 1 (Fixture.post_count server);
@@ -243,7 +243,7 @@ let () =
   let case name first_overflow status expected =
     Alcotest.test_case name `Quick
       (test_callback ~base_path ~registry ~keeper_id:name ~first_overflow ~status ~expected) in
-  let codex_error data = Fusion_official_client.Codex_failure
+  let codex_error data = Official_client_oneshot.Codex_failure
     (Runtime_codex_error.Rpc_error
       { method_ = "turn/start"; code = Some (-32602);
         message = "Input exceeds the maximum length of 1048576 characters.";
@@ -255,7 +255,7 @@ let () =
     "input_error_code", `String "input_too_large";
     "actual_chars", `Int 23; "max_chars", `Int 21])) in
   let generic = codex_error None in
-  let quota = Fusion_official_client.Setup_failure "quota" in
+  let quota = Official_client_oneshot.Setup_failure "quota" in
   let cli_case ?(first_overflow = false) ?expected_limit name cli_errors expected =
     Alcotest.test_case name `Quick (fun () ->
       Fixture.with_official_client_runtimes @@ fun () ->

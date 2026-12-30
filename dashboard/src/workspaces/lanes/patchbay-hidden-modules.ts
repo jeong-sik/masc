@@ -106,7 +106,7 @@ export function kindLabel(addr: ParsedModuleAddr): string {
       return '그룹'
     case 'goal':
       return '목표'
-    case 'fusion':
+    case 'panel':
       return '패널 심의'
     case 'addon':
       return 'Add-on'
@@ -136,7 +136,7 @@ function nameOf(addr: ParsedModuleAddr, groupNameById: ReadonlyMap<string, strin
       return `${addr.installationId} (${addr.runId})`
     case 'domain':
       return humanModuleTitle(addr)
-    case 'fusion':
+    case 'panel':
     case 'utility':
     case 'schedule':
     case 'walk':
@@ -166,7 +166,7 @@ export function moduleListItems(
     tool: 1,
     addon: 2,
     utility: 3,
-    fusion: 3,
+    panel: 3,
     walk: 3,
     group: 4,
     keeper: 5,

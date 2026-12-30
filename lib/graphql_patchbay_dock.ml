@@ -47,7 +47,7 @@ type template = Patchbay_drop_board.module_template =
   | Tpl_keeper
   | Tpl_group
   | Tpl_goal
-  | Tpl_fusion
+  | Tpl_panel
   | Tpl_board
   | Tpl_schedule
   | Tpl_addon
@@ -60,7 +60,7 @@ let template_name = function
   | Tpl_keeper -> "KEEPER"
   | Tpl_group -> "GROUP"
   | Tpl_goal -> "GOAL"
-  | Tpl_fusion -> "FUSION"
+  | Tpl_panel -> "PANEL"
   | Tpl_board -> "BOARD"
   | Tpl_schedule -> "SCHEDULE"
   | Tpl_addon -> "ADDON"

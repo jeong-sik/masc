@@ -136,7 +136,7 @@ val start
     {!Runtime_grok_home.prepare}, whose agent profile lists the tools the host
     offers for [grok_host_use]. A start that gives none is a Keeper's
     ([Keeper_turn native_posture]); a run whose prompts are answered with
-    another policy names its use, as Fusion does. Other drivers ignore
+    another policy names its use, as a panel seat does. Other drivers ignore
     [grok_host_use].
 
     [kept_home] is the Keeper's own folder for this driver, which outlives the

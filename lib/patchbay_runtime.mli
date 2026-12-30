@@ -74,10 +74,10 @@ val install : unit -> unit
     Task's Goals, read as a Task move's are. It routes nothing when no Keeper
     has the name. *)
 
-val recover_fusion_runs : config:Workspace.config -> unit
+val recover_panel_runs : config:Workspace.config -> unit
 (** Publishes [out.degraded] for every deliberation a stopped server left
     running, and the signal a finished one still owed. Each goes only to the
-    patch named in its receipt ({!Patchbay_fusion_host.recover}).
+    patch named in its receipt ({!Patchbay_panel_host.recover}).
     No model is called. A signal it lists
     and does not publish is published again by {!recover_sources}. A receipt
     that cannot be read waits for the next start; when the receipt folder

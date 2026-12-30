@@ -58,10 +58,10 @@ let brief config goal_id =
     { event_id = "goal-event"; source = FC.Mod_goal (FC.Specific_goal goal_id)
     ; subject_key = goal_id; fact = Patchbay_signal.Goal_criterion_reviewed
     ; refs = [ pointer ]; actor = None } in
-  match Patchbay_fusion_brief.read ~config ~headline:"fixture" ~event pointer [] with
+  match Patchbay_panel_brief.read ~config ~headline:"fixture" ~event pointer [] with
   | Ok text -> text
-  | Error { Patchbay_fusion_brief.cause; _ } ->
-    fail (Patchbay_fusion_brief.cause_to_string cause)
+  | Error { Patchbay_panel_brief.cause; _ } ->
+    fail (Patchbay_panel_brief.cause_to_string cause)
 
 let with_fixture run =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->

@@ -52,7 +52,7 @@ three request classes (`Slot_scheduler`):
 | Class | MASC callers | Without `admission-priority-run-limit` (default) | With `admission-priority-run-limit = L` |
 | --- | --- | --- | --- |
 | Priority | A Keeper turn that a person's message opened | First | Before Standard, up to `L` consecutive grants while Standard waits |
-| Standard | Every other call: the other Keeper turns, forks, Fusion, image calls, the judgment lanes (`Verifier`, `Hitl_auto_judge`, `Board_attention`, `Candle_appraiser`) and Lane Add-ons | When no Priority request waits | After `L` Priority grants, or when no Priority request waits |
+| Standard | Every other call: the other Keeper turns, forks, panel, image calls, the judgment lanes (`Verifier`, `Hitl_auto_judge`, `Board_attention`, `Candle_appraiser`) and Lane Add-ons | When no Priority request waits | After `L` Priority grants, or when no Priority request waits |
 | Background | `Librarian`, `Librarian_memory` and `Workspace_memory_curator` | When neither of the others waits. It may then use every permit | After `L` consecutive grants of the others, or when neither of them waits |
 
 Keeper turns, lanes and Add-on jobs take their class from `Standalone_lane`, and any call
@@ -73,7 +73,7 @@ requests in the queue and later ones line up behind them:
 With a limit, one more request in the class adds a fixed number of permits to this bound:
 4, `2(L + 1)` or `L + 1`. The bound holds however many requests of the other classes
 arrive, and while `max-concurrent` changes, as long as the limit stays `L`. A Keeper has
-one request in the queue for its turn and one for each fork and each Fusion panel seat
+one request in the queue for its turn and one for each fork and each panel seat
 that calls the account. The numbers count permits, not time.
 
 [`proofs/seat_order`](../../proofs/seat_order/SeatOrderLaws.v) proves them, and that no

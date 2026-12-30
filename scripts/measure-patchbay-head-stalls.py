@@ -70,7 +70,7 @@ RECEIVER_NAME_FIELDS: Mapping[str, tuple[str, ...]] = {
     "keeper": ("name",),
     "addon_refresh": ("run_id", "installation_id"),
     "addon_act": ("run_id", "installation_id", "action_id"),
-    "fusion": ("preset",),
+    "panel": ("preset",),
     JACK: ("jack",),
 }
 # Patchbay_passage.outcome_to_yojson: each kind and the field that says why.

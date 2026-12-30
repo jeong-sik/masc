@@ -6,7 +6,7 @@
     -> auto-derived sibling image endpoints for configured OpenAI, Gemini, Z.AI,
     and OpenRouter credentials), executes the target's typed contract
     ({!Llm_provider.Image_gen}, single-turn {!Llm_provider.Complete}, or
-    single-turn official client via {!Fusion_official_client}), persists every
+    single-turn official client via {!Official_client_oneshot}), persists every
     generated image durably to {!Attachment_store}, and returns canonical
     attachment wire metadata alongside native [Image] content blocks. *)
 

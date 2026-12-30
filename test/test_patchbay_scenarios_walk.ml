@@ -121,7 +121,7 @@ let describe = function
   | E.Withheld_loop _
   | E.Withheld_quorum_short _ | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _
   | E.Trigger_addon_refresh _
-  | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ | E.Trigger_patch_walk _ ->
+  | E.Trigger_addon_act _ | E.Trigger_panel_deliberate _ | E.Trigger_patch_walk _ ->
       Alcotest.fail "a scenario only wakes Keepers"
 
 let cable_of = function
@@ -131,7 +131,7 @@ let cable_of = function
   | E.Withheld_loop _
   | E.Withheld_quorum_short _ | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _
   | E.Trigger_addon_refresh _
-  | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ | E.Trigger_patch_walk _ ->
+  | E.Trigger_addon_act _ | E.Trigger_panel_deliberate _ | E.Trigger_patch_walk _ ->
       None
 
 let sorted = List.sort String.compare

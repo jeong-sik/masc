@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<350bd2f574957486115fe74a77e5df5c>>
- * @relayHash 155e0686d7172777be7dd17fa934e167
+ * @generated SignedSource<<07d522192ea5a78d7bab754a4fbfe9a5>>
+ * @relayHash f3d812f0ff73c6343d94e2f0cd9854f8
  * @lightSyntaxTransform
  */
 
@@ -8,12 +8,12 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 5dd0ca6951c370fda0c3519559d2d3f3ef81d32d70b9593eb93faee5d08a087a
+// @relayRequestID d0e033198eb1c00aa4de24779aeed669574b8c852764d1651860f418a03bdcff
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
 export type PatchbayDockRefusalCode = "CABLE_NOT_FOUND" | "DUPLICATE_CABLE" | "INCOMPATIBLE_PAYLOAD_REFS" | "INVALID_LAYOUT" | "INVALID_PAIR" | "NO_COMPATIBLE_PORTS" | "OPERATOR_AUTHORITY_REQUIRED" | "OUTPUT_ONLY_TARGET" | "OUT_OF_BOUNDS" | "TURNLESS_CYCLE" | "%future added value";
-export type PatchbayModuleTemplate = "ADDON" | "BOARD" | "FUSION" | "GOAL" | "GROUP" | "KEEPER" | "SCHEDULE" | "TOOL" | "UTILITY_GATE" | "UTILITY_SWITCH" | "%future added value";
+export type PatchbayModuleTemplate = "ADDON" | "BOARD" | "GOAL" | "GROUP" | "KEEPER" | "PANEL" | "SCHEDULE" | "TOOL" | "UTILITY_GATE" | "UTILITY_SWITCH" | "%future added value";
 export type PatchbayDockSubjectInput = {
   cableFromCard?: string | null | undefined;
   cableFromJack?: string | null | undefined;
@@ -527,14 +527,14 @@ v20 = [
         "alias": null,
         "args": null,
         "kind": "ScalarField",
-        "name": "fusionPreset",
+        "name": "panelPreset",
         "storageKey": null
       },
       {
         "alias": null,
         "args": null,
         "kind": "ScalarField",
-        "name": "fusionMember",
+        "name": "panelMember",
         "storageKey": null
       },
       {
@@ -1220,12 +1220,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "155e0686d7172777be7dd17fa934e167",
-    "id": "5dd0ca6951c370fda0c3519559d2d3f3ef81d32d70b9593eb93faee5d08a087a",
+    "cacheID": "f3d812f0ff73c6343d94e2f0cd9854f8",
+    "id": "d0e033198eb1c00aa4de24779aeed669574b8c852764d1651860f418a03bdcff",
     "metadata": {},
     "name": "PatchbayDockQuery",
     "operationKind": "query",
-    "text": "query PatchbayDockQuery(\n  $patchId: String!\n  $toml: String!\n  $subject: PatchbayDockSubjectInput!\n  $target: PatchbayDockTargetInput!\n  $answers: [PatchbayDockAnswerInput!]!\n) {\n  patchbayDock(patchId: $patchId, toml: $toml, subject: $subject, target: $target, answers: $answers) {\n    __typename\n    ... on PatchbayDocked {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n      focusModule\n    }\n    ... on PatchbayDockNeedsAnswers {\n      questions {\n        __typename\n        ... on PatchbayDockTextQuestion {\n          fieldId\n          prompt\n          required\n          placeholder\n          suggestions\n          slug\n        }\n        ... on PatchbayDockSelectQuestion {\n          fieldId\n          prompt\n          required\n          options {\n            key\n            label\n          }\n          defaultKey\n        }\n        ... on PatchbayDockNumberQuestion {\n          fieldId\n          prompt\n          required\n          minNumber\n          defaultNumber\n        }\n        ... on PatchbayDockListQuestion {\n          fieldId\n          prompt\n          required\n          minItems\n          defaultItems\n        }\n        ... on PatchbayDockFlagQuestion {\n          fieldId\n          prompt\n          required\n          defaultFlag\n        }\n        ... on PatchbayDockAuthorityQuestion {\n          fieldId\n          prompt\n          required\n          detail\n        }\n      }\n      rejected {\n        fieldId\n        refusal\n        detail\n      }\n    }\n    ... on PatchbayDockRefused {\n      code\n      detail\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  revision\n  name\n  description\n  enabled\n  authority {\n    __typename\n    editable\n    deletable\n    ... on PatchbayOwnedPatch {\n      owner\n      mine\n    }\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    modelSeat {\n      order\n      instructions\n      webTools\n      maxOutputTokens\n      timeoutS\n      minAnswered\n    }\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  outsideText {\n    keeper\n    writers\n    ask\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    instructions\n  }\n  judges {\n    id\n    order\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    members\n    review\n    judge\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      recentDeliveries {\n        startsAt\n        deliveredCount\n      }\n      waiting {\n        rowCount\n        oldestAt\n        turns {\n          keeperName\n          startedAt\n        }\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
+    "text": "query PatchbayDockQuery(\n  $patchId: String!\n  $toml: String!\n  $subject: PatchbayDockSubjectInput!\n  $target: PatchbayDockTargetInput!\n  $answers: [PatchbayDockAnswerInput!]!\n) {\n  patchbayDock(patchId: $patchId, toml: $toml, subject: $subject, target: $target, answers: $answers) {\n    __typename\n    ... on PatchbayDocked {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n      focusModule\n    }\n    ... on PatchbayDockNeedsAnswers {\n      questions {\n        __typename\n        ... on PatchbayDockTextQuestion {\n          fieldId\n          prompt\n          required\n          placeholder\n          suggestions\n          slug\n        }\n        ... on PatchbayDockSelectQuestion {\n          fieldId\n          prompt\n          required\n          options {\n            key\n            label\n          }\n          defaultKey\n        }\n        ... on PatchbayDockNumberQuestion {\n          fieldId\n          prompt\n          required\n          minNumber\n          defaultNumber\n        }\n        ... on PatchbayDockListQuestion {\n          fieldId\n          prompt\n          required\n          minItems\n          defaultItems\n        }\n        ... on PatchbayDockFlagQuestion {\n          fieldId\n          prompt\n          required\n          defaultFlag\n        }\n        ... on PatchbayDockAuthorityQuestion {\n          fieldId\n          prompt\n          required\n          detail\n        }\n      }\n      rejected {\n        fieldId\n        refusal\n        detail\n      }\n    }\n    ... on PatchbayDockRefused {\n      code\n      detail\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  revision\n  name\n  description\n  enabled\n  authority {\n    __typename\n    editable\n    deletable\n    ... on PatchbayOwnedPatch {\n      owner\n      mine\n    }\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    panelPreset\n    panelMember\n    modelSeat {\n      order\n      instructions\n      webTools\n      maxOutputTokens\n      timeoutS\n      minAnswered\n    }\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  outsideText {\n    keeper\n    writers\n    ask\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    instructions\n  }\n  judges {\n    id\n    order\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    members\n    review\n    judge\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      recentDeliveries {\n        startsAt\n        deliveredCount\n      }\n      waiting {\n        rowCount\n        oldestAt\n        turns {\n          keeperName\n          startedAt\n        }\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
   }
 };
 })();

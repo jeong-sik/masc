@@ -178,15 +178,15 @@
                   판단 실패: Failure_enqueued_to_keeper_lane | Parent_not_discoverable | Keeper_authored_not_forwarded.</delivery>
       </keeper_attention>
 
-      <not_board note="Fusion 은 Board 기능이 아니라 패널 fan-out 이다.">
-        Fusion 은 Board 기능이 아니라 패널 fan-out 이다.
+      <not_board note="패널 심의는 Board 기능이 아니라 패널 fan-out 이다.">
+        패널 심의는 Board 기능이 아니라 패널 fan-out 이다.
         같은 프롬프트를 N개 모델에 병렬로 던져 답을 모은다.
-        AGENT_CORE 에는 패널/fusion 개념을 노출하지 않는다.
-        Fusion 은 수치 cap 을 두지 않고 fan-out timeout 도 합성하지 않는다.
+        AGENT_CORE 에는 패널 개념을 노출하지 않는다.
+        패널 심의는 수치 cap 을 두지 않고 fan-out timeout 도 합성하지 않는다.
         패널 답변 계약은 free text 다. JSON envelope 를 요구하지 않는다.
         panel_failure variant 는 Bridge_error | Invalid_max_output_tokens | Invalid_timeout_s 등
-        구현 현행을 따른다 (fusion_types.ml).
-        심판이 여럿인 심의는 Patchbay 에서 preset 의 자리를 잇는 배선이다 (fusion_seat_graph.mli).
+        구현 현행을 따른다 (panel_types.ml).
+        심판이 여럿인 심의는 Patchbay 에서 preset 의 자리를 잇는 배선이다 (panel_seat_graph.mli).
       </not_board>
     </board>
 
@@ -258,7 +258,7 @@
   <feature_surface note="Keeper(Agent) 개념이 이 전부를 사용한다. 전수 검사 대상.
                          괄호 안은 코드상 실제 명칭/위치 매핑이다.">
     <group name="domain">Task, Board, Goal, Comment, Candle</group>
-    <group name="judgement">Fusion, Judge, Judge of Judge, Karma,
+    <group name="judgement">Panel, Judge, Judge of Judge, Karma,
           Cross-Verification (코드명: verifier_exact exact-output lane)</group>
     <group name="cognition">Thinking (keeper_agent_run_thinking_trajectory),
           CoT (전용 모듈 없음 — thinking trajectory 가 역할),

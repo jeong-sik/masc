@@ -179,7 +179,7 @@ type ('accepted, 'rejection, 'record_error, 'wait_end) walk_result =
 val walk
   :  ?runner:Keeper_lane_cli_oneshot.runner
   -> ?codex_tools:[ `Default | `None ]
-  -> ?cli_images:Fusion_official_client.image_input list
+  -> ?cli_images:Official_client_oneshot.image_input list
   -> ?await_stop:(unit -> 'wait_end)
   -> ?on_wait:(t Exact_lane_walk.wait -> unit)
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t

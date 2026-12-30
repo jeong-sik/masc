@@ -184,7 +184,7 @@ let skip_size_refused ~size_refused (order : Slots.t Standing.exact_order) =
    turn can retain that association. Scan the full history for HTTP image
    requirements even when an assistant turn has already ruled out CLI. *)
 type input =
-  | Prompt of { text : string; images : Fusion_official_client.image_input list }
+  | Prompt of { text : string; images : Official_client_oneshot.image_input list }
   | Conversation
   | Picture_conversation
 
@@ -201,7 +201,7 @@ let input_of_messages messages =
   in
   match messages with
   | [ Addon.User { text; images } ] ->
-    let image (item : Addon.image) : Fusion_official_client.image_input =
+    let image (item : Addon.image) : Official_client_oneshot.image_input =
       { media_type = item.media_type; base64_data = item.data }
     in
     Prompt { text; images = List.map image images }

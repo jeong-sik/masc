@@ -12,7 +12,7 @@ import save from '../../../../docs/patchbay/save.md?raw'
 import trace from '../../../../docs/patchbay/trace.md?raw'
 import assistant from '../../../../docs/patchbay/assistant.md?raw'
 import events from '../../../../docs/patchbay/events.md?raw'
-import fusion from '../../../../docs/patchbay/fusion.md?raw'
+import panel from '../../../../docs/patchbay/panel.md?raw'
 import toml from '../../../../docs/patchbay/toml.md?raw'
 import recipes from '../../../../docs/patchbay/recipes.md?raw'
 import trouble from '../../../../docs/patchbay/trouble.md?raw'
@@ -85,7 +85,7 @@ export const chapters = [
     route: ['발신 기록', '출력과 필터', '통과 기록'],
   },
   {
-    id: 'fusion', title: 'Fusion 패널 심의', body: fusion,
+    id: 'panel', title: '패널 심의', body: panel,
     lead: '세 자리가 낸 답과 최종 심판을 잇고 답이 모자란 경우도 처리합니다.',
     route: ['새 질문', '패널 → 최종 심판', '확정 또는 저하'],
   },

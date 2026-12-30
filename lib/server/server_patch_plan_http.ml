@@ -104,13 +104,13 @@ let submission (sections : T.sections) (doc : T.patch_doc) =
 (* The same panel name can be wired differently in two patches. Only the
    panel's ports belong in the planning tools, never the seats or prompts. *)
 let draft_panels (base : T.patch_doc) (offer : Offered.t) =
-  match Patchbay_fusion_wiring.presets ~utilities:base.utilities with
+  match Patchbay_panel_wiring.presets ~utilities:base.utilities with
   | [] -> offer
   | presets ->
       let rings = Patchbay_jack_rings.can_ring ~installed:offer.installed
         (In_patch { patch = base; others = [] }) in
       List.fold_right (fun preset (acc : Offered.t) ->
-        let module_addr = Patchbay_first_class.Mod_fusion preset in
+        let module_addr = Patchbay_first_class.Mod_panel preset in
         let module_out_jacks = Offered.offered_out_jacks_of_owner ~rings module_addr in
         let panel = { Offered.module_addr; finished = false; module_out_jacks } in
         { acc with modules = panel :: acc.modules; out_jacks = module_out_jacks @ acc.out_jacks })

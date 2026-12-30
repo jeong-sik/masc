@@ -5,7 +5,7 @@ type failure =
   | Not_an_official_client of { runtime_id : string }
   | Execution_failed of
       { runtime_id : string
-      ; cause : Fusion_official_client.failure
+      ; cause : Official_client_oneshot.failure
       }
   | Invalid_json_output of
       { runtime_id : string
@@ -31,7 +31,7 @@ let failure_to_string = function
   | Not_an_official_client { runtime_id } ->
     Printf.sprintf "cli lane slot %s is not an official-client runtime" runtime_id
   | Execution_failed { runtime_id; cause } ->
-    let detail = Fusion_official_client.failure_detail ~runtime_id cause in
+    let detail = Official_client_oneshot.failure_detail ~runtime_id cause in
     Printf.sprintf "cli lane slot failed to answer: %s" detail
   | Invalid_json_output { runtime_id; detail } ->
     Printf.sprintf "cli lane slot %s answered non-JSON: %s" runtime_id detail
@@ -157,16 +157,16 @@ let acp_error_is_binding_rest : Runtime_acp_error.error -> bool = function
 let refused_for_binding_rest = function
   (* A held slot is the refusal its account would answer, without the call. *)
   | Held _ -> true
-  | Execution_failed { cause = Fusion_official_client.Claude_failure error; runtime_id = _ }
+  | Execution_failed { cause = Official_client_oneshot.Claude_failure error; runtime_id = _ }
   | Execution_failed
-      { cause = Fusion_official_client.Claude_admission_failure error; runtime_id = _ } ->
+      { cause = Official_client_oneshot.Claude_admission_failure error; runtime_id = _ } ->
     claude_error_is_binding_rest error
-  | Execution_failed { cause = Fusion_official_client.Codex_failure error; runtime_id = _ } ->
+  | Execution_failed { cause = Official_client_oneshot.Codex_failure error; runtime_id = _ } ->
     codex_error_is_binding_rest error
-  | Execution_failed { cause = Fusion_official_client.Acp_failure error; runtime_id = _ } ->
+  | Execution_failed { cause = Official_client_oneshot.Acp_failure error; runtime_id = _ } ->
     acp_error_is_binding_rest error
-  | Execution_failed { cause = Fusion_official_client.Missing_reply; runtime_id = _ }
-  | Execution_failed { cause = Fusion_official_client.Setup_failure _; runtime_id = _ }
+  | Execution_failed { cause = Official_client_oneshot.Missing_reply; runtime_id = _ }
+  | Execution_failed { cause = Official_client_oneshot.Setup_failure _; runtime_id = _ }
   | Unknown_runtime _
   | Not_an_official_client _
   | Invalid_json_output _
@@ -202,14 +202,14 @@ type runner =
   -> system_prompt:string
   -> output_schema:Yojson.Safe.t
   -> prompt:string
-  -> (string, Fusion_official_client.failure) result
+  -> (string, Official_client_oneshot.failure) result
 
 let official_runner ~codex_tools ~base_dir ~images : runner =
   fun ~runtime ~system_prompt ~output_schema ~prompt ->
   let output_schema = output_schema_for_runtime runtime output_schema in
-  Fusion_official_client.run_with_images ~codex_tools ~caller:Fusion_official_client.Operator ~images
+  Official_client_oneshot.run_with_images ~codex_tools ~caller:Official_client_oneshot.Operator ~images
     ~base_dir ~runtime ~system_prompt ?output_schema ~prompt ()
-  |> Result.map (fun (response : Fusion_official_client.response) -> response.text)
+  |> Result.map (fun (response : Official_client_oneshot.response) -> response.text)
 ;;
 
 let default_runner = official_runner ~codex_tools:`Default
@@ -230,7 +230,7 @@ let prompt_for_execution ~(execution : Runtime_execution.t) ~requirement ~prompt
 ;;
 
 (* [Unknown_runtime] and [Not_an_official_client] used to be one case
-   ([Fusion_official_client.is_official_client] answers [false] for both: no
+   ([Official_client_oneshot.is_official_client] answers [false] for both: no
    such runtime, and a runtime that is not an official client), so every
    cli-slot refusal read "is not an official-client runtime" even when the id
    was a plain typo. Load-time validation ([runtime.ml]
@@ -297,16 +297,16 @@ type input_capacity =
   }
 
 let input_capacity = function
-  | Execution_failed { runtime_id; cause = Fusion_official_client.Codex_failure error } ->
+  | Execution_failed { runtime_id; cause = Official_client_oneshot.Codex_failure error } ->
     Runtime_codex_error.input_capacity_refusal error
     |> Option.map (fun capacity -> {runtime_id; capacity})
   | Execution_failed
       { cause =
-          ( Fusion_official_client.Missing_reply
-          | Fusion_official_client.Setup_failure _
-          | Fusion_official_client.Claude_failure _
-          | Fusion_official_client.Claude_admission_failure _
-          | Fusion_official_client.Acp_failure _ )
+          ( Official_client_oneshot.Missing_reply
+          | Official_client_oneshot.Setup_failure _
+          | Official_client_oneshot.Claude_failure _
+          | Official_client_oneshot.Claude_admission_failure _
+          | Official_client_oneshot.Acp_failure _ )
       ; _
       }
   | Unknown_runtime _ | Not_an_official_client _ | Invalid_json_output _

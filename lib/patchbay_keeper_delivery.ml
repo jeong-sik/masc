@@ -52,8 +52,8 @@ let work_outcome (envelope : Patchbay_signal.trigger_envelope) text =
   in
   let open Patchbay_signal in
   match envelope.fact with
-  | Fusion_settled -> deliberation Q.Settled
-  | Fusion_degraded -> deliberation Q.Degraded
+  | Panel_settled -> deliberation Q.Settled
+  | Panel_degraded -> deliberation Q.Degraded
   | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed
   | Approval _ | Task_submitted | Task_created | Task_transitioned _
   | Goal_phase_changed _ | Goal_criterion_reviewed | Verification_verdict _
@@ -68,7 +68,7 @@ let work_outcome (envelope : Patchbay_signal.trigger_envelope) text =
    cable or a later pass, names the row already there. The urgency records
    the wake. The payload is the sentence and no patchbay structure, and
    [outcome] for two kinds of end: what a deliberation concluded, as the host
-   that published the end read it ([Patchbay_fusion_host.emit]), and the
+   that published the end read it ([Patchbay_panel_host.emit]), and the
    reason a check run ended with ([publish_check_end]). A [steer] cable adds
    the add-on output it carried, which a running turn is shown. *)
 let keeper_event_stimulus ~now ~wake ~operator_authority ~outcome
@@ -233,7 +233,7 @@ let undelivered_cables ~(config : Workspace.config) ~reading
       | ( Patchbay_first_class.In_keeper_inbox,
           ( Patchbay_first_class.Mod_group _ | Patchbay_first_class.Mod_goal _
           | Patchbay_first_class.Mod_tasks | Patchbay_first_class.Mod_verifier
-          | Patchbay_first_class.Mod_fusion _ | Patchbay_first_class.Mod_board _
+          | Patchbay_first_class.Mod_panel _ | Patchbay_first_class.Mod_board _
           | Patchbay_first_class.Mod_schedule _ | Patchbay_first_class.Mod_addon _
           | Patchbay_first_class.Mod_tool _ | Patchbay_first_class.Mod_utility _
           | Patchbay_first_class.Mod_walk _ ) )
@@ -241,7 +241,7 @@ let undelivered_cables ~(config : Workspace.config) ~reading
           | Patchbay_first_class.In_group_route_owner
           | Patchbay_first_class.In_group_broadcast
           | Patchbay_first_class.In_group_quorum _
-          | Patchbay_first_class.In_fusion_deliberate
+          | Patchbay_first_class.In_panel_deliberate
           | Patchbay_first_class.In_addon_refresh
           | Patchbay_first_class.In_addon_act _
           | Patchbay_first_class.In_utility_trigger
@@ -266,7 +266,7 @@ type refusal =
          Keeper identity check, or webhook body grant write failure. *)
   | Settled of string
       (* A Keeper whose shutdown holds its intake, a Keeper not registered for
-         a webhook body grant, or an Add-on refresh, Add-on act, or Fusion
+         a webhook body grant, or an Add-on refresh, Add-on act, or panel
          deliberation refusal (whose own host receipt owns retries once
          admitted). *)
 

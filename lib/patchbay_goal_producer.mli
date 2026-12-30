@@ -53,7 +53,7 @@ val catch_up :
       reaction-ledger read failure, or an unreadable identity check) keeps the
       cursor before the row so the next pass tries again. A settled refusal
       (such as a Keeper whose shutdown holds its intake, or an Add-on or
-      Fusion refusal) leaves a line in the passage record and lets the cursor
+      panel refusal) leaves a line in the passage record and lets the cursor
       move past the row so other receivers are not stalled behind it.
 
     [Ledger_unusable] stops the pass and the file holds why, if there is a

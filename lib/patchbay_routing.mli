@@ -92,7 +92,7 @@ val emit_trigger :
     identity, uncertain group, filter or gate, or webhook body grant error)
     leaves the source row pending. A settled refusal (a Keeper whose shutdown
     holds its intake ({!Keeper_shutdown_intake_fence}), an unregistered
-    webhook recipient, or an Add-on refresh, Add-on act, Fusion
+    webhook recipient, or an Add-on refresh, Add-on act, panel
     deliberation or walk refusal) leaves a line in the passage record and passes so
     one stalled or broken target does not block every other receiver behind it. *)
 
@@ -213,7 +213,7 @@ val plan :
 val emit_for_addon : config:Workspace.config -> Patchbay_addon_host.emit
 (** An add-on action's completion is heard across the workspace. *)
 
-val emit_for_panel : config:Workspace.config -> Patchbay_fusion_host.emit
+val emit_for_panel : config:Workspace.config -> Patchbay_panel_host.emit
 (** A panel's result goes to the patch in its receipt. Replaying a pending
     result uses the same route as the first delivery. A refusal to read
     that patch keeps the receipt pending. Deleting or disabling the patch

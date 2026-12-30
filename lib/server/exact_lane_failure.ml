@@ -197,22 +197,22 @@ let cli_failure = function
   | Keeper_lane_cli_oneshot.Invalid_domain_output _ -> Output_unusable
   | Keeper_lane_cli_oneshot.Execution_failed {cause;_} ->
     (match cause with
-     | Fusion_official_client.Missing_reply -> Output_unusable
-     | Fusion_official_client.Setup_failure _ -> Configuration_refused
-     | Fusion_official_client.Codex_failure error -> codex_error error
-     | Fusion_official_client.Claude_failure error
-     | Fusion_official_client.Claude_admission_failure error -> claude_error error
-     | Fusion_official_client.Acp_failure
+     | Official_client_oneshot.Missing_reply -> Output_unusable
+     | Official_client_oneshot.Setup_failure _ -> Configuration_refused
+     | Official_client_oneshot.Codex_failure error -> codex_error error
+     | Official_client_oneshot.Claude_failure error
+     | Official_client_oneshot.Claude_admission_failure error -> claude_error error
+     | Official_client_oneshot.Acp_failure
          (Runtime_acp_error.Invalid_config _ | Runtime_acp_error.Login_missing) ->
        Configuration_refused
-     | Fusion_official_client.Acp_failure (Runtime_acp_error.Spawn_refused refusal) ->
+     | Official_client_oneshot.Acp_failure (Runtime_acp_error.Spawn_refused refusal) ->
        spawn_refusal refusal
-     | Fusion_official_client.Acp_failure (Runtime_acp_error.Message_over_client_limit _) ->
+     | Official_client_oneshot.Acp_failure (Runtime_acp_error.Message_over_client_limit _) ->
        Input_refused Request_body
-     | Fusion_official_client.Acp_failure
+     | Official_client_oneshot.Acp_failure
          ( Runtime_acp_error.Rpc_error { refusal; _ }
          | Runtime_acp_error.Host_turn_failed { refusal; _ } ) -> acp_refusal refusal
-     | Fusion_official_client.Acp_failure
+     | Official_client_oneshot.Acp_failure
          ( Runtime_acp_error.Timeout _
          | Runtime_acp_error.Protocol_error _
          | Runtime_acp_error.Process_exited _

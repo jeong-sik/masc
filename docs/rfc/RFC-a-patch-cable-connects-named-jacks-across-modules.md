@@ -18,15 +18,15 @@ related: ["lane-patch-feedback", "keeper-reaction-and-queue", "a-client-asks-by-
 
 ## 0. 요약
 
-- **정의(2026-12-09 운영자 결정)**: 패치베이는 작업(Task), 목표(Goal), 추가 상태(Additional State) 각각에 훅(Hook)을 연결하는 기능이다. 상태가 바뀌면 연결한 훅이 실행된다. 아래의 모듈·잭·케이블은 이 기능을 파일과 화면으로 나타낸 방식이다. 신호를 만드는 곳(`Patchbay_producer.t`)이 있는 것은 다음과 같다. 작업(만듦·제출·찾아감·시작·완료·취소), 작업 판정(승인·반려), 승인 요청(요청·승인·반려), 도구 실행 성공·실패, 턴 종료, 예약 회차, Add-on 출력·완료, 그룹 유휴, 목표 기록, 보드, Fusion 종료다. 도구 호출(`out.called`)은 꽂을 수 있지만 울리지 않는다.
+- **정의(2026-12-09 운영자 결정)**: 패치베이는 작업(Task), 목표(Goal), 추가 상태(Additional State) 각각에 훅(Hook)을 연결하는 기능이다. 상태가 바뀌면 연결한 훅이 실행된다. 아래의 모듈·잭·케이블은 이 기능을 파일과 화면으로 나타낸 방식이다. 신호를 만드는 곳(`Patchbay_producer.t`)이 있는 것은 다음과 같다. 작업(만듦·제출·찾아감·시작·완료·취소), 작업 판정(승인·반려), 승인 요청(요청·승인·반려), 도구 실행 성공·실패, 턴 종료, 예약 회차, Add-on 출력·완료, 그룹 유휴, 목표 기록, 보드, 패널 심의 종료다. 도구 호출(`out.called`)은 꽂을 수 있지만 울리지 않는다.
 - 지금 MASC 의 훅(hook)·구독·그룹은 **흩어진 정적 배선**이다. 네 층(부팅 시 고정되는 `Atomic.t` Workspace 콜백, 관찰 전용 Agent Core 훅, Add-on 도구 스키마 검사 훅, Keeper 내부 하드코딩 도구 훅)이 따로 놀고, Add-on 간 배선(`Lane_addon_instance_inputs.depends_on`)은 단일 `run_id` 안에 갇혀 있으며, `lane-subscriptions.toml` 은 Add-on 출력과 단일 named `keeper_name` 을 `wake : bool` 로만 잇는다. 그룹은 아직 이름표일 뿐 입력·출력 잭이 없다.
 - 이 RFC 는 모듈러 신스(Eurorack)의 패치베이 모델을 MASC 의 도메인 계약과 헌법(`docs/constitution.xml`)에 맞춰 통합한다.
-  1. **7종 통합 모듈 우주(7-Module Universe)**: `Keeper`, `Group`, `Addon`(Lane Plugin), `Tool`(MCP 도구), `Domain(Tasks/Goals/Verifier/Board)`, `Schedule`(예약), `Utility`(Gate/Switch/Fusion 좌석) 일곱 종류가 모두 이름 있는 잭을 가진 1급 모듈이다. `Utility`(`utility:<id>`)는 패치 안에서 사건을 조건이나 분기에 따라 넘긴다. `Tool`(`tool:<tool_name>`)은 권한 경계를 명시적으로 유지하기 위해 출력 전용 `Tap Out` 잭(`out.called`, `out.succeeded`, `out.failed`, `out.all`)만 노출하며, `Addon`(`addon:<run_id>/<installation_id>`)은 `Out`(`out.<output_id>`, `out.action_completed:<action_id>`, `out.all`)과 `In`(`in.refresh`, `in.act:<action_id>`)을 모두 갖는 양방향 비동기 모듈이다. Keeper 로 들어가는 자극은 별도 큐를 만들지 않고 기존 `Keeper_event_queue` 와 `Keeper_reaction_ledger` 위에 실린다.
+  1. **7종 통합 모듈 우주(7-Module Universe)**: `Keeper`, `Group`, `Addon`(Lane Plugin), `Tool`(MCP 도구), `Domain(Tasks/Goals/Verifier/Board)`, `Schedule`(예약), `Utility`(Gate/Switch/패널 좌석) 일곱 종류가 모두 이름 있는 잭을 가진 1급 모듈이다. `Utility`(`utility:<id>`)는 패치 안에서 사건을 조건이나 분기에 따라 넘긴다. `Tool`(`tool:<tool_name>`)은 권한 경계를 명시적으로 유지하기 위해 출력 전용 `Tap Out` 잭(`out.called`, `out.succeeded`, `out.failed`, `out.all`)만 노출하며, `Addon`(`addon:<run_id>/<installation_id>`)은 `Out`(`out.<output_id>`, `out.action_completed:<action_id>`, `out.all`)과 `In`(`in.refresh`, `in.act:<action_id>`)을 모두 갖는 양방향 비동기 모듈이다. Keeper 로 들어가는 자극은 별도 큐를 만들지 않고 기존 `Keeper_event_queue` 와 `Keeper_reaction_ledger` 위에 실린다.
   2. **2종 닫힌 신호 규격**: `Trigger`(펄스 사건), `Payload_ref`(원문 산문이 아닌 불변 ID + `revision_digest` 포인터). 모든 `Trigger Out` 은 모든 `Trigger In` 에 꽂을 수 있으며, 저장·부팅 시점에 필수 `payload_ref_kind` 호환성과 턴 없는 순환을 정적 검사한다. 케이블과 Gate 유틸리티는 조건(`gate_condition`)을 달 수 있다. 조건은 신호가 아니다. 사건이 닿을 때 엔진이 그 자리에서 읽는다(§3).
   3. **중간 Hooks 는 `Tap Out` 하나다**: MCP 도구 사건(`tool:<tool_name>.out.called | succeeded | failed | all`)과 Add-on 액션 완료(`out.action_completed:<action_id>`)를 포함한 이미 커밋된 사건을 비동기 1:N 으로 팬아웃한다. 턴이나 도구 호출을 동기로 가로채는 배선은 없다.
   4. **Group 1급 모듈과 폴리포닉 4종 In 잭**: 한 Keeper 는 최대 한 그룹에 속한다(`keeper.group` -> `<config_root>/groups/<id>.toml`). 여러 그룹에 걸치는 흐름은 Y-분배 케이블로 짠다. 그룹 입력은 `in.dispatch_one`(구성원 한 명에게 전달 + `exclude_actor` 자기리뷰 방지), `in.route_owner`, `in.broadcast`, `in.quorum:<k>`(구성원 k 명에게 전달) 네 가지다.
-  5. **피드백 루프**: Keeper 가 고른 사건(Task, 판정, Goal 이동, 도구 호출)을 하나 이상 지나는 `Trigger` 케이블의 순환(`A -> B -> A`)은 **숫자 홉 상한 없이 허용**한다(`docs/constitution.xml:373-396` `magic_number` / `budget_gate` 준수). 반면 `Mod_addon`·`Mod_fusion` 만으로 닫히는 순환은 `validate_graph` 가 저장 시 정적으로 거절한다(`Turnless_async_cycle`). `Mod_utility` 만으로 닫히는 순환도 거절한다(`Combinational_utility_cycle`). 턴 끝처럼 아무도 고르지 않는 사건만으로 닫히는 순환은 `Patchbay_loop` 가 저장 시 거절한다(§6.1).
-  6. **유틸리티와 2단계 권한 TOML**: 케이블 속성(`wake`, `when`, `exclude_actor`, `members`, `gate`)은 `[[cables]]` 에 둔다. Gate·Switch·Fusion 좌석은 `[[utilities]]` 에 선언한다. 패치 파일 `<config_root>/patches/<id>.toml` 은 서버만 쓴다(`RFC-0482`). Keeper 는 일반 Trigger/Group/Utility 패치를 동적으로 저장할 수 있고, `in.act:<action_id>` (`In_addon_act`) 케이블, `operator_authority = true` 패치의 작성·변경·삭제는 Operator(`CanAdmin`)만 가능하다(§7.3).
+  5. **피드백 루프**: Keeper 가 고른 사건(Task, 판정, Goal 이동, 도구 호출)을 하나 이상 지나는 `Trigger` 케이블의 순환(`A -> B -> A`)은 **숫자 홉 상한 없이 허용**한다(`docs/constitution.xml:373-396` `magic_number` / `budget_gate` 준수). 반면 `Mod_addon`·`Mod_panel` 만으로 닫히는 순환은 `validate_graph` 가 저장 시 정적으로 거절한다(`Turnless_async_cycle`). `Mod_utility` 만으로 닫히는 순환도 거절한다(`Combinational_utility_cycle`). 턴 끝처럼 아무도 고르지 않는 사건만으로 닫히는 순환은 `Patchbay_loop` 가 저장 시 거절한다(§6.1).
+  6. **유틸리티와 2단계 권한 TOML**: 케이블 속성(`wake`, `when`, `exclude_actor`, `members`, `gate`)은 `[[cables]]` 에 둔다. Gate·Switch·패널 좌석은 `[[utilities]]` 에 선언한다. 패치 파일 `<config_root>/patches/<id>.toml` 은 서버만 쓴다(`RFC-0482`). Keeper 는 일반 Trigger/Group/Utility 패치를 동적으로 저장할 수 있고, `in.act:<action_id>` (`In_addon_act`) 케이블, `operator_authority = true` 패치의 작성·변경·삭제는 Operator(`CanAdmin`)만 가능하다(§7.3).
   7. **레거시 구독 흡수 및 삭제**: `lane-subscriptions.toml` 과 `Lane_addon_subscription` 을 패치베이 케이블과 `Payload_ref` 전달 영수증으로 흡수·삭제해 이중 경로를 남기지 않는다(`docs/constitution.xml:417-424` `legacy_residue`).
   8. **GraphQL 전용 계약과 Signal-Flow UI 통합**: 새 API 는 REST 대신 GraphQL(`Query.patchbay`, `Mutation.savePatch`, `Mutation.deletePatch`, `Mutation.saveKeeperGroup`, `Mutation.deleteKeeperGroup`)로만 노출하고, 대시보드 `Lanes` 의 **Signal-Flow Eurorack 패치베이 UI**(상단 Goal/Task 효율 스트립 + 최소 텍스트 하드웨어 페이스플레이트)로 통합한다.
 
@@ -68,9 +68,9 @@ related: ["lane-patch-feedback", "keeper-reaction-and-queue", "a-client-asks-by-
 | `Tool` (MCP 도구) | `tool:<tool_name>` | `out.called`, `out.succeeded`, `out.failed`, `out.all` (예: `tool:masc_transition.out.succeeded`, `tool:masc_lane_act.out.failed`) | 없음 (**출력 전용**) |
 | `Domain` | `domain:tasks \| goals \| verifier \| board` | `out.task_submitted`, `out.verdict_approved`, `out.verdict_rejected`, `out.all` | 없음 (도메인 상태 변경은 기존 소유 경로와 권한으로만 수행) |
 | `Schedule` (예약) | `schedule:<id>` | `out.tick`, `out.all` | 없음 (**출력 전용**) |
-| `Utility` | `utility:<id>` | `out.fire`(Gate·Fusion 좌석), `out.branch:<name>`(Switch) | `in.trigger` |
+| `Utility` | `utility:<id>` | `out.fire`(Gate·패널 좌석), `out.branch:<name>`(Switch) | `in.trigger` |
 
-- **11-생성자 1급 모듈 확장**: 개별 `goal:<goal_id>`, `board:<sub_board>`, `fusion:<preset>`, `domain:tasks` 세부 전이 포트 및 개별 페이스플레이트(Un-Bucketing) 법칙은 `RFC-patchbay-stages-first-class-modules-across-bays.md` §2–§3 에서 정의한다.
+- **11-생성자 1급 모듈 확장**: 개별 `goal:<goal_id>`, `board:<sub_board>`, `panel:<preset>`, `domain:tasks` 세부 전이 포트 및 개별 페이스플레이트(Un-Bucketing) 법칙은 `RFC-patchbay-stages-first-class-modules-across-bays.md` §2–§3 에서 정의한다.
 
 ### `Tool` (`tool:<tool_name>`) 의 출력 전용 원칙
 
@@ -84,7 +84,7 @@ related: ["lane-patch-feedback", "keeper-reaction-and-queue", "a-client-asks-by-
 - 유틸리티는 스스로 아무것도 전하지 않는다. `in.trigger` 로 들어온 사건을 같은 패치에서 그 유틸리티를 떠나는 케이블로 넘긴다. 넘겨받은 케이블은 자기 `when` 과 `gate` 를 다시 본다.
   - **Gate**: 조건(`gate_condition`, §3)을 읽는다. 열리면 `out.fire` 로 넘기고, 들어온 케이블에 `Passed_on` 을 남긴다. 닫히면 넘기지 않고 `Withheld_gate_shut` 을 남긴다. 조건이 묻는 기록을 읽지 못하면 넘기지 않고 `Withheld_gate_unread` 를 남긴다.
   - **Switch**: 분기마다 필터(`cable_filter`)를 하나 가진다. 사건이 지나는 분기마다 `out.branch:<name>` 로 넘긴다. 여러 분기가 맞으면 모두 넘긴다. 한 분기라도 사건을 읽으면 들어온 케이블에 `Passed_on` 을 한 번 남긴다. 어느 분기도 읽지 않으면 아무것도 남기지 않는다.
-  - **패널 심의**는 패치에 입력·패널·심판·출력을 선언한다. `fusion:<preset>.in.deliberate`가 울리면 그 패치의 지시문과 배선을 함께 읽는다. 심의 결과도 같은 패치의 케이블로 전달한다.
+  - **패널 심의**는 패치에 입력·패널·심판·출력을 선언한다. `panel:<preset>.in.deliberate`가 울리면 그 패치의 지시문과 배선을 함께 읽는다. 심의 결과도 같은 패치의 케이블로 전달한다.
 - 한 사건은 한 길에서 같은 유틸리티를 한 번만 지난다.
 - 유틸리티는 앞 사건을 기억하지 않는다. 사건마다 그 자리에서 답한다.
 - 유틸리티 id 는 패치마다 따로다. 다른 패치의 같은 id 와 섞이지 않는다.
@@ -107,7 +107,7 @@ related: ["lane-patch-feedback", "keeper-reaction-and-queue", "a-client-asks-by-
   2. **결정적 `request_id`**: `request_id = "patchbay:" ^ sha256_hex(len_prefixed [patch_id; cable_id; subject_key; event_id])` 로 생성한다. 같은 사건은 같은 `request_id` 를 얻는다. 원장을 읽는 생산자가 재시작 뒤 같은 줄을 다시 내도 동작은 한 번만 돈다. 같은 상태에 다시 닿은 일은 새 사건이라 새 `request_id` 를 얻고, 동작이 다시 돈다. 예: 반려된 Task 를 다시 제출하면 제출 사건에 건 동작이 다시 돈다.
   3. **`expected_incarnation` 고정 영수증**: 특정 `request_id` 를 처음 디스패치할 때(기존 영속 디스패치 영수증이 없을 때) Stage 2 는 `(run_id, installation_id)` 에 연결된 단일 live attached 워커의 incarnation 을 읽어 `(request_id, target_incarnation)` 을 `masc_lane_act` 호출 전에 영속 저장한다. `(run_id, installation_id)` 에 연결된 live attached 워커가 **0개이거나 2개 이상(모호)** 이면 Stage 2 는 `(request_id, target_incarnation)` 영수증을 **저장하지 않고** `masc_lane_act` 도 호출하지 않은 채 fail-closed 로 거절한다. 호출 결과가 불명(unknown outcome)이거나 워커가 새 incarnation 으로 재시작되더라도 Stage 2 는 해당 `request_id` 에 새 incarnation 을 **절대 치환·재시도하지 않는다**.
   4. **표준 `action` 본문**: `{"action_id", "refs": [{"kind", "id", "revision_digest"}, ...], "subject_key", "source_event_id", "patch_id", "cable_id"}` 형식의 표준 JSON 을 구성해 `masc_lane_act` 를 통해 대상 액션의 `action_schema` 로 검증한다(스키마가 맞지 않는 액션은 부작용 없이 fail-closed 거절). `action_id` 는 잭 `in.act:<action_id>` 의 그 값이다. Add-on 패키지는 액션 도구를 하나만 내놓으므로(`action_tool`), 본문에 `action_id` 가 없으면 한 Add-on 의 `in.act:a` 와 `in.act:b` 가 같은 본문을 보내 워커가 둘을 가르지 못한다.
-- **비동기 런타임 경계와 턴 경계의 구분**: `Mod_addon` 은 비동기 워커 경계이지만, LLM 턴 경계는 아니다. 따라서 `Mod_addon`·`Mod_fusion` 만으로 닫히는 순환은 `Patchbay_signal.validate_graph` 가 `Turnless_async_cycle` 로 정적 거절한다(§6.1). 또한 Stage 2 의 `Trigger_addon_act` 호스트 디스패치는 Keeper 의 `tool:masc_lane_act.out.*` 사건을 합성 발행하지 않는다(`Mod_tool` 은 `In` 잭이 없으며, 완료 신호는 `addon:<run_id>/<installation_id>.out.action_completed:<action_id>` 로만 방출된다).
+- **비동기 런타임 경계와 턴 경계의 구분**: `Mod_addon` 은 비동기 워커 경계이지만, LLM 턴 경계는 아니다. 따라서 `Mod_addon`·`Mod_panel` 만으로 닫히는 순환은 `Patchbay_signal.validate_graph` 가 `Turnless_async_cycle` 로 정적 거절한다(§6.1). 또한 Stage 2 의 `Trigger_addon_act` 호스트 디스패치는 Keeper 의 `tool:masc_lane_act.out.*` 사건을 합성 발행하지 않는다(`Mod_tool` 은 `In` 잭이 없으며, 완료 신호는 `addon:<run_id>/<installation_id>.out.action_completed:<action_id>` 로만 방출된다).
 
 ### 기존 큐·원장 재사용 원칙
 
@@ -168,14 +168,14 @@ type trigger_fact =
   | Board_post_published
   | Board_comment_published
   | Board_upvoted
-  | Fusion_settled
-  | Fusion_degraded
+  | Panel_settled
+  | Panel_degraded
 ```
 
 - `goal_phase` 는 `Goal_phase.Kind.t` 와 생성자가 하나씩 맞는다. `masc.patchbay` 는 Goal 라이브러리 아래에 있으므로 런타임(`Patchbay_runtime`)이 둘을 잇는다.
 - Board 사건(`Board_post_ref`)은 Board 생산자가 `Board_post_published`·`Board_comment_published`·`Board_upvoted` 로 낸다.
 - `Schedule_tick` 은 예약 회차가 `keeper_name` 에게 도래했다는 사실이다. 그 Keeper 의 `in.inbox` 로 가는 케이블만 받는다(§2).
-- `Fusion_settled`·`Fusion_degraded` 는 케이블이 시작한 심의가 끝났다는 사실이다. 판정의 종합이 있으면 앞의 것, 없으면 뒤의 것이다.
+- `Panel_settled`·`Panel_degraded` 는 케이블이 시작한 심의가 끝났다는 사실이다. 판정의 종합이 있으면 앞의 것, 없으면 뒤의 것이다.
 - 생산자가 없는 사실(`Turn_opened`, `Artifact_published`)은 두지 않는다(2026-12-08 개정).
 
 ```ocaml
@@ -227,9 +227,9 @@ type dispatched_effect =
       revision_digest : string;
       request_id : string;
     }
-  | Trigger_fusion_deliberate of {
+  | Trigger_panel_deliberate of {
       authority : act_authority;
-      wiring : Patchbay_fusion_wiring.t;   (* 질문을 받았을 때 패치에 있던 자리와 연결 *)
+      wiring : Patchbay_panel_wiring.t;   (* 질문을 받았을 때 패치에 있던 자리와 연결 *)
       subject_key : string;
     }
 ```
@@ -263,9 +263,9 @@ type dispatched_effect =
 2. **범용 `Trigger` 호환 + 정적 `payload_ref_kind` 검증**: 어떤 `Trigger Out` 이든 어떤 `Trigger In` 에 꽂을 수 있다. 단, 저장·부팅 시 `Patchbay_signal.validate_graph` 가 다음을 검사하고 위반 시 거절한다.
    - `produced_ref_kinds from_jack.port` 가 `required_refs_of_in_port to_jack.port` 를 채울 수 없으면 `Patchbay_first_class.validate_cable_payload_refs` 가 거절하고(`Invalid_jack`), `Filter_has_ref`·`Filter_goal_id` 가 요구하는 kind 를 그 출력 포트가 내지 않으면 `Filter_ref_never_produced` 로 거절한다. `Out_tool_called | Out_tool_succeeded | Out_tool_failed` 와 `Out_addon_action_completed _` 는 `all_payload_ref_kinds` 를 생산하고, `In_addon_refresh | In_addon_act _` 의 `required_refs_of_in_port` 는 `Req_any` 이므로 모든 `Trigger Out` 을 받을 수 있다.
    - `out_port_matches_fact` 는 `Out_tool_called -> Tool_called _`, `Out_tool_succeeded -> Tool_succeeded _`, `Out_tool_failed -> Tool_failed _`, `Out_addon_action_completed id -> Addon_action_completed { action_id }` (`action_id = id`) 를 정확히 1:1 매칭한다. `Out_all` (`out.all`) 은 모든 `trigger_fact` 에 매칭된다. `Filter_tool_name expected` (`when = "tool:<name>"`) 는 `Tool_called`, `Tool_succeeded`, `Tool_failed` 세 variant 모두에서 `tool_name = expected` 를 매칭하며, `from_jack.owner = Mod_tool actual` 인 케이블에서 `expected <> actual` 이면 `validate_graph` 가 `Conflicting_tool_filter` 로 정적 거절한다.
-   - 다중 패치 합 그래프 순환 검증(`Patchbay_signal.patch_edges` 로 만든 간선에 `Patchbay_first_class.validate_turnless_cycles`): 활성(`enabled = true`) 패치 집합 전체에 대해 결정적 **Tarjan SCC** 를 실행한다. `Utility`, `Fusion`, `Walk`는 패치마다 따로 센다. `Addon`은 여러 패치가 같은 설치를 쓸 수 있다. 다른 모듈로 들어가거나 거기서 나오는 케이블은 고리를 닫지 않는다(숫자 상한 없음; §6.1). 비자명 SCC(크기 ≥ 2 또는 자기 간선)마다 참여 `patch_ids` 와 결정적 증인 경로 `path` 를 보고한다.
+   - 다중 패치 합 그래프 순환 검증(`Patchbay_signal.patch_edges` 로 만든 간선에 `Patchbay_first_class.validate_turnless_cycles`): 활성(`enabled = true`) 패치 집합 전체에 대해 결정적 **Tarjan SCC** 를 실행한다. `Utility`, `panel`, `Walk`는 패치마다 따로 센다. `Addon`은 여러 패치가 같은 설치를 쓸 수 있다. 다른 모듈로 들어가거나 거기서 나오는 케이블은 고리를 닫지 않는다(숫자 상한 없음; §6.1). 비자명 SCC(크기 ≥ 2 또는 자기 간선)마다 참여 `patch_ids` 와 결정적 증인 경로 `path` 를 보고한다.
    - 모듈-포트 호환성은 `Patchbay_first_class.validate_out_jack`·`validate_in_jack` 이 본다. `Mod_tool _` 는 `Out_all | Out_tool_called | Out_tool_succeeded | Out_tool_failed` 만 노출하고 입력 포트가 없다. `Mod_tasks`·`Mod_verifier`·`Mod_goal _`·`Mod_board _` 도 출력 전용이다. `Mod_schedule _` 는 `Out_schedule_tick | Out_all` 만 노출하는 출력 전용이다. `Mod_addon _` 는 `Out_all | Out_addon_output _ | Out_addon_action_completed _` 와 `In_addon_refresh | In_addon_act _` 를 허용한다. 입력 포트가 없는 모듈로 가는 잭 문자열은 `Patchbay_first_class.parse_in_jack` 이 파싱 단계에서 거절한다.
-   - `Mod_utility _` 는 `In_utility_trigger` 를 받는다. Gate·Fusion 좌석은 `Out_utility_fire` 를, Switch 는 선언한 분기의 `Out_switch_branch _` 를 낸다. `out.all` 은 없다. 패치가 선언하지 않은 유틸리티는 `Undeclared_utility`, 선언하지 않은 분기는 `Undeclared_switch_branch` 로 거절한다.
+   - `Mod_utility _` 는 `In_utility_trigger` 를 받는다. Gate·패널 좌석은 `Out_utility_fire` 를, Switch 는 선언한 분기의 `Out_switch_branch _` 를 낸다. `out.all` 은 없다. 패치가 선언하지 않은 유틸리티는 `Undeclared_utility`, 선언하지 않은 분기는 `Undeclared_switch_branch` 로 거절한다.
    - `In_group_quorum k` 는 `k >= 1` 이어야 한다. 아니면 `Invalid_quorum` 으로 거절한다.
    - `Mod_tool ""`, `Out_addon_output ""`, `Out_addon_action_completed ""`, `In_addon_act ""` 등 빈(공백 포함) 식별자를 거절한다. Switch 분기 이름이 비었거나 겹치면 `Invalid_switch_branches` 로 거절한다.
 3. **모르는 문자열 거절(`strict_parse_no_default`)**: `docs/constitution.xml:201-205` 에 따라 패치·그룹 TOML 과 JSON 상태(`module_addr` 의 `"tool"`, `trigger_fact` 의 `"tool_succeeded"` / `"tool_failed"` / `"addon_action_completed"`)의 알 수 없는 키, 잘못된 잭 접두사, 알 수 없는 포트 이름은 기본값으로 누르지 않고 파싱 오류로 거절한다.
@@ -342,11 +342,11 @@ type dispatched_effect =
 
 - **금지 (저장 시 정적 거절, 숫자 상한 없음)**:
   - **유틸리티만으로 닫히는 순환 (`Combinational_utility_cycle`)**: Gate·Switch 는 지연 없이 사건을 넘긴다. 그래서 `utility:a.out.fire -> utility:b.in.trigger` 와 `utility:b.out.fire -> utility:a.in.trigger` 처럼 유틸리티만 지나는 순환은 저장 시 거절한다. 유틸리티 정점은 패치마다 따로라, 두 패치에 같은 id 가 있어도 한 정점이 되지 않는다.
-  - **턴 없는 Add-on·Fusion 순환 (`Turnless_async_cycle`, 단일 패치 + 다중 패치 합 그래프)**: `Mod_addon`·`Mod_fusion` 만으로 닫히는 `Trigger` 순환(예: `addon -> addon`, 또는 `P1: addon:r/a.out.x -> addon:r/b.in.refresh` 와 `P2: addon:r/b.out.y -> addon:r/a.in.refresh` 의 합). 유틸리티가 섞인 순환도 Add-on·Fusion 이 하나라도 끼면 이 오류다. `Mod_addon` 은 비동기 경계이지만 턴 경계가 없으므로, 단일 패치는 `Patchbay_signal.validate_graph` 가, 다중 패치는 **`Patchbay_first_class.validate_turnless_cycles`** 가 결정적 **Tarjan SCC** 로 정적 거절한다(`Addon` 정점만 패치 간 공유).
+  - **턴 없는 Add-on·패널 심의 순환 (`Turnless_async_cycle`, 단일 패치 + 다중 패치 합 그래프)**: `Mod_addon`·`Mod_panel` 만으로 닫히는 `Trigger` 순환(예: `addon -> addon`, 또는 `P1: addon:r/a.out.x -> addon:r/b.in.refresh` 와 `P2: addon:r/b.out.y -> addon:r/a.in.refresh` 의 합). 유틸리티가 섞인 순환도 Add-on·패널 심의가 하나라도 끼면 이 오류다. `Mod_addon` 은 비동기 경계이지만 턴 경계가 없으므로, 단일 패치는 `Patchbay_signal.validate_graph` 가, 다중 패치는 **`Patchbay_first_class.validate_turnless_cycles`** 가 결정적 **Tarjan SCC** 로 정적 거절한다(`Addon` 정점만 패치 간 공유).
     - **저장 시 규칙 (`Patchbay_toml.save_atomic` · `Mutation.savePatch`)**: `candidate.enabled = true` 로 저장하거나 `enabled = false -> true` 로 켤 때는 `candidate` 와 기존 활성(`enabled = true`) 동료 패치 전체의 합 그래프에 `Patchbay_first_class.validate_turnless_cycles` 를 실행한다. 순환이 검출되면 충돌하는 동료 `patch_id` 목록과 순환 경로를 담은 `validation_failure` 로 원자적으로 거절한다. 반대로 **`candidate.enabled = false` 로 저장·비활성화하거나 `Mutation.deletePatch` 로 삭제할 때는** 간선이 줄어들기만 하므로 합 그래프 순환 검사를 건너뛴다(오프라인 편집으로 생긴 순환을 운영자·Keeper 가 비활성화/삭제로 풀 수 있게 보장).
     - **부팅·디렉터리 스캔 규칙 (`Patchbay_toml.scan_dir` · `Query.patchbay`) 및 엔진 심층 방어 (`Patchbay_engine.step_trigger`)**: `<config_root>/patches/*.toml` 스캔 시 `enabled = true` 패치들의 합 그래프에 `Patchbay_first_class.validate_turnless_cycles` 를 실행해, 순환 SCC 에 속한 모든 `enabled` 패치를 `refusedPatches`(`reason = "invalid_graph"`, `detail` 에 충돌 동료 `patch_id` 와 순환 경로 명시)로 격리하고 무관한 정상 패치만 활성 목록에 남긴다. 추가로 `Patchbay_engine.step_trigger` 도 실행 전 `enabled` 패치 집합에서 `Patchbay_first_class.validate_turnless_cycles` 오류에 포함된 패치를 제외하는 심층 방어(defense-in-depth)를 적용한다.
   - **Stage 2 호스트 디스패치 비합성**: Stage 2 의 `Trigger_addon_act` 호스트 디스패치는 Keeper 의 `tool:masc_lane_act.out.*` 사건을 합성 발행하지 않는다(`Mod_tool` 은 `In` 잭이 없음). 따라서 `tool:masc_lane_act.out.called -> addon:X.in.act:y` 는 자기 순환을 만들지 않는다.
-  - **저절로 도는 고리 (`Patchbay_loop`, 켜진 패치 전체)**: 턴 끝, 그룹 유휴, Add-on 동작 완료와 그 출력, `in.refresh` 로 바뀐 Add-on 출력, Fusion 종료는 아무도 고르지 않는 사건이다. 이 사건만으로 닫히고 걸음마다 턴·동작·Add-on 다시 읽기·Fusion 을 새로 시작하는 순환은 저장 시 거절한다(예: `keeper:a.out.turn_closed -> keeper:b.in.inbox` 와 `keeper:b.out.turn_closed -> keeper:a.in.inbox`). Gate·Switch 는 일을 시작하지 않고 사건을 넘길 뿐이라, 그 너머의 케이블까지 따라간다. 조건은 상수만으로 닫히지 않는 한 열린 것으로 센다. Goal 단계나 비어 있는 승인 대기열은 Keeper 가 고른 걸음이 아니기 때문이다. 저장한 뒤 그룹 명단이 바뀌어 닫히는 고리는 `Patchbay_engine.step_trigger` 가 고리를 닫는 전달만 내지 않고 통과 기록에 남긴다. 규칙 전문은 `RFC-patchbay-stages-first-class-modules-across-bays.md` §5.2 에 있다.
+  - **저절로 도는 고리 (`Patchbay_loop`, 켜진 패치 전체)**: 턴 끝, 그룹 유휴, Add-on 동작 완료와 그 출력, `in.refresh` 로 바뀐 Add-on 출력, 패널 심의 종료는 아무도 고르지 않는 사건이다. 이 사건만으로 닫히고 걸음마다 턴·동작·Add-on 다시 읽기·패널 심의를 새로 시작하는 순환은 저장 시 거절한다(예: `keeper:a.out.turn_closed -> keeper:b.in.inbox` 와 `keeper:b.out.turn_closed -> keeper:a.in.inbox`). Gate·Switch 는 일을 시작하지 않고 사건을 넘길 뿐이라, 그 너머의 케이블까지 따라간다. 조건은 상수만으로 닫히지 않는 한 열린 것으로 센다. Goal 단계나 비어 있는 승인 대기열은 Keeper 가 고른 걸음이 아니기 때문이다. 저장한 뒤 그룹 명단이 바뀌어 닫히는 고리는 `Patchbay_engine.step_trigger` 가 고리를 닫는 전달만 내지 않고 통과 기록에 남긴다. 규칙 전문은 `RFC-patchbay-stages-first-class-modules-across-bays.md` §5.2 에 있다.
 - **허용**: **Keeper 가 고른 사건을 하나 이상 지나는** `Trigger` 케이블 순환(예: `group:reviewers.out.verdict_approved -> addon:run1/pub.in.act:publish_card` 와 `addon:run1/pub.out.action_completed:publish_card -> group:reviewers.in.broadcast`). 판정은 리뷰어가 고른 사건이라 리뷰어가 멈출 수 있다. 숫자 홉 상한을 두지 않는다.
 
 ## 7. TOML 형식, 2단계 권한, GraphQL·UI
@@ -363,8 +363,8 @@ type dispatched_effect =
 - **유틸리티 속성**은 `[[utilities]]`에서 `id`와 `kind`에 맞춰 적는다.
   - `kind = "gate"` 는 `gate = "..."` 가 반드시 있고 `branches` 는 둘 수 없다.
   - `kind = "switch"` 는 `branches = ["<name>=<filter>", ...]` 가 반드시 있고 `gate` 는 둘 수 없다. `<filter>` 는 `when` 과 같은 문법이다.
-  - 패널의 각 자리는 `preset`으로 한 패치 안에서 심의를 구분한다. `fusion_input`과 `fusion_output`은 모델을 부르지 않는다.
-  - `fusion_panel`과 `fusion_judge`는 자리 이름 `seat`를 갖는다. `fusion_final`에는 심의에 필요한 최소 응답 수 `min_answered`를 적는다. 생략하면 한 자리의 답이 필요하다.
+  - 패널의 각 자리는 `preset`으로 한 패치 안에서 심의를 구분한다. `panel_input`과 `panel_output`은 모델을 부르지 않는다.
+  - `panel_answer`과 `panel_judge`는 자리 이름 `seat`를 갖는다. `panel_final`에는 심의에 필요한 최소 응답 수 `min_answered`를 적는다. 생략하면 한 자리의 답이 필요하다.
   - 모델을 부르는 세 종류에는 `instructions`가 필요하다. `order`를 생략하면 작업 공간의 기본 순서를 쓴다. `timeout_s`는 각 자리에서 정한다. `web_tools`와 `max_output_tokens`는 그 자리에서 Agent_core로 호출할 때만 쓴다.
 
 ### 7.2 `<config_root>/patches/<id>.toml` 표준 형식
@@ -475,7 +475,7 @@ to = "group:master-qc.in.quorum:2"
   - `group:<id>.out.<port>`, `group:<id>.in.dispatch_one | route_owner | broadcast | quorum:<k>` (`<k>` 는 1 이상의 정수)
   - `keeper:<name>.out.<port>`, `keeper:<name>.in.inbox`
   - `schedule:<id>.out.tick | out.all` (출력 전용)
-  - `utility:<id>.in.trigger`, `utility:<id>.out.fire`(Gate·Fusion 좌석), `utility:<id>.out.branch:<name>`(Switch 가 선언한 분기)
+  - `utility:<id>.in.trigger`, `utility:<id>.out.fire`(Gate·패널 좌석), `utility:<id>.out.branch:<name>`(Switch 가 선언한 분기)
   - `addon:<run_id>/<installation_id>.out.<output_id> | out.action_completed:<action_id> | out.all` (`all` 은 `Out_all` 예약어, `action_completed:` 는 `Out_addon_action_completed` 예약 접두사; Add-on 출력 이름 `all` 및 빈 `<output_id>`/`<action_id>` 금지)
   - `addon:<run_id>/<installation_id>.in.refresh | in.act:<action_id>` (빈 `<action_id>` 금지)
   - `tool:<tool_name>.out.called | out.succeeded | out.failed | out.all` (출력 전용, `in.*` 금지; 빈 `<tool_name>` 금지)

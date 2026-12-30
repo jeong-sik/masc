@@ -45,6 +45,6 @@ module For_testing : sig
   val runner : base_path:string -> cli_runner:Keeper_lane_cli_oneshot.runner -> Lane_addon_exact.runner
   val runner_with_images :
     base_path:string ->
-    cli_runner:(images:Fusion_official_client.image_input list -> Keeper_lane_cli_oneshot.runner) ->
+    cli_runner:(images:Official_client_oneshot.image_input list -> Keeper_lane_cli_oneshot.runner) ->
     Lane_addon_exact.runner
 end

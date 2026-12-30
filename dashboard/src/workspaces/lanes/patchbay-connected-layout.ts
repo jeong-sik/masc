@@ -24,7 +24,7 @@ function inCategory(owner: ParsedModuleAddr, category: PatchbayCategoryFilter) {
     case 'goals': return owner.kind === 'domain' || owner.kind === 'goal' || owner.kind === 'group'
     case 'groups': return owner.kind === 'group' || owner.kind === 'keeper'
     case 'tools': return owner.kind === 'tool'
-    case 'plugins': return owner.kind === 'addon' || owner.kind === 'fusion'
+    case 'plugins': return owner.kind === 'addon' || owner.kind === 'panel'
   }
 }
 

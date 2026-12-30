@@ -62,7 +62,7 @@ type config =
         [TimeoutError { phase = Queue }] without being sent. On the exact-fit
         path the count-tokens request, its permit wait and its round trip,
         spends from the same window first. A caller that has one deadline
-        for its whole call (a fusion panelist or judge) sets this together
+        for its whole call (a panelist or judge) sets this together
         with [body_timeout_s]; the streaming path does not read it. *)
   ; admission_timeout_s : float option
     (** Bound on the wait for the provider's admission permit before a

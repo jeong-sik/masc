@@ -203,11 +203,11 @@ let evaluate_target_compatibility ~(ctx : Patchbay_drop_board.patch_context)
                 Error Patchbay_port_candidate.keeper_inbox_required
               else (
                 match tpl with
-                | Patchbay_drop_board.Tpl_fusion when not (Patchbay_drop_board.can_use_operator_ports ctx) ->
+                | Patchbay_drop_board.Tpl_panel when not (Patchbay_drop_board.can_use_operator_ports ctx) ->
                     Error
                       (Patchbay_drop_board.Refuse_operator_authority_required
-                         "fusion deliberation requires operator_authority = true")
-                | Patchbay_drop_board.Tpl_fusion
+                         "panel deliberation requires operator_authority = true")
+                | Patchbay_drop_board.Tpl_panel
                 | Patchbay_drop_board.Tpl_keeper
                 | Patchbay_drop_board.Tpl_group
                 | Patchbay_drop_board.Tpl_goal

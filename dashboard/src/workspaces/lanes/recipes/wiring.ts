@@ -2,7 +2,7 @@ import { inJack, moduleAddrKey, outJack, type InPortName } from '../../../lib/pa
 import { validatePatchSlug } from '../../../lib/patchbay-slug'
 import { gateText, parseGate, type Gate, type GateLeaf } from '../../../patchbay/patchbay-gate'
 import {
-  actorExclusion, canConnectJacks, createEmptyPatch, encodeFilterExpr, GOAL_PHASE_OPTIONS, isFusionSeat, newCable, parseInJack, parseOutJack,
+  actorExclusion, canConnectJacks, createEmptyPatch, encodeFilterExpr, GOAL_PHASE_OPTIONS, isPanelSeat, newCable, parseInJack, parseOutJack,
   nextUniqueSlug, rejectReasonCode, renderPatchToml, verdictBranch, verdictSwitch, wakeOptionsFor,
   type PatchbayCable, type PatchbayPatch, type PatchbayTemplate, type PatchbayWakeMode,
 } from '../../../patchbay/patchbay-model'
@@ -14,8 +14,8 @@ import type { Ports } from './ports'
 export function panelsOf(templates: readonly PatchbayTemplate[]) {
   return templates.flatMap(({ patch, templateId }) => {
     const first = patch.utilities[0]
-    if (!isFusionSeat(first) || !patch.utilities.every(u => isFusionSeat(u) && u.fusionPreset === first.fusionPreset)) return []
-    const address = moduleAddrKey({ kind: 'fusion', id: first.fusionPreset })
+    if (!isPanelSeat(first) || !patch.utilities.every(u => isPanelSeat(u) && u.panelPreset === first.panelPreset)) return []
+    const address = moduleAddrKey({ kind: 'panel', id: first.panelPreset })
     const seats = new Set(patch.utilities.map(seat => seat.id))
     const inside = patch.cables.filter(cable => {
       const from = parseOutJack(cable.fromJack)?.owner
@@ -39,7 +39,7 @@ export interface PanelChoice {
 }
 
 /** Only the initiating task, check or verdict can scope a panel to a Goal.
- * Its result carries the Fusion run, not the Goal. */
+ * Its result carries the panel run, not the Goal. */
 export const scopedSignals = new Set<Signal>([
   'create', 'claim', 'start', 'submit', 'done', 'cancel', 'pass', 'reject', 'stalled', 'checked', 'failed', 'stopped', 'invalid',
 ])

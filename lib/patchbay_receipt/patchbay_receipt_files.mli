@@ -5,7 +5,7 @@
 
 module type Kind = sig
   val noun : string
-  (** ["addon"], ["fusion"]: names the directory, and the kind in messages. *)
+  (** ["addon"], ["panel"]: names the directory, and the kind in messages. *)
 
   val request_id_prefix : string
 end

@@ -45,7 +45,7 @@ let wakes doc ~rosters event =
        | E.Withheld_loop _ | E.Withheld_quorum_short _
        | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _
        | E.Trigger_addon_refresh _ | E.Trigger_addon_act _
-       | E.Trigger_fusion_deliberate _ | E.Trigger_patch_walk _ ->
+       | E.Trigger_panel_deliberate _ | E.Trigger_patch_walk _ ->
            Alcotest.fail "a desk template only wakes Keepers")
 
 (* Each step's wakes are checked, and then that the walk rang every cable the

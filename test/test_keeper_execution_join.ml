@@ -706,7 +706,7 @@ let test_a_frame_off_a_turn_names_no_keeper_turn () =
    bridge logs; the row still carries [keeper_turn_id] and nothing else. *)
 let test_a_scope_that_is_not_a_keeper_turn_writes_null_and_no_extra_key () =
   Eio_main.run @@ fun _env ->
-  let scope = Agent_core.Caller_scope.of_string "fusion-run-7" |> Result.get_ok in
+  let scope = Agent_core.Caller_scope.of_string "panel-run-7" |> Result.get_ok in
   let json =
     bridged_turn_started
       (Agent_core.Event_bus.with_caller_scope (Agent_core.Event_bus.create ()) scope)

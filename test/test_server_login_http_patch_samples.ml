@@ -48,7 +48,7 @@ let exercise_example (case : Cases.case) (cable : Patchbay_signal.cable) =
   let worker, groups = match jack.owner with
     | F.Mod_keeper name -> name, []
     | Mod_group id -> "starter", [id]
-    | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _ | Mod_board _
+    | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_panel _ | Mod_board _
     | Mod_schedule _ | Mod_addon _ | Mod_tool _ | Mod_utility _ | Mod_walk _ -> "starter", []
   in
   let event = match Patchbay_producer.example jack with

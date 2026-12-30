@@ -267,10 +267,10 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
         observer "goal criterion_reviewed" (FC.Mod_goal FC.All_goals)
           FC.Out_goal_criterion_reviewed;
       ]
-  | FC.Out_fusion_settled ->
-      [ ("an undeclared panel's answer", jack (FC.Mod_fusion (slug "f")) FC.Out_fusion_settled, Silent) ]
-  | FC.Out_fusion_degraded ->
-      [ ("an undeclared panel's failure", jack (FC.Mod_fusion (slug "f")) FC.Out_fusion_degraded, Silent) ]
+  | FC.Out_panel_settled ->
+      [ ("an undeclared panel's answer", jack (FC.Mod_panel (slug "f")) FC.Out_panel_settled, Silent) ]
+  | FC.Out_panel_degraded ->
+      [ ("an undeclared panel's failure", jack (FC.Mod_panel (slug "f")) FC.Out_panel_degraded, Silent) ]
   | FC.Out_board_post_published ->
       [ observer "board post_published" (FC.Mod_board FC.All_boards) FC.Out_board_post_published ]
   | FC.Out_board_comment_published ->
@@ -396,8 +396,8 @@ type kind =
   | K_goal_paused
   | K_goal_dropped
   | K_goal_criterion_reviewed
-  | K_fusion_settled
-  | K_fusion_degraded
+  | K_panel_settled
+  | K_panel_degraded
   | K_board_post_published
   | K_board_comment_published
   | K_board_upvoted
@@ -447,8 +447,8 @@ let kind_of_port : FC.out_port -> kind = function
   | FC.Out_goal_paused -> K_goal_paused
   | FC.Out_goal_dropped -> K_goal_dropped
   | FC.Out_goal_criterion_reviewed -> K_goal_criterion_reviewed
-  | FC.Out_fusion_settled -> K_fusion_settled
-  | FC.Out_fusion_degraded -> K_fusion_degraded
+  | FC.Out_panel_settled -> K_panel_settled
+  | FC.Out_panel_degraded -> K_panel_degraded
   | FC.Out_board_post_published -> K_board_post_published
   | FC.Out_board_comment_published -> K_board_comment_published
   | FC.Out_board_upvoted -> K_board_upvoted
@@ -497,8 +497,8 @@ let sample_of_kind : kind -> FC.out_port = function
   | K_goal_paused -> FC.Out_goal_paused
   | K_goal_dropped -> FC.Out_goal_dropped
   | K_goal_criterion_reviewed -> FC.Out_goal_criterion_reviewed
-  | K_fusion_settled -> FC.Out_fusion_settled
-  | K_fusion_degraded -> FC.Out_fusion_degraded
+  | K_panel_settled -> FC.Out_panel_settled
+  | K_panel_degraded -> FC.Out_panel_degraded
   | K_board_post_published -> FC.Out_board_post_published
   | K_board_comment_published -> FC.Out_board_comment_published
   | K_board_upvoted -> FC.Out_board_upvoted
@@ -565,30 +565,30 @@ operator_authority = true
 
 [[utilities]]
 id = "input"
-kind = "fusion_input"
+kind = "panel_input"
 preset = "review"
 
 [[utilities]]
 id = "speaker"
-kind = "fusion_panel"
+kind = "panel_answer"
 preset = "review"
 seat = "expert"
 instructions = "Answer the question."
 
 [[utilities]]
 id = "judge"
-kind = "fusion_final"
+kind = "panel_final"
 preset = "review"
 instructions = "Assess the answer."
 
 [[utilities]]
 id = "output"
-kind = "fusion_output"
+kind = "panel_output"
 preset = "review"
 
 [[cables]]
 id = "notify"
-from = "fusion:review.out.all"
+from = "panel:review.out.all"
 to = "keeper:reader.in.inbox"
 |} in
   let patch =
@@ -601,14 +601,14 @@ to = "keeper:reader.in.inbox"
   let outside = R.can_ring ~installed R.Outside_patch in
   List.iter
     (fun port ->
-      let output = jack (FC.Mod_fusion (slug "review")) port in
+      let output = jack (FC.Mod_panel (slug "review")) port in
       let label where = FC.out_jack_to_string output ^ " " ^ where in
       Alcotest.(check bool) (label "in its own patch") true (here output);
       Alcotest.(check bool) (label "in a neighboring patch") false (beside output);
       Alcotest.(check bool) (label "outside a patch") false (outside output);
       Alcotest.(check bool) (label "under another name") false
-        (here (jack (FC.Mod_fusion (slug "other")) port)))
-    [ FC.Out_fusion_settled; FC.Out_fusion_degraded; FC.Out_all ]
+        (here (jack (FC.Mod_panel (slug "other")) port)))
+    [ FC.Out_panel_settled; FC.Out_panel_degraded; FC.Out_all ]
 
 (* A jack no patch holds yet is offered as the add-on and the grammar
    allow: no cable asks for an action there, so any action of an add-on that
@@ -720,7 +720,7 @@ let rung_jacks () =
           | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
           | Patchbay_engine.Trigger_addon_refresh _
           | Patchbay_engine.Trigger_addon_act _
-          | Patchbay_engine.Trigger_fusion_deliberate _ | Patchbay_engine.Trigger_patch_walk _ ->
+          | Patchbay_engine.Trigger_panel_deliberate _ | Patchbay_engine.Trigger_patch_walk _ ->
               None)
         effects
     in
@@ -737,7 +737,7 @@ let rung_jacks () =
           | Patchbay_engine.Withheld_quorum_short _
           | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
           | Patchbay_engine.Trigger_addon_refresh _
-          | Patchbay_engine.Trigger_fusion_deliberate _ | Patchbay_engine.Trigger_patch_walk _ ->
+          | Patchbay_engine.Trigger_panel_deliberate _ | Patchbay_engine.Trigger_patch_walk _ ->
               None)
         effects
     in

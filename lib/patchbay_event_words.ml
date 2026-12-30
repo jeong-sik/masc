@@ -151,11 +151,11 @@ let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject
       seen (Printf.sprintf "A comment was added to Board post %s%s" subject by)
   | Patchbay_signal.Board_upvoted ->
       seen (Printf.sprintf "Board post %s was upvoted%s" subject by)
-  | Patchbay_signal.Fusion_settled ->
+  | Patchbay_signal.Panel_settled ->
       seen
         (Printf.sprintf "A deliberation about %s settled"
            (named_work ~refs ~subject))
-  | Patchbay_signal.Fusion_degraded ->
+  | Patchbay_signal.Panel_degraded ->
       seen
         (Printf.sprintf "A deliberation about %s ended without a confirmed answer"
            (named_work ~refs ~subject))
@@ -364,9 +364,9 @@ let operator_note_sentence_ko (envelope : Patchbay_signal.trigger_envelope) =
       Printf.sprintf "게시글 %s에 댓글 등록됨%s." subject by
   | Patchbay_signal.Board_upvoted ->
       Printf.sprintf "게시글 %s 추천됨%s." subject by
-  | Patchbay_signal.Fusion_settled ->
+  | Patchbay_signal.Panel_settled ->
       Printf.sprintf "%s 심의 완료." (named_work_ko ~refs ~subject)
-  | Patchbay_signal.Fusion_degraded ->
+  | Patchbay_signal.Panel_degraded ->
       Printf.sprintf "%s 심의 종료. 최종 답변 미확인." (named_work_ko ~refs ~subject)
   | Patchbay_signal.Walk_ended ending -> (
       let work = named_work_ko ~refs ~subject in

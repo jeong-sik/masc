@@ -2,7 +2,7 @@
     ones among them that close a loop.
 
     A delivery starts some work: a Keeper's turn, an add-on's action, an
-    add-on's new reading, a Fusion's deliberation or a named walk. The end of that work
+    add-on's new reading, a panel's deliberation or a named walk. The end of that work
     makes an event nobody chose: the turn's end and the group falling idle,
     the action's completion and the output it committed, the output a new
     reading changed, the end of a deliberation or walk. A cable that hears the event
@@ -97,7 +97,7 @@ val leads_back :
     whose end leads back, with nobody choosing a step, to the turn that
     ended; for a group that fell idle, to a turn of any of its members.
     [false] when the cable makes no delivery that starts work as it
-    arrives: a [carry] row, or a Fusion or walk that needs a record reference. *)
+    arrives: a [carry] row, or a panel or walk that needs a record reference. *)
 
 (** One delivery of a loop. *)
 type step = {

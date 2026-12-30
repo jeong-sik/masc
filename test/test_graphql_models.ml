@@ -700,12 +700,12 @@ operator_authority = true
 
 [[utilities]]
 id = "input"
-kind = "fusion_input"
+kind = "panel_input"
 preset = "council"
 
 [[utilities]]
 id = "reader"
-kind = "fusion_panel"
+kind = "panel_answer"
 preset = "council"
 seat = "review"
 order = "backup"
@@ -713,7 +713,7 @@ instructions = "Find faults."
 
 [[utilities]]
 id = "left-out"
-kind = "fusion_panel"
+kind = "panel_answer"
 preset = "council"
 seat = "other"
 order = "gone"
@@ -721,19 +721,19 @@ instructions = "Find faults."
 
 [[utilities]]
 id = "judge"
-kind = "fusion_final"
+kind = "panel_final"
 preset = "council"
 instructions = "Weigh the reviews."
 
 [[utilities]]
 id = "output"
-kind = "fusion_output"
+kind = "panel_output"
 preset = "council"
 
 [[cables]]
 id = "ask"
 from = "domain:tasks.out.task_submitted"
-to = "fusion:council.in.deliberate"
+to = "panel:council.in.deliberate"
 
 [[cables]]
 id = "read"

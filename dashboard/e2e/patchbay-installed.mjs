@@ -39,7 +39,7 @@ async function capture(name, fullPage = false) {
 const query = `query A12Readback { patchbay {
   templates { templateId card { order } patch {
     id enabled cables { id fromJack toJack }
-    utilities { id kind fusionPreset modelSeat { order minAnswered } }
+    utilities { id kind panelPreset modelSeat { order minAnswered } }
   } }
   refusedTemplates { reason }
   patches { id revision enabled outsideText { keeper writers ask } cables { id fromJack toJack } }
@@ -339,8 +339,8 @@ async function checkPanels(baseline, readback) {
   const template = catalog => catalog.templates.find(item => item.templateId === 'fusion-trio')
   const selected = template(baseline)
   assert.equal(selected.patch.enabled, false)
-  const panels = selected.patch.utilities.filter(item => item.kind === 'FUSION_PANEL')
-  const final = selected.patch.utilities.find(item => item.kind === 'FUSION_FINAL')
+  const panels = selected.patch.utilities.filter(item => item.kind === 'PANEL_ANSWER')
+  const final = selected.patch.utilities.find(item => item.kind === 'PANEL_FINAL')
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.reload({ waitUntil: 'domcontentloaded' })
   await page.getByTestId('pb-preset-menu-btn').click()
@@ -372,7 +372,7 @@ async function checkPanels(baseline, readback) {
   await name.fill(original)
   assert.equal(await name.inputValue(), original)
   check = 'panel-quorum'
-  await editor.getByTestId(`pb-add-panel-${final.fusionPreset}`).click()
+  await editor.getByTestId(`pb-add-panel-${final.panelPreset}`).click()
   await quorum.selectOption(String(panels.length + 1))
   assert.equal(await quorum.getAttribute('aria-invalid'), 'true')
   const id = await quorum.getAttribute('aria-describedby')

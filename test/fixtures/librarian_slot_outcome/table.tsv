@@ -101,16 +101,16 @@ types.mli	stop_reason	UnmatchedToolCalls	-	Silent (Unusable Empty_or_partial)	no
 types.mli	stop_reason	Unknown	-	Silent (Unusable Empty_or_partial)	a stop reason carried as a string; the string is not read
 keeper_lane_cli_oneshot.mli	failure	Unknown_runtime	-	Silent Unavailable	no runtime has this id
 keeper_lane_cli_oneshot.mli	failure	Not_an_official_client	-	Silent Unavailable	the id is not a client this path may run
-keeper_lane_cli_oneshot.mli	failure	Execution_failed	-	> fusion_official_client.mli failure	read the cause
+keeper_lane_cli_oneshot.mli	failure	Execution_failed	-	> official_client_oneshot.mli failure	read the cause
 keeper_lane_cli_oneshot.mli	failure	Invalid_json_output	-	Silent (Unusable Not_json)	the text is not one JSON value
 keeper_lane_cli_oneshot.mli	failure	Invalid_domain_output	-	Silent Lost	only walk makes it, folding the consumer's rejection into text, and the text is not read; the ask reads a CLI answer itself (Librarian_slot_visit.Cli_answer_rejected)
 keeper_lane_cli_oneshot.mli	failure	Held	-	Silent Not_called	the provider stated a time and the slot was not called
-fusion_official_client.mli	failure	Missing_reply	-	Silent (Unusable Empty_or_partial)	the turn completed with no assistant message; the same fact as Missing_output
-fusion_official_client.mli	failure	Setup_failure	-	Silent Unavailable	the client could not be set up
-fusion_official_client.mli	failure	Codex_failure	-	> runtime_codex_app_server.mli error	read the error
-fusion_official_client.mli	failure	Claude_failure	-	> runtime_claude_error.mli error	read the error
-fusion_official_client.mli	failure	Claude_admission_failure	-	> runtime_claude_error.mli error	the login-only preflight; same type
-fusion_official_client.mli	failure	Acp_failure	-	> runtime_acp_error.mli error	read the error
+official_client_oneshot.mli	failure	Missing_reply	-	Silent (Unusable Empty_or_partial)	the turn completed with no assistant message; the same fact as Missing_output
+official_client_oneshot.mli	failure	Setup_failure	-	Silent Unavailable	the client could not be set up
+official_client_oneshot.mli	failure	Codex_failure	-	> runtime_codex_app_server.mli error	read the error
+official_client_oneshot.mli	failure	Claude_failure	-	> runtime_claude_error.mli error	read the error
+official_client_oneshot.mli	failure	Claude_admission_failure	-	> runtime_claude_error.mli error	the login-only preflight; same type
+official_client_oneshot.mli	failure	Acp_failure	-	> runtime_acp_error.mli error	read the error
 runtime_codex_app_server.mli	error	Invalid_config	-	Silent Unavailable	setup
 runtime_codex_app_server.mli	error	Spawn_refused	-	Silent Unavailable	the process did not start
 runtime_codex_app_server.mli	error	Reasoning_effort_admission_failed	-	Silent Unavailable	the account refused the declared effort before any turn input

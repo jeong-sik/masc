@@ -21,7 +21,7 @@ type owner_kind =
 | OK_Keeper
 | OK_Group
 | OK_Addon
-| OK_Fusion
+| OK_Panel
 | OK_Walk
 | OK_Other
 
@@ -31,15 +31,15 @@ type out_kind =
 | OP_All_idle
 | OP_Action_completed
 | OP_Addon_output
-| OP_Fusion_settled
-| OP_Fusion_degraded
+| OP_Panel_settled
+| OP_Panel_degraded
 | OP_Walk_end
 | OP_Other
 
 type filter_kind =
 | FL_None
 | FL_Addon_output_ref
-| FL_Fusion_run_ref
+| FL_Panel_run_ref
 | FL_Walk_result_ref
 | FL_Other
 
@@ -50,7 +50,7 @@ type heard =
 | H_Turn_end_and_all_idle
 | H_Action_end
 | H_Addon_work_end
-| H_Fusion_end
+| H_Panel_end
 | H_Walk_end
 
 val hears : owner_kind -> out_kind -> filter_kind -> heard
@@ -60,7 +60,7 @@ type in_kind =
 | IP_Group
 | IP_Addon_act
 | IP_Addon_refresh
-| IP_Fusion_deliberate
+| IP_Panel_deliberate
 | IP_Walk_run
 
 type wake_kind =

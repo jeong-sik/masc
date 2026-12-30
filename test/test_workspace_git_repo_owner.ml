@@ -53,7 +53,7 @@ let test_finds_the_clone_below_the_playground () =
   let playground = Filename.concat root "playground/<keeper>" in
   mkdir_p playground;
   let clone = make_repo playground [ "repos"; "masc" ] in
-  let file = touch clone "dashboard/src/fusion.ts" in
+  let file = touch clone "dashboard/src/panel.ts" in
   check (option string) "the clone owns it" (Some clone)
     (W.For_testing.repository_owning ~base:playground ~path:file)
 ;;

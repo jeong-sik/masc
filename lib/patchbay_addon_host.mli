@@ -40,8 +40,8 @@ val dispatch_act :
     [event] is the event the request was made for. An action that one of the
     installation's webhook ports declares is posted by the host
     ({!Patchbay_webhook_outbound}) and the package's worker is not called.
-    When [event] is a Fusion ending, the post also carries the result the
-    Fusion host recorded for it; a result that cannot be read refuses the
+    When [event] is a panel ending, the post also carries the result the
+    panel host recorded for it; a result that cannot be read refuses the
     request before it takes a receipt.
 
     The answer is what became of the request, for the passage record:
@@ -50,7 +50,7 @@ val dispatch_act :
     - [Already_held] with the request id: a receipt already named the
       request, so nothing was sent again.
     - [Refused]: the worker refused the action, the request could not be
-      built, the Fusion result a webhook post carries could not be read, or
+      built, the panel result a webhook post carries could not be read, or
       the call failed. A call that failed may still have reached the worker;
       the receipt settles which.
     - [Not_delivered]: [Addon_not_live] or [Addon_ambiguous]. *)

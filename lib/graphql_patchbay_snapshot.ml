@@ -223,7 +223,7 @@ let load_snapshot ~(config : Workspace_utils.config)
             List.fold_left
               (fun acc (_, spec) ->
                 match spec with
-                | `Fusion_seat (_ : Patchbay_panel.t) -> acc
+                | `Panel_seat (_ : Patchbay_panel.t) -> acc
                 | `Gate cond -> collect_gate_goal_ids acc cond
                 | `Switch branches ->
                     List.fold_left

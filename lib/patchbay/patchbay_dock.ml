@@ -27,7 +27,7 @@ type outcome =
 let utility_decl ((id, spec) : FC.slug * Patchbay_signal.utility_spec) :
     Patchbay_drop_board.utility_decl =
   match spec with
-  | `Fusion_seat _ -> { id; kind = FC.Util_fusion_seat; gate_expr = None }
+  | `Panel_seat _ -> { id; kind = FC.Util_panel_seat; gate_expr = None }
   | `Gate condition ->
       { id
       ; kind = FC.Util_gate
@@ -66,7 +66,7 @@ let context ~is_admin ~catalog ~peers (doc : Patchbay_toml.patch_doc) :
   ; known_keepers = catalog.keepers
   ; known_groups = catalog.groups
   ; known_goals = catalog.goals
-  ; known_fusions = Patchbay_fusion_wiring.presets ~utilities:doc.utilities
+  ; known_panels = Patchbay_panel_wiring.presets ~utilities:doc.utilities
   ; known_sub_boards = catalog.sub_boards
   ; known_schedules = catalog.schedules
   ; known_tools = catalog.tools
@@ -96,7 +96,7 @@ let utility_after ~(doc : Patchbay_toml.patch_doc) (decl : Patchbay_drop_board.u
   | Some declared -> Ok declared
   | None -> (
       match decl.kind with
-      | FC.Util_fusion_seat -> Error "a panel seat needs its declaration in the patch"
+      | FC.Util_panel_seat -> Error "a panel seat needs its declaration in the patch"
       | FC.Util_switch branches ->
           Ok
             ( decl.id

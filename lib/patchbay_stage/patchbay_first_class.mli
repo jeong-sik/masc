@@ -27,7 +27,7 @@ type module_addr =
   | Mod_goal of goal_scope
   | Mod_tasks
   | Mod_verifier
-  | Mod_fusion of slug
+  | Mod_panel of slug
       (** A panel whose seats and cables belong to the declaring patch. *)
   | Mod_board of board_scope
   | Mod_schedule of string
@@ -77,7 +77,7 @@ val is_output_only_addr : module_addr -> bool
 
 type utility_kind =
   | Util_gate
-  | Util_fusion_seat
+  | Util_panel_seat
   | Util_switch of string list
 
 type out_port =
@@ -127,8 +127,8 @@ type out_port =
   | Out_goal_paused
   | Out_goal_dropped
   | Out_goal_criterion_reviewed
-  | Out_fusion_settled
-  | Out_fusion_degraded
+  | Out_panel_settled
+  | Out_panel_degraded
   | Out_board_post_published
   | Out_board_comment_published
   | Out_board_upvoted
@@ -168,7 +168,7 @@ type payload_ref_kind =
   | Verification_ref
   | Addon_output_ref
   | Board_post_ref
-  | Fusion_run_ref
+  | Panel_run_ref
   | Schedule_occurrence_ref
   | Walk_result_ref
       (** A walk's stored answer: [id] is the walk receipt's id
@@ -206,7 +206,7 @@ type in_port =
   | In_group_route_owner
   | In_group_broadcast
   | In_group_quorum of int
-  | In_fusion_deliberate
+  | In_panel_deliberate
   | In_addon_refresh
   | In_addon_act of string
   | In_utility_trigger
@@ -395,7 +395,7 @@ type patch_edges = {
 val validate_turnless_cycles : patch_edges list -> (unit, cycle_error list) result
 (** Deterministic Tarjan SCC turnless-cycle check across one or more enabled
     patches. Edges incident to modules that run a Keeper turn ([Mod_keeper],
-    [Mod_group]) break cycles. [Mod_utility], [Mod_walk] and [Mod_fusion] nodes
+    [Mod_group]) break cycles. [Mod_utility], [Mod_walk] and [Mod_panel] nodes
     are scoped by [(patch_id, slug)]. Add-ons are shared across patches.
     Each error names in [patch_ids] the patches whose
     cables close the cycle; a utility belongs to one patch, so a combinational

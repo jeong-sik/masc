@@ -41,7 +41,7 @@ type in_port_kind =
   | Kind_group_route_owner
   | Kind_group_broadcast
   | Kind_group_quorum
-  | Kind_fusion_deliberate
+  | Kind_panel_deliberate
   | Kind_addon_refresh
   | Kind_addon_act
   | Kind_utility_trigger

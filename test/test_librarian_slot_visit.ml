@@ -13,7 +13,7 @@ module Exact = Agent_core.Exact_output
 module Http_error = Llm_provider.Http_error
 module Stop = Llm_provider.Types
 module Oneshot = Masc.Keeper_lane_cli_oneshot
-module Client = Masc.Fusion_official_client
+module Client = Masc.Official_client_oneshot
 module Info = Runtime_codex_error.Codex_error_info
 module Retry = Llm_provider.Retry
 module Visit = Masc.Librarian_slot_visit
@@ -170,7 +170,7 @@ let cli =
   root ~file:"keeper_lane_cli_oneshot.mli" ~type_:"failure" (fun f -> Visit.Unanswered (Cli (Cli_failed f)))
 
 let client =
-  below cli "Execution_failed" ~file:"fusion_official_client.mli" ~type_:"failure" (fun cause ->
+  below cli "Execution_failed" ~file:"official_client_oneshot.mli" ~type_:"failure" (fun cause ->
     Oneshot.Execution_failed { runtime_id = ""; cause })
 
 let codex_file = "runtime_codex_app_server.mli"

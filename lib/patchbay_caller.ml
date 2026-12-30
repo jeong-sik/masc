@@ -4,7 +4,7 @@
    and Slack member IDs. A disabled draft needs the same protection. *)
 let can_read ~access (doc : Patchbay_toml.patch_doc) =
   Lane_addon_visibility.can_read access Operator_only
-  || (List.is_empty (Patchbay_fusion_wiring.presets ~utilities:doc.utilities)
+  || (List.is_empty (Patchbay_panel_wiring.presets ~utilities:doc.utilities)
       && List.for_all
            (fun (cable : Patchbay_signal.cable) ->
              Option.is_none (Patchbay_signal.slack_mentions cable.filter))

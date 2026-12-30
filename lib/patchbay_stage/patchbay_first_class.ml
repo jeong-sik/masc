@@ -115,7 +115,7 @@ type module_addr =
   | Mod_goal of goal_scope
   | Mod_tasks
   | Mod_verifier
-  | Mod_fusion of slug
+  | Mod_panel of slug
   | Mod_board of board_scope
   | Mod_schedule of string
   | Mod_addon of { run_id : string; installation_id : string }
@@ -160,7 +160,7 @@ let module_addr_to_string = function
   | Mod_goal (Specific_goal gid) -> "goal:" ^ gid
   | Mod_tasks -> "domain:tasks"
   | Mod_verifier -> "domain:verifier"
-  | Mod_fusion id -> "fusion:" ^ id
+  | Mod_panel id -> "panel:" ^ id
   | Mod_board All_boards -> "domain:board"
   | Mod_board (Sub_board sb) -> "board:" ^ sb
   | Mod_schedule id -> "schedule:" ^ schedule_component id
@@ -174,7 +174,7 @@ let module_addr_to_string = function
 let schedule_id_of_module_addr = function
   | Mod_schedule id -> Some id
   | Mod_keeper _ | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier
-  | Mod_fusion _ | Mod_board _ | Mod_addon _ | Mod_tool _ | Mod_utility _
+  | Mod_panel _ | Mod_board _ | Mod_addon _ | Mod_tool _ | Mod_utility _
   | Mod_walk _ ->
       None
 
@@ -195,10 +195,10 @@ let parse_module_addr raw =
       Result.map
         (fun v -> Mod_goal (Specific_goal v))
         (goal_component gid)
-  | Some ("fusion", fid) ->
+  | Some ("panel", fid) ->
       Result.map_error
         (fun e -> "invalid panel id: " ^ e)
-        (Result.map (fun s -> Mod_fusion s) (validate_slug fid))
+        (Result.map (fun s -> Mod_panel s) (validate_slug fid))
   | Some ("board", sb) ->
       Result.map_error
         (fun e -> "invalid sub-board slug: " ^ e)
@@ -250,7 +250,7 @@ let parse_module_addr raw =
       Error (Printf.sprintf "unknown module address prefix '%s'" prefix)
 
 let is_output_only_addr = function
-  | Mod_keeper _ | Mod_group _ | Mod_fusion _ | Mod_addon _ | Mod_utility _
+  | Mod_keeper _ | Mod_group _ | Mod_panel _ | Mod_addon _ | Mod_utility _
   | Mod_walk _ ->
       false
   | Mod_goal _
@@ -263,7 +263,7 @@ let is_output_only_addr = function
 
 type utility_kind =
   | Util_gate
-  | Util_fusion_seat
+  | Util_panel_seat
   | Util_switch of string list
 
 type out_port =
@@ -302,8 +302,8 @@ type out_port =
   | Out_goal_paused
   | Out_goal_dropped
   | Out_goal_criterion_reviewed
-  | Out_fusion_settled
-  | Out_fusion_degraded
+  | Out_panel_settled
+  | Out_panel_degraded
   | Out_board_post_published
   | Out_board_comment_published
   | Out_board_upvoted
@@ -353,8 +353,8 @@ let out_port_to_string = function
   | Out_goal_paused -> "paused"
   | Out_goal_dropped -> "dropped"
   | Out_goal_criterion_reviewed -> "criterion_reviewed"
-  | Out_fusion_settled -> "settled"
-  | Out_fusion_degraded -> "degraded"
+  | Out_panel_settled -> "settled"
+  | Out_panel_degraded -> "degraded"
   | Out_board_post_published -> "post_published"
   | Out_board_comment_published -> "comment_published"
   | Out_board_upvoted -> "upvoted"
@@ -380,7 +380,7 @@ type payload_ref_kind =
   | Verification_ref
   | Addon_output_ref
   | Board_post_ref
-  | Fusion_run_ref
+  | Panel_run_ref
   | Schedule_occurrence_ref
   | Walk_result_ref
   | Check_ref
@@ -395,7 +395,7 @@ let all_payload_ref_kinds =
     Addon_output_ref;
     Board_post_ref;
 
-    Fusion_run_ref;
+    Panel_run_ref;
     Schedule_occurrence_ref;
     Walk_result_ref;
     Check_ref;
@@ -407,7 +407,7 @@ let payload_ref_kind_to_string = function
   | Verification_ref -> "verification"
   | Addon_output_ref -> "addon_output"
   | Board_post_ref -> "board_post"
-  | Fusion_run_ref -> "fusion_run"
+  | Panel_run_ref -> "panel_run"
   | Schedule_occurrence_ref -> "schedule_occurrence"
   | Walk_result_ref -> "walk_result"
   | Check_ref -> "check"
@@ -418,7 +418,7 @@ let payload_ref_kind_of_string = function
   | "verification" -> Some Verification_ref
   | "addon_output" -> Some Addon_output_ref
   | "board_post" -> Some Board_post_ref
-  | "fusion_run" -> Some Fusion_run_ref
+  | "panel_run" -> Some Panel_run_ref
   | "schedule_occurrence" -> Some Schedule_occurrence_ref
   | "walk_result" -> Some Walk_result_ref
   | "check" -> Some Check_ref
@@ -456,7 +456,7 @@ let produced_ref_kinds = function
   | Out_goal_dropped
   | Out_goal_criterion_reviewed ->
       [ Goal_ref ]
-  | Out_fusion_settled | Out_fusion_degraded -> [ Fusion_run_ref ]
+  | Out_panel_settled | Out_panel_degraded -> [ Panel_run_ref ]
   | Out_schedule_tick -> [ Schedule_occurrence_ref ]
   | Out_board_post_published | Out_board_comment_published | Out_board_upvoted ->
       [ Board_post_ref ]
@@ -494,7 +494,7 @@ type in_port =
   | In_group_route_owner
   | In_group_broadcast
   | In_group_quorum of int
-  | In_fusion_deliberate
+  | In_panel_deliberate
   | In_addon_refresh
   | In_addon_act of string
   | In_utility_trigger
@@ -510,7 +510,7 @@ let in_port_to_string = function
   | In_group_route_owner -> "route_owner"
   | In_group_broadcast -> "broadcast"
   | In_group_quorum k -> Printf.sprintf "quorum:%d" k
-  | In_fusion_deliberate -> "deliberate"
+  | In_panel_deliberate -> "deliberate"
   | In_addon_refresh -> "refresh"
   | In_addon_act id -> "act:" ^ id
   | In_utility_trigger -> "trigger"
@@ -529,7 +529,7 @@ let port_authority = function
      action or a deliberation acts on it. A cable into a call's run
      lets a judge answer where the operator's Gate would (RFC
      a-patch-chooses-what-sits-in-an-agent-core-hook §2.3). *)
-  | In_addon_act _ | In_fusion_deliberate | In_walk_run | In_tool_run ->
+  | In_addon_act _ | In_panel_deliberate | In_walk_run | In_tool_run ->
       Operator_patch
   (* A connector turn lets a person outside masc open the Keeper's turn, and a
      connector reply speaks for the Keeper to that person. Whose Keeper it is
@@ -552,7 +552,7 @@ let requires_operator_authority_in_port port =
 let required_refs_of_in_port = function
   | In_group_route_owner -> Req_all_of [ Task_ref ]
   (* A walk reads the record its event points at, as a deliberation does. *)
-  | In_fusion_deliberate | In_walk_run -> Req_at_least_one_of all_payload_ref_kinds
+  | In_panel_deliberate | In_walk_run -> Req_at_least_one_of all_payload_ref_kinds
   | In_keeper_inbox
   | In_group_dispatch_one
   | In_group_broadcast
@@ -704,13 +704,13 @@ let parse_out_port_for_owner owner port_raw =
         | other ->
             Error
               (Printf.sprintf "domain:verifier does not expose out.%s" other))
-    | Mod_fusion _ -> (
+    | Mod_panel _ -> (
         match port_raw with
         | "all" -> Ok Out_all
-        | "settled" -> Ok Out_fusion_settled
-        | "degraded" -> Ok Out_fusion_degraded
+        | "settled" -> Ok Out_panel_settled
+        | "degraded" -> Ok Out_panel_degraded
         | other ->
-            Error (Printf.sprintf "fusion does not expose out.%s" other))
+            Error (Printf.sprintf "panel does not expose out.%s" other))
     | Mod_board _ -> (
         match port_raw with
         | "all" -> Ok Out_all
@@ -803,12 +803,12 @@ let parse_in_port_for_target target port_raw =
                   (parse_strict_positive_int raw_k)
             | None ->
                 Error (Printf.sprintf "group does not expose in.%s" other)))
-    | Mod_fusion _ -> (
+    | Mod_panel _ -> (
         match port_raw with
-        | "deliberate" -> Ok In_fusion_deliberate
+        | "deliberate" -> Ok In_panel_deliberate
         | other ->
             Error
-              (Printf.sprintf "fusion only exposes in.deliberate, got in.%s"
+              (Printf.sprintf "panel only exposes in.deliberate, got in.%s"
                  other))
     | Mod_addon _ -> (
         if String.equal port_raw "refresh" then
@@ -968,7 +968,7 @@ let validate_addr_idents = function
   | Mod_goal All_goals
   | Mod_tasks
   | Mod_verifier
-  | Mod_fusion _
+  | Mod_panel _
   | Mod_board All_boards
   | Mod_board (Sub_board _)
   | Mod_utility _
@@ -1027,8 +1027,8 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_paused
         | Out_goal_dropped
         | Out_goal_criterion_reviewed
-        | Out_fusion_settled
-        | Out_fusion_degraded
+        | Out_panel_settled
+        | Out_panel_degraded
         | Out_board_post_published
         | Out_board_comment_published
         | Out_board_upvoted
@@ -1075,8 +1075,8 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_paused
         | Out_goal_dropped
         | Out_goal_criterion_reviewed
-        | Out_fusion_settled
-        | Out_fusion_degraded
+        | Out_panel_settled
+        | Out_panel_degraded
         | Out_board_post_published
         | Out_board_comment_published
         | Out_board_upvoted
@@ -1123,8 +1123,8 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_verdict_rejected
         | Out_verdict_stopped
         | Out_group_all_idle
-        | Out_fusion_settled
-        | Out_fusion_degraded
+        | Out_panel_settled
+        | Out_panel_degraded
         | Out_board_post_published
         | Out_board_comment_published
         | Out_board_upvoted
@@ -1175,8 +1175,8 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_paused
         | Out_goal_dropped
         | Out_goal_criterion_reviewed
-        | Out_fusion_settled
-        | Out_fusion_degraded
+        | Out_panel_settled
+        | Out_panel_degraded
         | Out_board_post_published
         | Out_board_comment_published
         | Out_board_upvoted
@@ -1226,8 +1226,8 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_paused
         | Out_goal_dropped
         | Out_goal_criterion_reviewed
-        | Out_fusion_settled
-        | Out_fusion_degraded
+        | Out_panel_settled
+        | Out_panel_degraded
         | Out_board_post_published
         | Out_board_comment_published
         | Out_board_upvoted
@@ -1252,9 +1252,9 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_check_invalid ->
             incompat j.owner
               (Printf.sprintf "domain:verifier does not expose out.%s" port_s))
-    | Mod_fusion _ -> (
+    | Mod_panel _ -> (
         match j.port with
-        | Out_all | Out_fusion_settled | Out_fusion_degraded -> []
+        | Out_all | Out_panel_settled | Out_panel_degraded -> []
         | Out_turn_closed
         | Out_approval_requested
         | Out_approval_approved
@@ -1300,7 +1300,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_check_failed
         | Out_check_stopped
         | Out_check_invalid ->
-            incompat j.owner (Printf.sprintf "fusion does not expose out.%s" port_s))
+            incompat j.owner (Printf.sprintf "panel does not expose out.%s" port_s))
     | Mod_board _ -> (
         match j.port with
         | Out_all
@@ -1331,8 +1331,8 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_paused
         | Out_goal_dropped
         | Out_goal_criterion_reviewed
-        | Out_fusion_settled
-        | Out_fusion_degraded
+        | Out_panel_settled
+        | Out_panel_degraded
         | Out_schedule_tick
         | Out_addon_output _
         | Out_addon_action_completed _
@@ -1379,8 +1379,8 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_paused
         | Out_goal_dropped
         | Out_goal_criterion_reviewed
-        | Out_fusion_settled
-        | Out_fusion_degraded
+        | Out_panel_settled
+        | Out_panel_degraded
         | Out_board_post_published
         | Out_board_comment_published
         | Out_board_upvoted
@@ -1435,8 +1435,8 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_paused
         | Out_goal_dropped
         | Out_goal_criterion_reviewed
-        | Out_fusion_settled
-        | Out_fusion_degraded
+        | Out_panel_settled
+        | Out_panel_degraded
         | Out_board_post_published
         | Out_board_comment_published
         | Out_board_upvoted
@@ -1484,8 +1484,8 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_paused
         | Out_goal_dropped
         | Out_goal_criterion_reviewed
-        | Out_fusion_settled
-        | Out_fusion_degraded
+        | Out_panel_settled
+        | Out_panel_degraded
         | Out_board_post_published
         | Out_board_comment_published
         | Out_board_upvoted
@@ -1537,8 +1537,8 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
             | Out_goal_paused
             | Out_goal_dropped
             | Out_goal_criterion_reviewed
-            | Out_fusion_settled
-            | Out_fusion_degraded
+            | Out_panel_settled
+            | Out_panel_degraded
             | Out_board_post_published
             | Out_board_comment_published
             | Out_board_upvoted
@@ -1564,7 +1564,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Some decls -> (
             match find_utility decls uid with
             | None -> [ Undeclared_utility { utility_id = uid } ]
-            | Some (Util_gate | Util_fusion_seat) -> (
+            | Some (Util_gate | Util_panel_seat) -> (
                 match j.port with
                 | Out_utility_fire -> []
                 | Out_all
@@ -1591,8 +1591,8 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
                 | Out_goal_paused
                 | Out_goal_dropped
                 | Out_goal_criterion_reviewed
-                | Out_fusion_settled
-                | Out_fusion_degraded
+                | Out_panel_settled
+                | Out_panel_degraded
                 | Out_board_post_published
                 | Out_board_comment_published
                 | Out_board_upvoted
@@ -1654,8 +1654,8 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
                 | Out_goal_paused
                 | Out_goal_dropped
                 | Out_goal_criterion_reviewed
-                | Out_fusion_settled
-                | Out_fusion_degraded
+                | Out_panel_settled
+                | Out_panel_degraded
                 | Out_board_post_published
                 | Out_board_comment_published
                 | Out_board_upvoted
@@ -1712,8 +1712,8 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_paused
         | Out_goal_dropped
         | Out_goal_criterion_reviewed
-        | Out_fusion_settled
-        | Out_fusion_degraded
+        | Out_panel_settled
+        | Out_panel_degraded
         | Out_board_post_published
         | Out_board_comment_published
         | Out_board_upvoted
@@ -1751,7 +1751,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
         | In_group_route_owner
         | In_group_broadcast
         | In_group_quorum _
-        | In_fusion_deliberate
+        | In_panel_deliberate
         | In_addon_refresh
         | In_addon_act _
         | In_utility_trigger
@@ -1764,7 +1764,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
         | In_group_quorum k ->
             if k < 1 then [ Invalid_quorum { required = k } ] else []
         | In_keeper_inbox
-        | In_fusion_deliberate
+        | In_panel_deliberate
         | In_addon_refresh
         | In_addon_act _
         | In_utility_trigger
@@ -1774,9 +1774,9 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
         | In_walk_run ->
             incompat j.target
               (Printf.sprintf "group does not expose in.%s" port_s))
-    | Mod_fusion _ -> (
+    | Mod_panel _ -> (
         match j.port with
-        | In_fusion_deliberate -> []
+        | In_panel_deliberate -> []
         | In_keeper_inbox
         | In_group_dispatch_one
         | In_group_route_owner
@@ -1790,7 +1790,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
         | In_connector_turn
         | In_walk_run ->
             incompat j.target
-              (Printf.sprintf "fusion only exposes in.deliberate, got in.%s"
+              (Printf.sprintf "panel only exposes in.deliberate, got in.%s"
                  port_s))
     | Mod_addon _ -> (
         match j.port with
@@ -1801,7 +1801,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
         | In_group_route_owner
         | In_group_broadcast
         | In_group_quorum _
-        | In_fusion_deliberate
+        | In_panel_deliberate
         | In_utility_trigger
         | In_connector_reply
         | In_tool_run
@@ -1821,7 +1821,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
             | In_group_route_owner
             | In_group_broadcast
             | In_group_quorum _
-            | In_fusion_deliberate
+            | In_panel_deliberate
             | In_addon_refresh
             | In_addon_act _
             | In_connector_reply
@@ -1833,7 +1833,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
         | Some decls -> (
             match find_utility decls uid with
             | None -> [ Undeclared_utility { utility_id = uid } ]
-            | Some (Util_gate | Util_switch _ | Util_fusion_seat) -> (
+            | Some (Util_gate | Util_switch _ | Util_panel_seat) -> (
                 match j.port with
                 | In_utility_trigger -> []
                 | In_keeper_inbox
@@ -1841,7 +1841,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
                 | In_group_route_owner
                 | In_group_broadcast
                 | In_group_quorum _
-                | In_fusion_deliberate
+                | In_panel_deliberate
                 | In_addon_refresh
                 | In_addon_act _
                 | In_connector_reply
@@ -1860,7 +1860,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
         | In_group_route_owner
         | In_group_broadcast
         | In_group_quorum _
-        | In_fusion_deliberate
+        | In_panel_deliberate
         | In_addon_refresh
         | In_addon_act _
         | In_utility_trigger
@@ -1893,13 +1893,13 @@ let requires_keeper_inbox (jack : out_jack) =
 let is_keeper_inbox (jack : in_jack) =
   match jack.target with
   | Mod_keeper _ -> equal_in_port jack.port In_keeper_inbox
-  | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _
+  | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_panel _
   | Mod_board _ | Mod_schedule _ | Mod_addon _ | Mod_tool _ | Mod_utility _
   | Mod_walk _ -> false
 
 let addon_installation_id = function
   | Mod_addon { installation_id; _ } -> Some installation_id
-  | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _
+  | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_panel _
   | Mod_board _ | Mod_schedule _ | Mod_keeper _ | Mod_tool _ | Mod_utility _
   | Mod_walk _ -> None
 
@@ -1914,7 +1914,7 @@ let allows_steer (source : out_jack) (destination : in_jack) =
   | Out_goal_phase_changed | Out_goal_executing | Out_goal_verifying
   | Out_goal_awaiting_confirmation | Out_goal_completed | Out_goal_blocked
   | Out_goal_paused | Out_goal_dropped | Out_goal_criterion_reviewed
-  | Out_fusion_settled | Out_fusion_degraded | Out_board_post_published
+  | Out_panel_settled | Out_panel_degraded | Out_board_post_published
   | Out_board_comment_published | Out_board_upvoted | Out_schedule_tick
   | Out_addon_action_completed _ | Out_tool_called | Out_tool_succeeded
   | Out_tool_failed | Out_utility_fire | Out_switch_branch _
@@ -1939,7 +1939,7 @@ let path_source_of_port = function
   | Out_verdict_stopped | Out_group_all_idle | Out_goal_phase_changed
   | Out_goal_executing | Out_goal_verifying | Out_goal_awaiting_confirmation
   | Out_goal_completed | Out_goal_blocked | Out_goal_paused | Out_goal_dropped
-  | Out_goal_criterion_reviewed | Out_fusion_settled | Out_fusion_degraded
+  | Out_goal_criterion_reviewed | Out_panel_settled | Out_panel_degraded
   | Out_board_post_published | Out_board_comment_published | Out_board_upvoted
   | Out_schedule_tick | Out_addon_output _ | Out_addon_action_completed _
   | Out_tool_called | Out_tool_succeeded | Out_tool_failed | Out_utility_fire
@@ -1982,7 +1982,7 @@ let is_tool_source port =
 let is_connector_target = function
   | In_connector_turn | In_connector_reply -> true
   | In_keeper_inbox | In_group_dispatch_one | In_group_route_owner
-  | In_group_broadcast | In_group_quorum _ | In_fusion_deliberate
+  | In_group_broadcast | In_group_quorum _ | In_panel_deliberate
   | In_addon_refresh | In_addon_act _ | In_utility_trigger | In_walk_run
   | In_tool_run ->
       false
@@ -2086,7 +2086,7 @@ let validate_cable_payload_refs (from_jack : out_jack) (to_jack : in_jack) =
 (* The path that names a cycle starts at its least node. *)
 type turnless_node =
   | Turnless_addon of { run_id : string; installation_id : string }
-  | Turnless_fusion of { patch_id : string; preset : slug }
+  | Turnless_panel of { patch_id : string; preset : slug }
   | Turnless_utility of { patch_id : string; utility_id : slug }
   | Turnless_walk of { patch_id : string; walk_id : slug }
 [@@deriving eq, ord]
@@ -2100,7 +2100,7 @@ let turnless_node_label ~multi_patch =
   | Turnless_utility { patch_id; utility_id } -> "utility:" ^ local patch_id utility_id
   | Turnless_addon { run_id; installation_id } ->
       module_addr_to_string (Mod_addon { run_id; installation_id })
-  | Turnless_fusion { patch_id; preset } -> "fusion:" ^ local patch_id preset
+  | Turnless_panel { patch_id; preset } -> "panel:" ^ local patch_id preset
   | Turnless_walk { patch_id; walk_id } -> "walk:" ^ local patch_id walk_id
 
 module Turnless_key = struct
@@ -2116,7 +2116,7 @@ let turnless_node_of_addr ~patch_id = function
   | Mod_utility uid -> Some (Turnless_utility { patch_id; utility_id = uid })
   | Mod_addon { run_id; installation_id } ->
       Some (Turnless_addon { run_id; installation_id })
-  | Mod_fusion preset -> Some (Turnless_fusion { patch_id; preset })
+  | Mod_panel preset -> Some (Turnless_panel { patch_id; preset })
   | Mod_walk wid -> Some (Turnless_walk { patch_id; walk_id = wid })
   | Mod_keeper _
   | Mod_group _
@@ -2203,7 +2203,7 @@ let cycle_error_to_string = function
   | Turnless_async_cycle { patch_ids; path } ->
       let ids_s = quoted_patch_ids patch_ids in
       Printf.sprintf
-        "turnless async cycle across patch(es) %s (add-ons, Fusions and walks only, no Keeper turn on it): %s"
+        "turnless async cycle across patch(es) %s (add-ons, panels and walks only, no Keeper turn on it): %s"
         ids_s (String.concat " -> " path)
 
 type patch_edges = {
@@ -2301,7 +2301,7 @@ let validate_turnless_cycles entries =
           match u with
           | Turnless_utility _ ->
               Some (Combinational_utility_cycle { patch_ids = pids; path })
-          | Turnless_addon _ | Turnless_fusion _ | Turnless_walk _ ->
+          | Turnless_addon _ | Turnless_panel _ | Turnless_walk _ ->
               Some (Turnless_async_cycle { patch_ids = pids; path }))
         else
           None
@@ -2324,7 +2324,7 @@ let validate_turnless_cycles entries =
         let has_async =
           List.exists
             (function
-              | Turnless_addon _ | Turnless_fusion _ | Turnless_walk _ -> true
+              | Turnless_addon _ | Turnless_panel _ | Turnless_walk _ -> true
               | Turnless_utility _ -> false)
             witness
         in

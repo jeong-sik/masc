@@ -56,7 +56,7 @@ let woken effects =
       | E.Withheld_from_keeper _ | E.Withheld_goal_links_unread _
       | E.Withheld_delivery_unread _ | E.Withheld_no_member _ | E.Withheld_loop _ | E.Withheld_quorum_short _
       | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _ | E.Trigger_addon_refresh _
-      | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ | E.Trigger_patch_walk _ ->
+      | E.Trigger_addon_act _ | E.Trigger_panel_deliberate _ | E.Trigger_patch_walk _ ->
           None)
     effects
   |> List.sort compare
@@ -78,7 +78,7 @@ let short_quorums effects =
       | E.Wake_keeper _ | E.Withheld_from_keeper _
       | E.Withheld_goal_links_unread _ | E.Withheld_delivery_unread _ | E.Withheld_no_member _
       | E.Withheld_loop _ | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _ | E.Trigger_addon_refresh _
-      | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ | E.Trigger_patch_walk _ ->
+      | E.Trigger_addon_act _ | E.Trigger_panel_deliberate _ | E.Trigger_patch_walk _ ->
           None)
     effects
 
@@ -90,7 +90,7 @@ let unread_gates effects =
       | E.Withheld_goal_links_unread _ | E.Withheld_delivery_unread _ | E.Withheld_no_member _
       | E.Withheld_loop _ | E.Withheld_quorum_short _ | E.Withheld_gate_shut _
       | E.Passed_on _ | E.Trigger_addon_refresh _ | E.Trigger_addon_act _
-      | E.Trigger_fusion_deliberate _ | E.Trigger_patch_walk _ ->
+      | E.Trigger_panel_deliberate _ | E.Trigger_patch_walk _ ->
           None)
     effects
 
@@ -103,7 +103,7 @@ let shut_gates effects =
       | E.Withheld_goal_links_unread _ | E.Withheld_delivery_unread _ | E.Withheld_no_member _
       | E.Withheld_loop _ | E.Withheld_quorum_short _ | E.Withheld_gate_unread _
       | E.Passed_on _ | E.Trigger_addon_refresh _ | E.Trigger_addon_act _
-      | E.Trigger_fusion_deliberate _ | E.Trigger_patch_walk _ ->
+      | E.Trigger_panel_deliberate _ | E.Trigger_patch_walk _ ->
           None)
     effects
 
@@ -116,7 +116,7 @@ let passed_on effects =
       | E.Withheld_goal_links_unread _ | E.Withheld_delivery_unread _ | E.Withheld_no_member _
       | E.Withheld_loop _ | E.Withheld_quorum_short _ | E.Withheld_gate_unread _
       | E.Withheld_gate_shut _ | E.Trigger_addon_refresh _
-      | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ | E.Trigger_patch_walk _ ->
+      | E.Trigger_addon_act _ | E.Trigger_panel_deliberate _ | E.Trigger_patch_walk _ ->
           None)
     effects
 
@@ -232,7 +232,7 @@ let without_a_member effects =
       | E.Wake_keeper _ | E.Withheld_from_keeper _ | E.Withheld_goal_links_unread _
       | E.Withheld_delivery_unread _ | E.Withheld_loop _ | E.Withheld_quorum_short _
       | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _ | E.Trigger_addon_refresh _
-      | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ | E.Trigger_patch_walk _ -> false)
+      | E.Trigger_addon_act _ | E.Trigger_panel_deliberate _ | E.Trigger_patch_walk _ -> false)
     effects
 
 let test_a_cable_chooses_among_the_members_it_names () =
@@ -296,7 +296,7 @@ let test_an_unread_member_that_is_not_named_holds_nothing_back () =
         | E.Wake_keeper _ | E.Withheld_from_keeper _ | E.Withheld_goal_links_unread _
         | E.Withheld_no_member _ | E.Withheld_loop _ | E.Withheld_quorum_short _
         | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _ | E.Trigger_addon_refresh _
-        | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ | E.Trigger_patch_walk _ -> false)
+        | E.Trigger_addon_act _ | E.Trigger_panel_deliberate _ | E.Trigger_patch_walk _ -> false)
       effects
   in
   Alcotest.(check bool) "a named Keeper may still fill the seat" true (waits (send "design"));

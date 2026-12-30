@@ -3,18 +3,18 @@ module Patch_store = Patchbay_patch_store
 type utility_kind =
   | Utility_gate
   | Utility_switch
-  | Utility_fusion_input | Utility_fusion_panel | Utility_fusion_judge
-  | Utility_fusion_final | Utility_fusion_output
+  | Utility_panel_input | Utility_panel_answer | Utility_panel_judge
+  | Utility_panel_final | Utility_panel_output
 [@@deriving enumerate]
 
 let utility_kind_name = function
   | Utility_gate -> "GATE"
   | Utility_switch -> "SWITCH"
-  | Utility_fusion_input -> "FUSION_INPUT"
-  | Utility_fusion_panel -> "FUSION_PANEL"
-  | Utility_fusion_judge -> "FUSION_JUDGE"
-  | Utility_fusion_final -> "FUSION_FINAL"
-  | Utility_fusion_output -> "FUSION_OUTPUT"
+  | Utility_panel_input -> "PANEL_INPUT"
+  | Utility_panel_answer -> "PANEL_ANSWER"
+  | Utility_panel_judge -> "PANEL_JUDGE"
+  | Utility_panel_final -> "PANEL_FINAL"
+  | Utility_panel_output -> "PANEL_OUTPUT"
 
 type lane_archetype =
   | Lane_goal
@@ -48,8 +48,8 @@ type model_seat = {
 type utility_view = {
   utility_id : string;
   utility_kind : utility_kind;
-  fusion_preset : string option;
-  fusion_member : string option;
+  panel_preset : string option;
+  panel_member : string option;
   model_seat : model_seat option;
   utility_gate : string option;
   branches : switch_branch_view list;
@@ -89,7 +89,7 @@ type module_kind =
   | Module_goal
   | Module_tasks
   | Module_verifier
-  | Module_fusion
+  | Module_panel
   | Module_board
   | Module_schedule
   | Module_addon
@@ -104,7 +104,7 @@ let module_kind_name = function
   | Module_goal -> "GOAL"
   | Module_tasks -> "TASKS"
   | Module_verifier -> "VERIFIER"
-  | Module_fusion -> "FUSION"
+  | Module_panel -> "PANEL"
   | Module_board -> "BOARD"
   | Module_schedule -> "SCHEDULE"
   | Module_addon -> "ADDON"
@@ -118,7 +118,7 @@ let module_kind_of_addr = function
   | Patchbay_first_class.Mod_goal _ -> Module_goal
   | Patchbay_first_class.Mod_tasks -> Module_tasks
   | Patchbay_first_class.Mod_verifier -> Module_verifier
-  | Patchbay_first_class.Mod_fusion _ -> Module_fusion
+  | Patchbay_first_class.Mod_panel _ -> Module_panel
   | Patchbay_first_class.Mod_board _ -> Module_board
   | Patchbay_first_class.Mod_schedule _ -> Module_schedule
   | Patchbay_first_class.Mod_addon _ -> Module_addon
@@ -361,23 +361,23 @@ let project_patch ~installed ~all_patches ~(passages : Graphql_cable_passages.pa
       (fun (utility_slug, spec) ->
         let utility_id = Patchbay_first_class.slug_to_string utility_slug in
         match spec with
-        | `Fusion_seat (seat : Patchbay_panel.t) ->
-            let utility_kind, fusion_member, model_seat =
+        | `Panel_seat (seat : Patchbay_panel.t) ->
+            let utility_kind, panel_member, model_seat =
               match seat.role with
-              | Input -> Utility_fusion_input, None, None
+              | Input -> Utility_panel_input, None, None
               | Panel (id, model) ->
-                  Utility_fusion_panel, Some id, Some { model; min_answered = None }
+                  Utility_panel_answer, Some id, Some { model; min_answered = None }
               | First_judge (id, model) ->
-                  Utility_fusion_judge, Some id, Some { model; min_answered = None }
+                  Utility_panel_judge, Some id, Some { model; min_answered = None }
               | Final_judge (model, minimum) ->
-                  Utility_fusion_final, None, Some { model; min_answered = Some minimum }
-              | Output -> Utility_fusion_output, None, None
+                  Utility_panel_final, None, Some { model; min_answered = Some minimum }
+              | Output -> Utility_panel_output, None, None
             in
             {
               utility_id;
               utility_kind;
-              fusion_preset = Some (Patchbay_first_class.slug_to_string seat.preset);
-              fusion_member;
+              panel_preset = Some (Patchbay_first_class.slug_to_string seat.preset);
+              panel_member;
               model_seat;
               utility_gate = None;
               branches = [];
@@ -386,8 +386,8 @@ let project_patch ~installed ~all_patches ~(passages : Graphql_cable_passages.pa
             {
               utility_id;
               utility_kind = Utility_gate;
-              fusion_preset = None;
-              fusion_member = None;
+              panel_preset = None;
+              panel_member = None;
               model_seat = None;
               utility_gate = Some (Patchbay_toml.gate_to_string cond);
               branches = [];
@@ -405,8 +405,8 @@ let project_patch ~installed ~all_patches ~(passages : Graphql_cable_passages.pa
             {
               utility_id;
               utility_kind = Utility_switch;
-              fusion_preset = None;
-              fusion_member = None;
+              panel_preset = None;
+              panel_member = None;
               model_seat = None;
               utility_gate = None;
               branches;

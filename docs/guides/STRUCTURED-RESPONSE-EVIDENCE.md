@@ -1,6 +1,6 @@
-# Inspect a failed Vision or Fusion structured response
+# Inspect a failed vision or panel structured response
 
-Failures of a model that reads images and Fusion judge parser failures retain a
+Failures of a model that reads images and panel judge parser failures retain a
 private record after the actual response arrives. The failure remains a failure;
 recording evidence does not dispatch another request or relax validation.
 
@@ -14,13 +14,13 @@ private record commits. Inspect that exact file under the receiving workspace:
 Each record includes what was called (`runtime_id`: the account and the step),
 its place among the tries, a unique parser-owner invocation, and the original
 bounded parser detail and response preview. Vision also retains its supplied parent tool-call and trace IDs.
-The parser invocation is separate from an SDK run ID. Fusion's failed seat
+The parser invocation is separate from an SDK run ID. A panel's failed seat
 attempt retains the public error reference, including when a later step
 succeeds; concurrent invocations use separate record IDs.
 
 `raw_len` counts the full original response bytes. The preview and parser
 detail use Agent Core's 4 KiB evidence bound, ending before a UTF-8 character
-crosses that boundary. For fenced Fusion output, evidence is the original
+crosses that boundary. For fenced panel output, evidence is the original
 response before fence removal. SDK structured failures keep their original
 bounded preview and original byte count. Public error text contains neither
 the model output nor the parser's input-dependent detail.

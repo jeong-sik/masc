@@ -82,7 +82,7 @@ type Tone = 'ok' | 'info' | 'warn' | 'err'
 
 /**
  * What the cable runs into, as its log names a delivery. A Gate or a Switch takes nothing: its line says the event
- * went on through it. A cable into a Fusion seat leaves no line, so it needs no word of its own here.
+ * went on through it. A cable into a panel seat leaves no line, so it needs no word of its own here.
  */
 export type CablePassageEnd = 'condition' | 'receiver'
 

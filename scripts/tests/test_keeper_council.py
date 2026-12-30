@@ -44,10 +44,10 @@ def patchbay() -> dict:
         "groups": [{"id": "team", "members": [{"name": n} for n in brief()["assignments"]]}],
         "patches": [{"id": "team", "revision": "r1", "enabled": True, "cables": [
             {"id": "review", "fromJack": "board:review.out.post_published",
-             "toJack": "fusion:debate.in.deliberate", "fromJackProduced": True},
-            {"id": "done", "fromJack": "fusion:debate.out.settled",
+             "toJack": "panel:debate.in.deliberate", "fromJackProduced": True},
+            {"id": "done", "fromJack": "panel:debate.out.settled",
              "toJack": "keeper:ops.in.inbox", "fromJackProduced": True},
-            {"id": "failed", "fromJack": "fusion:debate.out.degraded",
+            {"id": "failed", "fromJack": "panel:debate.out.degraded",
              "toJack": "keeper:planner.in.inbox", "fromJackProduced": True},
         ]}],
     }
@@ -75,7 +75,7 @@ class Workspace:
         self.comment = {"postId": "p-review", "author": "ops", "parent": None, "commentId": "c-final",
                         "createdAtIso": "2026-03-02T00:01:00Z", "content": "Switch off writes"}
         self.identity = sha256(b"4:team6:review6:debate8:p-review5:evt-1").hexdigest()
-        self.run = "patchbay-fusion:" + self.identity
+        self.run = "patchbay-panel:" + self.identity
         self.missing: str | None = None
 
     def wiring(self, spec: dict) -> dict:
@@ -143,24 +143,22 @@ class Workspace:
         post = self.published[0]
         actor = "planner" if failed else "ops"
         post["comments"] = [{**self.comment, "author": actor}]
-        token = {"input_tokens": 9, "output_tokens": 2}
-        seat = token if version == 1 else reported(9, 2)
+        seat = reported(9, 2)
         charges = {"panel": [["Answered", {"usage": seat}]],
-                   "judges": [["Synthesized", {"usage": seat}]], "judge_usage": seat}
-        if version == 2:
-            charges["panel_usage"] = seat
+                   "judges": [["Synthesized", {"usage": seat}]], "judge_usage": seat,
+                   "panel_usage": seat}
         answer = {"kind": "settled_evidence", "evidence": {
             "question": f"New post\n\nBoard post p-review by {author}: C-1\n" + post["body"] + extra,
             "seat_routes": [],
             "judge": ["Ok", {"resolved_answer": "hold"}],
             **charges, **(usage or {})}}
-        evidence = root / "fusion/evidence" / (self.run + ".json")
+        evidence = root / "panel/evidence" / (self.run + ".json")
         fixture(evidence, {"schema_version": version, "run_id": self.run, "preset": "debate",
                            "target": {"kind": "patchbay_signal_target", "patch_id": "team",
                                       "cable_id": "review"},
                            "body": {"kind": "degraded_terminal", "reason": {"kind": "invalid_seat_graph"}}
                            if failed else answer})
-        fixture(root / "patchbay/fusion-receipts" / (self.identity + ".json"), {
+        fixture(root / "patchbay/panel-receipts" / (self.identity + ".json"), {
             "event_id": "evt-1", "schema_version": 2, "request_id": self.run, "preset_slug": "debate", "patch_id": "team", "cable_id": "review",
             "subject_key": "p-review", "phase": {"state": "emitted", "port": "degraded" if failed else "settled",
             "evidence_revision_digest": sha256(evidence.read_bytes()).hexdigest()}})
@@ -171,7 +169,7 @@ class Workspace:
                                       "parent_id": None, "author": actor}})
         fixture(root / "keepers" / actor / "turns.jsonl", {
             "line": "opened", "turn_ref": actor + "#2", "at": 1772409640,
-            "stimuli": [{"kind": "patchbay_event", "event": "pb-fusion-" + self.identity}]},
+            "stimuli": [{"kind": "patchbay_event", "event": "pb-panel-" + self.identity}]},
             {"line": "closed", "turn": 0, "outcome": "completed", "at": 1772409670})
         rows = [{"agent": n, "trace_id": n, "keeper_turn_id": t, "model": "m", **token,
                  "usage_projection": "resolved_delta", "usage_missing": False, "usage_trust": "trusted",
@@ -231,7 +229,7 @@ class CouncilTest(unittest.TestCase):
         self.assertEqual(result["measurement"]["reported_tokens"], {"input_tokens": 54, "output_tokens": 12})
         self.assertEqual(result["measurement"]["first_round_seconds"], 20)
         self.assertEqual(result["measurement"]["handoff_seconds"], 5)
-        self.assertEqual(result["measurement"]["fusion_and_delivery_seconds"], 15)
+        self.assertEqual(result["measurement"]["panel_and_delivery_seconds"], 15)
         self.assertEqual(result["measurement"]["report_seconds"], 20)
         self.assertEqual(result["measurement"]["seconds_to_comment"], 60)
         self.assertEqual(result["verdict"]["changes"], verdict()["changes"])
@@ -305,7 +303,7 @@ class CouncilTest(unittest.TestCase):
             case.close(verdict())
         report = case.close({**verdict(), "outcome": "degraded", "summary": "No conclusion",
                              "changes": [], "new_findings": []})
-        self.assertEqual(report["fusion"]["reason"], "invalid_seat_graph")
+        self.assertEqual(report["panel"]["reason"], "invalid_seat_graph")
         self.assertIsNone(report["measurement"]["reported_tokens"])
 
     def test_wrong_turn_revision_and_evidence_digest_block_closure(self) -> None:
@@ -328,7 +326,7 @@ class CouncilTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             case.close(verdict())
         self.server.finish()
-        fixture(root / "fusion/evidence" / (self.server.run + ".json"), {"body": {}})
+        fixture(root / "panel/evidence" / (self.server.run + ".json"), {"body": {}})
         with self.assertRaises(ValueError):
             case.close(verdict())
         self.assertFalse(self.server.closures)
@@ -428,15 +426,15 @@ class CouncilTest(unittest.TestCase):
 
     def handoff(self, port: str = "settled") -> dict:
         actor = "ops" if port == "settled" else "planner"
-        evidence = self.server.base / ".masc/fusion/evidence" / (self.server.run + ".json")
-        event = "pb-fusion-" + self.server.identity
+        evidence = self.server.base / ".masc/panel/evidence" / (self.server.run + ".json")
+        event = "pb-panel-" + self.server.identity
         return {
-            "patch_id": "team", "from": "fusion:debate.out." + port,
+            "patch_id": "team", "from": "panel:debate.out." + port,
             "to": "keeper:" + actor + ".in.inbox", "receiver": {"kind": "keeper", "name": actor},
             "outcome": {"kind": "delivered", "row_id": "patchbay-event:" + event},
-            "event": {"event_id": event, "subject_key": "p-review", "source": "fusion:debate",
-                      "fact": {"kind": "fusion_" + port},
-                      "refs": [{"kind": "fusion_run", "id": self.server.run,
+            "event": {"event_id": event, "subject_key": "p-review", "source": "panel:debate",
+                      "fact": {"kind": "panel_" + port},
+                      "refs": [{"kind": "panel_run", "id": self.server.run,
                                 "revision_digest": sha256(evidence.read_bytes()).hexdigest()}]}}
 
     def test_read_receipt_uses_only_this_handoff_and_no_telemetry(self) -> None:
@@ -444,12 +442,12 @@ class CouncilTest(unittest.TestCase):
         case.publish(case.digest)
         self.server.finish()
         root = self.server.base / ".masc"
-        path = root / "fusion/evidence" / (self.server.run + ".json")
+        path = root / "panel/evidence" / (self.server.run + ".json")
         data = json.loads(path.read_bytes())
         evidence = data["body"]["evidence"]
         del evidence["seat_routes"], evidence["panel_usage"]
         fixture(path, data)
-        ledger = root / "patchbay/fusion-receipts" / (self.server.identity + ".json")
+        ledger = root / "patchbay/panel-receipts" / (self.server.identity + ".json")
         record = json.loads(ledger.read_bytes())
         record["phase"]["evidence_revision_digest"] = sha256(path.read_bytes()).hexdigest()
         fixture(ledger, record)
@@ -460,11 +458,11 @@ class CouncilTest(unittest.TestCase):
                 {**row, "outcome": {**row["outcome"], "kind": "already_held"}})
         recorded = council.Case.recorded(self.server, "C-1")
         result = recorded.receipt()
-        self.assertEqual(result["fusion"]["event_id"], row["event"]["event_id"])
-        self.assertEqual(result["fusion"]["reporter"], "ops")
-        self.assertEqual(result["fusion"]["answer"], "hold")
+        self.assertEqual(result["panel"]["event_id"], row["event"]["event_id"])
+        self.assertEqual(result["panel"]["reporter"], "ops")
+        self.assertEqual(result["panel"]["answer"], "hold")
         self.assertFalse(self.server.closures)
-        for field, value in (("id", "patchbay-fusion:../../outside"), ("revision_digest", "unrelated")):
+        for field, value in (("id", "patchbay-panel:../../outside"), ("revision_digest", "unrelated")):
             row = self.handoff()
             row["event"]["refs"][0][field] = value
             fixture(passage, row)
@@ -472,14 +470,14 @@ class CouncilTest(unittest.TestCase):
                 recorded.receipt()
         self.server.finish(failed=True)
         fixture(passage, self.handoff("degraded"))
-        failure = recorded.receipt()["fusion"]
+        failure = recorded.receipt()["panel"]
         self.assertEqual((failure["outcome"], failure["reason"]), ("degraded", "invalid_seat_graph"))
 
     def test_unreadable_receipts_do_not_choose_or_erase_a_matching_review(self) -> None:
         case = self.prepare()
         case.publish(case.digest)
         root = self.server.base / ".masc"
-        store = root / "patchbay/fusion-receipts"
+        store = root / "patchbay/panel-receipts"
         self.server.finish()
         (store / ("1" * 64 + ".json")).write_bytes(b"{")
         fixture(store / ("2" * 64 + ".json"), {"subject_key": "another"})
@@ -493,13 +491,13 @@ class CouncilTest(unittest.TestCase):
             case.close(verdict())
         conflict.unlink()
         receipt.write_bytes(b"{")
-        self.assertIsNone(case.status()["fusion"])
+        self.assertIsNone(case.status()["panel"])
         with self.assertRaises(ValueError):
             case.close(verdict())
         self.assertFalse(self.server.closures)
         fixture(receipt, record)
         # No retained passage is required to identify the source or comment.
-        self.assertEqual(case.status()["fusion"]["run_id"], self.server.run)
+        self.assertEqual(case.status()["panel"]["run_id"], self.server.run)
         result = case.close(verdict())
         self.assertEqual(result["verdict"]["digest"], record["phase"]["evidence_revision_digest"])
         self.assertEqual(self.server.closures, ["Hold writes"])
@@ -507,16 +505,16 @@ class CouncilTest(unittest.TestCase):
     def test_sender_phase_is_recorded_without_inferring_delivery_or_closure(self) -> None:
         case = self.prepare()
         case.publish(case.digest)
-        self.assertIsNone(case.status()["fusion_receipt"])
+        self.assertIsNone(case.status()["panel_receipt"])
         self.server.finish()
-        path = self.server.base / ".masc/patchbay/fusion-receipts" / (self.server.identity + ".json")
+        path = self.server.base / ".masc/patchbay/panel-receipts" / (self.server.identity + ".json")
         record = json.loads(path.read_bytes())
         for phase in ({"state": "dispatched"},
                       {**record["phase"], "state": "terminal_pending_emit", "ended_at": 1772409630}):
             fixture(path, {**record, "phase": phase})
             result = case.status()
-            self.assertEqual(result["fusion_receipt"], {"run_id": self.server.run, "state": phase["state"]})
-            self.assertIsNone(result["fusion"])
+            self.assertEqual(result["panel_receipt"], {"run_id": self.server.run, "state": phase["state"]})
+            self.assertIsNone(result["panel"])
             with self.assertRaises(ValueError):
                 case.close(verdict())
         for phase in ({**record["phase"], "ended_at": 1772409630},
@@ -529,22 +527,22 @@ class CouncilTest(unittest.TestCase):
                 case.close(verdict())
         self.assertFalse(self.server.closures)
         fixture(path, record)
-        self.assertEqual(case.close(verdict())["fusion_receipt"]["state"], "emitted")
+        self.assertEqual(case.close(verdict())["panel_receipt"]["state"], "emitted")
 
     def test_optional_statistics_cannot_block_or_undo_a_proven_closure(self) -> None:
         case = self.prepare()
         case.publish(case.digest)
         self.server.finish(usage={"seat_routes": [{"route": "test", "failed_attempts": None}]})
-        result = case.status()["fusion"]
+        result = case.status()["panel"]
         self.assertIsNone(result["routes"])
         self.assertTrue(result["routes_issue"])
         self.assertEqual(result["usage"][0], {"input_tokens": 9, "output_tokens": 2})
         self.server.finish(usage={"panel": None})
         result = case.close(verdict())
-        self.assertEqual(result["fusion"]["answer"], "hold")
-        self.assertIsNone(result["fusion"]["usage"])
-        self.assertTrue(result["fusion"]["usage_issue"])
-        self.assertEqual(result["fusion"]["routes"], [])
+        self.assertEqual(result["panel"]["answer"], "hold")
+        self.assertIsNone(result["panel"]["usage"])
+        self.assertTrue(result["panel"]["usage_issue"])
+        self.assertEqual(result["panel"]["routes"], [])
         self.assertIsNone(result["measurement"]["reported_tokens"])
         self.assertEqual(result["measurement"]["final_turn"], "ops#2")
         self.assertEqual(result["measurement"]["keepers"][0]["usage"]["input_tokens"], 9)
@@ -561,7 +559,7 @@ class CouncilTest(unittest.TestCase):
         fixture(path, replies)
         result = council.Case.load(self.server, "C-1").close(verdict())
         self.assertEqual(result["closed"]["summary"], "Hold writes")
-        self.assertTrue(result["fusion"]["usage_issue"])
+        self.assertTrue(result["panel"]["usage_issue"])
         meter = result["measurement"]
         self.assertIsNone(meter["first_round_seconds"])
         self.assertIsNone(meter["seconds_to_comment"])
@@ -584,7 +582,7 @@ class CouncilTest(unittest.TestCase):
         meter = council.Case.load(self.server, "C-1").status()["measurement"]
         self.assertIsNone(meter["first_round_seconds"])
         self.assertIsNone(meter["handoff_seconds"])
-        self.assertIsNone(meter["fusion_and_delivery_seconds"])
+        self.assertIsNone(meter["panel_and_delivery_seconds"])
         self.assertEqual(meter["seconds_to_comment"], 60)
         self.assertEqual(meter["keepers"][0]["usage"]["input_tokens"], 9)
         self.assertEqual(self.server.closures, ["Hold writes"])
@@ -604,7 +602,7 @@ class CouncilTest(unittest.TestCase):
         self.assertIsNone(meter["keepers"])
         self.assertTrue(meter["keeper_usage_issue"])
         self.assertEqual((meter["final_turn"], meter["seconds_to_comment"]), ("ops#2", 60))
-        self.assertEqual(meter["fusion_usage"][0]["input_tokens"], 9)
+        self.assertEqual(meter["panel_usage"][0]["input_tokens"], 9)
         log = root / "tool_calls/2026-03/02.001.jsonl"
         action = log.read_bytes()
         log.write_bytes(action + action)
@@ -632,11 +630,11 @@ class CouncilTest(unittest.TestCase):
         case.publish(case.digest)
         self.server.finish()
         root = self.server.base / ".masc"
-        ledger = root / "patchbay/fusion-receipts" / (self.server.identity + ".json")
+        ledger = root / "patchbay/panel-receipts" / (self.server.identity + ".json")
         record = json.loads(ledger.read_bytes())
         record["phase"].update(state="terminal_pending_emit", ended_at=1772409630)
         fixture(ledger, record)
-        self.assertIsNone(case.status()["fusion"])
+        self.assertIsNone(case.status()["panel"])
         row = self.handoff()
         store = root / "patchbay-passages"
         for name in ("backup/old.jsonl", "2026-02/30.jsonl", "2026-03/02.0001.jsonl"):
@@ -649,10 +647,10 @@ class CouncilTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             case.receipt()
         fixture(segment, row)
-        received = case.receipt()["fusion"]
+        received = case.receipt()["panel"]
         self.assertEqual(received["emission_state"], "terminal_pending_emit")
         self.assertEqual(received["reporter"], "ops")
-        self.assertIsNone(case.status()["fusion"])
+        self.assertIsNone(case.status()["panel"])
 
     def test_closure_uses_the_event_turn_across_utc_midnight(self) -> None:
         case = self.prepare()
@@ -692,7 +690,7 @@ class CouncilTest(unittest.TestCase):
         publication = {"keeper": "ops", "trace_id": "ops", "keeper_turn_id": 2, "execution_id": "publication",
                        "tool": "keeper_artifact_publish", "record_kind": "tool_call", "disposition": "completed"}
         fixture(log, original, {**original, "trace_id": "other-chat"}, publication)
-        turns = event_turns(self.server.base, "ops", "pb-fusion-" + self.server.identity)
+        turns = event_turns(self.server.base, "ops", "pb-panel-" + self.server.identity)
         calls = turn_calls(self.server.base, "ops", turns, "p-review", tools=("keeper_artifact_publish",))
         self.assertEqual([(turn.ref, call["execution_id"]) for turn, call in calls.executions()],
                          [("ops#2", "publication")])
@@ -714,24 +712,16 @@ class CouncilTest(unittest.TestCase):
         case = self.prepare()
         case.publish(case.digest)
         self.server.finish(failed=True)
-        receipt = self.server.base / ".masc/patchbay/fusion-receipts" / (self.server.identity + ".json")
+        receipt = self.server.base / ".masc/patchbay/panel-receipts" / (self.server.identity + ".json")
         fixture(receipt, {**json.loads(receipt.read_text()), "event_id": "new-event"})
         with self.assertRaises(ValueError):
             case.close({**verdict(), "outcome": "degraded"})
         self.assertFalse(self.server.closures)
 
-    def test_read_older_decision_without_claiming_attempt_coverage(self) -> None:
-        case = self.prepare()
-        case.publish(case.digest)
-        self.server.finish(version=1)
-        result = case.close(verdict())
-        self.assertEqual(result["fusion"]["answer"], "hold")
-        self.assertIsNone(result["measurement"]["reported_tokens"])
-
     def test_unrecognized_evidence_cannot_close_the_review(self) -> None:
         case = self.prepare()
         case.publish(case.digest)
-        for version in (3, True, 2.0):
+        for version in (1, 3, True, 2.0):
             self.server.finish(version=version)
             with self.subTest(version=version), self.assertRaises(ValueError):
                 case.close(verdict())
@@ -778,7 +768,7 @@ class CouncilTest(unittest.TestCase):
         ):
             with self.subTest(usage=usage):
                 self.server.finish(usage=usage)
-                self.assertIn(None, case.status()["fusion"]["usage"])
+                self.assertIn(None, case.status()["panel"]["usage"])
         self.assertIsNone(case.close(verdict())["measurement"]["reported_tokens"])
 
     def test_partial_judge_cannot_certify_the_sum(self) -> None:

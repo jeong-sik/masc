@@ -25,7 +25,7 @@ import {
 import {
   defaultPortsForTool,
   DOMAIN_CARD_TITLE,
-  fusionKey,
+  panelKey,
   mergeUnique,
   scheduleKey,
   toolKey,
@@ -114,22 +114,22 @@ export function DomainStrip(props: DomainStripProps) {
   `
 }
 
-const FUSION_OUT_PORTS = ['settled', 'degraded', 'all'] as const
+const PANEL_OUT_PORTS = ['settled', 'degraded', 'all'] as const
 
-export function fusionBayPorts(id: string, wired: RackJacks['wired']) {
-  const address = fusionKey(id)
+export function panelBayPorts(id: string, wired: RackJacks['wired']) {
+  const address = panelKey(id)
   const input = bayInPort(wired, address, 'deliberate', shortPortLabel('deliberate'), 'blue')
-  const out = FUSION_OUT_PORTS.map((port) => bayOutPort(wired, address, port, shortPortLabel(port), 'blue'))
+  const out = PANEL_OUT_PORTS.map((port) => bayOutPort(wired, address, port, shortPortLabel(port), 'blue'))
   return { inPorts: [input], outPorts: out }
 }
 
-export function FusionStrip({ look, jacks, id }: {
+export function PanelStrip({ look, jacks, id }: {
   readonly look: StripLook
   readonly jacks: RackJacks
   readonly id: string
 }) {
-  const address = fusionKey(id)
-  const ports = fusionBayPorts(id, jacks.wired)
+  const address = panelKey(id)
+  const ports = panelBayPorts(id, jacks.wired)
   return html`
     <article className="pb-strip-card pb-strip-card--top" data-testid=${`pb-mod-${address}`}
       data-unused=${look.unused ? 'true' : 'false'} data-dimmed=${look.dimmed ? 'true' : 'false'}>

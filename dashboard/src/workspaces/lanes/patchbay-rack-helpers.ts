@@ -224,7 +224,7 @@ export const keeperKey = (name: string) => moduleAddrKey({ kind: 'keeper', name 
 export const walkKey = (id: string) => moduleAddrKey({ kind: 'walk', id })
 export const groupKey = (id: string) => moduleAddrKey({ kind: 'group', id })
 export const utilityKey = (id: string) => moduleAddrKey({ kind: 'utility', id })
-export const fusionKey = (id: string) => moduleAddrKey({ kind: 'fusion', id })
+export const panelKey = (id: string) => moduleAddrKey({ kind: 'panel', id })
 export const scheduleKey = (id: string) => moduleAddrKey({ kind: 'schedule', id })
 export const toolKey = (tool: PatchbayToolPort) => moduleAddrKey({ kind: 'tool', name: tool.toolName })
 export const addonKey = (addon: Pick<PatchbayAddonPort, 'runId' | 'installationId'>) =>

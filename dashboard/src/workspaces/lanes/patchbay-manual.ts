@@ -40,7 +40,7 @@ function pageFor({ cable, practice, tracing, guiding, approvalOnly }: ReadingCon
   if (carriesConnector(cable) || bringsOwnerMentions(cable)) return 'channel'
   const source = parseOutJack(cable.fromJack)?.owner
   const target = parseInJack(cable.toJack)?.target
-  if (source?.kind === 'fusion' || target?.kind === 'fusion') return 'fusion'
+  if (source?.kind === 'panel' || target?.kind === 'panel') return 'panel'
   if (source?.kind === 'tool') return 'tools'
   if (source?.kind === 'addon' || source?.kind === 'schedule' || target?.kind === 'addon'
     || (source?.kind === 'domain' && source.source === 'board')) return 'events'

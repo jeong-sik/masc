@@ -622,7 +622,7 @@ let step producer =
       | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
       | Patchbay_engine.Trigger_addon_refresh _
       | Patchbay_engine.Trigger_addon_act _
-      | Patchbay_engine.Trigger_fusion_deliberate _ | Patchbay_engine.Trigger_patch_walk _ ->
+      | Patchbay_engine.Trigger_panel_deliberate _ | Patchbay_engine.Trigger_patch_walk _ ->
           Alcotest.fail "make-and-review only wakes Keepers")
     (Patchbay_engine.step_trigger ~patches:[ make_and_review () ]
        ~rosters
@@ -810,7 +810,7 @@ let wake_names effects = List.filter_map (function
   | Patchbay_engine.Wake_keeper {keeper_name; _} -> Some keeper_name
   | Withheld_from_keeper _ | Withheld_goal_links_unread _ | Withheld_delivery_unread _ | Withheld_no_member _
   | Withheld_loop _ | Withheld_quorum_short _ | Withheld_gate_unread _ | Withheld_gate_shut _ | Passed_on _
-  | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _ | Trigger_patch_walk _ -> None) effects
+  | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_panel_deliberate _ | Trigger_patch_walk _ -> None) effects
 let check_wakes label names effects = Alcotest.(check (list string)) label names (wake_names effects)
 let task ?(goals = []) ~actor task_id move =
   let move_name = match move with
@@ -828,7 +828,7 @@ let tool tool_name =
   P.Tool_settled {event_id = "tool-" ^ tool_name; tool_name; outcome = P.Succeeded; actor = Some "maker"}
 
 let test_panel_templates_run_their_own_questions () =
-  let module W = Patchbay_fusion_wiring in
+  let module W = Patchbay_panel_wiring in
   let patches = List.map preset ["fusion-trio"; "fusion-quorum"; "fusion-council"] in
   let route (step : Patchbay_engine.step) event =
     step ~patches ~rosters:[]
@@ -841,7 +841,7 @@ let test_panel_templates_run_their_own_questions () =
       post_id = "question"; move; actor = Some "writer" })
   in
   let check_delivery id preset ending =
-    let event = P.Fusion_finished { event_id = "ended"; preset; subject_key = "question";
+    let event = P.Panel_finished { event_id = "ended"; preset; subject_key = "question";
       ending; run_id = "run-1"; evidence_digest = "digest-1" } in
     match route (Patchbay_engine.step_panel_end ~patch_id:id) event with
     | [Patchbay_engine.Wake_keeper { patch_id; keeper_name; also_via = []; _ }] ->
@@ -851,16 +851,16 @@ let test_panel_templates_run_their_own_questions () =
   in
   List.iter (fun (doc : Patchbay_toml.patch_doc) ->
     match ask doc.id P.Post_published with
-    | [Patchbay_engine.Trigger_fusion_deliberate { patch_id; wiring; _ }] ->
+    | [Patchbay_engine.Trigger_panel_deliberate { patch_id; wiring; _ }] ->
         Alcotest.(check string) "only the chosen panel starts" doc.id patch_id;
         (match W.plan ~default_order:(Some "my-order") wiring with
-         | Error error -> Alcotest.fail (Fusion_seat_graph.error_to_string error)
+         | Error error -> Alcotest.fail (Panel_seat_graph.error_to_string error)
          | Ok plan ->
-             let routes = List.concat_map (fun (g : Fusion_policy.panel_group) -> g.models) plan.panels in
+             let routes = List.concat_map (fun (g : Panel_policy.panel_group) -> g.models) plan.panels in
              Alcotest.(check bool) "the answers use the selected workspace default" true
                (routes <> [] && List.for_all (String.equal "my-order") routes);
              Alcotest.(check bool) "the final judge receives evidence" true
-               (Fusion_types.equal_judge_role plan.terminal Fusion_types.Single));
+               (Panel_types.equal_judge_role plan.terminal Panel_types.Single));
         Alcotest.(check bool) "the same question has no invented order" true
           (Result.is_error (W.plan ~default_order:None wiring));
         Alcotest.(check bool) "a comment asks no question" true
@@ -922,7 +922,7 @@ let test_music_independent_tools_and_mix_task_verdict () =
       | Wake_keeper _ | Withheld_from_keeper _ | Withheld_goal_links_unread _
       | Withheld_delivery_unread _ | Withheld_no_member _ | Withheld_loop _ | Withheld_quorum_short _
       | Withheld_gate_unread _ | Withheld_gate_shut _ | Passed_on _
-      | Trigger_addon_act _ | Trigger_fusion_deliberate _ | Trigger_patch_walk _ -> false) fx)
+      | Trigger_addon_act _ | Trigger_panel_deliberate _ | Trigger_patch_walk _ -> false) fx)
 
 (* What a step delivers or keeps back. That the event went on through a
    Gate or a Switch is a line of its own on the cable into it. *)
@@ -931,7 +931,7 @@ let beyond_utilities effects = List.filter (function
   | Wake_keeper _ | Withheld_from_keeper _ | Withheld_goal_links_unread _
   | Withheld_delivery_unread _ | Withheld_no_member _ | Withheld_loop _ | Withheld_quorum_short _
   | Withheld_gate_unread _ | Withheld_gate_shut _
-  | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _ | Trigger_patch_walk _ -> true) effects
+  | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_panel_deliberate _ | Trigger_patch_walk _ -> true) effects
 
 let check_only_wake label keeper mode effects =
   match beyond_utilities effects with
@@ -1016,7 +1016,7 @@ let test_broadcast_station_routes_media_speech_and_qc () =
       | Wake_keeper _ | Withheld_from_keeper _ | Withheld_goal_links_unread _
       | Withheld_delivery_unread _ | Withheld_no_member _ | Withheld_loop _ | Withheld_quorum_short _
       | Withheld_gate_unread _ | Withheld_gate_shut _ | Passed_on _
-      | Trigger_addon_act _ | Trigger_fusion_deliberate _ | Trigger_patch_walk _ -> false)
+      | Trigger_addon_act _ | Trigger_panel_deliberate _ | Trigger_patch_walk _ -> false)
       (step (judged ~task_id:"show-task" ~producer:"maker" S.Verdict_approved)))
 
 (* The outputs that stand for a person who has not chosen yet press nobody. *)

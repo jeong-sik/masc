@@ -40,7 +40,7 @@ let measured runtime_id actual max_chars =
   cli_failure
     (Keeper_lane_cli_oneshot.Execution_failed
        { runtime_id
-       ; cause = Fusion_official_client.Codex_failure
+       ; cause = Official_client_oneshot.Codex_failure
            (Runtime_codex_error.Rpc_error
               { method_ = "turn/start"
               ; code = Some (-32602)
@@ -142,7 +142,7 @@ let test_capacity_only_keeps_all_non_capacity_visits () =
   Alcotest.(check bool) "an executed opaque CLI failure vetoes capacity-only" false
     (S.input_capacity_only (S.combine capacity
       (cli_failure (Keeper_lane_cli_oneshot.Execution_failed
-         {runtime_id="opaque-cli";cause=Fusion_official_client.Missing_reply}))))
+         {runtime_id="opaque-cli";cause=Official_client_oneshot.Missing_reply}))))
 
 (* An answer stopped at the window keeps one stored observation per output
    shape. Without text it is stored as a completion sent and stopped at the
@@ -181,7 +181,7 @@ let test_only_a_refusal_of_the_input_is_one () =
     EO.Provider_response_refused {http_status; refusal; retry_after_s=None} in
   let client what cause expected = what, S.cli_input_answer (S.cli_observation
     (Keeper_lane_cli_oneshot.Execution_failed {runtime_id="client"; cause})), expected in
-  let claude_overflow ~response_emitted = Fusion_official_client.Claude_failure
+  let claude_overflow ~response_emitted = Official_client_oneshot.Claude_failure
     (Runtime_claude_error.Context_window_exceeded {message=""; tool_effect_attempted=false; response_emitted}) in
   let local what disposition expected =
     what, S.local_input_answer (S.local_rejection disposition), expected in
@@ -197,10 +197,10 @@ let test_only_a_refusal_of_the_input_is_one () =
     ; api "an answer that is not JSON" EO.Invalid_json_output S.Not_refused
     ; client "a client's overflow before it answered" (claude_overflow ~response_emitted:false) S.Input_refused
     ; client "a client's overflow after it answered" (claude_overflow ~response_emitted:true) S.Not_refused
-    ; client "a turn that a client refused" (Fusion_official_client.Codex_failure
+    ; client "a turn that a client refused" (Official_client_oneshot.Codex_failure
         (Runtime_codex_error.Turn_failed {detail=""; tool_effect_attempted=false; response_emitted=false;
           codex_error_info=Some Runtime_codex_error.Codex_error_info.Cyber_policy})) S.May_have_refused
-    ; client "a client without a reply" Fusion_official_client.Missing_reply S.Not_refused
+    ; client "a client without a reply" Official_client_oneshot.Missing_reply S.Not_refused
     ; "a client's answer outside the schema",
         S.cli_input_answer (S.cli_invalid_domain_answer ~runtime_id:"client"), S.Not_refused
     ; local "an input that the slot cannot be sent" EO.Input_contract_rejected S.Input_refused

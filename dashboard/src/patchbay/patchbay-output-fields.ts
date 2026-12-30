@@ -60,15 +60,15 @@ export function outputFields(source: ParsedOutJack | null): {
         case 'keeper': return { filters: ['tool', ...verdicts], canNameActor: true }
         case 'utility': return { filters: ['tool', ...verdicts, ...addon], canNameActor: true }
         case 'schedule':
-        case 'fusion':
+        case 'panel':
         case 'walk': return { filters: [], canNameActor: false }
       }
     case 'board_event':
     case 'turn_closed': return { filters: [], canNameActor: true }
     case 'group_all_idle':
     case 'schedule_tick':
-    case 'fusion_settled':
-    case 'fusion_degraded':
+    case 'panel_settled':
+    case 'panel_degraded':
     case 'walk_answered':
     case 'walk_blocked':
     case 'walk_failed':

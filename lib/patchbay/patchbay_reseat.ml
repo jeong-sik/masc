@@ -59,7 +59,7 @@ let name_of = function
   | FC.Mod_tool name -> Tool_name name
   | FC.Mod_goal FC.All_goals
   | FC.Mod_addon _ | FC.Mod_tasks | FC.Mod_verifier
-  | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_utility _
+  | FC.Mod_panel _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_utility _
   | FC.Mod_walk _ ->
       Unnamed
 
@@ -169,7 +169,7 @@ let utility swap (id, (spec : Patchbay_signal.utility_spec)) :
              branches)
       in
       ((id, `Switch branches), List.concat places)
-  | `Fusion_seat _ as kept -> ((id, kept), [])
+  | `Panel_seat _ as kept -> ((id, kept), [])
 
 (* A Keeper that takes the seat of one already named is named once. The names
    were chosen from the group at the cable's end: put another group there and
@@ -249,7 +249,7 @@ let named_groups (doc : Patchbay_toml.patch_doc) =
   let of_utility (_, (spec : Patchbay_signal.utility_spec)) =
     match spec with
     | `Gate condition -> of_gate condition
-    | `Switch _ | `Fusion_seat _ -> []
+    | `Switch _ | `Panel_seat _ -> []
   in
   let of_cable (cable : Patchbay_signal.cable) =
     of_addr cable.from_jack.owner

@@ -19,7 +19,7 @@ import {
   connectorRoute,
   describeCableFlow,
   formatCableRecordKo,
-  isFusionSeat,
+  isPanelSeat,
   parseFilterExpr,
   parseGateExpr,
   parseInJack,
@@ -183,7 +183,7 @@ function NamedField({ title, description, label, testId, none, required, value, 
 export function CableStrip(props: CableStripProps) {
   const { cable, inspector, locked, walks, judges, groupNameById, utilById, passages, walkthroughTarget, onChange } = props
   const target = parseInJack(cable.toJack)?.target
-  const internalSeat = target?.kind === 'utility' && isFusionSeat(utilById.get(target.id))
+  const internalSeat = target?.kind === 'utility' && isPanelSeat(utilById.get(target.id))
   const connector = carriesConnector(cable)
   const ownerMentions = bringsOwnerMentions(cable)
   const wakesKeeper = cableDelivery(cable)?.kind === 'keeper'

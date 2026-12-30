@@ -94,7 +94,7 @@ val dispatch_run :
   Patchbay_passage.outcome
 (** Starts the walk one [Trigger_patch_walk] asks for. The walk is given
     [headline] and the records the event points at
-    ({!Patchbay_fusion_brief.read}, which a deliberation is given too).
+    ({!Patchbay_panel_brief.read}, which a deliberation is given too).
     [reviewer] is the walk that reviews its answers, as the trigger names
     it. The receipt fixes both: each one's declaration, tools and memory
     ({!Patch_walk_key.policy}).

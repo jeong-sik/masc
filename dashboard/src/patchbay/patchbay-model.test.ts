@@ -122,7 +122,7 @@ describe('patchbay-model', () => {
   it('connects schedule outputs only to direct Keeper inboxes', () => {
     const otherInputs = [
       'group:crew.in.broadcast', 'group:crew.in.dispatch_one', 'group:crew.in.route_owner', 'group:crew.in.quorum:2',
-      'addon:run1/player.in.refresh', 'addon:run1/player.in.act:play', 'fusion:show.in.deliberate',
+      'addon:run1/player.in.refresh', 'addon:run1/player.in.act:play', 'panel:show.in.deliberate',
       'utility:review-gate.in.trigger',
     ]
     for (const port of ['tick', 'all']) {
@@ -134,7 +134,7 @@ describe('patchbay-model', () => {
         expect(canConnectJacks(source, target, utils)).toEqual({ ok: false, reason: 'incompatible_module_port' })
       }
     }
-    const panel: PatchbayUtility = { id: 'show-input', kind: 'FUSION_INPUT', fusionPreset: 'show', branches: [], gate: null }
+    const panel: PatchbayUtility = { id: 'show-input', kind: 'PANEL_INPUT', panelPreset: 'show', branches: [], gate: null }
     for (const target of otherInputs) {
       expect(canConnectJacks('domain:tasks.out.all', target, [...utils, panel])).toEqual({ ok: true })
     }
@@ -352,14 +352,14 @@ describe('patchbay-model', () => {
   })
 
   it('scopes panel jacks and the loops through them to the patch that declares the seats', () => {
-    const input: PatchbayUtility = { id: 'ask', kind: 'FUSION_INPUT', fusionPreset: 'show', branches: [], gate: null }
-    const output: PatchbayUtility = { id: 'answer', kind: 'FUSION_OUTPUT', fusionPreset: 'show', branches: [], gate: null }
+    const input: PatchbayUtility = { id: 'ask', kind: 'PANEL_INPUT', panelPreset: 'show', branches: [], gate: null }
+    const output: PatchbayUtility = { id: 'answer', kind: 'PANEL_OUTPUT', panelPreset: 'show', branches: [], gate: null }
     const seats = [input, output]
     const patch = makePatchFixture({ operatorAuthority: true }).patches[0]!
-    const back = { ...patch.cables[0]!, whenFilter: 'any', fromJack: 'fusion:show.out.settled', toJack: 'addon:run1/a.in.refresh' }
-    const copy = { ...patch, utilities: seats, mounted: ['fusion:show'], cables: [back] }
+    const back = { ...patch.cables[0]!, whenFilter: 'any', fromJack: 'panel:show.out.settled', toJack: 'addon:run1/a.in.refresh' }
+    const copy = { ...patch, utilities: seats, mounted: ['panel:show'], cables: [back] }
     const source = 'addon:run1/a.out.summary'
-    const target = 'fusion:show.in.deliberate'
+    const target = 'panel:show.in.deliberate'
     expect(canConnectJacks(source, target, seats, [], { peerEnabledPatches: [copy] })).toEqual({ ok: true })
     expect(canConnectJacks(source, target, seats, [back])).toEqual({ ok: false, reason: 'turnless_addon_cycle' })
     expect(canConnectJacks(source, target, [], [], { peerEnabledPatches: [copy] })).toEqual({ ok: false, reason: 'undeclared_panel' })

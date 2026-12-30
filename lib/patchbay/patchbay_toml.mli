@@ -60,7 +60,7 @@ type patch_doc = {
 
 val has_operator_authority : patch_doc -> bool
 (** The patch is an operator's. Only such a patch wires operator parts, opens
-    a Fusion seat or runs a walk; a person's own patch is not one. *)
+    a panel seat or runs a walk; a person's own patch is not one. *)
 
 val validate_patch_id : string -> (string, string) result
 (** Validate a lowercase ASCII slug matching [[a-z0-9]+(-[a-z0-9]+)*] up to 64
@@ -218,7 +218,7 @@ val authorize_write :
       who is that person edits it ({!Owned_by_another});
     - a request may name only the owner the server writes
       ({!Owner_set_by_server});
-    - only the [Operator] edits a patch with operator authority, Fusion
+    - only the [Operator] edits a patch with operator authority, panel
       seats or {!needs_operator_authority}, or sets
       [operator_authority = true];
     - any caller must set [operator_authority = true] when
@@ -234,7 +234,7 @@ val authorize_delete :
 (** The [Operator] deletes any patch, another person's too. A [Person]
     deletes their own patch and a [Shared] one; a [Service] a [Shared] one.
     Neither deletes a [Shared] or operator patch with operator authority,
-    Fusion seats or {!needs_operator_authority}; an owned patch has none of
+    panel seats or {!needs_operator_authority}; an owned patch has none of
     these, since the parser and {!authorize_write} refuse them on one. *)
 
 val patches_dir : config_root:string -> string

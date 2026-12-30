@@ -3,7 +3,7 @@
     written only to the workspace's private trace store; public errors carry
     the closed failure class and a reference to the committed record. *)
 
-type source = Vision | Fusion_judge
+type source = Vision | Panel_judge
 
 type attempt =
   { source : source

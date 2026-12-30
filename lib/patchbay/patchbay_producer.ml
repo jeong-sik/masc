@@ -23,7 +23,7 @@ type board_move =
   | Comment_published of { comment_id : string }
   | Post_upvoted of { voter : string }
 
-type fusion_ending =
+type panel_ending =
   | Settled
   | Degraded
 
@@ -112,11 +112,11 @@ type t =
       move : board_move;
       actor : string option;
     }
-  | Fusion_finished of {
+  | Panel_finished of {
       event_id : string;
       preset : FC.slug;
       subject_key : string;
-      ending : fusion_ending;
+      ending : panel_ending;
       run_id : string;
       evidence_digest : string;
     }
@@ -194,13 +194,13 @@ let board_voice ~board move =
   in
   (FC.Mod_board scope, fact)
 
-let fusion_voice ~preset ending =
+let panel_voice ~preset ending =
   let fact =
     match ending with
-    | Settled -> S.Fusion_settled
-    | Degraded -> S.Fusion_degraded
+    | Settled -> S.Panel_settled
+    | Degraded -> S.Panel_degraded
   in
-  (FC.Mod_fusion preset, fact)
+  (FC.Mod_panel preset, fact)
 
 let check_voice ~group ~check ending =
   ( FC.Mod_group group,
@@ -387,9 +387,9 @@ let envelope : t -> S.trigger_envelope = function
           ];
         actor;
       }
-  | Fusion_finished
+  | Panel_finished
       { event_id; preset; subject_key; ending; run_id; evidence_digest } ->
-      let source, fact = fusion_voice ~preset ending in
+      let source, fact = panel_voice ~preset ending in
       {
         event_id;
         source;
@@ -397,7 +397,7 @@ let envelope : t -> S.trigger_envelope = function
         fact;
         refs =
           [
-            pointer FC.Fusion_run_ref ~id:run_id
+            pointer FC.Panel_run_ref ~id:run_id
               ~revision_digest:evidence_digest;
           ];
         actor = None;
@@ -455,7 +455,7 @@ let goal_links : t -> S.goal_links = function
   | Check_finished { goals = Goals_linked _; _ }
   | Tool_settled _ | Keeper_turn_closed _
   | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle _
-  | Goal_recorded _ | Board_moved _ | Fusion_finished _ | Schedule_due _
+  | Goal_recorded _ | Board_moved _ | Panel_finished _ | Schedule_due _
   | Walk_finished _ ->
       S.Goal_links_read
 
@@ -522,7 +522,7 @@ let board_moves =
     Post_upvoted { voter = "witness-voter" };
   ]
 
-let fusion_endings = [ Settled; Degraded ]
+let panel_endings = [ Settled; Degraded ]
 
 (* One end for each jack a check rings. *)
 let check_endings : Keeper_check_ending.t list =
@@ -549,7 +549,7 @@ let on_port ~output ~action ~other : FC.out_port -> _ = function
     | FC.Out_goal_verifying | FC.Out_goal_awaiting_confirmation
     | FC.Out_goal_completed | FC.Out_goal_blocked | FC.Out_goal_paused
     | FC.Out_goal_dropped | FC.Out_goal_criterion_reviewed
-    | FC.Out_fusion_settled | FC.Out_fusion_degraded
+    | FC.Out_panel_settled | FC.Out_panel_degraded
     | FC.Out_board_post_published | FC.Out_board_comment_published
     | FC.Out_board_upvoted | FC.Out_schedule_tick | FC.Out_tool_called
     | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_utility_fire
@@ -660,7 +660,7 @@ let example (jack : FC.out_jack) =
         ~action:(fun action_id ->
           Some (Fixed (Addon_action_completed
             {event_id; run_id; installation_id; action_id; subject_key = event_id; output_ref})))
-  | Mod_fusion _ | Mod_utility _ | Mod_walk _ -> None
+  | Mod_panel _ | Mod_utility _ | Mod_walk _ -> None
 
 (* What a module is, whatever its name. *)
 type kind =
@@ -670,7 +670,7 @@ type kind =
   | All_goals
   | Tasks
   | Verifier
-  | Fusion
+  | Panel
   | One_board
   | All_boards
   | Schedule
@@ -687,7 +687,7 @@ let kind_of : FC.module_addr -> kind = function
   | FC.Mod_goal FC.All_goals -> All_goals
   | FC.Mod_tasks -> Tasks
   | FC.Mod_verifier -> Verifier
-  | FC.Mod_fusion (_ : FC.slug) -> Fusion
+  | FC.Mod_panel (_ : FC.slug) -> Panel
   | FC.Mod_board (FC.Sub_board (_ : FC.slug)) -> One_board
   | FC.Mod_board FC.All_boards -> All_boards
   | FC.Mod_schedule (_ : string) -> Schedule
@@ -789,7 +789,7 @@ let witness_events slug =
            board_moves;
          List.map
            (fun ending ->
-             Fusion_finished
+             Panel_finished
                {
                  event_id = witness;
                  preset = slug;
@@ -798,7 +798,7 @@ let witness_events slug =
                  run_id = witness;
                  evidence_digest = witness;
                })
-           fusion_endings;
+           panel_endings;
          List.map
            (fun ending ->
              Check_finished
@@ -911,8 +911,8 @@ let has_runtime_source ?utilities ?walks (jack : FC.out_jack) =
   | FC.Out_goal_phase_changed | FC.Out_goal_executing | FC.Out_goal_verifying
   | FC.Out_goal_awaiting_confirmation | FC.Out_goal_completed
   | FC.Out_goal_blocked | FC.Out_goal_paused | FC.Out_goal_dropped
-  | FC.Out_goal_criterion_reviewed | FC.Out_fusion_settled
-  | FC.Out_fusion_degraded | FC.Out_board_post_published
+  | FC.Out_goal_criterion_reviewed | FC.Out_panel_settled
+  | FC.Out_panel_degraded | FC.Out_board_post_published
   | FC.Out_board_comment_published | FC.Out_board_upvoted
   | FC.Out_schedule_tick | FC.Out_addon_output _
   | FC.Out_addon_action_completed _ | FC.Out_tool_called

@@ -18,7 +18,7 @@ type in_port_kind =
   | Kind_group_route_owner
   | Kind_group_broadcast
   | Kind_group_quorum
-  | Kind_fusion_deliberate
+  | Kind_panel_deliberate
   | Kind_addon_refresh
   | Kind_addon_act
   | Kind_utility_trigger
@@ -34,7 +34,7 @@ let kind_of_in_port : F.in_port -> in_port_kind = function
   | F.In_group_route_owner -> Kind_group_route_owner
   | F.In_group_broadcast -> Kind_group_broadcast
   | F.In_group_quorum (_ : int) -> Kind_group_quorum
-  | F.In_fusion_deliberate -> Kind_fusion_deliberate
+  | F.In_panel_deliberate -> Kind_panel_deliberate
   | F.In_addon_refresh -> Kind_addon_refresh
   | F.In_addon_act (_ : string) -> Kind_addon_act
   | F.In_utility_trigger -> Kind_utility_trigger
@@ -61,7 +61,7 @@ let offer_of_kind = function
   | Kind_group_route_owner -> Tried_at_each_module F.In_group_route_owner
   | Kind_group_broadcast -> Tried_at_each_module F.In_group_broadcast
   | Kind_group_quorum -> Quorum_form
-  | Kind_fusion_deliberate -> Tried_at_each_module F.In_fusion_deliberate
+  | Kind_panel_deliberate -> Tried_at_each_module F.In_panel_deliberate
   | Kind_addon_refresh | Kind_addon_act -> Listed_by_addon
   | Kind_utility_trigger -> Tried_at_each_module F.In_utility_trigger
   | Kind_walk_run -> Tried_at_each_module F.In_walk_run

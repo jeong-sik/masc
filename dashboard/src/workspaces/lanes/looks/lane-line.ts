@@ -61,7 +61,7 @@ function withheldFrom(facts: LaneFacts, flow: PatchbayPatch, keeper: string): st
 }
 
 /** Nobody causes the events of these senders, so a line that passes over who caused one passes over nobody. */
-const CAUSED_BY_NOBODY: ReadonlySet<ParsedModuleAddr['kind']> = new Set(['addon', 'fusion', 'walk', 'schedule'])
+const CAUSED_BY_NOBODY: ReadonlySet<ParsedModuleAddr['kind']> = new Set(['addon', 'panel', 'walk', 'schedule'])
 
 /**
  * The line of a flow that brings the Keeper every event of `jack`, whatever else happens. The server puts one event

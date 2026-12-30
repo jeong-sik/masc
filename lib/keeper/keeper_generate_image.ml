@@ -352,10 +352,10 @@ let classify_http_error (err : Llm_provider.Http_error.http_error) : target_fail
      | Llm_provider.Http_error.Unknown_provider_failure _ ->
        Terminal_no_failover Tool_result.Runtime_failure)
 
-let classify_official_failure (failure : Fusion_official_client.failure)
+let classify_official_failure (failure : Official_client_oneshot.failure)
   : target_failure_kind
   =
-  match Fusion_official_client.failure_effect failure with
+  match Official_client_oneshot.failure_effect failure with
   | Tool_result.Proven_pre_effect -> Pre_dispatch_failover
   | Tool_result.Proven_post_effect | Tool_result.Effect_outcome_unknown ->
     Terminal_no_failover Tool_result.Runtime_failure
@@ -393,7 +393,7 @@ let run_single_target
     ?generate_endpoint
     ?complete_in_turn
     ?(account = Runtime_account_access.Operator_call)
-    ?(portrait : Fusion_official_client.image_input option)
+    ?(portrait : Official_client_oneshot.image_input option)
     ~in_turn_preparation
     ~map_target_error
     ~map_http_error
@@ -485,7 +485,7 @@ let run_single_target
       let blocks =
         Llm_provider.Types.text_block req.prompt
         :: (portrait |> Option.to_list |> List.map (fun image ->
-             Llm_provider.Types.image_block ~media_type:image.Fusion_official_client.media_type
+             Llm_provider.Types.image_block ~media_type:image.Official_client_oneshot.media_type
                ~source:(Llm_provider.Types.Base64 image.base64_data)))
       in
       let messages = [ Llm_provider.Types.make_message ~role:Llm_provider.Types.User blocks ] in
@@ -568,9 +568,9 @@ let run_single_target
          provider_result (check_negative_prompt_supported ~target_label ~unsupported:ignored_options)
        in
        (match
-          Fusion_official_client.run_with_images
-            ~host_tools:Fusion_official_client.Host_image_generation
-            ~caller:Fusion_official_client.Unnamed
+          Official_client_oneshot.run_with_images
+            ~host_tools:Official_client_oneshot.Host_image_generation
+            ~caller:Official_client_oneshot.Unnamed
             ~images:(Option.to_list portrait)
             ~base_dir
             ~runtime
@@ -583,7 +583,7 @@ let run_single_target
           Error
             (map_target_error
                { kind = classify_official_failure failure
-               ; detail = Fusion_official_client.failure_detail ~runtime_id:runtime.id failure
+               ; detail = Official_client_oneshot.failure_detail ~runtime_id:runtime.id failure
                })
         | Ok resp ->
           if resp.media_outputs = []
@@ -596,7 +596,7 @@ let run_single_target
           else
             let images =
               List.map
-                (fun (m : Fusion_official_client.media_output) ->
+                (fun (m : Official_client_oneshot.media_output) ->
                    ({ mime_type = Llm_provider.Api_common.declared_media_type_opt m.mime_type
                     ; data_bytes = Some m.data_bytes
                     ; remote_url = None
@@ -1056,7 +1056,7 @@ let render_postcard ?scene ?check_inputs ?candidates ?generate_endpoint ?complet
           Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
             Keeper_postcard_art.reference ~body ~equipment
             |> Result.map (fun bytes ->
-                 Some { Fusion_official_client.media_type = "image/png"
+                 Some { Official_client_oneshot.media_type = "image/png"
                       ; base64_data = Base64.encode_string bytes }))
           |> Result.map_error (fun _ -> Invalid_image)
         | Runtime_agent.Runtime_in_turn _

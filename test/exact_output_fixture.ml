@@ -369,9 +369,9 @@ let catalog_generation_fingerprint snapshot =
 ;;
 
 (* Official-client runtime table for cli lane-slot tests: enough for
-   [Fusion_official_client.is_official_client] to admit the two claude ids
+   [Official_client_oneshot.is_official_client] to admit the two claude ids
    without executing a client (command is /usr/bin/true). Same shape as the
-   fusion panel fixture. The account declares [max-concurrent], as the account
+   panel fixture. The account declares [max-concurrent], as the account
    of a client in an exact lane must (#53025), so it publishes seats and a walk
    over [Exact_lane_slots] runs the client instead of passing the slot as
    unservable. *)

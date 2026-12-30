@@ -66,7 +66,7 @@ type owner_kind =
 | OK_Keeper
 | OK_Group
 | OK_Addon
-| OK_Fusion
+| OK_Panel
 | OK_Walk
 | OK_Other
 
@@ -76,15 +76,15 @@ type out_kind =
 | OP_All_idle
 | OP_Action_completed
 | OP_Addon_output
-| OP_Fusion_settled
-| OP_Fusion_degraded
+| OP_Panel_settled
+| OP_Panel_degraded
 | OP_Walk_end
 | OP_Other
 
 type filter_kind =
 | FL_None
 | FL_Addon_output_ref
-| FL_Fusion_run_ref
+| FL_Panel_run_ref
 | FL_Walk_result_ref
 | FL_Other
 
@@ -95,7 +95,7 @@ type heard =
 | H_Turn_end_and_all_idle
 | H_Action_end
 | H_Addon_work_end
-| H_Fusion_end
+| H_Panel_end
 | H_Walk_end
 
 (** val hears : owner_kind -> out_kind -> filter_kind -> heard **)
@@ -111,12 +111,12 @@ let hears o p f =
         | OP_All_idle -> H_Nothing
         | OP_Action_completed -> H_Nothing
         | OP_Addon_output -> H_Nothing
-        | OP_Fusion_settled -> H_Nothing
-        | OP_Fusion_degraded -> H_Nothing
+        | OP_Panel_settled -> H_Nothing
+        | OP_Panel_degraded -> H_Nothing
         | OP_Walk_end -> H_Nothing
         | OP_Other -> H_Nothing)
      | FL_Addon_output_ref -> H_Nothing
-     | FL_Fusion_run_ref -> H_Nothing
+     | FL_Panel_run_ref -> H_Nothing
      | FL_Walk_result_ref -> H_Nothing
      | FL_Other -> H_Nothing)
   | OK_Group ->
@@ -128,12 +128,12 @@ let hears o p f =
         | OP_All_idle -> H_All_idle
         | OP_Action_completed -> H_Nothing
         | OP_Addon_output -> H_Nothing
-        | OP_Fusion_settled -> H_Nothing
-        | OP_Fusion_degraded -> H_Nothing
+        | OP_Panel_settled -> H_Nothing
+        | OP_Panel_degraded -> H_Nothing
         | OP_Walk_end -> H_Nothing
         | OP_Other -> H_Nothing)
      | FL_Addon_output_ref -> H_Nothing
-     | FL_Fusion_run_ref -> H_Nothing
+     | FL_Panel_run_ref -> H_Nothing
      | FL_Walk_result_ref -> H_Nothing
      | FL_Other -> H_Nothing)
   | OK_Addon ->
@@ -145,8 +145,8 @@ let hears o p f =
         | OP_All_idle -> H_Nothing
         | OP_Action_completed -> H_Action_end
         | OP_Addon_output -> H_Addon_work_end
-        | OP_Fusion_settled -> H_Nothing
-        | OP_Fusion_degraded -> H_Nothing
+        | OP_Panel_settled -> H_Nothing
+        | OP_Panel_degraded -> H_Nothing
         | OP_Walk_end -> H_Nothing
         | OP_Other -> H_Nothing)
      | FL_Addon_output_ref ->
@@ -156,36 +156,36 @@ let hears o p f =
         | OP_All_idle -> H_Nothing
         | OP_Action_completed -> H_Action_end
         | OP_Addon_output -> H_Addon_work_end
-        | OP_Fusion_settled -> H_Nothing
-        | OP_Fusion_degraded -> H_Nothing
+        | OP_Panel_settled -> H_Nothing
+        | OP_Panel_degraded -> H_Nothing
         | OP_Walk_end -> H_Nothing
         | OP_Other -> H_Nothing)
-     | FL_Fusion_run_ref -> H_Nothing
+     | FL_Panel_run_ref -> H_Nothing
      | FL_Walk_result_ref -> H_Nothing
      | FL_Other -> H_Nothing)
-  | OK_Fusion ->
+  | OK_Panel ->
     (match f with
      | FL_None ->
        (match p with
-        | OP_All -> H_Fusion_end
+        | OP_All -> H_Panel_end
         | OP_Turn_closed -> H_Nothing
         | OP_All_idle -> H_Nothing
         | OP_Action_completed -> H_Nothing
         | OP_Addon_output -> H_Nothing
-        | OP_Fusion_settled -> H_Fusion_end
-        | OP_Fusion_degraded -> H_Fusion_end
+        | OP_Panel_settled -> H_Panel_end
+        | OP_Panel_degraded -> H_Panel_end
         | OP_Walk_end -> H_Nothing
         | OP_Other -> H_Nothing)
      | FL_Addon_output_ref -> H_Nothing
-     | FL_Fusion_run_ref ->
+     | FL_Panel_run_ref ->
        (match p with
-        | OP_All -> H_Fusion_end
+        | OP_All -> H_Panel_end
         | OP_Turn_closed -> H_Nothing
         | OP_All_idle -> H_Nothing
         | OP_Action_completed -> H_Nothing
         | OP_Addon_output -> H_Nothing
-        | OP_Fusion_settled -> H_Fusion_end
-        | OP_Fusion_degraded -> H_Fusion_end
+        | OP_Panel_settled -> H_Panel_end
+        | OP_Panel_degraded -> H_Panel_end
         | OP_Walk_end -> H_Nothing
         | OP_Other -> H_Nothing)
      | FL_Walk_result_ref -> H_Nothing
@@ -197,13 +197,13 @@ let hears o p f =
      | OP_All_idle -> H_Nothing
      | OP_Action_completed -> H_Nothing
      | OP_Addon_output -> H_Nothing
-     | OP_Fusion_settled -> H_Nothing
-     | OP_Fusion_degraded -> H_Nothing
+     | OP_Panel_settled -> H_Nothing
+     | OP_Panel_degraded -> H_Nothing
      | OP_Walk_end ->
        (match f with
         | FL_None -> H_Walk_end
         | FL_Addon_output_ref -> H_Nothing
-        | FL_Fusion_run_ref -> H_Nothing
+        | FL_Panel_run_ref -> H_Nothing
         | FL_Walk_result_ref -> H_Walk_end
         | FL_Other -> H_Nothing)
      | OP_Other -> H_Nothing)
@@ -214,7 +214,7 @@ type in_kind =
 | IP_Group
 | IP_Addon_act
 | IP_Addon_refresh
-| IP_Fusion_deliberate
+| IP_Panel_deliberate
 | IP_Walk_run
 
 type wake_kind =
@@ -246,7 +246,7 @@ let starts i w =
      | WK_Carry -> S_Nothing)
   | IP_Addon_act -> S_Action
   | IP_Addon_refresh -> S_Refresh
-  | IP_Fusion_deliberate -> S_Deliberation
+  | IP_Panel_deliberate -> S_Deliberation
   | IP_Walk_run -> S_Walk
 
 type work =
@@ -268,7 +268,7 @@ let follows w h same_action =
      | H_Turn_end_and_all_idle -> true
      | H_Action_end -> false
      | H_Addon_work_end -> false
-     | H_Fusion_end -> false
+     | H_Panel_end -> false
      | H_Walk_end -> false)
   | W_Action ->
     (match h with
@@ -278,7 +278,7 @@ let follows w h same_action =
      | H_Turn_end_and_all_idle -> false
      | H_Action_end -> same_action
      | H_Addon_work_end -> true
-     | H_Fusion_end -> false
+     | H_Panel_end -> false
      | H_Walk_end -> false)
   | W_Refresh ->
     (match h with
@@ -288,7 +288,7 @@ let follows w h same_action =
      | H_Turn_end_and_all_idle -> false
      | H_Action_end -> false
      | H_Addon_work_end -> true
-     | H_Fusion_end -> false
+     | H_Panel_end -> false
      | H_Walk_end -> false)
   | W_Deliberation ->
     (match h with
@@ -298,7 +298,7 @@ let follows w h same_action =
      | H_Turn_end_and_all_idle -> false
      | H_Action_end -> false
      | H_Addon_work_end -> false
-     | H_Fusion_end -> true
+     | H_Panel_end -> true
      | H_Walk_end -> false)
   | W_Walk ->
     (match h with
@@ -308,7 +308,7 @@ let follows w h same_action =
      | H_Turn_end_and_all_idle -> false
      | H_Action_end -> false
      | H_Addon_work_end -> false
-     | H_Fusion_end -> false
+     | H_Panel_end -> false
      | H_Walk_end -> true)
 
 (** val asks : work -> started -> bool **)
@@ -343,7 +343,7 @@ let leaves_out h exclude_actor receiver_is_actor =
   | H_Turn_end_and_all_idle -> false
   | H_Action_end -> false
   | H_Addon_work_end -> false
-  | H_Fusion_end -> false
+  | H_Panel_end -> false
   | H_Walk_end -> false
 
 (** val continues :

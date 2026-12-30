@@ -5,7 +5,7 @@
     The listing did not carry it. Live tool-call logs (2026-08) show what that
     cost: [masc_board_comment_vote] failed 160 of 239 calls, and the ids sent
     were [c-placeholder] (31), [c-b1] (26), [c-???] (20), and in 28 calls the
-    comment's own text — [FUSION_STARTED run_id=], [BUILDER_A_DONE] — in place
+    comment's own text — [PANEL_STARTED run_id=], [BUILDER_A_DONE] — in place
     of an id. A caller that cannot read an id guesses one. *)
 
 open Masc
@@ -42,11 +42,11 @@ let rendered comments = F.format_comment_tree comments |> String.concat "\n"
 let test_a_rendered_comment_names_its_id () =
   let out =
     rendered
-      [ comment ~id:root_id ~author:"analyst" ~content:"FUSION_STARTED" ~parent_id:None ]
+      [ comment ~id:root_id ~author:"analyst" ~content:"PANEL_STARTED" ~parent_id:None ]
   in
   Alcotest.(check bool) "the id is in the line" true (contains ~needle:root_id out);
   Alcotest.(check bool) "the author still reads first" true (contains ~needle:"analyst:" out);
-  Alcotest.(check bool) "the content survives" true (contains ~needle:"FUSION_STARTED" out)
+  Alcotest.(check bool) "the content survives" true (contains ~needle:"PANEL_STARTED" out)
 ;;
 
 (* A reply is the other caller of the id: threading takes the parent's. Both

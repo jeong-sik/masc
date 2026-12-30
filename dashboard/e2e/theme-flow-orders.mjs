@@ -33,7 +33,7 @@ export async function withFlowReadings(page, origin) {
       },
     })
     const approval = { id: 'approval', kind: 'GATE', gate: 'approval_clear', branches: [],
-      fusionPreset: null, fusionMember: null, modelSeat: null }
+      panelPreset: null, panelMember: null, modelSeat: null }
     const jack = moduleAddrKey({ kind: 'utility', id: approval.id })
     const moon = cable('moon', 60, 2, 1)
     const whenFilter = 'goal:album-review'

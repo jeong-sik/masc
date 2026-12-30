@@ -495,7 +495,7 @@ type vision_outcome =
       { failure_class : Tool_result.tool_failure_class
       ; detail : string
       }
-  | Vo_official_failure of { runtime_id : string; failure : Fusion_official_client.failure }
+  | Vo_official_failure of { runtime_id : string; failure : Official_client_oneshot.failure }
   | Vo_empty
   | Vo_truncated
 
@@ -619,14 +619,14 @@ type candidate_failure =
   | Candidate_provider_error of Llm_provider.Http_error.http_error
   | Candidate_output_limit
   | Candidate_invalid_output of string
-  | Candidate_official_failure of { runtime_id : string; failure : Fusion_official_client.failure }
+  | Candidate_official_failure of { runtime_id : string; failure : Official_client_oneshot.failure }
   | Candidate_refused of { runtime_id : string; refusal : Runtime_account_access.refusal }
       (** The candidate would send with the key its operator declared, and
           this process does not share it (plan D4). *)
 
 (* The next candidate reads the image when the failed turn did nothing, and
    also when an ACP host broke off or named its refusal. *)
-let official_failure_can_advance (failure : Fusion_official_client.failure) =
+let official_failure_can_advance (failure : Official_client_oneshot.failure) =
   match failure with
   | Acp_failure
       ( Runtime_acp_error.Protocol_error _
@@ -643,7 +643,7 @@ let official_failure_can_advance (failure : Fusion_official_client.failure) =
       | Runtime_acp_error.Message_over_client_limit _ )
   | Missing_reply | Setup_failure _ | Codex_failure _ | Claude_failure _
   | Claude_admission_failure _ ->
-    (match Fusion_official_client.failure_effect failure with
+    (match Official_client_oneshot.failure_effect failure with
      | Tool_result.Proven_pre_effect -> true
      | Tool_result.Proven_post_effect | Tool_result.Effect_outcome_unknown -> false)
 ;;
@@ -742,14 +742,14 @@ let run_candidates_outcome
           ~candidate_count ()
       in
       let result = match base_path with
-        | None -> Error (Fusion_official_client.Setup_failure
+        | None -> Error (Official_client_oneshot.Setup_failure
             "official-client image analysis requires the workspace base path")
         | Some base_dir ->
           (try
-             Fusion_official_client.run_with_images ~caller:Fusion_official_client.Unnamed ~base_dir ~runtime:rt
+             Official_client_oneshot.run_with_images ~caller:Official_client_oneshot.Unnamed ~base_dir ~runtime:rt
                ~system_prompt:guidance.output_instruction
                ~prompt
-               ~images:[{ Fusion_official_client.media_type = req.image_media_type;
+               ~images:[{ Official_client_oneshot.media_type = req.image_media_type;
                           base64_data = Base64.encode_string req.image_bytes }]
                ~output_schema:(`Assoc [
                  "type", `String "object";
@@ -1101,8 +1101,8 @@ let execution_of_vision_outcome ?handle = function
   | Vo_provider { failure_class; detail } ->
     failed ~failure_class ~detail "provider_error"
   | Vo_official_failure { runtime_id; failure } ->
-    let effect_disposition = Fusion_official_client.failure_effect failure in
-    let detail = Fusion_official_client.failure_detail ~runtime_id failure in
+    let effect_disposition = Official_client_oneshot.failure_effect failure in
+    let detail = Official_client_oneshot.failure_detail ~runtime_id failure in
     let failure_class, code = match failure with
       | Codex_failure (Timeout _)
       | Claude_failure (Timeout _) | Claude_admission_failure (Timeout _)

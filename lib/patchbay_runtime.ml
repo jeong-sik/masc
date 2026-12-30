@@ -360,8 +360,8 @@ let recover_addon_acts ~(config : Workspace.config) =
   Patchbay_addon_host.recover ~config
     ~emit:(Patchbay_routing.emit_for_addon ~config)
 
-let recover_fusion_runs ~(config : Workspace.config) =
-  Patchbay_fusion_host.recover ~config
+let recover_panel_runs ~(config : Workspace.config) =
+  Patchbay_panel_host.recover ~config
     ~emit:(Patchbay_routing.emit_for_panel ~config)
 
 let recover_walks ~(config : Workspace.config) =

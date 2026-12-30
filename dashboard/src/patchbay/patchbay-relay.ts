@@ -331,8 +331,8 @@ const patchbayRelayPatchFragment = graphql`
     utilities {
       id
       kind
-      fusionPreset
-      fusionMember
+      panelPreset
+      panelMember
       modelSeat {
         order
         instructions
@@ -779,7 +779,7 @@ function mapShutGuestPathReason(raw: string): PatchbayShutGuestPathReason {
 function mapUtilityKind(raw: string): PatchbayUtilityKind {
   switch (raw) {
     case 'GATE': case 'SWITCH':
-    case 'FUSION_INPUT': case 'FUSION_PANEL': case 'FUSION_JUDGE': case 'FUSION_FINAL': case 'FUSION_OUTPUT':
+    case 'PANEL_INPUT': case 'PANEL_ANSWER': case 'PANEL_JUDGE': case 'PANEL_FINAL': case 'PANEL_OUTPUT':
       return raw
   }
   throw new Error(`Unknown PatchbayUtilityKind: ${raw}`)
@@ -792,7 +792,7 @@ function mapModuleKind(raw: string): PatchbayModuleKind {
     case 'GOAL':
     case 'TASKS':
     case 'VERIFIER':
-    case 'FUSION':
+    case 'PANEL':
     case 'BOARD':
     case 'SCHEDULE':
     case 'ADDON':
@@ -1095,17 +1095,17 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
       case 'GATE': case 'SWITCH':
         if (u.modelSeat != null) throw new Error(`Unexpected model at control ${u.id}`)
         return { ...fields, kind }
-      case 'FUSION_INPUT': case 'FUSION_OUTPUT':
-        if (!u.fusionPreset || u.fusionMember != null || u.modelSeat != null) throw new Error(`Invalid Fusion binding for ${u.id}`)
-        return { ...fields, kind, fusionPreset: u.fusionPreset }
-      case 'FUSION_PANEL': case 'FUSION_JUDGE':
-        if (!u.fusionPreset || !u.fusionMember) throw new Error(`Missing named Fusion seat for ${u.id}`)
+      case 'PANEL_INPUT': case 'PANEL_OUTPUT':
+        if (!u.panelPreset || u.panelMember != null || u.modelSeat != null) throw new Error(`Invalid panel binding for ${u.id}`)
+        return { ...fields, kind, panelPreset: u.panelPreset }
+      case 'PANEL_ANSWER': case 'PANEL_JUDGE':
+        if (!u.panelPreset || !u.panelMember) throw new Error(`Missing named panel seat for ${u.id}`)
         if (u.modelSeat?.minAnswered != null) throw new Error(`Unexpected quorum at seat ${u.id}`)
-        return { ...fields, kind, fusionPreset: u.fusionPreset, fusionMember: u.fusionMember, modelSeat: mapModelSeat(u) }
-      case 'FUSION_FINAL': {
+        return { ...fields, kind, panelPreset: u.panelPreset, panelMember: u.panelMember, modelSeat: mapModelSeat(u) }
+      case 'PANEL_FINAL': {
         const minAnswered = u.modelSeat?.minAnswered
-        if (!u.fusionPreset || u.fusionMember != null || minAnswered == null) throw new Error(`Invalid final judge for ${u.id}`)
-        return { ...fields, kind, fusionPreset: u.fusionPreset, modelSeat: { ...mapModelSeat(u), minAnswered } }
+        if (!u.panelPreset || u.panelMember != null || minAnswered == null) throw new Error(`Invalid final judge for ${u.id}`)
+        return { ...fields, kind, panelPreset: u.panelPreset, modelSeat: { ...mapModelSeat(u), minAnswered } }
       }
     }
   })

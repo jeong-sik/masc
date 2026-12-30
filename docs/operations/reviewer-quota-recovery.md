@@ -61,7 +61,7 @@ requires resolving the original attempt; another step is not permission to
 repeat it. Do not delete events, advance Librarian progress or mark Tasks Done
 to make an outage disappear. Rollback moves the Keeper back to the order it had and
 removes the new one. An order that `[runtime].default`, `[runtime].spare`, a Keeper or
-a Fusion seat still names is not removed: the refusal lists who names it. If the
+a panel seat still names is not removed: the refusal lists who names it. If the
 default was changed to this order, set it back first.
 
 ## Verify the separate judgment lane

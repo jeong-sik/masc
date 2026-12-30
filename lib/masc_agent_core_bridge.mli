@@ -6,8 +6,8 @@
 
 type caller =
   | Anti_rationalization
-  | Fusion_judge
-  | Fusion_panel
+  | Panel_judge
+  | Panel_seat
 
 (** Run a generic AGENT_CORE operation without imposing a MASC wall-clock budget.
     A genuine inner [Eio.Time.Timeout] becomes a typed agent-core timeout;

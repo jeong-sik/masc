@@ -1567,7 +1567,7 @@ let test_declared_sampling_requires_exact_host_callback () = with_fixture (fun e
   check string "provider identity remains in private retained evidence" "private-provider"
     Yojson.Safe.Util.(retained_metadata |> member "masc.lane_provider" |> to_string);
   let selected evidence : Types.output = {rows=[{
-    id="sample";lane_id="fusion/computation";kind=Types.Value;title="sample";
+    id="sample";lane_id="sample/computation";kind=Types.Value;title="sample";
     observed_at=1.;subject_id="sample";clock=None;actor=None;fields=[];
     evidence;related_ids=[]}];coverage=[]} in
   let reference key = match Types.evidence_of_json (Yojson.Safe.Util.member key references) with
@@ -2022,7 +2022,7 @@ let test_receipt_projection_reads_shared_outcome_once () = with_fixture (fun _en
         let refs = Option.get returned.S._meta |> Yojson.Safe.Util.member "masc.lane_sampling" in
         let evidence = List.map (fun key -> require (Types.evidence_of_json
           (Yojson.Safe.Util.member key refs))) ["request";"outcome"] in
-        {Types.rows=[{id="answer";lane_id="fusion/computation";kind=Types.Value;
+        {Types.rows=[{id="answer";lane_id="sample/computation";kind=Types.Value;
           title="large";observed_at=1.;subject_id="analysis";clock=None;actor=None;
           fields=[];evidence;related_ids=[]}];coverage=[]}) (handler params))) in
   let receipts = require (Sampling.retained_receipts ~store ~instance_id:"large-worker"
@@ -2107,7 +2107,7 @@ let test_large_sampling_sources_fit_without_duplicate_response_bodies () = with_
         let refs = Option.get response.S._meta |> Yojson.Safe.Util.member "masc.lane_sampling" in
         let evidence = List.map (fun key -> require (Types.evidence_of_json
           (Yojson.Safe.Util.member key refs))) ["request";"outcome"] in
-        {Types.rows=[{id="answer";lane_id=instance_id ^ "/fusion/computation";kind=Types.Value;
+        {Types.rows=[{id="answer";lane_id=instance_id ^ "/sample/computation";kind=Types.Value;
           title="large panel";observed_at=1.;subject_id="analysis";clock=None;actor=None;
           fields=["computation",`Assoc ["text",`String text];"model_evidence",refs;
             "sampling_response",S.create_message_result_to_yojson response;"input_evidence",`List []];
@@ -2159,7 +2159,7 @@ let test_current_sampling_receipt_keeps_same_instance_input_lineage () = with_fi
         let refs = Option.get returned.S._meta |> Yojson.Safe.Util.member "masc.lane_sampling" in
         let current = List.map (fun key -> require (Types.evidence_of_json
           (Yojson.Safe.Util.member key refs))) ["request";"outcome"] in
-        {Types.rows=[{id="answer";lane_id="fusion/computation";kind=Types.Value;
+        {Types.rows=[{id="answer";lane_id="sample/computation";kind=Types.Value;
           title="answer";observed_at=1.;subject_id="analysis";clock=None;actor=None;
           fields=["model_evidence",refs;
             "input_evidence",`List (List.map Types.evidence_to_json inherited)];
@@ -2426,7 +2426,7 @@ let test_sampling_blob_failure_keeps_request_evidence () = List.iter (fun block_
       | Ok bytes -> Yojson.Safe.from_string bytes | Error detail -> fail detail in
     check string "recovery preserves known model result" "answered"
       Yojson.Safe.Util.(terminal |> member "status" |> to_string);
-    let output : Types.output = {rows=[{id="answer";lane_id="fusion/computation";
+    let output : Types.output = {rows=[{id="answer";lane_id="sample/computation";
       kind=Types.Value;title="answer";observed_at=1.;subject_id="analysis";clock=None;
       actor=None;fields=[];evidence=[request;outcome];related_ids=[]}];coverage=[]} in
     let receipts = match Sampling.retained_receipts ~store ~instance_id:"blob-failure"

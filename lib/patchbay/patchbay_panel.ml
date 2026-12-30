@@ -21,11 +21,11 @@ type t = {
   role : role;
 }
 
-let panel = "fusion_panel"
-let first = "fusion_judge"
-let final = "fusion_final"
-let input = "fusion_input"
-let output = "fusion_output"
+let panel = "panel_answer"
+let first = "panel_judge"
+let final = "panel_final"
+let input = "panel_input"
+let output = "panel_output"
 
 let optional entries key read =
   match List.filter (fun (name, _) -> String.equal name key) entries with
@@ -93,7 +93,7 @@ let read kind entries =
     | Decide ->
       let* seat = model ["min_answered"] in
       let+ minimum = optional entries "min_answered" positive in
-      Final_judge (seat, Option.value ~default:Fusion_policy.default_min_answered minimum)
+      Final_judge (seat, Option.value ~default:Panel_policy.default_min_answered minimum)
     | Answer | Judge ->
       let* name = required "seat" in
       let+ seat = model ["seat"] in

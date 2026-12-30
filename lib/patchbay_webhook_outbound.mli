@@ -5,7 +5,7 @@
 type terminal
 val terminal_of_event : Patchbay_signal.trigger_envelope -> terminal option
 
-type error = Binding of Lane_webhook_binding.error | Fusion_evidence of string
+type error = Binding of Lane_webhook_binding.error | Panel_evidence of string
 val error_to_string : error -> string
 
 val executor :

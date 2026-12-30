@@ -85,7 +85,7 @@ import {
   filterPatchByGoal,
   formatCableRecordKo,
   judgesToolCalls,
-  isFusionSeat,
+  isPanelSeat,
   renderPatchToml,
   shortJackLabel,
   type PanelMemberKind,
@@ -1808,7 +1808,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 dock=${transport.dock}
                 dockTargets=${transport.dockTargets}
                 roster=${stageRosterOf(groups, draft?.cables ?? NO_CABLES, keeperCards)}
-                fusionAvailable=${isAdmin && utilities.some(isFusionSeat)}
+                panelAvailable=${isAdmin && utilities.some(isPanelSeat)}
                 reseat=${transport.reseat}
                 seatOccupants=${seatOccupantsOf(groups, keepersWithProfile, groupNameById)}
                 webhookByAddress=${webhooks.byModule}
@@ -1959,7 +1959,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
               />
             `}
 
-            ${!inWalkthrough && draft && utilities.some(isFusionSeat) && html`
+            ${!inWalkthrough && draft && utilities.some(isPanelSeat) && html`
               <${ModelSeats}
                 key=${`panel:${draft.id}`}
                 utilities=${utilities}

@@ -3,7 +3,7 @@
 A Claude Code or Codex account selects its permitted process environment when
 the settings are loaded. The selected context owns the configuration
 directory, how it was selected, and the allowed credential environment. Quota
-scope, Keeper execution, continuation fingerprints, Fusion, usage reads,
+scope, Keeper execution, continuation fingerprints, panel, usage reads,
 Dashboard probes and verification use that context. Later changes to the server
 process environment do not move a loaded account to another home.
 Reloading the configuration selects a new context; a changed context invalidates

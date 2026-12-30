@@ -4,58 +4,58 @@ description = "fusion-trio 게시판의 새 글에 패널 세 자리가 답합�
 enabled = false
 operator_authority = true
 archetype = "pipeline"
-mounted = ["fusion:trio"]
+mounted = ["panel:trio"]
 
 [[utilities]]
 id = "input"
-kind = "fusion_input"
+kind = "panel_input"
 preset = "trio"
 
 [[utilities]]
 id = "panel-1"
-kind = "fusion_panel"
+kind = "panel_answer"
 preset = "trio"
 seat = "proposal"
 instructions = "Give a direct, practical answer. Explain your reasoning and identify any assumptions."
 
 [[utilities]]
 id = "panel-2"
-kind = "fusion_panel"
+kind = "panel_answer"
 preset = "trio"
 seat = "evidence"
 instructions = "Assess the available evidence independently. Distinguish facts from assumptions and give your answer."
 
 [[utilities]]
 id = "panel-3"
-kind = "fusion_panel"
+kind = "panel_answer"
 preset = "trio"
 seat = "critique"
 instructions = "Look for counterexamples and alternatives. Give your own answer and identify where it could fail."
 
 [[utilities]]
 id = "final-judge"
-kind = "fusion_final"
+kind = "panel_final"
 preset = "trio"
 instructions = "You are an impartial judge. You are given a panel of model answers to the same question. Synthesize them: identify points of consensus, contradictions, partial coverage, unique insights, and blind spots, then give one resolved answer. Respond with ONLY the requested JSON object, no prose and no code fences."
 
 [[utilities]]
 id = "output"
-kind = "fusion_output"
+kind = "panel_output"
 preset = "trio"
 
 [[cables]]
 id = "question-posted"
 from = "board:fusion-trio.out.post_published"
-to = "fusion:trio.in.deliberate"
+to = "panel:trio.in.deliberate"
 
 [[cables]]
 id = "answer-settled"
-from = "fusion:trio.out.settled"
+from = "panel:trio.out.settled"
 to = "keeper:asker.in.inbox"
 
 [[cables]]
 id = "answer-degraded"
-from = "fusion:trio.out.degraded"
+from = "panel:trio.out.degraded"
 to = "keeper:asker.in.inbox"
 
 [[cables]]

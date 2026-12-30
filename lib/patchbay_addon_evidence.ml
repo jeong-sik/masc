@@ -227,7 +227,7 @@ let subject_of (event : S.trigger_envelope) =
       | FC.Mod_addon { run_id; installation_id } ->
           Committed_output { run_id; installation_id; output_id }
       | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-      | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+      | FC.Mod_verifier | FC.Mod_panel _ | FC.Mod_board _ | FC.Mod_schedule _
       | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
           Other_event)
   | S.Tool_called _ | S.Tool_succeeded _ | S.Tool_failed _ | S.Turn_closed
@@ -235,7 +235,7 @@ let subject_of (event : S.trigger_envelope) =
   | S.Goal_phase_changed _ | S.Goal_criterion_reviewed
   | S.Verification_verdict _ | S.Schedule_tick _ | S.Group_all_idle
   | S.Board_post_published | S.Board_comment_published | S.Board_upvoted
-  | S.Fusion_settled | S.Fusion_degraded | S.Walk_ended _ | S.Check_ended _
+  | S.Panel_settled | S.Panel_degraded | S.Walk_ended _ | S.Check_ended _
   | S.Connector_message _ | S.Connector_answer _ | S.Owner_mentioned _
   | S.Tool_input _ ->
       Other_event

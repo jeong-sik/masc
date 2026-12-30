@@ -1,0 +1,16 @@
+; Standalone alcotest for masc.patchbay_panel_evidence (RFC §2.3 & §2.4).
+; Uses the native evidence and Patchbay signal types without linking the full server.
+
+(tests
+ (names test_patchbay_panel_evidence)
+ (libraries
+  alcotest
+  unix
+  yojson
+  fs_compat
+  masc.panel_core
+  masc.patchbay
+  masc.patchbay_stage
+  masc.patchbay_panel_evidence
+  masc.string_util
+  masc.agent_core.digest))

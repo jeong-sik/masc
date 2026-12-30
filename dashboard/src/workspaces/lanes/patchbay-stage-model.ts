@@ -163,7 +163,7 @@ export function stageKindLabel(kind: PatchbayModuleKind): string {
       return '작업'
     case 'VERIFIER':
       return '검증'
-    case 'FUSION':
+    case 'PANEL':
       return '패널 심의'
     case 'BOARD':
       return 'Board'
@@ -207,8 +207,8 @@ export function stageCardName(
     case 'UTILITY': {
       const utility = utilities.find((u) => u.id === name)
       if (utility === undefined) return { title: name, sub: null }
-      if ('fusionPreset' in utility) {
-        return { title: utilityKindLabel(utility.kind), sub: 'fusionMember' in utility ? utility.fusionMember : utility.fusionPreset }
+      if ('panelPreset' in utility) {
+        return { title: utilityKindLabel(utility.kind), sub: 'panelMember' in utility ? utility.panelMember : utility.panelPreset }
       }
       return { title: utilityKindLabel(utility.kind), sub: name }
     }
@@ -224,7 +224,7 @@ export function stageCardName(
     case 'GOAL':
     case 'TASKS':
     case 'VERIFIER':
-    case 'FUSION':
+    case 'PANEL':
     case 'BOARD':
     case 'TOOL':
     case 'WALK':

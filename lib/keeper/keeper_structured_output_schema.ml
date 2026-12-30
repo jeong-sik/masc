@@ -97,7 +97,7 @@ let without_response_format (provider_cfg : Llm_provider.Provider_config.t) =
    surface never parses — while its capability branch rejected every
    json_object-only provider (Glm/DeepSeek/Kimi), so the gate
    never ran and every task stayed nonterminal fleet-wide (live incident
-   2026-07-21). Converges with the fusion-judge / consolidation /
+   2026-07-21). Converges with the panel-judge / consolidation /
    board-attention / librarian surfaces above: no wire
    response format; the tool schema carries the verdict enum SSOT. Its
    requests join the verifier lane's admission queue. *)

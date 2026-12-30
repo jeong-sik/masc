@@ -443,22 +443,22 @@ operator_authority = true
 enabled = false
 [[utilities]]
 id = "question"
-kind = "fusion_input"
+kind = "panel_input"
 preset = %S
 [[utilities]]
 id = "reader"
-kind = "fusion_panel"
+kind = "panel_answer"
 preset = %S
 seat = "expert"
 instructions = "Private reader instructions"
 [[utilities]]
 id = "judge"
-kind = "fusion_final"
+kind = "panel_final"
 preset = %S
 instructions = "Private judge instructions"
 [[utilities]]
 id = "result"
-kind = "fusion_output"
+kind = "panel_output"
 preset = %S
 |} preset preset preset preset
 
@@ -479,21 +479,21 @@ let local_panels () =
         ~turn ~patch_id ~expected_revision:None ~draft_toml ~follow_up:None ~plan:instruction
     in
     let inspect tools name = call tools "patchbay_catalog" (`Assoc ["module", `String name]) in
-    let incoming = connection "domain:tasks.out.task_done" "fusion:review.in.deliberate" in
-    let outgoing = addition ~source:"fusion:review.out.settled" keeper in
+    let incoming = connection "domain:tasks.out.task_done" "panel:review.in.deliberate" in
+    let outgoing = addition ~source:"panel:review.out.settled" keeper in
     let turn ~prompt ~tools =
       let index = call tools "patchbay_catalog" (`Assoc []) in
       expect "operator reads the draft catalog" true index;
       let modules = U.to_list (U.member "modules" (Yojson.Safe.from_string index.content)) in
       let addresses = List.concat_map (fun group -> U.to_list (U.member "addresses" group)) modules in
       Alcotest.(check int) "one panel for all its seats" 1
-        (List.length (List.filter (fun addr -> addr = `String "fusion:review") addresses));
-      Alcotest.(check bool) "other patches are absent" false (List.mem (`String "fusion:elsewhere") addresses);
-      let ports = inspect tools "fusion:review" in
+        (List.length (List.filter (fun addr -> addr = `String "panel:review") addresses));
+      Alcotest.(check bool) "other patches are absent" false (List.mem (`String "panel:elsewhere") addresses);
+      let ports = inspect tools "panel:review" in
       expect "the panel is addressable" true ports;
-      expect "no cross-patch lookup" false (inspect tools "fusion:elsewhere");
+      expect "no cross-patch lookup" false (inspect tools "panel:elsewhere");
       expect "no seat lookup" false (inspect tools "utility:reader");
-      expect "no cross-patch wiring" false (propose tools [addition ~source:"fusion:elsewhere.out.settled" keeper]);
+      expect "no cross-patch wiring" false (propose tools [addition ~source:"panel:elsewhere.out.settled" keeper]);
       let proposal = propose tools [incoming; outgoing] in
       expect "wire both ends of this panel" true proposal;
       List.iter (fun text ->
@@ -511,12 +511,12 @@ let local_panels () =
       Patchbay_first_class.in_jack_to_string c.to_jack
     in
     Alcotest.(check (list (pair string string))) "both connections reach the reviewed draft"
-      ["domain:tasks.out.task_done", "fusion:review.in.deliberate";
-       "fusion:review.out.settled", "keeper:" ^ keeper ^ ".in.inbox"]
+      ["domain:tasks.out.task_done", "panel:review.in.deliberate";
+       "panel:review.out.settled", "keeper:" ^ keeper ^ ".in.inbox"]
       (List.map ends patch.cables);
     Alcotest.(check bool) "the editor retains its instructions" true (contains ~sub:"Private judge instructions" toml);
     let plain = plan draft (fun ~prompt:_ ~tools ->
-      expect "the next draft cannot reuse the panel" false (inspect tools "fusion:review");
+      expect "the next draft cannot reuse the panel" false (inspect tools "panel:review");
       Ok "No changes") in
     if plain.status <> R.Ok_200 then Alcotest.fail plain.body;
     Alcotest.(check bool) "planning never writes a patch" false

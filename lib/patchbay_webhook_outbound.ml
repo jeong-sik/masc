@@ -1,6 +1,6 @@
 module Binding = Lane_webhook_binding
 module Http = Masc_http_client
-module R = Patchbay_fusion_receipt
+module R = Patchbay_panel_receipt
 module S = Patchbay_signal
 module FC = Patchbay_first_class
 
@@ -13,8 +13,8 @@ type terminal = {
 
 let terminal_of_event (event : S.trigger_envelope) =
   match event.fact with
-  | S.Fusion_settled -> Some { event; port = R.Emit_settled }
-  | S.Fusion_degraded -> Some { event; port = R.Emit_degraded }
+  | S.Panel_settled -> Some { event; port = R.Emit_settled }
+  | S.Panel_degraded -> Some { event; port = R.Emit_degraded }
   | S.Tool_called _ | S.Tool_succeeded _ | S.Tool_failed _ | S.Turn_closed
   | S.Approval _ | S.Task_submitted | S.Task_created | S.Task_transitioned _
   | S.Goal_phase_changed _ | S.Goal_criterion_reviewed
@@ -25,26 +25,26 @@ let terminal_of_event (event : S.trigger_envelope) =
   | S.Owner_mentioned _ | S.Tool_input _ ->
       None
 
-type error = Binding of Binding.error | Fusion_evidence of string
+type error = Binding of Binding.error | Panel_evidence of string
 
 let error_to_string = function
   | Binding error -> Binding.error_to_string error
-  | Fusion_evidence detail -> "Fusion result unavailable: " ^ detail
+  | Panel_evidence detail -> "panel result unavailable: " ^ detail
 
-(* The decision leaves the workspace only for an event the Fusion host itself
+(* The decision leaves the workspace only for an event the panel host itself
    published: the event names one run, its id is that run's, and the run's
    receipt holds the same preset, subject, ending and evidence. *)
 let verified_result ~config (req : Patchbay_addon_driver.request) terminal =
   let source = terminal.event in
   let* preset = match source.source with
-    | FC.Mod_fusion preset -> Ok (FC.slug_to_string preset)
+    | FC.Mod_panel preset -> Ok (FC.slug_to_string preset)
     | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
     | FC.Mod_verifier | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
     | FC.Mod_addon _ | FC.Mod_utility _ | FC.Mod_walk _ ->
-        Error "the source is not a Fusion module" in
+        Error "the source is not a panel module" in
   let* pointer = match source.refs with
-    | [r] when FC.equal_payload_ref_kind r.kind FC.Fusion_run_ref -> Ok r
-    | [] | [_] | _ :: _ :: _ -> Error "the terminal must name exactly its Fusion run" in
+    | [r] when FC.equal_payload_ref_kind r.kind FC.Panel_run_ref -> Ok r
+    | [] | [_] | _ :: _ :: _ -> Error "the terminal must name exactly its panel run" in
   let masc_dir = Workspace.masc_dir config in
   let* event_id = R.finished_event_id ~request_id:pointer.id in
   if source.event_id <> event_id || req.source_event_id <> source.event_id
@@ -54,18 +54,18 @@ let verified_result ~config (req : Patchbay_addon_driver.request) terminal =
   else
     let* receipt = R.read_receipt ~masc_dir ~request_id:pointer.id in
     match receipt with
-    | None -> Error "the producing Fusion receipt is missing"
+    | None -> Error "the producing panel receipt is missing"
     | Some row ->
         if row.preset_slug <> preset || row.subject_key <> source.subject_key
-        then Error "the producing Fusion receipt names a different source"
+        then Error "the producing panel receipt names a different source"
         else match row.phase with
-          | R.Dispatched -> Error "the producing Fusion run has no terminal result"
+          | R.Dispatched -> Error "the producing panel run has no terminal result"
           | R.Terminal_pending_emit {port;evidence_revision_digest;ended_at = _}
           | R.Emitted {port;evidence_revision_digest} ->
               if not (R.equal_emit_port port terminal.port) || evidence_revision_digest <> pointer.revision_digest
-              then Error "the producing Fusion receipt names a different result"
+              then Error "the producing panel receipt names a different result"
               else
-                (try Fusion_evidence_store.read_delivery_result ~masc_dir ~run_id:pointer.id
+                (try Panel_evidence_store.read_delivery_result ~masc_dir ~run_id:pointer.id
                        ~expected_digest:evidence_revision_digest
                  with Sys_error _ | Unix.Unix_error _ -> Error "cannot read the terminal evidence")
 
@@ -199,8 +199,8 @@ let prepare_bound ~config ?terminal (req : Patchbay_addon_driver.request) select
   let* transmitted = match terminal with
     | None -> Ok public
     | Some terminal ->
-        Result.map_error (fun detail -> Fusion_evidence detail)
-          (Result.map (fun result -> `Assoc (("fusion_result", result) :: fields))
+        Result.map_error (fun detail -> Panel_evidence detail)
+          (Result.map (fun result -> `Assoc (("panel_result", result) :: fields))
              (verified_result ~config req terminal)) in
   (* Status readers keep the pointer and its immutable digest. Only the selected
      external recipient gets the decision. *)

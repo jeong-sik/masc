@@ -130,7 +130,7 @@ let offered catalog (c : Signal.cable) =
     && match target.port with
        | FC.In_group_quorum count -> count > 0
        | FC.In_keeper_inbox | In_group_dispatch_one | In_group_route_owner | In_group_broadcast
-       | In_fusion_deliberate | In_addon_refresh | In_addon_act _ | In_utility_trigger
+       | In_panel_deliberate | In_addon_refresh | In_addon_act _ | In_utility_trigger
        | In_walk_run | In_connector_turn | In_connector_reply | In_tool_run -> false
   in
   if not (List.exists is_target receiver.in_jacks || List.exists quorum receiver.in_jack_forms) then
@@ -148,7 +148,7 @@ let offered catalog (c : Signal.cable) =
       | These_members names ->
           let known = match target.target with
             | FC.Mod_group group -> catalog.members group
-            | FC.Mod_keeper _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _ | Mod_board _
+            | FC.Mod_keeper _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_panel _ | Mod_board _
             | Mod_schedule _ | Mod_addon _ | Mod_tool _ | Mod_utility _ | Mod_walk _ -> []
           in
           (match List.find_opt (fun name -> not (List.exists (String.equal name) known)) names with

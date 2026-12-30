@@ -1,4 +1,4 @@
-"""Evidence read from named Keeper turns, Board actions and Fusion receipts."""
+"""Evidence read from named Keeper turns, Board actions and panel receipts."""
 
 from __future__ import annotations
 
@@ -148,7 +148,7 @@ class Route:
 
 
 def route(config: dict, spec: dict) -> Route:
-    """Bind a single Board to Fusion path and its terminal reporters."""
+    """Bind a single path from the Board to the panel and its terminal reporters."""
     groups = [g for g in config["groups"] if g["id"] == spec["group"]]
     require(len(groups) == 1 and {m["name"] for m in groups[0]["members"]} == set(spec["assignments"]),
             "Live group and assignments differ")
@@ -163,20 +163,20 @@ def route(config: dict, spec: dict) -> Route:
                 and c["gate"] is None and not c["excludeActor"], "Expected unconditional delivery")
         return found[0]
 
-    board, fusion = "board:" + spec["board"], "fusion:" + spec["preset"]
+    board, target_panel = "board:" + spec["board"], "panel:" + spec["preset"]
     patch, cable = edge(board + ".out.post_published", active)
-    require(cable["toJack"] == fusion + ".in.deliberate", "Unexpected review destination")
+    require(cable["toJack"] == target_panel + ".in.deliberate", "Unexpected review destination")
     other_routes = {board + ".out.comment_published", "domain:board.out.post_published",
                     "domain:board.out.comment_published"}
     require(not any(c["fromJack"] in other_routes for _, c in active),
             "Another patch could receive the review or its comments")
 
-    # Board events are global, Fusion results are delivered inside the
+    # Board events are global, panel results are delivered inside the
     # originating patch even when another patch reuses a preset name.
     local = [(p, c) for p, c in active if p["id"] == spec["patch"]]
 
     def reporter(port: str) -> str:
-        _, target = edge(fusion + ".out." + port, local)
+        _, target = edge(target_panel + ".out." + port, local)
         names = [n for n in spec["assignments"] if target["toJack"] == f"keeper:{n}.in.inbox"]
         require(len(names) == 1, "Terminal report must go to a group member")
         return names[0]
@@ -231,24 +231,20 @@ def seat_usage(rows: list, aggregate: dict | None, outcomes: tuple[str, ...]) ->
     return seats
 
 
-def fusion_usage(version: int, evidence: dict) -> list[dict | None] | None:
-    # As in Fusion_evidence_store.read_without_attempts, v1 counts cannot
-    # establish which calls reported usage. The decision is still readable.
-    if version == 1:
-        return None
+def panel_usage(evidence: dict) -> list[dict | None]:
     panels = seat_usage(evidence["panel"], evidence.get("panel_usage"), ("Answered", "Failed"))
     judges = seat_usage(evidence["judges"], evidence.get("judge_usage"), ("Synthesized", "Judge_failed"))
     return [*panels, totals(judges)]
 
 
-class FusionPhase(StrEnum):
+class PanelPhase(StrEnum):
     DISPATCHED = "dispatched"
     TERMINAL_PENDING_EMIT = "terminal_pending_emit"
     EMITTED = "emitted"
 
     @classmethod
-    def read(cls, phase: dict) -> FusionPhase:
-        """Match Patchbay_fusion_receipt.receipt_phase_of_yojson."""
+    def read(cls, phase: dict) -> PanelPhase:
+        """Match Patchbay_panel_receipt.receipt_phase_of_yojson."""
         state = cls(phase["state"])
         fields = {"state"}
         if state is not cls.DISPATCHED:
@@ -258,14 +254,13 @@ class FusionPhase(StrEnum):
             ended = phase.get("ended_at")
             require(type(ended) is int or (type(ended) is float and math.isfinite(ended)),
                     "Invalid terminal timestamp")
-        require(set(phase) == fields, "Inconsistent Fusion phase fields")
+        require(set(phase) == fields, "Inconsistent panel phase fields")
         return state
 
 
 @dataclass(frozen=True, slots=True)
-class FusionResult:
+class PanelResult:
     proof: dict
-    version: int
     evidence: dict | None
 
     def report(self) -> dict:
@@ -274,13 +269,11 @@ class FusionResult:
             return {**self.proof, "usage": None}
         report = dict(self.proof)
         try:
-            report["usage"] = fusion_usage(self.version, self.evidence)
-            if report["usage"] is None:
-                report["usage_issue"] = "Fusion evidence v1 has no per-attempt usage"
-            elif None in report["usage"]:
-                report["usage_issue"] = "Not all Fusion usage totals could be verified against the attempts"
+            report["usage"] = panel_usage(self.evidence)
+            if None in report["usage"]:
+                report["usage_issue"] = "Not all panel usage totals could be verified against the attempts"
         except (KeyError, TypeError, ValueError):
-            report.update(usage=None, usage_issue="Invalid Fusion usage records")
+            report.update(usage=None, usage_issue="Invalid panel usage records")
         try:
             routes = self.evidence["seat_routes"]
             require(isinstance(routes, list), "Expected seat routes")
@@ -293,26 +286,26 @@ class FusionResult:
                                 "failed_attempts": len(route["failed_attempts"])})
             report["routes"] = entries
         except (KeyError, TypeError, ValueError):
-            report.update(routes=None, routes_issue="Invalid Fusion seat routes")
+            report.update(routes=None, routes_issue="Invalid panel seat routes")
         return report
 
 
 @dataclass(frozen=True, slots=True)
-class FusionReceipt:
+class PanelReceipt:
     run_id: str
-    state: FusionPhase
-    result: FusionResult | None
+    state: PanelPhase
+    result: PanelResult | None
 
     @property
-    def emitted(self) -> FusionResult | None:
-        return self.result if self.state is FusionPhase.EMITTED else None
+    def emitted(self) -> PanelResult | None:
+        return self.result if self.state is PanelPhase.EMITTED else None
 
 
-def fusion(root: Path, spec: dict, cable: str, post_id: str, author: str, body: str) -> FusionReceipt | None:
+def panel(root: Path, spec: dict, cable: str, post_id: str, author: str, body: str) -> PanelReceipt | None:
     """The original Board event ID is part of the key. The passage log can expire."""
     identity = (spec["patch"], cable, spec["preset"], post_id)
     candidate = None
-    store = root / "patchbay/fusion-receipts"
+    store = root / "patchbay/panel-receipts"
     if not store.exists():
         return None
     for path in store.iterdir():
@@ -325,20 +318,20 @@ def fusion(root: Path, spec: dict, cable: str, post_id: str, author: str, body: 
         except (OSError, ValueError, KeyError, TypeError) as exc:
             # An unreadable identity is unknown. Never report it as another case
             # or discard a known match for having a malformed phase or digest.
-            print(f"Cannot identify Fusion receipt {path.name}: {exc}", file=sys.stderr)
+            print(f"Cannot identify panel receipt {path.name}: {exc}", file=sys.stderr)
             continue
         if route_id == identity:
-            require(candidate is None, "Ambiguous Fusion receipt")
+            require(candidate is None, "Ambiguous panel receipt")
             candidate = path, receipt
-    return None if candidate is None else read_fusion(root, spec, cable, post_id, author, body, *candidate)
+    return None if candidate is None else read_panel(root, spec, cable, post_id, author, body, *candidate)
 
 
-def read_fusion(root: Path, spec: dict, cable: str, post_id: str, author: str, body: str,
-                path: Path, receipt: dict) -> FusionReceipt:
+def read_panel(root: Path, spec: dict, cable: str, post_id: str, author: str, body: str,
+                path: Path, receipt: dict) -> PanelReceipt:
     """Verify the source, evidence and outcome without reading usage or seat routing."""
     route_id = (spec["patch"], cable, spec["preset"], post_id)
     require((receipt["patch_id"], receipt["cable_id"], receipt["preset_slug"], receipt["subject_key"])
-            == route_id, "Fusion receipt belongs to another route or subject")
+            == route_id, "Panel receipt belongs to another route or subject")
     run_id, phase = receipt["request_id"], receipt["phase"]
     # The host commits to the five fields by UTF-8 byte length. In particular
     # a degraded result has no prompt we can use to check the subject.
@@ -347,39 +340,39 @@ def read_fusion(root: Path, spec: dict, cable: str, post_id: str, author: str, b
     digest = sha256(framed).hexdigest()
     require(type(receipt["schema_version"]) is int and receipt["schema_version"] == 2
             and path.name == digest + ".json"
-            and run_id == "patchbay-fusion:" + digest, "Invalid Fusion receipt")
-    state = FusionPhase.read(phase)
-    if state is FusionPhase.DISPATCHED:
-        return FusionReceipt(run_id, state, None)
-    raw = (root / "fusion/evidence" / (run_id + ".json")).read_bytes()
-    require(sha256(raw).hexdigest() == phase["evidence_revision_digest"], "Fusion evidence changed")
+            and run_id == "patchbay-panel:" + digest, "Invalid panel receipt")
+    state = PanelPhase.read(phase)
+    if state is PanelPhase.DISPATCHED:
+        return PanelReceipt(run_id, state, None)
+    raw = (root / "panel/evidence" / (run_id + ".json")).read_bytes()
+    require(sha256(raw).hexdigest() == phase["evidence_revision_digest"], "Panel evidence changed")
     record = json.loads(raw)
     version = record["schema_version"]
-    require(type(version) is int and version in (1, 2), "Unsupported Fusion evidence version")
+    require(type(version) is int and version == 2, "Unsupported panel evidence version")
     require(record["run_id"] == run_id and record["preset"] == spec["preset"]
             and record["target"] == {"kind": "patchbay_signal_target", "patch_id": spec["patch"],
-                                     "cable_id": cable}, "Fusion target mismatch")
+                                     "cable_id": cable}, "Panel target mismatch")
     result = record["body"]
     proof = {"run_id": run_id, "digest": phase["evidence_revision_digest"], "outcome": phase["port"]}
     if phase["port"] == "degraded":
         require(result["kind"] == "degraded_terminal", "Inconsistent unsuccessful receipt")
-        failure = FusionResult({**proof, "reason": nonempty(result["reason"]["kind"])}, version, None)
-        return FusionReceipt(run_id, state, failure)
-    require(phase["port"] == "settled" and result["kind"] == "settled_evidence", "Unknown Fusion outcome")
+        failure = PanelResult({**proof, "reason": nonempty(result["reason"]["kind"])}, None)
+        return PanelReceipt(run_id, state, failure)
+    require(phase["port"] == "settled" and result["kind"] == "settled_evidence", "Unknown panel outcome")
     evidence = result["evidence"]
     # The Board brief carries one headline, then its title line and the body.
     # Additional comments or other material invalidate this reviewed input.
     _, separator, content = evidence["question"].partition("\n\n")
     expected = f"Board post {post_id} by {author}: {spec['case_id']}\n{body}"
-    require(bool(separator) and content == expected, "Fusion received different or additional material")
+    require(bool(separator) and content == expected, "The panel received different or additional material")
     require(evidence["judge"][0] == "Ok", "Missing final judgment")
-    answer = FusionResult({**proof, "answer": nonempty(evidence["judge"][1]["resolved_answer"])}, version, evidence)
-    return FusionReceipt(run_id, state, answer)
+    answer = PanelResult({**proof, "answer": nonempty(evidence["judge"][1]["resolved_answer"])}, evidence)
+    return PanelReceipt(run_id, state, answer)
 
 
 def recipient_receipt(root: Path, spec: dict, wiring: dict, post_id: str, author: str, body: str) -> dict:
     """A delivered passage identifies the exact receipt. Only that receipt proves the outcome."""
-    source = "fusion:" + spec["preset"]
+    source = "panel:" + spec["preset"]
     paths = dated_log_paths(root / "patchbay-passages")
     deliveries = set()
     for row in rows(paths, (post_id.encode(),)):
@@ -387,12 +380,12 @@ def recipient_receipt(root: Path, spec: dict, wiring: dict, post_id: str, author
         if (row["patch_id"], event["source"], event["subject_key"]) != (spec["patch"], source, post_id):
             continue
         match event["fact"]:
-            case {"kind": "fusion_settled"}:
+            case {"kind": "panel_settled"}:
                 port = "settled"
-            case {"kind": "fusion_degraded"}:
+            case {"kind": "panel_degraded"}:
                 port = "degraded"
             case _:
-                raise ValueError("Unknown Fusion fact")
+                raise ValueError("Unknown panel fact")
         receiver, result = row["receiver"], row["outcome"]
         if receiver.get("kind") != "keeper" or receiver.get("name") != wiring[port]:
             continue
@@ -401,24 +394,24 @@ def recipient_receipt(root: Path, spec: dict, wiring: dict, post_id: str, author
         require(row["from"] == source + ".out." + port
                 and row["to"] == "keeper:" + wiring[port] + ".in.inbox", "Wrong recipient route")
         pointer, = event["refs"]
-        require(pointer["kind"] == "fusion_run", "Missing run reference")
+        require(pointer["kind"] == "panel_run", "Missing run reference")
         run_id = nonempty(pointer["id"])
         prefix, separator, key = run_id.partition(":")
-        require(prefix == "patchbay-fusion" and separator and len(key) == sha256().digest_size * 2
-                and bytes.fromhex(key).hex() == key, "Invalid Fusion request ID")
-        require(event["event_id"] == "pb-fusion-" + key
+        require(prefix == "patchbay-panel" and separator and len(key) == sha256().digest_size * 2
+                and bytes.fromhex(key).hex() == key, "Invalid panel request ID")
+        require(event["event_id"] == "pb-panel-" + key
                 and result["row_id"] == "patchbay-event:" + event["event_id"], "Wrong recipient event")
         deliveries.add((key, event["event_id"], pointer["revision_digest"], port))
     require(len(deliveries) == 1, "Missing or ambiguous handoff to the designated Keeper")
     (key, event_id, digest, port), = deliveries
-    path = root / "patchbay/fusion-receipts" / (key + ".json")
-    # Patchbay_fusion_host publishes to receivers before recording mark_emitted.
+    path = root / "patchbay/panel-receipts" / (key + ".json")
+    # Patchbay_panel_host publishes to receivers before recording mark_emitted.
     # A recipient can have the correct event while the sender is still pending.
     receipt = json.loads(path.read_bytes())
-    verified = read_fusion(root, spec, wiring["cable"], post_id, author, body, path, receipt)
-    require(verified.result is not None, "No stored Fusion terminal")
+    verified = read_panel(root, spec, wiring["cable"], post_id, author, body, path, receipt)
+    require(verified.result is not None, "No stored panel terminal")
     proof = verified.result.proof
-    require((proof["digest"], proof["outcome"]) == (digest, port), "Handoff and Fusion receipt disagree")
+    require((proof["digest"], proof["outcome"]) == (digest, port), "Handoff and panel receipt disagree")
     return {**proof, "event_id": event_id, "reporter": wiring[port],
             "emission_state": verified.state}
 
@@ -565,11 +558,11 @@ def turn_calls(base: Path, keeper: str, turns: dict[str, FinalTurn], post_id: st
 
 
 def final_turn(base: Path, comment: dict, run_id: str) -> FinalTurn:
-    event_id = "pb-fusion-" + run_id.split(":", 1)[1]
+    event_id = "pb-panel-" + run_id.split(":", 1)[1]
     turns = event_turns(base, comment["author"], event_id)
     calls = turn_calls(base, comment["author"], turns, comment["postId"], comment_id=comment["commentId"])
     matches = [turn for turn, _ in calls.comments()]
-    require(len(matches) == 1, "No unique comment receipt for this Fusion event")
+    require(len(matches) == 1, "No unique comment receipt for this panel event")
     return matches[0]
 
 
@@ -624,7 +617,7 @@ def elapsed(start: float | None, end: float | None) -> float | None:
     return end - start if start is not None and end is not None and end >= start else None
 
 
-def measurement(base: Path, submissions: tuple[Submission, ...], fusion_counts: list[dict | None] | None,
+def measurement(base: Path, submissions: tuple[Submission, ...], panel_counts: list[dict | None] | None,
                 published_iso: str | None, comment: dict, final: FinalTurn) -> dict:
     starts = {r.keeper + ".started_at": r.started_at for r in submissions}
     ends = {r.keeper + ".completed_at": r.completed_at for r in submissions}
@@ -648,16 +641,16 @@ def measurement(base: Path, submissions: tuple[Submission, ...], fusion_counts: 
             issues["keeper_usage_issue"] = "Could not read Keeper usage for these turns"
     reported = None
     if keepers is not None and not final.shared and final.outcome == "completed":
-        components = [entry["usage"] for entry in keepers] + (fusion_counts or [None])
+        components = [entry["usage"] for entry in keepers] + (panel_counts or [None])
         reported = totals(components)
     return {
         **issues,
-        "keepers": keepers, "final_turn": final.ref, "fusion_usage": fusion_counts,
+        "keepers": keepers, "final_turn": final.ref, "panel_usage": panel_counts,
         "final_closed_at": final.closed_at, "final_outcome": final.outcome, "shared_final_turn": final.shared,
         "reported_tokens": reported,
         "first_round_seconds": elapsed(start, received),
         "handoff_seconds": elapsed(received, published),
-        "fusion_and_delivery_seconds": elapsed(published, final.opened_at),
+        "panel_and_delivery_seconds": elapsed(published, final.opened_at),
         "report_seconds": elapsed(final.opened_at, end),
         "seconds_to_comment": elapsed(start, end), "cost_usd": None,
     }

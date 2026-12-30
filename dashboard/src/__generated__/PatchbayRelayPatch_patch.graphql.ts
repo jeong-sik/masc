@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<b4768e52315dffdacd4f7c1e3c778caa>>
+ * @generated SignedSource<<186252e93c3192180fea195610ca0baf>>
  * @lightSyntaxTransform
  */
 
@@ -10,9 +10,9 @@
 import { ReaderInlineDataFragment } from 'relay-runtime';
 export type PatchbayCableGeometry = "FEEDBACK" | "FORWARD" | "INTRA_BAY" | "%future added value";
 export type PatchbayLaneArchetype = "GOAL" | "PIPELINE" | "SOLO" | "WATCH" | "%future added value";
-export type PatchbayModuleKind = "ADDON" | "BOARD" | "FUSION" | "GOAL" | "GROUP" | "KEEPER" | "SCHEDULE" | "TASKS" | "TOOL" | "UTILITY" | "VERIFIER" | "WALK" | "%future added value";
+export type PatchbayModuleKind = "ADDON" | "BOARD" | "GOAL" | "GROUP" | "KEEPER" | "PANEL" | "SCHEDULE" | "TASKS" | "TOOL" | "UTILITY" | "VERIFIER" | "WALK" | "%future added value";
 export type PatchbayUndeliveredReason = "ADDON_AMBIGUOUS" | "ADDON_NOT_LIVE" | "GATE_SHUT" | "GATE_UNREAD" | "GOAL_LINKS_UNREAD" | "GROUP_MEMBERS_UNREAD" | "KEEPER_ABSENT" | "KEEPER_OWNER_UNREAD" | "NO_GROUP_MEMBER" | "NO_POINTER" | "OPERATOR_PATCH_REQUIRED" | "OWNER_MISMATCH" | "PATCH_OWNER_INACTIVE" | "QUORUM_SHORT" | "RECEIVER_REFUSED" | "SELF_RUNNING_LOOP" | "WRITER_FILTERED" | "%future added value";
-export type PatchbayUtilityKind = "FUSION_FINAL" | "FUSION_INPUT" | "FUSION_JUDGE" | "FUSION_OUTPUT" | "FUSION_PANEL" | "GATE" | "SWITCH" | "%future added value";
+export type PatchbayUtilityKind = "GATE" | "PANEL_ANSWER" | "PANEL_FINAL" | "PANEL_INPUT" | "PANEL_JUDGE" | "PANEL_OUTPUT" | "SWITCH" | "%future added value";
 export type PatchbayWakeMode = "AT_TICK" | "CARRY" | "NOW" | "STEER" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type PatchbayRelayPatch_patch$data = {
@@ -111,8 +111,6 @@ export type PatchbayRelayPatch_patch$data = {
       readonly branch: string;
       readonly whenFilter: string;
     }>;
-    readonly fusionMember: string | null | undefined;
-    readonly fusionPreset: string | null | undefined;
     readonly gate: string | null | undefined;
     readonly id: string;
     readonly kind: PatchbayUtilityKind;
@@ -124,6 +122,8 @@ export type PatchbayRelayPatch_patch$data = {
       readonly timeoutS: number | null | undefined;
       readonly webTools: boolean;
     } | null | undefined;
+    readonly panelMember: string | null | undefined;
+    readonly panelPreset: string | null | undefined;
   }>;
   readonly walks: ReadonlyArray<{
     readonly id: string;
@@ -145,6 +145,6 @@ const node: ReaderInlineDataFragment = {
   "name": "PatchbayRelayPatch_patch"
 };
 
-(node as any).hash = "6dbfa7e52e99844f3bc59b1d3f2c858c";
+(node as any).hash = "b33d061b08602eb009696d28b9842348";
 
 export default node;

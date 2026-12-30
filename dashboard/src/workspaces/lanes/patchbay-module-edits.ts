@@ -27,11 +27,11 @@ const newControl = (kind: PatchbayControlKind, id: string): PatchbayUtility => (
   : verdictSwitch(id))
 
 function newMember(utilities: readonly PatchbayUtility[], preset: string, kind: PanelMemberKind): ModelUtility {
-  const taken = utilities.flatMap((u) => 'fusionMember' in u && u.fusionPreset === preset && u.kind === kind
-    ? [u.id, u.fusionMember] : [u.id])
-  const id = nextUniqueSlug(kind === 'FUSION_PANEL' ? 'panel' : 'judge', taken)
+  const taken = utilities.flatMap((u) => 'panelMember' in u && u.panelPreset === preset && u.kind === kind
+    ? [u.id, u.panelMember] : [u.id])
+  const id = nextUniqueSlug(kind === 'PANEL_ANSWER' ? 'panel' : 'judge', taken)
   return {
-    id, kind, fusionPreset: preset, fusionMember: id, branches: [], gate: null,
+    id, kind, panelPreset: preset, panelMember: id, branches: [], gate: null,
     modelSeat: { order: null, instructions: '', webTools: false, maxOutputTokens: null, timeoutS: null },
   }
 }

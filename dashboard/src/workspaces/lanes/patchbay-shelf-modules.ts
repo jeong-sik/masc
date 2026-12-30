@@ -9,7 +9,7 @@ import { shownScope } from './patchbay-hidden-modules'
 import {
   DOMAIN_SOURCES,
   isGoalSource,
-  isFusionSeat,
+  isPanelSeat,
   parseOutJack,
   type PatchbayAddonPort,
   type PatchbayCable,
@@ -24,7 +24,7 @@ import {
 } from '../../patchbay/patchbay-model'
 import {
   addonKey,
-  fusionKey,
+  panelKey,
   groupKey,
   keeperKey,
   keepersWiredBy,
@@ -193,7 +193,7 @@ export interface ShelfModules {
   readonly sources: readonly DomainSource[]
   readonly goalSources: readonly GoalSource[]
   readonly schedules: readonly string[]
-  readonly fusions: readonly string[]
+  readonly panels: readonly string[]
   readonly topAddons: readonly PatchbayAddonPort[]
   readonly botAddons: readonly PatchbayAddonPort[]
   /** Null when the tools card is off the shelf. In 편집 it stays when no tool matches the search, to say so. */
@@ -262,7 +262,7 @@ export function useShelfModules(input: ShelfModulesInput): ShelfModules {
   const outJacks = snapshot?.outJacks ?? NO_OUT_JACKS
   const goalSources = useMemo(() => goalSourcesOf(outJacks, cables), [outJacks, cables])
   const domainSources = useMemo(() => domainSourcesOf(wiredModuleKeys), [wiredModuleKeys])
-  const fusions = useMemo(() => [...new Set(draft?.utilities.filter(isFusionSeat).map((seat) => seat.fusionPreset))], [draft?.utilities])
+  const panels = useMemo(() => [...new Set(draft?.utilities.filter(isPanelSeat).map((seat) => seat.panelPreset))], [draft?.utilities])
   const schedules = useMemo(() => scheduleIdsOf(mounted ?? [], cables), [mounted, cables])
   const directKeepers = useMemo(
     () => directKeepersOf(groups, keeperNames, cables, wiredModuleKeys),
@@ -285,7 +285,7 @@ export function useShelfModules(input: ShelfModulesInput): ShelfModules {
     sources: drawn(showDomain, domainSources, (d) => d.address),
     goalSources: drawn(showDomain, goalSources, (goal) => goal.address),
     schedules: drawn(all, schedules, scheduleKey),
-    fusions: drawn(showPlugins, fusions, fusionKey),
+    panels: drawn(showPlugins, panels, panelKey),
     topAddons: drawn(showPlugins, addons.top, addonKey),
     botAddons: drawn(showPlugins, addons.bot, addonKey),
     tools: showTools && (!viewing || tools.length > 0) ? tools : null,

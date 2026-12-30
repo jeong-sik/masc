@@ -79,7 +79,7 @@ val share_unpacked : home:string -> config_dir:string -> (unit, string) result
     empty in 1.5.0 and 1.5.1, since muse writes no plugin through a link, so
     these hosts run without muse's built-in plugins (29 in 1.5.0). The plugins
     are skills that work through muse's own tools, and the hosts that share
-    today, Fusion seats and reviewers, have none. A host without the plugins
+    today, panel seats and reviewers, have none. A host without the plugins
     offered the same commands and logged the same session as one with them.
     Four hosts that started together on an empty shared folder, and one
     started after another was killed while it unpacked, left the same files

@@ -109,7 +109,7 @@ export function WalkStrip(props: WalkStripProps) {
 
 /** The name the patch gives the module. A seat goes by its own name or its panel's. */
 function utilityTitle(util: PatchbayUtility): string {
-  return 'fusionMember' in util ? util.fusionMember : 'fusionPreset' in util ? util.fusionPreset : util.id
+  return 'panelMember' in util ? util.panelMember : 'panelPreset' in util ? util.panelPreset : util.id
 }
 
 export interface UtilityStripProps {
@@ -131,9 +131,9 @@ export interface UtilityStripProps {
 
 export function utilityBayPorts(util: PatchbayUtility, wired: RackJacks['wired'], branches = parseSwitchBranches(util)) {
   const key = utilityKey(util.id)
-  const inPorts: BayPort[] = util.kind === 'FUSION_INPUT' ? []
+  const inPorts: BayPort[] = util.kind === 'PANEL_INPUT' ? []
     : [bayInPort(wired, key, 'trigger', '입력', util.kind === 'GATE' ? 'green' : 'blue')]
-  const outPorts: BayPort[] = util.kind === 'FUSION_OUTPUT' ? [] : util.kind === 'SWITCH'
+  const outPorts: BayPort[] = util.kind === 'PANEL_OUTPUT' ? [] : util.kind === 'SWITCH'
     ? branches.map(({ name }) => bayOutPort(wired, key, `branch:${name}`, shortPortLabel(`branch:${name}`), 'blue'))
     : [bayOutPort(wired, key, 'fire', '통과', 'green')]
   return { inPorts, outPorts }

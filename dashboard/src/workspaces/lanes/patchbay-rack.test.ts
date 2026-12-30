@@ -595,7 +595,7 @@ describe('the rack of a patch', () => {
         ...basePatch,
         utilities: [
           ...basePatch.utilities,
-          { id: 'council-in', kind: 'FUSION_INPUT', fusionPreset: 'council-long-panel', gate: null, branches: [] },
+          { id: 'council-in', kind: 'PANEL_INPUT', panelPreset: 'council-long-panel', gate: null, branches: [] },
         ],
         walks: [{
           id: 'walk-long-review-loop',
@@ -608,8 +608,8 @@ describe('the rack of a patch', () => {
         cables: [
           ...basePatch.cables,
           {
-            id: 'fusion-to-reviewers',
-            fromJack: 'fusion:council-long-panel.out.settled',
+            id: 'panel-to-reviewers',
+            fromJack: 'panel:council-long-panel.out.settled',
             toJack: 'group:reviewers.in.dispatch_one',
             wake: 'NOW',
             whenFilter: 'any',
@@ -646,7 +646,7 @@ describe('the rack of a patch', () => {
     const subTitleOf = (testId: string) =>
       container.querySelector(`[data-testid="${testId}"] .pb-strip-sub`)?.getAttribute('title')
 
-    expect(titleOf('pb-mod-fusion:council-long-panel')).toBe('council-long-panel')
+    expect(titleOf('pb-mod-panel:council-long-panel')).toBe('council-long-panel')
     expect(titleOf('pb-mod-schedule:nightly-digest-schedule')).toBe('nightly-digest-schedule')
     expect(titleOf('pb-mod-group-builders')).toBe('builders')
     expect(titleOf('pb-mod-walk:walk-long-review-loop')).toBe('walk-long-review-loop')

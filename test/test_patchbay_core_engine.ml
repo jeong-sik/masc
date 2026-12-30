@@ -406,7 +406,7 @@ exclude_actor = false
         | Patchbay_engine.Withheld_loop _
         | Patchbay_engine.Withheld_quorum_short _
         | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
-        | Patchbay_engine.Trigger_fusion_deliberate _ | Patchbay_engine.Trigger_patch_walk _
+        | Patchbay_engine.Trigger_panel_deliberate _ | Patchbay_engine.Trigger_patch_walk _
         | Patchbay_engine.Trigger_addon_refresh _ ->
             None)
       fx
@@ -1039,30 +1039,30 @@ let first_class_patch_toml ~operator_authority ~recipient =
   Printf.sprintf
     {|
 [patch]
-name = "Done task to fusion, goal to group"
+name = "Done task to panel, goal to group"
 operator_authority = %b
 
 [[utilities]]
 id = "question"
-kind = "fusion_input"
+kind = "panel_input"
 preset = "joj"
 
 [[utilities]]
 id = "speaker"
-kind = "fusion_panel"
+kind = "panel_answer"
 preset = "joj"
 seat = "expert"
 instructions = "Answer the question."
 
 [[utilities]]
 id = "judge"
-kind = "fusion_final"
+kind = "panel_final"
 preset = "joj"
 instructions = "Assess the answer."
 
 [[utilities]]
 id = "answer"
-kind = "fusion_output"
+kind = "panel_output"
 preset = "joj"
 
 [[cables]]
@@ -1083,7 +1083,7 @@ to = "utility:answer.in.trigger"
 [[cables]]
 id = "done-deliberate"
 from = "domain:tasks.out.task_done"
-to = "fusion:joj.in.deliberate"
+to = "panel:joj.in.deliberate"
 wake = "now"
 exclude_actor = false
 
@@ -1096,12 +1096,12 @@ exclude_actor = false
 
 [[cables]]
 id = "settled"
-from = "fusion:joj.out.settled"
+from = "panel:joj.out.settled"
 to = %S
 
 [[cables]]
 id = "degraded"
-from = "fusion:joj.out.degraded"
+from = "panel:joj.out.degraded"
 to = %S
 |}
     operator_authority recipient recipient
@@ -1110,7 +1110,7 @@ let test_first_class_modules_parse_and_route () =
   let reviewers = must_id "reviewers" in
   let recipient = "group:reviewers.in.dispatch_one" in
   let patch =
-    must_parse_patch ~id:"task-fusion"
+    must_parse_patch ~id:"task-panel"
       (first_class_patch_toml ~recipient ~operator_authority:true)
   in
   Alcotest.(check bool)
@@ -1118,7 +1118,7 @@ let test_first_class_modules_parse_and_route () =
     (Patchbay_toml.needs_operator_authority patch);
   let patch = must_parse_patch ~id:patch.id (Patchbay_toml.to_toml_string patch) in
   (match
-     Patchbay_toml.parse_toml ~id:"task-fusion"
+     Patchbay_toml.parse_toml ~id:"task-panel"
        (first_class_patch_toml ~recipient ~operator_authority:false)
    with
   | Error (Patchbay_toml.Invalid_schema _) -> ()
@@ -1147,7 +1147,7 @@ let test_first_class_modules_parse_and_route () =
   let deliberations fx =
     List.filter_map
       (function
-        | Patchbay_engine.Trigger_fusion_deliberate
+        | Patchbay_engine.Trigger_panel_deliberate
             {
               patch_id;
               authority = Patchbay_engine.Operator_declared;
@@ -1159,7 +1159,7 @@ let test_first_class_modules_parse_and_route () =
             } ->
             Some
               ( patch_id,
-                Patchbay_first_class.slug_to_string (Patchbay_fusion_wiring.preset wiring),
+                Patchbay_first_class.slug_to_string (Patchbay_panel_wiring.preset wiring),
                 subject_key,
                 cable_id )
         | Patchbay_engine.Wake_keeper _
@@ -1199,12 +1199,12 @@ let test_first_class_modules_parse_and_route () =
   in
   (match deliberations fx1 with
   | [ (patch_id, preset, subject_key, cable_id) ] ->
-      Alcotest.(check string) "deliberate patch_id" "task-fusion" patch_id;
+      Alcotest.(check string) "deliberate patch_id" "task-panel" patch_id;
       Alcotest.(check string) "deliberate preset" "joj" preset;
       Alcotest.(check string) "deliberate subject" "task-9" subject_key;
       Alcotest.(check string) "deliberate cable" "done-deliberate" cable_id
   | other ->
-      Alcotest.failf "expected one Trigger_fusion_deliberate, got %d"
+      Alcotest.failf "expected one Trigger_panel_deliberate, got %d"
         (List.length other));
   (* goal:g-1.out.verifying hears that Goal entering Verifying, not Paused. *)
   let goal_env phase : Patchbay_signal.trigger_envelope =
@@ -1251,7 +1251,7 @@ let test_panel_ends_stay_in_their_patch () =
     (fun ending ->
       let envelope =
         P.envelope
-          (P.Fusion_finished
+          (P.Panel_finished
              { event_id = "event"; preset = must_id "joj"; subject_key = "task-9";
                ending; run_id = "run"; evidence_digest = "revision" })
       in
@@ -1312,7 +1312,7 @@ exclude_actor = false
         | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
         | Patchbay_engine.Trigger_addon_refresh _
         | Patchbay_engine.Trigger_addon_act _
-        | Patchbay_engine.Trigger_fusion_deliberate _ | Patchbay_engine.Trigger_patch_walk _ ->
+        | Patchbay_engine.Trigger_panel_deliberate _ | Patchbay_engine.Trigger_patch_walk _ ->
             None)
       effects
   in
@@ -1741,7 +1741,7 @@ let suites =
       ; Alcotest.test_case "save_atomic write failure names the write step"
             `Quick test_save_atomic_write_failure_names_the_write_step
       ; Alcotest.test_case
-            "first-class modules: TOML, fusion deliberate, goal port"
+            "first-class modules: TOML, panel deliberate, goal port"
             `Quick test_first_class_modules_parse_and_route
       ; Alcotest.test_case "each patch hears its own panel's result"
             `Quick test_panel_ends_stay_in_their_patch

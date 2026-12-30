@@ -54,7 +54,7 @@ module For_testing : sig
       Not exported outside this module: every caller about to dispatch wants
       {!resolve_runtime_providers_for_turn}, and two of them reached for this
       one instead — the capability probe, which scored a model 0/12 on tool
-      calls it had made every time (#28473), and fusion panels (#28529). The
+      calls it had made every time (#28473), and panels (#28529). The
       doc comment here used to say "use the other one when you are about to
       dispatch"; that is now what the module allows rather than what it asks
       for.

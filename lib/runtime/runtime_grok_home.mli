@@ -82,8 +82,8 @@ type host_use =
   | Keeper_turn of Runtime_native_tools.posture option
       (** A Keeper's turns at its native posture (none given: as [none]). *)
   | Image_generation
-      (** A Fusion run answered with [Allow_host_image_generation]. *)
-  | Answer_only  (** A Fusion run that refuses every tool call. *)
+      (** A panel run answered with [Allow_host_image_generation]. *)
+  | Answer_only  (** A panel run that refuses every tool call. *)
 
 val allowed_tools : host_use -> host_tool list option
 (** The profile's [tools] list. A Keeper at [none], or with no posture:

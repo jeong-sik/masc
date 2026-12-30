@@ -724,8 +724,8 @@ let file_of
 let patch_view ~default_order (doc : Patchbay_toml.patch_doc) =
   let utilities = doc.utilities in
   let of_panel preset =
-    Patchbay_fusion_wiring.of_patch ~utilities ~cables:doc.cables ~preset
-    |> Patchbay_fusion_wiring.orders_asked ~default_order
+    Patchbay_panel_wiring.of_patch ~utilities ~cables:doc.cables ~preset
+    |> Patchbay_panel_wiring.orders_asked ~default_order
   in
   let asked = Patchbay_tool_cables.judges_asked ~patch_id:doc.id doc.cables in
   let of_judge (judge : Patchbay_judges.judge) =
@@ -734,7 +734,7 @@ let patch_view ~default_order (doc : Patchbay_toml.patch_doc) =
     else None
   in
   match
-    List.concat_map of_panel (Patchbay_fusion_wiring.presets ~utilities)
+    List.concat_map of_panel (Patchbay_panel_wiring.presets ~utilities)
     @ List.filter_map of_judge doc.judges
   with
   | [] -> None

@@ -291,8 +291,8 @@ let walk_end_of_port = function
   | FC.Out_goal_paused
   | FC.Out_goal_dropped
   | FC.Out_goal_criterion_reviewed
-  | FC.Out_fusion_settled
-  | FC.Out_fusion_degraded
+  | FC.Out_panel_settled
+  | FC.Out_panel_degraded
   | FC.Out_board_post_published
   | FC.Out_board_comment_published
   | FC.Out_board_upvoted
@@ -323,7 +323,7 @@ let law_source ~patch_id (jack : FC.out_jack) : (law_walk, connector_keeper) Law
         ~keeper:{ connector_keeper = keeper; patch_id }
         ~review:(fun walk_id -> (patch_id, walk_id)) jack.port
   | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-  | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+  | FC.Mod_verifier | FC.Mod_panel _ | FC.Mod_board _ | FC.Mod_schedule _
   | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
       Laws.From_other
 
@@ -351,7 +351,7 @@ let law_target ~patch_id ~walks ~source (jack : FC.in_jack) :
       match jack.port with
       | FC.In_walk_run -> Laws.To_walk_run (patch_id, walk_id)
       | FC.In_keeper_inbox | FC.In_group_dispatch_one | FC.In_group_route_owner
-      | FC.In_group_broadcast | FC.In_group_quorum _ | FC.In_fusion_deliberate
+      | FC.In_group_broadcast | FC.In_group_quorum _ | FC.In_panel_deliberate
       | FC.In_addon_refresh | FC.In_addon_act _ | FC.In_utility_trigger
       | FC.In_connector_turn | FC.In_connector_reply | FC.In_tool_run ->
           Laws.To_other)
@@ -360,7 +360,7 @@ let law_target ~patch_id ~walks ~source (jack : FC.in_jack) :
         ~keeper:{ connector_keeper = keeper; patch_id }
         ~host_inbox:(leaves_walk_hosted_by ~walks ~keeper source) jack.port
   | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
-  | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _
+  | FC.Mod_panel _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _
   | FC.Mod_tool _ | FC.Mod_utility _ ->
       Laws.To_other
 

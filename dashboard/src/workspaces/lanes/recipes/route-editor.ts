@@ -180,7 +180,7 @@ export function RouteEditor({ row, ports, exclusion, recipients, change, fillMis
         <input type="checkbox" checked=${row.included} name=${`recipe-include-${row.key}`} data-testid=${`recipe-include-${row.key}`}
           onChange=${(e: Input) => change({ included: e.currentTarget.checked })} />
         <strong>${row.role}</strong>
-        <span>${events[row.signal]}${panel ? ' → Fusion' : ''}</span>
+        <span>${events[row.signal]}${panel ? ' → 패널 심의' : ''}</span>
       </label>`}
       ${row.included && html`
         ${guidance ? html`

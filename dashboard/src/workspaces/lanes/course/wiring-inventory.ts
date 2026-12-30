@@ -22,7 +22,7 @@ const features = {
   addon: 'Add-on 출력',
   action: 'Add-on 동작 요청',
   connector: '커넥터 메시지 수신',
-  fusion: 'Fusion 심의',
+  panel: '패널 심의',
   walk: 'Walk 실행 입력',
   schedule: '예약 신호',
 } as const
@@ -35,7 +35,7 @@ const kinds: Record<LaneArchetype, string> = { goal: '목표', pipeline: '파이
 // These are separate questions. Planning to use a model or tool does
 // not imply that a cable in the starting exercise calls it.
 const guidance: Partial<Record<Feature, readonly [Part, string]>> = {
-  fusion: ['Fusion', '모델 심의는 패치 안에 패널과 심판을 배선합니다. 게시판 알림만으로 모델이 호출되지는 않습니다.'],
+  panel: ['패널 심의', '모델 심의는 패치 안에 패널과 심판을 배선합니다. 게시판 알림만으로 모델이 호출되지는 않습니다.'],
   walk: ['Walk', '업무에서 Walk가 필요해도 실행 요청을 보내는 입력은 따로 연결해야 합니다.'],
   run: ['도구', '성공·실패를 듣는 선과 호출을 실행하는 선은 다릅니다. 실제 실행은 권한과 심판을 확인하세요.'],
   action: ['Add-on', '출력 변화를 듣는 선은 설치한 Add-on에 작업을 요청하지 않습니다.'],
@@ -67,7 +67,7 @@ function wiring(patch: PatchbayPatch) {
       case 'schedule_tick': uses.add('schedule'); break
     }
     switch (to.port.kind) {
-      case 'fusion_deliberate': uses.add('fusion'); break
+      case 'panel_deliberate': uses.add('panel'); break
       case 'tool_run': uses.add('run'); break
       case 'addon_act': uses.add('action'); break
       case 'walk_run': uses.add('walk'); break

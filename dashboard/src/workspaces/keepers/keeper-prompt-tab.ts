@@ -479,6 +479,9 @@ function TurnTimeline({
               </div>
               <div className="kpt-turn-meta">
                 ${fill !== null && html`<span className="kpt-badge" data-tone="info">Ctx ${formatSharePercent(fill)}</span>`}
+                ${cache.range === 'session' && html`
+                  <span className="kpt-badge" data-tone="unchanged" title=${cache.note}>Cache 턴 범위 미확인</span>
+                `}
                 ${cacheHit !== null && html`
                   <data
                     className="kpt-badge"

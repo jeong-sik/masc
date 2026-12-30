@@ -37,9 +37,19 @@ type cursors
 
 val empty_cursors : cursors
 val find_cursor : cursors -> runtime_id:string -> conversation_id:string -> cursor option
-val set_cursor : cursors -> cursor -> cursors
+val set_cursor : ?checkpoint:Agent_core_sha256.t -> cursors -> cursor -> cursors
+(** Advancing a reading clears any previous confirmation. Only a
+    matching terminal settlement can certify the new position. *)
+
+val confirmed_cursor :
+  cursors -> runtime_id:string -> conversation_id:string ->
+  checkpoint:Agent_core_sha256.t -> cursor option
+(** A resumed session's previous settlement must match the one committed
+    with this counter. Old cursors are valid for spend but carry no proof. *)
+
 (** The stored field uses null for no cursor, an object for one, and a
-    list of objects for multiple conversations. The parser rejects duplicate
+    list of objects for multiple conversations. A confirmed cursor adds
+    [settlement_sha256]. The parser rejects duplicate
     runtime/conversation identities. *)
 val cursors_to_json : cursors -> Yojson.Safe.t
 val cursors_of_json : Yojson.Safe.t -> (cursors, string) result

@@ -32,6 +32,7 @@ type opening_request =
   | Counter_request of
       { conversation_id : string
       ; response_id : string
+      ; previous_checkpoint : Agent_core_sha256.t option
       ; first : counter_request
       ; next_distinct : counter_request option
       }

@@ -117,6 +117,16 @@ val resolve_turn
   -> attempt list
   -> turn_resolution
 
+val confirm_counter :
+  turn_resolution ->
+  settlement:Keeper_official_client_session_store.t option ->
+  terminal_usage:Agent_core.Types.api_usage option ->
+  Keeper_usage_resolution.cursors
+(** Certify the winning cursor for a later resume only when the
+    response and its final stream reading agree with the exact settled
+    session and turn. Host stops and uncommitted turns cannot certify it.
+    Does not add or subtract any spend. *)
+
 val cost_coverage
   :  resolved:resolved list
   -> attempt list

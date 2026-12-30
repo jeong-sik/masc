@@ -963,7 +963,10 @@ let test_production_keeper_records_newest_codex_request_context () =
                | Some { Runtime_observation.request_context = Some context; opening_request; _ } ->
                  (match opening_request with
                   | Some (Runtime_observation.Counter_request
-                      {first = {request; at_input; at_read; _}; next_distinct; conversation_id; response_id}) ->
+                      {first = {request; at_input; at_read; _}; next_distinct; conversation_id; response_id;
+                       previous_checkpoint}) ->
+                    check bool "a first turn has no earlier settlement" true
+                      (Option.is_none previous_checkpoint);
                     check (pair string string) "the opening names the conversation and response"
                       ("thread-1", "turn-1") (conversation_id, response_id);
                     check int "opening request retained after a second response" 1200 request.input_tokens;

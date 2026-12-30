@@ -95,21 +95,14 @@ let observe_opening prior last cumulative =
 
 (* A fill replaces the running count for the rest of the turn: a count read
    after it starts from zero again, so it cannot stand for the turn. *)
-let fold_turn_usage ?(after_model_output = true) seen frame =
-  let opening_after_output opening last thread_total =
-    if after_model_output then observe_opening opening last thread_total else opening
-  in
+let fold_turn_usage seen frame =
   match seen, frame with
   | Some Thread_count_replaced, (Counted _ | Context_window_filled _)
   | (None | Some (Thread_count _)), Context_window_filled _ -> Thread_count_replaced
-  | Some (Thread_count { opening; thread_total = previous; _ }), Counted { last; thread_total } ->
-    let opening =
-      if same_counter previous thread_total then opening
-      else opening_after_output opening last thread_total
-    in
-    Thread_count { last; thread_total; opening }
+  | Some (Thread_count { opening; _ }), Counted { last; thread_total } ->
+    Thread_count { last; thread_total; opening = observe_opening opening last thread_total }
   | None, Counted { last; thread_total } ->
-    Thread_count { last; thread_total; opening = opening_after_output None last thread_total }
+    Thread_count { last; thread_total; opening = observe_opening None last thread_total }
 ;;
 
 type media_output =

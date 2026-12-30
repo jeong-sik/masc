@@ -102,7 +102,7 @@ let opening_boundary ~base ~output ~total ~outputs (first : Runtime.counter_requ
   else candidate first
 ;;
 
-let counter_boundary (winner : Spend.resolved) opening =
+let counter_boundary ~starting_cursor (winner : Spend.resolved) opening =
   let open Option.Syntax in
   let r = winner.resolution in
   let evidence =
@@ -115,13 +115,28 @@ let counter_boundary (winner : Spend.resolved) opening =
     let output = observed.output_tokens - delta.output_tokens in
     match r.basis, opening with
     | Usage.Conversation_counter counter,
-      Some (Runtime.Counter_request { conversation_id; response_id; first; next_distinct })
+      Some (Runtime.Counter_request { conversation_id; response_id; first; next_distinct; previous_checkpoint })
       when String.equal counter.runtime_id winner.runtime_id
            && String.equal counter.conversation_id conversation_id
            && String.equal winner.reading.response_id response_id
            && String.trim response_id <> "" && String.trim conversation_id <> ""
            && output >= 0 ->
-      Some (opening_boundary ~base ~output ~total ~outputs:delta.output_tokens first next_distinct)
+      let boundary = opening_boundary ~base ~output ~total ~outputs:delta.output_tokens
+          first next_distinct in
+      (* A single missing response, replayed under the current turn id,
+         can reconcile arithmetically. On resume the prior settlement
+         must independently certify the starting cursor. *)
+      (match boundary, counter.position with
+       | (Discontinuous | Unverified), (Fresh | Resumed) | Aligned _, Fresh -> Some boundary
+       | Aligned _, Resumed ->
+         let* checkpoint = previous_checkpoint in
+         let* prior = Usage.confirmed_cursor starting_cursor
+             ~runtime_id:counter.runtime_id ~conversation_id ~checkpoint in
+         let* saved = of_sample prior.cumulative in
+         if saved.input = base.input && saved.read = base.read
+            && prior.cumulative.output_tokens = output
+            && Option.for_all (fun write -> saved.write = Some write) base.write
+         then Some boundary else None)
     | (Conversation_counter _ | Per_request | Turn_total | Unavailable),
       (None | Some (Client_request _ | Counter_request _)) -> None
   in
@@ -178,7 +193,7 @@ let requests ~runtime_id readings =
     Option.value series ~default:Incomplete
 ;;
 
-let capture ~attempt_count ~(resolved : Spend.turn_resolution)
+let capture ~starting_cursor ~attempt_count ~(resolved : Spend.turn_resolution)
     ~(runtime : Runtime.runtime_observation option) =
   match resolved.turn_reading, runtime with
   | Some winner, Some runtime
@@ -198,7 +213,7 @@ let capture ~attempt_count ~(resolved : Spend.turn_resolution)
        let source = Client (client_first winner.resolution runtime.opening_request) in
        Some { source; excluded_attempts; excluded_readings = List.length earlier }
      | Conversation_counter _ ->
-       let source = Counter (counter_boundary winner runtime.opening_request) in
+       let source = Counter (counter_boundary ~starting_cursor winner runtime.opening_request) in
        Some { source; excluded_attempts; excluded_readings = List.length earlier })
   | None, _ | Some _, _ -> None
 ;;

@@ -436,7 +436,7 @@ let test_timeline_cache_windows () =
       let runtime = O.runtime_observation_of_capture
           ~selected_model:(Some "probe") ~capture:(O.create_attempt_capture ~runtime_id ())
           ~attempt_details_source:source ?opening_request ?client_session () in
-      let window = Window.capture ~attempt_count:(List.length attempts) ~resolved
+      let window = Window.capture ~starting_cursor:cursor ~attempt_count:(List.length attempts) ~resolved
           ~runtime:(Some runtime) |> Option.get in
       Dated_jsonl.append_at store ~ts:now
         (`Assoc (Keeper_metrics_record.fields Turn @
@@ -457,16 +457,32 @@ let test_timeline_cache_windows () =
     save 1 (finish (Some (sample 200 (Some 180))));
     save 2 (finish (Some (sample 200 None)));
     save 3 (finish (Some (sample ~write:9 200 (Some 195))));
-    let cursor = R.set_cursor R.empty_cursors
-        { runtime_id; conversation_id = "session"; cumulative = sample 1000 (Some 600) } in
-    let client ?(position = R.Resumed) observation t =
+    let module Session = Keeper_official_client_session_store in
+    let settlement turn_id : Session.t =
+      { client_kind = Codex; runtime_id; phase = Settled { session_id = "session"; turn_id }
+      ; turn_count = 1; tool_surface_sha256 = Agent_core_sha256.digest_string "tools"
+      ; context_frontier = None; last_recovery_resolution = None; last_transient_release = None
+      ; updated_at = now }
+    in
+    let previous = settlement "previous" in
+    let previous_checkpoint = Session.counter_checkpoint previous in
+    let client ?(position = R.Resumed) ?(response_id = "response") observation t =
       S.observe_client_report t
-        { Keeper_client_usage_report.official_turn = 1; response_id = "response"
+        { Keeper_client_usage_report.official_turn = 1; response_id
         ; model = "probe"; conversation_id = "session"; position
         ; usage_scope = Runtime_usage_scope.Conversation_cumulative
         ; count = Running_count observation; vendor_total_tokens = None }
       |> Result.get_ok
     in
+    let settled ?(binding = previous) observed terminal_usage =
+      let spend = start "old" S.empty |> client ~position:Fresh ~response_id:"previous" observed in
+      let turn = S.resolve_turn ~observed_at:now ~cursor:R.empty_cursors (S.attempts spend) in
+      S.confirm_counter turn ~settlement:(Some binding) ~terminal_usage
+      |> R.cursors_to_json |> R.cursors_of_json |> Result.get_ok
+    in
+    let verified observed = settled observed (Some (R.spend_usage observed)) in
+    let prior = sample 1000 (Some 600) in
+    let cursor = verified prior in
     let conversation =
       start "client" S.empty
       |> client (sample ~output:3 1120 (Some 600)) |> client (sample ~output:3 1120 (Some 600))
@@ -479,7 +495,7 @@ let test_timeline_cache_windows () =
         ; cache = Some { cache_read_input_tokens = Some 0; cache_creation_input_tokens = write } }
       in
       O.Counter_request
-        { conversation_id; response_id
+        { conversation_id; response_id; previous_checkpoint
         ; first = { request = { request with input_tokens = previous_input }
                   ; at_input; at_read; at_write; at_output }
         ; next_distinct = Option.map (fun at_input ->
@@ -525,15 +541,13 @@ let test_timeline_cache_windows () =
     save ~cursor ~opening_request:(opening ~response_id:"earlier" 1120) 23 conversation;
     save ~cursor ~opening_request:(opening ~at_output:4 1120) 24 conversation;
     let with_writes = start "client" S.empty |> client (sample ~write:16 ~output:4 1620 (Some 1100)) in
-    let writing_cursor = R.set_cursor cursor
-        { runtime_id; conversation_id = "session"; cumulative = sample ~write:10 1000 (Some 600) } in
+    let writing_cursor = verified (sample ~write:10 1000 (Some 600)) in
     save ~cursor:writing_cursor ~opening_request:(opening ~write:6 ~at_write:16 1120) 25 with_writes;
     save ~cursor:writing_cursor ~opening_request:(opening ~write:6 ~at_write:15 1120) 26 with_writes;
     (* A previous host stop left a cursor short of the session counter.
        Nothing here establishes how many requests belonged to that stop. *)
-    let short = R.set_cursor cursor
-        { runtime_id; conversation_id = "session"
-        ; cumulative = sample ~output:7524 5_474_494 (Some 5_274_776) } in
+    let lower = sample ~output:7524 5_474_494 (Some 5_274_776) in
+    let short = settled lower None in
     let interrupted = start "resume" S.empty
         |> client (sample ~output:7957 5_944_408 (Some 5_710_705)) in
     let frame : O.counter_request =
@@ -544,9 +558,35 @@ let test_timeline_cache_windows () =
     in
     save ~cursor:short ~client_session:resumed
       ~opening_request:(O.Counter_request { conversation_id = "session"; response_id = "response"
-                                         ; first = frame; next_distinct = None }) 27 interrupted;
+                                         ; previous_checkpoint; first = frame; next_distinct = None })
+      27 interrupted;
+    (* Exactly one outstanding request reappears as the first frame of
+       this turn. Its arithmetic alone reconciles perfectly. *)
+    let replay : O.counter_request =
+      { request = { input_tokens = 218_143; output_tokens = Some 314; provenance = Measured_request
+                  ; cache = Some { cache_read_input_tokens = Some 217_789
+                                 ; cache_creation_input_tokens = None } }
+      ; at_input = 5_692_637; at_read = 5_492_565; at_write = None; at_output = 7838 }
+    in
+    let resumed_after prior = O.Counter_request
+        { conversation_id = "session"; response_id = "response"
+        ; previous_checkpoint = Session.counter_checkpoint prior
+        ; first = replay; next_distinct = Some frame } in
+    save ~cursor:short ~opening_request:(resumed_after previous) 28 interrupted;
+    save ~cursor:(verified lower) ~opening_request:(resumed_after (settlement "interrupted")) 29 interrupted;
+    let restored = { previous with last_transient_release =
+        Some { failure = Owner_stopped_turn; owner_epoch = "process"; released_at = now } } in
+    save ~cursor:(verified lower) ~opening_request:(resumed_after restored) 30 interrupted;
+    let older = R.set_cursor R.empty_cursors
+        { runtime_id; conversation_id = "session"; cumulative = prior } in
+    save ~cursor:older ~opening_request:(opening 1120) 31 conversation;
+    save ~cursor:(settled prior (Some (R.spend_usage lower))) ~opening_request:(opening 1120) 32 conversation;
+    save ~cursor:(settled ~binding:(settlement "other") prior (Some (R.spend_usage prior)))
+      ~opening_request:(opening 1120) 33 conversation;
+    save ~opening_request:(opening ~at_read:0 ~at_output:1 120) 34
+      (start "fresh" S.empty |> client ~position:Fresh (sample ~output:1 120 (Some 0)));
     let page = Client_cache.read_page ~store ~keeper
-        (List.init 27 (fun i -> ref_of (i + 1), now -. 1.)) in
+        (List.init 34 (fun i -> ref_of (i + 1), now -. 1.)) in
     let read n = Client_cache.find page (ref_of n) |> Client_cache.to_json in
     let field n = Client_cache.find page (ref_of n) |> Client_cache.response_field |> fst in
     Alcotest.(check string) "response sums do not change client usage decoding" "request_cache" (field 1);
@@ -591,9 +631,10 @@ let test_timeline_cache_windows () =
         Alcotest.(check string) ("counter start at " ^ string_of_int n) state
           (read n |> member "turn_boundary" |> to_string)) rows
     in
-    boundaries "aligned" [ 4; 10; 25 ];
+    boundaries "aligned" [ 4; 10; 25; 34 ];
     boundaries "discontinuous" [ 6; 13; 14; 15; 16; 24; 26; 27 ];
-    boundaries "unverified" [ 5; 8; 9; 11; 12; 22; 23 ];
+    boundaries "unverified" [ 5; 8; 9; 11; 12; 22; 23; 28; 29; 30; 31; 32; 33 ];
+    check "a replay does not remove the session increase" 469_914 (read 28) "input_tokens";
     check "unattributed input is retained as session spend" 469_914 (read 27) "input_tokens";
     check "unattributed reads are retained once" 435_929 (read 27) "cache_read_input_tokens";
     Alcotest.(check bool) "delivery survives a counter gap" true
@@ -624,7 +665,7 @@ let test_timeline_cache_windows () =
       check "paired reads" 500 (read n) "cache_read_input_tokens") [ 4; 5; 6 ];
     List.iter (fun n ->
       Alcotest.(check bool) "a lone echo, mismatched cursor or skipped update leaves no opening" true
-        (read n |> member "first_request" = `Null)) [ 5; 6; 13; 14; 15; 16; 22; 23; 24; 26; 27 ];
+        (read n |> member "first_request" = `Null)) [ 5; 6; 13; 14; 15; 16; 22; 23; 24; 26; 27; 28; 29; 30; 31; 32; 33 ];
     Alcotest.(check string) "a missing turn stays unknown" "unreported"
       (read 7 |> member "state" |> to_string);
     let path = latest_store_file store in

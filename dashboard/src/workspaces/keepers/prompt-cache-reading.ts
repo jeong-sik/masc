@@ -94,7 +94,11 @@ export function promptCacheReading(record: TurnRecordEntry | null, reading: Prom
   if (!reading.runtime_id.trim() || (record && reading.runtime_id !== record.runtime_profile)) {
     return requestOnly('집계와 턴 기록의 런타임을 확인할 수 없습니다.')
   }
-  // A delivery receipt and a cache denominator are independent.
+  // Legacy payloads embed the delivery receipt in the measured row.
+  // Reject an impossible partition as a corrupt row. A valid 0 / 0
+  // still carries the host's decision, even though it has no ratio.
+  const counts = cacheInputCounts(reading)
+  if (!counts) return requestOnly('집계 범위와 입력 수치를 확인할 수 없습니다.')
   const session = {
     start: reading.scope === 'conversation_delta' && reading.position === 'fresh'
       ? reading.codex_start : undefined,
@@ -103,8 +107,11 @@ export function promptCacheReading(record: TurnRecordEntry | null, reading: Prom
   }
   // Old deltas predate the fresh/resumed field. A confirmed zero increase
   // rules out a positive request in this turn regardless of that field.
-  if (reading.scope === 'conversation_delta' && cacheInputCounts(reading)?.inputTokens === 0) {
-    return { ...requestOnly('세션의 입력 증가분이 0토큰이라 읽기 비율을 계산할 수 없습니다.'), ...session, main: null, record: null }
+  if (counts.inputTokens === 0 && reading.scope !== 'request_series') {
+    const note = reading.scope === 'conversation_delta'
+      ? '세션의 입력 증가분이 0토큰이라 읽기 비율을 계산할 수 없습니다.'
+      : '클라이언트가 보고한 입력이 0토큰이라 읽기 비율을 계산할 수 없습니다.'
+    return { ...requestOnly(note), ...session, main: null, record: null }
   }
   const main = point(scope(reading), reading)
   // A session delta may include an interrupted turn. Only the writer can

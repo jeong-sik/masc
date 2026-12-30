@@ -9,7 +9,8 @@ val of_sample : Keeper_usage_resolution.sample -> counts option
 type counter_boundary =
   | Aligned of counts
       (** Removing this response's first request from its simultaneous
-          counter lands on the cursor for the same conversation. *)
+          counter lands on the cursor for the same conversation. A
+          resume also requires a matching previous settlement. *)
   | Discontinuous
       (** The candidate and the cursor disagree. This does not identify
           the owner of the difference. *)
@@ -36,6 +37,7 @@ type t = private
   }
 
 val capture :
+  starting_cursor:Keeper_usage_resolution.cursors ->
   attempt_count:int ->
   resolved:Keeper_turn_spend.turn_resolution ->
   runtime:Runtime_observation.runtime_observation option ->

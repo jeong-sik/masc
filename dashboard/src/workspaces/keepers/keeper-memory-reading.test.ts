@@ -322,6 +322,11 @@ it('filters by block decision, keeps per-turn identity and separates searches fr
   expect(refs()).toEqual(['run#3', 'run#2', 'run#1'])
   click('전체 전달 1턴')
   expect(refs()).toEqual(['run#4'])
+  // The recorded decision survives a valid zero-input report. The
+  // original 0 input / 220 read fixture above is a corrupt envelope.
+  view.rerender(show(entries.map(entry => entry.turn_ref === 'run#1'
+    ? { ...entry, client_cache: { ...codex('whole'), input_tokens: 0, cache_read_input_tokens: 0 } } : entry)))
+  expect(refs()).toEqual(['run#4', 'run#1'])
   view.rerender(show(entries.slice(0, 2)))
   expect(view.queryByRole('combobox')).toBeNull()
   click('필터 해제')

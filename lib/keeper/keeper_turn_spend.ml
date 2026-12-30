@@ -280,6 +280,40 @@ let resolve_turn ~cursor ~observed_at attempts =
     { turn_reading = None; other_readings = in_order earlier_attempts_rev; cursor }
   | [] -> { turn_reading = None; other_readings = []; cursor }
 ;;
+
+(* A partial stream can establish spend but it cannot certify the
+   counter at the end of the client turn. Require the client's terminal
+   response, its recorded settlement and the cursor to agree. *)
+let confirm_counter (turn : turn_resolution)
+    ~(settlement : Keeper_official_client_session_store.t option) ~terminal_usage =
+  let module Usage = Keeper_usage_resolution in
+  let open Option.Syntax in
+  let confirmed =
+    let* winner = turn.turn_reading in
+    let* binding = settlement in
+    let* checkpoint = Keeper_official_client_session_store.counter_checkpoint binding in
+    let* terminal = terminal_usage in
+    let* observed = winner.resolution.observation in
+    match binding.client_kind, binding.phase, winner.resolution.basis, winner.reading.count_after with
+    | Codex, Settled { session_id; turn_id }, Usage.Conversation_counter counter, Count_continues
+      when String.equal binding.runtime_id winner.runtime_id
+           && String.equal counter.runtime_id winner.runtime_id
+           && String.equal session_id counter.conversation_id
+           && String.equal turn_id winner.reading.response_id
+           && Usage.spend_usage observed = terminal ->
+      let* saved = Usage.find_cursor turn.cursor
+          ~runtime_id:winner.runtime_id ~conversation_id:session_id in
+      if saved.cumulative = observed
+      then Some (Usage.set_cursor ~checkpoint turn.cursor saved)
+      else None
+    | (Codex | Claude_code | Antigravity | Acp),
+      (Ready | Start _ | Active _ | Turn_inflight _ | Recovery_required _ | Settled _),
+      (Usage.Conversation_counter _ | Per_request | Turn_total | Unavailable),
+      (Count_continues | Count_restarts_from_zero) -> None
+  in
+  Option.value confirmed ~default:turn.cursor
+;;
+
 let cost_coverage ~(resolved : resolved list) attempts =
   let module Cost = Keeper_cost_coverage in
   let open Result.Syntax in

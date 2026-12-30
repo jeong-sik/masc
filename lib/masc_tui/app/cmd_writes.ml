@@ -69,9 +69,6 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
     Executor_http.post_mcp_and_decode ~wait t ~method_ ~tool_name ~path ~body ~decode
   in
   (* These send it and say on the screen what it did. *)
-  let acknowledge ack_scope for_modal label =
-    say (Reply_action_ack { label; ack_scope; for_modal; result = ack () })
-  in
   let mcp_from_modal tool_name modal label =
     let acknowledged result =
       say
@@ -184,12 +181,12 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       say (Reply_setup_account_verify { request; result })
   | Post_setup_login_start { attempt; _ } ->
       start_setup_login t ~epoch ~attempt ~path ~body ~say
-  | Post_setup_login_input { login_id; _ } ->
-      acknowledge Ack_close_modal
-        (Some (Nav.Setup_login_input_form { login_id }))
-        (Say.make ~ko:"로그인 입력 전송됨" ~en:"Login input submitted")
+  | Post_setup_login_input { login_id; modal_submission_id; _ } ->
+      let result = Executor_http.post_login_control ~wait t ~path ~body ~login_id Input in
+      say (Reply_setup_login_input { login_id; modal_submission_id; result })
   | Post_setup_login_cancel { login_id } ->
-      say (Reply_setup_login_cancel { login_id; result = ack () })
+      let result = Executor_http.post_login_control ~wait t ~path ~body ~login_id Cancel in
+      say (Reply_setup_login_cancel { login_id; result })
   | Post_keeper_group_create { modal_submission_id; group } ->
       let result = read (Wire_keeper_group.decode ~expected_id:group.id) in
       say (Reply_keeper_group_create { modal_submission_id; group_id = group.id; result })

@@ -358,6 +358,25 @@ let test_setup_login_stream_error_and_single_delivery () =
   | [ Error (Msg.Decode_error _) ] -> ()
   | _ -> Alcotest.fail "expected single Decode_error on empty login stream")
 
+let test_login_control () =
+  let open Masc_tui_protocol.Wire_setup_login in
+  let accepted = "accepted", `Bool true in
+  let id = "login_id", `String "one" in
+  let input = "action", `String "input" in
+  let cancel = "action", `String "cancel" in
+  let read ?(status = 202) action fields =
+    Result.is_ok (decode_control ~login_id:"one" action ~status (`Assoc fields))
+  in
+  Alcotest.(check bool) "input and cancel receipts are distinct" true
+    (read Input [ accepted; id; input ] && read Cancel [ id; cancel; accepted ]
+     && not (read Cancel [ accepted; input; id ]));
+  Alcotest.(check bool) "only admission for this login counts" false
+    (read ~status:200 Input [ id; input; accepted ] ||
+     List.exists (read Input)
+       [ []; [ accepted ]; [ accepted; id; cancel ]; [ id; input; "accepted", `Bool false ];
+         [ accepted; input; "login_id", `String "other" ]; [ id; input; accepted; accepted ];
+         [ accepted; id; input; "error", `String "contradiction" ] ])
+
 let test_setup_login_interruption_closes_owned_input () =
   let now = Clock.Mono.zero in
   let initial = Model.initial ~auth_session:Rbac.admin_session () in
@@ -437,6 +456,9 @@ let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =
         (sse_event "device_code"
            {|{"login_id":"login-042","code":"ABCD-1234","verification_uri":"https://auth.example.com/verify"}|});
       on_chunk (sse_event "screen" {|{"text":"Paste code below:"}|});
+      on_chunk (sse_event "input_ready" "{");
+      on_chunk (sse_event "input_ready" {|{"login_id":"older"}|});
+      on_chunk (sse_event "input_ready" {|{"login_id":"login-042","login_id":"login-042"}|});
       on_chunk (sse_event "input_ready" {|{"login_id":"login-042"}|});
       on_chunk (sse_event "complete" complete_json);
       Ok ()) ();
@@ -729,6 +751,7 @@ let suites =
             `Quick test_setup_login_stream_error_and_single_delivery
       ; Alcotest.test_case "setup login EOF closes only the matching input form"
             `Quick test_setup_login_interruption_closes_owned_input
+      ; Alcotest.test_case "match login control admission" `Quick test_login_control
       ; Alcotest.test_case "setup login stream output/auth_url/device_code/input_ready & OAuth tick gate"
             `Quick test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate
       ; Alcotest.test_case "a suspended chat send stays with its sender" `Quick

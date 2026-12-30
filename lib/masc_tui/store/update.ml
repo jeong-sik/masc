@@ -704,22 +704,14 @@ let step_raw ~now (m : Model.t) = function
             ( Model.with_toast ~now ~level:Model.Toast_info toast m1
             , [ Cmd.Open_external_url url ] )
         | Some _, (Some _ | None) | None, None -> (m1, []))
-  | Msg.Setup_login_input_ready { epoch; attempt; login_id = _ } ->
-      (* Server emits [input_ready] as a post-write ack after consuming a
-         submitted [/input] write (not as an initial CLI prompt signal), so
-         record readiness without re-opening the input modal in a loop.
-         Operators open [Setup_login_input_form] explicitly via [e] during an
-         active login session. *)
-      if
-        not
-          (Epoch.is_current ~current:m.epoch ~reply:epoch
-          && Runtime_accounts_store.is_current_setup_login_attempt ~attempt m.runtime)
-      then (m, [])
-      else
-        let runtime =
-          Runtime_accounts_store.mark_setup_login_input_ready true m.runtime
-        in
-        ({ m with runtime }, [])
+  | Msg.Setup_login_input_ready { epoch; attempt; login_id } ->
+      if Epoch.is_current ~current:m.epoch ~reply:epoch
+         && Runtime_accounts_store.is_current_setup_login_attempt ~attempt m.runtime
+      then
+        (match login_id with
+         | Some login_id -> Update_http_account.input_delivered ~login_id m, []
+         | None -> m, [])
+      else m, []
   | Msg.Models_told { epoch; attempt; news } ->
       if not (Epoch.is_current ~current:m.epoch ~reply:epoch) then (m, [])
       else Update_models.told ~now ~attempt news m

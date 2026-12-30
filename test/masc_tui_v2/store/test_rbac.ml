@@ -1626,6 +1626,13 @@ let test_own_login_in_account_overlay () =
   Alcotest.(check (list string)) "an accepted cancel reads the login again"
     [ "/api/v1/setup/accounts/login/own-1" ]
     (routes acknowledged);
+  let uncertain, reads = cancel_reply ~login_id:"own-1" (Error (Msg.Transport Health.Stream_eof)) in
+  Alcotest.(check (list string)) "lost cancellation consults the recorded status"
+    [ "/api/v1/setup/accounts/login/own-1" ] (routes reads);
+  let _, repeated = Update.step ~now:t0 uncertain (Msg.Key_event (char_key "x")) in
+  Alcotest.(check bool) "no repeated cancellation or input during recovery" true
+    (routes repeated = []
+     && not (Runtime_accounts_store.may_send_setup_login_input ~login_id:"own-1" uncertain.runtime));
   let stale, stale_cmds = cancel_reply ~login_id:"own-0" (Ok ()) in
   Alcotest.(check bool) "the cancel of an earlier login does not settle this one" true
     (stale.runtime.setup_login_input_ready && stale_cmds = []);
@@ -1735,6 +1742,10 @@ let test_setup_login_reply_for_a_left_login_is_ignored () =
          })
   in
   Alcotest.(check bool) "the earlier start's interruption changes nothing" true (untouched ~before:m2 late_break);
+  let wrong = reply m2 (Msg.Login_status { login_id = "own-2" })
+      (Ok (own_login ~login_id:"own-1" "complete")) in
+  Alcotest.(check bool) "a poll naming the wrong login cannot complete the current one"
+    true (untouched ~before:m2 wrong);
   let own_poll =
     reply m2 (Msg.Login_status { login_id = "own-2" })
       (Ok (own_login ~login_id:"own-2" "complete"))
@@ -1742,7 +1753,11 @@ let test_setup_login_reply_for_a_left_login_is_ignored () =
   Alcotest.(check (option string)) "the current login's status reply applies" (Some "complete")
     (Option.map
        (fun (r : Wire_setup_login.setup_login_receipt) -> r.status)
-       own_poll.runtime.setup_login)
+       own_poll.runtime.setup_login);
+  let delayed = reply own_poll (Msg.Login_status { login_id = "own-2" })
+      (Ok (own_login ~login_id:"own-2" "running")) in
+  Alcotest.(check bool) "a late poll cannot reopen a terminal login"
+    true (untouched ~before:own_poll delayed)
 
 let test_slash_addon_status_rbac () =
   let parsed =

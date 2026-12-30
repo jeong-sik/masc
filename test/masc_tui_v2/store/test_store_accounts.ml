@@ -269,6 +269,7 @@ let test_oauth_auto_open_input_and_event_reads () =
     Cmd.Post_setup_login_input
       {
         login_id = "login-9";
+        modal_submission_id = 1;
         input = Wire_setup_login.Setup_login_text "123456";
       }
   in
@@ -282,6 +283,7 @@ let test_oauth_auto_open_input_and_event_reads () =
     Cmd.Post_setup_login_input
       {
         login_id = "login-9";
+        modal_submission_id = 1;
         input = Wire_setup_login.Setup_login_key Wire_setup_login.Login_key_enter;
       }
   in
@@ -398,12 +400,59 @@ let test_oauth_auto_open_input_and_event_reads () =
                    {
                      login_id = "login-9";
                      input = Wire_setup_login.Setup_login_text "987654";
+                     _;
                    };
                _;
              } ->
              true
          | _ -> false)
        sub_cmds);
+  let submission =
+    match m_sub.runtime.setup_login_pending_input with
+    | None -> Alcotest.fail "the input must be tracked until delivery"
+    | Some id -> id
+  in
+  let reply (m : Model.t) result =
+    fst (Update.step ~now:t0 m
+      (Msg.Http_reply { epoch = m.epoch;
+        reply = Msg.Reply_setup_login_input
+          { login_id = "login-9"; modal_submission_id = submission; result } }))
+  in
+  let can_send (m : Model.t) =
+    Runtime_accounts_store.may_send_setup_login_input ~login_id:"login-9" m.runtime
+  in
+  let admitted = reply m_sub (Ok ()) in
+  Alcotest.(check bool) "admission closes its form but does not permit a second submission"
+    true (Option.is_none admitted.inline_modal && not (can_send admitted));
+  let refused = reply m_sub
+    (Error (Msg.Http_error { status = 409; body = ""; api_error = None })) in
+  Alcotest.(check bool) "refused input can be corrected and sent again" true
+    (can_send refused && match refused.inline_modal with
+     | Some modal -> not modal.submitting &&
+         String.equal "987654" (Modal_form.modal_field_value ~key:"setup_login_input" modal)
+     | None -> false);
+  let lost = reply m_sub (Error (Msg.Decode_error "bad control receipt")) in
+  let _, again = Update.step ~now:t0 lost (Msg.Key_event (key Keymap.Input.Enter)) in
+  Alcotest.(check bool) "unknown admission never replays the input" false
+    (can_send lost || List.exists (function
+        | Cmd.Http_post { req = Cmd.Post_setup_login_input _; _ } -> true | _ -> false) again);
+  let deliver (m : Model.t) login_id =
+    fst (Update.step ~now:t0 m (Msg.Setup_login_input_ready
+        { epoch = m.epoch; attempt = m.runtime.setup_login_attempt; login_id }))
+  in
+  Alcotest.(check bool) "another login cannot release the input" false
+    (can_send (deliver lost (Some "other")) || can_send (deliver lost None));
+  let delivered = deliver lost (Some "login-9") in
+  Alcotest.(check bool) "the matching delivery settles unknown admission" true
+    (can_send delivered && Option.is_none delivered.inline_modal);
+  let opened, _ =
+    Nav_forms.open_inline_modal delivered (Nav.Setup_login_input_form { login_id = "login-9" })
+  in
+  let next, _ = Update.step ~now:t0 opened (Msg.Key_event (key Keymap.Input.Enter)) in
+  let after_late = reply next (Ok ()) in
+  Alcotest.(check bool) "late admission leaves the second input open and waiting" true
+    (Option.is_some after_late.inline_modal && not (can_send after_late)
+     && not (Option.equal Int.equal (Some submission) after_late.runtime.setup_login_pending_input));
   let _, blank_cmds =
     Update.step ~now:t0 m_in_open (Msg.Key_event (key Keymap.Input.Enter))
   in
@@ -418,6 +467,7 @@ let test_oauth_auto_open_input_and_event_reads () =
                      login_id = "login-9";
                      input =
                        Wire_setup_login.Setup_login_key Wire_setup_login.Login_key_enter;
+                     _;
                    };
                _;
              } ->

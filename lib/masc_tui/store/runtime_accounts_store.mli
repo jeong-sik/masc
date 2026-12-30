@@ -53,6 +53,8 @@ val apply_setup_login_output :
   Runtime_state.t ->
   Runtime_state.t
 
+val may_send_setup_login_input : login_id:string -> Runtime_state.t -> bool
+
 val mark_setup_login_input_ready : bool -> Runtime_state.t -> Runtime_state.t
 
 val begin_setup_login : Runtime_state.t -> int * Runtime_state.t

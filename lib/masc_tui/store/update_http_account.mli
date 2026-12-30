@@ -52,6 +52,16 @@ val ma_setup_account_key_remove :
   Model.t ->
   Model.t * Cmd.t list
 
+val setup_login_input :
+  now:Clock.Mono.t ->
+  login_id:string ->
+  modal_submission_id:int ->
+  (unit, Msg.http_error) result ->
+  Model.t ->
+  Model.t * Cmd.t list
+
+val input_delivered : login_id:string -> Model.t -> Model.t
+
 val setup_login_cancel :
   now:Clock.Mono.t ->
   login_id:string ->

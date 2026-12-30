@@ -112,6 +112,8 @@ type t = {
       (** The latest receipt of the login that this person started or polled. *)
   setup_login_auth_url : External_url.t option;
   setup_login_device_code : string option;
+  setup_login_pending_input : int option;
+  setup_login_cancelling : bool;
   setup_login_input_ready : bool;
   setup_login_output_lines : string list;
   setup_login_attempt : int;

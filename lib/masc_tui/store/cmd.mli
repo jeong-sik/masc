@@ -315,6 +315,7 @@ type post_request =
       terminal_size : (int * int) option;
     }
   | Post_setup_login_input of {
+      modal_submission_id : int;
       login_id : string;
       input : Wire_setup_login.setup_login_input;
     }

@@ -10,6 +10,13 @@ val setup_login_input_path : login_id:string -> string
 
 val setup_login_cancel_path : login_id:string -> string
 
+type control = Input | Cancel
+
+(** Admission to the named login only. A line reaches the client on
+    [input_ready]. A cancellation ends with the login's final status. *)
+val decode_control :
+  login_id:string -> control -> status:int -> Yojson.Safe.t -> (unit, string) result
+
 type setup_login_status =
   | Setup_login_complete
   | Setup_login_failed

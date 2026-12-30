@@ -16,16 +16,22 @@ let login_input typed =
 let answer_login (form : Form.t) ~login_id =
   let* () =
     Form.require
-      (Runtime_accounts_store.is_setup_login ~login_id form.m.runtime)
-      "This login is no longer the latest one — start it again"
+      (Runtime_accounts_store.may_send_setup_login_input ~login_id form.m.runtime)
+      "This login is closed or still processing a previous request"
+  in
+  let modal_submission_id, m =
+    Model.modal_mark_submitting_with_id form.modal form.m
   in
   let runtime =
-    Runtime_accounts_store.mark_setup_login_input_ready false form.m.runtime
+    { m.runtime with
+      setup_login_pending_input = Some modal_submission_id;
+      setup_login_input_ready = false }
   in
-  Form.post
-    { form with m = { form.m with runtime } }
-    (Cmd.Post_setup_login_input
-       { login_id; input = login_input (Form.text form "setup_login_input") })
+  let req =
+    Cmd.Post_setup_login_input
+      { login_id; modal_submission_id; input = login_input (Form.text form "setup_login_input") }
+  in
+  Ok ({ m with runtime }, [ Cmd.Http_post { epoch = m.epoch; req } ])
 
 let call_tool (form : Form.t) ~tool_name =
   let tool_name =

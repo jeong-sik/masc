@@ -35,6 +35,12 @@ val post_response_for : wait:Masc_tui_store.Cmd.post_wait -> Executor_state.t ->
 
 val post_raw_for : wait:Masc_tui_store.Cmd.post_wait -> Executor_state.t -> body:string -> Masc_tui_net.Http_client.endpoint -> path:string -> (string, Masc_tui_net.Http_client.http_error) result
 
+val post_login_control :
+  wait:Masc_tui_store.Cmd.post_wait -> Executor_state.t ->
+  path:string -> body:Yojson.Safe.t -> login_id:string ->
+  Masc_tui_protocol.Wire_setup_login.control ->
+  (unit, Masc_tui_store.Msg.http_error) result
+
 val post_and_decode : wait:Masc_tui_store.Cmd.post_wait -> Executor_state.t -> path:String.t -> body:Yojson.Safe.t -> decode:(Yojson.Safe.t -> ('a, string) result) -> ('a, Masc_tui_store.Msg.http_error) result
 
 val post_with_refusals :

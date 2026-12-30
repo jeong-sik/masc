@@ -294,6 +294,7 @@ type post_request =
       terminal_size : (int * int) option;
     }
   | Post_setup_login_input of {
+      modal_submission_id : int;
       login_id : string;
       input : Wire_setup_login.setup_login_input;
     }
@@ -1125,7 +1126,7 @@ let post_request_body = function
         ~effort ~thinking
   | Post_setup_login_start { attempt = _; integration_id; terminal_size } ->
       Wire_setup_login.encode_setup_account_login_start ~integration_id ?terminal_size ()
-  | Post_setup_login_input { login_id = _; input } ->
+  | Post_setup_login_input { input; _ } ->
       Wire_setup_login.encode_setup_login_input input
   | Post_setup_login_cancel _ -> Wire_account.encode_login_cancel ()
   | Post_keeper_group_create { group; _ } -> Wire_keeper_group.encode group

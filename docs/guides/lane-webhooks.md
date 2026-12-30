@@ -290,6 +290,15 @@ another and with any retained JSON. GitHub's copy cannot verify the
 original signed bytes. The report omits the URL, headers and request and
 response bodies.
 
+`attempt_lookup.by_id` shows whether GitHub returned a record for each
+attempt. A recorded HTTP 503 still counts as `read`. If a lookup fails,
+its ID is `unavailable` and has no associated GUID, receipt, turn or review.
+The command continues with the remaining attempts and prints the partial
+report with `attempt_lookup.complete` set to `false`. It exits with status 3.
+If every lookup fails, the command skips local records entirely.
+An identity or payload mismatch rejects the report and exits with status 1.
+Exit 0 means the requested reads completed, even if some receipts are missing.
+
 | GitHub attempts | Local receipt | What to check |
 |---|---|---|
 | 503, then 202 on the same GUID | One receipt | Check the cable and turn. A failure before ingress never increments the local retry counter. |

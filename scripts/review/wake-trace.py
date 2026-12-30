@@ -16,6 +16,7 @@ from wake_records import (EvidenceError, PullIdentity, checked_pull, payload_dig
                           read_local, require)
 
 reviews = sibling("github-reviews")
+PARTIAL_REPORT = 3  # 1 rejects the evidence, 2 is argparse's usage error.
 
 
 def review_records(repo, pr):
@@ -83,10 +84,17 @@ def sender_requests(args, target):
     require(url.scheme == "https" and url.hostname and url.username is None
             and url.path and not url.query and not url.fragment, "invalid receiver URL")
     require(len(set(args.attempt)) == len(args.attempt), "supply each attempt number only once")
-    requests, digests = {}, {}
+    requests, digests, lookup = {}, {}, {}
     for number in args.attempt:
         reviews.positive_id(number, "attempt number")
-        row = gh(["api", f"repos/{target.repo}/hooks/{hook}/deliveries/{number}"])
+        try:
+            row = gh(["api", f"repos/{target.repo}/hooks/{hook}/deliveries/{number}"])
+        except ValueError:
+            # gh may include private response text. No GUID is known for
+            # this attempt, so it cannot join a receipt, even on a retry.
+            lookup[str(number)] = "unavailable"
+            continue
+        # A conflicting or malformed record invalidates the whole report.
         require(type(row["id"]) is int and row["id"] == number
                 and type(row["repository_id"]) is int and row["repository_id"] == target.repo_id
                 and row["url"] == args.receiver_url and row["event"] == "pull_request",
@@ -114,7 +122,8 @@ def sender_requests(args, target):
         item["sender"]["attempts"].append({
             "id": str(number), "redelivery": row["redelivery"], "http_status": code,
         })
-    return list(requests.values()), digests
+        lookup[str(number)] = "read"
+    return list(requests.values()), digests, lookup
 
 
 def trace(args):
@@ -122,7 +131,7 @@ def trace(args):
     require(reviews.REPO.fullmatch(repo) and not {".", ".."}.intersection(repo.split("/")),
             "invalid repository")
     require(args.installation.strip() and args.binding.strip(), "missing webhook scope")
-    expected = None
+    expected, lookup = None, None
     if args.delivery:
         require(args.hook is None and args.receiver_url is None, "use --hook and --receiver-url with --attempt")
         require(len(set(args.delivery)) == len(args.delivery), "supply each delivery ID only once")
@@ -131,10 +140,10 @@ def trace(args):
         require(args.hook is not None and args.receiver_url, "--attempt requires --hook and --receiver-url")
     target, current, decisions = review_records(repo, pr)
     if args.attempt:
-        requests, expected = sender_requests(args, target)
+        requests, expected, lookup = sender_requests(args, target)
     # All remote reads end before any private input is opened.
     turns = read_local(args.base_path / ".masc", args.installation, args.binding, target,
-                       requests, expected_payloads=expected)
+                       requests, expected_payloads=expected) if requests else []
     intervals(requests, turns)
 
     # A review appears once per GitHub ID, even across several wakes and
@@ -156,10 +165,15 @@ def trace(args):
                 r["id"] for r in formal if int(r["submitted_at"]) < second]
             request["reviews_in_receipt_second"] = [
                 r["id"] for r in formal if int(r["submitted_at"]) == second]
-    return {"repo": repo, "pr": pr, "current_head": current,
-            "installation": args.installation, "binding": args.binding, "requests": requests,
-            "receiving_turns": turns, "by_commit": heads,
-            "review_provenance": "github_commit_id_only"}
+    report = {
+        "repo": repo, "pr": pr, "current_head": current,
+        "installation": args.installation, "binding": args.binding, "requests": requests,
+        "receiving_turns": turns, "by_commit": heads,
+        "review_provenance": "github_commit_id_only",
+    }
+    if lookup is not None:
+        report["attempt_lookup"] = {"complete": all(v == "read" for v in lookup.values()), "by_id": lookup}
+    return report
 
 
 def main(argv=None):
@@ -188,6 +202,9 @@ def main(argv=None):
               "Check GitHub identities, webhook scope and retained logs.", file=sys.stderr)
         return 1
     print(json.dumps(result, indent=2, allow_nan=False))
+    if args.attempt and not result["attempt_lookup"]["complete"]:
+        print("Partial report. See attempt_lookup.by_id for unavailable attempts.", file=sys.stderr)
+        return PARTIAL_REPORT
     return 0
 
 

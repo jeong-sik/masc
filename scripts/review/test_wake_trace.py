@@ -64,6 +64,7 @@ class WakeTrace(unittest.TestCase):
                       [review(3, 5), review(4, 6), review(5, 3, "COMMENTED")]]
         self.head = HEAD
         self.sender = {}
+        self.unavailable = set()
 
     def retain(self, delivery, event, *, repo=REPO, repo_id=12, number=8, action="review_requested", **overrides):
         pr = {"number": 8, "id": 99, "title": PRIVATE, "body": PRIVATE, "state": "open", "draft": False,
@@ -108,6 +109,8 @@ class WakeTrace(unittest.TestCase):
         self.assertEqual(args[0], "api")
         self.assertNotIn(PRIVATE, str(args))
         self.assertNotIn(RECEIVER, str(args))
+        if len(args) == 2 and args[1] in self.unavailable:
+            raise ValueError(PRIVATE)
         if len(args) == 2 and args[1] in self.sender:
             return self.sender[args[1]]
         if args[1] == f"repos/{REPO}/pulls/8":
@@ -119,7 +122,8 @@ class WakeTrace(unittest.TestCase):
             return self.pages
         self.fail("Only PR, review and explicit attempt reads are allowed")
 
-    def read(self, *deliveries, success=True, binding="incoming", installation="sample", sender=None):
+    def read(self, *deliveries, success=True, binding="incoming", installation="sample",
+             sender=None, partial=False):
         self.db.commit()
         before = self.db.execute("PRAGMA data_version").fetchone()
         out, err = io.StringIO(), io.StringIO()
@@ -134,18 +138,20 @@ class WakeTrace(unittest.TestCase):
             self.assertNotEqual(status, 0)
             self.assertEqual(out.getvalue(), "")
             return
-        self.assertEqual(status, 0, err.getvalue())
+        self.assertEqual(status, 3 if partial else 0, err.getvalue())
         return json.loads(out.getvalue())
 
-    def sender_trace(self, *numbers, success=True):
+    def sender_trace(self, *numbers, **expected):
         return self.read(sender=["--hook", "23", "--receiver-url", RECEIVER, "--attempt",
-                                 *map(str, numbers)], success=success)
+                                 *map(str, numbers)], **expected)
 
     def test_failed_attempt_joins_the_retry_but_does_not_count_as_a_second_receipt(self):
         self.attempt(ATTEMPT)
         self.attempt(ATTEMPT + 1, status=202, redelivery=True)
         self.opened("session#3", FIRST)
         result = self.sender_trace(ATTEMPT, ATTEMPT + 1)
+        self.assertEqual(result["attempt_lookup"], {
+            "complete": True, "by_id": {str(ATTEMPT): "read", str(ATTEMPT + 1): "read"}})
         request, = result["requests"]
         self.assertEqual(request["delivery_id"], A)
         self.assertEqual(request["sender"]["attempts"], [
@@ -155,6 +161,36 @@ class WakeTrace(unittest.TestCase):
         self.assertEqual(request["receipt"]["redeliveries"], 0)
         self.assertEqual(result["receiving_turns"][0]["delivery_ids"], [A])
         self.assertEqual(result["by_commit"][0]["delivery_ids"], [A])
+
+    def test_unavailable_attempt_cannot_hide_or_join_other_attempts(self):
+        self.attempt(11)
+        self.unavailable.add(f"repos/{REPO}/hooks/23/deliveries/{ATTEMPT}")
+        self.attempt(13, status=202, redelivery=True)
+        self.opened("session#3", FIRST)
+        result = self.sender_trace(11, ATTEMPT, 13, partial=True)
+        self.assertEqual(result["attempt_lookup"], {
+            "complete": False, "by_id": {"11": "read", str(ATTEMPT): "unavailable", "13": "read"}})
+        request, = result["requests"]
+        self.assertEqual([a["id"] for a in request["sender"]["attempts"]], ["11", "13"])
+        self.assertEqual(request["receipt"]["event_id"], FIRST)
+        turn, = result["receiving_turns"]
+        self.assertEqual(turn["delivery_ids"], [A])
+        group, = result["by_commit"]
+        self.assertEqual(group["delivery_ids"], [A])
+        # A read failure cannot downgrade an integrity failure to a warning.
+        self.attempt(13)["request"]["payload"]["sender"]["login"] = "changed"
+        self.sender_trace(11, ATTEMPT, 13, success=False)
+        self.attempt(13)["repository_id"] = 42
+        self.sender_trace(11, ATTEMPT, 13, success=False)
+
+    def test_no_readable_attempt_never_opens_local_records(self):
+        self.unavailable.add(f"repos/{REPO}/hooks/23/deliveries/12")
+        with patch.object(trace, "read_local", side_effect=AssertionError("no known GUID")):
+            result = self.sender_trace(12, partial=True)
+        self.assertEqual(result["attempt_lookup"], {"complete": False, "by_id": {"12": "unavailable"}})
+        self.assertEqual(result["requests"], [])
+        self.assertEqual(result["receiving_turns"], [])
+        self.assertEqual(result["by_commit"], [])
 
     def test_missing_receipt_is_unknown_even_if_the_sender_saw_success(self):
         self.attempt(11, guid=B, status=202)
@@ -196,6 +232,7 @@ class WakeTrace(unittest.TestCase):
         append(self.log, {"line": "reset", "at": 8})
         append(self.log, {"line": "closed", "turn": here, "at": 9, "outcome": "completed"})
         report = self.read(A, B, "missing")
+        self.assertNotIn("attempt_lookup", report)
         first, second, missing = report["requests"]
         self.assertEqual(first["receipt"]["redeliveries"], 1)
         self.assertEqual(second["receipt"]["redeliveries"], 0)

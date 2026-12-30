@@ -189,6 +189,7 @@
   graphql_patchbay_groups
   graphql_lane_covers
   graphql_patchbay_snapshot
+  graphql_patchbay_signals
   graphql_patch_edits)
  (libraries
   masc.sse_queue_inventory

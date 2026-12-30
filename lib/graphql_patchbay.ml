@@ -282,6 +282,7 @@ let make_fields (type ctx)
             ~resolve:(fun _ (m : Graphql_patchbay_groups.group_member_view) -> m.Graphql_patchbay_groups.member_status)
         ]
   in
+  let signal_fields, local_signals = Graphql_patchbay_signals.fields () in
   let out_jack_typ =
     Schema.obj "PatchbayOutJack"
       ~fields:
@@ -294,6 +295,7 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]
             ~resolve:(fun _ (j : Offered_jacks.out_jack_view) -> j.produced)
+        ; signal_fields
         ]
   in
   let out_jack_list_typ =
@@ -1549,6 +1551,7 @@ let make_fields (type ctx)
             ~typ:out_jack_list_typ
             ~args:Arg.[]
             ~resolve:(fun _ (s : Graphql_patchbay_snapshot.snapshot_view) -> s.Graphql_patchbay_snapshot.out_jacks)
+        ; local_signals
         ; Schema.field "goalThroughput"
             ~typ:(Schema.non_null goal_throughput_typ)
             ~args:Arg.[]

@@ -318,12 +318,25 @@ let test_patchbay_available_addons_visibility () =
      offered: "report.v1" holds a '.', and "all" is the name of out.all. *)
   let shared_row =
     exec_ok ~config ~caller:admin
-      "{ patchbay { availableAddons { installationId outputs inPorts outPorts } } }"
+      {|{ patchbay { availableAddons {
+        installationId outputs inPorts outPorts
+        outJacks { jack signalFields { canNameActor references } }
+      } } }|}
     |> gql_member "data" |> gql_member "patchbay"
     |> gql_member "availableAddons" |> gql_list
     |> List.find (fun row ->
            String.equal (gql_string (gql_member "installationId" row)) "shared-addon")
   in
+  let report =
+    gql_list (gql_member "outJacks" shared_row)
+    |> List.find (fun row ->
+           String.equal (gql_string (gql_member "jack" row)) "addon:r1/shared-addon.out.report")
+    |> gql_member "signalFields"
+  in
+  Alcotest.(check bool) "an automatic report cannot identify a sender" false
+    (gql_bool (gql_member "canNameActor" report));
+  Alcotest.(check (list string)) "the report carries only its published output"
+    [ "ADDON_OUTPUT" ] (List.map gql_string (gql_list (gql_member "references" report)));
   let strings field = List.map gql_string (gql_list (gql_member field shared_row)) in
   Alcotest.(check (list string))
     "every declared output is listed"
@@ -1109,45 +1122,97 @@ let test_patchbay_out_jacks_produced () =
     gql_list (gql_member "fields" type_json)
     |> List.map (fun f -> gql_string (gql_member "name" f))
   in
-  Alcotest.(check (list string))
-    "PatchbayOutJack fields omit id" [ "jack"; "produced" ] field_names;
+  Alcotest.(check bool) "an offered jack has no Node id" false
+    (List.exists (String.equal "id") field_names);
   let snap =
     exec_ok ~config ~allow_mutations:false
       {|{
           patchbay {
-            outJacks { jack produced }
+            outJacks { jack produced signalFields { canNameActor filters references } }
             groups { id outJacks { jack produced } }
+            localSignals { output fields { canNameActor filters references } }
             patches { id cables { id fromJack fromJackProduced } }
           }
         }|}
     |> gql_member "data" |> gql_member "patchbay"
   in
-  let find_jack rows target =
+  let jack_row rows target =
     match
       List.find_opt
         (fun r -> String.equal (gql_string (gql_member "jack" r)) target)
         rows
     with
-    | Some r -> gql_bool (gql_member "produced" r)
+    | Some r -> r
     | None -> Alcotest.failf "missing outJack %s" target
   in
   let out_jacks = gql_list (gql_member "outJacks" snap) in
+  let fields jack = jack_row out_jacks jack |> gql_member "signalFields" in
+  let local output =
+    gql_list (gql_member "localSignals" snap)
+    |> List.find (fun r -> String.equal (gql_string (gql_member "output" r)) output)
+    |> gql_member "fields"
+  in
+  let supports row field item =
+    gql_member field row |> gql_list
+    |> List.exists (fun v -> String.equal item (gql_string v))
+  in
+  let can_exclude row = gql_member "canNameActor" row |> gql_bool in
+  let submitted = fields "domain:tasks.out.task_submitted" in
+  Alcotest.(check bool) "a contract can go to a reviewer other than its submitter"
+    true (can_exclude submitted);
+  Alcotest.(check bool) "a submission can carry the review receipt"
+    true (supports submitted "references" "VERIFICATION");
+  Alcotest.(check bool) "the receipt is absent on creation"
+    false (supports (fields "domain:tasks.out.task_created") "references" "VERIFICATION");
+  Alcotest.(check bool) "all task events include those with a linked goal"
+    true (supports (fields "domain:tasks.out.all") "filters" "GOAL_ID");
+  Alcotest.(check bool) "a task stream does not carry verifier decisions"
+    false (supports (fields "domain:tasks.out.all") "filters" "VERDICT_APPROVED");
+  let stopped = fields "domain:verifier.out.verdict_stopped" in
+  Alcotest.(check bool) "a stalled revision is a rejection"
+    true (supports stopped "filters" "VERDICT_REJECTED");
+  Alcotest.(check bool) "a stalled revision cannot be an approval"
+    false (supports stopped "filters" "VERDICT_APPROVED");
+  let approval = fields "keeper:alice.out.approval_requested" in
+  Alcotest.(check bool) "a tool approval can be restricted by tool"
+    true (supports approval "filters" "TOOL_NAME");
+  Alcotest.(check bool) "approval for a task can name its goal"
+    true (supports approval "filters" "GOAL_ID");
+  let result = fields "tool:masc_transition.out.succeeded" in
+  Alcotest.(check bool) "even a task tool's result has no task reference"
+    false (supports result "references" "TASK");
+  Alcotest.(check bool) "only the check result carries its run, not an idle notice"
+    true (supports (fields "group:reviewers.out.check_failed") "references" "CHECK"
+          && not (supports (fields "group:reviewers.out.all_idle") "references" "CHECK"));
+  Alcotest.(check bool) "a criterion review records no Keeper as actor"
+    false (can_exclude (fields "domain:goals.out.criterion_reviewed"));
+  Alcotest.(check bool) "a Keeper can change a goal phase"
+    true (can_exclude (fields "domain:goals.out.phase_changed"));
+  Alcotest.(check bool) "the original post accompanies a board comment"
+    true (supports (fields "domain:board.out.comment_published") "references" "BOARD_POST");
+  Alcotest.(check bool) "a new panel's evidence can be required before saving it"
+    true (supports (local "PANEL_SETTLED") "references" "PANEL_RUN");
+  Alcotest.(check bool) "an answered walk can have an answer attachment"
+    true (supports (local "WALK_ANSWERED") "references" "WALK_RESULT");
+  Alcotest.(check bool) "a blocked walk has no answer attachment"
+    false (supports (local "WALK_BLOCKED") "references" "WALK_RESULT");
+  let produced target = jack_row out_jacks target |> gql_member "produced" |> gql_bool in
   Alcotest.(check bool)
     "domain:tasks.out.task_submitted produced" true
-    (find_jack out_jacks "domain:tasks.out.task_submitted");
+    (produced "domain:tasks.out.task_submitted");
   Alcotest.(check bool)
     "keeper:alice.out.turn_closed produced" true
-    (find_jack out_jacks "keeper:alice.out.turn_closed");
+    (produced "keeper:alice.out.turn_closed");
   Alcotest.(check bool)
     "the removed Artifacts source is absent from the catalog" false
     (List.exists (fun row -> String.equal (gql_string (gql_member "jack" row))
        "domain:artifacts.out.artifact_published") out_jacks);
   Alcotest.(check bool)
     "tool:masc_transition.out.succeeded produced" true
-    (find_jack out_jacks "tool:masc_transition.out.succeeded");
+    (produced "tool:masc_transition.out.succeeded");
   Alcotest.(check bool)
     "tool:masc_transition.out.called unproduced" false
-    (find_jack out_jacks "tool:masc_transition.out.called");
+    (produced "tool:masc_transition.out.called");
   let cables =
     gql_list (gql_member "patches" snap)
     |> List.hd |> gql_member "cables" |> gql_list

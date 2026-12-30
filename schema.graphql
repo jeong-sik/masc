@@ -5901,6 +5901,20 @@ enum PatchbayLaneArchetype {
   SOLO
 }
 
+enum PatchbayLocalOutput {
+  PANEL_ALL
+  PANEL_SETTLED
+  PANEL_DEGRADED
+  WALK_ANSWERED
+  WALK_BLOCKED
+  WALK_FAILED
+}
+
+type PatchbayLocalSignal {
+  output: PatchbayLocalOutput!
+  fields: PatchbaySignalFields!
+}
+
 type PatchbayLoopStep {
   patchId: String!
   cableId: String!
@@ -5958,6 +5972,7 @@ type PatchbayOperatorPatch implements PatchbayPatchAuthority {
 type PatchbayOutJack {
   jack: String!
   produced: Boolean!
+  signalFields: PatchbaySignalFields!
 }
 
 type PatchbayOutsideTextRule {
@@ -6064,6 +6079,31 @@ enum PatchbayShutGuestPathReason {
   WRITER_FILTERED
 }
 
+type PatchbaySignalFields {
+  canNameActor: Boolean!
+  filters: [PatchbaySignalFilter!]!
+  references: [PatchbaySignalReference!]!
+}
+
+enum PatchbaySignalFilter {
+  TOOL_NAME
+  GOAL_ID
+  VERDICT_APPROVED
+  VERDICT_REJECTED
+}
+
+enum PatchbaySignalReference {
+  TASK
+  GOAL
+  VERIFICATION
+  ADDON_OUTPUT
+  BOARD_POST
+  PANEL_RUN
+  SCHEDULE_OCCURRENCE
+  WALK_RESULT
+  CHECK
+}
+
 type PatchbaySnapshot {
   groups: [PatchbayGroup!]!
   refusedGroups: [PatchbayRefusedFile!]!
@@ -6076,6 +6116,7 @@ type PatchbaySnapshot {
   availableTools: [PatchbayToolPort!]!
   availableAddons: [PatchbayAddonPort!]!
   outJacks: [PatchbayOutJack!]!
+  localSignals: [PatchbayLocalSignal!]!
   goalThroughput: PatchbayGoalThroughput!
   configuredKeeperNames: [String!]!
   outsideTextWriters: [String!]!

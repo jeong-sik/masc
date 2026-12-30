@@ -3,7 +3,7 @@ rfc: "mega-corporation-decision-farm"
 title: "MASC 를 멀티·메가 코퍼레이션 에이전트 의사결정 Farm 으로 격상한다"
 status: Draft
 created: 2026-11-30
-updated: 2026-12-24
+updated: 2026-12-30
 author: vincent
 related: ["goal-candle-ledger", "keeper-reaction-and-queue"]
 ---
@@ -89,7 +89,7 @@ related: ["goal-candle-ledger", "keeper-reaction-and-queue"]
    - 대시보드 API 는 인증된 Principal 의 역할(`Public_spectator | Shareholder_observer | Keeper_operator | Corp_director | Farm_governor`)에 따라 응답 JSON 자체를 서버에서 프로젝션한다. 초기의 중복 상태 카드와 전수 폴링 엔드포인트를 제거하고 단일 타이핑 SSE 스트림(`sse_event.atd`)으로 일원화한다.
 2. **TUI 중심주의와 크리에이티브 음악 워크벤치 통합**:
    - `lib/masc_tui/store/` 의 거대 단일 파일을 화면 도메인별 독립 Elm 서브-스토어로 분해하고, 전 화면에 일관된 모달 키맵(`Normal` / `Command /` / `Insert·Perform`)을 적용한다.
-   - `tools/alphatex/` 의 `sequencer-tui`, `arrangement-tui`, Guitar Tab(`alphaTex`), CoreMIDI/UMP 플레이어를 별도 `:colon` 섬으로 두지 않고 **`masc-tui` 의 `Studio` 네이티브 도메인 탭 및 MCP Lane(`music_studio_lane`)** 으로 통합한다.
+   - `tools/alphatex/` 의 `sequencer-tui`, `arrangement-tui`, Guitar Tab(`alphaTex`), CoreMIDI/UMP 플레이어를 별도 `:colon` 섬으로 두지 않고 **MCP Lane(`music_studio_lane`)** 하나로 통합한다. 터미널에서는 `/music` 으로 연다. `masc-tui` 안에 같은 일을 하는 탭은 따로 두지 않는다.
 
 ### 3.5 [요구사항 11, 12] Candle 거시경제 & 법인 주식 거래소 (Candle Corporate Exchange)
 
@@ -117,7 +117,7 @@ related: ["goal-candle-ledger", "keeper-reaction-and-queue"]
 |---|---|---|---|---|
 | **Horizon N (기반 정립 — 본 브랜치 구현)** | 법인 내 역할 분화 Keeper (`Executive`, `Builder`, `Auditor`, `Curator`) | **5-Lane 살리언스 응집 큐** (`Q0_interrupt` .. `Q4_dream`) + `Paused_quarantine` | 결정론적 틱 격자 + 토픽 무손실 다이제스트 응집 | `masc.candle_exchange`(복식부기 + 법인 설립 + CDA 주식 호가창 + 배당) 구현 완료. |
 | **Horizon N+1 (I/O 혁신 & 샌드박스 격리)** | 10~50 Keepers (다중 운영자 원격 협업) | SQLite WAL 영속 큐 + 증분 체크포인트 헤더(상수 시간 예측) | 콘텐츠 해시 게이트형 반응(`unchanged -> 0 wake`) + 지수 백오프 펄스 | 멀티테넌트 사용자 공간 RemoteSSH, `task-1650`/`1651`/`1664`/`1667` 근절, Docker Add-on 네이티브 전환. |
-| **Horizon N+2 (유니버설 도구 & 그래프 기억)** | 복수 전문 코퍼레이션 (3~10 Corps, 법인별 이사회 보유) | 법인 간 SLA 계약 큐(`Q1`) + 백그라운드 기억 컴파일 큐(`Q4`) | `P2` Karpathy Wiki 자율 반성(`raw -> wiki -> schema`) + 모순 탐지 깨움 | 양시성 지식 그래프, 5대 `*-as-a-Tool` 모피즘, 멀티모달 외부 위임, `masc-tui` 모듈 분해 + `Studio`(DAW/MIDI/`alphaTex`) 통합. |
+| **Horizon N+2 (유니버설 도구 & 그래프 기억)** | 복수 전문 코퍼레이션 (3~10 Corps, 법인별 이사회 보유) | 법인 간 SLA 계약 큐(`Q1`) + 백그라운드 기억 컴파일 큐(`Q4`) | `P2` Karpathy Wiki 자율 반성(`raw -> wiki -> schema`) + 모순 탐지 깨움 | 양시성 지식 그래프, 5대 `*-as-a-Tool` 모피즘, 멀티모달 외부 위임, `masc-tui` 모듈 분해 + Music Studio Lane(DAW/MIDI/`alphaTex`) 통합. |
 | **Horizon N+3 (자본 시장 & 세계관 이식)** | 메가 코퍼레이션 지주사 + 자회사 생태계 (100+ Keepers) | 주문집행·배당 결제 전용 원자적 채널 + 크로스-법인 청산 큐 | `P3` 시장 신호(주가·현상금 스프레드·예산 예측) 기반 자율 사업 재편 | `Candle_exchange` 실시간 TUI/대시보드 호가창 연결, RBAC 프로젝션 대시보드 완비, `.masc-world.tar.zst` 세계관 완전 Export/Import. |
 | **Horizon N+M (자기 진화형 OxCaml Farm)** | 다중 클러스터 연합 에이전트 경제 (1,000+ Keepers, Firecracker 플릿) | [OxCaml](https://oxcaml.org/) `local`/`unique` 제로-할당 락프리 멀티코어 도메인 큐 | `P_M` 토큰/수익률 통계 기반 자율 R&D(스킬 합성·분사·합병 제안) | OxCaml 모드 어노테이션 전면 활성화, MicroVM 스냅샷 라이브 마이그레이션, 인간 운영자는 헌법 개정과 주주총회 거부권(Veto)만 행사하는 자율 의사결정 Farm 완성. |
 

@@ -49,8 +49,9 @@ NAME_MISSING_PICTURES = """(() => {
   }
 })()"""
 
-# A reader of the text cannot see that CSS put two pieces on their own lines.
-SEPARATE_LINES = """(() => {
+# A reader of the text cannot see that CSS put two pieces on their own lines, or
+# side by side with nothing written between them.
+SEPARATE_PIECES = """(() => {
   const phrasing = 'a,abbr,b,bdi,cite,code,data,dfn,em,i,kbd,label,mark,q,s,samp,'
     + 'small,span,strong,sub,sup,time,u,var'
   const joins = (node) => node !== null
@@ -61,15 +62,34 @@ SEPARATE_LINES = """(() => {
     while (next !== null && next.nodeType !== Node.ELEMENT_NODE && !joins(next)) next = next[step]
     return next
   }
+  const linesOf = (node) => {
+    const held = document.createRange()
+    held.selectNodeContents(node)
+    return [...held.getClientRects()].filter((box) => box.width > 0 && box.height > 0)
+  }
+  const middle = (box) => (box.top + box.bottom) / 2
+  const reaches = (box, other) => box.top <= middle(other) && middle(other) <= box.bottom
+  // The pieces of a flex row are blocks too, so only where they stand tells.
+  const onOneLine = (left, right) => {
+    const [before, after] = [linesOf(left), linesOf(right)]
+    if (before.length === 0 || after.length === 0) return false
+    const last = before.reduce((low, box) => box.bottom > low.bottom ? box : low)
+    const first = after.reduce((high, box) => box.top < high.top ? box : high)
+    return reaches(last, first) || reaches(first, last)
+  }
   const apart = [...document.body.querySelectorAll(phrasing)].filter((element) => {
     const display = getComputedStyle(element).display
     return element.closest('svg, pre') === null
       && !/^(inline|none|contents|ruby)/.test(display)
   })
+  // Every place is measured before the first change moves the others.
+  const gaps = new Map()
   for (const element of apart) {
-    if (joins(beside(element, 'previousSibling'))) element.before(document.createElement('br'))
-    if (joins(beside(element, 'nextSibling'))) element.after(document.createElement('br'))
+    const [left, right] = [beside(element, 'previousSibling'), beside(element, 'nextSibling')]
+    if (joins(left)) gaps.set(element, onOneLine(left, element))
+    if (joins(right)) gaps.set(right, onOneLine(element, right))
   }
+  for (const [piece, joined] of gaps) piece.before(joined ? ' ' : document.createElement('br'))
 })()"""
 
 # Pandoc takes a first row of <th> for the head only where <tbody> is left out,
@@ -241,7 +261,7 @@ def readable_page(files: dict[str, str], workdir: str) -> tuple[str, dict[str, s
                 kept[page_browser.ORIGIN + prefix + digest] = name
     with open_page(files, workdir) as browser:
         settle(browser)
-        browser.run(SEPARATE_LINES)
+        browser.run(SEPARATE_PIECES)
         browser.run(MARK_TABLE_HEADS)
         browser.run(KEEP_TABLE_SHAPES)
         boxes = browser.run(FIND_DRAWINGS % json.dumps(kept))

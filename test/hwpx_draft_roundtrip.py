@@ -117,6 +117,8 @@ class DraftRoundtrip(unittest.TestCase):
                 for word in ("운영보고", "지점별", "서울", "12월", "접힌설명", "그림을불러오지못했습니다", "월별건수", "10월", "요일별건수"):
                     self.assertIn(word, joined)
                 self.assertNotIn("매출12억", text)
+                lines = ["".join(line.split()) for line in text.splitlines()]
+                self.assertTrue(any("읽는데5분·대상지점장" in line for line in lines), "a row of the page was cut into lines")
                 self.assertNotIn("스크립트", text)
         sheet = (root / "page.xlsx.md").read_text(encoding="utf-8")
         for word in ("지점", "12월", "서울"):

@@ -95,7 +95,12 @@ val stable_labels :
 val lifecycle_labels : unit -> (string * string) list
 val docker_network_args :
   Keeper_types_profile_sandbox.network_mode -> (string list * string, string) result
-(** [Network_policy] is refused here: the Docker egress boundary has not been
+(** The network arguments of [docker run] and the name of that Docker network,
+    which the container carries as its network label. [Network_inherit] is
+    Docker's bridge: the container reaches outside addresses and not what
+    listens on the 127.0.0.1 of the Docker host.
+
+    [Network_policy] is refused here: the Docker egress boundary has not been
     measured, and a mode that is policy on one backend and advice on another
     is worse than one that says no. *)
 val container_masc_dir : string

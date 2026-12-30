@@ -289,6 +289,7 @@
   masc.subscriber_list
   masc.run_registry_core
   masc.json_field
+  masc.argument_shape
   masc.jsonl_writer
   masc.pool_metrics
   masc.otel_metric_store

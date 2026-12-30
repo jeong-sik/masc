@@ -32,7 +32,8 @@ val originals : because:(problem * problem list) -> Workspace_memory_ledger.pend
 (** If expansion failed, look up the stored words at the standard depth.
     This differs from the model choosing no alternatives. *)
 
-val output_schema : Yojson.Safe.t
+val response : selected:(string * Workspace_memory_ledger.pending_fact) list -> t Argument_shape.t
+(** The schema and reader for this selection require one row per subject. *)
 
 val decode
   :  selected:(string * Workspace_memory_ledger.pending_fact) list

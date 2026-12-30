@@ -131,9 +131,9 @@ let with_fixture f =
                   f ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) ~base_path ~config))))))
 ;;
 
-let user_content body =
+let user_messages body =
   let messages = Yojson.Safe.from_string body |> member "messages" |> Yojson.Safe.Util.to_list in
-  List.find_map
+  List.filter_map
     (fun msg ->
        match member "role" msg, member "content" msg with
        | `String "user", `String content -> Some content
@@ -144,7 +144,11 @@ let user_content body =
            | _ -> None) blocks
        | _ -> None)
     messages
-  |> Option.value ~default:""
+;;
+
+let user_content body = match user_messages body with
+  | first :: _ -> first
+  | [] -> fail "expected the user prompt"
 ;;
 
 (* The JSON input of a classification request. *)
@@ -1731,6 +1735,57 @@ let test_evidence_preflight scenario () =
     | _ -> fail "expected the end of the classification pass"
 ;;
 
+(* Inspect what Exact actually asks the HTTP model to return. The
+   permitted decisions depend on the subjects and evidence in that call. *)
+let test_exact_selection_after_split () =
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+  let visits = ref [] in
+  let serve _ body =
+    let input, schema = match user_messages body with
+      | [request; instruction] -> classification_input request, classification_input instruction
+      | _ -> fail "expected a request followed by the Exact JSON instruction"
+    in
+    let require_rows field rows =
+      let open Yojson.Safe.Util in
+      let array = schema |> member "properties" |> member field in
+      let length = List.length rows in
+      check (pair int int) "the wire schema requires this selection's length" (length, length)
+        (member "minItems" array |> to_int, member "maxItems" array |> to_int);
+      visits := (field, length) :: !visits;
+      array |> member "items" |> member "properties"
+    in
+    match member "subjects" input with
+    | `List subjects ->
+      ignore (require_rows "searches" subjects);
+      search_answer (fun _ -> []) subjects
+    | `Null ->
+      let rows = member "new_facts" input |> Yojson.Safe.Util.to_list in
+      let fields = require_rows "decisions" rows in
+      let kinds = fields |> member "kind" |> member "enum" |> Yojson.Safe.Util.to_list
+                  |> List.map Yojson.Safe.Util.to_string in
+      let available name = List.mem name kinds in
+      check bool "joining an existing claim needs a displayed target"
+        (member "claims" input <> `List []) (available "join_claim");
+      check bool "no conflict was offered" false (available "join_conflict");
+      let pair = List.length rows = 2 in
+      List.iter (fun name ->
+        check bool "new groups require another selected subject" pair (available name))
+        ["join_new_claim"; "create_conflict"; "join_new_conflict"];
+      if pair then too_large else answered body
+    | _ -> fail "unexpected input"
+  in
+  let server = F.start_server ~sw ~net ~clock (F.Reply_with serve) in
+  publish_lane base_path [server.base_url];
+  commit_facts ~base_path ~keeper_id:"pilot" ["Harbor"];
+  run_scene ~sw ~clock ~base_path ~config @@ fun () ->
+  after_pass ~clock base_path (fun () ->
+    commit_facts ~base_path ~keeper_id:"writer" ["Harbor east"; "Harbor west"]);
+  check (list (pair string int)) "the retry uses each half's schema without repeating the search"
+    ["decisions", 1; "searches", 2; "decisions", 2; "decisions", 1; "decisions", 1]
+    (List.rev !visits);
+  check int "the accepted answers became claims" 3 (claim_count base_path)
+;;
+
 (* A size refusal narrows the batch, and the size it came down to is kept:
    the next commit's facts go one at a time. *)
 let test_capacity_refusal_bisects_batch () =
@@ -2839,6 +2894,8 @@ let () =
             "a size refusal narrows the batch and the kept size holds the next one"
             `Quick
             test_capacity_refusal_bisects_batch
+        ; test_case "Exact describes only the current search or assignment selection"
+            `Quick test_exact_selection_after_split
         ; test_case "withdrawn frames leave the next source its turn" `Quick
             test_withdrawn_frames_take_turns
         ; test_case

@@ -2,7 +2,10 @@
     The prompt supplies only the selected batch, and this decoder refuses any
     answer that changes a fact outside it. *)
 
-val output_schema : Yojson.Safe.t
+val response : batch:Workspace_memory_request.batch -> Workspace_memory_ledger.plan Argument_shape.t
+(** The exact row count and possible kinds follow the selected subjects
+    and the claims and conflicts shown in this request. *)
+
 val decode
   :  batch:Workspace_memory_request.batch
   -> Yojson.Safe.t

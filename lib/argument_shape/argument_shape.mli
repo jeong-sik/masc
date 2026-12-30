@@ -50,7 +50,9 @@ val flag : bool t
 val anything : Yojson.Safe.t t
 (** Any JSON, for whoever reads it further. *)
 
-val many : ?least:int -> 'a t -> 'a list t
+val many : ?least:int -> ?most:int -> 'a t -> 'a list t
+(** Both bounds are inclusive. Check the list size before reading an item. *)
+
 val nothing_in_it : unit t
 (** An empty array. *)
 

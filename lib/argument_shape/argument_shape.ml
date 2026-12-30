@@ -22,6 +22,14 @@ let letters text =
 (* The wide blank of a Korean keyboard (U+3000) is a blank, too. *)
 let is_blank = Uucp.White.is_white_space
 
+(* Model output can contain long values. Do not allocate a character list
+   just to find the first non-blank. UTF-8 validity is checked separately. *)
+let rec blank_from text at =
+  if at >= String.length text then true
+  else
+    let next = String.get_utf_8_uchar text at in
+    is_blank (Uchar.utf_decode_uchar next) && blank_from text (at + Uchar.utf_decode_length next)
+
 let blank_at_an_end text =
   let letters = letters text in
   List.exists is_blank (List.take 1 letters @ List.take 1 (List.rev letters))
@@ -31,7 +39,7 @@ let text_of ?longest () =
   { says = typed "string" (("minLength", `Int 1) :: more);
     read = fun name value -> match value with
       | `String text ->
-        if List.for_all is_blank (letters text) then Error (name ^ " must not be blank")
+        if blank_from text 0 then Error (name ^ " must not be blank")
         else if not (String_util.is_valid_utf8 text) then Error (name ^ " must be UTF-8")
         else (match longest with
             | Some longest when String_util.utf8_length text > longest ->
@@ -83,15 +91,21 @@ let flag =
       | `Bool value -> Ok value
       | _ -> Error (name ^ " must be true or false") }
 
-let many ?(least = 0) shape =
-  { says = typed "array" [ "items", schema shape; "minItems", `Int least ];
+let many ?(least = 0) ?most shape =
+  let upper = match most with None -> [] | Some n -> [ "maxItems", `Int n ] in
+  { says = typed "array" ([ "items", schema shape; "minItems", `Int least ] @ upper);
     read = fun name value -> match value with
-      | `List items when List.length items >= least ->
-        List.fold_right (fun item rest ->
-            let* rest = rest in
-            let* item = shape.read name item in
-            Ok (item :: rest)) items (Ok [])
-      | `List _ -> Error (Printf.sprintf "%s must hold at least %d" name least)
+      | `List items when List.compare_length_with items least < 0 ->
+        Error (Printf.sprintf "%s must hold at least %d" name least)
+      | `List items ->
+        (match most with
+         | Some n when List.compare_length_with items n > 0 ->
+           Error (Printf.sprintf "%s must hold at most %d" name n)
+         | None | Some _ ->
+           List.fold_right (fun item rest ->
+               let* rest = rest in
+               let* item = shape.read name item in
+               Ok (item :: rest)) items (Ok []))
       | _ -> Error (name ^ " must be a list") }
 
 let anything = { says = []; read = fun (_ : string) value -> Ok value }

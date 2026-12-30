@@ -663,6 +663,16 @@ the next pass starts without its uncommitted refusals. This extends
 input fitting at the boundary left open in §11 of the
 [Curator narrowing RFC](../rfc/RFC-curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside.md).
 
+Both Exact requests derive their response schema and local reader from
+the same `Argument_shape` value. Each response needs exactly as many rows
+as there are selected facts. The classifier offers joins to existing
+claims or conflicts only when this request shows a target of that kind.
+Creating a conflict or joining a new group needs another selected fact.
+After narrowing or dropping optional evidence, the request builds its
+shape again from the resulting selection. A transport that provides only
+JSON syntax still gets local validation, including unique fact IDs and
+direct creator references. Only the ledger can commit the result.
+
 Only a complete plan for the requested IDs can expand the search. If the
 search template is unavailable or the lane cannot supply a valid plan,
 the host looks up the original at the standard

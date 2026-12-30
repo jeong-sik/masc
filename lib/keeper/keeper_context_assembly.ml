@@ -104,6 +104,8 @@ let with_memory_block memory_block assembly =
   { assembly with memory_block }
 ;;
 
+let block_separator = "\n\n"
+
 let assemble ~dynamic_context_partition ~existing_extra_system_context ~blocks =
   let buffer = Buffer.create 128 in
   let spans = ref [] in
@@ -142,7 +144,7 @@ let assemble ~dynamic_context_partition ~existing_extra_system_context ~blocks =
     existing_extra_system_context;
   List.iter
     (fun (block, text) ->
-       if !present then append (Unattributed Separator) "\n\n";
+       if !present then append (Unattributed Separator) block_separator;
        append (Block block) text;
        present := true)
     blocks;
@@ -229,6 +231,16 @@ let logical_blocks assembly =
    | None -> []
    | Some issued -> List.map observation_block issued.observations)
   @ assembly.blocks
+;;
+
+let issued_system_blocks assembly =
+  match assembly.system_prompt with
+  | None -> []
+  | Some issued ->
+    let observations = List.map observation_block issued.observations in
+    match issued.base_text with
+    | "" -> observations
+    | text -> (Prompt_block_id.Keeper_instructions, text) :: observations
 ;;
 
 let effective_system_prompt ~base_text assembly =
@@ -415,8 +427,19 @@ let receipt_to_json (receipt : receipt) =
     ]
 ;;
 
-let system_prompt_receipt_to_json issued =
+let system_partition_to_json partition =
   `Assoc ["carrier", `String "system_prompt";
     "scope", `String "canonical_issued_system_prompt_before_transport_projection";
-    "partition", receipt_to_json issued.partition]
+    "partition", receipt_to_json partition]
+;;
+
+let system_prompt_receipt_to_json issued = system_partition_to_json issued.partition
+
+let verifies_system_blocks ~text ~receipt ~base_text blocks =
+  let issued = assemble ~dynamic_context_partition:None
+      ~existing_extra_system_context:(Some base_text) ~blocks in
+  match issued.extra_system_context, issued.receipt with
+  | Some rendered, Some partition ->
+    String.equal text rendered && Yojson.Safe.equal receipt (system_partition_to_json partition)
+  | Some _, None | None, _ -> false
 ;;

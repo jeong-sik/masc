@@ -1055,6 +1055,7 @@ describe('Keeper → Prompt Time-Machine', () => {
   it.each([
     ['capture time', { captured_at: capture7().captured_at + 1 }],
     ['block order', { blocks: capture7().blocks.reverse() }],
+    ['known block location', { blocks: capture7().blocks.map(b => ({ ...b, destination: 'extra_context' })) }],
     ['block identity', { blocks: capture7().blocks.map(b => ({ ...b, sha256: 'e'.repeat(64) })) }],
   ] as const)('does not combine a superseded capture with a retry after a change in %s', async (_, change) => {
     serve({
@@ -1090,6 +1091,38 @@ describe('Keeper → Prompt Time-Machine', () => {
     await waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
     expect(server.count(DIFF_6_7)).toBe(1)
     expect(container.querySelector('[data-testid="keeper-prompt-diff-view"]')).toBeNull()
+  })
+
+  it('does not put unresolved blocks under the extra-context filter', async () => {
+    const index = indexTwoTurns()
+    const entry = index.entries[0]!
+    for (const b of entry.blocks) b.destination = 'unverified'
+    const capture = capture7()
+    for (const b of capture.blocks) b.destination = 'unverified'
+    serve({ index: () => jsonResponse(index), capture7: () => jsonResponse(capture) })
+    mount()
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-filter-unverified"]')).not.toBeNull())
+    click('[data-testid="keeper-prompt-filter-extra"]')
+    await flushUi()
+    expect(container.querySelectorAll('[data-testid="keeper-prompt-block"]')).toHaveLength(0)
+    click('[data-testid="keeper-prompt-filter-unverified"]')
+    await flushUi()
+    expect(container.querySelectorAll('[data-testid="keeper-prompt-block"]')).toHaveLength(4)
+    click('[data-turn-ref="trace-one#6"]')
+    await waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-block"]')).toHaveLength(3))
+    expect(container.querySelector('[data-testid="keeper-prompt-filter-unverified"]')).toBeNull()
+  })
+
+  it('accepts a matching body that can verify a placement the index could not', async () => {
+    const index = indexTwoTurns()
+    for (const b of index.entries[0]!.blocks) b.destination = 'unverified'
+    serve({ index: () => jsonResponse(index) })
+    mount()
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-filter-extra"]')).not.toBeNull())
+    click('[data-testid="keeper-prompt-filter-extra"]')
+    await flushUi()
+    expect(container.querySelectorAll('[data-testid="keeper-prompt-block"]')).toHaveLength(2)
+    expect(container.querySelector('[role="alert"]')).toBeNull()
   })
 
   it('lists blocks in assembly order, lets operators scrub historical turns, and filters memory blocks', async () => {

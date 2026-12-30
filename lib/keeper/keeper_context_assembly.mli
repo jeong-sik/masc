@@ -108,6 +108,9 @@ val with_memory_block : memory_block option -> t -> t
     block, its text is the division's byte for byte, and no id is listed twice.
     Without one a resume compares that block as one text. *)
 
+val block_separator : string
+(** Bytes the renderer inserts between two logical blocks. *)
+
 val assemble :
   dynamic_context_partition:Keeper_context_layers.rendered option ->
   existing_extra_system_context:string option ->
@@ -133,6 +136,10 @@ val logical_blocks : t -> (Prompt_block_id.t * string) list
 (** System observations followed by extra-context blocks, once each. The base instructions
     remain separately attributed by their existing producer. *)
 
+val issued_system_blocks : t -> (Prompt_block_id.t * string) list
+(** The base instructions, when nonempty, followed by this assembly's
+    System observations. [t.blocks] carries the extra context separately. *)
+
 val effective_system_prompt : base_text:string -> t -> string
 
 val has_connector_personal_memory : t -> bool
@@ -150,6 +157,13 @@ val system_prompt_receipt_to_json : system_prompt -> Yojson.Safe.t
 (** Explicit canonical [system_prompt] source scope plus its exact raw UTF8
     partition. This is an issuer receipt, not a submitted-packet, remote-retention
     or encoded-wire claim. *)
+
+val verifies_system_blocks :
+  text:string -> receipt:Yojson.Safe.t -> base_text:string ->
+  (Prompt_block_id.t * string) list -> bool
+(** Reissue the partition for the proposed instructions and ordered suffix.
+    Check all source names, offsets, lengths, digests and the full text.
+    Equal bytes alone cannot prove the identity of a System observation. *)
 
 val blocks_for_carrier : t -> string -> (Prompt_block_id.t * string) list option
 (** Returns the issuer's blocks only for the exact carrier and when no prefix

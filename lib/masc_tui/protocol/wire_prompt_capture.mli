@@ -11,6 +11,7 @@ val keeper_prompt_diff_path :
 type prompt_block_destination =
   | Dest_system_prompt
   | Dest_extra_context
+  | Dest_unverified
 
 val equal_prompt_block_destination :
   prompt_block_destination -> prompt_block_destination -> bool

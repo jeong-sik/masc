@@ -314,6 +314,25 @@ describe('prompt capture wire decoders', () => {
     expect(read(total, null, { input_tokens: '820' })).toEqual({ state: 'unreadable' })
   })
 
+  it('counts a change of location only for a confirmed pair', () => {
+    const source = indexPayload().entries[1]!
+    const placed = (destination: string) => decodePromptCaptureIndex(indexPayload({ entries: [{
+      ...source,
+      blocks: source.blocks.map(b => b.id === 'active_goals' ? { ...b, destination } : b),
+    }] })).entries[0]!
+    const system = placed('system_prompt')
+    const extra = placed('extra_context')
+    const unknown = placed('unverified')
+    expect(compareIndexEntries(system, extra).changed).toBe(1)
+    expect(compareIndexEntries(unknown, system).changed).toBe(0)
+    expect(compareIndexEntries(extra, unknown).changed).toBe(0)
+    const different = {
+      ...unknown,
+      blocks: unknown.blocks.map(b => b.id === 'active_goals' ? { ...b, sha256: '9'.repeat(64) } : b),
+    }
+    expect(compareIndexEntries(unknown, different).changed).toBe(1)
+  })
+
   it('decodes prompt-capture-index.v1 strictly and compares entries by sha256', () => {
     const page = decodePromptCaptureIndex(indexPayload())
     expect(page.entries).toHaveLength(2)

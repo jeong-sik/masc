@@ -226,15 +226,20 @@ val selected_provider_part :
 val selected_prompt_block : keeper_state -> Turn_record.prompt_block option
 (** The selected block of the selected turn's record, in assembly order. *)
 
+val block_destination_for_selected :
+  keeper_state -> Turn_record.prompt_block -> Wire_prompt_capture.prompt_block_destination option
+(** A placement requires the same Keeper, turn, block id, size and digest.
+    A matching id with different bytes has [Dest_unverified] placement.
+    [None] means there is no such block in a matching capture. *)
+
 type block_text =
   | Block_text of string
-      (** The capture holds this block with the same digest: this is its text. *)
-  | Block_text_rewritten of string
-      (** The capture is this turn but holds the block with another digest: the
-          text as the server kept it, with secrets redacted and connector
-          personal memory taken out of the turn context. *)
-  | Block_text_differs
-      (** The capture is another turn and its block has other content. *)
+      (** The captured bytes match the selected record. *)
+  | Block_text_capture_only of string
+      (** The same turn has a capture for this id, with different bytes.
+          The cause of the discrepancy has not been observed. *)
+  | Block_capture_unrelated
+      (** The capture belongs to another Keeper or turn. *)
   | Block_text_not_captured
       (** The capture has no block with this id. *)
 

@@ -3,9 +3,16 @@
 open Result.Syntax
 open Keeper_capture_row
 
+type block_destination =
+  | System_prompt
+  | Extra_context
+  | Unverified
+[@@deriving enumerate]
+
 type block =
   { id : Prompt_block_id.t
   ; text : string
+  ; destination : block_destination
   }
 
 type capture =
@@ -18,20 +25,18 @@ type capture =
   ; system_prompt_partition : Yojson.Safe.t option
   }
 
-type block_destination =
-  | System_prompt
-  | Extra_context
-[@@deriving enumerate]
-
 let block_destination_to_string = function
   | System_prompt -> "system_prompt"
   | Extra_context -> "extra_context"
+  | Unverified -> "unverified"
 ;;
 
-let equal_block_destination a b =
+(* An unavailable placement cannot establish a move between carriers. *)
+let changed_destination a b =
   match a, b with
-  | System_prompt, System_prompt | Extra_context, Extra_context -> true
-  | System_prompt, Extra_context | Extra_context, System_prompt -> false
+  | System_prompt, Extra_context | Extra_context, System_prompt -> true
+  | System_prompt, System_prompt | Extra_context, Extra_context
+  | Unverified, _ | (System_prompt | Extra_context), Unverified -> false
 ;;
 
 type index_block =
@@ -172,6 +177,7 @@ let text_mime = "text/plain;charset=utf-8"
 type stored_block =
   { sb_id : Prompt_block_id.t
   ; sb_artifact : artifact
+  ; sb_destination : block_destination
   }
 
 type stored_row =
@@ -193,13 +199,13 @@ module String_set = Set.Make (String)
 
 let valid_system_prompt_partition = function
   | `Assoc binding
-    when List.assoc_opt "carrier" binding = Some (`String "system_prompt") ->
-    (match List.assoc_opt "partition" binding with
+    when String_assoc.unique "carrier" binding = Some (`String "system_prompt") ->
+    (match String_assoc.unique "partition" binding with
      | Some (`Assoc fields) ->
-       List.assoc_opt "schema" fields
+       String_assoc.unique "schema" fields
        = Some (`String "masc.logical-context-partition.v2")
        &&
-       (match List.assoc_opt "spans" fields with
+       (match String_assoc.unique "spans" fields with
         | Some (`List _) -> true
         | Some (`Assoc _ | `String _ | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Null)
         | None -> false)
@@ -209,70 +215,36 @@ let valid_system_prompt_partition = function
     false
 ;;
 
-let system_prompt_block_ids = function
-  | None -> []
-  | Some (`Assoc binding) ->
-    (match List.assoc_opt "partition" binding with
-     | Some (`Assoc pfields) ->
-       (match List.assoc_opt "spans" pfields with
-        | Some (`List spans) ->
-          List.filter_map
-            (function
-              | `Assoc sfields ->
-                (match List.assoc_opt "source" sfields with
-                 | Some (`Assoc src) ->
-                   (match List.assoc_opt "kind" src with
-                    | Some (`String "block") ->
-                      (match List.assoc_opt "block" src with
-                       | Some (`String raw_id) ->
-                         (match Prompt_block_id.of_string raw_id with
-                          | Ok id -> Some id
-                          | Error _ -> None)
-                       | Some (`Assoc _ | `List _ | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Null)
-                       | None -> None)
-                    | Some (`String "unattributed") ->
-                      (match List.assoc_opt "reason" src with
-                       | Some (`String "existing_prefix") ->
-                         Some Prompt_block_id.Keeper_instructions
-                       | Some (`String _ | `Assoc _ | `List _ | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Null)
-                       | None -> None)
-                    | Some (`String _ | `Assoc _ | `List _ | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Null)
-                    | None -> None)
-                 | Some (`List _ | `String _ | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Null)
-                 | None -> None)
-              | `List _ | `String _ | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Null ->
-                None)
-            spans
-        | Some (`Assoc _ | `String _ | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Null)
-        | None -> [])
-     | Some (`List _ | `String _ | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Null)
-     | None -> [])
-  | Some (`List _ | `String _ | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Null) -> []
-;;
-
-let destination_of_block ~system_blocks id =
-  if List.exists (Prompt_block_id.equal id) system_blocks
-  then System_prompt
-  else Extra_context
-;;
-
 (* --- Strict JSON Codecs for Persisted Rows --- *)
 
 let stored_block_to_json sb =
-  `Assoc
+  let fields =
     [ "id", `String (Prompt_block_id.to_string sb.sb_id)
     ; "artifact", artifact_to_json sb.sb_artifact
     ]
+  in
+  match sb.sb_destination with
+  | Unverified -> `Assoc fields
+  | System_prompt | Extra_context ->
+    `Assoc (fields @ [ "destination", `String (block_destination_to_string sb.sb_destination) ])
 ;;
 
 let stored_block_of_json json =
   let* fields =
-    Json_decode_fields.object_fields ~context:"block" ~required:[ "id"; "artifact" ] json
+    Json_decode_fields.object_fields ~context:"block" ~required:[ "id"; "artifact" ]
+      ~optional:[ "destination" ] json
   in
   let* raw_id = nonempty_string "block.id" (List.assoc "id" fields) in
   let* sb_id = Prompt_block_id.of_string raw_id in
   let* sb_artifact = artifact_of_json (List.assoc "artifact" fields) in
-  Ok { sb_id; sb_artifact }
+  let* sb_destination =
+    match List.assoc_opt "destination" fields with
+    | None -> Ok Unverified
+    | Some (`String "system_prompt") -> Ok System_prompt
+    | Some (`String "extra_context") -> Ok Extra_context
+    | Some _ -> Error "invalid block destination"
+  in
+  Ok { sb_id; sb_artifact; sb_destination }
 ;;
 
 let ordinary_memory_ids_to_json = function
@@ -422,6 +394,20 @@ let row_of_json json =
       , (`Null | `Assoc _ | `List _ | `String _ | `Bool _ | `Int _ | `Intlit _ | `Float _) ) ->
       Error "capture system prompt and partition must be present together"
   in
+  let* () =
+    let rec check_layout extra = function
+      | [] -> Ok ()
+      | block :: rest ->
+        match block.sb_destination with
+        | System_prompt when not extra && Option.is_some row_system_prompt ->
+          check_layout false rest
+        | Extra_context when Option.is_some row_assembled -> check_layout true rest
+        | System_prompt | Extra_context | Unverified -> Error "inconsistent prompt block layout"
+    in
+    if List.for_all (fun b -> b.sb_destination = Unverified) row_blocks
+    then Ok ()
+    else check_layout false row_blocks
+  in
   Ok
     { row_keeper
     ; row_trace_id
@@ -484,15 +470,30 @@ let latest_reusable_artifacts store =
 (* The turn this describes is already proceeding. Losing its capture is an
    observation gap, not a reason to fail dispatch. Cancellation is never
    absorbed. *)
-let write ~config ~keeper ~trace_id ~absolute_turn ~ordinary_memory_ids ~blocks ~assembled ~system_prompt =
+let write ~config ~keeper ~trace_id ~absolute_turn ~ordinary_memory_ids ~assembly =
+  let assembly = Keeper_context_assembly.without_connector_personal_memory assembly in
+  let blocks =
+    let placed destination (id, text) = { id; text; destination } in
+    List.map (placed System_prompt) (Keeper_context_assembly.issued_system_blocks assembly)
+    @ List.map (placed Extra_context) assembly.blocks
+  in
+  let system_prompt = assembly.system_prompt and assembled = assembly.extra_system_context in
+  let rec distinct seen = function
+    | [] -> true
+    | block :: rest ->
+      let name = Prompt_block_id.to_string block.id in
+      not (String_set.mem name seen) && distinct (String_set.add name seen) rest
+  in
   if not (Keeper_config.validate_name keeper)
   then
     Log.Keeper.warn
       ~keeper_name:keeper
       "prompt capture write skipped: invalid keeper name=%s"
       keeper
+  else if not (distinct String_set.empty blocks)
+  then Log.Keeper.warn ~keeper_name:keeper "prompt capture write skipped: repeated block id"
   else match validate_ordinary_memory_ids ordinary_memory_ids
-      ~has_recall:(List.exists (fun (id, text) -> Prompt_block_id.equal id Memory_os_recall
+      ~has_recall:(List.exists (fun { id; text; _ } -> Prompt_block_id.equal id Memory_os_recall
         && String.length text > 0) blocks) with
   | Error detail -> Log.Keeper.warn ~keeper_name:keeper "prompt capture write skipped: %s" detail
   | Ok () ->
@@ -506,8 +507,8 @@ let write ~config ~keeper ~trace_id ~absolute_turn ~ordinary_memory_ids ~blocks 
       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
         let b_payloads =
           List.map
-            (fun (id, text) ->
-               id, Tool_blob_store.prepare_payload ~bytes:(redact text))
+            (fun { id; text; destination } ->
+               id, destination, Tool_blob_store.prepare_payload ~bytes:(redact text))
             blocks
         in
         let a_payload =
@@ -537,9 +538,9 @@ let write ~config ~keeper ~trace_id ~absolute_turn ~ordinary_memory_ids ~blocks 
     in
     let reusable, row_blocks =
       List.fold_left_map
-        (fun reusable (id, payload) ->
+        (fun reusable (id, destination, payload) ->
            let art, reusable = store_artifact blob_store ~reusable ~mime:text_mime payload in
-           reusable, { sb_id = id; sb_artifact = art })
+           reusable, { sb_id = id; sb_artifact = art; sb_destination = destination })
         reusable
         block_payloads
     in
@@ -589,7 +590,6 @@ let write ~config ~keeper ~trace_id ~absolute_turn ~ordinary_memory_ids ~blocks 
 (* --- Read & Index --- *)
 
 let index_entry_of_row row =
-  let system_blocks = system_prompt_block_ids row.row_system_prompt_partition in
   let rec build_blocks acc total_bytes = function
     | [] -> Ok (List.rev acc, total_bytes)
     | sb :: rest ->
@@ -598,7 +598,7 @@ let index_entry_of_row row =
         { ib_id = sb.sb_id
         ; ib_bytes = sb.sb_artifact.art_bytes
         ; ib_sha256 = reference.sha256
-        ; ib_destination = destination_of_block ~system_blocks sb.sb_id
+        ; ib_destination = sb.sb_destination
         }
       in
       build_blocks (ib :: acc) (total_bytes + sb.sb_artifact.art_bytes) rest
@@ -633,13 +633,57 @@ let index_entry_of_row row =
     }
 ;;
 
+(* The index and diff deliberately never fetch unchanged blocks. Only a
+   detail read already has the full text of both carriers. For an unstamped
+   capture, verify the exact ordered rendering (including separators) of
+   both and the complete System receipt before assigning any block.
+   In particular, equal text under a different source id is insufficient. *)
+let verify_rendering ~system_prompt ~system_prompt_partition ~assembled blocks =
+  match system_prompt, blocks with
+  | Some system, { destination = Unverified; _ } :: _ ->
+    let separator = Keeper_context_assembly.block_separator in
+    let render blocks = String.concat separator (List.map (fun b -> b.text) blocks) in
+    (* An empty base can be absent from the block list. Its zero-length
+       span and the separator before the first observation must still be
+       present in the reissued receipt. *)
+    let base, base_text, rest =
+      match blocks with
+      | first :: rest when Prompt_block_id.equal first.id Keeper_instructions ->
+        [first], first.text, rest
+      | [] | _ :: _ -> [], "", blocks
+    in
+    let rec split remaining before after =
+      match remaining, after with
+      | 0, _ -> Some (List.rev before, after)
+      | _, [] -> None
+      | _, block :: rest ->
+        let bytes = String.length block.text + String.length separator in
+        if bytes > remaining then None
+        else split (remaining - bytes) (block :: before) rest
+    in
+    (match split (String.length system - String.length base_text) [] rest with
+     | Some (suffix, extra)
+       when Option.exists
+              (fun receipt ->
+                 Keeper_context_assembly.verifies_system_blocks ~text:system ~receipt ~base_text
+                   (List.map (fun b -> b.id, b.text) suffix))
+              system_prompt_partition
+            && Option.equal String.equal
+                 (match extra with [] -> None | _ :: _ -> Some (render extra)) assembled ->
+       let place destination block = { block with destination } in
+       List.map (place System_prompt) (base @ suffix) @ List.map (place Extra_context) extra
+     | Some _ | None -> blocks)
+  | Some _, ({ destination = (System_prompt | Extra_context); _ } :: _ | [])
+  | None, _ -> blocks
+;;
+
 let hydrate_row ~config row =
   let blob_store = Tool_blob_store.create ~base_path:config.Workspace.base_path in
   let rec fetch_blocks acc = function
     | [] -> Ok (List.rev acc)
     | sb :: rest ->
       let* _, text = fetch_artifact blob_store sb.sb_artifact in
-      fetch_blocks ({ id = sb.sb_id; text } :: acc) rest
+      fetch_blocks ({ id = sb.sb_id; text; destination = sb.sb_destination } :: acc) rest
   in
   let* blocks = fetch_blocks [] row.row_blocks in
   let* assembled =
@@ -660,7 +704,8 @@ let hydrate_row ~config row =
     { captured_at = row.row_captured_at
     ; trace_id = row.row_trace_id
     ; absolute_turn = row.row_absolute_turn
-    ; blocks
+    ; blocks = verify_rendering ~system_prompt ~assembled
+        ~system_prompt_partition:row.row_system_prompt_partition blocks
     ; assembled
     ; system_prompt
     ; system_prompt_partition = row.row_system_prompt_partition
@@ -882,15 +927,13 @@ let diff_turns ~config ~keeper ~from_ref ~to_ref =
   let* from_row = find_row ~config ~keeper ~turn_ref:from_ref in
   let* to_row = find_row ~config ~keeper ~turn_ref:to_ref in
   let blob_store = Tool_blob_store.create ~base_path:config.Workspace.base_path in
-  let from_sys = system_prompt_block_ids from_row.row_system_prompt_partition in
-  let to_sys = system_prompt_block_ids to_row.row_system_prompt_partition in
   let find_in blocks id =
     List.find_opt (fun sb -> Prompt_block_id.equal sb.sb_id id) blocks
   in
   let rec diff_to_blocks acc = function
     | [] -> Ok (List.rev acc)
     | to_sb :: rest ->
-      let to_destination = destination_of_block ~system_blocks:to_sys to_sb.sb_id in
+      let to_destination = to_sb.sb_destination in
       let* item =
         match find_in from_row.row_blocks to_sb.sb_id with
         | None ->
@@ -906,23 +949,21 @@ let diff_turns ~config ~keeper ~from_ref ~to_ref =
                ; hunks
                })
         | Some from_sb ->
-          let from_destination =
-            destination_of_block ~system_blocks:from_sys from_sb.sb_id
-          in
+          let from_destination = from_sb.sb_destination in
           let* from_ref_art = artifact_reference from_sb.sb_artifact in
           let* to_ref_art = artifact_reference to_sb.sb_artifact in
           let same_content =
             Agent_core_sha256.equal from_ref_art.sha256 to_ref_art.sha256
             && from_sb.sb_artifact.art_bytes = to_sb.sb_artifact.art_bytes
           in
-          if same_content && equal_block_destination from_destination to_destination
+          if same_content && not (changed_destination from_destination to_destination)
           then
             Ok
               (Block_unchanged
                  { id = to_sb.sb_id
                  ; bytes = to_sb.sb_artifact.art_bytes
                  ; sha256 = to_ref_art.sha256
-                 ; destination = to_destination
+                 ; destination = (if from_destination = Unverified then Unverified else to_destination)
                  })
           else if same_content
           then
@@ -970,9 +1011,7 @@ let diff_turns ~config ~keeper ~from_ref ~to_ref =
       (match find_in to_row.row_blocks from_sb.sb_id with
        | Some _ -> diff_removed_blocks acc rest
        | None ->
-         let from_destination =
-           destination_of_block ~system_blocks:from_sys from_sb.sb_id
-         in
+         let from_destination = from_sb.sb_destination in
          let* from_sha256, from_text = fetch_artifact blob_store from_sb.sb_artifact in
          let hunks, removed_lines = all_removed_hunks from_text in
          let item =
@@ -1021,14 +1060,12 @@ let capture_response_to_json ~keeper capture =
   let turn_ref =
     Ids.Turn_ref.make ~trace_id:capture.trace_id ~absolute_turn:capture.absolute_turn
   in
-  let system_blocks = system_prompt_block_ids capture.system_prompt_partition in
   let rich_block_to_json (block : block) =
-    let destination = destination_of_block ~system_blocks block.id in
     `Assoc
       [ "id", `String (Prompt_block_id.to_string block.id)
       ; "bytes", `Int (String.length block.text)
       ; "sha256", `String (Agent_core_sha256.hex block.text)
-      ; "destination", `String (block_destination_to_string destination)
+      ; "destination", `String (block_destination_to_string block.destination)
       ; "text", `String block.text
       ]
   in

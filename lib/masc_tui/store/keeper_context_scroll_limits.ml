@@ -48,13 +48,13 @@ let prompt_blocks ~body_pane_h ~(pane : Rect.t) ~theme (ks : Keeper_context_stor
           in
           match block_text with
           | Keeper_context_store.Block_text text
-          | Keeper_context_store.Block_text_rewritten text
+          | Keeper_context_store.Block_text_capture_only text
             ->
               let text_r = Keeper_context_store.prompt_block_text_rect pane block_text in
               Detail_text.markdown_max_scroll ~theme
                 ~width:(max 1 text_r.w)
                 ~height:(max 1 text_r.h) text
-          | Keeper_context_store.Block_text_differs
+          | Keeper_context_store.Block_capture_unrelated
           | Keeper_context_store.Block_text_not_captured
             ->
               0)

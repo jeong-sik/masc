@@ -650,6 +650,67 @@ let sample_turn_record ~keeper ~trace_id ~absolute_turn : Turn_record.t =
     turn_output_tokens = None;
   }
 
+let test_prompt_block_placement () =
+  let module W = Wire_prompt_capture in
+  let module S = Keeper_context_store in
+  let keeper = "alpha" and trace_id = "trace-1" and turn_ref = "trace-1#2" in
+  let text = "회상" and digest = "8706b8f9e84b5748adb8ae0d660fa50a3315ab75c3ceeae1096a0cade32e9e5e" in
+  let bytes = String.length text in
+  let record = sample_turn_record ~keeper ~trace_id ~absolute_turn:2 in
+  let block : Turn_record.prompt_block = { block = Memory_os_recall; bytes; digest } in
+  let record = { record with blocks = [block] } in
+  let page : Wire_turn_records.turn_records_page = {
+    keeper; count = 1; skipped_rows = 0; health = None; stale_reason = None;
+    live_turn_in_progress = false; memory_os = None;
+    entries = [{record; diff_vs_prev = None}];
+  } in
+  let unpack = function Ok value -> value | Error err -> Alcotest.fail err in
+  let meta = ["id", `String "memory_os_recall"; "bytes", `Int bytes; "sha256", `String digest] in
+  let index_entry = `Assoc [
+    "turnRef", `String turn_ref; "traceId", `String trace_id; "absoluteTurn", `Int 2;
+    "capturedAt", `Float 2.; "ordinaryMemoryIds", `Null; "totalBlockBytes", `Int bytes;
+    "assembledBytes", `Int bytes; "hasAssembled", `Bool true;
+    "systemPromptBytes", `Int 0; "hasSystemPrompt", `Bool false;
+    "blocks", `List [`Assoc (("destination", `String "UNVERIFIED") :: meta)]] in
+  let index = W.decode_prompt_capture_index
+      (`Assoc ["data", `Assoc ["keeperPromptCaptures", `Assoc
+        ["keeper", `String keeper; "skippedRows", `Int 0; "entries", `List [index_entry]]]]) |> unpack in
+  let indexed = S.apply_turn_records ~keeper ~observed_at:t0 page S.empty
+    |> S.apply_prompt_captures ~keeper ~observed_at:t1 index in
+  let placement store = S.block_destination_for_selected (S.get_keeper ~keeper store) in
+  Alcotest.(check bool) "no body required for an unverified index entry" true
+    (placement indexed block = Some W.Dest_unverified);
+  let raw = `Assoc (("destination", `String "unverified") :: ("text", `String text) :: meta) in
+  let decode blocks = W.decode_prompt_capture (`Assoc [
+    "schema", `String "masc.prompt-capture.v1"; "keeper", `String keeper;
+    "turn_ref", `String turn_ref; "trace_id", `String trace_id; "absolute_turn", `Int 2;
+    "captured_at", `Float 2.; "blocks", `List blocks; "assembled", `String text;
+    "assembled_bytes", `Int bytes; "system_prompt", `Null; "system_prompt_partition", `Null]) in
+  Alcotest.(check bool) "refuse ambiguous block identities" true
+    (Result.is_error (decode [raw;raw]));
+  let capture = unpack (decode [raw]) in
+  let detailed = S.apply_prompt_capture ~keeper ~turn_ref ~observed_at:t2 capture indexed in
+  Alcotest.(check bool) "the matching capture provides text and a separate placement state" true
+    (S.block_text_in_capture capture record block = S.Block_text text
+     && placement detailed block = Some W.Dest_unverified);
+  let first = List.hd capture.pc_blocks in
+  let located = {capture with pc_blocks=[{first with pcb_destination = W.Dest_extra_context}]} in
+  let verified = S.apply_prompt_capture ~keeper ~turn_ref ~observed_at:t2 located indexed in
+  Alcotest.(check bool) "matching bytes can use the verified destination" true
+    (placement verified block = Some W.Dest_extra_context);
+  let missing = {block with block = Prompt_block_id.Operator_note} in
+  Alcotest.(check bool) "a block absent from the capture has no destination" true
+    (placement indexed missing = None && placement verified missing = None);
+  List.iter (fun other ->
+    Alcotest.(check bool) "same id and different bytes have an unverified placement" true
+      (placement indexed other = Some W.Dest_unverified
+       && placement verified other = Some W.Dest_unverified
+       && S.block_text_in_capture located record other = S.Block_text_capture_only text))
+    [{ block with digest = String.make 64 'e' }; { block with bytes = bytes + 1 }];
+  let different_owner = { capture with pc_keeper = "other" } in
+  Alcotest.(check bool) "same turn and digest under another keeper" true
+    (S.block_text_in_capture different_owner record block = S.Block_capture_unrelated)
+
 let sample_tool_call_entry exec_id : Wire_keeper_tool_calls.tool_call_entry =
   {
     ts_unix = 1_700_000_000.0;
@@ -1120,6 +1181,8 @@ let () =
           Alcotest.test_case
             "TUI-3 infra.code.* error handlers guard scope/path and route Workspace_mismatch"
             `Quick test_code_error_scope_and_path_guards;
+          Alcotest.test_case "Prompt placement and captured bytes share identity"
+            `Quick test_prompt_block_placement;
           Alcotest.test_case
             "TUI-4 keeper_context error handlers guard turn/part/None and route Workspace_mismatch"
             `Quick test_keeper_context_error_turn_and_part_guards;

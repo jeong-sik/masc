@@ -6,6 +6,11 @@ module Client_cache = Masc.Keeper_prompt_client_cache
 module Memory = Masc.Keeper_memory_os_types
 module Block_id = Prompt_block_id
 
+let extra blocks =
+  Masc.Keeper_context_assembly.assemble ~dynamic_context_partition:None
+    ~existing_extra_system_context:None ~blocks
+;;
+
 let keeper = "test-keeper"
 
 let temp_dir () =
@@ -75,8 +80,7 @@ let test_capture_membership_requires_a_recall_block () =
     let id = Memory.memory_id_of_claim "unrelated" in
     let write ordinary_memory_ids =
       Capture.write ~ordinary_memory_ids ~config ~keeper ~trace_id:"capture-membership" ~absolute_turn:1
-        ~blocks:[Block_id.Dynamic_context, "turn context"] ~assembled:(Some "turn context")
-        ~system_prompt:None
+        ~assembly:(extra [Block_id.Dynamic_context, "turn context"])
     in
     write (Some [id]);
     (match Capture.read ~config ~keeper with
@@ -129,16 +133,14 @@ let recall_text =
 
 let test_text_survives_the_round_trip () =
   with_workspace (fun config ->
-    Capture.write ~ordinary_memory_ids:None ~system_prompt:None
+    Capture.write ~ordinary_memory_ids:None
       ~config
       ~keeper
       ~trace_id:"trace-a"
       ~absolute_turn:17534
-      ~blocks:
-        [ Block_id.Dynamic_context, "board: 4 unclaimed\n"
+      ~assembly:(extra [ Block_id.Dynamic_context, "board: 4 unclaimed\n"
         ; Block_id.Memory_os_recall, recall_text
-        ]
-      ~assembled:(Some ("board: 4 unclaimed\n" ^ recall_text));
+        ]);
     match Capture.read ~config ~keeper with
     | Error error -> Alcotest.failf "read failed: %s" (Capture.read_error_to_string error)
     | Ok capture ->
@@ -156,7 +158,7 @@ let test_text_survives_the_round_trip () =
        | _ -> Alcotest.fail "expected two blocks");
       Alcotest.(check (option string))
         "assembled text is byte-identical"
-        (Some ("board: 4 unclaimed\n" ^ recall_text))
+        (Some ("board: 4 unclaimed\n\n\n" ^ recall_text))
         capture.assembled)
 ;;
 
@@ -168,22 +170,19 @@ let test_multi_turn_history_and_read_turn () =
     let fact = Memory.observed ~claim:"included" ~category:Fact ~now:0.
         ~origin:{ kind = Authored; trace_id = "trace-a" } in
     let recall = Masc.Keeper_memory_digest.compile ~keeper_id:keeper ~revision:1 ~facts:[fact] in
-    Capture.write ~ordinary_memory_ids:None ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:1
-      ~blocks:[ Block_id.Keeper_instructions, "shared" ] ~assembled:(Some "shared");
+    Capture.write ~ordinary_memory_ids:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:1
+      ~assembly:(extra [ Block_id.Keeper_instructions, "shared" ]);
     (* A superseded preparation of the same turn must neither win over the
        captured recall nor push turn 1 out of the three-turn window. *)
-    Capture.write ~ordinary_memory_ids:(Some []) ~system_prompt:None ~config ~keeper
+    Capture.write ~ordinary_memory_ids:(Some []) ~config ~keeper
       ~trace_id:"trace-a" ~absolute_turn:2
-      ~blocks:[Block_id.Dynamic_context, "prior preparation"]
-      ~assembled:(Some "prior preparation");
-    Capture.write ~ordinary_memory_ids:(Some recall.inline_memory_ids) ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:2
-      ~blocks:
-        [ Block_id.Keeper_instructions, "shared"
+      ~assembly:(extra [Block_id.Dynamic_context, "prior preparation"]);
+    Capture.write ~ordinary_memory_ids:(Some recall.inline_memory_ids) ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:2
+      ~assembly:(extra [ Block_id.Keeper_instructions, "shared"
         ; Block_id.Memory_os_recall, recall.rendered
-        ]
-      ~assembled:(Some ("shared\n" ^ recall.rendered));
-    Capture.write ~ordinary_memory_ids:None ~system_prompt:None ~config ~keeper ~trace_id:"trace-b" ~absolute_turn:3
-      ~blocks:[ Block_id.Keeper_instructions, "third" ] ~assembled:(Some "third");
+        ]);
+    Capture.write ~ordinary_memory_ids:None ~config ~keeper ~trace_id:"trace-b" ~absolute_turn:3
+      ~assembly:(extra [ Block_id.Keeper_instructions, "third" ]);
     (match Capture.read ~config ~keeper with
      | Error error -> Alcotest.failf "read failed: %s" (Capture.read_error_to_string error)
      | Ok latest ->
@@ -253,9 +252,8 @@ let test_queue_readings_in_mixed_history () =
     let keeper = old.keeper and trace_id = old.trace_id in
     let store = Masc.Keeper_types_support.keeper_turn_record_store config keeper in
     Dated_jsonl.append store original;
-    Capture.write ~ordinary_memory_ids:None ~system_prompt:None ~config ~keeper ~trace_id
-      ~absolute_turn:old.absolute_turn ~blocks:[Block_id.Keeper_instructions, "prior"]
-      ~assembled:(Some "prior");
+    Capture.write ~ordinary_memory_ids:None ~config ~keeper ~trace_id
+      ~absolute_turn:old.absolute_turn ~assembly:(extra [Block_id.Keeper_instructions, "prior"]);
     let next absolute_turn usage_line =
       let blocks =
         Masc.Keeper_run_tools_hooks.request_readings (Waiting.create_tracker ())
@@ -269,8 +267,8 @@ let test_queue_readings_in_mixed_history () =
         | [Block_id.Meter, text] -> Some text
         | _ -> Alcotest.fail "the readings must share one host block"
       in
-      Capture.write ~ordinary_memory_ids:None ~system_prompt:None ~config ~keeper ~trace_id
-        ~absolute_turn ~blocks ~assembled;
+      Capture.write ~ordinary_memory_ids:None ~config ~keeper ~trace_id
+        ~absolute_turn ~assembly:(extra blocks);
       let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn in
       let blocks =
         List.map (fun (block, text) ->
@@ -783,10 +781,9 @@ let test_timeline_cache_windows () =
    that rendered to nothing — a different observation. *)
 let test_no_blocks_is_none_not_empty_string () =
   with_workspace (fun config ->
-    Capture.write ~ordinary_memory_ids:None ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:1 ~blocks:[]
-      ~assembled:None;
-    Capture.write ~ordinary_memory_ids:None ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:2
-      ~blocks:[ Block_id.Dynamic_context, "" ] ~assembled:(Some "");
+    Capture.write ~ordinary_memory_ids:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:1 ~assembly:(extra []);
+    Capture.write ~ordinary_memory_ids:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:2
+      ~assembly:(extra [ Block_id.Dynamic_context, "" ]);
     let ref_1 = Ids.Turn_ref.make ~trace_id:"trace-a" ~absolute_turn:1 in
     let ref_2 = Ids.Turn_ref.make ~trace_id:"trace-a" ~absolute_turn:2 in
     (match Capture.read_turn ~config ~keeper ~turn_ref:ref_1 with
@@ -829,7 +826,7 @@ let test_diff_turns_structural_and_line_hunks () =
     in
     let extra_1 =
       A.assemble ~dynamic_context_partition:None ~existing_extra_system_context:None
-        ~blocks:[ Block_id.Memory_os_recall, base_memory ]
+        ~blocks:[ Block_id.Memory_os_recall, base_memory; Block_id.Dynamic_context, "turn 10 dynamic\n" ]
     in
     let issued_1 =
       A.with_system_observations ~base_text:"system v1"
@@ -837,27 +834,16 @@ let test_diff_turns_structural_and_line_hunks () =
     in
     let extra_2 =
       A.assemble ~dynamic_context_partition:None ~existing_extra_system_context:None
-        ~blocks:[ Block_id.Memory_os_recall, updated_memory ]
+        ~blocks:[ Block_id.Memory_os_recall, updated_memory; Block_id.Recalled_memory, "new recall hit\n" ]
     in
     let issued_2 =
       A.with_system_observations ~base_text:"system v1"
         ~observations:[ A.Active_goals "goal-1: done" ] extra_2
     in
-    let stable_instructions = "You are a disciplined keeper.\nNever fabricate results.\n" in
     Capture.write ~ordinary_memory_ids:None ~config ~keeper ~trace_id:"trace-diff" ~absolute_turn:10
-      ~blocks:
-        [ Block_id.Keeper_instructions, stable_instructions
-        ; Block_id.Memory_os_recall, base_memory
-        ; Block_id.Dynamic_context, "turn 10 dynamic\n"
-        ]
-      ~assembled:issued_1.extra_system_context ~system_prompt:issued_1.system_prompt;
+      ~assembly:issued_1;
     Capture.write ~ordinary_memory_ids:None ~config ~keeper ~trace_id:"trace-diff" ~absolute_turn:11
-      ~blocks:
-        [ Block_id.Keeper_instructions, stable_instructions
-        ; Block_id.Memory_os_recall, updated_memory
-        ; Block_id.Recalled_memory, "new recall hit\n"
-        ]
-      ~assembled:issued_2.extra_system_context ~system_prompt:issued_2.system_prompt;
+      ~assembly:issued_2;
     let from_ref = Ids.Turn_ref.make ~trace_id:"trace-diff" ~absolute_turn:10 in
     let to_ref = Ids.Turn_ref.make ~trace_id:"trace-diff" ~absolute_turn:11 in
     let diff =
@@ -918,7 +904,7 @@ let test_carrier_prefix_with_unchanged_blocks () =
       let assembly = A.assemble ~dynamic_context_partition:None
           ~existing_extra_system_context:None ~blocks in
       Capture.write ~ordinary_memory_ids:None ~config ~keeper ~trace_id ~absolute_turn
-        ~blocks ~assembled:assembly.extra_system_context ~system_prompt:None;
+        ~assembly;
       Ids.Turn_ref.make ~trace_id ~absolute_turn
     in
     let diff from_ref to_ref =
@@ -968,8 +954,7 @@ let test_system_observation_has_a_separate_physical_capture () =
     let issued = A.with_system_observations ~base_text:"prior override"
         ~observations:[A.Active_goals "Goal observation: 1/3"] extra in
     Capture.write ~ordinary_memory_ids:None ~config ~keeper ~trace_id:"trace-system" ~absolute_turn:2
-      ~blocks:((Block_id.Keeper_instructions,"prior override") :: A.logical_blocks issued)
-      ~assembled:issued.extra_system_context ~system_prompt:issued.system_prompt;
+      ~assembly:issued;
     let capture = match Capture.read ~config ~keeper with
       | Ok capture -> capture | Error error -> Alcotest.fail (Capture.read_error_to_string error) in
     Alcotest.(check (option string)) "the authority rides in the extra carrier"
@@ -985,14 +970,75 @@ let test_system_observation_has_a_separate_physical_capture () =
        | None -> false);
     let path, row_fields = read_single_row_json config keeper in
     let replace_field key value fields = (key, value) :: List.remove_assoc key fields in
+    let placements (c : Capture.capture) =
+      List.map (fun (b : Capture.block) -> b.destination) c.blocks
+    in
+    let index_placements () =
+      match Capture.list_recent ~config ~keeper ~limit:1 with
+      | Ok { ip_entries = [ { ie_blocks; _ } ]; ip_skipped_rows = 0; _ } ->
+        List.map (fun (b : Capture.index_block) -> b.ib_destination) ie_blocks
+      | _ -> Alcotest.fail "the prompt index lost an intact historical row"
+    in
+    let expected = [ Capture.System_prompt; System_prompt; Extra_context ] in
+    let unknown = List.map (fun _ -> Capture.Unverified) expected in
+    Alcotest.(check bool) "the issued layout reaches the index" true (index_placements () = expected);
+    Alcotest.(check bool) "and the same layout reaches the body" true (placements capture = expected);
+    let fields = match List.assoc "blocks" row_fields with
+      | `List blocks ->
+        List.map (function `Assoc b -> b | _ -> Alcotest.fail "malformed block") blocks
+      | _ -> Alcotest.fail "missing blocks"
+    in
+    let with_blocks blocks =
+      replace_field "blocks" (`List (List.map (fun b -> `Assoc b) blocks)) row_fields
+    in
+    let unstamped = List.map (List.remove_assoc "destination") fields in
+    let historical = with_blocks unstamped in
+    let read () =
+      match Capture.read ~config ~keeper with
+      | Ok body -> body
+      | Error err -> Alcotest.fail (Capture.read_error_to_string err)
+    in
+    write_single_row_fields path historical;
+    Alcotest.(check bool) "no placement guess from the partition or the block id" true
+      (index_placements () = unknown);
+    Alcotest.(check bool) "the exact two rendered carriers can establish placement" true
+      (placements (read ()) = expected);
+    let rename position id =
+      write_single_row_fields path
+        (with_blocks (List.mapi (fun i fields ->
+           if i = position then replace_field "id" (`String (Block_id.to_string id)) fields
+           else fields) unstamped));
+      Alcotest.(check bool) "identical bytes under another source do not verify placement"
+        true (placements (read ()) = unknown)
+    in
+    rename 0 Block_id.Dynamic_context;
+    rename 1 Block_id.Direct_input_source;
+    write_single_row_fields path (with_blocks (List.rev unstamped));
+    Alcotest.(check bool) "matching block identities in a different order are insufficient" true
+      (placements (read ()) = unknown);
+    let malformed label fields =
+      write_single_row_fields path fields;
+      match Capture.read ~config ~keeper with
+      | Error (Capture.Malformed _) -> ()
+      | Ok _ | Error _ -> Alcotest.fail label
+    in
+    malformed "a partially stamped layout cannot borrow the remaining positions"
+      (with_blocks (List.hd fields :: List.tl unstamped));
+    malformed "a carrier ordered after the extra context is not the issued layout"
+      (with_blocks (List.rev fields));
+    malformed "a missing System cannot hold a stamped System block"
+      (row_fields |> replace_field "system_prompt" `Null
+       |> replace_field "system_prompt_partition" `Null);
     write_single_row_fields path
-      (row_fields
+      (historical
        |> replace_field "system_prompt" `Null
        |> replace_field "system_prompt_partition" `Null);
     let earlier_capture = match Capture.read ~config ~keeper with
       | Ok capture -> capture | Error error -> Alcotest.fail (Capture.read_error_to_string error) in
     Alcotest.(check (option string)) "both-null system fields mean system unrecorded" None
       earlier_capture.system_prompt;
+    Alcotest.(check bool) "missing System does not imply every block went to extra" true
+      (placements earlier_capture = unknown);
     write_single_row_fields path (replace_field "system_prompt_partition" `Null row_fields);
     (match Capture.read ~config ~keeper with
      | Error (Capture.Malformed _) -> ()
@@ -1003,6 +1049,89 @@ let test_system_observation_has_a_separate_physical_capture () =
     match Capture.read ~config ~keeper with
     | Error (Capture.Malformed _) -> ()
     | Ok _ | Error _ -> Alcotest.fail "a system receipt must not claim another carrier")
+;;
+
+let test_empty_system_base () =
+  let module A = Masc.Keeper_context_assembly in
+  List.iter (fun (observations, expected) ->
+    with_workspace (fun config ->
+      let assembly = extra [Block_id.Dynamic_context, "context"]
+        |> A.with_system_observations ~base_text:"" ~observations in
+      Capture.write ~ordinary_memory_ids:None ~config ~keeper
+        ~trace_id:"empty-system" ~absolute_turn:1 ~assembly;
+      let placements () =
+        let body = Capture.read ~config ~keeper |> Result.get_ok in
+        List.map (fun (b : Capture.block) -> b.destination) body.blocks
+      in
+      Alcotest.(check bool) "an empty base does not invent an instruction block" true
+        (placements () = expected);
+      let path, fields = read_single_row_json config keeper in
+      let blocks = List.assoc "blocks" fields |> Yojson.Safe.Util.to_list
+        |> List.map (fun b -> `Assoc (List.remove_assoc "destination" (Yojson.Safe.Util.to_assoc b))) in
+      write_single_row_fields path (("blocks", `List blocks) :: List.remove_assoc "blocks" fields);
+      Alcotest.(check bool) "an explicit empty prefix span verifies the same layout" true
+        (placements () = expected)))
+    [ [], [Capture.Extra_context]
+    ; [A.Active_goals "current goal"], [Capture.System_prompt; Capture.Extra_context] ]
+;;
+
+let test_placement_changes_need_two_sources () =
+  with_workspace (fun config ->
+    let module A = Masc.Keeper_context_assembly in
+    let trace_id = "trace-placement" in
+    let save absolute_turn ~system =
+      let text = "same goal" in
+      let blocks, observations =
+        if system then [], [ A.Active_goals text ]
+        else [ Block_id.Active_goals, text ], []
+      in
+      let assembly =
+        A.assemble ~dynamic_context_partition:None
+          ~existing_extra_system_context:(Some "unlisted extra prefix") ~blocks
+        |> A.with_system_observations ~base_text:"instructions" ~observations
+      in
+      Capture.write ~config ~keeper ~trace_id ~absolute_turn ~ordinary_memory_ids:None ~assembly;
+      Ids.Turn_ref.make ~trace_id ~absolute_turn
+    in
+    let duplicate =
+      A.with_system_observations ~base_text:"instructions" ~observations:[ A.Active_goals "one" ]
+        (extra [ Block_id.Active_goals, "two" ])
+    in
+    Capture.write ~config ~keeper ~trace_id ~absolute_turn:0 ~ordinary_memory_ids:None ~assembly:duplicate;
+    (match Capture.read ~config ~keeper with
+     | Error Capture.Not_captured -> ()
+     | Ok _ | Error _ -> Alcotest.fail "a repeated id cannot poison the index");
+    let older = save 1 ~system:false in
+    let path, fields = read_single_row_json config keeper in
+    let blocks = match List.assoc "blocks" fields with
+      | `List entries -> List.map
+          (function `Assoc b -> `Assoc (List.remove_assoc "destination" b)
+           | _ -> Alcotest.fail "not a block") entries
+      | _ -> Alcotest.fail "not an array of blocks"
+    in
+    write_single_row_fields path (("blocks", `List blocks) :: List.remove_assoc "blocks" fields);
+    let same = save 2 ~system:false in
+    let moved = save 3 ~system:true in
+    let goal from_ref to_ref =
+      let result = Capture.diff_turns ~config ~keeper ~from_ref ~to_ref |> Result.get_ok in
+      List.find (function
+        | Capture.Block_added { id; _ } | Block_removed { id; _ }
+        | Block_changed { id; _ } | Block_unchanged { id; _ } ->
+          Block_id.equal id Block_id.Active_goals) result.pd_blocks
+    in
+    (match goal older same with
+     | Block_unchanged { destination; _ } ->
+       Alcotest.(check bool) "the shared placement is not known" true
+         (destination = Capture.Unverified)
+     | Block_added _ | Block_removed _ | Block_changed _ ->
+       Alcotest.fail "an observation gap is not a move");
+    match goal same moved with
+    | Block_changed { from_destination; to_destination; hunks; delta_bytes; _ } ->
+      Alcotest.(check bool) "only the carrier changed" true
+        (from_destination = Capture.Extra_context && to_destination = Capture.System_prompt
+         && hunks = [] && delta_bytes = 0)
+    | Block_unchanged _ | Block_added _ | Block_removed _ ->
+      Alcotest.fail "a verified move must survive identical contents")
 ;;
 
 let test_invalid_keeper_name_is_refused () =
@@ -1019,8 +1148,8 @@ let test_invalid_keeper_name_is_refused () =
    operator comparing block counts is the one who would be misled. *)
 let test_unknown_block_id_is_malformed_not_dropped () =
   with_workspace (fun config ->
-    Capture.write ~ordinary_memory_ids:None ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:1
-      ~blocks:[ Block_id.Keeper_instructions, "text" ] ~assembled:(Some "text");
+    Capture.write ~ordinary_memory_ids:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:1
+      ~assembly:(extra [ Block_id.Keeper_instructions, "text" ]);
     let path = latest_day_file config keeper in
     let contents =
       match Fs_compat.load_file_opt path with
@@ -1158,9 +1287,8 @@ let test_secrets_are_redacted_before_persistence () =
   with_workspace (fun config ->
     let synthetic_token = "ghp_" ^ String.make 36 'a' in
     let body = "Authorization: Bearer " ^ synthetic_token ^ "\n" in
-    Capture.write ~ordinary_memory_ids:None ~system_prompt:None ~config ~keeper ~trace_id:"trace-secret" ~absolute_turn:3
-      ~blocks:[ Block_id.Dynamic_context, body ]
-      ~assembled:(Some body);
+    Capture.write ~ordinary_memory_ids:None ~config ~keeper ~trace_id:"trace-secret" ~absolute_turn:3
+      ~assembly:(extra [ Block_id.Dynamic_context, body ]);
     match Capture.read ~config ~keeper with
     | Error error -> Alcotest.failf "read failed: %s" (Capture.read_error_to_string error)
     | Ok capture ->
@@ -1189,6 +1317,9 @@ let () =
             test_secrets_are_redacted_before_persistence
         ; Alcotest.test_case "system Goal observations retain a separate carrier" `Quick
             test_system_observation_has_a_separate_physical_capture
+        ; Alcotest.test_case "empty base still needs a System receipt" `Quick test_empty_system_base
+        ; Alcotest.test_case "placement changes require evidence on both sides" `Quick
+            test_placement_changes_need_two_sources
         ; Alcotest.test_case "no blocks is None, not empty string" `Quick
             test_no_blocks_is_none_not_empty_string
         ] )

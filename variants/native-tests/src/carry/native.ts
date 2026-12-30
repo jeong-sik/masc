@@ -8,6 +8,7 @@ import type { Finder } from '../fonts.ts'
 import type { Loss } from '../loss.ts'
 import { typeFor } from '../native/code.ts'
 import type { PictureAt } from '../native/grounds.ts'
+import { reactNativeFiles } from '../native/react-native/files.ts'
 import type { Screen } from '../native/screen.ts'
 import { swiftFiles } from '../native/swift/files.ts'
 import { SCREEN_JSON, screenOf } from '../native/tree.ts'
@@ -19,7 +20,7 @@ import { licenceFile } from './fonts.ts'
 import { inParts, type Source } from './native-parts.ts'
 import { endingsOf, handed, SVG } from './pictures.ts'
 
-export const SWIFT = 'swift/'
+export const SWIFT = 'swift/', REACT_NATIVE = 'react-native/'
 /** The page as it came out on a phone and on narrower and wider ones, and where its fonts are found. */
 export interface Phone { readonly frame: Frame; readonly layout: LayoutBox; readonly others: readonly LayoutBox[]; readonly fonts: Finder }
 
@@ -102,9 +103,10 @@ export async function nativeOf({ name, phone: { frame, layout, others, fonts }, 
   }
   const readAs = (boxes: LayoutBox, uses: ReadonlyMap<string, string>) => screenOf(boxes, { frame, pictureAt, others, uses }), { screen: read, lost } = source?.parts.length ? inParts(source, layout, name, readAs) : readAs(layout, new Map())
   const { screen, faces, lost: unset } = await dressed(read, fonts, namesFor(name))
-  const given = { name, screen, faces, named: values ? namedIn(screen, values) : new Map<Hex, string>(), svgs, tells }, swift = swiftFiles(given)
+  const given = { name, screen, faces, named: values ? namedIn(screen, values) : new Map<Hex, string>(), svgs, tells }, swift = swiftFiles(given), native = reactNativeFiles(given)
   files.set(SCREEN_JSON, `${JSON.stringify(screen, null, 1)}\n`)
   for (const [file, data] of swift.files) files.set(`${SWIFT}${file}`, data)
+  for (const [file, data] of native.files) files.set(`${REACT_NATIVE}${file}`, data)
   const made = new Map([...faces.values()].map(face => [`fonts/${face.file}`, face]))
   for (const [file, { family, font, licence }] of made) files.set(file, font.bytes).set(licenceFile(family), licence)
   const at = (folder: string) => (one: Loss): Loss => (one.in.includes('/') ? one : { ...one, in: `${folder}${one.in}` })
@@ -112,6 +114,6 @@ export async function nativeOf({ name, phone: { frame, layout, others, fonts }, 
   const night: Loss[] = values && !frame.dark && [...values.values()].some(value => value.dark) ? [{ in: SCREEN_JSON, what: 'the colours of a dark screen', outcome: 'dropped', say: 'The code for apps has those of a light one, and shows them on a dark phone as well.' }] : []
   return {
     files, asks: asksOf(swift),
-    lost: [...found, ...lost, ...night, ...unset, ...renamed, ...swift.lost.map(at(SWIFT))],
+    lost: [...found, ...lost, ...night, ...unset, ...renamed, ...swift.lost.map(at(SWIFT)), ...native.lost.map(at(REACT_NATIVE))],
   }
 }

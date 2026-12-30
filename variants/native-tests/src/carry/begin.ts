@@ -45,12 +45,18 @@ export interface Begins {
 
 /** The page in an app: it scrolls by itself, and what is to happen where somebody taps is still to be written. */
 function inApps(name: string, parts: readonly Component[], files: ReadonlySet<string>): string[] {
-  const screen = `${typeFor(name)}Screen`, part = parts.map(one => typeFor(one.name)).find(one => files.has(`swift/${one}.swift`))
+  const screen = `${typeFor(name)}Screen`, isDrawn = files.has('react-native/drawings.ts'), part = parts.map(one => typeFor(one.name)).find(one => files.has(`swift/${one}.swift`))
+  const own = (what: string, folder: string, ending: string) => (part ? `Each part of the design is ${what} of its own, such as \`${part}\` in \`${folder}/${part}.${ending}\`, and the page shows them in use. ` : '')
+  const waits = (what: string, takes: string) => `Every \`${what}\`${part ? ` and every part that takes an \`${takes}\`` : ''} still waits for what it does.`
   return [
     '### On iOS, in SwiftUI',
     'In Xcode 26 or later, choose File, Add Package Dependencies, Add Local, and then this folder. It brings its fonts and pictures, and runs from iOS 18 on.',
     fenced('swift', [`import ${moduleFor(name)}`, '', `${screen}()`]),
-    `${part ? `Each part of the design is a view of its own, such as \`${part}\` in \`swift/${part}.swift\`, and the page shows them in use. ` : ''}Every \`Button {}\`${part ? ' and every part that takes an \`action\`' : ''} still waits for what it does. A link is one of them, and \`screen.json\` has where it leads.`,
+    `${own('a view', 'swift', 'swift')}${waits('Button {}', 'action')} A link is one of them, and \`screen.json\` has where it leads.`,
+    '### In React Native',
+    `Put this folder into the app. The page keeps clear of the bars of the phone with \`react-native-safe-area-context\`, which needs its \`SafeAreaProvider\` around the app.${isDrawn ? ' Its drawings need \`react-native-svg\`.' : ''} The fonts are loaded once, before the first screen:`,
+    fenced('tsx', ["import { useFonts } from 'expo-font'", `import { ${screen} } from './${name}/react-native/${screen}'`, `import { fontFiles } from './${name}/react-native/theme'`, '', 'const [loaded] = useFonts(fontFiles)', `return loaded ? <${screen} /> : null`]),
+    `${own('a component', 'react-native', 'tsx')}${waits('Pressable', 'onPress')}`,
   ]
 }
 

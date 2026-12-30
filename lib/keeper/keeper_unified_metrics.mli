@@ -37,7 +37,10 @@ val usage_trust_to_string : usage_trust -> string
 
 val usage_trust_reasons : usage_trust -> string list
 
-(** Canonical metric names for the per-turn usage-trust counters
+(** These metrics describe the terminal response of the turn. A client
+    stream can report a valid settlement even if that response omits usage.
+
+    Canonical metric names for the per-turn usage-trust counters
     (#9959).  Exposed so tests can pin the names without hard-coding
     string literals.
 

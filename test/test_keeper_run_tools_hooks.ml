@@ -1538,7 +1538,7 @@ let spend_observation_of_row json =
 ;;
 
 let test_the_completion_hook_rows_by_attempt () =
-  let rows_for ?telemetry ~attempt ~usage () =
+  let rows_for ?telemetry ?(inspect = fun _ _ -> ()) ~attempt ~usage () =
     with_temp_base_path @@ fun base_path ->
     Eio_main.run @@ fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -1564,12 +1564,14 @@ let test_the_completion_hook_rows_by_attempt () =
     Dated_jsonl.read_recent (Cost_ledger.store_of_masc_root masc_root) 10
     |> List.map (fun json ->
       match Cost_ledger.of_json json with
-      | Ok { Cost_ledger.usage_projection = Cost_ledger.Raw_observation scope; usage; _ } ->
+      | Ok ({ Cost_ledger.usage_projection = Cost_ledger.Raw_observation scope; usage; _ } as row) ->
+        inspect row json;
         check bool "a hook without a direct operation names none" false
           (Yojson.Safe.Util.to_assoc json |> List.mem_assoc "operation_id");
         ( Runtime_usage_scope.to_string scope
         , (match usage with
            | Cost_ledger.Usage_missing -> "missing"
+           | Cost_ledger.Usage_partial _ -> "partial"
            | Cost_ledger.Usage_reported _ -> "reported")
         , spend_observation_of_row json )
       | Ok
@@ -1610,9 +1612,32 @@ let test_the_completion_hook_rows_by_attempt () =
   check rows "two zeroes are a measured response"
     [ "per_request", "reported", "agent_core_response" ]
     (rows_for ~attempt ~usage:zero ~telemetry:(telemetry (Some 0) (Some 0)) ());
-  check rows "a missing output cannot be filled from the compatibility record"
+  let partial ~input ~output ~price =
+    let inspect row json =
+      let observed = Cost_ledger.observed_usage row json in
+      check (option int) "only reported input" input observed.input;
+      check (option int) "only reported output" output observed.output;
+      check (option (float 0.)) "reported price remains auditable" price observed.price;
+      check (option string) "partial coverage is explicit" (Some "partial")
+        Yojson.Safe.Util.(json |> member "usage_trust" |> to_string_option);
+      let settled = { row with Cost_ledger.usage_projection = Cost_ledger.Resolved_delta } in
+      check bool "a partial pair cannot be read as settled spend" true
+        (Result.is_error (Cost_ledger.of_json (Cost_ledger.to_json settled)))
+    in
+    check rows "incomplete provider report remains a raw request without a spend pair"
+      [ "per_request", "partial", "agent_core_response_without_usage" ]
+      (rows_for ~attempt ~inspect ~usage:(Some { usage with cost_usd = price })
+         ~telemetry:(telemetry input output) ())
+  in
+  partial ~input:(Some 900) ~output:None ~price:(Some 0.25);
+  partial ~input:None ~output:(Some 0) ~price:None;
+  partial ~input:None ~output:None ~price:(Some 0.);
+  check rows "neither counter nor charge"
     [ "unavailable", "missing", "agent_core_response_without_usage" ]
-    (rows_for ~attempt ~usage:(Some usage) ~telemetry:(telemetry (Some 900) None) ())
+    (rows_for ~attempt ~usage:(Some usage) ~telemetry:(telemetry None None) ());
+  check rows "a partial terminal report cannot duplicate its stream" []
+    (rows_for ~attempt:(client ~reported:true) ~usage:(Some usage)
+       ~telemetry:(telemetry (Some 900) None) ())
 ;;
 
 (* An AGENT_CORE response's reading carries the cache counts its raw row

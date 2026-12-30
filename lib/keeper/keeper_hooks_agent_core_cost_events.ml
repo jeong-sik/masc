@@ -75,7 +75,7 @@ type assembled_cost_event_payload = {
   cost_usd_source : string;
 }
 
-let assemble_cost_event_payload
+let assemble ~partial_usage
     ~(agent_name : string)
     ~(task_id : string option)
     ~(trace_id : string)
@@ -108,7 +108,7 @@ let assemble_cost_event_payload
     | None -> []
   in
   let reported_cache_creation, reported_cache_read =
-    if usage_missing then None, None
+    if usage_missing && Option.is_none partial_usage then None, None
     else
       match telemetry, usage_projection with
       | Some { reported_cache_usage = Some reported; _ }, Cost_ledger.Raw_observation _ ->
@@ -166,21 +166,28 @@ let assemble_cost_event_payload
     | None -> model
   in
   let cost_status_label = cost_status_to_string cost_status in
-  let cost_status_reason_label = cost_status_reason cost_status in
+  let cost_status_reason_label =
+    match partial_usage with
+    | Some _ -> "partial_usage"
+    | None -> cost_status_reason cost_status
+  in
+  (* A partial reading may report cache counters but cannot use the
+     compatibility zero to compute a remainder. *)
   let cache_token_fields =
     [ cache_creation_tokens_field, Json_encode.int_opt reported_cache_creation
     ; cache_read_tokens_field, Json_encode.int_opt reported_cache_read
     ; "cache_miss_input_tokens",
-      Json_encode.int_opt
-        (cache_miss_input_tokens ~input_tokens ~cache_creation_input_tokens:reported_cache_creation
-           ~cache_read_input_tokens:reported_cache_read)
+      if usage_missing then `Null
+      else Json_encode.int_opt
+          (cache_miss_input_tokens ~input_tokens ~cache_creation_input_tokens:reported_cache_creation
+             ~cache_read_input_tokens:reported_cache_read)
     ]
   in
   (* The input outside the read prefix includes any writes. Its size
      needs only a read count, unless a reported write contradicts it. *)
   let non_cached_input_tokens =
     match reported_cache_read with
-    | Some read when read >= 0 && read <= input_tokens &&
+    | Some read when not usage_missing && read >= 0 && read <= input_tokens &&
         Option.for_all (fun n -> n >= 0 && n <= input_tokens - read) reported_cache_creation ->
       `Int (input_tokens - read)
     | Some _ | None -> `Null
@@ -337,9 +344,12 @@ let assemble_cost_event_payload
   let cost_usd_source = classify_cost_usd_source ~usage_missing ~cost_usd in
   let now = Time_compat.now () in
   let usage =
-    if usage_missing
-    then Cost_ledger.Usage_missing
-    else
+    match partial_usage, usage_projection, usage_missing with
+    | Some reading, Cost_ledger.Raw_observation _, true ->
+      Cost_ledger.Usage_partial reading
+    | (None, (Raw_observation _ | Resolved_delta | Resolved_attempt_delta _), true)
+    | (Some _, (Resolved_delta | Resolved_attempt_delta _), true) -> Cost_ledger.Usage_missing
+    | (Some _ | None), (Raw_observation _ | Resolved_delta | Resolved_attempt_delta _), false ->
       (* The ledger's number is an amount to sum, so a row whose usage had no
          cost field adds nothing. That the cost was absent, and not reported
          as zero, is [cost_usd_source] and [cost_status] on the same row. *)
@@ -348,6 +358,15 @@ let assemble_cost_event_payload
         ; output_tokens
         ; cost_usd = Option.value cost_usd ~default:0.0
         }
+  in
+  let trust_fields =
+    match usage with
+    | Cost_ledger.Usage_partial _ ->
+      [ "usage_trust", `String "partial"
+      ; "usage_anomaly", `Bool false
+      ; "usage_anomaly_reasons", `List [] ]
+    | Cost_ledger.Usage_missing | Cost_ledger.Usage_reported _ ->
+      Keeper_usage_trust.json_fields usage_trust
   in
   let row : Cost_ledger.t =
     { agent = agent_name
@@ -386,7 +405,7 @@ let assemble_cost_event_payload
          @ vendor_total_fields
          @ terminal_fields
          @ resolution_status_fields
-         @ Keeper_usage_trust.json_fields usage_trust
+         @ trust_fields
          @ cache_token_fields
          @ wall_tok_s_fields
          @ upstream_provider_fields
@@ -402,6 +421,12 @@ let assemble_cost_event_payload
     cost_usd_source;
   }
 
+let assemble_cost_event_payload = assemble ~partial_usage:None
+
+type reading =
+  | Sample of Keeper_usage_resolution.sample option
+  | Partial of Cost_ledger.observed_usage
+
 type append_failure =
   | Append_declined
   | Append_raised of string
@@ -414,7 +439,7 @@ let emit_cost_event
     ~(keeper_turn_id : int)
     ~(agent_core_turn_ordinal : int)
     ~(model : string)
-    ~(usage : Keeper_usage_resolution.sample option)
+    ~(usage : reading)
     ~(usage_projection : Cost_ledger.usage_projection)
     ?operation_id
     ?response_id
@@ -427,6 +452,11 @@ let emit_cost_event
     ?(telemetry : Agent_core.Types.inference_telemetry option)
     () : (unit, append_failure) result =
   let store = Cost_ledger.store_of_masc_root masc_root in
+  let usage, partial_usage =
+    match usage with
+    | Sample sample -> sample, None
+    | Partial observed -> None, Some observed
+  in
   let input_tokens, output_tokens, cost_usd, cache_creation_input_tokens, cache_read_input_tokens =
     match usage with
     | Some measured ->
@@ -435,7 +465,7 @@ let emit_cost_event
     | None -> 0, 0, None, None, None
   in
   let assembled =
-    assemble_cost_event_payload
+    assemble ~partial_usage
       ~agent_name
       ~task_id
       ~trace_id

@@ -537,7 +537,7 @@ let test_attempt_rows_decode_under_distinct_keys () =
               | ( Cost_ledger.Resolved_attempt_delta { lane_attempt_index; reading_index; _ }
                 , Cost_ledger.Usage_reported { input_tokens; _ } ) ->
                 lane_attempt_index, reading_index, input_tokens
-              | Cost_ledger.Resolved_attempt_delta _, Cost_ledger.Usage_missing ->
+              | Cost_ledger.Resolved_attempt_delta _, (Cost_ledger.Usage_missing | Usage_partial _) ->
                 fail "a resolved reading was written as missing"
               | (Cost_ledger.Raw_observation _ | Cost_ledger.Resolved_delta), _ ->
                 fail "an attempt reading was written as another projection")

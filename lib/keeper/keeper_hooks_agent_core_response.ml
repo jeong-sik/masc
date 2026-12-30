@@ -66,7 +66,7 @@ let emit_client_usage_report
        ~spend_observation:(Keeper_spend_observation.Client_report report)
        ?vendor_total_tokens:report.vendor_total_tokens
        ?runtime_attempt
-       ~usage
+       ~usage:(Sample usage)
        ()
 ;;
 
@@ -91,41 +91,35 @@ let visible_text content =
   |> String.concat "\n"
 ;;
 
-(* The counts of one response. With [missing] the two token counts are zero
-   because nobody reported them. A cache count the wire did not report is
-   absent, never zero. *)
-type usage =
-  { missing : bool
-  ; input_tokens : int
-  ; output_tokens : int
-  ; cache_creation_input_tokens : int option
-  ; cache_read_input_tokens : int option
-  ; cost_usd : float option
-  }
-
-let usage_of_response (response : Agent_core.Types.api_response) report =
-  let reported = Option.value report ~default:Agent_core.Types.zero_api_usage in
-  { missing = Option.is_none report
-  ; input_tokens = reported.input_tokens
-  ; output_tokens = reported.output_tokens
-  ; cache_creation_input_tokens =
-      Agent_core.Types.reported_cache_creation_input_tokens response
-  ; cache_read_input_tokens = Agent_core.Types.reported_cache_read_input_tokens response
-  ; cost_usd = reported.cost_usd
-  }
+(* The complete pair is the only observation that the resolver can
+   settle. The raw ledger additionally keeps individual reported fields. *)
+let usage_of_response (response : Agent_core.Types.api_response) report
+  : Keeper_hooks_agent_core_cost_events.reading =
+  match report with
+  | Some (u : Agent_core.Types.api_usage) ->
+    Sample
+      (Some
+         { input_tokens = u.input_tokens
+         ; output_tokens = u.output_tokens
+         ; cache_creation_input_tokens = Agent_core.Types.reported_cache_creation_input_tokens response
+         ; cache_read_input_tokens = Agent_core.Types.reported_cache_read_input_tokens response
+         ; cost_usd = u.cost_usd
+         })
+  | None ->
+    let counts = Agent_core.Types.reported_tokens response in
+    let price =
+      match charge (Option.bind response.usage (fun u -> u.cost_usd)) with
+      | Valid_charge amount -> Some amount
+      | Missing_charge | Invalid_charge -> None
+    in
+    (match counts.reported_input_tokens, counts.reported_output_tokens, price with
+     | None, None, None -> Sample None
+     | input, output, price -> Partial { input; output; price })
 ;;
 
-let sample_of_usage usage : Keeper_usage_resolution.sample option =
-  if usage.missing
-  then None
-  else
-    Some
-      { input_tokens = usage.input_tokens
-      ; output_tokens = usage.output_tokens
-      ; cache_creation_input_tokens = usage.cache_creation_input_tokens
-      ; cache_read_input_tokens = usage.cache_read_input_tokens
-      ; cost_usd = usage.cost_usd
-      }
+let sample_of_usage = function
+  | Keeper_hooks_agent_core_cost_events.Sample pair -> pair
+  | Partial _ -> None
 ;;
 
 (* Anthropic and Gemini fill [request_latency_ms] and leave [timings] empty, so
@@ -174,8 +168,8 @@ let observe_spend t ~attempt ~task_id ~turn ~model ~usage response_id =
 ;;
 
 let log_untrusted_usage ~keeper_name ~usage ~usage_trust telemetry =
-  match usage_trust with
-  | Keeper_usage_trust.Usage_untrusted reasons when not usage.missing ->
+  match usage_trust, sample_of_usage usage with
+  | Keeper_usage_trust.Usage_untrusted reasons, Some usage ->
     let level, finding =
       if Keeper_usage_trust.warns_operator usage_trust
       then Log.Warn, "untrusted"
@@ -196,9 +190,9 @@ let log_untrusted_usage ~keeper_name ~usage ~usage_trust telemetry =
          usage.input_tokens
          usage.output_tokens
          context_max)
-  | Keeper_usage_trust.Usage_missing
-  | Keeper_usage_trust.Usage_trusted
-  | Keeper_usage_trust.Usage_untrusted _ -> ()
+  | Keeper_usage_trust.Usage_missing, _
+  | Keeper_usage_trust.Usage_trusted, _
+  | Keeper_usage_trust.Usage_untrusted _, None -> ()
 ;;
 
 (* Only the transport observes the request mode, and timing is no substitute
@@ -254,13 +248,17 @@ let log_turn
        ({ turn
         ; total_turns = meta.runtime.usage.total_turns
         ; runtime_lane = model
-        ; tokens = usage.input_tokens + usage.output_tokens
+        ; tokens =
+            (match sample_of_usage usage with
+             | Some { input_tokens; output_tokens; _ }
+               when input_tokens >= 0 && output_tokens >= 0 && input_tokens <= max_int - output_tokens ->
+               Some (input_tokens + output_tokens)
+             | None | Some _ -> None)
         ; context_window = context_max_of_telemetry telemetry
         ; wall_tok_s =
-            wall_tokens_per_second
-              ~usage_missing:usage.missing
-              ~output_tokens:usage.output_tokens
-              ~telemetry
+            Option.bind (Agent_core.Types.reported_tokens response).reported_output_tokens
+              (fun output_tokens ->
+                 wall_tokens_per_second ~usage_missing:false ~output_tokens ~telemetry)
         ; prompt_tok_s = timing response (fun timings -> timings.prompt_per_second)
         ; decode_tok_s = timing response (fun timings -> timings.predicted_per_second)
         ; cache_n = timing response (fun timings -> timings.cache_n)
@@ -283,7 +281,13 @@ let log_turn
    scope, whether or not earlier reports of the attempt arrived. A count this
    hook cannot place (no dispatched attempt; a client response no report
    preceded) is written under no scope rather than a guessed one. *)
-let raw_row_scope ~usage_missing = function
+let raw_row_scope ~usage =
+  let usage_missing =
+    match usage with
+    | Keeper_hooks_agent_core_cost_events.Sample None -> true
+    | Sample (Some _) | Partial _ -> false
+  in
+  function
   | Some (Client_stream_attempt { reported = true }) when not usage_missing -> None
   | Some (Client_stream_attempt _) | None -> Some Runtime_usage_scope.Usage_scope_unavailable
   | Some Agent_core_attempt ->
@@ -319,7 +323,7 @@ let write_raw_row
        ~response_id:response.id
        ?spend_observation
        ?runtime_attempt:(t.current_runtime_attempt ())
-       ~usage:(sample_of_usage usage)
+       ~usage
        ?telemetry:response.telemetry
        ()
 ;;
@@ -338,6 +342,13 @@ let announce
       (response : Agent_core.Types.api_response)
   =
   let counts = Agent_core.Types.reported_tokens response in
+  let price, cache_read =
+    match usage with
+    | Keeper_hooks_agent_core_cost_events.Sample (Some sample) ->
+      sample.cost_usd, sample.cache_read_input_tokens
+    | Partial reading -> reading.price, Agent_core.Types.reported_cache_read_input_tokens response
+    | Sample None -> None, None
+  in
   Sse_announcement.send ~event:sse_turn_observation ~keeper_name:meta.name (fun () ->
     Keeper_event_topic.of_keeper_name meta.name
     |> Option.iter (fun about ->
@@ -352,11 +363,9 @@ let announce
             ; key_model_used, `Null
             ; key_input_tokens, Json_encode.int_opt counts.reported_input_tokens
             ; key_output_tokens, Json_encode.int_opt counts.reported_output_tokens
-            ; key_cost_usd, Json_encode.float_opt usage.cost_usd
+            ; key_cost_usd, Json_encode.float_opt price
             ; key_tool_calls_made, `Int tool_calls_made
-            ; ( key_cache_read_tokens
-              , Json_encode.int_opt
-                  (if usage.missing then None else usage.cache_read_input_tokens) )
+            ; key_cache_read_tokens, Json_encode.int_opt cache_read
             ; ( key_cache_n
               , Json_encode.int_opt (timing response (fun timings -> timings.cache_n)) )
             ; ( key_prompt_n
@@ -399,7 +408,7 @@ let record t ~turn ~tool_calls_made (response : Agent_core.Types.api_response) =
             ~usage
             ~spend_observation
             response)
-         (raw_row_scope ~usage_missing:usage.missing attempt);
+         (raw_row_scope ~usage attempt);
        (* Every response's reasoning: a capture after the run saw only the
           last one's. *)
        Keeper_agent_run_thinking_trajectory.persist_response_content

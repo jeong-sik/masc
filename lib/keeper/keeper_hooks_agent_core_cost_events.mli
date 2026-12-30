@@ -73,6 +73,10 @@ type append_failure =
   | Append_raised of string
       (** The append raised before the row was in the file; the exception. *)
 
+type reading =
+  | Sample of Keeper_usage_resolution.sample option
+  | Partial of Cost_ledger.observed_usage
+
 val emit_cost_event
   :  masc_root:string
   -> agent_name:string
@@ -81,7 +85,7 @@ val emit_cost_event
   -> keeper_turn_id:int
   -> agent_core_turn_ordinal:int
   -> model:string
-  -> usage:Keeper_usage_resolution.sample option
+  -> usage:reading
   -> usage_projection:Cost_ledger.usage_projection
   -> ?operation_id:Keeper_operation_id.t
   -> ?response_id:string
@@ -94,8 +98,9 @@ val emit_cost_event
   -> ?telemetry:Agent_core.Types.inference_telemetry
   -> unit
   -> (unit, append_failure) result
-(** [usage] is one raw reading or the resolver's own delta. [None]
-    records a gap. Presence and trust cannot be overridden independently.
+(** [usage] is one raw reading or the resolver's own delta. [Sample None]
+    records a gap. A [Partial] has no complete count to settle. Only a
+    raw response carries the individual observations.
     Append one cost row. [Ok] means the row is in the ledger file. A failure
     is also logged and counted here, so a caller only decides what a row the
     ledger does not have means for it. *)

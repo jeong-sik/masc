@@ -124,7 +124,7 @@ type turn_log_fields =
   { turn : int
   ; total_turns : int
   ; runtime_lane : string
-  ; tokens : int
+  ; tokens : int option
   ; context_window : int option
   ; wall_tok_s : float option
   ; prompt_tok_s : float option
@@ -136,7 +136,8 @@ type turn_log_fields =
   }
 
 val turn_log_line : turn_log_fields -> string
-(** [turn=… total_turns=… runtime_lane=… tokens=… thinking_kind=…] with the
+(** [turn=… total_turns=… runtime_lane=… thinking_kind=…] with a token total
+    only for a complete, nonnegative pair that fits and the
     optional counters only when present; the thinking counters only when
     [thinking_present], and [redacted_thinking_blocks] only when non-zero. *)
 

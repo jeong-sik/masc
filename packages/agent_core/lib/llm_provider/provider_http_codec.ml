@@ -538,6 +538,16 @@ module Token_usage = struct
 
   let details json name = nested json name "reasoning_tokens"
 
+  (* Gemini bills both kinds of input and both kinds of output. A
+     terminal refusal may report thoughts without a candidate. Preserve
+     missing versus zero for each direction, as in Gemini_usage.billed. *)
+  let gemini_billed_count first extra =
+    match first, extra with
+    | Invalid, _ | _, Invalid -> Invalid
+    | Absent, x | x, Absent -> x
+    | Reported a, Reported b -> Reported (Json_util.saturating_add_non_negative a b)
+  ;;
+
   let frame codec json =
     let envelope =
       match codec with
@@ -573,10 +583,12 @@ module Token_usage = struct
          ; reasoning = details fields "output_tokens_details"
          }
        | Gemini_generate_content ->
+         let reasoning = optional_count fields "thoughtsTokenCount" in
          { cache; timing
-         ; input = count fields "promptTokenCount"
-         ; output = count fields "candidatesTokenCount"
-         ; reasoning = count fields "thoughtsTokenCount"
+         ; input = gemini_billed_count (optional_count fields "promptTokenCount")
+                     (optional_count fields "toolUsePromptTokenCount")
+         ; output = gemini_billed_count (optional_count fields "candidatesTokenCount") reasoning
+         ; reasoning
          }
        | Ollama_chat ->
          let input, output = Timing.ollama_fields fields in

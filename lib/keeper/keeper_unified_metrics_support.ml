@@ -110,7 +110,9 @@ let usage_trust_reasons = Keeper_usage_trust.reasons
 
 let usage_trust_json_fields = Keeper_usage_trust.json_fields
 
-(* Surface usage-field trust into [Otel_metric_store] so operators can alert
+(* The terminal response has its own coverage. Ledger and decision rows
+   classify the resolved spend, which may come from a client stream.
+   Surface usage-field trust into [Otel_metric_store] so operators can alert
    on rising untrusted or missing rates.
 
    Two counters:

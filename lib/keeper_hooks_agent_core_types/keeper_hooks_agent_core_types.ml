@@ -195,7 +195,7 @@ type turn_log_fields =
   { turn : int
   ; total_turns : int
   ; runtime_lane : string
-  ; tokens : int
+  ; tokens : int option
   ; context_window : int option
   ; wall_tok_s : float option
   ; prompt_tok_s : float option
@@ -227,7 +227,7 @@ let turn_log_line (f : turn_log_fields) =
     ([ Log.Kv.int "turn" f.turn
      ; Log.Kv.int "total_turns" f.total_turns
      ; Log.Kv.str "runtime_lane" f.runtime_lane
-     ; Log.Kv.int "tokens" f.tokens
+     ; Log.Kv.opt_map "tokens" string_of_int f.tokens
      ; Log.Kv.opt_map "context_window" string_of_int f.context_window
      ; Log.Kv.opt_map "wall_tok_s" tok_s f.wall_tok_s
      ; Log.Kv.opt_map "prompt_tok_s" tok_s f.prompt_tok_s

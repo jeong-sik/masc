@@ -81,7 +81,10 @@ let read_costs ~agent ~task_id window =
     if (agent = "" || String.equal row.agent agent)
        && (task_id = "" || row.task_id = Some task_id)
     then
-      let missing_usage = match row.usage with Usage_missing -> true | Usage_reported _ -> false in
+      let missing_usage = match row.usage with
+        | Usage_missing | Usage_partial _ -> true
+        | Usage_reported _ -> false
+      in
       Some { owner = row.agent; amounts; missing_usage }
     else None
   in

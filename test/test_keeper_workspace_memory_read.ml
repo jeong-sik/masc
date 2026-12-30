@@ -141,7 +141,17 @@ let test_complete_terms_precede_partial_evidence () =
     (Json.(shortened |> member "query_truncated" |> to_bool)
      && Json.member "all_terms_count" shortened = `Null
      && List.for_all (fun row -> not (List.mem_assoc "matched_terms" (Json.to_assoc row)))
-          (items "matches" shortened))
+          (items "matches" shortened));
+  let cafe = publish base_path keeper_name 9. "Café by the water" in
+  let folded = search "CAFÉ" in
+  check int "trigram case folding is broader than literal ASCII folding" 0
+    Json.(folded |> member "all_terms_count" |> to_int);
+  match items "matches" folded with
+  | [hit] ->
+    check string "the index-only hit remains accessible" cafe (field "target_id" hit);
+    check (list string) "present, no literal matches" []
+      (List.map Json.to_string (items "matched_terms" hit))
+  | _ -> fail "expected one Unicode trigram hit"
 ;;
 
 (* The reader has more matches than fit even on the largest page.

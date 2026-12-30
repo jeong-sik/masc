@@ -426,6 +426,9 @@ it.each(['wheel', 'resize'])('does not apply a pending fret when %s dismisses th
   expect(menu.hidden).toBe(true)
   expect(field('undo').disabled).toBe(true)
   expect(field('save').disabled).toBe(true)
+  // It is still being typed, and goes in as the focus leaves the score.
+  field('play').focus()
+  expect(field('undo').disabled).toBe(false)
 })
 
 it('does not apply a pending fret when opening a menu on another note', async () => {

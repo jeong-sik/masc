@@ -138,8 +138,10 @@ export function contextMenu(root, run) {
     menu.style.left = at(x, box.width, Math.max(page.left, 0) + besideEdge, right) - frame.left + 'px'
     menu.style.top = at(y, box.height, Math.max(page.top, 0) + besideEdge, bottom) - frame.top + 'px'
   }
-  const outside = event => { if (!menu.contains(event.target)) close(false) }
-  const away = () => close(false)
+  // The focus goes back also when something else is pressed. It then leaves the score as it
+  // does without a menu, and what is being typed there goes in.
+  const outside = event => { if (!menu.contains(event.target)) close(true) }
+  const away = () => close(true)
   menu.addEventListener('focusout', event => {
     if (event.relatedTarget && !menu.contains(event.relatedTarget)) close(false)
   })

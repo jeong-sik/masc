@@ -150,7 +150,7 @@ test('words that go on in another line begin beside what stands before them', { 
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
   t.after(() => eyes.close())
   const seen = (box: LayoutBox): readonly Words[] => box.kids.flatMap(kid => (isWords(kid) ? (kid.at ? [kid] : []) : seen(kid)))
-  const page = jobOf('<style>i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; background: #b06c34 }</style><p><i></i>점 하나로 시작하는 긴 글이에요. 줄이 바뀌면 둘째 줄은 점 아래에서 시작해요.</p>'), read = await hand.layout(page, frame)
+  const page = jobOf('<style>p { font: 16px/1.5 sans-serif } i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; background: #b06c34 }</style><p><i></i>점 하나로 시작하는 긴 글이에요. 줄이 바뀌면 둘째 줄은 점 아래에서 시작해요.</p>'), read = await hand.layout(page, frame)
   const [was] = seen(read), [is] = seen(await hand.layout(jobOf(laidAgain(screenOf(read, { frame, pictureAt: () => undefined }).screen, false)), frame))
   assert.ok(was!.rows > 1 && was!.from! > was!.at!.x + 8, 'the page has a line below the dot')
   assert.deepEqual([is!.at!.x, is!.at!.y].map(Math.round), [was!.from!, was!.at!.y].map(Math.round))

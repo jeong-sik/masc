@@ -25,9 +25,10 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, what: native-tests }
-          - { os: macos-26, what: phone-script }
-          - { os: ubuntu-24.04, what: compose-phones }
-          - { os: ubuntu-24.04, what: rn-pages }
+          - { os: macos-26, what: phone-script-18 }
+          - { os: ubuntu-24.04, what: compose-phones-old }
+          - { os: ubuntu-24.04, what: rn-phones }
+          - { os: macos-26, what: rn-phones }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

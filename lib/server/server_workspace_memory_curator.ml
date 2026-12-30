@@ -508,11 +508,17 @@ type inventory =
       ; causes : (Context.gap_reason * int) list
       }
 
+(* The scope comes from the operator's reconciliation, before any
+   narrowing. Confirm only assignments whose ledger and log both returned
+   success. A log failure can leave the ledger ahead of this count. *)
+type progress = { subjects : int; confirmed : int }
+
 (* The last classification pass that ended, and when it ran. *)
 type pass =
   { started_at : float
   ; ended_at : float
   ; inventory : inventory
+  ; progress : progress option
   ; coverage : coverage
   ; outcome : pass_end
   }
@@ -551,6 +557,7 @@ type owner =
   ; mutable requests : int
   ; mutable activity : activity
   ; mutable current_inventory : inventory option
+  ; mutable current_progress : progress option
   ; mutable last_pass : pass option
   ; mutable recorded : coverage
   ; in_flight_revisions : (string * Commits.store, int * Commits.rewrite option) Hashtbl.t
@@ -619,18 +626,22 @@ let run_reconciliation ~base_path keepers =
    ledger the answer went into, which the pass's next request is made from. *)
 let record_answer ~base_path plan =
   let assignments = Ledger.assignments plan in
+  let count = List.length assignments in
   io (fun () ->
-    commit_two_phase_log
-      ~base_path
-      ~author:"workspace-memory-curator"
-      ~expected_changes:(List.length assignments)
-      ~apply_and_entries:(fun () ->
-        let* applied_ledger =
-          Ledger.update ~base_path (fun latest ->
-            Ledger.apply_plan latest plan
-            |> Result.map_error Ledger.apply_error_to_string)
-        in
-        Ok (applied_ledger, log_entries_of_assignments ~ledger:applied_ledger assignments)))
+    let+ ledger =
+      commit_two_phase_log
+        ~base_path
+        ~author:"workspace-memory-curator"
+        ~expected_changes:count
+        ~apply_and_entries:(fun () ->
+          let* applied_ledger =
+            Ledger.update ~base_path (fun latest ->
+              Ledger.apply_plan latest plan
+              |> Result.map_error Ledger.apply_error_to_string)
+          in
+          Ok (applied_ledger, log_entries_of_assignments ~ledger:applied_ledger assignments))
+    in
+    ledger, count)
 ;;
 
 (* Keep the first refusal across the seat race, dispatch and return. A
@@ -667,12 +678,15 @@ let record_current_answer ~base_path ~(owner : owner) ~scope ~pass ~required ~se
     match proposed with
     | Either.Left why -> Ok (Either.Left why)
     | Either.Right (memory, continuation) ->
-      let* ledger =
+      let* ledger, count =
         record_answer ~base_path plan
         |> Result.map_error (fun detail -> Recording, detail)
       in
       Stdlib.Mutex.protect owner.mutex (fun () ->
         owner.memory <- memory;
+        owner.current_progress <- Option.map
+            (fun progress -> { progress with confirmed = progress.confirmed + count })
+            owner.current_progress;
         owner.recorded <- add_coverage owner.recorded (coverage batch));
       Ok (Either.Right (ledger, continuation)))
 ;;
@@ -909,6 +923,7 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable ~bases
            (match result with
             | Either.Left why -> withdraw why
             | Either.Right (ledger, continuation) ->
+              owner.status_changed ();
               Mcp_server_eio_resource.notify_world_memory_updated ();
               World_memory.fold_shared_claims ~base_path;
               let plans = List.fold_left (Fun.flip Ledger.Fact_map.remove) plans sent in
@@ -976,11 +991,15 @@ let unreadable_stores keepers =
 let run_classification ~base_path ~(owner : owner) ~woken_by ~unavailable ~bases keepers =
   let capture () =
     let* raw = run_reconciliation ~base_path keepers in
-    compute (fun () -> Operator.capture raw)
+    compute (fun () ->
+      let+ scope, reconciliation = Operator.capture raw in
+      scope, reconciliation, List.length reconciliation.new_facts)
   in
   match capture () with
   | Error detail -> Host_failed (Reading, detail)
-  | Ok (scope, reconciliation) ->
+  | Ok (scope, reconciliation, subjects) ->
+    Stdlib.Mutex.protect owner.mutex (fun () ->
+      owner.current_progress <- Some { subjects; confirmed = 0 });
     (* A successful observation can retire old refusals even if this pass
        cannot issue a request. A read error gives no such evidence. *)
     let without_walk result =
@@ -1017,9 +1036,11 @@ let run_pass ~base_path ~(owner : owner) ~woken_by =
   let finish outcome =
     Stdlib.Mutex.protect owner.mutex (fun () ->
       let inventory = Option.value ~default:Not_collected owner.current_inventory in
+      let progress = owner.current_progress in
       owner.current_inventory <- None;
+      owner.current_progress <- None;
       owner.last_pass <- Some
-        { started_at; ended_at = Time_compat.now (); inventory
+        { started_at; ended_at = Time_compat.now (); inventory; progress
         ; coverage = owner.recorded; outcome = outcome owner.activity })
   in
   let classified =
@@ -1186,6 +1207,7 @@ module Status = struct
     ; set_aside : int
     ; activity : activity
     ; current_inventory : inventory option
+    ; current_progress : progress option
     ; last_pass : pass option
     }
 
@@ -1205,6 +1227,7 @@ module Status = struct
                 ; set_aside = List.length (Narrowing.set_aside owner.memory)
                 ; activity = owner.activity
                 ; current_inventory = owner.current_inventory
+                ; current_progress = owner.current_progress
                 ; last_pass = owner.last_pass
                 }))
            owner)
@@ -1263,6 +1286,10 @@ module Status = struct
     | Candidate (Silent (Unusable Empty_or_partial)) -> "incomplete"
     | Candidate (Silent (Unusable Not_json)) -> "not_json"
     | Candidate (Silent (Unusable Invalid_plan)) -> "invalid_plan"
+  ;;
+
+  let progress_json { subjects; confirmed } =
+    `Assoc [ "subjects", `Int subjects; "confirmed", `Int confirmed ]
   ;;
 
   let coverage_json (coverage : coverage) =
@@ -1377,6 +1404,7 @@ module Status = struct
       ; "set_aside", `Int status.set_aside
       ; "activity", activity_to_json status.activity
       ; "current_inventory", Json_encode.option inventory_json status.current_inventory
+      ; "current_progress", Json_encode.option progress_json status.current_progress
       ; ( "last_pass"
         , match status.last_pass with
           | None -> `Null
@@ -1385,6 +1413,7 @@ module Status = struct
               [ "started_at", time pass.started_at
               ; "ended_at", time pass.ended_at
               ; "inventory", inventory_json pass.inventory
+              ; "progress", Json_encode.option progress_json pass.progress
               ; "coverage", coverage_json pass.coverage
               ; ( "outcome"
                 , match pass.outcome with
@@ -1483,6 +1512,7 @@ let start ~sw ~config =
     ; requests = 0
     ; activity = Waiting
     ; current_inventory = None
+    ; current_progress = None
     ; last_pass = None
     ; recorded = complete
     ; in_flight_revisions = Hashtbl.create 8

@@ -54,6 +54,39 @@ it('does not report a job that was never turned on as a failure', async () => {
   expect(view.container.textContent).not.toContain('the lane is off')
 })
 
+it('keeps confirmed assignments with their own read across withdrawal, retry and failure', async () => {
+  const { owner } = ended({ kind: 'withdrawn', reason: 'input_committed' })
+  const first = { subjects: 7, confirmed: 3 }
+  const retry = { subjects: 5, confirmed: 0 }
+  const asking = {
+    ...owner, current_progress: retry, activity: { kind: 'recording_answer', facts: 2 },
+    last_pass: { ...owner.last_pass, progress: first },
+  }
+  answer = { owner: asking }
+  const view = render(html`<${CuratorStatus} />`)
+  const counts = (title: string) => Array.from(
+    view.getByText(title).nextElementSibling!.querySelectorAll('data'), node => Number(node.value),
+  )
+  await view.findByText('이번 정리')
+  expect(counts('이번 정리')).toEqual([retry.subjects, retry.confirmed])
+  expect(counts('직전 정리')).toEqual([first.subjects, first.confirmed])
+  const update = async (next: unknown) => {
+    answer = { owner: next }
+    act(() => { rereadMountedViews() })
+    expect(view.container.querySelector('data')).toBeNull()
+    await view.findByText('직전 정리')
+  }
+  await update({ ...asking, current_progress: { subjects: 1, confirmed: 2 } })
+  expect(view.queryByText('이번 정리')).toBeNull()
+  expect(counts('직전 정리')).toEqual([first.subjects, first.confirmed])
+  const failed = ended({ kind: 'host_failed', detail: 'recording' }).owner
+  await update({ ...failed, current_progress: first, last_pass: { ...failed.last_pass, progress: retry } })
+  expect(view.queryByText('이번 정리')).toBeNull()
+  expect(counts('직전 정리')).toEqual([retry.subjects, 0])
+  await update({ ...owner, last_pass: { ...owner.last_pass, progress: null } })
+  expect(counts('직전 정리')).toEqual([])
+})
+
 it('keeps gaps with their pass through a retry, recovery and reader change', async () => {
   const observed = (classification: Record<string, string>, inventory: unknown, retry = true) => {
     const { owner } = ended(classification)
@@ -85,10 +118,20 @@ it('keeps gaps with their pass through a retry, recovery and reader change', asy
   refresh()
   await waitFor(() => expect(view.container.querySelector('time')).not.toBeNull())
   expect(warning()).toBeNull()
-  answer = observed({ kind: 'not_asked', reason: 'off', detail: 'fixture' }, gaps)
+  const off = observed({ kind: 'not_asked', reason: 'off', detail: 'fixture' }, gaps)
+  const progress = { subjects: 11, confirmed: 0 }
+  const disabled = { ...off.owner, last_pass: { ...off.owner.last_pass, progress } }
+  answer = { owner: disabled }
   refresh()
-  await waitFor(() => expect(counts()).toEqual([2, 1, 3]))
+  await view.findByRole('note')
+  expect(counts()).toEqual([progress.subjects, progress.confirmed, 2, 1, 3])
   expect(warning()).not.toBeNull()
+  answer = { owner: { ...disabled, observation_retry: false,
+    last_pass: { ...disabled.last_pass, inventory: { kind: 'collected' } } } }
+  refresh()
+  await waitFor(() => expect(counts()).toEqual([progress.subjects, progress.confirmed]))
+  expect(view.queryByRole('note')).toBeNull()
+  expect(warning()).toBeNull()
   answer = { owner: { phase: 'idle' } }
   refresh()
   expect(counts()).toEqual([])

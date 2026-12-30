@@ -1233,7 +1233,11 @@ let test_lifecycle_workspace_before_dispatch () =
   with_router ~install_owners:true (fun ~config ~fx router ->
     let headers = Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx in
     let base_path = config.Workspace.base_path in
-    let entry = Option.get (Keeper_registry.get ~base_path keeper) in
+    let entry, read_current =
+      match Keeper_registry.observe_current_owner ~base_path keeper with
+      | Some observed -> observed
+      | None -> fail "expected a healthy owner before testing workspace admission"
+    in
     Keeper_wake_flag.set entry.fiber_wakeup false;
     let meta_path = Keeper_types_profile.keeper_meta_path config keeper in
     let before = file_state meta_path in
@@ -1261,7 +1265,7 @@ let test_lifecycle_workspace_before_dispatch () =
       check int "non-object input is not a command" 400
         (post ~router ~headers (url action) (`List [])).status;
       check bool "refusal leaves the same owner" true
-        (Option.exists (fun current -> current == entry) (Keeper_registry.get ~base_path keeper));
+        (Option.is_some (read_current ()));
       check bool "refusal leaves the owner state alone" true (file_state meta_path = before);
       check bool "refusal does not wake a turn" false (Keeper_wake_flag.get entry.fiber_wakeup))
       ["boot"; "shutdown"; "reset"; "clear"; "up"];

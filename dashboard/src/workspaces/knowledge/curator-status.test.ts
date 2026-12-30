@@ -327,6 +327,10 @@ it('rechecks a slot wait without a memory change and withdraws the prior slot on
   answer = walking(waiting, { kind: 'waiting_for_slot', at_start: { queues, held: 2, postponed: 1 } })
   act(() => { rereadMountedViews() })
   const list = await view.findByRole('list', { name: '대기 직전의 실행 대기열' })
+  const identifiers = list.querySelectorAll('details')
+  expect(identifiers).toHaveLength(queues.length)
+  fireEvent.click(identifiers[0]!.querySelector('summary')!)
+  expect(Array.from(identifiers, toggle => toggle.open)).toEqual([true, false])
   expect(Array.from(list.children, row => ({
     ids: Array.from(row.querySelectorAll('code'), code => code.textContent),
     counts: Array.from(row.querySelectorAll('data'), datum => Number(datum.value)),
@@ -344,14 +348,18 @@ it('rechecks a slot wait without a memory change and withdraws the prior slot on
   expect(view.queryByRole('list')).toBeNull()
   expect(view.container.querySelector('code, data')).toBeNull()
   answer = walking(started, { kind: 'http', slot_id: slot })
-  fireEvent.click(view.getByRole('button'))
+  fireEvent.click(view.getByRole('button', { name: '공유 기억 정리 상태 새로고침' }))
   await waitFor(() => expect(since()).toBe(started))
   expect(view.queryByRole('list')).toBeNull()
   expect(view.container.querySelectorAll('code')).toHaveLength(1)
   expect(view.container.querySelector('code')?.textContent).toBe(slot)
   let release!: (value: Response) => void
   vi.mocked(fetch).mockReturnValueOnce(new Promise<Response>(resolve => { release = resolve }))
-  const button = view.getByRole('button')
+  const button = view.getByRole('button', { name: '공유 기억 정리 상태 새로고침' })
+  const disclosure = view.container.querySelector('details')!
+  expect(disclosure.open).toBe(false)
+  fireEvent.click(disclosure.querySelector('summary')!)
+  expect(disclosure.open).toBe(true)
   button.focus()
   fireEvent.click(button)
   const requests = vi.mocked(fetch).mock.calls.length
@@ -359,6 +367,7 @@ it('rechecks a slot wait without a memory change and withdraws the prior slot on
   fireEvent.click(button)
   expect(vi.mocked(fetch).mock.calls.length).toBe(requests)
   expect(document.activeElement).toBe(button)
+  expect(view.container.querySelector('details')).toBeNull()
   expect(view.container.textContent).not.toContain(slot)
   expect(since()).toBeUndefined()
   release(Response.json({ owner: { phase: 'asking' } }))
@@ -383,12 +392,18 @@ it('refreshes the subject count and only shows retrieved sources during classifi
   })
   answer = walking(5, { kind: 'search' })
   const view = render(html`<${CuratorStatus} />`)
-  const counts = () => Array.from(view.container.querySelectorAll('data'), n => Number(n.value))
-  await waitFor(() => expect(counts()).toEqual([5]))
+  const counts = (element: Element | null | undefined) =>
+    element ? Array.from(element.querySelectorAll('data'), n => Number(n.value)) : []
+  const observations = () => ({
+    subjects: counts(view.container.querySelector('.kn-curator-status > strong')),
+    current: counts(view.queryByText('비교 자료')?.nextElementSibling),
+    previous: counts(view.queryByText('직전 정리')?.nextElementSibling),
+  })
+  await waitFor(() => expect(observations()).toEqual({ subjects: [5], current: [], previous: [] }))
   const coverage = { original_only: 1, omitted_neighbors: 3 }
   answer = walking(2, { kind: 'classify', other_sources: 7, coverage })
   act(() => { rereadMountedViews() })
-  await waitFor(() => expect(counts()).toEqual([2, 7, 1, 3]))
+  await waitFor(() => expect(observations()).toEqual({ subjects: [2], current: [7, 1, 3], previous: [] }))
   expect(view.queryByRole('list')).toBeNull()
   const { owner } = ended({ kind: 'drained' })
   const previous = { ...owner.last_pass, coverage: { ...coverage, search_problems: ['busy'] } }
@@ -397,7 +412,9 @@ it('refreshes the subject count and only shows retrieved sources during classifi
       coverage: { ...coverage, original_only, search_problems } })
     answer = { owner: { ...active, last_pass: previous } }
     act(() => { rereadMountedViews() })
-    await waitFor(() => expect(counts()).toEqual([2, 7, ...(original_only ? [original_only] : []), 3, 1, 3]))
+    await waitFor(() => expect(observations()).toEqual({
+      subjects: [2], current: [7, ...(original_only ? [original_only] : []), 3], previous: [1, 3],
+    }))
   }
   const activeList = () => view.queryByRole('list', { name: '이번 분류에서 원문만 검색한 이유' })
   const priorList = () => view.getByRole('list', { name: '직전 정리에서 원문만 검색한 이유' })
@@ -417,10 +434,10 @@ it('refreshes the subject count and only shows retrieved sources during classifi
   expect(activeList()).toBeNull()
   answer = { owner: { ...owner, last_pass: previous } }
   act(() => { rereadMountedViews() })
-  await waitFor(() => expect(counts()).toEqual([1, 3]))
+  await waitFor(() => expect(observations()).toEqual({ subjects: [], current: [], previous: [1, 3] }))
   expect(priorList().querySelectorAll('li')).toHaveLength(1)
   answer = walking(1, { kind: 'search' })
   act(() => { rereadMountedViews() })
-  await waitFor(() => expect(counts()).toEqual([1]))
+  await waitFor(() => expect(observations()).toEqual({ subjects: [1], current: [], previous: [] }))
   expect(view.queryByRole('list')).toBeNull()
 })

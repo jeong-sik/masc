@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { Children, type ReactNode } from 'react'
 import { TimeAgo, toIsoDatetime } from '../../components/common/time-ago'
 import { useFollowedReads } from '../../core/followed-reads'
 import type { ServerRead } from '../../core/observer-notice'
@@ -213,7 +213,7 @@ type LastPass = NonNullable<Owner['last_pass']>
 
 const decode = Schema.decodeUnknownSync(AnswerSchema)
 
-const count = (n: number) => html`<data value=${n}>${n}</data>`
+const count = (n: number) => html`<data value=${n}>${n.toLocaleString('ko-KR')}</data>`
 
 // A pass may be withdrawn after earlier assignments were recorded.
 // Its last request size and the next read's subjects cannot prove progress.
@@ -221,7 +221,9 @@ function progress(raw: unknown) {
   const decoded = decodeProgress(raw)
   if (!decoded.ok) return null
   const { subjects, confirmed } = decoded.value
-  return html`<div>분류 대상 ${count(subjects)}건 · 기록 확인 ${count(confirmed)}건</div>`
+  return html`<div className="kn-curator-counts">
+    <span>분류 대상 ${count(subjects)}건</span><strong>기록 확인 ${count(confirmed)}건</strong>
+  </div>`
 }
 
 // A read can miss whole passes. Only the owner can say how much was recorded.
@@ -230,8 +232,14 @@ function assignmentHistory(raw: unknown) {
   if (!decoded.ok) return null
   const { since, confirmed, batches, latest } = decoded.value
   return html`<div><dt>누적 분류</dt><dd>
-    정리기 시작(<${TimeAgo} timestamp=${since} mode="absolute" />) 이후 ${count(confirmed)}건 · ${count(batches)}묶음
-    ${latest && html`<div>최근 기록 ${count(latest.confirmed)}건 · <${TimeAgo} timestamp=${latest.committed_at} mode="both" /></div>`}
+    <div className="kn-curator-counts">
+      <strong>${count(confirmed)}건 · ${count(batches)}묶음</strong>
+      <span><${TimeAgo} timestamp=${since} mode="absolute" /> 시작</span>
+    </div>
+    ${latest && html`<div className="kn-curator-counts">
+      <span>최근 기록 ${count(latest.confirmed)}건</span>
+      <${TimeAgo} timestamp=${latest.committed_at} mode="both" />
+    </div>`}
   </dd></div>`
 }
 
@@ -270,10 +278,17 @@ const admissionClassWords: Record<Queue['queue_class'], string> = {
   priority: '우선', standard: '일반', background: '백그라운드',
 }
 
+function identifiers(label: string, ids: readonly string[]) {
+  return html`<details className="kn-curator-ids">
+    <summary>${label}</summary>
+    ${ids.map((id, i) => html`<code key=${i}>${id}</code>`)}
+  </details>`
+}
+
 // Several models can share one account or endpoint. Only the actual
 // admission decision knows which queues were occupied on this attempt.
 function queueDetails({ queues, held, postponed }: Schema.Schema.Type<typeof WaitSchema>) {
-  return html`<div>
+  return html`<div key="queues">
     <dt>대기 직전</dt>
     <dd>
       <ul className="kn-curator-queues" aria-label="대기 직전의 실행 대기열">
@@ -283,7 +298,7 @@ function queueDetails({ queues, held, postponed }: Schema.Schema.Type<typeof Wai
           <span>연속 우선 배정 한도 ${queue.priority_run_limit === null
             ? '없음'
             : html`${count(queue.priority_run_limit)}회`}</span>
-          ${queue.slot_ids.map((id, j) => html`<code key=${j}>${id}</code>`)}
+          ${identifiers('대기 중인 모델 후보 ID', queue.slot_ids)}
         </li>`)}
       </ul>
       <div className="kn-curator-limits">
@@ -317,14 +332,14 @@ const causeWords = new Map<string, string>([
 function inventoryRow(pass: 'current' | 'previous', inventory: Owner['current_inventory']) {
   const when = pass === 'current' ? '이번 수집' : '직전 수집'
   if (inventory?.kind === 'not_collected') {
-    return html`<div><dt>${when}</dt><dd><span role="status">기억 목록을 읽지 못했습니다.</span></dd></div>`
+    return html`<div key=${pass}><dt>${when}</dt><dd><span role="status">기억 목록을 읽지 못했습니다.</span></dd></div>`
   }
   if (inventory?.kind === 'collected' && pass === 'current') {
-    return html`<div><dt>${when}</dt><dd>확인하지 못한 자료가 없습니다.</dd></div>`
+    return html`<div key=${pass}><dt>${when}</dt><dd>확인하지 못한 자료가 없습니다.</dd></div>`
   }
   if (inventory?.kind !== 'partial') return null
   const { ordinary, source_bound, departures, causes } = inventory
-  return html`<div>
+  return html`<div key=${pass}>
     <dt>${when}</dt>
     <dd>
       <span role="status" className="kn-curator-gaps">
@@ -471,34 +486,40 @@ export function CuratorStatus() {
   const visit = walk?.visit
   const current = active ? owner.current_inventory : null
   const currentProgress = active && progress(owner.current_progress)
+  const details = Children.toArray([
+    active?.since && html`<div key="start">
+      <dt>단계 시작</dt><dd><${TimeAgo} timestamp=${active.since} mode="both" /></dd>
+    </div>`,
+    visit?.kind === 'classify' && html`<div key="coverage">
+      <dt>비교 자료</dt><dd>다른 원문 ${count(visit.other_sources)}건${limits(visit.coverage, '이번 분류에서 원문만 검색한 이유')}</dd>
+    </div>`,
+    stage && 'slot_id' in stage && html`<div key="target">
+      <dt>실행 대상</dt><dd>${identifiers(stage.kind === 'client' ? '클라이언트 ID' : '모델 후보 ID', [stage.slot_id])}</dd>
+    </div>`,
+    stage?.kind === 'waiting_for_slot' && stage.at_start && queueDetails(stage.at_start),
+    inventoryRow('current', current),
+    retryRead && html`<div key="retry">
+      <dt>다음 점검</dt><dd><span role="note">확인하지 못한 자료를 다시 읽습니다.</span></dd>
+    </div>`,
+    active && owner.pending && html`<div key="pending"><dt>다음 정리</dt><dd>대기 중입니다.</dd></div>`,
+    gaps,
+    owner.set_aside > 0 && html`<div key="set-aside">
+      <dt>보류</dt><dd>모든 모델이 거절한 기억 ${count(owner.set_aside)}건을 빼 두었습니다.</dd>
+    </div>`,
+  ])
   const well = current ? current.kind === 'collected' : !gaps && (end?.well ?? true)
   return line(title, well, html`
-    <dl aria-label="공유 기억 정리 상세">
-      ${currentProgress && html`<div><dt>이번 정리</dt><dd>${currentProgress}</dd></div>`}
-      ${history}
-      ${active?.since && html`<div>
-        <dt>단계 시작</dt><dd><${TimeAgo} timestamp=${active.since} mode="both" /></dd>
-      </div>`}
-      ${visit?.kind === 'classify' && html`<div>
-        <dt>비교 자료</dt><dd>다른 원문 ${count(visit.other_sources)}건${limits(visit.coverage, '이번 분류에서 원문만 검색한 이유')}</dd>
-      </div>`}
-      ${stage && 'slot_id' in stage && html`<div>
-        <dt>${stage.kind === 'client' ? '클라이언트' : '모델 후보'}</dt><dd><code>${stage.slot_id}</code></dd>
-      </div>`}
-      ${stage?.kind === 'waiting_for_slot' && stage.at_start && queueDetails(stage.at_start)}
-      ${inventoryRow('current', current)}
-      ${retryRead && html`<div>
-        <dt>다음 점검</dt><dd><span role="note">확인하지 못한 자료를 다시 읽습니다.</span></dd>
-      </div>`}
-      ${active && owner.pending && html`<div><dt>다음 정리</dt><dd>대기 중입니다.</dd></div>`}
-      <div><dt>직전 정리</dt><dd>${last && end
-        ? html`<${TimeAgo} timestamp=${last.ended_at} /> 종료${elapsed(last)} · ${end.words}
-            ${previousProgress}${limits(last.coverage, '직전 정리에서 원문만 검색한 이유')}`
-        : '아직 끝난 정리가 없습니다.'}</dd></div>
-      ${gaps}
-      ${owner.set_aside > 0 && html`<div>
-        <dt>보류</dt><dd>모든 모델이 거절한 기억 ${count(owner.set_aside)}건을 빼 두었습니다.</dd>
-      </div>`}
-    </dl>
+    <div className="kn-curator-report">
+      <dl aria-label="공유 기억 분류 기록">
+        ${currentProgress && html`<div><dt>이번 정리</dt><dd>${currentProgress}</dd></div>`}
+        ${history}
+        <div><dt>직전 정리</dt><dd>${last && end
+          ? html`${previousProgress}
+              <${TimeAgo} timestamp=${last.ended_at} /> 종료${elapsed(last)} · ${end.words}
+              ${limits(last.coverage, '직전 정리에서 원문만 검색한 이유')}`
+          : '아직 끝난 정리가 없습니다.'}</dd></div>
+      </dl>
+      ${details.length > 0 && html`<dl aria-label="공유 기억 정리 상세">${details}</dl>`}
+    </div>
   `)
 }

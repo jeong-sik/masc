@@ -60,25 +60,20 @@ let collected ~config ~keeper_name ~turn_ref ~reads_keeper ~ledger_from outgoing
   let visit (returns, incoming, partial, _) (turn : Log_turn.t) =
     let here = Ids.Turn_ref.equal turn.turn_ref turn_ref in
     let returns, incoming, partial =
-      List.fold_left (fun ((returns, incoming, partial) as state) (s : Keeper_turn_log.stimulus) ->
-          match s with
-          | Delegate { operation; keeper } ->
-              let key = keeper, operation in
-              if not here && not (Key.mem key outgoing) then state
-              else if not (readable reads_keeper keeper) then returns, incoming, true
-              else if here then returns, Key.add key () incoming, partial
-              else
-                let add = function
-                  | Some (first :: _) as previous when Ids.Turn_ref.equal first.turn_ref turn.turn_ref ->
-                      previous
-                  | previous -> Some (summary turn :: Option.value ~default:[] previous)
-                in
-                Key.update key add returns, incoming, partial
-          | Board _ | Board_routing_pending _ | Board_attention _ | Bootstrap | Tool_result _
-          | Schedule _ | Connector _ | Hitl _ | Ask _ | Completion_rejected _
-          | Completion_approved _ | Task_cancelled _ | Workspace_message _ | Fork _
-          | Check_run _ | Patchbay_event _ -> state)
-        (returns, incoming, partial) turn.stimuli
+      Keeper_delegation_history.fold_completed_notices
+        ~outcome:turn.outcome ~stimuli:turn.stimuli ~init:(returns, incoming, partial)
+        ~f:(fun ((returns, incoming, partial) as state) ~keeper ~operation ->
+          let key = keeper, operation in
+          if not here && not (Key.mem key outgoing) then state
+          else if not (readable reads_keeper keeper) then returns, incoming, true
+          else if here then returns, Key.add key () incoming, partial
+          else
+            let add = function
+              | Some (first :: _) as previous when Ids.Turn_ref.equal first.turn_ref turn.turn_ref ->
+                  previous
+              | previous -> Some (summary turn :: Option.value ~default:[] previous)
+            in
+            Key.update key add returns, incoming, partial)
     in
     let partial =
       partial || (here && (turn.closed_at < turn.opened_at

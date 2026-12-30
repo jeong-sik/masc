@@ -14,6 +14,16 @@ val to_json : t -> Yojson.Safe.t option
 
 type notices
 
+(** Notices in turns the log labels [Completed]. They prove neither success
+    of the delegated work nor removal from the queue. A checkpoint or input
+    wait can close as [Completed] and the notice can be offered again.
+    [Stale_save] can hide either a successful exit or an error, so it
+    cannot attest to completion. *)
+val fold_completed_notices :
+  outcome:Keeper_turn_log.outcome ->
+  stimuli:Keeper_turn_log.stimulus list ->
+  init:'a -> f:('a -> keeper:string -> operation:string -> 'a) -> 'a
+
 (** One reverse read of this conversation's turn log for all visible
     launches. No read without a unique new admission. Evidence needs both
     the actual source turn and a later completed turn carrying this peer

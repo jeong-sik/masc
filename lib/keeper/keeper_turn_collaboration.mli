@@ -1,7 +1,9 @@
 (** Read-only collaboration evidence for one closed turn. Each edge
     requires a delegate operation id and a visible peer. The executing
-    turn comes from the peer's exact operation result, and a return from
-    the caller's Delegate stimulus. Metadata reads do not load chat. *)
+    turn comes from the peer's exact operation result. A return needs
+    a completed caller turn carrying the matching Delegate stimulus.
+    An interrupted turn can still have launched work recorded in the
+    tool ledger. Metadata reads do not load chat. *)
 
 type relation = Dispatched | Received
 type state = Queued | Running | Succeeded | Failed | Cancelled | Unknown

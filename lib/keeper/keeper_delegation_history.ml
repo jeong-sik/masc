@@ -55,6 +55,23 @@ let with_notice notices ~turn = function
     Receipt { receipt with notice_turn }
 ;;
 
+(* Opening a turn records the notices offered to it. An interrupted turn
+   can leave the very same notice for the next admission. *)
+let fold_completed_notices ~outcome ~stimuli ~init ~f =
+  match (outcome : Keeper_turn_log.outcome) with
+  | Completed ->
+    List.fold_left (fun acc (stimulus : Keeper_turn_log.stimulus) ->
+        match stimulus with
+        | Delegate { keeper; operation } -> f acc ~keeper ~operation
+        | Board _ | Board_routing_pending _ | Board_attention _ | Bootstrap | Tool_result _
+        | Schedule _ | Connector _ | Hitl _ | Ask _ | Completion_rejected _
+        | Completion_approved _ | Task_cancelled _ | Workspace_message _ | Fork _
+        | Check_run _ | Patchbay_event _ -> acc)
+      init stimuli
+  | Errored | Cancelled | Save_failed | Stale_save | Close_missing | Process_exited
+  | Rolled_over -> init
+;;
+
 let read_notices ~config ~conversation ~keeper_name requests =
   let module Finished = Keeper_turn_log_finished in
   let in_conversation turn =
@@ -82,15 +99,9 @@ let read_notices ~config ~conversation ~keeper_name requests =
         Traces.update (Ref.trace_id source) add traces)
       origins Traces.empty
   in
-  let observe turn seen (stimulus : Keeper_turn_log.stimulus) =
-    match stimulus with
-    | Delegate { keeper; operation } ->
-      let key = keeper, operation in
-      if By_operation.mem key origins then By_operation.add key turn seen else seen
-    | Board _ | Board_routing_pending _ | Board_attention _ | Bootstrap | Tool_result _
-    | Schedule _ | Connector _ | Hitl _ | Ask _ | Completion_rejected _
-    | Completion_approved _ | Task_cancelled _ | Workspace_message _ | Fork _
-    | Check_run _ | Patchbay_event _ -> seen
+  let observe turn seen ~keeper ~operation =
+    let key = keeper, operation in
+    if By_operation.mem key origins then By_operation.add key turn seen else seen
   in
   (* Reading back to the real launch excludes any earlier reuse of the id.
      Resolve the launch before admitting stimuli from its own turn. *)
@@ -124,8 +135,8 @@ let read_notices ~config ~conversation ~keeper_name requests =
       if Traces.is_empty left then Private_jsonl_scan.Stop (left, seen, confirmed)
       else
         let seen =
-          if outcome = Keeper_turn_log.Completed && in_conversation turn_ref
-          then List.fold_left (observe turn_ref) seen stimuli
+          if in_conversation turn_ref
+          then fold_completed_notices ~outcome ~stimuli ~init:seen ~f:(observe turn_ref)
           else seen
         in
         Private_jsonl_scan.Continue (left, seen, confirmed)

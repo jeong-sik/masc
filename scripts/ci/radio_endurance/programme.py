@@ -36,7 +36,7 @@ def render(audio):
         wav=subprocess.check_output(cli,input=words.encode(),timeout=90)
         delay=(1300 if extended else 900) if i==0 else 125
         pause=2.99 if extended and i==4 else .10
-        filters=f"highpass=f=75,loudnorm=I=-23:TP=-2:LRA=7,aresample=48000,adelay={delay}:all=1,apad=pad_dur={pause}"
+        filters=f"highpass=f=75,loudnorm=I=-23:TP=-2:LRA=7,aresample=48000,adelay={delay}:all=1,apad=pad_dur={pause},asetpts=N/SR/TB"
         media("-i","pipe:0","-af",filters,"-ac","1","-ar","48000","-c:a","libmp3lame","-b:a","160k",str(file),content=wav)
         raw=decode(file)
         duration=len(raw)/48000
@@ -117,6 +117,16 @@ async def exercise():
             await upstream.start_server()
             relay=TestServer(build_receiver(origin=origin,port=upstream.port,data=t.data_dir,
                 serve_site=True,clock=t.air.clock),port=port)
+            # Chromium loads worklet modules outside page routing.
+            # Serve this single passive measurement module in the test app.
+            from aiohttp import web
+            @web.middleware
+            async def measurement(request,handler):
+                if request.method=="GET" and request.path=="/measurement-tap.js":
+                    return web.Response(body=Path(__file__).with_name("listen.js").read_bytes(),
+                        content_type="application/javascript")
+                return await handler(request)
+            relay.app.middlewares.insert(0,measurement)
             await relay.start_server()
             await asyncio.wait_for(relay.app[SCHEDULE_CHECKED].wait(),5)
             options=[origin]

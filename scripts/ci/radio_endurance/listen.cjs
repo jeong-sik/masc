@@ -13,7 +13,6 @@ module.exports=async function open(browser,site,out){
    if(u.origin!==site||q.method()!=="GET"||u.pathname.startsWith("/studio/")){
      report.errors.push([q.method(),u.origin,u.pathname]);return r.abort()
    }
-   if(u.pathname==="/measurement-tap.js")return r.fulfill({path:path.join(__dirname,"listen.js"),contentType:"text/javascript"})
    report.requests.push([Date.now(),u.pathname])
    return r.continue()
  })

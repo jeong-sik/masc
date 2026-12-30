@@ -156,7 +156,8 @@ export interface MemoryActs {
 /** One act at a time. The component that holds this is remounted for each session, so nothing of one is sent or shown in the next. */
 export function useMemoryActs({ canAct, onActed }: {
   readonly canAct: (session: AuthSession) => boolean
-  readonly onActed: () => Promise<unknown>
+  /** True only when the writer read returned fresh data. Cache reads can resolve with a failure. */
+  readonly onActed: () => Promise<boolean>
 }): MemoryActs {
   const epoch = sessionEpoch.value
   const [asked, setAsked] = useState<Asked | null>(null)
@@ -177,6 +178,16 @@ export function useMemoryActs({ canAct, onActed }: {
     }
     setAsked(null)
     const after = sent.value
+    const restored = await Promise.resolve().then(onActed).catch(() => false)
+    if (!isEpochCurrent(epoch)) return
+    const missed = say('복구 작업은 처리됐지만 상태를 다시 읽지 못했습니다.', 'The recovery was applied but the writer could not be reloaded.')
+    if (!restored) {
+      const message = `${keeper} · ${missed}`
+      // Losing the read can remove this Keeper's panel from the page.
+      pushShellToast(message, 'warning')
+      setRefusal(after.kind === 'stopped' ? `${message} ${stopWords(after.reason)}` : message)
+      return
+    }
     switch (after.kind) {
       case 'open':
         pushShellToast(say(`${keeper} 기억 기록기가 열렸습니다.`, `${keeper} memory writer is open.`), 'success')
@@ -190,13 +201,6 @@ export function useMemoryActs({ canAct, onActed }: {
       case 'stopped':
         setRefusal(`${keeper} · ${resolveCopy(act)}: ${say('했지만 다시 멈췄습니다.', 'Done, but it stopped again.')} ${stopWords(after.reason)}`)
         break
-    }
-    try {
-      await onActed()
-    } catch {
-      if (!isEpochCurrent(epoch)) return
-      const missed = say('복구 작업은 처리됐지만 상태를 다시 읽지 못했습니다.', 'The recovery was applied but the writer could not be reloaded.')
-      setRefusal(previous => previous ? `${previous} ${missed}` : `${keeper} · ${missed}`)
     }
   }
 

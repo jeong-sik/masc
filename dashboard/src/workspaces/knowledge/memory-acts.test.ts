@@ -9,7 +9,7 @@ import { memoryActAnswer } from '../../test-support/memory-act'
 import { MemoryActButtons, MemoryActPanel, useMemoryActs, type MemoryActTarget } from './memory-acts'
 
 const sent = vi.fn<(url: string, body: unknown) => Response>()
-const onActed = vi.fn(() => Promise.resolve())
+const onActed = vi.fn(() => Promise.resolve(true))
 
 function Stuck({ target }: { readonly target: MemoryActTarget }) {
   const acts = useMemoryActs({ canAct: canManageWorkspaceContent, onActed })
@@ -136,13 +136,14 @@ it('distinguishes a confirmed recovery from failure to reload and never submits 
   fill({ observed: 'abcd' })
   await screen.findByRole('alert')
   expect(document.querySelector('form')).toBeNull()
+  expect(shellToasts.peek().map(t => t.tone)).toEqual(['warning'])
   expect(sent).toHaveBeenCalledOnce()
   expect(onActed).toHaveBeenCalledOnce()
 })
 
 it('keeps a direct act busy until the new list of available acts arrives', async () => {
   let finish!: () => void
-  const refresh = new Promise<void>(resolve => { finish = resolve })
+  const refresh = new Promise<boolean>(resolve => { finish = () => resolve(true) })
   onActed.mockReturnValueOnce(refresh)
   sent.mockImplementation((url, body) => Response.json(memoryActAnswer(url, body, { store: 'open' })))
   const target: MemoryActTarget = { keeper: 'moon', acts: ['resume'], file: { kind: 'not_read' } }

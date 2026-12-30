@@ -14,7 +14,7 @@ const keeper = (name: string, over: Partial<LibrarianWriterRow> = {}): Librarian
 })
 
 const sent = vi.fn<(url: string, body: unknown) => Response>()
-const onActed = vi.fn(() => Promise.resolve())
+const onActed = vi.fn(() => Promise.resolve(true))
 
 beforeEach(() => {
   authSession.value = makeSignedInSession({ role: 'admin' })
@@ -32,7 +32,7 @@ afterEach(() => {
 /** The rows of the table in the order they are drawn, without the head. */
 function show(...keepers: readonly LibrarianWriterRow[]) {
   const writers: LibrarianWriters = { errorCount: 0, warnCount: 0, keepers }
-  render(html`<${MemoryJobState} writers=${writers} onActed=${onActed} />`)
+  render(html`<${MemoryJobState} writers=${writers} fresh=${true} onActed=${onActed} />`)
   return screen.getAllByRole('row').slice(1)
 }
 

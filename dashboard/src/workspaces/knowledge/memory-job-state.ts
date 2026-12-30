@@ -80,12 +80,13 @@ function targetOf(row: LibrarianWriterRow): MemoryActTarget {
 }
 
 /** Remounted for each session, so nothing of one is sent or shown in the next. */
-export function MemoryJobState({ writers, onActed }: {
+export function MemoryJobState({ writers, fresh, onActed }: {
   /** `null` when this server does not run the job. */
   readonly writers: LibrarianWriters | null
-  readonly onActed: () => Promise<unknown>
+  readonly fresh: boolean
+  readonly onActed: () => Promise<boolean>
 }) {
-  const acts = useMemoryActs({ canAct: canManageWorkspaceContent, onActed })
+  const acts = useMemoryActs({ canAct: session => fresh && canManageWorkspaceContent(session), onActed })
   const columns: readonly DataTableColumn<LibrarianWriterRow>[] = [
     {
       id: 'keeper',

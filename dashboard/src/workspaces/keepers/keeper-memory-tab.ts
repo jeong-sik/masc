@@ -225,7 +225,13 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
   )
 
   const memoryJob = jobWords('librarian_memory')
-  const acts = useMemoryActs({ canAct: (session) => canAccessKeeperPrivateContent(props.ownership, session), onActed: loadAll })
+  const acts = useMemoryActs({
+    canAct: session => internalsRead.received && canAccessKeeperPrivateContent(props.ownership, session),
+    onActed: async () => {
+      const [writer] = await Promise.all([refreshInternals(), refreshFacts(), refreshJournal(), refreshCaptures()])
+      return writer?.kind === 'received' && writer.data !== null
+    },
+  })
 
   // A re-opened tab can have read its rows while a detached POST was
   // committing. Its original component cannot refresh this resource.

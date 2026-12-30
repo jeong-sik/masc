@@ -5,6 +5,7 @@ open Masc_tui_protocol
 
 val preset :
   now:Clock.Mono.t ->
+  submission_id:int option ->
   label:Say.t ->
   (unit, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list

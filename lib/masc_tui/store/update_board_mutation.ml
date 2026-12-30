@@ -180,7 +180,7 @@ let settle_submission ~now ~modal_submission_id ~mode (attempt : Model.direct_at
       let refused =
         match Msg.write_outcome err with
         | Msg.Write_refused -> true
-        | Msg.Write_applied | Msg.Write_unknown -> false
+        | Msg.Write_unknown -> false
       in
       retain ~refused (Msg.http_error_detail err)
 

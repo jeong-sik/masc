@@ -2210,7 +2210,7 @@ let apply_chat_stream_done ~now ~keeper ~request_id ~is_btw ~result (m : Model.t
         let rejected =
           match Msg.write_outcome err with
           | Msg.Write_refused -> not accepted
-          | Msg.Write_applied | Msg.Write_unknown -> false
+          | Msg.Write_unknown -> false
         in
         let detail = Msg.http_error_detail err in
         let fleet = Fleet_chat_stream.finish_chat_stream ~keeper ~request_id

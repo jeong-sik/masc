@@ -197,6 +197,46 @@ let test_preset_denial_refresh () =
     (denied_again.runtime.presets_auth_denied &&
      not (List.mem get (View_fetches.fetches_for_current_view denied_again)))
 
+let check_preset_receipts ~now (opened : Model.t) =
+  let send (m : Model.t) =
+    let form = Option.get m.inline_modal
+        |> Modal_form.modal_update_active_field (fun _ -> "night") in
+    let next, cmds =
+      Update_nav_submit.submit_inline_modal ~now { m with inline_modal = Some form }
+    in
+    let pending = Option.get next.inline_modal in
+    let submission_id = Some pending.submission_id in
+    let req = Cmd.Post_preset_create { name = "night"; description = ""; submission_id } in
+    Alcotest.(check bool) "a numbered create is issued exactly once" true
+      (pending.submitting && cmds = [ Cmd.Http_post { epoch = next.epoch; req } ]);
+    next, submission_id
+  in
+  let answer (m : Model.t) submission_id result =
+    let reply = Msg.Reply_preset_mutation
+        { submission_id; label = Say.make ~ko:"저장" ~en:"Saved"; result } in
+    let next, cmds = Update.step ~now m (Msg.Http_reply { epoch = m.epoch; reply }) in
+    Alcotest.(check bool) "refresh presets without resending" true
+      (List.mem (Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_presets }) cmds
+       && not (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds));
+    next
+  in
+  let first, id = send opened in
+  let uncertain = answer first id (Error (Msg.Decode_error "wrong preset")) in
+  Alcotest.(check bool) "uncertain result keeps the draft and warns" true
+    (match uncertain.inline_modal, uncertain.toast with
+     | Some modal, Some { level = Model.Toast_warning; _ } ->
+         not modal.submitting && Option.is_some modal.error
+         && modal.fields = (Option.get first.inline_modal).fields
+     | _ -> false);
+  let second, later = send uncertain in
+  List.iter (fun owner ->
+      let still_waiting = answer second owner (Ok ()) in
+      Alcotest.(check bool) "a slash command or an older answer cannot close a later form" true
+        (id <> later && still_waiting.inline_modal = second.inline_modal))
+    [ id; None ];
+  Alcotest.(check bool) "only this form's acknowledgement closes it" true
+    (Option.is_none (answer second later (Ok ())).inline_modal)
+
 let check_browser_receipts ~now (opened : Model.t) =
   let open Wire_browser_lane in
   let send (m : Model.t) =
@@ -711,6 +751,7 @@ let suites =
                 (match m_pr_new.inline_modal with
                 | Some { kind = Nav.Preset_create_form; _ } -> true
                 | _ -> false);
+              check_preset_receipts ~now:t0 m_pr_new;
               (* The first [a] opens the detail, which asks. The second restores. *)
               let restores_beta =
                 List.exists (function
@@ -882,7 +923,7 @@ let suites =
                   ( "an answer nobody can read"
                   , Msg.Decode_error "report: no field runtime"
                   , function
-                    | Some ("beta", Runtime_state.Restore_unread _) -> true
+                    | Some ("beta", Runtime_state.Restore_unknown _) -> true
                     | Some _ | None -> false );
                 ];
               let m_done =

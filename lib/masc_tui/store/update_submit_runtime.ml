@@ -162,9 +162,8 @@ let override_prompt (form : Form.t) =
         })
 
 let create_preset form =
-  Form.post form
-    (Cmd.Post_preset_create
-       {
-         name = Form.text form "name";
-         description = Form.text form "description";
-       })
+  Form.post_numbered form (fun id ->
+      Cmd.Post_preset_create
+        { submission_id = Some id;
+          name = Form.text form "name";
+          description = Form.text form "description" })

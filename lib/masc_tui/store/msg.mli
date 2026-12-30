@@ -53,14 +53,10 @@ val http_error_retryable : http_error -> bool
 (** [true] for transport failures, HTTP 5xx and 429. A decode error or a 4xx
     fails the same way on the next poll. *)
 
-(** What became of a write whose reply is an error. Not for a write whose answer
-    is only acknowledged: there a 2xx that says [ok: false] is a [Decode_error]
-    too, and it refuses the write. *)
+(** A failed decode cannot confirm the operation, even on HTTP 2xx. *)
 type write_outcome =
   | Write_refused  (** It was not done. *)
-  | Write_applied  (** It was done, and its answer could not be read. *)
-  | Write_unknown
-      (** Nothing says. The server may have done it, or be doing it still. *)
+  | Write_unknown  (** Check the current state before retrying. *)
 
 val write_outcome : http_error -> write_outcome
 
@@ -825,6 +821,7 @@ type http_reply =
       result : (Wire_presets.preset_restore_report, http_error) result;
     }
   | Reply_preset_mutation of {
+      submission_id : int option;
       label : Say.t;
       result : (unit, http_error) result;
     }

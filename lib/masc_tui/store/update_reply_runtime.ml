@@ -2,14 +2,14 @@ open Masc_tui_core
 open Masc_tui_protocol
 
 type form =
-  | Preset
+  | Preset of int option
   | Declaration
   | Browser of (Wire_browser_lane.browser_operation * int option)
 
 (* Keep the mapping exhaustive in one place. *)
 let matches form kind =
   match form, kind with
-  | Preset, Nav.Preset_create_form
+  | Preset _, Nav.Preset_create_form
   | Declaration, Nav.Addon_decl_form _ -> true
   | Browser (request, _), Nav.Browser_interact_form modal ->
       (match request with
@@ -17,7 +17,7 @@ let matches form kind =
        | Interaction { client_id; tab_id; expected_url; _ } ->
            String.equal client_id modal.client_id && Int.equal tab_id modal.tab_id
            && Option.equal String.equal expected_url modal.expected_url)
-  | (Preset | Declaration | Browser _),
+  | (Preset _ | Declaration | Browser _),
     ( Nav.Btw_query | Nav.Addon_decl_form _ | Nav.Addon_act_form _ | Nav.Browser_interact_form _
       | Nav.Gate_reject _ | Nav.Verification_reject _ | Nav.Harness_overrule _
       | Nav.Task_cancel _ | Nav.Goal_drop _ | Nav.Goal_measure_form _
@@ -46,9 +46,10 @@ let matches form kind =
 let awaiting form (modal : Model.inline_modal_state) =
   matches form modal.kind &&
   match form with
-  | Browser (_, Some id) -> modal.submitting && Int.equal id modal.submission_id
-  | Browser (_, None) -> false
-  | Declaration | Preset -> true
+  | Preset (Some id) | Browser (_, Some id) ->
+      modal.submitting && Int.equal id modal.submission_id
+  | Preset None | Browser (_, None) -> false
+  | Declaration -> true
 
 let close form (m : Model.t) =
   if Option.exists (awaiting form) m.inline_modal
@@ -68,20 +69,35 @@ let fail ~now ~source ~context form err m =
   in
   Model.with_toast ~now ~level:Model.Toast_error (Msg.http_error_summary err) next, cmds
 
-let preset ~now ~label result (m : Model.t) =
+let preset ~now ~submission_id ~label result (m : Model.t) =
+  let form = Preset submission_id in
+  let source = Health.Source_client_http in
+  let refresh (m : Model.t) =
+    let runtime =
+      { m.runtime with
+        presets_listing = Observed.invalidate m.runtime.presets_listing;
+        preset_detail = Observed.absent }
+    in
+    { m with runtime }, [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_presets } ]
+  in
   match result with
-  | Error err -> fail ~now ~source:Health.Source_client_http ~context:label Preset err m
+  | Error err ->
+      (match Msg.write_outcome err with
+       | Msg.Write_refused -> fail ~now ~source ~context:label form err m
+       | Msg.Write_unknown ->
+           let next, cmds = Update_incident.record_http_incident ~now ~source ~context:label err m in
+           let next, reads = refresh next in
+           let notice =
+             Say.make ~ko:"프리셋 변경 결과 미확인 · 다시 보내기 전에 목록을 확인하세요"
+               ~en:"Preset change unconfirmed. Check the list before submitting again."
+           in
+           ( form_error form (Say.resolve next.lang notice) next
+             |> Model.with_toast ~now ~level:Model.Toast_warning notice
+           , cmds @ reads ))
   | Ok () ->
-      let runtime =
-        {
-          m.runtime with
-          presets_listing = Observed.invalidate m.runtime.presets_listing;
-          preset_detail = Observed.absent;
-        }
-      in
-      ( close Preset { m with runtime }
-        |> Model.with_toast ~now ~level:Model.Toast_success label
-      , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_presets } ] )
+      let next, reads = refresh m in
+      ( close form next |> Model.with_toast ~now ~level:Model.Toast_success label
+      , reads )
 
 let declaration ~now ~submission_id ~file_name
     (result : (Wire_lane_addons.addon_declaration_receipt, Msg.http_error) result)

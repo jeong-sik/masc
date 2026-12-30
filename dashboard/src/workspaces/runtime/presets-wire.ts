@@ -37,16 +37,17 @@ export function isValidPresetName(name: string): boolean {
   return /^[A-Za-z0-9._-]+$/.test(name) && name !== '.' && name !== '..'
 }
 
+const nonBlank = Schema.String.pipe(Schema.filter(value => value.trim().length > 0))
 const ManifestSchema = Schema.Struct({
-  name: Schema.String,
+  name: nonBlank,
   description: Schema.String,
-  created_at: Schema.String,
-  override_count: Schema.Int,
-  override_keys: Schema.Array(Schema.String),
-  keepers: Schema.Array(Schema.String),
-  assignment_count: Schema.Int,
-  lane_count: Schema.Int,
-})
+  created_at: nonBlank,
+  override_count: Schema.NonNegativeInt,
+  override_keys: Schema.Array(nonBlank),
+  keepers: Schema.Array(nonBlank),
+  assignment_count: Schema.NonNegativeInt,
+  lane_count: Schema.NonNegativeInt,
+}).pipe(Schema.filter(row => row.override_count === row.override_keys.length))
 
 const PresetListingSchema = Schema.Struct({
   ok: Schema.Literal(true),
@@ -124,35 +125,41 @@ const PresetShowSchema = Schema.Struct({
   default_prompts: DefaultPromptsSchema,
 })
 
-const PresetSavedSchema = Schema.Struct({ ok: Schema.Literal(true), preset: ManifestSchema })
-const PresetDeletedSchema = Schema.Struct({ ok: Schema.Literal(true), deleted: Schema.String })
+const receipt = {
+  ok: Schema.Literal(true),
+  success: Schema.optional(Schema.Literal(true)),
+  error: Schema.optional(Schema.Literal(null)),
+  error_code: Schema.optional(Schema.Literal(null)),
+}
+const PresetSavedSchema = Schema.Struct({ ...receipt, preset: ManifestSchema })
+const PresetDeletedSchema = Schema.Struct({ ...receipt, deleted: nonBlank })
 
 const PartResultSchema = Schema.Struct({
-  applied: Schema.Array(Schema.String),
-  skipped: Schema.Array(Schema.Struct({ key: Schema.String, reason: Schema.String })),
+  applied: Schema.Array(nonBlank),
+  skipped: Schema.Array(Schema.Struct({ key: nonBlank, reason: nonBlank })),
 })
 
 const RuntimeOutcomeSchema = Schema.Union(
-  Schema.Struct({ status: Schema.Literal('unchanged') }),
+  Schema.Struct({ effect: Schema.Literal('runtime_commit'), status: Schema.Literal('unchanged') }),
   Schema.Struct({
+    effect: Schema.Literal('runtime_commit'),
     status: Schema.Literal('committed'),
     commit: Schema.Unknown,
     exact_output_registry: Schema.Unknown,
-    // Comments stood in what was rewritten.
     comments_lost: Schema.Boolean,
   }),
 )
 
 const RestoreReportSchema = Schema.Struct({
-  restored: Schema.String,
-  autosave: Schema.String,
-  prompt_overrides: PartResultSchema,
-  instructions: PartResultSchema,
+  restored: nonBlank,
+  autosave: Schema.String.pipe(Schema.filter(isValidPresetName)),
+  prompt_overrides: Schema.Struct({ ...PartResultSchema.fields, effect: Schema.Literal('immediate') }),
+  instructions: Schema.Struct({ ...PartResultSchema.fields, effect: Schema.Literal('keeper_restart') }),
   runtime: RuntimeOutcomeSchema,
   default_prompts: DefaultPromptsSchema,
 })
 
-const PresetRestoredSchema = Schema.Struct({ ok: Schema.Literal(true), report: RestoreReportSchema })
+const PresetRestoredSchema = Schema.Struct({ ...receipt, report: RestoreReportSchema })
 
 export type PresetListing = Schema.Schema.Type<typeof PresetListingSchema>
 export type PresetSnapshot = Schema.Schema.Type<typeof SnapshotSchema>
@@ -160,8 +167,7 @@ export type PresetShow = Schema.Schema.Type<typeof PresetShowSchema>
 export type DefaultPrompts = Schema.Schema.Type<typeof DefaultPromptsSchema>
 export type JobBackToDefault = Schema.Schema.Type<typeof JobBackToDefaultSchema>
 export type PartResult = Schema.Schema.Type<typeof PartResultSchema>
-type RuntimeOutcomeWire = Schema.Schema.Type<typeof RuntimeOutcomeSchema>
-export type RuntimeOutcome = Exclude<RuntimeOutcomeWire, { status: 'committed' }> | {
+export type RuntimeOutcome = { readonly status: 'unchanged' } | {
   readonly status: 'committed'
   readonly commit: RuntimeConfigCommit
   readonly exact_output_registry: CommittedRuntimeExactOutputRegistryApplication
@@ -174,14 +180,33 @@ export type PresetSaved = Schema.Schema.Type<typeof PresetSavedSchema>
 export type PresetDeleted = Schema.Schema.Type<typeof PresetDeletedSchema>
 export type PresetRestored = { readonly ok: true; readonly report: RestoreReport }
 
-export const decodePresetSaved = Schema.decodeUnknownSync(PresetSavedSchema)
-export const decodePresetDeleted = Schema.decodeUnknownSync(PresetDeletedSchema)
-const decodePresetRestoredShape = Schema.decodeUnknownSync(PresetRestoredSchema)
+const readSaved = Schema.decodeUnknownSync(PresetSavedSchema)
+const readDeleted = Schema.decodeUnknownSync(PresetDeletedSchema)
+const readRestored = Schema.decodeUnknownSync(PresetRestoredSchema)
 
-export function decodePresetRestored(input: unknown): PresetRestored {
-  const { report } = decodePresetRestoredShape(input)
+function checkTarget(expected: string, actual: string, path: string[]): void {
+  if (!isValidPresetName(expected) || actual !== expected) {
+    throw new WireParseError([{ path, message: 'Preset receipt does not match the request' }])
+  }
+}
+
+export function decodePresetSaved(name: string, input: unknown): PresetSaved {
+  const saved = readSaved(input)
+  checkTarget(name, saved.preset.name, ['preset', 'name'])
+  return saved
+}
+
+export function decodePresetDeleted(name: string, input: unknown): PresetDeleted {
+  const deleted = readDeleted(input)
+  checkTarget(name, deleted.deleted, ['deleted'])
+  return deleted
+}
+
+export function decodePresetRestored(name: string, input: unknown): PresetRestored {
+  const { report } = readRestored(input)
+  checkTarget(name, report.restored, ['report', 'restored'])
   const { runtime } = report
-  if (runtime.status !== 'committed') return { ok: true, report: { ...report, runtime } }
+  if (runtime.status === 'unchanged') return { ok: true, report: { ...report, runtime: { status: 'unchanged' } } }
   const commit = decodeRuntimeConfigCommit(runtime.commit)
   if (!commit) {
     throw new WireParseError([{ path: ['report', 'runtime', 'commit'], message: 'Invalid runtime.toml commit receipt' }])

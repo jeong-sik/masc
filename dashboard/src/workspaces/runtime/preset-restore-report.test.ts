@@ -7,7 +7,7 @@ import { committedRuntime, restored } from './presets-wire.test-fixture'
 // nothing skipped and change one thing at a time.
 function report(runtime: unknown): RestoreReport {
   const base = restored('default', runtime)
-  return decodePresetRestored({
+  return decodePresetRestored('default', {
     ...base,
     report: {
       ...base.report,

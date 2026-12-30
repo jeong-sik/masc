@@ -168,7 +168,7 @@ let asks_to_restore_preset m =
   | Some
       ( _
       , ( Runtime_state.Restore_sent | Runtime_state.Restore_failed _
-        | Runtime_state.Restore_unknown _ | Runtime_state.Restore_unread _
+        | Runtime_state.Restore_unknown _
         | Runtime_state.Restore_done _ ) )
   | None ->
       false

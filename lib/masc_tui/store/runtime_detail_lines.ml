@@ -201,33 +201,14 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                       ( Detail_text.Line_plain
                       , Say.make
                           ~ko:
-                            ("서버가 아직 복원하는 중일 수 있습니다. [r]로 다시 \
-                              불러오세요. 아래 saved_settings가 matches이면 \
-                              복원되었습니다. differs여도 복원되었을 수 있습니다. \
-                              목록의 _autosave가 「state before restoring "
-                            ^ pm.name
-                            ^ "」이고 방금 생성되었다면 복원은 이미 시작되었습니다. \
-                               그때 다시 복원하면 복원 전 상태가 덮어씌워집니다.")
+                            "서버가 아직 복원 중일 수 있습니다. [r]로 현재 설정과 \
+                             백업을 확인하세요. 설정이 같아도 이번 복원이 성공했는지는 \
+                             알 수 없습니다. 다시 복원하면 이전 백업이 덮일 수 있습니다."
                           ~en:
-                            ("The server may still be restoring. Press [r] to \
-                              reload. If saved_settings below is matches, the \
-                              restore succeeded (it may also have succeeded if \
-                              it shows differs). If _autosave in the list was \
-                              just created for “state before restoring "
-                            ^ pm.name
-                            ^ "”, the restore has already started; restoring \
-                               again would overwrite the prior state.") );
-                    ]
-                | Runtime_state.Restore_unread reason ->
-                    [
-                      ( Detail_text.Line_warn
-                      , Say.make
-                          ~ko:
-                            ("복원했습니다. 응답을 읽지 못해 건너뛴 항목은 확인할 수 \
-                              없습니다: " ^ reason)
-                          ~en:
-                            ("Restored, but could not parse the response to see \
-                              what was skipped: " ^ reason) );
+                            "The server may still be restoring. Press [r] to check \
+                             current settings and the backup. Matching settings cannot \
+                             confirm this restore. Restoring again can overwrite the \
+                             previous backup." );
                     ]
                 | Runtime_state.Restore_done report ->
                     preset_restored_lines report)

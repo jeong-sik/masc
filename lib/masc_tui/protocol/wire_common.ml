@@ -56,6 +56,24 @@ let optional_nonblank_string json key =
       let trimmed = String.trim s in
       if String.equal trimmed "" then Ok None else Ok (Some trimmed)
 
+let require_write_ok json =
+  let* ok = required_bool_field json "ok" in
+  let no_error key =
+    match assoc_member_opt key json with
+    | None | Some `Null -> true
+    | Some _ -> false
+  in
+  if not ok || (has_field json "success" && required_bool_field json "success" <> Ok true)
+  then Error "operation not acknowledged"
+  else if no_error "error" && no_error "error_code" then Ok ()
+  else Error "operation also returned an error"
+
+let require_string_value json key expected =
+  let* actual = required_string_field json key in
+  if String.equal actual expected && not (String.equal (String.trim expected) "")
+  then Ok ()
+  else Error (Printf.sprintf "unexpected value for %S" key)
+
 let required_string_list json key =
   let* items = required_list_field json key in
   decode_list key

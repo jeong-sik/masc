@@ -29,8 +29,6 @@ type preset_restore =
   | Restore_unknown of string
       (** Nothing says whether it was restored, and what came in place of an
           answer. *)
-  | Restore_unread of string
-      (** It was restored, and why its report could not be read. *)
   | Restore_done of Wire_presets.preset_restore_report
 
 (** The picture the screen route last answered for a machine view (#49804).

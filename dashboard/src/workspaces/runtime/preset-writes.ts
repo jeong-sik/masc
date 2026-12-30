@@ -65,30 +65,17 @@ export function finishWrite(epoch: number, result: Partial<Pick<WriteFeedback, '
   writeFeedback.value = { ...writeFeedback.peek(), ...result, active: null }
 }
 
-/** How a write ended: done with its answer, done with an answer that did not decode, refused, or not known. */
+/** Only a matching receipt can confirm a write. */
 export type Settled<T> =
   | { readonly kind: 'done'; readonly value: T; readonly listsRead: boolean }
-  | { readonly kind: 'unreadable'; readonly why: string }
   | { readonly kind: 'refused'; readonly why: string }
   | { readonly kind: 'unknown'; readonly why: string }
 
-/**
- * Ends a write that did not come back done. A refusal and an unknown outcome
- * stay on screen until dismissed; an unreadable answer was applied, so it is
- * only told.
- */
+/** Keep a refusal or an unconfirmed outcome visible until dismissed. */
 export function endUnsettled(epoch: number, write: PresetWrite, out: Exclude<Settled<unknown>, { readonly kind: 'done' }>): void {
   const message = `${write.target} ${write.action}: ${out.why}`
-  switch (out.kind) {
-    case 'unreadable':
-      finishWrite(epoch)
-      pushShellToast(message, 'warning')
-      return
-    case 'refused':
-    case 'unknown':
-      finishWrite(epoch, { refusal: message })
-      pushShellToast(message, out.kind === 'refused' ? 'error' : 'warning')
-  }
+  finishWrite(epoch, { refusal: message })
+  pushShellToast(message, out.kind === 'refused' ? 'error' : 'warning')
 }
 
 function dismiss(field: 'refusal' | 'taken' | 'report', epoch: number): void {

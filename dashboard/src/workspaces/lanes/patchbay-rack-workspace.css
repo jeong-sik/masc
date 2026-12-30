@@ -198,6 +198,13 @@
 }
 .pb-deck-inspector:focus-visible { outline: 2px solid var(--focus); }
 .pb-deck-open-inspector { justify-self: start; }
+.pb-cable-check { display: contents; }
+.pb-deck-inspector .pb-cable-check {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2);
+  scroll-margin-block-end: var(--pb-draft-space, var(--sp-2));
+}
 .pb-cable-trial {
   flex: 1 1 100%;
   display: grid;

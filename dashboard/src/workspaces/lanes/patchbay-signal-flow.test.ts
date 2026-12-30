@@ -37,6 +37,15 @@ describe('patchbay-signal-flow & catenary geometry', () => {
     expect(traceSignalFlow(rejectJack, patch.cables, patch.utilities, { silentJacks: new Set([rejectJack]) }).hops).toEqual([])
   })
 
+  it('stops on a known closed gate and leaves a missing Goal undecided without a snapshot', () => {
+    const line = makeFixtureSnapshot().patches[0]!.cables[0]!
+    for (const [gate, stop] of [['false', 'closed'], ['goal_phase:release=executing', 'dynamic']] as const) {
+      const wave = traceCablePulse(line.id, [{ ...line, gate }], [])
+      expect(wave.hops[0]?.stop).toBe(stop)
+      expect(wave.reachedJacks).not.toContain(line.toJack)
+    }
+  })
+
   it('halts propagation at a closed Gate VCA and marks blocked utilities', () => {
     const snap = makeFixtureSnapshot()
     const allBusyGroups = snap.groups.map((g) => ({

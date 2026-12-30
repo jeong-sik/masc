@@ -180,9 +180,11 @@ export function compose(options: {
     recipient?: RecipientTarget): string | null => {
     const allowed = canConnectJacks(from, to, utilities, cables, { isAdmin, owned: !!base?.access?.owner })
     if (!allowed.ok) return rejectReasonCode(allowed.reason)
+    const whenFilter = goal ? encodeFilterExpr({ kind: 'goal', value: goal, raw: '' }) : 'any'
+    if (whenFilter === null) return '연결할 목표를 다시 선택하세요.'
     const fresh = {
       ...newCable(cables, from, to),
-      whenFilter: goal ? encodeFilterExpr({ kind: 'goal', value: goal, raw: '' }) : 'any',
+      whenFilter,
       gate: gate ? gateText(gate) : null,
     }
     labels.set(fresh.id, label)

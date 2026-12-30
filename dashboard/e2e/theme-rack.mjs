@@ -322,9 +322,26 @@ async function checkOfficeSettings(page, size, capture) {
     }
   }
   const bar = page.getByTestId('pb-draft-bar')
+  const preview = async expected => {
+    const trigger = inspector.getByTestId('pb-cable-pulse')
+    await trigger.click()
+    const result = inspector.locator(`[data-result="${expected}"]`)
+    await result.waitFor()
+    // Check before scrolling or asking Playwright to bring another control into view.
+    const visible = await result.evaluate(node => [node, node.parentElement.querySelector('[data-testid="pb-cable-pulse"]')]
+      .every(part => {
+        const r = part.getBoundingClientRect()
+        return [r.top + 1, (r.top + r.bottom) / 2, r.bottom - 1]
+          .every(y => part.contains(document.elementFromPoint(r.left + r.width / 2, y)))
+      }))
+    assert.ok(visible, 'The preview and its button must be readable without scrolling past the save bar')
+  }
   assert.equal(await bar.count(), 0)
+  await preview('open')
   await timing.getByTestId('pb-wake-STEER').click()
   await bar.waitFor()
+  await preview('open')
+  await capture(page, size + '-rack-preview-over-draft')
   await checkWireCaption(page, size, capture)
   await checkDraftBar(bar, size, 'edit')
   // At the very end of the rack a sticky footer rests above the page
@@ -378,14 +395,14 @@ async function checkOfficeSettings(page, size, capture) {
     assert.ok(await save.isEnabled())
     const when = inspector.getByTestId('pb-cable-when-kind')
     const gate = inspector.getByTestId('pb-cable-gate-kind')
-    await when.selectOption('goal')
-    await inspector.getByTestId('pb-cable-when-value').selectOption('office-documents')
-    await gate.selectOption('goal_phase')
-    const gateGoal = inspector.getByTestId('pb-cable-gate-goal')
+    // An Add-on output carries no Goal pointer. A phase gate checks the
+    // current Goal itself, independently of the event's references.
+    assert.equal(await when.locator('option[value="goal:office-documents"]:enabled').count(), 0)
+    await when.selectOption('has_ref:addon_output')
     const goals = inspector.getByLabel('선택한 목표').locator('dd')
-    await gateGoal.selectOption('office-ledger')
-    assert.deepEqual(await goals.evaluateAll(nodes => nodes.map(node => node.title)), ['office-documents', 'office-ledger'])
-    await gateGoal.selectOption('office-documents')
+    await gate.selectOption('goal_phase:office-ledger')
+    assert.deepEqual(await goals.evaluateAll(nodes => nodes.map(node => node.title)), ['office-ledger'])
+    await gate.selectOption('goal_phase:office-documents')
     assert.equal(await goals.count(), 1)
     assert.ok(await goals.evaluate(el => {
       const range = document.createRange()
@@ -397,8 +414,8 @@ async function checkOfficeSettings(page, size, capture) {
     await timing.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
     await capture(page, size + '-rack-connection-large')
     await gate.selectOption('always_closed')
-    await inspector.getByTestId('pb-cable-pulse').click()
-    await inspector.locator('[data-result="blocked"]').waitFor()
+    await preview('blocked')
+    await capture(page, size + '-rack-preview-blocked')
     await checkWireCaption(page, size, capture, true)
     await checkFit()
     await save.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))

@@ -73,7 +73,7 @@ describe('the rack of a patch', () => {
     // Zero raw code DSL text inputs on Gate card (uses structured Korean <select> dropdowns).
     const gateKindSelect = container.querySelector('[data-testid="pb-gate-review-gate-kind"]') as HTMLSelectElement
     expect(gateKindSelect).not.toBeNull()
-    expect(gateKindSelect.value).toBe('group_has_idle')
+    expect(gateKindSelect.value).toBe('group_has_idle:reviewers')
 
     // Unwired secondary tool jack is hidden initially, then revealed via `+N 잭`.
     expect(container.querySelector('[data-testid="pb-jack-tool:masc_lane_act.out.failed"]')).toBeNull()

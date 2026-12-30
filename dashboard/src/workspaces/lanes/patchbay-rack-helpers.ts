@@ -16,8 +16,7 @@ import {
   parseOutJack,
   SILENT_JACK_REASON,
   TOOL_RESULT_PORTS,
-  type ParsedFilterKind,
-  type ParsedGateKind,
+  type ParsedGateExpr,
   type PatchbayAddonPort,
   type PatchbayCable,
   type PatchbayCategoryFilter,
@@ -77,34 +76,6 @@ export const OPERATOR_OUT_PORTS: readonly string[] = ['owner_mention', 'tool_inp
 
 /** A check's endings. Only a group with check definitions, and its members, list these: a run starts nowhere else. */
 export const CHECK_OUT_PORTS: readonly string[] = ['check_passed', 'check_failed', 'check_stopped', 'check_invalid']
-
-export const FILTER_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedFilterKind, 'custom'>; readonly label: string }[] = [
-  { kind: 'any', label: '모든 신호' },
-  { kind: 'verdict_approved', label: '승인 판정만' },
-  { kind: 'verdict_rejected', label: '반려 판정만' },
-  { kind: 'has_ref_task', label: '작업 첨부됨' },
-  { kind: 'has_ref_goal', label: '목표 첨부됨' },
-  { kind: 'has_ref_verification', label: '검증 첨부됨' },
-  { kind: 'has_ref_addon_output', label: 'Add-on 출력' },
-  { kind: 'tool', label: '특정 도구' },
-  { kind: 'goal', label: '특정 목표' },
-]
-
-const GATE_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedGateKind, 'custom'>; readonly label: string }[] = [
-  { kind: 'always_open', label: '항상 통과' },
-  { kind: 'group_has_idle', label: GROUP_HAS_IDLE_LABEL },
-  { kind: 'approval_clear', label: APPROVAL_CLEAR_LABEL },
-  { kind: 'goal_phase', label: '목표 단계 일치' },
-  { kind: 'always_closed', label: '항상 차단' },
-]
-
-const CABLE_GATE_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedGateKind, 'custom'>; readonly label: string }[] = [
-  { kind: 'always_open', label: '조건 없음' },
-  { kind: 'group_has_idle', label: GROUP_HAS_IDLE_LABEL },
-  { kind: 'approval_clear', label: APPROVAL_CLEAR_LABEL },
-  { kind: 'goal_phase', label: '목표 단계 일치' },
-  { kind: 'always_closed', label: '항상 차단' },
-]
 
 export type PortTone = 'orange' | 'blue' | 'ochre' | 'green'
 
@@ -489,32 +460,6 @@ export function filterBayPorts(
   }
 }
 
-function isParsedGateKind(raw: string): raw is ParsedGateKind {
-  return (
-    raw === 'always_open'
-    || raw === 'always_closed'
-    || raw === 'approval_clear'
-    || raw === 'group_has_idle'
-    || raw === 'goal_phase'
-    || raw === 'custom'
-  )
-}
-
-export function isParsedFilterKind(raw: string): raw is ParsedFilterKind {
-  return (
-    raw === 'any'
-    || raw === 'verdict_approved'
-    || raw === 'verdict_rejected'
-    || raw === 'has_ref_task'
-    || raw === 'has_ref_goal'
-    || raw === 'has_ref_verification'
-    || raw === 'has_ref_addon_output'
-    || raw === 'tool'
-    || raw === 'goal'
-    || raw === 'custom'
-  )
-}
-
 /** What a gate can be written about. */
 export interface GateBuilderContext {
   readonly groups: readonly PatchbayGroup[]
@@ -538,28 +483,41 @@ export function renderPatchbayGateBuilder(
 ) {
   const { groups, goalFilterIds, goalTitleById } = ctx
   const parsed = parseGateExpr(rawGate)
-  const kindOptions = opts.optional ? CABLE_GATE_KIND_OPTIONS : GATE_KIND_OPTIONS
-  const defaultGroupId = groups[0]?.id ?? ''
-  const defaultGoalId = goalFilterIds[0] ?? ''
   const showNegate = parsed.kind === 'group_has_idle' || parsed.kind === 'approval_clear' || parsed.kind === 'goal_phase'
-
-  const handleKindChange = (nextRaw: string) => {
-    if (!isParsedGateKind(nextRaw)) return
-    onChange(
-      encodeGateExpr(
-        {
-          kind: nextRaw,
-          negated: nextRaw === 'always_open' || nextRaw === 'always_closed' ? false : parsed.negated,
-          groupId: parsed.groupId || defaultGroupId,
-          goalId: parsed.goalId || defaultGoalId,
-          phase: parsed.phase || DEFAULT_GOAL_PHASE,
-          raw: parsed.raw,
-        },
-        opts.optional,
-      ),
-    )
+  const apply = (next: ParsedGateExpr) => {
+    const encoded = encodeGateExpr(next, opts.optional)
+    if (encoded !== undefined) onChange(encoded)
   }
 
+  // The target is part of the choice. There is no intermediate change of
+  // kind that could take the first target or turn off the existing gate.
+  const simple = [
+    { kind: 'always_open', label: opts.optional ? '조건 없음' : '항상 통과' },
+    { kind: 'approval_clear', label: APPROVAL_CLEAR_LABEL },
+    { kind: 'always_closed', label: '항상 차단' },
+  ] as const
+  const groupTargets = groups.map(g => ({
+    value: 'group_has_idle:' + g.id, label: g.name || g.id, groupId: g.id,
+  }))
+  const goalTargets = goalFilterIds.map(goalId => ({
+    value: 'goal_phase:' + goalId, label: goalTitleById.get(goalId) || goalId, goalId,
+  }))
+  const group = parsed.kind === 'group_has_idle'
+  const goal = parsed.kind === 'goal_phase'
+  const current = group ? 'group_has_idle:' + parsed.groupId : goal ? 'goal_phase:' + parsed.goalId : parsed.kind
+  const choose = (value: string) => {
+    const plain = simple.find(opt => opt.kind === value)
+    if (plain) return apply({ ...parsed, kind: plain.kind, negated: false })
+    const pickedGroup = groupTargets.find(opt => opt.value === value)
+    if (pickedGroup) return apply({
+      ...parsed, kind: 'group_has_idle', groupId: pickedGroup.groupId, negated: group && parsed.negated,
+    })
+    const pickedGoal = goalTargets.find(opt => opt.value === value)
+    if (pickedGoal) apply({
+      ...parsed, kind: 'goal_phase', goalId: pickedGoal.goalId, negated: goal && parsed.negated,
+      phase: goal ? parsed.phase : DEFAULT_GOAL_PHASE,
+    })
+  }
   return html`
     <div className=${`pb-dsl-builder ${opts.compact ? 'pb-dsl-builder--compact' : 'pb-dsl-builder--stack'}`}>
       <select
@@ -567,57 +525,33 @@ export function renderPatchbayGateBuilder(
         data-testid=${`${opts.idPrefix}-kind`}
         aria-label="통과 조건 종류"
         disabled=${opts.disabled}
-        value=${parsed.kind}
+        value=${current}
         title=${rawGate ?? '항상 통과'}
-        onChange=${(e: SyntheticEvent<HTMLSelectElement>) => handleKindChange(e.currentTarget.value)}
+        onChange=${(e: SyntheticEvent<HTMLSelectElement>) => choose(e.currentTarget.value)}
       >
-        ${kindOptions.map((opt) => html`
-          <option key=${opt.kind} value=${opt.kind}>${opt.label}</option>
-        `)}
-        ${parsed.kind === 'custom' && html`
-          <option value="custom">사용자 지정 조건</option>
-        `}
+        ${simple.map(opt => html`<option key=${opt.kind} value=${opt.kind}>${opt.label}</option>`)}
+        ${parsed.kind === 'custom' && html`<option disabled value="custom">사용자 지정 조건</option>`}
+        <optgroup label=${GROUP_HAS_IDLE_LABEL}>
+          ${group && !groupTargets.some(t => t.groupId === parsed.groupId) && html`
+            <option disabled value=${current}>${parsed.groupId} · 목록에 없음</option>
+          `}
+          ${groupTargets.length === 0 && !group && html`<option disabled>선택할 그룹 없음</option>`}
+          ${groupTargets.map(t => html`
+            <option key=${t.value} value=${t.value}>${t.label} · ${GROUP_HAS_IDLE_LABEL}</option>
+          `)}
+        </optgroup>
+        <optgroup label="목표 단계 일치">
+          ${goal && !goalTargets.some(t => t.goalId === parsed.goalId) && html`
+            <option disabled value=${current}>${parsed.goalId} · 목록에 없음</option>
+          `}
+          ${goalTargets.length === 0 && !goal && html`<option disabled>선택할 목표 없음</option>`}
+          ${goalTargets.map(t => html`
+            <option key=${t.value} value=${t.value}>목표 · ${t.label}</option>
+          `)}
+        </optgroup>
       </select>
 
-      ${parsed.kind === 'group_has_idle' && html`
-        <select
-          className="pb-dsl-select"
-          data-testid=${`${opts.idPrefix}-group`}
-          aria-label="대상 그룹"
-          disabled=${opts.disabled}
-          value=${parsed.groupId}
-          onChange=${(e: SyntheticEvent<HTMLSelectElement>) =>
-            onChange(encodeGateExpr({ ...parsed, groupId: e.currentTarget.value }, opts.optional))}
-        >
-          ${!groups.some((g) => g.id === parsed.groupId) && parsed.groupId && html`
-            <option value=${parsed.groupId}>${parsed.groupId}</option>
-          `}
-          ${groups.map((g) => html`
-            <option key=${g.id} value=${g.id}>${g.name || g.id}</option>
-          `)}
-        </select>
-      `}
-
-      ${parsed.kind === 'goal_phase' && html`
-        <select
-          className="pb-dsl-select"
-          data-testid=${`${opts.idPrefix}-goal`}
-          aria-label="대상 목표"
-          disabled=${opts.disabled}
-          value=${parsed.goalId}
-          onChange=${(e: SyntheticEvent<HTMLSelectElement>) =>
-            onChange(encodeGateExpr({ ...parsed, goalId: e.currentTarget.value }, opts.optional))}
-        >
-          ${!goalFilterIds.includes(parsed.goalId) && parsed.goalId && html`
-            <option value=${parsed.goalId}>${goalTitleById.get(parsed.goalId) ?? parsed.goalId}</option>
-          `}
-          ${goalFilterIds.length === 0 && !parsed.goalId && html`
-            <option value="">목표 없음</option>
-          `}
-          ${goalFilterIds.map((gid) => html`
-            <option key=${gid} value=${gid}>${goalTitleById.get(gid) ?? gid}</option>
-          `)}
-        </select>
+      ${goal && html`
         <select
           className="pb-dsl-select"
           data-testid=${`${opts.idPrefix}-phase`}
@@ -625,7 +559,7 @@ export function renderPatchbayGateBuilder(
           disabled=${opts.disabled}
           value=${parsed.phase}
           onChange=${(e: SyntheticEvent<HTMLSelectElement>) =>
-            onChange(encodeGateExpr({ ...parsed, phase: e.currentTarget.value }, opts.optional))}
+            apply({ ...parsed, phase: e.currentTarget.value })}
         >
           ${GOAL_PHASE_OPTIONS.map((p) => html`
             <option key=${p.value} value=${p.value}>${p.label}</option>
@@ -645,7 +579,7 @@ export function renderPatchbayGateBuilder(
           disabled=${opts.disabled}
           aria-pressed=${parsed.negated}
           title="조건을 반대로 적용합니다"
-          onClick=${() => onChange(encodeGateExpr({ ...parsed, negated: !parsed.negated }, opts.optional))}
+          onClick=${() => apply({ ...parsed, negated: !parsed.negated })}
         >
           ${parsed.negated ? '조건 반전됨' : '조건 반전'}
         </button>

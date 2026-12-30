@@ -204,14 +204,15 @@ type runner =
   -> prompt:string
   -> (string, Official_client_oneshot.failure) result
 
-let official_runner ~codex_tools ~base_dir ~images : runner =
+let reporting_runner ~on_usage ~codex_tools ~base_dir ~images : runner =
   fun ~runtime ~system_prompt ~output_schema ~prompt ->
   let output_schema = output_schema_for_runtime runtime output_schema in
-  Official_client_oneshot.run_with_images ~codex_tools ~caller:Official_client_oneshot.Operator ~images
+  Official_client_oneshot.run_with_images ~on_usage ~codex_tools ~caller:Official_client_oneshot.Operator ~images
     ~base_dir ~runtime ~system_prompt ?output_schema ~prompt ()
   |> Result.map (fun (response : Official_client_oneshot.response) -> response.text)
 ;;
 
+let official_runner = reporting_runner ~on_usage:ignore
 let default_runner = official_runner ~codex_tools:`Default
 
 let prompt_with_schema ~requirement ~prompt =

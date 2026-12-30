@@ -112,6 +112,15 @@ val default_runner : base_dir:string -> images:Official_client_oneshot.image_inp
 (** Bind the ordered pictures to the same official-client dispatch as a
     text prompt. The client owns its quota observations and authorization. *)
 
+val reporting_runner
+  :  on_usage:(Panel_types.usage -> unit)
+  -> codex_tools:[ `Default | `None ]
+  -> base_dir:string
+  -> images:Official_client_oneshot.image_input list
+  -> runner
+(** Observe the official client's usage snapshots before reducing the
+    result to its text. Each new snapshot replaces the preceding one. *)
+
 val official_runner
   :  codex_tools:[ `Default | `None ]
   -> base_dir:string

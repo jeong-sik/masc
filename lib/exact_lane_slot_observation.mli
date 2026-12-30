@@ -32,10 +32,15 @@ val of_yojson : Yojson.Safe.t -> (t,string) result
 val with_owner : Runtime_schema.exact_lane_owner -> t -> t
 (** Freeze the producing route's typed owner. Logical run labels cannot supply it. *)
 
-type live = { visit : t; http_status : int option }
-(** The status on the actual generation response for this exact attempt.
-    It stays outside [t] and its journal encoding. A provider error in
-    a successful response may carry a different, translated status. *)
+type receipt =
+  | Http_status of int
+  | Client_total of { input : int; output : int }
+
+type live = { visit : t; receipt : receipt option }
+(** Evidence for one visit, outside [t] and its journal encoding.
+    HTTP uses the status on the generation response, before translating
+    provider errors. A client can report a complete total for this
+    invocation without exposing its provider or a cache breakdown. *)
 
 val of_evidence : Agent_core.Exact_output.flow_evidence -> live list
 (** Retain reached visits and typed predecessor failures after cancellation.

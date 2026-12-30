@@ -30,6 +30,9 @@
     does not change the status: it leaves a [statusMessage] that says so, and
     the work's {!transition} still records what really happened. *)
 
+val dirname : string
+(** The store's directory below [<base_path>/.masc]. *)
+
 type failure = {
   code : int;  (** JSON-RPC error code reported in [error]. *)
   message : string;

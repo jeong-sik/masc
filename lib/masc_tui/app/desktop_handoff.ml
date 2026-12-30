@@ -18,7 +18,7 @@ let artifact_export_dirs ?(getenv = Sys.getenv_opt) ?(is_dir = is_existing_dir)
   let in_workspace =
     Option.to_list base_path
     |> List.map (fun base_path ->
-           Filename.concat (Common.masc_dir_from_base_path ~base_path) "exports")
+           Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.tui_exports_dirname)
   in
   in_downloads @ in_workspace
 

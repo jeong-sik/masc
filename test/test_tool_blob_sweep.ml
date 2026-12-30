@@ -221,6 +221,38 @@ let test_unclassified_entry_leaves_nothing_deletable () =
       Alcotest.(check int) "the stale blob is still a candidate" 1 second.candidates;
       Alcotest.(check int) "nothing deletable" 0 second.deletable)
 
+(* A finished MCP request stores the tool's answer. The result it names stays,
+   and the folder does not keep an unrelated old result from being deletable. *)
+let test_finished_mcp_request_keeps_only_what_it_names () =
+  with_temp_dir (fun base_path ->
+      let module T = Masc.Mcp_task_store in
+      let store = B.create ~base_path in
+      let named = put store "output a finished request names" in
+      let stale = put store "output no record names" in
+      List.iter (fun reference -> set_mtime store reference (long_ago ())) [ named; stale ];
+      let ok = function
+        | Ok value -> value
+        | Error error -> Alcotest.fail (T.error_to_string error)
+      in
+      Eio_main.run (fun _env ->
+        Eio.Switch.run (fun sw ->
+          let owner = { T.workspace = base_path; agent_name = "sweep-test" } in
+          let record =
+            ok (T.create ~sw ~base_path ~owner ~tool_name:"masc_status"
+                  ~now:"2026-12-30T00:00:00Z")
+          in
+          let answer = `Assoc [ "text", `String (O.encode_for_agent_core (O.Stored named)) ] in
+          ignore
+            (ok (T.transition ~base_path ~task_id:record.T.task_id
+                   ~now:"2026-12-30T00:00:01Z" (T.Completed answer)))));
+      forget_marks ();
+      let first = observe_ok ~base_path in
+      Alcotest.(check (list string)) "the folder of the requests is classified" []
+        first.unclassified;
+      Alcotest.(check int) "only the unnamed result is a candidate" 1 first.candidates;
+      let second = observe_ok ~base_path in
+      Alcotest.(check int) "the unnamed result becomes deletable" 1 second.deletable)
+
 (* A private JSONL store keeps a sibling lock that holds one ready marker
    byte. The gate journals are such stores, inside a store the scan reads. *)
 let test_private_jsonl_lock_does_not_end_the_scan () =
@@ -1508,6 +1540,8 @@ let () =
             test_failed_scan_keeps_the_marks
         ; Alcotest.test_case "unclassified entry leaves nothing deletable" `Quick
             test_unclassified_entry_leaves_nothing_deletable
+        ; Alcotest.test_case "a finished MCP request keeps only what it names" `Quick
+            test_finished_mcp_request_keeps_only_what_it_names
         ; Alcotest.test_case "private JSONL lock does not end the scan" `Quick
             test_private_jsonl_lock_does_not_end_the_scan
         ; Alcotest.test_case "finder file below a store does not end the scan" `Quick

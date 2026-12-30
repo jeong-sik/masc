@@ -55,6 +55,9 @@ type update_outcome =
 
 type history_root = Workspace_root | Source_root
 
+val history_dirname : string
+(** The {!Workspace_root} history's directory below [<base>/.masc]. *)
+
 (** [path] is relative to [root]. An external source's history stays at
     the source. Neither the receipt nor the tool needs a host path. *)
 type previous_body = private

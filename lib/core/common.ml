@@ -355,6 +355,7 @@ let chat_operation_store_sidecar_filenames =
 let recovery_mirror_suffix = ".last-good"
 let tui_dirname = "tui"
 let tui_music_dirname = "music"
+let tui_exports_dirname = "exports"
 let tui_account_login_filename = "tui-account-login.json"
 let tui_play_pending_filename = "tui-play-pending.jsonl"
 let tui_artifact_share_pending_filename = "tui-artifact-share-pending.jsonl"

@@ -338,6 +338,27 @@ let workspace =
     ; no_reference World_memory_review.dirname
     ; no_reference Workspace_memory_ledger.dirname
     ; no_reference Presentation_runtime_dependencies.runtime_tools_dirname
+      (* A finished request keeps the tool's answer as it was given, so a
+         reference in that answer lives as long as the record. *)
+    ; tree Mcp_task_store.dirname
+      (* A panel record holds the question, the answers as free text and what
+         they cost. No type it is made of carries a reference. *)
+    ; no_reference Panel_evidence_store.dirname
+      (* A receipt keeps the digest of the reply it sent, not the reply. *)
+    ; no_reference Server_discord_operator_reply.receipts_dirname
+      (* A reading is named after its original's digest but does not own the
+         original: Keeper_media_reading_maintenance removes the reading once
+         no durable record holds the original. *)
+    ; no_reference Keeper_media_reading.store_dirname
+      (* Skill bodies from before an edit, like the skills themselves. *)
+    ; no_reference Workspace_skill_update.history_dirname
+      (* The digest of the last schema sent to Hive. *)
+    ; no_reference Graphql_hive_publisher.dirname
+    ; no_reference Managed_workspace_paths.preference_filename
+      (* A server starts beside this file only when it holds no setting. *)
+    ; no_reference Server_retired_settings_file.filename
+      (* Copies a person saved from the TUI. *)
+    ; no_reference Common.tui_exports_dirname
     ]
 ;;
 

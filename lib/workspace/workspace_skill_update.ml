@@ -52,10 +52,12 @@ type previous_body =
   ; path : string
   }
 
+let history_dirname = "skill-history"
+
 let previous_body root revision =
   let directory =
     match root with
-    | Workspace_root -> Filename.concat Common.masc_dirname "skill-history"
+    | Workspace_root -> Filename.concat Common.masc_dirname history_dirname
     | Source_root -> ".masc-skill-history"
   in
   let content_revision = Skill_reference.content_revision_to_string revision in

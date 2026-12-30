@@ -23,6 +23,9 @@
     [discord_reply] observation scoped to the Keeper and the operation. It
     carries no outcome or text; the admitting actor reads the receipt on it. *)
 
+val receipts_dirname : string
+(** The directory of the receipts below [<base>/.masc]. *)
+
 val handle_send :
   sw:Eio.Switch.t -> clock:_ Eio.Time.clock ->
   state:Mcp_server.server_state -> actor:string ->

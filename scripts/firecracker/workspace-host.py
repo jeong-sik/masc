@@ -471,14 +471,23 @@ def host_key(name, port, pin, installed, *, timeout=60):
         record(pin, expected)
 
 
-def check_guest(files, port):
-    # The leading dot makes this an installation-only disk, outside Keeper names.
+def ssh_command(files, port, request, *, interactive=False):
     args = ["/usr/bin/ssh", "-T", "-F", "none", "-i", str(files.identity), "-p", str(port)]
     for option in ("IdentitiesOnly=yes", "IdentityAgent=none", "BatchMode=yes", "ForwardAgent=no",
+                   "EscapeChar=none", "UpdateHostKeys=no",
                    "ClearAllForwardings=yes", "StrictHostKeyChecking=yes", "ConnectTimeout=10",
                    "GlobalKnownHostsFile=none", "UserKnownHostsFile=" + str(files.pin)):
         args.extend(["-o", option])
-    args.extend(["masc-pool@" + HOST, "masc-workspace .install run"])
+    if interactive:
+        # The browser heartbeat covers the other half of this connection.
+        # Do not let a silent Linux worker hold a dead terminal indefinitely.
+        args.extend(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"])
+    return [*args, "masc-pool@" + HOST, request]
+
+
+def check_guest(files, port):
+    # The leading dot makes this an installation-only disk, outside Keeper names.
+    args = ssh_command(files, port, "masc-workspace .install run")
 
     def encoded(s):
         return base64.b64encode(s.encode()).decode()
@@ -692,6 +701,26 @@ def inspect_fleet(base, files, source, expected_port, request):
     return view
 
 
+def attach_terminal(base, files, source, port, worker, keeper, generation):
+    """Recheck the managed record under the setup lock. Never prepare or start a worker."""
+    require(1024 <= port <= 65535 and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", keeper)
+            and keeper not in (".", "..", ".install") and re.fullmatch("[a-f0-9]{32}", generation),
+            "invalid terminal target")
+    view = inspect_worker(base, files, source, port)
+    require(view["state"] == "running" and view["name"] == worker, "worker changed")
+    usage = view["usage"]
+    require(usage.get("worker_current") is True and usage["shim_source"] == source,
+            "the managed service and guest must match this build")
+    require(any(g["keeper"] == keeper and g["state"] == "running" and g.get("generation") == generation
+                and "users" in g and not g.get("terminal") for g in (usage["guests"] or [])),
+            "the selected workspace is no longer available")
+    ensure_key(files.identity, new=False)
+    args = ssh_command(files, port, f"masc-workspace {keeper} terminal {generation}", interactive=True)
+    # No subprocess shell, stdin inspection or reconnection. The lock is
+    # close-on-exec. The worker pins the boot under its own scheduler lock.
+    os.execv(args[0], args)
+
+
 def update_shim(base, files, source, expected_port, *, worker=False):
     """Only an existing, pinned and idle worker may change its configured guest binary."""
     require(1024 <= expected_port <= 65535, "select a managed worker before updating")
@@ -761,6 +790,7 @@ def main():
     mode.add_argument("--events", action="store_true")
     mode.add_argument("--update-shim", action="store_true")
     mode.add_argument("--update-worker", action="store_true")
+    mode.add_argument("--terminal", nargs=3, metavar=("WORKER", "KEEPER", "GENERATION"))
     args = parser.parse_args()
     os.umask(0o077)
     base = args.base_path.resolve(strict=True)
@@ -774,11 +804,13 @@ def main():
     require(supports_nested(), "this Mac does not support nested Apple virtualization")
     require(shutil.which("limactl"), "install Lima 2 or later to prepare a Linux worker")
     require(not args.resume or 1024 <= args.expected_port <= 65535, "resume requires an installed port")
-    root = worker_directory(base, files, create=not (args.resume or args.update_shim or args.update_worker))
+    root = worker_directory(base, files, create=not (args.resume or args.update_shim or args.update_worker
+                                                     or args.terminal))
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock = fcntl.LOCK_SH if args.terminal else fcntl.LOCK_EX
+            fcntl.flock(fd, lock | fcntl.LOCK_NB)
         except BlockingIOError as error:
             report("busy")
             raise Refused("worker setup or resume is already running") from error
@@ -790,6 +822,9 @@ def main():
             if args.expected_record != current:
                 report("replaced")
                 raise Refused("managed worker changed since review, refresh and try again")
+        if args.terminal:
+            require(args.expected_record is not None, "missing worker precondition")
+            return attach_terminal(base, files, args.source, args.expected_port, *args.terminal)
         if args.update_shim or args.update_worker:
             result = update_shim(base, files, args.source, args.expected_port, worker=args.update_worker)
         else:

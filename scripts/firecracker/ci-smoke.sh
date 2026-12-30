@@ -83,6 +83,16 @@ for program in sh bash cat cmp mount ip stat mkdir id test readlink df git rg he
     mktemp flock chmod mv rm sha256sum curl sync; do
     install -m 0755 "$(type -P "$program")" "$root/usr/bin/$program"
 done
+# Give the disposable guest the same system Python interfaces as the
+# managed Debian image. Never copy site packages or the runner's home.
+install -m 0755 /usr/bin/python3 "$root/usr/bin/python3"
+pyver=$(/usr/bin/python3 -I -S -c 'import sys; print("python%d.%d" % sys.version_info[:2])')
+dpkg-query -L "lib$pyver-minimal" "lib$pyver-stdlib" |
+    grep -E "^/usr/lib/$pyver/.*\.py$" | xargs cp --parents -t "$root"
+for module in select termios _struct; do
+    file=$(/usr/bin/python3 -I -S -c "import $module; print(getattr($module, '__file__', ''))")
+    if [[ -n "$file" ]]; then cp --parents "$file" "$root"; fi
+done
 cc -Wall -Wextra -Werror scripts/firecracker/ci-workspace-map.c -o "$root/usr/bin/workspace-map"
 # Inspect one ELF at a time. Batched ldd output also contains absolute
 # program names as headers. Static executables need no interpreter.

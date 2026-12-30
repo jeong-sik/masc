@@ -57,6 +57,9 @@ def guest_row(row, managed):
             guest["cpu_cores"] = cpu
         if managed and "users" in row:
             guest["users"] = number(row, "users", 0)
+            if row.get("terminal") is True:
+                check(guest["users"] > 0)
+                guest["terminal"] = True
             if not guest["users"]:
                 guest["idle_left_sec"] = number(row, "idle_left_sec", 0)
             if "tickets" in row:

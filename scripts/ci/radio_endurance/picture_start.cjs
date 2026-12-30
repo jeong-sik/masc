@@ -1,0 +1,143 @@
+const api=require("node:module").createRequire(process.cwd()+"/dashboard/package.json")("playwright")
+const assert=require("node:assert/strict"),fs=require("node:fs/promises"),path=require("node:path")
+const out=process.argv[2],address=process.argv[3],wait=require("node:timers/promises").setTimeout
+const lines=require("node:readline").createInterface({input:process.stdin})
+const it=lines[Symbol.asyncIterator]()
+const modules=["/air_screen.mjs","/frame.mjs","/layers.mjs","/art.js","/director.mjs","/booth.mjs"]
+const report={source:process.env.SOURCE,browsers:{},checks:[],failures:[]}
+const persist=()=>fs.writeFile(path.join(out,"screens.json"),JSON.stringify(report,null,2)+"\n")
+async function run(browser,engine,mode,delay,trial,side){
+ const ctx=await browser.newContext({locale:"ko-KR",viewport:{width:1440,height:940},serviceWorkers:"block"})
+ const sample={engine,mode,delay,trial,side,millis:[],denied:[],errors:[],sockets:[],files:[]}
+ report.checks.push(sample)
+ try{
+  process.stdout.write("start\n")
+  assert.equal((await it.next()).value,"ok")
+  let closing=false,stamp
+  ctx.setDefaultTimeout(13000)
+  await ctx.addInitScript(()=>{
+    window.starts=0
+    const start=AudioBufferSourceNode.prototype.start
+    AudioBufferSourceNode.prototype.start=function(){
+       window.starts++;return start.apply(this,arguments)
+    }
+    const play=HTMLMediaElement.prototype.play
+    HTMLMediaElement.prototype.play=function(){
+       window.starts++;return play.apply(this,arguments)
+    }
+    window.addEventListener("click",ev=>{
+      if(ev.target.closest("#air-screen"))window.chosen=performance.now()
+    },true)
+    function observe(){
+      const screen=document.getElementById("studio-screen")
+      if(screen&&!screen.hidden&&screen.getAttribute("aria-label")&&screen.getBoundingClientRect().width>0){
+        const probe=document.createElement("canvas")
+        probe.width=48;probe.height=27
+        const pen=probe.getContext("2d")
+        pen.drawImage(screen,0,0,48,27)
+        const data=pen.getImageData(0,0,48,27)
+        const colors=new Set(new Uint32Array(data.data.buffer)).size
+        if(colors>12){
+          const when=performance.now()
+          window.first={ms:when-(window.chosen||0),when,clicked:window.chosen||null,
+            width:screen.width,height:screen.height,colors,label:screen.getAttribute("aria-label")}
+          requestAnimationFrame(()=>window.first.next=performance.now())
+          return
+        }
+      }
+      requestAnimationFrame(observe)
+    }
+    requestAnimationFrame(observe)
+  })
+  await ctx.route("**/*",async route=>{
+    const req=route.request(),u=new URL(req.url()),name=u.pathname
+    if(u.origin!==address||req.method()!=="GET"||name.startsWith("/studio/")){
+       sample.denied.push([u.origin===address,name,req.method()])
+       return route.abort()
+    }
+    if(name==="/studio_watch.js"){
+      const file=process.cwd()+"/"+(side==="before"?"prior/":"")+"addons/radio/site"+name
+      sample.hash=require("node:crypto").createHash("sha256").update(await fs.readFile(file)).digest("hex")
+      return route.fulfill({status:200,path:file,contentType:"text/javascript"})
+    }
+    if(modules.includes(name)||["/station","/on-air"].includes(name)){
+      const e=[name,Math.round(performance.now()-stamp)]
+      sample.millis.push(e)
+      if(modules.includes(name))sample.files.push(name)
+      if(delay)await wait(delay)
+      e.push(Math.round(performance.now()-stamp))
+      if(mode==="denied"&&name==="/art.js")return route.fulfill({status:503,body:""})
+    }
+    if(!closing)await route.continue().catch(e=>{if(!closing)throw e})
+  })
+  const page=await ctx.newPage()
+  page.on("websocket",socket=>sample.sockets.push(new URL(socket.url()).pathname))
+  page.on("pageerror",e=>sample.errors.push(e.message.slice(0,250)))
+  const query=mode==="mini"?"&mini=1&video=auto":mode==="manual"||mode==="audio"?"":"&video=auto"
+  stamp=performance.now()
+  await page.goto(address+"/?ch=main"+query,{waitUntil:"domcontentloaded"})
+  sample.hints=await page.evaluate(()=>Boolean(document.createElement("link").relList.supports?.("modulepreload")))
+  if(mode==="manual"){
+    await page.waitForSelector("#air-screen:visible")
+    await page.waitForFunction(()=>performance.getEntriesByType("resource").some(x=>new URL(x.name).pathname==="/on-air"&&x.responseEnd>0))
+    assert.equal(sample.files.length,0)
+    await page.click("#air-screen")
+  }
+  if(["manual","auto"].includes(mode)){
+    await page.waitForFunction(()=>window.first?.next>0)
+    sample.screen=await page.evaluate(()=>window.first)
+    assert.equal(sample.screen.width,1920)
+    assert.equal(sample.screen.height,1080)
+    assert.equal(Boolean(sample.screen.clicked),mode==="manual")
+    assert.deepEqual([...sample.files].sort(),[...modules].sort())
+    if(trial===0&&mode==="auto")await page.screenshot({path:path.join(out,[engine,side,delay].join("-")+".png")})
+    await page.click("#air-screen")
+    await page.waitForSelector("#studio-screen",{state:"hidden"})
+  }else if(mode==="denied"){
+    await page.waitForSelector("#studio-message:visible")
+    await page.waitForSelector("#air-screen[aria-pressed=false]:visible")
+    sample.message=await page.textContent("#studio-message")
+    assert(sample.message)
+    assert.equal(await page.isVisible("#studio-screen"),false)
+  }else{
+    await page.waitForFunction(()=>performance.getEntriesByType("resource").some(x=>new URL(x.name).pathname==="/on-air"&&x.responseEnd>0))
+    await wait(200)
+    assert.equal(sample.files.length,0)
+    assert.equal(await page.isVisible("#studio-screen"),false)
+  }
+  sample.started=await page.evaluate(()=>window.starts)
+  assert.equal(sample.started,0)
+  assert.deepEqual(sample.sockets,[])
+  assert.deepEqual(sample.denied,[])
+  assert.deepEqual(sample.errors,[])
+  sample.ok=true
+  closing=true
+ }catch(e){
+  sample.failure=e.stack.slice(0,700)
+  report.failures.push([engine,mode,delay,trial,side,sample.failure])
+ }finally{
+   await ctx.close()
+   console.error(engine,mode,delay,trial,side,sample.screen?.ms||"-",sample.ok||sample.failure)
+   await persist()
+ }
+}
+async function main(){
+ try{
+  for(const engine of ["chromium","firefox","webkit"]){
+    const browser=await api[engine].launch()
+    report.browsers[engine]=browser.version()
+    try{
+      for(const delay of [750,0])for(let trial=0;trial<3;trial++){
+       for(const mode of ["auto","manual"])for(const side of ((trial+Number(!delay)+Number(mode==="auto"))%2?["before","after"]:["after","before"])){
+         await run(browser,engine,mode,delay,trial,side)
+         if(report.failures.length>=6)throw Error("Six failed visits")
+       }
+      }
+      for(const mode of ["audio","mini","denied"])await run(browser,engine,mode,0,0,"after")
+    }finally{await browser.close()}
+  }
+  assert.equal(report.checks.length,81)
+  assert.deepEqual(report.failures,[])
+ }finally{await persist();lines.close()}
+}
+main().catch(err=>{console.error(err);process.exitCode=1})

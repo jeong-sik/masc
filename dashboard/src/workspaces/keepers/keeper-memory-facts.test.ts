@@ -130,7 +130,7 @@ describe('Keeper memory fact tables', () => {
     const { view, table } = await openTab('일반 기억')
 
     expect(cells(table, 'Claim').map((cell) => cell.textContent?.trim())).toEqual(['seen last', 'seen between', 'seen first'])
-    expect(table.querySelector('th[aria-sort="descending"]')?.textContent).toContain('마지막 확인')
+    expect(table.querySelector('th[aria-sort="descending"]')?.textContent).toContain('최근 기록')
     expect(await view.findByText('archived 0 · observations 0')).toBeTruthy()
   })
 

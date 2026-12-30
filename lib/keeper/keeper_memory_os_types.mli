@@ -11,9 +11,10 @@ val wire_field_origin : string
 val wire_field_basis : string
 val wire_field_derivations : string
 
-(** Write times of a current fact as the librarian prompt shows them: when the
-    fact was first recorded and when the same claim bytes were last recorded
-    again. *)
+(** Memory record times as the librarian prompt shows them. Corrections
+    can inherit an earlier first record. Consolidation without fresh evidence
+    can also retain an earlier last record. Neither time dates the event
+    described by the claim. *)
 val wire_field_first_seen : string
 val wire_field_last_seen : string
 
@@ -279,9 +280,9 @@ val wire_field_kind : string
 val origin_kind_to_string : origin_kind -> string
 
 (** A single semantic claim extracted from conversation history.
-    [first_seen] insertion (authoritative, preserved across re-upsert);
-    [last_seen] most recent re-observation of the same claim bytes. A
-    re-observation is not a strength signal. *)
+    [first_seen] is the first record in the claim's lineage. [last_seen]
+    is the memory observation time, which can be inherited if the claim
+    carries no fresh evidence. Re-observation does not measure confidence. *)
 type fact =
   { claim : string
   ; category : category

@@ -190,11 +190,13 @@ export function checkDraft(
       timestampToleranceSeconds: draft.tolerance,
       eventKey: '',
       conditions: draft.conditions,
+      turnContext: draft.turnContext,
     },
     installation?.bindings ?? [],
     null,
   )
-  if (!checked.ok) return refuse(checked.error, direction === 'inbound' && draft.conditions.length > 0)
+  if (!checked.ok) return refuse(checked.error, direction === 'inbound' &&
+    (draft.conditions.length > 0 || draft.turnContext.kind !== 'none'))
   const { webhookId, spec } = checked.value
 
   if (choice.signalKind !== undefined) {

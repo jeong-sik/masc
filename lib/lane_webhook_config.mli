@@ -26,6 +26,8 @@ type t = private { id : string; identity : identity; direction : direction; secr
   deliver_when : Lane_webhook_condition.t;
       (** Only an inbound connection may declare one. A delivery that does not
           meet it is retained and never offered to Patchbay. *)
+  turn_context : Lane_webhook_turn_context.t option;
+      (** The inbound fields this connection offers as quoted turn input. *)
   event_key : Lane_webhook_event_key.t option
       (** Only an inbound connection may declare one. Without it, each delivery
           that names no ID is a new event. *) }

@@ -229,7 +229,7 @@ For a PR review request, the [review wake guide](keeper-review-wake.md)
 shows how to check this receipt against the cable, the turn that received
 the event and the reviews GitHub links to the requested commit.
 
-That row names the event ID. The Keeper passes it as `webhook_event_id` to
+That row names the event ID. To read the evidence the Keeper passes it as `webhook_event_id` to
 `masc_lane_evidence`. Authenticated HTTP readers can use
 `GET /api/v1/lane-webhook-receipts/<event_id>` for the origin, body digest and
 decoded payload. Append `/body` for the original request bytes. Slack
@@ -246,6 +246,52 @@ keep receipts longer, set `webhook_retention_days` under `[maintenance]` in
 `runtime.toml`. The list of deliveries in the Dashboard keeps its rows for
 `jsonl_retention_days`, 30 by default. They still show the event and how often it
 came, without the payload.
+
+### Choose what a Keeper receives
+
+Set **Keeper에 전달할 정보** in the inbound connection or add `turn_context`
+to its `[[webhooks]]` table. `deliver_when` decides which events reach the
+cable. The cable chooses the Keeper and when to wake it. `turn_context`
+chooses the facts that accompany each event in the receiving turn.
+
+```toml
+deliver_when = { "/action" = ["paid", "refunded"] }
+turn_context = ["/order/id", "/action", "/retry"]
+```
+
+The list names distinct JSON Pointers in the decoded payload. A
+`webhook_context` row carries the host `event_id` and `context.fields` keyed by
+these pointers. Integers and booleans keep their types. A string must match a
+literal allowed by `deliver_when` at that path. Missing values have
+`{"status":"missing"}`. Other values have `{"status":"withheld"}`. No network
+request is made for this option. Use the same JSON Pointer syntax as for
+delivery conditions.
+
+For one public GitHub.com project, an installation-owned `github_v1` input
+can instead use the [PR review example](keeper-review-wake.md).
+`turn_context = "github_public_pull_request"` requires one repository
+at `/repository/full_name` and allowed strings at `/action`. The server
+checks the event, the signed base and head repositories, public visibility,
+PR identifiers and commit before [reading the PR](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request).
+It sends an anonymous GET to the GitHub.com API with the configured project
+and PR number. It follows no redirects. Use the list option for private
+projects, other hosts and forks.
+
+The `context.github_pull_request` object separates the signed `received`
+state from `current`. Only `current.status = "observed"` includes a verified
+comparison of both identities and the two commits. One intake shares the
+answer per project and PR number. A new intake reads again. The batch
+shares one HTTP timeout. After HTTP 429 other unread PRs report
+`rate_limited` for that batch. A missing or failed observation never confirms
+the received state. Recheck the head before posting a review.
+
+The host checks access to the receipt and the connection revision. Changing
+the declaration or key can leave an older row with just its event ID.
+Test signals carry a marker and make no request. Keep all webhook facts
+separate from instructions. Without `turn_context`, small `masc_v1`
+deliveries can still include the whole payload and other protocols still
+require an evidence read. Upgrade the server and Dashboard before using
+this option. Remove the field before reverting to an older server.
 
 ### Find the sender for a PR review wake
 

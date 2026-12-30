@@ -646,7 +646,21 @@ let check_mention_visibility ~base_path ~operator ~person ~workspace ~admin ~wor
   Channels.close app;
   check bool "closing the app removes the report" true (reports (get "" admin) = `Null)
 
-let check_github_reviews ~send ~url ~key ~admin ~await ~queued =
+let row_of ?webhooks ~base_path ~reader ~held_by event =
+  let stimulus = match List.find_opt (fun (stimulus : Keeper_event_queue.stimulus) ->
+      match stimulus.payload with
+      | Keeper_event_queue.Patchbay_event routed -> String.equal routed.pe_event_id event
+      | _ -> false) (Keeper_registry_event_queue.snapshot_result ~base_path held_by |> ok Fun.id
+         |> Keeper_event_queue.to_list) with
+    | Some stimulus -> stimulus
+    | None -> fail "the delivery is not in the Keeper's queue" in
+  let meta = Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name",`String reader; "trace_id",`String ("trace-" ^ reader)]) |> ok Fun.id in
+  match Keeper_world_observation.pending_board_event_of_stimulus ?webhooks ~base_path ~meta stimulus with
+  | Ok (Some { event_kind = Work_event { sentence; received; _ }; _ }) -> sentence, received
+  | Ok (Some _ | None) | Error _ -> fail "the delivery did not become a work row"
+
+let check_github_reviews ~base_path ~target ~stranger ~change_context ~send ~url ~key ~admin ~await ~queued =
   let open Yojson.Safe.Util in
   let post ?(github_event="pull_request") delivery_id body =
     let headers = wire ~github_event Config.Github_v1 ~key ~delivery_id ~body ~timestamp:0 in
@@ -654,13 +668,22 @@ let check_github_reviews ~send ~url ~key ~admin ~await ~queued =
     check int "retain signed GitHub delivery" 202 status;
     let receipt = Yojson.Safe.from_string bytes in
     member "event_id" receipt |> to_string, member "state" receipt |> to_string in
-  let payload ?(repo="team/project") ?(state="open") ?(draft=`Bool false) action =
+  let original = String.make 40 'a' and advanced = String.make 40 'b' in
+  let repo name is_private =
+    `Assoc ["full_name", `String name; "id", `Int 711; "private", `Bool is_private] in
+  let project = "team/project" in
+  let pr ?(number=8) ?(id=813) ?(source=project) ?(is_private=false) ?(state="open")
+      ?(head=original) ?(draft=`Bool false) () =
+    `Assoc ["number", `Int number; "id", `Int id; "draft", draft; "state", `String state;
+            "title", `String "UNTRUSTED"; "body", `String "UNTRUSTED";
+            "base", `Assoc ["repo", repo project is_private];
+            "head", `Assoc ["repo", repo source is_private; "sha", `String head]] in
+  let payload ?(number=8) ?(repo=project) ?state ?draft ?(is_private=false) action =
+    let head = if action = "synchronize" then advanced else original in
+    let repository = `Assoc ["full_name", `String project; "id", `Int 711; "private", `Bool is_private] in
     Yojson.Safe.to_string (`Assoc [
-      "action", `String action;
-      "repository", `Assoc ["full_name", `String "team/project"];
-      "pull_request", `Assoc [
-        "number", `Int 8; "draft", draft; "state", `String state;
-        "head", `Assoc ["repo", `Assoc ["full_name", `String repo]]]]) in
+      "action", `String action; "number", `Int number; "repository", repository;
+      "pull_request", pr ~number ~is_private ~source:repo ~head ?state ?draft ()]) in
   let kept = [
     "edited", payload "edited";
     "draft", payload ~draft:(`Bool true) "review_requested";
@@ -685,7 +708,94 @@ let check_github_reviews ~send ~url ~key ~admin ~await ~queued =
   await (fun () -> List.length (queued ()) >= List.length expected);
   check (list string) "only matching signed events reach the Keeper, once each"
     (List.sort String.compare expected)
-    (List.map (fun (event, _, _) -> event) (queued ()) |> List.sort String.compare)
+    (List.map (fun (event, _, _) -> event) (queued ()) |> List.sort String.compare);
+  let first = List.hd expected in
+  let read batch reader event =
+    snd (row_of ~webhooks:batch ~base_path ~reader ~held_by:target event) in
+  let context batch event =
+    match read batch target event with
+    | Some { content = Facts json; writers } ->
+        check string "the context belongs to this delivery" event (member "event_id" json |> to_string);
+        check bool "projected facts retain outside provenance" true
+          (List.mem Outside_text_laws.Unknown_writer writers);
+        member "context" json
+    | _ -> fail "no structured delivery for the selected Keeper" in
+  let pull batch event = context batch event |> member "github_pull_request" in
+  let calls = ref [] in
+  let get ~url =
+    calls := url :: !calls;
+    Some (200, Yojson.Safe.to_string (pr ~head:advanced ~state:"closed" ())) in
+  let batch = Lane_webhook_turn_input.batch ~get () in
+  check bool "a copied queue row gives no access" true (Option.is_none (read batch stranger first));
+  check (list string) "no lookup before authorization" [] !calls;
+  List.iter2 (fun event action ->
+    let facts = pull batch event in
+    check string "keep the action of each distinct delivery" action (member "action" facts |> to_string);
+    check string "preserve the requested commit"
+      (if action = "synchronize" then advanced else original)
+      (member "received" facts |> member "head" |> to_string);
+    let current = member "current" facts in
+    check string "a now closed PR is still reported" "closed" (member "state" current |> to_string);
+    check string "later head, distinct from the delivery" advanced (member "head" current |> to_string);
+    check bool "compare each request with that same observation" (action = "synchronize")
+      (member "same_head" current |> to_bool);
+    check bool "never pass the complete PR" true
+      (not (String_util.contains_substring (Yojson.Safe.to_string facts) "UNTRUSTED")))
+    expected eligible;
+  check (list string) "one fixed-origin public lookup for the batch"
+    ["https://api.github.com/repos/team/project/pulls/8"] !calls;
+  let current response =
+    let batch = Lane_webhook_turn_input.batch ~get:(fun ~url:_ -> response) () in
+    member "current" (pull batch first) in
+  check string "a new intake re-reads, even after a prior success" "unavailable"
+    (current (Some (429, "UNTRUSTED")) |> member "status" |> to_string);
+  check string "malformed responses do not produce current facts" "invalid_response"
+    (current (Some (200, "{")) |> member "status" |> to_string);
+  check string "missing PR data cannot substitute for an open PR" "invalid_response"
+    (current (Some (200, "{}")) |> member "status" |> to_string);
+  check string "a network failure cannot stand for open" "unavailable"
+    (current None |> member "status" |> to_string);
+  check string "do not trust an answer with a different immutable identity" "identity_mismatch"
+    (current (Some (200, Yojson.Safe.to_string (pr ~id:991 ()))) |> member "status" |> to_string);
+  check string "a draft on the current head is visible" "observed"
+    (current (Some (200, Yojson.Safe.to_string (pr ~draft:(`Bool true) ()))) |> member "status" |> to_string);
+  check bool "GitHub can turn a PR into a draft" true
+    (current (Some (200, Yojson.Safe.to_string (pr ~draft:(`Bool true) ()))) |> member "draft" |> to_bool);
+  let forbidden = Lane_webhook_turn_input.batch ~get:(fun ~url:_ -> fail "no outside lookup") () in
+  let observe ?github_event id body =
+    let event, _ = post ?github_event id body in
+    await (fun () -> List.exists (fun (eid,_,_) -> String.equal event eid) (queued ()));
+    event in
+  List.iter (fun event ->
+      check string "a header or private receipt cannot request a public lookup" "invalid_source"
+        (pull forbidden event |> member "status" |> to_string))
+    [observe ~github_event:"ping" "wrong-header" (payload "opened");
+     observe "not-public" (payload ~is_private:true "opened")];
+  let another = observe "other-number" (payload ~number:9 "opened") in
+  let limited = Lane_webhook_turn_input.batch ~get:(fun ~url ->
+      check string "no call for another PR after a rate limit"
+        "https://api.github.com/repos/team/project/pulls/8" url;
+      Some (429, "UNTRUSTED")) () in
+  check int "HTTP failure belongs to the attempted lookup" 429
+    (pull limited first |> member "current" |> member "http_status" |> to_int);
+  check string "the other PR retains its facts without a fabricated HTTP result" "rate_limited"
+    (pull limited another |> member "current" |> member "status" |> to_string);
+  let changed = Lane_webhook_turn_input.batch ~get:(fun ~url:_ ->
+      change_context {|turn_context=["/number","/action","/pull_request/draft","/pull_request/title","/missing"]|};
+      Some (200, Yojson.Safe.to_string (pr ()))) () in
+  check bool "a binding replaced during the lookup cannot expose the old facts" true
+    (Option.is_none (read changed target first));
+  let batch = Lane_webhook_turn_input.batch ~get:(fun ~url:_ -> fail "local projection") () in
+  check bool "changing a binding cannot reinterpret an old receipt" true
+    (Option.is_none (read batch target first));
+  let event = observe "local" (payload "reopened") in
+  let fields = member "fields" (context batch event) in
+  check int "number remains an integer" 8 (member "/number" fields |> to_int);
+  check string "one of the declared values" "reopened" (member "/action" fields |> to_string);
+  check bool "false remains boolean" false (member "/pull_request/draft" fields |> to_bool);
+  check string "no free text from outside" "withheld"
+    (member "/pull_request/title" fields |> member "status" |> to_string);
+  check string "absence is distinct" "missing" (member "/missing" fields |> member "status" |> to_string)
 
 let check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path =
   let installation,port,protocol_id = match protocol with
@@ -744,7 +854,9 @@ secret_name="test-signature"
 sources=[]
 |} installation manifest binding protocol_id (optional ^ condition) port in
     let declaration_path = Filename.concat directory (installation ^ ".toml") in
-    write declaration_path (declaration "");
+    let change_context setting = write declaration_path (declaration (setting ^ "\n")) in
+    if protocol = Config.Github_v1 then change_context {|turn_context="github_public_pull_request"|}
+    else write declaration_path (declaration "");
     let secret = List.fold_left Filename.concat (Workspace.masc_dir config)
       [Keeper_secret_projection.secrets_dirname;"lane-webhooks";installation;binding;"test-signature"] in
     let replace_key key =
@@ -781,7 +893,7 @@ sources=[]
     let body = body_for protocol id payload in
     let now = int_of_float (Time_compat.now ()) in
     if protocol = Config.Github_v1 then
-      check_github_reviews ~send ~url ~key ~admin:(Masc_test_rbac_fixture.admin_headers fx)
+      check_github_reviews ~base_path ~target ~stranger ~change_context ~send ~url ~key ~admin:(Masc_test_rbac_fixture.admin_headers fx)
         ~await:(await clock) ~queued:(fun () -> Masc_test_deps.queued_patchbay_events ~base_path ~keeper_name:target)
     else if protocol = Config.Cloudevents_v1 then
       check_cloud ~config ~send ~url ~key ~admin:(Masc_test_rbac_fixture.admin_headers fx)
@@ -938,25 +1050,13 @@ sources=[]
      | _ -> fail "only the Keeper the cable delivered to reads the signed body");
     (* The turn the row opens already holds what that read answers, and only
        for a Keeper the read would answer. *)
-    let row_of ~reader ~held_by event =
-      let stimulus = match List.find_opt (fun (stimulus : Keeper_event_queue.stimulus) ->
-          match stimulus.payload with
-          | Keeper_event_queue.Patchbay_event routed -> String.equal routed.pe_event_id event
-          | _ -> false) (Keeper_registry_event_queue.snapshot_result ~base_path held_by |> ok Fun.id
-             |> Keeper_event_queue.to_list) with
-        | Some stimulus -> stimulus
-        | None -> fail "the delivery is not in the Keeper's queue" in
-      let meta = Masc_test_deps.meta_of_json_fixture
-          (`Assoc ["name",`String reader; "trace_id",`String ("trace-" ^ reader)]) |> ok Fun.id in
-      match Keeper_world_observation.pending_board_event_of_stimulus ~base_path ~meta stimulus with
-      | Ok (Some { event_kind = Work_event { sentence; received; _ }; _ }) -> sentence, received
-      | Ok (Some _ | None) | Error _ -> fail "the delivery did not become a work row" in
+    let row_of = row_of ~base_path in
     (match protocol, read_tool target, row_of ~reader:target ~held_by:target event_id with
-     | Config.Masc_v1, Tool_result.Completed result, (_, Some received) ->
+     | Config.Masc_v1, Tool_result.Completed result, (_, Some { content = Body text; writers }) ->
          check bool "the row carries what the tool answers" true
-           (Yojson.Safe.from_string received.Keeper_world_observation.quoted_text = result.data);
+           (Yojson.Safe.from_string text = result.data);
          check (list string) "and names the writers that answer names" arrived_at
-           (named received.quoted_writers)
+           (named writers)
      | Config.Masc_v1, _, _ -> fail "the row of the cable's Keeper lacks the webhook"
      | _, _, (_, received) ->
          check bool "an outside service's body stays behind the tool" true (Option.is_none received));

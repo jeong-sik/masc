@@ -370,7 +370,10 @@ tool result of a running turn.
 Connect GitHub's `pull_request` webhook directly to an inbound `github_v1`
 connection. Choose actions, repository and draft status in
 [`deliver_when`](docs/guides/lane-webhooks.md#deliver-only-some-events).
-Choose the receiving Keeper and wake mode in Patchbay.
+Choose the receiving Keeper and wake mode in Patchbay. Set
+[`turn_context`](docs/guides/lane-webhooks.md#choose-what-a-keeper-receives)
+to pass selected fields or compare the received commit with the current
+state of a public GitHub.com PR before the Keeper reads the request.
 [Trace a PR delivery (Korean)](docs/guides/keeper-review-wake.md) by its
 `X-GitHub-Delivery` ID to check which turn received it and which reviews
 GitHub recorded for that commit.

@@ -2,6 +2,7 @@
 
 import type { WebhookIdentity, WebhookProtocol } from '../runtime/addon-inputs'
 import type { ConditionDraft } from '../runtime/webhook-condition'
+import type { ContextDraft } from '../runtime/webhook-turn-context'
 import {
   freeWebhookPort,
   generateBridgeToken,
@@ -101,6 +102,7 @@ export interface WizardDraft {
   readonly port: string
   readonly tolerance: string
   readonly conditions: readonly ConditionDraft[]
+  readonly turnContext: ContextDraft
   readonly identity: WebhookIdentity
   readonly destination: string
   readonly signalArg: string
@@ -187,6 +189,7 @@ export function newDraft(choice: WizardTriggerChoice, installation: WebhookDecla
     notice: null,
     identity: lockedIdentity(installation) ?? { kind: 'installation' },
     conditions: [],
+    turnContext: { kind: 'none' },
     customSender: false,
     groupInPort: 'dispatch_one',
     outboundEvent: 'turn_closed',

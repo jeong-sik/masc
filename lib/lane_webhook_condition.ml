@@ -13,6 +13,12 @@ let always = []
 let is_always = function [] -> true | _ :: _ -> false
 let pointers clauses = List.map (fun clause -> clause.pointer) clauses
 
+let allowed_strings clauses path =
+  match List.find_opt (fun c -> String.equal (Json_pointer.to_string c.pointer) path) clauses with
+  | Some { predicate = Exact s; _ } -> [s]
+  | Some { predicate = One_of values; _ } -> values
+  | Some { predicate = (Boolean _ | Compare _); _ } | None -> []
+
 (* The Dashboard reads the declaration and sends it back when another
    field changes. Its JSON numbers must represent the threshold exactly. *)
 let max_threshold = (1 lsl 53) - 1

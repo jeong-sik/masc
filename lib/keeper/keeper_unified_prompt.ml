@@ -978,7 +978,7 @@ let event_entry (event : Keeper_world_observation.pending_board_event) =
   | Keeper_world_observation.External_attention counterpart ->
     Outside_text_laws.Embedded counterpart.writers
   | Keeper_world_observation.Work_event { received = Some quoted; _ } ->
-    Outside_text_laws.Embedded quoted.quoted_writers
+    Outside_text_laws.Embedded quoted.writers
   | Keeper_world_observation.Delegate_completed answer ->
     Outside_text_laws.Carried_row answer.dc_writers
   | Keeper_world_observation.Board_post_created _ | Keeper_world_observation.Board_post_updated _
@@ -1417,17 +1417,19 @@ let format_work_event_observations ~retries
    world frame, which marks the turn as holding text of an unknown writer; the
    bodies go into the turn input, which later tool rounds still hold. *)
 let format_webhooks_received (events : Keeper_world_observation.pending_board_event list) =
-  (* One wake can take the whole queue, so the bodies share one budget, counted
-     as they are sent. A body that does not fit is still named by its row in the
-     world frame and read by its event ID. *)
+  (* Only whole bodies compete for quoted body space. Operator-selected
+     facts stay with each admitted event even after another body used it. *)
   let _, rows =
     List.fold_left
-      (fun (used, rows) text ->
-         let row = format_prompt_row [ "webhook", text ] in
-         let used_with_row = used + String.length row in
-         if used_with_row <= quoted_texts_max_bytes
-         then used_with_row, row :: rows
-         else used, rows)
+      (fun (used, rows) -> function
+         | Lane_webhook_turn_input.Facts fields ->
+             used, format_prompt_row ["webhook_context", Yojson.Safe.to_string fields] :: rows
+         | Body text ->
+             let row = format_prompt_row [ "webhook", text ] in
+             let used_with_row = used + String.length row in
+             if used_with_row <= quoted_texts_max_bytes
+             then used_with_row, row :: rows
+             else used, rows)
       (0, [])
       (List.filter_map Keeper_world_observation.webhook_received events)
   in

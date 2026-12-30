@@ -501,13 +501,22 @@ export async function checkWebhookConditions({ page, size, capture, visit }) {
   await draft.getByLabel('참 또는 거짓').selectOption('false', wait)
   await draft.scrollIntoViewIfNeeded(wait)
   await capture(page, 'webhook-conditions-' + size)
+  const repo = await add(3, '/repository/full_name', 'exact')
+  await repo.getByRole('textbox', { name: '비교할 문자열', exact: true }).fill('team/project', wait)
+  const context = form.getByLabel('Keeper에 전달할 정보')
+  await context.selectOption('github_public_pull_request', wait)
+  await context.scrollIntoViewIfNeeded(wait)
+  await capture(page, 'webhook-context-' + size)
   const endpoint = '**/api/v1/lane-addons/declaration/edit'
   await page.route(endpoint, route => route.fulfill({ status: 400, json: { error: 'Preview only' } }))
   const preview = page.waitForRequest(endpoint, wait)
   await form.getByTestId('pb-wiz-submit').click(wait)
   const { change } = (await preview).postDataJSON()
   assert.equal(change.fields.protocol, 'github_v1')
-  assert.deepEqual(change.fields.deliver_when, { '/action': actions, '/pull_request/draft': false })
+  assert.equal(change.fields.turn_context, 'github_public_pull_request')
+  assert.deepEqual(change.fields.deliver_when, {
+    '/action': actions, '/pull_request/draft': false, '/repository/full_name': 'team/project',
+  })
 }
 
 // Follow a real selection as focus moves between the row, another control

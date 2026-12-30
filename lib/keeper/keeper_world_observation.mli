@@ -38,13 +38,8 @@ type attention_mark =
       (** The relevance judgment failed, and the event came without one
           (RFC R4). *)
 
-type quoted_webhook =
-  { quoted_text : string
-  ; quoted_writers : Outside_text_writer.identity list
-  }
-(** What [masc_lane_evidence] answers for a webhook, and whose words it
-    holds: the output the webhook arrived at beside an unknown writer
-    ({!Outside_text_laws.addon_writers}). *)
+type quoted_webhook = Lane_webhook_turn_input.t
+(** Body or selected facts with their outside writer identities. *)
 
 type pending_board_event_kind =
   | Board_post_created of attention_mark
@@ -117,12 +112,8 @@ type pending_board_event_kind =
           [Now] and whose [outcome] is absent). The row is the one sentence
           about the Work: which Task or Goal, what changed, who did it, and
           [outcome] for a deliberation (subject, status and optional text)
-          or a check that supplied a reason. [received]
-          is what [masc_lane_evidence] answers for the webhook the sentence
-          names. Only a [masc_v1] webhook has it; it is absent when this Keeper
-          may not read that webhook, when
-          the read failed, and when it is longer than
-          {!webhook_received_max_bytes}. The row is
+          or a check that supplied a reason. [received] carries only what
+          the recipient and the connection authorize for this turn. The row is
           rendered without the row's id, so the Keeper reads no patchbay
           structure. [wake] is the cable's wake, read back from the queued
           row's urgency: [Now] and [At_tick] rows are reactive input, a
@@ -182,8 +173,8 @@ val is_board_context_event : pending_board_event -> bool
     observations. Answered Ask input alone supplies neither. *)
 
 val is_scheduled_automation_event : pending_board_event -> bool
-val webhook_received : pending_board_event -> string option
-(** The text of the [received] of a {!Work_event}; [None] for every other row. *)
+val webhook_received : pending_board_event -> Lane_webhook_turn_input.content option
+(** The authorized input of a {!Work_event}, absent for every other row. *)
 
 val is_completion_authority_rejection_event : pending_board_event -> bool
 
@@ -470,6 +461,7 @@ val webhook_received_max_bytes : int
     row names its event ID and the Keeper reads it. *)
 
 val pending_board_event_of_stimulus :
+  ?webhooks:Lane_webhook_turn_input.batch ->
   base_path:string ->
   meta:Keeper_meta_contract.keeper_meta ->
   Keeper_event_queue.stimulus ->

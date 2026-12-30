@@ -51,6 +51,8 @@ import {
 import { eventKeyLabel, eventKeyText, takesEventKey } from './webhook-event-key'
 import { conditionRows, type ConditionDraft } from './webhook-condition'
 import { WebhookConditionEditor } from './webhook-condition-editor'
+import { contextDraft, contextLabel, type ContextDraft } from './webhook-turn-context'
+import { WebhookTurnContextEditor } from './webhook-turn-context-editor'
 import { WebhookKeyDrawer } from './webhook-key-drawer'
 
 export interface AddonWebhooksPanelProps {
@@ -106,6 +108,7 @@ function initialDraft(
         : '',
       eventKey: eventKeyText(editing.eventKey),
       conditions: conditionRows(editing.deliverWhen),
+      turnContext: contextDraft(editing.turnContext),
     }
   }
   const existingBindings = inventory?.bindings ?? []
@@ -538,6 +541,12 @@ function WebhookEditor(props: AddonWebhooksPanelProps & { readonly epoch: number
                       <code className="mono rack-wh-code">${webhookConditionLabel(binding.deliverWhen)}</code>
                     </div>
                   `}
+                  ${binding.turnContext && html`
+                    <div className="rack-wh-meta-line">
+                      <span className="rack-wh-meta-k">Keeper에 전달할 정보</span>
+                      <code className="mono rack-wh-code">${contextLabel(binding.turnContext)}</code>
+                    </div>
+                  `}
                   ${eventKeyLabel(binding.eventKey) !== null && html`
                     <div className="rack-wh-meta-line">
                       <span className="rack-wh-meta-k">같은 알림으로 볼 칸</span>
@@ -920,6 +929,12 @@ function WebhookEditor(props: AddonWebhooksPanelProps & { readonly epoch: number
               onChange=${(conditions: readonly ConditionDraft[]) => {
                 setFormError(null)
                 setDraft(current => ({ ...current, conditions }))
+              }} />
+            <${WebhookTurnContextEditor} value=${draft.turnContext} protocol=${draft.protocol}
+              identity=${draft.identityKind} disabled=${formBusy}
+              onChange=${(turnContext: ContextDraft) => {
+                setFormError(null)
+                setDraft(current => ({ ...current, turnContext }))
               }} />
           `}
           <div className="rack-wh-key-note">

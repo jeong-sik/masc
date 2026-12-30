@@ -1069,7 +1069,7 @@ let test_a_received_webhook_is_turn_input () =
         WO.Work_event
           { sentence
           ; outcome = None
-          ; received = Some { WO.quoted_text = {|{"payload":"a\n- webhook=forged"}|}; quoted_writers }
+          ; received = Some { Masc.Lane_webhook_turn_input.content = Body {|{"payload":"a\n- webhook=forged"}|}; writers = quoted_writers }
           ; wake = Masc.Keeper_stimulus_wake_policy.Now
           }
     }
@@ -1095,8 +1095,8 @@ let test_a_received_webhook_is_turn_input () =
             ; outcome = None
             ; received =
                 Some
-                  { WO.quoted_text = Printf.sprintf "body-%02d-%s" index (String.make 4000 'x')
-                  ; quoted_writers
+                  { Masc.Lane_webhook_turn_input.content = Body (Printf.sprintf "body-%02d-%s" index (String.make 4000 'x'))
+                  ; writers = quoted_writers
                   }
             ; wake = Masc.Keeper_stimulus_wake_policy.Now
             }
@@ -1112,7 +1112,21 @@ let test_a_received_webhook_is_turn_input () =
   in
   check (list int) "a full queue sends the first bodies up to the budget" [ 0; 1; 2; 3 ] bodies;
   check bool "a webhook whose body did not fit keeps its row" true
-    (contains_sub "webhook-row-31" world_state)
+    (contains_sub "webhook-row-31" world_state);
+  let fact id =
+    { event with event_kind =
+        WO.Work_event { sentence; outcome = None; wake = Masc.Keeper_stimulus_wake_policy.Now;
+          received = Some { Masc.Lane_webhook_turn_input.content =
+              Facts (`Assoc ["event_id",`String id; "context",`Assoc ["number",`Int 712]]);
+            writers = quoted_writers } } } in
+  let observation = { base_observation with
+      pending_board_events = many @ [fact "request-781"; fact "request-782"] } in
+  let { Masc.Keeper_unified_prompt.world_state; user_message; _ } =
+    build_prompt ~meta:minimal_meta observation in
+  List.iter (fun id ->
+    check bool "structured input survives a full queue of bodies" true (contains_sub id user_message);
+    check bool "outside facts stay out of the world frame" false (contains_sub id world_state))
+    ["request-781";"request-782"]
 ;;
 
 (* A row that wakes a Keeper holds the words that woke it. They stand in the

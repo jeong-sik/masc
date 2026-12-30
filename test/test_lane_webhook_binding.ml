@@ -161,6 +161,33 @@ let test_delivery_condition () = with_declaration (fun ~base_path ~packages:_ ~d
      "repeated alternative", inbound_raw, `Assoc ["/action",`List [`String "open";`String "open"]];
      "outbound", outbound_raw, review])
 
+let test_turn_context_policy () =
+  let condition slug = `Assoc ["/repository/full_name",`String slug;"/action",`String "opened"] in
+  let public = `String "github_public_pull_request" in
+  let installation = `Assoc ["kind",`String "installation"] in
+  let read ?(protocol="github_v1") ?(identity=installation) ?(outgoing=false)
+      ?(delivery=condition "team/project") turn =
+    let fields =
+      if outgoing then ["direction",`String "outbound";"action_id",`String "send";
+                        "destination",`String "https://receiver.example/path"]
+      else ["direction",`String "inbound";"output_id",`String "receive";"deliver_when",delivery] in
+    C.parse (`List [`Assoc (["id",`String "in";"secret_name",`String "signing";
+                           "identity",identity;"protocol",`String protocol;"turn_context",turn] @ fields)]) in
+  let rejected label value = check bool label true (Result.is_error value) in
+  rejected "a delivery may not select the host" (read ~delivery:(condition "example.com/x?url") public);
+  rejected "no implicit public lookup" (read ~protocol:"masc_v1" public);
+  rejected "unknown readers" (read (`String "another_service"));
+  rejected "no selected paths" (read (`List []));
+  rejected "malformed pointer" (read (`List [`String "/id~2"]));
+  rejected "duplicate pointer" (read (`List [`String "/id";`String "/id"]));
+  rejected "outbound" (read ~outgoing:true (`List [`String "/id"]));
+  rejected "no action vocabulary" (read ~delivery:(`Assoc ["/repository/full_name",`String "team/project"]) public);
+  rejected "no destination from a personal key"
+    (read ~identity:(`Assoc ["kind",`String "keeper";"keeper",`String "person"]) public);
+  let parsed = List.hd (read public |> ok) in
+  check bool "installation inventory keeps its lookup"
+    true (Yojson.Safe.Util.member "turn_context" (C.to_json parsed) = public)
+
 let test_integer_condition () =
   let module Condition = Lane_webhook_condition in
   let rule op value = `Assoc ["/status", `String "paid"; "/amount", `Assoc [op, value]] in
@@ -1262,6 +1289,7 @@ let () = run "lane webhook binding" [
   test_case "pending authority continuity" `Quick test_connection_revision;
   test_case "declaration editor and strict config" `Quick test_editor_roundtrip_and_strict_config;
   test_case "a delivery condition reads the payload" `Quick test_delivery_condition;
+  test_case "only an explicit, scoped webhook can read public pull state" `Quick test_turn_context_policy;
   test_case "integer delivery thresholds preserve both types and boundaries" `Quick test_integer_condition;
   test_case "the declared fields name an event" `Quick test_event_key;
   test_case "private credential files" `Quick test_credential_files;

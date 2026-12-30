@@ -27,10 +27,7 @@ type attention_mark =
   | Judged_relevant
   | Unjudged
 
-type quoted_webhook =
-  { quoted_text : string
-  ; quoted_writers : Outside_text_writer.identity list
-  }
+type quoted_webhook = Lane_webhook_turn_input.t
 
 type pending_board_event_kind =
   | Board_post_created of attention_mark
@@ -165,7 +162,7 @@ let is_board_context_event event =
 
 let webhook_received (event : pending_board_event) =
   match event.event_kind with
-  | Work_event { received; _ } -> Option.map (fun quoted -> quoted.quoted_text) received
+  | Work_event { received; _ } -> Option.map (fun quoted -> quoted.Lane_webhook_turn_input.content) received
   | Board_post_created _ | Board_post_updated _ | Board_comment_added _
   | Board_reaction_changed _ | Board_vote_cast _
   | Delegate_completed _ | Ask_answered_row _ | Fork_completed _ | Schedule_due _ | External_attention _
@@ -1080,53 +1077,10 @@ let pending_board_event_of_work ~post_id ~(arrived_at : float) ~sentence ~outcom
   }
 ;;
 
-(* Seven days to 2026-12-22 held 14,242 webhook reads by Keepers: half were
-   564 bytes or less and 99% were 732 or less. *)
-let webhook_received_max_bytes = 4096
+let webhook_received_max_bytes = Lane_webhook_turn_input.max_body_bytes
 
-(* What the Keeper would read by the event ID the sentence names, through the
-   same recipient check. Every failure leaves the row as it was: the ID is
-   still there and the tool says why it cannot be read. *)
-let received_webhook ~base_path ~keeper_name (event : Keeper_event_queue.patchbay_event) =
-  if not (Lane_webhook_ingress_store.is_event_id event.pe_event_id) then None
-  else
-    match
-      Lane_webhook_ingress_store.evidence ~decode:Lane_webhook_wire.payload
-        ~config:(Workspace.default_config base_path)
-        ~access:(Lane_addon_sources.Keeper keeper_name) ~event_id:event.pe_event_id
-    with
-    | Ok None -> None
-    | Ok (Some (row, evidence)) ->
-      (match row.origin.protocol with
-       | Lane_webhook_config.Masc_v1 ->
-         let quoted_text = Yojson.Safe.to_string evidence in
-         if String.length quoted_text <= webhook_received_max_bytes
-         then
-           Some
-             { quoted_text
-             ; quoted_writers =
-                 Outside_text_laws.addon_writers
-                   [ row.origin.installation_id, row.origin.output_id ]
-             }
-         else None
-       (* The protocol says who signed, not who wrote. masc_v1 is signed with a
-          key the operator gave a sender, and such a sender can relay an
-          outsider's words (a call, a text message), so an unknown writer
-          stands beside the output it arrived at. The others arrive from a
-          service outside, and their bodies stay behind the tool: the Librarian
-          reads the turn input whole. *)
-       | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1
-       | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 | Bearer_v1 -> None)
-    | Error unread ->
-      Log.Keeper.emit Log.Warn ~keeper_name
-        (Printf.sprintf "webhook %s could not be read for its work row: %s" event.pe_event_id
-           (Lane_webhook_ingress_store.body_unread_to_string unread));
-      None
-;;
-
-(* The row a patchbay cable delivered. The end of a deliberation or of a
-   check also carries the words it ended with, and a webhook what arrived. *)
 let pending_board_event_of_patchbay_event
+      ~webhooks
       ~base_path
       ~keeper_name
       ~post_id
@@ -1139,7 +1093,8 @@ let pending_board_event_of_patchbay_event
     ~arrived_at
     ~sentence:event.pe_sentence
     ~outcome:event.pe_outcome
-    ~received:(received_webhook ~base_path ~keeper_name event)
+    ~received:(Lane_webhook_turn_input.read webhooks ~base_path ~keeper_name
+                 ~event_id:event.pe_event_id)
     ~wake:(Keeper_stimulus_wake_policy.stimulus_wake_policy_of_urgency urgency)
 ;;
 
@@ -1159,6 +1114,7 @@ let pending_board_event_of_check_run_finish
 ;;
 
 let pending_board_event_of_stimulus
+      ?webhooks
       ~base_path
       ~(meta : keeper_meta)
   (stimulus : Keeper_event_queue.stimulus)
@@ -1242,6 +1198,7 @@ let pending_board_event_of_stimulus
     Ok
       (Some
          (pending_board_event_of_patchbay_event
+            ~webhooks:(match webhooks with Some batch -> batch | None -> Lane_webhook_turn_input.batch ())
             ~base_path
             ~keeper_name:meta.name
             ~post_id:stimulus.post_id

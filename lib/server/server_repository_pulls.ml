@@ -20,7 +20,7 @@ type http_post =
    without touching code, so a GitHub Enterprise host is configuration, not a
    patch. *)
 let default_github_host = "github.com"
-let default_graphql_url = "https://api.github.com/graphql"
+let default_graphql_url = Github_dotcom.rest_api_url ^ "/graphql"
 
 (* GitHub caps a connection page at 100 nodes; asking for the cap keeps a
    repository with fewer than 100 open pull requests at one request. *)
@@ -993,8 +993,6 @@ let lane_addon_github ~now ~http_post ~(config : Workspace.config) : Lane_addon_
 
 (* --- REST requests --- *)
 
-let rest_api_url = "https://api.github.com"
-
 type rest_failure =
   | Reader_not_ready of reader
   | Reader_host_not_github of string
@@ -1023,7 +1021,7 @@ let rest_request ~path ~read ~send =
     match rest_token (read ()) with
     | Error failure -> Error failure
     | Ok token ->
-      send ~url:(rest_api_url ^ path) ~token
+      send ~url:(Github_dotcom.rest_api_url ^ path) ~token
       |> Result.map_error (fun message -> Rest_transport_failed message)
 
 let rest_get ~http_get ~(config : Workspace.config) ~path =

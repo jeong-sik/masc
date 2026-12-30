@@ -370,6 +370,7 @@ let declaration_webhooks_json ~base_path ~can_provision_installation ~can_provis
           "secret_name", `String item.secret_name;
           "timestamp_tolerance_seconds", tolerance;
           "deliver_when", Lane_webhook_condition.to_json item.deliver_when;
+          "turn_context", Option.fold ~none:`Null ~some:Lane_webhook_turn_context.to_json item.turn_context;
           "event_key", Option.fold ~none:(`List []) ~some:Lane_webhook_event_key.to_json item.event_key;
           "credential_status", `String credential_status;
           "can_provision", `Bool can_provision;

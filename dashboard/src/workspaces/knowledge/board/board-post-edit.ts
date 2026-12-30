@@ -1,5 +1,6 @@
 import { useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
-import { graphql, useMutation } from 'react-relay'
+import { graphql } from 'react-relay'
+import { useBoardMutation } from './board-write-config'
 import type { BoardPostEditMutation } from '../../../__generated__/BoardPostEditMutation.graphql'
 import { html } from '../../../lib/html'
 import { isImeComposing } from '../../../lib/keyboard'
@@ -38,7 +39,9 @@ export function BoardPostEdit(props: {
 }) {
   const { current } = props
   const [draft, setDraft] = useState<Draft>(() => ({ base: current, title: current.title, body: current.body }))
-  const [commit, sending] = useMutation<BoardPostEditMutation>(editMutation)
+  const [commit, sending] = useBoardMutation<BoardPostEditMutation>(editMutation, ({ input }) => ({
+    field: 'editBoardPost', id: input.postId,
+  }))
   const { begin, form, clearFailure, notice, confirmedThread } = useBoardAuthorWrite('글 수정', props.onDone)
   const changed = current.revision !== draft.base.revision
   const empty = draft.title.trim() === '' || draft.body.trim() === ''

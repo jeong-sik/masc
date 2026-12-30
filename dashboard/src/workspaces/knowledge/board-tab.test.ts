@@ -66,6 +66,13 @@ function hold(operation: string): () => Promise<void> {
   })
 }
 
+function holdReply(operation: string, data: unknown) {
+  let give = () => {}
+  const pending = new Promise<Response>(resolve => { give = () => resolve(Response.json({ data })) })
+  board.instead.set(operation, () => pending)
+  return () => act(async () => { give(); await pending })
+}
+
 const failing = () => Response.json({ error: 'the Board is away' }, { status: 503 })
 const denied = () => Response.json({ error: 'read refused' }, { status: 403 })
 
@@ -519,6 +526,38 @@ describe('an open post', () => {
     expect(post().queryByRole('button', { name: /^글 번호 복사/ })).toBeNull()
   })
 
+  it('never appends a late comment from a different thread or changes the open draft', async () => {
+    const operation = 'BoardCommentWriteMutation'
+    openBoard([fakePost('p-1'), fakePost('p-2')])
+    await screen.findByText('Body of p-1')
+    const reply = holdReply(operation, { addBoardComment: {
+      __typename: 'BoardCommentAdded',
+      comment: {
+        id: btoa('BoardComment:other'), commentId: 'other', content: 'first draft', parent: null,
+        post: { id: btoa('BoardPost:p-2'), replyCount: 32 }, attachments: [],
+      },
+    } })
+    write(post().getByRole('textbox'), 'first draft')
+    press(submitComment())
+    await waitFor(() => expect(board.variablesOf(operation)).toHaveLength(1))
+    press(list().getByText('Title of p-2'))
+    await screen.findByText('Body of p-2')
+    write(post().getByRole('textbox'), 'second draft')
+    const release = hold('BoardListQuery')
+    await reply()
+    await waitFor(() => expect(board.variablesOf('BoardListQuery')).toHaveLength(2))
+    expect(post().getByText('Body of p-2')).toBeTruthy()
+    expect(draft()).toBe('second draft')
+    expect(board.variablesOf('BoardPostQuery').map(v => v.postId)).toEqual(['p-1', 'p-2'])
+    expect(list().getByText('Title of p-1')).toBeTruthy()
+    expect(list().getByText('Title of p-2')).toBeTruthy()
+    await release()
+    press(list().getByText('Title of p-1'))
+    await screen.findByText('Body of p-1')
+    expect(post().queryByText('first draft', { selector: 'p' })).toBeNull()
+    expect(board.variablesOf(operation)).toHaveLength(1)
+  })
+
   it('stays, with the draft under it, when the answer to a write under another post comes late', async () => {
     openBoard([fakePost('p-1'), fakePost('p-2'), fakePost('p-3')])
     await screen.findByText('Body of p-1')
@@ -851,6 +890,103 @@ describe('an open post', () => {
     expect(comment.reactions).toEqual([])
   })
 
+  it.each([
+    { __typename: 'BoardPostDeleted', deletedId: btoa('BoardPost:p-2') },
+    { __typename: 'BoardPostDeletionPending', goneId: btoa('BoardPost:p-2'), detail: 'storage pending' },
+    { __typename: 'BoardPostDeletionPending', detail: 'missing removal observation' },
+  ])('keeps both rows before Relay can apply an unrelated deletion receipt ($__typename)', async answer => {
+    openBoard([fakePost('p-1'), fakePost('p-2')])
+    await screen.findByText('Body of p-1')
+    const releaseList = hold('BoardListQuery')
+    const releasePost = hold('BoardPostQuery')
+    const operation = 'BoardPostModerationDeleteMutation'
+    board.instead.set(operation, () => Response.json({ data: { deleteBoardPost: answer } }))
+    deleteIt()
+    await waitFor(() => expect(shellToasts.value.at(-1)?.tone).toBe('error'))
+    expect(list().getByText('Title of p-1')).toBeTruthy()
+    expect(list().getByText('Title of p-2')).toBeTruthy()
+    expect(post().getByText('Body of p-1')).toBeTruthy()
+    expect(board.variablesOf(operation)).toHaveLength(1)
+    await releaseList()
+    await releasePost()
+  })
+
+  it('keeps an undecided deletion visible and reports a pending deletion separately', async () => {
+    openBoard([fakePost('p-1'), fakePost('p-2')])
+    await screen.findByText('Body of p-1')
+    const operation = 'BoardPostModerationDeleteMutation'
+    board.instead.set(operation, () => Response.json({
+      data: { deleteBoardPost: { __typename: 'BoardPostDeletionPending', detail: 'decision pending', goneId: null } },
+    }))
+    deleteIt()
+    await waitFor(() => expect(shellToasts.value.at(-1)?.tone).toBe('warning'))
+    expect(list().getByText('Title of p-1')).toBeTruthy()
+    expect(post().getByText('Body of p-1')).toBeTruthy()
+    expect(board.variablesOf(operation)).toHaveLength(1)
+  })
+
+  it.each([
+    { entry: null },
+    { entry: { __typename: 'BoardPost', id: btoa('BoardPost:p-1'), currentVote: 'DOWN', votes: -1 } },
+    { entry: { __typename: 'BoardPost', id: btoa('BoardPost:p-2'), currentVote: 'UP', votes: 7 } },
+  ])('rereads an unconfirmed vote once and never applies the mismatched vote', async ({ entry }) => {
+    openBoard([fakePost('p-1'), fakePost('p-2')])
+    await screen.findByText('Body of p-1')
+    const operation = 'BoardVotesCastMutation'
+    board.instead.set(operation, () => Response.json({
+      data: { castBoardVote: { __typename: 'BoardEntryWritten', entry } },
+    }))
+    const release = hold('BoardPostQuery')
+    press(post().getByRole('button', { name: '추천 0' }))
+    await waitFor(() => expect(board.variablesOf('BoardPostQuery')).toHaveLength(2))
+    expect(shellToasts.value.at(-1)?.tone).toBe('error')
+    const vote = () => post().getByRole('button', { name: '추천 0' }) as HTMLButtonElement
+    expect(vote().getAttribute('aria-pressed')).toBe('false')
+    expect(vote().disabled).toBe(true)
+    await release()
+    await waitFor(() => expect(vote().disabled).toBe(false))
+    expect(board.variablesOf(operation)).toHaveLength(1)
+  })
+
+  it('keeps the old pin until a matching observation arrives and sends only one change', async () => {
+    openBoard([fakePost('p-1')])
+    await screen.findByText('Body of p-1')
+    const operation = 'BoardPostModerationPinMutation'
+    const release = hold('BoardPostQuery')
+    board.instead.set(operation, () => Response.json({
+      data: { setBoardPostPinned: { __typename: 'BoardEntryWritten', entry: {
+        __typename: 'BoardPost', id: btoa('BoardPost:p-1'), pinned: false,
+      } } },
+    }))
+    const pin = () => post().getByRole('button', { name: '고정' }) as HTMLButtonElement
+    press(pin())
+    await waitFor(() => expect(board.variablesOf('BoardPostQuery')).toHaveLength(2))
+    expect(pin().disabled).toBe(true)
+    press(pin())
+    expect(board.variablesOf(operation)).toHaveLength(1)
+    await release()
+    await waitFor(() => expect(pin().disabled).toBe(false))
+  })
+
+  it('rereads once after the result of a toggle cannot be verified, without toggling again', async () => {
+    const row = fakePost('p-1')
+    openBoard([row])
+    await screen.findByText(row.body)
+    const operation = 'BoardReactionsToggleMutation'
+    board.instead.set(operation, () => Response.json({
+      data: { toggleBoardReaction: { __typename: 'BoardEntryWritten', entry: {
+        __typename: 'BoardPost', id: btoa('BoardPost:p-1'), supportedReactionEmojis: ['🔥'],
+        reactions: [{ emoji: '🔥', count: 3, reacted: false }],
+      } } },
+    }))
+    press(post().getByRole('button', { name: '반응 추가' }))
+    press(post().getByRole('button', { name: '🔥' }))
+    await waitFor(() => expect(shellToasts.value.at(-1)?.tone).toBe('error'))
+    expect(post().queryByRole('button', { name: /🔥 3/ })).toBeNull()
+    await waitFor(() => expect(board.variablesOf('BoardPostQuery')).toHaveLength(2))
+    expect(board.variablesOf(operation)).toHaveLength(1)
+  })
+
   it('goes from the list when it is deleted, which it asks about first', async () => {
     openBoard([fakePost('p-1'), fakePost('p-2')])
     await screen.findByText('Body of p-1')
@@ -1083,6 +1219,53 @@ describe('closing a post as its author', () => {
   const button = (name: string) => post().getByRole<HTMLButtonElement>('button', { name })
   const summary = () => post().getByRole<HTMLTextAreaElement>('textbox', { name: '닫는 이유와 결론' })
   const begin = async () => press(await post().findByRole('button', { name: '글 닫기' }))
+
+  it('does not change the newly selected thread when a late close names it', async () => {
+    const original = mine()
+    const next = fakePost('p-next')
+    openBoard([original, next])
+    await begin()
+    write(summary(), 'first decision')
+    const reply = holdReply(close, { closeBoardPost: {
+      __typename: 'BoardEntryWritten', __isBoardEntryWriteResult: 'BoardEntryWritten',
+      entry: { __typename: 'BoardPost', id: btoa('BoardPost:p-next'),
+        closed: { summary: 'first decision' }, successor: null },
+    } })
+    press(button('닫기 확인'))
+    await waitFor(() => expect(board.variablesOf(close)).toHaveLength(1))
+    press(list().getByText(next.title))
+    await post().findByText(next.body)
+    write(post().getByRole('textbox'), 'unfinished reply')
+    const release = hold('BoardListQuery')
+    await reply()
+    await waitFor(() => expect(board.variablesOf('BoardListQuery')).toHaveLength(2))
+    expect(draft()).toBe('unfinished reply')
+    expect(post().getByText(next.body)).toBeTruthy()
+    expect(list().getByText(original.title)).toBeTruthy()
+    expect(list().getByText(next.title)).toBeTruthy()
+    expect(shellToasts.value.at(-1)?.tone).toBe('error')
+    expect(board.variablesOf(close)).toHaveLength(1)
+    await release()
+  })
+
+  it('retains a reopen decision if the receipt still reports a closed post', async () => {
+    const row = mine()
+    row.closed = { closedBy: row.author, summary: 'still closed', successorId: null }
+    openBoard([row], '/knowledge/board/p-mine')
+    press(await post().findByRole('button', { name: '글 다시 열기' }))
+    const reply = holdReply(reopen, { reopenBoardPost: {
+      __typename: 'BoardEntryWritten', __isBoardEntryWriteResult: 'BoardEntryWritten',
+      entry: { __typename: 'BoardPost', id: btoa('BoardPost:p-mine'),
+        closed: { summary: 'still closed' }, successor: null },
+    } })
+    press(button('다시 열기 확인'))
+    await waitFor(() => expect(board.variablesOf(reopen)).toHaveLength(1))
+    await reply()
+    await post().findByRole('alert')
+    expect(button('다시 열기 확인')).toBeTruthy()
+    expect(post().queryByRole('button', { name: '댓글 등록' })).toBeNull()
+    expect(board.variablesOf(reopen)).toHaveLength(1)
+  })
 
   it('closes once, links the next post and allows another comment only after reopening', async () => {
     const original = mine()
@@ -1882,7 +2065,13 @@ describe('files', () => {
   })
 
   it('go with the comment they were added to', async () => {
-    openBoard([fakePost('p-1')])
+    const row = fakePost('p-1')
+    openBoard([row])
+    board.uploaded.set(attachmentId, {
+      __typename: 'Attachment', id: btoa(`Attachment:${attachmentId}`), attachmentId, sha256,
+      url: `/api/v1/attachments/${attachmentId}`, mimeType: image.type, kind: 'IMAGE', bytes: image.size,
+      filename: image.name, origin: 'USER_UPLOAD', retention: 'durable',
+    })
     await screen.findByText('Body of p-1')
     uploads(uploaded)
     attach()
@@ -1893,6 +2082,8 @@ describe('files', () => {
       { input: { content: 'With a file', attachmentIds: [attachmentId] } },
     ]))
     await waitFor(() => expect(post().queryByTestId('attachment-chip')).toBeNull())
+    expect(row.comments[0]?.attachments).toMatchObject([{ attachmentId, filename: image.name }])
+    expect(board.variablesOf('BoardCommentWriteMutation')).toHaveLength(1)
   })
 
   it('hold the comment back when their upload failed', async () => {

@@ -180,7 +180,7 @@ function fetchImplFromCacheConfig(cacheConfig: CacheConfig): typeof fetch | unde
 }
 
 /** `FetchRelayQueryOptions.refusal`, asked about an answer. */
-function refusalOf(cacheConfig: CacheConfig, payload: unknown): ApiError | null {
+function refusalOf(cacheConfig: CacheConfig, payload: unknown, isQuery: boolean): ApiError | null {
   const candidate = cacheConfig.metadata?.refusal
   if (typeof candidate !== 'function' || !isRecord(payload)) return null
   let message: string | null
@@ -192,7 +192,7 @@ function refusalOf(cacheConfig: CacheConfig, payload: unknown): ApiError | null 
     return decodeFailed(`Invalid GraphQL response: ${error instanceof Error ? error.message : String(error)}`)
   }
   if (message === null) return null
-  return { kind: 'server', status: 200, code: 'unreadable', message, retryable: true, body: payload }
+  return { kind: 'server', status: 200, code: 'unreadable', message, retryable: isQuery, body: payload }
 }
 
 function firstForbiddenGraphqlErrorMessage(payload: unknown): string | null {
@@ -379,7 +379,7 @@ function executeGraphqlOperation(
           return
         }
 
-        const refusal = refusalOf(cacheConfig, result.value)
+        const refusal = refusalOf(cacheConfig, result.value, isQuery)
         if (refusal !== null) {
           sink.error(new RelayTransportError(refusal))
           return

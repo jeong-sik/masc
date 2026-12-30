@@ -107,6 +107,7 @@ export function fakeBoard(posts: readonly FakePost[]) {
   const directSends = new Map<string, { readonly post: FakePost, readonly input: Fields }>()
   const board = {
     posts: [...posts],
+    uploaded: new Map<string, Fields>(),
     /** The total the server gives this reader, including posts off this page. */
     credits: new Map<string, number>(),
     /** The Board's files that the server could not read whole. */
@@ -141,6 +142,12 @@ export function fakeBoard(posts: readonly FakePost[]) {
     },
   }
 
+  const attachmentsFor = (ids: unknown): Fields[] => {
+    if (!Array.isArray(ids)) return []
+    const unique = new Set(ids.map(String))
+    return Array.from(unique, attachmentId => board.uploaded.get(attachmentId)
+      ?? { __typename: 'AttachmentUnavailable', attachmentId, detail: 'file unavailable' })
+  }
   const common = (row: Entry): Fields => ({
     ...row,
     authorKarma: board.credits.get(row.author) ?? 0,
@@ -234,6 +241,7 @@ export function fakeBoard(posts: readonly FakePost[]) {
       author: 'operator', title: String(input.title), body: String(input.body), visibility,
       audience: visibility === 'DIRECT' ? { __typename: 'BoardAudienceTargets', targets } : null,
       hearth: typeof input.hearth === 'string' ? input.hearth : null,
+      attachments: attachmentsFor(input.attachmentIds),
     })
     board.posts.unshift(post)
     if (submission && typeof submission.id === 'string') directSends.set(submission.id, { post, input })
@@ -292,6 +300,7 @@ export function fakeBoard(posts: readonly FakePost[]) {
       const parent = post.comments.find((one) => nodeId('BoardComment', one.commentId) === input.parentId)
       const comment = fakeComment(`c-new-${post.comments.length}`, {
         author: 'operator', content: String(input.content), parentId: parent?.commentId ?? null,
+        attachments: attachmentsFor(input.attachmentIds),
         createdAtIso: '2026-12-25T05:00:00Z',
       })
       post.comments.push(comment)

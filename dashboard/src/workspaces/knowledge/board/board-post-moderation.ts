@@ -1,7 +1,8 @@
 /** What an administrator does with a post: keep it at the top, or take it off the Board. */
 
 import { useEffect, useRef, type KeyboardEvent, type RefObject } from 'react'
-import { graphql, useFragment, useMutation } from 'react-relay'
+import { graphql, useFragment } from 'react-relay'
+import { useBoardMutation } from './board-write-config'
 import type { BoardPostModerationDeleteMutation } from '../../../__generated__/BoardPostModerationDeleteMutation.graphql'
 import type { BoardPostModerationPinMutation } from '../../../__generated__/BoardPostModerationPinMutation.graphql'
 import type { BoardPostModeration_post$key } from '../../../__generated__/BoardPostModeration_post.graphql'
@@ -57,15 +58,17 @@ export function BoardPostModeration(props: {
   readonly onAsk: () => void
 }) {
   const { id, pinned } = useFragment(moderationFragment, props.post)
-  const [commit, pinning] = useMutation<BoardPostModerationPinMutation>(pinMutation)
-  const { tellError, tellRefusal } = useBoardWriteFeedback()
+  const [commit, pinning] = useBoardMutation<BoardPostModerationPinMutation>(pinMutation, ({ input }) => ({
+    field: 'setBoardPostPinned', id: input.postId, pinned: input.pinned,
+  }))
+  const { tellError, tellRefusal, confirmedThread } = useBoardWriteFeedback()
   const pin = () => commit({
     variables: { input: { postId: id, pinned: !pinned } },
-    onError: (error) => tellError('고정 변경 실패', error),
+    onError: (error) => tellError('고정 변경 확인 필요', error),
     onCompleted: ({ setBoardPostPinned }) => tellRefusal('고정 변경 실패', setBoardPostPinned),
   })
   return html`
-    <button type="button" className="btn-ghost" disabled=${pinning} onClick=${pin}>${pinned ? '고정 해제' : '고정'}</button>
+    <button type="button" className="btn-ghost" disabled=${!confirmedThread || pinning} onClick=${pin}>${pinned ? '고정 해제' : '고정'}</button>
     <button ref=${props.askButton} type="button" className="kn-btn-danger" aria-expanded=${props.asking} onClick=${props.onAsk}>삭제</button>
   `
 }
@@ -79,8 +82,10 @@ export function BoardPostDeletion(props: {
   readonly onGone: () => void
 }) {
   const { id } = useFragment(moderationFragment, props.post)
-  const [commit, deleting] = useMutation<BoardPostModerationDeleteMutation>(deleteMutation)
-  const { tellError, tellFailure } = useBoardWriteFeedback()
+  const [commit, deleting] = useBoardMutation<BoardPostModerationDeleteMutation>(deleteMutation, ({ input }) => ({
+    field: 'deleteBoardPost', id: input.postId,
+  }))
+  const { tellError, tellFailure, confirmedThread } = useBoardWriteFeedback()
   const dialogRef = useRef<HTMLDivElement>(null)
   const cancelBtnRef = useRef<HTMLButtonElement>(null)
   const wasDeletingRef = useRef(false)
@@ -98,7 +103,7 @@ export function BoardPostDeletion(props: {
   }, [deleting])
   const remove = () => commit({
     variables: { input: { postId: id }, connections: [...props.connections] },
-    onError: (error) => tellError('게시글 삭제 실패', error),
+    onError: (error) => tellError('게시글 삭제 확인 필요', error),
     onCompleted: ({ deleteBoardPost: answer }) => {
       switch (answer.__typename) {
         case 'BoardPostDeleted':
@@ -142,7 +147,7 @@ export function BoardPostDeletion(props: {
         <button
           type="button"
           className="kn-btn-danger"
-          disabled=${deleting}
+          disabled=${!confirmedThread || deleting}
           aria-busy=${deleting}
           onKeyDown=${preventRepeatedEnter}
           onClick=${remove}

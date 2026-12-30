@@ -1,5 +1,6 @@
 import { useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
-import { graphql, useMutation } from 'react-relay'
+import { graphql } from 'react-relay'
+import { useBoardMutation } from './board-write-config'
 import type { BoardEntryWrite_result$key } from '../../../__generated__/BoardEntryWrite_result.graphql'
 import type { BoardPostClosureCloseMutation } from '../../../__generated__/BoardPostClosureCloseMutation.graphql'
 import type { BoardPostClosureReopenMutation } from '../../../__generated__/BoardPostClosureReopenMutation.graphql'
@@ -12,6 +13,15 @@ const closeMutation = graphql`
   mutation BoardPostClosureCloseMutation($input: CloseBoardPostInput!) {
     closeBoardPost(input: $input) {
       ...BoardEntryWrite_result
+      ... on BoardEntryWritten {
+        entry {
+          id
+          ... on BoardPost {
+            closed { summary }
+            successor { postId }
+          }
+        }
+      }
     }
   }
 `
@@ -19,6 +29,15 @@ const reopenMutation = graphql`
   mutation BoardPostClosureReopenMutation($input: ReopenBoardPostInput!) {
     reopenBoardPost(input: $input) {
       ...BoardEntryWrite_result
+      ... on BoardEntryWritten {
+        entry {
+          id
+          ... on BoardPost {
+            closed { summary }
+            successor { postId }
+          }
+        }
+      }
     }
   }
 `
@@ -33,8 +52,12 @@ export function BoardPostClosure(props: {
   readonly closed: boolean
   readonly onDone: () => void
 }) {
-  const [close, closing] = useMutation<BoardPostClosureCloseMutation>(closeMutation)
-  const [reopen, reopening] = useMutation<BoardPostClosureReopenMutation>(reopenMutation)
+  const [close, closing] = useBoardMutation<BoardPostClosureCloseMutation>(closeMutation, ({ input }) => ({
+    field: 'closeBoardPost', id: input.postId, summary: input.summary, successor: input.successorPostId ?? null,
+  }))
+  const [reopen, reopening] = useBoardMutation<BoardPostClosureReopenMutation>(reopenMutation, ({ input }) => ({
+    field: 'reopenBoardPost', id: input.postId,
+  }))
   const [draft, setDraft] = useState<Decision>(() => props.closed
     ? { kind: 'reopen', revision: props.revision }
     : { kind: 'close', revision: props.revision, summary: '', successor: '' })

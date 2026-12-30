@@ -1,7 +1,9 @@
 /** Adds a comment to a post, and to the end of its comments on the screen. */
 
 import { useCallback } from 'react'
-import { graphql, useMutation } from 'react-relay'
+import { currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
+import { graphql } from 'react-relay'
+import { useBoardMutation } from './board-write-config'
 import { ConnectionHandler } from 'relay-runtime'
 import type { BoardCommentWriteMutation } from '../../../__generated__/BoardCommentWriteMutation.graphql'
 
@@ -11,9 +13,13 @@ const writeMutation = graphql`
       __typename
       ... on BoardCommentAdded {
         comment @appendNode(connections: $connections, edgeTypeName: "BoardCommentEdge") {
+          id
           commentId
+          content
+          parent { id }
           createdAt
           post {
+            id
             replyCount
           }
           ...BoardAuthorKarma_entry
@@ -38,15 +44,21 @@ export interface NewComment {
 export type WriteComment = (comment: NewComment) => Promise<string>
 
 /** `postId` is the post's Node id. */
-export function useWriteComment(postId: string): WriteComment {
-  const [commit] = useMutation<BoardCommentWriteMutation>(writeMutation)
+export function useWriteComment(postId: string, onUnknown: () => void): WriteComment {
+  const [commit] = useBoardMutation<BoardCommentWriteMutation>(writeMutation, ({ input }) => ({
+    field: 'addBoardComment', input,
+  }))
   return useCallback(({ content, parentId, attachmentIds }) => new Promise<string>((resolve, reject) => {
+    const epoch = currentSessionEpoch()
     commit({
       variables: {
         input: { postId, parentId, content, attachmentIds: [...attachmentIds] },
         connections: [ConnectionHandler.getConnectionID(postId, 'BoardComments_comments')],
       },
-      onError: reject,
+      onError: error => {
+        if (isEpochCurrent(epoch)) onUnknown()
+        reject(error)
+      },
       onCompleted: ({ addBoardComment: answer }) => {
         switch (answer.__typename) {
           case 'BoardCommentAdded':
@@ -63,5 +75,5 @@ export function useWriteComment(postId: string): WriteComment {
         }
       },
     })
-  }), [commit, postId])
+  }), [commit, onUnknown, postId])
 }

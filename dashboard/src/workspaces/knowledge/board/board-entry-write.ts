@@ -53,7 +53,9 @@ export function useBoardWriteFeedback() {
 
   const tellError = (what: string, error: unknown) => {
     const { kind, message } = apiErrorOf(error)
-    if (kind !== 'epoch_stale') tellFailure(what, message)
+    if (kind === 'epoch_stale' || !isEpochCurrent(epoch)) return
+    tellFailure(what, message)
+    onUncertain(postId)
   }
 
   const tellRefusal = (what: string, result: BoardEntryWrite_result$key, onWritten?: () => void) => {

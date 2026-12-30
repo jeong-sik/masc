@@ -1,0 +1,68 @@
+# 강좌
+
+배우는 사람이 차례로 따라오는 글이다. `<html data-masc-foundation="on">` 과 `<main class="masc-course">` 로 시작한다. 본문 폭이 좁고 글자가 크다.
+
+## 부품
+
+| 할 일 | 쓰는 것 |
+|---|---|
+| 전체 강의에서 지금 자리 | `<ol class="masc-path">`. 끝난 강의는 `<li data-done>`, 지금은 `<li aria-current="step">` |
+| 마치면 할 수 있는 일 | `<section class="masc-aims"><h2>…</h2><ul>…</ul></section>` |
+| 처음 나오는 말 | `<p class="masc-term"><dfn>낱말</dfn>뜻</p>` |
+| 손으로 따라 할 순서 | `<ol class="masc-steps"><li>…</li></ol>` |
+| 본문 옆의 덧붙임 | `<aside class="masc-side">`. 설명할 문단 바로 앞에 둔다. 좁은 화면에서는 본문 안에 들어간다 |
+| 스스로 확인할 문제 | `<div class="masc-quiz">` |
+| 코드, 그림, 차트 | `.masc-code-block`, `.masc-diagram`, `data-masc-chart` |
+
+## 지킬 것
+
+- **구체적인 일로 시작한다.** 수나 이름이 있는 사례를 먼저 보이고, 새 낱말은 그것이 필요해진 자리에서 풀이한다.
+- **목표는 할 수 있는 일로 쓴다.** "이해한다" 대신 "손으로 구한다", "어느 쪽을 쓸지 고른다" 로 쓴다. 문제는 그 목표를 묻는다.
+- **코드 한 덩이에는 새 생각을 하나만 담는다.** 바로 앞뒤 문장에서 무엇이 달라졌는지 말한다. 긴 증명과 실행 기록은 `<details>` 에 넣는다.
+- **그림은 말로 하기 어려운 곳에 쓴다.** 순서, 관계, 크기 차이가 나오면 문단 대신 `<svg>` 나 `data-masc-chart` 로 보인다.
+- **다음 강의에서 할 일** 을 마지막에 한 문장으로 적는다.
+
+## 문제 만들기
+
+`<label>` 마다 바로 뒤에 그 답의 풀이를 `<p data-answer="yes|no">` 로 둔다. 답을 고르면 스크립트 없이 풀이가 열린다.
+
+- 한 문제의 `<input type="radio">` 는 `name` 이 모두 같다. 문제마다 다른 `name` 을 쓴다.
+- 틀린 답은 배우는 사람이 실제로 하는 오해에서 고른다. 풀이는 왜 그렇게 생각하기 쉬운지, 어디서 갈라지는지 말한다.
+- 맞고 틀림을 풀이의 말로도 적는다. 인쇄와 내보낸 파일에는 모든 풀이가 펼쳐져 나오고, 표시 기호는 문서 파일에 남지 않는다.
+- 답을 바로 보이지 않고 생각하게 할 문제는 `<details><summary>답 보기</summary>…</details>` 로 쓴다.
+
+## 예시
+
+짜임새만 가져간다. 월급 자료와 문장은 다른 주제에 옮겨 쓰지 않는다.
+
+```html
+<!DOCTYPE html>
+<html lang="ko" data-masc-foundation="on">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>3강. 평균이 속이는 때</title></head>
+<body>
+<main class="masc-course">
+<ol class="masc-path" aria-label="강의 차례"><li data-done>자료 모으기</li><li data-done>표로 정리하기</li><li aria-current="step">평균과 중앙값</li><li>흩어진 정도</li><li>두 값의 관계</li></ol>
+<header class="masc-hero"><span class="masc-eyebrow">3강</span><h1>평균이 속이는 때</h1><p class="masc-subtitle">다섯 사람의 월급으로 평균과 중앙값이 언제 갈라지는지 봅니다. 덧셈과 나눗셈만 알면 됩니다.</p></header>
+<section class="masc-aims"><h2>이 강의를 마치면</h2><ul><li>평균과 중앙값을 손으로 구합니다.</li><li>자료를 보고 어느 쪽을 쓸지 고릅니다.</li><li>평균만 적힌 기사를 읽고 무엇을 더 물을지 압니다.</li></ul></section>
+<section class="masc-section"><h2>한 사람이 평균을 끌어올립니다</h2>
+<aside class="masc-side">이 자료의 수는 설명하려고 지어낸 것입니다.</aside>
+<p>작은 가게에 다섯 사람이 일합니다. 월급은 차례로 220, 230, 240, 250만 원이고, 사장은 1,060만 원을 가져갑니다.</p>
+<figure data-masc-chart="column"><figcaption>다섯 사람의 월급 (만 원)</figcaption><table><tr><th>사람</th><th>월급</th></tr><tr><td>가</td><td>220</td></tr><tr><td>나</td><td>230</td></tr><tr><td>다</td><td>240</td></tr><tr><td>라</td><td>250</td></tr><tr><td>사장</td><td>1060</td></tr></table></figure>
+<p>평균은 400만 원입니다. 그런데 네 사람은 모두 250만 원 이하입니다. 400만 원을 받는 사람은 이 가게에 없습니다.</p></section>
+<p class="masc-term"><dfn>중앙값</dfn>크기 순서로 늘어놓았을 때 한가운데에 있는 값. 개수가 짝수면 가운데 두 값의 평균을 씁니다.</p>
+<section class="masc-section"><h2>중앙값 구하기</h2>
+<ol class="masc-steps"><li><p><strong>작은 것부터 늘어놓습니다.</strong> 220, 230, 240, 250, 1060</p></li><li><p><strong>개수를 셉니다.</strong> 다섯 개이므로 한가운데는 세 번째입니다.</p></li><li><p><strong>그 값을 읽습니다.</strong> 240입니다. 사장의 월급이 두 배가 되어도 240 그대로입니다.</p></li></ol>
+<div class="masc-code-block"><div class="masc-code-head"><span>직접 해 보기</span><span class="masc-code-lang">python</span></div><pre><code class="language-python">from statistics import mean, median
+
+pay = [220, 230, 240, 250, 1060]
+print(mean(pay), median(pay))  # 400 240</code></pre></div></section>
+<section class="masc-section"><h2>확인해 봅시다</h2>
+<div class="masc-quiz"><p>사장의 월급이 1,060만 원에서 2,060만 원이 되었습니다. 평균과 중앙값은 어떻게 될까요?</p>
+<label><input type="radio" name="q1"> 둘 다 200만 원 오릅니다</label><p data-answer="no">평균만 200만 원 오릅니다. 가운데 사람은 여전히 240만 원을 받습니다.</p>
+<label><input type="radio" name="q1"> 평균은 600만 원, 중앙값은 240만 원</label><p data-answer="yes">맞습니다. 늘어난 1,000만 원을 다섯으로 나누면 200만 원이고, 순서는 바뀌지 않았습니다.</p>
+<label><input type="radio" name="q1"> 둘 다 그대로입니다</label><p data-answer="no">평균은 모든 값을 더해서 구하므로 하나만 커져도 움직입니다.</p></div></section>
+<section class="masc-section"><h2>오늘 배운 것</h2><p>한두 값이 유난히 크거나 작으면 중앙값이 보통 사람에 가깝습니다. 모두 합해야 하는 일, 곧 예산을 짜는 일에는 평균이 맞습니다.</p>
+<div class="masc-callout" data-tone="brass"><p><strong>다음 강의.</strong> 평균이 같은 두 반의 점수가 얼마나 다르게 흩어지는지 봅니다.</p></div></section>
+</main>
+</body></html>
+```

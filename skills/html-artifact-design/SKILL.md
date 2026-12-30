@@ -1,6 +1,6 @@
 ---
 name: html-artifact-design
-description: "Designs self-contained HTML artifacts for keeper_artifact_publish using the MASC @layer masc-foundation design system, inline SVG diagrams, and zero-JS data-masc-chart tables inside a strict sandbox=\"\" iframe. Use when publishing standalone HTML reports, architectures, comparisons, RCAs, or metric dashboards instead of plain paragraphs, and for product or feature pages, slide decks and parallax stories that move with CSS alone; use diagram-in-chat for inline chat mermaid drawings."
+description: "Designs self-contained HTML artifacts for keeper_artifact_publish using the MASC @layer masc-foundation design system, inline SVG diagrams, and zero-JS data-masc-chart tables inside a strict sandbox=\"\" iframe. Use when publishing standalone HTML reports, architectures, comparisons, RCAs, or metric dashboards instead of plain paragraphs, for documents to print or sign, spreadsheets, lessons with quizzes, and for product or feature pages, slide decks and parallax stories that move with CSS alone; use diagram-in-chat for inline chat mermaid drawings."
 ---
 
 # HTML 산출물 시각 설계
@@ -13,6 +13,8 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 | 문서 | 길 |
 |---|---|
 | 지표·표·기록을 읽고 찾는 보고서, 정기 보고 | 이 스킬의 부품으로 쓴다. 대시보드 테마를 따라간다 |
+| 규정·공문·제안서처럼 인쇄하거나 서명하는 글, 명단·재고·예산처럼 찾고 견주는 표 | `references/documents-and-sheets.md` 를 읽고 문서지(`.masc-paper`)나 시트(`.masc-sheet`)로 쓴다 |
+| 강의, 교재, 따라 하기, 익힘 문제 | `references/lessons.md` 를 읽고 강좌(`.masc-course`)로 쓴다 |
 | 첫인상·글꼴·그림이 내용만큼 중요한 페이지 (제품·기능 소개, 이야기, 발표 슬라이드, 포스터) | `design_*` 도구가 있으면 Design Studio에서 그린다. 그릴 때마다 그림과 잰 흠이 돌아와서, 게시하기 전에 보고 고친다. 도구가 없으면 직접 쓴다. 두 길 모두 패럴랙스, 고정 그림, 슬라이더를 쓰기 전에 `references/pages-with-motion.md` 를 읽는다 |
 
 Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다.
@@ -65,7 +67,7 @@ Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다.
 
 ## 3. 보고서의 시각 구조 선택표
 
-소개, 발표, 이야기 페이지는 이 표에서 고르지 않는다. `references/pages-with-motion.md` 를 따른다.
+문서지, 시트, 강좌, 소개, 발표, 이야기 페이지는 이 표에서 고르지 않는다. 0절의 안내를 따른다.
 
 | # | 표현 대상 | 기본 시각 구조 | 핵심 요소 |
 |---|---|---|---|
@@ -75,8 +77,8 @@ Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다.
 | 4 | **사건 타임라인·장애 RCA·로드맵** | `.masc-timeline` + `.masc-step` | 시각/단계별 점 색(`err`→`warn`→`ok`) + 원문 로그·증거는 `<details>` 접이식 |
 | 5 | **정량 추이·분포·비율 차트** | `<figure data-masc-chart="column\|stacked\|bar\|line\|area\|pie\|heatmap">` | 대시보드 프리뷰·다운로드의 자동 SVG 합성 + 원본 데이터 `<details>` (내보낸 PDF와 문서에도 차트와 표가 함께 들어간다) |
 | 6 | **감사·검증·규격 적합성 보고** | 상단 통과율 `.masc-bar` + 판정 테이블 | `PASS`/`WARN`/`FAIL` `.masc-badge`, 실패 항목만 `<details open>`으로 원인 노출 |
-| 7 | **다섹션 탐색형 문서 (No-JS)** | 순수 CSS `:checked` 라디오 탭 + `<details>/<summary>` 아코디언 | `<input type="radio">` + `:checked ~ .panel` 탭 전환 + `<details>/<summary>` 드릴다운 (`<a href="#...">` 앵커 링크는 `srcdoc` iframe이 부모 대시보드 URL로 이동해 프리뷰를 비우므로 사용 금지) |
-| 8 | **형식 증명·이항 관계·상태 머신(FSM)·기술 강의** | `.masc-code-block` + `.masc-diagram` + 성질/전이 `<table>` | `<html lang="ko" data-masc-foundation="on">` 선언, `<pre><code class="language-...">`와 인라인 `<code>`, 짝지은 성질·상태 전이 `<table>`, 테마 안전 인라인 `<svg viewBox>` 또는 `<figure data-masc-chart="...">` |
+| 7 | **다섹션 탐색형 문서 (No-JS)** | `.masc-tabs` + `<details>/<summary>` 아코디언 | `<input type="radio" id>`·`<label for>`·`.masc-tab` 묶음을 차례로 늘어놓는다. 쓰는 법은 `references/documents-and-sheets.md` 의 시트 부분 |
+| 8 | **형식 증명·이항 관계·상태 머신(FSM)** | `.masc-code-block` + `.masc-diagram` + 성질/전이 `<table>` | `<html lang="ko" data-masc-foundation="on">` 선언, `<pre><code class="language-...">`와 인라인 `<code>`, 짝지은 성질·상태 전이 `<table>`, 테마 안전 인라인 `<svg viewBox>` 또는 `<figure data-masc-chart="...">` |
 
 ### SVG 텍스트 가독성 규칙 (다크/라이트 공용)
 
@@ -114,7 +116,7 @@ Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다.
 - 같은 `<figure>` 안에 직접 만든 `<svg>`를 넣으면 자동 차트 합성은 건너뛴다.
 - 루트 `<html>`에 `data-masc-foundation="off"`가 설정되어 있으면 파운데이션 CSS와 함께 `data-masc-chart` 자동 SVG 합성도 비활성화된다.
 - `data-masc-chart` 자동 차트 합성은 대시보드 프리뷰와 다운로드, PDF·HWPX·HWP·DOCX·PPTX·Markdown 내보내기에서 일어난다. XLSX에는 고칠 수 있는 엑셀 차트로 들어간다. 공유 링크와 내보낸 HTML에서는 표 그대로 보인다.
-- 산출물은 PDF·HWPX·HWP·DOCX·PPTX·XLSX·Markdown·HTML로 내보낼 수 있다. `<details>`는 펼쳐진 채로 들어간다. 라디오 탭은 PDF에 고른 탭만 찍히니 `@media print { .panel { display: block !important } }`처럼 모든 칸을 펼친다.
+- 산출물은 PDF·HWPX·HWP·DOCX·PPTX·XLSX·Markdown·HTML로 내보낼 수 있다. `<details>`와 `.masc-tabs`는 펼쳐진 채로 들어간다. 직접 만든 라디오 탭은 PDF에 고른 탭만 찍히니 `@media print`에서 모든 칸을 펼친다.
 - 내보낸 문서의 차례와 슬라이드는 `<h1>`~`<h6>`에서, 엑셀 시트는 `<table>`에서 나온다. 제목과 표를 `<div>`로 흉내 내지 않는다. 머리글은 `<thead>`, 합계는 `<tfoot>`에 쓴다. 그래야 엑셀에서 머리글이 고정되고 합계가 수식이 된다.
 
 ## 5. 완성 예시

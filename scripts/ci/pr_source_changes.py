@@ -71,6 +71,7 @@ NAMED_BUILD_INPUTS = frozenset({
     "dashboard/src/lib/artifact-foundation/components.css",
     "dashboard/src/lib/artifact-foundation/elements.css",
     "dashboard/src/lib/artifact-foundation/fonts.css",
+    "dashboard/src/lib/artifact-foundation/kinds.css",
     "dashboard/src/lib/artifact-foundation/tokens.json",
     "dashboard/src/lib/artifact-masc-charts.ts",
     "dashboard/src/lib/diagram-fence-tags.json",

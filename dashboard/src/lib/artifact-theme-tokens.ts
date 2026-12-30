@@ -10,6 +10,7 @@ import FOUNDATION_TOKENS from './artifact-foundation/tokens.json'
 import COMPONENT_CSS from './artifact-foundation/components.css?raw'
 import ELEMENT_CSS from './artifact-foundation/elements.css?raw'
 import FONT_CSS from './artifact-foundation/fonts.css?raw'
+import KIND_CSS from './artifact-foundation/kinds.css?raw'
 
 export type ArtifactColorScheme = 'dark' | 'light'
 
@@ -322,7 +323,7 @@ function indentCss(css: string): string {
 
 /**
  * Tokens on :root, then the element rules (or only the fonts when the author's own colours
- * are kept), then the primitives, all in the low-priority masc-foundation layer.
+ * are kept), then the primitives and the page kinds, all in the low-priority masc-foundation layer.
  */
 export function buildFoundationStylesheet(
   theme: ArtifactFoundationTheme,
@@ -357,6 +358,8 @@ ${rootDecls.map((decl) => `    ${decl}`).join('\n')}
 ${indentCss(applyElementTheme ? ELEMENT_CSS : FONT_CSS)}
 
 ${indentCss(COMPONENT_CSS)}
+
+${indentCss(KIND_CSS)}
 }`
 }
 

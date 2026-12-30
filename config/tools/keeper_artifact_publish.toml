@@ -45,7 +45,12 @@ and button colors that follow the reader's light or dark mode. Setting data-masc
 <html> returns the raw HTML unmodified, disabling both foundation CSS injection \
 and data-masc-chart SVG synthesis. Structure HTML reports visually for their \
 subject using KPI grids, splits, timelines, inline <svg>, and data-masc-chart \
-rather than walls of plain text (see the html-artifact-design skill). Workspace \
+rather than walls of plain text. The html-artifact-design skill has a guide and a \
+complete page for each other kind: a document to print or sign (.masc-paper), a \
+spreadsheet with a fixed header, totals and tabs (.masc-sheet, .masc-tabs), a \
+lesson with aims, steps and a quiz that answers when a choice is made \
+(.masc-course), and a product page, slide deck or parallax story. Read the guide \
+of the kind before writing the page. Workspace \
 images referenced via \
 /api/v1/attachments/att_<sha256> (or legacy /api/v1/media/<sha256>, or \
 ![[media:att_<sha256>|caption]] in Markdown) are pre-hydrated cleanly by the \
@@ -83,14 +88,15 @@ description = """
 Complete Markdown or self-contained HTML source text, preserved exactly. The text itself, not a file path. \
 For HTML artifacts, prefer visual structuring matched to the subject: declare <html lang="ko" data-masc-foundation="on">, \
 use @layer masc-foundation tokens and semantic primitives (.masc-doc, .masc-hero, .masc-grid, .masc-split, .masc-kpi, \
-.masc-badge, .masc-callout, .masc-bar, .masc-timeline/.masc-step, .masc-kv, .masc-diagram, .masc-code-block/.masc-code-head/.masc-code-lang), \
+.masc-badge, .masc-callout, .masc-bar, .masc-timeline/.masc-step, .masc-kv, .masc-diagram, .masc-code-block/.masc-code-head/.masc-code-lang, \
+.masc-paper, .masc-sheet, .masc-tabs, .masc-course), \
 inline <svg viewBox> diagrams, and <details> for drill-down evidence (see html-artifact-design skill). \
 For optional card textures and button colors, add data-masc-surfaces to the same <html> tag. \
 Use .masc-card on a section and <summary class="masc-action"> inside <details> to toggle its contents without scripts. \
 For theme-safe inline SVG legibility, never omit fill on <text>/<tspan> when <svg> has no fill, never place fill="none" on the root <svg> \
 around text (put fill="none" on shape elements only), and never hardcode near-black colors (#000/#111/#222/#333/black) on dark or transparent \
 surfaces; use fill="var(--fg-1)" (or --fg-2/--fg-3) or currentColor instead. \
-For formal proofs, binary relations, finite-state machines (FSMs), or technical lectures, pair inline <code> and fenced \
+For formal proofs, binary relations or finite-state machines (FSMs), pair inline <code> and fenced \
 <pre><code class="language-..."> blocks (e.g. rocq, ocaml, html) with a structured property/state-transition <table> and either a \
 theme-safe inline <svg viewBox> or a figure[data-masc-chart]. \
 For automatic zero-JS SVG charts in the dashboard preview and in exported PDFs and documents \

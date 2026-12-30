@@ -8,6 +8,7 @@ import {
   readArtifactFoundationTheme,
   readDashboardStyleNonce,
 } from './artifact-html-foundation'
+import { estimateTextWidthPx } from './artifact-masc-charts'
 
 afterEach(() => {
   document.documentElement.removeAttribute('data-theme')
@@ -583,6 +584,63 @@ describe('prepareArtifactHtmlPreview foundation injection', () => {
 })
 
 describe('parseMascChartTable & zero-JS SVG chart synthesis', () => {
+  describe('the drawing for a narrow column', () => {
+    const chart = (kind: string, categories: readonly string[], series: readonly string[]) => {
+      const head = `<tr><th>항목</th>${series.map((name) => `<th>${name}</th>`).join('')}</tr>`
+      const rows = categories.map(
+        (name, row) => `<tr><td>${name}</td>${series.map((_, col) => `<td>${7 + row * 13 + col * 5}</td>`).join('')}</tr>`,
+      )
+      const page = `<html data-masc-foundation="on"><body><figure data-masc-chart="${kind}"><figcaption>건수</figcaption><table>${head}${rows.join('')}</table></figure></body></html>`
+      const doc = new DOMParser().parseFromString(prepareArtifactHtmlPreview(page), 'text/html')
+      return ['data-masc-chart-preview', 'data-masc-chart-narrow'].map((attribute) => {
+        const drawings = doc.querySelectorAll(`.masc-chart-wrap > svg[${attribute}="${kind}"]`)
+        expect(drawings, `${kind} ${attribute}`).toHaveLength(1)
+        return drawings[0]!
+      })
+    }
+    const drawingWidth = (svg: Element) => Number(svg.getAttribute('viewBox')!.split(' ')[2])
+    const names = ['서울', '결제와 환불', '로그인이 안 됨', '그 밖의 여러 가지 문의', 'W48']
+    const many = (count: number) => Array.from({ length: count }, (_, i) => names[i % names.length]!)
+
+    it.each([
+      ['column', ['성공', '실패']],
+      ['stacked', ['성공', '실패']],
+      ['bar', ['성공', '실패']],
+      ['line', ['성공', '실패']],
+      ['area', ['건수']],
+      ['pie', ['건수']],
+      ['heatmap', ['9시', '12시']],
+    ])('gives a %s chart the values of the wide one in less room', (kind, series) => {
+      const [wide, narrow] = chart(kind, names, series)
+      const marks = (svg: Element) =>
+        Array.from(svg.querySelectorAll('rect > title, path > title, circle > title'), (title) => title.textContent)
+      expect(marks(narrow!)).toEqual(marks(wide!))
+      expect(marks(narrow!).length).toBeGreaterThanOrEqual(names.length)
+      expect(drawingWidth(narrow!)).toBeLessThan(drawingWidth(wide!))
+    })
+
+    // A category name is a <text> that carries its full name in a <title>.
+    it.each(['column', 'line', 'area'].flatMap((kind) => [3, 5, 12, 14, 24].map((count) => [kind, count] as const)))(
+      'keeps the names under a %s chart of %i inside it and apart',
+      (kind, count) => {
+        for (const svg of chart(kind, many(count), ['건수'])) {
+          const spans = Array.from(svg.querySelectorAll('text > title'), (title) => {
+            const text = title.parentElement!
+            const half = estimateTextWidthPx(text.firstChild!.textContent!, 11) / 2
+            const x = Number(text.getAttribute('x'))
+            return [x - half, x + half] as const
+          })
+          expect(spans.length).toBeGreaterThan(1)
+          expect(spans[0]![0]).toBeGreaterThanOrEqual(-0.1)
+          expect(spans.at(-1)![1]).toBeLessThanOrEqual(drawingWidth(svg) + 0.1)
+          for (let i = 1; i < spans.length; i += 1) {
+            expect(spans[i]![0], `${drawingWidth(svg)}px, name ${i}`).toBeGreaterThanOrEqual(spans[i - 1]![1])
+          }
+        }
+      },
+    )
+  })
+
   it('renders grouped column charts including negative values and wraps raw table in <details>', () => {
     const raw = `<!DOCTYPE html><html><body>
       <figure data-masc-chart="column">

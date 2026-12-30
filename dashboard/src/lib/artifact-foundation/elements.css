@@ -304,6 +304,15 @@ figure[data-masc-chart] > .masc-chart-wrap {
   padding: 4px 0;
 }
 
+/* The figure is the card; the table behind the chart needs no second one. */
+figure[data-masc-chart] > .masc-chart-data {
+  margin: 6px 0 0;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  font-size: 12.5px;
+}
+
 @media (max-width: 640px) {
   :where(body) {
     padding: 16px;

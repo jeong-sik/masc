@@ -114,7 +114,7 @@ class DraftRoundtrip(unittest.TestCase):
             joined = "".join(text.split())
             with self.subTest(name):
                 # Only the table behind the chart has a row for October.
-                for word in ("운영보고", "지점별", "서울", "12월", "접힌설명", "그림을불러오지못했습니다", "월별건수", "10월"):
+                for word in ("운영보고", "지점별", "서울", "12월", "접힌설명", "그림을불러오지못했습니다", "월별건수", "10월", "요일별건수"):
                     self.assertIn(word, joined)
                 self.assertNotIn("매출12억", text)
                 self.assertNotIn("스크립트", text)
@@ -122,23 +122,25 @@ class DraftRoundtrip(unittest.TestCase):
         for word in ("지점", "12월", "서울"):
             self.assertIn(word, sheet)
         pictures = re.findall(r"data:image/png;base64,([A-Za-z0-9+/=]+)", (root / "page.md").read_text(encoding="utf-8"))
-        self.assertEqual(len(pictures), 3)
-        # The drawing, the stored picture and the chart. Only the chart has axes and words in it.
-        colors = [
-            int(subprocess.run(
-                ["convert", "png:-", "-format", "%k", "info:-"],
+        self.assertEqual(len(pictures), 4)
+        # The drawing, the stored picture and two charts. Only a chart has axes and words in it.
+        measured = [
+            subprocess.run(
+                ["convert", "png:-", "-format", "%k %w", "info:-"],
                 input=base64.b64decode(picture), check=True, stdout=subprocess.PIPE,
-            ).stdout)
+            ).stdout.split()
             for picture in pictures
         ]
-        self.assertGreater(colors[2], max(colors[:2]), "the chart was not drawn")
+        colors, widths = ([int(part) for part in parts] for parts in zip(*measured, strict=True))
+        self.assertGreater(min(colors[2:]), max(colors[:2]), "a chart was not drawn")
+        self.assertLess(widths[3], widths[2], "the chart of half a column was not drawn for it")
         page = (root / "page.html").read_text(encoding="utf-8")
         self.assertIn("data:image/png;base64,", page)
         self.assertNotIn("/api/v1/attachments/", page)
         for name, folder in (("page.docx", "word/media/"), ("page.pptx", "ppt/media/"), ("page.hwpx", "BinData/")):
             with zipfile.ZipFile(root / name) as document:
                 pictures = [entry for entry in document.namelist() if entry.startswith(folder)]
-            self.assertEqual(len(pictures), 3, f"{name}: {pictures}")
+            self.assertEqual(len(pictures), 4, f"{name}: {pictures}")
         self.check_workbook(root / "page.xlsx")
         self.check_word(root / "page.docx")
         long_page = (root / "long.md").read_text(encoding="utf-8")
@@ -148,7 +150,7 @@ class DraftRoundtrip(unittest.TestCase):
     def check_workbook(self, path: Path) -> None:
         with zipfile.ZipFile(path) as book:
             names = [sheet.get("name") for sheet in ET.fromstring(book.read("xl/workbook.xml")).iter(SHEET + "sheet")]
-            self.assertEqual(names, ["지점별", "채널별", "월별 건수"])
+            self.assertEqual(names, ["지점별", "채널별", "월별 건수", "요일별 건수"])
             words = ["".join(item.itertext()) for item in ET.fromstring(book.read("xl/sharedStrings.xml")).iter(SHEET + "si")]
             channels = ET.fromstring(book.read("xl/worksheets/sheet2.xml"))
             chart = ET.fromstring(book.read("xl/charts/chart1.xml"))
@@ -178,8 +180,9 @@ class DraftRoundtrip(unittest.TestCase):
         self.assertEqual(len(footers), 1)
         self.assertEqual(len(list(body.iter(WORD + "footerReference"))), 1)
         # A cell of a Word table cuts off a picture that is wider than itself.
-        self.assertEqual([len(list(held.iter(WORD + "drawing"))) for held in body.iter(WORD + "tbl")], [0, 0, 0])
-        channels = list(body.iter(WORD + "tbl"))[1]
+        tables = list(body.iter(WORD + "tbl"))
+        self.assertEqual([number for number, held in enumerate(tables) if any(held.iter(WORD + "drawing"))], [])
+        channels = tables[1]
         name, count, note = [int(column.get(WORD + "w")) for column in channels.iter(WORD + "gridCol")]
         self.assertGreater(note, 2 * max(name, count), "the columns lost the widths of the page")
         sides = [

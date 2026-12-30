@@ -23,6 +23,14 @@ export interface MascChartData {
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
+/**
+ * A drawing shrinks with its column and its text shrinks along, so each chart is
+ * drawn twice: for a whole column, and for half a column or a phone. components.css
+ * shows the one that fits.
+ */
+const WIDE = 640
+const NARROW = 360
+
 
 const CHART_PALETTE: readonly string[] = [
   'var(--brass-1)',
@@ -610,8 +618,20 @@ function appendValueAxis(
   }
 }
 
-function renderColumnChart(doc: Document, svg: SVGElement, data: MascChartData): number {
-  const width = 640
+/** Room for the numbers of the value axis. */
+function axisMargin(tickWidth: number, width: number): number {
+  return Math.max(width === NARROW ? 32 : 56, Math.min(140, Math.ceil(tickWidth) + 16))
+}
+
+/** Four letters of a category name. */
+const LEAST_LABEL_PX = 30
+
+/** The last name always shows, and no other name stands closer to it than the rest do. */
+function showsCategoryLabel(index: number, count: number, stride: number): boolean {
+  return index === count - 1 || (index % stride === 0 && count - 1 - index >= stride)
+}
+
+function renderColumnChart(doc: Document, svg: SVGElement, data: MascChartData, width: number): number {
   const allVals = collectFiniteValues(data.series)
   const scale = computeNiceScale(Math.min(...allVals), Math.max(...allVals), true, 4)
   const tickLabels = formatAxisTicks(scale.ticks, scale.step)
@@ -620,7 +640,7 @@ function renderColumnChart(doc: Document, svg: SVGElement, data: MascChartData):
     0,
   )
 
-  const marginLeft = Math.max(56, Math.min(140, Math.ceil(maxTickWidthPx) + 16))
+  const marginLeft = axisMargin(maxTickWidthPx, width)
   const marginRight = 20
   const marginBottom = 46
   const legendLayout = layoutSeriesLegend(data.series, marginLeft, width - marginRight)
@@ -645,7 +665,7 @@ function renderColumnChart(doc: Document, svg: SVGElement, data: MascChartData):
   const barW = Math.max(1, Math.min(44, (groupW - barGap * (seriesCount - 1)) / seriesCount))
   const totalBarsW = barW * seriesCount + barGap * (seriesCount - 1)
   const barRadius = Math.min(3, barW / 2)
-  const labelStride = catCount > 12 ? Math.ceil(catCount / 10) : 1
+  const labelStride = Math.max(catCount > 12 ? Math.ceil(catCount / 10) : 1, Math.ceil(LEAST_LABEL_PX / slotW))
   const maxLabelUnits = Math.max(4, Math.floor((slotW * labelStride) / 7.5))
 
   for (let c = 0; c < catCount; c += 1) {
@@ -672,7 +692,7 @@ function renderColumnChart(doc: Document, svg: SVGElement, data: MascChartData):
       svg.appendChild(rect)
     }
 
-    if (c % labelStride === 0 || c === catCount - 1) {
+    if (showsCategoryLabel(c, catCount, labelStride)) {
       const labelEl = createSvgEl(
         doc,
         'text',
@@ -693,13 +713,14 @@ function renderColumnChart(doc: Document, svg: SVGElement, data: MascChartData):
   return height
 }
 
-function renderBarChart(doc: Document, svg: SVGElement, data: MascChartData): number {
-  const width = 640
-  const marginLeft = 132
+function renderBarChart(doc: Document, svg: SVGElement, data: MascChartData, width: number): number {
+  // A narrow chart has no room for names beside the bars: they stand above them.
+  const namesAbove = width === NARROW
+  const marginLeft = namesAbove ? 12 : 132
   const marginBottom = 30
 
   const allVals = collectFiniteValues(data.series)
-  const scale = computeNiceScale(Math.min(...allVals), Math.max(...allVals), true, 4)
+  const scale = computeNiceScale(Math.min(...allVals), Math.max(...allVals), true, namesAbove ? 3 : 4)
   const tickLabels = formatAxisTicks(scale.ticks, scale.step)
 
   let maxPosLabelPx = 0
@@ -727,7 +748,8 @@ function renderBarChart(doc: Document, svg: SVGElement, data: MascChartData): nu
   const barH = seriesCount === 1 ? 18 : Math.max(9, Math.min(14, Math.floor(32 / seriesCount)))
   const barGap = seriesCount > 1 ? 3 : 0
   const groupH = seriesCount * barH + (seriesCount - 1) * barGap
-  const rowStep = Math.max(28, groupH + 14)
+  const nameH = namesAbove ? 20 : 0
+  const rowStep = Math.max(28, nameH + groupH + 14)
   const plotH = catCount * rowStep
   const height = marginTop + plotH + marginBottom
 
@@ -772,20 +794,20 @@ function renderBarChart(doc: Document, svg: SVGElement, data: MascChartData): nu
   for (let c = 0; c < catCount; c += 1) {
     const cat = data.categories[c]!
     const rowTop = marginTop + c * rowStep
-    const rowMid = rowTop + rowStep / 2
+    const rowMid = rowTop + (rowStep + nameH) / 2
     const groupTop = rowMid - groupH / 2
 
     const labelEl = createSvgEl(
       doc,
       'text',
       {
-        x: marginLeft - 10,
-        y: (rowMid + 4).toFixed(1),
-        'text-anchor': 'end',
+        x: namesAbove ? marginLeft : marginLeft - 10,
+        y: (namesAbove ? groupTop - 6 : rowMid + 4).toFixed(1),
+        'text-anchor': namesAbove ? 'start' : 'end',
         fill: 'var(--fg-2)',
         'font-size': 11.5,
       },
-      truncateToVisualWidth(cat, 18),
+      truncateToVisualWidth(cat, namesAbove ? 44 : 18),
     )
     appendTitle(doc, labelEl, cat)
     svg.appendChild(labelEl)
@@ -831,8 +853,7 @@ function renderBarChart(doc: Document, svg: SVGElement, data: MascChartData): nu
   return height
 }
 
-function renderLineChart(doc: Document, svg: SVGElement, data: MascChartData): number {
-  const width = 640
+function renderLineChart(doc: Document, svg: SVGElement, data: MascChartData, width: number): number {
   const allVals = collectFiniteValues(data.series)
   const rawMin = Math.min(...allVals)
   const rawMax = Math.max(...allVals)
@@ -846,7 +867,7 @@ function renderLineChart(doc: Document, svg: SVGElement, data: MascChartData): n
     0,
   )
 
-  const marginLeft = Math.max(56, Math.min(140, Math.ceil(maxTickWidthPx) + 16))
+  const marginLeft = axisMargin(maxTickWidthPx, width)
   const marginRight = 24
   const marginBottom = 46
   const legendLayout = layoutSeriesLegend(data.series, marginLeft, width - marginRight)
@@ -867,23 +888,29 @@ function renderLineChart(doc: Document, svg: SVGElement, data: MascChartData): n
       ? marginLeft + plotW / 2
       : marginLeft + (idx / (catCount - 1)) * plotW
 
-  const labelStride = catCount > 10 ? Math.ceil(catCount / 8) : 1
+  const labelStride = Math.max(
+    catCount > 10 ? Math.ceil(catCount / 8) : 1,
+    Math.ceil((LEAST_LABEL_PX * catCount) / plotW),
+  )
   const maxLabelUnits = Math.max(4, Math.floor(((plotW / Math.max(1, catCount)) * labelStride) / 7.5))
 
   for (let c = 0; c < catCount; c += 1) {
-    if (c % labelStride === 0 || c === catCount - 1) {
+    if (showsCategoryLabel(c, catCount, labelStride)) {
       const cat = data.categories[c]!
+      const label = truncateToVisualWidth(cat, maxLabelUnits)
+      // The first and the last point stand near the edge; their names stay inside it.
+      const half = estimateTextWidthPx(label, 11) / 2
       const labelEl = createSvgEl(
         doc,
         'text',
         {
-          x: xOfIndex(c).toFixed(1),
+          x: Math.max(half, Math.min(width - half, xOfIndex(c))).toFixed(1),
           y: (height - 18).toFixed(1),
           'text-anchor': 'middle',
           fill: 'var(--fg-2)',
           'font-size': 11,
         },
-        truncateToVisualWidth(cat, maxLabelUnits),
+        label,
       )
       appendTitle(doc, labelEl, cat)
       svg.appendChild(labelEl)
@@ -957,14 +984,13 @@ function renderLineChart(doc: Document, svg: SVGElement, data: MascChartData): n
   return height
 }
 
-function renderStackedChart(doc: Document, svg: SVGElement, data: MascChartData): number {
-  const width = 640
+function renderStackedChart(doc: Document, svg: SVGElement, data: MascChartData, width: number): number {
   const totals = data.categories.map((_, c) => sumOfValues(data.series.map((ser) => ser.values[c] ?? null)))
   const scale = computeNiceScale(0, Math.max(...totals), true, 4)
   const tickLabels = formatAxisTicks(scale.ticks, scale.step)
   const maxTickWidthPx = Math.max(...tickLabels.map((label) => estimateTextWidthPx(label, 11)))
 
-  const marginLeft = Math.max(56, Math.min(140, Math.ceil(maxTickWidthPx) + 16))
+  const marginLeft = axisMargin(maxTickWidthPx, width)
   const marginRight = 20
   const marginBottom = 46
   const legendLayout = layoutSeriesLegend(data.series, marginLeft, width - marginRight)
@@ -980,7 +1006,7 @@ function renderStackedChart(doc: Document, svg: SVGElement, data: MascChartData)
   const catCount = data.categories.length
   const slotW = plotW / catCount
   const barW = Math.max(1, Math.min(56, slotW * 0.68))
-  const labelStride = catCount > 12 ? Math.ceil(catCount / 10) : 1
+  const labelStride = Math.max(catCount > 12 ? Math.ceil(catCount / 10) : 1, Math.ceil(LEAST_LABEL_PX / slotW))
   const maxLabelUnits = Math.max(4, Math.floor((slotW * labelStride) / 7.5))
   const totalLabels = totals.map((total) => formatDataValueNumber(total, scale.step))
   // Totals stand over every bar or over none, so a bare bar never looks special.
@@ -1054,8 +1080,7 @@ function renderStackedChart(doc: Document, svg: SVGElement, data: MascChartData)
 }
 
 /** Rows are the table's rows and columns its columns, so the picture reads like the table. */
-function renderHeatmap(doc: Document, svg: SVGElement, data: MascChartData): number {
-  const width = 640
+function renderHeatmap(doc: Document, svg: SVGElement, data: MascChartData, width: number): number {
   const values = collectFiniteValues(data.series)
   const low = Math.min(...values)
   const high = Math.max(...values)
@@ -1065,7 +1090,7 @@ function renderHeatmap(doc: Document, svg: SVGElement, data: MascChartData): num
       : HEAT_STEPS[Math.min(HEAT_STEPS.length - 1, Math.floor(((value - low) / (high - low)) * HEAT_STEPS.length))]!
 
   const rowLabelPx = Math.max(...data.categories.map((cat) => estimateTextWidthPx(cat, 11.5)))
-  const marginLeft = Math.max(56, Math.min(170, Math.ceil(rowLabelPx) + 14))
+  const marginLeft = Math.max(width === NARROW ? 32 : 56, Math.min(width === NARROW ? 96 : 170, Math.ceil(rowLabelPx) + 14))
   const rowLabelRoom = marginLeft - 14
   const marginRight = 20
   const marginTop = 58
@@ -1168,7 +1193,7 @@ function renderHeatmap(doc: Document, svg: SVGElement, data: MascChartData): num
   return height
 }
 
-function renderPieChart(doc: Document, svg: SVGElement, data: MascChartData): number {
+function renderPieChart(doc: Document, svg: SVGElement, data: MascChartData, width: number): number {
   const ser = data.series[0]!
   const slices: Array<{ readonly label: string; readonly value: number; readonly color: string }> = []
   let total = 0
@@ -1184,9 +1209,12 @@ function renderPieChart(doc: Document, svg: SVGElement, data: MascChartData): nu
   }
 
   const rowHeight = 24
-  const height = Math.max(236, 40 + slices.length * rowHeight + 20)
-  const cx = 148
-  const cy = height / 2
+  const legendHeight = slices.length * rowHeight
+  // A narrow chart puts the names under the ring.
+  const legendBelow = width === NARROW
+  const height = legendBelow ? 236 + legendHeight : Math.max(236, 40 + legendHeight + 20)
+  const cx = legendBelow ? width / 2 : 148
+  const cy = legendBelow ? 108 : height / 2
   const outerR = 88
   const innerR = 48
 
@@ -1274,9 +1302,8 @@ function renderPieChart(doc: Document, svg: SVGElement, data: MascChartData): nu
     ),
   )
 
-  // Right-side legend
-  const legendX = 278
-  const legendStartY = Math.max(24, (height - slices.length * rowHeight) / 2 + 12)
+  const legendX = legendBelow ? 12 : 278
+  const legendStartY = legendBelow ? 236 : Math.max(24, (height - legendHeight) / 2 + 12)
   for (let i = 0; i < slices.length; i += 1) {
     const slice = slices[i]!
     const y = legendStartY + i * rowHeight
@@ -1311,7 +1338,7 @@ function renderPieChart(doc: Document, svg: SVGElement, data: MascChartData): nu
         doc,
         'text',
         {
-          x: 620,
+          x: legendBelow ? width - 12 : 620,
           y,
           'text-anchor': 'end',
           fill: 'var(--fg-2)',
@@ -1326,10 +1353,10 @@ function renderPieChart(doc: Document, svg: SVGElement, data: MascChartData): nu
   return height
 }
 
-function buildMascChartSvg(doc: Document, data: MascChartData, caption: string): SVGElement {
+function buildMascChartSvg(doc: Document, data: MascChartData, caption: string, width: number): SVGElement {
   const svg = createSvgEl(doc, 'svg', {
     class: 'masc-chart-svg',
-    'data-masc-chart-preview': data.kind,
+    [width === NARROW ? 'data-masc-chart-narrow' : 'data-masc-chart-preview']: data.kind,
     role: 'img',
     'aria-label': caption || '차트',
   })
@@ -1337,27 +1364,27 @@ function buildMascChartSvg(doc: Document, data: MascChartData, caption: string):
   let height = 280
   switch (data.kind) {
     case 'column':
-      height = renderColumnChart(doc, svg, data)
+      height = renderColumnChart(doc, svg, data, width)
       break
     case 'stacked':
-      height = renderStackedChart(doc, svg, data)
+      height = renderStackedChart(doc, svg, data, width)
       break
     case 'bar':
-      height = renderBarChart(doc, svg, data)
+      height = renderBarChart(doc, svg, data, width)
       break
     case 'line':
     case 'area':
-      height = renderLineChart(doc, svg, data)
+      height = renderLineChart(doc, svg, data, width)
       break
     case 'pie':
-      height = renderPieChart(doc, svg, data)
+      height = renderPieChart(doc, svg, data, width)
       break
     case 'heatmap':
-      height = renderHeatmap(doc, svg, data)
+      height = renderHeatmap(doc, svg, data, width)
       break
   }
 
-  svg.setAttribute('viewBox', `0 0 640 ${height}`)
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`)
   return svg
 }
 
@@ -1381,7 +1408,9 @@ export function enhanceMascChartFigures(doc: Document): void {
 
     const wrap = doc.createElement('div')
     wrap.setAttribute('class', 'masc-chart-wrap')
-    wrap.appendChild(buildMascChartSvg(doc, parsedData, captionText))
+    for (const width of [WIDE, NARROW]) {
+      wrap.appendChild(buildMascChartSvg(doc, parsedData, captionText, width))
+    }
 
     if (figcaption && figcaption.parentNode === figure) {
       figcaption.after(wrap)

@@ -45,7 +45,8 @@ let test_themed_document () =
       "--bg-0: oklch(0.180 0.020 253);";
       "--sp-3: 12px;";
       ":where(body) {";
-      ".masc-callout {" ];
+      ".masc-callout {";
+      ".masc-course {" ];
   Alcotest.(check bool) "the CSS cannot close the style element early" false
     (has "</style" (String.lowercase_ascii css));
   let head =

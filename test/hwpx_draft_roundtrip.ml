@@ -109,7 +109,8 @@ let export_long_page ~base_path ~save =
 
 (* A page with what only a browser can read: a drawing, a folded part, two
    lines that only CSS separates, a table with merged cells, a chart that is
-   written as a table, and a picture that nobody stored and that has no alternative text. *)
+   written as a table, one in half a column of a tab that is not open, and a
+   picture that nobody stored and that has no alternative text. *)
 let export_page_in_every_format ~base_path ~picture ~save =
   let page =
     Printf.sprintf
@@ -129,6 +130,10 @@ let export_page_in_every_format ~base_path ~picture ~save =
 <figure data-masc-chart="Bar"><figcaption>월별 건수</figcaption><table>
 <tr><th>달</th><th>건수</th></tr><tr><td>10월</td><td>7</td></tr><tr><td>11월</td><td>9</td></tr></table></figure>
 <details><summary>근거</summary><p>접힌 설명</p></details>
+<div class="masc-tabs"><input type="radio" name="t" id="t1" checked><label for="t1">요약</label>
+<section class="masc-tab"><p>고른 탭</p></section><input type="radio" name="t" id="t2"><label for="t2">요일</label>
+<section class="masc-tab"><div class="masc-grid"><figure data-masc-chart="column"><figcaption>요일별 건수</figcaption><table>
+<tr><th>요일</th><th>건수</th></tr><tr><td>월</td><td>5</td></tr><tr><td>화</td><td>4</td></tr></table></figure><p>월요일이 많습니다.</p></div></section></div>
 <script>document.body.textContent = '스크립트'</script></body></html>|}
       picture
       (String.make 64 '0')

@@ -330,6 +330,7 @@
 }
 
 .masc-chart-wrap {
+  container-type: inline-size;
   box-sizing: border-box;
   width: 100%;
   overflow-x: auto;
@@ -345,6 +346,15 @@
   height: auto;
   display: block;
   font-family: var(--font-sans);
+}
+
+/* Each chart is drawn for 640 and for 360 pixels. Under 500 the text of the wide
+   one is smaller than 9px. The wide one is also what a hidden tab measures. */
+.masc-chart-svg[data-masc-chart-narrow] { display: none; }
+
+@container (max-width: 500px) {
+  .masc-chart-svg[data-masc-chart-preview] { display: none; }
+  .masc-chart-svg[data-masc-chart-narrow] { display: block; }
 }
 
 .masc-chart-data {
@@ -420,6 +430,8 @@
 :is(.masc-section, .masc-card, .masc-callout) > * + :is(h1, h2, h3, h4, h5, h6) { margin-block-start: 1.35em; }
 /* The hero is a flex column whose gap spaces its children; a heading's own margin would add to it. */
 .masc-hero > * { margin-block: 0; }
+/* A page, a grid and a split space their figures the same way. */
+:where(.masc-doc, .masc-grid, .masc-split) > figure { margin: 0; }
 
 @media (max-width: 720px) {
   .masc-split,

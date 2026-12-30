@@ -275,6 +275,8 @@
     (cat %{dep:../../dashboard/src/lib/artifact-foundation/fonts.css})
     (echo "|foundation}\nlet component_css = {foundation|")
     (cat %{dep:../../dashboard/src/lib/artifact-foundation/components.css})
+    (echo "|foundation}\nlet kind_css = {foundation|")
+    (cat %{dep:../../dashboard/src/lib/artifact-foundation/kinds.css})
     (echo "|foundation}\n")))))
 
 ; The frame in which a page with scripts runs (Server_page_frame).

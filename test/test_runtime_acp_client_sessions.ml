@@ -60,63 +60,105 @@ let test_parse_wire_updates_and_usage () =
       ]
     |> parse_prompt_usage
   in
-  check int "input_tokens" 15716 usage.input_tokens;
-  check int "output_tokens" 542 usage.output_tokens;
+  check (option int) "input_tokens" (Some 15716) usage.input_tokens;
+  check (option int) "output_tokens" (Some 542) usage.output_tokens;
   check (option int) "cached_read_tokens" (Some 17945) usage.cached_read_tokens;
   check (option int) "a reported zero cache write" (Some 0) usage.cached_write_tokens;
-  check int "thought_tokens" 405 usage.thought_tokens;
-  check int "total_tokens" 34203 usage.total_tokens;
+  check (option int) "thought_tokens" (Some 405) usage.thought_tokens;
+  check (option int) "total_tokens" (Some 34203) usage.total_tokens;
   let zero = parse_prompt_usage (`Assoc ["usage", `Assoc ["inputTokens",`Int 0; "outputTokens",`Int 0]]) in
-  let latest = Runtime_acp_usage.at_completion ~streamed:usage ~terminal:zero in
-  check int "a final reset cannot erase streaming spend" 15716 latest.input_tokens;
-  let free = Runtime_acp_usage.at_completion ~streamed:Runtime_acp_usage.empty_usage ~terminal:zero in
+  let accept = Runtime_acp_usage.supersedes ~driver:Runtime_acp_driver.Antigravity in
+  check bool "a reset cannot erase streaming spend" false (accept ~previous:usage zero);
   check bool "a zero with no contrary observation remains measured" true
-    (free.input_reported && free.output_reported && free.input_tokens=0 && free.output_tokens=0)
+    (accept ~previous:Runtime_acp_usage.empty_usage zero)
 ;;
 
 (* Pinned directly to live PR #54358 wire payloads for Antigravity and Mistral Vibe. *)
 let test_driver_aware_usage_normalization () =
+  let measured driver raw =
+    match Keeper_acp_usage.measurement ~driver raw with
+    | Some m -> m.usage
+    | None -> fail "complete usage was dropped"
+  in
   let vibe_wire : Runtime_acp_usage.usage =
-    { input_tokens = 26920
-    ; output_tokens = 166
+    { input_tokens = Some 26920
+    ; output_tokens = Some 166
     ; cached_read_tokens = Some 26112
     ; cached_write_tokens = Some 0
-    ; input_reported = true
-    ; output_reported = true
-    ; thought_tokens = 0
-    ; total_tokens = 27086
+    ; thought_tokens = Some 0
+    ; total_tokens = Some 27086
     ; context_used = Some 9322
     ; context_size = Some 400000
     }
   in
   let vibe_api =
-    Keeper_acp_runtime.For_testing.api_usage_of_acp_usage ~driver:Mistral_vibe vibe_wire
+    measured Runtime_acp_driver.Mistral_vibe vibe_wire
   in
   check int "vibe input_tokens does not double-count cached_read_tokens" 26920
     vibe_api.input_tokens;
   check int "vibe output_tokens" 166 vibe_api.output_tokens;
   check int "vibe cache_read_input_tokens" 26112 vibe_api.cache_read_input_tokens;
   let agy_wire : Runtime_acp_usage.usage =
-    { input_tokens = 12929
-    ; output_tokens = 401
+    { input_tokens = Some 12929
+    ; output_tokens = Some 401
     ; cached_read_tokens = Some 8558
     ; cached_write_tokens = Some 0
-    ; input_reported = true
-    ; output_reported = true
-    ; thought_tokens = 273
-    ; total_tokens = 21888
+    ; thought_tokens = Some 273
+    ; total_tokens = Some 21888
     ; context_used = Some 11093
     ; context_size = Some 1048576
     }
   in
   let agy_api =
-    Keeper_acp_runtime.For_testing.api_usage_of_acp_usage ~driver:Antigravity agy_wire
+    measured Runtime_acp_driver.Antigravity agy_wire
   in
   check int "agy input_tokens adds exclusive input + cached_read" (12929 + 8558)
     agy_api.input_tokens;
   check int "agy output_tokens does not double-count thought_tokens" 401
     agy_api.output_tokens;
   check int "agy cache_read_input_tokens" 8558 agy_api.cache_read_input_tokens
+;;
+
+let test_acp_report_boundaries () =
+  let report fields =
+    Runtime_acp_session_update.parse_prompt_usage_of_profile
+      (Runtime_acp_profile.profile_of_driver Kimi_code)
+      (`Assoc [ "usage", `Assoc fields ])
+    |> Keeper_acp_usage.client_usage_report ~driver:Kimi_code
+         ~official_turn:2 ~response_id:"response" ~model:"server"
+         ~conversation_id:"conversation" ~position:Fresh
+  in
+  let sample fields =
+    match report fields with
+    | Some { count = Running_count counts; vendor_total_tokens; _ } ->
+      counts, vendor_total_tokens
+    | _ -> fail "expected a complete input and output report"
+  in
+  let wire input read write =
+    [ "inputTokens", `Int input; "outputTokens", `Int 2;
+      "cachedReadTokens", `Int read; "cachedWriteTokens", `Int write ]
+  in
+  List.iter (fun (input, read, write) ->
+    let counts, vendor_total = sample (wire input read write) in
+    check int "inclusive input is authoritative" input counts.input_tokens;
+    check (option int) "inconsistent read is unknown" None counts.cache_read_input_tokens;
+    check (option int) "inconsistent write is unknown" None counts.cache_creation_input_tokens;
+    check (option int) "a vendor total must be reported" None vendor_total)
+    [ 80, 100, 0; 100, 90, 11; max_int, max_int, 1 ];
+  List.iter (fun fields ->
+    check bool "missing primary counts cannot become a spend" true (Option.is_none (report fields)))
+    [ [ "cachedReadTokens", `Int 100; "outputTokens", `Int 2 ];
+      [ "inputTokens", `Int 100; "cachedReadTokens", `Int 100 ];
+      wire (-1) 100 0 ];
+  List.iter (fun r ->
+    let counts, _ = sample (wire 100 r 0) in
+    check (option int) "measured extremes remain distinct" (Some r) counts.cache_read_input_tokens)
+    [0; 100];
+  let invalid, _ = sample (wire 100 (-1) 0) in
+  check (option int) "negative read is not a measured zero" None invalid.cache_read_input_tokens;
+  let zero, _ = sample [ "inputTokens", `Int 0; "outputTokens", `Int 0 ] in
+  check int "explicit zero" 0 zero.input_tokens;
+  check (option int) "missing split" None zero.cache_read_input_tokens
 ;;
 
 let test_stop_reason_mapping () =
@@ -241,24 +283,24 @@ let test_grok_prompt_usage_reads_the_turn_sum () =
                    "reasoningTokens": 663, "modelCalls": 3}}}|}
     |> parse_grok_prompt_usage
   in
-  check int "input is the turn's sum, not the last call" 95918 usage.input_tokens;
-  check int "output" 800 usage.output_tokens;
+  check (option int) "input is the turn's sum, not the last call" (Some 95918) usage.input_tokens;
+  check (option int) "output" (Some 800) usage.output_tokens;
   check (option int) "cached read" (Some 89472) usage.cached_read_tokens;
   check (option int) "cache creation" (Some 7) usage.cached_write_tokens;
-  check int "reasoning" 663 usage.thought_tokens;
-  check int "total" 96718 usage.total_tokens;
+  check (option int) "reasoning" (Some 663) usage.thought_tokens;
+  check (option int) "total" (Some 96718) usage.total_tokens;
   let none =
     parse_grok_prompt_usage
       (Yojson.Safe.from_string {|{"stopReason": "end_turn"}|})
   in
-  check int "no _meta.usage reads as no counts" 0 none.total_tokens;
+  check (option int) "no _meta.usage reads as no counts" None none.total_tokens;
   (* #47538: a cache count [_meta.usage] leaves out stays unreported. *)
   let no_cache =
     Yojson.Safe.from_string
       {|{"stopReason": "end_turn", "_meta": {"usage": {"inputTokens": 10, "outputTokens": 2, "totalTokens": 12}}}|}
     |> parse_grok_prompt_usage
   in
-  check int "the counts it sent" 10 no_cache.input_tokens;
+  check (option int) "the counts it sent" (Some 10) no_cache.input_tokens;
   check (option int) "absent cachedReadTokens stays unreported" None no_cache.cached_read_tokens;
   check (option int) "absent cacheCreationTokens stays unreported" None
     no_cache.cached_write_tokens
@@ -854,9 +896,8 @@ for line in sys.stdin:
 |}
 ;;
 
-(* #47538: a prompt result with no usage takes the counts its usage_update
-   frames sent. The first frame sends a cache read and no cache write; the
-   second sends only the occupancy, so the counts carry over. *)
+(* A new complete sample replaces its predecessor. Later partial
+   cumulative updates may change occupancy but cannot replace that sample. *)
 let streamed_cache_mock_script =
   {|#!/usr/bin/env python3
 import json, sys
@@ -865,6 +906,7 @@ def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
 
+prompts = 0
 for line in sys.stdin:
     line = line.strip()
     if not line:
@@ -881,6 +923,10 @@ for line in sys.stdin:
     elif method == "session/new":
         send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "sess-streamed-cache"}})
     elif method == "session/prompt":
+        prompts += 1
+        if prompts > 1:
+            send({"jsonrpc": "2.0", "id": mid, "result": {"usage": {"inputTokens": 500, "outputTokens": 2}}})
+            continue
         sid = params.get("sessionId")
         send({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": sid,
@@ -890,6 +936,11 @@ for line in sys.stdin:
             "sessionId": sid,
             "update": {"sessionUpdate": "usage_update", "used": 1200, "size": 200000,
                        "_meta": {"inputTokens": 1000, "outputTokens": 200, "cachedReadTokens": 300}}
+        }})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": sid,
+            "update": {"sessionUpdate": "usage_update", "used": 1300, "size": 200000,
+                       "_meta": {"inputTokens": 1100, "outputTokens": 210}}
         }})
         send({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": sid,
@@ -905,6 +956,11 @@ for line in sys.stdin:
             "sessionId": sid,
             "update": {"sessionUpdate": "usage_update", "used": 1700, "size": 200000,
                        "_meta": {"promptTokens": 1200, "completionTokens": -1}}
+        }})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": sid,
+            "update": {"sessionUpdate": "usage_update", "used": 1700, "size": 200000,
+                       "_meta": {"inputTokens": 0, "outputTokens": 0}}
         }})
         send({"jsonrpc": "2.0", "id": mid, "result": {
             "stopReason": "end_turn", "usage": {"inputTokens": 1600}
@@ -963,15 +1019,20 @@ let test_partial_session_usage_preserves_last_complete_sample () =
           | Ok result ->
             let usage = result.Runtime_acp_client.usage in
             check (list (pair int int)) "only complete nonnegative counts reach the observer"
-              [ (1000, 200) ] (List.rev !observed_counts);
-            check int "input from the frames" 1000 usage.Runtime_acp_usage.input_tokens;
-            check int "output from the frames" 200 usage.Runtime_acp_usage.output_tokens;
+              [ (1000, 200); (1100, 210); (0, 0) ] (List.rev !observed_counts);
+            check (option int) "input from the frames" (Some 1100) usage.Runtime_acp_usage.input_tokens;
+            check (option int) "output from the frames" (Some 210) usage.Runtime_acp_usage.output_tokens;
             check (option int) "latest context occupancy" (Some 1700)
               usage.Runtime_acp_usage.context_used;
-            check (option int) "the cache read the first frame sent" (Some 300)
+            check (option int) "the previous cache read cannot follow the new counts" None
               usage.Runtime_acp_usage.cached_read_tokens;
             check (option int) "no frame sent a cache write" None
-              usage.Runtime_acp_usage.cached_write_tokens))))
+              usage.Runtime_acp_usage.cached_write_tokens;
+            (match Runtime_acp_client.prompt client ~session_id
+                     ~blocks:[ Runtime_acp_protocol.Text_block "no stop reason" ] () with
+             | Error (Runtime_acp_error.Protocol_error _) -> ()
+             | Error err -> failf "unexpected error: %s" (Runtime_acp_error.error_to_string err)
+             | Ok _ -> fail "usage alone must not complete a prompt")))))
 ;;
 
 let test_a_usage_update_after_the_prompt_response_stays_with_the_session () =
@@ -1035,14 +1096,14 @@ let test_muse_prompt_reads_its_token_counts_from_the_host_journal () =
   let result, _ = run_muse_prompt ~writes_journal:true ~sends_occupancy:true () in
   let usage = result.Runtime_acp_client.usage in
   check string "the reply" "pong" result.Runtime_acp_client.text;
-  check int "input: two requests and one review" (46670 + 12628)
+  check (option int) "input: two requests and one review" (Some (46670 + 12628))
     usage.Runtime_acp_usage.input_tokens;
-  check int "output: two requests and one review" (170 + 244)
+  check (option int) "output: two requests and one review" (Some (170 + 244))
     usage.Runtime_acp_usage.output_tokens;
   check (option int) "cache read" (Some 23156) usage.Runtime_acp_usage.cached_read_tokens;
   check (option int) "cache write" (Some 0) usage.Runtime_acp_usage.cached_write_tokens;
-  check int "reasoning" (83 + 112) usage.Runtime_acp_usage.thought_tokens;
-  check int "total is input plus output" (46670 + 12628 + 170 + 244)
+  check (option int) "reasoning" (Some (83 + 112)) usage.Runtime_acp_usage.thought_tokens;
+  check (option int) "total is input plus output" (Some (46670 + 12628 + 170 + 244))
     usage.Runtime_acp_usage.total_tokens;
   check (option int)
     "the session holds the newest request's counted input plus output, not \
@@ -1061,10 +1122,10 @@ let test_muse_prompt_reads_its_token_counts_from_the_host_journal () =
    | Runtime_acp_client.Usage_from_acp | Runtime_acp_client.Usage_unreadable _ ->
      fail "expected the counts of the host's journal");
   let normalized = Runtime_acp_usage.normalize_usage Muse_code usage in
-  check int "normalized input" (46670 + 12628)
-    normalized.Runtime_acp_usage.input_tokens;
-  check int "normalized cache read" 23156
-    normalized.Runtime_acp_usage.cache_read_input_tokens
+  check (option int) "normalized input" (Some (46670 + 12628))
+    normalized.Runtime_acp_usage.input;
+  check (option int) "normalized cache read" (Some 23156)
+    normalized.Runtime_acp_usage.cache_read
 ;;
 
 (* How many jobs of [name] the pool has run, as /health reports them under
@@ -1093,7 +1154,7 @@ let test_muse_prompt_reads_its_journal_on_the_pool () =
   in
   check int "the journal was marked on the pool" 1 (marks () - marks_before);
   check int "and read on the pool" 1 (reads () - reads_before);
-  check int "the counts are the journal's" (46670 + 12628)
+  check (option int) "the counts are the journal's" (Some (46670 + 12628))
     result.Runtime_acp_client.usage.Runtime_acp_usage.input_tokens
 ;;
 
@@ -1142,7 +1203,7 @@ let test_a_stop_waits_for_an_answered_muse_prompt () =
             Eio.Promise.resolve release ());
        match !returned with
        | Some (Ok result) ->
-         check int "with the counts of its journal" (46670 + 12628)
+         check (option int) "with the counts of its journal" (Some (46670 + 12628))
            result.Runtime_acp_client.usage.Runtime_acp_usage.input_tokens
        | Some (Error err) -> failf "prompt failed: %s" (Runtime_acp_error.error_to_string err)
        | None -> fail "the stop dropped a prompt the host had answered")
@@ -1153,7 +1214,7 @@ let test_muse_prompt_without_occupancy_counts_the_session_from_its_journal () =
     run_muse_prompt ~prior_context_used:30_000 ~writes_journal:true ~sends_occupancy:false ()
   in
   (match result.Runtime_acp_client.context_compaction with
-   | Runtime_acp_client.Not_compacted -> ()
+   | Runtime_acp_client.No_compaction_observed -> ()
    | Runtime_acp_client.Compacted -> fail "a lower request count does not establish a compaction"
    | Runtime_acp_client.Compaction_unknown _ -> fail "the Muse journal was readable");
   let usage = result.Runtime_acp_client.usage in
@@ -1171,7 +1232,7 @@ let test_muse_prompt_without_a_journal_keeps_the_prompt_and_says_why () =
     run_muse_prompt ~writes_journal:false ~sends_occupancy:true ()
   in
   check string "the reply" "pong" result.Runtime_acp_client.text;
-  check int "no token counts are made up" 0
+  check (option int) "no token counts are made up" None
     result.Runtime_acp_client.usage.Runtime_acp_usage.input_tokens;
   check (option int) "the host's estimate is no count of the session" None
     result.Runtime_acp_client.usage.Runtime_acp_usage.context_used;
@@ -1222,6 +1283,8 @@ let suites =
     , [ test_case "session update & usage parsing" `Quick test_parse_wire_updates_and_usage
       ; test_case "driver-aware usage normalization (vibe + agy live payloads)" `Quick
             test_driver_aware_usage_normalization
+      ; test_case "ACP report boundaries preserve absence, zero and contradictory splits" `Quick
+          test_acp_report_boundaries
       ; test_case "exhaustive stop_reason mapping" `Quick test_stop_reason_mapping
       ; test_case "final message is the last messageId of the turn" `Quick
             test_final_message_is_the_last_message_of_the_turn

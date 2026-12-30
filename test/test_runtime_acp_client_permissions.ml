@@ -1381,9 +1381,9 @@ for line in sys.stdin:
              | Ok r ->
                check string "prompt reply" "done" r.text;
                let usage : Runtime_acp_usage.usage = r.usage in
-               check int "turn input from _meta.usage" 95918 usage.input_tokens;
-               check int "turn output from _meta.usage" 800 usage.output_tokens;
-               check int "turn reasoning from _meta.usage" 663 usage.thought_tokens
+               check (option int) "turn input from _meta.usage" (Some 95918) usage.input_tokens;
+               check (option int) "turn output from _meta.usage" (Some 800) usage.output_tokens;
+               check (option int) "turn reasoning from _meta.usage" (Some 663) usage.thought_tokens
              | Error err -> failf "prompt failed: %s" (Runtime_acp_error.error_to_string err));
             let outcomes = Yojson.Safe.from_file perm_log_file in
             let option_of id =

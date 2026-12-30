@@ -82,7 +82,10 @@ val position_of_string : string -> (cumulative_position, string) result
     cache count's delta is a count only when the count and the cursor both
     reported it, and [None] otherwise. Regression checks compare the input
     and output counters and any cache or cost counters reported on both
-    sides. An omitted cache counter cannot invalidate the reported deltas. *)
+    sides. An omitted cache counter cannot invalidate the reported deltas.
+    A resumed zero counter that regressed or lacks a baseline is recorded
+    without establishing a new baseline. The producer can explicitly
+    replace a count to resume from zero. *)
 val resolve :
   cursor:cursor option ->
   basis:basis ->

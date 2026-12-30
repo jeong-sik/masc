@@ -149,13 +149,6 @@ module For_testing : sig
     -> Runtime_acp_error.error
     -> Keeper_official_client_session_store.failure * Agent_core.Error.t
 
-  val api_usage_of_acp_usage
-    :  driver:Runtime_acp_driver.driver
-    -> Runtime_acp_usage.usage
-    -> Agent_core.Types.api_usage
-
-  val usage_is_nonzero : Agent_core.Types.api_usage -> bool
-
   val effective_context_used : Runtime_acp_usage.usage -> int option
 
   val held_context_of_usage

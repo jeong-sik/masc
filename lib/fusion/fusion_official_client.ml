@@ -143,12 +143,11 @@ let codex_usage = function
   | Thread_count_replaced -> Fusion_types.unreported_usage
 
 let acp_usage ~driver (usage : Runtime_acp_usage.usage) =
-  let normalized = Runtime_acp_usage.normalize_usage driver usage in
-  let input = normalized.input_tokens and output = normalized.output_tokens in
-  if usage.input_reported && usage.output_reported then Fusion_types.reported_usage ~input ~output
-  else Fusion_types.partial_usage
-      ~input:(if usage.input_reported then Some input else None)
-      ~output:(if usage.output_reported then Some output else None)
+  let counts = Runtime_acp_usage.normalize_usage driver usage in
+  match counts.input, counts.output with
+  | Some input, Some output -> Fusion_types.reported_usage ~input ~output
+  | input, output -> Fusion_types.partial_usage ~input ~output
+;;
 
 let optional_usage convert = function
   | Some usage -> convert usage

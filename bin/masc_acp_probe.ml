@@ -388,16 +388,18 @@ let run_driver ~env ~cwd ~timeout_s ~model ~posture ~probe (driver : Runtime_acp
     }
 ;;
 
+let count_json = function Some n -> `Int n | None -> `Null
+
 let usage_to_yojson (u : Runtime_acp_usage.usage) : Yojson.Safe.t =
   `Assoc
-    [ "input_tokens", `Int u.input_tokens
-    ; "output_tokens", `Int u.output_tokens
+    [ "input_tokens", count_json u.input_tokens
+    ; "output_tokens", count_json u.output_tokens
     ; ( "cached_read_tokens"
       , match u.cached_read_tokens with Some n -> `Int n | None -> `Null )
     ; ( "cached_write_tokens"
       , match u.cached_write_tokens with Some n -> `Int n | None -> `Null )
-    ; "thought_tokens", `Int u.thought_tokens
-    ; "total_tokens", `Int u.total_tokens
+    ; "thought_tokens", count_json u.thought_tokens
+    ; "total_tokens", count_json u.total_tokens
     ; ( "context_used"
       , match u.context_used with Some n -> `Int n | None -> `Null )
     ; ( "context_size"
@@ -407,10 +409,10 @@ let usage_to_yojson (u : Runtime_acp_usage.usage) : Yojson.Safe.t =
 
 let normalized_usage_to_yojson (u : Runtime_acp_usage.normalized_usage) : Yojson.Safe.t =
   `Assoc
-    [ "input_tokens", `Int u.input_tokens
-    ; "output_tokens", `Int u.output_tokens
-    ; "cache_creation_input_tokens", `Int u.cache_creation_input_tokens
-    ; "cache_read_input_tokens", `Int u.cache_read_input_tokens
+    [ "input_tokens", count_json u.input
+    ; "output_tokens", count_json u.output
+    ; "cache_creation_input_tokens", count_json u.cache_write
+    ; "cache_read_input_tokens", count_json u.cache_read
     ]
 ;;
 

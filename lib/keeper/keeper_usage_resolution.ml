@@ -464,6 +464,13 @@ let resolve ~cursor ~basis ~observation ~observed_at =
   | Some sample,
     Conversation_counter { runtime_id; conversation_id; position = Resumed } ->
     let next_cursor = Some { runtime_id; conversation_id; cumulative = sample } in
+    (* A resumed client can send zeros while it initializes. Without a
+       matching zero cursor, that report neither proves a counter reset
+       nor restores a missing baseline. A fresh conversation and an
+       explicit Count_replaced establish zero independently. *)
+    let after_gap =
+      if sample.input_tokens = 0 && sample.output_tokens = 0 then cursor else next_cursor
+    in
     (match cursor with
      | Some previous
        when String.equal previous.runtime_id runtime_id
@@ -472,24 +479,14 @@ let resolve ~cursor ~basis ~observation ~observed_at =
         | Some (delta, status) ->
           { observation; basis; delta = Some delta; status; observed_at }, next_cursor
         | None ->
-          (* The counter went backwards inside the same conversation. The
-             delta is still not guessed -- this turn is reported as
-             [Counter_regressed] with no delta, never as a reset that would
-             charge the whole observation. But the cursor moves to what was
-             observed, the same way [Baseline_missing] re-establishes one:
-             keeping the old peak made every later turn [Counter_regressed]
-             until the counter climbed past it, so one regression stopped
-             the keeper's totals for many turns instead of losing one
-             (#32463). Observations reach [resolve] one settled turn at a
-             time (keeper_unified_turn_success.ml), so we trust a lower value
-             as the counter's new position. If it was a transient frame, the
-             next turn over-counts by at most (old peak - observed), once;
-             keeping the old peak instead under-counted without bound. *)
+          (* A lower nonzero observation still re-establishes the cursor.
+             Keeping the old peak for those readings previously stopped
+             accounting until the session passed the peak (#32463). *)
           ( { observation; basis; delta = None; status = Counter_regressed; observed_at }
-          , next_cursor ))
+          , after_gap ))
      | Some _ | None ->
        ( { observation; basis; delta = None; status = Baseline_missing; observed_at }
-       , next_cursor ))
+       , after_gap ))
 ;;
 
 let resolve_in ~cursor ~basis ~observation ~observed_at =

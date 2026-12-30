@@ -1,5 +1,4 @@
 open Runtime_acp_driver
-open Runtime_acp_profile
 open Runtime_acp_usage
 open Runtime_acp_media
 
@@ -133,22 +132,20 @@ let parse_session_update_with
          ; media_outputs
          })
   | Some "usage_update" ->
-    let nonneg_opt = Option.map nonneg in
+    let nonneg_opt = Runtime_acp_usage.nonnegative in
     let used = Runtime_acp_protocol.json_int_opt "used" update |> nonneg_opt in
     let size = Runtime_acp_protocol.json_int_opt "size" update |> nonneg_opt in
     let meta = Runtime_acp_protocol.json_field "_meta" update in
     let meta_value keys =
       Option.bind meta (fun m -> List.find_map (fun k -> Runtime_acp_protocol.json_int_opt k m) keys)
     in
-    let span = (profile_of_driver driver).usage_count_span in
-    let primary_count keys = Runtime_acp_usage.stream_primary_count ~span (meta_value keys) in
     let meta_first keys = nonneg_opt (meta_value keys) in
     Some
       (Runtime_acp_protocol.Usage_updated
          { used
          ; size
-         ; prompt_tokens = primary_count [ "promptTokens"; "inputTokens" ]
-         ; completion_tokens = primary_count [ "completionTokens"; "outputTokens" ]
+         ; prompt_tokens = meta_first [ "promptTokens"; "inputTokens" ]
+         ; completion_tokens = meta_first [ "completionTokens"; "outputTokens" ]
          ; cached_tokens = meta_first [ "cachedTokens"; "cachedReadTokens" ]
          ; cached_write_tokens = meta_first [ "cachedWriteTokens" ]
          ; thought_tokens = meta_first [ "thoughtTokens" ]

@@ -108,10 +108,10 @@ type compaction_reading =
 
 let compaction_reading ~baseline_at_start = function
   | None -> No_prompt_compaction
-  | Some Runtime_acp_client.Not_compacted ->
+  | Some Runtime_acp_client.No_compaction_observed ->
     (match baseline_at_start with
      | Count_lost -> Session_count_lost
-     | No_count | Counted _ -> Prompt_compaction Runtime_acp_client.Not_compacted)
+     | No_count | Counted _ -> Prompt_compaction Runtime_acp_client.No_compaction_observed)
   | Some ((Runtime_acp_client.Compacted | Runtime_acp_client.Compaction_unknown _) as compaction) ->
     Prompt_compaction compaction
 ;;
@@ -120,7 +120,7 @@ let compaction_reading ~baseline_at_start = function
    whole World State again: the host compacted the session during the turn, or
    masc cannot rule it out. *)
 let settlement_clears_held ~keeper_name ~session_id = function
-  | Prompt_compaction Runtime_acp_client.Not_compacted -> false
+  | Prompt_compaction Runtime_acp_client.No_compaction_observed -> false
   | Prompt_compaction Runtime_acp_client.Compacted -> true
   | Prompt_compaction (Runtime_acp_client.Compaction_unknown unknown) ->
     Log.Keeper.warn

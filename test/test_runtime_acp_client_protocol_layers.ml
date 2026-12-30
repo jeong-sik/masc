@@ -452,26 +452,14 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
    | ( Recovery (Input_rejected Bootstrap_floor_exceeded)
      , Agent_core.Error.Api (Agent_core.Retry.ContextOverflow _) ) -> ()
    | _ -> fail "expected clean pre-activity overflow to enter shrink ladder with ContextOverflow");
-  (* 4. usage_is_nonzero & effective_context_used *)
-  let zero_api_usage =
-    Keeper_acp_runtime.For_testing.api_usage_of_acp_usage
-      ~driver:Antigravity
-      Runtime_acp_usage.empty_usage
-  in
-  check bool "zero usage is not nonzero" false
-    (Keeper_acp_runtime.For_testing.usage_is_nonzero zero_api_usage);
+  (* A measured input does not tell us the session occupancy. *)
   let agy_usage_no_ctx : Runtime_acp_usage.usage =
     { Runtime_acp_usage.empty_usage with
-      input_tokens = 12000
+      input_tokens = Some 12000
     ; cached_read_tokens = Some 38000
-    ; output_tokens = 400
+    ; output_tokens = Some 400
     }
   in
-  check bool "nonzero usage detected" true
-    (Keeper_acp_runtime.For_testing.usage_is_nonzero
-       (Keeper_acp_runtime.For_testing.api_usage_of_acp_usage
-          ~driver:Antigravity
-          agy_usage_no_ctx));
   check (option int) "the turn's summed input is no size for the rollover" None
     (Keeper_acp_runtime.For_testing.effective_context_used agy_usage_no_ctx);
   check (option int) "effective_context_used reads usage_update.used"
@@ -596,7 +584,7 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
       ~allowed_tool_names:[ "masc_probe_ping" ]
       ()
   in
-  (* Zero-token Usage_updated must NOT emit on_usage_report *)
+  (* An explicit zero has a different meaning from an absent report. *)
   on_acp_event
     (Runtime_acp_protocol.Usage_updated
        { used = Some 0
@@ -608,7 +596,12 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
        ; thought_tokens = Some 0
        ; total_tokens = Some 0
        });
-  check int "zero usage suppressed" 0 (List.length !usage_reports_rev);
+  (match !usage_reports_rev with
+   | [{ Keeper_client_usage_report.count = Running_count counts; _ }] ->
+     check (option int) "explicit zero read" (Some 0) counts.cache_read_input_tokens;
+     check int "explicit zero input" 0 counts.input_tokens
+   | _ -> fail "expected an explicit usage report");
+  usage_reports_rev := [];
   (* Nonzero Usage_updated emits report *)
   on_acp_event
     (Runtime_acp_protocol.Usage_updated
@@ -621,7 +614,18 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
        ; thought_tokens = None
        ; total_tokens = Some 1500
        });
-  check (list (pair int string)) "usage joins the completion hook and identifies the fresh vendor turn"
+  on_acp_event
+    (Runtime_acp_protocol.Usage_updated
+       { used = Some 1500
+       ; size = Some 400000
+       ; prompt_tokens = Some 0
+       ; completion_tokens = Some 0
+       ; cached_tokens = None
+       ; cached_write_tokens = None
+       ; thought_tokens = None
+       ; total_tokens = Some 0
+       });
+  check (list (pair int string)) "a trailing zero does not replace the counted report"
     [8, "acp:sess-stream:1"]
     (List.map (fun (r : Keeper_client_usage_report.t) -> r.official_turn, r.response_id) !usage_reports_rev);
   (* #47538: the update sent no cachedWriteTokens, so the report leaves the
@@ -789,7 +793,7 @@ let test_vibe_session_totals_spend_what_each_prompt_added () =
   in
   let vibe = prompt ~driver:Runtime_acp_driver.Mistral_vibe ~model:"mistral-large-4-0-3" in
   let vibe_spend = spend ~runtime_id:"vibe_acp.acp-vibe-mistral-large-4" in
-  let first = vibe ~position:Keeper_usage_resolution.Fresh ~turn_count:1 [ 400, 20; 1000, 50 ] in
+  let first = vibe ~position:Keeper_usage_resolution.Fresh ~turn_count:1 [ 400, 20; 1000, 50; 0, 0 ] in
   check bool "every Vibe report is the session's running total" true
     (all_scoped Runtime_usage_scope.Conversation_cumulative first);
   let first_spent, cursor =
@@ -797,8 +801,33 @@ let test_vibe_session_totals_spend_what_each_prompt_added () =
   in
   check (list (option int)) "the session's first prompt spends its count" [ Some 1000 ]
     (input_deltas first_spent);
+  let count ~cursor ~position ~turn_count counts =
+    vibe ~position ~turn_count counts |> vibe_spend ~cursor
+  in
+  let seed, seeded = count ~cursor:Keeper_usage_resolution.empty_cursors
+      ~position:Fresh ~turn_count:1 [ 10_000, 500 ] in
+  let empty, still_seeded = count ~cursor:seeded ~position:Resumed ~turn_count:2 [ 0, 0 ] in
+  let next, _ = count ~cursor:still_seeded ~position:Resumed ~turn_count:3 [ 12_000, 600 ] in
+  check (list (option int)) "a reported zero cannot charge the opening count twice"
+    [ Some 10_000; None; Some 2_000 ] (input_deltas (seed @ empty @ next));
+  (match empty with
+   | [ { resolution = { status = Counter_regressed; observation = Some zero; _ }; _ } ] ->
+     check (pair int int) "the zero observation remains visible" (0, 0)
+       (zero.input_tokens, zero.output_tokens)
+   | _ -> fail "a resumed zero is an observation without a delta");
+  let _, missing = count ~cursor:Keeper_usage_resolution.empty_cursors
+      ~position:Resumed ~turn_count:2 [ 0, 0 ] in
+  let without_base, _ = count ~cursor:missing ~position:Resumed ~turn_count:3 [ 12_000, 600 ] in
+  check (list (option int)) "a resumed zero cannot invent a missing baseline"
+    [ None ] (input_deltas without_base);
+  let opening, opened = count ~cursor:Keeper_usage_resolution.empty_cursors
+      ~position:Fresh ~turn_count:1 [ 0, 0 ] in
+  let resumed, _ = count ~cursor:opened ~position:Resumed ~turn_count:2 [ 500, 0 ] in
+  check (list (option int)) "an explicit fresh session can start at zero"
+    [ Some 0; Some 500 ] (input_deltas (opening @ resumed));
+  let _, cursor = count ~cursor ~position:Resumed ~turn_count:2 [ 0, 0 ] in
   let second =
-    vibe ~position:Keeper_usage_resolution.Resumed ~turn_count:2 [ 1300, 60; 1600, 80 ]
+    vibe ~position:Keeper_usage_resolution.Resumed ~turn_count:3 [ 1300, 60; 1600, 80 ]
   in
   let alternate_spend = spend ~runtime_id:"alternate-vibe" in
   let alternate_first =
@@ -834,7 +863,7 @@ let test_vibe_session_totals_spend_what_each_prompt_added () =
   let _, agy_cursor =
     agy_spend ~cursor:Keeper_usage_resolution.empty_cursors agy_first
   in
-  let agy_second = agy ~position:Keeper_usage_resolution.Resumed ~turn_count:2 [ 300, 10 ] in
+  let agy_second = agy ~position:Keeper_usage_resolution.Resumed ~turn_count:2 [ 300, 10; 0, 0 ] in
   let agy_second_spent, _ = agy_spend ~cursor:agy_cursor agy_second in
   check (list (option int)) "a per-prompt host's next prompt spends its own count" [ Some 300 ]
     (input_deltas agy_second_spent)
@@ -1844,7 +1873,7 @@ let suites =
             `Quick test_layer3_mock_session_lifecycle_load_reconfigure_close_and_mode_fail_closed
       ; test_case "Layer 4 prompt overflow classification, zero-usage, config hash & nudge hydration"
             `Quick test_layer4_classify_prompt_error_usage_context_and_process_config_hash
-      ; test_case "Layer 4 SSE framing, InputJsonSnapshot, native tool callbacks & zero-usage suppression"
+      ; test_case "Layer 4 SSE framing, InputJsonSnapshot, native tool callbacks & reported zero usage"
             `Quick test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage
       ; test_case "Vibe session totals spend what each prompt added"
             `Quick test_vibe_session_totals_spend_what_each_prompt_added

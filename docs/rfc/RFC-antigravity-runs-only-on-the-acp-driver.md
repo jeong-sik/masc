@@ -156,9 +156,9 @@ ACP 만의 크기 계산을 따로 두지 않는다. Agent Core 레인이 이미
     - Muse Code 는 압축할 때 사용자 메시지를 줄이지 않는다. 사용자 메시지만으로 hard 지점에 닿으면 후보를 버리고(`unfit_install_floor`) 한도를 넘긴 채 요청을 보낸다. 이 경우는 턴 끝 롤오버가 맡는다.
     - 압축한 뒤에도 그 턴의 작업이 한도에 다 안 들어가면 Muse Code 는 같은 턴에서 압축을 되풀이한다. 위 실측은 시스템 프롬프트 약 22,500 과 파일 약 45,000 이 한도 60,000 을 넘어, 한 턴에 압축 13번, 모델 호출 55번이 났다.
     - Kimi Code 의 압축 시점은 운영자가 kimi 설정 파일의 `max_input_size` 로 정할 수 있다. 그 kimi home 을 쓰는 모든 프로세스에 걸린다. 레인마다 따로 두려면 레인별 `KIMI_CODE_HOME` 과 재로그인이 들고, 운영자는 그대로 두기로 했다(2026-11-26).
-  - 턴 도중 압축 감지(#54911): ACP client 가 prompt 결과에 `context_compaction` 을 돌려준다. 값은 `Not_compacted`, `Compacted`, `Compaction_unknown` 셋이다.
+  - 턴 도중 압축 감지(#54911): ACP client 가 prompt 결과에 `context_compaction` 을 돌려준다. 값은 `No_compaction_observed`, `Compacted`, `Compaction_unknown` 셋이다. 압축을 관측하지 못한 경우에도 실제로 압축이 없었다고 단정하지 않는다.
     - Muse Code 는 journal 의 `context_compaction_installed` 기록으로 판단한다.
-    - 다른 호스트는 prompt 도중 `usage_update.used` 가 바로 앞 값보다 작아진 것으로 판단한다. 첫 값은 세션의 마지막 값과 비교한다. 0 은 비교에서 뺀다.
+    - 다른 호스트에서 prompt 도중 `usage_update.used` 가 줄고 압축 기록이 없으면 `Compaction_unknown Occupancy_decreased` 로 남긴다. 첫 값은 세션의 마지막 값과 비교한다. 0 은 비교에서 뺀다.
     - Kimi Code 2.7.3 은 `usage_update` 를 prompt 마다 한 번, 응답 직후에만 보낸다. 압축한 뒤 같은 턴에서 직전 턴 끝 값보다 커지면 값 비교로는 놓친다.
       - 2026-11-27 01:51 KST 에 실제로 놓쳤다. uncle 세션이 압축했는데 02:07 정산이 held_context 34건을 그대로 뒀다.
       - 그래서 kimi 는 세션 기록도 읽는다. 위치는 `<KIMI_CODE_HOME, 없으면 ~/.kimi-code>/sessions/<작업 폴더>/<세션 id>/agents/main/wire.jsonl` 이다.

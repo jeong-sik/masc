@@ -1,29 +1,31 @@
 module Muse_log = Runtime_muse_session_log
 
-let api_usage_of_acp_usage ~driver (u : Runtime_acp_usage.usage) : Agent_core.Types.api_usage =
-  let normalized = Runtime_acp_usage.normalize_usage driver u in
-  { Agent_core.Types.input_tokens = normalized.input_tokens
-  ; output_tokens = normalized.output_tokens
-  ; cache_creation_input_tokens = normalized.cache_creation_input_tokens
-  ; cache_read_input_tokens = normalized.cache_read_input_tokens
-  ; cost_usd = None
+type measurement =
+  { usage : Agent_core.Types.api_usage
+  ; cache : Agent_core.Types.reported_cache_usage
   }
-;;
 
-(* The cache counts as the client reported them, read as
-   [api_usage_of_acp_usage] reads them for spend: a count the client left
-   out stays unreported. *)
-let reported_cache_usage_of_acp_usage (u : Runtime_acp_usage.usage) : Agent_core.Types.reported_cache_usage =
-  { Agent_core.Types.cache_creation_input_tokens = Option.map (Int.max 0) u.cached_write_tokens
-  ; cache_read_input_tokens = Option.map (Int.max 0) u.cached_read_tokens
-  }
-;;
-
-let usage_is_nonzero (u : Agent_core.Types.api_usage) =
-  u.input_tokens > 0
-  || u.output_tokens > 0
-  || u.cache_creation_input_tokens > 0
-  || u.cache_read_input_tokens > 0
+(* Agent Core's additive record requires integers. Keep the parallel report
+   for every place that needs to distinguish omission from a measured zero. *)
+let measurement ~driver raw =
+  let counts = Runtime_acp_usage.normalize_usage driver raw in
+  match counts.input, counts.output with
+  | Some input_tokens, Some output_tokens ->
+    let usage : Agent_core.Types.api_usage =
+      { input_tokens
+      ; output_tokens
+      ; cache_read_input_tokens = Option.value counts.cache_read ~default:0
+      ; cache_creation_input_tokens = Option.value counts.cache_write ~default:0
+      ; cost_usd = None
+      }
+    in
+    let cache : Agent_core.Types.reported_cache_usage =
+      { cache_read_input_tokens = counts.cache_read
+      ; cache_creation_input_tokens = counts.cache_write
+      }
+    in
+    Some { usage; cache }
+  | None, _ | Some _, None -> None
 ;;
 
 (* What the host's counts cover, as the spend ledger reads them. A session's
@@ -35,11 +37,13 @@ let usage_scope_of_driver driver =
   | Runtime_acp_driver.Counts_per_session -> Runtime_usage_scope.Conversation_cumulative
 ;;
 
-(* A host count as the spend ledger's report, or [None] when it carries no
-   tokens. The stream's [usage_update] frames and the prompt result both
+(* A host count as the spend ledger's report, or [None] without both
+   primary counts. The stream's [usage_update] frames and the prompt result both
    report through here. The ledger keys a session's running total by its
    conversation and a prompt's total by its response, so if the two read one
-   count under different spans the turn would be settled twice. *)
+   count under different spans the turn would be settled twice. Only the
+   resolver knows whether a zero matches a cursor, starts a new session,
+   or regresses. Keep it observable here. *)
 let client_usage_report
       ~driver
       ~official_turn
@@ -47,27 +51,23 @@ let client_usage_report
       ~model
       ~conversation_id
       ~position
-      ~vendor_total_tokens
       (raw : Runtime_acp_usage.usage)
   =
-  let usage = api_usage_of_acp_usage ~driver raw in
-  if usage_is_nonzero usage
-  then
-    Some
-      { Keeper_client_usage_report.official_turn
+  let usage_scope = usage_scope_of_driver driver in
+  match measurement ~driver raw with
+  | None -> None
+  | Some { usage; cache } ->
+    Some { Keeper_client_usage_report.official_turn
       ; response_id
       ; model
       ; conversation_id
       ; position
-      ; usage_scope = usage_scope_of_driver driver
+      ; usage_scope
       ; count =
           Keeper_client_usage_report.Running_count
-            (Keeper_client_usage_report.counts_of_usage
-               usage
-               ~reported:(reported_cache_usage_of_acp_usage raw))
-      ; vendor_total_tokens
+            (Keeper_client_usage_report.counts_of_usage usage ~reported:cache)
+      ; vendor_total_tokens = raw.total_tokens
       }
-  else None
 ;;
 
 (* A Muse turn's token counts come from the host's session journal. The ledger

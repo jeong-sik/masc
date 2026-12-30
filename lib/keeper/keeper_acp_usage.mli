@@ -1,14 +1,16 @@
 (** What an ACP turn says it used, and what its session holds after it. *)
 
-val api_usage_of_acp_usage : driver:Runtime_acp_driver.driver -> Runtime_acp_usage.usage -> Agent_core.Types.api_usage
+type measurement = private
+  { usage : Agent_core.Types.api_usage
+  ; cache : Agent_core.Types.reported_cache_usage
+  }
 
-val reported_cache_usage_of_acp_usage : Runtime_acp_usage.usage -> Agent_core.Types.reported_cache_usage
-
-val usage_is_nonzero : Agent_core.Types.api_usage -> bool
+val measurement : driver:Runtime_acp_driver.driver -> Runtime_acp_usage.usage -> measurement option
+(** Only a complete pair of input and output counts is a spend sample. *)
 
 val usage_scope_of_driver : Runtime_acp_driver.driver -> Runtime_usage_scope.t
 
-val client_usage_report : driver:Runtime_acp_driver.driver -> official_turn:int -> response_id:string -> model:string -> conversation_id:string -> position:Keeper_usage_resolution.cumulative_position -> vendor_total_tokens:int option -> Runtime_acp_usage.usage -> Keeper_client_usage_report.t option
+val client_usage_report : driver:Runtime_acp_driver.driver -> official_turn:int -> response_id:string -> model:string -> conversation_id:string -> position:Keeper_usage_resolution.cumulative_position -> Runtime_acp_usage.usage -> Keeper_client_usage_report.t option
 
 val log_usage_source : keeper_name:string -> turn_id:string -> Runtime_acp_client.usage_source -> unit
 

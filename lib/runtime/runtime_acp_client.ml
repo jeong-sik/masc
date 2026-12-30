@@ -27,10 +27,12 @@ type usage_source =
   | Usage_unreadable of Runtime_muse_session_log.error
 
 type compaction_unknown =
+  | Occupancy_decreased
   | Muse_journal_unreadable of Runtime_muse_session_log.error
   | Kimi_session_record_unreadable of Runtime_kimi_session_log.error
 
 let compaction_unknown_to_string = function
+  | Occupancy_decreased -> "context occupancy fell without a compaction report"
   | Muse_journal_unreadable err ->
     "Muse journal: " ^ Runtime_muse_session_log.error_to_string err
   | Kimi_session_record_unreadable err ->
@@ -38,7 +40,7 @@ let compaction_unknown_to_string = function
 ;;
 
 type context_compaction =
-  | Not_compacted
+  | No_compaction_observed
   | Compacted
   | Compaction_unknown of compaction_unknown
 
@@ -46,11 +48,11 @@ type context_compaction =
    Otherwise a record that could not be read leaves it unknown. *)
 let either_compaction a b =
   match a, b with
-  | Compacted, (Not_compacted | Compacted | Compaction_unknown _)
-  | (Not_compacted | Compaction_unknown _), Compacted -> Compacted
-  | (Compaction_unknown _ as unknown), (Not_compacted | Compaction_unknown _)
-  | Not_compacted, (Compaction_unknown _ as unknown) -> unknown
-  | Not_compacted, Not_compacted -> Not_compacted
+  | Compacted, (No_compaction_observed | Compacted | Compaction_unknown _)
+  | (No_compaction_observed | Compaction_unknown _), Compacted -> Compacted
+  | (Compaction_unknown _ as unknown), (No_compaction_observed | Compaction_unknown _)
+  | No_compaction_observed, (Compaction_unknown _ as unknown) -> unknown
+  | No_compaction_observed, No_compaction_observed -> No_compaction_observed
 ;;
 
 type prompt_result =
@@ -629,10 +631,8 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : Ru
 
 (* ── Prompt execution with streaming & cancellation ───────────────────────── *)
 
-(* A host that keeps one session and only adds to it never counts less than it
-   held before. A count below the one before it means the host shrank the
-   session on its own: it compacted or reset it. The first count of a prompt
-   is compared with the session's last count before the prompt. *)
+(* A smaller occupancy makes the held context uncertain. The cause can
+   only be established by a host record. *)
 let occupancy_fell ~prior_context_used readings =
   let rec fell last = function
     | [] -> false
@@ -656,14 +656,12 @@ let usage_of_muse_turn (acp_usage : Runtime_acp_usage.usage) (turn : Runtime_mus
   let total = Runtime_muse_session_log.total turn in
   let input_tokens = total.Runtime_muse_session_log.input_tokens in
   let output_tokens = total.Runtime_muse_session_log.output_tokens in
-  { input_tokens
-  ; output_tokens
-  ; input_reported = true
-  ; output_reported = true
+  { input_tokens = Some input_tokens
+  ; output_tokens = Some output_tokens
   ; cached_read_tokens = Some total.Runtime_muse_session_log.cache_read_tokens
   ; cached_write_tokens = Some (Runtime_muse_session_log.total_cache_write_tokens turn)
-  ; thought_tokens = total.Runtime_muse_session_log.reasoning_tokens
-  ; total_tokens = input_tokens + output_tokens
+  ; thought_tokens = Some total.Runtime_muse_session_log.reasoning_tokens
+  ; total_tokens = Some (input_tokens + output_tokens)
   ; context_used = Option.map Runtime_acp_session.muse_held_tokens turn.Runtime_muse_session_log.last_request
   ; context_size = acp_usage.context_size
   }
@@ -1030,25 +1028,21 @@ let prompt
           sample and track context occupancy independently. *)
        if valid_usage_counts profile.usage_count_span prompt_tokens completion_tokens
        then (
-         let prev = !streamed_usage in
-         streamed_usage :=
-           { input_tokens = Option.value prompt_tokens ~default:prev.input_tokens
-           ; output_tokens = Option.value completion_tokens ~default:prev.output_tokens
-           ; input_reported = Option.is_some prompt_tokens || prev.input_reported
-           ; output_reported = Option.is_some completion_tokens || prev.output_reported
-           ; cached_read_tokens =
-               (match cached_tokens with
-                | Some _ -> cached_tokens
-                | None -> prev.cached_read_tokens)
-           ; cached_write_tokens =
-               (match cached_write_tokens with
-                | Some _ -> cached_write_tokens
-                | None -> prev.cached_write_tokens)
-           ; thought_tokens = Option.value thought_tokens ~default:prev.thought_tokens
-           ; total_tokens = Option.value total_tokens ~default:prev.total_tokens
+         (* Only this frame describes these counts. A cache read from the
+            previous frame cannot explain a new input measurement. *)
+         let update =
+           { input_tokens = prompt_tokens
+           ; output_tokens = completion_tokens
+           ; cached_read_tokens = cached_tokens
+           ; cached_write_tokens
+           ; thought_tokens
+           ; total_tokens
            ; context_used = !last_context_used
            ; context_size = !last_context_size
-           }));
+           }
+         in
+         if supersedes ~driver:t.driver ~previous:!streamed_usage update
+         then streamed_usage := update));
     on_event event
   in
   let turn_mcp_server_name =
@@ -1082,13 +1076,20 @@ let prompt
   let decoder =
     { Runtime_acp_protocol.decode =
         (fun json ->
-           let stop_reason =
-             Runtime_acp_protocol.json_string_opt "stopReason" json
-             |> Option.map Runtime_acp_protocol.parse_stop_reason
-             |> Option.value ~default:Runtime_acp_protocol.End_turn
+           let* stop_reason =
+             match json with
+             | `Assoc fields ->
+               (match List.filter (fun (name, _) -> String.equal name "stopReason") fields with
+                | [ _, `String reason ] when String.trim reason <> "" ->
+                  Ok (Runtime_acp_protocol.parse_stop_reason reason)
+                | _ -> Error "session/prompt requires one nonblank stopReason")
+             | _ -> Error "expected a session/prompt result object"
            in
            let raw_usage = Runtime_acp_session_update.parse_prompt_usage_of_profile profile json in
-           let counts = Runtime_acp_usage.at_completion ~streamed:!streamed_usage ~terminal:raw_usage in
+           let counts =
+             if supersedes ~driver:t.driver ~previous:!streamed_usage raw_usage
+             then raw_usage else !streamed_usage
+           in
            let merged_usage =
              { counts with context_used = !last_context_used; context_size = !last_context_size }
            in
@@ -1178,11 +1179,13 @@ let prompt
     let usage, usage_source = usage_of_answered_prompt ~journal_mark acp_usage in
     (* Muse records completed compactions and model usage separately.
        Its [context_compaction_installed] records decide compaction. *)
-    let compacted_if compacted = if compacted then Compacted else Not_compacted in
+    let compacted_if compacted = if compacted then Compacted else No_compaction_observed in
     let usage_compaction =
       match usage_source with
       | Usage_from_acp ->
-        compacted_if (occupancy_fell ~prior_context_used (List.rev !context_readings))
+        if occupancy_fell ~prior_context_used (List.rev !context_readings)
+        then Compaction_unknown Occupancy_decreased
+        else No_compaction_observed
       | Usage_from_muse_journal turn ->
         compacted_if (turn.Runtime_muse_session_log.compactions > 0)
       | Usage_unreadable err -> Compaction_unknown (Muse_journal_unreadable err)
@@ -1195,11 +1198,11 @@ let prompt
       | Host_record_read { compactions } ->
         either_compaction
           usage_compaction
-          (if compactions = 0 then Not_compacted else Compacted)
+          (if compactions = 0 then No_compaction_observed else Compacted)
       | Host_record_unreadable err ->
         either_compaction
-          usage_compaction
           (Compaction_unknown (Kimi_session_record_unreadable err))
+          usage_compaction
     in
     Ok
       { session_id

@@ -93,6 +93,9 @@ let test_command_observations () =
   write 13 Tool_result.Unknown;
   write 14 Tool_result.Error;
   write 15 ~tool_name:"masc_tasks" Tool_result.Ok;
+  write 16 ~command_result:Command.Unknown Tool_result.Error;
+  write 17 ~command_result:Command.Unknown Tool_result.Unknown;
+  write 18 ~command_result:(Command.Process (Unix.WEXITED 0)) Tool_result.Error;
   let grouped = Fragments.group_by_turn (read session Fragments.Internal) in
   let expect n outcome command_result =
     match Fragments.fragments_of_turn grouped (turn n) with
@@ -106,7 +109,10 @@ let test_command_observations () =
   expect 12 Librarian.Succeeded (Some Command.Unknown);
   expect 13 Librarian.Unknown None;
   expect 14 Librarian.Failed None;
-  expect 15 Librarian.Succeeded None
+  expect 15 Librarian.Succeeded None;
+  expect 16 Librarian.Failed None;
+  expect 17 Librarian.Unknown None;
+  expect 18 Librarian.Failed (Some (Command.Process (Unix.WEXITED 0)))
 ;;
 
 let test_ambiguous_command_evidence () =

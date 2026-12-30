@@ -497,7 +497,11 @@ let assemble_hooks
               match execution_evidence with
               | Some (`Assoc fields) when List.mem_assoc Keeper_command_result.key fields ->
                 let tool = Keeper_tool_descriptor_resolution.canonical_tool_name tool_name in
-                Keeper_command_result.of_evidence ~tool execution_evidence
+                (* A refused request can carry an explicit Unknown even
+                   though no child started. Transfer observed facts only. *)
+                (match Keeper_command_result.of_evidence ~tool execution_evidence with
+                 | Some Unknown -> None
+                 | observed -> observed)
               | Some _ | None -> None
             in
             serialize_tool_observer (fun () ->

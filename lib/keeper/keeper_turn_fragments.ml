@@ -124,9 +124,9 @@ let decode_tagged ~turn_ref json assoc : (fragment, read_error) result =
     (* Older accepted calls cannot prove a child exit. A deferred or
        refused call without command evidence need not have started at all. *)
     let command_result =
-      if has_command || outcome = Keeper_librarian.Succeeded
-      then Keeper_command_result.of_evidence ~tool:tool_name (Some json)
-      else None
+      match Keeper_command_result.of_evidence ~tool:tool_name (Some json) with
+      | Some Unknown when outcome <> Keeper_librarian.Succeeded -> None
+      | observed -> observed
     in
     let observation = { Keeper_librarian.tool_name; outcome; command_result } in
     Ok (Tool_observation { turn_ref; recorded_at; observation }))

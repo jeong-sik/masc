@@ -1262,7 +1262,7 @@ it('accumulates fine scrolling on a low PPQ file and keeps overlapping strikes p
   field('feel').value = 'straight'
   field('snap').dispatchEvent(new Event('change'))
   for (let i = 0; i < 13; i++) wheel({ shiftKey: true, deltaY: 1 })
-  pointer('pointerdown', 62, 12)
+  pointer('pointerdown', 64, 12)
   pointer('pointerup', 62, 12)
   expect(field('seek').valueAsNumber).toBe(6)
   roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true }))
@@ -2221,27 +2221,33 @@ it('opens the roll where the original score was paused, and the next song at its
       source: { name: id + '.gp', data: 'AA==' } }
   }
   const songs = [project('Bass'), project('Keys')]
-  const { host, field, moveTo, listener } = await studio(songs[0]!, 'Bass', request => {
+  const { field, moveTo, listener } = await studio(songs[0]!, 'Bass', request => {
     if (request.op === 'list') return { projects: songs }
     return request.op === 'open' && 'id' in request ? songs.find(song => song.id === request.id) : undefined
   }, undefined, { score: () => ({ tracks: [{}], stylesheet: {} }), drawScore: () => new Map() })
   const { pointer } = notesOf(field)
+  field('snap').value = '16'
+  field('feel').value = 'straight'
+  field('snap').dispatchEvent(new Event('change'))
+  // A loop that is pulled from the left edge of the ruler begins where the page does.
   const firstOnRoll = () => {
     field('rollView').click()
-    pointer('pointermove', 64, 105)
-    return host.querySelector('.ms-roll-time')?.textContent
+    pointer('pointerdown', 64, 12)
+    pointer('pointermove', 464, 12)
+    pointer('pointerup', 464, 12)
+    return field('loopA').valueAsNumber
   }
   expect(field('sourceView').getAttribute('aria-pressed')).toBe('true')
   field('play').click()
   listener.began()
   moveTo(12 * 1920)
   field('play').click()
-  expect(firstOnRoll()).toContain('13마디 1박')
+  expect(firstOnRoll()).toBe(48)
   field('library').value = 'Keys'
   field('library').dispatchEvent(new Event('change'))
   await vi.waitFor(() => expect(field('trackName').textContent).toBe('Keys'))
   expect(field('sourceView').getAttribute('aria-pressed')).toBe('true')
-  expect(firstOnRoll()).toContain('1마디 1박')
+  expect(firstOnRoll()).toBe(0)
 })
 
 it('returns to the previous GP without a second read and rejects an outdated or unreadable copy', async () => {

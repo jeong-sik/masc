@@ -1130,7 +1130,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
 
 let test_interrupt_reply_and_stream_completion_are_request_scoped () =
   let keeper = "alpha-leader" in
-  let m_chat_run =
+  let m_chat_run, starting =
     let base = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:36 () in
     let base =
       {
@@ -1156,28 +1156,27 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
       | Some tx -> tx
       | None -> Alcotest.fail "missing submitted tx"
     in
-    let m_acc, _ =
-      Update.step ~now:t0 m_sub
-        (Msg.Chat_stream_chunk
-           {
-             epoch = m_sub.epoch;
-             keeper;
-             request_id = tx_s.request_id;
-             is_btw = false;
-             position = None;
-             chunk =
-               Wire_chat_stream.Chunk_accepted
-                 {
-                   operation_id = tx_s.request_id;
-                   queued_count = 0;
-                   state = Keeper_chat_operation.State_name.Running;
-                   interactive_outcome = None;
-                   control_token = None;
-                 };
-           })
-    in
-    m_acc
+    Update.step ~now:t0 m_sub
+      (Msg.Chat_stream_chunk
+         {
+           epoch = m_sub.epoch;
+           keeper;
+           request_id = tx_s.request_id;
+           is_btw = false;
+           position = None;
+           chunk =
+             Wire_chat_stream.Chunk_accepted
+               {
+                 operation_id = tx_s.request_id;
+                 queued_count = 0;
+                 state = Keeper_chat_operation.State_name.Running;
+                 interactive_outcome = None;
+                 control_token = None;
+               };
+         })
   in
+  Alcotest.(check bool) "the accepted stream already requested the current turn"
+    true (Cmd.reads Cmd.Get_keeper_turns starting);
   let m_esc_int, interrupt_cmds =
     Update.step ~now:t1 m_chat_run (Msg.Key_event (key Keymap.Input.Escape))
   in
@@ -1225,15 +1224,18 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
     | None -> false);
   let signalled, commands = reply_to target (Ok Wire_turn_interrupt.Signal_sent) m_esc_int in
   Alcotest.(check bool) "a signal preserves the open stream until a terminal observation" true
-    ((stream signalled).interrupting && not (stream signalled).ended
-     && Cmd.reads Cmd.Get_keeper_turns commands && Cmd.reads (Cmd.recent_chat_history ~keeper) commands);
-  let m_idle, _ =
-    Update.step ~now:t2 m_esc_int
+    ((stream signalled).interrupting && not (stream signalled).ended);
+  Alcotest.(check bool) "a signal refreshes chat history" true
+    (Cmd.reads (Cmd.recent_chat_history ~keeper) commands);
+  Alcotest.(check bool) "a signal queues a turn refresh without overlapping the existing read"
+    true (signalled.fleet.turns_refresh_queued && not (Cmd.reads Cmd.Get_keeper_turns commands));
+  let m_idle, followup =
+    Update.step ~now:t2 signalled
       (Msg.Http_reply
          {
-           epoch = m_esc_int.epoch;
+           epoch = signalled.epoch;
            reply =
-             turns_reply ~started_at:t2
+             turns_reply ~started_at:t0
                (Ok
                   [
                     {
@@ -1244,6 +1246,8 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
                   ]);
          })
   in
+  Alcotest.(check bool) "settling the original read issues the queued refresh"
+    true (Cmd.reads Cmd.Get_keeper_turns followup && not m_idle.fleet.turns_refresh_queued);
   Alcotest.(check bool) "an idle Owner observation cannot close this chat stream"
     false (stream m_idle).ended;
   Alcotest.(check bool) "the draft awaits completion of its own stream" true

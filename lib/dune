@@ -220,6 +220,7 @@
   re
   ptime
   masc.markup_document
+  masc.artifact_foundation
   ; Tool_misc_web_fetch reads a page in the encoding that it names.
   masc.page_encoding
   masc.watched_work
@@ -564,6 +565,9 @@
     (echo "|python}\n")
     (echo "let page_export_py = {python|")
     (cat %{dep:../assets/document-renderer/page_export.py})
+    (echo "|python}\n")
+    (echo "let page_look_py = {python|")
+    (cat %{dep:../assets/document-renderer/page_look.py})
     (echo "|python}\n")
     (echo "let word_reference_py = {python|")
     (cat %{dep:../assets/document-renderer/word_reference.py})

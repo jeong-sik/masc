@@ -12,9 +12,9 @@
   alcotest eio eio_main yojson httpun))
 
 (test
- (name test_server_artifact_foundation)
- (modules test_server_artifact_foundation)
- (libraries masc.server masc.markup_document masc.string_util alcotest))
+ (name test_artifact_foundation)
+ (modules test_artifact_foundation)
+ (libraries masc.artifact_foundation masc.markup_document masc.string_util alcotest))
 
 (test
  (name test_published_artifact_share)
@@ -38,8 +38,8 @@
 (executable
  (name hwpx_draft_roundtrip)
  (modules hwpx_draft_roundtrip)
- (libraries masc masc.server masc.agent_core.digest masc.attachment_store masc.media_format masc.fs_compat
-  masc_process eio eio_main unix yojson))
+ (libraries masc masc.server masc.artifact_foundation masc.agent_core.digest masc.attachment_store masc.media_format
+  masc.fs_compat masc.agent_core.llm_provider masc_process base64 eio eio_main unix yojson))
 
 (rule
  (alias runtest-hwpx_draft_roundtrip)
@@ -56,7 +56,8 @@
  (name test_keeper_artifact_draft)
  (modules test_keeper_artifact_draft)
  (libraries masc masc.draft_block masc.attachment_store masc.keeper_registry masc.tool_types masc.masc_core masc.masc_types masc.masc_random_id masc.fs_compat
-  alcotest eio eio_main unix yojson))
+  masc.agent_core.digest masc.agent_core.llm_provider masc.string_util
+  alcotest base64 eio eio_main unix yojson))
 
 (test
  (name test_keeper_artifact_draft_bundle)

@@ -45,7 +45,7 @@
 | `.masc-bar` / `.masc-bar-fill` | 순수 CSS 가로 비율·진행 막대 | `style="--fill: 82%"` + `data-tone="ok\|warn\|err\|info\|brass"` |
 | `.masc-timeline` / `.masc-step` | 세로 연결 점·레일 타임라인 | `data-tone="ok\|warn\|err\|info"` |
 | `.masc-kv` | 2열 키-값 명세표 (`<dl>`) | `<dt>` 라벨 + `<dd>` 값 |
-| `.masc-diagram` | 인라인 `<svg viewBox>` 전용 프레임 | 가로 스크롤 안전·중앙 정렬 |
+| `.masc-diagram` | 인라인 `<svg viewBox>` 전용 프레임. 화면보다 넓은 그림은 틀 안에서 옆으로 넘긴다 | 글자가 든 `<svg>` 에 `viewBox` 폭과 같은 `min-width`. 없으면 휴대폰에서 글자가 그림과 함께 줄어든다 |
 | `.masc-code-block` | 제목 표시줄이 있는 코드·증명 블록 | `.masc-code-head` + `.masc-code-lang` + `<pre><code>` |
 | `.masc-paper` | 문서지. 인쇄하거나 서명하는 글 | `.masc-paper-head`, `.masc-sign`, `.masc-notes`. `documents-and-sheets.md` |
 | `.masc-sheet` | 머리글과 합계가 남는 표 | `.masc-num`, `.masc-fill`, `<td data-tone>`. `documents-and-sheets.md` |

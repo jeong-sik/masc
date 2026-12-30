@@ -1,6 +1,7 @@
 """Inspect the attachment produced by the opt-in GitHub-hosted HWPX suite."""
 
 import base64
+import json
 from pathlib import Path
 import re
 import struct
@@ -151,9 +152,46 @@ class DraftRoundtrip(unittest.TestCase):
         self.check_workbook(root / "page.xlsx")
         self.check_word(root / "page.docx")
         self.check_page_that_ends_with_a_table(root)
+        self.check_look(root)
         long_page = (root / "long.md").read_text(encoding="utf-8")
         self.assertEqual(long_page.count("data:image/png;base64,"), 40, "a chart of the long page is missing")
         print("Exported one HTML page in every format and read each result back.")
+
+    def check_look(self, root: Path) -> None:
+        """What a Keeper gets back when it looks at a page it published."""
+
+        def told(name: str) -> dict[str, object]:
+            return json.loads((root / f"{name}.json").read_text(encoding="utf-8"))
+
+        bar, scenes = b"\x7a\x1f\xa2", (b"\xc6\x28\x28", b"\x2e\x7d\x32", b"\x15\x65\xc0")
+        for screen, size in (("phone", (780, 1688)), ("laptop", (1280, 800))):
+            with self.subTest(screen):
+                answer = told(f"scenes-{screen}")
+                self.assertEqual(
+                    (answer["shown"], answer["screens"], answer["wider_than_screen_px"]), ([1, 2, 3], 3, 0)
+                )
+                for number, scene in enumerate(scenes, 1):
+                    picture = root / f"scenes-{screen}-{number}.png"
+                    self.assertEqual(struct.unpack_from(">II", picture.read_bytes(), 16), size)
+                    pixels = subprocess.run(
+                        ["convert", str(picture), "-alpha", "remove", "-depth", "8", "rgb:-"],
+                        check=True, stdout=subprocess.PIPE,
+                    ).stdout
+                    self.assertEqual(pixels[:3], bar, f"the bar is not at the top of screen {number}")
+                    # A veil, a script or another scene would leave less of this color.
+                    held = sum(pixels[at:at + 3] == scene for at in range(0, len(pixels), 3))
+                    self.assertGreater(held, len(pixels) // 3 // 2, f"screen {number} does not show its scene")
+                    self.assertEqual(CHARTS[0][1] * 8 in pixels, number == 2, "the stored picture is on screen 2")
+        slides = told("slides-laptop")
+        self.assertEqual((slides["shown"], slides["screens"]), ([1, 2, 3], 3))
+        for number, scene in enumerate(scenes, 1):
+            corner = subprocess.run(
+                ["convert", str(root / f"slides-laptop-{number}.png"), "-alpha", "remove", "-crop", "1x1+0+0",
+                 "-depth", "8", "rgb:-"],
+                check=True, stdout=subprocess.PIPE,
+            ).stdout
+            self.assertEqual(corner, scene, f"slide {number} is not on picture {number}")
+        self.assertEqual(told("wide-phone")["wider_than_screen_px"], 700 - 390)
 
     def check_workbook(self, path: Path) -> None:
         with zipfile.ZipFile(path) as book:

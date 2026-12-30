@@ -251,7 +251,8 @@ let test_office_cache_pages_and_gc () =
             | Document_renderer.Page _
             | Document_renderer.Pdf _
             | Document_renderer.Export _
-            | Document_renderer.Export_page _ ->
+            | Document_renderer.Export_page _
+            | Document_renderer.Look _ ->
               Document_renderer.Reply_unavailable (Output_invalid "unexpected op"))
       ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
       }
@@ -443,7 +444,8 @@ let test_hwp_prerendered_and_on_demand_pdf () =
                 | Document_format.Pptx )
             | Document_renderer.Page _
             | Document_renderer.Export _
-            | Document_renderer.Export_page _ ->
+            | Document_renderer.Export_page _
+            | Document_renderer.Look _ ->
               Document_renderer.Reply_unavailable (Output_invalid "unexpected op"))
       ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
       }
@@ -485,7 +487,7 @@ let find_input path =
 let test_image_inputs_preserve_bytes_and_digest () =
   let paths =
     [ "Dockerfile"; "artifact-masc-charts.ts"; "hwpx_inline.py"; "page_blocks.py"
-    ; "page_browser.py"; "page_export.py"; "word_reference.py"; "workbook.py"; "worker.py" ]
+    ; "page_browser.py"; "page_export.py"; "page_look.py"; "word_reference.py"; "workbook.py"; "worker.py" ]
   in
   let embedded =
     List.map
@@ -871,7 +873,8 @@ let test_export_format_tar_and_validation () =
                 | Export_format.Pdf
                 | Export_format.Xlsx
                 | Export_format.Hwp )
-            | Document_renderer.Export_page _ ->
+            | Document_renderer.Export_page _
+            | Document_renderer.Look _ ->
               Document_renderer.Reply_unavailable (Output_invalid "unexpected op"))
       ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
       }
@@ -934,6 +937,41 @@ let test_page_export_formats () =
     Page_export_format.all
 ;;
 
+let look_tar ?(screens = 5) pictures =
+  let manifest = Printf.sprintf {|{"screens":%d,"wider_by":12}|} screens in
+  Document_renderer_tar.create_tar
+    (("manifest.json", manifest)
+     :: List.map (fun (n, bytes) -> Printf.sprintf "screen-%d.png" n, bytes) pictures)
+  |> Result.get_ok
+;;
+
+let test_a_look_holds_the_screens_that_were_asked_for () =
+  let numbers ~first tar =
+    Document_renderer.validate_look_tar ~first tar
+    |> Result.map (fun { Document_renderer.pictures; screens; wider_by } ->
+      List.map fst pictures, screens, wider_by)
+    |> Result.to_option
+  in
+  let check name expected actual =
+    Alcotest.(check (option (triple (list int) int int))) name expected actual
+  in
+  let png = test_png_1x1 in
+  check "in the order of the page" (Some ([ 9; 10; 11 ], 11, 12))
+    (numbers ~first:9 (look_tar ~screens:11 [ 10, png; 9, png; 11, png ]));
+  check "a page that ends before the first one asked" (Some ([], 5, 12))
+    (numbers ~first:6 (look_tar []));
+  List.iter
+    (fun (name, first, tar) -> check name None (numbers ~first tar))
+    [ "a picture is missing between two", 1, look_tar [ 1, png; 3, png ]
+    ; "another screen than the one asked", 2, look_tar [ 1, png ]
+    ; "a screen the page does not have", 5, look_tar [ 5, png; 6, png ]
+    ; "no picture of a screen the page has", 1, look_tar []
+    ; "a picture that is no PNG", 1, look_tar [ 1, "<svg/>" ]
+    ];
+  Alcotest.(check (list string)) "worker argv" [ "look"; "phone"; "3" ]
+    (Document_renderer.worker_command (Look { screen = Phone; first = 3 }))
+;;
+
 let () =
   Alcotest.run
     "document_renderer"
@@ -964,6 +1002,8 @@ let () =
             `Quick
             test_export_format_tar_and_validation
         ; Alcotest.test_case "page exports are checked by format" `Quick test_page_export_formats
+        ; Alcotest.test_case "a look holds the screens that were asked for" `Quick
+            test_a_look_holds_the_screens_that_were_asked_for
         ] )
     ]
 ;;

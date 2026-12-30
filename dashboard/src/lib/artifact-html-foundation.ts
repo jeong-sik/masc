@@ -10,7 +10,7 @@
  * - Zero network requests (`fetch`, `url(...)`, external fonts/CDNs are never emitted).
  * - Never mutates stored or copied artifact bytes (`doc.content` stays raw).
  * - The CSS and token defaults live in ./artifact-foundation/. The server's shared-link
- *   view (lib/server/server_artifact_foundation.ml) builds its stylesheet from the same files.
+ *   view (lib/artifact_foundation/artifact_foundation.ml) builds its stylesheet from the same files.
  * - Always preserves a leading `<!DOCTYPE html>\n` (or existing doctype + `\n`).
  * - Honors `<html data-masc-foundation="off">` opt-out without modification.
  * - Idempotent across repeated calls.

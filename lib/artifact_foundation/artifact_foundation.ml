@@ -25,7 +25,7 @@ type tokens = {
 
 (* tokens.json is compiled in from the Dashboard source. Both stylesheets are
    built when the server starts, so a malformed file stops the server and
-   test_server_artifact_foundation, never a reader's request. *)
+   test_artifact_foundation, never a reader's request. *)
 let tokens =
   let json = Yojson.Safe.from_string Artifact_foundation_source.tokens_json in
   let group name =

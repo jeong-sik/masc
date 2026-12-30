@@ -1,7 +1,7 @@
 (* The shared-link view adds the artifact foundation stylesheet the Dashboard
    uses in its previews, and changes nothing else in the stored document. *)
 
-module F = Server_artifact_foundation
+module F = Artifact_foundation
 module M = Markup_document
 
 let open_tag = "<style data-masc-artifact-foundation=\"v1\">"
@@ -134,7 +134,7 @@ let test_insertion_point () =
     cases
 
 let () =
-  Alcotest.run "server_artifact_foundation"
+  Alcotest.run "artifact_foundation"
     [ ( "inject",
         [ Alcotest.test_case "themed document" `Quick test_themed_document;
           Alcotest.test_case "plain document" `Quick test_plain_document;

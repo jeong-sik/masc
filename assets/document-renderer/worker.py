@@ -783,9 +783,36 @@ def handle_page_export(fmt: str, payload: bytes) -> None:
         emit_export(fmt, "export" + PAGE_EXPORT_EXT[fmt], out_path)
 
 
+def handle_look(screen: str, first: str, payload: bytes) -> None:
+    import page_look
+    from page_browser import PageError
+
+    if screen not in page_look.SCREENS:
+        sys.stderr.write(f"unknown screen: {screen}\n")
+        sys.exit(1)
+    if not first.isascii() or not first.isdigit() or int(first) == 0:
+        sys.stderr.write(f"invalid screen number: {first}\n")
+        sys.exit(1)
+    if len(payload) == 0:
+        fail_refusal("empty_document", "look input tar is empty")
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="masc-page-look-") as workdir:
+        files = extract_export_input_tar(payload, workdir)
+        if "page.html" not in files:
+            fail_refusal("corrupt", "look input tar missing page.html")
+        try:
+            seen = page_look.look(files, workdir, page_look.SCREENS[screen], int(first))
+        except (PageError, ValueError) as exc:
+            fail_refusal("corrupt", str(exc))
+        manifest = {"screens": seen.screens, "wider_by": seen.wider_by}
+        emit_tar([
+            ("manifest.json", json.dumps(manifest).encode("utf-8")),
+            *((f"screen-{number}.png", picture) for number, picture in seen.pictures),
+        ])
+
+
 def main() -> None:
     if len(sys.argv) < 3:
-        sys.stderr.write("usage: worker.py <render <fmt> | page <n> | pdf <fmt> | export <fmt> | export-page <fmt>>\n")
+        sys.stderr.write("usage: worker.py <render <fmt> | page <n> | pdf <fmt> | export <fmt> | export-page <fmt> | look <screen> <first>>\n")
         sys.exit(1)
     op = sys.argv[1]
     arg = sys.argv[2]
@@ -800,6 +827,8 @@ def main() -> None:
         handle_export(arg, payload)
     elif op == "export-page":
         handle_page_export(arg, payload)
+    elif op == "look" and len(sys.argv) == 4:
+        handle_look(arg, sys.argv[3], payload)
     else:
         sys.stderr.write(f"unknown operation: {op}\n")
         sys.exit(1)

@@ -2,9 +2,9 @@ name = "keeper_artifact_draft"
 domain = "knowledge"
 defer_loading = true
 description = """
-Find published workspace artifacts, read their latest published source, and
-collaboratively edit, discuss, and publish shared Markdown artifact drafts by
-typed block ID.
+Find published workspace artifacts, read their latest published source, look at
+an HTML artifact as pictures of its screens, and collaboratively edit, discuss,
+and publish shared Markdown artifact drafts by typed block ID.
 find searches title, summary, all revision authors, Task and Goal references,
 returning candidate ids and current revisions. Follow next_cursor with the same
 query; if matching artifacts or catalog diagnostics change, restart the search.
@@ -14,6 +14,14 @@ a public address, find, published and publish also return public_url: the
 dashboard page on that address, which asks for a login. published also reports
 shared, and while the artifact is shared, share_url, which opens without a
 login. Give a person public_url or share_url.
+look draws an HTML artifact as its reader meets it, scrolled down one screen
+after another on a phone or a laptop, and answers with those pictures. shown
+lists the numbers of the screens in the pictures, in the same order, and screens
+is how many the page has: ask for the next ones with first_screen.
+wider_than_screen_px above 0 means that the page reaches past the right edge.
+Scripts do not run, and a stored picture that you may not open shows as broken
+although its reader may see it. look reads the stored revision, so publish the
+page first; what the pictures show can go into the next revision.
 open creates or returns the shared block draft for a Markdown publication
 revision (HTML publications and unsupported Markdown structures are refused).
 The publication may be another author's: to change such a Markdown document,
@@ -40,7 +48,7 @@ base idempotently without publishing a duplicate revision."""
 [[params]]
 name = "action"
 type = "string"
-enum = ["find", "published", "open", "read", "edit", "discuss", "publish"]
+enum = ["find", "published", "look", "open", "read", "edit", "discuss", "publish"]
 required = true
 
 [[params]]
@@ -64,13 +72,25 @@ required = true
 [[params]]
 name = "artifact_id"
 type = "string"
-description = "open or published: existing published artifact id."
+description = "open, published or look: existing published artifact id."
 
 [[params]]
 name = "revision"
 type = "integer"
 minimum = 1
-description = "open: publication revision used to seed the shared block draft."
+description = "open: publication revision used to seed the shared block draft. look: the revision to draw; the latest one when omitted."
+
+[[params]]
+name = "screen"
+type = "string"
+enum = ["phone", "laptop"]
+description = "look: the screen to draw the page on."
+
+[[params]]
+name = "first_screen"
+type = "integer"
+minimum = 1
+description = "look: the number of the first screen to draw; 1, the top of the page, when omitted."
 
 [[params]]
 name = "target"

@@ -1937,6 +1937,13 @@ are publishing; concurrent first publications can create separate artifacts.
 A very large candidate can omit metadata while retaining its ID and
 revision; read that publication to inspect it.
 
+`action: "look"` answers with pictures of an HTML artifact as a reader sees it:
+one screen after another on a `phone` or a `laptop`, four at a time, from
+`first_screen` on. A Keeper can see an overlap or a cut table there and correct
+it in the next revision. Scripts do not run, and a picture that the Keeper may
+not open is missing. The host needs the document renderer, which
+`masc document-renderer-setup` builds.
+
 `action: "published"` reads an artifact's latest published source and revision
 history. `action: "open"` joins the shared draft of a Markdown publication,
 including one another author published; an HTML publication has no shared draft.

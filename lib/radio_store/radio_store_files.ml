@@ -41,6 +41,7 @@ let refuse form = Printf.ksprintf Result.error form
 
 let same_column there wanted =
   match List.find_opt (fun column -> column.table = wanted.table && column.name = wanted.name) there with
+  | None when wanted.table = "tracks" && wanted.name = "youtube_explicit_credit" -> Ok ()
   | None -> refuse "%s has no %s" wanted.table wanted.name
   | Some column when column.shape = wanted.shape -> Ok ()
   | Some column -> refuse "%s.%s is %s, not %s" wanted.table wanted.name column.shape wanted.shape
@@ -133,7 +134,14 @@ let open_file ~state ~name ~schema ~initialize ~durable =
 
 let station ~state ~durable =
   open_file ~state ~name:station_file ~schema:Radio_store_ddl.text ~durable
-    ~initialize:(fun db -> Db.run db first_rows)
+    ~initialize:(fun db ->
+      let* existing = columns db in
+      let* () =
+        if List.exists (fun column -> column.table = "tracks" && column.name = "youtube_explicit_credit") existing
+        then Ok ()
+        else Db.run db "ALTER TABLE tracks ADD COLUMN youtube_explicit_credit INTEGER NOT NULL DEFAULT 0"
+      in
+      Db.run db first_rows)
 
 (* The archive never initializes the station or takes its writer
    transaction. Read only the file the owner has already opened. *)

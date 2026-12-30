@@ -246,7 +246,8 @@ let keep db trouble ~by ~at ~code id (known : Track.t list) others =
     | [], true -> Laws.Linked
     | [], false -> Laws.Alone in
   Database.transaction db (fun db ->
-    let* () = Masc_result_list.iter (fun (found : Answers.t) -> Tracks.add db found.song ~by ~at) others in
+    let* () = Masc_result_list.iter (fun (found : Answers.t) ->
+      Tracks.add ~youtube_explicit_credit:found.youtube_explicit_credit db found.song ~by ~at) others in
     let* () = if has_others then Result.map ignore (Recordings.link db key ids ~at) else Ok () in
     Masc_result_list.iter (fun id -> Recordings.asked db id outcome ~at) ids)
 
@@ -281,7 +282,8 @@ let link_known db services ~country ~unavailable ~by ~now (song : Tracks.kept) (
     let* about, code = match own with
       | None -> Ok (song.about, code)
       | Some own ->
-        let* song = Database.transaction db (fun db -> Tracks.add db own.song ~by ~at:(now ())) in
+        let* song = Database.transaction db (fun db ->
+          Tracks.add ~youtube_explicit_credit:own.youtube_explicit_credit db own.song ~by ~at:(now ())) in
         Ok (song.about, isrc own) in
     let others =
       of_a_song trouble ~apple ~spotify ~videos ~country ~unavailable (with_code code (as_reference song.id about)) in

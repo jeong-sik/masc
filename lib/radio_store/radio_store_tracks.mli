@@ -16,7 +16,9 @@ val song : Track.place -> details -> (song, string) result
 (** A song in the catalog. *)
 type kept = { id : Track.t; address : string; about : details; added_by : string option; added_at : float }
 
-val add : Radio_store_database.writing -> song -> by:string option -> at:float -> (kept, string) result
+val add :
+  ?youtube_explicit_credit:bool -> Radio_store_database.writing -> song ->
+  by:string option -> at:float -> (kept, string) result
 (** Puts a new song in, or gives a known one the new details as
     {!Radio_catalog_laws.updated} says: one that is queued or playing on any
     channel does not change. [by] is a Keeper's name, or the station's own. *)

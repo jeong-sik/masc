@@ -203,7 +203,8 @@ let collect db services ~by (station : station) wanted ~most texts =
     { origin = db; by; market = station.country; wanted; most; pages }
 
 let write writer ~by ~at songs =
-  Masc_result_list.iter (fun (found : Answers.t) -> Tracks.add writer found.song ~by ~at) songs
+  Masc_result_list.iter (fun (found : Answers.t) ->
+    Tracks.add ~youtube_explicit_credit:found.youtube_explicit_credit writer found.song ~by ~at) songs
 
 (* Every page sees the same catalogue, including the first writes of
    this transaction. If preview, selection or a later write fails,

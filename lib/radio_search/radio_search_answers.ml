@@ -8,6 +8,7 @@ open Option.Syntax
 type t = {
   song : Tracks.song;
   upload : string option;
+  youtube_explicit_credit : bool;
 }
 
 type page = {
@@ -20,6 +21,7 @@ type page = {
   year : int option;
   tags : string list;
   upload : string option;
+  youtube_explicit_credit : bool;
 }
 
 (* -- Parts of an answer. One of another kind is as good as none. -- *)
@@ -109,9 +111,9 @@ let about ~tags ~artist ~title seconds : Tracks.details =
   { de_artist = artist; de_title = title; de_seconds = seconds; de_channel = None; de_tags = tags; de_isrc = None;
     de_album = None; de_year = None; de_file = None }
 
-let found ?upload place about =
+let found ?upload ?(youtube_explicit_credit = false) place about =
   let* song = Result.to_option (Tracks.song place about) in
-  Some { song; upload }
+  Some { song; upload; youtube_explicit_credit }
 
 let plain ~most value = Result.to_option (Text.plain ~most value)
 
@@ -123,17 +125,17 @@ let valid_year = function
   | Some y when first_year <= y && y <= last_year -> Some y
   | Some _ | None -> None
 
-let make_page ?channel ?album ?year ?upload ~tags place ~artist ~title ~seconds =
+let make_page ?channel ?album ?year ?upload ?(youtube_explicit_credit = false) ~tags place ~artist ~title ~seconds =
   let* artist = plain ~most:longest_name artist in
   let* title = plain ~most:longest_title title in
   let* channel = optional_plain ~most:longest_name channel in
   let* album = optional_plain ~most:longest_title album in
-  Some { place; artist; title; seconds; channel; album; year = valid_year year; tags; upload }
+  Some { place; artist; title; seconds; channel; album; year = valid_year year; tags; upload; youtube_explicit_credit }
 
 let playable_song (page : page) =
   let* seconds = page.seconds in
   if shortest_video <= seconds && seconds <= longest_video then
-    found ?upload:page.upload page.place
+    found ?upload:page.upload ~youtube_explicit_credit:page.youtube_explicit_credit page.place
       { (about ~tags:page.tags ~artist:page.artist ~title:page.title seconds) with
         de_channel = page.channel; de_album = page.album; de_year = page.year }
   else None
@@ -267,8 +269,8 @@ let video_page place seconds { title; uploader; credit; album; released } =
     | None -> Radio_recording.split_upload ~title ~uploader in
   let artist = if artist = "" then "Unknown Artist" else artist in
   let upload = if title = "" then None else Some title in
-  make_page ~tags:[ "youtube"; "search" ] ?upload ~channel:uploader ?album ?year:released place ~artist ~title:song
-    ~seconds
+  make_page ~tags:[ "youtube"; "search" ] ?upload ~channel:uploader ?album ?year:released
+    ~youtube_explicit_credit:(Option.is_some credit) place ~artist ~title:song ~seconds
 
 let video_song place seconds upload =
   let* page = video_page place (Some seconds) upload in

@@ -381,55 +381,102 @@ let ma_setup_account_key_remove ~now ~provider_account_id
           (Msg.http_error_summary err) next
       , cmds @ refresh_cmds )
 
+let current_login ~login_id (m : Model.t) =
+  Option.equal String.equal (Some login_id) (Runtime_accounts_store.active_setup_login_id m.runtime)
+
+let input_form ~login_id ~modal_submission_id (m : Model.t) =
+  match m.inline_modal with
+  | Some modal when modal.submitting && Int.equal modal.submission_id modal_submission_id
+      && Nav.equal_inline_action_kind modal.kind (Nav.Setup_login_input_form { login_id }) ->
+      Some modal
+  | Some _ | None -> None
+
+let close_input ~login_id ~modal_submission_id m =
+  if Option.is_some (input_form ~login_id ~modal_submission_id m) then
+    Update_session.close_setup_login_input ~login_id m
+  else m
+
+let input_delivered ~login_id (m : Model.t) =
+  if m.runtime.setup_login_stream_lost || not (current_login ~login_id m) then m
+  else
+    let next =
+      match m.runtime.setup_login_pending_input with
+      | Some modal_submission_id -> close_input ~login_id ~modal_submission_id m
+      | None -> m
+    in
+    { next with runtime = { next.runtime with
+        setup_login_input_ready = not next.runtime.setup_login_cancelling;
+        setup_login_pending_input = None } }
+
+let setup_login_input ~now ~login_id ~modal_submission_id
+    (result : (unit, Msg.http_error) result) (m : Model.t) =
+  (* Delivery can win the race with the HTTP reply. It may even have
+     been followed by another submission on this same login. *)
+  if not (current_login ~login_id m
+          && Option.equal Int.equal m.runtime.setup_login_pending_input (Some modal_submission_id))
+  then m, []
+  else
+    match result with
+    | Ok () ->
+        Notice.info ~now
+          (Say.make ~ko:"입력을 접수했습니다. 프로그램에 전달 중입니다"
+             ~en:"Input accepted. Waiting for delivery to the program.")
+          (close_input ~login_id ~modal_submission_id m)
+    | Error err ->
+        match Msg.write_outcome err with
+        | Write_unknown ->
+            Notice.warn ~now
+              (Say.make ~ko:"입력 접수 여부를 확인하지 못했습니다. 전달 결과를 기다립니다"
+                 ~en:"Input unconfirmed. Waiting for the program to respond.") m
+        | Write_refused ->
+            let m =
+              match input_form ~login_id ~modal_submission_id m with
+              | None -> m
+              | Some modal ->
+                  { m with inline_modal = Some { modal with submitting = false } }
+            in
+            let runtime = { m.runtime with setup_login_pending_input = None } in
+            let reason = Say.make ~ko:"로그인 입력이 거절됐습니다" ~en:"Login input refused" in
+            let m = { m with runtime } in
+            if setup_login_forbidden m.auth_session err then
+              handle_ma_own_provider_forbidden ~now ~source:(Health.Source_runtime "setup_login")
+                ~context:reason ~toast:(Some (Model.Toast_error, reason)) err m
+            else Model.with_toast ~now ~level:Model.Toast_error reason m, []
+
 let setup_login_cancel ~now ~login_id
     (result : (unit, Msg.http_error) result) (m : Model.t) =
-  match result with
-  | Ok () when Runtime_accounts_store.is_setup_login ~login_id m.runtime ->
-      let m1 = Update_session.close_setup_login_input ~login_id m in
-      let runtime = Runtime_accounts_store.mark_setup_login_input_ready false m1.runtime in
-      let next =
-        Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make
-             ~ko:("로그인 취소 요청됨: " ^ login_id)
-             ~en:("Login cancellation requested: " ^ login_id))
-          { m1 with runtime }
+  if not (current_login ~login_id m) then m, []
+  else
+    let observe level notice =
+      let m = Update_session.close_setup_login_input ~login_id m in
+      let runtime =
+        { m.runtime with setup_login_cancelling = true; setup_login_input_ready = false;
+                         setup_login_pending_input = None }
       in
-      ( next
-      , [ Cmd.Http_get
-            { epoch = m.epoch; req = Cmd.Get_setup_login_status { login_id } };
-        ] )
-  | Ok () -> m, []
-  | Error err when setup_login_forbidden m.auth_session err ->
-      let detail = Msg.http_error_detail err in
-      let context =
-        Say.make
-          ~ko:("로그인 취소: " ^ login_id)
-          ~en:("Cancel login: " ^ login_id)
-      in
-      let summary = Say.concat ~sep:": " [ context; Msg.http_error_summary err ] in
-      let incidents, _ =
-        Incidents.push ~occurred_at_unix:m.freshness.last_wall_unix
-          ~source:(Health.Source_runtime "setup_login") ~summary ~detail
-          ~status:Health.Resolved m.incidents
-      in
-      let account =
-        Account_store.mark_own_provider_forbidden ~at:now ~reason:detail m.account
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) { m with incidents; account }
-      , [] )
-  | Error err ->
-      let next, cmds =
-        Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "setup_login")
-          ~context:
-            (Say.make
-               ~ko:("로그인 취소: " ^ login_id)
-               ~en:("Cancel login: " ^ login_id))
-          err m
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds )
+      Model.with_toast ~now ~level notice { m with runtime },
+      [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_setup_login_status { login_id } } ]
+    in
+    match result with
+    | Ok () ->
+        observe Model.Toast_info
+          (Say.make ~ko:"취소 요청을 접수했습니다. 로그인 상태를 확인합니다"
+             ~en:"Cancellation accepted. Checking the login status.")
+    | Error err ->
+        match Msg.write_outcome err with
+        | Write_unknown ->
+            observe Model.Toast_warning
+              (Say.make ~ko:"취소 요청의 접수 여부를 확인하지 못했습니다. 로그인 상태를 확인합니다"
+                 ~en:"Cancellation unconfirmed. Checking the login status.")
+        | Write_refused ->
+            let m = { m with runtime = { m.runtime with setup_login_cancelling = false } } in
+            let context = Say.make ~ko:"로그인 취소" ~en:"Cancel login" in
+            let source = Health.Source_runtime "setup_login" in
+            let toast = Model.Toast_error, Msg.http_error_summary err in
+            if setup_login_forbidden m.auth_session err then
+              handle_ma_own_provider_forbidden ~now ~source ~context ~toast:(Some toast) err m
+            else
+              Update_reply_failure.err_reply ~now ~source ~ko:context.ko ~en:context.en
+                ~fail:Fun.id err m
 
 let setup_inventory ~now
     (result : (Wire_setup_inventory.setup_inventory, Msg.http_error) result) (m : Model.t) =
@@ -472,6 +519,12 @@ let setup_login_receipt ~now ~(origin : Msg.setup_login_origin)
       Update_reply_failure.stale_err_reply ~now
         ~source:(Health.Source_runtime "setup_login")
         ~ko:"계정 로그인" ~en:"Account login" err m
+  | Ok receipt when
+      (match origin with
+       | Login_stream _ -> false
+       | Login_status { login_id } ->
+           not (String.equal receipt.login_id login_id && current_login ~login_id m)) ->
+      m, []
   | Ok receipt ->
       let runtime = Runtime_accounts_store.apply_setup_login_receipt receipt m.runtime in
       let login_status =
@@ -558,11 +611,15 @@ let setup_login_interrupted ~now ~attempt ~login_id
       ~ko:context.ko ~en:context.en error m
   else
     let next = Update_session.close_setup_login_input ~login_id m in
-    if not (Runtime_accounts_store.is_setup_login ~login_id m.runtime) && next == m then
+    if not (current_login ~login_id m) then
       Update_reply_failure.stale_err_reply ~now ~source:(Health.Source_runtime "setup_login")
-        ~ko:context.ko ~en:context.en error m
+        ~ko:context.ko ~en:context.en error next
     else
-      let runtime = Runtime_accounts_store.mark_setup_login_input_ready false next.runtime in
+      (* The server may still have acted. A later status poll cannot
+         restore this stream, so do not invite another write on it. *)
+      let runtime = { next.runtime with
+          setup_login_input_ready = false; setup_login_pending_input = None;
+          setup_login_stream_lost = true } in
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "setup_login")
           ~context error { next with runtime }
@@ -571,5 +628,6 @@ let setup_login_interrupted ~now ~attempt ~login_id
       | Msg.Workspace_mismatch _ -> (next, cmds)
       | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
           ( Model.with_toast ~now ~level:Model.Toast_error
-              (Say.concat ~sep:": " [context; Msg.http_error_summary error]) next
-          , cmds ))
+              (Say.make ~ko:"로그인 연결이 끊겼습니다. [L] 상태 확인 · [l] 새 로그인"
+                 ~en:"Login disconnected. [L] Check status · [l] Start a new login") next
+          , cmds @ [ Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_setup_login_status { login_id } } ] ))

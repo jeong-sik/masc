@@ -198,6 +198,9 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
         setup_login = None;
         setup_login_auth_url = None;
         setup_login_device_code = None;
+        setup_login_stream_lost = false;
+        setup_login_pending_input = None;
+        setup_login_cancelling = false;
         setup_login_input_ready = false;
         setup_login_output_lines = [];
       }

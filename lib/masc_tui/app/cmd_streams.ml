@@ -59,13 +59,15 @@ let run_setup_login_stream
         in
         match ev_name with
         | Some "input_ready" ->
+            (* The server sends {} on the stream of the login it belongs
+               to. A damaged frame cannot release an outstanding write. *)
             (match Yojson.Safe.from_string frame.data with
-            | `Assoc fields -> update_login_id fields
-            | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _
-            | `List _ ->
-                ()
-            | exception Yojson.Json_error _ -> ());
-            on_input_ready ~login_id:!last_login_id
+            | `Assoc [] -> on_input_ready ~login_id:!last_login_id
+            | `Assoc [ ("login_id", `String id) ]
+              when Option.equal String.equal !last_login_id (Some id) ->
+                on_input_ready ~login_id:(Some id)
+            | _ -> ()
+            | exception Yojson.Json_error _ -> ())
         | Some "auth_url" -> (
             match Yojson.Safe.from_string frame.data with
             | `Assoc fields ->

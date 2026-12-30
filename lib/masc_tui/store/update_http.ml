@@ -30,6 +30,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_personal_keeper.auth_keeper_turn ~now ~keeper_id ~message result m
   | Msg.Reply_auth_keeper_conversation_delete { keeper_id; conversation_id; result } ->
       Update_http_personal_keeper.auth_keeper_conversation_delete ~now ~keeper_id ~conversation_id result m
+  | Msg.Reply_setup_login_input { login_id; modal_submission_id; result } ->
+      Update_http_account.setup_login_input ~now ~login_id ~modal_submission_id result m
   | Msg.Reply_setup_login_cancel { login_id; result } ->
       Update_http_account.setup_login_cancel ~now ~login_id result m
   | Msg.Reply_dashboard_shell result ->

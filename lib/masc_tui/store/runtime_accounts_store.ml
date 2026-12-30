@@ -58,6 +58,12 @@ let apply_setup_login_receipt (receipt : Wire_setup_login.setup_login_receipt) t
     setup_login_auth_url = if same_session then t.Runtime_state.setup_login_auth_url else None;
     setup_login_device_code =
       if same_session then t.Runtime_state.setup_login_device_code else None;
+    setup_login_stream_lost =
+      same_session && not is_terminal && t.setup_login_stream_lost;
+    setup_login_pending_input =
+      if is_terminal || not same_session then None else t.setup_login_pending_input;
+    setup_login_cancelling =
+      same_session && not is_terminal && t.setup_login_cancelling;
     setup_login_input_ready =
       if is_terminal || not same_session then false
       else t.Runtime_state.setup_login_input_ready;
@@ -100,6 +106,11 @@ let apply_setup_login_output ~text ~auth_url ~device_code t =
       | None -> t.Runtime_state.setup_login_device_code);
     setup_login_output_lines = lines;
   }
+
+let may_send_setup_login_input ~login_id t =
+  Option.equal String.equal (Some login_id) (active_setup_login_id t)
+  && not t.setup_login_stream_lost && not t.setup_login_cancelling
+  && Option.is_none t.setup_login_pending_input
 
 let mark_setup_login_input_ready ready t =
   { t with Runtime_state.setup_login_input_ready = ready }

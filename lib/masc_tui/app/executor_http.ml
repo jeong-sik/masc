@@ -135,6 +135,14 @@ let post_raw_for ~wait t ~body ep ~path =
   | Ok response -> Ok response.body
   | Error err -> Error err
 
+let post_login_control ~wait t ~path ~body ~login_id control =
+  let ep = Executor_state.current_endpoint t in
+  match post_response_for ~wait t ~body:(Yojson.Safe.to_string body) ep ~path with
+  | Error err -> Error (msg_error_of_http err)
+  | Ok response ->
+      let decode = Wire_setup_login.decode_control ~login_id control ~status:response.status in
+      decode_raw_json t ~decode response.body
+
 let post_and_decode ~wait t ~path ~body ~decode =
   let ep = Executor_state.current_endpoint t in
   let body_str = Yojson.Safe.to_string body in

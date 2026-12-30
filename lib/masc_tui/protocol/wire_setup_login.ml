@@ -10,6 +10,23 @@ let setup_login_status_path ~login_id =
 let setup_login_input_path ~login_id = setup_login_status_path ~login_id ^ "/input"
 let setup_login_cancel_path ~login_id = setup_login_status_path ~login_id ^ "/cancel"
 
+type control = Input | Cancel
+
+(* A closed three-field receipt. In particular do not accept contradictory
+   success and error information or an echo of the submitted value. *)
+let decode_control ~login_id control ~status json =
+  let* fields =
+    Json_decode_fields.object_fields ~context:"login control"
+      ~required:[ "login_id"; "action"; "accepted" ] ~optional:[] json
+  in
+  let action = match control with Input -> "input" | Cancel -> "cancel" in
+  match List.assoc_opt "login_id" fields, List.assoc_opt "action" fields,
+        List.assoc_opt "accepted" fields with
+  | Some (`String id), Some (`String received), Some (`Bool true)
+    when status = 202 && String.equal id login_id && not (String.equal id "")
+         && String.equal (String.trim id) id && String.equal received action -> Ok ()
+  | _ -> Error "Login control was not confirmed for this login and action"
+
 type setup_login_receipt = {
   login_id : string;
   integration_id : string;

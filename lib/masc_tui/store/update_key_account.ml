@@ -127,6 +127,11 @@ let with_active_login ~now ~none (m : Model.t) act =
   | Some login_id -> act login_id
   | None -> Notice.info ~now none m
 
+let disconnected ~now m =
+  Notice.warn ~now
+    (Say.make ~ko:"로그인 연결이 끊겼습니다. [L] 상태 확인 · [l] 새 로그인"
+       ~en:"Login disconnected. [L] Check status · [l] Start a new login") m
+
 let answer_login ~now (m : Model.t) =
   with_active_login ~now
     ~none:
@@ -134,7 +139,13 @@ let answer_login ~now (m : Model.t) =
          ~en:"No active CLI login session")
     m
     (fun login_id ->
-      Nav_forms.open_inline_modal m (Nav.Setup_login_input_form { login_id }))
+      if m.runtime.setup_login_stream_lost then disconnected ~now m
+      else if Runtime_accounts_store.may_send_setup_login_input ~login_id m.runtime then
+        Nav_forms.open_inline_modal m (Nav.Setup_login_input_form { login_id })
+      else
+        Notice.info ~now
+          (Say.make ~ko:"이전 로그인 요청의 결과를 기다립니다"
+             ~en:"Waiting for the previous login request") m)
 
 let cancel_login ~now (m : Model.t) =
   with_active_login ~now
@@ -143,18 +154,17 @@ let cancel_login ~now (m : Model.t) =
          ~en:"No active CLI login session to cancel")
     m
     (fun login_id ->
-      ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make
-             ~ko:("CLI 로그인 취소 중: " ^ login_id)
-             ~en:("Cancelling CLI login: " ^ login_id))
-          m
-      , [
-          Cmd.Http_post
-            {
-              epoch = m.epoch;
-              req = Cmd.Post_setup_login_cancel { login_id };
-            };
-        ] ))
+      if m.runtime.setup_login_stream_lost && m.runtime.setup_login_cancelling then disconnected ~now m
+      else if m.runtime.setup_login_cancelling then
+        Notice.info ~now
+          (Say.make ~ko:"로그인 취소 결과를 기다립니다"
+             ~en:"Waiting for the result of the cancellation") m
+      else
+        let runtime = { m.runtime with setup_login_cancelling = true } in
+        ( Model.with_toast ~now ~level:Model.Toast_info
+            (Say.make ~ko:"로그인 취소를 요청합니다" ~en:"Requesting login cancellation")
+            { m with runtime }
+        , [ Cmd.Http_post { epoch = m.epoch; req = Cmd.Post_setup_login_cancel { login_id } } ] ))
 
 let read_login ~now (m : Model.t) =
   with_active_login ~now

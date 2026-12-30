@@ -120,18 +120,22 @@ let hotkey : Sheet.input -> Say.t = function
 let login_keys (runtime : Runtime_state.t) =
   match Runtime_accounts_store.active_setup_login_id runtime with
   | None -> []
-  | Some _ ->
+  | Some login_id ->
       let page =
-        if Option.is_some runtime.setup_login_auth_url then
+        if not runtime.setup_login_stream_lost && Option.is_some runtime.setup_login_auth_url then
           [ Say.make ~ko:"[o] 페이지" ~en:"[o] Page" ]
         else []
       in
-      page
-      @ [
-          Say.make ~ko:"[e] 입력" ~en:"[e] Input";
-          Say.make ~ko:"[L] 상태 확인" ~en:"[L] Poll";
-          Say.make ~ko:"[x] 취소" ~en:"[x] Cancel";
-        ]
+      let input =
+        if Runtime_accounts_store.may_send_setup_login_input ~login_id runtime then
+          [ Say.make ~ko:"[e] 입력" ~en:"[e] Input" ]
+        else []
+      in
+      let cancel =
+        if runtime.setup_login_cancelling then []
+        else [ Say.make ~ko:"[x] 취소" ~en:"[x] Cancel" ]
+      in
+      page @ input @ [ Say.make ~ko:"[L] 상태 확인" ~en:"[L] Poll" ] @ cancel
 
 let own_provider_keys (model : Model.t) =
   let keepers =

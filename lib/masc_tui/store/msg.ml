@@ -351,6 +351,11 @@ type http_reply =
       provider_account_id : string;
       result : (Wire_account.key_remove_response, http_error) result;
     }
+  | Reply_setup_login_input of {
+      login_id : string;
+      modal_submission_id : int;
+      result : (unit, http_error) result;
+    }
   | Reply_setup_login_cancel of {
       login_id : string;
       result : (unit, http_error) result;

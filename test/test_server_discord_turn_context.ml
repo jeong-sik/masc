@@ -384,10 +384,10 @@ let test_location_names_thread_and_server () =
    refuses a Slack operation whose two thread_ts differ. *)
 let slack_thread_ts = "1712345678.000001"
 
-let slack_source_json ~message_id =
+let slack_thread_source ~thread_ts ~message_id =
   Result.bind
     (Keeper_continuation_channel.slack_direct_message ~sender_team_id:None ~direct_messages_team_id:"T123"
-       ~team_id:(Some "T123") ~channel_id:"D777" ~thread_ts:(Some slack_thread_ts) ~user_id:"U1")
+       ~team_id:(Some "T123") ~channel_id:"D777" ~thread_ts:(Some thread_ts) ~user_id:"U1")
     (fun continuation_channel ->
        Masc.Keeper_chat_operation_payload.source_to_json ~submitted_by:"slack-user"
          ~thread_id:("keeper:" ^ "haneul") ~continuation_channel
@@ -396,7 +396,7 @@ let slack_source_json ~message_id =
               { team_id = Some "T123"
               ; channel_id = "D777"
               ; channel_name = None
-              ; thread_ts = Some slack_thread_ts
+              ; thread_ts = Some thread_ts
               })
          ~channel:"slack" ~channel_user_id:"U1" ~channel_user_name:"민수"
          ~channel_workspace_id:"T123" ~conversation_id:None
@@ -404,6 +404,8 @@ let slack_source_json ~message_id =
          ~extra_mentions:[] ~sender_keeper:None
          ~user_row_origin:Masc.Keeper_chat_store.Needs_append)
 ;;
+
+let slack_source_json = slack_thread_source ~thread_ts:slack_thread_ts
 
 let test_a_slack_turn_names_its_message_ts () =
   match
@@ -1557,24 +1559,23 @@ let test_the_next_input_says_the_last_reply_was_not_delivered () =
                 ~keeper_name))
     in
     Fun.protect ~finally:(fun () -> stored (Operations.close store)) @@ fun () ->
-    let settle name ~now finish =
+    let settle ?(source = discord_source_json ~trigger_message_id:"150" ()) name ~now finish =
       let operation_id = ok (Operation.Operation_id.of_string name) in
       ignore
         (stored
-           (Keeper_chat_operation_queue.submit store ~now ~operation_id
-              ~source:(discord_source_json ~trigger_message_id:"150" ())
-              ~input:(input name)));
+           (Keeper_chat_operation_queue.submit store ~now ~operation_id ~source ~input:(input name)));
       ignore (stored (Keeper_chat_operation_queue.claim_next store ~now:(now +. 1.)));
       ignore (stored (finish ~now:(now +. 2.) ~operation_id))
     in
-    let failed kind ~now ~operation_id =
-      Keeper_chat_operation_settlement.fail_running store ~now ~operation_id ~kind ~detail:"its review blocked it"
+    let held_reason = "its review blocked it" in
+    let failed ?(detail = held_reason) kind ~now ~operation_id =
+      Keeper_chat_operation_settlement.fail_running store ~now ~operation_id ~kind ~detail
         ~outcome_ref:(Some "turn")
     in
     let delivered ~now ~operation_id =
       Keeper_chat_operation_settlement.succeed_running store ~now ~operation_id ~outcome_ref:"turn"
     in
-    let host_lines_about_the_reply () =
+    let host_lines_about_the_reply ?(reason = held_reason) () =
       match
         Server_routes_http_keeper_stream.For_testing.connector_turn_input ~base_path
           ~clock:(Eio.Stdenv.clock env) ~keeper_name
@@ -1587,7 +1588,8 @@ let test_the_next_input_says_the_last_reply_was_not_delivered () =
       | Ok (prompt, _quote, _writers, marker) ->
         let host = Masc.Keeper_input_marker.to_string marker ^ " " in
         List.filter
-          (String.starts_with ~prefix:(host ^ "[Earlier reply not delivered]"))
+          (fun line ->
+            String.starts_with ~prefix:host line && Astring.String.is_infix ~affix:reason line)
           (Masc.Keeper_line_break.lines prompt)
     in
     let no_line what = check (list string) what [] (host_lines_about_the_reply ()) in
@@ -1599,7 +1601,7 @@ let test_the_next_input_says_the_last_reply_was_not_delivered () =
              check bool (what ^ ": the line gives " ^ affix) true
                (Astring.String.is_infix ~affix line))
           (* When the input came, where its reply went and the recorded reason. *)
-          [ "2025-12-17T19:16:40"; "300000000000000001"; "its review blocked it" ]
+          [ "2025-12-17T19:16:40"; "300000000000000001"; held_reason ]
       | lines -> failf "%s: expected one line, got %d" what (List.length lines)
     in
     no_line "nothing was answered yet";
@@ -1608,7 +1610,47 @@ let test_the_next_input_says_the_last_reply_was_not_delivered () =
     settle "kmsg-crashed" ~now:1_765_999_010. (failed Operation.Turn_exception);
     one_line "after a turn that ended before delivery";
     settle "kmsg-delivered" ~now:1_765_999_020. delivered;
-    no_line "after a delivered reply")
+    no_line "after a delivered reply";
+    (* Two threads of the same Slack DM, and a successful Discord reply
+       in between. The next input on each route gets only its own reason.
+       Supply the admitted writer directly so no Slack app is contacted. *)
+    let module Input = Server_keeper_chat_operation_input in
+    let first = ok (slack_source_json ~message_id:None) in
+    let second = ok (slack_thread_source ~thread_ts:"1712345679.000002" ~message_id:None) in
+    let reasons source =
+      let operation_id = ok (Operation.Operation_id.of_string "kmsg-followup") in
+      let input_marker = ok (Input.input_marker_of_operation ~base_path operation_id) in
+      let request =
+        Input.operation_payload_of_json ~connector_source:(base_path, Eio.Stdenv.clock env)
+          ~media_store:(Tool_blob_media_store.of_base_path ~base_path) ~keeper_name
+          ~operation_id ~input_marker ~chat_writer:Masc.Slack_turn_admission_laws.Guest
+          ~received_at:1_766_000_000. ~after_cut_run:None ~source
+          ~input:(input "Was my question answered?") ()
+        |> Result.map_error Input.operation_payload_error_to_string
+        |> ok
+      in
+      let prompt =
+        Masc.Keeper_invocation_contract.direct_message_prompt
+          request.Input.payload.Server_keeper_chat_request.direct_message
+      in
+      List.filter (fun affix -> Astring.String.is_infix ~affix prompt)
+        [ "held for first thread"; "held for second thread" ]
+    in
+    let check_reasons = check (list string) in
+    settle ~source:first "kmsg-first" ~now:1_765_999_030.
+      (failed ~detail:"held for first thread" Operation.Delivery_failed);
+    check_reasons "another Slack thread cannot see the failure" [] (reasons second);
+    check (list string) "Discord cannot see a Slack failure" []
+      (host_lines_about_the_reply ~reason:"held for first thread" ());
+    settle "kmsg-discord" ~now:1_765_999_040. delivered;
+    settle ~source:second "kmsg-second" ~now:1_765_999_050.
+      (failed ~detail:"held for second thread" Operation.Delivery_failed);
+    check_reasons "other conversations did not acknowledge the first reply"
+      [ "held for first thread" ] (reasons first);
+    settle ~source:first "kmsg-first-return" ~now:1_765_999_060. delivered;
+    check_reasons "the first thread has heard its notice" [] (reasons first);
+    check_reasons "the second thread still needs its own notice"
+      [ "held for second thread" ] (reasons second))
 ;;
 
 (* The reaction already present in the transcript uses the delivery identity

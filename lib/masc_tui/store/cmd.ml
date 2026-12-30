@@ -263,6 +263,7 @@ type post_request =
     }
   | Post_memory_act of {
       keeper : string;
+      submission_id : int;
       act : Wire_world_memory.memory_recovery_act;
     }
   | Post_models of {

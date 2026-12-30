@@ -68,6 +68,13 @@ let test_ux_batch2_modals_settings_overlays () =
     && Option.is_none m_after_submit.nav.overlay);
   Alcotest.(check bool) "UX-10 Ack_close_modal_and_refresh refreshes current view"
     true (cmds_submit <> []);
+  let keeper = "alpha" in
+  let m_fleet, request =
+    Update_memory_recovery.begin_request ~keeper ~act:Wire_world_memory.Act_resume m_fleet
+  in
+  let submission_id =
+    match request with Cmd.Post_memory_act { submission_id; _ } -> submission_id | _ -> assert false
+  in
   let m_mem_err, _ =
     Update.step ~now:t0 m_fleet
       (Msg.Http_reply
@@ -76,7 +83,8 @@ let test_ux_batch2_modals_settings_overlays () =
            reply =
              Msg.Reply_memory_act
                {
-                 keeper = "alpha";
+                 keeper;
+                 submission_id;
                  result =
                    Error
                      (Msg.Http_error

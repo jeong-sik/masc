@@ -1,7 +1,22 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
-let answered ~now
+module Pending = Knowledge_state.String_map
+
+let begin_request ~keeper ~act (m : Model.t) =
+  let submission_id, m = Model.next_modal_submission_id m in
+  let pending_memory_acts = Pending.add keeper submission_id m.knowledge.pending_memory_acts in
+  ({ m with knowledge = { m.knowledge with pending_memory_acts } },
+   Cmd.Post_memory_act { keeper; act; submission_id })
+
+let resume ~now ~keeper (m : Model.t) =
+  let m, req = begin_request ~keeper ~act:Wire_world_memory.Act_resume m in
+  let m = Model.with_toast ~now ~level:Model.Toast_info
+      (Say.make ~ko:("사서 기록기 재개 요청: " ^ keeper)
+        ~en:("Requesting librarian writer resume: " ^ keeper)) m in
+  (m, [ Cmd.Http_post { epoch = m.epoch; req } ])
+
+let apply_answer ~now
     ~(keeper : string)
     (result : (Wire_world_memory.memory_act_answer, Msg.http_error) result)
     (m : Model.t) =
@@ -62,3 +77,10 @@ let answered ~now
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) next
       , cmds )
+
+let answered ~now ~keeper ~submission_id result (m : Model.t) =
+  match Pending.find_opt keeper m.knowledge.pending_memory_acts with
+  | Some latest when Int.equal latest submission_id ->
+      let pending_memory_acts = Pending.remove keeper m.knowledge.pending_memory_acts in
+      apply_answer ~now ~keeper result { m with knowledge = { m.knowledge with pending_memory_acts } }
+  | Some _ | None -> (m, [])

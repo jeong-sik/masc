@@ -111,11 +111,16 @@ let disconnect () =
 let memory_recovery () =
   let open Wire_world_memory in
   let keeper = "chosen" in
-  let request = Cmd.Post_memory_act { keeper; act = Act_resume } in
   let previous = Memory_act_done Writer_open in
   let initial = Model.initial ~auth_session:Rbac.admin_session () in
   let knowledge = Knowledge_memory_store.record_memory_act_answer ~keeper previous initial.knowledge in
-  let model = { initial with knowledge } in
+  let model, request =
+    Update_memory_recovery.begin_request ~keeper ~act:Act_resume { initial with knowledge }
+  in
+  let request_id = match request with
+    | Cmd.Post_memory_act { submission_id; _ } -> submission_id
+    | _ -> assert false
+  in
   let named ?(who = keeper) ?(action = "resume") ~ok fields =
     `Assoc ([ "ok", `Bool ok; "keeper", `String who; "action", `String action ] @ fields)
   in
@@ -129,8 +134,9 @@ let memory_recovery () =
         let reply, after, commands = post model request body in
         Alcotest.(check bool) "receipt, writer state, severity and no replay" true
           ((match reply, after.toast with
-            | Msg.Reply_memory_act { keeper = who; result }, Some toast ->
-                String.equal who keeper && Result.to_option result = expected && toast.level = level
+            | Msg.Reply_memory_act { keeper = who; submission_id; result }, Some toast ->
+                String.equal who keeper && Int.equal request_id submission_id
+                && Result.to_option result = expected && toast.level = level
             | _ -> false)
            && after.knowledge.last_memory_act_answer = Option.map (fun ans -> keeper, ans) expected
            && not (List.exists (function Cmd.Http_post _ | Cmd.Http_post_stream _ -> true | _ -> false) commands)))
@@ -159,9 +165,36 @@ let memory_recovery () =
     [ no_writer, Some Memory_act_no_writer, Model.Toast_info;
       failed (named ~ok:false [ "code", `String "unavailable" ]); failed (`Assoc []) ]
 
+let latest_memory_recovery () =
+  let keeper = "chosen" in
+  let submit = Update_memory_recovery.begin_request ~keeper ~act:Wire_world_memory.Act_resume in
+  let answer =
+    `Assoc [ "ok", `Bool true; "keeper", `String keeper; "action", `String "resume"; "store", `String "open" ]
+  in
+  let invalid = `Assoc [ "store", `String "open" ] in
+  Test_app_writes.with_writes @@ fun post ->
+  List.iter
+    (fun (newer_body, older_body, expected_level, expected_answer) ->
+      let initial = Model.initial ~auth_session:Rbac.admin_session () in
+      let pending, earlier = submit initial in
+      let pending, latest = submit pending in
+      let _, after, _ = post pending latest newer_body in
+      Alcotest.(check bool) "latest result is applied" true
+        (Option.map (fun (toast : Model.toast) -> toast.level) after.toast = Some expected_level
+         && after.knowledge.last_memory_act_answer = expected_answer);
+      let _, unchanged, commands = post after earlier older_body in
+      Alcotest.(check bool) "late result has no state or command effect" true
+        (unchanged.toast = after.toast
+         && unchanged.knowledge.last_memory_act_answer = after.knowledge.last_memory_act_answer
+         && commands = []))
+    [ (invalid, answer, Model.Toast_error, None)
+    ; (answer, invalid, Model.Toast_success,
+       Some (keeper, Wire_world_memory.Memory_act_done Writer_open)) ]
+
 let suites =
   [ "keeper_controls",
     [ Alcotest.test_case "memory recovery on the requested Keeper" `Quick memory_recovery;
+      Alcotest.test_case "latest memory recovery wins" `Quick latest_memory_recovery;
       Alcotest.test_case "queue priority and interruption results" `Quick run_next;
       Alcotest.test_case "OAuth attachment switch and account catalog" `Quick identity;
       Alcotest.test_case "Confirmed local disconnect and follow-up" `Quick disconnect ] ]

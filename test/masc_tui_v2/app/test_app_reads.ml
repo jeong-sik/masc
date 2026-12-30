@@ -1493,6 +1493,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
           {
             keeper = "alpha";
             act = Masc_tui_protocol.Wire_world_memory.Act_resume;
+            submission_id = 1;
           } );
       ( "Post_oauth_identity_refresh"
       , Cmd.Post_oauth_identity_refresh

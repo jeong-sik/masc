@@ -149,10 +149,10 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       | Verdict_reject _ ->
           decided Decision_verification_rejected
             (Say.make ~ko:"검증 반려됨" ~en:"Verification rejected"))
-  | Post_memory_act { keeper; act } ->
+  | Post_memory_act { keeper; act; submission_id } ->
       let decode status_code = Wire_world_memory.decode_memory_act_answer ~keeper ~act ~status_code in
       let result = read_status decode ~refusal:(fun status -> Some (decode status)) in
-      say (Reply_memory_act { keeper; result })
+      say (Reply_memory_act { keeper; submission_id; result })
   | Post_models { changes; _ } ->
       say
         (Reply_models

@@ -748,7 +748,7 @@ let prepare_step ~(config : Workspace.config) ~config_root ~reading
      and all lazy gate observations across the two decisions. *)
   let eval_gate = reader ~config
     ~groups:(Lazy.from_val (rosters, members_unread, group_scan, unread_members)) in
-  let decide ~(step : 'a Patchbay_engine.routing_step) ~enabled_patches ?goal_links envelope =
+  let decide (type answer) ~(step : answer Patchbay_engine.routing_step) ~enabled_patches ?goal_links envelope =
     let owner_of_subject =
       match subject_owner with
       | Owner_at_event owner ->

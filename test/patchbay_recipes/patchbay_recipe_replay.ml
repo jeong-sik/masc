@@ -121,7 +121,7 @@ let observation (decision : Engine.dispatched_effect) =
   `Assoc (("kind", `String kind) :: ("cables", `List cables) :: receiver)
 
 let decide ~source ~owner {rosters; pending; eval_gate; goal_id = _} (patch : T.patch_doc) event =
-  let run (step : 'result Engine.routing_step) =
+  let run (type answer) (step : answer Engine.routing_step) : answer =
     step ~patches:[patch] ~rosters ~owner_of_subject:(fun ~subject_key:_ -> owner)
       ~eval_gate ~group_scan:(scan rosters pending)
       ~goal_links:(P.goal_links event) (P.envelope event)

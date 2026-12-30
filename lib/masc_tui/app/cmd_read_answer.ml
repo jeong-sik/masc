@@ -463,7 +463,8 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       reply (Reply_runtime_resolved (read Wire_runtime_resolved.decode_runtime_resolved))
   | Get_model_key_settings { attempt; before } ->
       reply (Reply_model_key_settings { attempt; before; result = read Wire_models_read.decode })
-  | Get_model_settings -> reply (Reply_model_settings (read Wire_models_read.decode))
+  | Get_model_settings generation ->
+      reply (Reply_model_settings (generation, read Wire_models_read.decode))
   | Get_model_connections ->
       reply (Reply_model_connections (read Wire_model_connections.decode))
   | Get_model_login { attempt; login } ->

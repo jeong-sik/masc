@@ -20,6 +20,7 @@ val wake : Model.t -> Model.t * Cmd.t list
 
 val arrived :
   now:Clock.Mono.t ->
+  generation:int ->
   (Wire_models.t, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list

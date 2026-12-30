@@ -23,7 +23,7 @@ let command (m : Model.t) : Models_request.t -> Cmd.t =
   let post req = Cmd.Http_post { epoch; req } in
   let follow req = Cmd.Http_post_stream { epoch; req } in
   function
-  | Settings Read -> get Cmd.Get_model_settings
+  | Settings Read -> get (Cmd.Get_model_settings m.runtime.models.settings_generation)
   | Read_key_settings { attempt; before } -> get (Cmd.Get_model_key_settings { attempt; before })
   | Settings (Write { expected_revision; changes }) ->
       post (Cmd.Post_models { expected_revision; changes })
@@ -55,7 +55,8 @@ let act (models, requests) (m : Model.t) =
 (* {1 Reading} *)
 
 let read_when_shown (m : Model.t) =
-  if Pane_focus.models_in_front m && Rbac_policy.can_fetch_get m.auth_session Cmd.Get_model_settings
+  if Pane_focus.models_in_front m && Rbac_policy.can_fetch_get m.auth_session
+       (Cmd.Get_model_settings m.runtime.models.settings_generation)
   then (m, [ command m (Settings Read) ])
   else (m, [])
 
@@ -70,22 +71,29 @@ let wake (m : Model.t) =
   | None -> (m, [])
   | Some models -> read_when_shown (with_models models m)
 
-let arrived ~now result (m : Model.t) =
-  match result with
-  | Ok settings ->
-      let before = m.runtime.models in
-      let models, requests =
-        Models_store.arrived ~now:m.freshness.last_wall_unix ~observed_at:now settings before
-      in
-      let models, first = Models_connect_keys.at_the_first_read ~before settings models in
-      act (models, requests @ first) m
-  | Error err ->
-      let ko = "모델 설정 조회" and en = "Model settings fetch" in
-      let failure = Msg.read_failure ~request:(Say.make ~ko ~en) ~at:now err in
-      let fail (m : Model.t) =
-        with_models (Models_store.failed failure m.runtime.models) m
-      in
-      Update_reply_failure.err_reply ~now ~source ~ko ~en ~fail err m
+let observe ~after_key_save ~now settings (m : Model.t) =
+  let before = m.runtime.models in
+  let models, requests =
+    Models_store.arrived ~after_key_save ~now:m.freshness.last_wall_unix
+      ~observed_at:now settings before
+  in
+  let models, first = Models_connect_keys.at_the_first_read ~before settings models in
+  act (models, requests @ first) m
+
+let arrived ~now ~generation result (m : Model.t) =
+  let models = m.runtime.models in
+  if generation <> models.settings_generation then
+    with_models (Models_store.discard_settings_reply ~generation models) m, []
+  else
+    match result with
+    | Ok settings -> observe ~after_key_save:false ~now settings m
+    | Error err ->
+        let ko = "모델 설정 조회" and en = "Model settings fetch" in
+        let failure = Msg.read_failure ~request:(Say.make ~ko ~en) ~at:now err in
+        let fail (m : Model.t) =
+          with_models (Models_store.failed failure m.runtime.models) m
+        in
+        Update_reply_failure.err_reply ~now ~source ~ko ~en ~fail err m
 
 (* {1 Saving} *)
 
@@ -170,7 +178,7 @@ let key_settings ~now ~attempt ~before result (m : Model.t) =
              Update_reply_failure.err_reply ~now ~source ~ko:"키 교체 후 설정 확인"
                ~en:"Reading settings after key replacement" ~fail:Fun.id err m
          | Ok settings ->
-             let m, commands = arrived ~now (Ok settings) m in
+             let m, commands = observe ~after_key_save:true ~now settings m in
              let m, checks =
                act (Models_joining.key_settings_arrived settings m.runtime.models) m
              in

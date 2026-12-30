@@ -1452,11 +1452,12 @@ let fetches_for_workspace ~force (m : Model.t) =
   | Nav.Runtime -> (
       match m.runtime.active_tab with
       | Nav.Runtime_models ->
+          let request = Cmd.Get_model_settings m.runtime.models.settings_generation in
           []
           |> add_if
-               (Rbac_policy.can_fetch_get m.auth_session Cmd.Get_model_settings
+               (Rbac_policy.can_fetch_get m.auth_session request
                && needs_read ~force m m.runtime.models.settings)
-               Cmd.Get_model_settings
+               request
       | Nav.Runtime_efficiency_spend ->
           []
           |> add_if

@@ -107,7 +107,7 @@ type get_request =
   | Get_models_metrics of { window_minutes : int; bucket_minutes : int }
   | Get_runtime_metrics
   | Get_runtime_resolved
-  | Get_model_settings
+  | Get_model_settings of int
   | Get_model_key_settings of { attempt : int; before : string }
   | Get_model_connections
   | Get_model_login of { attempt : int; login : string }
@@ -871,7 +871,7 @@ let get_request_path = function
       Wire_model_metrics.models_metrics_path ~window_minutes ~bucket_minutes
   | Get_runtime_metrics -> Wire_runtime_metrics.runtime_metrics_path
   | Get_runtime_resolved -> Wire_runtime_resolved.runtime_resolved_path
-  | Get_model_settings | Get_model_key_settings _ -> Wire_models_read.path
+  | Get_model_settings _ | Get_model_key_settings _ -> Wire_models_read.path
   | Get_model_connections -> Wire_model_connections.path
   | Get_model_login { login; attempt = _ } -> Wire_model_login.state_path ~login
   | Get_runtime_accounts -> Wire_account_usage.runtime_accounts_path
@@ -1467,7 +1467,7 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_models_metrics _
   | Get_runtime_metrics
   | Get_runtime_resolved
-  | Get_model_settings
+  | Get_model_settings _
   | Get_model_key_settings _
   | Get_model_connections
   | Get_model_login _

@@ -35,7 +35,7 @@ let replace_key () =
       | _ -> Alcotest.fail "wrong credential reply" in
     Alcotest.(check (option (pair bool bool))) "commit identity and independent warnings" expected flags;
     Alcotest.(check bool) "no automatic replay or provider call from a closed editor" true
-      (Cmd.reads Cmd.Get_model_settings commands
+      (Cmd.reads (Cmd.Get_model_settings 0) commands
        && not (List.exists (function Cmd.Http_post _ | Cmd.Http_post_stream _ -> true | _ -> false) commands))
   in
   check saved (Some (false, false));
@@ -61,7 +61,12 @@ let read_scope () =
     Alcotest.(check bool) "post-save settings fetch and reply are independent" true
       (not (Option.equal String.equal in_flight other)
        && not (Masc_tui_app.Executor_bus.equal_bus_key reply late)))
-    [ Cmd.Get_model_settings; check 2 ]
+    [ Cmd.Get_model_settings 0; check 2 ];
+  let before, before_reply = keys (Cmd.Get_model_settings 0) in
+  let after, after_reply = keys (Cmd.Get_model_settings 1) in
+  Alcotest.(check bool) "ordinary reads across a key observation cannot coalesce" true
+    (not (Option.equal String.equal before after)
+     && not (Masc_tui_app.Executor_bus.equal_bus_key before_reply after_reply))
 
 let suites =
   [ "model_account_writes",

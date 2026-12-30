@@ -52,7 +52,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   (* The operator's account usage: which accounts the fleet runs on, and how
      much of them is used, is not shown to other members. *)
   | Cmd.Get_runtime_accounts
-  | Cmd.Get_model_settings
+  | Cmd.Get_model_settings _
   | Cmd.Get_model_key_settings _
   | Cmd.Get_model_connections
   | Cmd.Get_model_login _

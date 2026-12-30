@@ -672,7 +672,7 @@ let test_another_key () =
   in
   let saved = { Fixture.settings with revision = "r2"; file = Running } in
   let passive model settings =
-    Update_models.arrived ~now:Clock.Mono.zero (Ok settings) model
+    Update_models.arrived ~now:Clock.Mono.zero ~generation:0 (Ok settings) model
   in
   let passive_read, commands = passive m saved in
   Alcotest.(check bool) "a passive read cannot release the check" true
@@ -701,7 +701,46 @@ let test_another_key () =
      | [ [ { accounts = Some [ "openrouter-home" ]; _ } ] ] -> true
      | _ -> false);
   Alcotest.(check bool) "a repeated reply cannot ask a provider twice" true
-    (asks (snd (post checked (Ok saved))) = [])
+    (asks (snd (post checked (Ok saved))) = []);
+  let now = Clock.Mono.zero in
+  let ordinary = Cmd.Get_model_settings 0 in
+  let read = Cmd.read_of_get ~epoch:m.epoch ~now ordinary in
+  let reserved = Models_store.reserve ~generation:0 read waiting in
+  let m = { m with runtime = { m.runtime with models = reserved } } in
+  let deliver ~generation result (m : Model.t) =
+    Update.step ~now m (Msg.Http_reply
+      { epoch = m.epoch; reply = Msg.Reply_model_settings (generation, result) })
+  in
+  let revision (m : Model.t) =
+    Option.map (fun (settings : Wire_models.t) -> settings.revision)
+      (Observed.to_option m.runtime.models.settings)
+  in
+  let check_reading label (m : Model.t) expected =
+    Alcotest.(check bool) label expected
+      (match m.runtime.models.settings with
+       | Value { reading = Reading _; _ } -> true
+       | _ -> false)
+  in
+  let checked, _ = post m (Ok saved) in
+  check_reading "the key read leaves the ordinary read pending" checked true;
+  let late = [ Ok Fixture.settings; Error (Msg.Transport Health.Stream_eof) ] in
+  List.iter (fun result ->
+    let next, commands = deliver ~generation:0 result checked in
+    Alcotest.(check (option string)) "the newer settings stay visible" (Some "r2") (revision next);
+    Alcotest.(check bool) "the superseded read settles without error or follow-up" true
+      (commands = []
+       && match next.runtime.models.settings with
+          | Value { reading = Idle; _ } -> true
+          | _ -> false))
+    late;
+  let generation = checked.runtime.models.settings_generation in
+  let reserved = Models_store.reserve ~generation read checked.runtime.models in
+  let refreshed = { checked with runtime = { checked.runtime with models = reserved } } in
+  let next, _ = deliver ~generation:0 (Ok Fixture.settings) refreshed in
+  check_reading "an older reply cannot settle a newer ordinary read" next true;
+  let next, _ = deliver ~generation (Ok { saved with revision = "r3" }) next in
+  Alcotest.(check (option string)) "the newer ordinary read remains usable"
+    (Some "r3") (revision next)
 
 let test_a_key_waits_for_a_file_nobody_read () =
   let settings = Fixture.settings in

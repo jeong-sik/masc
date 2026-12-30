@@ -690,7 +690,7 @@ type http_reply =
       request_id : string;
       result : (Wire_keeper_control.priority_receipt, http_error) result;
     }
-  | Reply_model_settings of (Wire_models.t, http_error) result
+  | Reply_model_settings of int * (Wire_models.t, http_error) result
   | Reply_models of (Wire_models_answer.answer, http_error) result
   | Reply_model_connections of (Wire_model_connections.t, http_error) result
   | Reply_model_key_settings of {

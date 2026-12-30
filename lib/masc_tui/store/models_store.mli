@@ -13,6 +13,8 @@ type connected = { account : string; since : Models_check.since }
 
 type t = private {
   settings : Wire_models.t Observed.t;
+  settings_generation : int;
+  pending_settings_generation : int option;
   read_at : float option;
       (** When the settings that are shown arrived, in Unix seconds. *)
   wake_at : float option;
@@ -48,10 +50,12 @@ val in_workspace : Wire_common.workspace_identity -> t -> t
 (** {1 Reading} *)
 
 val key_revision_check : (int * string) option -> t -> t
-val reserve : Observed.read -> t -> t
+val reserve : generation:int -> Observed.read -> t -> t
+val discard_settings_reply : generation:int -> t -> t
 val invalidate : t -> t
 
 val arrived :
+  ?after_key_save:bool ->
   now:float ->
   observed_at:Clock.Mono.t ->
   Wire_models.t ->

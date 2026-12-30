@@ -1400,7 +1400,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   Alcotest.(check bool) "/model opens Models" true (Pane_focus.models_in_front m_mod);
   Alcotest.(check bool) "/model reads the model settings" true
     (has_cmd
-       (function Cmd.Http_get { req = Cmd.Get_model_settings; _ } -> true | _ -> false)
+       (function Cmd.Http_get { req = Cmd.Get_model_settings _; _ } -> true | _ -> false)
        cmds_mod)
 
 (* A Goal that waits for a person, with [a] pressed on its detail. *)

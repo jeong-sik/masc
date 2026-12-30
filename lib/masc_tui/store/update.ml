@@ -1387,9 +1387,9 @@ let reserve_first_reads ~now (m : Model.t) cmds =
              in
              { m with runtime }
          | Cmd.Get_model_key_settings _ -> m
-         | Cmd.Get_model_settings ->
+         | Cmd.Get_model_settings generation ->
              { m with
-               runtime = Runtime_spend_store.map_models (Models_store.reserve read) m.runtime }
+               runtime = Runtime_spend_store.map_models (Models_store.reserve ~generation read) m.runtime }
          | Cmd.Get_keeper_sandbox { keeper } ->
              (* Refresh can invalidate the selection before this pass.
                 The authorized command still owns the response. *)

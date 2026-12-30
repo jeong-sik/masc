@@ -140,22 +140,24 @@
           <meter id="hls-peak" min="-60" max="0" value="-60"></meter>
           <span id="hls-level"></span>
         </label>
-        <div id="stereo-input" class="note" hidden>
-          <p data-en="Input peaks · last 0.5 s · dBFS">입력 피크 · 직전 0.5초 · dBFS</p>
-          <label><span data-en="Left">왼쪽</span>
-            <meter id="peak-left" min="-96" max="0" value="-96"></meter>
-            <span id="level-left"></span>
-          </label>
-          <label><span data-en="Right">오른쪽</span>
-            <meter id="peak-right" min="-96" max="0" value="-96"></meter>
-            <span id="level-right"></span>
-          </label>
-          <label><span data-en="Mono">모노</span>
-            <meter id="peak-mono" min="-96" max="0" value="-96"></meter>
-            <span id="level-mono"></span>
-          </label>
-          <p id="low-input" role="status"></p>
-          <p id="low-history"></p>
+        <div id="stereo-monitor">
+          <div id="stereo-input" class="note" hidden>
+            <p data-en="Input peaks · last 0.5 s · dBFS">입력 피크 · 직전 0.5초 · dBFS</p>
+            <label><span data-en="Left">왼쪽</span>
+              <meter id="peak-left" min="-96" max="0" value="-96"></meter>
+              <span id="level-left"></span>
+            </label>
+            <label><span data-en="Right">오른쪽</span>
+              <meter id="peak-right" min="-96" max="0" value="-96"></meter>
+              <span id="level-right"></span>
+            </label>
+            <label><span data-en="Mono">모노</span>
+              <meter id="peak-mono" min="-96" max="0" value="-96"></meter>
+              <span id="level-mono"></span>
+            </label>
+          </div>
+          <p class="note" id="low-input" role="status" aria-atomic="true"></p>
+          <p class="note" id="low-history"></p>
         </div>
         <p class="note" id="hls-interval" hidden></p>
         <p class="note" id="hls-stats"></p>

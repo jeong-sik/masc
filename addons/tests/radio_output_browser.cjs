@@ -545,6 +545,31 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await desk.waitForSelector("#hls-interval:visible");
     const stereo = ready.output.channels === 2;
     const inputPanel = desk.locator("#stereo-input");
+    const stereoMonitor = desk.locator("#stereo-monitor");
+    const warning = desk.locator("#low-input");
+    // Before any warning there must already be a status object for AT.
+    // Keep its identity through a low channel and the subsequent recovery.
+    const cdp = stereo && browser.browserType().name() === "chromium"
+      ? await desk.context().newCDPSession(desk) : null;
+    const accessible = [];
+    async function checkStatus(text) {
+      assert.equal(await warning.textContent(), text);
+      if (!cdp) return;
+      const { root } = await cdp.send("DOM.getDocument");
+      const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: "#low-input" });
+      const { nodes } = await cdp.send("Accessibility.getPartialAXTree", { nodeId });
+      const status = nodes.find(n => n.role?.value === "status" && !n.ignored);
+      assert(status, "Input warning missing from the accessibility tree");
+      const prop = key => status.properties.find(p => p.name === key)?.value.value;
+      assert.equal(prop("live"), "polite");
+      assert.equal(prop("atomic"), true);
+      const name = nodes.filter(n => n.parentId === status.nodeId && n.role?.value === "StaticText")
+        .map(n => n.name.value).join("");
+      assert.equal(name, text);
+      const domId = status.backendDOMNodeId;
+      assert(domId && (!accessible.length || accessible[0].domId === domId));
+      accessible.push({ domId, name, live: prop("live"), atomic: prop("atomic") });
+    }
     if (stereo) {
       await inputPanel.waitFor();
       const both = ready.output.stereo_input;
@@ -552,6 +577,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
       assert(both.peak_dbfs.every(v => Number.isFinite(v) && Math.abs(v - expectedDbfs) < 1.5));
       assert.equal(both.end_frame % (ready.output.fps / 2), 0);
       report.centred = both;
+      await checkStatus("");
     } else {
       assert.equal(ready.output.stereo_input, undefined);
       assert(await inputPanel.isHidden());
@@ -570,7 +596,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
       if (!stereo) return;
       await desk.waitForFunction(() => document.getElementById("peak-left").value > -30
         && document.getElementById("peak-right").value < -60 && document.getElementById("low-input").textContent);
-      const value = await inputPanel.evaluate(el => ({
+      const value = await stereoMonitor.evaluate(el => ({
         levels: Array.from(el.querySelectorAll("meter"), m => m.value),
         warning: el.querySelector("#low-input").textContent,
         history: el.querySelector("#low-history").textContent,
@@ -578,11 +604,12 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
       const [left, right, mono] = value.levels;
       assert(left > -30 && right < -60 && Math.abs(left - mono - 6) < .3);
       assert(value.warning && value.history);
+      await checkStatus(value.warning);
       const live = (await readStatus()).transmission.output.stereo_input;
       assert.equal(live.last_low.input, "right");
       assert(live.low_windows > 0);
       report.rightLow = { ...value, live };
-      await inputPanel.screenshot({ path: path.join(screens, "right-low.png") });
+      await stereoMonitor.screenshot({ path: path.join(screens, "right-low.png") });
     }
     [report.master] = await Promise.all([
       expectTone(publicPage, 1000),
@@ -613,9 +640,11 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
       assert.equal(report.afterLow.low, null);
       assert(report.afterLow.low_windows >= report.rightLow.live.low_windows);
       assert.equal(report.afterLow.last_low.input, "right");
-      assert(await desk.isHidden("#low-input"));
+      await checkStatus("");
+      report.warningStatus = accessible;
+      if (cdp) await cdp.detach();
       assert(await desk.isVisible("#low-history"));
-      assert(await inputPanel.evaluate(el => el.scrollWidth <= el.clientWidth));
+      assert(await stereoMonitor.evaluate(el => el.scrollWidth <= el.clientWidth));
     } else {
       assert(await inputPanel.isHidden());
     }
@@ -668,7 +697,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await desk.waitForSelector("#hls-state[data-state=revoked]");
     assert(await desk.isHidden("#hls-interval"));
     assert(await inputPanel.isHidden());
-    assert(await inputPanel.evaluate(el => [...el.querySelectorAll("meter")].every(m => m.value === m.min)
+    assert(await stereoMonitor.evaluate(el => [...el.querySelectorAll("meter")].every(m => m.value === m.min)
       && !el.querySelector("#low-history").textContent && !el.querySelector("#low-input").textContent));
     assert(await desk.isHidden("#return-feed"));
     await released(watching);
@@ -711,6 +740,43 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     report.shutdownRetries = joins.length - report.joins;
     assert(joins.slice(report.joins).every(token => token === retiring.publisher));
     report.retiredStatusCleared = staleStatus;
+    if (stereo) {
+      // Replay the two measured levels around a speech pause, with no
+      // publisher connected. Count changes to the announcement itself.
+      const reader = await open(origin, 390);
+      await reader.route("**/studio/console.js", route => route.fulfill({ contentType: "text/javascript", body: "" }));
+      await reader.goto(origin + "/studio?ch=main");
+      const trace = await reader.evaluate(async ({ output, fail }) => {
+        const { outputMonitor } = await import("/studio/monitor.mjs");
+        const display = outputMonitor((en, ko) => ko);
+        const banner = document.getElementById("low-input");
+        const observer = new MutationObserver(() => {});
+        observer.observe(banner, { childList: true, subtree: true, characterData: true });
+        const quiet = { ...fail, low: null, peak_dbfs: [null, -60.2, -66.2] };
+        const ok = output.stereo_input, feed = output.playlists.radio;
+        let end = fail.end_frame;
+        function show(peaks, sound = "air", radio = feed, windows = 1) {
+          end += output.fps / 2 * windows;
+          const stereo_input = { ...peaks, end_frame: end };
+          display.show({ accepted: 1, skipped: 0, painted: 1, last_paint_ms: null,
+            output: { ...output, stereo_input, sound, playlists: { ...output.playlists, radio } } });
+          return [!!banner.textContent, observer.takeRecords().length > 0];
+        }
+        const rows = [
+          show(fail), show(quiet), show(quiet), show(fail), show(ok),
+          show(fail), show(quiet, "unapproved"), show(fail), show(quiet, "air", feed, 2),
+          show(fail), show(quiet, "air", feed + "?other"),
+        ];
+        observer.disconnect();
+        return rows;
+      }, { output: ready.output, fail: {
+        ...report.rightLow.live, low: report.rightLow.live.last_low.input, peak_dbfs: report.rightLow.levels,
+      } });
+      const on = [true, true], off = [false, true], held = [true, false];
+      assert.deepEqual(trace, [on, held, held, held, off, on, off, on, off, on, off]);
+      report.warningChanges = trace;
+      await reader.close();
+    }
     // A listener can press while the next channel's first on-air
     // response is still in flight. Release after that response is drawn.
     let showCinema;

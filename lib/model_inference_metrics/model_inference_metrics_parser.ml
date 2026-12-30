@@ -240,9 +240,7 @@ let parse_telemetry_entry (json : Yojson.Safe.t) ~since_unix
              ; tools_used = outer_tools_used
              ; usage_reported = Some usage_reported
              ; telemetry_reported = Some telemetry_reported
-             ; usage_trust = json_string_field_opt "usage_trust" tfields
-             ; usage_anomaly_reasons =
-                 json_string_list_field "usage_anomaly_reasons" tfields
+             ; usage_trust = Usage_counter_evidence.read ~reported:usage_reported tfields
              ; coverage_reason = json_string_field_opt "coverage_reason" tfields
              ; coverage_stage = json_string_field_opt "coverage_stage" tfields
              ; streaming_ttfrc_ms = json_float_field_opt "streaming_ttfrc_ms" tfields
@@ -328,13 +326,7 @@ let parse_telemetry_entry (json : Yojson.Safe.t) ~since_unix
              | _ -> None
            in
            let usage_reported = Some usage_reported_value in
-           let usage_trust, usage_anomaly_reasons =
-             infer_usage_trust_from_fields
-               tfields
-               ~usage_reported
-               ~input_tokens:input_tokens_raw
-               ~output_tokens:output_tokens_raw
-           in
+           let usage_trust = Usage_counter_evidence.read ~reported:usage_reported_value tfields in
            let telemetry_reported = Some telemetry_reported_value in
            (* Outcome must be present. Previous code defaulted to "success",
               which silently classified parse failures as successful turns —
@@ -379,7 +371,6 @@ let parse_telemetry_entry (json : Yojson.Safe.t) ~since_unix
                 ; usage_reported
                 ; telemetry_reported
                 ; usage_trust
-                ; usage_anomaly_reasons
                 ; coverage_reason = json_string_field_opt "coverage_reason" tfields
                 ; coverage_stage = json_string_field_opt "coverage_stage" tfields
                 ; streaming_ttfrc_ms = json_float_field_opt "streaming_ttfrc_ms" tfields
@@ -418,10 +409,16 @@ let parse_decoded_cost_entry
       | _ -> []
     in
     let usage_reported, input_tokens, output_tokens, cost_usd =
-      match row.usage with
-      | Cost_ledger.Usage_missing -> false, None, None, None
-      | Cost_ledger.Usage_partial { input; output; price } -> false, input, output, price
-      | Cost_ledger.Usage_reported { input_tokens; output_tokens; cost_usd } ->
+      match row.source, row.usage with
+      | Cost_ledger.Manual_cli, _ ->
+        (* The CLI serializes omitted arguments as zeros. Only the presence
+           flags distinguish an explicit zero from an omitted counter. *)
+        let measured = Cost_ledger.observed_usage row json in
+        let paired = Option.is_some measured.input && Option.is_some measured.output in
+        paired, measured.input, measured.output, measured.price
+      | Auto_trajectory _, Cost_ledger.Usage_missing -> false, None, None, None
+      | Auto_trajectory _, Usage_partial { input; output; price } -> false, input, output, price
+      | Auto_trajectory _, Usage_reported { input_tokens; output_tokens; cost_usd } ->
         let cost_usd =
           match Cost_ledger.cost_reporting_of_json json with
           | Cost_ledger.Cost_complete -> Some cost_usd
@@ -437,12 +434,12 @@ let parse_decoded_cost_entry
       then json_int_field_opt "cache_creation_tokens" fields
       else None
     in
-    let usage_trust, usage_anomaly_reasons =
-      infer_usage_trust_from_fields
-        fields
-        ~usage_reported:(Some usage_reported)
-        ~input_tokens
-        ~output_tokens
+    let usage_trust =
+      match row.source, input_tokens, output_tokens with
+      | Cost_ledger.Manual_cli, Some _, None | Manual_cli, None, Some _ ->
+        Usage_counter_evidence.Partial
+      | Manual_cli, _, _ | Auto_trajectory _, _, _ ->
+        Usage_counter_evidence.read ~reported:usage_reported fields
     in
     let latency_ms = json_positive_float_field_opt "request_latency_ms" fields in
     let tok_per_sec =
@@ -490,7 +487,6 @@ let parse_decoded_cost_entry
       ; usage_reported = Some usage_reported
       ; telemetry_reported
       ; usage_trust
-      ; usage_anomaly_reasons
       ; coverage_reason = None
       ; coverage_stage = None
       ; streaming_ttfrc_ms = None

@@ -1,7 +1,7 @@
 (** Cache evidence for the attempt that produced the answer. This is a
     projection of the turn's existing resolutions. It neither resolves usage
     again nor advances a cursor. No prompts or conversation IDs are stored. *)
-type counts = private { input : int; read : int; write : int option }
+type counts = Prompt_cache_counts.t
 
 val of_sample : Keeper_usage_resolution.sample -> counts option
 (** [None] if reads are unknown or the reported components do not fit. *)

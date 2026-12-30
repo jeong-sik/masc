@@ -2,22 +2,15 @@ module Spend = Keeper_turn_spend
 module Usage = Keeper_usage_resolution
 module Runtime = Runtime_observation
 
-type counts = { input : int; read : int; write : int option }
+type counts = Prompt_cache_counts.t
 
-let counts input read write =
-  match read with
-  | Some read
-    when read >= 0 && read <= input
-         && Option.for_all (fun w -> w >= 0 && w <= input - read) write ->
-    Some { input; read; write }
-  | None | Some _ -> None
-;;
+let counts input read write = Prompt_cache_counts.make ~input ~read ~write
 
 let of_sample (sample : Usage.sample) =
   counts sample.input_tokens sample.cache_read_input_tokens sample.cache_creation_input_tokens
 ;;
 
-let contains total part =
+let contains (total : counts) (part : counts) =
   part.read <= total.read
   && part.input - part.read <= total.input - total.read
   && match total.write, part.write with
@@ -73,7 +66,7 @@ let write_difference total part =
 (* The session increase is durable spend even when it crosses an
    interruption. Only the response that supplied the final counter can
    show where its own requests began. An echoed cursor is not a request. *)
-let opening_boundary ~base ~output ~total ~outputs (first : Runtime.counter_request) next =
+let opening_boundary ~(base : counts) ~output ~(total : counts) ~outputs (first : Runtime.counter_request) next =
   let write_matches written =
     match base.write, written with
     | Some expected, Some value -> expected = value
@@ -143,16 +136,7 @@ let counter_boundary ~starting_cursor (winner : Spend.resolved) opening =
   Option.value evidence ~default:Unverified
 ;;
 
-let add left right =
-  if right.input > max_int - left.input then None
-  else
-    let write =
-      match left.write, right.write with
-      | Some a, Some b -> Some (a + b)
-      | None, _ | _, None -> None
-    in
-    Some { input = left.input + right.input; read = left.read + right.read; write }
-;;
+let add = Prompt_cache_counts.add
 
 let valid_series ~count ~first ~last ~total =
   if count = 1 then first = total && last = total
@@ -218,7 +202,7 @@ let capture ~starting_cursor ~attempt_count ~(resolved : Spend.turn_resolution)
   | None, _ | Some _, _ -> None
 ;;
 
-let counts_to_json c =
+let counts_to_json (c : counts) =
   `Assoc
     [ "input_tokens", `Int c.input
     ; "cache_read_input_tokens", `Int c.read

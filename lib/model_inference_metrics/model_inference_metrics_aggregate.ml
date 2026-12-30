@@ -30,22 +30,29 @@ let is_success_entry (e : raw_entry) =
 ;;
 
 let cached_input_of_entries (entries : raw_entry list) : cached_input option =
-  let rec sum input_total cached_total samples = function
+  let rec sum total samples = function
     | [] ->
-      if samples = 0 then None
-      else Some { ci_input_tokens = input_total; ci_cache_read_tokens = cached_total
-                ; ci_sample_count = samples }
+      Option.map (fun (pair : Prompt_cache_counts.t) ->
+        { ci_input_tokens = pair.input; ci_cache_read_tokens = pair.read
+        ; ci_sample_count = samples }) total
     | (e : raw_entry) :: rest ->
-      (match e.usage_reported, e.input_tokens, e.cache_read_tokens with
-       | Some true, Some input, Some cached
-         when measurement_eligible e && input > 0 && cached >= 0 && cached <= input
-              && Option.for_all (fun n -> n >= 0 && n <= input - cached) e.cache_creation_tokens ->
-         (* The read total cannot exceed the input total. *)
-         if input > max_int - input_total then None
-         else sum (input_total + input) (cached_total + cached) (samples + 1) rest
-       | (Some _ | None), _, _ -> sum input_total cached_total samples rest)
+      let pair =
+        match e.usage_reported, e.input_tokens with
+        | Some true, Some input
+          when input > 0 && measurement_eligible e
+               && Usage_counter_evidence.permits_counters e.usage_trust ->
+          Prompt_cache_counts.make ~input ~read:e.cache_read_tokens ~write:e.cache_creation_tokens
+        | _ -> None
+      in
+      (match total, pair with
+       | _, None -> sum total samples rest
+       | None, Some _ -> sum pair (samples + 1) rest
+       | Some prev, Some counts ->
+         match Prompt_cache_counts.add prev counts with
+         | None -> None
+         | Some _ as next -> sum next (samples + 1) rest)
   in
-  sum 0 0 0 entries
+  sum None 0 entries
 ;;
 
 let counted_entry = function
@@ -295,8 +302,8 @@ let aggregate_counted (counted : counted list) : model_stats list =
                ; re_tools_count = e.tool_call_count
                ; re_usage_reported = e.usage_reported
                ; re_telemetry_reported = e.telemetry_reported
-               ; re_usage_trust = e.usage_trust
-               ; re_usage_anomaly_reasons = e.usage_anomaly_reasons
+               ; re_usage_trust = Usage_counter_evidence.label e.usage_trust
+               ; re_usage_anomaly_reasons = Usage_counter_evidence.reasons e.usage_trust
                ; re_coverage_reason = coverage_reason_of_entry e
                ; re_coverage_stage = coverage_stage_of_entry e
                ; re_streaming_ttfrc_ms = e.streaming_ttfrc_ms
@@ -368,9 +375,10 @@ let bucket_counted (counted : counted list) ~(bucket_sec : int) : bucket_metric 
        let error_count = count_if is_error_entry bucket_entries in
        let cached_input = cached_input_of_entries spend_entries in
        let cache_hit_ratio =
-         Option.map (fun paired ->
-           Float.of_int paired.ci_cache_read_tokens /. Float.of_int paired.ci_input_tokens)
-           cached_input
+         Option.bind cached_input (fun paired ->
+           let counts = Prompt_cache_counts.make ~input:paired.ci_input_tokens
+               ~read:(Some paired.ci_cache_read_tokens) ~write:None in
+           Option.bind counts Prompt_cache_counts.ratio)
        in
        let unobserved_outcome_count =
          count_if (fun e -> Option.is_none e.outcome) bucket_entries

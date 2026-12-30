@@ -39,6 +39,7 @@ type keeper_totals = {
   cache_creation_tokens : int option;
   cache_paired_read_tokens : int;
   cache_paired_input_tokens : int;
+  cache_pair_overflow : bool;
   cache_hit_pct : float option;
   cost_usd : float;
   cost_observation : cost_observation;

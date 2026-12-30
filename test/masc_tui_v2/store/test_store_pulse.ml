@@ -239,9 +239,14 @@ let test_company_cache_hit_uses_paired_tokens () =
   let two =
     { (mk "two" 1 None None) with cache_hit_pct = Observed.known ~observed_at:t0 90.0 }
   in
-  Alcotest.(check (option (float 0.001))) "single legacy ratio remains usable"
-    (Some 50.0) (Runtime_spend_store.cache_hit_pct_of_spend_rows [ one ]);
-  Alcotest.(check (option (float 0.001))) "no unweighted legacy average"
+  let rate = Runtime_spend_store.cache_hit_pct_of_spend_rows in
+  Alcotest.(check (option (float 0.001))) "the denominator is required even for one member"
+    None (rate [ one ]);
+  Alcotest.(check (option (float 0.001))) "overflow cannot resurrect the last pair"
+    None (rate [ mk "huge" 1 (Some max_int) (Some 1); mk "more" 1 (Some 2) (Some 2) ]);
+  Alcotest.(check (option (float 0.001))) "an invalid solitary pair has no fallback"
+    None (rate [ mk "over" 1 (Some 50) (Some 100) ]);
+  Alcotest.(check (option (float 0.001))) "no unweighted average"
     None (Runtime_spend_store.cache_hit_pct_of_spend_rows [ one; two ])
 
 let test_p1_pulse_collapsed_company_dive_and_scroll () =

@@ -4,7 +4,7 @@
  (name masc_cost_ledger)
  (public_name masc.cost_ledger)
  (wrapped false)
- (modules cost_ledger gateway_spend_fields)
+ (modules cost_ledger gateway_spend_fields usage_counter_evidence)
  (libraries
   dated_jsonl
   masc_core

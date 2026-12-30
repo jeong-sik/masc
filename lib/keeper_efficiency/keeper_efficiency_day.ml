@@ -26,6 +26,7 @@ type keeper_totals = {
   cache_creation_tokens : int option;
   cache_paired_read_tokens : int;
   cache_paired_input_tokens : int;
+  cache_pair_overflow : bool;
   cache_hit_pct : float option;
   cost_usd : float;
   cost_observation : cost_observation;
@@ -117,6 +118,7 @@ let zero keeper : keeper_totals =
   ; cache_creation_tokens = None
   ; cache_paired_read_tokens = 0
   ; cache_paired_input_tokens = 0
+  ; cache_pair_overflow = false
   ; cache_hit_pct = None
   ; cost_usd = 0.0
   ; cost_observation = No_amount
@@ -158,11 +160,9 @@ let add_reported a b =
 ;;
 
 let cache_hit_pct ~paired_read_tokens ~paired_input_tokens =
-  if paired_input_tokens = 0 then None
-  else
-    Some
-      (Float.min 100.0
-         (100.0 *. float_of_int paired_read_tokens /. float_of_int paired_input_tokens))
+  let pair = Prompt_cache_counts.make ~input:paired_input_tokens
+      ~read:(Some paired_read_tokens) ~write:None in
+  Option.bind pair Prompt_cache_counts.percent
 ;;
 
 let combine ~amount (a : keeper_totals) (b : keeper_totals) : keeper_totals =
@@ -172,9 +172,16 @@ let combine ~amount (a : keeper_totals) (b : keeper_totals) : keeper_totals =
     | No_amount, other | other, No_amount -> other
     | Priced, Priced -> if Float.is_finite amount then Priced else Amount_overflow
   in
-  let paired_read_tokens = add_int a.cache_paired_read_tokens b.cache_paired_read_tokens in
-  let paired_input_tokens =
-    add_int a.cache_paired_input_tokens b.cache_paired_input_tokens
+  (* Clipping either side can manufacture a perfect hit. Once an
+     aggregate overflows, a later sample cannot repair its denominator. *)
+  let cache_pair_overflow =
+    a.cache_pair_overflow || b.cache_pair_overflow
+    || a.cache_paired_input_tokens > max_int - b.cache_paired_input_tokens
+  in
+  let paired_read_tokens, paired_input_tokens =
+    if cache_pair_overflow then 0, 0
+    else a.cache_paired_read_tokens + b.cache_paired_read_tokens,
+         a.cache_paired_input_tokens + b.cache_paired_input_tokens
   in
   { keeper = b.keeper
   ; turns = add_int a.turns b.turns
@@ -184,6 +191,7 @@ let combine ~amount (a : keeper_totals) (b : keeper_totals) : keeper_totals =
   ; cache_creation_tokens = add_reported a.cache_creation_tokens b.cache_creation_tokens
   ; cache_paired_read_tokens = paired_read_tokens
   ; cache_paired_input_tokens = paired_input_tokens
+  ; cache_pair_overflow
   ; cache_hit_pct = cache_hit_pct ~paired_read_tokens ~paired_input_tokens
   ; cost_usd = Float.min Float.max_float amount
   ; cost_observation
@@ -323,9 +331,10 @@ let contribution ~manual_rows keeper (measured : Cost_ledger.observed_usage)
     cache_read_tokens cache_creation_tokens =
   let input_tokens = Option.value ~default:0 measured.input in
   let paired_read, paired_input =
-    match cache_read_tokens with
-    | Some read when input_tokens > 0 && read <= input_tokens -> read, input_tokens
-    | Some _ | None -> 0, 0
+    match Prompt_cache_counts.make ~input:input_tokens ~read:cache_read_tokens
+            ~write:cache_creation_tokens with
+    | Some pair -> pair.read, pair.input
+    | None -> 0, 0
   in
   { (zero keeper) with
     input_tokens
@@ -546,6 +555,7 @@ let keeper_to_json (_name, { by_turn; totals }) =
     ; "cache_creation_tokens", Json_encode.int_opt totals.cache_creation_tokens
     ; "cache_paired_read_tokens", `Int totals.cache_paired_read_tokens
     ; "cache_paired_input_tokens", `Int totals.cache_paired_input_tokens
+    ; "cache_pair_overflow", `Bool totals.cache_pair_overflow
     ; "cost_usd", `Float totals.cost_usd
     ; "cost_observation", `String (match totals.cost_observation with
         | No_amount -> "none" | Priced -> "priced" | Amount_overflow -> "overflow")
@@ -633,6 +643,17 @@ let keeper_of_json json =
   in
   let* cache_paired_read_tokens = int "cache_paired_read_tokens" in
   let* cache_paired_input_tokens = int "cache_paired_input_tokens" in
+  let* cache_pair_overflow = Decode.required_bool_field json "cache_pair_overflow" in
+  let* () =
+    if cache_paired_read_tokens > cache_paired_input_tokens
+       || cache_paired_input_tokens > input_tokens
+       || (cache_pair_overflow && cache_paired_input_tokens <> 0)
+       || (match cache_read_tokens with
+           | None -> cache_paired_read_tokens > 0
+           | Some reads -> cache_paired_read_tokens > reads)
+    then Error "inconsistent saved cache counters"
+    else Ok ()
+  in
   let* cost_usd = required_amount json "cost_usd" in
   let* cost_complete = Decode.required_bool_field json "cost_complete" in
   let* observation = Decode.required_string_field json "cost_observation" in
@@ -679,6 +700,7 @@ let keeper_of_json json =
     ; cache_creation_tokens
     ; cache_paired_read_tokens
     ; cache_paired_input_tokens
+    ; cache_pair_overflow
     ; cache_hit_pct =
         cache_hit_pct
           ~paired_read_tokens:cache_paired_read_tokens

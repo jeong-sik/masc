@@ -343,21 +343,22 @@ let manual_output = "manual_output_tokens_reported"
 let manual_cost = "manual_cost_reported"
 
 let usable_counters fields =
-  match occurrences fields "usage_trust", occurrences fields "usage_anomaly",
-        occurrences fields "usage_anomaly_reasons" with
-  | ([] | [`String "trusted"]), ([] | [`Bool false]), ([] | [`List []]) -> true
-  | _ -> false
+  Usage_counter_evidence.permits_counters (Usage_counter_evidence.declaration fields)
 ;;
 
 let observed_cache_tokens json =
   let fields = match json with `Assoc fields -> fields | _ -> [] in
   let read key =
     match occurrences fields key with
-    | [`Int n] when n >= 0 -> Some n
-    | _ -> None
+    | [] | [`Null] -> Ok None
+    | [`Int n] when n >= 0 -> Ok (Some n)
+    | _ -> Error ()
   in
   if occurrences fields "usage_missing" = [`Bool false] && usable_counters fields
-  then read "cache_read_tokens", read "cache_creation_tokens"
+  then
+    match read "cache_read_tokens", read "cache_creation_tokens" with
+    | Ok reads, Ok writes -> reads, writes
+    | Error (), _ | Ok _, Error () -> None, None
   else None, None
 ;;
 

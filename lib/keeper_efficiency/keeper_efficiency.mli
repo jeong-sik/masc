@@ -41,6 +41,7 @@ type keeper_month = Keeper_efficiency_day.keeper_totals = {
   cache_creation_tokens : int option;
   cache_paired_read_tokens : int;
   cache_paired_input_tokens : int;
+  cache_pair_overflow : bool;
   cache_hit_pct : float option;
   cost_usd : float;
   cost_observation : Keeper_efficiency_day.cost_observation;
@@ -59,7 +60,9 @@ type keeper_month = Keeper_efficiency_day.keeper_totals = {
     [cache_read_tokens], [cache_creation_tokens], and [cache_hit_pct] stay
     [None] whenever no resolved row reported cache telemetry. The paired
     read/input totals behind [cache_hit_pct] are here so readers aggregate
-    those totals rather than averaging percentages. [cost_usd] sums only charges with
+    those totals. On overflow [cache_pair_overflow] stays set, the paired
+    totals contribute no sample and [cache_hit_pct] is absent.
+    [cost_usd] sums only charges with
     consistent evidence, and [cost_complete] is false when any resolved row lacks an
     authoritative cost observation; partial or unpriced spend is not a
     complete total. A day that observed a turn without any resolved

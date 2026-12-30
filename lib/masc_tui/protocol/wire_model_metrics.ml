@@ -15,9 +15,9 @@ let models_metrics_stream_path =
     models_chart_window_minutes models_chart_bucket_minutes
 
 let compute_cache_hit_pct ~input_tokens ~cache_read_tokens =
-  if input_tokens <= 0 || cache_read_tokens < 0 || cache_read_tokens > input_tokens
-  then None
-  else Some (Float.of_int cache_read_tokens /. Float.of_int input_tokens *. 100.0)
+  let counts = Prompt_cache_counts.make ~input:input_tokens ~read:(Some cache_read_tokens)
+      ~write:None in
+  Option.bind counts Prompt_cache_counts.percent
 
 let validate_outcomes ~entry_count ~success_count ~error_count ~unobserved_outcome_count =
   if entry_count < 0 || success_count < 0 || error_count < 0

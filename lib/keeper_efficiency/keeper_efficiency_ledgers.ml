@@ -3,7 +3,7 @@
 module Day = Keeper_efficiency_day
 
 let saved_dirname = "keeper-efficiency"
-let saved_schema = "masc.keeper-efficiency-cache/v12"
+let saved_schema = "masc.keeper-efficiency-cache/v13"
 
 (* Batch saves by the size of the source read since the last checkpoint.
    Costs also retain the identity and usable amounts of automatic settlements

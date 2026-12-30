@@ -36,11 +36,10 @@ let record_cost_emit_source source =
 
 let cache_miss_input_tokens ~input_tokens ~cache_creation_input_tokens
     ~cache_read_input_tokens =
-  match cache_read_input_tokens, cache_creation_input_tokens with
-  | Some read, Some write
-    when read >= 0 && read <= input_tokens && write >= 0 && write <= input_tokens - read ->
-    Some (input_tokens - read - write)
-  | None, _ | Some _, _ -> None
+  match Prompt_cache_counts.make ~input:input_tokens
+          ~read:cache_read_input_tokens ~write:cache_creation_input_tokens with
+  | Some { read; write = Some write; _ } -> Some (input_tokens - read - write)
+  | None | Some { write = None; _ } -> None
 
 (* The fields a request row's cache facts are written under and read back
    from by [request_cache_fields_of_json]. *)
@@ -186,11 +185,11 @@ let assemble ~partial_usage
   (* The input outside the read prefix includes any writes. Its size
      needs only a read count, unless a reported write contradicts it. *)
   let non_cached_input_tokens =
-    match reported_cache_read with
-    | Some read when not usage_missing && read >= 0 && read <= input_tokens &&
-        Option.for_all (fun n -> n >= 0 && n <= input_tokens - read) reported_cache_creation ->
-      `Int (input_tokens - read)
-    | Some _ | None -> `Null
+    if usage_missing then `Null
+    else match Prompt_cache_counts.make ~input:input_tokens
+                 ~read:reported_cache_read ~write:reported_cache_creation with
+      | Some counts -> `Int (counts.input - counts.read)
+      | None -> `Null
   in
   (* A raw observation and an attempt's resolved reading both belong to one
      attempt, one client response and one conversation, and name them. The

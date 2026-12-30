@@ -553,8 +553,9 @@ type artifact_read_error =
    attachment id to this one. *)
 let artifact_missing_message =
   "artifact does not exist. A stored result that no record names is deleted \
-   when nothing has read it for a long time; to get such a result, run the tool \
-   that made it again. A stored result's marker names its artifact in \
+   when nothing has read it for a long time. If the tool that made it only \
+   reads, run it again; if it sent, wrote or deleted something, look at what it \
+   changed instead. A stored result's marker names its artifact in \
    sha256=; its answer_sha256= value is an answer fingerprint and names no \
    artifact. If this sha256 is a lane observation's receipt.output_sha256, it \
    digests the whole observation, not the media it carried: read that media \

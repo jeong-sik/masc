@@ -1,3 +1,13 @@
+### Upgrade notes
+
+- Before you start the new version, look at `[maintenance]
+  jsonl_retention_days` (30 by default). Stored tool results now go after that
+  many days too. To keep them longer, raise it first: the server reads it when
+  it starts.
+- The first run can start right after the upgrade and deletes the whole backlog.
+  It goes by when a result's file was last written. Older versions noted neither
+  a read nor the same result coming up again there.
+
 ### Changed
 
 - The server now deletes stored tool results nobody uses, once a day. A result
@@ -7,11 +17,6 @@
   entry the server does not know or a record it cannot read, nothing is
   deleted, and the server log says which one. The log line
   `tool blob sweep: deleted=` gives the count and the size.
-- Before the upgrade, look at `jsonl_retention_days`. If you made it shorter for
-  the tool-call logs, stored tool results now go after that many days too.
-- The first run can start right after the upgrade and deletes the whole backlog.
-  Older versions did not note reads on disk, so that run goes by when a result
-  was written.
 - A digest that a post, a Task or a wiki page only quotes as text does not keep
   the result. A stored-result reference in a record does.
 - The full text of a web page may have to be fetched again after that time. The

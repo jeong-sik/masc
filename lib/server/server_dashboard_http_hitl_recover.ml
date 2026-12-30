@@ -322,6 +322,7 @@ let ack_json ~base_path ~approval_id ~keeper_name ~consume_id =
          [ "ok", `Bool true
          ; "approval_id", `String approval_id
          ; "action", `String "ack_uncertain"
+         ; "keeper_name", `String keeper_name
          ; "consume_id", `String consume_id
          ; "acked", `Bool true
          ; ("late_uncertain"
@@ -442,20 +443,22 @@ let journal_restore_path = "/api/v1/keepers/hitl/late-approval-restore"
 let handle_journal_restore state request reqd =
   let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
   let store = Keeper_late_approval.shared () in
-  Keeper_late_approval.restore ~base_path store;
-  match Keeper_late_approval.journal_error store with
-  | None ->
+  match Keeper_late_approval.restore_with_report ~base_path store with
+  | Ok report ->
     Server_no_store.json request reqd ~status:`OK
       (`Assoc [ "ok", `Bool true
+              ; "restored", `Bool true
+              ; "late_uncertain", `Int report.uncertain_count
+              ; "skipped_rows", `Int report.skipped_count
               ; "detail", `String "late approval journal restored" ])
-  | Some (Keeper_late_approval.Corrupt_journal detail) ->
+  | Error (Keeper_late_approval.Corrupt_journal detail) ->
     respond_error request reqd ~status:`Service_unavailable
       ~code:Server_refusal.Code.(Hitl Journal_corrupt)
       (Printf.sprintf
          "the journal still fails validation and stays fenced: move it \
           aside (losing that row's evidence) and restore again; detail: %s"
          detail)
-  | Some (Keeper_late_approval.Journal_unavailable detail) ->
+  | Error (Keeper_late_approval.Journal_unavailable detail) ->
     respond_error request reqd ~status:`Service_unavailable
       ~code:Server_refusal.Code.(Hitl Journal_unavailable)
       (Printf.sprintf

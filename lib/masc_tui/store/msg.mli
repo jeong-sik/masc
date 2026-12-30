@@ -777,7 +777,7 @@ type http_reply =
   | Reply_gate_mutation of {
       label : Say.t;
       reread : gate_read;
-      result : (unit, http_error) result;
+      result : (Wire_gate_mutation.mutation_receipt, http_error) result;
     }
   (* Wave 4 Layer 3: Skill Editor, Async Requests, Prompts, Presets *)
   | Reply_skill_editor_sources of (string list, http_error) result

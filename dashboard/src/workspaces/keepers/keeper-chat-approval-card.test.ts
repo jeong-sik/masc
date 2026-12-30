@@ -61,6 +61,38 @@ describe('whether a Keeper asks in its chat', () => {
     expect(view.queryByRole('alert')).toBeNull()
   })
 
+  it.each([
+    { ok: true },
+    { keeper: 'other', mode: 'yolo' },
+    { keeper: 'alpha', mode: 'auto' },
+    { keeper: 'alpha', mode: 'yolo', ok: false },
+    { keeper: 'alpha', mode: 'yolo', audit_error: false },
+  ])('rechecks uncertain responses and never sends twice for %j', async body => {
+    answer = () => json(body)
+    const view = render(html`<${KeeperChatApprovalCard} keeperName="alpha" clientToolsUnlimited=${false} />`)
+    const reads = vi.mocked(fetchRelayQuery).mock.calls.length
+    fireEvent.change(select(view), { target: { value: 'yolo' } })
+    await waitFor(() => expect(view.getByRole('alert')).toBeTruthy())
+    expect(vi.mocked(fetchRelayQuery).mock.calls.length).toBeGreaterThan(reads)
+    expect(select(view).value).toBe('auto')
+    expect(posted).toEqual([{ name: 'alpha', mode: 'yolo' }])
+  })
+
+  it('retains the changed mode and warns when the audit append failed', async () => {
+    answer = () => {
+      overrides = [{ keeper: 'alpha', mode: 'YOLO' }]
+      return json({ keeper: 'alpha', mode: 'yolo', audit_error: 'disk full' })
+    }
+    const view = render(html`<${KeeperChatApprovalCard} keeperName="alpha" clientToolsUnlimited=${false} />`)
+    fireEvent.change(select(view), { target: { value: 'yolo' } })
+    await waitFor(() => expect(view.getByRole('alert')).toBeTruthy())
+    expect(select(view).value).toBe('yolo')
+    expect(posted).toHaveLength(1)
+    view.rerender(html`<${KeeperChatApprovalCard} keeperName="beta" clientToolsUnlimited=${false} />`)
+    expect(view.queryByRole('alert')).toBeNull()
+    expect(select(view).value).toBe('auto')
+  })
+
   it('keeps the choice in force and says why when the server refuses', async () => {
     answer = () => json({ error: { code: 'not_found', message: 'keeper not registered' } }, 404)
     const view = render(html`<${KeeperChatApprovalCard} keeperName="alpha" clientToolsUnlimited=${false} />`)

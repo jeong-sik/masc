@@ -109,8 +109,8 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
     let result = read (Wire_gate.decode_resolution ~id ~approved ~remember_rule ~rule_expires_at) in
     say (Reply_gate_resolution { id; approved; result })
   in
-  let gate_changed reread label =
-    say (Reply_gate_mutation { label; reread; result = ack () })
+  let gate_changed reread decode label =
+    say (Reply_gate_mutation { label; reread; result = read decode })
   in
   let keeper_controlled keeper ~ko ~en =
     let label = Say.make ~ko:(ko ^ ": " ^ keeper) ~en:(en ^ ": " ^ keeper) in
@@ -438,8 +438,9 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   | Post_gate_resolution_policy { id; approved; remember_rule; rule_expires_at; _ } ->
       gate_decided ~id ~approved ~remember_rule ~rule_expires_at
   | Post_gate_mode { external_lane; mode } ->
+      let decode = Wire_gate_mutation.decode_mode_change ~mode in
       let mode = Wire_gate.gate_mode_to_string mode in
-      gate_changed Gate_requests
+      gate_changed Gate_requests decode
         (if external_lane then
            Say.make
              ~ko:("외부 서비스 Gate 모드 변경됨: " ^ mode)
@@ -449,28 +450,29 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
              ~ko:("작업 공간 게이트 모드 변경됨: " ^ mode)
              ~en:("Workspace Gate mode set: " ^ mode))
   | Post_gate_rule_delete { id } ->
-      gate_changed Gate_requests
+      gate_changed Gate_requests (Wire_gate_mutation.decode_rule_deletion ~id)
         (Say.make
            ~ko:("Always-Approve 규칙 삭제됨: " ^ id)
            ~en:("Always-Approve rule deleted: " ^ id))
   | Post_gate_retry { meta; _ } ->
-      gate_changed Gate_requests
+      gate_changed Gate_requests (Wire_gate_mutation.decode_retry ~id:meta.id)
         (Say.make
            ~ko:("Auto-Judge 재시도 요청됨: " ^ meta.id)
            ~en:("Auto-Judge retry requested: " ^ meta.id))
   | Post_keeper_tool_approval_mode { keeper; mode } ->
+      let decode = Wire_gate_mutation.decode_keeper_mode_change ~keeper ~mode in
       let mode = Wire_gate.keeper_tool_approval_mode_to_string mode in
-      gate_changed Approval_modes
+      gate_changed Approval_modes decode
         (Say.make
            ~ko:(Printf.sprintf "Keeper 승인 모드 변경됨: %s=%s" keeper mode)
            ~en:(Printf.sprintf "Keeper approval mode set: %s=%s" keeper mode))
-  | Post_hitl_ack_uncertain { consume_id; _ } ->
-      gate_changed Late_approvals
+  | Post_hitl_ack_uncertain { keeper; consume_id } ->
+      gate_changed Late_approvals (Wire_gate_mutation.decode_ack_uncertain ~keeper ~consume_id)
         (Say.make
            ~ko:("불확실 늦은 승인 확인됨: " ^ consume_id)
            ~en:("Uncertain late-approval acknowledged: " ^ consume_id))
   | Post_hitl_late_approval_restore ->
-      gate_changed Late_approvals
+      gate_changed Late_approvals Wire_gate_mutation.decode_late_restore
         (Say.make ~ko:"늦은 승인 저널 복원 완료" ~en:"Late-approval journal restored")
   | Post_mcp_tools_list _ ->
       unless_running t.Executor_state.mcp_tools_list_in_flight (fun () ->

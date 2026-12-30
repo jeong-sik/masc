@@ -451,7 +451,9 @@ let reap_locked t ~now =
   t.remembered <-
     List.filter (fun entry -> keep entry.retry_window) t.remembered
 
-let bind_to_journal ?now ~base_path t =
+type restore_report = { uncertain_count : int; skipped_count : int }
+
+let restore_with_report ?now ~base_path t =
   let path = Keeper_gate_path.late_approval_log ~base_path in
   let now = match now with Some now -> now | None -> Unix.gettimeofday () in
   let restore () =
@@ -567,7 +569,13 @@ let bind_to_journal ?now ~base_path t =
          older than the authorization ceiling is restored as nothing, not
          as a credential. *)
       reap_locked t ~now;
-      t.journal_path <- Some path)
+      t.journal_path <- Some path;
+      match t.journal_error with
+      | Some error -> Error error
+      | None -> Ok { uncertain_count = List.length t.uncertain; skipped_count = t.skipped_rows })
+
+let bind_to_journal ?now ~base_path t =
+  ignore (restore_with_report ?now ~base_path t)
 
 let restore ?now ~base_path t = bind_to_journal ?now ~base_path t
 

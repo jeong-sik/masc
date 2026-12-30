@@ -8,6 +8,7 @@ import { ReadAgain } from '../../components/common/read-state'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
+import { failureOutcome } from '../runtime/write-outcome'
 import { APPROVAL_WORDS, loadKeeperToolApprovalModes, setKeeperToolApprovalMode, TOOL_APPROVAL_MODES_KEY, toolApprovalModeOf } from './keeper-tool-approval-modes'
 import type { KeeperToolApprovalMode, KeeperToolApprovalModesData } from './types'
 
@@ -24,7 +25,11 @@ interface KeeperChatApprovalCardProps {
 }
 
 /** The header above reads the choice and follows its notices. */
-export function KeeperChatApprovalCard({ keeperName, clientToolsUnlimited }: KeeperChatApprovalCardProps) {
+export function KeeperChatApprovalCard(props: KeeperChatApprovalCardProps) {
+  return html`<${ApprovalChoice} key=${props.keeperName} ...${props} />`
+}
+
+function ApprovalChoice({ keeperName, clientToolsUnlimited }: KeeperChatApprovalCardProps) {
   const read = resourceCache.observe<KeeperToolApprovalModesData>(TOOL_APPROVAL_MODES_KEY).value
   const mode = toolApprovalModeOf(keeperName)
   const [saving, setSaving] = useState(false)
@@ -48,6 +53,10 @@ export function KeeperChatApprovalCard({ keeperName, clientToolsUnlimited }: Kee
       const saved = await setKeeperToolApprovalMode(targetKeeper, next)
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (!saved.ok) {
+        if (failureOutcome(saved.error.kind) !== 'refused') {
+          setTrouble('승인 모드 변경 결과를 확인하지 못했습니다. 다시 보내기 전에 현재 값을 확인하세요.')
+          return
+        }
         setTrouble(saved.error.status === NEVER_TURNED_ON
           ? '이 Keeper를 한 번 켠 뒤에 바꿀 수 있습니다.'
           : `바꾸지 못했습니다 · ${saved.error.message}`)

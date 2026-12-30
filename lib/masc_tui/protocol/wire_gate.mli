@@ -46,6 +46,8 @@ type audit_result =
   | Audit_write_failed
   | Audit_cleanup_failed
 
+val audit_receipt : Yojson.Safe.t -> audit_result
+
 type resolution = { rule : rule_result; audit : audit_result }
 
 val decode_resolution :

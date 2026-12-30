@@ -58,9 +58,9 @@ val post_json :
 
 val post_json_events :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server ->
-  path:string -> Yojson.Safe.t -> emit:(Yojson.Safe.t -> unit) -> (unit, string) result
-(** {!post_json} to a route that answers with events, giving [emit] the JSON of
-    each as it comes. It is sent once. *)
+  path:string -> event:string -> Yojson.Safe.t -> emit:(Yojson.Safe.t -> unit) -> (unit, string) result
+(** A single POST expecting HTTP 200 and a stream of named JSON events.
+    Unexpected media, statuses and event names cannot reach [emit]. *)
 
 val refusal : action:string -> status:int -> string -> string
 (** The sentence for a non-success answer: [action] names what was refused

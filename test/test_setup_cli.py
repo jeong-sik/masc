@@ -1226,8 +1226,10 @@ printf '%s\\n' '{"port":22565}'
                         return
                     if self.path == '/api/v1/runtime/models/check':
                         # The model answers the server, which says so step by step.
-                        self.rfile.read(int(self.headers['Content-Length']))
-                        said = {'step': 0, 'account': 'setup_fixture', 'answered': True, 'usable': True}
+                        request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                        said = {'step': 0, 'account': 'setup_fixture', 'answered': True, 'usable': True,
+                                'check_id': request['check_id'], 'source_revision': request['expected_revision'],
+                                'seconds': 1, 'model': 'setup-fixture-owned-model'}
                         data = f'event: step\ndata: {json.dumps(said)}\n\n'.encode()
                         self.send_response(200)
                         self.send_header('Content-Type', 'text/event-stream')

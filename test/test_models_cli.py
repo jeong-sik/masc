@@ -16,6 +16,7 @@ import tempfile
 import threading
 import tomllib
 import unittest
+from uuid import UUID
 
 from setup_cli_fixtures import ModelServer, signed_in_client
 
@@ -115,8 +116,14 @@ class Commands(unittest.TestCase):
             def do_POST(self):
                 sent.append((self.path, json.loads(self.rfile.read(int(self.headers['content-length'])))))
                 if self.path == '/api/v1/runtime/models/check':
-                    self.answer(''.join(f'event: step\ndata: {json.dumps(row)}\n\n' for row in checks.pop(0)),
-                                'text/event-stream')
+                    rows = checks.pop(0)
+                    if callable(rows):
+                        rows = rows(sent[-1][1])
+                    if isinstance(rows, tuple):
+                        self.answer(*rows)
+                    else:
+                        self.answer(''.join(f'event: step\ndata: {json.dumps(row)}\n\n' for row in rows),
+                                    'text/event-stream')
                 else:
                     self.answer(json.dumps(SAVED))
 
@@ -272,7 +279,8 @@ steps = [{ service = "own", model = "tiny" }]
             [dict(zip(('service', 'model'), name.split(':')))] for name in asked])
 
     def test_a_running_server_saves_and_asks(self):
-        said = [{'step': 1, 'answered': False}, {'step': 0, 'answered': True}]
+        said = [dict(step=1, account=None, answered=False, usable=False, refusals=[{'code': 'nobody_answers'}]),
+                dict(step=0, account='claude-code', answered=True, usable=True, model=None, seconds=1)]
         sent, port = self.running_server(said)
         request = dict(expected_revision='a' * 64, changes=[],
                        accounts=[dict(service='deepseek', **{'with': dict(key=KEY)})])
@@ -301,7 +309,7 @@ steps = [{ service = "own", model = "tiny" }]
 
     def test_a_server_that_stops_while_it_asks_has_not_asked_everybody(self):
         # Its stream ends like one that said everything.
-        said = {'step': 1, 'answered': True}
+        said = dict(step=1, account='claude-code', answered=True, usable=True, model=None, seconds=1)
         _, port = self.running_server([said])
         heard, refusal = self.models('check', dict(steps=[OPUS, OPUS]), port, status=1)
         self.assertEqual(heard, said)
@@ -323,11 +331,79 @@ steps = [{ service = "own", model = "tiny" }]
                       code='timed_out', message='No answer came.', detail=None)
         spent = dict(step=0, account='own-server', answered=False, usable=True,
                      code='quota_exhausted', message='It is used up.', detail=None)
-        sent, port = self.running_server([silent], [spent])
+        revision = self.found()['revision']
+
+        def for_request(row):
+            return lambda request: [dict(row, check_id=request['check_id'],
+                                         source_revision=request['expected_revision'])]
+
+        sent, port = self.running_server(for_request(silent), for_request(spent))
         ended = self.masc_setup(port)
         self.assertNotEqual(ended.returncode, NOBODY_CAN_WORK, ended.stdout + ended.stderr)
-        self.assertEqual([body['steps'] for path, body in sent if path.endswith('/models/check')],
+        received = [body for path, body in sent if path.endswith('/models/check')]
+        self.assertEqual([body['expected_revision'] for body in received], [revision, revision])
+        ids = {UUID(body['check_id']) for body in received}
+        self.assertEqual(len(ids), 2)
+        self.assertTrue(all(value.version == 7 for value in ids))
+        self.assertEqual([body['steps'] for body in received],
                          [[dict(OPUS, accounts=['claude-code'])], [dict(tiny, accounts=['own-server'])]])
+
+    def test_check_default_cannot_claim_an_unconfirmed_reply_or_ask_the_next_account(self):
+        # Two configured calls. A refusal can move to the next. An unreadable
+        # receipt cannot, even when one event in it looks like a success.
+        self.order_of_two()
+        revision = self.found()['revision']
+        answer = dict(step=0, account='claude-code', answered=True, usable=True, model=None, seconds=1)
+
+        def response(fault):
+            def send(request):
+                row = dict(answer, check_id=request['check_id'], source_revision=request['expected_revision'])
+                if fault == 'duplicate':
+                    return [row, row]
+                if fault == 'legacy':
+                    return [answer]
+                if fault == 'bare flag':
+                    return [dict(step=0, usable=True, check_id=request['check_id'], source_revision=revision)]
+                if fault == 'status':
+                    return f'event: step\ndata: {json.dumps(row)}\n\n', 'text/event-stream', 202
+                if fault == 'media':
+                    return f'event: step\ndata: {json.dumps(row)}\n\n', 'application/json', 200
+                if fault == 'event':
+                    return f'event: error\ndata: {json.dumps(row)}\n\n', 'text/event-stream', 200
+                if fault == 'repeated key':
+                    data = '{"usable":true,' + json.dumps(row)[1:]
+                    return f'event: step\ndata: {data}\n\n', 'text/event-stream', 200
+                if fault == 'wrong account':
+                    return [dict(row, account='own-server')]
+                if fault == 'wrong file':
+                    return [dict(row, source_revision='b' * 64)]
+                if fault == 'wrong request':
+                    return [dict(row, check_id='019ae144-abc1-7012-9012-abcdef987654')]
+                if fault == 'contradiction':
+                    return [dict(row, code='invalid_credential')]
+                if fault == 'duration':
+                    return [dict(row, seconds=-1)]
+                if fault == 'denied':
+                    return [dict(step=0, account='claude-code', answered=False, usable=True,
+                                 code='key_refused', message='not usable', detail=None,
+                                 check_id=request['check_id'], source_revision=revision)]
+                return [row]
+            return send
+
+        cases = ['bare flag', 'wrong account', 'wrong file', 'wrong request', 'duplicate',
+                 'contradiction', 'duration', 'denied', 'status', 'media', 'event', 'repeated key',
+                 'legacy', 'valid']
+        sent, port = self.running_server(*map(response, cases))
+        for count, fault in enumerate(cases, 1):
+            with self.subTest(fault=fault):
+                result = subprocess.run(
+                    [str(MASC), 'models', 'check-default', '--base-path', str(self.base), '--port', port],
+                    env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+                self.assertEqual(len(sent), count, sent)
+                self.assertEqual(sent[-1][1]['expected_revision'], revision)
+                self.assertEqual(result.returncode, 0 if fault == 'valid' else 1,
+                                 result.stdout + result.stderr)
+                self.assertEqual('tool roundtrip verified' in result.stdout, fault == 'valid')
 
 
 if __name__ == '__main__':

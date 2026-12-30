@@ -163,8 +163,6 @@ let answered ?(identity = []) ~step ~account outcome : Yojson.Safe.t =
      @ identity)
 ;;
 
-let is_usable answer = Fields.optional_bool_field answer usable_key = Ok (Some true)
-
 let ask_runtime ~env (runtime : Runtime_instance.t) =
   let account = runtime.provider.id in
   answered ~step:0 ~account (ask ~env { Runtime_models_commit.account; runtime; in_use = [] })

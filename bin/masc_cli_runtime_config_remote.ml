@@ -505,27 +505,38 @@ let with_confirmed_session ~clock server send =
   in
   checked server ~refused:Result.error send
 
-let post_events ~clock server ~path ~body ~on_chunk =
+let post_events ~clock ?on_response server ~path ~body ~on_chunk =
   Masc_http_client.request_stream ~clock ~idle_timeout_sec:Float.infinity
     ~retention:Masc_http_client.Pool.Discard_body ~method_:`POST
     ~url:(server.origin ^ path)
     ~headers:(("accept", "text/event-stream") :: server.headers)
-    ~body ~on_chunk ()
+    ~body ?on_response ~on_chunk ()
 
 let sample ~clock server ~request_id ~request ~emit =
   with_confirmed_session ~clock server (fun () ->
     Sample_client.submit ~request_id ~request ~emit ~lookup:(receipt_body ~clock server)
       ~post:(post_events ~clock server ~path:Sample.path))
 
-let post_json_events ~clock server ~path body ~emit =
+let post_json_events ~clock server ~path ~event body ~emit =
   with_confirmed_session ~clock server (fun () ->
+    let exception Unexpected of string in
+    let on_response ~status ~headers =
+      if status >= 200 && status < 300 then
+        match status, Mcp_transport_protocol.Http_negotiation.response_media headers with
+        | 200, Some Event_stream -> ()
+        | _, (Some (Json | Event_stream) | None) ->
+          raise (Unexpected "Expected HTTP 200 and text/event-stream from the workspace server.")
+    in
     let decoder = Sse_wire.create_decoder () in
     let on_chunk chunk =
       List.iter
-        (fun ({ data; id = _ } : Sse_wire.frame) -> emit (Yojson.Safe.from_string data))
-        (Sse_wire.feed decoder chunk)
+        (fun (name, ({ data; id = _ } : Sse_wire.frame)) ->
+           if name <> Some event then raise (Unexpected "Unexpected workspace event.");
+           emit (Yojson.Safe.from_string data))
+        (Sse_wire.feed_named decoder chunk)
     in
-    match post_events ~clock server ~path ~body:(Yojson.Safe.to_string body) ~on_chunk with
+    match post_events ~clock ~on_response server ~path ~body:(Yojson.Safe.to_string body) ~on_chunk with
+    | exception Unexpected message -> Error message
     | Ok (Masc_http_client.Pool.Streamed _) -> Ok ()
     | Ok (Masc_http_client.Pool.Buffered { status; body; _ }) ->
       Error (refusal ~action:"the request" ~status body)

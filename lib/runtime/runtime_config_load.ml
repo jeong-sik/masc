@@ -492,11 +492,12 @@ let load_list ~config_path =
 
 type as_server =
   { loaded : materialized_config
+  ; source_revision : Runtime_config_projection.config_source_revision
   ; goes_past : Runtime_toml.parse_error list
   }
 
 let load_as_server ~config_path =
-  let+ (_ : Runtime_config_projection.config_observation), ((loaded : materialized_config), jobs) =
+  let+ (observation : Runtime_config_projection.config_observation), ((loaded : materialized_config), jobs) =
     load_file ~config_path ~purpose:Boot
   in
   let accounts =
@@ -511,7 +512,7 @@ let load_as_server ~config_path =
   let calls_of_jobs =
     List.map error_of_absent_deadline (exact_slot_body_deadline_gaps_of loaded.runtimes jobs)
   in
-  { loaded; goes_past = accounts @ steps @ calls_of_jobs }
+  { loaded; source_revision = observation.source_revision; goes_past = accounts @ steps @ calls_of_jobs }
 ;;
 
 let ignored_acp_file_credential_warnings loaded =
@@ -525,7 +526,7 @@ let ignored_acp_file_credential_warnings loaded =
     loaded.source_config.providers
 ;;
 
-let goes_past_text { goes_past; loaded = _ } =
+let goes_past_text { goes_past; _ } =
   match goes_past with
   | [] -> None
   | _ :: _ ->

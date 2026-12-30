@@ -1,5 +1,6 @@
 module Answer = Server_model_answer
 module Check = Server_model_check
+module Reply = Runtime_model_check_result
 module Connect = Masc.Models_connect_view
 module Connection = Server_model_connection
 module Names = Masc.Graphql_models
@@ -323,40 +324,41 @@ let ready_to_ask ~base_path =
 let no_network = "The command has no network to ask over."
 
 (* The answers of the running server, each given to [say] as it comes. *)
-let ask_server ~clock ?(guard = Check.Unpinned) server steps ~say =
-  let selection, belongs =
+let ask_server ~clock ~guard server (steps : Schema.order_step list) ~say =
+  let selection, identity =
     match guard with
-    | Check.Unpinned -> [], (fun _ -> true)
+    | Check.Unpinned -> [], None
     | Check.Pinned { check_id; expected_revision } ->
-      let revision = Runtime_config_projection.config_source_revision_to_string expected_revision in
-      ( [ "check_id", `String check_id; "expected_revision", `String revision ]
-      , fun answer ->
-          Json_util.get_string answer "check_id" = Some check_id
-          && Json_util.get_string answer "source_revision" = Some revision )
+      let source_revision = Runtime_config_projection.config_source_revision_to_string expected_revision in
+      ( [ "check_id", `String check_id; "expected_revision", `String source_revision ]
+      , Some { Reply.check_id; source_revision } )
   in
   let answers = ref [] in
-  let pending = Array.make (List.length steps) true in
+  let pending = Array.of_list (List.map Option.some steps) in
+  let invalid = ref false in
+  let emit json =
+    match Reply.read ~identity json with
+    | Error _ -> invalid := true
+    | Ok { step; outcome } ->
+      (match outcome, (if step < Array.length pending then pending.(step) else None) with
+       | Ok answer, Some requested when Reply.matches ~accounts:requested.accounts answer ->
+         pending.(step) <- None;
+         answers := answer :: !answers;
+         say json
+       | (Error _ | Ok _), (Some _ | None) -> invalid := true)
+  in
   let* () =
     Remote.post_json_events
       ~clock
       server
       ~path:Routes.check_path
+      ~event:"step"
       (`Assoc (("steps", `List (List.map Wire.step_to_yojson steps)) :: selection))
-      ~emit:(fun answer ->
-        match answer with
-        | `Assoc fields when belongs answer ->
-          let keys = List.map fst fields in
-          (match List.assoc_opt "step" fields with
-           | Some (`Int i) when i >= 0 && i < Array.length pending && pending.(i)
-               && List.compare_lengths keys (List.sort_uniq String.compare keys) = 0 ->
-             pending.(i) <- false;
-             answers := answer :: !answers;
-             say answer
-           | _ -> ())
-        | _ -> ())
+      ~emit
   in
   (* The stream of a server that stops ends like one that said it all. *)
-  if Array.exists Fun.id pending
+  if !invalid then Error "The workspace server did not confirm this model check."
+  else if Array.exists Option.is_some pending
   then Error "The workspace server stopped before every account had answered."
   else Ok !answers
 ;;
@@ -389,34 +391,19 @@ let check base_path port =
 
 (* --- The last check of setup --- *)
 
-(* Why a running server put no question to an account: its settings or its
-   catalog do not take the step. *)
-let refusal_codes answer =
-  match Json_util.get_array answer "refusals" with
-  | Some (`List refusals) ->
-    List.filter_map (fun refusal -> Json_util.get_string refusal "code") refusals
-  | Some _ | None -> []
-;;
-
-(* Says what came of a question. Whether Keepers can work with the account. *)
+(* Only the evidence for this step may decide whether setup can continue. *)
 let tell answer =
-  let usable = Check.is_usable answer in
-  (match Json_util.get_string answer "code", Json_util.get_string answer "message" with
-   | Some code, Some message ->
+  let usable = Reply.usable answer in
+  (match answer with
+   | Reply.Answered _ ->
+     print_endline (Masc_cli_setup.ok_line "Model response and harmless tool roundtrip verified.")
+   | Silent { code; message; detail; _ } ->
      Printf.eprintf "%s: %s\n%!" code message;
-     Option.iter (Printf.eprintf "  %s\n%!") (Json_util.get_string answer "detail");
+     Option.iter (Printf.eprintf "  %s\n%!") detail;
      if usable then prerr_endline "The account is connected, so setup goes on."
-   | (Some _ | None), (Some _ | None) ->
-     if usable
-     then
-       print_endline
-         (Masc_cli_setup.ok_line "Model response and harmless tool roundtrip verified.")
-     else
-       match refusal_codes answer with
-       | [] -> prerr_endline "The running server could not ask this account and gave no reason."
-       | codes ->
-         Printf.eprintf "The running server could not ask this account (%s).\n%!"
-           (String.concat ", " codes));
+   | Refused refusals ->
+     let codes = List.filter_map (fun refusal -> Json_util.get_string refusal "code") refusals in
+     Printf.eprintf "The running server could not ask this account (%s).\n%!" (String.concat ", " codes));
   usable
 ;;
 
@@ -424,25 +411,29 @@ let tell answer =
    that can work is enough. A server that runs the workspace asks for an order,
    as the model screens have it ask: Keepers use its keys, and this process can
    have others. *)
-let one_can_work ~clock ~base_path ~port (config : Schema.config) runtimes lanes =
+let one_can_work ~clock ~base_path ~port ~expected_revision (config : Schema.config) runtimes lanes =
   let asking ~label ~model = Printf.printf "Model connection: %s / %s\n%!" label model in
   let failed why =
     prerr_endline why;
     false
   in
   let through server order =
-    List.exists
-      (fun (account, (step : Schema.order_step)) ->
-         let label =
-           Schema.provider_of_id config account
-           |> Option.fold ~none:account ~some:(fun (account : Schema.provider) ->
-             account.display_name)
-         in
-         asking ~label ~model:step.model;
-         match ask_server ~clock server [ step ] ~say:ignore with
-         | Ok answers -> List.exists tell answers
-         | Error why -> failed why)
-      (calls_of config order)
+    let rec try_next = function
+      | [] -> Ok false
+      | (account, (step : Schema.order_step)) :: rest ->
+        let label =
+          Schema.provider_of_id config account
+          |> Option.fold ~none:account ~some:(fun (account : Schema.provider) ->
+            account.display_name)
+        in
+        asking ~label ~model:step.model;
+        let guard = Check.Pinned { check_id = Random_id.uuid_v7 (); expected_revision } in
+        let* answers = ask_server ~clock ~guard server [ step ] ~say:ignore in
+        (match answers with
+         | [ answer ] -> if tell answer then Ok true else try_next rest
+         | [] | _ :: _ :: _ -> Error "Expected one answer for the selected account.")
+    in
+    try_next (calls_of config order)
   in
   let here () =
     match ready_to_ask ~base_path, Eio_context.get_env_opt () with
@@ -458,15 +449,19 @@ let one_can_work ~clock ~base_path ~port (config : Schema.config) runtimes lanes
           runtimes)
       |> List.exists (fun (runtime : Runtime_instance.t) ->
         asking ~label:runtime.provider.display_name ~model:runtime.model.api_name;
-        tell (Check.ask_runtime ~env runtime))
+        match Reply.read ~identity:None (Check.ask_runtime ~env runtime) with
+        | Ok { step = 0; outcome = Ok answer }
+          when Reply.matches ~accounts:(Some [ runtime.provider.id ]) answer -> tell answer
+        | Ok { step = _; outcome = (Ok _ | Error _) } | Error _ ->
+          failed "The local check did not confirm this account.")
   in
   match Option.bind config.default_runtime_id (order_called config) with
-  | None -> here ()
+  | None -> Ok (here ())
   | Some order ->
     (match Remote.find ~clock ~base_path ~port with
      | Ok (Remote.Running_server server) -> through server order
      (* Nothing is written, so whoever holds the workspace does not matter. *)
-     | Ok No_server | Error (_ : string) -> here ())
+     | Ok No_server | Error (_ : string) -> Ok (here ()))
 ;;
 
 let last_check ~base_path ~port =
@@ -481,10 +476,12 @@ let last_check ~base_path ~port =
     let { source_config; runtimes; lanes; _ } : Runtime_config_load.materialized_config =
       start.loaded
     in
-    if
+    let* works =
       Remote.with_client (fun ~clock ->
-        one_can_work ~clock ~base_path ~port source_config runtimes lanes)
-    then Ok ()
+        one_can_work ~clock ~base_path ~port ~expected_revision:start.source_revision
+          source_config runtimes lanes)
+    in
+    if works then Ok ()
     else Error "No model Keepers would call answered. Run masc setup to connect another."
   in
   match works with

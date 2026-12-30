@@ -200,11 +200,16 @@ let waits ~attempt (t : Models_store.t) =
 
 (* The settings can have moved on, whether or not the key is another one now, and
    the next one goes out on what they are by then. *)
-let key_replaced ~attempt result : step =
+let key_replaced ~attempt ~before result : step =
  fun t ->
   let reads = [ Models_request.Settings Read ] in
   match waits ~attempt t, result with
-  | Some _, Ok revision -> (Models_store.key_revision_check (Some (attempt, revision)) t, reads)
+  | Some (_, entry, behind), Ok revision ->
+      let entry = Models_entry.key ~page:(Models_entry.page_of entry) entry.into
+                  |> Models_entry.sent (Some attempt) in
+      let t = Models_store.change (Get_in { entry; behind }) t in
+      (Models_store.key_revision_check (Some (attempt, revision)) t,
+       [ Models_request.Read_key_settings { attempt; before } ])
   | Some (_, entry, behind), Error why ->
       let entry = Models_entry.sent None entry in
       (Models_store.change (Get_in { entry; behind }) (Models_store.tell why t), reads)
@@ -243,10 +248,13 @@ let key_settings_arrived (settings : Wire_models.t) (t : Models_store.t) =
   match t.key_revision_check with
   | None -> (t, [])
   | Some (attempt, revision) ->
-      let matches (current : Wire_models.t) = String.equal current.revision revision in
+      let matches (current : Wire_models.t) =
+        String.equal current.revision revision && current.file = Running
+      in
       match waits ~attempt t with
       | Some (account, _, _)
-        when matches settings && Option.exists matches (Observed.to_option t.settings) ->
+        when matches settings && Option.exists matches (Observed.to_option t.settings)
+             && Option.is_some (Models_words.account_named settings account) ->
           Models_store.try_out Got_into (Account account) (Models_store.key_revision_check None t)
       | Some _ | None -> (key_settings_failed t, [])
 

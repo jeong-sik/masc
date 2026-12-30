@@ -117,6 +117,7 @@ type get_request =
   | Get_runtime_metrics
   | Get_runtime_resolved
   | Get_model_settings
+  | Get_model_key_settings of { attempt : int; before : string }
   | Get_model_connections
   | Get_model_login of { attempt : int; login : string }
   | Get_runtime_accounts

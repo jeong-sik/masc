@@ -24,6 +24,7 @@ let command (m : Model.t) : Models_request.t -> Cmd.t =
   let follow req = Cmd.Http_post_stream { epoch; req } in
   function
   | Settings Read -> get Cmd.Get_model_settings
+  | Read_key_settings { attempt; before } -> get (Cmd.Get_model_key_settings { attempt; before })
   | Settings (Write { expected_revision; changes }) ->
       post (Cmd.Post_models { expected_revision; changes })
   | Connections -> get Cmd.Get_model_connections
@@ -77,14 +78,12 @@ let arrived ~now result (m : Model.t) =
         Models_store.arrived ~now:m.freshness.last_wall_unix ~observed_at:now settings before
       in
       let models, first = Models_connect_keys.at_the_first_read ~before settings models in
-      let models, key_check = Models_joining.key_settings_arrived settings models in
-      act (models, requests @ first @ key_check) m
+      act (models, requests @ first) m
   | Error err ->
       let ko = "모델 설정 조회" and en = "Model settings fetch" in
       let failure = Msg.read_failure ~request:(Say.make ~ko ~en) ~at:now err in
       let fail (m : Model.t) =
-        let models = Models_store.failed failure m.runtime.models in
-        with_models (Models_joining.key_settings_failed models) m
+        with_models (Models_store.failed failure m.runtime.models) m
       in
       Update_reply_failure.err_reply ~now ~source ~ko ~en ~fail err m
 
@@ -149,10 +148,39 @@ let connections ~now =
   take ~now ~ko:"연결할 계정 찾기" ~en:"Finding accounts to connect"
     Models_joining.connections
 
-let key_replaced ~now ~attempt
+(* A passive read may already have been in flight during the save. Never
+   let it release a key check or swallow the post-save observation. *)
+let key_settings ~now ~attempt ~before result (m : Model.t) =
+  let models = m.runtime.models in
+  match models.key_revision_check with
+  | Some (waiting, saved) when Int.equal attempt waiting ->
+      let current (settings : Wire_models.t) =
+        (String.equal settings.revision before || String.equal settings.revision saved)
+        && match settings.file with
+           | Running -> true
+           | Unread { revision; _ } -> String.equal revision saved
+           | Rejected _ | No_model_yet -> false
+      in
+      if not (Option.exists current (Observed.to_option models.settings)) then
+        with_models (Models_joining.key_settings_failed models) m, []
+      else
+        (match result with
+         | Error err ->
+             let m = with_models (Models_joining.key_settings_failed models) m in
+             Update_reply_failure.err_reply ~now ~source ~ko:"키 교체 후 설정 확인"
+               ~en:"Reading settings after key replacement" ~fail:Fun.id err m
+         | Ok settings ->
+             let m, commands = arrived ~now (Ok settings) m in
+             let m, checks =
+               act (Models_joining.key_settings_arrived settings m.runtime.models) m
+             in
+             m, commands @ checks)
+  | None | Some _ -> m, []
+
+let key_replaced ~now ~revision ~attempt
     (result : (Runtime_commit_wire.Credential.t, Msg.http_error) result) (m : Model.t) =
   let ko = "계정 키 교체" and en = "Replacing the key of an account" in
-  let confirmed result = take ~now ~ko ~en (Models_joining.key_replaced ~attempt) result m in
+  let confirmed result = take ~now ~ko ~en (Models_joining.key_replaced ~attempt ~before:revision) result m in
   let check message =
     act (Models_joining.check_key_before_retry ~attempt message m.runtime.models) m
   in

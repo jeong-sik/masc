@@ -167,7 +167,7 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   | Post_model_account_key { attempt; account; revision; key = _ } ->
       let result = read (Runtime_commit_wire.Credential.of_yojson
         ~provider_id:account ~expected_source_revision:revision) in
-      say (Reply_model_account_key { attempt; result })
+      say (Reply_model_account_key { attempt; revision; result })
   | Post_model_login { attempt; request; _ } ->
       say (Reply_model_login { attempt; request; result = ack () })
   | Post_model_login_removal { attempt; service; login = _ } ->

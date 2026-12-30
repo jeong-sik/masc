@@ -53,6 +53,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
      much of them is used, is not shown to other members. *)
   | Cmd.Get_runtime_accounts
   | Cmd.Get_model_settings
+  | Cmd.Get_model_key_settings _
   | Cmd.Get_model_connections
   | Cmd.Get_model_login _
   | Cmd.Get_runtime_metrics

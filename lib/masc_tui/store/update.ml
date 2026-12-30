@@ -1386,6 +1386,7 @@ let reserve_first_reads ~now (m : Model.t) cmds =
                Runtime_tools_store.map_tool_usage (Tool_usage.reserve ~read query) m.runtime
              in
              { m with runtime }
+         | Cmd.Get_model_key_settings _ -> m
          | Cmd.Get_model_settings ->
              { m with
                runtime = Runtime_spend_store.map_models (Models_store.reserve read) m.runtime }

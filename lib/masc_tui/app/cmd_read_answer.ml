@@ -461,6 +461,8 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
            (read (Wire_runtime_metrics.decode_runtime_metrics ~observed_at)))
   | Get_runtime_resolved ->
       reply (Reply_runtime_resolved (read Wire_runtime_resolved.decode_runtime_resolved))
+  | Get_model_key_settings { attempt; before } ->
+      reply (Reply_model_key_settings { attempt; before; result = read Wire_models_read.decode })
   | Get_model_settings -> reply (Reply_model_settings (read Wire_models_read.decode))
   | Get_model_connections ->
       reply (Reply_model_connections (read Wire_model_connections.decode))

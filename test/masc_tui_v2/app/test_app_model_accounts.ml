@@ -29,7 +29,7 @@ let replace_key () =
   let check body expected =
     let reply, _, commands = post model command body in
     let flags = match reply with
-      | Msg.Reply_model_account_key { attempt = 4; result } ->
+      | Msg.Reply_model_account_key { attempt = 4; revision = before; result } when String.equal revision before ->
           Result.to_option result
           |> Option.map (fun (saved : t) -> saved.durability_unconfirmed, saved.lock_release_unconfirmed)
       | _ -> Alcotest.fail "wrong credential reply" in
@@ -48,6 +48,22 @@ let replace_key () =
       change "order" (`String "9223372036854775808"); change "secret" (`String secret);
       change "durability_unconfirmed" `Null; change "error" (`String "failed") ]
 
+let read_scope () =
+  let epoch = (Model.initial ~auth_session:Rbac.admin_session ()).epoch in
+  let keys req =
+    Masc_tui_app.Executor_bus.get_request_keys ~epoch ~path:(Cmd.get_request_path req)
+      ~requested_at:Clock.Mono.zero req
+  in
+  let check attempt = Cmd.Get_model_key_settings { attempt; before = "r1" } in
+  let in_flight, reply = keys (check 1) in
+  List.iter (fun req ->
+    let other, late = keys req in
+    Alcotest.(check bool) "post-save settings fetch and reply are independent" true
+      (not (Option.equal String.equal in_flight other)
+       && not (Masc_tui_app.Executor_bus.equal_bus_key reply late)))
+    [ Cmd.Get_model_settings; check 2 ]
+
 let suites =
   [ "model_account_writes",
-    [ Alcotest.test_case "credential commit and revision" `Quick replace_key ] ]
+    [ Alcotest.test_case "read after saving the credential" `Quick read_scope;
+      Alcotest.test_case "credential commit and revision" `Quick replace_key ] ]

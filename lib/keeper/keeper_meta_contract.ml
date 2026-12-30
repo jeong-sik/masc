@@ -49,23 +49,25 @@ type usage_metrics =
   ; last_latency_ms : int
   }
 
-let with_last_reported_usage
-      (metrics : usage_metrics)
-      ~(usage_reported : bool)
-      ~(input_tokens : int)
-      ~(output_tokens : int)
-      ~(total_tokens : int)
-      ~(observed_at : float)
-  =
-  if usage_reported then
-    {
-      metrics with
-      last_input_tokens = input_tokens;
-      last_output_tokens = output_tokens;
-      last_total_tokens = total_tokens;
-      last_usage_reported_at = Some observed_at;
+let with_last_reported_usage metrics ~(usage : Turn_record.usage) ~observed_at =
+  let measured =
+    match usage.scope, usage.input_provenance with
+    | Runtime_usage_scope.Per_request, Some Turn_input_provenance.Measured_request -> true
+    | (Turn_total | Conversation_cumulative), None -> true
+    | Per_request, (None | Some (Context_estimate | Agent_held_context))
+    | (Turn_total | Conversation_cumulative), Some _
+    | Usage_scope_unavailable, _ -> false
+  in
+  match usage.input_tokens, usage.output_tokens with
+  | Some input, Some output
+    when measured && input >= 0 && output >= 0 && input <= max_int - output ->
+    { metrics with
+      last_input_tokens = input
+    ; last_output_tokens = output
+    ; last_total_tokens = input + output
+    ; last_usage_reported_at = Some observed_at
     }
-  else metrics
+  | (Some _ | None), _ -> metrics
 ;;
 
 type agent_runtime_state =

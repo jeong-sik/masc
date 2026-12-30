@@ -1574,12 +1574,12 @@ let usage_model_id response =
   | Some (Provider_model_not_reported | Conflicting_stream_models) | None -> None
 ;;
 
-let reported_tokens (resp : api_response) =
+let reported_tokens_of_usage ~(usage : api_usage option) ~(telemetry : inference_telemetry option) =
   let valid = function Some n when n >= 0 -> Some n | Some _ | None -> None in
   let counts input output =
     { reported_input_tokens = valid input; reported_output_tokens = valid output }
   in
-  match resp.telemetry, resp.usage with
+  match telemetry, usage with
   | Some { reported_token_usage = Some reported; _ }, _ ->
     counts reported.reported_input_tokens reported.reported_output_tokens
   | _, Some usage -> counts (Some usage.input_tokens) (Some usage.output_tokens)
@@ -1590,6 +1590,10 @@ type throughput =
   | Native_decode of float
   | Timed_decode of float
   | Request_average of float
+
+let reported_tokens (resp : api_response) =
+  reported_tokens_of_usage ~usage:resp.usage ~telemetry:resp.telemetry
+;;
 
 let tokens_per_second ~tokens ~ms =
   match tokens, ms with

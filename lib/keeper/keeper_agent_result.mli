@@ -73,6 +73,12 @@ type run_result =
   ; tool_surface : Keeper_agent_tool_surface.tool_surface_metrics
   }
 
+val recorded_usage : run_result -> Turn_record.usage * int option
+(** The newest request or context observation and, separately, a reported
+    turn output if the runtime supplied one alongside it. When no context
+    observation exists, retain the response counts under their own scope.
+    A missing request output stays unknown. *)
+
 (** What a turn settled: its result, and the two degraded-retry lanes that
     describe it.
 

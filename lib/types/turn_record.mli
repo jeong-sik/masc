@@ -69,8 +69,8 @@ type usage =
       (** What [input_tokens] counted when the runtime knew: a dispatched
           request, or an estimate of the whole context after a compaction
           ({!Turn_input_provenance.Context_estimate} -- no request exists at
-          that size). [None] on records written before the field existed:
-          a reader reports that doubt instead of guessing either way. *)
+          that size). [None] for a total, an unreported input, or a record
+          predating provenance. *)
   }
 
 val usage_unavailable : usage
@@ -78,13 +78,12 @@ val usage_unavailable : usage
 
 val usage_of_reported_counts
   :  scope:Runtime_usage_scope.t
-  -> usage:Llm_provider.Types.api_usage
+  -> usage:Llm_provider.Types.api_usage option
   -> telemetry:Llm_provider.Types.inference_telemetry option
   -> usage
-(** Build a turn-record [usage] from a reported [api_usage] and its optional
-    [inference_telemetry], retaining [None] for cache fields omitted on the
-    provider wire instead of turning the [api_usage] integer fallback [0] into
-    a reported count. *)
+(** A decoder's independent counts take precedence over a complete typed
+    fallback. Only a reported per-request input establishes a measured
+    request. Turn totals, session counters and unknown scopes do not. *)
 
 type request_wire_observation =
   { runtime_profile : string

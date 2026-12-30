@@ -29,32 +29,9 @@ let update_metrics_from_result (meta : keeper_meta) ~(latency_ms : int)
   record_keeper_idle_seconds
     ~keeper_name:meta.name
     ~idle_seconds:observation.idle_seconds;
-  (* [usage_trust] is anomaly provenance only. The raw provider observation is
-     preserved as last usage; only the single typed resolution below is
-     additive. *)
-  (* [last_input_tokens] is read as context occupancy (keeper meta JSON,
-     the context projection's fallback). A runtime that reports the newest
-     request's input apart from the turn's spend supplies that figure; the
-     spend's input is a sum over the turn's requests, not a size any request
-     had. The output is that request's when the runtime reports its final
-     count (Codex, whose spend is a thread-cumulative count), otherwise the
-     turn's. *)
-  let observed_output_tokens =
-    match result.runtime_observation with
-    | Some { request_context = Some { Runtime_observation.output_tokens = Some output; _ }; _ } ->
-      output
-    | Some { request_context = Some { Runtime_observation.output_tokens = None; _ }; _ }
-    | Some { request_context = None; _ }
-    | None -> result.usage.output_tokens
-  in
-  let observed_input_tokens, observed_total_tokens =
-    match result.runtime_observation with
-    | Some { request_context = Some context; _ } ->
-      ( context.Runtime_observation.input_tokens
-      , context.Runtime_observation.input_tokens + observed_output_tokens )
-    | Some { request_context = None; _ } | None ->
-      result.usage.input_tokens, Inference_utils.total_tokens result.usage
-  in
+  (* Keep the exact same observation as the turn record. A request's
+     output is not interchangeable with the output of a whole turn. *)
+  let observed_usage, _ = Keeper_agent_result.recorded_usage result in
   (* Runtime usage is not necessarily a turn delta. The resolver combines the
      producer's fresh/resumed conversation authority with the durable cursor;
      every downstream aggregate consumes that same delta. *)
@@ -109,10 +86,7 @@ let update_metrics_from_result (meta : keeper_meta) ~(latency_ms : int)
             last_turn_ts = now_ts;
             last_latency_ms = latency_ms;
           }
-          ~usage_reported:result.usage_reported
-          ~input_tokens:observed_input_tokens
-          ~output_tokens:observed_output_tokens
-          ~total_tokens:observed_total_tokens
+          ~usage:observed_usage
           ~observed_at:now_ts;
       usage_cursor;
       last_usage_resolution = Some usage_resolution;

@@ -117,6 +117,39 @@ type run_result =
   ; tool_surface : tool_surface_metrics
   }
 
+let recorded_usage (result : run_result) : Turn_record.usage * int option =
+  let reported =
+    Turn_record.usage_of_reported_counts
+      ~scope:result.usage_scope
+      ~usage:(if result.usage_reported then Some result.usage else None)
+      ~telemetry:result.inference_telemetry
+  in
+  let context =
+    Option.bind result.runtime_observation (fun observation -> observation.request_context)
+  in
+  match context with
+  | None -> reported, None
+  | Some request ->
+    let turn_output =
+      match reported.scope with
+      | Runtime_usage_scope.Turn_total -> reported.output_tokens
+      | Per_request | Conversation_cumulative | Usage_scope_unavailable -> None
+    in
+    let output_tokens, cache =
+      match request.provenance with
+      | Turn_input_provenance.Measured_request -> request.output_tokens, request.cache
+      | Context_estimate | Agent_held_context -> None, None
+    in
+    ( { Turn_record.input_tokens = Some request.input_tokens
+      ; output_tokens
+      ; cache_creation_input_tokens = Option.bind cache (fun c -> c.cache_creation_input_tokens)
+      ; cache_read_input_tokens = Option.bind cache (fun c -> c.cache_read_input_tokens)
+      ; scope = Runtime_usage_scope.Per_request
+      ; input_provenance = Some request.provenance
+      }
+    , turn_output )
+;;
+
 (* What a turn settled. The two degraded-retry lanes sit beside the result
    rather than inside it, so an errored turn carries them too: the failure path
    is where the "a lane is pending means a retry ran" misread survived after

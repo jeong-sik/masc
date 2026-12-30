@@ -93,49 +93,10 @@ let seen t ~runtime_profile ~reported_run : Turn_record.t =
 
 (* {1 What a result measured} *)
 
-let newest_request (result : Keeper_agent_result.run_result) =
-  Option.bind result.runtime_observation
-    (fun (observation : Runtime_observation.runtime_observation) ->
-       observation.request_context)
-
-(* Readers of a record's [usage] ask what one request carried. A runtime that
-   reports its newest request apart from the turn's spend is recorded by that
-   request. After a compaction Codex reports an estimate of the whole new
-   history in its place: the number stays, and [input_provenance] says that no
-   request of that size went out. *)
-let usage (result : Keeper_agent_result.run_result) : Turn_record.usage =
-  match newest_request result with
-  | Some request ->
-    let cached field = Option.bind request.cache field in
-    { input_tokens = Some request.input_tokens
-    ; output_tokens = request.output_tokens
-    ; cache_creation_input_tokens =
-        cached (fun cache -> cache.cache_creation_input_tokens)
-    ; cache_read_input_tokens = cached (fun cache -> cache.cache_read_input_tokens)
-    ; scope = Runtime_usage_scope.Per_request
-    ; input_provenance = Some request.provenance
-    }
-  | None when result.usage_reported ->
-    Turn_record.usage_of_reported_counts
-      ~scope:result.usage_scope
-      ~usage:result.usage
-      ~telemetry:result.inference_telemetry
-  | None -> Turn_record.usage_unavailable
-
-(* Apart from {!usage} only when that is the newest request's: the reported
-   spend is then the whole turn's, and its output is not that request's. *)
-let turn_output_tokens (result : Keeper_agent_result.run_result) =
-  match newest_request result, result.usage_scope with
-  | Some _, Runtime_usage_scope.Turn_total when result.usage_reported ->
-    Some result.usage.output_tokens
-  | ( _
-    , Runtime_usage_scope.(
-        Per_request | Turn_total | Conversation_cumulative | Usage_scope_unavailable) )
-    -> None
-
 let with_measures t (result : Keeper_agent_result.run_result) (record : Turn_record.t)
   : Turn_record.t
   =
+  let usage, turn_output_tokens = Keeper_agent_result.recorded_usage result in
   { record with
     context_window = Some t.turn_budget
   ; provider_context_window =
@@ -147,8 +108,8 @@ let with_measures t (result : Keeper_agent_result.run_result) (record : Turn_rec
         telemetry.request_latency_ms)
   ; ttfrc_ms =
       Option.bind result.inference_telemetry (fun telemetry -> telemetry.ttfrc_ms)
-  ; usage = usage result
-  ; turn_output_tokens = turn_output_tokens result
+  ; usage
+  ; turn_output_tokens
   }
 
 (* {1 Writing it} *)
@@ -170,20 +131,21 @@ let put_on_span (record : Turn_record.t) =
 let write t ~result ~(answer : Keeper_run_facts.answer option) =
   let tool_surface_ref = Requests.save_tool_surface t.requests in
   let input_components = Requests.input_components t.requests in
-  let runtime_profile, reported_run =
+  let runtime_profile, reported_run, selected_model, stop_reason =
     match result with
-    | Ok (result : Keeper_agent_result.run_result) -> result.runtime_id, result.trace_ref
-    | Error _ -> t.requested_runtime_id, None
+    | Ok (result : Keeper_agent_result.run_result) ->
+      ( result.runtime_id, result.trace_ref
+      , Option.bind result.runtime_observation (fun observation -> observation.selected_model)
+      , Some result.stop_reason )
+    | Error _ ->
+      ( t.requested_runtime_id, None
+      , Option.bind answer (fun (a : Keeper_run_facts.answer) -> a.selected_model)
+      , Option.map (fun (a : Keeper_run_facts.answer) -> a.stop_reason) answer )
   in
   let returned : Turn_record.t =
     { (seen t ~runtime_profile ~reported_run) with
-      selected_model =
-        Option.bind answer (fun (answer : Keeper_run_facts.answer) -> answer.selected_model)
-    ; finish_reason =
-        Option.map
-          (fun (answer : Keeper_run_facts.answer) ->
-             Keeper_execution_receipt.stop_reason_to_string answer.stop_reason)
-          answer
+      selected_model
+    ; finish_reason = Option.map Keeper_execution_receipt.stop_reason_to_string stop_reason
     ; tool_surface_ref
     ; input_components
     }

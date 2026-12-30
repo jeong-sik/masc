@@ -123,6 +123,14 @@ let test_dashboard_writer_fixture_roundtrip () =
         | Ok record ->
           check bool "writer fixture keeps its exact JSON shape" true
             (Yojson.Safe.equal json (Turn_record.to_json record));
+          let fields = Yojson.Safe.Util.to_assoc json in
+          List.iter
+            (fun name ->
+              let invalid = `Assoc ((name, `Int (-1)) :: List.remove_assoc name fields) in
+              check bool ("reject a negative " ^ name) true
+                (Result.is_error (Turn_record.of_json invalid)))
+            [ "input_tokens"; "output_tokens"; "turn_output_tokens"
+            ; "cache_creation_input_tokens"; "cache_read_input_tokens" ];
           Runtime_usage_scope.to_string record.usage.scope)
       lines
   in

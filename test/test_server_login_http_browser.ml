@@ -1133,6 +1133,99 @@ let the_query_credential () =
     ]
 ;;
 
+let method_and_origin_classification () =
+  let dev_origin = "http://127.0.0.1:5173" in
+  let make_request ?(meth = `POST) ?(headers = []) () =
+    Httpun.Request.create ~headers:(Httpun.Headers.of_list headers) meth "/auth/session"
+  in
+  List.iter
+    (fun (meth, expected) ->
+      let request = make_request ~meth () in
+      let label = Httpun.Method.to_string meth in
+      Alcotest.(check bool)
+        (label ^ " method_of")
+        true
+        (Server_auth_gate_wrappers.method_of request = expected);
+      Alcotest.(check bool)
+        (label ^ " gate_request agrees with method_of")
+        true
+        ((Server_auth_gate_wrappers.gate_request ~request_authority:authority request).Masc.Auth_gate.method_
+         = expected))
+    [ `GET, Q.Safe
+    ; `HEAD, Q.Safe
+    ; `POST, Q.Unsafe
+    ; `PUT, Q.Unsafe
+    ; `DELETE, Q.Unsafe
+    ; `CONNECT, Q.Unsafe
+    ; `OPTIONS, Q.Unsafe
+    ; `TRACE, Q.Unsafe
+    ; `Other "PATCH", Q.Unsafe
+    ];
+  let dev_config =
+    match Server_auth_config.resolve { Server_auth_config.loopback_dev_mutation_origins = dev_origin } with
+    | Ok config -> config
+    | Error error -> Alcotest.fail (Server_auth_config.resolve_error_to_string error)
+  in
+  Server_auth.For_testing.restore_auth_config (Some dev_config);
+  Fun.protect
+    ~finally:(fun () -> Server_auth.For_testing.restore_auth_config None)
+    (fun () ->
+      let check_origin label headers expected_admission expected_origin =
+        let request = make_request ~headers () in
+        Alcotest.(check bool)
+          (label ^ " classify_request_origin")
+          true
+          (Server_auth.classify_request_origin ~request_authority:authority request = expected_admission);
+        Alcotest.(check bool)
+          (label ^ " origin_of")
+          true
+          (Server_auth_gate_wrappers.origin_of ~request_authority:authority request = expected_origin);
+        Alcotest.(check bool)
+          (label ^ " gate_request agrees with origin_of")
+          true
+          ((Server_auth_gate_wrappers.gate_request ~request_authority:authority request).Masc.Auth_gate.origin
+           = expected_origin)
+      in
+      check_origin
+        "same origin"
+        [ "Origin", same_origin ]
+        (Server_auth.Single_origin { origin = same_origin; admission = Server_auth.Same_origin })
+        Q.Same_origin;
+      check_origin
+        "allowlisted single-user dev origin is Other_origin in multi-account mode"
+        [ "Origin", dev_origin ]
+        (Server_auth.Single_origin { origin = dev_origin; admission = Server_auth.Allowed_dev_origin })
+        Q.Other_origin;
+      check_origin
+        "rejected foreign origin"
+        [ "Origin", "https://evil.example" ]
+        (Server_auth.Single_origin { origin = "https://evil.example"; admission = Server_auth.Rejected })
+        Q.Other_origin;
+      check_origin
+        "multiple origins"
+        [ "Origin", same_origin; "Origin", same_origin ]
+        Server_auth.Multiple_origins
+        Q.Other_origin;
+      check_origin
+        "malformed origin"
+        [ "Origin", "not-an-origin" ]
+        Server_auth.Malformed_origin
+        Q.Other_origin;
+      check_origin
+        "missing origin"
+        []
+        Server_auth.Missing_origin
+        Q.No_origin;
+      (* Confirm Server_login_http refuses an allowlisted single-user dev origin
+         via the same shared Server_auth_gate_wrappers.origin_of classification. *)
+      with_installation (fun t ->
+        let reply = start t ~headers:[ "Origin", dev_origin ] (fresh_browser ()) [] in
+        Alcotest.(check int)
+          ("dev origin refused at /auth/github/start: " ^ reply.body)
+          403
+          reply.status))
+;;
+
 let public_base_url = Option.map (fun text -> Result.get_ok (Public_base_url.parse text))
 
 let preview_return_to_and_http_diagnostic () =
@@ -1263,5 +1356,6 @@ let suites =
       ; Alcotest.test_case "what the server reads" `Quick what_the_server_reads
       ; Alcotest.test_case "the route table" `Quick the_route_table
       ; Alcotest.test_case "the query credential" `Quick the_query_credential
+      ; Alcotest.test_case "method and origin classification" `Quick method_and_origin_classification
       ] )
   ]

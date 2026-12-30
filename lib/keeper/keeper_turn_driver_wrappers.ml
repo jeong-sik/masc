@@ -23,6 +23,7 @@ let run_named_with_masc_tools
     ?required_native_posture
     ?tool_result_projection
     ?on_selected_runtime
+    ?on_runtime_attempt
     ?on_request_execution_ready
     ~(masc_tools : Masc_domain.tool_schema list)
     ~(dispatch : name:string -> args:Yojson.Safe.t -> Tool_result.result)
@@ -83,6 +84,7 @@ let run_named_with_masc_tools
       ?attempt_continuation
       ?on_runtime_attempt_error
       ?on_runtime_input_error
+      ?on_runtime_attempt
       ?on_request_execution_ready
       ?context
       ?output_contract

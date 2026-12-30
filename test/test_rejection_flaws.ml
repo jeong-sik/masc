@@ -483,7 +483,10 @@ let submitted config verification_id =
     List.map
       (fun (task : D.task) ->
          { task with
-           task_status =
+           (* Submit_for_verification consumes the release pointer. The
+              chain itself stays on the task across the submission. *)
+           released_rejection_verification_id = None
+         ; task_status =
              D.AwaitingVerification
                { assignee = producer
                ; started_at = "2026-12-17T00:00:00Z"
@@ -543,6 +546,9 @@ let test_a_release_keeps_the_chain () =
             ~expected_assignee:producer ~expected_version:version
             ~reason:"the producer left" ()));
     Alcotest.(check int) "the row stays after the release" 1 (List.length (rows config));
+    let released = List.hd (ok (Workspace_backlog.read_backlog_r config)).tasks in
+    Alcotest.(check (option string)) "the release points to the last rejection"
+      (Some "vrf-1") released.released_rejection_verification_id;
     submitted config "vrf-2";
     ignore (workspace_ok (reject config ~verification_id:"vrf-2" (Some [ "a"; "b" ])));
     Alcotest.(check (list string)) "the next rejection is compared with it"

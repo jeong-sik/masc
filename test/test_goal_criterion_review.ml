@@ -144,6 +144,25 @@ let test_cancellation_retains_original_and_never_replays () = with_workspace (fu
   | R.Pending _ | Dispatching _ | Judged _ | Reviewed _ | Deferred _ | Superseded _ ->
     Alcotest.fail "uncertain original was lost")
 
+let test_missing_later_dispatch_keeps_criterion_uncertain () =
+  with_workspace (fun config _ ->
+    let goal_id = create config in
+    with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime ~candidate_kind:_ ~prompt:_
+        ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+        ~attempt_continuation ~on_runtime_attempt_error () ->
+      let refused = Agent_core.Error.Config (InvalidConfig {field="fixture";detail="refused"}) in
+      attempt_continuation.AR.entered ~runtime_id:evaluator_runtime ~attempt:0;
+      on_runtime_attempt_error ~runtime_id:evaluator_runtime ~attempt:0
+        ~dispatch:Runtime_attempt_dispatch.Rejected_before_dispatch refused;
+      attempt_continuation.entered ~runtime_id:evaluator_runtime ~attempt:1;
+      Error refused) (fun () ->
+        ignore (Agent.For_testing.process config ~goal_id);
+        get (Agent.For_testing.recover config));
+    match (current config goal_id).phase with
+    | R.Execution_unknown _ -> ()
+    | Pending _ | Dispatching _ | Judged _ | Reviewed _ | Deferred _ | Superseded _ ->
+      Alcotest.fail "a different visit to the same runtime hid the missing dispatch")
+
 let test_unknown_provider_dispatch_fails_over_then_explicit () = with_workspace (fun config _ ->
   let goal_id = create config in
   let calls = ref 0 in
@@ -154,7 +173,7 @@ let test_unknown_provider_dispatch_fails_over_then_explicit () = with_workspace 
     let error = Agent_core.Error.Api (Agent_core.Error.Retry.NetworkError
       {message="criterion reply lost"; kind=Llm_provider.Http_error.Connection_reset}) in
     Alcotest.(check bool) "unknown certainty may dispatch the next slot" true
-      (attempt_continuation ~dispatch:Runtime_attempt_dispatch.Dispatched error = Runtime_attempt_dispatch.Next_may_dispatch);
+      (attempt_continuation.AR.after_failure ~dispatch:Runtime_attempt_dispatch.Dispatched error = Runtime_attempt_dispatch.Next_may_dispatch);
     on_runtime_attempt_error ~runtime_id:evaluator_runtime ~attempt:0 ~dispatch:Runtime_attempt_dispatch.Dispatched error;
     Error error) (fun () ->
       Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn (fun () -> Ok
@@ -442,6 +461,7 @@ let () = Alcotest.run "Goal criterion review" ["behavior", [
   Alcotest.test_case "non-verdict requires explicit retry" `Quick test_non_verdict_and_explicit_retry;
   Alcotest.test_case "criterion revision fences stale model judgment" `Quick test_stale_verdict_cannot_approve_new_criterion;
   Alcotest.test_case "cancelled execution retains its owner and lookup" `Quick test_cancellation_retains_original_and_never_replays;
+  Alcotest.test_case "a later criterion attempt without a dispatch report stays unknown" `Quick test_missing_later_dispatch_keeps_criterion_uncertain;
   Alcotest.test_case "unknown provider effect fails over then ends explicit" `Quick test_unknown_provider_dispatch_fails_over_then_explicit;
   Alcotest.test_case "unknown first slot preserves second slot structured verdict" `Quick test_unknown_first_slot_preserves_second_slot_verdict;
   Alcotest.test_case "unknown first slot with reasonless second slot stays execution_unknown" `Quick test_unknown_first_slot_with_reasonless_second_slot_stays_unknown;

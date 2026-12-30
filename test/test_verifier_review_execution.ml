@@ -640,9 +640,9 @@ let unknown_outcome_result = {AR.verdict=None;evaluator_runtime=model_id;generat
 
 (* [candidates]: runtime, certainty, error category and typed failure of each
    candidate the walk reported, in order. *)
-let record_walk ?(result=unknown_outcome_result) ~store ~current candidates =
+let record_walk ?(result=unknown_outcome_result) ?(replies_without_report=[]) ~store ~current candidates =
   current := O.advance ~store !current (P.Execution_observed (Outcome_unknown
-    (Walk_result.to_json ~result:(O.result_to_json result)
+    (Walk_result.to_json ~replies_without_report ~result:(O.result_to_json result)
       ~candidates:(List.map (fun (runtime_id,certainty,error_category,failure) ->
         {Walk_result.runtime_id;certainty;error_category;failure}) candidates)))) |> owner
 
@@ -740,12 +740,40 @@ let test_unknown_candidate_without_an_execution_is_read_by_its_failure () = with
 let test_answer_without_a_report_before_an_unknown_candidate_is_named () =
   let exercise answer = with_fixture (fun env sw base_path store original current ->
     answer env sw ~base_path ~store ~original ~current;
-    record_walk ~store ~current ["unknown-runtime",AR.Outcome_unknown,"api",AR.Producer_must_act];
+    record_walk ~store ~current ~replies_without_report:[model_id]
+      ["unknown-runtime",AR.Outcome_unknown,"api",AR.Producer_must_act];
     check_closed "the slot that answered is named" [model_id] ~base_path ~store;
     Alcotest.(check int) "the owner walk reads the refusal and opens the next attempt" 1 (next_attempt ~store)) in
   exercise (fun env sw ~base_path ~store ~original ~current ->
     ignore (run_native env sw ~base_path ~store ~original ~current []));
   exercise (fun _ _ ~base_path:_ ~store ~original ~current -> record_official_session ~store ~original ~current)
+
+let test_ending_without_reply_does_not_establish_a_retry () =
+  let exercise ~legacy answer = with_fixture (fun env sw base_path store original current ->
+    answer env sw ~base_path ~store ~original ~current;
+    if legacy then (
+      let row = `Assoc ["schema",`String "verifier_review_unknown/v2";
+        "candidate_failures",`List [
+          `Assoc ["runtime_id",`String "other";"certainty",`String "outcome_unknown";
+                  "error_category",`String "api";"failure",`String "producer_must_act"]];
+        "result",O.result_to_json unknown_outcome_result] in
+      current := O.advance ~store !current (P.Execution_observed (Outcome_unknown row)) |> owner)
+    else record_walk ~store ~current ["other",AR.Dispatch_unobserved,"api",AR.Producer_must_act];
+    check_closed "an ending without a reply does not name a serving slot" [] ~base_path ~store)
+  in
+  List.iter (fun legacy ->
+    exercise ~legacy (fun env sw ~base_path ~store ~original ~current ->
+      ignore (run_native env sw ~base_path ~store ~original ~current []));
+    exercise ~legacy (fun _ _ ~base_path:_ ~store ~original ~current ->
+      record_official_session ~store ~original ~current))
+    [true;false]
+
+let test_invalid_retained_reply_is_not_a_retry () =
+  with_fixture (fun _ _ base_path store original current ->
+    record_official_session ~store ~original ~current;
+    record_walk ~store ~current ~replies_without_report:[" "]
+      ["other",AR.Outcome_unknown,"api",AR.Producer_must_act];
+    check_stays_a_repair "an invalid reply cannot identify a retry" ~base_path ~store)
 
 (* An official client's session keeps no journal, and it reports only to the
    walk that ran it. A walk that was cut leaves nothing to read and nothing that
@@ -1457,6 +1485,8 @@ let () =
     Alcotest.test_case "candidate refused before dispatch is reviewed again" `Quick test_candidate_refused_before_dispatch_is_reviewed_again;
     Alcotest.test_case "unknown candidate without an execution is read by its failure" `Quick test_unknown_candidate_without_an_execution_is_read_by_its_failure;
     Alcotest.test_case "an answer without a report before an unknown candidate is named" `Quick test_answer_without_a_report_before_an_unknown_candidate_is_named;
+    Alcotest.test_case "a walk cannot infer a reply from an ending" `Quick test_ending_without_reply_does_not_establish_a_retry;
+    Alcotest.test_case "an invalid retained reply does not authorize retry" `Quick test_invalid_retained_reply_is_not_a_retry;
     Alcotest.test_case "a cut official session is reviewed again" `Quick test_cut_official_session_is_reviewed_again;
     Alcotest.test_case "an attempt without an execution asked no reviewer" `Quick test_attempt_without_an_execution_asked_no_reviewer;
     Alcotest.test_case "walk result that already names a retry stays a repair" `Quick test_walk_result_that_already_names_a_retry_stays_a_repair;

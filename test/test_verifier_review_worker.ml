@@ -78,8 +78,8 @@ let domain_notes result =
     ~authority:(Masc_domain.System_llm_agent {
       agent_run_id=Masc.Completion_authority_agent.For_testing.authority_actor})
 
-let run ?(package=package_id) store authority attempt =
-  W.run_attempt ~prepare_notes:domain_notes ~store ~verification_id ~attempt ~installation_id ~package_id:package
+let run ?(package=package_id) ?on_execution store authority attempt =
+  W.run_attempt ?on_execution ~prepare_notes:domain_notes ~store ~verification_id ~attempt ~installation_id ~package_id:package
     ~base_path:(A.task_review_base_path authority) ~prepare_authority:(fun () -> Ok authority) ~provider_rest:(fun _ -> AR.No_stated_rest) ()
   |> Result.map snd
 
@@ -809,7 +809,7 @@ let test_actual_inner_walk_respects_retained_disposition () =
         ~quota_scope_of:(fun _ -> None)
         ~candidate_backpressure_of:(fun _ -> None) ~candidate_dispatchable:(fun _ -> true)
         ~read_usage_after_account_refusal:(fun _ -> ())
-        ~attempt_continuation ~on_attempt_error:on_runtime_attempt_error
+        ~attempt_continuation:attempt_continuation.AR.after_failure ~on_attempt_error:on_runtime_attempt_error
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~run_attempt:(fun ~idx ~runtime_id _candidate ->
           calls:=runtime_id::!calls;
@@ -840,6 +840,84 @@ let test_actual_inner_walk_respects_retained_disposition () =
         | Some (Approve _ | Reject _) | None -> Alcotest.fail "ordinary control did not reach its existing fallback"))) in
   exercise true;exercise false
 
+let test_unreported_dispatch_keeps_recorded_call () =
+  let exercise ?(other_replied=false) ~earlier error = with_workspace (fun config store ->
+    let a=authority config in
+    retain store (original a 0);
+    let calls = ref [] and observed = ref [] in
+    let on_execution = function
+      | AR.Attempt_failed {runtime_id;certainty;_} ->
+        observed := (runtime_id,certainty) :: !observed
+      | AR.Admission_refused | Reply_received _ -> ()
+    in
+    with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner ~evaluator_runtime ~candidate_kind:_
+        ~prompt:_ ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+        ~attempt_continuation:_ ~on_runtime_attempt_error () ->
+      calls := evaluator_runtime :: !calls;
+      if String.equal evaluator_runtime "answer" then
+        Ok {AR.selected_runtime_id=evaluator_runtime;evaluator_execution=None;verdict=None}
+      else (
+        if earlier then
+          on_runtime_attempt_error ~runtime_id:"rejected" ~attempt:0
+            ~dispatch:Runtime_attempt_dispatch.Rejected_before_dispatch error;
+        record_call ~execution_owner ~runtime_id:"bound-call"
+          (Types_core.Native_execution {call_id="call-bound"});
+        if other_replied then
+          Ok {AR.selected_runtime_id="other";evaluator_execution=None;verdict=None}
+        else Error error)) (fun () ->
+      let prior = if earlier then ["answer"] else [] in
+      let replies = if other_replied then prior @ ["other"] else prior in
+      let slots = prior @ ["slot";"next"] in
+      Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn
+        (fun () -> Ok (List.map (fun slot -> slot,Types_core.Catalog_slot) slots));
+      let check_pending () =
+        match run ~on_execution store a 0 with
+        | Error (W.Persistence_unavailable _) -> ()
+        | Ok _ | Error _ -> Alcotest.fail "the original report could still be read"
+      in
+      check_pending ();
+      check_pending ();
+      Alcotest.(check (list string)) "no replay and no next reviewer" (prior @ ["slot"])
+        (List.rev !calls);
+      let saved=loaded (O.load_retained ~store ~verification_id ~attempt:0 ~installation_id ~package_id) in
+      let module Walk = Masc.Verifier_review_walk_result in
+      (match get (Walk.read (O.progress saved)) with
+       | Walk.Walk_result {replies_without_report;_} ->
+         Alcotest.(check (list string)) "keep only actual replies" replies replies_without_report
+       | No_walk_result -> Alcotest.fail "the unknown result was not retained");
+      let expected = ("bound-call",AR.Dispatch_unobserved) ::
+        (if earlier then ["rejected",AR.Before_dispatch] else []) in
+      Alcotest.(check bool) "only the bound call lacks dispatch evidence" true
+        (!observed = expected)))
+  in
+  List.iter (fun earlier ->
+    exercise ~earlier (Agent_core.Error.Config
+      (InvalidConfig {field="fixture";detail="local configuration"}));
+    exercise ~earlier (Agent_core.Error.Api
+      (RateLimited {retry_after=Some 60.;message="rate limit"})))
+    [false;true];
+  exercise ~other_replied:true ~earlier:false (Agent_core.Error.Internal "no outcome")
+
+let test_dispatch_without_an_observer_is_not_a_refusal () =
+  with_workspace (fun config store ->
+    let a=authority config in
+    retain store (original a 0);
+    let observed = ref [] in
+    let on_execution obs = observed := obs :: !observed in
+    with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_
+        ~prompt:_ ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+        ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+      Error (Agent_core.Error.Api (RateLimited { retry_after=Some 60.; message="unobserved" })))
+      (fun () ->
+        (match run ~on_execution store a 0 with
+         | Ok { AR.verdict=None; _ } -> ()
+         | Ok _ | Error _ -> Alcotest.fail "the walk should retain an unavailable evaluator");
+        (match !observed with
+         | [ AR.Attempt_failed {certainty=AR.Dispatch_unobserved; _} ] -> ()
+         | _ -> Alcotest.fail "the terminal category invented a dispatch");
+        Alcotest.(check int) "the owner reads the retry classification" 1
+          (loaded (next_attempt ~lookup:(fun () -> Ok (V.lookup_of_authority a)) store))))
+
 let test_provider_paths_waiting_keeps_retained_review_rotating () =
   let wait_error ~runtime_id =
     Keeper_internal_error.core_error_of_masc_internal_error
@@ -847,9 +925,18 @@ let test_provider_paths_waiting_keeps_retained_review_rotating () =
          { runtime_id; release_at = Unix.gettimeofday () +. 60. })
   in
   let sample_wait = wait_error ~runtime_id:"first-provider" in
-  Alcotest.(check bool) "Provider_paths_waiting under Dispatched is Before_dispatch" true
+  Alcotest.(check bool) "a later wait cannot retract a reported dispatch" true
     (AR.failure_certainty ~dispatch:Masc.Keeper_attempt_dispatch.Dispatched sample_wait
-     = AR.Before_dispatch);
+     = AR.Outcome_unknown);
+  let admission = Keeper_review_admission_error.core_error
+      (Verifier_runtime_unsuitable { detail = "later input refused" }) in
+  Alcotest.(check bool) "a later refusal cannot retract a reported dispatch" true
+    (AR.failure_certainty ~dispatch:Masc.Keeper_attempt_dispatch.Dispatched admission
+     = AR.Outcome_unknown);
+  Alcotest.(check bool) "a local projection limit can follow an earlier dispatch" true
+    (AR.failure_certainty ~dispatch:Masc.Keeper_attempt_dispatch.Dispatched
+       (Agent_core.Error.Api (ContextOverflow {message="later projection";limit=Some 128}))
+     = AR.Outcome_unknown);
   Alcotest.(check bool) "Provider_paths_waiting under Rejected_before_dispatch is Before_dispatch"
     true
     (AR.failure_certainty ~dispatch:Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
@@ -870,7 +957,7 @@ let test_provider_paths_waiting_keeps_retained_review_rotating () =
           ~quota_scope_of:(fun _ -> None)
           ~candidate_backpressure_of:(fun _ -> None) ~candidate_dispatchable:(fun _ -> true)
           ~read_usage_after_account_refusal:(fun _ -> ())
-          ~attempt_continuation ~on_attempt_error:on_runtime_attempt_error
+          ~attempt_continuation:attempt_continuation.AR.after_failure ~on_attempt_error:on_runtime_attempt_error
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
           ~contact_of:(fun ~attempt ->
             if attempt > 0 then Masc.Keeper_attempt_dispatch.Turn_request
@@ -939,7 +1026,7 @@ let test_rejected_before_dispatch_keeps_retained_review_rotating () =
           ~quota_scope_of:(fun _ -> None)
           ~candidate_backpressure_of:(fun _ -> None) ~candidate_dispatchable:(fun _ -> true)
           ~read_usage_after_account_refusal:(fun _ -> ())
-          ~attempt_continuation ~on_attempt_error:on_runtime_attempt_error
+          ~attempt_continuation:attempt_continuation.AR.after_failure ~on_attempt_error:on_runtime_attempt_error
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
           ~composed_request_of:(fun ~attempt:_ -> Masc.Keeper_composed_request.Not_composed)
           ~run_attempt:(fun ~idx ~runtime_id _candidate ->
@@ -2238,6 +2325,8 @@ let () =
     Alcotest.test_case "Judged recovery precedes actual preparation" `Quick test_judgment_recovery_precedes_actual_preparation;
     Alcotest.test_case "commit unknown recovers original" `Quick test_commit_unknown_recovers_exact_original;
     Alcotest.test_case "actual inner walk respects retained disposition" `Quick test_actual_inner_walk_respects_retained_disposition;
+    Alcotest.test_case "a bound call without dispatch evidence keeps its original" `Quick test_unreported_dispatch_keeps_recorded_call;
+    Alcotest.test_case "a rate-limit error alone cannot prove dispatch" `Quick test_dispatch_without_an_observer_is_not_a_refusal;
     Alcotest.test_case "Provider_paths_waiting keeps retained review rotating" `Quick test_provider_paths_waiting_keeps_retained_review_rotating;
     Alcotest.test_case "a slot never sent the turn keeps retained review rotating (walk contract)" `Quick test_rejected_before_dispatch_keeps_retained_review_rotating;
     Alcotest.test_case "pre-admission configuration repair reuses original" `Quick test_pre_admission_configuration_reenters_same_original;

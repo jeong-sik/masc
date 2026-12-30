@@ -214,12 +214,12 @@ type stub_behavior =
   | Stub_reject of string
   | Stub_malformed (* no verdict tool call *)
   | Stub_unavailable
-  | Stub_permanent
+  | Stub_refused_before_dispatch
   | Stub_model_absent (* a typed retired/unknown-model refusal (404 family) *)
 
 let recording_reviewer ?(before_verdict = fun _prompt -> ()) calls behaviors =
   fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime ~candidate_kind:_ ~prompt ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_
-      ~on_tool_result ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+      ~on_tool_result ~attempt_continuation ~on_runtime_attempt_error () ->
     calls := !calls @ [ evaluator_runtime ];
     before_verdict prompt;
     let answer verdict_json verdict =
@@ -240,9 +240,13 @@ let recording_reviewer ?(before_verdict = fun _prompt -> ()) calls behaviors =
         (`Assoc [ "verdict", `String "REJECT"; "reason", `String reason ])
         (AR.Reject { reason; flaws = None })
     | Some Stub_malformed -> Ok {AR.selected_runtime_id=evaluator_runtime; evaluator_execution = None;verdict=None}
-    | Some Stub_permanent ->
-      Error (Agent_core.Error.Config (Agent_core.Error.InvalidConfig
-        {field="verifier";detail="test evaluator unavailable"}))
+    | Some Stub_refused_before_dispatch ->
+      let refusal = Agent_core.Error.Config (Agent_core.Error.InvalidConfig
+        {field="verifier";detail="test evaluator unavailable"}) in
+      attempt_continuation.AR.entered ~runtime_id:evaluator_runtime ~attempt:0;
+      on_runtime_attempt_error ~runtime_id:evaluator_runtime ~attempt:0
+        ~dispatch:Keeper_attempt_dispatch.Rejected_before_dispatch refusal;
+      Error refusal
     | Some Stub_unavailable ->
       Error
         (Agent_core.Error.Api
@@ -1881,7 +1885,7 @@ let test_original_failure_projection_is_bound_to_request_and_workspace () =
      private fixture. The configured refusal leaves its proof pending. *)
   restore ();
   with_lane_and_reviewer ~slots:(fun () -> Ok ["verifier-a"])
-    ~reviewer:(recording_reviewer (ref []) ["verifier-a", Stub_permanent])
+    ~reviewer:(recording_reviewer (ref []) ["verifier-a", Stub_refused_before_dispatch])
     (fun () -> ignore (Agent.process_pending_work config {goal_id}));
   check bool "successful read retires the private observation" true
     (planning_original_failure config goal_id=None)
@@ -1945,7 +1949,7 @@ let test_deferred_review_waits_for_a_request () =
     (fun () ->
       Atomic.set Goal_verification_run_registry.change_observer_fn observer;
       with_lane_and_reviewer ~slots:(fun () -> Ok ["verifier-a"])
-        ~reviewer:(recording_reviewer calls ["verifier-a", Stub_permanent])
+        ~reviewer:(recording_reviewer calls ["verifier-a", Stub_refused_before_dispatch])
         (fun () ->
           Eio.Switch.run (fun sw ->
             Goal_verification_agent.start ~sw ~clock:(Option.get !workspace_clock) ~config;

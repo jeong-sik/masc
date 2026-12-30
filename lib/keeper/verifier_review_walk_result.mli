@@ -17,10 +17,19 @@ type candidate =
 val certainty_label : Task.Anti_rationalization.failure_certainty -> string
 (** The fact name a retained execution observation uses for this certainty. *)
 
-val to_json : candidates:candidate list -> result:Yojson.Safe.t -> Yojson.Safe.t
+val reply_observation :
+  runtime_id:string -> Task.Anti_rationalization.reply_report -> Yojson.Safe.t
+(** A direct reply, including whether it omitted the report call. *)
+
+val to_json :
+  candidates:candidate list ->
+  replies_without_report:string list ->
+  result:Yojson.Safe.t ->
+  Yojson.Safe.t
 (** Evidence of the attempt's [Execution_observed (Outcome_unknown _)] event.
-    [candidates] are in the order the walk reported them; [result] is the
-    walk's encoded review result. *)
+    [candidates] are in the order the walk reported them.
+    [replies_without_report] names only observed replies without a report
+    call. [result] is the walk's encoded review result. *)
 
 val cancelled : Yojson.Safe.t
 (** Evidence of the [Execution_observed (Outcome_unknown _)] event a cancelled
@@ -34,9 +43,11 @@ type reading =
           these apart. *)
   | Walk_result of
       { candidates : candidate list
+      ; replies_without_report : string list
       ; result : Yojson.Safe.t
       }
-      (** The value {!to_json} wrote. *)
+      (** The value {!to_json} wrote. Version 2 retained no independent
+          reply evidence and supplies an empty list. *)
 
 val read : Lane_addon_request_progress.t -> (reading, string) result
 (** Every event is read, so a cancellation recorded after the walk result does

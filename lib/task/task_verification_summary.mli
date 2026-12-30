@@ -6,9 +6,20 @@ val related : verification_id:string -> Yojson.Safe.t -> bool
 
 type t
 
+type review_issue =
+  | Store_unavailable
+  | Record_invalid
+  | Task_read_failed
+  | Commit_intended
+  | Commit_unknown
+  | Commit_conflict
+  | Publication_unconfirmed
+(** What prevented the retained verifier from establishing a decision.
+    These facts do not predict recovery or authorize a retry. *)
+
 type retained =
   | No_commit
-  | Unverifiable
+  | Unverifiable of review_issue
   | Approved_by of string
   | Rejected_by of { authority_actor : string; reason : string }
 
@@ -26,8 +37,12 @@ val of_rows : task_id:string -> verification_id:string -> Yojson.Safe.t list -> 
 
 val supplement : reader -> Workspace_core.config -> t -> t option
 (** Consult the host only for a missing decision. [None] preserves the
-    ledger answer, including a replacement or a conflicting history. *)
+    ledger answer, including a replacement or a conflicting history.
+    An unverifiable review preserves any unambiguous submission and links
+    read from the ledger. It cannot supply a verdict or a decision time. *)
 
 val to_yojson : include_reason:bool -> t -> Yojson.Safe.t
 (** A retained commit names its source and has no ledger decision time.
-    Only an explicit detail read includes the retained rejection reason. *)
+    Only an explicit detail read includes the retained rejection reason.
+    [review_issue] describes an indeterminate review without storage errors,
+    private paths or reviewer payloads. *)

@@ -49,7 +49,7 @@ let with_workspace_runtime f =
 
 let with_workspace f = with_workspace_runtime (fun config store _clock -> f config store)
 
-let authority ?(worker=producer) ?(items=[]) config =
+let authority ?(worker=producer) ?(items=[]) ?(verification_id=verification_id) config =
   let evidence_access = Store.Evidence_available {
     request={id=verification_id;task_id;worker;created_at=1.};items} in
   get (A.create_task_review ~config ~verification_id ~task_id ~producer:worker ~evidence_access
@@ -1058,11 +1058,13 @@ let retry_after_refusals ~store ~authority count =
   loaded (O.load_for_destination ~store ~verification_id ~attempt:count
     ~installation_id:host_installation ~package_id:host_package)
 
-let check_unverifiable config =
+let check_unverifiable ?issue config =
   let open Yojson.Safe.Util in
   let page=read_history ~keeper:true config ~task_id 1 in
   Alcotest.(check string) "the uncertain record cannot settle this version"
     "indeterminate" (history_state page);
+  Alcotest.(check (option string)) "review issue follows the observed failure"
+    issue (page |> member "verification" |> member "review_issue" |> to_string_option);
   Alcotest.(check bool) "no unverified reason, authority or verdict source" true
     (List.for_all (fun key -> page |> member "verification" |> member key = `Null)
        ["reason"; "authority_actor"; "source"; "decided_at"])
@@ -1094,19 +1096,97 @@ let check_mismatched_completion ~config ~store ~attempt ~load =
   let changed=List.fold_left replace P.captured (P.events progress) in
   save (("progress",P.to_json changed)::List.remove_assoc "progress" owner);
   ignore (load ());
-  check_unverifiable config;
+  check_unverifiable ~issue:"record_invalid" config;
   save (("summary",`Assoc [])::List.remove_assoc "summary" owner);
-  check_unverifiable config;
+  check_unverifiable ~issue:"record_invalid" config;
   save owner
+
+let submit_history_row config ~id ~time ~origin links =
+  let ledger=Dated_jsonl.open_store (Workspace.task_ledger config) in
+  Dated_jsonl.append_with_file_lock ledger (`Assoc (links @
+    ["task",`String task_id; "type",`String "task_transition"; "ts",`String time;
+     "from_status",`String origin; "to_status",`String "awaiting_verification";
+     "verification_id",`String id]))
+
+(* Replace one fixture file or directory while the Task ledger stays readable.
+   No assumptions about permission bits or the UID running this test. *)
+let with_unreadable_input path f =
+  let held=path ^ ".held" in
+  Unix.rename path held;
+  Fun.protect ~finally:(fun () -> Sys.remove path; Unix.rename held path) (fun () ->
+    Out_channel.with_open_bin path (fun out -> output_string out "invalid fixture input");
+    f ())
+
+let test_submission_outlives_review_read_failure () =
+  let open Yojson.Safe.Util in
+  with_observed_host (fun ~config ~store ~clock:_ ~sw:_ ~task:_ ~first:_ ~authority:_ ~calls ->
+    let check_page ~limit ~submitted =
+      let page=read_history ~keeper:(limit=0) config ~task_id limit in
+      let info=member "verification" page in
+      Alcotest.(check (triple string string string)) "the known correction survives a store failure"
+        ("indeterminate","store_unavailable","later")
+        (history_state page, member "review_issue" info |> to_string,
+         member "followed_by_verification_id" info |> to_string);
+      let time,previous = if submitted then Some "2026-10-23T00:01:00Z",Some "earlier" else None,None in
+      Alcotest.(check (pair (option string) (option string))) "only the ledger supplies time and predecessor"
+        (time,previous) (member "submitted_at" info |> to_string_option,
+                        member "supersedes_verification_id" info |> to_string_option);
+      let keys=List.map fst (to_assoc info) |> List.sort String.compare in
+      let permitted=["task_id";"verification_id";"state";"review_issue";"followed_by_verification_id"]
+        @ (if submitted then ["submitted_at";"supersedes_verification_id"] else []) in
+      Alcotest.(check (list string)) "no raw error, reason, authority or private review"
+        (List.sort String.compare permitted) keys;
+      let own=if submitted then 1 else 0 in
+      Alcotest.(check (pair int int)) "only the original submission contributes to pagination"
+        (min limit own,max 0 (own-limit))
+        (member "changes" page |> to_list |> List.length, member "older_changes" page |> to_int)
+    in
+    let before=P.events (O.progress (load_host store)) in
+    submit_history_row config ~id:"later" ~time:"2026-10-23T00:04:00Z" ~origin:"in_progress"
+      ["follows_rejected_verification_id",`String verification_id];
+    with_unreadable_input (Masc.Lane_addon_store.root store) (fun () ->
+      check_page ~limit:0 ~submitted:false;
+      submit_history_row config ~id:verification_id ~time:"2026-10-23T00:01:00Z"
+        ~origin:"awaiting_verification" ["supersedes_verification_id",`String "earlier"];
+      check_page ~limit:0 ~submitted:true;
+      check_page ~limit:1 ~submitted:true);
+    let page=read_history config ~task_id 0 in
+    Alcotest.(check string) "the next read observes the restored store" "submission_only" (history_state page);
+    Alcotest.(check bool) "no stale issue, new review or progress" true
+      (member "review_issue" (member "verification" page)=`Null
+       && !calls=0 && P.events (O.progress (load_host store))=before))
+
+(* Record elapsed time for the same exact query at two scope sizes. No
+   duration determines the result or serves as a performance threshold. *)
+let test_unrelated_reviews_do_not_change_submission () =
+  with_observed_host (fun ~config ~store ~clock:_ ~sw:_ ~task:_ ~first:_ ~authority:_ ~calls ->
+    submit_history_row config ~id:verification_id ~time:"2026-10-23T00:01:00Z" ~origin:"in_progress" [];
+    let read ()=read_history ~keeper:true config ~task_id 0 in
+    let baseline=read () in
+    Alcotest.(check string) "one captured request has no decision" "submission_only" (history_state baseline);
+    let sample owners =
+      let times=List.init 5 (fun _ ->
+        let counter=Mtime_clock.counter () in
+        let page=read () in
+        let us=Mtime.Span.to_float_ns (Mtime_clock.count counter) /. 1e3 in
+        Alcotest.(check bool) "unrelated reviews leave the same answer" true (Yojson.Safe.equal page baseline);
+        Printf.sprintf "%.0f" us) in
+      Printf.printf "submission lookup: owners=%d elapsed_us=%s\n%!" owners (String.concat "," times)
+    in
+    sample 1;
+    for n=1 to 32 do
+      let id=Printf.sprintf "vrf-other-%d" n in
+      let lookup=V.lookup_of_authority (authority ~verification_id:id config) in
+      let other=get (V.prepare ~generator_runtime:None ~verification_id:id ~attempt:0 ~question ~lookup request) in
+      retained (O.retain ~store ~verification_id:id ~attempt:0
+        ~installation_id:host_installation ~package_id:host_package other)
+    done;
+    sample 33;
+    Alcotest.(check int) "the lookup never invokes a reviewer" 0 !calls)
 
 let check_history_links config verdict reason =
   let open Yojson.Safe.Util in
-  let ledger=Dated_jsonl.open_store (Workspace.task_ledger config) in
-  let submit ~id ~time links =
-    Dated_jsonl.append_with_file_lock ledger (`Assoc (links @
-      ["task",`String task_id; "type",`String "task_transition"; "ts",`String time;
-       "from_status",`String "in_progress"; "to_status",`String "awaiting_verification";
-       "verification_id",`String id])) in
+  let submit=submit_history_row config ~origin:"in_progress" in
   submit ~id:"next-review" ~time:"2026-10-23T00:04:00Z"
     ["follows_rejected_verification_id",`String verification_id];
   match verdict with
@@ -1168,6 +1248,8 @@ let test_retained_history verdict () =
     let incomplete=read_history config ~task_id 0 in
     Alcotest.(check string) "an unfinished publication is not an acknowledged decision"
       "indeterminate" (history_state incomplete);
+    Alcotest.(check string) "the commit still lacks a publication ACK" "publication_unconfirmed"
+      (incomplete |> member "verification" |> member "review_issue" |> to_string);
     let path=Filename.concat (Workspace_core.masc_dir config) "retained-read-runs.jsonl" in
     let registry=R.replay path in
     ignore (get (Publication.recover_terminal ~store ~registry ~retained:(load ())));
@@ -1215,6 +1297,8 @@ let test_retained_history verdict () =
       expected (attempt+1) (String.length (Yojson.Safe.to_string summary))
       (String.length (Yojson.Safe.to_string detail));
     check_mismatched_completion ~config ~store ~attempt ~load;
+    with_unreadable_input (Workspace_backlog.backlog_path config) (fun () ->
+      check_unverifiable ~issue:"task_read_failed" config);
     check_history_links config verdict reason)
 
 let test_calibration_uses_original_on_readmission () =
@@ -1396,7 +1480,7 @@ let test_judged_boot_respects_terminal_operator () =
        (`Assoc ["conflicting_task",Masc_domain.task_to_yojson malformed]) with
      | Error _ -> () | Ok _ -> Alcotest.fail "blank terminal identity became quiet authority");
     retire_ledger config;
-    check_unverifiable config;
+    check_unverifiable ~issue:"commit_conflict" config;
     Alcotest.(check int) "terminal boot never invokes another reviewer" 1 !calls)) [`Done;`Cancelled]
 
 let test_a_task_that_still_awaits_is_not_superseded () = with_observed_host
@@ -1680,6 +1764,10 @@ let test_missing_observer_refuses_before_domain_mutation () =
        | `Judged,Judged _ | `Committing,Committing _ | `Commit_unknown,Commit_unknown _ -> ()
        | _ -> Alcotest.fail "actual owner events did not reach the selected recovery phase");
       let events=P.events (O.progress staged) in
+      (match phase with
+       | `Judged -> ()
+       | `Committing -> check_unverifiable ~issue:"commit_intended" config
+       | `Commit_unknown -> check_unverifiable ~issue:"commit_unknown" config);
       let raw_task=Fs_compat.load_file (Workspace_backlog.backlog_path config) in
       let observations=ref 0 and applications=ref 0 in
       let observe ~config ~original ~judgment ~authority change =
@@ -2073,6 +2161,10 @@ let () =
     Alcotest.test_case "the review site asks to confirm the Task's flaws" `Quick
       test_the_review_site_asks_to_confirm_the_task_flaws;
     Alcotest.test_case "actual host commit and restart" `Quick test_actual_host_commit_restart;
+    Alcotest.test_case "submission and links survive a verifier store failure" `Quick
+      test_submission_outlives_review_read_failure;
+    Alcotest.test_case "unrelated reviews do not change a captured submission" `Quick
+      test_unrelated_reviews_do_not_change_submission;
     Alcotest.test_case "read an archived approval after the ledger rolls away" `Quick
       (test_retained_history (AR.Approve "private reviewer explanation"));
     Alcotest.test_case "read the exact rejection after eleven refusals and ledger retirement" `Quick

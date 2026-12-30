@@ -130,9 +130,10 @@ val load_chain : store:Lane_addon_store.t -> scope:string ->
 (** The originals a consumer numbers from zero, [request_id_at 0] first, up to
     the first number that has no record. Each is checked as {!load} checks one,
     and all are read in one read of the store. A record that is there and cannot
-    be read rejects the whole result; it is never taken for the end. Records of
-    other keys are not read, so what the call costs does not grow with the
-    scope, and one of them being malformed changes nothing here. *)
+    be read rejects the whole result; it is never taken for the end. The
+    store lists directory names under the scope lock, so the cost of listing
+    grows with the scope. It reads and verifies only the selected files.
+    A malformed record at another key does not affect this result. *)
 val prepare_successor : store:Lane_addon_store.t -> scope:string -> request_id:string ->
   request:Yojson.Safe.t -> (Lane_addon_request_progress.successor, error) result
 (** Durably stage canonical input before retaining its digest-only successor

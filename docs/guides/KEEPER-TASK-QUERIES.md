@@ -91,6 +91,25 @@ has its own clock, so the decision time stays absent. A reviewer response
 alone cannot settle a submission. If a human decision has left the ledger,
 this lookup cannot recover it from a verifier's earlier opinion.
 
+When the verifier cannot confirm a decision, `indeterminate` keeps any
+unambiguous submission time and links from the Task ledger. It omits the
+decision time, authority and rejection reason. If present,
+`verification.review_issue` describes the observation at read time.
+
+| Review issue | What is known |
+| --- | --- |
+| `store_unavailable` | The verifier store could not serve the read. This includes unreadable files. |
+| `record_invalid` | The retained original, attempt chain or receipt failed validation. |
+| `task_read_failed` | The workspace could not verify the Task against its authoritative records. |
+| `commit_intended` | An intent exists without a confirmed Task change. |
+| `commit_unknown` | The outcome of applying the change is uncertain. |
+| `commit_conflict` | The verifier encountered a different Task state. |
+| `publication_unconfirmed` | The change was observed but registration or completion lacks confirmation. |
+
+Conflicting ledger rows and a lone correction link can also produce
+`indeterminate` without a verifier issue. Never use these states to authorize
+another submission or repeat a tool call. Recheck the Task and its history.
+
 When a submission is visible, `submitted_at` records its time. A correction
 links back with `follows_rejected_verification_id` and the rejection points
 forward with `followed_by_verification_id`. A replacement links back with

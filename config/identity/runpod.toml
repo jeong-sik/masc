@@ -20,6 +20,7 @@
 
 id = "runpod"
 label = "Runpod"
+category = "ai"
 mcp_url = "https://mcp.runpod.io/"
 
 access_token_env = "RUNPOD_ACCESS_TOKEN"

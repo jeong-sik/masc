@@ -8,6 +8,7 @@
 
 id = "atlassian"
 label = "Atlassian"
+category = "planning"
 mcp_url = "https://mcp.atlassian.com/v2/mcp"
 
 # Seen 2026-11-03: an organization's Atlassian admin keeps the list of

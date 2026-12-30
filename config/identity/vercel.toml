@@ -10,6 +10,7 @@
 
 id = "vercel"
 label = "Vercel"
+category = "development"
 mcp_url = "https://mcp.vercel.com"
 
 # Measured 2026-11-02: registration refuses a redirect URI on a public https

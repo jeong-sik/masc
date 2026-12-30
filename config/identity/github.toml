@@ -24,6 +24,7 @@
 
 id = "github"
 label = "GitHub"
+category = "development"
 mcp_url = "https://api.githubcopilot.com/mcp/"
 
 # The Keeper's gh CLI already holds a github.com token -- device login puts it

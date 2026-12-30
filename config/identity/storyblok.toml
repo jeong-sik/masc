@@ -11,6 +11,7 @@
 
 id = "storyblok"
 label = "Storyblok"
+category = "design"
 mcp_url = "https://mcp.storyblok.com/mcp"
 
 # Measured 2026-11-02: a client registered for a public https redirect URI

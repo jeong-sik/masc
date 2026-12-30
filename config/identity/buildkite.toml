@@ -12,6 +12,7 @@
 
 id = "buildkite"
 label = "Buildkite"
+category = "development"
 mcp_url = "https://mcp.buildkite.com/mcp"
 
 access_token_env = "BUILDKITE_ACCESS_TOKEN"

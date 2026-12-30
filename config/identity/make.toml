@@ -11,6 +11,7 @@
 
 id = "make"
 label = "Make"
+category = "ai"
 mcp_url = "https://mcp.make.com"
 
 # Seen 2026-11-03: the authorize step here goes to sign-in before it looks at

@@ -12,6 +12,7 @@
 
 id = "stripe"
 label = "Stripe"
+category = "payments"
 mcp_url = "https://mcp.stripe.com"
 
 # Seen 2026-11-03: the authorize step here goes to sign-in before it looks at

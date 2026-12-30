@@ -12,6 +12,7 @@
 
 id = "mercury"
 label = "Mercury"
+category = "payments"
 mcp_url = "https://mcp.mercury.com/mcp"
 
 access_token_env = "MERCURY_ACCESS_TOKEN"

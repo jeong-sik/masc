@@ -1,6 +1,7 @@
 # https://www.todoist.com/ai-tools
 id = "todoist"
 label = "Todoist"
+category = "planning"
 keywords = ["투두이스트", "할 일", "작업", "todo", "tasks"]
 mcp_url = "https://ai.todoist.net/mcp"
 

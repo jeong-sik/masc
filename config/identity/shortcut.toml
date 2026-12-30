@@ -12,6 +12,7 @@
 
 id = "shortcut"
 label = "Shortcut"
+category = "planning"
 mcp_url = "https://mcp.shortcut.com/mcp"
 
 # Measured 2026-11-02: registration refuses a redirect URI on a public https

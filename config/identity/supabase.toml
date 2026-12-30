@@ -9,6 +9,7 @@
 
 id = "supabase"
 label = "Supabase"
+category = "data"
 mcp_url = "https://mcp.supabase.com/mcp"
 
 access_token_env = "SUPABASE_ACCESS_TOKEN"

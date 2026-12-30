@@ -11,6 +11,7 @@
 
 id = "miro"
 label = "Miro"
+category = "design"
 mcp_url = "https://mcp.miro.com/mcp"
 
 access_token_env = "MIRO_ACCESS_TOKEN"

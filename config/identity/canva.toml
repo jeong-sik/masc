@@ -10,6 +10,7 @@
 
 id = "canva"
 label = "Canva"
+category = "design"
 mcp_url = "https://mcp.canva.com/mcp"
 
 # Measured 2026-11-02: a client registered for a public https redirect URI

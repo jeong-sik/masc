@@ -9,6 +9,7 @@
 
 id = "close"
 label = "Close"
+category = "customers"
 mcp_url = "https://mcp.close.com/mcp"
 
 access_token_env = "CLOSE_ACCESS_TOKEN"

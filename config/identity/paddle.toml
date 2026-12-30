@@ -12,6 +12,7 @@
 
 id = "paddle"
 label = "Paddle"
+category = "payments"
 mcp_url = "https://mcp.paddle.com/mcp"
 
 access_token_env = "PADDLE_ACCESS_TOKEN"

@@ -11,6 +11,7 @@
 
 id = "greenhouse"
 label = "Greenhouse"
+category = "customers"
 mcp_url = "https://mcp.greenhouse.io/mcp"
 
 access_token_env = "GREENHOUSE_ACCESS_TOKEN"

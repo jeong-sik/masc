@@ -11,6 +11,7 @@
 
 id = "perplexity"
 label = "Perplexity"
+category = "ai"
 mcp_url = "https://api.perplexity.ai/mcp"
 
 access_token_env = "PERPLEXITY_ACCESS_TOKEN"

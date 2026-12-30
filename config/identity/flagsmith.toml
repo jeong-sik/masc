@@ -11,6 +11,7 @@
 
 id = "flagsmith"
 label = "Flagsmith"
+category = "development"
 mcp_url = "https://mcp.flagsmith.com/mcp"
 
 # Seen 2026-11-03: the authorize step here goes to sign-in before it looks at

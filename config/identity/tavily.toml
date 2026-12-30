@@ -9,6 +9,7 @@
 
 id = "tavily"
 label = "Tavily"
+category = "ai"
 mcp_url = "https://mcp.tavily.com/mcp"
 
 access_token_env = "TAVILY_ACCESS_TOKEN"

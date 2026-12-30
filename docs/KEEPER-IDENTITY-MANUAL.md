@@ -1132,6 +1132,7 @@ file to the distribution copy. The file name and `id` must match.
 |---|---|
 | `id` | one path component, same as the file name |
 | `label` | what the screen calls it |
+| `category` | the group that **서비스 추가** lists it in: `communication`, `planning`, `documents`, `design`, `development`, `monitoring`, `data`, `customers`, `payments` or `ai`; absent puts it in the last group |
 | `keywords` | other words a search finds it by, such as `["캘린더", "일정"]` for Google Calendar; absent means only `id` and `label` match |
 | `mcp_url` | the MCP endpoint, https only |
 | `access_token_env` / `expires_at_env` | environment entry names for the token |

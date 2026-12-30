@@ -9,6 +9,7 @@
 
 id = "newrelic"
 label = "New Relic"
+category = "monitoring"
 mcp_url = "https://mcp.newrelic.com/mcp"
 
 access_token_env = "NEWRELIC_ACCESS_TOKEN"

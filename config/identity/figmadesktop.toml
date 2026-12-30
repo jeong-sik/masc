@@ -27,6 +27,7 @@
 
 id = "figmadesktop"
 label = "Figma Desktop"
+category = "design"
 keywords = ["피그마", "디자인", "design", "desktop", "데스크톱"]
 mcp_url = "http://127.0.0.1:3845/mcp"
 

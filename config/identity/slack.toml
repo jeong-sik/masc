@@ -39,6 +39,7 @@
 
 id = "slack"
 label = "Slack"
+category = "communication"
 keywords = ["슬랙", "메시지", "채널", "스레드", "파일", "messages", "threads", "files"]
 mcp_url = "https://mcp.slack.com/mcp"
 

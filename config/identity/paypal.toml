@@ -12,6 +12,7 @@
 
 id = "paypal"
 label = "PayPal"
+category = "payments"
 mcp_url = "https://mcp.paypal.com/mcp"
 
 access_token_env = "PAYPAL_ACCESS_TOKEN"

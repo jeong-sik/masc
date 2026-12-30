@@ -12,6 +12,7 @@
 
 id = "railway"
 label = "Railway"
+category = "development"
 mcp_url = "https://mcp.railway.app"
 
 access_token_env = "RAILWAY_ACCESS_TOKEN"

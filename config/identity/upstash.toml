@@ -12,6 +12,7 @@
 
 id = "upstash"
 label = "Upstash"
+category = "data"
 mcp_url = "https://mcp.upstash.com/mcp"
 
 # Seen 2026-11-03: the authorize step here goes to sign-in before it looks at

@@ -12,6 +12,7 @@
 
 id = "cloudflare"
 label = "Cloudflare"
+category = "development"
 mcp_url = "https://mcp.cloudflare.com/mcp"
 
 access_token_env = "CLOUDFLARE_ACCESS_TOKEN"

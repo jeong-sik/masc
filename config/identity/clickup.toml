@@ -12,6 +12,7 @@
 
 id = "clickup"
 label = "ClickUp"
+category = "planning"
 mcp_url = "https://mcp.clickup.com/mcp"
 
 access_token_env = "CLICKUP_ACCESS_TOKEN"

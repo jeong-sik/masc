@@ -10,6 +10,7 @@
 
 id = "neon"
 label = "Neon"
+category = "data"
 mcp_url = "https://mcp.neon.tech/mcp"
 
 access_token_env = "NEON_ACCESS_TOKEN"

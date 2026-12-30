@@ -2,6 +2,7 @@
 
 id = "figma"
 label = "Figma"
+category = "design"
 keywords = ["피그마", "디자인", "design"]
 mcp_url = "https://mcp.figma.com/mcp"
 

@@ -11,6 +11,7 @@
 
 id = "hubspot"
 label = "HubSpot"
+category = "customers"
 mcp_url = "https://mcp.hubspot.com"
 
 access_token_env = "HUBSPOT_ACCESS_TOKEN"

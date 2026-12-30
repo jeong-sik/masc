@@ -10,7 +10,8 @@
   gap: var(--sp-1);
 }
 
-.ap-service-list h4 {
+.ap-service-list h4,
+.ap-service-choices h5 {
   margin: var(--sp-1) 0 0;
   padding-inline: var(--sp-2);
   color: var(--fg-3);
@@ -28,6 +29,7 @@
 
 .ap-service-list ul,
 .ap-service-choices,
+.ap-service-choices ul,
 .ap-service-tools {
   margin: 0;
   padding: 0;
@@ -97,10 +99,22 @@
   color: var(--ok-fg);
 }
 
+/* Groups of different lengths, one under the other in as many columns as fit. */
 .ap-service-choices {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(10rem, 100%), 1fr));
-  gap: 0 var(--sp-2);
+  margin-top: var(--sp-1);
+  columns: 10rem;
+  column-gap: var(--sp-3);
+}
+
+.ap-service-choices > li {
+  padding-bottom: var(--sp-2);
+  break-inside: avoid;
+}
+
+/* A margin is dropped at the top of every column but the first. */
+.ap-service-choices h5 {
+  margin: 0;
+  padding-top: var(--sp-1);
 }
 
 .ap-service-detail {

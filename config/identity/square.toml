@@ -12,6 +12,7 @@
 
 id = "square"
 label = "Square"
+category = "payments"
 mcp_url = "https://mcp.squareup.com/mcp"
 
 # Measured 2026-11-02: registration refuses a redirect URI on a public https

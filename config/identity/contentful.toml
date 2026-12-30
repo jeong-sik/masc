@@ -11,6 +11,7 @@
 
 id = "contentful"
 label = "Contentful"
+category = "design"
 mcp_url = "https://mcp.contentful.com/mcp"
 
 access_token_env = "CONTENTFUL_ACCESS_TOKEN"

@@ -11,6 +11,7 @@
 
 id = "prismic"
 label = "Prismic"
+category = "design"
 mcp_url = "https://mcp.prismic.io/mcp"
 
 # Measured 2026-11-02: registration refuses a redirect URI on a public https

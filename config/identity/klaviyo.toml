@@ -12,6 +12,7 @@
 
 id = "klaviyo"
 label = "Klaviyo"
+category = "customers"
 mcp_url = "https://mcp.klaviyo.com/mcp"
 
 access_token_env = "KLAVIYO_ACCESS_TOKEN"

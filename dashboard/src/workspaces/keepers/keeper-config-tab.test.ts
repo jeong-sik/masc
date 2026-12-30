@@ -785,6 +785,11 @@ describe('Keeper connections', () => {
     fireEvent.click(view.getByRole('button', { name: 'slack 계정 추가' }))
     fireEvent.click(view.getByRole('button', { name: 'slack 계정 추가' }))
     expect(name().value).toBe('')
+    // Its button was drawn anew when the service was shown again, and still has the focus back.
+    await openService(view.container, 'notion')
+    await openService(view.container, 'slack')
+    fireEvent.click(view.getByRole('button', { name: '취소' }))
+    expect(document.activeElement).toBe(view.getByRole('button', { name: 'slack 계정 추가' }))
   })
 
   it('never asks the service to revoke a login that other Keepers use', async () => {
@@ -1656,6 +1661,8 @@ describe('Keeper connections', () => {
     fireEvent.input(clientId(), { target: { value: 'for-notion' } })
     await openService(view.container, 'Linear')
     expect(clientId().value).toBe('half-typed')
+    fireEvent.click(view.getByRole('button', { name: '닫기' }))
+    expect(document.activeElement).toBe(view.getByRole('button', { name: 'Linear 앱 설정' }))
     await openService(view.container, 'Notion')
     expect(clientId().value).toBe('for-notion')
     // The next session finds neither the text nor the secret of this one.

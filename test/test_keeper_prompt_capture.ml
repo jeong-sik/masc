@@ -470,7 +470,41 @@ let test_captured_client_cache () =
       true (Client_cache.cacheable damaged);
     append ~cursor basis total;
     Alcotest.(check int) "a later valid row restores the same turn's measurement"
-      75 (read () |> member "cache_read_input_tokens" |> to_int))
+      75 (read () |> member "cache_read_input_tokens" |> to_int);
+    let path = latest_store_file store in
+    let replace text =
+      match Fs_compat.save_file_atomic path text with
+      | Ok () -> ()
+      | Error detail -> Alcotest.fail detail
+    in
+    let refresh = Client_cache.prepare_page ~store ~keeper
+        [turn_ref,captured_at; ref_for 6,captured_at] in
+    let current n = result_for (refresh ()) n in
+    let count n = current n |> member "cache_read_input_tokens" |> to_int in
+    replace "";
+    append R.Turn_total (sample 32 (Some 17));
+    Alcotest.(check int) "cold page reads a settlement" 17 (count 7);
+    let opened = ref false in
+    let repeated = Dated_jsonl.For_testing.with_before_file_open ~path
+        ~before_open:(fun () -> opened := true) (fun () -> count 7) in
+    Alcotest.(check int) "the same selection still has the settlement" 17 repeated;
+    Alcotest.(check bool) "an unchanged metrics file was not reopened" false !opened;
+    append ~turn:6 R.Turn_total (sample 22 (Some 8));
+    Alcotest.(check int) "a late append fills the missing turn" 8 (count 6);
+    Alcotest.(check int) "other settled rows survive the append" 17 (count 7);
+    append R.Turn_total (sample 32 (Some 12));
+    Alcotest.(check int) "newest occurrence of the same key" 12 (count 7);
+    replace "";
+    append ~turn:6 R.Turn_total (sample 25 (Some 0));
+    Alcotest.(check int) "replacement resets the old file and preserves zero" 0 (count 6);
+    Alcotest.(check string) "a removed row is no longer reported" "unreported"
+      (current 7 |> member "state" |> to_string);
+    replace "{pending";
+    Alcotest.(check bool) "a partial write must not publish a new cursor" false
+      (Client_cache.page_cacheable (refresh ()));
+    replace "";
+    append R.Turn_total (sample 19 (Some 7));
+    Alcotest.(check int) "recovery after a failed refresh" 7 (count 7))
 ;;
 
 let test_timeline_cache_windows () =

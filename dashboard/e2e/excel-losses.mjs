@@ -21,7 +21,10 @@ const { signed, said } = signer(secret)
 const tickets = new Map() // ticket -> the name of its workbook
 const unsigned = new Set() // kinds of address that the editor's server asked for without a signature
 const inside = (kind, ticket) => `http://masc.internal:${port}/${kind}/${ticket}/${encodeURIComponent(tickets.get(ticket))}`
+// The editor loads a workbook at the first line that is not builder's own. With
+// no such line, builder writes the file without the editor, and loses less.
 const script = ticket => `builder.OpenFile(${JSON.stringify(inside('documents', ticket))}, "");
+Api.GetActiveSheet();
 builder.SaveFile(${JSON.stringify(extname(tickets.get(ticket)).slice(1))}, ${JSON.stringify(`saved${extname(tickets.get(ticket))}`)});
 builder.CloseFile();
 `

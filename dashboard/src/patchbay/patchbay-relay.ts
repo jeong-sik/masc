@@ -84,6 +84,9 @@ import type {
   PatchbayRefusedFile,
   PatchbayShutGuestPathReason,
   PatchbaySnapshot,
+  LocalOutput,
+  SignalFields,
+  SignalFilter,
   PatchbayTemplateCard,
   PatchbayTemplateCategory,
   PatchbayTemplateOutputBinding,
@@ -549,6 +552,19 @@ const patchbayRelayQuery = graphql`
       outJacks {
         jack
         produced
+        signalFields {
+          canNameActor
+          filters
+          references
+        }
+      }
+      localSignals {
+        output
+        fields {
+          canNameActor
+          filters
+          references
+        }
       }
       goalThroughput {
         linkedGoalIds
@@ -935,6 +951,34 @@ function mapOutJack(j: { readonly jack: string; readonly produced: boolean }): P
   return { jack: j.jack, produced: j.produced }
 }
 
+type RelaySnapshot = PatchbayRelayQuery['response']['patchbay']
+type RelaySignal = RelaySnapshot['outJacks'][number]['signalFields']
+
+function mapSignalFilter(field: RelaySignal['filters'][number] | RelaySignal['references'][number]): SignalFilter | null {
+  switch (field) {
+    case 'TOOL_NAME': return 'tool'
+    case 'GOAL_ID': return 'goal'
+    case 'VERDICT_APPROVED': return 'verdict_approved'
+    case 'VERDICT_REJECTED': return 'verdict_rejected'
+    case 'TASK': return 'has_ref_task'
+    case 'GOAL': return 'has_ref_goal'
+    case 'VERIFICATION': return 'has_ref_verification'
+    case 'ADDON_OUTPUT': return 'has_ref_addon_output'
+    case 'BOARD_POST': return 'has_ref_board_post'
+    case 'PANEL_RUN': return 'has_ref_panel_run'
+    case 'SCHEDULE_OCCURRENCE': return 'has_ref_schedule_occurrence'
+    case 'WALK_RESULT': return 'has_ref_walk_result'
+    case 'CHECK': return 'has_ref_check'
+    case '%future added value': return null
+  }
+}
+
+function mapSignalFields(fields: RelaySignal): SignalFields {
+  const filters = [...fields.filters, ...fields.references].map(mapSignalFilter)
+    .filter((item): item is SignalFilter => item != null)
+  return { canNameActor: fields.canNameActor, filters }
+}
+
 // A group and a template group read the same check fields.
 interface RelayGroupCheck {
   readonly name: string
@@ -1235,7 +1279,9 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     refusedTemplates: data.refusedTemplates.map(mapRefused),
     availableTools,
     availableAddons,
-    outJacks: data.outJacks.map(mapOutJack),
+    outJacks: data.outJacks.map(j => ({ ...mapOutJack(j), signalFields: mapSignalFields(j.signalFields) })),
+    localSignals: new Map<LocalOutput, SignalFields>(data.localSignals.flatMap(({ output, fields }) =>
+      output === '%future added value' ? [] : [[output, mapSignalFields(fields)] as const])),
     configuredKeeperNames: [...data.configuredKeeperNames],
     outsideTextPolicy: {
       readable: data.outsideTextReadable,

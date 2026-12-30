@@ -40,6 +40,7 @@ import { useAiCover } from './patchbay-ai-cover'
 import { ApprovalRules, useApprovalEntry } from './patchbay-approval-rules'
 import type { InspectSavedScope } from './patchbay-saved-approvals'
 import { PatchbayApprovalRoute, savedApprovalPath } from './patchbay-approval-route'
+import { signalReader } from '../../patchbay/patchbay-output-fields'
 import { useCableConnection } from './patchbay-cable-connection'
 import { useCableFocus } from './patchbay-cable-focus'
 import { useCableHighlight } from './patchbay-cable-highlight'
@@ -683,7 +684,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
     edit,
     closeWalkForm: forms.closeWalk,
   })
+  const readSignal = useMemo(() => signalReader(snapshot), [snapshot])
   const connection = useCableConnection({
+    readSignal,
     desk,
     focus,
     forms,
@@ -1429,6 +1432,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       return html`
         <${CableStrip}
           cable=${selectedCable}
+          fields=${readSignal(selectedCable.fromJack, cables, utilities)}
           settingsRef=${cableSettingsRef}
           otherPatches=${!onLivePatch || !draft || store.lastRead.epoch !== epoch ? undefined
             : loadError !== null ? { kind: 'failed' }

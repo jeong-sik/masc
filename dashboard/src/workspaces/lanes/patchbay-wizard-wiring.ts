@@ -1,5 +1,6 @@
 /** The patch writes the trigger setup wizard asks of the rack: a cable, a first save and a switch-on. */
 
+import { signalReader } from '../../patchbay/patchbay-output-fields'
 import { useRef, type RefObject } from 'react'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { recordSavedPatch } from './patchbay-cable-activity'
@@ -196,7 +197,7 @@ export function useWizardWiring(input: {
       peerEnabledPatches: rack.peerEnabledPatches,
     })
     if (!check.ok) return { state: 'failed', message: rejectReasonCode(check.reason) }
-    const added = newCable(cables, fromJack, toJack)
+    const added = newCable(cables, fromJack, toJack, { fields: signalReader(snapshot)(fromJack, cables, utilities) })
 
     // Never silently save unrelated unsaved edits.
     if (draft !== null && (rack.dirty || rack.isNew || rack.hasFormInput)) {

@@ -1,8 +1,19 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
 import * as engine from '@coderline/alphatab'
 import { embeddedBacking } from '../../tools/alphatex/studio-web/backing-gp.mjs'
+
+// The page's own limit runs in its frames, and a page that is stuck runs none.
+// Firefox before 164 can stick here on PulseAudio (bug 2087988).
+const STUCK_MS = 25_000
+async function answeredByPage(answer) {
+  const stuck = wait(STUCK_MS, undefined, { ref: false }).then(() => {
+    throw new Error('The page stopped answering while it played the backing')
+  })
+  await Promise.race([answer, stuck])
+}
 
 // Use the one-note fixture just rendered by the real Studio worker.
 // No user recording, host audio input, filesystem permission or external song.
@@ -86,7 +97,7 @@ export async function checkBacking(page, app, url, directory, audio, bars) {
   assert.deepEqual(back.markers[1], { bar: 1, position: 0.5, seconds: 1.3 })
   const play = app.locator('[data-el=play]')
   await play.click()
-  await field('cursor').evaluate(node => new Promise((resolve, reject) => {
+  await answeredByPage(field('cursor').evaluate(node => new Promise((resolve, reject) => {
     const limit = performance.now() + 15000
     function frame() {
       if (node.getAttribute('visibility') === 'visible' && Number(node.getAttribute('x1')) > 85) return resolve()
@@ -94,7 +105,7 @@ export async function checkBacking(page, app, url, directory, audio, bars) {
       requestAnimationFrame(frame)
     }
     frame()
-  }))
+  })))
   if (await play.getAttribute('data-mode') === 'playing') await play.click()
   await field('remove').click()
   assert(await field('sound').isHidden())

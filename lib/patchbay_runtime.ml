@@ -264,11 +264,17 @@ let observe_tool_dispatch outcome result =
       | None -> ()
       | Some config -> (
           let tool_name = Tool_result.tool_name r in
-          (* Do not collapse Tool_result.Deferred into Tool_succeeded
-             (lib/tool_types/tool_result.mli: deferred calls have not settled). *)
+          (* A completed Execute reply may carry a nonzero exit or only a
+             background receipt. Neither is evidence of command success. *)
           let outcome_opt =
             match r with
-            | Tool_result.Completed _ -> Some Patchbay_producer.Succeeded
+            | Tool_result.Completed { metadata; _ } ->
+              let evidence = Keeper_tool_call_log.execution_evidence_of_metadata metadata in
+              (match Keeper_command_result.of_evidence ~tool:tool_name evidence with
+               | None | Some (Process (Unix.WEXITED 0)) -> Some Patchbay_producer.Succeeded
+               | Some (Process (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _)
+                      | Timed_out _) -> Some Patchbay_producer.Failed
+               | Some (Started _ | Unknown) -> None)
             | Tool_result.Deferred _ -> None
             | Tool_result.Failed _ -> Some Patchbay_producer.Failed
           in

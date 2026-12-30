@@ -2065,7 +2065,13 @@ describe('files', () => {
   })
 
   it('go with the comment they were added to', async () => {
-    openBoard([fakePost('p-1')])
+    const row = fakePost('p-1')
+    openBoard([row])
+    board.uploaded.set(attachmentId, {
+      __typename: 'Attachment', id: btoa(`Attachment:${attachmentId}`), attachmentId, sha256,
+      url: `/api/v1/attachments/${attachmentId}`, mimeType: image.type, kind: 'IMAGE', bytes: image.size,
+      filename: image.name, origin: 'USER_UPLOAD', retention: 'durable',
+    })
     await screen.findByText('Body of p-1')
     uploads(uploaded)
     attach()
@@ -2076,6 +2082,8 @@ describe('files', () => {
       { input: { content: 'With a file', attachmentIds: [attachmentId] } },
     ]))
     await waitFor(() => expect(post().queryByTestId('attachment-chip')).toBeNull())
+    expect(row.comments[0]?.attachments).toMatchObject([{ attachmentId, filename: image.name }])
+    expect(board.variablesOf('BoardCommentWriteMutation')).toHaveLength(1)
   })
 
   it('hold the comment back when their upload failed', async () => {

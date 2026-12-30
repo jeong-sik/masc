@@ -72,10 +72,18 @@ function Question({ board, round }: { board: Board; round: Round }) {
       onClick=${() => answer({ kind })}
     >${sayingOf(kind, round)}</button>`
 
+  const steps = !open ? [] : [
+    single
+      ? `그림을 보고 「${sayingOf('this', round)}」나 「${sayingOf('none', round)}」를 누릅니다.`
+      : `그림을 견주고, 마음에 드는 쪽의 「${sayingOf('this', round)}」을 누릅니다. 없으면 「${sayingOf('none', round)}」를 누릅니다.`,
+    '고칠 곳이 있으면 그림에서 그 자리를 눌러 말을 남깁니다. 없으면 건너뜁니다.',
+    '「맡기기」를 누릅니다. 답과 남긴 말이 물어본 Keeper에게 함께 갑니다.',
+  ]
+
   const card = front.kind === 'known' ? front.value.cards[round.design] : undefined
   const next = front.kind === 'known' ? front.value.waiting.find(one => one.ask !== round.ask && counter.waits(one)) : undefined
   return html`
-    <${DesignStage} shelf=${shelf} sheets=${sheets} tall=${tall} stand=${stand} pinning=${pinning} foot=${foot}>
+    <${DesignStage} shelf=${shelf} sheets=${sheets} tall=${tall} stand=${stand} pinning=${pinning} steps=${steps} foot=${foot}>
       ${round.decides !== null && html`<p className="db-decides">${round.decides.say}</p>`}
       <h1 data-long=${round.question.length > FULL_SIZE_LETTERS || undefined}>${round.question}</h1>
       ${round.because !== null && html`<p className="db-because">${round.because}</p>`}

@@ -79,10 +79,6 @@
   box-shadow: 0 1px 0 var(--db-drop), 0 4px 0 var(--db-drop);
 }
 
-.db-story .db-remark > i {
-  box-shadow: 0 1px 0 var(--db-drop);
-}
-
 .db-drawn > div {
   display: grid;
   gap: var(--sp-2);
@@ -177,19 +173,13 @@
   flex: 1 1 100%;
 }
 
-/* One of the ready words: a chip, on the paper of the pins. */
+/* One of the ready words: a chip that looks as its tag on the page. */
 .db-remark.kp-pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-1);
+  gap: 6px;
   color: #191c1b;
-  background: #fffdf6;
-}
-
-.db-remark.kp-pill > i {
-  display: inline-block;
-  margin-right: var(--chip-gap);
-  vertical-align: -3px;
+  background: #ffffff;
 }
 
 /* The person's own words can be long. No chip cuts them off. */
@@ -202,8 +192,9 @@
   overflow-wrap: anywhere;
 }
 
+/* Beside the first line. */
 .db-remark.db-quote > i {
-  margin-top: var(--sp-1);
+  margin-top: calc((1lh - 8px) / 2);
 }
 
 .db-remark-frame {

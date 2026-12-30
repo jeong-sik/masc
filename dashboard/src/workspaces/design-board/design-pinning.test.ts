@@ -335,6 +335,7 @@ it.each(['held', 'released', 'cancelled', 'dismissed', 'replaced'])('preserves t
   }
   await act(async () => finish(measured()))
   if (phase === 'cancelled') {
+    await press('요소 속성')
     await screen.findByRole('button', { name: '느린빵', pressed: true })
     expect(document.activeElement).toBe(note)
     expect(screen.queryByRole('button', { name: '선택한 요소 이동' })).toBeNull()
@@ -364,8 +365,10 @@ it.each(['held', 'released', 'cancelled', 'dismissed', 'replaced'])('preserves t
     await press('제안 남기기')
     await waitFor(() => expect(sentPins()).toMatchObject([{ draft: 4, x: 195, y: 550, picked: title!.mark }]))
   } else {
-    if (phase === 'replaced') expect(position()).toEqual([root!.x, root!.y])
-    else expect(box()).toBeNull()
+    if (phase === 'replaced') {
+      await press('요소 속성')
+      expect(position()).toEqual([root!.x, root!.y])
+    } else expect(box()).toBeNull()
     expect(screen.queryByRole('button', { name: '선택한 요소 이동' })).toBeNull()
     expect(sentPins()).toHaveLength(0)
   }
@@ -436,6 +439,7 @@ it('carries an element from where it is pressed, and proposes the move only when
   expect((await proposal()).textContent).toContain('오른쪽 20px · 아래 12px')
   // Once cancelled, it does not come back with the element.
   await press('제안 취소')
+  await press('요소 속성')
   await press('화면')
   await press('느린빵')
   expect(screen.queryByRole('button', { name: '선택한 요소 이동' })).toBeNull()
@@ -509,6 +513,7 @@ it('puts an element back on Escape, and leaves nothing where the button goes up'
   // The next press is an ordinary one.
   fireEvent.pointerDown(page, mouse(195, 550, 1))
   release(page, mouse(195, 550))
+  await press('요소 속성')
   expect(screen.getByRole('button', { name: '느린빵', pressed: true })).toBeTruthy()
 
   // Let go and taken again, it goes back to where it was let go, and is still proposed.
@@ -843,6 +848,7 @@ it('reads the picture behind a shuffled choice, highlights its parents and keeps
   }
   openQuestion()
   await press('그림에 말 남기기')
+  await press('요소 속성')
   const area = await screen.findByRole('region', { name: '요소 속성' })
   expect(readings).toEqual([{ action: {
     kind: 'elements', design: 'slow-bread', draft: 4, frame: '390', picture: shot(4)[0]!.picture,
@@ -971,6 +977,7 @@ it('shows what lies at the last spot when the answer comes late, and asks no sec
   await screen.findByText(/측정한 요소가 없습니다/)
   expect(box()).toBeNull()
   fireEvent.keyDown(pin, { key: 'ArrowLeft', shiftKey: true })
+  await press('요소 속성')
   await screen.findByRole('button', { name: '화면', pressed: true })
   expect(readings).toHaveLength(1)
   expect(sentPins()).toHaveLength(0)
@@ -981,11 +988,28 @@ it.each(['gradient', 'picture', '#33445580', undefined])('does not guess contras
     : measured(fill ? [{ ...root, fill: '#ffffff' }, { ...title, fill }] : [{ ...title, around: undefined }])
   openQuestion()
   await press('그림에 말 남기기')
+  await press('요소 속성')
   const area = await screen.findByRole('region', { name: '요소 속성' })
   expect(area.textContent).toContain('확인 불가')
   expect(area.textContent).not.toContain('∶1')
   await press('더 크게')
   await waitFor(() => expect(sentPins()).toHaveLength(1))
+})
+
+it('keeps the numbers of an element away from a question until somebody asks, and then also at the next place', async () => {
+  const { page } = await openPicture('question')
+  fireEvent.click(page, mouse(195, 550))
+  await screen.findByRole('button', { name: '더 크게' })
+  expect(box()).toBeTruthy()
+  expect(screen.queryByRole('region', { name: '요소 속성' })).toBeNull()
+  await press('요소 속성')
+  expect(position()).toEqual([title!.x, title!.y])
+  fireEvent.click(page, mouse(195, 700))
+  expect(position()).toEqual([root!.x, root!.y])
+  await press('요소 속성')
+  expect(screen.queryByRole('region', { name: '요소 속성' })).toBeNull()
+  await press('더 크게')
+  await waitFor(() => expect(sentPins()).toMatchObject([{ draft: 4, x: 195, y: 700, say: '더 크게' }]))
 })
 
 it('keeps comments usable if the exact drawing is no longer measurable', async () => {

@@ -16,7 +16,7 @@ import { sayingOf } from './design-marks'
 import { Note } from './design-note'
 import type { Shelf } from './design-pictures'
 import type { Left } from './design-pins'
-import { glassOf } from './design-pinning'
+import { hueOf } from './design-pinning'
 import { DesignReaders } from './design-readers'
 import { ReleaseFiles } from './design-release-files'
 import { troubleIn, type Design } from './design-store'
@@ -157,13 +157,13 @@ const Drawn = memo(function Drawn({ board, design, card: draft }: {
         ${words.length > 0 && html`
           <ul className="db-remarks" aria-label="그림에 남긴 말">
             ${words.map(({ key, frame, say, by }) => {
-              const glass = glassOf(say)
+              const hue = hueOf(say)
               const label = frameLabel(frame)
               return html`
-                <li key=${key} className=${glass === undefined ? 'db-remark-quote-item' : undefined}>
+                <li key=${key} className=${hue === undefined ? 'db-remark-quote-item' : undefined}>
                   <a
-                    className=${`db-remark ${glass === undefined ? 'db-quote' : 'kp-pill'}`}
-                    data-glass=${glass} data-by=${by === undefined ? undefined : 'keeper'}
+                    className=${`db-remark ${hue === undefined ? 'db-quote' : 'kp-pill'}`}
+                    data-hue=${hue} data-by=${by === undefined ? undefined : 'keeper'}
                     href=${link(draft.n, { frame })}
                     aria-label=${`시안 ${draft.n} ${label} 화면 ${by === undefined ? '' : `${by}의 `}메모 보기: ${say}`}
                   >

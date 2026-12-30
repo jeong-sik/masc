@@ -30,7 +30,7 @@ type Properties =
 export type Inspection = Properties | { readonly kind: 'changed' } | null
 
 /** The box that a word is about. Until somebody picks another, that is the innermost. */
-const aboutIn = (path: readonly MeasuredElement[], { picked }: Pick<Word, 'picked'>) =>
+export const aboutIn = (path: readonly MeasuredElement[], { picked }: Pick<Word, 'picked'>) =>
   path.find(({ mark }) => mark === picked) ?? path.at(-1)
 
 /** From the outermost box to the smallest one at a place, or to another one that a word there is about. */

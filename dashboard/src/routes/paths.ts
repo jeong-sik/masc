@@ -290,6 +290,11 @@ export function designDraftLink(
   return `${designBoardPath(installationId)}?${params}`
 }
 
+/** How the board is used, from a request to code. */
+export function designGuideLink(installationId: string): string {
+  return `${designBoardPath(installationId)}?${new URLSearchParams({ guide: '1' })}`
+}
+
 /** The same question, for a caller that knows only the id under which the host asks it. */
 export function designAskLink(installationId: string, ask: string): string {
   return `${designBoardPath(installationId)}?${new URLSearchParams({ ask })}`

@@ -16,7 +16,7 @@ import { RoutedScreen } from '../../test-support/routed-screen'
 import { DesignBoard } from './design-board'
 
 const shots = [{ frame: '390', width: 390, height: 900, picture: '4'.repeat(64), glance: '4'.repeat(64) }]
-// The cushion puts its pin at y=450, and the sample heading is higher up.
+// The button on the drafts puts its pin at y=450, and the sample heading is higher up.
 const elements = answers.elements.elements.map(box => ({ ...box, y: box.y + 410 }))
 const [around, heading] = elements
 
@@ -121,6 +121,7 @@ it.each([404, 403])('goes along with the answer when the conversation lookup ret
   bread.rounds = [aRound('slow-bread', 3, { 4: shots }, [4])]
   openAt(designQuestionLink(board, { design: 'slow-bread', round: 3 }))
   await press('그림에 말 남기기')
+  await press('요소 속성')
   await press('화면')
   await press('더 크게')
   await waitFor(() => expect(pending()).toEqual([]))
@@ -192,7 +193,9 @@ it('goes only with the answer when nothing had said here that the studio has it'
   bread.rounds = [round]
   loses = body => body.includes('"kind":"pin"')
   openAt(designQuestionLink(board, round))
-  await leave('더 크게')
+  await press('그림에 말 남기기')
+  await screen.findByRole('button', { name: '요소 속성' })
+  await press('더 크게')
   await press('남긴 말: 더 크게')
   await screen.findByText(/아직 남기지 못했습니다/)
   await press('그만두기')

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
 import { designAskLink, designBoardPath, designDraftLink, designQuestionLink, designStoryLink } from '../../routes/paths'
-import { resetRouterForTests } from '../../routes/router'
+import { navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { aDraft, aRound, designStudio, sha256, type Between, type KeptDesign, type KeptFile } from '../../test-support/design-worker'
 import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
@@ -81,6 +81,18 @@ it('shows the drafts that were read beside the reason why the others are missing
 
   await screen.findByRole('heading', { name: '시안 1' })
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('opens the handbook from the table and comes back to it', async () => {
+  const follow = (link: HTMLElement) => { act(() => { navigate(link.getAttribute('href')!.slice(1)) }) }
+  openAt(designBoardPath(board))
+  follow(await screen.findByRole('link', { name: '쓰는 법' }))
+  const back = await screen.findByRole('link', { name: '볼 것으로 돌아가기' })
+  // As plain text: DOMPurify fails its smoke test under happy-dom. A walk through the real board looks at the page.
+  expect(document.querySelector('.db-guide')?.textContent).toBeTruthy()
+  expect(screen.queryByText(asked.question)).toBeNull()
+  follow(back)
+  await screen.findByText(asked.question)
 })
 
 it('loads only the visible round and drops hidden requests when a search replaces the cards', async () => {

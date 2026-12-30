@@ -419,9 +419,9 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
   console.info('DESIGN_REMOVED Back discarded the missing design and its remarks')
 }
 
-/** The tip of a pin, from the corner of its box. */
-const TIP = { x: 10, y: 40 }
-/** Where the tip of a pin is on the drawing, from what the person sees. */
+/** The sharp corner of a pin, from the top left of its box. */
+const TIP = { x: 0, y: 24 }
+/** Where that corner of a pin is on the drawing, from what the person sees. */
 const tipOf = (pin, shot) => pin.evaluate((button, { shot, tip }) => {
   const handle = button.getBoundingClientRect()
   const sheet = button.parentElement.getBoundingClientRect()
@@ -439,7 +439,7 @@ async function dragToEdge({ page, pin, shot, properties }) {
     const sheet = button.parentElement.getBoundingClientRect()
     const stage = button.closest('.db-stage')
     return {
-      x: handle.left + handle.width / 2, bottom: stage.getBoundingClientRect().top + stage.clientHeight - 8,
+      x: handle.left + handle.width / 2, bottom: stage.getBoundingClientRect().top + stage.clientHeight + 8,
       tip, size: sheet.height / height, top: stage.scrollTop, height, started: performance.now(),
     }
   }, { height: shot.height, tip: TIP.y })
@@ -1038,6 +1038,12 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await board.locator('.db-leaf img').first().evaluate(image => image.decode())
   assert.equal(await board.getByRole('textbox').count(), 0)
   await capture(page, size + '-design-home')
+  await board.getByRole('link', { name: '쓰는 법', exact: true }).click()
+  const handbook = board.locator('.db-guide')
+  await handbook.getByRole('listitem').first().waitFor()
+  assert(await handbook.evaluate(text => text.scrollWidth <= text.clientWidth + 1), 'The handbook must not reach out of the window')
+  await capture(page, size + '-design-guide')
+  await board.getByRole('link', { name: '볼 것으로 돌아가기' }).click()
   await press('새 디자인 요청')
   const brief = '휴대폰에서 오늘 경기의 장소와 중계를 한눈에 보게 해 주세요.'
   await board.getByRole('textbox').fill(brief)

@@ -4,7 +4,7 @@ import { useEffect, useState, type ChangeEvent, type KeyboardEvent as ReactKeybo
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { focusNavigationControl, isDismissEscape } from '../../lib/keyboard'
-import { designBoardPath, designQuestionLink, designStoryLink, entityPath, ROUTE } from '../../routes/paths'
+import { designBoardPath, designGuideLink, designQuestionLink, designStoryLink, entityPath, ROUTE } from '../../routes/paths'
 import { navigate } from '../../routes/router'
 import type { Card, Round } from './design-answers'
 import type { Board } from './design-board'
@@ -125,6 +125,7 @@ export function DesignWaiting({ board }: { board: Board }) {
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
         </a>
         <h1>볼 것</h1>
+        <a className="db-key db-soft db-guide-link" href=${`#${designGuideLink(installationId)}`}>쓰는 법</a>
         <button type="button" className="db-key db-start-toggle" aria-expanded=${starting}
           onClick=${() => setStarting(!starting)}>
           ${starting ? '요청 접기' : '새 디자인 요청'}

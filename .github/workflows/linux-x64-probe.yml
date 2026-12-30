@@ -4156,7 +4156,7 @@ jobs:
 
   radio-quality:
     if: inputs.target == 'radio-quality'
-    name: Compare a saved dialogue on all four paths and test optional aircheck limits
+    name: Find all five voices in the actual Web Audio, virtual speaker and HLS recordings
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     permissions:
@@ -4192,21 +4192,30 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ORIGINAL" > "$RUNNER_TEMP/run.json"
           test "$(jq -r .head_branch "$RUNNER_TEMP/run.json")" = "verify/radio-aircheck-av"
           test "$(jq -r .status "$RUNNER_TEMP/run.json")" = "completed"
-          TITLE="$(jq -r .display_title "$RUNNER_TEMP/run.json")"
-          [[ "$TITLE" =~ ^radio-feature\ ·\ ([a-f0-9]{40})$ ]]
-          PRODUCER="${BASH_REMATCH[1]}"
-          gh run download "$ORIGINAL" --repo "$GITHUB_REPOSITORY" --name "paths-$PRODUCER" --dir "$RUNNER_TEMP/input"
-          test "$(head -1 "$RUNNER_TEMP/input/source.txt")" = "$PRODUCER"
-          test "$(tail -1 "$RUNNER_TEMP/input/source.txt")" = "$(jq -r .head_sha "$RUNNER_TEMP/run.json")"
+          test "$ORIGINAL" = "52823250753"
+          test "$(jq -r .conclusion "$RUNNER_TEMP/run.json")" = success
+          test "$(jq -r .head_sha "$RUNNER_TEMP/run.json")" = "f0a0a308893f2293632519ebcc648a38785d22ee"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18270962139" --jq .digest)" = "sha256:4bd9e9d95d64d4e136bbd73918b7e54bab2e32f536d29a63e50c44413e550cf2"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18270292791" --jq .digest)" = "sha256:b4ea0bdcd072e89725a07cf7539f364be309bc048558f0cd04ea5799f73bd86f"
+          gh run download "$ORIGINAL" --repo "$GITHUB_REPOSITORY" --name "paths-e619b81a42af53e47c3bbb8cd9d466280f95fc46" --dir "$RUNNER_TEMP/input"
+          gh run download 52822763676 --repo "$GITHUB_REPOSITORY" --name "opening-e619b81a42af53e47c3bbb8cd9d466280f95fc46" --dir "$RUNNER_TEMP/desk"
+          test "$(head -1 "$RUNNER_TEMP/input/source.txt")" = "e619b81a42af53e47c3bbb8cd9d466280f95fc46"
+          test "$(tail -1 "$RUNNER_TEMP/input/source.txt")" = "f0a0a308893f2293632519ebcc648a38785d22ee"
+          test "$(head -1 "$RUNNER_TEMP/desk/source.txt")" = "e619b81a42af53e47c3bbb8cd9d466280f95fc46"
+          test "$(tail -1 "$RUNNER_TEMP/desk/source.txt")" = "ad1e301b8e34eaecef40695720974719d638820e"
           cp "$RUNNER_TEMP/input/source.txt" "$OUT/origin.txt"
           echo "$ORIGINAL" > "$OUT/recording.txt"
           ffmpeg -version > "$OUT/ffmpeg.txt"
-      - name: Independently check AAC and H264 and exercise matching or failing programmes
+      - name: Compare each original to the receiver audio including the shortest reaction
+        env:
+          OPENBLAS_NUM_THREADS: "1"
         run: |
           set -euo pipefail
           umask 077
-          python3 -u -B driver/scripts/ci/radio_endurance/quality.py "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/log.txt"
-      - name: Save source and quality decisions with the independently received counters
+          python3 -m venv "$RUNNER_TEMP/analysis"
+          "$RUNNER_TEMP/analysis/bin/python" -m pip install --quiet --only-binary=:all: numpy==2.3.5
+          "$RUNNER_TEMP/analysis/bin/python" -u -B driver/scripts/ci/radio_endurance/heard.py "$RUNNER_TEMP/input" "$RUNNER_TEMP/desk" "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/log.txt"
+      - name: Save the per-window correlations and the one-second reactions
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

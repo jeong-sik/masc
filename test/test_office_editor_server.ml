@@ -176,15 +176,18 @@ let with_editor ~on_request env (status, body) use =
       let rec skip_headers () =
         if not (String.equal (Eio.Buf_read.line request) "") then skip_headers ()
       in
-      skip_headers ();
-      on_request ();
-      Eio.Flow.copy_string
-        (Printf.sprintf
-           "HTTP/1.1 %d Answer\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
-           status
-           (String.length body)
-           body)
-        flow
+      (* masc's client first opens a connection only to see that it can. *)
+      if not (Eio.Buf_read.at_end_of_input request)
+      then (
+        skip_headers ();
+        on_request ();
+        Eio.Flow.copy_string
+          (Printf.sprintf
+             "HTTP/1.1 %d Answer\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+             status
+             (String.length body)
+             body)
+          flow)
     in
     Eio.Fiber.fork_daemon ~sw (fun () ->
       Eio.Net.run_server socket answer ~on_error:(fun error ->

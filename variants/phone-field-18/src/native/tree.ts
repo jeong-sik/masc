@@ -60,7 +60,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [] }: Giv
       return
     }
     const held = box.style['position'] === 'fixed', holder = held ? page : holders.at(-1)!
-    holder.hung.push({ z: Number(box.style['z-index'] ?? 0) || 0, order: order.get(box) ?? 0, free: { from: insetsOf(box, holder), held, node: nodeOf(box, FREE) } })
+    holder.hung.push({ z: Number(box.style['z-index'] ?? 0) || 0, order: order.get(box) ?? 0, free: { from: insetsOf(box, holder, missAt(box)), held, node: nodeOf(box, FREE) } })
   }
   /** Those that no other node will come to: what stands freely among its things, or inside a line of its words. */
   const hangIn = (kids: readonly Kid[]): void => { for (const kid of kids) if (!isWords(kid)) { if (isFree(kid)) hang(kid); else if (displayOf(kid) === 'inline' && !isSized(kid) || displayOf(kid) === 'contents') hangIn(kid.kids) } }

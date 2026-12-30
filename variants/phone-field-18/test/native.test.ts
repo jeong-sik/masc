@@ -182,6 +182,21 @@ test('what goes with the width of the screen, where no row or column says so, is
   assert.deepEqual(screenOf(read!, { frame, pictureAt: () => undefined, others }).lost.map(({ what }) => what.split(':')[0]).toSorted(), marks.toSorted())
 })
 
+test('something between two sides goes on every phone where its margins send it, and is told of in the middle', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
+  t.after(() => eyes.close())
+  const html = `<style>* { box-sizing: border-box; margin: 0 } main { position: relative; height: 300px; border: 5px solid #2b1a10 } main > * { position: absolute; inset: 20px; width: 120px; height: 40px; background: #b06c34 }
+    .end { margin-left: auto } .low { margin-top: auto } .start { top: 80px } .middle { top: 160px; margin: 0 auto }</style><main>${'end low start middle'.replace(/\w+/g, '<i class="$&"></i>')}</main>`
+  const { screen, lost } = screenOf(await hand.layout(jobOf(html), frame), { frame, pictureAt: () => undefined }), again = jobOf(laidAgain(screen, false))
+  assert.equal(lost.length, 1)
+  for (const width of ['360', '390', '440']) {
+    const [was, is] = [areas(await hand.layout(jobOf(html), frameOf(width)), box => box.mark), areas(await hand.layout(again, frameOf(width)), box => box.attributes[AT])]
+    // The last of them, in the middle, is right on the phone that was read.
+    const all = [...was].slice(0, width === '390' ? undefined : -1)
+    assert.deepEqual([...is].slice(0, all.length), all, `on ${width}`)
+  }
+})
+
 /** What lies behind things: a band at one end, lines and points that come again, a light that begins somewhere, and bars that are filled as far as something is. */
 const GROUNDS = `<style>
   * { box-sizing: border-box; margin: 0 }

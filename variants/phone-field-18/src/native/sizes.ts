@@ -90,7 +90,7 @@ export function ratioOf({ style }: LayoutBox): number | undefined {
 }
 
 /** How far it stands from the edges of what it is placed in. Where nothing says it, it stands where the page came to it. */
-export function insetsOf(box: LayoutBox, holder: { readonly at: Area; readonly edges: Sides }): Partial<Record<keyof Sides, Inset>> {
+export function insetsOf(box: LayoutBox, holder: { readonly at: Area; readonly edges: Sides }, miss: Miss): Partial<Record<keyof Sides, Inset>> {
   const { asked, at } = box, { edges } = holder, from: Partial<Record<keyof Sides, Inset>> = {}
   const inside = { x: holder.at.x + edges.left, y: holder.at.y + edges.top, right: holder.at.x + holder.at.w - edges.right, bottom: holder.at.y + holder.at.h - edges.bottom }
   const came = at && { left: at.x - inside.x, top: at.y - inside.y, right: inside.right - at.x - at.w, bottom: inside.bottom - at.y - at.h }
@@ -99,6 +99,15 @@ export function insetsOf(box: LayoutBox, holder: { readonly at: Area; readonly e
     if (said === undefined) continue
     if (said.endsWith('%') && !margin) { from[side] = { part: px(said) / 100 }; continue }
     from[side] = { px: (isPx(said) ? px(said) + margin : came?.[side] ?? px(said)) + edges[side] }
+  }
+  // Between two sides something of a size of its own keeps to the first, or to where its margins send it.
+  for (const [a, b, size] of [['left', 'right', 'width'], ['top', 'bottom', 'height']] as const) {
+    if (!from[a] || !from[b] || asked[size] === undefined) continue
+    const isSent = asked[`margin-${a}`] === 'auto', isMiddle = isSent && asked[`margin-${b}`] === 'auto'
+    delete from[isSent && !isMiddle ? a : b]
+    if (!isMiddle || !came) continue
+    from[a] = { px: came[a] + edges[a] }
+    miss('something that its margins hold in the middle', 'It stays as far from there as it came out on this frame.', 'approximated')
   }
   if (!from.left && !from.right) from.left = { px: (came?.left ?? 0) + edges.left }
   if (!from.top && !from.bottom) from.top = { px: (came?.top ?? 0) + edges.top }

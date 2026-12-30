@@ -100,6 +100,12 @@ extension Text {
 }
 extension View {
   func set(_ face: Face, _ size: CGFloat, line: CGFloat, ink: Color, typed: Lines.Typed) -> some View { font(face.font(size)).foregroundStyle(ink).modifier(Lines(face: face, size: size, line: line, typed: typed)) }
+  /// Words in a field that nobody wrote in yet. iOS 26 draws a prompt in the font of the system, whatever font that is given.
+  func hint(_ words: some View, shows: Bool, many: Bool = false) -> some View {
+    overlay(alignment: .topLeading) {
+      if shows { words.lineLimit(many ? nil : 1).fixedSize(horizontal: false, vertical: true).allowsHitTesting(false).accessibilityHidden(true) }
+    }
+  }
 }
 
 // MARK: - What opens and closes

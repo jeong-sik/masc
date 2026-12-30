@@ -28,7 +28,8 @@ function settled({ columns, came, cells }: Grid, say: Say): readonly Track[] {
   const isOneRow = new Set(cells.map(cell => cell.row)).size < 2, hasShares = columns.some(isShare)
   if (isOneRow) return columns.map(track => (track.is !== 'fill' || track.share ? track : hasShares ? { is: 'hug' } : FILLS_FROM_CONTENT))
   const isLoose = (track: Track) => track.is === 'hug' || (track.is === 'fill' && !track.share)
-  if (columns.some(isLoose)) say('columns that are as wide as what stands in them', 'They stay as wide as they came out on this frame.')
+  // One alone has all the room there is.
+  if (columns.some(track => isLoose(track) && (track.is === 'hug' || columns.length > 1))) say('columns that are as wide as what stands in them', 'They stay as wide as they came out on this frame.')
   return columns.map((track, i) => (!isLoose(track) ? track : track.is === 'fill' && !hasShares ? { is: 'fill', share: came[i] ?? 1 } : { is: 'fixed', px: came[i] ?? 0 }))
 }
 

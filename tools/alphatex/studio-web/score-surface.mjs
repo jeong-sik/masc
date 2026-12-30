@@ -93,11 +93,20 @@ export function scoreSurface(host, actions, inspector) {
   // playback tick must not measure the DOM again until the view changes.
   function readableHeight(seen) {
     if (!inspector || inspector.hidden) return seen.height
+    if (seen.readable !== undefined) return seen.readable
     const room = inspector.getBoundingClientRect().top - host.getBoundingClientRect().top
-    return room > 0 ? Math.min(room, seen.height) : seen.height
+    seen.readable = room > 0 ? Math.min(room, seen.height) : seen.height
+    return seen.readable
   }
-  inspector?.closest('[data-el=document]')?.addEventListener('scroll', () => {
+  const documentPane = inspector?.closest('[data-el=document]')
+  // A later resize should keep a visible fret in reach, but must not
+  // bring back a fret the musician has already scrolled out of sight.
+  function rememberEdge() {
+    if (view && state && !drag && (state.picked.size || state.entry)) readableHeight(view)
+  }
+  documentPane?.addEventListener('scroll', () => {
     if (view) view.readable = undefined
+    rememberEdge()
   }, { signal: lifetime.signal, passive: true })
   function scrollTo(top) {
     look()
@@ -110,7 +119,7 @@ export function scoreSurface(host, actions, inspector) {
       : staffY(row, note ? page.written(note).degree : 4))
   function reveal(left, row, note) {
     const { scale } = state, seen = look()
-    const height = seen.readable ??= readableHeight(seen)
+    const height = readableHeight(seen)
     const padding = 20, x = left * scale, top = row.top * scale, bottom = row.bottom * scale
     const aside = x < seen.left + padding ? x - padding
       : x > seen.left + seen.width - padding ? x + padding - seen.width : seen.left
@@ -166,8 +175,14 @@ export function scoreSurface(host, actions, inspector) {
     return score.visible(top / state.scale, (top + height) / state.scale)
   }
   function scroll() {
+    const before = view
     view = undefined
     showPages()
+    // Only the notes moved. The edge belongs to the pane around the paper.
+    if (view && inspector) {
+      if (before && view.height === before.height && view.width === before.width) view.readable = before.readable
+      rememberEdge()
+    }
   }
   function showPages() {
     if (!score || host.hidden) return
@@ -295,14 +310,18 @@ export function scoreSurface(host, actions, inspector) {
     if (width !== look().width) return
     showPages()
     // A pane that gets lower must not close over the note that is worked on.
-    const note = before?.height > view.height && state && !drag ? lead() ?? state.entry : null
-    const row = note && locate(note.tick)?.row
+    const note = before && state && !drag ? lead() ?? state.entry : null
+    if (!note) return
+    const height = readableHeight(view), previous = before.readable ?? before.height
+    if (height >= previous) return
+    const row = locate(note.tick)?.row
     if (!row) return
     const y = heightOf(row, note)
-    if (y > view.top + view.height && y < before.top + before.height) followTick(note.tick, note)
+    if (y >= view.top + height && y < before.top + previous) followTick(note.tick, note)
   })
   viewport.observe(host)
   if (inspector) viewport.observe(inspector)
+  if (documentPane) viewport.observe(documentPane)
   lifetime.signal.addEventListener('abort', () => viewport.disconnect())
   function cancel() {
     const before = drag

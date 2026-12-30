@@ -14,6 +14,7 @@ template_variables: []
 - `units`의 `u1` 등은 턴 또는 초기화 기록입니다. `own`은 해당 턴의 항목입니다. `unattributed`, 다음 턴 또는 프로세스가 닫은 `closed_after_admission`, 초기화 단위의 `items`에 담긴 내용을 그 턴의 행동으로 단정하지 마세요. `missing`, `opened: "unreadable"`, 읽을 수 없는 행의 빈 곳을 채우지 마세요. `rolled_over` 등 턴 결과만으로 작업 성공을 판단하지 마세요.
 - `message`·`chat`·`external`에서 실제 화자와 원본 대화를 확인하세요. 운영자가 대신 보낸 `assistant` 행도 있습니다. 같은 원본의 이력·채팅·외부 행은 한 관측입니다. `runtime_context`, Keeper의 수락 문구, 기존 기억이나 요약을 되풀이한 말은 새 근거가 아닙니다. 기억을 받지 못한 Keeper가 모른다거나 없다고 했다는 이유로 바꾸거나 지우지 마세요.
 - `tool_reference`는 도구 이름만 가리킵니다. `tool_use`·`tool_call`은 호출이고 `tool_result`는 ID와 결과 상태만 보여 줍니다. `tool_observation`의 상태가 `unknown`이면 결과를 알 수 없습니다. 성공 표시만 보고 구체적인 반환값·승인·게시를 지어내지 마세요.
+- 명령 도구의 `outcome`은 호출 상태입니다. `command_result`에 종료 코드 0이 있을 때만 명령이 정상 종료됐다고 기록하세요. `started`는 백그라운드 요청 접수, `timeout`은 시간 초과입니다. `effect_unknown`이면 실행 효과를 확인해야 합니다.
 
 ## 답변과 모드
 

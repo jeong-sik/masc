@@ -717,10 +717,9 @@ let test_native_response_capture () =
       | First_request { earlier = No_earlier_request _; _ } | Turn_not_in_ledger
       | Ledger_row_unreadable _ | Not_per_request _ -> fail "expected the two requests"
     in
-    let provider_default_s _ = Ok 300. in
     let actual =
       Outcome.read ~config ~keeper ~turn_ref:(turn_ref 7) ~born_at:(Time_compat.now () -. 86_400.)
-        ~provider_default_s |> Result.get_ok
+      |> Result.get_ok
     in
     let expected =
       Reading.Compared { system_changed = false; tools_changed = true
@@ -731,10 +730,10 @@ let test_native_response_capture () =
     let observe ~snapshot ~prior first =
       let walked =
         List.fold_left (fun acc entry -> Outcome.visit acc (Dated_jsonl.Parsed entry))
-          (Outcome.start ~keeper ~turn_ref:(turn_ref 7) ~horizon_s:(fun _ -> 3600.))
+          (Outcome.start ~keeper ~turn_ref:(turn_ref 7))
           [ row; first; settlement; previous_request prior ]
       in
-      first_change (Outcome.reading_of_walk walked ~provider_default_s ~snapshot)
+      first_change (Outcome.reading_of_walk walked ~snapshot)
     in
     check bool "direct proof requires no further archive read" true
       (observe ~snapshot:(fun _ -> fail "unexpected archive read") ~prior:previous_id first = expected);

@@ -2,7 +2,7 @@ open Llm_provider
 
 let get = function Ok value -> value | Error detail -> Alcotest.fail detail
 
-let catalog_source = {|
+let catalog_source_with_default duration = Printf.sprintf {|
 [[providers]]
 id = "catalog-provider"
 kind = "openai_compat"
@@ -10,12 +10,15 @@ base_url = "https://catalog.invalid"
 request_path = "/v1/chat/completions"
 auth = "none"
 capabilities_base = "openai_chat"
+%s
 serves_bare_models = ["catalog-model"]
 [[models]]
 model_id = "catalog-model"
 supported_models = ["catalog-model"]
 supports_reasoning = true
-|}
+|} duration
+
+let catalog_source = catalog_source_with_default ""
 
 let with_catalog run =
   let previous = Llm_provider.Catalog_snapshot.current () in
@@ -137,6 +140,57 @@ let test_frozen_selection_and_endpoint () =
     Alcotest.(check bool) "endpoint override preserves selected policy" true
       (resolved selected=resolved {selected with Provider_config.base_url="https://rotated.invalid"}))
 
+let test_cache_default_is_frozen () =
+  let catalog duration =
+    Model_catalog.of_toml_string ~source:"cache policy"
+      (catalog_source_with_default duration) |> get
+  in
+  let first = catalog "default_cache_ttl_s = 300.0" in
+  let replacement = catalog "default_cache_ttl_s = 900.0" in
+  let response : Types.api_response =
+    { id = "response"; model = "catalog-model"; stop_reason = EndTurn
+    ; content = [ Text "ok" ]; unreadable_tool_uses = []; usage = None; telemetry = None }
+  in
+  let verify ?(input = response) ?(lifetime = Some (Types.Provider_default : Types.cache_write_lifetime))
+        label config expected =
+    let response = Complete_common.patch_telemetry input ~config (Some 100) in
+    let telemetry = Option.get response.telemetry in
+    let decoded = Types.inference_telemetry_to_yojson telemetry
+                  |> Types.inference_telemetry_of_yojson |> get in
+    Alcotest.(check bool) (label ^ " (policy)") true (decoded.cache_write_lifetime = lifetime);
+    Alcotest.(check bool) label true (decoded.cache_default_ttl = expected)
+  in
+  with_catalog_value first (fun () ->
+    let selected = selected_config first in
+    let raw = raw_config () in
+    let frozen = Provider_config.freeze_for_request raw in
+    let undeclared = selected_config (catalog "") in
+    with_catalog_value replacement (fun () ->
+      List.iter (fun config -> verify "the first policy survives a reload" config
+        (Some (Types.Ttl_seconds 300.))) [ selected; frozen ];
+      verify "a new selection captures the new declaration" (selected_config replacement)
+        (Some (Types.Ttl_seconds 900.));
+      verify "an explicit lack of a declaration is frozen too" undeclared
+        (Some Types.Ttl_undeclared);
+      verify "unbound response cannot consult the live catalog" raw None;
+      verify "a new model invalidates the binding"
+        { frozen with model_id = "unlisted-model" } None;
+      verify ~lifetime:(Some Types.One_hour) "a requested hour overrides the default"
+        { frozen with cache_extended_ttl = true } None;
+      verify ~lifetime:None "an explicit context-cache duration is a separate control"
+        { frozen with explicit_context_cache_ttl_s = Some 45 } None;
+      let mixed =
+        { Types.default_inference_telemetry with
+          cache_write_lifetime = Some One_hour
+        ; reported_cache_usage =
+            Some { cache_creation_input_tokens = Some 3; cache_read_input_tokens = Some 1 }
+        ; cache_write_breakdown =
+            Some { provider_default_input_tokens = 1; one_hour_input_tokens = 2
+                 ; twelve_hour_input_tokens = 0; rejected_fields = [] } }
+      in
+      verify ~input:{ response with telemetry = Some mixed } ~lifetime:None
+        "patching cannot turn a mixed report into the configured policy" frozen None))
+
 let test_catalog_usage_flag () =
   let catalog=Model_catalog.of_toml_string ~source:"usage declaration"
     "[[models]]\nmodel_id=\"usage-model\"\nemits_usage_tokens=false\n" |> get in
@@ -161,5 +215,6 @@ let () = Alcotest.run "Model catalog composition"
     ; Alcotest.test_case "a row's policy reaches the serialized request" `Quick test_row_policy_reaches_request_body
     ; Alcotest.test_case "scoped shadowing and provider isolation" `Quick test_scoped_shadow_and_provider_isolation
     ; Alcotest.test_case "selected and frozen policies survive replacement" `Quick test_frozen_selection_and_endpoint
+    ; Alcotest.test_case "cache lifetime follows the selected policy" `Quick test_cache_default_is_frozen
     ; Alcotest.test_case "usage declaration is typed" `Quick test_catalog_usage_flag
   ]]

@@ -571,13 +571,21 @@ type request_policy =
   ; cache_session_wire : cache_session_wire
   ; cache_session_header : string option
   ; supports_provider_routing_filter : bool
+  ; cache_default_ttl : Types.cache_default_ttl option
   }
+
+let provider_cache_default (provider : Model_catalog.provider_entry) =
+  match provider.default_cache_ttl_s with
+  | Some seconds -> Types.Ttl_seconds seconds
+  | None -> Types.Ttl_undeclared
+;;
 
 let resolve_request_policy_from_catalog ~catalog ~wire ~provider ~model_id =
   let pricing_source = Pricing.of_catalog ~catalog ~provider in
   let provider_entry =
     Option.bind catalog (fun c -> Model_catalog.provider_entry_for_reference c provider)
   in
+  let cache_default_ttl = Option.map provider_cache_default provider_entry in
   let cache_session_wire =
     match provider_entry with
     | Some entry -> entry.Model_catalog.cache_session_wire
@@ -601,6 +609,7 @@ let resolve_request_policy_from_catalog ~catalog ~wire ~provider ~model_id =
     ; pricing_source
     ; cache_session_wire
     ; cache_session_header
+    ; cache_default_ttl
     ; supports_provider_routing_filter
     }
   | Ok model_id ->
@@ -621,6 +630,7 @@ let resolve_request_policy_from_catalog ~catalog ~wire ~provider ~model_id =
   ; pricing_source
   ; cache_session_wire
   ; cache_session_header
+  ; cache_default_ttl
   ; supports_provider_routing_filter
   }
 ;;
@@ -628,6 +638,7 @@ let resolve_request_policy_from_catalog ~catalog ~wire ~provider ~model_id =
 let resolve_bound_request_policy ~catalog ~wire ~(provider : Model_catalog.provider_entry)
     ~capabilities ~model_id =
   let pricing_source = Pricing.of_provider_entry ~catalog ~provider in
+  let cache_default_ttl = Some (provider_cache_default provider) in
   let cache_session_wire = provider.Model_catalog.cache_session_wire in
   let cache_session_header = provider.Model_catalog.cache_session_header in
   let supports_provider_routing_filter =
@@ -651,6 +662,7 @@ let resolve_bound_request_policy ~catalog ~wire ~(provider : Model_catalog.provi
     ; pricing_source
     ; cache_session_wire
     ; cache_session_header
+    ; cache_default_ttl
     ; supports_provider_routing_filter
     }
   | Some row ->
@@ -666,6 +678,7 @@ let resolve_bound_request_policy ~catalog ~wire ~(provider : Model_catalog.provi
     ; pricing_source
     ; cache_session_wire
     ; cache_session_header
+    ; cache_default_ttl
     ; supports_provider_routing_filter
     }
 ;;
@@ -705,6 +718,7 @@ let project_request_control_replay ~supports_initial_system policy =
 let request_policy_capabilities policy = capabilities_of_catalog_answer policy.catalog_answer
 let request_policy_anthropic_thinking_control policy = policy.anthropic_thinking_control
 let request_policy_pricing_source policy = policy.pricing_source
+let request_policy_cache_default_ttl policy = policy.cache_default_ttl
 let request_policy_cache_session_wire policy = policy.cache_session_wire
 let request_policy_cache_session_header policy = policy.cache_session_header
 let request_policy_supports_provider_routing_filter policy =

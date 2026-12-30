@@ -456,6 +456,11 @@ val supports_deferred_tool_loading : t -> bool
     tool_reference results. True only on the direct Anthropic wire with an
     explicit model capability declaration. *)
 
+val bound_cache_default_ttl : t -> Types.cache_default_ttl option
+(** Read only the policy frozen for this exact provider and model. Later
+    catalog changes cannot supply a missing default. Explicit retention
+    and context-cache durations are separate request controls. *)
+
 val cache_write_lifetime : t -> Types.cache_write_lifetime
 (** The lifetime this request's cache writes keep: [One_hour] when
     [cache_extended_ttl] is set (the Anthropic body then writes [ttl = "1h"]

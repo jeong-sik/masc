@@ -293,7 +293,8 @@ let test_anthropic_cache_creation_breakdown () =
          }|})
   in
   match mixed.telemetry with
-  | Some { cache_write_breakdown = Some breakdown; _ } ->
+  | Some { cache_write_breakdown = Some breakdown; cache_write_lifetime; _ } ->
+      Alcotest.(check bool) "no single lifetime for mixed writes" true (Option.is_none cache_write_lifetime);
       Alcotest.(check int) "mixed 5m writes" 100 breakdown.provider_default_input_tokens;
       Alcotest.(check int) "mixed 1h writes" 200 breakdown.one_hour_input_tokens;
       Alcotest.(check int) "no 12h writes on Anthropic" 0 breakdown.twelve_hour_input_tokens
@@ -415,7 +416,7 @@ let test_pre_volatile_tail_breakpoint_with_system_and_outside_context () =
     resp_marked_indices
 ;;
 
-let test_anthropic_sse_stream_preserves_cache_write_lifetime () =
+let test_anthropic_sse_stream_preserves_mixed_writes () =
   let acc = Complete_stream_acc.create_stream_acc () in
   let feed event_type payload =
     Streaming.parse_sse_events (Some event_type) payload
@@ -438,9 +439,9 @@ let test_anthropic_sse_stream_preserves_cache_write_lifetime () =
     (match resp.telemetry with
      | Some t ->
        Alcotest.(check bool)
-         "Anthropic SSE stream preserves wire-reported 1h cache_write_lifetime"
+         "the 1h portion cannot stand for writes at both lifetimes"
          true
-         (t.cache_write_lifetime = Some Types.One_hour);
+         (Option.is_none t.cache_write_lifetime);
        (match t.cache_write_breakdown with
         | Some breakdown ->
           Alcotest.(check int) "Anthropic SSE 5m writes" 1024 breakdown.provider_default_input_tokens;
@@ -949,9 +950,9 @@ let () =
             `Quick
             test_archived_prefix_with_fresh_context
         ; Alcotest.test_case
-            "Anthropic SSE stream preserves wire-reported cache_write_lifetime"
+            "Anthropic SSE stream preserves mixed write buckets"
             `Quick
-            test_anthropic_sse_stream_preserves_cache_write_lifetime
+            test_anthropic_sse_stream_preserves_mixed_writes
         ; Alcotest.test_case
             "every policy sends it in place as user text"
             `Quick

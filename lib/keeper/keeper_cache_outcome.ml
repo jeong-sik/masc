@@ -31,6 +31,7 @@ let recorded_start (request : request) =
    that the input was saved or that the provider read any cache tokens. *)
 type observed_request =
   { facts : request
+  ; cache_default_ttl : Agent_core.Types.cache_default_ttl option
   ; capture : Prefix.t option
   }
 
@@ -62,6 +63,7 @@ let request_of_row ~turn_ref ~scope ~ended_at json : (observed_request, string) 
       ; cache_creation_tokens
       ; cache_read_tokens
       ; cache_write_lifetime
+      ; cache_default_ttl
       } ->
     let facts =
       { turn_ref
@@ -74,7 +76,7 @@ let request_of_row ~turn_ref ~scope ~ended_at json : (observed_request, string) 
       ; lifetime = cache_write_lifetime
       }
     in
-    Ok { facts; capture = request_capture }
+    Ok { facts; cache_default_ttl; capture = request_capture }
 ;;
 
 let read_row ~keeper (entry : Dated_jsonl.recent_entry) =
@@ -145,22 +147,26 @@ type phase =
 type walk =
   { walk_keeper : string
   ; walk_turn : Ids.Turn_ref.t
-  ; horizon_of : string -> float
   ; passed_over : int
   ; phase : phase
   }
 
-let start ~keeper ~turn_ref ~horizon_s =
+let start ~keeper ~turn_ref =
   { walk_keeper = keeper
   ; walk_turn = turn_ref
-  ; horizon_of = horizon_s
   ; passed_over = 0
   ; phase = Seeking_turn
   }
 ;;
 
-let seeking_from ~horizon_of first =
-  let horizon_s = horizon_of first.facts.runtime_id in
+let seeking_from first =
+  (* This bounds the lookup only. The elapsed-time verdict below always
+     uses the earlier request's own evidence, even if policy changed. *)
+  let horizon_s =
+    match first.cache_default_ttl with
+    | Some (Agent_core.Types.Ttl_seconds seconds) -> Float.max one_hour_s seconds
+    | Some Ttl_undeclared | None -> one_hour_s
+  in
   let anchor =
     match recorded_start first.facts with
     | Some start -> start
@@ -191,9 +197,9 @@ type after_first =
   | Search_earlier of seeking
   | First_ends_walk of walked
 
-let first_request_known ~horizon_of first =
+let first_request_known first =
   match first.facts.scope with
-  | Runtime_usage_scope.Per_request -> Search_earlier (seeking_from ~horizon_of first)
+  | Runtime_usage_scope.Per_request -> Search_earlier (seeking_from first)
   | Runtime_usage_scope.Turn_total
   | Runtime_usage_scope.Conversation_cumulative
   | Runtime_usage_scope.Usage_scope_unavailable ->
@@ -262,7 +268,7 @@ let visit walk entry =
       (* A row older than every row of the turn: [first] is its first
          request, and this row is the first candidate for the earlier one. *)
       | In_turn first ->
-        (match first_request_known ~horizon_of:walk.horizon_of first with
+        (match first_request_known first with
          | Search_earlier seeking -> seeking_earlier seeking ~row_turn ~row_ended_at kind
          | First_ends_walk walked -> Walked walked)
       | Seeking_earlier seeking -> seeking_earlier seeking ~row_turn ~row_ended_at kind
@@ -289,7 +295,7 @@ let conclude walk =
   | Walked walked -> walked
   | Seeking_turn -> Turn_absent
   | In_turn first ->
-    (match first_request_known ~horizon_of:walk.horizon_of first with
+    (match first_request_known first with
      | Search_earlier seeking -> nothing_earlier seeking
      | First_ends_walk walked -> walked)
   | Seeking_earlier seeking -> nothing_earlier seeking
@@ -323,26 +329,27 @@ let lifetime_check ~idle_s ~lifetime_s =
   else Undecided
 ;;
 
-let idle ~provider_default_s ~(earlier : request) ~(current : request) =
+let idle ~earlier ~current =
   let start (r : request) =
     match r.scope with
     | Runtime_usage_scope.Per_request -> recorded_start r
     | Turn_total | Conversation_cumulative | Usage_scope_unavailable -> None
   in
-  match start earlier, start current with
+  match start earlier.facts, start current.facts with
   | Some earlier_start, Some current_start ->
     let idle_s = current_start -. earlier_start in
     let declared lifetime_s =
       Lifetime_declared { lifetime_s; check = lifetime_check ~idle_s ~lifetime_s }
     in
     let lifetime =
-      match earlier.lifetime with
+      match earlier.facts.lifetime with
       | None -> Lifetime_unrecorded
       | Some Agent_core.Types.One_hour -> declared one_hour_s
       | Some Agent_core.Types.Provider_default ->
-        (match provider_default_s earlier.runtime_id with
-         | Ok lifetime_s -> declared lifetime_s
-         | Error unknown -> Provider_default_unknown unknown)
+        (match earlier.cache_default_ttl with
+         | Some (Agent_core.Types.Ttl_seconds seconds) -> declared seconds
+         | Some Ttl_undeclared -> Provider_default_unknown Default_undeclared
+         | None -> Lifetime_unrecorded)
     in
     Idle { idle_s; lifetime }
   | None, (Some _ | None) | Some _, None -> Start_unrecorded
@@ -350,7 +357,7 @@ let idle ~provider_default_s ~(earlier : request) ~(current : request) =
 
 (* The last request can be a different call on the same runtime. Only the
    matching committed reply archive can describe this observation. *)
-let snapshot_digests ~snapshot { facts; capture } =
+let snapshot_digests ~snapshot { facts; capture; _ } =
   let open Result.Syntax in
   let turn_ref = facts.turn_ref in
   let unread detail = Error (Snapshot_unread { turn_ref; detail }) in
@@ -397,7 +404,7 @@ let compare_prefix ~snapshot ~earlier ~current =
     (match pair with Ok prefix -> prefix | Error reason -> Not_compared reason)
 ;;
 
-let reading_of_walk walk ~provider_default_s ~snapshot =
+let reading_of_walk walk ~snapshot =
   let outcome =
     match conclude walk with
     | Turn_absent -> Turn_not_in_ledger
@@ -419,7 +426,7 @@ let reading_of_walk walk ~provider_default_s ~snapshot =
         ; earlier =
             Earlier
               { request = request.facts
-              ; idle = idle ~provider_default_s ~earlier:request.facts ~current:first.facts
+              ; idle = idle ~earlier:request ~current:first
               ; prefix
               }
         }
@@ -474,14 +481,7 @@ let walk_ledger store walk ~born_at ~until =
   Result.map (fun () -> !walk) (read_days (day_start until))
 ;;
 
-let read ~config ~keeper ~turn_ref ~born_at ~provider_default_s =
-  (* A runtime whose default is not known is searched for an hour back: the
-     longest lifetime a request can name. *)
-  let horizon_s runtime_id =
-    match provider_default_s runtime_id with
-    | Ok lifetime_s -> Float.max one_hour_s lifetime_s
-    | Error (Default_undeclared | Runtime_inactive) -> one_hour_s
-  in
+let read ~config ~keeper ~turn_ref ~born_at =
   let snapshot turn_ref =
     Snapshot.read_manifest ~config ~keeper ~turn_ref
     |> Result.map snapshot_view
@@ -490,7 +490,7 @@ let read ~config ~keeper ~turn_ref ~born_at ~provider_default_s =
   (* A failed retry can land after the last archive, even on another day. *)
   let until = Time_compat.now () in
   let store = Cost_ledger.store_of_base_path ~base_path:config.Workspace.base_path in
-  match walk_ledger store (start ~keeper ~turn_ref ~horizon_s) ~born_at ~until with
+  match walk_ledger store (start ~keeper ~turn_ref) ~born_at ~until with
   | Error error -> Error (Ledger_unreadable error)
-  | Ok walk -> Ok (reading_of_walk walk ~provider_default_s ~snapshot)
+  | Ok walk -> Ok (reading_of_walk walk ~snapshot)
 ;;

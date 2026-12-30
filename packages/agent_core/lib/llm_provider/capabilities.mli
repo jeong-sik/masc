@@ -453,6 +453,10 @@ val request_policy_pricing_source : request_policy -> Pricing.source
 (** The same captured catalog and provider authority used for this request's
     model policy, including unknown rates and selected bare-row permissions. *)
 
+val request_policy_cache_default_ttl : request_policy -> Types.cache_default_ttl option
+(** The resolved provider row's declared default or its explicit absence.
+    An unresolved provider or an anonymous wire has no row. *)
+
 val request_policy_cache_session_wire : request_policy -> cache_session_wire
 (** The prompt-cache session routing wire field declared by the selected
     provider entry, or {!No_cache_session_wire} when undeclared or anonymous. *)

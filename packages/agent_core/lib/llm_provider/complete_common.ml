@@ -172,7 +172,27 @@ let patch_telemetry
   let model = if String.trim resp.model = "" then config.model_id else resp.model in
   let caps, capability_source = resolve_capabilities_for_config config in
   let ctx_window = Provider_config.context_window config in
-  let cache_write_lifetime = Some (Provider_config.cache_write_lifetime config) in
+  let cache_write_lifetime =
+    let requested =
+      match config.prompt_cache_retention, config.explicit_context_cache_ttl_s with
+      | None, None -> Some (Provider_config.cache_write_lifetime config)
+      | Some _, _ | None, Some _ -> None
+    in
+    match resp.telemetry with
+    | Some { cache_write_breakdown = Some _ as breakdown; reported_cache_usage; _ } ->
+      let total =
+        Option.bind reported_cache_usage (fun (usage : Types.reported_cache_usage) ->
+          usage.cache_creation_input_tokens)
+      in
+      Types.single_cache_write_lifetime ~total ~requested breakdown
+    | Some { cache_write_lifetime = Some _ as reported; _ } -> reported
+    | Some { cache_write_lifetime = None; _ } | None -> requested
+  in
+  let cache_default_ttl =
+    match cache_write_lifetime with
+    | Some Types.Provider_default -> Provider_config.bound_cache_default_ttl config
+    | Some Types.One_hour | None -> None
+  in
   let canonical = Some config.model_id in
   let reasoning_source =
     match Reasoning_dialect.reasoning_source_for_provider_config config with
@@ -191,10 +211,8 @@ let patch_telemetry
         ; reasoning_source
         ; reasoning_prefix
         ; effective_context_window = ctx_window
-        ; cache_write_lifetime =
-            (match t.cache_write_lifetime with
-             | Some _ as reported -> reported
-             | None -> cache_write_lifetime)
+        ; cache_write_lifetime
+        ; cache_default_ttl
         ; ttfrc_ms =
             (match ttfrc_ms with
              | Some _ as v -> v
@@ -214,6 +232,7 @@ let patch_telemetry
         ; reasoning_prefix
         ; effective_context_window = ctx_window
         ; cache_write_lifetime
+        ; cache_default_ttl
         ; ttfrc_ms
         ; prefill_ms
         }

@@ -418,6 +418,7 @@ let test_native_decode_rate_uses_current_field_only () =
     ; inline_content_replay = None
   ; response_replay = None
     ; effective_context_window = None
+    ; cache_default_ttl = None
     ; cache_write_lifetime = None
   ; reported_gateway_spend = None
   ; cache_write_breakdown = None
@@ -485,6 +486,7 @@ let test_timings_cache_fields_land_on_payload () =
     ; inline_content_replay = None
   ; response_replay = None
     ; effective_context_window = None
+    ; cache_default_ttl = None
     ; cache_write_lifetime = None
   ; reported_gateway_spend = None
   ; cache_write_breakdown = None
@@ -533,7 +535,40 @@ let test_a_request_row_names_its_cache_lifetime () =
   check string "a request row names the hour its request asked for" "one_hour"
     (string_field (row ~telemetry request) "cache_write_lifetime");
   check_null_field (row request) "cache_write_lifetime";
-  check_null_field (row ~telemetry Cost_ledger.Resolved_delta) "cache_write_lifetime"
+  let declared =
+    { telemetry with cache_write_lifetime = Some T.Provider_default
+                   ; cache_default_ttl = Some (T.Ttl_seconds 300.) }
+  in
+  List.iter
+    (fun scope ->
+       let aggregate = row ~telemetry:declared scope in
+       check_null_field aggregate "cache_write_lifetime";
+       check_absent_field aggregate "cache_default_ttl")
+    [ Cost_ledger.Resolved_delta; Raw_observation Turn_total
+    ; Raw_observation Conversation_cumulative; Raw_observation Usage_scope_unavailable
+    ; Resolved_attempt_delta
+        { routing_run_id = "route"; runtime_id = "runtime"; lane_attempt_index = 1; reading_index = 0 } ];
+  let writes regular hour extended rejected_fields =
+    let cache_write_breakdown =
+      Some { T.provider_default_input_tokens = regular; one_hour_input_tokens = hour
+           ; twelve_hour_input_tokens = extended; rejected_fields }
+    in
+    let reported_cache_usage : T.reported_cache_usage option =
+      Some { cache_creation_input_tokens = Some 6; cache_read_input_tokens = Some 3 }
+    in
+    row ~telemetry:{ declared with cache_write_breakdown; reported_cache_usage } request
+  in
+  check string "the whole reported write used one hour" "one_hour"
+    (string_field (writes 0 6 0 []) "cache_write_lifetime");
+  check_absent_field (writes 0 6 0 []) "cache_default_ttl";
+  List.iter
+    (fun payload ->
+       check_null_field payload "cache_write_lifetime";
+       check_absent_field payload "cache_default_ttl";
+       check int "mixed writes are still counted" 6 (int_field payload "cache_creation_tokens");
+       check int "reads are independent" 3 (int_field payload "cache_read_tokens"))
+    [ writes 1 5 0 []; writes 6 0 0 [ T.One_hour_bucket ]; writes 0 6 1 []
+    ; writes 0 0 6 []; writes 0 3 0 [] ]
 ;;
 
 let test_upstream_provider_lands_on_request_rows_only () =

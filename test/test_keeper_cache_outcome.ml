@@ -32,6 +32,7 @@ let row
       ?(runtime = runtime_a)
       ?latency_ms
       ?request_capture_id
+      ?cache_default_ttl
       ?lifetime
       ~turn
       ~at
@@ -41,6 +42,7 @@ let row
     { T.default_inference_telemetry with
       T.request_latency_ms = latency_ms
     ; cache_write_lifetime = lifetime
+    ; cache_default_ttl
     }
   in
   let json =
@@ -72,10 +74,6 @@ let row
 ;;
 
 let turn_ref turn = Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:turn
-let one_hour _runtime_id = 3600.0
-let claude_default runtime_id =
-  if String.equal runtime_id runtime_a then Ok 300.0 else Error Reading.Default_undeclared
-;;
 let user text = T.text_message T.User text
 
 (* A snapshot of a turn whose last request [runtime] answered: the digest of
@@ -107,14 +105,14 @@ let view ?(runtime = runtime_a) ?id ~turn ~system messages : Outcome.snapshot_vi
 let walk ~turn entries_oldest_first =
   List.fold_left
     Outcome.visit
-    (Outcome.start ~keeper ~turn_ref:(turn_ref turn) ~horizon_s:one_hour)
+    (Outcome.start ~keeper ~turn_ref:(turn_ref turn))
     (List.rev entries_oldest_first)
 ;;
 
 let parsed rows = List.map (fun json -> Dated_jsonl.Parsed json) rows
 
 let reading ?(snapshot = fun _ -> Error "no snapshot") walk =
-  Outcome.reading_of_walk walk ~provider_default_s:claude_default ~snapshot
+  Outcome.reading_of_walk walk ~snapshot
 ;;
 
 let rec member path json =
@@ -141,7 +139,8 @@ let check_json label expected path reading =
    Keeper's request on A. *)
 let fallback_turns =
   [ row ~turn:100 ~at:20 ~request_capture_id:(capture 1) ~latency_ms:20_000 ~lifetime:provider_default request_row
-  ; row ~turn:100 ~at:40 ~request_capture_id:(capture 2) ~latency_ms:15_000 ~lifetime:provider_default request_row
+  ; row ~turn:100 ~at:40 ~request_capture_id:(capture 2) ~latency_ms:15_000
+      ~lifetime:provider_default ~cache_default_ttl:(T.Ttl_seconds 300.) request_row
   ; row ~turn:100 ~at:41 Cost_ledger.Resolved_delta
   ; row ~turn:101 ~at:300 ~runtime:runtime_b ~latency_ms:10_000 request_row
   ; row ~turn:101 ~at:301 Cost_ledger.Resolved_delta
@@ -174,7 +173,7 @@ let test_the_earlier_request_is_the_same_runtimes () =
     [ "outcome"; "earlier"; "request"; "ended_at" ] reading;
   check_json "idle from start to start" (`Float 380.)
     [ "outcome"; "earlier"; "idle"; "idle_s" ] reading;
-  check_json "the provider default the catalog declares" (`Float 300.)
+  check_json "the provider default the earlier request recorded" (`Float 300.)
     [ "outcome"; "earlier"; "idle"; "lifetime"; "lifetime_s" ] reading;
   check_json "outlived" (`String "outlived")
     [ "outcome"; "earlier"; "idle"; "lifetime"; "check" ] reading;
@@ -286,34 +285,53 @@ let test_the_lifetime_check_allows_the_clock_second () =
   check_at 299. "within"
 ;;
 
-let test_an_inactive_runtime_leaves_its_default_unknown () =
-  let request ~at : Reading.request =
-    { Reading.turn_ref = turn_ref 1
-    ; runtime_id = runtime_b
-    ; scope = Runtime_usage_scope.Per_request
-    ; ended_at = t0 +. at
-    ; latency_ms = Some 1_000
-    ; cache_read_tokens = None
-    ; cache_creation_tokens = None
-    ; lifetime = Some provider_default
-    }
+let test_lifetime_belongs_to_the_earlier_request () =
+  let previous ?cache_default_ttl ?(lifetime = provider_default) () =
+    row ~turn:1 ~at:10 ~latency_ms:1_000 ~lifetime ?cache_default_ttl request_row
   in
-  let lifetime =
-    match
-      Outcome.idle
-        ~provider_default_s:(fun _ -> Error Reading.Runtime_inactive)
-        ~earlier:(request ~at:10.)
-        ~current:(request ~at:400.)
-    with
-    | Reading.Start_unrecorded -> "start unrecorded"
-    | Reading.Idle { lifetime = Reading.Lifetime_unrecorded; _ } -> "unrecorded"
-    | Reading.Idle { lifetime = Reading.Provider_default_unknown Reading.Default_undeclared; _ }
-      -> "undeclared"
-    | Reading.Idle { lifetime = Reading.Provider_default_unknown Reading.Runtime_inactive; _ }
-      -> "runtime inactive"
-    | Reading.Idle { lifetime = Reading.Lifetime_declared _; _ } -> "declared"
+  let idle ?(at = 400) previous =
+    let current =
+      row ~turn:2 ~at ~latency_ms:1_000 ~lifetime:provider_default
+        ~cache_default_ttl:(T.Ttl_seconds 7_200.) request_row
+    in
+    let rows = [ previous; row ~turn:1 ~at:11 Cost_ledger.Resolved_delta; current ] in
+    match (reading (walk ~turn:2 (parsed rows))).Reading.outcome with
+    | First_request { earlier = Earlier { request; idle; _ }; _ } ->
+      check (option int) "measured reads survive missing or invalid policy"
+        (Some 60) request.cache_read_tokens;
+      idle
+    | First_request { earlier = No_earlier_request _; _ }
+    | Turn_not_in_ledger | Ledger_row_unreadable _ | Not_per_request _ ->
+      fail "expected two observed requests"
   in
-  check string "not the catalog's silence" "runtime inactive" lifetime
+  let expected lifetime = Reading.Idle { idle_s = 390.; lifetime } in
+  let unrecorded label row =
+    check bool label true (idle row = expected Reading.Lifetime_unrecorded)
+  in
+  unrecorded "old rows cannot borrow a default from a newer request" (previous ());
+  let declared = previous ~cache_default_ttl:(T.Ttl_seconds 300.) () in
+  check bool "the old default outlived even though the new one is longer" true
+    (idle declared = expected (Reading.Lifetime_declared { lifetime_s = 300.; check = Outlived }));
+  check bool "an explicit hour needs no catalog" true
+    (idle (previous ~lifetime:T.One_hour ~cache_default_ttl:(T.Ttl_seconds 300.) ())
+     = expected (Reading.Lifetime_declared { lifetime_s = 3_600.; check = Within }));
+  check bool "observed absence of a declaration is distinct" true
+    (idle (previous ~cache_default_ttl:T.Ttl_undeclared ())
+     = expected (Reading.Provider_default_unknown Default_undeclared));
+  check bool "a longer recorded horizon can find a request past one hour" true
+    (idle ~at:4_000 declared
+     = Reading.Idle { idle_s = 3_990.; lifetime = Lifetime_declared { lifetime_s = 300.; check = Outlived } });
+  let bad ?(duplicate = false) ttl =
+    match declared with
+    | `Assoc fields ->
+      let key = "cache_default_ttl" in
+      `Assoc ((key, T.cache_default_ttl_to_yojson (T.Ttl_seconds ttl))
+              :: (if duplicate then fields else List.remove_assoc key fields))
+    | _ -> fail "expected a request row"
+  in
+  unrecorded "a duplicated duration is ambiguous" (bad ~duplicate:true 600.);
+  List.iter (fun seconds -> unrecorded "invalid duration" (bad seconds))
+    [ 0.; -1.; Float.nan; Float.infinity ]
 ;;
 
 let test_snapshots_compare_the_two_turns () =
@@ -531,8 +549,8 @@ let () =
     ; ( "outcome"
       , [ test_case "the lifetime check allows the clock second" `Quick
             test_the_lifetime_check_allows_the_clock_second
-        ; test_case "an inactive runtime leaves its default unknown" `Quick
-            test_an_inactive_runtime_leaves_its_default_unknown
+        ; test_case "use only the earlier request's captured lifetime" `Quick
+            test_lifetime_belongs_to_the_earlier_request
         ; test_case "snapshots compare the two turns" `Quick
             test_snapshots_compare_the_two_turns
         ] )

@@ -27,10 +27,9 @@ type walk
     meta keeps, and a rotation keeps that count running. So a row of a lower
     turn number, of any trace, means the turn has no row. *)
 
-val start : keeper:string -> turn_ref:Ids.Turn_ref.t -> horizon_s:(string -> float) -> walk
-(** [horizon_s runtime_id] is how far before the first request's start the
-    walk looks for an earlier request of that runtime. It must be at least
-    the longest lifetime such a request can ask for. *)
+val start : keeper:string -> turn_ref:Ids.Turn_ref.t -> walk
+(** Search at least one hour back, extended by a longer default recorded
+    on the first request. This is a search interval, not a lifetime claim. *)
 
 val visit : walk -> Dated_jsonl.recent_entry -> walk
 (** Rows must arrive newest first. A row that is not JSON, or that the
@@ -64,17 +63,8 @@ val snapshot_view : Keeper_provider_input_snapshot.manifest -> snapshot_view
 
 val lifetime_check : idle_s:float -> lifetime_s:float -> Keeper_cache_outcome_reading.lifetime_check
 
-val idle :
-  provider_default_s:(string -> (float, Keeper_cache_outcome_reading.default_unknown) result) ->
-  earlier:Keeper_cache_outcome_reading.request ->
-  current:Keeper_cache_outcome_reading.request ->
-  Keeper_cache_outcome_reading.idle
-(** [provider_default_s runtime_id] is the default lifetime the catalog
-    declares for the provider that answers [runtime_id]. *)
-
 val reading_of_walk :
   walk ->
-  provider_default_s:(string -> (float, Keeper_cache_outcome_reading.default_unknown) result) ->
   snapshot:(Ids.Turn_ref.t -> (snapshot_view, string) result) ->
   Keeper_cache_outcome_reading.reading
 (** A comparison requires two request-scope rows and a settled earlier turn.
@@ -92,7 +82,6 @@ val read :
   keeper:string ->
   turn_ref:Ids.Turn_ref.t ->
   born_at:float ->
-  provider_default_s:(string -> (float, Keeper_cache_outcome_reading.default_unknown) result) ->
   (Keeper_cache_outcome_reading.reading, read_error) result
 (** Walks the cost ledger from today back at most to the day the Keeper was
     created ([born_at]). A snapshot cannot bound later retries of its turn. *)

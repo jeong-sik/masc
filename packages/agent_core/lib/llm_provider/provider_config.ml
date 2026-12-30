@@ -438,6 +438,13 @@ let cache_write_lifetime (config : t) : Types.cache_write_lifetime =
   | false -> Types.Provider_default
 ;;
 
+let bound_cache_default_ttl (config : t) =
+  match config.prompt_cache_retention, config.explicit_context_cache_ttl_s with
+  | None, None ->
+    Option.bind (matching_request_policy config) Capabilities.request_policy_cache_default_ttl
+  | Some _, _ | None, Some _ -> None
+;;
+
 let cache_session_wire (config : t) : Capabilities.cache_session_wire =
   let policy =
     match matching_request_policy config with

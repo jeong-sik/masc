@@ -247,6 +247,27 @@ describe('Proposal A+ Shell components', () => {
     }
   })
 
+  it('checks an already expired session once and finishes the sign-out command', async () => {
+    const session = makeSignedInSession()
+    authSession.value = session
+    navigate(ROUTE.workInbox)
+    const command = buildPaletteCommands(session).find(c => c.id === 'account:sign-out')!
+    const requests: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      requests.push(String(input))
+      return String(input) === '/health'
+        ? Response.json({ account_mode: 'Multi_account' })
+        : new Response(null, { status: 401 })
+    })
+    await command.run()
+    expect(requests.filter(path => path === '/auth/logout')).toHaveLength(1)
+    expect(requests.filter(path => path === '/auth/session')).toHaveLength(1)
+    expect(requests.filter(path => path === '/api/v1/auth/whoami')).toHaveLength(1)
+    expect(authSession.peek().kind).toBe('signed_out')
+    expect(shellToasts.peek().map(item => item.tone)).toEqual(['info'])
+    expect(currentRoute.value.workspace).toBe('account')
+  })
+
   it.each(['still signed in', 'workspace changed'])('does not announce a logout with an unconfirmed result: %s', async outcome => {
     const session = makeSignedInSession()
     authSession.value = session

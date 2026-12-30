@@ -1,6 +1,6 @@
 import { computed, signal } from '@preact/signals-react'
 import { authSession, isEpochCurrent, recheckAfterLogout, sessionEpoch } from '../core/auth'
-import { postLogout } from '../workspaces/account/wire'
+import { postLogout } from '../core/transport'
 import { pushShellToast } from './shell-state'
 
 const pending = signal<number | null>(null)

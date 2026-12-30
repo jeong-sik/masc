@@ -241,17 +241,18 @@ export async function checkWorldAccess({ page, origin, size, capture }) {
   assert.deepEqual(writes, [])
   console.info(size, 'World access', { visits, catalog, probes, resumed: waiting.approvalId, settingsOpenedSeparately: true })
 
-  // A successful logout POST has not yet confirmed the session is gone.
+  // Exercise both a successful logout and a cookie that has already expired.
   // Keep the verification pending, then observe the new gate and receipt.
   await switcher.click()
   await home.click()
   await approval.waitFor()
   await profile.waitFor()
   const checked = Promise.withResolvers()
+  const logoutStatus = size === 'desktop' ? 204 : 401
   let posted = false
   await page.route(on('/auth/logout'), route => {
     posted = true
-    return route.fulfill({ status: 204 })
+    return route.fulfill({ status: logoutStatus })
   })
   await page.route(on('/auth/session'), async route => {
     if (!posted) return route.fallback()
@@ -280,5 +281,5 @@ export async function checkWorldAccess({ page, origin, size, capture }) {
   await capture(page, size + '-world-logout')
   assert.deepEqual(writes, [['POST', '/auth/logout']])
   assert.deepEqual(unexpected, [])
-  console.info(size, 'Confirmed sign-out after one fixture POST', { writes })
+  console.info(size, 'Confirmed sign-out after one fixture POST', { writes, logoutStatus })
 }

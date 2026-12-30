@@ -74,6 +74,7 @@ export type AuthSession =
 
 const ACCOUNT_MARKER_STORAGE_KEY = 'masc.core.account_marker'
 export const SESSION_CSRF_HEADER = 'x-masc-csrf-token'
+export const SESSION_LOGOUT_PATH = '/auth/logout'
 const DEFAULT_BOOTSTRAP_TIMEOUT_MS = 12_000
 const RECHECK_COOLDOWN_MS = 5_000
 const DEFAULT_AUTH_METHODS: AuthMethods = Object.freeze({
@@ -853,7 +854,7 @@ export async function signOutDeniedSession(fetchImpl: typeof fetch = globalThis.
     const token = asNonEmptyString(body?.csrf_token)
     if (!probe.ok || !account || !token) return false
     if (account !== denied.lastAccountId) return finish(account)
-    const response = await fetchWithBootstrapTimeout(fetchImpl, resolveWorkspaceUrl('/auth/logout'), {
+    const response = await fetchWithBootstrapTimeout(fetchImpl, resolveWorkspaceUrl(SESSION_LOGOUT_PATH), {
       method: 'POST', credentials: 'same-origin', redirect: 'error',
       headers: { [SESSION_CSRF_HEADER]: token },
     }, DEFAULT_BOOTSTRAP_TIMEOUT_MS)

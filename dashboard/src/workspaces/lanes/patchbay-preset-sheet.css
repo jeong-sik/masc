@@ -11,7 +11,11 @@
   max-width: none;
   max-height: none;
   margin: 0;
-  padding: var(--sp-3);
+  padding:
+    calc(var(--sp-3) + env(safe-area-inset-top, 0px))
+    calc(var(--sp-3) + env(safe-area-inset-right, 0px))
+    calc(var(--sp-3) + env(safe-area-inset-bottom, 0px))
+    calc(var(--sp-3) + env(safe-area-inset-left, 0px));
   border: 0;
   background: transparent;
   color: var(--pb-ink);

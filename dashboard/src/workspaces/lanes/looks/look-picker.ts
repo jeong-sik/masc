@@ -35,11 +35,36 @@ export function dressOf(
 const TILE_PX = 168
 const GAP_PX = 12
 const EDGE_PX = 12
+const COMPACT_WIDTH_PX = 420
 
 /** As many side by side as the window has room for, and as many in each row as in the others. */
 function inARow(count: number, width: number): number {
-  const room = Math.max(1, Math.floor((width - 2 * EDGE_PX - GAP_PX) / (TILE_PX + GAP_PX)))
+  if (count <= 1) return 1
+  const room = width > 0 && width <= COMPACT_WIDTH_PX
+    ? 2
+    : Math.max(1, Math.floor((width - 2 * EDGE_PX - GAP_PX) / (TILE_PX + GAP_PX)))
   return Math.ceil(count / Math.ceil(count / room))
+}
+
+/** Bottom edge available to the dropdown, clearing `.ap-mobile-bar` and `.ap-main` safe-area padding. */
+function availableBottom(menu: HTMLElement, fallbackHeight: number): number {
+  let bottom = fallbackHeight
+  const main = menu.closest('.ap-main')
+  if (main !== null) {
+    const rect = main.getBoundingClientRect()
+    if (rect.height > 0) {
+      const padBottom = Number.parseFloat(getComputedStyle(main).paddingBottom) || 0
+      bottom = Math.min(bottom, rect.bottom - padBottom)
+    }
+  }
+  const mobileBar = menu.ownerDocument.querySelector('.ap-mobile-bar')
+  if (mobileBar !== null) {
+    const rect = mobileBar.getBoundingClientRect()
+    if (rect.height > 0 && rect.top > 0) {
+      bottom = Math.min(bottom, rect.top)
+    }
+  }
+  return bottom
 }
 
 /** Scroll only the picker when focus returns to a tile below the fold. */
@@ -76,8 +101,10 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
   const [barWidth, setBarWidth] = useState<number | null>(null)
   const width = open ? viewportWidth.value : 0
   const height = open ? viewportHeight.value : 0
+  const measuredWidth = barWidth ?? width
   // CSS and arrow keys use the very same live column count.
-  const across = open ? inARow(IDS.length, barWidth ?? width) : null
+  const across = open ? inARow(IDS.length, measuredWidth) : null
+  const compact = open && measuredWidth > 0 && measuredWidth <= COMPACT_WIDTH_PX
   const shut = () => setOpen(false)
   const box = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
@@ -92,6 +119,7 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
     const menu = panel.current
     if (!open || !menu) return
     let bar: Element | null = null
+    const main = menu.closest('.ap-main')
     const place = () => {
       // The view bar can change size even with the window held still.
       // Measure the containing block, outside the entrance animation.
@@ -102,12 +130,14 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
       }
       setBarWidth(bar?.clientWidth || null)
       const top = bar ? bar.getBoundingClientRect().top + bar.clientTop : 0
-      menu.style.maxHeight = `${Math.max(0, height - top - menu.offsetTop - EDGE_PX)}px`
+      const bottom = availableBottom(menu, height)
+      menu.style.maxHeight = `${Math.max(0, bottom - top - menu.offsetTop - EDGE_PX)}px`
       const focused = document.activeElement
       if (focused instanceof HTMLButtonElement && menu.contains(focused)) revealTile(menu, focused)
     }
     const layout = new ResizeObserver(place)
     layout.observe(menu)
+    if (main) layout.observe(main)
     place()
     return () => layout.disconnect()
   }, [open, width, height, named, worn, failed])
@@ -196,6 +226,7 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
           ref=${panel}
           id=${panelId}
           className="lk-looks"
+          data-compact=${compact ? 'true' : undefined}
           role="group"
           aria-label="모습"
           style=${{ '--lk-in-a-row': across, '--lk-tile': `${TILE_PX}px`, '--lk-gap': `${GAP_PX}px`, '--lk-edge': `${EDGE_PX}px` }}

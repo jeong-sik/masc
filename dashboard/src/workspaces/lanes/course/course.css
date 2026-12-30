@@ -266,10 +266,10 @@
   .pc-deltas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pc-delta { padding-inline: var(--sp-2); }
 }
-:where(:root[data-mobile="true"]) .pc-part > label {
+:root[data-mobile="true"] .pc-part > label {
   min-height: var(--mobile-touch-target-min);
 }
-:where(:root[data-mobile="true"]) .pc-course .pc-menu .pb-btn {
+:root[data-mobile="true"] .pc-course .pc-menu .pb-btn {
   min-height: var(--mobile-touch-target-min);
 }
 @media (forced-colors: active) {

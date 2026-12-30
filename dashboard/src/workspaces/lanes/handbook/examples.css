@@ -152,6 +152,9 @@
     .row label, .row button { flex: 1 1 100%; }
     .records { gap: var(--sp-2); }
   }
+  @container pb-lessons (max-width: 420px) {
+    .split-example aside { grid-template-columns: minmax(0, 1fr); }
+  }
   @media (forced-colors: active) {
     button[aria-pressed="true"] {
       outline: 2px solid Highlight;

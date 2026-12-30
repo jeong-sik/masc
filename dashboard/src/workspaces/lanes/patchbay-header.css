@@ -68,7 +68,11 @@
   position: fixed;
   inset: 0;
   z-index: var(--z-modal);
-  padding: var(--sp-3) var(--sp-4);
+  padding:
+    calc(var(--sp-3) + env(safe-area-inset-top, 0px))
+    calc(var(--sp-4) + env(safe-area-inset-right, 0px))
+    calc(var(--sp-3) + env(safe-area-inset-bottom, 0px))
+    calc(var(--sp-4) + env(safe-area-inset-left, 0px));
   overflow: auto;
   background: var(--pb-chassis-bg);
 }

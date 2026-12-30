@@ -208,6 +208,7 @@
   .db-flow > header {
     flex-wrap: nowrap;
     white-space: nowrap;
+    overflow-x: auto;
     gap: var(--sp-1);
   }
 

@@ -14,8 +14,9 @@ vi.mock('../../../flow-views/catalogue', () => ({
   LOOKS: Object.fromEntries(NAMES.map((name) => [name, { name, order: { label: name }, ground: 'black', ink: 'white', accent: 'gold', load: vi.fn() }])),
 }))
 const { LookPicker } = await import('./look-picker')
-const { viewportWidth } = await import('../../../shell/shell-state')
+const { viewportHeight, viewportWidth } = await import('../../../shell/shell-state')
 const widthBefore = viewportWidth.peek()
+const heightBefore = viewportHeight.peek()
 
 const wore = vi.fn()
 /** The Lanes screen, as far as the picker knows it. */
@@ -32,7 +33,7 @@ const key = (name: string) => fireEvent.keyDown(document.activeElement ?? docume
 const press = (on: Element) => { fireEvent.pointerDown(on); fireEvent.click(on) }
 
 describe('LookPicker', () => {
-  afterEach(() => { cleanup(); wore.mockClear(); viewportWidth.value = widthBefore })
+  afterEach(() => { cleanup(); wore.mockClear(); viewportWidth.value = widthBefore; viewportHeight.value = heightBefore })
 
   it('wears each look that is pressed and stays open, until a press elsewhere', () => {
     render(h(Bar, {}))
@@ -153,5 +154,47 @@ describe('LookPicker', () => {
     key('Escape')
     expect(isOpen()).toBe(false)
     expect(document.activeElement).toBe(bar())
+  })
+
+  it('uses a two-up fluid grid at phone widths (<= 420px) and switches back above 420px', () => {
+    viewportWidth.value = 360
+    render(h(Bar, {}))
+    press(screen.getByRole('button', { name: '그림 선택' }))
+    const menu = screen.getByRole('group', { name: '모습' })
+    expect(menu.dataset.compact).toBe('true')
+    expect(menu.style.getPropertyValue('--lk-in-a-row')).toBe('2')
+    key('Home')
+    expect(document.activeElement).toBe(tile('one'))
+    key('ArrowDown')
+    expect(document.activeElement).toBe(tile('three'))
+
+    act(() => { viewportWidth.value = 390 })
+    expect(menu.dataset.compact).toBe('true')
+    expect(menu.style.getPropertyValue('--lk-in-a-row')).toBe('2')
+
+    act(() => { viewportWidth.value = 546 })
+    expect(menu.dataset.compact).toBeUndefined()
+    expect(menu.style.getPropertyValue('--lk-in-a-row')).toBe('2')
+  })
+
+  it('clamps dropdown maxHeight against .ap-main bottom and .ap-mobile-bar rather than raw viewportHeight', () => {
+    viewportWidth.value = 390
+    viewportHeight.value = 844
+    const { container } = render(h('div', { className: 'ap-shell' },
+      h('main', { className: 'ap-main', style: { paddingBottom: '20px' } }, h(Bar, {})),
+      h('nav', { className: 'ap-mobile-bar' }),
+    ))
+    const main = container.querySelector('.ap-main')!
+    const mobileBar = container.querySelector('.ap-mobile-bar')!
+    vi.spyOn(main, 'getBoundingClientRect').mockReturnValue({
+      top: 56, bottom: 760, left: 0, right: 390, width: 390, height: 704, x: 0, y: 56, toJSON: () => ({}),
+    })
+    vi.spyOn(mobileBar, 'getBoundingClientRect').mockReturnValue({
+      top: 760, bottom: 844, left: 0, right: 390, width: 390, height: 84, x: 0, y: 760, toJSON: () => ({}),
+    })
+    press(screen.getByRole('button', { name: '그림 선택' }))
+    const menu = screen.getByRole('group', { name: '모습' })
+    // bottom = min(844, 760 - 20, 760) = 740; top = 0, offsetTop = 0, EDGE_PX = 12 => 728px
+    expect(menu.style.maxHeight).toBe('728px')
   })
 })

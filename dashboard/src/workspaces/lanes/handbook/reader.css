@@ -294,8 +294,13 @@
 }
 
 :root[data-mobile="true"] :is(.pb-manual-sheet > .pb-header-line .pb-btn, .pb-book .pb-btn) {
+  height: auto;
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;
+}
+
+:root[data-mobile="true"] .pb-manual-sheet > .pb-header-line .pb-btn {
+  padding-inline: var(--sp-3);
 }
 
 @media (forced-colors: active) {

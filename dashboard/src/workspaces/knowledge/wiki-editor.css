@@ -88,6 +88,7 @@
 
 .kn-editor-preview-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
@@ -375,8 +376,10 @@
 
 .kn-slash-menu-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: var(--sp-1) var(--sp-2);
   font-size: var(--fs-11);
   font-weight: 600;
   color: var(--fg-3);
@@ -439,6 +442,7 @@
 
 .kn-upload-queue-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
@@ -794,6 +798,7 @@
 
 .kn-import-panel-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);

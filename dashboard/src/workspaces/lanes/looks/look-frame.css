@@ -114,7 +114,7 @@
   align-items: flex-start;
   gap: var(--sp-2);
   min-width: 0;
-  max-width: 480px;
+  max-width: min(480px, calc(100% - 24px));
 }
 
 .lk-card:focus-visible {

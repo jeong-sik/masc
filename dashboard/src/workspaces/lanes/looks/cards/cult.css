@@ -136,8 +136,8 @@
   position: relative;
   flex: none;
   min-height: 60px;
-  margin: calc(var(--sp-5) * -1) calc(var(--sp-5) * -1) 26px;
-  padding: 18px var(--sp-5) 8px;
+  margin: calc(var(--lk-card-pad) * -1) calc(var(--lk-card-pad) * -1) 26px;
+  padding: 18px var(--lk-card-pad) 8px;
   background: radial-gradient(130% 90px at 22% 0, var(--light), transparent 80%), var(--wax);
 }
 

@@ -269,3 +269,7 @@
   .pb-flows-toggle { min-height: var(--mobile-touch-target-min, 44px); }
   .pb-cable-strip .pb-seg-item { min-height: 36px; }
 }
+
+:root[data-mobile="true"] .pb-cable-strip .pb-seg-item {
+  min-height: var(--mobile-touch-target-min);
+}

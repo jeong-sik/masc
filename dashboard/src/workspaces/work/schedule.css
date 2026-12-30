@@ -716,7 +716,11 @@
   inset: 0;
   display: grid;
   place-items: center;
-  padding: var(--sp-4);
+  padding:
+    calc(var(--sp-4) + env(safe-area-inset-top, 0px))
+    calc(var(--sp-4) + env(safe-area-inset-right, 0px))
+    calc(var(--sp-4) + env(safe-area-inset-bottom, 0px))
+    calc(var(--sp-4) + env(safe-area-inset-left, 0px));
   background: var(--dialog-overlay-bg);
 }
 

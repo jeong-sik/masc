@@ -236,7 +236,7 @@
 
 .dpv-dialog {
   width: min(1040px, 100%);
-  height: min(92vh, 920px);
+  height: min(92dvh, 920px);
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-lg);
@@ -418,8 +418,35 @@
 }
 
 /* Mobile touch-target & responsive drawer stacking */
-.ap-shell[data-mobile="true"] .dpv-btn {
+:root[data-mobile="true"] .dpv-overlay {
+  padding: 0;
+}
+
+:root[data-mobile="true"] .dpv-dialog {
+  width: 100%;
+  height: 100dvh;
+  border-radius: 0;
+  padding:
+    env(safe-area-inset-top, 0px)
+    env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px)
+    env(safe-area-inset-left, 0px);
+  box-sizing: border-box;
+}
+
+:root[data-mobile="true"] .dpv-btn {
   min-height: var(--mobile-touch-target-min);
+}
+
+:root[data-mobile="true"] .dpv-modal-workspace {
+  flex-direction: column;
+}
+
+:root[data-mobile="true"] .dpv-text-drawer {
+  flex: 0 0 40%;
+  max-width: 100%;
+  border-left: none;
+  border-top: 1px solid var(--color-border-divider);
 }
 
 @media (max-width: 720px) {
@@ -429,8 +456,14 @@
 
   .dpv-dialog {
     width: 100%;
-    height: 100vh;
+    height: 100dvh;
     border-radius: 0;
+    padding:
+      env(safe-area-inset-top, 0px)
+      env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px)
+      env(safe-area-inset-left, 0px);
+    box-sizing: border-box;
   }
 
   .dpv-btn {

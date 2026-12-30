@@ -374,28 +374,24 @@ describe('artifact-drafts API helpers & decoders', () => {
       actor: 'operator',
       at: '2026-12-02T01:10:00Z',
     }
-    const okFetch = vi.fn<typeof fetch>(async () =>
-      new Response(
-        JSON.stringify({
-          status: 'exported',
-          format: 'docx',
-          draft_revision: 2,
-          attachment: {
-            id: attId,
-            attachment_id: attId,
-            sha256: 'f'.repeat(64),
-            url: `/api/v1/attachments/${attId}`,
-            mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            kind: 'document',
-            bytes: 12345,
-            filename: 'spec-r2.docx',
-          },
-          export: receipt,
-          exports: [receipt],
-        }),
-        { status: 201, headers: { 'Content-Type': 'application/json' } },
-      ),
-    )
+    const answer = (export_id: string) => ({
+      status: 'exported', target, export_id, format: 'docx', draft_revision: 2,
+      attachment: {
+        id: attId, attachment_id: attId, sha256: 'f'.repeat(64), url: `/api/v1/attachments/${attId}`,
+        mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        kind: 'document', bytes: 12345, filename: 'spec-r2.docx', width: null, height: null,
+        created_at_unix: 1733101560, origin: 'tool_capture', retention: 'durable',
+      },
+      export: receipt, exports: [receipt],
+    })
+    const seen: string[] = []
+    const replyWith = (change: (row: ReturnType<typeof answer>) => unknown, status = 201): typeof fetch =>
+      vi.fn<typeof fetch>(async (_input, init) => {
+        const { export_id } = JSON.parse(String(init?.body)) as { export_id: string }
+        seen.push(export_id)
+        return Response.json(change(answer(export_id)), { status })
+      })
+    const okFetch = replyWith(row => row)
 
     const exported = await exportArtifactDraft(
       ART_ID,
@@ -410,6 +406,33 @@ describe('artifact-drafts API helpers & decoders', () => {
         expect(exported.value.exports).toEqual([receipt])
       }
     }
+
+    const attempts = [
+      replyWith(row => row, 200),
+      replyWith(row => ({ ...row, export_id: seen[0] })),
+      replyWith(row => ({ ...row, target: { ...target, generation: generateUuidV7() } })),
+      replyWith(row => ({ ...row, target: { ...target, artifact_id: `artifact-${'b'.repeat(32)}` } })),
+      replyWith(row => ({ ...row, draft_revision: 1 })),
+      replyWith(row => ({ ...row, format: 'pdf' })),
+      replyWith(row => ({ ...row, attachment: { ...row.attachment, mime_type: 'application/pdf' } })),
+      replyWith(row => ({ ...row, attachment: { ...row.attachment, url: '/api/v1/attachments/unrelated' } })),
+      replyWith(row => ({ ...row, attachment: { ...row.attachment, sha256: 'a'.repeat(64) } })),
+      replyWith(row => ({ ...row, export: { ...receipt, attachment: 'att_' + 'a'.repeat(64) } })),
+      replyWith(row => ({ ...row, exports: [] })),
+      replyWith(row => ({ ...row, exports: [receipt, { ...receipt, actor: 'someone else' }] })),
+      replyWith(row => ({ ...row, error: 'not stored' })),
+    ]
+    for (const fetchImpl of attempts) {
+      const result = await exportArtifactDraft(ART_ID, { target, format: 'docx', draft_revision: 2 }, { fetchImpl })
+      expect(result.ok).toBe(false)
+    }
+    const opaque = await exportArtifactDraft(ART_ID, { target, format: 'docx', draft_revision: 2 }, {
+      fetchImpl: replyWith(row => ({
+        ...row, attachment: { ...row.attachment, mime_type: 'application/octet-stream', filename: 'capture.bin' },
+      })),
+    })
+    expect(opaque).toMatchObject({ ok: true, value: { status: 'exported', export: receipt } })
+    expect(new Set(seen).size).toBe(attempts.length + 2)
 
     const cases: Array<[number, Record<string, unknown>, string]> = [
       [422, { code: 'no_table', error: '표 블록이 없습니다' }, 'no_table'],

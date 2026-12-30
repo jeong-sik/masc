@@ -411,15 +411,21 @@ function dimension(value: unknown): value is number | null {
   return value === null || (typeof value === 'number' && Number.isSafeInteger(value) && value > 0)
 }
 
-/** Unlike a history reference, a new receipt needs a complete stored record.
- * Deduplication can preserve a previous name and origin for these bytes. */
 function uploadReceipt(body: unknown, uploadId: string, size: number): AttachmentRef | null {
   if (!isRecord(body) || body.ok !== true || body.upload_id !== uploadId || 'error' in body
-    || 'error_code' in body || 'success' in body || !isRecord(body.data)) return null
-  const data = body.data
+    || 'error_code' in body || 'success' in body) return null
+  const stored = decodeStoredAttachment(body.data)
+  return stored && stored.bytes === size ? stored : null
+}
+
+/** Unlike a history reference, a new receipt needs a complete stored record.
+ * Deduplication can preserve a previous name and origin for these bytes. */
+export function decodeStoredAttachment(data: unknown): AttachmentRef | null {
+  if (!isRecord(data)) return null
+  const size = data.bytes
   if (!isWorkspaceAttachmentId(data.id) || !isWorkspaceMediaSha256(data.sha256) || data.id !== `att_${data.sha256}`
     || data.attachment_id !== data.id || data.url !== attachmentUrlForId(data.id)
-    || !Number.isSafeInteger(size) || size < 1 || data.bytes !== size
+    || typeof size !== 'number' || !Number.isSafeInteger(size) || size < 1
     || data.retention !== 'durable' || !isNonBlank(data.mime_type)
     || !dimension(data.width) || !dimension(data.height)
     || !(data.filename === null || isNonBlank(data.filename))

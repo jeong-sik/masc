@@ -23,17 +23,19 @@
   min-height: 32px;
   font: inherit;
   padding: var(--sp-1) var(--sp-2);
-  color: var(--fg-1);
-  background: var(--bg-2);
-  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-sm);
 }
-.ct-cable-history :is(input, select) {
-  border-color: var(--input-edge-border);
+.ct-cable-history .pb-history-search :is(input, select) {
+  border: 1px solid var(--input-edge-border);
   background: var(--input-bg);
   color: var(--input-fg);
 }
-.ct-cable-history .pb-btn { cursor: pointer; }
+.ct-cable-history .pb-btn {
+  border: 1px solid var(--line-quiet);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  cursor: pointer;
+}
 .ct-cable-history .pb-btn:disabled { opacity: .55; cursor: default; }
 .ct-cable-history .pb-btn:not(:disabled):hover { background: var(--ct-wash); }
 .ct-cable-history :is(button, input, select):focus-visible { outline: 2px solid var(--focus); }

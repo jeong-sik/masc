@@ -54,7 +54,6 @@
   width: 100%;
   min-height: 4rem;
   resize: vertical;
-  color: var(--fg-1);
   font-family: var(--font-mono);
   box-sizing: border-box;
 }

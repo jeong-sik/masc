@@ -28,7 +28,7 @@ import { say } from '../models/words'
 import { KeeperConfigComparison } from './keeper-config-comparison'
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { failedAction, type KeeperActionNotice } from './keeper-lifecycle-feedback'
+import { actionNotice, clearFailureNotice, failedAction, type KeeperActionNotice } from './keeper-lifecycle-feedback'
 import { KeeperCheckpointActions } from './checkpoint-actions'
 import {
   canAccessKeeperChat,
@@ -639,12 +639,15 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
         ? clearKeeperHistoryAction(keeperName, 'operator_debug_companion_clear')
         : resetKeeperAction(keeperName)).catch(() => undefined)
     if (!current()) return
-    if (result?.ok && result.value.kind === 'applied') {
-      setContextStatus({ tone: 'success', text: clear ? '컨텍스트가 초기화되었습니다.' : 'Keeper 리셋이 완료되었습니다.' })
+    if (result?.ok && (result.value.kind === 'applied' || result.value.kind === 'unreadable_checkpoint_removed')) {
+      setContextStatus(result.value.kind === 'applied'
+        ? { tone: 'success', text: clear ? '컨텍스트가 초기화되었습니다.' : 'Keeper 리셋이 완료되었습니다.' }
+        : actionNotice(label, result.value))
       selectedTurnRefRef.current = null
       setSelectedTurnRef(null)
     } else {
-      const notice = failedAction(label, result?.ok === false ? result.error : undefined)
+      const error = result?.ok === false ? result.error : undefined
+      const notice = clear ? clearFailureNotice(label, keeperName, error) : failedAction(label, error)
       setContextStatus(notice)
       if (notice.tone === 'bad') return
     }

@@ -25,18 +25,22 @@ val handle_keeper_lifecycle_post :
     contract: the body carries the TOML-level settings and a changed keeper is
     intentionally stopped and restarted by that contract. All actions check
     an optional [expected_workspace] before dispatch. A missing body is
-    represented by the empty string and is allowed except for clear. *)
+    represented by the empty string and is allowed except for clear.
+    A failed clear carries the tool's [effect_disposition]. Failure after
+    work began or when the result is unknown returns HTTP 500. *)
 
 type lifecycle_outcome =
   | Succeeded
   | Already_live
   | Already_absent
   | Rejected of string
+  | Clear_unconfirmed
+  | Clear_incomplete
   | Dispatch_none
   | Persist_failed of string
-(** Outcome of a lifecycle action. The failing variants carry the sentence the
-    caller was given; the same value goes to the HTTP response, so the log and
-    the response cannot drift. Three gates answer [Rejected] — operator-paused
+(** Outcome of a lifecycle action. A partial clear has a distinct log label
+    without the possibly private error payload.
+    Three gates answer [Rejected] — operator-paused
     meta, a paused registry lane, and the dispatched tool's own error — and
     they are indistinguishable without the payload. *)
 

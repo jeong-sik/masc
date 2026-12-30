@@ -588,8 +588,28 @@ let test_keeper_lifecycle_wire_codecs () =
   confirmed Keeper_boot Already_live live;
   confirmed Keeper_boot Applied ["detail", `String "booted"];
   confirmed Keeper_up Applied ["detail", `Assoc []];
-  confirmed (Keeper_clear { reason = "new"; preserve_system_prompt = true })
-    Applied ["detail", `String "cleared"];
+  let clear = Keeper_clear { reason = "new"; preserve_system_prompt = true } in
+  let cleared =
+    [ "name", `String "alpha"; "reason", `String "new"; "official_client_session_cleared", `Bool true;
+      "writers_kept", `List []; "checkpoint_found", `Bool true ]
+  in
+  let history = [ "preserve_system_prompt", `Bool true; "cleared_message_count", `Int 2 ] in
+  let removed =
+    [ "undecodable_checkpoint_removed",
+      `Assoc [ "checkpoint_path", `String "checkpoint"; "decode_error", `String "corrupt" ] ]
+  in
+  confirmed clear Applied [ "detail", `Assoc (cleared @ history) ];
+  confirmed clear Unreadable_checkpoint_removed [ "detail", `Assoc (cleared @ removed) ];
+  let replace key value fields = (key, value) :: List.remove_assoc key fields in
+  let complete = cleared @ history in
+  List.iter (fun detail -> rejects clear (receipt clear [ "detail", detail ]))
+    [ `String "cleared"; `Null; `Assoc []; `Assoc (complete @ removed);
+      `Assoc (replace "name" (`String "other") complete);
+      `Assoc (replace "reason" (`String "different") complete);
+      `Assoc (replace "cleared_message_count" (`Int (-1)) complete);
+      `Assoc (replace "checkpoint_found" (`Bool false) complete);
+      `Assoc (replace "official_client_session_cleared" (`Bool false) complete);
+      `Assoc (replace "preserve_system_prompt" (`Bool false) complete) ];
   confirmed Keeper_reset Applied [];
   confirmed Keeper_wakeup Applied ["signalled", `Bool true];
   confirmed Keeper_shutdown Already_absent ["already_absent", `Bool true];

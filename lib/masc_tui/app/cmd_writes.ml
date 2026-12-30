@@ -391,9 +391,13 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       say (Reply_board_delete { post_id; modal_submission_id; result })
   | Post_keeper_lifecycle { keeper; op; req_seq; modal_submission_id; _ } ->
       let refusal status =
-        if status = 400 && op = Wire_keeper_lifecycle.Keeper_up
-        then Some (Wire_keeper_lifecycle.decode_up_failure ~keeper)
-        else None
+        match op with
+        | Wire_keeper_lifecycle.Keeper_up when status = 400 ->
+            Some (Wire_keeper_lifecycle.decode_up_failure ~keeper)
+        | Keeper_clear _ when status = 400 || status = 500 ->
+            Some (Wire_keeper_lifecycle.decode_clear_failure ~keeper ~status)
+        | Keeper_boot | Keeper_shutdown | Keeper_reset | Keeper_up | Keeper_clear _
+        | Keeper_pause | Keeper_resume _ | Keeper_wakeup -> None
       in
       let result = read_refusals (Wire_keeper_lifecycle.decode_keeper_lifecycle_reply ~keeper ~op)
           ~refusal in

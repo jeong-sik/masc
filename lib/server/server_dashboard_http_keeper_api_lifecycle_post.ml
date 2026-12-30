@@ -14,9 +14,9 @@ let tool_detail_json body =
    [Rejected] (400) and [Dispatch_none] (500) are failures (Warn) — see
    docs/spec/18-log-severity-taxonomy.md.
 
-   The failing variants carry the sentence the caller was given, and that same
-   value is what [respond_error] sends, so the log and the HTTP response cannot
-   drift apart. Three different gates answer [Rejected] — operator-paused meta,
+   Clear errors after admission carry a separate outcome without copying
+   the checkpoint or the audit reason into the log line.
+   Three different gates answer [Rejected] — operator-paused meta,
    a paused registry lane, and the dispatched tool's own error — and without
    the payload the log said only [outcome=rejected], which is not enough to
    tell them apart after the response is gone. *)
@@ -25,6 +25,8 @@ type lifecycle_outcome =
   | Already_live
   | Already_absent
   | Rejected of string
+  | Clear_unconfirmed
+  | Clear_incomplete
   | Dispatch_none
   | Persist_failed of string
 
@@ -42,6 +44,8 @@ let lifecycle_log_line ~action ~name ~actor ~duration_ms outcome =
     | Already_live -> (Log.Info, "already_live", None)
     | Already_absent -> (Log.Info, "already_absent", None)
     | Rejected why -> (Log.Warn, "rejected", Some why)
+    | Clear_unconfirmed -> (Log.Warn, "clear_unconfirmed", None)
+    | Clear_incomplete -> (Log.Error, "clear_incomplete", None)
     | Dispatch_none -> (Log.Warn, "dispatch_none", None)
     | Persist_failed why -> (Log.Error, "persist_failed", Some why)
   in
@@ -283,6 +287,19 @@ let handle_keeper_lifecycle_post ~body_str ~sw ~clock ~(action : lifecycle_actio
           in
           Log.Server.emit level line
         in
+        let clear_failure ~message ~detail disposition =
+          let status, outcome =
+            match (disposition : Tool_result.failure_effect_disposition) with
+            | Proven_pre_effect -> `Bad_request, Rejected message
+            | Proven_post_effect -> `Internal_server_error, Clear_incomplete
+            | Effect_outcome_unknown -> `Internal_server_error, Clear_unconfirmed
+          in
+          log_lifecycle_result outcome;
+          Http.Response.json_value ~status ~request:req
+            (`Assoc [ "ok", `Bool false; "name", `String name; "action", `String action_wire;
+                      "effect_disposition", `String (Tool_result.failure_effect_disposition_to_string disposition);
+                      "error", `String message; "detail", detail ]) reqd
+        in
         Log.Server.info "keeper lifecycle %s name=%s actor=%s started"
           action_wire name agent_name;
         let boot_preflight =
@@ -430,10 +447,15 @@ let handle_keeper_lifecycle_post ~body_str ~sw ~clock ~(action : lifecycle_actio
            (match Keeper_tool_surface.dispatch
                      ~keeper_caller:(Server_auth_context.keeper_caller ())
                      keeper_ctx ~name:tool_name ~args with
-            | Some result when Tool_result.is_success result ->
+            | Some (Tool_result.Completed _ as result) ->
               (match action with
                | Lifecycle_boot | Lifecycle_clear ->
-                 let body = Tool_result.message result in
+                 let detail =
+                   match action with
+                   | Lifecycle_clear -> Tool_result.data result
+                   | Lifecycle_boot | Lifecycle_up | Lifecycle_shutdown | Lifecycle_reset ->
+                       tool_detail_json (Tool_result.message result)
+                 in
                  let post_action_result =
                    match action with
                    | Lifecycle_clear ->
@@ -454,14 +476,9 @@ let handle_keeper_lifecycle_post ~body_str ~sw ~clock ~(action : lifecycle_actio
                    | Lifecycle_boot | Lifecycle_up | Lifecycle_shutdown | Lifecycle_reset -> Ok ()
                  in
                  (match post_action_result with
-                  | Error msg ->
-                    log_lifecycle_result (Persist_failed msg);
-                    respond_error
-                      ~status:`Internal_server_error
-                      ~request:req
-                      ~ok:false
-                      reqd
-                      msg
+                  | Error message ->
+                    (* Only clear has a paused-state follow-up here. *)
+                    clear_failure ~message ~detail Tool_result.Proven_post_effect
                   | Ok () ->
                     log_lifecycle_result Succeeded;
                     Http.Response.json_value ~compress:true ~request:req
@@ -470,7 +487,7 @@ let handle_keeper_lifecycle_post ~body_str ~sw ~clock ~(action : lifecycle_actio
                            ("ok", `Bool true);
                            ("action", `String action_wire);
                            ("name", `String name);
-                           ("detail", tool_detail_json body);
+                           ("detail", detail);
                          ])
                       reqd)
                | Lifecycle_up | Lifecycle_shutdown | Lifecycle_reset ->
@@ -525,7 +542,14 @@ let handle_keeper_lifecycle_post ~body_str ~sw ~clock ~(action : lifecycle_actio
                          @ create_detail
                          @ shutdown_detail))
                       reqd))
-            | Some result ->
+            | Some (Tool_result.Failed { effect_disposition; _ } as result)
+              when action = Lifecycle_clear ->
+              clear_failure ~message:(Tool_result.message result) ~detail:(Tool_result.data result)
+                effect_disposition
+            | Some (Tool_result.Deferred _ as result) when action = Lifecycle_clear ->
+              clear_failure ~message:"The clear has not completed" ~detail:(Tool_result.data result)
+                Tool_result.Effect_outcome_unknown
+            | Some ((Tool_result.Failed _ | Tool_result.Deferred _) as result) ->
               let body = Tool_result.message result in
               log_lifecycle_result (Rejected body);
               Http.Response.json_value ~status:`Bad_request ~request:req

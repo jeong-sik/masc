@@ -2,7 +2,7 @@ import type { ApiError } from '../../core/transport'
 import { say } from '../models/words'
 import { failureOutcome } from '../runtime/write-outcome'
 import { keeperPhaseLabel } from './keeper-health'
-import type { KeeperReceipt } from './keeper-lifecycle-receipt'
+import { clearFailure, type KeeperReceipt } from './keeper-lifecycle-receipt'
 
 export type KeeperActionNotice = {
   readonly tone: 'success' | 'info' | 'warn' | 'bad'
@@ -17,12 +17,31 @@ export function failedAction(label: string, error?: ApiError): KeeperActionNotic
     `${label} unconfirmed · check the current state before trying again.`) }
 }
 
+export function clearFailureNotice(label: string, keeper: string, error?: ApiError): KeeperActionNotice {
+  if (!error || (error.status !== 400 && error.status !== 500)) return failedAction(label, error)
+  switch (clearFailure(error.body, error.status, keeper)) {
+    case 'refused':
+      return { tone: 'bad', text: say('대화 비우기 요청이 거절됐습니다.', 'The clear request was refused.') }
+    case 'session_cleared':
+      return { tone: 'warn', text: say('공식 클라이언트 세션을 삭제했습니다. 대화 기록 삭제 여부를 확인하세요.',
+        'Client session cleared. Check whether the conversation history was cleared.') }
+    case 'followup_failed':
+      return { tone: 'warn', text: say('메시지를 삭제했지만 후속 처리에 실패했습니다. 대화 기록을 확인하세요.',
+        'Messages cleared. Follow-up failed. Check conversation history.') }
+    case 'unconfirmed':
+      return failedAction(label)
+  }
+}
+
 export function actionNotice(label: string, result: KeeperReceipt): KeeperActionNotice {
   const notice = (tone: KeeperActionNotice['tone'], ko: string, en: string) =>
     ({ tone, text: `${label} · ${say(ko, en)}` })
   switch (result.kind) {
     case 'applied':
       return notice('success', '서버가 처리했습니다.', 'Applied.')
+    case 'unreadable_checkpoint_removed':
+      return notice('warn', '읽을 수 없는 체크포인트를 삭제했습니다. 보존 내용을 확인하세요.',
+        'Unreadable checkpoint removed. Check the retained context.')
     case 'already_live':
       return notice('info', '이미 실행 중이라 깨우기 신호를 보냈습니다.', 'Already running. Wake signal sent.')
     case 'already_absent':

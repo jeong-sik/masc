@@ -27,6 +27,11 @@ const partial = (id: string) => ({
   ...resume(id), ok: false, projection: 'committed_followup_failed', error: 'lane offline',
 })
 
+const history = {
+  name: 'alpha', reason: 'operator_debug_companion_clear', official_client_session_cleared: true,
+  preserve_system_prompt: false, cleared_message_count: 3, checkpoint_found: true, writers_kept: [],
+}
+
 describe('Keeper control receipts', () => {
   setUpKeeperScreens()
   beforeEach(() => {
@@ -139,13 +144,52 @@ describe('Keeper control receipts', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
+  it('rejects incomplete clear results and distinguishes removal of an unreadable checkpoint', () => {
+    const clear = (detail: unknown) => decodeKeeperReceipt({ action: 'clear', name: 'alpha', ok: true, detail },
+      200, 'alpha', { action: 'clear', reason: history.reason })
+    for (const detail of ['cleared', {}, null, { ...history, name: 'beta' }, { ...history, reason: 'other' },
+      { ...history, official_client_session_cleared: false }, { ...history, preserve_system_prompt: true },
+      { ...history, checkpoint_found: false }, { ...history, cleared_message_count: -1 }]) {
+      expect(() => clear(detail)).toThrow()
+    }
+    expect(clear({ name: 'alpha', reason: history.reason, official_client_session_cleared: true,
+      checkpoint_found: true, writers_kept: [],
+      undecodable_checkpoint_removed: { checkpoint_path: 'checkpoint', decode_error: 'corrupt' },
+    })).toEqual({ kind: 'unreadable_checkpoint_removed' })
+  })
+
+  it.each([
+    [400, 'proven_pre_effect', 'alpha', /거절/, 0],
+    [400, undefined, 'alpha', /결과 미확인/, 1],
+    [500, 'proven_post_effect', 'alpha', /메시지를 삭제했지만/, 1],
+    [500, 'effect_outcome_unknown', 'alpha', /공식 클라이언트 세션을 삭제/, 1],
+    [500, 'proven_post_effect', 'other', /결과 미확인/, 1],
+  ] as const)('refreshes after possible clear effects, without retrying (%s %s %s)', async (status, disposition, name, notice, count) => {
+    const write = vi.fn()
+    const refresh = vi.fn()
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      if (!String(input).endsWith('/clear')) return Response.json({}, { status: 404 })
+      write()
+      const detail = disposition === 'proven_pre_effect' ? { name } : { name, official_client_session_cleared: true }
+      return Response.json({ ok: false, name: 'alpha', action: 'clear', effect_disposition: disposition, error: 'failed', detail }, { status })
+    })
+    const view = render(html`<${KeeperDebugCompanion} keeperName="alpha" ownership=${{ kind: 'operator' }}
+      focusTurn=${{ turnRef: 'trace#1', tab: 'context', seq: 1 }} onMutated=${refresh}
+      onClose=${vi.fn()} onInspect=${vi.fn()} />`)
+    fireEvent.click(await view.findByRole('button', { name: 'Clear Context…' }))
+    fireEvent.click(await view.findByRole('button', { name: 'Clear Context 실행 확인' }))
+    await view.findByText(notice)
+    expect(refresh).toHaveBeenCalledTimes(count)
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+
   it.each(['clear', 'reset'] as const)('keeps %s unconfirmed until the intended Keeper answers', async action => {
     const requests: string[] = []
     const refresh = vi.fn()
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
       if (!String(input).endsWith(`/${action}`)) return Response.json({}, { status: 404 })
       requests.push(String(input))
-      return Response.json({ ok: true, action, name: requests.length === 1 ? 'beta' : 'alpha', detail: 'applied' })
+      return Response.json({ ok: true, action, name: requests.length === 1 ? 'beta' : 'alpha', detail: action === 'clear' ? history : 'applied' })
     })
     const view = render(html`<${KeeperDebugCompanion} keeperName="alpha" ownership=${{ kind: 'operator' }}
       focusTurn=${{ turnRef: 'trace#1', tab: 'context', seq: 1 }} onMutated=${refresh}

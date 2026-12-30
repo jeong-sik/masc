@@ -575,11 +575,15 @@ let end_conversation ~base_path ~(meta : Keeper_meta_contract.keeper_meta) ~hist
     The stores commit separately; no partial effect is reported as success. *)
 let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_result =
   match resolve_keeper_name_config ?judged_keeper ~config args with
-  | Error err -> tool_result_error ~class_:Tool_result.Workflow_rejection err
+  | Error err ->
+    keeper_clear_failure ~class_:Tool_result.Workflow_rejection
+      ~effect_disposition:Tool_result.Proven_pre_effect ~code:Tool_args.Precondition_failed
+      ~message:err []
   | Ok name ->
     let reason = String.trim (get_string args "reason" "") in
     if String.equal reason "" then
       tool_result_error_data ~class_:Tool_result.Policy_rejection
+        ~effect_disposition:Tool_result.Proven_pre_effect
         (validation_error_data "reason is required for masc_keeper_clear (audit trail)")
     else
     let preserve_system = get_bool args "preserve_system_prompt" false in

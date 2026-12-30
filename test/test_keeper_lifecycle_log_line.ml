@@ -82,6 +82,8 @@ let test_severity_follows_the_outcome () =
   check_level "already live is Info" Log.Info P.Already_live;
   check_level "already absent is Info" Log.Info P.Already_absent;
   check_level "a rejection is Warn" Log.Warn (P.Rejected "paused");
+  check_level "an unconfirmed clear is Warn" Log.Warn P.Clear_unconfirmed;
+  check_level "an incomplete clear is Error" Log.Error P.Clear_incomplete;
   check_level "a missing dispatch is Warn" Log.Warn P.Dispatch_none;
   check_level "a persist failure is Error" Log.Error (P.Persist_failed "io")
 

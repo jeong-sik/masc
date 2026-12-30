@@ -40,11 +40,19 @@ type keeper_lifecycle_reply =
   | Pause_committed of Keeper_state_machine_phase.phase option
   | Resume_committed of Keeper_state_machine_phase.phase
   | Projection_failed of string
+  | Clear_history_unconfirmed
+  | Clear_followup_failed
+  | Unreadable_checkpoint_removed
   | Rejected of string
 
 (** An up failure can follow a successful configuration write. *)
 val decode_up_failure :
   keeper:string -> Yojson.Safe.t -> (keeper_lifecycle_reply, string) result
+
+val decode_clear_failure :
+  keeper:string -> status:int -> Yojson.Safe.t -> (keeper_lifecycle_reply, string) result
+(** A refusal is distinct from a session already cleared or a clear whose
+    final record could not be written. *)
 
 val decode_keeper_lifecycle_reply :
   keeper:string -> op:keeper_lifecycle_op ->

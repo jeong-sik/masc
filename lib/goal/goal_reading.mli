@@ -22,6 +22,13 @@ val of_fields : Yojson.Safe.t -> (t, string) result
 (** Exactly one of [observed_value] (text) or [window] (quantity or
     unavailable reason). The caller validates the enclosing object. *)
 
+val restore : recorded_at:string -> Yojson.Safe.t -> (t, string) result
+(** Decode stored fields against the original recording time. Applies to
+    both the reported period and its retained baseline. *)
+
+val check_measure : Goal_measure.t -> t -> (unit, string) result
+(** Check a restored report against the criterion of the selected Goal. *)
+
 val check : recorded_at:string -> Goal_measure.t -> t -> (unit, string) result
 (** A window must name the exact unit of a quantity Goal and have ended
     by the instant at which the server recorded it. *)

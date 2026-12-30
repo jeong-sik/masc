@@ -149,21 +149,39 @@ let of_fields json =
   | Some _, None, _ | Some _, Some _, _ | None, None, _ ->
       Error "goal_measurement: supply either observed_value text or a window"
 
-let check ~recorded_at measure = function
+(* A snapshot, a verification observation and a replayed event must all
+   describe a closed interval at the original recording time. Looking at
+   today's clock during recovery would turn a premature report into evidence. *)
+let closed_at ~recorded_at = function
+  | Text _ -> Ok ()
+  | Window (current, previous) ->
+      match Ptime.of_rfc3339 ~strict:true recorded_at with
+      | Ok (at, Some _, _) ->
+          let closed w = Ptime.compare w.end_at at <= 0 in
+          if not (closed current) then Error "goal_measurement.window: the interval has not ended yet"
+          else if Option.exists (fun p -> not (closed p.reading)) previous then
+            Error "goal_measurement.previous_window: the interval had not ended at recording"
+          else Ok ()
+      | Ok (_, None, _) | Error _ -> Error "goal_measurement.window: invalid recorded_at"
+
+let restore ~recorded_at json =
+  let* reading = of_fields json in
+  let+ () = closed_at ~recorded_at reading in
+  reading
+
+let check_measure measure = function
   | Text _ -> Ok ()
   | Window (w, _) ->
       match measure with
       | Goal_measure.Count _ | Goal_measure.Done_when _ ->
           Error "goal_measurement.window: a time window requires a quantity Goal"
       | Goal_measure.Quantity { unit; _ } ->
-          if not (String.equal (w.unit :> string) (unit :> string)) then
-            Error "goal_measurement.window: unit differs from the Goal's declared unit"
-          else
-            (* Replay checks the original commit instant, never the reader's clock. *)
-            match Ptime.of_rfc3339 ~strict:true recorded_at with
-            | Ok (at, Some _, _) when Ptime.compare w.end_at at <= 0 -> Ok ()
-            | Ok (_, Some _, _) -> Error "goal_measurement.window: the interval has not ended yet"
-            | Ok (_, None, _) | Error _ -> Error "goal_measurement.window: invalid recorded_at"
+          if String.equal (w.unit :> string) (unit :> string) then Ok ()
+          else Error "goal_measurement.window: unit differs from the Goal's declared unit"
+
+let check ~recorded_at measure reading =
+  let* () = check_measure measure reading in
+  closed_at ~recorded_at reading
 
 let render = function
   | Text s -> s

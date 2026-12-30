@@ -35,10 +35,10 @@ let decode json =
   let* id = text json "id" in
   let* goal_id = text json "goal_id" in
   let* criterion_revision = text json "criterion_revision" in
-  let* observed_value = Goal_reading.of_fields json in
   let* evidence = Result.bind (text json "evidence") evidence_reference in
   let* actor = text json "actor" in
   let* recorded_at = text json "recorded_at" in
+  let* observed_value = Goal_reading.restore ~recorded_at json in
   Ok { id; goal_id; criterion_revision; observed_value; evidence; actor; recorded_at }
 
 let to_yojson item =

@@ -83,7 +83,7 @@ let latest_for_goal records (goal : Goal_store.goal) : observation =
   match latest rows goal with
   | None -> Ok None
   | Some row ->
-      let+ () = Goal_reading.check ~recorded_at:row.recorded_at goal.measure row.observed_value in
+      let+ () = Goal_reading.check_measure goal.measure row.observed_value in
       Some row
 
 let observation_to_yojson (observation : observation) =

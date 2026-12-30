@@ -568,6 +568,42 @@ let test_quantity_window_measurements () =
   check string "UTC boundary" (day 2) (json_state row ["window"; "start_at"]);
   check (float 0.) "baseline retains observed zero" 0.
     (row |> J.member "previous_window" |> J.member "window" |> J.member "value" |> J.to_number);
+  (* A recovered observation must have been possible when it was recorded.
+     Exercise the two public readers with the very same persisted report. *)
+  let set key value json =
+    `Assoc (List.map (fun (name, existing) ->
+      name, if String.equal name key then value else existing) (J.to_assoc json))
+  in
+  let at_end = set "recorded_at" (`String (day 3)) in
+  let before_end = set "recorded_at" (`String "2020-12-02T23:59:59Z") in
+  let future_baseline record =
+    let previous = J.member "previous_window" record in
+    let future = set "end_at" (`String (day 4)) (J.member "window" previous) in
+    set "previous_window" (set "window" future previous) record
+  in
+  let observation record =
+    Goal_measurement.observation_of_yojson
+      (`Assoc [ "state", `String "reported"; "record", record ])
+    |> Result.is_ok
+  in
+  let event =
+    Fs_compat.load_file (Goal_store.goal_events_path config)
+    |> String.split_on_char '\n'
+    |> List.filter_map (fun line ->
+         if String.trim line = "" then None else Some (Yojson.Safe.from_string line))
+    |> List.find (fun event ->
+         J.member "measurement_id" (J.member "payload" event) = J.member "id" row)
+  in
+  let replay payload =
+    set "payload" payload event |> Yojson.Safe.to_string
+    |> Goal_event_row.ledger_row_of_line |> Result.is_ok
+  in
+  List.iter (fun (label, transform, valid) ->
+      check bool (label ^ " in a Goal observation") valid (observation (transform row));
+      check bool (label ^ " on ledger replay") valid (replay (transform (J.member "payload" event))))
+    [ "end equal to recording", at_end, true
+    ; "still open at recording", before_end, false
+    ; "baseline still open at recording", (fun r -> future_baseline (at_end r)), false ];
   let missing = send (window (day 3) (day 4) ("unavailable_reason", `String "no reader identity"))
     |> must_succeed "report a missing aggregate" in
   check string "missing distinct from a reported zero" "missing_value" (state missing);

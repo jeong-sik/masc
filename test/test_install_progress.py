@@ -78,6 +78,39 @@ class InstallOnATerminal(unittest.TestCase):
         self.assertIn(PRINTED_BY_A_STEP, log.read_text())
         self.assertNotIn(PRINTED_BY_A_STEP, shown)
 
+    def test_from_old_installer_shows_recovery_advice_on_success(self):
+        install = self.install()
+        repo = install.temporary / "legacy-repo"
+        scripts = repo / "scripts"
+        (scripts / "lib").mkdir(parents=True)
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(repo), *args], env=install.env, text=True).strip()
+
+        git("init", "-q")
+        git("config", "user.email", "fixture@example.invalid")
+        git("config", "user.name", "fixture")
+        git("config", "core.hooksPath", str(repo / "no-hooks"))
+        script = scripts / "install-local-build.sh"
+        script.write_text(
+            '#!/usr/bin/env bash\n'
+            'if [ "$#" -ne 0 ]; then exit 2; fi\n'
+            'echo "legacy: radio update failed; retry it from the workspace" >&2\n'
+            'exit 0\n'
+        )
+        git("add", "scripts/install-local-build.sh")
+        git("commit", "-qm", "old installer")
+        old = git("rev-parse", "HEAD")
+        script.write_bytes(local_build.SCRIPT.read_bytes())
+        (scripts / "lib" / PROGRESS.name).write_bytes(PROGRESS.read_bytes())
+
+        status, shown = on_terminal(
+            ["bash", str(script), "--from", old, "--no-document-image"], install.env
+        )
+        self.assertEqual(status, 0, shown)
+        self.assertIn("legacy: radio update failed; retry it from the workspace", shown)
+        self.assertEqual(install.logs(), [])
+
     def test_verbose_prints_what_the_steps_print(self):
         install = self.install()
         status, shown = on_terminal(install.command("--verbose"), install.env)

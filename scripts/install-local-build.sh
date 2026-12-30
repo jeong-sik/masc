@@ -249,15 +249,6 @@ if [ "$machine_workers" = true ] && [ "$browser_addon" = false ]; then
   exit 2
 fi
 
-# Somebody at a terminal sees the steps as a list (scripts/lib/install_progress.py),
-# which runs this script again and draws the events it writes. Every other run
-# prints as it goes. MASC_INSTALL_VIEW carries the choice to the copy of this
-# script that --from starts, which may not know --verbose.
-if [ -z "${MASC_INSTALL_VIEW:-}" ] && [ "$print_build_targets" = false ] &&
-   [ -t 1 ] && [ -t 2 ] && [ "${TERM:-dumb}" != dumb ]; then
-  exec python3 -I "$repo/scripts/lib/install_progress.py" \
-    bash "$repo/scripts/install-local-build.sh" ${install_args[@]+"${install_args[@]}"}
-fi
 install_event() {
   if [ "${MASC_INSTALL_VIEW:-}" = events ]; then printf '\036%s\t%s\n' "$1" "$2"; fi
 }
@@ -545,6 +536,22 @@ if [ -n "$from_ref" ]; then
   lock_repo=$deploy
 fi
 
+# Old installers print recovery advice instead of emitting progress events.
+# Keep that output on the terminal. Pin the selected ref across the wrapper
+# re-exec so it cannot change to an installer using a different protocol.
+if [ -z "${MASC_INSTALL_VIEW:-}" ] && [ "$print_build_targets" = false ] &&
+   [ -t 1 ] && [ -t 2 ] && [ "${TERM:-dumb}" != dumb ]; then
+  if [ -z "$from_ref" ]; then
+    exec python3 -I "$repo/scripts/lib/install_progress.py" \
+      bash "$repo/scripts/install-local-build.sh" ${install_args[@]+"${install_args[@]}"}
+  elif git -C "$repo" cat-file -e "$commit:scripts/lib/install_progress.py"; then
+    exec python3 -I "$repo/scripts/lib/install_progress.py" \
+      bash "$repo/scripts/install-local-build.sh" ${install_args[@]+"${install_args[@]}"} --from "$commit"
+  else
+    export MASC_INSTALL_VIEW=plain
+  fi
+fi
+
 # Use the same lock as dune-local.sh for the complete installation transaction.
 # Releasing it after build permits a concurrent wrapper clean to remove our input
 # while preflight, binary copies or browser refresh are still using it.
@@ -608,6 +615,12 @@ if [ -n "$from_ref" ]; then
     case "$1" in
       --from) shift 2 ;;
       --verbose) shift ;;
+      --no-document-image)
+        if grep -Eq '^[[:space:]]*--no-document-image\)' "$deploy/scripts/install-local-build.sh"; then
+          forward+=("$1")
+        fi
+        shift ;;
+      --prefix|--base-path|--guest-shim-artifact|--workspace-pool) forward+=("$1" "$2"); shift 2 ;;
       *) forward+=("$1"); shift ;;
     esac
   done
@@ -1522,8 +1535,11 @@ fi
 if [ "$document_image" = true ]; then
   step "document export image"
   echo "install-local-build: checking the document export image; a new one is built with Docker, which takes minutes"
-  "$prefix/masc" document-renderer-setup ||
+  if "$prefix/masc" document-renderer-setup; then
+    left_to_operator "The document image is shared. A running server from a different build may be unable to export until it restarts with this build."
+  else
     warn "documents cannot be exported yet; the lines above say why, and $prefix/masc document-renderer-setup, which needs Docker, tries again"
+  fi
   step_done
 else
   echo "install-local-build: the document export image is left as it is (--no-document-image)"

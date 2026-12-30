@@ -55,6 +55,9 @@ let create_schedule config schedule_id =
   | Error error -> fail (Schedule_service.service_error_to_string error)
 ;;
 
+let path = "/api/v1/dashboard/schedule/prune"
+let all = path ^ "?scope=all_terminal"
+
 let test_prune_removes_terminal_schedule () =
   with_workspace
   @@ fun config ->
@@ -72,13 +75,15 @@ let test_prune_removes_terminal_schedule () =
    | Ok _ -> ()
    | Error error -> fail (Schedule_service.service_error_to_string error));
   match
-    Server_dashboard_http.dashboard_schedule_prune_http_json
+    Server_dashboard_http.dashboard_schedule_prune_http_json ~target:all
       ~config
       ~operator_name:"dashboard-admin"
   with
   | Error message -> fail message
   | Ok json ->
     let open Yojson.Safe.Util in
+    check string "bulk receipt" "all_terminal" (json |> member "scope" |> to_string);
+    check int "no wake history was removed" 0 (json |> member "pruned_wake_count" |> to_int);
     check int "one terminal schedule pruned" 1 (json |> member "pruned_count" |> to_int);
     check bool
       "schedule removed"
@@ -90,7 +95,7 @@ let test_prune_requires_authenticated_operator () =
   with_workspace
   @@ fun config ->
   match
-    Server_dashboard_http.dashboard_schedule_prune_http_json
+    Server_dashboard_http.dashboard_schedule_prune_http_json ~target:all
       ~config
       ~operator_name:"  "
   with
@@ -124,13 +129,38 @@ let test_prune_selected_terminal_instance_only () =
        | Ok _ -> ()
        | Error error -> fail (Schedule_service.service_error_to_string error))
     [ first; second ];
+  let send query =
+    Server_dashboard_http.dashboard_schedule_prune_http_json
+      ~config ~operator_name:"operator" ~target:(path ^ query)
+  in
+  let before = (Schedule_store.read_state config).version in
+  let id = "?schedule_id=" ^ first.schedule_id in
+  let version = "&schedule_instance_id=" ^ first.schedule_instance_id in
+  List.iter
+    (fun query ->
+      match send query with
+      | Error _ -> ()
+      | Ok _ -> fail ("ambiguous prune accepted " ^ query))
+    [ ""; "?"; "?schdule_id=x"; "?scope=all"; "?scope=all_terminal&scope=all_terminal"
+    ; id; "?schedule_instance_id=a"; id ^ "&schedule_instance_id="
+    ; id ^ version ^ "&schedule_id=a"; id ^ version ^ version
+    ; id ^ version ^ "&scope=all_terminal"; "?scope=all_terminal&unrelated=yes"
+    ];
+  check int "invalid selectors leave both schedules and the version untouched"
+    before (Schedule_store.read_state config).version;
   let prune instance =
-    Schedule_store.prune_completed ~selection:(first.schedule_id, instance) config
-    |> function
-    | Ok (_, count) -> count
-    | Error error -> fail (Schedule_store.store_error_to_string error)
+    let query = "?schedule_instance_id=" ^ instance ^ "&schedule_id=" ^ first.schedule_id in
+    match send query with
+    | Error error -> fail error
+    | Ok json ->
+      let open Yojson.Safe.Util in
+      check string "focused receipt" "selected" (json |> member "scope" |> to_string);
+      check string "schedule" first.schedule_id (json |> member "schedule_id" |> to_string);
+      check string "version" instance (json |> member "schedule_instance_id" |> to_string);
+      json |> member "pruned_count" |> to_int
   in
   check int "stale selected delete is a no-op" 0 (prune "stale-instance");
+  check int "stale selector did not write" before (Schedule_store.read_state config).version;
   check int "selected delete removes one terminal definition" 1 (prune first.schedule_instance_id);
   check bool "unrelated terminal history remains" true
     (Option.is_some (Schedule_store.get_schedule config ~schedule_id:second.schedule_id))

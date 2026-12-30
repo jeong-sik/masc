@@ -852,7 +852,7 @@ let test_a_schedule_created_again_after_a_prune_writes_its_own_receipt () =
   ignore
     (Executor_pool_ref.For_testing.with_pool_option None (fun () ->
        tick_ok config ~now:201.0));
-  (match Schedule_service.prune config with
+  (match Schedule_service.prune ~scope:All_terminal config with
    | Ok _ -> ()
    | Error err -> fail ("prune failed: " ^ Schedule_service.service_error_to_string err));
   let _second =

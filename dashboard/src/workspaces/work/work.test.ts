@@ -6090,7 +6090,7 @@ describe('workspaces/work', () => {
         if (url.startsWith('/graphql')) return gqlPlanning()
         if (url.includes('/api/v1/dashboard/schedule/prune') && init?.method === 'POST') {
           pruneCalls += 1
-          return jsonResponse({ ok: true, pruned_count: 3 })
+          return jsonResponse({ ok: true, scope: 'all_terminal', pruned_count: 3, pruned_wake_count: 0 })
         }
         return jsonResponse({})
       }) as typeof fetch
@@ -6243,14 +6243,14 @@ describe('workspaces/work', () => {
     expect(resolvePrunes).toHaveLength(2)
     expect(pruneBtnAfter.disabled).toBe(true)
 
-    resolvePrunes[0]!(jsonResponse({ ok: true, pruned_count: 2 }))
+    resolvePrunes[0]!(jsonResponse({ ok: true, scope: 'all_terminal', pruned_count: 2, pruned_wake_count: 1 }))
     await flushUi(4)
     expect(pruneBtnAfter.disabled).toBe(true)
     expect(container.querySelector('[role="dialog"]')).not.toBeNull()
     expect(shellToasts.value.some((t) => t.message.includes('완료된 예약 2건을 정리했습니다.'))).toBe(false)
 
     deferReload = true
-    resolvePrunes[1]!(jsonResponse({ ok: true, pruned_count: 3 }))
+    resolvePrunes[1]!(jsonResponse({ ok: true, scope: 'all_terminal', pruned_count: 3, pruned_wake_count: 0 }))
     await flushUi(4)
     expect(pruneBtnAfter.disabled).toBe(true)
     resolveReload()

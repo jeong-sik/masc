@@ -137,8 +137,5 @@ let cancel ?expected_instance_id config ~authority ~schedule_id ~cancelled_by ~r
   |> map_store
 ;;
 
-let prune ?selection config =
-  match Schedule_store.prune_completed ?selection config with
-  | Error err -> Error (Store_error err)
-  | Ok (state, count) -> Ok (state, count)
+let prune ~scope config = Schedule_store.prune_completed ~scope config |> map_store
 ;;

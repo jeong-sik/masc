@@ -283,14 +283,8 @@ let dashboard_gate_rule_delete_http_json
          Error (Keeper_approval_queue_rules_types.rule_store_error_to_string error))
 ;;
 
-let dashboard_schedule_prune_http_json
-      ~config
-      ~operator_name
-  : (Yojson.Safe.t, string) result
-  =
-  Server_dashboard_http_schedule_actions.prune_http_json
-    ~config
-    ~operator_name
+let dashboard_schedule_prune_http_json =
+  Server_dashboard_http_schedule_actions.prune_request_http_json
 ;;
 
 let install_goal_projection_observer () =

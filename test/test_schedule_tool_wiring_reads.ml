@@ -645,9 +645,8 @@ let test_an_id_with_notes_and_no_row_refuses_notes_list () =
     (Tool_result.is_success
        (dispatch_exn config Tool_schemas_schedule.Cancel_request
           (`Assoc [ "schedule_id", `String "sched-b"; "reason", `String "done" ])));
-  (match Schedule_store.prune_completed config with
-   | Ok (_, 1) -> ()
-   | Ok (_, pruned) -> failf "expected one pruned schedule, got %d" pruned
+  (match Schedule_store.prune_completed ~scope:All_terminal config with
+   | Ok (_, receipt) -> check int "pruned schedules" 1 receipt.pruned_count
    | Error err -> fail (Schedule_store.store_error_to_string err));
   check bool "the row has left the ledger" true
     (Option.is_none

@@ -150,9 +150,8 @@ let test_reused_schedule_id_does_not_match_pruned_terminal_receipt () =
    | Ok _ -> fail "owner terminalization left a transition for recovery"
    | Error error ->
      fail (Keeper_event_queue_recovery.projection_error_to_string error));
-  (match Schedule_store.prune_completed config with
-   | Ok (_, 1) -> ()
-   | Ok (_, count) -> failf "expected one pruned schedule, got %d" count
+  (match Schedule_store.prune_completed ~scope:All_terminal config with
+   | Ok (_, receipt) -> check int "pruned schedules" 1 receipt.pruned_count
    | Error error -> fail (Schedule_store.store_error_to_string error));
   let second =
     create_named_keeper_wake_schedule config ~schedule_id:"reused-id" ~keeper_name

@@ -66,6 +66,7 @@ val dashboard_gate_rule_delete_http_json :
 val dashboard_schedule_prune_http_json :
   config:Workspace_utils.config ->
   operator_name:string ->
+  target:string ->
   (Yojson.Safe.t, string) result
 
 (** {1 Verification + goals} *)

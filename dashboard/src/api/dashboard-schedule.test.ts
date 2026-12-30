@@ -19,17 +19,42 @@ describe('pruneSchedules', () => {
     })
     registerWorkspaceTargets([{ id: 'selected', label: 'Selected', baseUrl: '/ws/selected' }])
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(
-      JSON.stringify({ ok: true, pruned_count: 2 }),
+      JSON.stringify({ ok: true, scope: 'selected', schedule_id: 'notes + readings',
+        schedule_instance_id: 'revision-7', pruned_count: 1, pruned_wake_count: 2 }),
       { status: 200, headers: { 'content-type': 'application/json' } },
     ))
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(pruneSchedules()).resolves.toEqual({ ok: true, pruned_count: 2 })
+    await expect(pruneSchedules({ kind: 'selected', scheduleId: 'notes + readings', instanceId: 'revision-7' }))
+      .resolves.toEqual({ pruned_count: 1, pruned_wake_count: 2 })
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0]!
-    expect(url).toBe('/ws/selected/api/v1/dashboard/schedule/prune')
+    const target = new URL(String(url), 'http://localhost')
+    expect(target.pathname).toBe('/ws/selected/api/v1/dashboard/schedule/prune')
+    expect([...target.searchParams]).toEqual([['schedule_id', 'notes + readings'], ['schedule_instance_id', 'revision-7']])
     expect(init?.credentials).toBe('same-origin')
     expect(new Headers(init?.headers).get('x-masc-csrf-token')).toBe('fixture-csrf')
+  })
+
+  it('refuses missing selectors before posting and binds the reply to the selected version', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'session' })
+    const selected = { kind: 'selected', scheduleId: 'brief', instanceId: 'v1' } as const
+    const result = { ok: true, scope: 'selected', schedule_id: 'brief', schedule_instance_id: 'v1',
+      pruned_count: 1, pruned_wake_count: 3 }
+    let body: unknown
+    const send = vi.fn(async () => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } }))
+    vi.stubGlobal('fetch', send)
+    await expect(pruneSchedules({ ...selected, instanceId: ' ' })).rejects.toThrow()
+    expect(send).not.toHaveBeenCalled()
+    for (body of [
+      { ok: true, pruned_count: 1 }, { ...result, scope: 'all_terminal' }, { ...result, schedule_id: 'other' },
+      { ...result, schedule_instance_id: 'v2' }, { ...result, pruned_count: 2 }, { ...result, pruned_count: 0 },
+      { ...result, error: 'conflict' }, { ...result, pruned_wake_count: -1 },
+    ]) await expect(pruneSchedules(selected)).rejects.toThrow()
+    body = result
+    await expect(pruneSchedules({ kind: 'all_terminal' })).rejects.toThrow()
+    body = { ...result, pruned_count: 0, pruned_wake_count: 0 }
+    await expect(pruneSchedules(selected)).resolves.toEqual({ pruned_count: 0, pruned_wake_count: 0 })
   })
 
   it('prunes through the default workspace endpoint', async () => {
@@ -39,15 +64,15 @@ describe('pruneSchedules', () => {
       csrfToken: 'csrf-default',
     })
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(
-      JSON.stringify({ ok: true, pruned_count: 1 }),
+      JSON.stringify({ ok: true, scope: 'all_terminal', pruned_count: 0, pruned_wake_count: 3 }),
       { status: 200, headers: { 'content-type': 'application/json' } },
     ))
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(pruneSchedules()).resolves.toEqual({ ok: true, pruned_count: 1 })
+    await expect(pruneSchedules({ kind: 'all_terminal' })).resolves.toEqual({ pruned_count: 0, pruned_wake_count: 3 })
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0]!
-    expect(url).toBe('/api/v1/dashboard/schedule/prune')
+    expect(url).toBe('/api/v1/dashboard/schedule/prune?scope=all_terminal')
     expect(init?.method).toBe('POST')
     expect(new Headers(init?.headers).get('x-masc-csrf-token')).toBe('csrf-default')
   })

@@ -21,8 +21,9 @@ let test_change_observer_runs_after_unlock_and_skips_noops () =
       check_error "duplicate" Schedule_already_exists
         (insert_request config ~runner_tick_sec request);
       ignore (store_ok "quiet tick" (refresh_due config ~now:150.0));
-      let pruned_state, count = store_ok "empty prune" (prune_completed config) in
-      check int "nothing was pruned" 0 count;
+      let pruned_state, count = store_ok "empty prune" (prune_completed ~scope:All_terminal config) in
+      check int "no schedules pruned" 0 count.pruned_count;
+      check int "no wake records pruned" 0 count.pruned_wake_count;
       check int "empty prune does not write" (initial_version + 1) pruned_state.version;
       check (list int) "only the insert notified" [ initial_version + 1 ]
         (List.rev !observed);
@@ -539,7 +540,7 @@ let test_notes_follow_edits_but_never_a_new_schedule () =
   check int "terminal rows also have a history" 2 count;
   let disposable = insert_ok config (make_request ~schedule_id:"no-notes" ()) in
   ignore (store_ok "cancel another" (cancel_request config ~schedule_id:disposable.schedule_id));
-  ignore (store_ok "prune" (prune_completed config));
+  ignore (store_ok "prune" (prune_completed ~scope:All_terminal config));
   check (option (list string)) "a pruned row no longer grants a read" None (read edited);
   let before = (read_state config).version in
   (match insert_request config ~runner_tick_sec (make_request ~schedule_id ()) with

@@ -432,6 +432,15 @@ let state_of_yojson = function
     let* schedules =
       Masc_result_list.map Schedule_domain.schedule_request_of_yojson schedules_json
     in
+    let* () =
+      let rec unique seen = function
+        | [] -> Ok ()
+        | (row : schedule_request) :: rest ->
+          if Schedule_id_set.mem row.schedule_id seen then Error "duplicate schedule id"
+          else unique (Schedule_id_set.add row.schedule_id seen) rest
+      in
+      unique Schedule_id_set.empty schedules
+    in
     let* wakes =
       Masc_result_list.map Schedule_domain.wake_record_of_yojson wakes_json
     in
@@ -2455,42 +2464,68 @@ let fail_due_candidate ?attempted_at config ~now ~(candidate : schedule_request)
         Ok updated)
 ;;
 
-let prune_completed ?selection config =
+type prune_scope =
+  | All_terminal
+  | Selected_terminal of { schedule_id : string; instance_id : string }
+
+type prune_receipt =
+  { selection : prune_scope
+  ; pruned_count : int
+  ; pruned_wake_count : int
+  }
+
+let schedule_instances requests =
+  List.fold_left
+    (fun ids (request : schedule_request) ->
+      List.fold_left
+        (fun ids instance ->
+          Schedule_instance_set.add (request.schedule_id, instance) ids)
+        ids
+        (request.schedule_instance_id :: request.prior_instance_ids))
+    Schedule_instance_set.empty requests
+;;
+
+let prune_completed ~scope config =
   with_observed_mutation config (fun write_state ->
     let* state = load_for_mutation config in
-    let before_count = List.length state.schedules in
-    let schedules =
-      List.filter
-        (fun (request : schedule_request) ->
-           let selected =
-             match selection with
-             | None -> true
-             | Some (schedule_id, instance_id) ->
-               String.equal request.schedule_id schedule_id
-               && String.equal request.schedule_instance_id instance_id
-           in
-           not (selected && Schedule_domain.is_terminal request.status))
-        state.schedules
+    let selected (request : schedule_request) =
+      Schedule_domain.is_terminal request.status
+      && match scope with
+         | All_terminal -> true
+         | Selected_terminal { schedule_id; instance_id } ->
+           String.equal request.schedule_id schedule_id
+           && String.equal request.schedule_instance_id instance_id
     in
-    let after_count = List.length schedules in
-    let pruned_count = before_count - after_count in
-    let remaining_ids = schedule_ids schedules in
+    let removed, schedules = List.partition selected state.schedules in
+    let keep_wake =
+      match scope with
+      | All_terminal ->
+        (* Older active definitions may not record prior instance ids. A
+           broad cleanup keeps all history under any remaining schedule. *)
+        let remaining = schedule_ids schedules in
+        fun (id, _) -> Schedule_id_set.mem id remaining
+      | Selected_terminal _ ->
+        let selected = schedule_instances removed in
+        fun key -> not (Schedule_instance_set.mem key selected)
+    in
     let wakes =
       List.filter
         (fun (wake : wake_record) ->
-           match selection with
-           | None -> Schedule_id_set.mem wake.schedule_id remaining_ids
-           | Some (schedule_id, _) ->
-             pruned_count = 0 || not (String.equal wake.schedule_id schedule_id))
+           keep_wake (wake.schedule_id, wake.schedule_instance_id))
         state.wakes
     in
-    if pruned_count = 0 && List.length wakes = List.length state.wakes
-    then
-      Ok (state, 0)
+    let receipt =
+      { selection = scope
+      ; pruned_count = List.length removed
+      ; pruned_wake_count = List.length state.wakes - List.length wakes
+      }
+    in
+    if receipt.pruned_count = 0 && receipt.pruned_wake_count = 0
+    then Ok (state, receipt)
     else
       let next_state = bump_state state ~schedules ~wakes in
       let* () = write_state config next_state in
-      Ok (next_state, pruned_count))
+      Ok (next_state, receipt))
 ;;
 
 let due_wake_candidates state =

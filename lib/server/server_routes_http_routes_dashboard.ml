@@ -331,7 +331,7 @@ let add_routes ~sw ~clock router =
   |> Server_routes_http_routes_keeper_gate.add_routes
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/schedule/prune" (fun state operator_name request reqd ->
            let config = Mcp_server.workspace_config state in
-           match Server_dashboard_http_schedule_actions.prune_request_http_json
+           match Server_dashboard_http.dashboard_schedule_prune_http_json
                    ~config ~operator_name ~target:request.Httpun.Request.target with
            | Ok json -> respond_json_value_with_cors request reqd json
            | Error message ->

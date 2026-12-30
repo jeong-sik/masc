@@ -133,6 +133,28 @@ let test_absent_mirror_separates_uninitialised_from_corrupt () =
 (* The core silent-failure-to-data-loss regression: a mutation on a corrupt
    ledger must be refused (typed [Corrupt_ledger]) and must NOT overwrite the
    present-but-corrupt files with an empty default. *)
+let test_duplicate_schedule_id_is_not_a_deletion_target () =
+  with_workspace @@ fun config ->
+  let row = make_request ~schedule_id:"ambiguous" () in
+  ignore (insert_ok config row);
+  let before = read_state config in
+  let duplicate = make_request ~schedule_id:row.schedule_id () in
+  let serialized = Yojson.Safe.to_string
+    (`Assoc [
+        "version", `Int before.version;
+        "updated_at", `Float before.updated_at;
+        "schedules", `List (List.map Schedule_domain.schedule_request_to_yojson [row; duplicate]);
+        "wakes", `List [] ]) in
+  Workspace_core.write_text config (schedules_path config) serialized;
+  check bool "ambiguous primary cannot authorize an all-terminal prune" true
+    (Result.is_error (prune_completed ~scope:All_terminal config));
+  check bool "ambiguous primary cannot authorize one instance either" true
+    (Result.is_error (prune_completed ~scope:(Selected_terminal {
+        schedule_id = row.schedule_id; instance_id = row.schedule_instance_id }) config));
+  check string "repairable ledger remains untouched" serialized
+    (Workspace_core.read_text config (schedules_path config))
+;;
+
 let test_mutation_refused_and_preserves_corrupt_ledger () =
   with_workspace
   @@ fun config ->
@@ -295,7 +317,7 @@ let test_mutations_refuse_stale_mirror () =
       ; "retire consumer", (fun () -> cancel_matching config ~should_cancel:(fun _ -> true))
       ; "startup recovery", (fun () -> recover_running_on_startup config ~now:201.0
             |> Result.map ignore)
-      ; "prune", (fun () -> prune_completed config |> Result.map ignore)
+      ; "prune", (fun () -> prune_completed ~scope:All_terminal config |> Result.map ignore)
       ]
     in
     List.iter (fun (label, mutate) ->
@@ -391,6 +413,8 @@ let suites =
             test_read_state_raises_on_corrupt
       ; test_case "absent mirror separates uninitialised from corrupt" `Quick
             test_absent_mirror_separates_uninitialised_from_corrupt
+      ; test_case "ambiguous public ids cannot authorize pruning" `Quick
+            test_duplicate_schedule_id_is_not_a_deletion_target
       ; test_case "mutation refused and corrupt ledger preserved" `Quick
             test_mutation_refused_and_preserves_corrupt_ledger
       ; test_case "primary write failure is surfaced" `Quick

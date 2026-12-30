@@ -467,7 +467,8 @@ let failed_wake_blocks_duplicate_generations_until_keeper_recreated () =
     in
     ignore
       (Schedule_service.prune
-         ~selection:(cancelled.schedule_id, cancelled.schedule_instance_id)
+         ~scope:(Schedule_store.Selected_terminal
+                   { schedule_id = cancelled.schedule_id; instance_id = cancelled.schedule_instance_id })
          config
        |> ok_service);
     check bool "seq 3 gen 0 removed by explicit prune" true

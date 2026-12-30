@@ -1,6 +1,21 @@
 // Room between a menu and the edge of the Studio.
 const besideEdge = 8
 
+// With an input focused, WebKit can focus the surrounding main on mouse
+// down. Closing the menu then removes the button before mouse up and click.
+export function closeOnFocusExit(host, close) {
+  host.addEventListener('mousedown', event => {
+    if (event.button !== 0 || event.defaultPrevented) return
+    const button = event.target.closest('.ms-popover[open] button:enabled')
+    if (!button) return
+    event.preventDefault()
+    button.focus({ preventScroll: true })
+  })
+  host.addEventListener('focusout', event => {
+    if (event.relatedTarget && !host.contains(event.relatedTarget)) close()
+  })
+}
+
 // A menu opens under its button. Where its button stands depends on the width of
 // the page and of the letters, so one that would leave the Studio keeps to its edge.
 function place(menu, root) {

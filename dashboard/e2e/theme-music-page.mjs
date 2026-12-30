@@ -152,7 +152,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory, keepe
     })
     if (exercise) {
       await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts)
-      assert(fonts.length > 0, 'Choosing notes must reach the player and request an instrument')
+      assert(fonts.length > 0, 'Opening a score must request instruments')
       assert.deepEqual(errors, [])
       assert.deepEqual(await reported.jsonValue(), [])
       return

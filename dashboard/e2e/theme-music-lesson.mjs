@@ -79,6 +79,9 @@ export async function checkLesson(page, app, directory) {
     await tool('chooseBars').locator('button[type=submit]').click()
     await tool('scope').filter({ hasText: number + '마디' }).waitFor()
     assert(!await tool('jump').evaluate(menu => menu.open))
+    // A picked note already displays the same bar number. Jumping to
+    // that bar must also release the note and expose the bar actions.
+    assert(await edit('after').isVisible())
   }
   await el('startLesson').click()
   await reach(1)
@@ -116,6 +119,7 @@ export async function checkLesson(page, app, directory) {
   await open(edit('meterMenu'))
   await edit('meterChoices').getByRole('button', { name: '3/4', exact: true }).click()
   await shot('meter')
+  await edit('beats').focus()
   await edit('meterOn').click()
   await reach(8)
   await bar(1)

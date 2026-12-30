@@ -38,9 +38,10 @@ function WorkStates({ records }: { records: readonly RecordView[] }) {
 
 function ReadingNotes({ place, district }: { place: RecordView['place']; district: District }) {
   return html`
-    ${place === 'board' && district.outsideView && html`<small>
-      최근 공개·내부 글 일부만 표시합니다. <a href=${`#${ROUTE.knowledgeBoard}`}>Board에서 이전 글 보기</a>
-    </small>`}
+    ${place === 'board' && district.outsideView && html`<div className="wl-actions">
+      <small>최근 공개·내부 글만 표시합니다.</small>
+      <a className="wl-board-more" href=${`#${ROUTE.knowledgeBoard}`}>Board에서 이전 글 보기</a>
+    </div>`}
     ${district.note && html`<small>${district.note}</small>`}
   `
 }

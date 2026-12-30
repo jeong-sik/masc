@@ -414,7 +414,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   const listed = world.getByRole('region', { name: '장소 기록' })
   const more = listed.getByRole('link', { name: 'Board에서 이전 글 보기' })
   assert.equal(await more.getAttribute('href'), '#' + ROUTE.knowledgeBoard)
-  await more.scrollIntoViewIfNeeded()
+  await more.click({ trial: true })
   await capture(page, size + '-world-coverage')
   await hit('전체 장면')
   await world.getByRole('region', { name: '현재 장면' }).waitFor()

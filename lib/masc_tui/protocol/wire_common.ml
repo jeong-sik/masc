@@ -58,12 +58,15 @@ let optional_nonblank_string json key =
 
 let require_write_ok json =
   let* ok = required_bool_field json "ok" in
-  let* success = optional_bool_field json "success" in
-  if not ok || success = Some false then Error "operation not acknowledged"
-  else
-    match assoc_member_opt "error" json with
-    | None | Some `Null -> Ok ()
-    | Some _ -> Error "operation also returned an error"
+  let no_error key =
+    match assoc_member_opt key json with
+    | None | Some `Null -> true
+    | Some _ -> false
+  in
+  if not ok || (has_field json "success" && required_bool_field json "success" <> Ok true)
+  then Error "operation not acknowledged"
+  else if no_error "error" && no_error "error_code" then Ok ()
+  else Error "operation also returned an error"
 
 let require_string_value json key expected =
   let* actual = required_string_field json key in

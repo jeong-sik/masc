@@ -525,6 +525,18 @@ describe('Settings → presets', () => {
     expect(shellToasts.value.at(-1)?.message).toContain('목록은 다시 읽지 못했습니다')
   })
 
+  it('keeps the selection when another deletion comes back', async () => {
+    const server = serve(() => jsonResponse({ ok: true, deleted: 'night' }))
+    await open('default')
+    click('[data-testid="preset-delete"]')
+    await flushUi()
+    click('[data-testid="preset-delete-go"]')
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-refusal"]')).not.toBeNull())
+    expect(container.querySelector('[data-preset-row="default"]')?.getAttribute('aria-current')).toBe('true')
+    expect(shellToasts.value.at(-1)?.tone).toBe('warning')
+    expect(server.posts).toHaveLength(1)
+  })
+
   it('says in the success toast when the preset list read after a delete fails', async () => {
     serve(() => jsonResponse({ ok: true, deleted: 'default' }))
     failReadsAfterWrite('/api/v1/presets')

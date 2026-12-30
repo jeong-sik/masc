@@ -955,7 +955,8 @@ let test_wave4_layer3_wire_codecs () =
   List.iter (fun body ->
       Alcotest.(check bool) "save requires this preset and consistent counts" true
         (Result.is_error (save body)))
-    [ wrong; bad_count; simple; replace "success" (`Bool false) saved ];
+    [ wrong; bad_count; simple; replace "success" (`Bool false) saved;
+      replace "error_code" (`String "denied") saved ];
   let delete = Wire_presets.decode_preset_deleted ~name:"baseline" in
   ignore (expect_ok "delete" (delete (parse_json {|{"ok":true,"deleted":"baseline"}|})));
   Alcotest.(check bool) "another preset was deleted" true

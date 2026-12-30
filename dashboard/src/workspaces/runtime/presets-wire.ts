@@ -128,7 +128,8 @@ const PresetShowSchema = Schema.Struct({
 const receipt = {
   ok: Schema.Literal(true),
   success: Schema.optional(Schema.Literal(true)),
-  error: Schema.optional(Schema.Null),
+  error: Schema.optional(Schema.Literal(null)),
+  error_code: Schema.optional(Schema.Literal(null)),
 }
 const PresetSavedSchema = Schema.Struct({ ...receipt, preset: ManifestSchema })
 const PresetDeletedSchema = Schema.Struct({ ...receipt, deleted: nonBlank })

@@ -39,10 +39,13 @@ let with_running_keeper name f =
   @@ fun () -> f config meta
 ;;
 
-let handle ?(spend = []) ?settled_start ?usage ~stop_reason config meta =
+let handle ?(spend = []) ?settled_start ?usage ?(usage_reported = true)
+      ?inference_telemetry ~stop_reason config meta =
   let result =
     { (run_result ~stop_reason ?usage ()) with
       runtime_id = "test_provider.test-model"
+    ; usage_reported
+    ; inference_telemetry
     ; turn_outcome =
         Masc.Keeper_turn_outcome.of_result_surface ~response_text:"done" stop_reason
     }
@@ -227,9 +230,7 @@ let check_resolved_rows ~stop_reason ~turn_reads ~appends_declined ~expected
         ~keeper_turn_id
         ~agent_core_turn_ordinal:1
         ~model:"test-model"
-        ~input_tokens:reading.input_tokens
-        ~output_tokens:reading.output_tokens
-        ~cost_usd:None
+        ~usage:(Some reading)
         ~usage_projection:(Cost_ledger.Raw_observation Runtime_usage_scope.Per_request)
         ~spend_observation:
           (Masc.Keeper_spend_observation.Agent_core_response
@@ -292,6 +293,53 @@ let check_resolved_rows ~stop_reason ~turn_reads ~appends_declined ~expected
 ;;
 
 let completed = Runtime_agent.Completed { provider_turn_ordinal = 1 }
+
+let test_a_streamed_reading_with_no_terminal_usage () =
+  with_running_keeper "stream-spend"
+  @@ fun (config : Masc.Workspace.config) (meta : KMC.keeper_meta) ->
+  let started = Spend.start_attempt Spend.empty ~routing_run_id:"run"
+      ~runtime_id:"test_provider.test-model" ~lane_attempt_index:0 in
+  let count : Masc.Keeper_client_usage_report.counts =
+    { input_tokens = 260; output_tokens = 3; cache_read_input_tokens = Some 170
+    ; cache_creation_input_tokens = None; cost_usd = None } in
+  let report : Masc.Keeper_client_usage_report.t =
+    { official_turn = 1; response_id = "turn"; model = "test-model"
+    ; conversation_id = "conversation"; position = Fresh
+    ; usage_scope = Runtime_usage_scope.Conversation_cumulative
+    ; count = Running_count count; vendor_total_tokens = None } in
+  let spend = Spend.observe_client_report started report |> Result.get_ok |> Spend.attempts in
+  let telemetry = Agent_core.Types.with_reported_cache_usage
+      ~cache_creation_input_tokens:None ~cache_read_input_tokens:None None in
+  let updated = handle ~spend ~stop_reason:completed ~usage_reported:false
+      ~inference_telemetry:telemetry config meta in
+  let ledger = Cost_ledger.store_of_masc_root (Masc.Workspace.masc_dir config) in
+  let json = match Dated_jsonl.read_recent ledger 10 with
+    | [ json ] -> json
+    | _ -> Alcotest.fail "the streamed reading must settle once"
+  in
+  let decoded = Result.get_ok (Cost_ledger.of_json json) in
+  let usage = Cost_ledger.observed_usage decoded json in
+  check "the ledger does not certify a terminal report"
+    (member "terminal_usage_reported" json = `Bool false);
+  check "the recorded spend is usable" (usage.input = Some 260 && usage.output = Some 3);
+  check "the stream did not report writes"
+    (Cost_ledger.observed_cache_tokens json = (Some 170, None));
+  check "an unknown write is not a zero" (member "cache_miss_input_tokens" json = `Null);
+  check "the missing price remains missing" (Option.is_none usage.price);
+  check "the Keeper and the ledger count the same amount"
+    (updated.runtime.usage.total_input_tokens - meta.runtime.usage.total_input_tokens = 260);
+  let snapshot = only_metrics_row config meta.name in
+  check "the terminal response remains unmeasured" (member "usage_trust" snapshot = `String "missing");
+  let decision = last_decision_row config meta.name |> member "telemetry" in
+  check "terminal and stream evidence remain separate"
+    (member "terminal_usage_reported" decision = `Bool false
+     && member "usage_reported" decision = `Bool true);
+  List.iter (fun row ->
+    check "a resolved reading has its own trust" (member "usage_trust" row = `String "trusted");
+    check "scope follows the stream" (member "usage_scope" row = `String "conversation_cumulative");
+    check "the terminal response cannot erase stream reads" (member "cache_read_tokens" row = `Int 170))
+    [ member "usage" snapshot; decision ]
+;;
 
 let test_rows_written () =
   with_running_keeper "start-rows-written"
@@ -377,6 +425,7 @@ let suites =
       ] )
   ; ( "the start of the next execution"
     , [ case "the rows were written" test_rows_written
+      ; case "streamed spend and missing terminal usage" test_a_streamed_reading_with_no_terminal_usage
       ; case "the ledger declined the rows" test_rows_declined
       ; case "no turn row holds the reading" test_no_turn_row
       ] )

@@ -17,21 +17,6 @@ val resolve_after_turn_model :
     metrics when AGENT_CORE omits [response.model] or returns a selector alias,
     without exposing concrete model identity. *)
 
-(** {1 Usage-trust classification}
-
-    Cost ledger trusts a usage record only when the provider, telemetry
-    and counters are mutually consistent.  Anomalies (impossible token
-    counts, missing fields) are demoted so downstream pricing and
-    accounting can opt out of mis-reported numbers. *)
-
-val classify_usage_trust :
-  ?usage:Agent_core.Types.api_usage ->
-  unit -> Keeper_usage_trust.t
-(** Validate objective non-negative usage-counter invariants.  A usage
-    record without any token evidence (e.g. cost-only) is [Usage_missing],
-    as {!Keeper_hooks_agent_core_response.usage_missing_of_usage} says, and
-    never [Usage_trusted]. *)
-
 (** {1 Cost ledger}
 
     [cost_status] and its converters, the log lines and the label names. *)
@@ -60,9 +45,9 @@ val record_cost_emit_source : String.t -> unit
 
 val cache_miss_input_tokens :
   input_tokens:int ->
-  cache_creation_input_tokens:int -> cache_read_input_tokens:int -> int
-(** Input excluding cache reads and cache creation. Invalid negative counts
-    remain observable; this is not total non-cached input. *)
+  cache_creation_input_tokens:int option -> cache_read_input_tokens:int option -> int option
+(** Input excluding reads and writes. Missing or inconsistent components
+    leave this amount unknown. The original counters stay available. *)
 
 type append_failure = Keeper_hooks_agent_core_cost_events.append_failure =
   | Append_declined
@@ -76,9 +61,7 @@ val emit_cost_event :
   keeper_turn_id:int ->
   agent_core_turn_ordinal:int ->
   model:string ->
-  input_tokens:int ->
-  output_tokens:int ->
-  cost_usd:float option ->
+  usage:Keeper_usage_resolution.sample option ->
   usage_projection:Cost_ledger.usage_projection ->
   ?operation_id:Keeper_operation_id.t ->
   ?response_id:string ->
@@ -87,10 +70,7 @@ val emit_cost_event :
   ?spend_observation:Keeper_spend_observation.t ->
   ?vendor_total_tokens:int ->
   ?resolution_status:Keeper_usage_resolution.status ->
-  ?cache_creation_input_tokens:int ->
-  ?cache_read_input_tokens:int ->
-  ?usage_missing:bool ->
-  ?usage_trust:Keeper_usage_trust.t ->
+  ?terminal_usage_reported:bool ->
   ?telemetry:Agent_core.Types.inference_telemetry -> unit -> (unit, append_failure) result
 (** Append a structured cost-ledger event to [costs/YYYY-MM/DD.jsonl]. [Ok]
     means the row is in the file; a failure is logged and counted already. *)

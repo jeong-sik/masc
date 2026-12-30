@@ -177,12 +177,6 @@ val tool_execution_summary :
   model:string -> disposition:Tool_measurement.disposition -> duration_ms:float -> tool_execution_summary
 (** Build a [tool_execution_summary] from raw turn fields. *)
 
-val usage_has_tokens : Agent_core.Types.api_usage -> bool
-(** [true] when the usage record carries a non-zero token count. *)
-
-(** [true] when the tool writes to the shared MASC board; subject to
-    extra guard rules. *)
-
 val current_keeper_model : 'a -> string
 (** Neutral runtime lane used for keeper-facing tool-call telemetry.
     Concrete provider/model identity is AGENT_CORE-owned. *)
@@ -193,8 +187,7 @@ val stop_reason_to_label : Agent_core.Types.stop_reason -> string
     the provider/model stop-reason SSOT. *)
 
 val zero_usage : Agent_core.Types.api_usage
-(** Internal: zero-token api_usage marker used by classify_usage_trust
-    when telemetry is missing. *)
+(** Additive identity for counters. Its value cannot establish presence. *)
 
 val telemetry_has_canonical_model_id :
   Agent_core.Types.inference_telemetry option -> bool

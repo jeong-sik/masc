@@ -42,46 +42,33 @@ let append_metrics_snapshot ~(config : Workspace.config) ~(meta : keeper_meta)
   in
   let tools_used = Keeper_agent_result.tool_names result in
   let tool_call_count = Keeper_agent_result.tool_call_count result in
-  let reported_cache_tokens (delta : Keeper_usage_resolution.sample) =
-    match result.inference_telemetry with
-    | Some { reported_cache_usage = Some reported; _ } ->
-      let creation =
-        match reported.cache_creation_input_tokens with
-        | Some _ -> Json_encode.int_opt delta.cache_creation_input_tokens
-        | None -> `Null
-      in
-      let read =
-        match reported.cache_read_input_tokens with
-        | Some _ -> Json_encode.int_opt delta.cache_read_input_tokens
-        | None -> `Null
-      in
-      creation, read
-    | Some { reported_cache_usage = None; _ } | None -> `Null, `Null
-  in
+  (* The outer trust describes the terminal response. The nested
+     counters and their evidence belong to the resolved reading. *)
+  let delta_trust = Keeper_usage_resolution.delta_trust usage_resolution in
+  let scope = Keeper_usage_resolution.scope_of_basis usage_resolution.basis in
   let usage_json =
     match usage_resolution.delta with
     | Some delta ->
-      let cache_creation_json, cache_read_json = reported_cache_tokens delta in
       `Assoc
         ([
           ( "usage_scope"
-          , `String (Runtime_usage_scope.to_string result.usage_scope) );
+          , `String (Runtime_usage_scope.to_string scope) );
           ("input_tokens", `Int delta.input_tokens);
           ("output_tokens", `Int delta.output_tokens);
-          ("cache_creation_tokens", cache_creation_json);
-          ("cache_read_tokens", cache_read_json);
+          ("cache_creation_tokens", Json_encode.int_opt delta.cache_creation_input_tokens);
+          ("cache_read_tokens", Json_encode.int_opt delta.cache_read_input_tokens);
           ("total_tokens",
            `Int (Inference_utils.total_tokens (Keeper_usage_resolution.spend_usage delta)));
           ( "resolution_status"
           , `String
               (Keeper_usage_resolution.status_to_string usage_resolution.status) );
         ]
-        @ usage_trust_json_fields usage_trust)
+        @ usage_trust_json_fields delta_trust)
     | None ->
       `Assoc
         ([
           ( "usage_scope"
-          , `String (Runtime_usage_scope.to_string result.usage_scope) );
+          , `String (Runtime_usage_scope.to_string scope) );
           ("input_tokens", `Null);
           ("output_tokens", `Null);
           ("cache_creation_tokens", `Null);
@@ -90,7 +77,7 @@ let append_metrics_snapshot ~(config : Workspace.config) ~(meta : keeper_meta)
           ( "resolution_status"
           , `String (Keeper_usage_resolution.status_to_string usage_resolution.status) );
         ]
-        @ usage_trust_json_fields usage_trust)
+        @ usage_trust_json_fields delta_trust)
   in
   let cost_json =
     match usage_resolution.delta with

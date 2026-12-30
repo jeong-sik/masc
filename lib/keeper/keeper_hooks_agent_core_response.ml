@@ -7,11 +7,6 @@ type attempt_usage =
   | Agent_core_attempt
   | Client_stream_attempt of { reported : bool }
 
-let usage_missing_of_usage = function
-  | None -> true
-  | Some usage -> not (usage_has_tokens usage)
-;;
-
 let task_for_usage ~(meta : Keeper_meta_contract.keeper_meta) =
   Option.map Keeper_id.Task_id.to_string meta.current_task_id
 ;;
@@ -50,14 +45,10 @@ let emit_client_usage_report
      and keeps the vendor total that took the count's place. A cache count
      the client did not report stays unreported in the row; spend counts it
      as none. *)
-  let usage, cache_creation_input_tokens, cache_read_input_tokens =
+  let usage =
     match report.count with
-    | Keeper_client_usage_report.Running_count counts ->
-      ( Keeper_usage_resolution.spend_usage counts
-      , counts.cache_creation_input_tokens
-      , counts.cache_read_input_tokens )
-    | Keeper_client_usage_report.Count_replaced ->
-      Agent_core.Types.zero_api_usage, None, None
+    | Keeper_client_usage_report.Running_count counts -> Some counts
+    | Keeper_client_usage_report.Count_replaced -> None
   in
   raw_row_written
   @@ Keeper_hooks_agent_core_cost_events.emit_cost_event
@@ -75,13 +66,7 @@ let emit_client_usage_report
        ~spend_observation:(Keeper_spend_observation.Client_report report)
        ?vendor_total_tokens:report.vendor_total_tokens
        ?runtime_attempt
-       ~input_tokens:usage.input_tokens
-       ~output_tokens:usage.output_tokens
-       ~cost_usd:usage.cost_usd
-       ~usage_missing:(usage_missing_of_usage (Some usage))
-       ?cache_creation_input_tokens
-       ?cache_read_input_tokens
-       ~usage_trust:(classify_usage_trust ~usage ())
+       ~usage
        ()
 ;;
 
@@ -118,9 +103,9 @@ type usage =
   ; cost_usd : float option
   }
 
-let usage_of_response (response : Agent_core.Types.api_response) =
-  let reported = Option.value response.usage ~default:Agent_core.Types.zero_api_usage in
-  { missing = usage_missing_of_usage response.usage
+let usage_of_response (response : Agent_core.Types.api_response) report =
+  let reported = Option.value report ~default:Agent_core.Types.zero_api_usage in
+  { missing = Option.is_none report
   ; input_tokens = reported.input_tokens
   ; output_tokens = reported.output_tokens
   ; cache_creation_input_tokens =
@@ -316,7 +301,6 @@ let write_raw_row
       ~turn
       ~model
       ~usage
-      ~usage_trust
       ~spend_observation
       (response : Agent_core.Types.api_response)
       scope
@@ -335,13 +319,7 @@ let write_raw_row
        ~response_id:response.id
        ?spend_observation
        ?runtime_attempt:(t.current_runtime_attempt ())
-       ~input_tokens:usage.input_tokens
-       ~output_tokens:usage.output_tokens
-       ~cost_usd:usage.cost_usd
-       ~usage_missing:usage.missing
-       ?cache_creation_input_tokens:usage.cache_creation_input_tokens
-       ?cache_read_input_tokens:usage.cache_read_input_tokens
-       ~usage_trust
+       ~usage:(sample_of_usage usage)
        ?telemetry:response.telemetry
        ()
 ;;
@@ -359,6 +337,7 @@ let announce
       ~usage
       (response : Agent_core.Types.api_response)
   =
+  let counts = Agent_core.Types.reported_tokens response in
   Sse_announcement.send ~event:sse_turn_observation ~keeper_name:meta.name (fun () ->
     Keeper_event_topic.of_keeper_name meta.name
     |> Option.iter (fun about ->
@@ -371,8 +350,8 @@ let announce
             ; key_name, `String meta.name
             ; key_turn, `Int turn
             ; key_model_used, `Null
-            ; key_input_tokens, `Int usage.input_tokens
-            ; key_output_tokens, `Int usage.output_tokens
+            ; key_input_tokens, Json_encode.int_opt counts.reported_input_tokens
+            ; key_output_tokens, Json_encode.int_opt counts.reported_output_tokens
             ; key_cost_usd, Json_encode.float_opt usage.cost_usd
             ; key_tool_calls_made, `Int tool_calls_made
             ; ( key_cache_read_tokens
@@ -393,9 +372,10 @@ let record t ~turn ~tool_calls_made (response : Agent_core.Types.api_response) =
   let keeper_name = meta.name in
   let task_id = task_for_usage ~meta in
   let model = resolve_after_turn_model ~keeper_name ~response in
-  let usage_trust = classify_usage_trust ?usage:response.usage () in
+  let report = Keeper_usage_trust.reported_usage response in
+  let usage_trust = Keeper_usage_trust.of_usage report in
   record_usage_anomaly_metrics ~keeper_name usage_trust;
-  let usage = usage_of_response response in
+  let usage = usage_of_response response report in
   let attempt = t.current_attempt_usage () in
   let spend_observation =
     observe_spend t ~attempt ~task_id ~turn ~model ~usage response.id
@@ -417,7 +397,6 @@ let record t ~turn ~tool_calls_made (response : Agent_core.Types.api_response) =
             ~turn
             ~model
             ~usage
-            ~usage_trust
             ~spend_observation
             response)
          (raw_row_scope ~usage_missing:usage.missing attempt);

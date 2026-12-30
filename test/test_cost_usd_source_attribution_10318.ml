@@ -74,38 +74,41 @@ let test_reported_zero_is_not_unreported () =
 
 (* --- usage evidence ------------------------------------------------ *)
 
-let test_hook_usage_missing_uses_token_evidence () =
-  let cost_only : Agent_core.Types.api_usage =
-    { Agent_core.Types.zero_api_usage with cost_usd = Some 0.25 }
+let test_usage_follows_the_response_capture () =
+  let module T = Agent_core.Types in
+  let inspect ?tokens usage =
+    let response : T.api_response =
+      { id = "counter"; model = "fixture"; unreadable_tool_uses = []
+      ; stop_reason = T.EndTurn; content = []; usage
+      ; telemetry = Option.map (fun (reported_input_tokens, reported_output_tokens) ->
+          { T.default_inference_telemetry with reported_token_usage =
+              Some { reported_input_tokens; reported_output_tokens } }) tokens }
+    in
+    let report = Keeper_usage_trust.reported_usage response in
+    Keeper_usage_trust.(of_usage report |> to_string),
+    Option.map (fun (u : T.api_usage) -> u.input_tokens, u.output_tokens) report
   in
-  let cache_creation_only : Agent_core.Types.api_usage =
-    { Agent_core.Types.zero_api_usage with cache_creation_input_tokens = 1 }
-  in
-  check bool "cost-only Some usage remains missing" true
-    (Masc.Keeper_hooks_agent_core_response.usage_missing_of_usage (Some cost_only));
-  check bool "cache creation is genuine usage" false
-    (Masc.Keeper_hooks_agent_core_response.usage_missing_of_usage (Some cache_creation_only))
-
-let test_cost_only_usage_trust_matches_missing () =
-  (* Pricing-observation firewall: a cost-only turn must not serialize the
-     contradictory pair usage_trust=trusted + usage_missing=true.  Trust
-     classification delegates to the same token evidence as
-     [usage_missing_of_usage]. *)
-  let cost_only : Agent_core.Types.api_usage =
-    { Agent_core.Types.zero_api_usage with cost_usd = Some 0.25 }
-  in
-  let real_usage : Agent_core.Types.api_usage =
-    { Agent_core.Types.zero_api_usage with
-      input_tokens = 10;
-      output_tokens = 5;
-    }
-  in
-  check string "cost-only usage is missing, not trusted" "missing"
-    (Keeper_usage_trust.to_string (H.classify_usage_trust ~usage:cost_only ()));
-  check string "token usage stays trusted" "trusted"
-    (Keeper_usage_trust.to_string (H.classify_usage_trust ~usage:real_usage ()));
-  check string "absent usage is missing" "missing"
-    (Keeper_usage_trust.to_string (H.classify_usage_trust ()))
+  let observation = pair string (option (pair int int)) in
+  let cost_only = Some { T.zero_api_usage with cost_usd = Some 0.25 } in
+  let cached = Some { T.zero_api_usage with cache_creation_input_tokens = 1 } in
+  List.iter (fun usage ->
+    check observation "price and cache fields cannot supply absent primary counts"
+      ("missing", None) (inspect ~tokens:(None, None) usage);
+    check observation "both explicit zero counts are observed"
+      ("trusted", Some (0, 0)) (inspect ~tokens:(Some 0, Some 0) usage))
+    [ cost_only; cached; None ];
+  let typed = Some { T.zero_api_usage with input_tokens = 10; output_tokens = 5 } in
+  check observation "input alone never becomes a complete spend"
+    ("missing", None) (inspect ~tokens:(Some 10, None) typed);
+  check observation "output alone never becomes a complete spend"
+    ("missing", None) (inspect ~tokens:(None, Some 5) typed);
+  check observation "a typed transport supplies both counts" ("trusted", Some (10, 5)) (inspect typed);
+  check observation "a typed zero is also a report"
+    ("trusted", Some (0, 0)) (inspect (Some T.zero_api_usage));
+  check observation "absent usage is missing" ("missing", None) (inspect None);
+  check observation "a bad typed count stays an anomaly"
+    ("untrusted", Some (-1, 0)) (inspect (Some { T.zero_api_usage with input_tokens = -1 }))
+;;
 
 let () =
   run "cost_usd_source_attribution_10318"
@@ -119,9 +122,7 @@ let () =
         ] );
       ( "canonical-paths",
         [
-          test_case "hook usage missing uses token evidence" `Quick
-            test_hook_usage_missing_uses_token_evidence;
-          test_case "cost-only usage trust matches missing" `Quick
-            test_cost_only_usage_trust_matches_missing;
+          test_case "token evidence is independent of pricing and cache fields" `Quick
+            test_usage_follows_the_response_capture;
         ] );
     ]

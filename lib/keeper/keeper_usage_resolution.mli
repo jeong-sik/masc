@@ -61,6 +61,11 @@ type t =
   ; observed_at : float
   }
 
+val scope_of_basis : basis -> Runtime_usage_scope.t
+val delta_trust : t -> Keeper_usage_trust.t
+(** Classify only the amount resolved from this reading. A terminal
+    response can be absent even when the client stream reported usage. *)
+
 val sample_to_json : sample -> Yojson.Safe.t
 val sample_of_json : Yojson.Safe.t -> (sample, string) result
 

@@ -37,6 +37,21 @@ let json_fields trust =
 let add_reason reason reasons =
   if List.mem reason reasons then reasons else reason :: reasons
 
+let reported_usage (response : Agent_core.Types.api_response) =
+  match response.telemetry with
+  | Some { reported_token_usage = Some _; _ } ->
+    let counts = Agent_core.Types.reported_tokens response in
+    (match counts.reported_input_tokens, counts.reported_output_tokens with
+     | Some input_tokens, Some output_tokens ->
+       let reported = Option.value response.usage ~default:Agent_core.Types.zero_api_usage in
+       Some { reported with input_tokens; output_tokens }
+     | None, _ | Some _, None -> None)
+  | Some { reported_token_usage = None; _ } | None ->
+    (* A typed transport supplies a whole record. Keep invalid signs for
+       classification rather than turning a bad report into an omission. *)
+    response.usage
+;;
+
 let classify ~(usage_reported : bool)
     ~(usage : Agent_core.Types.api_usage) : t =
   if not usage_reported then Usage_missing
@@ -51,3 +66,8 @@ let classify ~(usage_reported : bool)
     match List.rev !reasons with
     | [] -> Usage_trusted
     | reasons -> Usage_untrusted reasons
+
+let of_usage = function
+  | Some usage -> classify ~usage_reported:true ~usage
+  | None -> Usage_missing
+;;

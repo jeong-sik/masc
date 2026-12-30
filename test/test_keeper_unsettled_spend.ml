@@ -102,15 +102,12 @@ let raw
     ~keeper_turn_id:turn
     ~agent_core_turn_ordinal:ordinal
     ~model:"glm-fixture"
-    ~input_tokens:input
-    ~output_tokens:10
-    ~cost_usd:None
+    ~usage:(if usage_reported && not replaced then Some usage else None)
     ~usage_projection:(Cost_ledger.Raw_observation scope)
     ?response_id
     ?conversation
     ?spend_observation
     ~runtime_attempt:(run, "glm-coding.fixture", lane)
-    ~cache_read_input_tokens:(input / 2)
     ()
 ;;
 
@@ -160,9 +157,7 @@ let committed ~masc_root ?(agent = keeper) ~turn ~ordinal ~input () =
     ~keeper_turn_id:turn
     ~agent_core_turn_ordinal:ordinal
     ~model:"glm-fixture"
-    ~input_tokens:input
-    ~output_tokens:10
-    ~cost_usd:None
+    ~usage:(Some (sample input))
     ~usage_projection:Cost_ledger.Resolved_delta
     ()
 ;;

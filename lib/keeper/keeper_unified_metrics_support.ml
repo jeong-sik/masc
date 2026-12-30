@@ -180,22 +180,12 @@ let telemetry_reported_of_result
     (result : Keeper_agent_run.run_result) : bool =
   Option.is_some result.inference_telemetry
 
-let coverage_reason_of_result
-    (result : Keeper_agent_run.run_result) : string option =
-  (* The match alone covers all four flag pairs; the former leading
-     [if both then None] only made the [true, true] arm below dead. *)
-  let telemetry_reported = telemetry_reported_of_result result in
-  match result.usage_reported, telemetry_reported with
+let coverage_reason ~usage_reported ~telemetry_reported =
+  match usage_reported, telemetry_reported with
   | false, false -> Some "missing_usage_and_inference"
   | false, true -> Some "missing_usage"
   | true, false -> Some "missing_inference"
   | true, true -> None
-
-let coverage_stage_of_result
-    (result : Keeper_agent_run.run_result) : string option =
-  if result.usage_reported && telemetry_reported_of_result result
-  then None
-  else Some "agent_core"
 
 let coverage_reason_of_no_result_outcome : Keeper_decision_outcome.t -> string =
   function

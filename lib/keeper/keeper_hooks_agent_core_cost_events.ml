@@ -36,7 +36,11 @@ let record_cost_emit_source source =
 
 let cache_miss_input_tokens ~input_tokens ~cache_creation_input_tokens
     ~cache_read_input_tokens =
-  input_tokens - cache_creation_input_tokens - cache_read_input_tokens
+  match cache_read_input_tokens, cache_creation_input_tokens with
+  | Some read, Some write
+    when read >= 0 && read <= input_tokens && write >= 0 && write <= input_tokens - read ->
+    Some (input_tokens - read - write)
+  | None, _ | Some _, _ -> None
 
 (* The fields a request row's cache facts are written under and read back
    from by [request_cache_fields_of_json]. *)
@@ -89,10 +93,10 @@ let assemble_cost_event_payload
     ?spend_observation
     ?vendor_total_tokens
     ?resolution_status
+    ?terminal_usage_reported
     ?(cache_creation_input_tokens : int option)
     ?(cache_read_input_tokens : int option)
     ?(usage_missing : bool = false)
-    ?usage_trust
     ?(telemetry : Agent_core.Types.inference_telemetry option)
     () : assembled_cost_event_payload =
   let int_field name = function
@@ -109,20 +113,10 @@ let assemble_cost_event_payload
       match telemetry, usage_projection with
       | Some { reported_cache_usage = Some reported; _ }, Cost_ledger.Raw_observation _ ->
           reported.cache_creation_input_tokens, reported.cache_read_input_tokens
-      | Some { reported_cache_usage = Some reported; _ },
-        (Cost_ledger.Resolved_delta | Cost_ledger.Resolved_attempt_delta _) ->
-          let resolved_creation =
-            match reported.cache_creation_input_tokens with
-            | Some _ -> cache_creation_input_tokens
-            | None -> None
-          in
-          let resolved_read =
-            match reported.cache_read_input_tokens with
-            | Some _ -> cache_read_input_tokens
-            | None -> None
-          in
-          resolved_creation, resolved_read
-      | (Some { reported_cache_usage = None; _ } | None), _ ->
+      (* A resolved reading already carries optional cache counts. The
+         terminal response can have a different split, or no usage at all. *)
+      | _, (Cost_ledger.Resolved_delta | Cost_ledger.Resolved_attempt_delta _)
+      | (Some { reported_cache_usage = None; _ } | None), Cost_ledger.Raw_observation _ ->
           cache_creation_input_tokens, cache_read_input_tokens
   in
   let reported_charge = charge cost_usd in
@@ -141,12 +135,7 @@ let assemble_cost_event_payload
     }
   in
   let usage_trust =
-    match usage_trust with
-    | Some usage_trust -> usage_trust
-    | None ->
-        classify_usage_trust
-          ?usage:(if usage_missing then None else Some usage_for_trust)
-          ()
+    Keeper_usage_trust.classify ~usage_reported:(not usage_missing) ~usage:usage_for_trust
   in
   let provider = runtime_lane_label in
   (* Request-level failures belong to that observation or attempt. A
@@ -179,40 +168,22 @@ let assemble_cost_event_payload
   let cost_status_label = cost_status_to_string cost_status in
   let cost_status_reason_label = cost_status_reason cost_status in
   let cache_token_fields =
-    [
-      ( cache_creation_tokens_field,
-        match reported_cache_creation with
-        | Some n -> `Int n
-        | None -> `Null );
-      ( cache_read_tokens_field,
-        match reported_cache_read with
-        | Some n -> `Int n
-        | None -> `Null );
-      ( "cache_miss_input_tokens",
-        match reported_cache_read with
-        | None -> `Null
-        | Some read ->
-            let creation = Option.value reported_cache_creation ~default:0 in
-            `Int
-              (cache_miss_input_tokens
-                 ~input_tokens
-                 ~cache_creation_input_tokens:creation
-                 ~cache_read_input_tokens:read) );
+    [ cache_creation_tokens_field, Json_encode.int_opt reported_cache_creation
+    ; cache_read_tokens_field, Json_encode.int_opt reported_cache_read
+    ; "cache_miss_input_tokens",
+      Json_encode.int_opt
+        (cache_miss_input_tokens ~input_tokens ~cache_creation_input_tokens:reported_cache_creation
+           ~cache_read_input_tokens:reported_cache_read)
     ]
   in
-  (* Input includes cache creation after provider normalization. Cache misses
-     alone exclude those writes, so they are not the non-cached input total.
-     An invalid partition is unknown, never a clamped zero observation. *)
+  (* The input outside the read prefix includes any writes. Its size
+     needs only a read count, unless a reported write contradicts it. *)
   let non_cached_input_tokens =
     match reported_cache_read with
-    | None -> `Null
-    | Some read ->
-        let creation = Option.value reported_cache_creation ~default:0 in
-        if usage_missing || input_tokens < 0 || read < 0 || creation < 0
-           || read > input_tokens
-           || creation > input_tokens - read
-        then `Null
-        else `Int (input_tokens - read)
+    | Some read when read >= 0 && read <= input_tokens &&
+        Option.for_all (fun n -> n >= 0 && n <= input_tokens - read) reported_cache_creation ->
+      `Int (input_tokens - read)
+    | Some _ | None -> `Null
   in
   (* A raw observation and an attempt's resolved reading both belong to one
      attempt, one client response and one conversation, and name them. The
@@ -267,6 +238,11 @@ let assemble_cost_event_payload
   (* How a resolved row's delta came out: a reading can end in
      [baseline_missing] or [counter_regressed] with no delta, and the row
      keeps why. *)
+  let terminal_fields = match usage_projection, terminal_usage_reported with
+    | Cost_ledger.Resolved_delta, Some reported -> [ "terminal_usage_reported", `Bool reported ]
+    | Cost_ledger.Resolved_delta, None
+    | (Cost_ledger.Raw_observation _ | Cost_ledger.Resolved_attempt_delta _), _ -> []
+  in
   let resolution_status_fields =
     match resolution_status with
     | Some status ->
@@ -408,6 +384,7 @@ let assemble_cost_event_payload
          @ conversation_fields
          @ spend_observation_fields
          @ vendor_total_fields
+         @ terminal_fields
          @ resolution_status_fields
          @ Keeper_usage_trust.json_fields usage_trust
          @ cache_token_fields
@@ -437,9 +414,7 @@ let emit_cost_event
     ~(keeper_turn_id : int)
     ~(agent_core_turn_ordinal : int)
     ~(model : string)
-    ~(input_tokens : int)
-    ~(output_tokens : int)
-    ~(cost_usd : float option)
+    ~(usage : Keeper_usage_resolution.sample option)
     ~(usage_projection : Cost_ledger.usage_projection)
     ?operation_id
     ?response_id
@@ -448,13 +423,17 @@ let emit_cost_event
     ?spend_observation
     ?vendor_total_tokens
     ?resolution_status
-    ?(cache_creation_input_tokens : int option)
-    ?(cache_read_input_tokens : int option)
-    ?(usage_missing : bool = false)
-    ?usage_trust
+    ?terminal_usage_reported
     ?(telemetry : Agent_core.Types.inference_telemetry option)
     () : (unit, append_failure) result =
   let store = Cost_ledger.store_of_masc_root masc_root in
+  let input_tokens, output_tokens, cost_usd, cache_creation_input_tokens, cache_read_input_tokens =
+    match usage with
+    | Some measured ->
+      ( measured.input_tokens, measured.output_tokens, measured.cost_usd
+      , measured.cache_creation_input_tokens, measured.cache_read_input_tokens )
+    | None -> 0, 0, None, None, None
+  in
   let assembled =
     assemble_cost_event_payload
       ~agent_name
@@ -474,10 +453,10 @@ let emit_cost_event
       ?spend_observation
       ?vendor_total_tokens
       ?resolution_status
+      ?terminal_usage_reported
       ?cache_creation_input_tokens
       ?cache_read_input_tokens
-      ~usage_missing
-      ?usage_trust
+      ~usage_missing:(Option.is_none usage)
       ?telemetry
       ()
   in

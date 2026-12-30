@@ -281,12 +281,6 @@ let tool_execution_summary ~tool_name ~model ~disposition ~duration_ms :
   ; duration_ms = max 0.0 duration_ms
   }
 
-let usage_has_tokens (usage : Agent_core.Types.api_usage) =
-  usage.input_tokens > 0
-  || usage.output_tokens > 0
-  || usage.cache_creation_input_tokens > 0
-  || usage.cache_read_input_tokens > 0
-
 let current_keeper_model _meta =
   runtime_lane_label
 

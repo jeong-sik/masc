@@ -50,6 +50,8 @@ type run_result =
         does not fabricate a provider turn ordinal for that control exit. *)
   ; usage : Agent_core.Types.api_usage
   ; usage_reported : bool
+      (** Both token counters were reported for the terminal response.
+          Independent of the amount settled from streaming observations. *)
   ; usage_scope : Runtime_usage_scope.t
   ; tool_calls : tool_call_detail list
   ; completion_contract_result : Keeper_execution_receipt.completion_contract_result

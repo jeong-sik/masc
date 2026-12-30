@@ -48,8 +48,7 @@ val record_turn_latency_by_model_bucket :
 
 val has_substantive_tool_calls : string list -> bool
 val telemetry_reported_of_result : Keeper_agent_run.run_result -> bool
-val coverage_reason_of_result : Keeper_agent_run.run_result -> string option
-val coverage_stage_of_result : Keeper_agent_run.run_result -> string option
+val coverage_reason : usage_reported:bool -> telemetry_reported:bool -> string option
 val coverage_reason_of_no_result_outcome : Keeper_decision_outcome.t -> string
 
 val scheduled_autonomous_outcome_of_result :

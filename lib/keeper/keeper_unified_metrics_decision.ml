@@ -279,13 +279,19 @@ let append_decision_record
           match result with
           | Some r ->
               let telemetry_reported = telemetry_reported_of_result r in
-              let coverage_reason = coverage_reason_of_result r in
-              let coverage_stage = coverage_stage_of_result r in
-              let usage_trust =
-                classify_usage_trust
-                  ~usage_reported:r.usage_reported
-                  ~usage:r.usage
+              (* These five fields describe the very same delta as the
+                 counters below. The client's final response has its own
+                 evidence, especially for a turn stopped at a tool call. *)
+              let usage_reported, usage_trust, scope =
+                match usage_resolution with
+                | Some resolution ->
+                  Option.is_some resolution.delta,
+                  Keeper_usage_resolution.delta_trust resolution,
+                  Keeper_usage_resolution.scope_of_basis resolution.basis
+                | None -> false, Keeper_usage_trust.Usage_missing, Runtime_usage_scope.Usage_scope_unavailable
               in
+              let coverage_reason = coverage_reason ~usage_reported ~telemetry_reported in
+              let coverage_stage = Option.map (fun _ -> "agent_core") coverage_reason in
               let thinking_enabled_field =
                 match turn_thinking_enabled with
                 | Some b -> [("thinking_enabled", `Bool b)]
@@ -347,7 +353,7 @@ let append_decision_record
                 | Some ({ delta = Some delta; _ } as resolution) ->
                   [
                     ( "usage_scope"
-                    , `String (Runtime_usage_scope.to_string r.usage_scope) );
+                    , `String (Runtime_usage_scope.to_string scope) );
                     ("input_tokens", `Int delta.input_tokens);
                     ("output_tokens", `Int delta.output_tokens);
                     ( "cache_creation_tokens"
@@ -370,7 +376,7 @@ let append_decision_record
                 | Some resolution ->
                   [
                     ( "usage_scope"
-                    , `String (Runtime_usage_scope.to_string r.usage_scope) );
+                    , `String (Runtime_usage_scope.to_string scope) );
                     ("input_tokens", `Null);
                     ("output_tokens", `Null);
                     ("cache_creation_tokens", `Null);
@@ -383,7 +389,7 @@ let append_decision_record
                 | None ->
                   [
                     ( "usage_scope"
-                    , `String (Runtime_usage_scope.to_string r.usage_scope) );
+                    , `String (Runtime_usage_scope.to_string scope) );
                     ("input_tokens", `Null);
                     ("output_tokens", `Null);
                     ("cache_creation_tokens", `Null);
@@ -404,7 +410,8 @@ let append_decision_record
                  | Some ordinal -> `Int ordinal
                  | None -> `Null);
                 ("stop_reason", `String stop_reason_str);
-                ("usage_reported", `Bool r.usage_reported);
+                ("usage_reported", `Bool usage_reported);
+                ("terminal_usage_reported", `Bool r.usage_reported);
                 ("telemetry_reported", `Bool telemetry_reported);
                 ( "coverage_stage", Json_encode.string_opt coverage_stage );
                 ( "coverage_reason", Json_encode.string_opt coverage_reason );

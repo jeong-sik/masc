@@ -214,7 +214,6 @@ let commit_canonical_turn
       ~(meta : Keeper_meta_contract.keeper_meta)
       ~turn_id
       ~tool_calls
-      ~(usage : Agent_core.Types.api_usage)
       ~user_message
       ~input_speaker
       ~reply
@@ -238,12 +237,16 @@ let commit_canonical_turn
             Keeper_agent_result.tool_call_detail_to_json { detail with route_evidence = None })
          tool_calls)
   in
+  let response = run.run_result.response in
+  let counts = Agent_core.Types.reported_tokens response in
   let usage_json =
     `Assoc
-      [ "input_tokens", `Int usage.input_tokens
-      ; "output_tokens", `Int usage.output_tokens
-      ; "cache_creation_input_tokens", `Int usage.cache_creation_input_tokens
-      ; "cache_read_input_tokens", `Int usage.cache_read_input_tokens
+      [ "input_tokens", Json_encode.int_opt counts.reported_input_tokens
+      ; "output_tokens", Json_encode.int_opt counts.reported_output_tokens
+      ; "cache_creation_input_tokens",
+        Json_encode.int_opt (Agent_core.Types.reported_cache_creation_input_tokens response)
+      ; "cache_read_input_tokens",
+        Json_encode.int_opt (Agent_core.Types.reported_cache_read_input_tokens response)
       ]
   in
   let compaction_epoch_id =
@@ -273,7 +276,6 @@ let keep_canonical_turn
       ~(meta : Keeper_meta_contract.keeper_meta)
       ~turn_ref
       ~tool_calls
-      ~usage
       ~user_message
       ~input_speaker
       ~reply
@@ -297,7 +299,7 @@ let keep_canonical_turn
         ; _
         }
     | None ->
-      ( commit_canonical_turn ~keepers_dir ~meta ~turn_id ~tool_calls ~usage ~user_message
+      ( commit_canonical_turn ~keepers_dir ~meta ~turn_id ~tool_calls ~user_message
           ~input_speaker ~reply run
       , "commit" )
   in
@@ -329,7 +331,7 @@ let settled_session = function
 
 let ctx_composition
       ~attribution
-      ~(usage : Agent_core.Types.api_usage)
+      ~reported_input
       (observation : Runtime_observation.runtime_observation option)
   : Keeper_agent_prompt_metrics.ctx_composition_metrics
   =
@@ -337,14 +339,11 @@ let ctx_composition
     match observation with
     | Some { request_context = Some context; _ } ->
       Some context.input_tokens, Some context.provenance
-    | Some { usage_scope = Runtime_usage_scope.Per_request; _ } when usage.input_tokens > 0 ->
-      (* This is the completed provider request's own response, not an official
-         client's context estimate. *)
-      Some usage.input_tokens, Some Turn_input_provenance.Measured_request
+    | Some { usage_scope = Runtime_usage_scope.Per_request; _ } ->
+      reported_input, Option.map (fun _ -> Turn_input_provenance.Measured_request) reported_input
     | Some
         { usage_scope =
-            ( Runtime_usage_scope.Per_request
-            | Runtime_usage_scope.Turn_total
+            ( Runtime_usage_scope.Turn_total
             | Runtime_usage_scope.Conversation_cumulative
             | Runtime_usage_scope.Usage_scope_unavailable )
         ; _
@@ -376,7 +375,8 @@ let finalize
   let open Result.Syntax in
   let post_turn_t0 = Keeper_timing.start () in
   let result = run.run_result in
-  let usage = Inference_utils.usage_of_response result.response in
+  let reported = Keeper_usage_trust.reported_usage result.response in
+  let usage = Option.value reported ~default:Agent_core.Types.zero_api_usage in
   let tool_calls = List.rev acc.tool_calls in
   remember_reply ~config ~meta ~turn_ref ~session ~source:history_assistant_source
     ~agent_core_turn:result.turns reply;
@@ -384,7 +384,7 @@ let finalize
     close_history ~meta ~turn_ref ~session ~append_manifest ~checkpoints ~turn_log
       ~history_messages ~completion ~reply run
   in
-  keep_canonical_turn ~config ~meta ~turn_ref ~tool_calls ~usage ~user_message ~input_speaker
+  keep_canonical_turn ~config ~meta ~turn_ref ~tool_calls ~user_message ~input_speaker
     ~reply run;
   (match run.checkpoint_owner with
    | Runtime_execution.Official_client ->
@@ -408,13 +408,15 @@ let finalize
   ; runtime_id = run.selected_runtime_id
   ; max_context = run.selected_max_context
   ; prompt_metrics
-  ; ctx_composition = ctx_composition ~attribution ~usage result.runtime_observation
+  ; ctx_composition = ctx_composition ~attribution
+      ~reported_input:(Agent_core.Types.reported_tokens result.response).reported_input_tokens
+      result.runtime_observation
   ; runtime_observation = result.runtime_observation
   ; cooperative_boundary = result.cooperative_boundary
   ; turn_count = result.turns
   ; final_agent_core_turn_ordinal = Runtime_agent.final_provider_turn_ordinal result.stop_reason
   ; usage
-  ; usage_reported = Option.is_some result.response.usage
+  ; usage_reported = Option.is_some reported
   ; usage_scope =
       (match result.runtime_observation with
        | Some observation -> observation.usage_scope

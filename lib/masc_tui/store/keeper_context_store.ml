@@ -526,6 +526,7 @@ let format_signed_bytes delta =
 let destination_short = function
   | Wire_prompt_capture.Dest_system_prompt -> "sys"
   | Wire_prompt_capture.Dest_extra_context -> "ctx"
+  | Wire_prompt_capture.Dest_unverified -> "?"
 
 let append_hunk_rows acc (hunks : Wire_prompt_capture.prompt_diff_hunk list) =
   List.fold_left
@@ -689,10 +690,13 @@ let prompt_diff_lines ~lang ~selected_block
                  hunks;
                  _;
                }) ->
+            let verified =
+              from_destination <> Wire_prompt_capture.Dest_unverified
+              && to_destination <> Wire_prompt_capture.Dest_unverified
+            in
             let dest_note =
-              if
-                Wire_prompt_capture.equal_prompt_block_destination
-                  from_destination to_destination
+              if not verified then destination_short Wire_prompt_capture.Dest_unverified
+              else if Wire_prompt_capture.equal_prompt_block_destination from_destination to_destination
               then destination_short to_destination
               else
                 Printf.sprintf "%s->%s"
@@ -718,7 +722,7 @@ let prompt_diff_lines ~lang ~selected_block
                           dest_note added_lines removed_lines)) )
               :: acc
             in
-            if hunks = [] then
+            if hunks = [] && verified && from_destination <> to_destination then
               ( Diff_tone_meta
               , "", Say.resolve lang
                   (Say.make ~ko:"본문은 동일하며 배치 위치만 바뀌었습니다."

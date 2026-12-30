@@ -1105,7 +1105,9 @@ let test_worker_reads_admitted_keeper_records () =
   ok_or_fail "Keeper snapshot" (Masc.Keeper_meta_store.replace_snapshot config meta);
   let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
   Masc.Keeper_prompt_capture.write ~config ~keeper ~trace_id ~absolute_turn:1
-    ~ordinary_memory_ids:None ~blocks:[] ~assembled:None ~system_prompt:None;
+    ~ordinary_memory_ids:None
+    ~assembly:(Masc.Keeper_context_assembly.assemble ~dynamic_context_partition:None
+      ~existing_extra_system_context:None ~blocks:[]);
   Fun.protect
     ~finally:(fun () ->
       Option.iter (fun ledger_dir -> Keeper_tool_call_index.forget_for_ledger ~ledger_dir)

@@ -12,6 +12,7 @@
 type prompt_block_destination = [
   | Block_dest_system_prompt <json name="SYSTEM_PROMPT">
   | Block_dest_extra_context <json name="EXTRA_CONTEXT">
+  | Block_dest_unverified <json name="UNVERIFIED">
 ] <ocaml repr="classic">
 
 type block = {

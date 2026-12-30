@@ -196,6 +196,7 @@ let prompt_catalog_typ =
 let prompt_block_destination_name = function
   | Keeper_prompt_capture.System_prompt -> "SYSTEM_PROMPT"
   | Keeper_prompt_capture.Extra_context -> "EXTRA_CONTEXT"
+  | Keeper_prompt_capture.Unverified -> "UNVERIFIED"
 
 let prompt_block_destination_typ =
   Schema.enum "PromptBlockDestination"

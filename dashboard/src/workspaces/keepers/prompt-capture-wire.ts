@@ -16,17 +16,21 @@ export const PROMPT_CAPTURE_SCHEMA = 'masc.prompt-capture.v1' as const
 export const PROMPT_CAPTURE_INDEX_SCHEMA = 'masc.prompt-capture-index.v1' as const
 export const PROMPT_DIFF_SCHEMA = 'masc.prompt-diff.v1' as const
 
-export const BLOCK_DESTINATIONS = ['system_prompt', 'extra_context'] as const
+export const BLOCK_DESTINATIONS = ['system_prompt', 'extra_context', 'unverified'] as const
 
 const PromptBlockIdSchema = Schema.Literal(...PROMPT_BLOCK_IDS)
 const BlockDestinationSchema = Schema.Literal(...BLOCK_DESTINATIONS)
 
 export type BlockDestination = (typeof BLOCK_DESTINATIONS)[number]
 
+export function movedBlock(from: BlockDestination, to: BlockDestination): boolean {
+  return from !== 'unverified' && to !== 'unverified' && from !== to
+}
+
 // `Keeper_context_assembly.system_prompt_receipt_to_json`: where each byte of
 // the system prompt came from. A `block` span is a System observation the
-// server put into the system prompt; the `existing_prefix` span is the
-// keeper's base instructions, which the capture lists as `keeper_instructions`.
+// server put into the system prompt. The issuer records the location of each
+// block separately. A prefix alone cannot establish a block's location.
 const SystemPromptSpanSchema = Schema.Struct({
   source: Schema.Union(
     Schema.Struct({ kind: Schema.Literal('block'), block: PromptBlockIdSchema }),
@@ -480,7 +484,7 @@ export function compareIndexEntries(
     if (prev === undefined) {
       added += 1
       byBlock.set(b.id, { status: 'added', deltaBytes: b.bytes })
-    } else if (prev.sha256 === b.sha256 && prev.bytes === b.bytes && prev.destination === b.destination) {
+    } else if (prev.sha256 === b.sha256 && prev.bytes === b.bytes && !movedBlock(prev.destination, b.destination)) {
       unchanged += 1
       byBlock.set(b.id, { status: 'unchanged', deltaBytes: 0 })
     } else {

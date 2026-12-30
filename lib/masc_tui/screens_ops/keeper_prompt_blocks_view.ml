@@ -108,13 +108,16 @@ let destination_label ~(st : Keeper_context_store.keeper_state)
   let label_of = function
     | Wire_prompt_capture.Dest_system_prompt -> "sys"
     | Wire_prompt_capture.Dest_extra_context -> "ctx"
+    | Wire_prompt_capture.Dest_unverified -> "?"
   in
   match Keeper_context_store.prompt_capture_for_selected_turn st with
   | Some capture -> (
       match
         List.find_opt
           (fun (b : Wire_prompt_capture.prompt_captured_block) ->
-            Prompt_block_id.equal b.pcb_id block.block)
+            Prompt_block_id.equal b.pcb_id block.block
+            && b.pcb_bytes = block.bytes
+            && String.equal (Agent_core_sha256.to_hex b.pcb_sha256) block.digest)
           capture.pc_blocks
       with
       | Some b -> label_of b.pcb_destination
@@ -125,7 +128,9 @@ let destination_label ~(st : Keeper_context_store.keeper_state)
           match
             List.find_opt
               (fun (b : Wire_prompt_capture.prompt_index_block) ->
-                Prompt_block_id.equal b.pib_id block.block)
+                Prompt_block_id.equal b.pib_id block.block
+                && b.pib_bytes = block.bytes
+                && String.equal (Agent_core_sha256.to_hex b.pib_sha256) block.digest)
               idx.pie_blocks
           with
           | Some b -> label_of b.pib_destination

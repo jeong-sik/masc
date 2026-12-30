@@ -850,7 +850,7 @@ let assemble_hooks
                 (match request.captured with
                  | None -> ()
                  | Some capture_assembly ->
-                   let blocks = Keeper_context_assembly.logical_blocks capture_assembly in
+                   let blocks = capture_assembly.blocks in
                    let ordinary_memory_ids =
                      match List.assoc_opt Prompt_block_id.Memory_os_recall blocks, !ordinary_recall_evidence with
                      | None, _ -> Some []
@@ -869,12 +869,7 @@ let assemble_hooks
                         run. Stamping the provider round here made one request
                         read as #721 in last-prompt and #13 in turn-records. *)
                      ~absolute_turn:keeper_turn_id
-                     ~blocks:(match capture_assembly.system_prompt with
-                       | None -> blocks
-                       | Some issued -> (Prompt_block_id.Keeper_instructions, issued.base_text)
-                           :: blocks)
-                     ~assembled:capture_assembly.extra_system_context
-                     ~system_prompt:capture_assembly.system_prompt);
+                     ~assembly:capture_assembly);
                 Option.iter
                   (fun note ->
                      Keeper_operator_note.mark_consumed

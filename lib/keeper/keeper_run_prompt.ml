@@ -209,11 +209,6 @@ let request_context ~checkpoint_owner ~(system : Keeper_turn_system.t) ~post_too
         ~dynamic_context_partition ~existing_extra_system_context ~blocks
       |> Keeper_context_assembly.with_memory_block memory_block
     in
-    let keeper_instructions =
-      match Inference_utils.sanitize_text_utf8 system.text with
-      | "" -> []
-      | text -> [ Prompt_block_id.Keeper_instructions, text ]
-    in
     let extra_system_context, extra_outside_context =
       match checkpoint_owner with
       | Runtime_execution.Masc_agent_core -> Keeper_context_assembly.split_outside_context assembly
@@ -229,7 +224,7 @@ let request_context ~checkpoint_owner ~(system : Keeper_turn_system.t) ~post_too
              ; bytes = String.length text
              ; digest = Agent_core_sha256.hex text
              })
-          (keeper_instructions @ Keeper_context_assembly.logical_blocks assembly)
+          (Keeper_context_assembly.issued_system_blocks assembly @ assembly.blocks)
     ; captured =
         (if post_tool_round
          then None

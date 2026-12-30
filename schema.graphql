@@ -6495,6 +6495,7 @@ type PromptAuthoringIssue {
 enum PromptBlockDestination {
   SYSTEM_PROMPT
   EXTRA_CONTEXT
+  UNVERIFIED
 }
 
 type PromptCaptureIndex {

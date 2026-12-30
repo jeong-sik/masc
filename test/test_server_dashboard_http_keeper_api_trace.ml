@@ -830,8 +830,9 @@ let test_prompt_capture_after_settlement () =
   append (`Assoc (Keeper_metrics_record.fields Heartbeat));
   let prepare text =
     Keeper_prompt_capture.write ~config ~keeper:keeper_name ~trace_id ~absolute_turn:7
-      ~ordinary_memory_ids:None ~system_prompt:None
-      ~blocks:[Prompt_block_id.Dynamic_context, text] ~assembled:(Some text)
+      ~ordinary_memory_ids:None
+      ~assembly:(Keeper_context_assembly.assemble ~dynamic_context_partition:None
+        ~existing_extra_system_context:None ~blocks:[Prompt_block_id.Dynamic_context, text])
   in
   let open Yojson.Safe.Util in
   let read () =

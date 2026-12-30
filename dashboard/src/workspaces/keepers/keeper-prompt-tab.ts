@@ -74,6 +74,7 @@ import {
 } from './keeper-prompt-api'
 import {
   compareIndexEntries,
+  movedBlock,
   type BlockChangeBadge,
   type BlockDestination,
   type BlockDiff,
@@ -100,7 +101,7 @@ function blockToneIndex(id: PromptBlockId): number {
 }
 
 type View = 'blocks' | 'diff' | 'system' | 'assembled' | 'provider'
-type BlockFilter = 'all' | 'memory' | 'system' | 'extra' | 'changed'
+type BlockFilter = 'all' | 'memory' | 'system' | 'extra' | 'unverified' | 'changed'
 
 const VIEWS: readonly (readonly [View, string])[] = [
   ['blocks', '블록'],
@@ -113,6 +114,7 @@ const VIEWS: readonly (readonly [View, string])[] = [
 const DESTINATION_LABELS: Readonly<Record<BlockDestination, string>> = {
   system_prompt: 'System prompt',
   extra_context: '추가 맥락',
+  unverified: '위치 미확인',
 }
 
 const CHANGE_STATUS_LABELS: Readonly<Record<BlockChangeBadge, string>> = {
@@ -278,7 +280,9 @@ function matchesCapture(entry: PromptCaptureIndexEntry, body: PromptCapture): bo
     && entry.blocks.every((block, position) => {
       const actual = body.blocks[position]
       return actual?.id === block.id && actual.bytes === block.bytes
-        && actual.sha256 === block.sha256 && actual.destination === block.destination
+        && actual.sha256 === block.sha256
+        // Only the complete body can verify an unstamped historical layout.
+        && (actual.destination === block.destination || block.destination === 'unverified')
     })
 }
 
@@ -634,6 +638,7 @@ function Flow({ capture, providerObs }: { readonly capture: PromptCapture; reado
       .reduce((acc, b) => ({ count: acc.count + 1, bytes: acc.bytes + b.bytes }), { count: 0, bytes: 0 })
   const toSystem = sum('system_prompt')
   const toExtra = sum('extra_context')
+  const unknown = sum('unverified')
   const box = (testid: string, title: string, body: string) => html`
     <div className="kp-kv-box kpt-flow-box" data-testid=${testid}>
       <div className="kpt-flow-title">${title}</div>
@@ -658,6 +663,11 @@ function Flow({ capture, providerObs }: { readonly capture: PromptCapture; reado
           ${arrow}
           ${box('keeper-prompt-flow-extra', '추가 맥락', capture.assembled === null ? '없음' : formatBytes(capture.assembled_bytes))}
         </div>
+        ${unknown.count > 0 && box(
+          'keeper-prompt-flow-unverified',
+          '위치 미확인',
+          `블록 ${unknown.count}개 · ${formatBytes(unknown.bytes)}`,
+        )}
       </div>
       ${box('keeper-prompt-flow-provider', '마지막 Provider 요청 기록', providerSummary(providerObs))}
     </div>
@@ -680,13 +690,17 @@ function Blocks({
   const total = capture.blocks.reduce((sum, b) => sum + b.bytes, 0)
   if (capture.blocks.length === 0) return html`<div className="kp-empty">이 턴에 기록된 블록이 없습니다.</div>`
 
-  const activeFilter: BlockFilter = filter === 'changed' && indexDelta === null ? 'all' : filter
+  const unresolved = capture.blocks.filter(b => b.destination === 'unverified').length
+  const activeFilter: BlockFilter =
+    (filter === 'changed' && indexDelta === null) || (filter === 'unverified' && unresolved === 0)
+      ? 'all' : filter
 
   const filtered = capture.blocks.filter((b) => {
     const dest = b.destination
     if (activeFilter === 'memory') return MEMORY_BLOCK_IDS.has(b.id)
     if (activeFilter === 'system') return dest === 'system_prompt'
     if (activeFilter === 'extra') return dest === 'extra_context'
+    if (activeFilter === 'unverified') return dest === 'unverified'
     if (activeFilter === 'changed') {
       const badge = indexDelta?.byBlock.get(b.id)?.status
       return badge !== undefined && badge !== 'unchanged'
@@ -714,9 +728,15 @@ function Blocks({
         <button type="button" className="btn-ghost btn-sm" aria-pressed=${activeFilter === 'system' ? 'true' : 'false'} onClick=${() => onChangeFilter('system')}>
           System prompt
         </button>
-        <button type="button" className="btn-ghost btn-sm" aria-pressed=${activeFilter === 'extra' ? 'true' : 'false'} onClick=${() => onChangeFilter('extra')}>
+        <button type="button" data-testid="keeper-prompt-filter-extra" className="btn-ghost btn-sm" aria-pressed=${activeFilter === 'extra' ? 'true' : 'false'} onClick=${() => onChangeFilter('extra')}>
           추가 맥락
         </button>
+        ${unresolved > 0 && html`
+          <button type="button" data-testid="keeper-prompt-filter-unverified"
+            className="btn-ghost btn-sm" aria-pressed=${activeFilter === 'unverified'} onClick=${() => onChangeFilter('unverified')}>
+            위치 미확인 (${unresolved})
+          </button>
+        `}
         ${indexDelta !== null && html`
           <button
             type="button"
@@ -989,8 +1009,8 @@ function BlockDiffCard({ item, defaultOpen }: { readonly item: BlockDiff; readon
         : `${blockChange(item.status, item.delta_bytes)} (+${item.added_lines}/-${item.removed_lines}줄)`
 
   const destNote =
-    item.status === 'changed' && item.from_destination !== item.to_destination
-      ? `캐리어 이동: ${DESTINATION_LABELS[item.from_destination]} → ${DESTINATION_LABELS[item.to_destination]}`
+    item.status === 'changed' && movedBlock(item.from_destination, item.to_destination)
+      ? `조립 위치 변경 · ${DESTINATION_LABELS[item.from_destination]} → ${DESTINATION_LABELS[item.to_destination]}`
       : item.status === 'added'
         ? `→ ${DESTINATION_LABELS[item.to_destination]}`
         : item.status === 'removed'

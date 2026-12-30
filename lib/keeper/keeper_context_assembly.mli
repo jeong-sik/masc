@@ -108,6 +108,9 @@ val with_memory_block : memory_block option -> t -> t
     block, its text is the division's byte for byte, and no id is listed twice.
     Without one a resume compares that block as one text. *)
 
+val block_separator : string
+(** Bytes the renderer inserts between two logical blocks. *)
+
 val assemble :
   dynamic_context_partition:Keeper_context_layers.rendered option ->
   existing_extra_system_context:string option ->
@@ -132,6 +135,10 @@ val with_system_observations :
 val logical_blocks : t -> (Prompt_block_id.t * string) list
 (** System observations followed by extra-context blocks, once each. The base instructions
     remain separately attributed by their existing producer. *)
+
+val issued_system_blocks : t -> (Prompt_block_id.t * string) list
+(** The base instructions, when nonempty, followed by this assembly's
+    System observations. [t.blocks] carries the extra context separately. *)
 
 val effective_system_prompt : base_text:string -> t -> string
 

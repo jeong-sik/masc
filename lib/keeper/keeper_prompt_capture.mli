@@ -29,9 +29,19 @@
     observations to User; this capture is an issuer observation, never a
     submitted provider wire packet or a vendor-retention claim. *)
 
+(** Where a captured block went in the issuer's partition. *)
+type block_destination =
+  | System_prompt
+  | Extra_context
+  | Unverified
+      (** A legacy capture without a verified placement. The lightweight
+          index never opens a body to recover such a placement. *)
+[@@deriving enumerate]
+
 type block =
   { id : Prompt_block_id.t
   ; text : string
+  ; destination : block_destination
   }
 
 type capture =
@@ -51,12 +61,6 @@ type capture =
             Both [None] mean unrecorded. Half-present or malformed carriers
             fail decoding. *)
   }
-
-(** Where a captured block went in the issuer's partition. *)
-type block_destination =
-  | System_prompt
-  | Extra_context
-[@@deriving enumerate]
 
 val block_destination_to_string : block_destination -> string
 
@@ -190,6 +194,7 @@ type read_error =
 val read_error_to_string : read_error -> string
 
 (** Append this keeper's assembled prompt capture for [(trace_id, absolute_turn)].
+    Blocks and their destinations come from this one issued assembly.
     A nonempty [ordinary_memory_ids] requires a nonempty [Memory_os_recall]
     block. Its entries must be distinct ordinary fact IDs from the renderer.
     Failure to write degrades to a warning: the capture is an observation of a
@@ -201,9 +206,7 @@ val write :
   -> trace_id:string
   -> absolute_turn:int
   -> ordinary_memory_ids:string list option
-  -> blocks:(Prompt_block_id.t * string) list
-  -> assembled:string option
-  -> system_prompt:Keeper_context_assembly.system_prompt option
+  -> assembly:Keeper_context_assembly.t
   -> unit
 
 (** The latest captured turn. [Not_captured] when the keeper has no retained
@@ -231,8 +234,8 @@ val list_recent :
   -> (index_page, read_error) result
 
 (** Compute the structural and line-level diff between [from_ref] and [to_ref].
-    Blocks whose SHA-256 and destination match are classified [Block_unchanged]
-    without reading their blobs. *)
+    An identical block is unchanged unless both locations are known and
+    they differ. This comparison never needs to fetch an unchanged blob. *)
 val diff_turns :
   config:Workspace.config
   -> keeper:string

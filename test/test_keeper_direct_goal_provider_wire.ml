@@ -499,9 +499,7 @@ let test_goal_survives_read_then_task_creation ~peer () =
          turn's tool results writes the capture. *)
       if not post_tool_round then
         Keeper_prompt_capture.write ~ordinary_memory_ids:None ~config ~keeper:"goal-loop-wire" ~trace_id:"trace-goal-loop-wire"
-          ~absolute_turn:1 ~blocks:((Prompt_block_id.Keeper_instructions, existing_override)
-            :: Keeper_context_assembly.logical_blocks issued)
-          ~assembled:issued.extra_system_context ~system_prompt:issued.system_prompt;
+          ~absolute_turn:1 ~assembly:issued;
       AdjustParams {current_params with extra_system_context = issued.extra_system_context;
         system_prompt_override = Keeper_context_assembly.system_prompt_override
           ~previous:current_params.system_prompt_override issued}

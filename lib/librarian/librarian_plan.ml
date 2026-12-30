@@ -74,9 +74,15 @@ let rests_on_private ~is_public_board_post ~facts fact =
     [ memory_id fact ]
 ;;
 
+type shared_fact =
+  { fact_id : string
+  ; scope : World_memory_types.scope
+  }
+
 type read =
   | Range of
       { memory : (string * string) list
+      ; shared : (string * shared_fact) list
       ; units : (string * int) list
       }
   | Item_alone of { units : (string * int) list }
@@ -89,9 +95,13 @@ type personal_source =
 
 type shown =
   | Read of read
-  | Room of { memory : (string * string) list }
+  | Room of
+      { memory : (string * string) list
+      ; shared : (string * shared_fact) list
+      }
   | Molt of
       { memory : (string * string) list
+      ; shared : (string * shared_fact) list
       ; trigger : Lifecycle.molt_trigger
       }
 
@@ -208,6 +218,13 @@ let read_only_named_facts = function
   | Add _ | Remember_personal _ | Drop _ | Merge _ | Revise _ | Seen _ | Molt _ -> []
 ;;
 
+(* World fact ids and Memory ids have different prefixes, so one set of the
+   names an answer has spent holds both. *)
+let replaced_world_facts = function
+  | Answer.Promote_to_world { replaces; _ } -> replaces
+  | Add _ | Remember_personal _ | Drop _ | Merge _ | Revise _ | Seen _ | Synthesize _ | Molt _ -> []
+;;
+
 let replaced ids ~by removal =
   List.filter_map (fun id -> if String.equal id by then None else Some (id, removal)) ids
 ;;
@@ -237,15 +254,19 @@ let screen
       number
       op
   =
-  let mode, table, refusal =
+  let mode, table, shared, refusal =
     match shown with
-    | Read (Item_alone _) -> Answer.Single_item, [], Effects.Not_valid_alone
-    | Read (Range { memory; _ }) -> Answer.Reading, memory, Effects.Not_valid_in_range
-    | Room { memory } | Molt { memory; _ } -> Answer.Cleanup, memory, Effects.Not_valid_in_room
+    | Read (Item_alone _) -> Answer.Single_item, [], [], Effects.Not_valid_alone
+    | Read (Range { memory; shared; _ }) ->
+      Answer.Reading, memory, shared, Effects.Not_valid_in_range
+    | Room { memory; shared } | Molt { memory; shared; _ } ->
+      Answer.Cleanup, memory, shared, Effects.Not_valid_in_room
   in
   let* () = if Answer.permits mode op then Ok () else Error refusal in
   let* mutating_named = resolve_all table (mutating_named_facts op) ~missing:Effects.Unknown_ref in
   let* readonly_named = resolve_all table (read_only_named_facts op) ~missing:Effects.Unknown_ref in
+  let* replaced_facts = resolve_all shared (replaced_world_facts op) ~missing:Effects.Unknown_ref in
+  let replaces = List.map (fun (fact : shared_fact) -> fact.fact_id) replaced_facts in
   let all_named = mutating_named @ readonly_named in
   let stated_ids =
     match op with
@@ -272,7 +293,7 @@ let screen
     else Error Effects.Unknown_ref
   in
   let* () =
-    if List.exists (fun id -> Ids.mem id named_before) mutating_named
+    if List.exists (fun id -> Ids.mem id named_before) (mutating_named @ replaces)
     then Error Effects.Ref_used_twice
     else Ok ()
   in
@@ -356,8 +377,18 @@ let screen
           promotion_content ~keeper ~redact ~scope ~claim ~facets
           |> Result.map_error (fun reason -> Effects.Refused_by_world_memory { reason })
         in
+        (* Readers of the old scope would lose the fact and not get the new one. *)
+        let* () =
+          if List.for_all (fun (fact : shared_fact) -> fact.scope = content.scope) replaced_facts
+          then Ok ()
+          else
+            Error
+              (Effects.Refused_by_world_memory
+                 { reason = "a fact it replaces was shared in another scope" })
+        in
         let promotion : Lifecycle.world_promotion =
           { source_fact_ids = readonly_named
+          ; replaces
           ; claim = content.claim
           ; category
           ; facets = content.facets
@@ -380,7 +411,7 @@ let screen
       let successor = stated_id ~at ~trace_id into in
       replaced mutating_named ~by:successor (Effects.Revised_into successor)
   in
-  Ok ({ number; removes; states; promotion }, mutating_named)
+  Ok ({ number; removes; states; promotion }, mutating_named @ replaces)
 ;;
 
 type replaced_span =

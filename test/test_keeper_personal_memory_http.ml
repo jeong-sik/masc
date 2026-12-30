@@ -2393,7 +2393,7 @@ let test_automatic_world_recall () =
   in
   let promotion : Librarian_lifecycle.world_promotion =
     { source_fact_ids = [memory_id]; claim; category = Types.Fact; facets = []; scope
-    ; receipt = Some receipt }
+    ; replaces = []; receipt = Some receipt }
   in
   let person = "person-world-source" in
   Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id

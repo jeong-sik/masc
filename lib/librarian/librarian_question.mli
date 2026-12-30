@@ -3,7 +3,8 @@
     ({!make}) or the question that makes room ({!make_room}).
 
     A question is a function of the lane's question side, Memory, the commit
-    line reading starts from, the optional World index, and the units read.
+    line reading starts from, this Keeper's World promotions, the optional
+    World index, and the units read.
     Rendering samples neither a clock nor a counter. The same persisted
     inputs give the same bytes. Nothing is stored before the question is sent.
 
@@ -14,13 +15,14 @@
     question: <front half>
     memory: <JSON array, one object per fact>
     working_state: <JSON string, or null>
+    shared: <JSON array, one object per promotion, or null>
     world_index: <optional JSON string of untrusted notes>
     units: <JSON array, one object per unit>
     question-end: <back half>
     v}
 
     A question that shows the head item alone ({!Item_alone}) has no
-    [memory:], [working_state:] or [world_index:] line. The question that
+    [memory:], [working_state:], [shared:] or [world_index:] line. The question that
     makes room has a [make_room:] line in place of [units:]: one JSON string
     that says the item just read did not fit any slot with this Memory and
     was read alone. It names no target, neither a count nor a size.
@@ -36,6 +38,12 @@
       71-character id is shown.
     - The working state is the nonempty [working_state] of a [Committed]
       line, [null] after [Started], an explicit clear or a conversation reset.
+    - A promotion is a World fact this Keeper proposed that rests on a fact
+      shown here. It shows its scope, its claim and those facts' names in
+      [from]. One whose other proposers the Keeper may not read is left out. It is
+      named [w1 … wL] when the answer may replace it, and its name is [null]
+      when another Keeper or a shared ledger claim holds it too. The whole
+      line is [null] when the promotions could not be read.
     - A turn with no item and no missing part is not shown: its unit holds
       nothing an answer could rest on. The commit passes it with the rest.
       The width narrows by the units that hold items (§7.6), so a run of them
@@ -74,7 +82,7 @@
 
     {b The id.} [front] is half the SHA-256 of the question side (prompt,
     the answer schema of the question's kind, output reserve) and
-    the memory, working state and optional World index lines. [back] is
+    the memory, working state, shared and optional World index lines. [back] is
     half the SHA-256 of the units, [make_room:] or [molt_trigger:] line. A change to
     Memory alone changes [front] only, and other units under the same Memory
     change [back] only. A question of the item alone has no memory line, so
@@ -101,8 +109,13 @@ type made =
 
 (** What a question shows besides its units. *)
 type shows =
-  | With_memory of Keeper_memory_os_current_types.t
-  (** Memory as the snapshot [from] names holds it, and the working state of
+  | With_memory of
+      { memory : Keeper_memory_os_current_types.t
+      ; promoted : World_memory_own_proposals.t list option
+      (** [None] when they could not be read. *)
+      }
+  (** Memory as the snapshot [from] names holds it, the promotions that rest
+      on it, and the working state of
       [from], unless the range passes a history clear first
       ({!Librarian_delivery_laws.shown_work}). *)
   | Item_alone (** Nothing: the units are one item ([Read_item_alone]). *)
@@ -146,6 +159,7 @@ val make_room
   -> lane:Librarian_memory_lane.question_side
   -> from:Librarian_log.line
   -> memory:Keeper_memory_os_current_types.t
+  -> promoted:World_memory_own_proposals.t list option
   -> trace:string
   -> unit
   -> room

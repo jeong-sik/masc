@@ -49,9 +49,12 @@ val world_promotion_receipt_of_json : Yojson.Safe.t -> (world_promotion_receipt,
 (** A verified local-to-world promotion proposal emitted by a Keeper's
     Librarian for consumption by the lock-free World Memory curator.
     [source_fact_ids] holds canonical [sha256:...] memory IDs that remain
-    supported in the Keeper's local Memory snapshot. *)
+    supported in the Keeper's local Memory snapshot.
+    [replaces] holds the World fact IDs whose place the claim takes. The wire
+    leaves the field out when there are none, and refuses an empty list. *)
 type world_promotion =
   { source_fact_ids : string list
+  ; replaces : string list
   ; claim : string
   ; category : category
   ; facets : string list

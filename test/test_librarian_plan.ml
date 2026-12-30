@@ -53,7 +53,7 @@ let keeper = "keeper-a"
 let names_of facts = List.mapi (fun index fact -> Printf.sprintf "m%d" (index + 1), id fact) facts
 
 let shown_of facts : Plan.shown =
-  Read (Range { memory = names_of facts; units = [ "u1", 10; "u2", 20 ] })
+  Read (Range { memory = names_of facts; shared = []; units = [ "u1", 10; "u2", 20 ] })
 ;;
 
 let stated ?(from_units = []) claim : Answer.new_fact =
@@ -376,7 +376,7 @@ let test_alone () =
 (* Memory and no unit (§7.4 「자리 내기」): the answer names facts it was
    shown and reads nothing new. *)
 let test_room () =
-  let shown : Plan.shown = Room { memory = names_of memory } in
+  let shown : Plan.shown = Room { memory = names_of memory; shared = [] } in
   let merged = "the port is 8935 and the probe runs every minute" in
   let result =
     plan ~shown ~working_state:(Answer.Set "")
@@ -394,7 +394,7 @@ let test_room () =
 ;;
 
 let test_archive_when_making_room () =
-  let shown : Plan.shown = Room { memory = names_of memory } in
+  let shown : Plan.shown = Room { memory = names_of memory; shared = [] } in
   let result = plan ~shown [ Molt { refs = [ "m2" ]; reason = "already resolved" } ] in
   check (list string) "the archived fact leaves current memory"
     [ port.claim; probe.claim ] (claims result.facts);
@@ -596,7 +596,7 @@ let test_same_input_same_plan () =
 let test_world_memory_judges_each_promotion () =
   let promo ?(scope = "workspace") claim =
     Answer.Promote_to_world
-      { refs = [ "m1" ]; scope; claim; category = Types.Validated_approach; facets = [ "ops" ] }
+      { refs = [ "m1" ]; replaces = []; scope; claim; category = Types.Validated_approach; facets = [ "ops" ] }
   in
   let promoted (result : Plan.t) =
     List.map
@@ -682,7 +682,7 @@ let test_promote_to_world_security_boundaries () =
   let promo ?(refs = [ "m1" ]) ?(scope = "workspace") ?(claim = "safe shared fact")
       ?(facets = [ "ops" ]) ()
     =
-    Answer.Promote_to_world { refs; scope; claim; category = Types.Validated_approach; facets }
+    Answer.Promote_to_world { refs; replaces = []; scope; claim; category = Types.Validated_approach; facets }
   in
   (* 1. Fail-closed default blocks direct AND transitive private board provenance *)
   let res_default =

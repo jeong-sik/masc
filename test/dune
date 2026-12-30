@@ -596,6 +596,7 @@
   test_librarian_writers
   test_keeper_memory_writers
   test_librarian_archive
+  test_world_memory_own_proposals
   test_librarian_store_checks
   test_librarian_unit_content
   test_librarian_width
@@ -923,6 +924,7 @@
   test_librarian_writers
   test_keeper_memory_writers
   test_librarian_archive
+  test_world_memory_own_proposals
   test_librarian_store_checks
   test_librarian_unit_content
   test_librarian_width

@@ -52,7 +52,7 @@ let test_derived_synthesize_molt_promote () =
     ]
   in
   let shown : Plan.shown =
-    Molt { memory; trigger = Compaction_epoch_advanced { epoch_id = 3 } }
+    Molt { memory; shared = []; trigger = Compaction_epoch_advanced { epoch_id = 3 } }
   in
   let answer : Answer.t =
     { question = asked
@@ -67,7 +67,7 @@ let test_derived_synthesize_molt_promote () =
             }
         ; Molt { refs = [ "m3" ]; reason = "ephemeral turn-4 build cache superseded by compaction epoch 3" }
         ; Promote_to_world
-            { refs = [ "m1"; "m2" ]
+            { refs = [ "m1"; "m2" ]; replaces = []
             ; scope = "workspace"
             ; claim = "MASC memory stores run SQLite WAL strictly on Domain_pool without global flock"
             ; category = Validated_approach
@@ -170,7 +170,7 @@ let test_checkpoint_compaction_and_digest_and_fts () =
             }
         ; Molt { refs = [ "m3" ]; reason = "ephemeral scratch counter shed at compaction epoch 1" }
         ; Promote_to_world
-            { refs = [ "m1"; "m2" ]
+            { refs = [ "m1"; "m2" ]; replaces = []
             ; scope = "workspace"
             ; claim = "Compaction and off-domain WAL run lock-free"
             ; category = Validated_approach
@@ -181,12 +181,13 @@ let test_checkpoint_compaction_and_digest_and_fts () =
   in
   let plan =
     Plan.of_answer ~keeper:keeper_id
-      ~shown:(Molt { memory; trigger = Compaction_epoch_advanced { epoch_id = 1 } })
+      ~shown:(Molt { memory; shared = []; trigger = Compaction_epoch_advanced { epoch_id = 1 } })
       ~facts ~removed_since:[] ~at:60.0 ~trace_id:"molt-1" molt_answer
   in
   let q : Masc.Librarian_room_result.question =
     { id = asked
     ; memory
+    ; shared = []
     ; shown_memory = None
     ; basis = Masc.Librarian_log.snapshot_after (Store.tail store)
     ; trace = "molt-1"
@@ -353,7 +354,7 @@ let test_promotion_only_plan_commits_without_fact_change () =
     ; working_state = Keep
     ; ops =
         [ Promote_to_world
-            { refs = [ "m1" ]
+            { refs = [ "m1" ]; replaces = []
             ; scope = "workspace"
             ; claim = "MASC memory stores run SQLite WAL without global flock"
             ; category = Constraint
@@ -364,7 +365,7 @@ let test_promotion_only_plan_commits_without_fact_change () =
   in
   let plan =
     Plan.of_answer ~keeper:keeper_id
-      ~shown:(Molt { memory; trigger = Compaction_epoch_advanced { epoch_id = 1 } })
+      ~shown:(Molt { memory; shared = []; trigger = Compaction_epoch_advanced { epoch_id = 1 } })
       ~facts ~removed_since:[] ~at:40.0 ~trace_id:"molt-promo-only" promo_only_answer
   in
   check bool "fact snapshot unchanged" false (Masc.Librarian_envelope.changes_facts plan.effects);
@@ -373,6 +374,7 @@ let test_promotion_only_plan_commits_without_fact_change () =
   let q : Masc.Librarian_room_result.question =
     { id = asked
     ; memory
+    ; shared = []
     ; shown_memory = None
     ; basis = Masc.Librarian_log.snapshot_after (Store.tail store)
     ; trace = "molt-promo-only"

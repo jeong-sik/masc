@@ -543,7 +543,7 @@ let test_world_history_ends_and_writer_are_retained () = with_base (fun base_pat
     } in
   let promotion : Masc.Librarian_lifecycle.world_promotion =
     { source_fact_ids = [memory_id]; claim = "shared observation"
-    ; category = Fact; facets = []; scope; receipt = Some receipt } in
+    ; category = Fact; facets = []; scope; replaces = []; receipt = Some receipt } in
   let promote ~now promotion =
     match Masc.World_memory_promotion.apply ~base_path ~now ~keeper_id:"writer"
             ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ -> None) [promotion]
@@ -642,7 +642,7 @@ let test_invalid_first_write_keeps_the_curator () =
          invalid "invalid proposers" (fact "first" provenance))
       [ []; [proposal]; [proposal; proposal]; [second; proposal]; [proposal; second; second] ];
     let promo scope claim : Masc.Librarian_lifecycle.world_promotion =
-      { scope; claim; category = Fact; facets = []; source_fact_ids = []; receipt = None }
+      { scope; claim; category = Fact; facets = []; source_fact_ids = []; replaces = []; receipt = None }
     in
     let submit ?(now = 100.) ?(keeper_id = "writer") items =
       Masc.World_memory_promotion.apply ~base_path ~now ~keeper_id
@@ -1291,7 +1291,7 @@ let test_a_promotion_leaves_another_claim_alone () = with_base @@ fun base_path 
   let fact_id = World.fact_id_of_claim ~scope:(World.scope_of_string scope |> require) ~claim in
   let stored = world_write ~base_path ~fact_id ~scope ~now:101. ~actor:"writer" "another claim" in
   let promotion : Masc.Librarian_lifecycle.world_promotion =
-    { source_fact_ids = []; claim; category = Fact; facets = []; scope; receipt = None } in
+    { source_fact_ids = []; claim; category = Fact; facets = []; scope; replaces = []; receipt = None } in
   (match
      Masc.World_memory_promotion.apply ~base_path ~now:102. ~keeper_id:"writer"
        ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ -> None) [ promotion ]

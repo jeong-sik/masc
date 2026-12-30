@@ -505,7 +505,7 @@ let test_live_librarian_writers_molt_latch_and_wire_protocol () =
         ?molt_trigger:input.asked.molt_trigger
         ~lane:input.lane.question
         ~from:tail
-        ~memory
+        ~memory ~promoted:(Some [])
         ~trace:input.asked.trace
         ()
     in

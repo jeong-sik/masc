@@ -854,7 +854,7 @@ let test_adoption_history () =
         | Ok content -> content
         | Error _ -> fail "the stored messages must be readable"
       in
-      match Masc.Librarian_question.make ~lane ~from ~shows:(With_memory (Store.memory store))
+      match Masc.Librarian_question.make ~lane ~from ~shows:(With_memory { memory = Store.memory store; promoted = Some [] })
               ~reach ~trace ~offered units with
       | Made { question; _ } -> question
       | Nothing_readable _ -> fail "the chat must produce a question"

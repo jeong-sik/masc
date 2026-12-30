@@ -905,7 +905,7 @@ let ended_room place t ~at store (asking : asking) : Room_result.t -> t = functi
            ~is_public_board_post
            ~redact:(secret_redaction_of_place place)
            ~keeper:place.keeper_id
-           ~shown:(Room { memory = question.memory })
+           ~shown:(Room { memory = question.memory; shared = question.shared })
            ~facts:(Store.memory store).facts
            ~removed_since:[]
            ~at
@@ -961,7 +961,7 @@ let ended_molt place t ~at store (asking : asking) ~trigger : Room_result.t -> t
            ~is_public_board_post
            ~redact:(secret_redaction_of_place place)
            ~keeper:place.keeper_id
-           ~shown:(Molt { memory = question.memory; trigger })
+           ~shown:(Molt { memory = question.memory; shared = question.shared; trigger })
            ~facts:(Store.memory store).facts
            ~removed_since:[]
            ~at

@@ -21,6 +21,7 @@ type made =
 let label_question = "question: "
 let label_memory = "memory: "
 let label_working_state = "working_state: "
+let label_shared = "shared: "
 let label_units = "units: "
 let label_make_room = "make_room: "
 let label_molt_trigger = "molt_trigger: "
@@ -45,6 +46,8 @@ let f_last_seen = Types.wire_field_last_seen
 
 (* The rest name what only a question shows. *)
 let f_name = "name"
+let f_scope = "scope"
+let f_from = "from"
 let f_closed_at = "closed_at"
 let f_recorded_at = "recorded_at"
 let f_turn = "turn"
@@ -98,6 +101,7 @@ let time = Keeper_memory_time.json
 let recorded_at at = f_recorded_at, time at
 let memory_name index = "m" ^ Int.to_string (index + 1)
 let unit_name index = "u" ^ Int.to_string (index + 1)
+let shared_name index = "w" ^ Int.to_string (index + 1)
 
 (* {1 Memory} *)
 
@@ -512,6 +516,46 @@ let memory_and_working_state ~work (memory : Current.t) =
   , ({ snapshot_revision = memory.revision; facts } : Librarian_read_result.shown_memory) )
 ;;
 
+(* The Keeper's promotions that rest on a memory this question shows, by the
+   names that memory has here. One the answer may replace has a name of its
+   own. [null] says that they could not be read, which is not the same as
+   there being none. *)
+let shared_line ~memory_table (promoted : World_memory_own_proposals.t list option) =
+  match promoted with
+  | None -> [], json_line label_shared `Null
+  | Some promoted ->
+    let names =
+      List.fold_right (fun (name, id) names -> Names.add id name names) memory_table Names.empty
+    in
+    let shown =
+      List.filter_map
+        (fun (own : World_memory_own_proposals.t) ->
+           match List.filter_map (fun id -> Names.find_opt id names) own.from with
+           | [] -> None
+           | from -> Some (own, from))
+        promoted
+    in
+    let table =
+      List.filter (fun ((own : World_memory_own_proposals.t), _) -> own.replaceable) shown
+      |> List.mapi (fun index ((own : World_memory_own_proposals.t), _) ->
+        shared_name index, ({ fact_id = own.fact_id; scope = own.scope } : Librarian_plan.shared_fact))
+    in
+    let own_names =
+      List.fold_left
+        (fun names (name, (fact : Librarian_plan.shared_fact)) -> Names.add fact.fact_id name names)
+        Names.empty table
+    in
+    let row ((own : World_memory_own_proposals.t), from) =
+      `Assoc
+        [ f_name, text_or_null (Names.find_opt own.fact_id own_names)
+        ; f_scope, `String (World_memory_types.scope_to_string own.scope)
+        ; f_claim, `String own.claim
+        ; f_from, Json_encode.string_list from
+        ]
+    in
+    table, json_line label_shared (`List (List.map row shown))
+;;
+
 let text ~(lane : Librarian_memory_lane.question_side) (id : Librarian_question_id.t) body =
   String.concat
     ""
@@ -521,7 +565,10 @@ let text ~(lane : Librarian_memory_lane.question_side) (id : Librarian_question_
 ;;
 
 type shows =
-  | With_memory of Current.t
+  | With_memory of
+      { memory : Current.t
+      ; promoted : World_memory_own_proposals.t list option
+      }
   | Item_alone
 
 let make ?world_index ~(lane : Librarian_memory_lane.question_side) ~from ~shows ~reach ~trace ~offered units =
@@ -543,15 +590,16 @@ let make ?world_index ~(lane : Librarian_memory_lane.question_side) ~from ~shows
     let schema, memory_lines, (shown : Librarian_plan.read), shown_memory =
       match shows with
       | Item_alone -> lane.answer_schemas.item_alone, [], Item_alone { units = names }, None
-      | With_memory memory ->
+      | With_memory { memory; promoted } ->
         let work =
           Librarian_delivery_laws.shown_work
             (reach : Librarian_read_result.reach).conversation
             (working_state from)
         in
         let table, lines, witness = memory_and_working_state ~work memory in
-        lane.answer_schemas.range, lines @ world_index_lines world_index,
-        Range { memory = table; units = names }, Some witness
+        let shared, shared_line = shared_line ~memory_table:table promoted in
+        lane.answer_schemas.range, lines @ (shared_line :: world_index_lines world_index),
+        Range { memory = table; shared; units = names }, Some witness
     in
     let id =
       Librarian_question_id.of_digests
@@ -580,6 +628,7 @@ let make_room
       ~(lane : Librarian_memory_lane.question_side)
       ~from
       ~memory
+      ~promoted
       ~trace
       ()
   =
@@ -600,7 +649,8 @@ let make_room
   let table, base_memory_lines, shown_memory =
     memory_and_working_state ~work:(working_state from) filtered_memory
   in
-  let memory_lines = base_memory_lines @ world_index_lines world_index in
+  let shared, shared_line = shared_line ~memory_table:table promoted in
+  let memory_lines = base_memory_lines @ (shared_line :: world_index_lines world_index) in
   let directive_line =
     match molt_trigger with
     | Some trigger ->
@@ -613,7 +663,7 @@ let make_room
       ~back:(digest [ directive_line ])
   in
   { question =
-      { id; memory = table; shown_memory = Some shown_memory
+      { id; memory = table; shared; shown_memory = Some shown_memory
       ; basis = Librarian_log.snapshot_after from; trace }
   ; text = text ~lane id (memory_lines @ [ directive_line ])
   ; schema

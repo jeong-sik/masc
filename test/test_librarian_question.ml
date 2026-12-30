@@ -155,7 +155,7 @@ let made ?world_index ~shows units =
   | Question.Nothing_readable _ -> fail "a range with items made no question"
 ;;
 
-let ask held units = made ~shows:(With_memory (memory held)) units
+let ask held units = made ~shows:(With_memory { memory = memory held; promoted = Some [] }) units
 
 let first_unit text =
   let prefix = "units: " in
@@ -477,7 +477,7 @@ let external_person_observation_keeps_its_scope () =
     [ Types.memory_id held, [ 240 ] ] confirmed.effects.sources;
   let promote n : Answer.op =
     Promote_to_world
-      { refs = [ "m1" ]; claim = string_of_int n; scope = "workspace"
+      { refs = [ "m1" ]; replaces = []; claim = string_of_int n; scope = "workspace"
       ; category = Preference; facets = [] }
   in
   let test_promotions =
@@ -571,7 +571,7 @@ let with_missing_head items =
   in
   let offered : Masc.Librarian_width.offered = { units = 2; head_items = 0 } in
   let result =
-    Question.make ~lane ~from ~shows:(With_memory (memory (facts ()))) ~reach ~trace:"trace-1"
+    Question.make ~lane ~from ~shows:(With_memory { memory = memory (facts ()); promoted = Some [] }) ~reach ~trace:"trace-1"
       ~offered rows
   in
   offered, missing, result
@@ -661,7 +661,7 @@ let a_turn_whose_save_failed_is_shown () =
 let a_cleared_conversation_is_not_shown () =
   let working_state_line ?(from = from) conversation =
     match
-      Question.make ~lane ~from ~shows:(With_memory (memory (facts ())))
+      Question.make ~lane ~from ~shows:(With_memory { memory = memory (facts ()); promoted = Some [] })
         ~reach:{ reach with conversation } ~trace:"trace-1"
         ~offered:{ units = 1; head_items = 3 } (units ())
     with
@@ -705,7 +705,7 @@ let world_preview_bounds_and_identity () =
   let older = "Older " ^ String.make 1_750 'a' in
   let latest = "최신 " ^ String.make 1_100 '"' in
   let small = world_index [ older ] and changed = world_index [ older; latest ] in
-  let shows = Question.With_memory (memory (facts ())) in
+  let shows = Question.With_memory { memory = memory (facts ()); promoted = Some [] } in
   let before, _ = made ~world_index:small ~shows (units ()) in
   let after, text = made ~world_index:changed ~shows (units ()) in
   let prefix = "world_index: " in
@@ -761,7 +761,7 @@ let the_item_alone_shows_no_memory () =
    the units were. The front half carries the room schema, so the id is not
    the reading question's under the same Memory. *)
 let the_room_question_reads_no_unit () =
-  let room = Question.make_room ~lane ~from ~memory:(memory (facts ())) ~trace:"trace-1" () in
+  let room = Question.make_room ~lane ~from ~memory:(memory (facts ())) ~promoted:(Some []) ~trace:"trace-1" () in
   let lines = String.split_on_char '\n' room.text in
   let labels =
     [ "question: "; "memory: "; "working_state: "; "units: "; "make_room: "; "question-end: " ]
@@ -792,7 +792,7 @@ let molt_room_question_carries_trigger_and_world_index () =
       ~molt_trigger:trigger
       ~lane
       ~from
-      ~memory:(memory (facts ()))
+      ~memory:(memory (facts ())) ~promoted:(Some [])
       ~trace:"trace-molt"
       ()
   in
@@ -834,7 +834,7 @@ let molt_room_question_carries_trigger_and_world_index () =
           && contains_sub ~needle:"[UNTRUSTED WORKSPACE NOTES" line)
        lines);
   let plain_room =
-    Question.make_room ~lane ~from ~memory:(memory (facts ())) ~trace:"trace-molt" ()
+    Question.make_room ~lane ~from ~memory:(memory (facts ())) ~promoted:(Some []) ~trace:"trace-molt" ()
   in
   check bool "world_index changes front half" false
     (String.equal plain_room.question.id.front room.question.id.front);
@@ -848,7 +848,7 @@ let molt_room_question_carries_trigger_and_world_index () =
       ~category_filter:Types.Constraint
       ~lane
       ~from
-      ~memory:(memory all_facts)
+      ~memory:(memory all_facts) ~promoted:(Some [])
       ~trace:"trace-molt-cat"
       ()
   in

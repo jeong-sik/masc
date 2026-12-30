@@ -59,6 +59,7 @@ type promotion =
   { content : content
   ; category : Keeper_memory_os_types.category
   ; source_fact_ids : string list
+  ; replaces : string list
   ; receipt : Librarian_lifecycle.world_promotion_receipt option
   }
 
@@ -83,7 +84,10 @@ let promotions ~keeper ~redaction items =
       in
       let receipt = promotion_receipt item in
       let source_fact_ids = List.sort_uniq String.compare item.source_fact_ids in
-      loop ({ content; category = item.category; source_fact_ids; receipt } :: acc) rest
+      loop
+        ({ content; category = item.category; source_fact_ids; replaces = item.replaces; receipt }
+         :: acc)
+        rest
   in
   match items with
   | [] -> Error "a world promotion batch requires a proposal"

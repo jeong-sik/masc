@@ -213,6 +213,12 @@ let repository_detail ~now
     ~(repo_id : string)
     (result : (Wire_infra.repository_observation, Msg.http_error) result)
     (m : Model.t) =
+  let result =
+    match result with
+    | Ok obs when not (String.equal obs.repo_id repo_id) ->
+        Error (Msg.Decode_error "Git observation belongs to another repository")
+    | Ok _ | Error _ -> result
+  in
   match result with
   | Ok obs ->
       ( {

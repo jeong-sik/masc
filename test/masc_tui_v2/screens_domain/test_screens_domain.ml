@@ -2835,24 +2835,8 @@ let test_layer3_repos_prs_git_drift () =
   let repo_obs : Wire_infra.repository_observation =
     {
       repo_id = sel_repo.id;
-      git_status =
-        Some
-          {
-            available = true;
-            dirty = true;
-            changed_files = 3;
-            conflicted_files = 0;
-            error = None;
-          };
-      sync_currency =
-        Some
-          {
-            available = true;
-            target_ref = Some "origin/main";
-            behind = 2;
-            ahead = 1;
-            error = None;
-          };
+      git_status = Wire_infra.Worktree_changed { changed_files = 3; conflicted_files = 0 };
+      sync_currency = Compared_with_ref { target_ref = "origin/main"; behind = 2; ahead = 1 };
     }
   in
   let m_repo =

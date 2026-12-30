@@ -2319,85 +2319,81 @@ let decode_repository_pulls json =
       entries;
     }
 
-type repo_git_status = {
-  available : bool;
-  dirty : bool;
-  changed_files : int;
-  conflicted_files : int;
-  error : string option;
-}
+type repo_git_status =
+  | Worktree_clean
+  | Worktree_changed of { changed_files : int; conflicted_files : int }
+  | Worktree_unavailable of string
 
-type repo_sync_currency = {
-  available : bool;
-  target_ref : string option;
-  behind : int;
-  ahead : int;
-  error : string option;
-}
+type repo_sync_currency =
+  | Compared_with_ref of { target_ref : string; behind : int; ahead : int }
+  | Comparison_unavailable of { target_ref : string; error : string }
 
 type repository_observation = {
   repo_id : string;
-  git_status : repo_git_status option;
-  sync_currency : repo_sync_currency option;
+  git_status : repo_git_status;
+  sync_currency : repo_sync_currency;
 }
 
-let decode_repository_observation json =
-  let* _, body = unwrap_v2_or_raw json in
-  let target =
-    match member "repository" body with
-    | `Assoc _ as r -> r
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-        body
-  in
-  let* repo_id = required_nonblank_string target "id" in
-  let git_status =
-    match member "git_status" target with
-    | `Assoc _ as gs ->
-        let state =
-          match optional_nonblank_string gs "state" with
-          | Ok (Some s) -> s
-          | Ok None | Error _ -> "unavailable"
-        in
-        let available = String.equal state "available" in
-        let dirty =
-          match optional_bool_field gs "dirty" with
-          | Ok (Some b) -> b
-          | Ok None | Error _ -> false
-        in
-        let changed_files = int_or_zero_infra gs "changed_files" in
-        let conflicted_files = int_or_zero_infra gs "conflicted_files" in
-        let error =
-          match optional_nonblank_string gs "error" with
-          | Ok v -> v
-          | Error _ -> None
-        in
-        Some { available; dirty; changed_files; conflicted_files; error }
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-        None
-  in
-  let sync_currency =
-    match member "sync_currency" target with
-    | `Assoc _ as sc ->
-        let state =
-          match optional_nonblank_string sc "state" with
-          | Ok (Some s) -> s
-          | Ok None | Error _ -> "unavailable"
-        in
-        let available = String.equal state "available" in
-        let target_ref =
-          match optional_nonblank_string sc "target_ref" with
-          | Ok v -> v
-          | Error _ -> None
-        in
-        let behind = int_or_zero_infra sc "behind" in
-        let ahead = int_or_zero_infra sc "ahead" in
-        let error =
-          match optional_nonblank_string sc "error" with
-          | Ok v -> v
-          | Error _ -> None
-        in
-        Some { available; target_ref; behind; ahead; error }
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-        None
-  in
+let decode_worktree status =
+  let context = "repository Git status" in
+  let* () = require_string_value status "source" "git-status-porcelain-v1" in
+  let* state = required_string_field status "state" in
+  match state with
+  | "unavailable" ->
+      let* _ = object_fields ~context ~required:["state"; "source"; "error"] status in
+      let* reason = required_nonblank_string status "error" in
+      Ok (Worktree_unavailable reason)
+  | "available" ->
+      let* _ = object_fields ~context
+          ~required:["state"; "source"; "dirty"; "changed_files"; "conflicted_files";
+                     "staged_files"; "unstaged_files"; "untracked_files"] status in
+      let* dirty = required_bool_field status "dirty" in
+      let count = required_nonnegative_int_field status in
+      let* changed_files = count "changed_files" in
+      let* conflicted_files = count "conflicted_files" in
+      let* untracked = count "untracked_files" in
+      let* staged = count "staged_files" in
+      let* unstaged = count "unstaged_files" in
+      (* Repo_git.status_summary counts an MM path once among changed
+         files, and once each among staged and unstaged. Untracked and
+         conflicted paths are separate from both. *)
+      let tracked = changed_files - conflicted_files in
+      if dirty <> (changed_files > 0) || untracked > tracked then
+        Error "inconsistent repository Git status"
+      else
+        let edited = tracked - untracked in
+        if staged > edited || unstaged > edited || staged < edited - unstaged then
+          Error "inconsistent repository file counts"
+        else if dirty then Ok (Worktree_changed { changed_files; conflicted_files })
+        else Ok Worktree_clean
+  | _ -> Error "unknown repository Git status"
+
+let decode_comparison comparison =
+  let context = "repository comparison" in
+  let* target_ref = required_nonblank_string comparison "target_ref" in
+  let* state = required_string_field comparison "state" in
+  match state with
+  | "unavailable" ->
+      let* _ = object_fields ~context ~required:["state"; "target_ref"; "error"] comparison in
+      let* error = required_nonblank_string comparison "error" in
+      Ok (Comparison_unavailable { target_ref; error })
+  | "available" ->
+      let* _ =
+        object_fields ~context ~required:["state"; "target_ref"; "ahead"; "behind"] comparison in
+      let* ahead = required_nonnegative_int_field comparison "ahead" in
+      let* behind = required_nonnegative_int_field comparison "behind" in
+      Ok (Compared_with_ref { target_ref; ahead; behind })
+  | _ -> Error "unknown repository comparison state"
+
+let decode_repository_observation ~repo_id json =
+  let* _ =
+    object_fields ~context:"repository observation"
+      ~required:["id"; "git_status"; "sync_currency"]
+      ~optional:["name"; "url"; "codebase"; "local_path"; "resolved_local_path"; "aliases";
+                 "default_branch"; "keepers"; "status"; "auto_sync"; "sync_interval";
+                 "created_at"; "updated_at"; "error_message"]
+      json in
+  let* () = require_string_value json "id" repo_id in
+  let* git_status = decode_worktree (member "git_status" json) in
+  let* sync_currency = decode_comparison (member "sync_currency" json) in
   Ok { repo_id; git_status; sync_currency }

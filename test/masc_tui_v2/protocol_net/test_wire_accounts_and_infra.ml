@@ -881,36 +881,60 @@ let test_layer3_repos_pulls_and_observation () =
       Alcotest.fail "expected PR #54666 with the states in the answer");
 
   (* 2. Per-repo observation (git_status + sync_currency) *)
-  let obs_json =
-    parse_json
-      {|{
-        "id": "repo-masc",
-        "git_status": {
-          "state": "available",
-          "dirty": true,
-          "changed_files": 3,
-          "conflicted_files": 1
-        },
-        "sync_currency": {
-          "state": "available",
-          "target_ref": "origin/main",
-          "behind": 2,
-          "ahead": 1
-        }
-      }|}
+  let worktree =
+    [ "state", `String "available"; "source", `String "git-status-porcelain-v1"
+    ; "dirty", `Bool true; "changed_files", `Int 3; "conflicted_files", `Int 1
+    ; "staged_files", `Int 1; "unstaged_files", `Int 1; "untracked_files", `Int 1 ]
   in
-  let obs =
-    expect_ok "decode_repository_observation"
-      (Wire_infra.decode_repository_observation obs_json)
+  let comparison =
+    [ "state", `String "available"; "target_ref", `String "origin/topic"
+    ; "behind", `Int 2; "ahead", `Int 1 ] in
+  let observe ?(repo_id = "repo-masc") status sync =
+    Wire_infra.decode_repository_observation ~repo_id
+      (`Assoc ["id", `String "repo-masc"; "git_status", `Assoc status; "sync_currency", `Assoc sync])
   in
-  Alcotest.(check bool) "git_status dirty & conflicted" true
-    (match obs.git_status with
-     | Some gs -> gs.available && gs.dirty && gs.conflicted_files = 1
-     | None -> false);
-  Alcotest.(check bool) "sync_currency behind=2 ahead=1" true
-    (match obs.sync_currency with
-     | Some sc -> sc.available && sc.behind = 2 && sc.ahead = 1
-     | None -> false)
+  let reject = function
+    | Ok _ -> Alcotest.fail "a broken observation became a measured result"
+    | Error _ -> () in
+  let set fields key value = (key, value) :: List.remove_assoc key fields in
+  let obs = expect_ok "recorded comparison" (observe worktree comparison) in
+  (match obs.git_status, obs.sync_currency with
+   | Wire_infra.Worktree_changed { changed_files = 3; conflicted_files = 1 },
+     Compared_with_ref { target_ref = "origin/topic"; behind = 2; ahead = 1 } -> ()
+   | _ -> Alcotest.fail "count a staged and unstaged edit to the same file once");
+  reject (observe ~repo_id:"another" worktree comparison);
+  List.iter (fun key -> reject (observe (List.remove_assoc key worktree) comparison))
+    ["state"; "dirty"; "source"; "conflicted_files"; "changed_files"; "staged_files";
+     "untracked_files"; "unstaged_files"];
+  List.iter (fun (key, value) -> reject (observe (set worktree key value) comparison))
+    [ "dirty", `Bool false; "changed_files", `String "3"; "untracked_files", `Int 3;
+      "conflicted_files", `Int 4; "staged_files", `Int 2; "state", `String "pending" ];
+  List.iter (fun key -> reject (observe worktree (List.remove_assoc key comparison)))
+    ["state"; "target_ref"; "behind"; "ahead"];
+  List.iter (fun (key, value) -> reject (observe worktree (set comparison key value)))
+    [ "behind", `Int (-1); "ahead", `Null; "target_ref", `String " ";
+      "state", `String "unknown"; "error", `String "failed" ];
+  reject (observe (("dirty", `Bool true) :: worktree) comparison);
+  let clean =
+    List.map (function
+      | "dirty", _ -> "dirty", `Bool false
+      | key, `Int _ -> key, `Int 0
+      | pair -> pair) worktree in
+  let current = set (set comparison "ahead" (`Int 0)) "behind" (`Int 0) in
+  let confirmed = expect_ok "observed zero counts" (observe clean current) in
+  (match confirmed.git_status, confirmed.sync_currency with
+   | Wire_infra.Worktree_clean, Compared_with_ref { behind = 0; ahead = 0; _ } -> ()
+   | _ -> Alcotest.fail "explicit zero counts were lost");
+  let no_tree = ["state", `String "unavailable"; "source", `String "git-status-porcelain-v1";
+                 "error", `String "cannot inspect"] in
+  let no_sync = ["state", `String "unavailable"; "target_ref", `String "origin/topic";
+                 "error", `String "no ref"] in
+  let partial = expect_ok "Git failure" (observe no_tree comparison) in
+  let other = expect_ok "comparison failure" (observe worktree no_sync) in
+  match partial.git_status, partial.sync_currency, other.git_status, other.sync_currency with
+  | Wire_infra.Worktree_unavailable "cannot inspect", Compared_with_ref { behind = 2; _ },
+    Worktree_changed _, Comparison_unavailable { error = "no ref"; _ } -> ()
+  | _ -> Alcotest.fail "one unavailable probe must not hide the other"
 
 (* Query.dashboardTools reads [visibility] and [requiredPermission] on
    each inventory row. A null field is not reported; a string the TUI does not

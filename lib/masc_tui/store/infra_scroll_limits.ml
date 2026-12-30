@@ -95,12 +95,8 @@ let infra_detail_max_scroll (m : Model.t) =
                           Infra_store.repository_detail_for ~repo_id:r.id
                             m.infra
                         with
-                        | Observed.Value { data = obs; _ }
-                          when Option.is_some obs.git_status
-                               || Option.is_some obs.sync_currency ->
-                            1
-                        | Observed.Failed _ -> 1
-                        | Observed.Value _ | Observed.Loading _
+                        | Observed.Value _ | Observed.Failed _ -> 1
+                        | Observed.Loading _
                         | Observed.Absent | Observed.Unreported ->
                             0
                       in

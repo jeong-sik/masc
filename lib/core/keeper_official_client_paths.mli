@@ -5,6 +5,11 @@
 val state_dir : base_path:string -> keeper_name:string -> (string, string) result
 (** Existing portable Keeper-name admission and runtime state directory. *)
 
+val is_legacy_muse_storage : keepers_root:string -> path:string -> bool
+(** The private client directory produced by the former Keeper Muse launcher
+    (#48850). Tests the exact location only. Callers check the file kind and
+    the ownership of the path leading to it. *)
+
 val outbox_dir : base_path:string -> keeper_name:string -> (string, string) result
 
 val consumed_results_dir : base_path:string -> keeper_name:string -> (string, string) result

@@ -24,7 +24,11 @@ let execution_file ~root:_ ~path =
 ;;
 
 let execution_tree name =
-  M.Store { name; classification = M.In_scope (M.Classified_tree execution_file) }
+  M.Store
+    { name
+    ; classification = M.In_scope (M.Classified_tree
+        { classify_file = execution_file; exclude_directory = (fun ~root:_ ~path:_ -> None) })
+    }
 ;;
 
 (* The queue owns single-digest receipts directly in a Keeper's directory.
@@ -43,6 +47,15 @@ let keeper_file ~root ~path =
   else if owner keeper_dir && Keeper_github_identity.is_config_file ~keeper_dir ~path
   then M.Private_config
   else execution_file ~root ~path
+;;
+
+(* The old Muse launcher put its XDG home next to our own delivery stores.
+   Current homes live in [official-clients/]. Neither home supplies MASC
+   records. In particular, this must not hide the outbox or its receipts. *)
+let keeper_directory ~root ~path =
+  if Keeper_official_client_paths.is_legacy_muse_storage ~keepers_root:root ~path
+  then Some M.Vendor_client_home
+  else None
 ;;
 
 let tree_with_blob_bodies name =
@@ -139,7 +152,8 @@ let workspace =
   @ [ tree Keeper_gate_path.dirname
     ; M.Store
         { name = Common.keepers_runtime_dirname
-        ; classification = M.In_scope (M.Classified_tree keeper_file)
+        ; classification = M.In_scope (M.Classified_tree
+            { classify_file = keeper_file; exclude_directory = keeper_directory })
         }
     ; tree Keeper_chat_store.chat_dirname
       (* The provenance index of each transcript: delivery keys, row ids and

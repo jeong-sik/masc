@@ -192,16 +192,25 @@ type tree_file =
           ('a, string) result
       }
 
+type tree_policy =
+  { classify_file : root:string -> path:string -> tree_file
+  ; exclude_directory : root:string -> path:string -> exclusion option
+  }
+(** The classified store can contain a private tree belonging to a different
+    writer. [exclude_directory] is consulted only for directories below the
+    store after lstat. Neither a file nor a link can claim the exemption. *)
+
 type source =
   | Tree  (** Every regular file below the entry is read. *)
-  | Classified_tree of (root:string -> path:string -> tree_file)
+  | Classified_tree of tree_policy
       (** A store whose owner also writes non-JSON files. [Record] keeps
           the ordinary scan. [Private_config] is never opened. A [Receipt]
           must pass the owner's check on its complete bytes or the scan
           fails. Both the log and the adjacent authority are [Journal].
           They must occur in the same directory listing. The scan reads
           the pair once through the owned-file boundary, then folds over
-          the owner's checked JSON records. Symbolic links remain errors. *)
+          the owner's checked JSON records. Excluded directories are never
+          entered. Symbolic links encountered in the scan remain errors. *)
   | Dated_tree of
       { is_day_file : month:string -> file:string -> bool
       ; is_side_file : string -> bool

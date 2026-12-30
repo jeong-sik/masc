@@ -13,6 +13,14 @@ let state_dir ~base_path ~keeper_name =
             keeper_name)
          state_dirname)
 
+let is_legacy_muse_storage ~keepers_root ~path =
+  let state = Filename.dirname path in
+  let keeper = Filename.dirname state in
+  String.equal (Filename.basename path) "muse-storage"
+  && String.equal (Filename.basename state) state_dirname
+  && String.equal (Filename.dirname keeper) keepers_root
+  && Safe_identifier.is_portable_name (Filename.basename keeper)
+
 let outbox_dir ~base_path ~keeper_name =
   Result.map (fun directory -> Filename.concat directory outbox_dirname)
     (state_dir ~base_path ~keeper_name)

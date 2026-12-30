@@ -312,6 +312,15 @@ masc keeper-create --base-path "$base" --name review-local \
 작업 파일을 읽도록 요청한다. 도구 승인이 필요하면 대기 중인 요청과 인자를
 검토한다. 게스트가 켜져도 승인이 필요한 명령은 대기할 수 있다.
 
+### 다른 SSH 환경의 Keeper가 한 번만 쓰기
+
+샌드박스가 `remote_ssh`인 Keeper는 환경을 옮기지 않고도 이 작업 공간을 쓴다.
+`Execute`, `Read`, `Write`, `Edit`, `Grep`의 `endpoint`에 `masc-firecracker`를 적으면
+그 호출만 Keeper 전용 VM에서 실행된다. VM은 호출이 들어올 때 켜지고 유휴 시간이
+지나면 꺼진다. 파일은 그 Keeper의 작업 디스크에 남고 원래 환경의 파일과 섞이지 않는다.
+Keeper는 `keeper_lane_status`의 `kind`가 `firecracker_vm`인 이름을 보고 고른다.
+Docker나 microVM을 쓰는 Keeper의 호출은 다른 환경을 지정할 수 없다.
+
 ### 4. 자동 배정 끄기
 
 ```sh

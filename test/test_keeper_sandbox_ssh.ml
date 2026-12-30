@@ -1512,6 +1512,46 @@ let test_lane_status_lists_endpoints_with_their_notes () =
   | _ -> fail "endpoints_unavailable is not a string"
 ;;
 
+(* The managed pool is declared without a note. A Keeper that lives on another
+   machine still sees which name starts a VM, and that name is one its call
+   can give. *)
+let test_lane_status_tells_a_vm_from_an_account () =
+  with_eio @@ fun ~clock:_ ->
+  let base_path = call_endpoint_fixture () in
+  let runtime = Filename.concat base_path ".masc/config/runtime.toml" in
+  save runtime
+    (In_channel.with_open_bin runtime In_channel.input_all
+     ^ "\n[exec.ssh.endpoints.vm-pool]\nhost = \"127.0.0.1\"\nuser = \"masc-pool\"\n\
+        remote_root = \"/masc-work\"\nworkspace_pool = \"firecracker\"\n");
+  let meta =
+    match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "keeper-a" ]) with
+    | Error detail -> fail detail
+    | Ok meta ->
+      { meta with
+        Keeper_meta_contract.sandbox_profile = Keeper_types_profile_sandbox.Remote_ssh
+      }
+  in
+  let kinds =
+    Keeper_tool_lane_status.handle ~config:(Workspace.default_config base_path) ~meta
+      ~args:(`Assoc [])
+    |> Yojson.Safe.Util.member "endpoints"
+    |> Yojson.Safe.Util.to_list
+    |> List.map (fun item ->
+      Yojson.Safe.Util.
+        (item |> member "name" |> to_string, item |> member "kind" |> to_string))
+  in
+  check (list (pair string string)) "only the pool starts a VM"
+    [ "build-box", "ssh_account"
+    ; "mac-builder", "ssh_account"
+    ; "other-port", "ssh_account"
+    ; "vm-pool", "firecracker_vm"
+    ]
+    kinds;
+  check (result (pair string string) string) "a call may name it"
+    (Ok ("vm-pool", "masc-pool"))
+    (resolved_call_endpoint ~base_path ~keeper_name:"keeper-a" ~requested:(Some "vm-pool"))
+;;
+
 (* Unchanged bytes are parsed once: the second read answers with the list
    the first one built. An edit is read by the next call, and so is a return
    to the earlier bytes. *)
@@ -1754,6 +1794,8 @@ let () =
               test_a_keeper_lists_its_own_endpoint_and_the_ones_it_can_name
           ; test_case "lane status lists endpoints with their notes" `Quick
               test_lane_status_lists_endpoints_with_their_notes
+          ; test_case "lane status tells a VM from an account" `Quick
+              test_lane_status_tells_a_vm_from_an_account
           ; test_case "unsafe typed destination rejected before side effects"
               `Quick test_destination_validation_before_side_effects
           ; test_case "secret env admits only names the endpoint lists" `Quick

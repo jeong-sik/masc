@@ -1,6 +1,8 @@
 // Stay in the gallery context. Only its sample account can see the sample
 // model settings, and no worker receives the request to run a quiz.
 import assert from 'node:assert/strict'
+import { isUuid } from '../src/lib/uuid.ts'
+import { storedLane } from '../src/test-support/lane-schedule.ts'
 import { ROUTE, entityPath } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
@@ -92,18 +94,13 @@ function sample(installation, address) {
       return reply({ revision: settings.revision, undo: null, warnings: [], keys_left: [] })
     }
     if (url.pathname === scheduleSave) {
-      const schedule_id = 'morning'
-      const due = new Date()
-      due.setUTCHours(24, 0, 0, 0) // The next 09:00 in Asia/Seoul.
-      schedules.push(gqlScheduleRequestFromRest({
-        schedule_id, schedule_instance_id: 'practice-request', status: 'scheduled',
-        due_at_iso: due.toISOString(), next_due_at_iso: due.toISOString(), next_due_at: due.getTime() / 1000,
-        requested_by: { kind: 'human_operator', id: 'example' },
-        recurrence: { kind: body.recurrence_kind, hour: body.recurrence_hour, minute: body.recurrence_minute,
-          second: body.recurrence_second, timezone: body.recurrence_timezone },
-        payload_target: 'lane:' + body.installation_id, payload: { kind: 'masc.lane_act', body },
-      }))
-      return reply({ ok: true, data: { schedule_id } })
+      const now = Date.now()
+      const due = new Date(now)
+      due.setUTCHours(24, 0, 0, 0)
+      const data = storedLane(body, 'practice-request', 'example', now, due.getTime(),
+        { kind: 'daily', hour: 9, minute: 0, second: 0, timezone: 'Asia/Seoul' })
+      schedules.push(gqlScheduleRequestFromRest(data))
+      return route.fulfill({ status: 201, json: { ok: true, data } })
     }
     return route.fulfill({ status: 400, json: { error: 'Unexpected manual round' } })
   }
@@ -192,15 +189,17 @@ export async function withStudyAccount({ page, size, installation, address, capt
     assert.deepEqual(requests, [expected])
     await form.getByRole('button', { name: '예약 등록' }).click()
     const saved = schedule.getByRole('group', { name: '저장된 예약' }).getByTestId('addon-schedule-row')
-    await saved.getByRole('button', { name: 'morning 수정' }).waitFor()
+    const scheduleId = await saved.getAttribute('data-schedule-id')
+    assert(isUuid(scheduleId))
+    await saved.getByRole('button', { name: scheduleId + ' 수정' }).waitFor()
     assert.deepEqual(requests, [expected, { path: scheduleSave, body: {
-      installation_id: installation, action: { kind: 'compose', mode: 'explain', questions: 4, initial_window_hours: 48 },
+      schedule_id: scheduleId, installation_id: installation, action: { kind: 'compose', mode: 'explain', questions: 4, initial_window_hours: 48 },
       recurrence_kind: 'daily', recurrence_timezone: 'Asia/Seoul', recurrence_hour: 9, recurrence_minute: 0, recurrence_second: 0,
     } }])
     await inspectFields(saved, size)
     await center(saved)
     await capture(page, size + '-quiz-saved')
-    await saved.getByRole('button', { name: 'morning 수정' }).click()
+    await saved.getByRole('button', { name: scheduleId + ' 수정' }).click()
     await form.getByRole('button', { name: '직접 설명하기', pressed: true }).waitFor()
     await form.getByRole('button', { name: '매일', pressed: true, exact: true }).waitFor()
     assert.equal(await form.getByLabel('문제 수').inputValue(), '4')

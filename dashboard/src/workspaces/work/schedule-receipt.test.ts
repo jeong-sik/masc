@@ -117,4 +117,19 @@ describe('schedule replies', () => {
     expect(duplicateSchedule({ ...create, message: 'new' }, reply)?.ok).toBe(false)
     expect(duplicateSchedule({ ...create, schedule_id: 'other' }, reply)).toBeNull()
   })
+
+  it('only recovers an existing operator request with a verified initial occurrence', () => {
+    const args = { ...message, schedule_id: 'brief', recurrence_kind: 'daily', recurrence_timezone: 'Asia/Seoul',
+      recurrence_hour: 9, recurrence_minute: 0, recurrence_second: 0 }
+    const recover = (id: string, kind: string, at: number) => duplicateSchedule(args, { ok: false, data: {
+      status: 'error', error_kind: 'schedule_already_exists', schedule_id: 'brief', existing_instance_id: 'v1',
+      existing: { ...stored, requested_by: { id, kind }, due_at: at, next_due_at: at,
+        recurrence: { kind: 'daily', hour: 9, minute: 0, second: 0, timezone: 'Asia/Seoul' } },
+    } }, 'owner')?.ok
+    const next = Date.parse('2030-01-03T00:00:00Z') / 1000
+    expect(recover('owner', 'human_operator', next)).toBe(true)
+    expect(recover('other', 'human_operator', next)).toBe(false)
+    expect(recover('owner', 'automated_actor', next)).toBe(false)
+    expect(recover('owner', 'human_operator', next + 60)).toBe(false)
+  })
 })

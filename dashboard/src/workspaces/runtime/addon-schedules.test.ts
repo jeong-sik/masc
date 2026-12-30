@@ -24,6 +24,7 @@ import {
   SCHEDULE_CREATE_TOOL_PATH,
   SCHEDULE_UPDATE_TOOL_PATH,
 } from './addon-schedules-card'
+import { cancelledLane, storedLane, studyReceipt } from '../../test-support/lane-schedule'
 import { starterPlan } from './study-plan'
 import { newWhenEdit, storedWhenEdit } from '../work/schedule-when'
 
@@ -118,10 +119,10 @@ describe('lane schedule path & payload helpers', () => {
     })
 
     expect(buildLaneScheduleCancelBody(row, '   ').ok).toBe(false)
-    expect(buildLaneScheduleCancelBody({ scheduleId: 'sched-2', scheduleInstanceId: null }, ' done ')).toEqual({
-      ok: true,
-      value: { schedule_id: 'sched-2', reason: 'done' },
-    })
+    const unidentified = { scheduleId: 'sched-2', scheduleInstanceId: null }
+    expect(buildLaneScheduleCancelBody(unidentified, 'done').ok).toBe(false)
+    expect(buildLaneScheduleUpdateBody(unidentified, 'quiz', actionText, kept, now).ok).toBe(false)
+    expect(parseLaneActionJson('{"kind":"ping","kind":"replace"}').ok).toBe(false)
   })
 })
 
@@ -205,8 +206,13 @@ describe('AddonSchedulesCard', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === 'POST') {
-        calls.push({ url, body: JSON.parse(String(init.body)) })
-        return jsonRes({ ok: true, message: 'saved', data: { schedule_id: 'sched-1' } })
+        const body = JSON.parse(String(init.body))
+        calls.push({ url, body })
+        const data = url === SCHEDULE_UPDATE_TOOL_PATH
+          ? storedLane(body, 'replacement', 'operator', Date.parse('2026-12-07T23:59:00Z'),
+              Date.parse('2026-12-08T00:00:00Z'), { kind: 'interval', interval_sec: 3600 })
+          : studyReceipt(body)
+        return jsonRes({ ok: true, data })
       }
       return jsonRes({ data: gqlScheduledAutomationPageData([gqlScheduleRequestFromRest(wireScheduleRow())],
         { activeOnlySelector: false, payloadTargetSelector: 'lane:quiz' }) })
@@ -256,8 +262,9 @@ describe('AddonSchedulesCard', () => {
       if (parseGraphqlRequest(input, init)?.op === 'ScheduledAutomationPageQuery') {
         return jsonRes({ data: gqlScheduledAutomationPageData([], { activeOnlySelector: false, payloadTargetSelector: 'lane:quiz' }) })
       }
-      calls.push({ url: String(input), body: JSON.parse(String(init?.body)) })
-      return jsonRes({ ok: true, data: { schedule_id: 'lunch' } })
+      const body = JSON.parse(String(init?.body))
+      calls.push({ url: String(input), body })
+      return jsonRes({ ok: true, data: studyReceipt(body) }, 201)
     }
     const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin studySchedule=${settings} />`)
     await view.findByTestId('addon-schedules-empty')
@@ -324,8 +331,11 @@ describe('AddonSchedulesCard', () => {
         return jsonRes({ data: gqlScheduledAutomationPageData([gqlScheduleRequestFromRest(prior)],
           { activeOnlySelector: false, payloadTargetSelector: 'lane:quiz' }) })
       }
-      calls.push({ url: String(input), body: JSON.parse(String(init?.body)) })
-      return jsonRes({ ok: true, message: 'created', data: { schedule_id: 'study-new' } }, 201)
+      const body = JSON.parse(String(init?.body))
+      calls.push({ url: String(input), body })
+      const due = Date.parse(body.due_at_iso)
+      return jsonRes({ ok: true, data: storedLane(body, 'copy', 'operator', due - 60000, due,
+        { kind: 'interval', interval_sec: 3600 }) }, 201)
     }) as typeof fetch
     const onChanged = vi.fn()
     const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true}
@@ -351,7 +361,7 @@ describe('AddonSchedulesCard', () => {
     await act(async () => fireEvent.click(submit))
     expect(onChanged).toHaveBeenCalledOnce()
     expect(calls).toEqual([{ url: SCHEDULE_CREATE_TOOL_PATH, body: {
-      installation_id: 'quiz', action: { kind: 'compose', questions: 3, mode: 'mixed' },
+      schedule_id: expect.any(String), installation_id: 'quiz', action: { kind: 'compose', questions: 3, mode: 'mixed' },
       recurrence_kind: 'interval', recurrence_interval_sec: 3600, due_at_iso: expect.any(String),
     } }])
   })
@@ -375,7 +385,7 @@ describe('AddonSchedulesCard', () => {
       wireScheduleRow({ schedule_id: 'sched-done', schedule_instance_id: 'inst-done', status: 'succeeded' }),
     ]
     const calls: { readonly url: string; readonly body: Record<string, unknown> }[] = []
-    let failCreate = true
+    let createResponse: 'refused' | 'incomplete' | 'saved' = 'refused'
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -383,21 +393,25 @@ describe('AddonSchedulesCard', () => {
         const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>
         calls.push({ url, body })
         if (url === SCHEDULE_CREATE_TOOL_PATH) {
-          if (failCreate) return jsonRes({ ok: false, error: 'due_already_past: in the past' }, 400)
-          rows = [...rows, wireScheduleRow({ schedule_id: 'sched-new', schedule_instance_id: 'inst-new', payload: { kind: 'masc.lane_act', body: { installation_id: 'quiz', action: body.action } } })]
-          return jsonRes({ ok: true, message: 'created', data: { schedule_id: 'sched-new' } }, 201)
+          if (createResponse === 'incomplete') return jsonRes({ ok: true, data: { schedule_id: body.schedule_id } }, 201)
+          if (createResponse === 'refused') return jsonRes({ ok: false, error: 'due_already_past: in the past' }, 400)
+          const due = Date.parse(body.recurrence_start_date + 'T08:30:00Z') // 10:30 in Paris in June
+          const saved = storedLane(body, 'inst-new', 'operator', due - 604800000, due,
+            { kind: 'cron', expression: '30 10 1 * *', timezone: 'Europe/Paris' })
+          rows = [...rows, saved]
+          return jsonRes({ ok: true, data: saved }, 201)
         }
         if (url === SCHEDULE_UPDATE_TOOL_PATH) {
-          rows = rows.map((r) => r.schedule_id === body.schedule_id
-            ? { ...r, schedule_instance_id: 'inst-1-v2', payload: { kind: 'masc.lane_act', body: { installation_id: 'quiz', action: body.action } } }
-            : r)
-          return jsonRes({ ok: true, message: 'updated', data: { schedule_instance_id: 'inst-1-v2' } })
+          const saved = storedLane(body, 'inst-1-v2', 'operator', Date.parse('2026-12-07T23:59:00Z'),
+            Date.parse('2026-12-08T00:00:00Z'), { kind: 'interval', interval_sec: 3600 })
+          rows = rows.map(r => r.schedule_id === body.schedule_id ? saved : r)
+          return jsonRes({ ok: true, data: saved })
         }
         if (url === SCHEDULE_CANCEL_TOOL_PATH) {
-          rows = rows.map((r) => r.schedule_id === body.schedule_id
-            ? { ...r, status: 'cancelled', cancellation: { reason: body.reason } }
-            : r)
-          return jsonRes({ ok: true, message: 'cancelled', data: { schedule_id: body.schedule_id } })
+          const result = cancelledLane(body, 'operator', Date.parse('2026-12-07T23:59:59Z'))
+          rows = rows.map(r => r.schedule_id === body.schedule_id
+            ? { ...r, ...result.schedule, next_due_at_iso: null } : r)
+          return jsonRes({ ok: true, data: result })
         }
       }
       return jsonRes({
@@ -453,14 +467,25 @@ describe('AddonSchedulesCard', () => {
     expect(onChanged).not.toHaveBeenCalled()
     expect(actionInput().value).toBe('{"kind":"compose","questions":7}')
 
-    // Retry succeeds -> closes form, toasts, reloads.
-    failCreate = false
+    // A matching public ID is insufficient evidence of a committed occurrence.
+    createResponse = 'incomplete'
     await act(async () => {
       fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="addon-schedule-submit-btn"]')!)
     })
-    expect(calls[1]).toEqual({
+    expect(calls[1]!.body.schedule_id).toBe(calls[0]!.body.schedule_id)
+    expect(container.querySelector('[data-testid="addon-schedule-form-error"]')).toBeTruthy()
+    expect(onChanged).not.toHaveBeenCalled()
+    expect(actionInput().value).toBe('{"kind":"compose","questions":7}')
+
+    createResponse = 'saved'
+    await act(async () => {
+      fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="addon-schedule-submit-btn"]')!)
+    })
+    expect(calls[0]!.body.schedule_id).toEqual(expect.any(String))
+    expect(calls[2]).toEqual({
       url: SCHEDULE_CREATE_TOOL_PATH,
       body: {
+        schedule_id: calls[0]!.body.schedule_id,
         installation_id: 'quiz',
         action: { kind: 'compose', questions: 7 },
         recurrence_kind: 'cron',
@@ -480,7 +505,7 @@ describe('AddonSchedulesCard', () => {
     await act(async () => {
       fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="addon-schedule-submit-btn"]')!)
     })
-    expect(calls[2]).toEqual({
+    expect(calls[3]).toEqual({
       url: SCHEDULE_UPDATE_TOOL_PATH,
       body: {
         schedule_id: 'sched-1',
@@ -496,7 +521,7 @@ describe('AddonSchedulesCard', () => {
     fireEvent.click(container.querySelector<HTMLButtonElement>('button[aria-label="sched-1 취소"]')!)
     fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="addon-schedule-cancel-confirm-btn"]')!)
     expect(container.querySelector('[data-testid="addon-schedule-form-error"]')?.textContent).toContain('취소 이유')
-    expect(calls).toHaveLength(3)
+    expect(calls).toHaveLength(4)
 
     fireEvent.input(container.querySelector<HTMLInputElement>('[data-testid="addon-schedule-cancel-reason"]')!, {
       target: { value: 'operator pause' },
@@ -504,7 +529,7 @@ describe('AddonSchedulesCard', () => {
     await act(async () => {
       fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="addon-schedule-cancel-confirm-btn"]')!)
     })
-    expect(calls[3]).toEqual({
+    expect(calls[4]).toEqual({
       url: SCHEDULE_CANCEL_TOOL_PATH,
       body: {
         schedule_id: 'sched-1',

@@ -7,6 +7,7 @@ import { html } from '../../lib/html'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { gqlScheduledAutomationPageData } from '../../test-support/gate-graphql'
+import { studyReceipt } from '../../test-support/lane-schedule'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { SCHEDULE_CREATE_TOOL_PATH } from './addon-schedules-card'
 import { StudyControl, studyInstallation } from './study-control'
@@ -33,8 +34,9 @@ describe('a study installation', () => {
         activeOnlySelector: false, payloadTargetSelector: gql.vars.payloadTarget,
       }) })
       if (path === SCHEDULE_CREATE_TOOL_PATH) {
-        sent.push(JSON.parse(String(init?.body)))
-        return Response.json({ ok: true, data: { schedule_id: 'first' } })
+        const body = JSON.parse(String(init?.body))
+        sent.push(body)
+        return Response.json({ ok: true, data: studyReceipt(body) }, { status: 201 })
       }
       return Response.json({}, { status: 404 })
     }

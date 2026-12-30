@@ -18,8 +18,8 @@
   --cta-fg: oklch(0.995 0.004 90);
   --field-border: var(--line-2);
   --input-edge-border: var(--line-3);
-  --button-ghost-border: var(--line-1);
-  --card-border: var(--line-1);
+  --button-ghost-border: transparent;
+  --card-border: var(--line-quiet);
   --card-radius: var(--r-2);
   --button-radius: var(--r-2);
   --look-heading: 'Dashboard Hahmlet', AppleMyungjo, Batang, serif;

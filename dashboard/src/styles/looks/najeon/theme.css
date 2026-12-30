@@ -28,9 +28,9 @@
   --stalled-fg: oklch(0.852 0.118 307);
   --idle: oklch(0.740 0.021 308);
   --idle-fg: oklch(0.808 0.023 315);
-  --card-border: var(--line-2);
+  --card-border: var(--line-quiet);
   --field-border: var(--line-2);
-  --button-ghost-border: var(--line-2);
+  --button-ghost-border: transparent;
   --input-edge-border: color-mix(in oklch, var(--fg-1) 49%, transparent);
   --radius-sm: var(--r-0);
   --radius-md: var(--r-1);

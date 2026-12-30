@@ -6,8 +6,8 @@
   --bg-2: oklch(0.291 0.046 288);
   --bg-3: oklch(0.323 0.050 286);
   --bg-4: oklch(0.354 0.052 284);
-  --line-1: oklch(0.425 0.052 307);
-  --line-2: oklch(0.514 0.060 312);
+  --line-1: oklch(0.375 0.040 307);
+  --line-2: oklch(0.465 0.048 312);
   --line-3: oklch(0.629 0.062 323);
   --fg-1: oklch(0.966 0.060 82);
   --fg-2: oklch(0.895 0.043 52);
@@ -40,9 +40,9 @@
   --k-10: oklch(0.775 0.105 270);
   --k-11: oklch(0.775 0.105 300);
   --k-12: oklch(0.775 0.105 330);
-  --card-border: var(--line-1);
+  --card-border: var(--line-quiet);
   --field-border: var(--line-2);
-  --button-ghost-border: var(--line-2);
+  --button-ghost-border: transparent;
   --input-edge-border: color-mix(in oklch, var(--fg-1) 52%, transparent);
   --radius-sm: var(--r-0);
   --radius-md: var(--r-1);
@@ -120,6 +120,7 @@
 }
 
 :root[data-dashboard-look="stitch"] .ap-subtab.is-active:not(:focus-visible) {
+  border-color: var(--selection-border);
   border-style: dashed;
   border-radius: var(--button-radius);
 }

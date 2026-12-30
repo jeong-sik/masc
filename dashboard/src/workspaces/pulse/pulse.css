@@ -83,7 +83,7 @@
   gap: var(--sp-2);
   min-width: 0;
   padding: var(--sp-1) var(--sp-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-sm);
   background: var(--bg-2);
   color: var(--fg-2);
@@ -123,7 +123,7 @@
   gap: var(--sp-1);
   padding: var(--sp-4);
   border-radius: var(--radius-xl);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background-color: var(--bg-1);
   box-shadow: var(--look-shadow, none);
   text-align: left;
@@ -133,7 +133,7 @@
 }
 
 .pulse-kpi:hover {
-  border-color: var(--selection-border);
+  border-color: var(--line-2);
   background-color: var(--bg-2);
 }
 
@@ -287,16 +287,12 @@
   gap: var(--sp-3);
   padding: var(--sp-4);
   border-radius: var(--radius-xl);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-1);
   background-image: var(--look-panel, none);
   box-shadow: var(--look-shadow, none);
   min-width: 0;
   transition: border-color var(--t-fast) var(--ease);
-}
-
-.pulse-card:focus-within {
-  border-color: color-mix(in oklab, var(--focus) 45%, var(--line-2));
 }
 
 .pulse-card[data-accent="brass"] {
@@ -412,7 +408,7 @@
   gap: var(--sp-3);
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius-md);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-2);
   min-width: 0;
 }
@@ -475,7 +471,7 @@
   gap: var(--sp-2);
   padding: var(--sp-3);
   border-radius: var(--radius-md);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-2);
   min-width: 0;
 }
@@ -509,7 +505,7 @@
   gap: var(--sp-2);
   padding: var(--sp-2);
   border-radius: var(--radius-md);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-1);
   text-align: left;
   cursor: pointer;
@@ -583,7 +579,7 @@
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius-md);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-2);
   cursor: pointer;
   text-align: left;
@@ -637,7 +633,7 @@
   max-width: 100%;
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius-md);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-2);
   text-align: left;
   cursor: pointer;

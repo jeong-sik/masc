@@ -13,7 +13,7 @@
   flex-direction: column;
   padding: 0;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-1);
 }
 
@@ -23,7 +23,7 @@
 }
 
 .qo-section { padding: var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
-.qo-section + .qo-section { border-top: 1px solid var(--line-1); }
+.qo-section + .qo-section { border-top: 1px solid var(--line-quiet); }
 .qo-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-1) var(--sp-3); }
 .qo-head h2 { margin: 0; font-size: var(--fs-13); font-weight: 600; color: var(--fg-1); }
 .qo-aside { display: flex; align-items: baseline; gap: var(--sp-3); color: var(--fg-2); font-size: var(--fs-12); }
@@ -78,7 +78,7 @@
   padding: var(--sp-0) var(--sp-1);
   border-radius: var(--radius-sm);
   background: var(--bg-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   color: var(--fg-3);
   font-size: var(--fs-10);
   font-variant-numeric: tabular-nums;
@@ -92,7 +92,7 @@
   min-width: 0;
   padding: var(--sp-3);
   border-radius: var(--radius-md);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-2);
   background-image: var(--look-panel, none);
 }
@@ -140,7 +140,7 @@
   gap: var(--sp-2);
   padding: var(--sp-3);
   border-radius: var(--radius-md);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-2);
   transition: border-color var(--t-fast) var(--ease);
 }
@@ -260,7 +260,7 @@
   gap: var(--sp-1);
   margin-top: var(--sp-0);
   padding-top: var(--sp-2);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
 }
 .qo-acct-item {
   display: grid;
@@ -270,7 +270,7 @@
   padding: var(--sp-2);
   border-radius: var(--radius-sm);
   background: var(--bg-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   font-size: var(--fs-11);
 }
 .qo-acct-item-down { opacity: 0.82; }
@@ -305,7 +305,7 @@
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-sm);
   background: var(--bg-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   color: var(--fg-1);
   font-size: var(--fs-11);
   max-width: 100%;

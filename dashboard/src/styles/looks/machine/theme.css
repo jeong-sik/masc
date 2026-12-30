@@ -34,9 +34,9 @@
   --card-bg: var(--bg-1);
   --card-bg-quiet: var(--bg-2);
   --card-bg-raised: oklch(0.989 0.008 89);
-  --card-border: var(--line-1);
+  --card-border: var(--line-quiet);
   --button-radius: var(--radius-md);
-  --button-ghost-border: var(--line-1);
+  --button-ghost-border: var(--line-quiet);
   --field-radius: var(--radius-md);
   --field-border: var(--line-2);
   --input-edge-border: color-mix(in oklch, var(--fg-1) 56%, transparent);

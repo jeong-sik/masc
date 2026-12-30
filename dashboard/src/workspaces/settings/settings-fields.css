@@ -103,7 +103,7 @@
 
 .set-section {
   min-width: 0;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-xl);
   background: var(--bg-1);
   background-image: var(--look-panel, none);
@@ -193,7 +193,7 @@
   align-items: center;
   gap: var(--sp-1) var(--sp-4);
   padding: var(--sp-3) var(--sp-4);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   min-width: 0;
 }
 
@@ -260,7 +260,7 @@
   gap: var(--sp-2);
   min-width: 0;
   padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-sm);
 }
 
@@ -366,7 +366,7 @@
   gap: var(--sp-1) var(--sp-3);
   align-items: center;
   padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
 }
 
@@ -436,7 +436,7 @@
 .set-nav-divider {
   height: 1px;
   margin: var(--sp-2) var(--sp-1);
-  background: var(--line-1);
+  background: var(--line-quiet);
 }
 
 /* Desktop settings header keeps search and Export aligned on one row when

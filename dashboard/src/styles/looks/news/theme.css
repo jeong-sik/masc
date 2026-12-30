@@ -36,11 +36,11 @@
   --radius-lg: var(--r-0);
   --radius-xl: var(--r-1);
   --card-radius: var(--radius-sm);
-  --card-border: var(--line-2);
+  --card-border: var(--line-quiet);
   --field-radius: var(--radius-sm);
   --field-border: var(--line-2);
   --button-radius: var(--radius-sm);
-  --button-ghost-border: var(--line-2);
+  --button-ghost-border: var(--line-quiet);
   --input-edge-border: color-mix(in oklch, var(--fg-1) 60%, transparent);
 
   --look-heading: 'Dashboard Hahmlet', 'Nanum Myeongjo', AppleMyungjo, Batang, serif;

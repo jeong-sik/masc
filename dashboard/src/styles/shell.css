@@ -11,6 +11,7 @@
 @media (min-width: 1280px) {
   :root {
     --ws-pad: var(--sp-5);
+    --card-pad: var(--sp-4);
   }
 }
 
@@ -61,9 +62,9 @@
   justify-content: center;
   padding: 0 var(--sp-1);
   border-radius: var(--radius-xs);
-  border: 1px solid var(--line-2);
-  background: var(--bg-1);
-  box-shadow: inset 0 -1px 0 var(--line-2);
+  border: 1px solid var(--line-quiet);
+  background: transparent;
+  box-shadow: none;
   color: var(--fg-3);
   font-family: var(--font-mono);
   font-size: var(--fs-10);
@@ -81,7 +82,7 @@
   height: var(--topbar-h);
   padding: 0 var(--sp-3);
   background: var(--bg-1);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   min-width: 0;
   /* Its menus open over the question that hangs from the line below it. */
   z-index: calc(var(--z-dropdown) + 1);
@@ -114,12 +115,12 @@
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  min-height: 30px;
+  min-height: 32px;
   max-width: 260px;
   padding: var(--sp-0) var(--sp-2);
   border-radius: var(--radius-md);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--fg-1);
   font-size: var(--fs-12);
   cursor: pointer;
@@ -128,8 +129,8 @@
 }
 
 .ap-switcher-trigger:hover {
-  background: var(--bg-3);
-  border-color: var(--line-2);
+  background: var(--button-ghost-bg);
+  border-color: transparent;
 }
 
 .ap-switcher-trigger:active:not(:disabled, [aria-disabled="true"]) {
@@ -170,8 +171,8 @@
 .ap-switcher-role {
   padding: 0 var(--sp-1);
   border-radius: var(--radius-xs);
-  background: var(--bg-3);
-  border: 1px solid var(--line-1);
+  background: var(--chip-bg);
+  border: 0;
   color: var(--fg-2);
   font-family: var(--font-mono);
   font-size: var(--fs-10);
@@ -224,7 +225,7 @@
   max-width: 100%;
   padding: var(--sp-1) var(--sp-2);
   background: var(--bg-1);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   overflow-x: auto;
   overscroll-behavior-inline: contain;
   scrollbar-width: none;
@@ -366,8 +367,8 @@
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
-  height: 30px;
-  padding: 0 var(--sp-2);
+  height: 32px;
+  padding: 0 var(--sp-3);
   border-radius: var(--radius-md);
   border: 1px solid transparent;
   color: var(--fg-3);
@@ -390,7 +391,7 @@
 
 .ap-subtab.is-active {
   background: var(--selection-bg);
-  border-color: var(--selection-border);
+  border-color: transparent;
   color: var(--fg-1);
   font-weight: 600;
 }
@@ -410,7 +411,7 @@
   align-items: center;
   flex: none;
   gap: var(--sp-1);
-  height: 30px;
+  height: 32px;
   margin-inline-start: var(--sp-2);
   padding-inline: var(--sp-2);
   border-radius: var(--radius-md);
@@ -449,7 +450,7 @@
   margin-block: 0;
   min-width: 0;
   background: var(--bg-1);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
 }
 .ap-addon-menu > summary {
   cursor: pointer; padding: var(--sp-2) var(--sp-3);
@@ -510,29 +511,28 @@
   white-space: nowrap;
 }
 
-/* Top-bar buttons: the shared ghost button (button-* tokens) at the bar's 30px height. A tone
-   fills the button; hover lays the ink tint over the fill, so a toned button keeps its tone. */
+/* Top-bar buttons: quiet ghost controls at the bar's 32px rhythm. A tone fills the button
+   with a soft tint and subtle semantic edge; hover adds a light ink tint without washing it out. */
 .ap-top-btn {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
-  height: 30px;
+  height: 32px;
   padding: 0 var(--sp-2);
   border-radius: var(--button-radius);
   border: 1px solid transparent;
-  border-color: var(--button-ghost-border);
-  background-color: var(--button-ghost-bg);
+  background-color: transparent;
   color: var(--fg-2);
   font-size: var(--fs-12);
   white-space: nowrap;
   cursor: pointer;
   flex: none;
-  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 
-/* :where keeps hover at a tone's weight, so a toned button keeps its words' colour too. */
+/* :where keeps hover at a tone's weight, so a toned button keeps its fill and words' colour. */
 .ap-top-btn:where(:hover) {
-  background-image: linear-gradient(var(--button-ghost-bg), var(--button-ghost-bg));
+  background-color: var(--button-ghost-bg);
   color: var(--fg-1);
 }
 
@@ -545,11 +545,15 @@
   color: var(--fg-1);
 }
 
-.ap-top-btn--live { background-color: var(--ok-soft); border-color: var(--ok-border); color: var(--ok-fg); }
-.ap-top-btn--synced { background-color: var(--info-soft); border-color: var(--info-border); color: var(--info-fg); }
+.ap-top-btn--live { background-color: var(--ok-soft); border-color: color-mix(in oklch, var(--ok) 24%, transparent); color: var(--ok-fg); }
+.ap-top-btn--synced { background-color: var(--info-soft); border-color: color-mix(in oklch, var(--info) 24%, transparent); color: var(--info-fg); }
 .ap-top-btn--gap,
-.ap-top-btn--warn { background-color: var(--warn-soft); border-color: var(--warn-border); color: var(--warn-fg); }
-.ap-top-btn--err { background-color: var(--err-soft); border-color: var(--err-border); color: var(--err-fg); }
+.ap-top-btn--warn { background-color: var(--warn-soft); border-color: color-mix(in oklch, var(--warn) 24%, transparent); color: var(--warn-fg); }
+.ap-top-btn--err { background-color: var(--err-soft); border-color: color-mix(in oklch, var(--err) 28%, transparent); color: var(--err-fg); }
+
+.ap-top-btn:is(.ap-top-btn--live, .ap-top-btn--synced, .ap-top-btn--gap, .ap-top-btn--warn, .ap-top-btn--err):hover {
+  background-image: linear-gradient(var(--white-6), var(--white-6));
+}
 
 /* A top-bar status that takes no click is a chip (design-system chip-* tokens), not a button. */
 .ap-pill {
@@ -1066,15 +1070,11 @@
   padding: var(--sp-2);
   gap: var(--sp-2);
   background: var(--bg-1);
-  border-right: 1px solid var(--line-1);
+  border-right: 1px solid var(--line-quiet);
   overflow-y: auto;
   overscroll-behavior: contain;
   min-width: 0;
-  transition: width var(--t-fast) var(--ease), flex-basis var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
-}
-
-.ap-rail:focus-within {
-  border-right-color: color-mix(in oklab, var(--focus) 55%, var(--line-2));
+  transition: width var(--t-fast) var(--ease), flex-basis var(--t-fast) var(--ease);
 }
 
 .ap-rail :focus-visible {
@@ -1094,7 +1094,7 @@
   justify-content: space-between;
   gap: var(--sp-1);
   padding-bottom: var(--sp-2);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   width: 100%;
 }
 
@@ -1166,7 +1166,7 @@
   flex-direction: column;
   gap: var(--sp-1);
   padding-top: var(--sp-3);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   width: 100%;
 }
 
@@ -1205,7 +1205,7 @@
 
 .ap-rail-item.is-active {
   background: var(--selection-bg);
-  border-color: var(--selection-border);
+  border-color: transparent;
   color: var(--fg-1);
   font-weight: 600;
 }
@@ -1369,7 +1369,7 @@
   display: flex;
   gap: var(--sp-1);
   background: var(--bg-1);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   padding:
     var(--sp-2)
     max(var(--sp-1), env(safe-area-inset-right, 0px))
@@ -2258,7 +2258,7 @@
   gap: var(--sp-3);
   padding: var(--card-pad);
   border-radius: var(--radius-md);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--card-border);
   background: var(--bg-1);
   min-width: 0;
   transition: border-color var(--t-fast) var(--ease);
@@ -2268,10 +2268,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
-}
-
-.ap-card:focus-within {
-  border-color: color-mix(in oklab, var(--focus) 55%, var(--line-2));
 }
 
 .ap-card-head {
@@ -2676,7 +2672,7 @@
 .ap-shell[data-window-focused="false"] .ap-rail-item.is-active,
 .ap-shell[data-window-focused="false"] .ap-subtab.is-active {
   background: var(--selection-bg-inactive);
-  border-color: var(--selection-border);
+  border-color: transparent;
   color: var(--fg-2);
 }
 
@@ -2754,12 +2750,57 @@
   }
 }
 
+:root[data-contrast="high"] .ap-switcher-trigger {
+  border-color: var(--line-2);
+}
+
+:root[data-contrast="high"] .ap-top-btn {
+  border-color: var(--button-ghost-border);
+}
+
+:root[data-contrast="high"] .ap-top-btn--live { border-color: var(--ok-border); }
+:root[data-contrast="high"] .ap-top-btn--synced { border-color: var(--info-border); }
+:root[data-contrast="high"] .ap-top-btn--gap,
+:root[data-contrast="high"] .ap-top-btn--warn { border-color: var(--warn-border); }
+:root[data-contrast="high"] .ap-top-btn--err { border-color: var(--err-border); }
+
+:root[data-contrast="high"] .ap-rail-item.is-active,
+:root[data-contrast="high"] .ap-subtab.is-active,
+:root[data-contrast="high"] .ap-shell[data-window-focused="false"] .ap-rail-item.is-active,
+:root[data-contrast="high"] .ap-shell[data-window-focused="false"] .ap-subtab.is-active {
+  border-color: var(--selection-border);
+}
+
+@media (prefers-contrast: more) {
+  :root:not([data-contrast="normal"]) .ap-switcher-trigger {
+    border-color: var(--line-2);
+  }
+
+  :root:not([data-contrast="normal"]) .ap-top-btn {
+    border-color: var(--button-ghost-border);
+  }
+
+  :root:not([data-contrast="normal"]) .ap-top-btn--live { border-color: var(--ok-border); }
+  :root:not([data-contrast="normal"]) .ap-top-btn--synced { border-color: var(--info-border); }
+  :root:not([data-contrast="normal"]) .ap-top-btn--gap,
+  :root:not([data-contrast="normal"]) .ap-top-btn--warn { border-color: var(--warn-border); }
+  :root:not([data-contrast="normal"]) .ap-top-btn--err { border-color: var(--err-border); }
+
+  :root:not([data-contrast="normal"]) .ap-rail-item.is-active,
+  :root:not([data-contrast="normal"]) .ap-subtab.is-active,
+  :root:not([data-contrast="normal"]) .ap-shell[data-window-focused="false"] .ap-rail-item.is-active,
+  :root:not([data-contrast="normal"]) .ap-shell[data-window-focused="false"] .ap-subtab.is-active {
+    border-color: var(--selection-border);
+  }
+}
+
 @media (forced-colors: active) {
   :root:not([data-dashboard-look]) .ap-rail-item.is-active::before {
     background: Highlight;
     forced-color-adjust: none;
   }
 
+  .ap-rail-item.is-active,
   .ap-subtab.is-active,
   .ap-cmdk-item.is-selected {
     border-color: Highlight;

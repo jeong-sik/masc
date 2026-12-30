@@ -18,7 +18,7 @@
   padding: var(--sp-2) var(--card-pad);
   background: var(--bg-2);
   background-image: var(--look-panel, none);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
   min-width: 0;
 }
@@ -57,7 +57,7 @@
   background: var(--bg-2);
   background-image: var(--look-panel, none);
   box-shadow: var(--look-shadow, none);
-  border: 1px solid var(--info-border, var(--line-2));
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
 }
 
@@ -100,7 +100,7 @@
   padding: var(--sp-2);
   background: var(--bg-1);
   background-image: var(--look-panel, none);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-left: 3px solid var(--line-2);
   border-radius: var(--radius-md);
   min-width: 0;

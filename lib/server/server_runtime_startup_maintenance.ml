@@ -468,6 +468,31 @@ let rec remove_owned_tree_nofollow ~expected_uid path =
     Error "refusing to remove non-regular filesystem entry"
 ;;
 
+(* An execution folder is named by the digest of the request it reviews.
+   [Lane_addon_tool_request_owner.retain] writes the request body, named by the
+   same digest, before the record that names it. A folder whose body is there
+   is kept without reading a record. The records decide about the others. *)
+let verifier_executions_without_body ~store exec_root =
+  let body_path digest =
+    Filename.concat
+      (Lane_addon_store.root store)
+      (Lane_addon_store.tool_request_body_path
+         ~scope:Verifier_review_owner.scope
+         ~request_digest:digest)
+  in
+  let rec without_body found = function
+    | [] -> Ok (List.rev found)
+    | name :: rest when not (String_util.is_lowercase_sha256_hex name) ->
+      without_body found rest
+    | digest :: rest ->
+      (match Unix.lstat (body_path digest) with
+       | (_ : Unix.stats) -> without_body found rest
+       | exception Unix.Unix_error (Unix.ENOENT, _, _) -> without_body (digest :: found) rest
+       | exception Unix.Unix_error (err, _, _) -> Error (Unix.error_message err))
+  in
+  Result.bind (list_dir_entries_nofollow exec_root) (without_body [])
+;;
+
 let prune_settled_verifier_executions ?now ~base_path ~days () =
   if days <= 0
   then Ok 0
@@ -482,30 +507,31 @@ let prune_settled_verifier_executions ?now ~base_path ~days () =
       let store =
         Lane_addon_store.create ~root:(Lane_addon_store.directory ~masc_dir:masc_root)
       in
-      (match
-         Lane_addon_tool_request_owner.fold ~store ~scope:Verifier_review_owner.scope
-           ~init:Set_util.StringSet.empty
-           ~f:(fun digests record ->
-             Set_util.StringSet.add
-               (Lane_addon_tool_request_owner.Record.request_digest record)
-               digests)
-       with
-       | Error err -> Error (Lane_addon_tool_request_owner.error_to_string err)
-       | Ok live_digests ->
-         (* NDT-OK: settled verifier execution retention is wall-clock mtime based. *)
-         let now = match now with Some ts -> ts | None -> Unix.gettimeofday () in
-         let cutoff = now -. (float_of_int days *. Masc_time_constants.day) in
-         let expected_uid = Unix.geteuid () in
-         (match list_dir_entries_nofollow exec_root with
-          | Error detail -> Error detail
-          | Ok entries ->
+      (match verifier_executions_without_body ~store exec_root with
+       | Error detail -> Error detail
+       | Ok [] -> Ok 0
+       | Ok (_ :: _ as unclaimed) ->
+         (match
+            Lane_addon_tool_request_owner.fold ~store ~scope:Verifier_review_owner.scope
+              ~init:Set_util.StringSet.empty
+              ~f:(fun digests record ->
+                Set_util.StringSet.add
+                  (Lane_addon_tool_request_owner.Record.request_digest record)
+                  digests)
+          with
+          | Error err -> Error (Lane_addon_tool_request_owner.error_to_string err)
+          | Ok live_digests ->
+            (* NDT-OK: settled verifier execution retention is wall-clock mtime based. *)
+            let now = match now with Some ts -> ts | None -> Unix.gettimeofday () in
+            let cutoff = now -. (float_of_int days *. Masc_time_constants.day) in
+            let expected_uid = Unix.geteuid () in
             let removed =
               List.fold_left
-                (fun count name ->
-                   if String_util.is_lowercase_sha256_hex name
-                      && not (Set_util.StringSet.mem name live_digests)
-                   then (
-                     let path = Filename.concat exec_root name in
+                (fun count digest ->
+                   if Set_util.StringSet.mem digest live_digests
+                   then count
+                   else (
+                     let path = Filename.concat exec_root digest in
                      match Unix.lstat path with
                      | stat when stat.Unix.st_kind = Unix.S_DIR && stat.Unix.st_uid = expected_uid ->
                        (match tree_newest_mtime_nofollow ~expected_uid path with
@@ -515,10 +541,9 @@ let prune_settled_verifier_executions ?now ~base_path ~days () =
                            | Error _ -> count)
                         | Some _ | None -> count)
                      | _ -> count
-                     | exception Unix.Unix_error _ -> count)
-                   else count)
+                     | exception Unix.Unix_error _ -> count))
                 0
-                entries
+                unclaimed
             in
             Ok removed)))
 ;;

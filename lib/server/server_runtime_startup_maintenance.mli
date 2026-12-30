@@ -60,9 +60,11 @@ val prune_settled_verifier_executions :
   (int, string) result
 (** Remove aged [<base_path>/.masc/verifier-executions/<digest>] directories
     whose digest is no longer referenced by any live [verifier-reviews] owner
-    record and whose entire tree is strictly older than [days]. Fails closed
-    without deleting anything if live review records cannot be read or if any
-    symlink is encountered. *)
+    record and whose entire tree is strictly older than [days]. A directory
+    whose request body is still in the store is kept without reading a record.
+    When every directory has its body, no review record is read. Otherwise it
+    fails closed without deleting anything if live review records cannot be
+    read or if any symlink is encountered. *)
 
 val sweep_atomic_orphans :
   base_path:string -> Fs_compat.atomic_orphan_cleanup_report

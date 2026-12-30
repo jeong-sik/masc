@@ -32,6 +32,7 @@ on:
           - radio-partition
           - radio-archive
           - radio-quality
+          - radio-window
           - radio-ramps
           - radio-deck-pair
           - radio-deck
@@ -3970,6 +3971,64 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: quality-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
+  radio-window:
+    if: inputs.target == 'radio-window'
+    name: Compare a fixed and a rolling start for the same live HLS fragments
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      ORIGINAL: ${{ inputs.radio_base }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.radio_base }}
+          persist-credentials: false
+          path: previous
+          sparse-checkout: |
+            scripts/lib
+            scripts/radio-aircheck.py
+            scripts/radio-aircheck.html
+          sparse-checkout-cone-mode: false
+      - name: Serve known studio fragments on a private listener with start and expiry faults
+        env:
+          OPENBLAS_NUM_THREADS: '1'
+        run: |
+          set -euo pipefail
+          umask 077
+          OUT="$RUNNER_TEMP/proof"
+          mkdir "$OUT"
+          [[ "$ORIGINAL" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git -C previous rev-parse HEAD)" = "$ORIGINAL"
+          printf '%s\n' "$SOURCE" "$GITHUB_SHA" > "$OUT/source.txt"
+          echo "$ORIGINAL" > "$OUT/base.txt"
+          sudo timeout 150 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -qq update || true
+          sudo timeout 420 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg
+          ffmpeg -version > "$OUT/ffmpeg.txt"
+          python3 -u -B driver/scripts/ci/radio_endurance/rolling_pair.py "$OUT" 2>&1 | tee "$OUT/log.txt"
+      - name: Save source and quality decisions with the independently received counters
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rolling-pair-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error

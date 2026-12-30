@@ -43,6 +43,11 @@ let to_list what (json : Yojson.Safe.t) =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
       Alcotest.failf "fixture %s is not a list" what
 
+(* Nothing would be compared if the generator wrote no document or no run. *)
+let non_empty what = function
+  | [] -> Alcotest.failf "fixture has no %s" what
+  | items -> items
+
 let run_of_json (json : Yojson.Safe.t) =
   let variables = member "variables" json in
   let expected =
@@ -62,7 +67,7 @@ let document_of_json json =
     name = to_string "name" (member "name" json);
     text = to_string "document" (member "document" json);
     normalized = to_string "normalized" (member "normalized" json);
-    runs = List.map run_of_json (to_list "runs" (member "runs" json));
+    runs = List.map run_of_json (non_empty "runs" (to_list "runs" (member "runs" json)));
   }
 
 let read_fixture () =
@@ -72,7 +77,8 @@ let read_fixture () =
     |> Masc.Graphql_schema_meta.of_introspection_response
     |> Masc.Graphql_schema_meta.coordinate_schema
   in
-  (schema, List.map document_of_json (to_list "documents" (member "documents" json)))
+  let documents = non_empty "documents" (to_list "documents" (member "documents" json)) in
+  (schema, List.map document_of_json documents)
 
 let request_variables (json : Yojson.Safe.t) =
   match json with
@@ -115,10 +121,11 @@ let parse text =
   | Ok document -> document
   | Error message -> Alcotest.fail message
 
-(* The reference reads variables that JSON.parse built, where a repeated key
-   keeps its last value. The fixtures are JSON objects and cannot repeat a
-   key, so this case is written here. *)
-let repeated_variable () =
+(* The reference leaves a variable unset only for null and a missing key. It
+   reads variables that JSON.parse built, where a repeated key keeps its last
+   value. The fixture is a JSON object and cannot repeat a key, so that case is
+   written here. *)
+let set_variables () =
   let schema =
     Graphql_hive_coordinates.schema ~query:(Some "Query") ~mutation:None ~subscription:None
       [ ("ID", Scalar);
@@ -136,6 +143,8 @@ let repeated_variable () =
     | Ok coordinates -> List.mem "Query.node.id!" coordinates
     | Error error -> Alcotest.fail (Graphql_hive_coordinates.error_to_string error)
   in
+  Alcotest.(check bool) "an empty string" true (set [ ("id", `String "") ]);
+  Alcotest.(check bool) "an empty object" true (set [ ("id", `Assoc []) ]);
   Alcotest.(check bool) "null last" false (set [ ("id", `String "a"); ("id", `Null) ]);
   Alcotest.(check bool) "value last" true (set [ ("id", `Null); ("id", `String "a") ])
 
@@ -203,7 +212,8 @@ let () =
   Alcotest.run "graphql_hive_usage"
     [ ("against the reference", against_the_reference);
       ( "variables",
-        [ Alcotest.test_case "a repeated name keeps its last value" `Quick repeated_variable ] );
+        [ Alcotest.test_case "only null leaves one unset, and the last value counts" `Quick
+            set_variables ] );
       ( "normalize",
         [ Alcotest.test_case "an unnamed operation sorts after named ones" `Quick
             unnamed_operation_sorts_last ] );

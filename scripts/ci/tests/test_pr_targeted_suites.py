@@ -372,7 +372,7 @@ let _ = {tag|Keeper_invocation_contract|tag}
             self.assertEqual(select_suites(root, [Path("test/notes.cjs"), Path("assets/page.css"),
                                                   Path("assets/deep/page.mjs")]), {})
 
-    def test_an_ocaml_suite_runs_when_a_script_it_names_changes(self):
+    def test_an_ocaml_suite_runs_when_a_script_or_its_own_data_changes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "test" / "group").mkdir(parents=True)
@@ -381,7 +381,8 @@ let _ = {tag|Keeper_invocation_contract|tag}
 """, encoding="utf-8")
             self.assertEqual(select_suites(root, [Path("test/group/child.cjs")]),
                              {"test/group/parent": ["test/group/child.cjs"]})
-            self.assertEqual(select_suites(root, [Path("test/group/case.json"), Path("prompts/judge.md")]), {})
+            self.assertEqual(select_suites(root, [Path("test/group/case.json"), Path("prompts/judge.md")]),
+                             {"test/group/parent": ["test/group/case.json"]})
 
     def test_an_ocaml_suite_uses_the_changed_filename_inside_a_tree_or_glob(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -401,8 +402,9 @@ let _ = {tag|Keeper_invocation_contract|tag}
                 with self.subTest(name=name):
                     source = Path("assets", name)
                     self.assertEqual(select_suites(root, [source]), {"page": [source.as_posix()]})
+            notes = Path("test/fixtures/skills/read/notes.md")
+            self.assertEqual(select_suites(root, [notes]), {"skills": [notes.as_posix()]})
             self.assertEqual(select_suites(root, [
-                Path("test/fixtures/skills/read/notes.md"),
                 Path("test/fixtures/skills-other/run.sh"),
                 Path("assets/cases.json"),
                 Path("assets/deep/client.mjs"),

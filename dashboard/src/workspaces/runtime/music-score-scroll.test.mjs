@@ -90,10 +90,11 @@ function trackSizes() {
   return { deliveries, notify }
 }
 
-it('keeps a picked fret above the controls after the window shrinks and follows the next system', () => {
+function phoneScore() {
   const { notify } = trackSizes()
   const pane = document.createElement('div'), inspector = document.createElement('div')
   pane.dataset.el = 'document'
+  Object.defineProperty(pane, 'clientHeight', { value: 375, writable: true })
   pane.append(inspector)
   let edge = 320
   const box = vi.spyOn(inspector, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, edge, 390, 55))
@@ -103,9 +104,53 @@ it('keeps a picked fret above the controls after the window shrinks and follows 
   onTestFinished(() => pane.remove())
   click(hit(0, 'tab'))
   const fret = () => center(hit(0, 'tab')).y
+  const controlsAt = top => { edge = top }
+  return { notify, pane, inspector, controlsAt, box, host, hit, center, surface, scroll, fret }
+}
+
+it.each(['paper', 'document'])('keeps a fret visible when %s scrolls before the height change is delivered', target => {
+  const { notify, pane, controlsAt, host, scroll, fret } = phoneScore()
+  const edge = fret() - 18
+  controlsAt(edge)
+  // Layout already has the new height. Scroll arrives before the observer.
+  if (target === 'paper') {
+    host.clientHeight = edge + 55
+    scroll(6)
+  } else {
+    pane.clientHeight = edge + 55
+    pane.scrollTop = 6
+    pane.dispatchEvent(new Event('scroll'))
+  }
+  expect(fret()).toBeGreaterThan(edge)
+  notify(target === 'paper' ? host : pane)
+  expect(fret()).toBeGreaterThan(0)
+  expect(fret()).toBeLessThan(edge)
+  expect(document.activeElement).toBe(host)
+})
+
+it('does not reveal a manually hidden fret when the controls grow before the pane shrinks', () => {
+  const { notify, pane, inspector, controlsAt, host, scroll, fret } = phoneScore()
+  const edge = fret() - 18
+  controlsAt(edge)
+  pane.clientHeight = edge + 55
+  notify(pane)
+  expect(fret()).toBeLessThan(edge)
+  scroll(0)
+  expect(fret()).toBeGreaterThan(edge)
+  controlsAt(edge - 3)
+  notify(inspector)
+  controlsAt(edge - 11)
+  pane.clientHeight -= 8
+  notify(pane)
+  expect(host.scrollTop).toBe(0)
+})
+
+it('keeps a picked fret above the controls after the window shrinks and follows the next system', () => {
+  const { notify, pane, controlsAt, box, host, hit, center, surface, scroll, fret } = phoneScore()
   const initial = fret()
   // The fret remains inside the paper, but the last row now covers it.
-  edge = initial - 20
+  let edge = initial - 20
+  controlsAt(edge)
   expect(initial).toBeLessThan(host.clientHeight)
   notify(pane)
   expect(fret()).toBeGreaterThan(0)
@@ -123,6 +168,7 @@ it('keeps a picked fret above the controls after the window shrinks and follows 
   notify(host)
   expect(host.scrollTop).toBe(0)
   edge -= 5
+  controlsAt(edge)
   pane.dispatchEvent(new Event('scroll'))
   notify(pane)
   expect(host.scrollTop).toBe(0)

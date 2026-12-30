@@ -286,7 +286,7 @@ let test_mixed_declared () = with_fixture Declared (fun ~work ~sw ~net ~clock ~a
      (match failure with
       | Panel_types.Provider_error _ -> ()
       | Timeout | Empty_response _ | Empty_result | Build_error _ | Parse_error _
-      | Panels_unavailable _ | Unknown_route _ ->
+      | Unknown_route _ ->
         fail "actual panel 429 must remain a provider failure"));
   assert_released config;
   judge ~work ~sw ~net () |> get_ok "panel succeeds after 429" |> ignore;

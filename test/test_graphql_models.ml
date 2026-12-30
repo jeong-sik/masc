@@ -690,8 +690,8 @@ judge = "asked"
     not_asked
 ;;
 
-(* A panel whose one seat names an order, and whose last judge names none. No
-   cable leads to the other seat. *)
+(* The two connected models share an explicit order. Only the comparison
+   follows the workspace default. The unused model asks for neither. *)
 let deliberating =
   {|[patch]
 name = "Council"
@@ -705,25 +705,36 @@ preset = "council"
 
 [[utilities]]
 id = "reader"
-kind = "panel_answer"
+kind = "model"
 preset = "council"
-seat = "review"
 order = "backup"
 instructions = "Find faults."
 
 [[utilities]]
 id = "left-out"
-kind = "panel_answer"
+kind = "model"
 preset = "council"
-seat = "other"
 order = "gone"
 instructions = "Find faults."
 
 [[utilities]]
-id = "judge"
-kind = "panel_final"
+id = "reviews"
+kind = "collect"
+preset = "council"
+min_answered = 1
+
+[[utilities]]
+id = "compare"
+kind = "compare"
 preset = "council"
 instructions = "Weigh the reviews."
+
+[[utilities]]
+id = "writer"
+kind = "model"
+preset = "council"
+order = "backup"
+instructions = "Report the findings."
 
 [[utilities]]
 id = "output"
@@ -741,13 +752,28 @@ from = "utility:input.out.fire"
 to = "utility:reader.in.trigger"
 
 [[cables]]
-id = "weigh"
+id = "include-question"
+from = "utility:input.out.fire"
+to = "utility:reviews.in.trigger"
+
+[[cables]]
+id = "include-answer"
 from = "utility:reader.out.fire"
-to = "utility:judge.in.trigger"
+to = "utility:reviews.in.trigger"
+
+[[cables]]
+id = "weigh"
+from = "utility:reviews.out.fire"
+to = "utility:compare.in.trigger"
+
+[[cables]]
+id = "report"
+from = "utility:compare.out.fire"
+to = "utility:writer.in.trigger"
 
 [[cables]]
 id = "done"
-from = "utility:judge.out.fire"
+from = "utility:writer.out.fire"
 to = "utility:output.in.trigger"
 |}
 ;;

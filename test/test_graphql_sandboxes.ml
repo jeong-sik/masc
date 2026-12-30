@@ -478,18 +478,24 @@ network_mode = %S
   write "apple" ~sandbox:apple "inherit";
   write_file (path "broken") "[keeper";
   write "fire" ~sandbox:firecracker "inherit";
-  let now = Sandbox_fleet.current ~base_path held in
-  let modes =
+  let shows label expected =
+    let now = Sandbox_fleet.current ~base_path held in
     List.map (fun guest -> guest.mg_keeper, guest.mg_network_mode) now.fs_microvm_guests
     @ List.map (fun keeper -> keeper.dk_keeper, keeper.dk_network_mode) now.fs_docker_keepers
     |> List.map (fun (keeper, mode) ->
       keeper, Keeper_types_profile_sandbox.network_mode_to_string mode)
     |> List.sort compare
+    |> Alcotest.(check (list (pair string string))) label expected
   in
-  Alcotest.(check (list (pair string string)))
-    "the file's own access, and what was measured where it does not tell this sandbox's"
-    [ "apple", "inherit"; "broken", "none"; "dock", "inherit"; "fire", "none"; "moved", "none" ]
-    modes
+  shows "the file's own access, and what was measured where it does not tell this sandbox's"
+    [ "apple", "inherit"; "broken", "none"; "dock", "inherit"; "fire", "none"; "moved", "none" ];
+  (* A link to itself cannot be followed, whoever runs the test. *)
+  let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  Fs_compat.remove_tree folder;
+  Unix.symlink (Filename.basename folder) folder;
+  Fun.protect ~finally:(fun () -> Unix.unlink folder) @@ fun () ->
+  shows "what was measured where the folder cannot be read"
+    [ "apple", "none"; "broken", "none"; "dock", "none"; "fire", "none"; "moved", "none" ]
 
 let test_observations_join_their_own_backend () =
   with_workspace @@ fun ~base_path ~config:_ ->

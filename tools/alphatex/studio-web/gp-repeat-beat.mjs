@@ -1,4 +1,4 @@
-import { addRational, subRational } from '../exact-time.mjs'
+import { addRational, rationalToNumber, subRational } from '../exact-time.mjs'
 import { ordinaryRests, writtenCapacity } from './gp-capacity.mjs'
 import { keepTies } from './gp-continuity.mjs'
 import { alignVoices, editMeasure, rest } from './gp-rhythm.mjs'
@@ -91,6 +91,8 @@ function nextBeat({ score }, pos, tied) {
   const to = isNewBar ? { ...pos, bar: pos.bar + 1, beat: 0 } : goesOn ? { ...pos, beat: pos.beat + 1 }
     : { ...pos, bar: target.voice.bar.index, beat: target.index }
   const need = length(source)
+  if (goesOn && meter.status === 'under' && rationalToNumber(need) > meter.remaining)
+    throw new Error('이 마디에 남은 자리가 이 음보다 짧습니다. 길이를 먼저 줄이세요.')
 
   function change(tree, original, views, archive, engine) {
     const checkBar = isNewBar ? editMeasure(pos.bar, 'insert')(tree, original, views, archive, engine) : null

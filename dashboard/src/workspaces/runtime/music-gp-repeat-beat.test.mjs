@@ -46,7 +46,11 @@ it('fills a rest from the last note, keeps the length of the bar, and changes no
   const rests = writing(':2 5.2 :4 r r')
   rests.again()
   expect(rests.written()).toEqual([['2:5.2', '2:5.2']])
-  for (const nowhere of [writing(':2 5.2 :4 7.2 7.2'), writing(':4 r 5.2 r r')]) {
+  const short = writing(':2 r :4 5.2', { beat: 1 })
+  short.again()
+  expect(short.written()).toEqual([['2:r', '4:5.2', '4:5.2']])
+  // The last one leaves an eighth free in its bar and is longer.
+  for (const nowhere of [writing(':2 5.2 :4 7.2 7.2'), writing(':4 r 5.2 r r'), writing(':2 r :4 5.2{d}', { beat: 1 })]) {
     expect(nowhere.again).toThrow()
     expect(nowhere.archive.dirty).toBe(false)
   }

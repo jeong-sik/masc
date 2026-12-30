@@ -794,17 +794,35 @@ jobs:
 
       # Restore only. A pull request cannot read another pull request's
       # cache, and an entry is almost 2 GB, so saving one per run would push
-      # the toolchain caches out of the 10 GB repository limit. The entry of
-      # this pull request's base commit is used when there is one, else the
-      # newest entry a main build saved; modules that changed since then are
-      # compiled again.
+      # the toolchain caches out of the 10 GB repository limit. No entry is
+      # named by the prefix alone, so this takes the newest one a main build
+      # saved. The commit in the event's `base.sha` can be older than the main
+      # that GitHub merged: it was in 198 of 541 type-checks.
       - name: Reuse Dune build artifacts from main
+        id: dune-restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/masc-dune-cache
-          key: ${{ steps.dune-cache.outputs.prefix }}-${{ github.event.pull_request.base.sha || github.sha }}
+          key: ${{ steps.dune-cache.outputs.prefix }}-
           restore-keys: |
             ${{ steps.dune-cache.outputs.prefix }}-
+
+      # Compile what this pull request changes, and not what main merged since
+      # that entry was saved. A release is checked as GitHub merges it, and so
+      # is a stack, whose finished compilation is looked up by merge commit.
+      # This runs before the toolchain steps, which read the opam files.
+      - name: Put the branch on the main commit that has a saved build
+        id: built-main
+        if: >-
+          needs.changes.outputs.src == 'true' && needs.changes.outputs.stack_compile == ''
+          && github.event_name == 'pull_request' && github.base_ref == 'main'
+          && !startsWith(github.head_ref, 'release/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_KEY: ${{ steps.dune-restore.outputs.cache-matched-key }}
+        run: >-
+          python3 -I scripts/ci/pr_on_built_main.py
+          --repo "$GITHUB_REPOSITORY" --merge "$GITHUB_SHA" --cache-key "$CACHE_KEY"
 
       - uses: ./.github/actions/setup-ocaml-toolchain
       - uses: ./.github/actions/pin-ocaml-deps
@@ -903,10 +921,12 @@ jobs:
         if: >-
           needs.changes.outputs.src == 'true'
           && (steps.compiled.outcome != 'success' || steps.compiled.outputs.verified != 'true')
+        env:
+          EXPECTED_SHA: ${{ steps.built-main.outputs.commit || github.sha }}
         run: |
           checked_commit=$(git rev-parse HEAD)
-          if [ "$checked_commit" != "$GITHUB_SHA" ]; then
-            echo "::error::Expected to type-check $GITHUB_SHA, but checked out $checked_commit"
+          if [ "$checked_commit" != "$EXPECTED_SHA" ]; then
+            echo "::error::Expected to type-check $EXPECTED_SHA, but checked out $checked_commit"
             exit 1
           fi
           echo "Type-checking $checked_commit"

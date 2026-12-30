@@ -77,6 +77,7 @@ jobs:
           scripts/tests/test_measure_patchbay_head_stalls.py -v
           scripts/tests/test_package_exec_shim_notices.py -v
           scripts/ci/tests/test_pr_first_run.py -v
+          scripts/ci/tests/test_pr_on_built_main.py -v
           scripts/ci/tests/test_pr_opening_stack.py -v
           scripts/ci/tests/test_pr_type_check_target.py -v
           scripts/ci/tests/test_pr_source_changes.py -v

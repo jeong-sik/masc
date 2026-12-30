@@ -243,11 +243,9 @@ jobs:
 
       # PR type-checks restore this cache and never save one of their own
       # (pr-type-check.yml). They compile what differs from the newest entry,
-      # so every main build saves one. With the scheduled builds alone the entry
-      # is a median of 11 main commits behind the pull requests that use it (88
-      # type-checks on 2026-12-26). That costs little: `@check` took a median of
-      # 430 s from the entry of the very base commit and 459 s from an older one
-      # (2026-12-28 to 2026-12-30). Trimming to zero removes
+      # so every main build saves one, and a pull request is checked on the
+      # commit of the newest entry (scripts/ci/pr_on_built_main.py, which has
+      # the measurements). Trimming to zero removes
       # only the entries this build did not use; the ones it used are
       # hard-linked from _build and stay, so the entry does not grow from run
       # to run.

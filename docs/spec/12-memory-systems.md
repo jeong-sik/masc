@@ -272,6 +272,21 @@ plus a non-empty reason, atomically removes it, and records every derived fact
 invalidated by the resulting support fixed point. Source-bound facts remain a
 separate exact-bytes store and are not accepted by this retraction surface.
 
+A direct correction or retraction changes the current facts while preserving
+the reading position, the working summary and previous conversations. The
+Keeper tool and dashboard response both project `working_state_retained`
+from that commit. True means there was nonempty summary text. It says
+nothing about what the text mentions or whether a client still carries it.
+An unchanged, refused or unconfirmed edit has no such observation. A batch
+reports it separately for each committed item. No summary text is returned.
+
+An explicit `Set ""` remains distinct in the journal. The store's change
+check, the next Librarian question, the writer view and the receipt all
+treat it as no summary. An existing client can still retain an earlier
+request until it opens a new window. For a pending question in old context,
+consult `masc_ask_status` with `ask_id` and `include_resolved=true`. A
+filtered open-only read cannot establish the outcome.
+
 The Admin batch cleanup boundary
 (`POST /api/v1/keepers/:name/memory/retractions`) accepts exactly `plan_id` and
 non-empty `retractions: [{memory_id, reason}]`. Each retraction is one direct

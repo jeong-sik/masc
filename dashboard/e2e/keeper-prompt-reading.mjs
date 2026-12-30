@@ -476,4 +476,28 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   assert.equal(bodyReads, readsBeforeExpansion + 1)
   await prepared.scrollIntoViewIfNeeded()
   await capture(page, size + '-keeper-memory-prepared')
+
+  // Corrections edit the current snapshot even when opened from an older turn.
+  const posted = []
+  await page.route(url => url.origin === origin && url.pathname === base + 'memory/corrections', route => {
+    const input = route.request().postDataJSON()
+    posted.push(input)
+    return route.fulfill({ json: {
+      ok: true, keeper, plan_id: input.plan_id, memory_id: input.memory_id,
+      outcome: 'corrected', revision: 8, corrected_memory_id: 'sha256:' + 'b'.repeat(64),
+      removed_memory_ids: [input.memory_id], support_invalidations: [], working_state_retained: true,
+    } })
+  })
+  await reader.getByRole('button', { name: '고치기', exact: true }).click()
+  const form = page.getByRole('dialog', { name: '기억 고치기' })
+  const field = form.getByLabel('기억 내용')
+  assert.equal(await field.inputValue(), samples[0].body.blocks[0].text)
+  const replacement = '기온과 강수량은 같은 시각에 기록합니다.'
+  await field.fill(replacement)
+  await capture(page, size + '-keeper-memory-correction')
+  await form.getByRole('button', { name: '저장', exact: true }).click()
+  await form.waitFor({ state: 'detached' })
+  assert.deepEqual(posted.map(({ memory_id, claim }) => [memory_id, claim]), [[id, replacement]])
+  await capture(page, size + '-keeper-memory-retained')
+
 }

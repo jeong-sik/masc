@@ -45,7 +45,7 @@ import { jobWords, say } from '../models/words'
 import { MEMORY_JOB_PATH } from '../../routes/paths'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
 import { KeeperMemoryReading } from './keeper-memory-reading'
-import { KeeperMemoryCorrection } from './keeper-memory-correction'
+import { KeeperMemoryCorrection, retainedSummaryNotice } from './keeper-memory-correction'
 import { fetchKeeperPromptCapturesApi } from './keeper-prompt-api'
 import {
   FactClaim,
@@ -503,7 +503,9 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
     }
     setRetractFeedback(null)
     pushShellToast(
-      receipt.outcome === 'retracted' ? `철회 완료 · ${id}` : `현재 메모리에 없는 항목 · ${id}`,
+      receipt.outcome === 'retracted'
+        ? `철회 완료${receipt.workingStateRetained ? ` · ${retainedSummaryNotice}` : ''} · ${id}`
+        : `현재 메모리에 없는 항목 · ${id}`,
       receipt.outcome === 'retracted' ? 'success' : 'info',
     )
     setRetractId(current => current.trim() === id ? '' : current)
@@ -883,6 +885,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
             <div className="kp-card-head">
               <h3>기억 철회</h3>
             </div>
+            <p className="kp-roster-sub">현재 기억에서 뺍니다. 기존 대화와 작업 요약에는 이전 내용이 남을 수 있습니다.</p>
             ${recoveryNotice}
             <${TargetLockedAction}
               target=${{

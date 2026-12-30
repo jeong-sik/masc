@@ -1,19 +1,15 @@
 name = "masc_ask_status"
 domain = "messaging"
 description = """
-Read the questions you asked and their responses or status.
+Read your questions. To verify a pending decision from an earlier summary, \
+pass ask_id and include_resolved=true. This returns the full open, answered \
+or withdrawn question with any recorded answers and choice IDs. Without \
+include_resolved a resolved ID returns no rows.
 
-Answers arrive as separate wakes and are recorded in the durable log. Read \
-this when returning to work that was waiting on an operator choice. Each row \
-indicates whether a question is open, answered, or withdrawn, including choice \
-ids.
-
-Open asks come first in the order they were asked, and the resolved asks \
-follow newest first. The rows stop where the result would no longer fit \
-inline. returned counts the rows shown, matching counts every ask that fits \
-the request, and omitted_ask_ids names the asks left out, in the same order. \
-Pass ask_id to read one ask whole; an answered or withdrawn ask also needs \
-include_resolved."""
+Lists default to open questions in the order asked. With include_resolved, \
+resolved questions follow newest first. Lists stop at the inline limit. \
+returned counts rows shown, matching counts all matches, and omitted_ask_ids \
+names the rest in order. Answers also arrive as separate wakes."""
 # 지연 판단은 호출 수가 아니라 그 도구가 필요했던 서로 다른 턴 수로 한다
 # (masc #32062): 실으면 스키마 x 요청 수, 지연하면 필요했던 턴 수 x 표면 바이트다.
 # HTTP 레인 운영 기록의 두 기간(2026-11-22..25 요청 4,704건, 2026-11-26..29

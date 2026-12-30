@@ -89,9 +89,9 @@ val turn_starts :
 
 val working_state_text : string -> string
 (** The text a request carries in place of the atoms before a read end: the
-    writer's working state under a label saying it is a summary to use as
-    context, not new instructions. Every lane that carries a working state
-    sends this text. *)
+    writer's working state under a label marking it as historical context.
+    A later answer, correction or retraction can supersede its contents
+    without rewriting it. Every lane carrying the summary uses this text. *)
 
 (** Why a turn has no read end. The turn goes out either way. *)
 type continuity_note =

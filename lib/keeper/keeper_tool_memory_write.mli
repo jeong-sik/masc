@@ -37,7 +37,8 @@ val write
 (** The answer of a {!write} receipt for the repeat guard: the fields that say
     what the write did ([memory_id], [identity_disposition], [outcome], the
     source of a source-bound write, the error of a refused one), without
-    snapshot [revision] and [recorded_at], which change on repeated calls.
+    snapshot [revision], [recorded_at] and the independent summary's
+    presence. They do not describe a change made by the write.
     [None] for output that is not a receipt object. *)
 val answer_of_output : string -> Yojson.Safe.t option
 
@@ -50,7 +51,9 @@ val retract
   -> args:Yojson.Safe.t
   -> Keeper_tool_execution.t
 
-(** The two receipt fields that say what a commit took out of Memory:
-    [removed_memory_ids], and [support_invalidations] for the derived facts
-    among them that left because a premise did. *)
-val removal_receipt : Librarian_effects.t -> (string * Yojson.Safe.t) list
+(** A direct correction or retraction's [removed_memory_ids],
+    [support_invalidations] and [working_state_retained].
+    The boolean says a separate nonempty
+    summary remains at this revision. It never reports the summary itself
+    or whether it mentions a particular claim. *)
+val removal_receipt : Librarian_log.commit -> (string * Yojson.Safe.t) list

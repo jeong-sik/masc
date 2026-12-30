@@ -130,6 +130,14 @@ type line =
       }
   | Committed of commit
 
+(* [Set ""] clears the working state ({!Librarian_answer.working_state}): a
+   line that holds [""] and a line that holds none both hold no working
+   state, so replacing one with the other changes nothing. *)
+let stated_working_state : string option -> string option = function
+  | Some "" | None -> None
+  | Some text -> Some text
+;;
+
 let snapshot_after = function
   | Started { snapshot; _ } -> snapshot
   | Committed { after; _ } -> after

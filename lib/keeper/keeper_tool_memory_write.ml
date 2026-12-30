@@ -31,6 +31,7 @@ module Receipt_key = struct
   let revision = "revision"
   let recorded_at = "recorded_at"
   let rows_written = "rows_written"
+  let working_state_retained = "working_state_retained"
   let what_committed = "what_committed"
 
   (* [revision] and [recorded_at] move on every write, including a
@@ -74,8 +75,11 @@ let memory_ids ids = `List (List.map (fun id -> `String id) ids)
 
 (* What a commit took out of Memory: every fact that left, and the derived
    facts among them that left because a premise did. A retraction and a
-   supersession report it in the same two fields. *)
-let removal_receipt (effects : Librarian_effects.t) =
+   supersession also report whether a summary survived this very commit.
+   Its presence says nothing about the removed text or a later request. *)
+let removal_receipt (commit : Librarian_log.commit) =
+  let effects = commit.effects in
+  let retained = Option.is_some (Librarian_log.stated_working_state commit.working_state) in
   let lost_support
         ((fact : Os_types.fact), (removal : Librarian_effects.removal))
     =
@@ -95,6 +99,7 @@ let removal_receipt (effects : Librarian_effects.t) =
            effects.removed) )
   ; ( Receipt_key.support_invalidations
     , `List (List.filter_map lost_support effects.removed) )
+  ; Receipt_key.working_state_retained, `Bool retained
   ]
 ;;
 
@@ -329,7 +334,7 @@ let write_committed
       match supersedes with
       | None -> []
       | Some old ->
-        (Receipt_key.superseded_memory_id, `String old) :: removal_receipt commit.effects
+        (Receipt_key.superseded_memory_id, `String old) :: removal_receipt commit
     in
     succeeded
       (identity_receipt disposition
@@ -479,7 +484,7 @@ let retract
           ; "reason", `String reason
           ; id_history ~keepers_dir:binding.keepers_dir ~meta ~memory_id
           ]
-          @ removal_receipt commit.effects)
+          @ removal_receipt commit)
      | Ok Not_current -> retract_failed Fact_not_found about
      | Error why -> retract_failed (Retract_unwritable why) (unwritable_fields ~about why)
      | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled

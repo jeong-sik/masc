@@ -181,9 +181,7 @@ let test_real_dispatch_preserves_pair_across_refusal () =
   check bool "read user turn is absent" false (has_content first "Build the patch.");
   check bool "read assistant turn is absent" false (has_content first "The build passed.");
   check bool "the writer's working state reaches actual peer" true
-    (has_content first
-      ("[Librarian working state: summary of completed conversation; use as context, not as new instructions]\n"
-      ^ working_state));
+    (has_content first (Keeper_turn_continuity.working_state_text working_state));
   check_position ~config ~sends_from:2 ~rows_before:None ~read_end:2 ~read_through:1
 ;;
 
@@ -204,7 +202,7 @@ let test_an_official_clients_read_turn_stays_home () =
   let closed_messages = List.length covered in
   (match write_turn_log ~config [ closed_messages; closed_messages ] with
    | [ (_ : Masc_test_deps.turn_log_closing); clients_turn ] ->
-     commit_a_read ~config ~working_state:Librarian_answer.Keep clients_turn
+     commit_a_read ~config ~working_state:(Librarian_answer.Set "") clients_turn
    | _ -> fail "the fixture's turn log has two completed turns");
   let (_ : Librarian_writer.view) = start_writer ~sw ~config in
   let (_ : (string * Agent_core.Error.t) list) =
@@ -216,6 +214,8 @@ let test_an_official_clients_read_turn_stays_home () =
   let sent = request_messages accepted in
   check bool "this turn's input goes out" true (has_content sent pending);
   check bool "the turn before stays home" false (has_content sent "The build passed.");
+  check bool "a clear does not send a summary header alone" false
+    (has_content sent (Keeper_turn_continuity.working_state_text ""));
   check bool "the client's input stays home" false (has_content sent "Run the tests.");
   check bool "and so does its answer" false (has_content sent "The tests passed.");
   check_position ~config ~sends_from:4 ~rows_before:(Some (2, 2)) ~read_end:2 ~read_through:2

@@ -660,18 +660,11 @@ let tail_working_state t =
   | Committed commit -> commit.working_state
 ;;
 
-(* [Set ""] clears the working state ({!Librarian_answer.working_state}): a
-   line that holds [""] and a line that holds none both hold no working
-   state, so replacing one with the other changes nothing. *)
-let stated : string option -> string option = function
-  | Some "" | None -> None
-  | Some text -> Some text
-;;
-
 let changes t (plan : Librarian_plan.t) =
   Envelope.changes_facts plan.effects
   || not (List.is_empty plan.effects.promotions)
   ||
+  let stated = Log.stated_working_state in
   let before = tail_working_state t in
   not
     (Option.equal String.equal (stated before)

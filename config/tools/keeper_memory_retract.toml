@@ -5,9 +5,8 @@ Remove one false, obsolete or unsupported current fact by exact memory_id.
 
 Repeated IDs name one fact, not copies; they need no cleanup. Use an ID from \
 memory write or source='current' search and give the concrete reason. The \
-atomic commit also removes unsupported derived facts and journals the reason \
-and support invalidations. This Keeper tool removes one fact; operator batch \
-cleanup is a separate Admin HTTP boundary with snapshot revision+SHA-256 CAS."""
+commit removes unsupported conclusions and journals why. working_state_retained \
+means a separate handoff summary remains. Check later decisions at their source."""
 
 
 # Held back from the request until the model asks for it by name.
@@ -36,6 +35,7 @@ key_constraints = [
   "Do not retract to deduplicate an identical memory_id; it identifies the single current fact.",
   "A source-bound fact is not an ordinary-current fact and cannot be retracted here.",
   "The reason is durable journal evidence, not transient commentary.",
+  "Retraction leaves existing conversations and the Librarian working state in place.",
 ]
 details_markdown = "Retracts one exact fact from the current Memory OS snapshot. The response lists every removed memory id and each derived support invalidation with its exact missing premise ids. Invalid input and missing facts do not commit a snapshot or journal entry."
 examples = ["memory_id='sha256:...' reason='The deployment manifest now names a different region.'"]

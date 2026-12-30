@@ -16,7 +16,8 @@ let view : Log_line.line -> view = function
   | Started { turn_log; turn_log_offset; covered; _ } ->
     { turn_log; turn_log_offset; covers_through = Before_first; covered; working_state = None }
   | Committed { turn_log; turn_log_offset; covers_through; covered; working_state; _ } ->
-    { turn_log; turn_log_offset; covers_through; covered; working_state }
+    { turn_log; turn_log_offset; covers_through; covered
+    ; working_state = Log_line.stated_working_state working_state }
 ;;
 
 type status =

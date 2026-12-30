@@ -389,6 +389,55 @@ let removed_by (commit : Masc.Librarian_log.commit) =
     commit.effects.removed
 ;;
 
+(* The summary covers a different job and must survive both edits. Neither
+   receipt may repeat that text or claim the ID was inside the summary. *)
+let test_direct_edit_reports_the_same_commits_summary () =
+  with_temp_dir @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "summary-retention" in
+  let keeper_name = meta.name and trace_id = "trace-summary-retention" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let work = "Schedule the independent accessibility review" in
+  (match Masc_test_deps.write_closed_turn_log
+           ~keepers_dir:(Masc.Workspace.keepers_runtime_dir config) ~keeper_name ~trace_id [ 2 ] with
+   | [ closing ] ->
+     Masc_test_deps.commit_memory_read ~config ~keeper_name ~trace_id
+       ~working_state:(Masc.Librarian_answer.Set work) closing
+   | _ -> Alcotest.fail "expected one completed turn");
+  let read (execution : Masc.Keeper_tool_execution.t) =
+    Yojson.Safe.from_string execution.raw_output in
+  let first = read (write_tool ~config ~meta
+    ~args:(`Assoc [ "content", `String "Review is pending" ])) in
+  let old = string_field "memory_id" first in
+  let corrected = read (write_tool ~config ~meta
+    ~args:(`Assoc [ "content", `String "Review concluded"; "supersedes", `String old ])) in
+  let current = string_field "memory_id" corrected in
+  let retracted = read (retract_tool ~config ~meta
+    ~args:(make_retract_args ~memory_id:current ~reason:"Read the review ledger")) in
+  let verify target receipt =
+    Alcotest.(check (list string)) "the intended claim left" [ target ]
+      (string_list_field "removed_memory_ids" receipt);
+    let revision = int_field "revision" receipt in
+    let line =
+      List.find (fun (c : Masc.Librarian_log.commit) -> c.revision = revision)
+        (commit_lines ~keepers_dir ~keeper_id:keeper_name)
+    in
+    Alcotest.(check (option string)) "the commit kept the independent work"
+      (Some work) line.working_state;
+    Alcotest.(check bool) "the receipt reports the retained summary" true
+      (json_field "working_state_retained" receipt = `Bool true);
+    let rec exposes = function
+      | `String s -> String.equal s work
+      | `List rows -> List.exists exposes rows
+      | `Assoc fields -> List.exists (fun (_, value) -> exposes value) fields
+      | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null -> false
+    in
+    Alcotest.(check bool) "the receipt excludes its content" false (exposes receipt)
+  in
+  verify old corrected;
+  verify current retracted
+;;
+
 let test_retract_cascades_through_public_tool_and_journals_reason () =
   with_temp_dir
   @@ fun base_path ->
@@ -440,6 +489,8 @@ let test_retract_cascades_through_public_tool_and_journals_reason () =
     "direct target and both unsupported conclusions are removed"
     [ first_id; conclusion_id; consequence_id ]
     (string_list_field "removed_memory_ids" response);
+  Alcotest.(check bool) "the receipt does not invent a working state" true
+    (json_field "working_state_retained" response = `Bool false);
   let invalidations =
     match json_field "support_invalidations" response with
     | `List values -> values
@@ -1426,6 +1477,8 @@ let suites =
             "derived write uses exact premise receipt"
             `Quick
             test_derived_write_uses_exact_premise_receipt
+      ; tool_case "direct edits report the retained summary without its text" `Quick
+            test_direct_edit_reports_the_same_commits_summary
       ; tool_case
             "retract cascades and journals durable reason"
             `Quick

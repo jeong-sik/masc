@@ -9,10 +9,15 @@ import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { randomUuid } from '../../lib/uuid'
 import { isRecord } from '../../lib/type-guards'
 
-type MemoryRetractionReceipt = {
-  readonly memoryId: string
-  readonly outcome: 'retracted' | 'not_current'
+// A confirmed edit stays confirmed if an older server has no observation.
+// Only the writer can say a summary was retained in that same commit.
+function retainedSummary(row: Record<string, unknown>): boolean | null {
+  return typeof row.working_state_retained === 'boolean' ? row.working_state_retained : null
 }
+
+type MemoryRetractionReceipt =
+  | { readonly memoryId: string; readonly outcome: 'not_current' }
+  | { readonly memoryId: string; readonly outcome: 'retracted'; readonly workingStateRetained: boolean | null }
 
 export async function postKeeperMemoryRetractions(
   keeper: string,
@@ -39,7 +44,9 @@ export async function postKeeperMemoryRetractions(
             || (row.outcome !== 'retracted' && row.outcome !== 'not_current')) {
             throw new Error('메모리 철회 응답에 확인 가능한 결과가 없습니다.')
           }
-          return { memoryId: row.memory_id, outcome: row.outcome }
+          return row.outcome === 'retracted'
+            ? { memoryId: row.memory_id, outcome: row.outcome, workingStateRetained: retainedSummary(row) }
+            : { memoryId: row.memory_id, outcome: row.outcome }
         })
       },
     },
@@ -53,7 +60,7 @@ export async function postKeeperMemoryRetractions(
 /** What became of a correction, as far as the answer says. */
 export type MemoryCorrectionAnswer =
   /** `lostSupport` counts the derived facts that left with the old text. */
-  | { readonly kind: 'corrected'; readonly lostSupport: number }
+  | { readonly kind: 'corrected'; readonly lostSupport: number; readonly workingStateRetained: boolean | null }
   | { readonly kind: 'already_corrected' }
   /** Nothing was written: the fact is no longer in Memory. */
   | { readonly kind: 'not_current' }
@@ -129,7 +136,7 @@ export async function postKeeperMemoryCorrection(
           && raw.plan_id === correction.plan_id && raw.memory_id === correction.memory_id) {
           if (raw.outcome === 'already_corrected') return { kind: 'already_corrected' }
           if (raw.outcome === 'corrected' && Array.isArray(raw.support_invalidations)) {
-            return { kind: 'corrected', lostSupport: raw.support_invalidations.length }
+            return { kind: 'corrected', lostSupport: raw.support_invalidations.length, workingStateRetained: retainedSummary(raw) }
           }
         }
         throw new Error('기억을 고친 결과를 확인할 수 없습니다.')

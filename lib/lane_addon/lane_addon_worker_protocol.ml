@@ -377,14 +377,13 @@ let act ?(on_dispatch = fun () -> ()) t ~arguments =
 type result_finalizer = name:string -> arguments:Yojson.Safe.t ->
   principal:Lane_addon_call_context.principal -> result:Mcp_protocol.Mcp_types.tool_result ->
   (Mcp_protocol.Mcp_types.tool_result, string) result
-let call_exported_tool ?(on_result = fun _ -> ()) ?(on_dispatch = fun () -> ())
+let call_exported_tool ?(on_result = fun _ -> ()) ?(on_dispatch = fun () -> Ok ())
     ?(finalize_result = fun ~name:_ ~arguments:_ ~principal:_ ~result -> Ok result)
     ?(stored_files = Lane_addon_stored_file.no_reader)
     ?authorize ?(principal = Lane_addon_call_context.Anonymous) t ~name ~arguments =
   (* A call cancelled while it waits for the RPC mutex, or in its mediation
      before its first RPC, wrote nothing, and the session stays as it was. *)
   let dispatched = ref false in
-  let on_dispatch () = dispatched := true; on_dispatch () in
   protect_call ~reached:(fun () -> !dispatched) t (fun () ->
   if revoked t then Error Stopped
   else
@@ -416,10 +415,16 @@ let call_exported_tool ?(on_result = fun _ -> ()) ?(on_dispatch = fun () -> ())
                | exception _ ->
                  Error (Call.Host_refusal (Unavailable "dispatch authority unavailable"))) in
           if revoked t then
+            (* Cleanup can win the race for the final reply before the next
+               waiter takes the mutex. A waiter that has written nothing
+               still has a definite refusal. *)
             (match check with
-             | None -> Error (Call.Transport_error "Add-on worker is unavailable")
-             | Some _ -> Error (Call.Host_refusal (Unavailable "Add-on worker is unavailable")))
-          else (on_dispatch (); turn ready ~name ~arguments)
+             | None when !dispatched -> Error (Call.Transport_error "Add-on worker is unavailable")
+             | None | Some _ -> Error (Call.Host_refusal (Unavailable "Add-on worker is unavailable")))
+          else
+            let* () = on_dispatch () |> Result.map_error (fun reason -> Call.Host_refusal reason) in
+            dispatched := true;
+            turn ready ~name ~arguments
             |> Result.map (fun first -> seen first; first)
             |> Result.map_error (fun detail -> Call.Transport_error detail)) in
         until_ended t ready ~seen first

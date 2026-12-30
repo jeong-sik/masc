@@ -84,6 +84,7 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
   let promise, resolver = Eio.Promise.create () in
   let e = { Lane_addon_instance.instance_id = Random_id.uuid_v7 (); run_id; package; binding;
     state = Lifecycle.Attached; authority = None; resolved_image = None; seq = 0; output = {rows=[];coverage=[]}; held = None; connection = None;
+    export_activity = Lane_addon_instance.Taking_calls 0;
     stopping = false; cleanup_running = false; changed = Eio.Condition.create (); wake = promise; resolver; pending = Lane_addon_instance.Idle;
     refresh_interest; source_access; visibility; caller_opened; last_committed_sources=None; unchanged_source_refreshes=0;
     running = true; started = false; active_tool_calls = 0; deferred_captures = String_set.empty;
@@ -117,14 +118,14 @@ let attach_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_actions
     ~caller_opened:false
   |> Result.map Lane_addon_instance.entry_json
 
-let detach_entry ~sw m e =
+let detach_entry ?(mode = Lane_addon_instance.Immediate) ~sw m e =
   (match e.Lane_addon_instance.state with
    | Lifecycle.Detached _ -> ()
    | Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Detaching _ | Lifecycle.Failed _ ->
     let earlier = match e.Lane_addon_instance.state with
       | Lifecycle.Failed failed | Lifecycle.Detaching (Some failed) -> Some failed
       | Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Detaching None | Lifecycle.Detached _ -> None in
-    Lane_addon_instance.retire_admission e;
+    Lane_addon_instance.retire_admission ~mode e;
     e.Lane_addon_instance.state <- Lifecycle.Detaching earlier; Lane_addon_instance.notify_exports m e; Lane_addon_instance.wake e;
     Lane_addon_instance_inputs.wake_dependents m e;
     Lane_addon_instance_run.stop_entry ~sw ~backend:(Lane_addon_worker_backend.backend ~store:m.Lane_addon_instance.store ~artifact_store:m.Lane_addon_instance.artifact_store ~base_path:m.Lane_addon_instance.base_path ()) m e);

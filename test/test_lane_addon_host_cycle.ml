@@ -143,7 +143,8 @@ let backend ?(before_observe = fun () -> ()) ?action ?deliver_reply ?during_deli
         match exported_tool with
         | None -> Error (Lane_addon_call_context.Transport_error "no exported tools")
         | Some (_, invoke) ->
-          on_dispatch ();
+          let open Result.Syntax in
+          let* () = on_dispatch () |> Result.map_error (fun why -> Lane_addon_call_context.Host_refusal why) in
           let result = invoke arguments in
           (match result with Ok reply -> on_result reply | Error _ -> ());
           result);

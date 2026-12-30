@@ -47,6 +47,31 @@ let configuration_notices_changed previous (current : Lane_addon_instance.config
   | None -> true
   | Some (before : Lane_addon_instance.configuration_reading) ->
       before.Lane_addon_instance.issues <> current.Lane_addon_instance.issues
+(* Publishing another copy of the same native package changes the resolved
+   directory in the declaration revision. Never extend the old lifetime
+   across a change of authority, binding, or execution contract. *)
+let retirement_for_update (e : Lane_addon_instance.entry)
+    (d : Lane_addon_config.declaration) ~visibility ~reads_as =
+  (* If publication was rolled back before the worker answered, admission
+     stays closed. Keep the original deadline and finish the reply. *)
+  let already_waiting = match e.export_activity with
+    | Finishing_calls _ -> true
+    | Taking_calls _ | Calls_closed -> false in
+  match e.configuration, e.package.execution, e.package.worker_service with
+  | Some owner, Host_process _, Mcp_tools
+    when owner.source_path = d.source_path
+      && (if owner.revision = d.revision then already_waiting
+          else e.package.directory <> d.package.directory)
+      && e.running && e.started && Option.is_none e.restart_request
+      && e.run_id = d.run_id && e.visibility = visibility
+      && Lane_addon_operator_authority.same_access e.source_access reads_as
+      && e.webhook_outputs = [] && e.webhook_actions = [] && d.webhooks = []
+      && not e.package.shared_storage && Yojson.Safe.equal e.binding d.binding
+      && same_execution_package { e.package with directory = d.package.directory } d.package ->
+      Lane_addon_instance.Package_refresh
+  | (Some _ | None), (Host_process _ | Container _), (Mcp_tools | Browser_service _) ->
+      Lane_addon_instance.Immediate
+
 let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain (fun () ->
   let m = Lane_addon_instance.manager config in
   let* (changed,notices_changed),removal=Eio.Mutex.use_ro m.Lane_addon_instance.configuration_mutex (fun () ->
@@ -110,12 +135,12 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
       | Ok state, Ok (Some runtime) -> waiting ~runtime state
       | Ok _,Ok None -> false
       | Error _, _ | _, Error _ -> false in
-    let retire sw e =
+    let retire ?(mode = Lane_addon_instance.Immediate) sw e =
       let blocked = match e.Lane_addon_instance.package.execution with
         | Container container -> waiting ~runtime:container.runtime e.Lane_addon_instance.state
         | Host_process _ -> false in
       if blocked then () else
-      match Lane_addon_attach.detach_entry ~sw m e with
+      match Lane_addon_attach.detach_entry ~mode ~sw m e with
       | Ok _ -> ()
       | Error message ->
           let path = Option.fold ~none:directory ~some:(fun o -> o.Lane_addon_retained_binding.source_path) e.Lane_addon_instance.configuration in
@@ -448,7 +473,10 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                               | Error reason ->
                                   e.Lane_addon_instance.restart_request <- Some { request with Lane_addon_instance.held_by = Some reason };
                                   keep ())
-                     | Some _ | None -> retire sw e))
+                     | Some _ | None ->
+                         let mode = retirement_for_update e d ~visibility
+                             ~reads_as:authority.Lane_addon_operator_authority.reads_as in
+                         retire ~mode sw e))
            | [] ->
                let pending = unfinished_of d.id in
                if pending <> [] then (

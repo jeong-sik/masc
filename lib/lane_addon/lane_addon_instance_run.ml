@@ -44,6 +44,28 @@ let log_cleanup ~configuration ~package_id ~run_id ~instance_id result =
                 ~run_id ~event ~outcome)
     (Printf.sprintf "%s instance %s: %s" package_id instance_id message)
 
+(* Bound how long a package publication can be delayed by a silent worker.
+   The clock runs once, in the existing cleanup fiber. Neither another
+   reconciliation nor a wake starts the grace period again. *)
+let package_refresh_grace_s = 30.
+
+let await_dispatched_calls (e : Lane_addon_instance.entry) =
+  let rec wait () =
+    match e.export_activity with
+    | Finishing_calls _ -> Eio.Condition.await_no_mutex e.changed; wait ()
+    | Taking_calls _ | Calls_closed -> Ok ()
+  in
+  match e.export_activity, Eio_context.get_clock_opt () with
+  | Finishing_calls _, Some clock ->
+      (match Eio.Time.with_timeout clock package_refresh_grace_s wait with
+       | Ok () -> ()
+       | Error `Timeout ->
+           e.export_activity <- Calls_closed;
+           Lane_addon_instance.log_event e Log.Warn ~event:"detach" ~outcome:"timeout"
+             "package refresh stopped waiting for dispatched tool calls")
+  | Finishing_calls _, None -> e.export_activity <- Calls_closed
+  | (Taking_calls _ | Calls_closed), (None | Some _) -> ()
+
 let rec stop_entry ~sw ~backend m e =
   if not e.Lane_addon_instance.cleanup_running then
     let cleanup = match e.Lane_addon_instance.connection, e.Lane_addon_instance.authority with
@@ -70,6 +92,7 @@ let rec stop_entry ~sw ~backend m e =
               e.Lane_addon_instance.cleanup_running <- false;
               Eio.Condition.broadcast e.Lane_addon_instance.changed)
             (fun () ->
+              await_dispatched_calls e;
               let result = try stop () with
                 | Eio.Cancel.Cancelled _ as exn -> raise exn
                 | exn -> Error (Lifecycle.Cleanup_unconfirmed (Printexc.to_string exn)) in

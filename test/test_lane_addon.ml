@@ -112,7 +112,7 @@ let make_backend ?observe_step () =
           state.principals := principal :: !(state.principals);
           state.export_arguments := arguments :: !(state.export_arguments);
           let invoke admission =
-            on_dispatch ();
+            let* () = on_dispatch () |> Result.map_error (fun why -> Lane_addon_call_context.Host_refusal why) in
             state.admissions := admission :: !(state.admissions);
             if package.id = "export-hang" then begin
               Hashtbl.replace state.calls (instance_id ^ "/export") 1;
@@ -141,7 +141,9 @@ let make_backend ?observe_step () =
           | None -> invoke None
           | Some authorize -> authorize ~release_controller:(fun ~holder:_ ~reason:_ ->
               Error (Lane_addon_call_context.Transport_error "release fixture unavailable"))
-              ~snapshot:(fun () -> on_dispatch (); Ok !(state.controller)) ~invoke);
+              ~snapshot:(fun () -> match on_dispatch () with
+                | Error _ -> Error "snapshot was not admitted"
+                | Ok () -> Ok !(state.controller)) ~invoke);
         operator_schema=(fun () -> if package.id = "machine-producer" then
           Some (`Assoc ["type",`String "object"]) else None);
         observation_effect=(fun name -> match List.assoc_opt name declared_effects with

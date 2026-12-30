@@ -66,7 +66,7 @@ val observe : t -> binding:Yojson.Safe.t -> sources:Yojson.Safe.t ->
   (Lane_addon_types.output, error) result
 val act : t -> arguments:Yojson.Safe.t -> (Lane_addon_action.package_result, error) result
 val call_exported_tool : ?on_result:(Mcp_protocol.Mcp_types.tool_result -> unit) ->
-  ?on_dispatch:(unit -> unit) ->
+  ?on_dispatch:(unit -> (unit, Lane_addon_call_context.host_refusal) result) ->
   ?finalize_result:Lane_addon_worker_protocol.result_finalizer ->
   ?stored_files:Lane_addon_stored_file.reader ->
   ?authorize:Lane_addon_call_context.mediation ->

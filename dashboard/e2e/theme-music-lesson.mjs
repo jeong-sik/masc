@@ -100,11 +100,84 @@ async function checkVersions(page, app, { edit, bar, note, directory }) {
   await edit('up').click()
   const after = await pitch()
   assert.notEqual(after, before)
+  const pressed=async name=>assert.equal(await version(name).getAttribute('aria-pressed'),'true')
+  const flag=name=>app.locator('[data-el='+name+']')
+  const armed=()=>flag('play').evaluate(el=>el.dataset.mode)
+  const active=()=>app.locator('[data-el=play][data-mode=playing]').waitFor({timeout:18000})
+  const trace=await page.evaluateHandle(()=>{
+    const sent=[],input=[]
+    const begin=e=>input.push({when:performance.now(),kind:e.type,code:e.code,take:e.target?.closest?.('[data-take]')?.dataset.take})
+    for(const kind of ['keydown','pointerdown'])document.addEventListener(kind,begin,true)
+    const post=MessagePort.prototype.postMessage
+    MessagePort.prototype.postMessage=function(order,...args){
+       const at=performance.now()
+       let row
+       if(order?.song?.repeat&&order?.song?.line){
+          const {from,upto}=order.song.repeat
+          const {time,messages}=order.song.line
+          const attack=[]
+          for(let i=0;i<time.length;i++){
+             const status=messages[i*4+1]
+             if((status&240)===144&&messages[i*4+3])attack.push(messages[i*4+2])
+          }
+          row={op:order.kind,from,upto,attack,when:at,late: +(at-(input.at(-1)?.when??at)).toFixed(2)}
+       }
+       const result=post.call(this,order,...args)
+       if(row)sent.push(row)
+       return result
+    }
+    return {sent,input,stop:()=>{
+       MessagePort.prototype.postMessage=post
+       for(const kind of ['keydown','pointerdown'])document.removeEventListener(kind,begin,true)
+    }}
+  })
+  const observed=[]
+  const signal=async name=>{
+     const previous=observed.length
+     const check=await page.waitForFunction(({t,n})=>t.sent.length>n,{t:trace,n:previous},{timeout:16000})
+     await check.dispose()
+     await active()
+     const latest=await trace.evaluate(t=>t.sent.at(-1))
+     assert(latest.upto>latest.from&&latest.attack.length>0,JSON.stringify(latest))
+     const reading={name,...latest,mode:await armed()}
+     observed.push(reading)
+     console.info('TAKE_STEP '+JSON.stringify(reading))
+     return reading
+  }
   await page.keyboard.press('a')
   assert.equal(await version('A').getAttribute('aria-pressed'), 'true')
   assert.equal(await pitch(), before)
+  const original=await signal('A')
   await version('B').click()
   assert.equal(await pitch(), after)
+  const next=await signal('B')
+  assert.notDeepEqual(next.attack,original.attack)
+  const flip=async dest=>{
+    await page.keyboard.press('v')
+    await app.locator('[data-el='+dest+'][aria-pressed=true]').waitFor({timeout:6000})
+    assert.equal(await armed(),'playing')
+  }
+  await flip('rollView')
+  await pressed('B')
+  await page.keyboard.press('c')
+  await pressed('C')
+  assert.equal(await armed(),'playing')
+  await app.screenshot({path:join(directory,'desktop-music-compare-roll.png'),animations:'disabled'})
+  await page.keyboard.press('a')
+  await pressed('A')
+  assert.deepEqual((await signal('A')).attack,original.attack)
+  await page.keyboard.press('b')
+  await pressed('B')
+  assert.deepEqual((await signal('B')).attack,next.attack)
+  await flip('scoreView')
+  assert.equal(await pitch(),after)
+  const events=await trace.evaluate(t=>{t.stop();return {sent:t.sent,input:t.input}})
+  await trace.dispose()
+  assert.equal(events.sent.length,4,JSON.stringify(events))
+  assert(events.sent.every(r=>r.from===original.from&&r.upto===original.upto))
+  assert.equal(original.op,'play')
+  assert(events.sent.slice(1).every(r=>r.op==='change'),JSON.stringify(events))
+  console.info('TAKE_RUN '+JSON.stringify({before,after,observed,events}))
   await app.locator('[data-el=stop]').click()
   await app.screenshot({ path: join(directory, 'desktop-music-compare.png'), animations: 'disabled' })
   await page.setViewportSize({ width: 390, height: 844 })
@@ -117,6 +190,7 @@ async function checkVersions(page, app, { edit, bar, note, directory }) {
   await app.locator('[data-t=end]').click()
   await version('A').waitFor({ state: 'hidden' })
   assert.equal(await pitch(), after)
+  console.info('TAKE_FINISHED '+JSON.stringify({before,after,final:await pitch(),active:await armed()}))
 }
 
 // Follow the whole lesson with a real pointer and keyboard. It reaches note
@@ -150,6 +224,7 @@ export async function checkLesson(page, app, directory) {
     // A picked note already displays the same bar number. Jumping to
     // that bar must also release the note and expose the bar actions.
     assert(await edit('after').isVisible())
+    console.info('TAKE_JUMP '+JSON.stringify({number,notes:await el('paper').locator('[data-note-id].is-picked').count()}))
   }
   await el('startLesson').click()
   await reach(1)
